@@ -18,6 +18,7 @@ import { ExternalSpoolDeck } from '../components/home-deck/ExternalSpoolDeck'
 import { ToolheadCard } from '../components/home-deck/ToolheadCard'
 import { TempsCard } from '../components/home-deck/TempsCard'
 import { PhoneFoldTitle, usePhoneFold } from '../components/home-deck/fold'
+import { CardLock, CardLockProvider } from '../components/home-deck/card-lock'
 import { attempt } from '../components/toast'
 import { client, onKlippyReady, runGcode, useConnected } from '../state/printer'
 import { useBoxPresent } from '../state/box'
@@ -49,48 +50,64 @@ export function HomeScreen() {
   const consoleCard = <MiniConsole className="min-h-[320px]" />
   // The camera and the first cards under it keep their places in every layout, so changing layout doesn't restart them.
   return (
-    <div className="deck deck-4">
-      <div className="half">
-        <CameraDeck />
-        <div className="half-cols">
-          <div className="col">
-            {boxPresent ? <BoxDeck /> : <ExternalSpoolDeck />}
-            <SpoolmanCard />
-            {twoColumns && (
-              <>
-                <ToolheadCard />
-                {jobCard}
-                {macros}
-              </>
-            )}
-          </div>
-          <div className="col">
-            <OutputsDeck />
-            {twoColumns && (
-              <>
-                <TempsCard />
-                {recent}
-                {consoleCard}
-              </>
-            )}
+    <CardLockProvider>
+      <div className="deck deck-4">
+        <div className="half">
+          <CardLock>
+            <CameraDeck />
+          </CardLock>
+          <div className="half-cols">
+            <div className="col">
+              <CardLock>{boxPresent ? <BoxDeck /> : <ExternalSpoolDeck />}</CardLock>
+              <CardLock>
+                <SpoolmanCard />
+              </CardLock>
+              {twoColumns && (
+                <>
+                  <CardLock>
+                    <ToolheadCard />
+                  </CardLock>
+                  <CardLock>{jobCard}</CardLock>
+                  <CardLock>{macros}</CardLock>
+                </>
+              )}
+            </div>
+            <div className="col">
+              <CardLock>
+                <OutputsDeck />
+              </CardLock>
+              {twoColumns && (
+                <>
+                  <CardLock>
+                    <TempsCard />
+                  </CardLock>
+                  <CardLock>{recent}</CardLock>
+                  <CardLock>{consoleCard}</CardLock>
+                </>
+              )}
+            </div>
           </div>
         </div>
+        {!twoColumns && (
+          <>
+            <div className="col">
+              <CardLock>
+                <ToolheadCard />
+              </CardLock>
+              <CardLock>
+                <TempsCard />
+              </CardLock>
+            </div>
+            <div className="col">
+              <CardLock>{jobCard}</CardLock>
+              <CardLock>{recent}</CardLock>
+              <CardLock>{macros}</CardLock>
+              <CardLock>{consoleCard}</CardLock>
+            </div>
+          </>
+        )}
       </div>
-      {!twoColumns && (
-        <>
-          <div className="col">
-            <ToolheadCard />
-            <TempsCard />
-          </div>
-          <div className="col">
-            {jobCard}
-            {recent}
-            {macros}
-            {consoleCard}
-          </div>
-        </>
-      )}
-    </div>
+    </CardLockProvider>
   )
 }
 

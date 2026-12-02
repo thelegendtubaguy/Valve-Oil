@@ -20,7 +20,10 @@
     "reset": "Restablecer las preferencias de Valve Oil UI",
     "reset_sub": "Devuelve a sus valores predeterminados las preferencias propias de esta aplicación: el tema y otras opciones guardadas en este navegador, y las guardadas en la impresora. Los ajustes, cámaras y preajustes de Fluidd no cambian.",
     "reset_button": "Restablecer",
-    "reset_confirm": "¿Devolver las preferencias de Valve Oil UI a sus valores predeterminados, en este navegador y en la impresora? Los ajustes de Fluidd no cambian."
+    "reset_confirm": "¿Devolver las preferencias de Valve Oil UI a sus valores predeterminados, en este navegador y en la impresora? Los ajustes de Fluidd no cambian.",
+    "mobile": "Móvil",
+    "card_lock": "Bloqueo de tarjetas",
+    "card_lock_sub": "Bloquea las tarjetas de Inicio en pantallas táctiles para evitar toques accidentales al desplazarse. Mantén pulsada una tarjeta 2 segundos para desbloquearla. Se guarda en este navegador."
   },
   "sections": {
     "general": {

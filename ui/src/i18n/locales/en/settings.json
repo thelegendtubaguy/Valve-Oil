@@ -20,7 +20,10 @@
     "reset": "Reset Valve Oil UI preferences",
     "reset_sub": "Puts this app's own preferences back to their defaults: the theme and other choices kept in this browser, and those kept on the printer. Fluidd's settings, cameras, and presets stay as they are.",
     "reset_button": "Reset",
-    "reset_confirm": "Put Valve Oil UI's preferences back to their defaults, in this browser and on the printer? Fluidd's settings aren't changed."
+    "reset_confirm": "Put Valve Oil UI's preferences back to their defaults, in this browser and on the printer? Fluidd's settings aren't changed.",
+    "mobile": "Mobile",
+    "card_lock": "Card lock",
+    "card_lock_sub": "Lock Home cards on touchscreens to prevent stray taps while scrolling. Hold a card for 2 seconds to unlock it. Kept in this browser."
   },
   "sections": {
     "general": {

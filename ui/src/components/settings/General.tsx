@@ -1,9 +1,10 @@
-import { Monitor, Moon, RotateCcw, SlidersHorizontal, Sun, TriangleAlert } from 'lucide-react'
+import { Monitor, Moon, RotateCcw, SlidersHorizontal, Smartphone, Sun, TriangleAlert } from 'lucide-react'
 import { confirm, Segmented } from '../ui'
 import { attempt } from '../toast'
 import { setTheme, useThemePreference } from '../../lib/theme'
 import { deleteItem, getItem, VALVE_OIL_UI } from '../../state/database'
-import { Row, SettingsCard, TextField, UiToggleRow } from './common'
+import { Row, SettingsCard, TextField, ToggleRow, UiToggleRow } from './common'
+import { useCardLockSetting } from '../home-deck/card-lock'
 import { useUiSetting } from './fluidd'
 import { browserLanguage, LANGUAGES, languageStore, setLanguage, t, type LangChoice } from '../../i18n'
 import { useStore } from '../../lib/store'
@@ -11,6 +12,7 @@ import { useStore } from '../../lib/store'
 export function GeneralSettings() {
   const theme = useThemePreference()
   const [name, setName] = useUiSetting('general.instanceName')
+  const [cardLock, setCardLock] = useCardLockSetting()
 
   return (
     <>
@@ -38,6 +40,10 @@ export function GeneralSettings() {
       <SettingsCard title={t('settings.general.warnings')} icon={<TriangleAlert size={14} />} footer={t('settings.general.warnings_footer')}>
         <UiToggleRow path="warnings.warnOnCpuThrottled" title={t('settings.general.warn_cpu')} sub={t('settings.general.warn_cpu_sub')} />
         <UiToggleRow path="warnings.warnOnStepperDriverOverheating" title={t('settings.general.warn_drivers')} sub={t('settings.general.warn_drivers_sub')} />
+      </SettingsCard>
+
+      <SettingsCard title={t('settings.general.mobile')} icon={<Smartphone size={14} />}>
+        <ToggleRow title={t('settings.general.card_lock')} sub={t('settings.general.card_lock_sub')} checked={cardLock} onChange={setCardLock} />
       </SettingsCard>
 
       <SettingsCard title="Valve Oil UI" icon={<RotateCcw size={14} />}>

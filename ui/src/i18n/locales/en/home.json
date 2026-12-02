@@ -192,5 +192,9 @@
     "speed_normal": "Normal",
     "speed_fast": "Fast",
     "reverse": "Reverse"
+  },
+  "lock": {
+    "hold_to_unlock": "Hold to unlock",
+    "relock": "Lock card"
   }
 }

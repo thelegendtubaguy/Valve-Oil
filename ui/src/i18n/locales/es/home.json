@@ -192,5 +192,9 @@
     "speed_normal": "Normal",
     "speed_fast": "Rápida",
     "reverse": "Invertir"
+  },
+  "lock": {
+    "hold_to_unlock": "Mantén para desbloquear",
+    "relock": "Bloquear tarjeta"
   }
 }
