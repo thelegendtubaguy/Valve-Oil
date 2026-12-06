@@ -1,16 +1,13 @@
-# QIDI Max 4 stock config snapshots
+# QIDI Q2 stock config snapshots
 
 Source repository: https://github.com/thelegendtubaguy/Qidi-Q2-Defaults
 
-Runtime restore path: `installer/runtime/legacy_manual_install.py`.
+The Q2 isn't in `installer/package.yaml` yet, so the installer doesn't read these files. They are the stock baseline for adding it as a community-supported printer ([issue #377](https://github.com/thelegendtubaguy/Valve-Oil/issues/377)). See [PORTING.md](PORTING.md) for how QIDI's Q2 macros map to the other printers' and what adding the printer needs.
 
 Bundled restore roots:
 
 - `installer/stock/qidi-q2-defaults/firmwares/01.01.03.04/config/`
 
-<!-- 
-Firmware `01.01.03.04` uses defaults commit `c75c0b662d1d4fd2a7dd19e49843b91e6544a1ed`, release archive `QD_MAX4_01.01.06.05_20260804_Release.zip` with SHA-256 `b1826d1aed274c7233b4a23a3a3e5c0b4e9655c5d03188a8b6f3561f0d3f2de7`, firmware-manifest SHA-256 `486056fb9a39417d50c9e9691a79839aaf48911b1486bdd8b88957a078ead564`, and SOC payload SHA-256 `3df20701bf6e3a2914b0e2511e18bb5a3ec17b1170797dc3d503608c20efc893`. -->
-
-Legacy manual-install reset selects the restore root by detected firmware.
+Firmware `01.01.03.04` uses defaults commit `3bc54e2c31fe43ead9a0c1f14b2e07d06875fbdb`, release archive `QD_Q2_01.01.03.04_20261123_Release.zip` with SHA-256 `fef2290a30f7d19cb725f182829b05698a7c15c9e08ad0d762ccc69f610507bd`, firmware-manifest SHA-256 `1157fccdf014bdf1e02a4007bb64defdd768b2822637b5e1fa4f2475238ba7f9`, and SOC payload `QD_Q2_SOC_01.01.03.04_20261123_Release_NA` with SHA-256 `a76610fbe07f1c2b04e5b12d018fc6ce8805e73e89ee46a46a90200741692a09`. The snapshot keeps QIDI's line endings; only copyright e-mail addresses are redacted.
 
 Excluded runtime files: `config/MCU_ID.cfg`, `config/box.cfg`, `config/fluidd.cfg`, and `config/saved_variables.cfg`.

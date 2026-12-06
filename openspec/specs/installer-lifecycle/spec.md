@@ -90,6 +90,13 @@ Install, reinstall, restore, and uninstall SHALL execute as serialized, idle-pri
 - **AND** commands inside a print that has started, including resumes, are not held up
 - **AND** an update check fetches the latest release before it takes the lock, so the network wait does not stop a start, and on a printer not enrolled in automatic updates it holds the lock only shared
 
+#### Scenario: Nothing Valve Oil runs ends a print
+- **WHEN** the installer, an update check, a board firmware operation, or a Valve Oil service is about to stop or restart Klipper, Moonraker, or QIDI's touchscreen app, send a firmware restart, or reboot the host
+- **THEN** it asks Klipper right then, whatever it checked earlier in the run, and leaves the action undone while a print is running, paused, or starting, or while a Klipper that took the request doesn't answer
+- **AND** a Klipper that isn't running or isn't ready counts as no print
+- **AND** a run reports what it left undone; a Klipper restart it leaves undone stays pending for a later run, and a reboot waits for a later check
+- **AND** `scripts/check_print_disruption.py` fails on any such command in the installer or Valve Oil's services built without that check before it
+
 #### Scenario: A competing update cannot replace active progress
 - **WHEN** Update now races another installer or automatic update for the installer lock
 - **THEN** only the lock owner creates or finishes its update run and clears its pending release
@@ -607,6 +614,23 @@ The update check SHALL be scheduled on every installation. Installing a release,
 - **THEN** the printer warnings, Fluidd, and Valve Oil UI stop listing every waiting release no newer than the installed one, without waiting for the next check
 - **AND** a newer waiting release stays listed
 
+#### Scenario: Experimental updates follow the dev prerelease
+- **WHEN** the operator turns on experimental updates in Valve Oil UI
+- **THEN** the update check and Update now fetch the dev prerelease instead of the latest release, and the check finds a new prerelease by its archive checksum even when its package version is unchanged
+- **AND** the setting is recorded outside firmware-cleaned configuration, kept by updates and reinstalls, and removed by uninstall
+- **AND** a manual install, which records no archive checksum, is not taken for a new release by the next check when the latest release is its version
+
+#### Scenario: Leaving experimental updates installs nothing older
+- **WHEN** the operator turns experimental updates off on a printer running a dev build
+- **THEN** no stable release older than the installed version is listed as waiting or installed
+- **AND** the first stable release at least as new is listed as waiting, although its version can be the installed one, until a build from the stable feed is installed
+
+#### Scenario: An older release is refused before it replaces the installed bundle
+- **WHEN** an update check or Update now downloads a release whose version is older than the installed one
+- **THEN** it is refused before it replaces the installed bundle, and nothing is installed
+- **AND** the same archive is not downloaded again until the feed publishes another or the installed release changes
+- **AND** a child installer that fails before it changes the installed state gets the previous bundle back, and one that fails after leaves its own bundle in place
+
 #### Scenario: Automatic updates are switched on or off
 - **WHEN** the operator switches automatic updates in Fluidd, in Valve Oil UI, or with `auto-update.sh`
 - **THEN** only the enrollment changes, without a password, and it takes effect at the next check
@@ -662,7 +686,7 @@ The THR transfer SHALL require supported firmware, idle ready state, zero heater
 - **WHEN** firmware admission fails or firmware work does not reach verified readback
 - **THEN** no unknown image is programmed and verified configuration installation is preserved
 - **AND** potentially changed or unverified firmware retains recovery evidence, stopped serial-owning services, and a durable record against later installer operations until a rescue verifies the THR
-- **AND** configuration restore and uninstall never claim to revert MCU firmware
+- **AND** configuration restore never claims to revert MCU firmware
 
 #### Scenario: A transfer that doesn't reach verified readback is rescued
 - **WHEN** the transfer fails or its readback doesn't verify
@@ -811,6 +835,11 @@ Normal install and update SHALL provide a Fluidd dashboard card that shows and o
 - **THEN** absent package files are created and enabled, files from earlier package versions are replaced, and a recognized nginx site is backed up and patched once, together with the switch to the package build
 - **AND** unrecognized or operator-modified files are preserved and recorded without failing other host patches
 - **AND** uninstall restoration stops and disables the service, removes unchanged package files, and restores the unchanged nginx site
+
+#### Scenario: Cards that use the route's earlier name
+- **WHEN** a Fluidd build, a card added to QIDI's Fluidd, or a Valve Oil UI page from a release before 26.12.03.2 requests the screen at `/vo-screen/`, or one from before 26.11.22.3 at `/tltg-screen/`
+- **THEN** the site serves it from the screen's route, `/vo-remote-screen/`, with the same authorization
+- **AND** dashboards saved with the card keep its place, since its layout ID is unchanged
 
 ### Requirement: Package-built Fluidd
 Normal install and update SHALL serve the package's pinned build of the project's Fluidd fork from a package-owned directory in place of QIDI's bundled Fluidd, independently of optional OS optimization policy, leaving QIDI's bundled Fluidd in place as the rollback. Fluidd requirements in this specification apply to whichever Fluidd nginx serves; their bundle patches apply only while QIDI's bundled Fluidd is served.
@@ -1000,6 +1029,7 @@ Normal install and update SHALL install the package's Klipper tree (`klipper/`, 
 - **WHEN** the operator chooses QIDI's or Valve Oil's Klipper in Valve Oil UI or with `VO_KLIPPER USE=`
 - **THEN** the status service writes the choice and restarts Klipper through Moonraker
 - **AND** it refuses while a print is running or paused, or while an installer run is in progress, and refuses Valve Oil's Klipper while it isn't available or a QIDI firmware update is pending
+- **AND** a print that starts between the switch and its restart leaves Klipper running, with the choice saved, and the status says to restart Klipper once no print is running
 
 #### Scenario: Uninstall returns to QIDI's Klipper
 - **WHEN** uninstall runs
@@ -1603,6 +1633,21 @@ Every install, whether started from a USB drive, over SSH, or as an automatic up
 - **WHEN** the package is uninstalled
 - **THEN** the published progress is removed with the status file
 
+### Requirement: Uninstall puts QIDI's board firmware back
+Uninstall, from SSH or Valve Oil UI, SHALL put QIDI's stock firmware back on each board this release manages that reports firmware Valve Oil built, before it changes anything else, through that board's `restore` without the `FLASH` prompt. It SHALL leave the QIDI firmware version, and any board firmware Valve Oil didn't build, as they are.
+
+#### Scenario: Boards on Valve Oil's firmware
+- **WHEN** the operator uninstalls and the THR, the mainboard, or a USB Box reports Valve Oil's firmware
+- **THEN** each of them holds QIDI's stock image, verified by readback, before the uninstall removes anything
+
+#### Scenario: A board can't be restored
+- **WHEN** Klipper isn't ready or doesn't report a board, no copy of QIDI's image is found, or the board isn't recognized
+- **THEN** that board keeps its firmware, and the uninstall carries on and names the board and the command that restores it
+
+#### Scenario: A write isn't verified
+- **WHEN** a board's restore leaves its unverified-write record
+- **THEN** the uninstall stops with nothing else changed, until that board's rescue has run
+
 ### Requirement: Uninstall from the browser
 The status service SHALL start the installed bundle's uninstall when the operator asks from Valve Oil UI, with every question answered by the request, and SHALL refuse while the uninstall would refuse or stop at once. The uninstall SHALL run detached from the service, so it goes on when it stops and removes the service.
 
@@ -1627,3 +1672,39 @@ Every install, update, and uninstall run SHALL write a log of what it detected, 
 #### Scenario: Run fails
 - **WHEN** an install started over SSH or from a USB drive fails
 - **THEN** the failure message names the log, and the log holds the failed step and its error
+
+### Requirement: Configure Spoolman from Valve Oil
+Valve Oil SHALL let an operator configure an existing Spoolman server in Settings → Add-ons without installing Spoolman. It SHALL accept HTTP and HTTPS base URLs, including a reverse-proxy path prefix, without embedded credentials, query, or fragment.
+
+#### Scenario: An idle printer applies a reachable address
+- **WHEN** an operator saves a new, reachable address while the printer is idle
+- **THEN** Valve Oil changes only the `[spoolman]` server setting in Moonraker's configuration and requests a Moonraker restart
+- **AND** existing spool assignments and unrelated settings are preserved
+
+#### Scenario: A save cannot safely proceed
+- **WHEN** the address is invalid or unreachable, the saved address no longer matches the operator's copy, or the printer is printing, paused, or its state cannot be verified
+- **THEN** Valve Oil reports the problem without writing the configuration or restarting Moonraker
+
+#### Scenario: HTTPS identity cannot be verified
+- **WHEN** the HTTPS server presents an untrusted certificate or one that does not match the hostname
+- **THEN** Valve Oil rejects the address without writing the configuration or downgrading to HTTP
+
+#### Scenario: The HTTP API is reachable but the connection is not ready
+- **WHEN** the Spoolman HTTP API responds but Moonraker has not connected to its WebSocket
+- **THEN** Valve Oil does not show Spoolman as connected until Moonraker reports it connected
+
+#### Scenario: Moonraker does not restart
+- **WHEN** Moonraker refuses the restart, or keeps answering with the previous address for the whole bounded wait
+- **THEN** Valve Oil reports that the change was not applied and restores the previous file if no other process has changed it in the meantime
+
+#### Scenario: Moonraker restarts slowly
+- **WHEN** Moonraker stops answering after the restart request and has not reported the new address by the end of the bounded wait
+- **THEN** Valve Oil keeps the new file, since Moonraker may already have read it, and reports that the address is saved but not yet confirmed
+
+#### Scenario: A saved address was written by hand
+- **WHEN** Moonraker's `[spoolman]` server is an address Valve Oil would not accept as new input, such as one with credentials
+- **THEN** Valve Oil shows it as written and lets the operator replace it
+
+#### Scenario: The save takes longer than the page waits
+- **WHEN** the printer checks Spoolman and waits for Moonraker
+- **THEN** a name lookup is limited on its own, the check runs before Valve Oil takes the locks that keep prints from starting, and the service answers before Valve Oil UI stops waiting
