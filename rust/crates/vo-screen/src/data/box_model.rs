@@ -42,6 +42,8 @@ pub struct BoxModel {
     pub external_at_toolhead: bool,
     pub task: Option<Task>,
     pub task_text: Option<String>,
+    /// While a running step heats the nozzle, its temperature and target as `187 / 240 °C`.
+    pub nozzle_reading: Option<String>,
     pub warnings: Vec<String>,
     pub busy: bool,
     pub mapping_locked: bool,
@@ -160,11 +162,26 @@ fn step_slot(p: &Printer, step: Option<&str>) -> Option<usize> {
     }
 }
 
+/// A running heat step's nozzle temperature and target, as VO UI's Operation shows them beside the step's text.
+pub fn nozzle_reading(p: &Printer, t: &Task) -> Option<String> {
+    let heating = !t.paused && t.step.as_deref().and_then(step_info).is_some_and(|(a, _)| a == "heat");
+    let temp = p.num("extruder", "temperature").filter(|_| heating)?;
+    let now = super::heaters::js_round(temp);
+    Some(match p.num("extruder", "target").filter(|v| *v > 0.0) {
+        Some(target) => format!("{now} / {} °C", super::heaters::js_round(target)),
+        None => format!("{now} °C"),
+    })
+}
+
 /// The running or failed step's text in VO UI's English (`box.step.*`), naming its slot and, while heating, the
 /// nozzle target.
 pub fn task_text(p: &Printer, t: &Task, language: crate::data::i18n::Language) -> String {
+    step_text(p, t, language, p.num("extruder", "target").filter(|v| *v > 0.0).map(|v| v.round()))
+}
+
+/// [`task_text`] naming `target` as the nozzle target while heating.
+fn step_text(p: &Printer, t: &Task, language: crate::data::i18n::Language, target: Option<f64>) -> String {
     let slot = step_slot(p, t.step.as_deref()).map(slot_label);
-    let target = p.num("extruder", "target").filter(|v| *v > 0.0).map(|v| v.round());
     let action = t.step.as_deref().and_then(step_info).map(|(a, _)| a);
     let external = t.step.as_deref().is_some_and(|s| s.starts_with("EXT_"));
     let wiping = p.get("vo_box_flow_recovery", "wiping").as_bool();
@@ -438,7 +455,12 @@ pub fn derive(s: &State) -> BoxModel {
         }
     }
     let has = |c: &str| s.commands.iter().any(|k| k == c);
-    let task_text = t.as_ref().map(|t| task_text(p, t, s.language()));
+    let nozzle_reading = t.as_ref().and_then(|t| nozzle_reading(p, t));
+    // The reading beside a heat step's text gives the target, so the text leaves it out.
+    let task_text = t.as_ref().map(|t| match nozzle_reading {
+        Some(_) => step_text(p, t, s.language(), None),
+        None => task_text(p, t, s.language()),
+    });
     let waiting = t.as_ref().is_some_and(|t| matches!(t.step.as_deref(), Some("EXT_BITE" | "EXT_LOAD")))
         && toolhead_filament == Some(false);
     let database_ok = s.filament_db.as_ref().is_some_and(|d| !d.is_empty());
@@ -455,6 +477,7 @@ pub fn derive(s: &State) -> BoxModel {
         external_at_toolhead,
         task: t,
         task_text,
+        nozzle_reading,
         warnings: warns,
         busy,
         mapping_locked: busy || print_state == "paused",
@@ -1119,6 +1142,27 @@ mod tests {
         );
         assert_eq!(failed_step_text(&p.printer, "WHATEVER", crate::data::i18n::Language::English), "Step WHATEVER");
         assert_eq!(failed_step_text(&p.printer, "", crate::data::i18n::Language::English), "Box step failed");
+    }
+
+    #[test]
+    fn nozzle_reading_while_heating() {
+        let heating = |extruder: Value, step: &str, paused: bool| {
+            let task = json!({"current_step": step, "is_paused": paused});
+            let status = json!({"extruder": extruder, "multi_color_controller": {"task": task}});
+            derive(&state(one_box(status), &[])).nozzle_reading
+        };
+        let warm = json!({"temperature": 187.5, "target": 240.0});
+        assert_eq!(heating(warm.clone(), "BOX_HEAT", false).as_deref(), Some("188 / 240 °C"));
+        // The reading gives the target, so the step's text leaves it out.
+        let task = json!({"current_step": "BOX_HEAT"});
+        let status = json!({"extruder": warm.clone(), "multi_color_controller": {"task": task, "operation": {"active_slot": "slot2"}}});
+        assert_eq!(derive(&state(one_box(status), &[])).task_text.as_deref(), Some("Heating nozzle for 1C"));
+        assert_eq!(heating(warm.clone(), "EXT_HEAT", false).as_deref(), Some("188 / 240 °C"));
+        assert_eq!(heating(json!({"temperature": 41.2, "target": 0.0}), "BOX_HEAT", false).as_deref(), Some("41 °C"));
+        // Only a running heat step: other steps and a failed heat step show the step's text alone.
+        assert_eq!(heating(warm.clone(), "BOX_LOAD", false), None);
+        assert_eq!(heating(warm, "BOX_HEAT", true), None);
+        assert_eq!(heating(json!({"target": 240.0}), "BOX_HEAT", false), None);
     }
 
     #[test]

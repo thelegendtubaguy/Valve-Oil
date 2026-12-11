@@ -43,6 +43,8 @@ export type BoxState = {
   externalAtToolhead: boolean
   task: QidiBoxTask | null
   taskText: string | null
+  /** A running step heats the nozzle and Klipper reports its temperature, which Operation shows beside taskText. */
+  heatingNozzle: boolean
   warnings: string[]
   busy: boolean
   mappingLocked: boolean
@@ -132,9 +134,12 @@ export function deriveBox(s: PrinterState, lists: Lists): BoxState {
     })
   }
 
-  const text: QidiBoxStepText | null = qidiBoxTaskText(st)
   const commands = s.commands
   const flowPaused = task?.paused === true
+  const reported: QidiBoxStepText | null = qidiBoxTaskText(st)
+  const heatingNozzle = !flowPaused && !!reported?.key.startsWith('heat') && num(st.extruder?.temperature) != null
+  // The reading beside a heat step's text gives the target, so the text leaves it out.
+  const text = heatingNozzle && reported ? withoutTarget(reported) : reported
   const lastError = flowPaused ? consoleLastError(s.console) : null
   const warnings = qidiBoxWarnings(st.multi_color_controller?.box_warning_info)
   const toolsBySlot: Record<number, string[]> = {}
@@ -167,6 +172,7 @@ export function deriveBox(s: PrinterState, lists: Lists): BoxState {
     externalAtToolhead: qidiBoxExternalAtToolhead(st),
     task,
     taskText: text ? stepText(text, task?.paused ?? false) : null,
+    heatingNozzle,
     warnings,
     busy,
     mappingLocked: busy || printState === 'paused',
@@ -196,6 +202,12 @@ export function deriveBox(s: PrinterState, lists: Lists): BoxState {
 
 // Every step key qidiBoxStepText gives, each with a whole message for the running and the failed step.
 const STEP_KEYS = new Set(['heat', 'heat_slot', 'heat_external', 'heat_temp', 'heat_temp_slot', 'heat_temp_external', 'cut', 'purge', 'wipe', 'bite', 'load', 'load_slot', 'load_external', 'unload', 'unload_slot', 'unload_external', 'eject', 'eject_slot', 'working'])
+
+function withoutTarget(s: QidiBoxStepText): QidiBoxStepText {
+  const params = { ...s.params }
+  delete params.temp
+  return { key: s.key.replace('heat_temp', 'heat'), params }
+}
 
 function stepText(s: QidiBoxStepText, failed: boolean): string {
   const key = STEP_KEYS.has(s.key) ? s.key : 'working'

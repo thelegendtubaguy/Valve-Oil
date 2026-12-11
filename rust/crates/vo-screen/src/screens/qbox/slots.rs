@@ -449,7 +449,22 @@ fn operation(ui: &mut Ui<Action>, r: Rect, b: &BoxModel, slot: &Slot) {
         y += lh(11.0);
     }
     ui.push(Step::Icon { icon, x: r.x, y: y + (lh(19.0) - 18.0) / 2.0, size: 18.0, color: icon_color });
-    widgets::text_fit(ui, r.x + 26.0, y, lh(19.0), &title, TextStyle::new(19.0, BOLD), ink, r.w - 26.0);
+    // A heat step's live nozzle temperature at the right, as Control's Extruder shows it.
+    let mut title_w = r.w - 26.0;
+    if let Some(reading) = b.nozzle_reading.as_deref().filter(|_| !failed && !b.waiting_for_filament) {
+        let style = TextStyle::new(17.0, BOLD);
+        let left = widgets::text_right(ui, r.right(), y + (lh(19.0) - lh(17.0)) / 2.0, lh(17.0), reading, style, ink);
+        let icon_x = left - 4.0 - 16.0;
+        ui.push(Step::Icon {
+            icon: Icon::Flame,
+            x: icon_x,
+            y: y + (lh(19.0) - 16.0) / 2.0,
+            size: 16.0,
+            color: t.accent_ink,
+        });
+        title_w = icon_x - GAP - (r.x + 26.0);
+    }
+    widgets::text_fit(ui, r.x + 26.0, y, lh(19.0), &title, TextStyle::new(19.0, BOLD), ink, title_w);
     y += lh(19.0);
     let mut lines: Vec<(String, TextStyle, Color)> = Vec::new();
     if b.waiting_for_filament {
