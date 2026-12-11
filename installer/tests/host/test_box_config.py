@@ -272,6 +272,45 @@ class BoxConfigTests(unittest.TestCase):
         printer.run()
         self.assertEqual((printer.box_cfg.read_text(), printer.restarts), (edited, 1))
 
+    def test_a_box_keeps_its_number_when_its_firmware_changes_its_usb_name(self):
+        # Flashing a Q2's Boxes from QIDI's 02.03.01.13 to the Valve Oil build renames them on USB (QIDI_BOX_V2_1.1.3
+        # to QIDI_BOX_V2_1.2.1) while their serial numbers stay. Numbering the new names afresh would hand Box 1's slots
+        # to Box 2 here, since BBB's new name sorts first.
+        def named(product, serial):
+            return str(printer.by_id / f"usb-Klipper_QIDI_BOX_V2_{product}_{serial}-if00")
+
+        printer = Printer("")
+        printer.name_printer("QD_Q2_SOC_01.01.03.04_20261123_Release_NA")
+        old = [named("1.1.3", "ZZZ"), named("1.1.3", "BBB")]
+        for path in old:
+            Path(path).write_text("")
+        printer.box_cfg.write_text(MONITOR.generate(old, MONITOR.Q2_EXTRAS_TEMPLATE), encoding="utf-8")
+        printer.run()
+        self.assertEqual(printer.record(), {old[0]: 1, old[1]: 2})
+        # Both Boxes are flashed at once and come back under their new names.
+        new = [named("1.2.1", "ZZZ"), named("1.2.1", "BBB")]
+        for before, after in zip(old, new):
+            Path(before).unlink()
+            Path(after).write_text("")
+        printer.run()
+        self.assertEqual(printer.record(), {new[0]: 1, new[1]: 2})
+        self.assertEqual(printer.box_cfg.read_text(), MONITOR.generate(new, MONITOR.Q2_EXTRAS_TEMPLATE))
+        # Restored to QIDI's firmware, Box 2 takes its old name back and keeps its number.
+        Path(new[1]).unlink()
+        Path(old[1]).write_text("")
+        printer.run()
+        self.assertEqual(printer.record(), {new[0]: 1, old[1]: 2})
+        # A new Box still takes the lowest number no connected Box has, and a name without a serial number matches
+        # no recorded Box.
+        Path(new[0]).unlink()
+        added = named("1.2.1", "CCC")
+        Path(added).write_text("")
+        printer.run()
+        self.assertEqual(printer.record(), {added: 1, old[1]: 2})
+        self.assertEqual([MONITOR.usb_serial(name) for name in (
+            "usb-Klipper_QIDI_BOX_V2_1.2.1_B0X1-if00", "usb-Klipper_02.03.00.11_3F2A-if00", "usb-Klipper-if00",
+            "usb-Klipper_QIDI_BOX_V2_1.2.1_B0X1")], ["B0X1", "3F2A", None, None])
+
     def test_the_q2_box_is_found_by_its_usb_name_and_listed_in_the_q2_apps_layout(self):
         # The Q2's Box runs QIDI's 1.1.3 firmware, whose USB product string differs from the other printers' Boxes.
         q2_box = "usb-Klipper_QIDI_BOX_V2_1.1.3_Q2B0X-if00"

@@ -162,32 +162,44 @@ def _pinned(data: bytes, pin) -> bool:
     return len(data) == pin.size and hashlib.sha256(data).hexdigest() == pin.sha256
 
 
+def _restore_file(restore_set, name: str, pin, store: Path, members: dict) -> bytes:
+    """One file of a restore set, from the cache or read from the set's archive, matching its pin. `members` keeps
+    each archive's central directory between calls."""
+    cached = store / pin.sha256
+    data = cached.read_bytes() if cached.is_file() else None
+    if data is not None and _pinned(data, pin):
+        return data
+    if restore_set.url not in members:
+        print(f"Reading QIDI's update folder from {restore_set.url}", file=sys.stderr)
+        members[restore_set.url] = _central_directory(restore_set.url)
+    if name not in members[restore_set.url]:
+        raise ValueError(f"{restore_set.archive} has no {name}")
+    data = _read_member(restore_set.url, members[restore_set.url][name])
+    if not _pinned(data, pin):
+        raise ValueError(f"{name} in {restore_set.archive} does not match its pin in package.yaml")
+    store.mkdir(parents=True, exist_ok=True)
+    partial = cached.with_name(cached.name + ".partial")
+    partial.write_bytes(data)
+    partial.replace(cached)
+    return data
+
+
 def fetch_restore_sets(manifest, cache: Path) -> dict[tuple[str, str], dict[str, bytes]]:
     """Every printer's restore sets, {(printer id, set name): {file: bytes}}, each file matching its pin."""
-    store = cache / "qidi-restore"
-    sets = {}
+    store, members = cache / "qidi-restore", {}
+    return {(printer.id, restore_set.name): {name: _restore_file(restore_set, name, pin, store, members)
+                                             for name, pin in restore_set.files}
+            for printer in manifest.printers for restore_set in printer.restore_sets}
+
+
+def fetch_restore_image(manifest, sha256: str, cache: Path) -> bytes:
+    """The QIDI file some printer's restore set pins with `sha256`, matching that pin."""
     for printer in manifest.printers:
         for restore_set in printer.restore_sets:
-            files, members = {}, None
             for name, pin in restore_set.files:
-                cached = store / pin.sha256
-                data = cached.read_bytes() if cached.is_file() else None
-                if data is None or not _pinned(data, pin):
-                    if members is None:
-                        print(f"Reading QIDI's update folder from {restore_set.url}", file=sys.stderr)
-                        members = _central_directory(restore_set.url)
-                    if name not in members:
-                        raise ValueError(f"{restore_set.archive} has no {name}")
-                    data = _read_member(restore_set.url, members[name])
-                    if not _pinned(data, pin):
-                        raise ValueError(f"{name} in {restore_set.archive} does not match its pin in package.yaml")
-                    store.mkdir(parents=True, exist_ok=True)
-                    partial = cached.with_name(cached.name + ".partial")
-                    partial.write_bytes(data)
-                    partial.replace(cached)
-                files[name] = data
-            sets[(printer.id, restore_set.name)] = files
-    return sets
+                if pin.sha256 == sha256:
+                    return _restore_file(restore_set, name, pin, cache / "qidi-restore", {})
+    raise ValueError(f"No restore set in package.yaml pins a file with SHA-256 {sha256}")
 
 
 def _file_sha256(path: Path) -> str:

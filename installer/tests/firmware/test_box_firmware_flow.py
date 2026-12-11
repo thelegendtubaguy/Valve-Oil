@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from installer.runtime import (board_firmware, box_firmware, firmware_update, host_reboot, mainboard_firmware, runner, sudo,
+from installer.runtime import (board_firmware, box_config, box_firmware, firmware_update, host_reboot, mainboard_firmware, runner, sudo,
                                touchscreen, update_check, valve_oil_status)
 from installer.runtime.board_images import BOARD_MANIFESTS as BOARD_MANIFEST_PATHS
 from installer.runtime.auto_update import LOCK_HELD_ENV
@@ -43,8 +43,8 @@ TOOL = "# the Printer fake answers for the tool"
 class Printer(harness.Host):
     """A printer whose USB boards answer the transfer tool, behind Moonraker.
 
-    apps: board -> the image it runs: "stock", "patched", "superseded", "predecessor", or "modified" (an image
-    reporting the predecessor's version that no manifest has).
+    apps: board -> the image it runs: "stock", "patched", "superseded", "predecessor", "carried", or "modified" (an
+    image reporting the predecessor's version that no manifest has).
     failure: "unknown-boot" (a bootloader the manifest doesn't admit), "transfer" (the write fails and leaves the
     board without firmware), or "restore" (Klipper won't start again).
     """
@@ -56,9 +56,10 @@ class Printer(harness.Host):
         self.manifest, self.stock, self.boot, self.failure = manifest, stock, boot, failure
         images = {"stock": stock, "patched": apply_patches(stock, protocol.image_spec(manifest), "test"),
                   "superseded": harness.superseded_image(stock), "predecessor": harness.predecessor_image(stock),
-                  "modified": b"\x03" + harness.predecessor_image(stock)[1:]}
+                  "carried": harness.carried_image(stock), "modified": b"\x03" + harness.predecessor_image(stock)[1:]}
         self.apps = {name: images[kind] for name, kind in apps.items()}
         self.transfers = []
+        self.firmware = []  # the target firmware each transfer was given
         self.on_transfer = None
         self.print_state = "standby"
         self.chamber = 0
@@ -84,6 +85,7 @@ class Printer(harness.Host):
             kind = protocol.image_identity(app, self.manifest)
             spec = protocol.image_spec(self.manifest)
             version = (spec["superseded"][0]["version"] if kind == "superseded" else
+                       spec["carried"][0]["reports"] if kind == "carried" else
                        spec["predecessors"][0]["version"] if kind == "predecessor" or (kind is None and app and "predecessors" in spec) else
                        spec["patched_version" if kind == "patched" else "stock_version"])
             status["mcu" if name == "mcu" else "mcu " + name] = {"mcu_version": version}
@@ -107,6 +109,13 @@ class Printer(harness.Host):
             try:
                 protocol.load_backup(Path(command[command.index("--backup-dir") + 1]), self.manifest)
             except ValueError:
+                return result(1)
+            # The tool programs, for the target firmware it is given, only the images the manifest allows there.
+            image = Path(command[command.index("--image") + 1]).read_bytes()
+            firmware = command[command.index("--firmware") + 1] if "--firmware" in command else None
+            self.firmware.append(firmware)
+            if (protocol.programmable_image(image, self.manifest) == "carried" and firmware is None or firmware
+                    and protocol.digest(image) not in protocol.programmable_images(self.manifest, firmware)):
                 return result(1)
             self.transfers.append((name, "--rescue" in command))
             if self.on_transfer:
@@ -280,15 +289,19 @@ class BoxFirmwareFlowTests(UsbBoardFlowCases, unittest.TestCase):
     rescue_command = "rescue --box 1"  # what a failed write tells the operator to run
     stock_file = "QD_MAX4_BOX_02.03.01.21_20260124.bin"  # QIDI's image, as a firmware package names it
 
-    def fixture(self, apps, *, unpinned=None, **kwargs):
-        """A Max 4 on its target firmware. unpinned: a Plus 5 firmware the Box manifest pins no image for."""
+    def fixture(self, apps, *, unpinned=None, q2=False, serials=None, **kwargs):
+        """A Max 4 on its target firmware, or with q2 a Q2 on its target firmware. unpinned: a Plus 5 firmware the Box
+        manifest pins no image for. serials: box.cfg's serial path for each Box, by name."""
         manifest, stock, boot = harness.synthetic_manifest("max4-box-valve-oil-v5.json")
         if unpinned is not None:
             manifest["targets"].pop(unpinned)
+        serials = serials or {name: f"/dev/serial/by-id/{name}" for name in apps}
+        firmware = (harness.qidi_firmware("01.01.03.04", "QD_Q2_SOC_") if q2 else harness.qidi_firmware()
+                    if unpinned is None else harness.qidi_firmware(unpinned, "QD_PLUS5_SOC_"))
         paths, reporter = harness.printer_home(
             "box-firmware-flow-",
-            config={"box.cfg": "".join(f"[mcu {name}]\nserial: /dev/serial/by-id/{name}\n\n" for name in apps)},
-            firmware=harness.qidi_firmware() if unpinned is None else harness.qidi_firmware(unpinned, "QD_PLUS5_SOC_"),
+            config={"box.cfg": "".join(f"[mcu {name}]\nserial: {serials[name]}\n\n" for name in apps)},
+            firmware=firmware,
             bundle={"scripts/flash_box_firmware.py": TOOL, box_firmware.MANIFEST: json.dumps(manifest)})
         (paths.printer_data_root / "logs").mkdir()
         return paths, Printer(manifest, stock, boot, apps, **kwargs), reporter
@@ -432,9 +445,10 @@ class BoxFirmwareFlowTests(UsbBoardFlowCases, unittest.TestCase):
                 self.assertEqual(list((paths.printer_data_root / "logs").iterdir()), [])
 
     def test_without_a_readable_firmware_manifest_the_recorded_firmware_tells_the_printer(self):
-        # The firmware Valve Oil recorded at install tells the printer: a Q2's Box is left alone, and a Max 4's, or one
-        # on a printer with no record, gets its Box firmware.
-        for recorded in (None, "01.01.07.02", "q2-01.01.03.04"):
+        # The firmware Valve Oil recorded at install tells the printer, whose target firmware the transfer is pinned to:
+        # a Q2's or a Max 4's Box gets its Box firmware for that printer, and one on a printer with no record gets it
+        # with no target firmware named.
+        for recorded, target in ((None, None), ("01.01.07.02", "01.01.07.02"), ("q2-01.01.03.04", "q2-01.01.03.04")):
             for case in ("missing", "unreadable"):
                 paths, printer, reporter = self.fixture({"mcu_box1": "stock"})
                 firmware_manifest = paths.printer_data_root / "firmware_manifest.json"
@@ -449,14 +463,133 @@ class BoxFirmwareFlowTests(UsbBoardFlowCases, unittest.TestCase):
                         runtime_firmware=recorded, backup_label="test", installed_at="2026-01-01T00:00:00Z",
                         managed_tree=ManagedTreeState("config/vo-macros", ()), patch_ledger=()))
                 with self.subTest(recorded=recorded, case=case):
-                    if recorded == "q2-01.01.03.04":
-                        with self.assertRaisesRegex(box_firmware.BoxFirmwareError, "Q2"):
-                            self.execute(paths, printer, reporter, "install")
-                        self.assertEqual((printer.transfers, printer.service_changes, printer.states),
-                                         ([], 0, printer.original))
-                    else:
-                        self.assertEqual(self.execute(paths, printer, reporter, "install"), 0)
-                        self.assertEqual((printer.transfers, printer.identities()), ([("mcu_box1", False)], {"patched"}))
+                    self.assertEqual(self.execute(paths, printer, reporter, "install"), 0)
+                    self.assertEqual((printer.transfers, printer.identities()), ([("mcu_box1", False)], {"patched"}))
+                    self.assertEqual(printer.firmware, [target])
+
+    def test_a_q2_box_on_qidis_firmware_gets_the_valve_oil_build_and_restore_puts_qidis_q2_image_back(self):
+        # The Q2's package carries Box 02.03.01.13, not the 02.03.01.21 the Valve Oil build is made from, so the build
+        # is made from the copy of 02.03.01.21 the installer bundle carries; restore and rescue put 02.03.01.13 back.
+        paths, printer, reporter = self.fixture({"mcu_box1": "carried"}, q2=True)
+        q2 = "q2-01.01.03.04"
+        # A stock Q2 Box reports its dictionary version, and status calls it QIDI's firmware.
+        self.assertEqual(self.execute(paths, printer, reporter, "status"), 0)
+        self.assertIn("Box 1 (mcu_box1): QIDI stock firmware (02.03.01.13, reported as KLP_MCU_MKS_V2_1.1.3)",
+                      reporter.stream.getvalue())
+        self.assertNotIn("install it first", reporter.stream.getvalue())
+        # Without a verified copy of QIDI's 02.03.01.21, the Box isn't touched.
+        with self.assertRaisesRegex(box_firmware.BoxFirmwareError, "installer bundle"):
+            self.execute(paths, printer, reporter, "install")
+        bundled = paths.bundle_root / box_firmware.BUNDLED_STOCK.format(version="02.03.01.21")
+        bundled.parent.mkdir(parents=True)
+        bundled.write_bytes(printer.stock[:-1] + b"\x01")  # a copy that doesn't verify
+        with self.assertRaises(box_firmware.BoxFirmwareError):
+            self.execute(paths, printer, reporter, "install")
+        self.assertEqual((printer.transfers, printer.service_changes, printer.states), ([], 0, printer.original))
+        bundled.write_bytes(printer.stock)
+        self.assertEqual(self.execute(paths, printer, reporter, "install"), 0)
+        self.assertEqual((printer.transfers, printer.identities(), printer.firmware), ([("mcu_box1", False)], {"patched"}, [q2]))
+        self.assertEqual(printer.states, printer.original)
+        # Restore programs QIDI's 02.03.01.13, from that Box's backup, and not the stock image the build is made from.
+        self.assertEqual(self.execute(paths, printer, reporter, "restore"), 0)
+        self.assertEqual((printer.transfers[-1], printer.identities()), (("mcu_box1", False), {"carried"}))
+        self.assertIn("QIDI stock firmware 02.03.01.13 restored", reporter.stream.getvalue())
+        # On 02.03.01.13 already, restore leaves it.
+        self.assertEqual(self.execute(paths, printer, reporter, "restore"), 0)
+        self.assertEqual(len(printer.transfers), 2)
+
+    def test_q2_restore_and_rescue_need_qidis_q2_image_and_program_only_it(self):
+        paths, printer, reporter = self.fixture({"mcu_box1": "patched"}, q2=True)
+        # No verified copy of 02.03.01.13: nothing is stopped, and the stock image the build is made from isn't used.
+        bundled = paths.bundle_root / box_firmware.BUNDLED_STOCK.format(version="02.03.01.21")
+        bundled.parent.mkdir(parents=True)
+        bundled.write_bytes(printer.stock)
+        self.qidi_image_in_update(paths, printer)
+        with self.assertRaisesRegex(box_firmware.BoxFirmwareError, "02.03.01.13"):
+            self.execute(paths, printer, reporter, "restore")
+        self.assertEqual((printer.transfers, printer.service_changes, printer.states), ([], 0, printer.original))
+        # QIDI's Q2 package leaves it in ~/update.
+        update = paths.printer_data_root.parent / "update"
+        (update / "QD_Q2_BOX_02.03.01.13_20251127.bin").write_bytes(harness.carried_image(printer.stock))
+        self.assertEqual(self.execute(paths, printer, reporter, "restore"), 0)
+        self.assertEqual(printer.identities(), {"carried"})
+        # A write that fails is rescued to the same image.
+        printer.failure = "transfer"
+        with self.assertRaises(box_firmware.BoxFirmwareError):
+            self.execute(paths, printer, reporter, "install")
+        self.assertEqual(self.execute(paths, printer, reporter, "rescue", boxes=[1]), 0)
+        self.assertEqual((printer.transfers[-1], printer.identities()), (("mcu_box1", True), {"carried"}))
+        self.assertEqual(set(printer.firmware), {"q2-01.01.03.04"})
+        self.assertEqual(printer.states, printer.original)
+
+    def test_the_box_transfer_tool_programs_qidis_q2_image_only_for_the_q2(self):
+        manifest, stock, boot = harness.synthetic_manifest("max4-box-valve-oil-v5.json")
+        root = temp_path("box-transfer-pins-")
+        (root / "manifest.json").write_text(json.dumps(manifest))
+        (root / "backup").mkdir()
+        protocol.save_snapshot(root / "backup", boot, stock + bytes(1024), manifest)
+        (root / "carried").write_bytes(harness.carried_image(stock))
+        board = replace(protocol.BOX, manifest=root / "manifest.json")
+        for printer in MANIFEST.printers:
+            firmware = printer.target_firmware.version
+            with self.subTest(firmware=firmware):
+                argv = ["transfer", "--usb", USB["mcu_box1"], "--image", str(root / "carried"), "--backup-dir",
+                        str(root / "backup"), "--confirm-write", "--printer-idle-confirmed", "--firmware", firmware]
+                with patch.object(protocol, "require_ownership", side_effect=RuntimeError("stop before serial")) as ownership, \
+                        patch.object(protocol, "usb_state", side_effect=AssertionError("serial access")), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(protocol.main(argv, board=board), 1)
+                self.assertEqual(ownership.called, printer.id == "q2")
+        # Without a target firmware it isn't programmed at all.
+        argv = ["transfer", "--usb", USB["mcu_box1"], "--image", str(root / "carried"), "--backup-dir",
+                str(root / "backup"), "--confirm-write", "--printer-idle-confirmed"]
+        with patch.object(protocol, "require_ownership") as ownership, \
+                patch.object(protocol, "usb_state", side_effect=AssertionError("serial access")), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(protocol.main(argv, board=board), 1)
+        self.assertFalse(ownership.called)
+
+    def test_a_flash_that_renames_a_box_on_usb_names_it_in_box_cfg_before_klipper_starts(self):
+        # QIDI's 02.03.01.13 calls the Box QIDI_BOX_V2_1.1.3 over USB and the Valve Oil build QIDI_BOX_V2_1.2.1, so a
+        # Q2 Box's by-id path changes with the flash; Klipper must start on a box.cfg naming the new one.
+        by_id = temp_path("box-by-id-")
+        before, after = (str(by_id / f"usb-Klipper_QIDI_BOX_V2_{product}_Q2B0X-if00") for product in ("1.1.3", "1.2.1"))
+        for appears in (True, False):
+            with self.subTest(appears=appears):
+                for link in by_id.iterdir():
+                    link.unlink()
+                Path(before).write_text("")
+                paths, printer, reporter = self.fixture({"mcu_box1": "carried"}, q2=True, serials={"mcu_box1": before})
+                box_cfg = paths.config_root / "box.cfg"
+                box_cfg.write_text(box_config.monitor().generate([before], box_config.monitor().Q2_EXTRAS_TEMPLATE))
+                bundled = paths.bundle_root / box_firmware.BUNDLED_STOCK.format(version="02.03.01.21")
+                bundled.parent.mkdir(parents=True)
+                bundled.write_bytes(printer.stock)
+                seen = []
+
+                def renamed(kwargs):  # the Box's new name appears once the flash is done
+                    Path(before).unlink()
+                    if appears:
+                        Path(after).write_text("")
+
+                printer.on_transfer = renamed
+                start = printer.run
+
+                def run(command, **kwargs):
+                    if command[-2:] == ["start", "klipper.service"]:
+                        seen.append(box_cfg.read_text())
+                    return start(command, **kwargs)
+
+                printer.run = run
+                printer.seams = lambda: harness.seams(printer, resolve_usb=lambda serial: USB["mcu_box1"],
+                                                      usb_state=printer.usb_state)
+                self.assertEqual(self.execute(paths, printer, reporter, "install", by_id=str(by_id)), 0)
+                self.assertEqual(printer.states, printer.original)
+                listed = box_config.monitor().generate([after if appears else before],
+                                                       box_config.monitor().Q2_EXTRAS_TEMPLATE)
+                self.assertEqual(seen, [listed])
+                self.assertEqual(box_config.monitor().load_record(str(paths.printer_data_root)) or {},
+                                 {after: 1} if appears else {})
 
     def test_box_firmware_script_arguments(self):
         self.assertEqual(parse_args(["box-firmware", "install", "--box", "1"]).box, [1])
@@ -662,8 +795,8 @@ class Boards(harness.Host):
 
     Each board is (bootloader, application): bootloader "admitted", "inert" (an admitted build with an inert byte
     changed, which the tool names by the build it matched), or "unknown"; application "stock", "patched",
-    "unknown", or a QIDI version string: the manifest's predecessor image of that version, or an image the manifests
-    don't have ("<version>+modified", or a version without a predecessor).
+    "unknown", or a QIDI version string: the manifest's predecessor or carried image of that version, or an image the
+    manifests don't have ("<version>+modified", or a version without either).
     """
 
     def __init__(self, boards, specs=None):
@@ -684,7 +817,9 @@ class Boards(harness.Host):
     def version(self, name):
         _, app = self.boards[name]
         spec = self.specs.get(self.kind(name)) or image_spec_of(self.kind(name))
-        return spec.get(app + "_version", app.split("+")[0] if app != "unknown" else spec["stock_version"])
+        # A carried image reports its dictionary version, not QIDI's name for it.
+        carried = next((entry["reports"] for entry in spec.get("carried", ()) if entry["version"] == app), None)
+        return carried or spec.get(app + "_version", app.split("+")[0] if app != "unknown" else spec["stock_version"])
 
     def report(self, name):
         boot, app = self.boards[name]
@@ -696,7 +831,8 @@ class Boards(harness.Host):
                 **({"bootloader_build": bootloaders[0]} if boot == "inert" else {}),
                 "supported_bootloader": boot in ("admitted", "inert"),
                 "application_sha256": spec.get(app + "_sha256") or next(
-                    (entry["sha256"] for entry in spec.get("predecessors", ()) if entry["version"] == app), UNKNOWN),
+                    (entry["sha256"] for entry in (*spec.get("predecessors", ()), *spec.get("carried", ()))
+                     if entry["version"] == app), UNKNOWN),
                 # A firmware someone built themselves names the build machine in its version and build strings.
                 "version": self.version(name) if app != "unknown" else "v0.12.0-builder@hostname-secret",
                 "build_versions": "gcc: builder@hostname-secret", "bootloader_page_sha256": [UNKNOWN] * 16,
@@ -984,22 +1120,34 @@ class BoardAdmissionTests(unittest.TestCase):
         self.assertEqual(calls, [("thr", None, smart5_thr["thr"]["patched_sha256"]), ("box", (1,), None)])
         self.assertEqual({status.state for status in delivery.admission.boards}, {board_firmware.CURRENT})
 
-    def test_q2_gets_the_max4_thr_image_and_its_mainboard_and_box_are_left_alone(self):
-        # The Q2's THR runs the Max 4's 02.02.01.08 image. No Valve Oil image is built from its mainboard or its Box
-        # firmware line, so neither is read or flashed.
+    def test_q2_gets_the_max4_thr_image_and_the_box_build_and_its_mainboard_is_left_alone(self):
+        # The Q2's THR runs the Max 4's 02.02.01.08 image, and its Boxes, on the 02.03.01.13 its package carries, get
+        # the same Box build as the other printers. No Valve Oil image is built from its mainboard, so it isn't read.
         max4_thr = BOARD_MANIFESTS["thr"]
-        paths, printer, reporter = self.fixture({"thr": ("admitted", "stock"), "box1": ("unknown", "02.03.01.13")},
+        paths, printer, reporter = self.fixture({"thr": ("admitted", "stock"), "box1": ("admitted", "02.03.01.13")},
                                                 firmware="01.01.03.04", soc_prefix="QD_Q2_SOC_")
         board_printer, admission = self.preflight(paths, printer, reporter)
         self.assertEqual(board_printer.id, "q2")
-        self.assertEqual(([status.board for status in admission.boards], admission.admitted), (["thr"], True))
-        self.assertEqual(printer.snapshots, ["thr"])
+        self.assertEqual(([status.board for status in admission.boards], admission.admitted), (["thr", "box1"], True))
+        self.assertEqual(sorted(printer.snapshots), ["box1", "thr"])
+        box = admission.board("box1")
+        self.assertEqual((box.state, box.application, box.version),
+                         (board_firmware.NEEDS_IMAGE, board_firmware.QIDI_APPLICATION, "KLP_MCU_MKS_V2_1.1.3"))
+        self.assertIsNone(board_firmware.box_note(box, board_printer))
         thr_read = printer.commands["thr"]
         self.assertEqual(thr_read[thr_read.index("--manifest") + 1], "max4-thr-valve-oil-v1.json")
         calls, delivery = self.deliver(paths, printer, reporter, board_printer, admission)
-        self.assertEqual(calls, [("thr", None, max4_thr["thr"]["patched_sha256"])])
-        self.assertEqual([result.board for result in delivery.results], ["thr"])
+        self.assertEqual(calls, [("thr", None, max4_thr["thr"]["patched_sha256"]), ("box", (1,), None)])
+        self.assertEqual([result.board for result in delivery.results], ["thr", "box1"])
+        self.assertEqual({status.state for status in delivery.admission.boards}, {board_firmware.CURRENT})
         self.assertEqual(list(paths.printer_data_root.glob("logs/vo_box_firmware_*")), [])
+        # A Box moved from a Q2 to another printer gets the same build there.
+        paths, printer, reporter = self.fixture({"thr": ("admitted", "stock"), "mcu": ("admitted", "stock"),
+                                                 "box1": ("admitted", "02.03.01.13")})
+        board_printer, admission = self.preflight(paths, printer, reporter)
+        calls, delivery = self.deliver(paths, printer, reporter, board_printer, admission)
+        self.assertEqual([call[0] for call in calls], ["thr", "mcu", "box"])
+        self.assertEqual(delivery.admission.board("box1").state, board_firmware.CURRENT)
 
     @staticmethod
     def unpinned_box_manifests():
@@ -1360,6 +1508,28 @@ class BoardAdmissionTests(unittest.TestCase):
         self.update_check(paths, printer, reporter, enrolled=False)
         self.assertNotIn("box3", {board.id for board in valve_oil_status.load_status(paths).boards})
         self.assertFalse((paths.printer_data_root / "logs/vo_box_firmware_box3.json").exists())
+
+    def test_update_check_flashes_a_q2_box_on_qidis_firmware_and_holds_one_restored_under_its_old_usb_name(self):
+        # A Q2 Box on QIDI's 02.03.01.13 reports KLP_MCU_MKS_V2_1.1.3, which isn't its pinned version: an enrolled
+        # check reads it and flashes it, as for a Box on QIDI's firmware on any printer.
+        names = {product: f"/dev/serial/by-id/usb-Klipper_QIDI_BOX_V2_{product}_Q2B0X-if00" for product in ("1.1.3", "1.2.1")}
+        paths, printer, reporter = self.fixture({"thr": ("admitted", "patched"), "box1": ("admitted", "02.03.01.13")},
+                                                firmware="01.01.03.04", soc_prefix="QD_Q2_SOC_", existing=True)
+        box_cfg = paths.config_root / "box.cfg"
+        box_cfg.write_text(f"[mcu mcu_box1]\nserial: {names['1.1.3']}\n\n")
+        self.seams = lambda printer: harness.seams(printer, resolve_usb=lambda serial: BOARD_USB["box1"])
+        reads = len(printer.snapshots)
+        flashed, pending = self.update_check(paths, printer, reporter, enrolled=True)
+        self.assertEqual((flashed, printer.snapshots[reads:]), ([1], ["box1"]))
+        # Restored with ./box-firmware.sh restore while it ran the Valve Oil build, it was held under that USB name,
+        # and comes back under QIDI's: the check still leaves it on QIDI's firmware.
+        (paths.printer_data_root / box_firmware.HOLD_FILE).write_text(json.dumps({
+            "release": MANIFEST.package.version, "boxes": [{"box": "mcu_box1", "serial": names["1.2.1"]}]}))
+        reads, stops = len(printer.snapshots), printer.stops
+        flashed, pending = self.update_check(paths, printer, reporter, enrolled=True)
+        self.assertEqual((flashed, pending, len(printer.snapshots), printer.stops), ([], {}, reads, stops))
+        self.assertEqual({board.id: board.state for board in valve_oil_status.load_status(paths).boards}["box1"],
+                         board_firmware.HELD)
 
     def test_box_firmware_install_reads_a_box_on_firmware_no_release_knows_and_shows_its_support_issue_everywhere(self):
         paths, printer, reporter = self.fixture({"thr": ("admitted", "patched"), "mcu": ("admitted", "patched"),

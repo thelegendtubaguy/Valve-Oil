@@ -16,7 +16,7 @@ Before writing anything, the installer checks the printer, its firmware (see [Su
 
 A new install needs a printer that works on QIDI's firmware as it is. If Klipper isn't ready, for example stopped with a config error, the installer shows Klipper's error and installs nothing. Fix the error first. See [Klipper is stopped with an error](troubleshooting.md#the-installer-stopped).
 
-The installer then reads the bootloader and firmware of the toolhead board (THR), the mainboard, and each USB QIDI Box, without changing them. Klipper and the touchscreen stop for under a minute while it does. An update reads only the boards that aren't on Valve Oil's firmware yet. A new install on a board this release doesn't support is refused. See [Boards Valve Oil doesn't support yet](#boards-valve-oil-doesnt-support-yet). On the Q2 it reads only the THR: Valve Oil leaves the Q2's mainboard and USB Boxes on QIDI's firmware.
+The installer then reads the bootloader and firmware of the toolhead board (THR), the mainboard, and each USB QIDI Box, without changing them. Klipper and the touchscreen stop for under a minute while it does. An update reads only the boards that aren't on Valve Oil's firmware yet. A new install on a board this release doesn't support is refused. See [Boards Valve Oil doesn't support yet](#boards-valve-oil-doesnt-support-yet). On the Q2 it reads the THR and the USB Boxes, and leaves the Q2's mainboard on QIDI's firmware.
 
 On an older QIDI firmware this release updates from, it updates the QIDI firmware first, without asking, and that update installs Valve Oil itself. On an older one it doesn't update from, it installs nothing and says to update the printer with QIDI's update first. See [QIDI firmware updates](#qidi-firmware-updates).
 

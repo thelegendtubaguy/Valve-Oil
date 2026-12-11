@@ -1016,10 +1016,10 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
             self.assertEqual(klipper_cfg.resolve_unique_option(saved_variables, "Variables", name).value, value)
         self.assertNotIn("vo_box_load_fast_length =", saved_variables)
 
-    def test_saved_variable_repair_on_unlisted_firmware_leaves_an_unmanaged_box_at_qidis_motion(self):
+    def test_saved_variable_repair_on_unlisted_firmware_leaves_a_q2_box_at_qidis_motion(self):
         # The hourly repair also runs after a firmware update to a version this release doesn't list. The Q2, whose
-        # Box no image is pinned for, is told by its SOC file name, or without a readable firmware manifest by the
-        # firmware recorded at install; the other printers get the Max 4's values.
+        # package carries a Box line of its own with its own QIDI Box modules, is told by its SOC file name, or without
+        # a readable firmware manifest by the firmware recorded at install; the other printers get the Max 4's values.
         cases = (
             ('{"SOC": {"file": "QD_Q2_SOC_01.01.04.01_Release_NA", "version": "01.01.04.01"}}', None, None),
             ('{"SOC": {"file": "QD_PLUS5_SOC_01.01.09.99_Release_NA", "version": "01.01.09.99"}}', None, "950"),

@@ -35,6 +35,7 @@ from .box_firmware import (
     discover_boxes,
     flash_box_firmware_after_install,
     held_boxes,
+    is_held,
     usb_path_for_serial,
 )
 from . import progress
@@ -71,7 +72,9 @@ UNADMITTED_STATES = frozenset({UNRECOGNIZED_FIRMWARE, UNRECOGNIZED_BOOTLOADER})
 
 # `application` values: the manifest's "patched", "stock", or "superseded" image; "qidi" for one of the manifest's
 # predecessors, QIDI's image of an earlier board version (by its hash; flashed once the printer runs the target
-# firmware); "unrecognized"; or None when the board was not read.
+# firmware), or for a carried image, QIDI's image a target firmware's package carries in place of the stock image (as
+# the Q2's carries Box 02.03.01.13; flashed on any supported firmware); "unrecognized"; or None when the board was not
+# read.
 QIDI_APPLICATION = "qidi"
 
 # Printer warnings read these from Klipper's log folder; vo_box_firmware_box<N>.json is the Box flow's own.
@@ -275,7 +278,7 @@ def classify(kind: str, report: dict, *, board_manifest: dict, pinned, printer, 
     Admission is by hash only: the bootloader and the application must each be an image the manifest names. What the
     board reports as its version is never evidence, so an image the manifest doesn't name is unrecognized.
     """
-    from scripts.build_box_firmware import PREDECESSOR, board_spec, known_images
+    from scripts.build_box_firmware import CARRIED, PREDECESSOR, board_spec, known_images
 
     spec = board_spec(board_manifest)
     # A bootloader that differs from an admitted build only in the manifest's inert bytes: the transfer tool names the
@@ -283,8 +286,8 @@ def classify(kind: str, report: dict, *, board_manifest: dict, pinned, printer, 
     admitted = _admitted_bootloaders(kind, board_manifest)
     if report.get("bootloader_sha256") not in admitted and report.get("bootloader_build") not in admitted:
         return UNRECOGNIZED_BOOTLOADER, "unrecognized"
-    # A predecessor (QIDI's image of an earlier version, by its exact hash) is QIDI's image too.
-    known = {sha256: QIDI_APPLICATION if entry["identity"] == PREDECESSOR else entry["identity"]
+    # A predecessor (QIDI's image of an earlier version, by its exact hash) and a carried image are QIDI's images too.
+    known = {sha256: QIDI_APPLICATION if entry["identity"] in (PREDECESSOR, CARRIED) else entry["identity"]
              for sha256, entry in known_images(spec).items()}
     application = known.get(report.get("application_sha256"))
     if application is None:
@@ -352,7 +355,7 @@ def read_boards(
             # and is read before anything is done to it.
             statuses[name] = BoardStatus(name, CURRENT, version=version, application=pinned[kind].build,
                                          bootloader_sha256=prior.bootloader_sha256 if prior else None)
-        elif box is not None and (box.name, box.serial) in held:
+        elif box is not None and is_held(box, held):
             statuses[name] = BoardStatus(name, HELD, version=version)
         elif automatic and prior is not None and prior.state in UNADMITTED_STATES and version in (None, prior.version):
             # Found unadmitted before: check what that read found against this release instead of reading again.
@@ -390,7 +393,7 @@ def read_boards(
                 state, application = classify(kind, report, board_manifest=manifests[kind], pinned=pinned[kind],
                                               printer=printer, firmware=firmware)
                 box = next((box for box in boxes if f"box{box.number}" == name), None)
-                if state == NEEDS_IMAGE and box is not None and (box.name, box.serial) in held:
+                if state == NEEDS_IMAGE and box is not None and is_held(box, held):
                     state = HELD
                 statuses[name] = BoardStatus(
                     name, state, version=report.get("version") or versions[name], application=application,
@@ -736,11 +739,24 @@ def _log_report_name(status: BoardStatus) -> str:
     return LOG_REPORTS.get(status.board) or f"vo_box_firmware_box{status.board[3:]}.json"
 
 
+def _reported_box_version(printer) -> str | None:
+    """What a Box on the image `printer`'s target package carries reports: the image's version, or for a carried image
+    its dictionary version, as the Q2's 02.03.01.13 reports KLP_MCU_MKS_V2_1.1.3."""
+    from scripts.build_box_firmware import carried_images, load_manifest
+
+    try:
+        spec = load_manifest()["box"]
+    except (OSError, ValueError, KeyError):
+        return None
+    return next((entry["reports"] for entry in carried_images(spec, printer.target_firmware.version)), None)
+
+
 def box_note(status: BoardStatus, printer) -> str | None:
     """For a Box this release doesn't admit that reports another version than QIDI's firmware carries, such as the
     board maker's own build on a Box QIDI's update never reached: updating it from the touchscreen may be all it needs."""
     target = printer.target_firmware.board_version("box")
-    if status.kind == "box" and status.state in UNADMITTED_STATES and status.version not in (None, target):
+    if status.kind == "box" and status.state in UNADMITTED_STATES and status.version not in (
+            None, target, _reported_box_version(printer)):
         return (f"QIDI firmware {printer.target_firmware.version} carries Box firmware {target}; update this Box from "
                 "the touchscreen's firmware page.")
     return None
@@ -967,13 +983,16 @@ def waiting_detail(printer) -> str:
 
 def deliverable_now(status: BoardStatus, printer, firmware: str, bundle_root: Path) -> bool:
     """Whether a board that needs its pinned image can get it with QIDI firmware `firmware` installed. A board on QIDI's
-    image of another version gets it only when the manifest knows that image (a predecessor, by its hash) and the
-    printer runs the target firmware."""
-    from scripts.build_box_firmware import board_spec, predecessor_hashes
+    image of another version gets it only when the manifest knows that image: a predecessor, by its hash, once the
+    printer runs the target firmware, or an image a target firmware's package carries (a carried image, such as a Q2
+    Box's 02.03.01.13, also on a Box moved to another printer), as a board on the stock image does."""
+    from scripts.build_box_firmware import board_spec, carried_images, predecessor_hashes
 
+    spec = board_spec(load_board_manifest(bundle_root, status.kind, printer))
     from_predecessor = status.application == QIDI_APPLICATION
-    if from_predecessor and status.application_sha256 not in predecessor_hashes(
-            board_spec(load_board_manifest(bundle_root, status.kind, printer))):
+    if from_predecessor and status.application_sha256 in {entry["sha256"] for entry in carried_images(spec)}:
+        from_predecessor = False
+    elif from_predecessor and status.application_sha256 not in predecessor_hashes(spec):
         return False
     return deliverable_on(printer, status.kind, firmware, bundle_root, from_predecessor=from_predecessor)
 

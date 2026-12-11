@@ -175,6 +175,12 @@ def check_bundle(archive_path: Path, workspace: Path) -> None:
     for relative in ("box-firmware.sh", "scripts/flash_box_firmware.py", "scripts/build_box_firmware.py", "firmware/max4-box-valve-oil-v5.json", "firmware/BOX_FIRMWARE.md"):
         if not (bundle_root / relative).is_file():
             raise SystemExit("bundle is missing Box firmware support: " + relative)
+    # QIDI's Box image the Valve Oil build is made from, for printers whose package carries another one (the Q2's).
+    box = json.loads((bundle_root / "firmware/max4-box-valve-oil-v5.json").read_text(encoding="utf-8"))["box"]
+    box_stock = bundle_root / f"firmware/qidi/box-{box['stock_version']}.bin"
+    if not box_stock.is_file() or hashlib.sha256(box_stock.read_bytes()).hexdigest() != box["stock_sha256"]:
+        raise SystemExit("bundle is missing QIDI's Box firmware the Valve Oil Box build is made from, or it is changed: "
+                         + str(box_stock.relative_to(bundle_root)))
     box_tool_help = run_command([sys.executable, str(bundle_root / "scripts/flash_box_firmware.py"), "--help"], cwd=bundle_root, env=os.environ.copy())
     box_help = run_command([str(bundle_root / "box-firmware.sh"), "--help"], cwd=bundle_root, env=os.environ.copy())
     if box_tool_help.returncode != 0 or box_help.returncode != 0 or "rescue" not in box_help.stdout:

@@ -310,6 +310,8 @@ Observations in this section are for Q2 firmware `01.01.03.02` unless a bullet n
 - **Config-confirmed (Q2 `01.01.03.04` package):** QIDI's Q2 `M603` and `M604`, the touchscreen's unload and load, start with `_CG28`, which QIDI's Q2 macros define as a bare `G28` unless X, Y, and Z are all homed, so after a print it homes Z by probing. With a Box, `M603` sends `E_UNLOAD SLOT=16` and `M604` `E_LOAD SLOT=16`. QIDI's Q2 `CUT_FILAMENT_1` presses the cutter twice and moves no filament, where the Max 4, Plus 5, and Smart 5 cuts include `G1 E-4`. The Q2's `RESUME_PRINT` keeps `zhop`, `etemp`, `efan`, and `echambertemp`, and no `saved_extruder_temp`. Its `[extruder]` has the Plus 5's THR pins and gear ratio.
 - **Static-recovered (Q2 `01.01.03.04` package, file hashes and the compiled modules' function names and string tables, nothing run):** `multi_color_controller.so` is the Max 4 `01.01.07.02` and Plus 5 `01.01.02.02` build (`f87e3141…`), and only `box_extras.so` (`9246a7cd…`) and `box_stepper.so` (`a4605558…`) of the Box modules differ from those builds. Against the Max 4 `01.01.07.02` `box_stepper.so`, the Q2's names no `sync_unbind_extruder`, `do_home_double_steps`, `do_home_three_steps`, `do_move_double_steps`, `do_move_triple_steps`, `init_slot_sync`, or `get_stepper_enable_pin`, adds `do_extt` and `init_buffer_state`, and its strings name no `box_autofeed`. No Q2 module's strings name `E_UNLOAD` or `E_LOAD`. The controller's strings name `saved_extruder_temp`; whether its unload reads it with a default is **unresolved**. QIDI's Q2 Klipper `virtual_sdcard.py`, `exclude_object.py`, `gcode_move.py`, `toolhead.py`, `extruder.py`, `heaters.py`, and `corexy.py` are the Plus 5 `01.01.02.02` files.
 
+- **Static-recovered (Q2 `01.01.03.04` package, the compiled modules' string tables, nothing run):** of the Q2's Klipper modules, only `box_autofeed.so` (the `mcb_*` set) and `buttons_irq.py` (`irq_button_query`) name a Box command `02.03.01.13` lacks (see `qidi-box/mcu-firmware.md`). The Q2's `box.cfg` has no `[box_autofeed]` section, so Klipper never configures auto-feed on its Boxes. The `[box_config]` pins in the Q2's `box.cfg` are the Max 4's line for line. The Q2 `qidiclient` (`17f28862…`) names `usb-Klipper_`, `02.03`, `QIDI_BOX_V`, and `/dev/serial/by-id/usb-Klipper_QIDI_BOX_*`, so it finds a Box under either image's USB name.
+
 ### Host
 
 - **Runtime-confirmed:** `/dev/fb0` is 480×272, and the host has 4 CPU cores.
@@ -341,6 +343,7 @@ Observations in this section are for Q2 firmware `01.01.03.02` unless a bullet n
 - **Runtime-confirmed:** that Q2's THR bootloader is the `31f8344d…` build, the one `scripts/flash_thr_firmware.py transfer --recover-to-stock` supports.
 - **Runtime-confirmed (2026-11-19, same Q2):** `scripts/flash_thr_firmware.py`, run as `qidi`, wrote Valve Oil's `02.02.01.08-valve-oil.1` image (`b6e39b1d…`) and read it back exact; the bootloader was unchanged, and the accelerometer rate read 1601.0 Hz in place of 388.0.
 - **Runtime-confirmed (2026-12-09, same Q2):** uninstall put QIDI's stock THR image back, and a reinstall wrote `02.02.01.08-valve-oil.1` again and read it back.
+- **Runtime-confirmed (2026-12-07, a Q2 on `01.01.03.04`):** its USB Box ran QIDI's `02.03.01.13` image behind bootloader `64962da8…`, and its mainboard `02.01.01.09` behind `d180a22c…`, the Max 4's builds (see `qidi-box/mcu-firmware.md`).
 
 ### Motion
 
@@ -366,7 +369,7 @@ Observations in this section are for Q2 firmware `01.01.03.02` unless a bullet n
 ### Unresolved
 
 - Valve Oil installed on a Q2: print start through Valve Oil's QIDI Studio pack, and automatic updates.
-- On a Q2: Valve Oil's cold unloads and ejects with a USB Box and without one, a stopped unload on a `box_stepper.so` without `sync_unbind_extruder`, spool turning while the Box heats, whether one press of QIDI's Q2 cut cuts cleanly, and the Box firmware.
+- On a Q2: Valve Oil's cold unloads and ejects with a USB Box and without one, a stopped unload on a `box_stepper.so` without `sync_unbind_extruder`, spool turning while the Box heats, whether one press of QIDI's Q2 cut cuts cleanly, and the Valve Oil Box firmware on a Q2 Box, including whether QIDI's Q2 app raises a Box firmware notice or offers its per-board Box update while a Box runs it.
 - Whether the Q2's Klipper skips an unknown command without a message.
 - Valve Oil's privileged steps through `mks` in a scheduled reboot unit on a Q2, whether `su` writes its prompt to stderr or stdout, and whether `su mks` keeps `LC_ALL`.
 

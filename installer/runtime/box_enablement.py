@@ -214,9 +214,9 @@ BOX_MOTION_SETTINGS = frozenset(BOX_MOTION_DEFAULTS) | {
 
 
 def _box_motion_printer(paths: RuntimePaths) -> str:
-    """The detected printer's id; the Max 4 when it can't be read. A printer whose Box no Valve Oil image is pinned for
-    is still told otherwise (told_printer), on firmware this release doesn't list or without a readable firmware
-    manifest, so its Box keeps QIDI's motion."""
+    """The detected printer's id; the Max 4 when it can't be read. A printer whose package carries a Box line of its
+    own, as the Q2's carries 02.03.01.13 with its own QIDI Box modules, is still told otherwise (told_printer), on
+    firmware this release doesn't list or without a readable firmware manifest, so its Box keeps QIDI's motion."""
     try:
         manifest = load_manifest(paths.installer_root / "package.yaml")
         try:
@@ -225,11 +225,23 @@ def _box_motion_printer(paths: RuntimePaths) -> str:
             printer = None
         if printer is None:
             told = told_printer(paths, manifest)
-            if told is not None and board_manifest_path(paths.bundle_root, told, "box") is None:
+            if told is not None and _own_box_line(paths, told):
                 printer = told
     except Exception:
         return "max4"
     return printer.id if printer is not None and printer.id in BOX_MOTION_DEFAULTS_BY_PRINTER else "max4"
+
+
+def _own_box_line(paths: RuntimePaths, printer) -> bool:
+    """Whether `printer`'s target package carries a Box image other than the one the Valve Oil Box build is made from:
+    none is pinned for its Box, or the Box manifest lists the package's image as carried."""
+    from scripts.build_box_firmware import board_spec, carried_images
+
+    path = board_manifest_path(paths.bundle_root, printer, "box")
+    if path is None:
+        return True
+    spec = board_spec(json.loads((paths.bundle_root / path).read_text(encoding="utf-8")))
+    return bool(carried_images(spec, printer.target_firmware.version))
 
 
 def maybe_initialize_box_motion(

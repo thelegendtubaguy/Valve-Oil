@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -120,6 +121,7 @@ def main(argv: list[str] | None = None) -> int:
     ui_archive, ui_sha256 = build_valve_oil_ui(manifest, ui_version)
     speedup_wheels = fetch_moonraker_speedups(manifest)
     addon_files = fetch_addon_files(manifest)
+    box_stock_name, box_stock = fetch_box_stock_image(manifest)
 
     output_dir = Path(args.output_dir).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -161,6 +163,8 @@ def main(argv: list[str] | None = None) -> int:
         destination = bundle_root / "installer" / artifact.archive
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(cached, destination)
+    (bundle_root / box_stock_name).parent.mkdir(parents=True, exist_ok=True)
+    (bundle_root / box_stock_name).write_bytes(box_stock)
 
     (bundle_root / "RELEASE_METADATA.yaml").write_text(
         render_release_metadata(manifest.package.version, args.channel, args.build_id),
@@ -474,6 +478,19 @@ def render_release_metadata(package_version: str, channel: str, build_id: str | 
         lines.append(f"build_id: \"{build_id}\"")
     return "\n".join(lines) + "\n"
 
+
+
+def fetch_box_stock_image(manifest) -> tuple[str, bytes]:
+    """QIDI's Box image the Valve Oil Box build is made from, and its path in the bundle. A printer whose package
+    carries another Box image, as the Q2's carries 02.03.01.13, has no copy of it to make the build from. It is read
+    from the restore set that pins it (scripts/usb_drive_image.py) and must match the Box manifest's size and hash."""
+    from installer.runtime.box_firmware import BUNDLED_STOCK, MANIFEST
+
+    box = json.loads((REPO_ROOT / MANIFEST).read_text(encoding="utf-8"))["box"]
+    data = usb_drive_image.fetch_restore_image(manifest, box["stock_sha256"], DOWNLOAD_CACHE)
+    if len(data) != box["size"] or hashlib.sha256(data).hexdigest() != box["stock_sha256"]:
+        raise ValueError(f"QIDI's Box image {box['stock_version']} doesn't match {MANIFEST}")
+    return BUNDLED_STOCK.format(version=box["stock_version"]), data
 
 
 def write_sha256(path: Path) -> None:
