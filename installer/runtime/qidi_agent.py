@@ -4,7 +4,8 @@ drive mounter, their units and udev rules.
 Valve Oil's patch of the reviewed touchscreen app builds (qidiclient_firmware_popup.py) switches those duties off in
 the app. vo-qidi-agent.service does them instead, running `vo-services qidi-agent` (vo_services.py): the Moonraker
 agent QIDI's components call, the print state power-loss resume reads, resuming after the Klipper errors the app
-resumed from, box_count, the error list, the file and filament lists, and LAN discovery, and also the camera's full
+resumed from, box_count, the error list, the file and filament lists, .3mf files' plate thumbnails under
+gcodes/.thumbs, and LAN discovery, and also the camera's full
 capture for timelapse frames (camera.py). The app's QIDI cloud work, P2P remote access, and AI pause are patched out
 and done by nothing. Releases before the agent moved into vo-services ran it from /usr/local/lib/vo_qidi_agent.py with
 its helpers beside it (AGENT_PYTHON), which install and update remove.
@@ -84,6 +85,11 @@ AGENT_PYTHON_OPERATIONS = tuple(payload.operation for payload in (*AGENT_HELPERS
 # The service is a Moonraker client like the app it stands in for, so it runs as qidi, off Klipper's CPUs, and below the
 # print-critical services. Neither unit sets MemoryMax=, because the printers' kernels have no memory cgroup controller
 # to enforce it. The program holds its own memory down, and scripts/measure_vo_services.sh measures the budget.
+# The agent writes .3mf files' plate thumbnails under gcodes/.thumbs, which QIDI's app, running as root, made root's.
+# Before each start, root gives that tree to qidi, without following links; a missing folder is no failure, and the
+# agent makes it. QIDI's app can still write in it, and uninstall leaves it qidi's, as Moonraker needs it for G-code
+# thumbnails too.
+THUMBNAILS = "/home/qidi/printer_data/gcodes/.thumbs"
 UNIT_CONTENT = UNIT_MARKER + f"""\
 # Does what QIDI's touchscreen app did besides drawing the screen. Installed by Valve Oil.
 [Unit]
@@ -94,6 +100,7 @@ ConditionPathExists={vo_services.PROGRAM_FILE}
 [Service]
 Type=simple
 User=qidi
+ExecStartPre=-+/bin/chown -R -h qidi: {THUMBNAILS}
 ExecStart={vo_services.command("qidi-agent")}
 Restart=always
 RestartSec=5

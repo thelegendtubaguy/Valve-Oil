@@ -44,13 +44,15 @@ LINK_STATS = tuple("mcu mcu_box1.last_stats." + field for field in (
     "upcoming_bytes", "rto", "srtt", "rttvar", "mcu_awake", "freq", "adj"))
 
 # The Q2's touchscreen app build: QIDI's SHA-256, size, site count, the agent and box_count sites, the Box detector and
-# MCU_ID.cfg sites, and the patched and blocked forms, then the earlier ones that left the Box detector and MCU_ID.cfg
-# to the app.
+# MCU_ID.cfg sites, and the patched and blocked forms, then the earlier ones: those that left the .3mf thumbnails to the
+# app, and those that also left it the Box detector and MCU_ID.cfg.
 Q2_APPS = (
-    ("17f28862359a06855fee1f3e542b335663e162d799153f9086f4c1cc366582d0", 91630936, 45, 0x5563048, 0x25FE90,
-     (0x267310, 0x2604B0), ("dc787fa9790b87f188b4b8b099f63cb4c1767e2e52ac41e81f00557333585f10",
-                            "fad4eebaba89592547018a1a72fa922d5cfbd02ad410a43bed8cf315f9696c6e",
+    ("17f28862359a06855fee1f3e542b335663e162d799153f9086f4c1cc366582d0", 91630936, 47, 0x5563048, 0x25FE90,
+     (0x267310, 0x2604B0), ("b9222c3500f7f38bedc9411164389ff4e8c664c34c955b5610562d61e375ca68",
+                            "254972175dde3fe31d9fb0d27808f72f5f540f293d8c1bb329deb20cf016c37b",
+                            "dc787fa9790b87f188b4b8b099f63cb4c1767e2e52ac41e81f00557333585f10",
                             "26158702b9d0f597bafa5b420f644ff4452841a7283c9205e6878556afe81696",
+                            "fad4eebaba89592547018a1a72fa922d5cfbd02ad410a43bed8cf315f9696c6e",
                             "188bd9aebb92c67968feac5c9fb7c0e90406f932aa7c8d3c35a78cc61c57b912")),
 )
 
