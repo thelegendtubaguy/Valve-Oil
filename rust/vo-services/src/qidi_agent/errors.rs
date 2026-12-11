@@ -501,6 +501,10 @@ fn free_mb(path: &str) -> Option<f64> {
 pub fn usb_check(agent: &Arc<Agent>, inner: &mut Inner) {
     let path = usb_path(agent);
     let is_mounted = mounted(&path);
+    // A drive mounted since the last check gets its .3mf files' thumbnails; the scan at the start covers one already in.
+    if is_mounted && inner.errors.usb_mounted == Some(false) {
+        agent.thumbnails.scan_usb();
+    }
     inner.errors.usb_mounted = Some(is_mounted);
     if !is_mounted {
         inner.errors.remove(agent, USB_LOW);
