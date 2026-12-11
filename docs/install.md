@@ -171,6 +171,7 @@ Valve Oil now:
 - **Keeps `MCU_ID.cfg` naming the mainboard,** and removes `SAVE_CONFIG`'s `printer-*.cfg` backups, at startup and when the mainboard connects, as the app did.
 - **Saves the number of USB Boxes** for QIDI's Box macros.
 - **Answers what QIDI's software asks the app for** through Moonraker: the print files, the official filament list, and the app's list of errors.
+- **Writes the thumbnails of `.gcode.3mf` prints** that Fluidd, Valve Oil UI, and the touchscreen show, and removes them with their file.
 - **Announces the printer on the network,** so QIDI Studio finds it.
 
 The touchscreen app also no longer reports the printer to QIDI's cloud, checks QIDI's servers for firmware updates, starts QIDI's P2P remote access, pauses a print for QIDI's AI detection, or runs `ntpdate`, which isn't installed on the Max 4, Plus 5, and Smart 5. Nothing pauses for AI detection, since Valve Oil [keeps it off](settings.md#qidis-ai-detection).

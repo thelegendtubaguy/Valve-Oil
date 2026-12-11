@@ -9,6 +9,8 @@
 //! - saving box_count;
 //! - the error list ([`errors`]), the print file list and statistics and the official filament list ([`files`]), and
 //!   LAN discovery ([`lan`]);
+//! - the plate thumbnails of .gcode.3mf files under printer_data/gcodes/.thumbs, where QIDI's Moonraker names them
+//!   ([`thumbnails`]);
 //! - and, not one of the app's duties, keeping the camera capturing every frame for a timelapse ([`camera_keeper`]).
 //!
 //! The app's QIDI cloud work, its P2P remote access, and its decryption of the cloud account for QIDI's MQTT component
@@ -27,6 +29,7 @@ mod files;
 mod lan;
 mod print_state;
 mod resume;
+mod thumbnails;
 
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard};
@@ -159,6 +162,7 @@ pub struct Agent {
     events: Mutex<mpsc::Sender<(&'static str, Map<String, Value>)>>,
     writes: Writes,
     files: files::Files,
+    thumbnails: thumbnails::Thumbnails,
 }
 
 #[derive(Debug)]
@@ -277,6 +281,7 @@ impl Agent {
             }
             "notify_filelist_changed" => {
                 self.files.invalidate();
+                self.thumbnails.file_change(params.as_ref());
                 let mut inner = self.lock();
                 errors::file_change(self, &mut inner, params.as_ref());
             }
@@ -512,6 +517,7 @@ pub fn main(args: &[String]) -> u8 {
         events: Mutex::new(events),
         writes: Writes::default(),
         files: files::Files::default(),
+        thumbnails: thumbnails::Thumbnails::default(),
     });
     {
         let agent = Arc::clone(&agent);
@@ -523,6 +529,7 @@ pub fn main(args: &[String]) -> u8 {
     }
     errors::start(&agent);
     lan::start(&agent);
+    thumbnails::start(&agent);
     thread::spawn(move || {
         while !stop.wait(Duration::from_secs(3600)) {}
         std::process::exit(0);

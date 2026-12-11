@@ -180,7 +180,7 @@ fn parse_float(text: &str) -> Option<f64> {
 }
 
 /// Python's int(float(value)), or `default` for what it refuses.
-fn number(value: Option<&str>, default: i64) -> i64 {
+pub(super) fn number(value: Option<&str>, default: i64) -> i64 {
     value
         .and_then(parse_float)
         .filter(|value| value.is_finite())
@@ -284,7 +284,7 @@ fn entry(
 
 /// The ZIP archive a .gcode.3mf file is, read as Python's zipfile reads it: the central directory (with ZIP64), and
 /// stored or deflated members checked against their CRC-32.
-mod zip {
+pub(super) mod zip {
     use super::*;
 
     pub struct Member {
@@ -463,6 +463,11 @@ mod zip {
         }
 
         pub fn read(&mut self, name: &str) -> Result<Vec<u8>, String> {
+            self.read_limited(name, MEMBER_LIMIT)
+        }
+
+        /// The member's content, refused when it holds more than `limit` bytes, compressed or inflated.
+        pub fn read_limited(&mut self, name: &str, limit: usize) -> Result<Vec<u8>, String> {
             let member = self
                 .members
                 .iter()
@@ -491,7 +496,7 @@ mod zip {
             if flags & 1 != 0 {
                 return Err(format!("File '{name}' is encrypted"));
             }
-            if compressed as usize > MEMBER_LIMIT || size as usize > MEMBER_LIMIT {
+            if compressed as usize > limit || size as usize > limit {
                 return Err(format!("'{name}' is too large to read"));
             }
             let data = read_at(
@@ -501,7 +506,7 @@ mod zip {
             )?;
             let content = match method {
                 0 => data,
-                8 => miniz_oxide::inflate::decompress_to_vec_with_limit(&data, MEMBER_LIMIT)
+                8 => miniz_oxide::inflate::decompress_to_vec_with_limit(&data, limit)
                     .map_err(|error| format!("Error -3 while decompressing data: {error:?}"))?,
                 other => return Err(format!("compression type {other}")),
             };
@@ -521,7 +526,7 @@ mod zip {
     }
 }
 
-fn xml_children<'a, 'input>(
+pub(super) fn xml_children<'a, 'input>(
     node: roxmltree::Node<'a, 'input>,
     tag: &'static str,
 ) -> impl Iterator<Item = roxmltree::Node<'a, 'input>> + 'a {
@@ -753,7 +758,7 @@ fn extension(name: &str) -> Option<&'static str> {
 }
 
 /// Python's os.walk: folders before what is in them, without following links to folders.
-fn walk(folder: &Path, found: &mut Vec<(String, &'static str)>) {
+pub(super) fn walk(folder: &Path, found: &mut Vec<(String, &'static str)>) {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return;
     };
