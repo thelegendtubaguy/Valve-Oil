@@ -164,7 +164,7 @@ function AutoFan({ obj }: { obj: string }) {
   return (
     <>
       <span className="truncate text-ink-3">{fanLabel(obj)}</span>
-      <span className="num text-right text-ink-3">{typeof rpm === 'number' && rpm > 0 ? t('control.outputs.rpm', { rpm: rpm.toFixed(0) }) : ''}</span>
+      <span className={`num text-right text-ink-3 ${typeof rpm === 'number' ? 'min-w-[8ch]' : ''}`}>{typeof rpm === 'number' && rpm > 0 ? t('control.outputs.rpm', { rpm: rpm.toFixed(0) }) : ''}</span>
       <b className={`num text-right ${speed > 0 ? 'text-accent-ink' : 'text-ink-3'}`}>{speed > 0 ? `${Math.round(speed * 100)}%` : t('common.off')}</b>
     </>
   )
