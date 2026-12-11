@@ -600,6 +600,7 @@ class BoxAdapterV1:
         self.box1base = box1base
         self.target_slot = None
         self.targer_eject_slot = None
+        self.unload_slot = None
 
     def init_steps_method(self, manager):
         manager.method_map.update({"BOX_HEAT": self.extruder_heating, "BOX_CUT": self.cut,
@@ -617,7 +618,12 @@ class BoxAdapterV1:
         filament and the last loaded filament; flows 0 and 4 leave it None. On 01.01.07.02 an EJECT with filament at
         the hub and last_load_slot slot16 still gets flow 0, after `!! Code:QDE_004_021; Message:Unable to recognize
         loaded filament.` through box1base.print_sensor_state_to_log (static-recovered, multi_color_controller.so
-        f87e3141...: the one new call in the function, on that branch)."""
+        f87e3141...: the one new call in the function, on that branch).
+
+        BOX_UNLOAD unloads the slot an UNLOAD names, and last_load_slot in a load or an eject (harness, 2026-12-11,
+        multi_color_controller.so f87e3141..., b7e3bc21... and caee552f..., on the Max 4, Smart 5 and Q2 trees:
+        UNLOAD SLOT=1 with slot3 loaded pulled slot1 back, and SLOT=16 raised "Unknown config object 'box_stepper
+        slot16'" at BoxAdapterV1.unload_filament; a Q2 tester's klippy.log shows that shutdown, 2026-12-11)."""
         vendor = self.vendor
         manager = vendor.controller.task_queue_manager
         manager.clear_flow_parameters()
@@ -632,6 +638,7 @@ class BoxAdapterV1:
             else:
                 flow = 3 if hub else -1
             self.target_slot = None
+            self.unload_slot = slot
         elif action == "EJECT":
             if not hub:
                 flow = 4
@@ -644,6 +651,7 @@ class BoxAdapterV1:
             else:
                 flow = 4 if toolhead else 11
             self.targer_eject_slot = slot
+            self.unload_slot = loaded
         elif slot == EMPTY_SLOT:
             # The external spool's load (harness, 2026-12-09, f87e3141..., b7e3bc21..., and caee552f...): an empty
             # toolhead always gets the external load, whatever the hub and last_load_slot; filament at the toolhead
@@ -654,6 +662,7 @@ class BoxAdapterV1:
             else:
                 flow = 9 if hub else -1
             self.target_slot = EMPTY_SLOT
+            self.unload_slot = loaded
         else:
             if not toolhead:
                 flow = 10 if hub else 1
@@ -662,6 +671,7 @@ class BoxAdapterV1:
             else:
                 flow = 2 if hub else -1
             self.target_slot = slot
+            self.unload_slot = loaded
         if flow not in (0, 4, -1):
             manager.current_flow_temp = UNKNOWN_FILAMENT_TOP
         return flow
@@ -681,7 +691,8 @@ class BoxAdapterV1:
     def unload_filament(self):
         """BOX_UNLOAD: MOVE_TO_TRASH; with the hub clear, True with nothing else; with filament at the hub and
         last_load_slot slot16 or missing, `无法识别到已进料耗材` and False; otherwise M109 to current_flow_temp (or
-        RESUME_PRINT's saved temperature without one) and the unload of the target slot or last_load_slot."""
+        RESUME_PRINT's saved temperature without one) and the unload of the slot flow_decision_func chose: the
+        UNLOAD's own slot, or last_load_slot in a load or an eject."""
         vendor = self.vendor
         vendor.script("MOVE_TO_TRASH")
         if vendor.hub_slot is None:
@@ -694,7 +705,7 @@ class BoxAdapterV1:
         if temperature is None:
             temperature = vendor.printer.lookup_object("gcode_macro RESUME_PRINT").variables["saved_extruder_temp"]
         vendor.script("M109 S%s" % (temperature,))
-        return vendor.stepper(loaded).extruder_unload_single_func()
+        return vendor.stepper(self.unload_slot or loaded).extruder_unload_single_func()
 
     def load_filament(self):
         """BOX_LOAD (harness, 2026-11-23): MOVE_TO_TRASH, then with the hub clear, M109 to current_flow_temp and the

@@ -41,6 +41,18 @@
 # first saves last_load_slot as slot16, the external spool, and QIDI then
 # runs its external-spool unload (heat, cut, pull back).
 #
+# The unload of a slot other than the one loaded: QIDI's Box unload pulls
+# back the slot the command names, not last_load_slot (harness, 2026-12-11,
+# every 01.01.07.x, 01.01.02.x and Q2 build). With slot 3's filament at the
+# toolhead and the hub, UNLOAD_FILAMENT_CONTROL SLOT=16 looked up
+# box_stepper slot16, which no Box has, and shut Klipper down after the cut
+# (Q2 tester, 2026-12-11), and SLOT=1 would have turned slot 1's motor
+# backward with slot 3's filament in the extruder. With filament at the
+# toolhead and the hub and last_load_slot naming a connected Box slot, an
+# unload of any other slot unloads that one and says so. The external
+# spool's eject looks up the same missing stepper whatever the sensors say,
+# so it's refused.
+#
 # Tool changes outside a print: T0-T15 call T_MANAGER, QIDI's print-time tool
 # change, whose flow cuts, unloads, and loads without heating the nozzle.
 # Outside a print, such as from Fluidd's tool buttons, it ran with the nozzle
@@ -1962,6 +1974,18 @@ class BoxFlowRecovery:
         except Exception:
             logging.exception("vo_box_flow_recovery: external spool check "
                               "failed")
+        try:
+            target = self._loaded_target(action, gcmd)
+        except Exception:
+            logging.exception("vo_box_flow_recovery: loaded slot check "
+                              "failed")
+            target = None
+        if target is not None:
+            kind, slot, detail = target
+            if kind == "refuse":
+                self._refuse(action, slot, detail)
+                return None
+            gcmd = self._with_slot(gcmd, slot)
         cold = self._cold_request(action, gcmd)
         try:
             plan = self._plan(action, gcmd)
@@ -2019,6 +2043,51 @@ class BoxFlowRecovery:
             "SAVE_VARIABLE VARIABLE=last_load_slot VALUE='\"%s\"'"
             % EXTERNAL_SLOT)
         gcmd.respond_info(message)
+
+    def _loaded_target(self, action, gcmd):
+        """None to run the command for its own slot, ("refuse", slot,
+        reason), or ("slot", slot, None) to run it for the slot loaded at
+        the toolhead instead."""
+        adapter = getattr(self.controller, "box_adapter", None)
+        if type(adapter).__name__ != "BoxAdapterV1":
+            return None
+        number = gcmd.get_int("SLOT", None)
+        if number is None:
+            return None
+        slot = "slot%d" % number
+        if action == "EJECT" and slot == EXTERNAL_SLOT:
+            return ("refuse", slot,
+                    "the external spool isn't in a Box slot. Unload it "
+                    "instead")
+        tracker = self._tracker()
+        if action != "UNLOAD" or tracker is None:
+            return None
+        if self._task() is not None and not self._flow_paused():
+            return None
+        if tracker.toolhead_filament() is not True \
+                or tracker.hub_occupied() is not True:
+            return None
+        last = tracker.variables().get("last_load_slot", EXTERNAL_SLOT)
+        if not last or last == EXTERNAL_SLOT or last == slot:
+            return None
+        if last not in tracker.slots:
+            return ("refuse", slot,
+                    "QIDI records %s as loaded, which is on no connected "
+                    "Box. Unload it by hand" % slot_label(last))
+        message = ("Box: unloading %s, whose filament is at the "
+                   "toolhead." % slot_label(last))
+        logging.info("vo_box_flow_recovery: %s %s asked for %s",
+                     message, gcmd.get_commandline(), slot_label(slot))
+        gcmd.respond_info(message)
+        return ("slot", last, None)
+
+    def _with_slot(self, gcmd, slot):
+        params = dict(gcmd.get_command_parameters())
+        params["SLOT"] = str(_slot_number(slot))
+        command = gcmd.get_command()
+        line = " ".join([command] + ["%s=%s" % (key, value)
+                                     for key, value in params.items()])
+        return self.gcode.create_gcode_command(command, line, params)
 
     def _cold_request(self, action, gcmd):
         """The cold request: "asked" for COLD=1, "default" for a slot's unload or eject

@@ -923,8 +923,24 @@ With a USB Box attached, when the toolhead filament sensor detects filament, the
 
 #### Scenario: Other states are unchanged
 - **WHEN** the hub sensor detects filament or reports nothing, the toolhead sensor detects nothing, a print is running or paused, a vendor flow is running, or the Box adapter is not the USB adapter
-- **THEN** `last_load_slot` is unchanged and the vendor command runs as before
+- **THEN** `last_load_slot` is unchanged and the vendor command runs as before, except for the loaded Box slot's unload below
 - **AND** the Box cards offer no external spool Unload while a Box is attached
+
+### Requirement: Unload of the Box slot at the toolhead
+With a USB Box attached, when the toolhead and Box hub sensors both detect filament, `last_load_slot` names a Box slot, and no vendor Box flow is running, Valve Oil's configuration SHALL make `UNLOAD_FILAMENT_CONTROL` of any other slot, the external spool's slot 16 included, unload the `last_load_slot` slot instead and say so on the console. `EJECT_FILAMENT_CONTROL SLOT=16` SHALL be refused. Neither SHALL shut Klipper down.
+
+#### Scenario: Unloading the external spool's or another slot while a Box slot is loaded
+- **WHEN** `UNLOAD_FILAMENT_CONTROL SLOT=16`, as from QIDI's touchscreen, or of another Box slot runs in that state
+- **THEN** the loaded Box slot is unloaded as its own unload would be, cold between prints, and the console names that slot
+- **AND** no other slot's motor turns
+
+#### Scenario: The loaded slot is on no connected Box
+- **WHEN** `last_load_slot` names a slot no connected Box has
+- **THEN** nothing moves and the console says to unload the filament by hand
+
+#### Scenario: Ejecting the external spool
+- **WHEN** `EJECT_FILAMENT_CONTROL SLOT=16` runs
+- **THEN** nothing moves, heats, or cuts, and the console says the external spool isn't in a Box slot and to unload it instead
 
 ### Requirement: External spool load with a QIDI Box attached
 With a USB Box attached, `LOAD_FILAMENT_CONTROL SLOT=16` into an empty toolhead SHALL run the vendor's external-spool load. When `last_load_slot` names a Box slot while the toolhead and hub sensors read clear, outside a print and a running vendor flow, Valve Oil's configuration SHALL first save it as `slot16`. VO UI, the VO screen, and Fluidd SHALL offer the external spool's Load in that sensor state while no print is running or paused, with Use QIDI Box on or off.
