@@ -28,7 +28,7 @@ The maintainer's standing decisions. A change that breaks one says why, and the 
 - Valve Oil UI and the VO screen do the same thing for the same action, with the same states and wording. A change to one changes the other.
 - Show only the actions that apply now. Hide one that can't apply rather than showing it disabled.
 - Settings rows, dialogs, and forms get a bare label. A line under one is there only when it changes what the operator does.
-- Only prints sliced with Valve Oil's G-code (`orcaslicer_gcode/`, `qidistudio_gcode/`) are supported. Add no guards, wrappers, or tests for QIDI's stock slicer G-code.
+- Prints sliced with QIDI's stock slicer G-code keep working as they do on stock, and a change must not break them. Valve Oil's new features come with its own G-code (`orcaslicer_gcode/`, `qidistudio_gcode/`). Add no wrappers or workarounds to bring them to stock G-code.
 - Defaults are the safe choice, and an install or update puts back what the operator saved.
 
 ## Keep changes small
