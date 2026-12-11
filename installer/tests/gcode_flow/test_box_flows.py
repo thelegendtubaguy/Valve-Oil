@@ -594,6 +594,47 @@ class BoxFlowTests(checks.FlowTestCase):
                 self.assertEqual(printer.status("save_variables")["variables"]["last_load_slot"], EMPTY_SLOT)
                 self.assertFalse(printer.status("filament_switch_sensor filament_switch_sensor")["filament_detected"])
 
+    def test_an_unload_of_another_slot_unloads_the_loaded_box_slot(self):
+        """QIDI's Box unload pulls back the slot the command names, not the one loaded: with a Box slot's filament at
+        the toolhead and the hub, UNLOAD_FILAMENT_CONTROL SLOT=16 looked up a Box stepper for the external spool and
+        shut Klipper down after the cut (Q2 tester's klippy.log, 2026-12-11), and another Box slot's number turned
+        that slot's motor backward. The unload is the loaded slot's, cold, and says so."""
+        box = dict(boxes=1, enable_box=1, tools={0: "slot0", 1: "slot1"}, loaded_slot="slot0", current_tool=0)
+        for printer_id in PRINTERS:
+            for slot in (16, 1):
+                with self.subTest(printer=printer_id, slot=slot):
+                    printer = self.printer(printer_id, BoxSetup(**box), at=(150., 150., 100.), homed=False)
+                    unloaded = []
+                    for name, stepper in printer.vendor.steppers.items():
+                        def unload(name=name, original=stepper.extruder_unload_single_func):
+                            unloaded.append(name)
+                            return original()
+                        stepper.extruder_unload_single_func = unload
+                    printer.command("UNLOAD_FILAMENT_CONTROL SLOT=%d" % slot)
+                    checks.assert_no_errors(self, printer)
+                    self.assertEqual(unloaded, ["slot0"])
+                    self.assertIn("// Box: unloading 1A, whose filament is at the toolhead.", printer.responses.lines)
+                    self.assertEqual([t for t in printer.toolhead.extruder.heater.targets if t > 0], [])
+                    self.assertEqual(checks.cuts(printer), 1)
+                    self.assertEqual(printer.variables()["last_load_slot"], EMPTY_SLOT)
+                    self.assertFalse(
+                        printer.status("filament_switch_sensor filament_switch_sensor")["filament_detected"])
+                    self.assert_parked_off(printer)
+
+    def test_the_external_spools_eject_is_refused(self):
+        """QIDI's eject of slot 16 looks up a Box stepper for the external spool in every sensor state, an internal
+        error that shuts Klipper down (harness, 2026-12-11). It's refused before anything moves, heats, or cuts."""
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = self.printer(printer_id, BoxSetup(**LOADED))
+                printer.command("EJECT_FILAMENT_CONTROL SLOT=16")
+                checks.assert_no_errors(self, printer)
+                self.assertIn("// Box eject of the external spool not run: the external spool isn't in a Box slot. "
+                              "Unload it instead.", printer.responses.lines)
+                self.assertEqual(printer.toolhead.moves, [])
+                self.assertEqual(checks.cuts(printer), 0)
+                self.assertEqual(printer.variables()["last_load_slot"], "slot0")
+
 
 if __name__ == "__main__":
     unittest.main()
