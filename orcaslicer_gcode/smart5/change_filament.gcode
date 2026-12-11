@@ -17,9 +17,9 @@ M400
 OPTIMIZED_CUT_FILAMENT
 OPTIMIZED_MOVE_TO_TRASH
 M106 P2 S0
-M106 S0
 UNLOAD_T[current_extruder]
 T[next_extruder]
+M106 S0
 {if nozzle_temperature_range_high[current_extruder] >= nozzle_temperature_range_high[next_extruder]}
 M104 S{nozzle_temperature_range_high[current_extruder]}
 M109.0 S{(nozzle_temperature_range_high[current_extruder])-25}

@@ -362,7 +362,7 @@
       "must_include_order": [
         "SAVE_GCODE_STATE NAME=vo_chute_approach_state",
         "G90",
-        "M204 S10000",
+        "_VO_CHUTE_MOVES",
         "SET_VELOCITY_LIMIT ACCEL={saved_accel}",
         "RESTORE_GCODE_STATE NAME=vo_chute_approach_state"
       ],

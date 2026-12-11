@@ -5,7 +5,7 @@ What the installer adds to the printer's Klipper config and Klipper. QIDI's own 
 ## Layout
 
 - `macros/`: Valve Oil's macros for every printer, installed as `vo-macros/*.cfg`, which `config/printer.cfg` includes.
-- `printers/<printer>/`: what differs by printer: homing (`homing.cfg`), cutter, wiper, and chute moves (`nozzle_motion.cfg`), and positions and calibration defaults (`printer_profile.cfg`, `_vo_printer`). Every printer has the same macro names; the installer layers the detected printer's folder onto `macros/`.
+- `printers/<printer>/`: what differs by printer: homing (`homing.cfg`), wiper, scrape, and chute drop moves (`nozzle_motion.cfg`), and positions, including the cutter's and the chute's, and calibration defaults (`printer_profile.cfg`, `_vo_printer`). The cut and the move to the chute are the same on every printer (`macros/cold_cut.cfg`, `macros/motion.cfg`). Every printer has the same macro names; the installer layers the detected printer's folder onto `macros/`.
 - `extras/`: Valve Oil's Klipper modules, installed as `klippy/extras/vo_<name>.py` (see `installer/package.yaml`).
 - `qidi/`: QIDI's Klipper sources Valve Oil patches, with the stock files they replace in `qidi/stock/`.
 

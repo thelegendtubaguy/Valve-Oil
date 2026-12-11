@@ -9,8 +9,9 @@ the operator changed, judged against QIDI's stock config for the firmware being 
 - In a Klipper or Moonraker config file (`.cfg`, `.conf`), a section the operator added comes back whole, and an option
   they added or changed comes back with their value, over QIDI's new default too. `printer.cfg` is merged on its body
   only. Its SAVE_CONFIG block is the saved calibration's, restored next.
-- A value Valve Oil's install sets, a line it adds, and a section it deletes are never the operator's. Neither is an
-  option Klipper's SAVE_CONFIG commented out of the body, nor what QIDI's software rewrites itself.
+- A value Valve Oil's install sets on this printer, a line it adds, and a section it deletes are never the operator's.
+  Neither is an option Klipper's SAVE_CONFIG commented out of the body, nor what QIDI's software rewrites itself. A
+  value Valve Oil sets only on another printer is the operator's, such as a Max 4's top speed set by hand to the Q2's.
 - What isn't carried is named: a section or option the operator removed from QIDI's stock config, a change to a section
   the new firmware's file doesn't have, an edited QIDI file that isn't Klipper or Moonraker config, a file the new
   firmware no longer has, and everything when the bundle has no stock config for the replaced firmware.
@@ -85,16 +86,20 @@ class ValveOilEdits:
         return value in self.values.get((file, section, option), ())
 
 
-def valve_oil_edits(manifest, state_text: bytes | None) -> ValveOilEdits:
-    """Valve Oil's edits from the release's manifest, every firmware's variant, and the replaced install's ledger."""
+def valve_oil_edits(manifest, state_text: bytes | None, printer) -> ValveOilEdits:
+    """Valve Oil's edits on `printer` from the release's manifest, the variant of each of the printer's firmware keys,
+    and the replaced install's ledger. Two printers can share a QIDI version, so variants are matched by the printer's
+    firmware keys (`smart5-01.01.02.01`), never by the bare version."""
     edits = ValveOilEdits()
+    firmware_keys = set(printer.firmware)
 
     def value(file: str, section: str, option: str, desired: str) -> None:
         edits.values.setdefault((_relative(file), section, option.lower()), set()).add(_normalized([desired]))
 
     for patch in manifest.patches.set_options:
         for variant in patch.variants:
-            value(patch.file, patch.section, patch.option, variant.desired)
+            if firmware_keys.intersection(variant.firmwares):
+                value(patch.file, patch.section, patch.option, variant.desired)
     for patch in manifest.patches.delete_sections:
         edits.deleted.add((_relative(patch.file), patch.section))
     for spec in manifest.install.ensure_lines:
@@ -118,9 +123,10 @@ def valve_oil_edits(manifest, state_text: bytes | None) -> ValveOilEdits:
     return edits
 
 
-def carry(*, config_root: Path, printer_data_root: Path, backup_zip: Path, stock_root: Path, manifest,
+def carry(*, config_root: Path, printer_data_root: Path, backup_zip: Path, stock_root: Path, manifest, printer,
           firmware: str) -> Carry:
-    """Put the operator's changes from the backup back into the config QIDI's package installed for `firmware`."""
+    """Put the operator's changes from the backup back into the config QIDI's package installed for `firmware` on
+    `printer`, the manifest's printer being updated."""
     result = Carry()
     snapshot = load_backup_snapshot(backup_zip_path=backup_zip, source_directory=CONFIG)
     replaced = {path[len(CONFIG) + 1:]: data for path, data in snapshot.items()
@@ -129,7 +135,7 @@ def carry(*, config_root: Path, printer_data_root: Path, backup_zip: Path, stock
         result.not_carried.append(f"none of them, since this release has no copy of the replaced firmware's config "
                                   f"to compare them with")
         return result
-    edits = valve_oil_edits(manifest, snapshot_state(snapshot))
+    edits = valve_oil_edits(manifest, snapshot_state(snapshot), printer)
     for relative in sorted(replaced):
         if not _deleted_by_package(relative) or _not_the_operators(relative):
             continue

@@ -630,7 +630,7 @@ Forbidden patterns:
 
 Condition: `fresh Box or external-spool start pre-scrape wipe with the nozzle already in the chute`
 
-Source: `installer/klipper/printers/smart5/nozzle_motion.cfg:97-114`
+Source: `installer/klipper/printers/smart5/nozzle_motion.cfg:49-66`
 
 Direct visible macro calls in branch slice:
 
@@ -668,7 +668,7 @@ Forbidden patterns:
 
 Condition: `Valve Oil cleanup with the nozzle already in the chute`
 
-Source: `installer/klipper/printers/smart5/nozzle_motion.cfg:119-130`
+Source: `installer/klipper/printers/smart5/nozzle_motion.cfg:71-82`
 
 Direct visible macro calls in branch slice:
 
@@ -734,7 +734,7 @@ Forbidden patterns:
 
 Condition: `Valve Oil cleanup sweeping across the chute so wiped waste drops`
 
-Source: `installer/klipper/printers/smart5/nozzle_motion.cfg:135-150`
+Source: `installer/klipper/printers/smart5/nozzle_motion.cfg:87-101`
 
 Direct visible macro calls in branch slice:
 
@@ -771,7 +771,7 @@ Forbidden patterns:
 
 Condition: `fresh Box or external-spool scrape on the strip behind the bed, just above where the probe touches it`
 
-Source: `installer/klipper/printers/smart5/nozzle_motion.cfg:56-92`
+Source: `installer/klipper/printers/smart5/nozzle_motion.cfg:8-44`
 
 Direct visible macro calls in branch slice:
 

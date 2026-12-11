@@ -123,11 +123,13 @@ QIDI sets the Max 4's top speed to 800 mm/s for the toolhead, but on a CoreXY a 
 
 The Max 4's top speed is now 565 mm/s, which keeps every motor at or below 800 mm/s in any direction. Bed mesh, leveling, and Valve Oil's fast travel moves run at 565 mm/s. A slicer or command that asks for more with `SET_VELOCITY_LIMIT VELOCITY=` or `M203` gets 565 mm/s and a console note. The slicer's own speeds, up to 500 mm/s travel in QIDI's Max 4 profile, are unchanged.
 
-The Plus 5's X/Y motors skipped steps at 565 mm/s, so its top speed is 400 mm/s instead of QIDI's 600, and its bed mesh and Z-tilt speeds are raised from 150 to 400.
+The Plus 5's X/Y motors skipped steps at 565 mm/s, so its top speed is 450 mm/s instead of QIDI's 600, and its bed mesh and Z-tilt speeds are raised from 150 to 450.
 
-The Q2 keeps QIDI's top speed, 600 mm/s. Its Z-tilt and bed mesh speeds are raised from 150 and 100 to 500 mm/s. A higher `SET_VELOCITY_LIMIT VELOCITY=` gets 600 mm/s and a console note, and Valve Oil's fast travel moves run at 500 mm/s, the fastest travel in QIDI's Q2 macros.
+The Smart 5's top speed is 350 mm/s instead of QIDI's 400, and its bed mesh speed is raised from 150 to 350.
 
-On the Max 4 and Plus 5, install and update lower any `max_velocity`, bed mesh `speed`, or Z-tilt `speed` in `printer.cfg` above that limit, including ones you set yourself. Lower values are kept, and uninstall puts back the values you had. On the Q2 they lower a bed mesh or Z-tilt `speed` above 500 the same way and leave `max_velocity` alone. On the Max 4, the [X/Y step-loss monitor](tools.md#xy-step-loss-monitor) can tell you if a motor skips anyway.
+The Q2's top speed is 500 mm/s instead of QIDI's 600. Its Z-tilt and bed mesh speeds are raised from 150 and 100 to 500 mm/s. A higher `SET_VELOCITY_LIMIT VELOCITY=` gets 500 mm/s and a console note, and Valve Oil's fast travel moves run at 500 mm/s, the fastest travel in QIDI's Q2 macros.
+
+Install and update lower a `max_velocity` in `printer.cfg` above the printer's top speed, including one you set yourself, and a bed mesh or Z-tilt `speed` above it too. Lower values are kept, and uninstall puts back the values you had. On the Max 4, the [X/Y step-loss monitor](tools.md#xy-step-loss-monitor) can tell you if a motor skips anyway.
 
 ## X/Y homing grinding into the frame
 

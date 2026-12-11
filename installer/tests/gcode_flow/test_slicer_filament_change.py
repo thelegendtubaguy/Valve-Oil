@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import unittest
 from dataclasses import dataclass
+from unittest import mock
 
 from installer.tests.gcode_flow import checks, hardware, slicer
 from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter
@@ -95,6 +96,126 @@ class SlicerFilamentChangeTests(checks.FlowTestCase):
                         self.assertEqual(printer.toolhead.moves[-1].end[:2],
                                          (job.resume_xy[0] + 5, job.resume_xy[1]))
                         self.assertEqual(printer.status("extruder")["target"], filaments[1].temperature)
+
+
+class SameCutOnEveryPrinterTests(checks.FlowTestCase):
+    """Every printer runs one cut and one move to the chute, and only the positions differ. From the bed the toolhead
+    goes diagonally to its cutter at the printer's top speed, presses it once at 83 mm/s, pulls the filament back
+    4 mm at 30 mm/s, and backs out at 83 mm/s. It then goes diagonally to the chute's entrance at the printer's top
+    speed and pushes in at 58 mm/s. The extruder is never released and nothing waits before the press. The Max 4's
+    and Plus 5's cut used to release the extruder and wait before its first move, so the nozzle sat about 1.5 s over
+    the part it had just printed (Plus 5 field report, 2026-12-11)."""
+
+    def run_cut(self, printer_id, start):
+        """Runs `start` on a new printer and returns it with the extruder releases it made."""
+        released = []
+        original = hardware.StepperEnable.cmd_SET_STEPPER_ENABLE
+
+        def release(stepper_enable, gcmd):
+            if gcmd.get("STEPPER") == "extruder" and not gcmd.get_int("ENABLE", 1):
+                released.append(gcmd.get_commandline())
+            return original(stepper_enable, gcmd)
+
+        with mock.patch.object(hardware.StepperEnable, "cmd_SET_STEPPER_ENABLE", release):
+            box = BoxSetup(boxes=1, enable_box=1, tools={0: "slot0", 1: "slot1"}, loaded_slot="slot0",
+                           current_tool=0)
+            printer = FlowPrinter(printer_id, box=box)
+            start(printer)
+        checks.assert_no_errors(self, printer)
+        return printer, released
+
+    def assert_one_cut_at_the_cutter(self, printer, released, from_the_bed=True):
+        data = printer.lookup_object("gcode_macro _vo_printer").variables
+        top_speed = printer.toolhead.max_velocity
+        self.assertEqual(checks.cuts(printer), 1)
+        self.assertEqual(released, [])
+        # Nothing waits between the start of the cut and the press.
+        lines = [c.line for c in printer.trace]
+        press = lines.index(f"G1 X{data['cutter_press_x']} F5000")
+        cut = max(i for i, c in enumerate(printer.trace[:press]) if c.name == "CUT_FILAMENT_1")
+        self.assertEqual([c.line for c in printer.trace[cut:press] if c.name in ("G4", "M400")], [])
+        approach = (float(data["cutter_approach_x"]), float(data["cutter_approach_y"]))
+        diagonal = f"G1 X{data['cutter_approach_x']} Y{data['cutter_approach_y']} F{top_speed * 60}"
+        self.assertEqual(lines[cut:press].count(diagonal), 1)
+        moves = printer.toolhead.moves
+        cutting = [i for i, m in enumerate(moves) if "CUT_FILAMENT_1" in " ".join(m.stack)]
+        xy = [moves[i] for i in cutting if moves[i].start[:2] != moves[i].end[:2]]
+        if from_the_bed:
+            # One diagonal move from over the bed to the cutter, at the printer's top speed.
+            self.assertEqual(xy[0].end[:2], approach)
+            self.assertNotEqual(xy[0].start[0], approach[0])
+            self.assertNotEqual(xy[0].start[1], approach[1])
+            self.assertEqual(xy[0].speed, top_speed)
+        self.assertEqual([(m.end[:2], m.speed) for m in xy[-2:]],
+                         [((float(data["cutter_press_x"]), approach[1]), 5000 / 60),
+                          ((float(data["cutter_exit_x"]), approach[1]), 5000 / 60)])
+        strike = [m for m in moves if any(line.startswith("_VO_CUTTER_STRIKE ") for line in m.stack)]
+        self.assertEqual([(m.extrude, m.speed) for m in strike if m.extrude], [(-4., 30.)])
+        # Back out of the cutter straight after the pull-back, with no dwell or wait between.
+        pull = lines.index("G1 E-4 F1800", press)
+        self.assertEqual([line for line in lines[pull + 1:] if line.split()[0] in ("G4", "M400", "G1")][0],
+                         f"G1 X{float(data['cutter_exit_x']):.3f} F5000.000")
+        return cutting[-1]
+
+    def assert_diagonal_to_the_chute(self, printer, after):
+        """From the move at `after`, one diagonal move to the chute's entrance at the printer's top speed, then the
+        push into the chute at 58 mm/s, and on the Max 4 the slide along it."""
+        data = printer.lookup_object("gcode_macro _vo_printer").variables
+        km = printer.lookup_object("gcode_macro _km_globals").variables
+        entrance = (float(data["chute_entrance_x"]), float(data["chute_entrance_y"]))
+        park = (float(km["park_x"]), float(km["park_y"]))
+        moves = [m for m in printer.toolhead.moves[after + 1:]
+                 if "_VO_CHUTE_MOVES" in " ".join(m.stack) and m.start[:2] != m.end[:2]]
+        expected = [(entrance, printer.toolhead.max_velocity), ((entrance[0], park[1]), 3500 / 60)]
+        if entrance[0] != park[0]:
+            expected.append((park, 3500 / 60))
+        self.assertEqual([(m.end[:2], m.speed) for m in moves[:len(expected)]], expected)
+        self.assertNotEqual(moves[0].start[0], entrance[0])
+        self.assertNotEqual(moves[0].start[1], entrance[1])
+
+    def test_a_slicer_filament_change_cuts_and_goes_to_the_chute_the_same_way_on_every_printer(self):
+        filaments = [slicer.Filament(temperature=220), slicer.Filament(temperature=230, range_high=250)]
+        for printer_id in (*FIRMWARE, "q2"):
+            for slicer_name in slicer.PACKS:
+                with self.subTest(printer=printer_id, slicer=slicer_name):
+                    job = slicer.print_with_change(slicer_name, printer_id, filaments=filaments, current=0,
+                                                   following=1)
+                    printer, released = self.run_cut(printer_id, lambda p: p.start_print(job.text))
+                    self.assertEqual(printer.status("print_stats")["state"], "complete")
+                    last_cut_move = self.assert_one_cut_at_the_cutter(printer, released)
+                    self.assert_diagonal_to_the_chute(printer, last_cut_move)
+
+    def test_a_cut_from_the_console_goes_diagonally_to_the_cutter(self):
+        """From over the bed, and from the cutter's side of the frame, where the cut first moves along X off it."""
+        cutter_side = {"max4": 10., "plus5": 10., "smart5": 180., "q2": 10.}
+        for printer_id in (*FIRMWARE, "q2"):
+            for x in (150., cutter_side[printer_id]):
+                with self.subTest(printer=printer_id, x=x):
+                    def cut(printer, x=x):
+                        printer.idle(at=(x, 150., 20.))
+                        printer.command("VO_CUT_FILAMENT")
+                    printer, released = self.run_cut(printer_id, cut)
+                    self.assert_one_cut_at_the_cutter(printer, released, from_the_bed=x == 150.)
+                    data = printer.lookup_object("gcode_macro _vo_printer").variables
+                    if x != 150.:
+                        first, second = printer.toolhead.moves[:2]
+                        self.assertEqual((first.start[1], first.end[0], first.speed),
+                                         (150., float(data["cutter_clear_x"]), printer.toolhead.max_velocity))
+                        self.assertEqual((second.end[:2], second.speed),
+                                         ((float(data["cutter_approach_x"]), float(data["cutter_approach_y"])),
+                                          printer.toolhead.max_velocity))
+                    checks.assert_rear_moves_around_the_chute(self, printer)
+
+    def test_every_move_to_the_chute_goes_diagonally_to_its_entrance(self):
+        for printer_id in (*FIRMWARE, "q2"):
+            for macro in ("MOVE_TO_TRASH", "_VO_CHUTE_APPROACH"):
+                with self.subTest(printer=printer_id, macro=macro):
+                    printer = FlowPrinter(printer_id, box=BoxSetup())
+                    printer.idle(at=(60., 60., 20.))
+                    printer.command(macro)
+                    checks.assert_no_errors(self, printer)
+                    self.assert_diagonal_to_the_chute(printer, -1)
+                    checks.assert_rear_moves_around_the_chute(self, printer)
 
 
 class HumidBoxFilamentChangeTests(checks.FlowTestCase):

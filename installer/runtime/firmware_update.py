@@ -1567,7 +1567,7 @@ def _carry_config(ctx: _Run, backup: str | None) -> str:
     try:
         kept = config_carry.carry(config_root=ctx.paths.config_root, printer_data_root=ctx.paths.printer_data_root,
                                   backup_zip=Path(backup), stock_root=stock, manifest=ctx.manifest,
-                                  firmware=ctx.target.soc_version)
+                                  printer=ctx.printer, firmware=ctx.target.soc_version)
     except (OSError, ValueError) as exc:
         return (f"Your config changes from before the update could not be put back ({getattr(exc, 'message', exc)}). "
                 f"They're in the config backup {backup}.")

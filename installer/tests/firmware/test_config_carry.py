@@ -22,7 +22,8 @@ from installer.runtime.klipper_cfg import AUTOSAVE_HEADER, option_value
 from installer.runtime.manifest import load_manifest
 from installer.runtime.reporter import PlainReporter
 from installer.runtime.runner import run_install
-from installer.tests.helpers import REPO_ROOT, build_env, moonraker_urlopen, stock_printer_data
+from installer.tests.helpers import (REPO_ROOT, build_env, homing_sync_reset_fixture_bytes, moonraker_urlopen,
+                                     stock_printer_data)
 
 MANIFEST = load_manifest(REPO_ROOT / "installer/package.yaml")
 MAX4 = MANIFEST.printer_for_firmware("01.01.07.01")
@@ -41,7 +42,7 @@ def klipper_read(text: str) -> configparser.RawConfigParser:
     return parser
 
 
-def qidi_package(config: Path, firmware: str) -> None:
+def qidi_package(config: Path, firmware: str, printer=MAX4) -> None:
     """QIDI's preinst and unpack: klipper-macros-qd goes, every other regular file whose name it doesn't keep goes
     (links stay), empty folders go, then the firmware's stock config is unpacked over what's left."""
     shutil.rmtree(config / "klipper-macros-qd", ignore_errors=True)
@@ -52,7 +53,7 @@ def qidi_package(config: Path, firmware: str) -> None:
                 path.unlink()
         if Path(directory) != config and not Path(directory).is_symlink() and not any(Path(directory).iterdir()):
             Path(directory).rmdir()
-    shutil.copytree(stock_config(MAX4, firmware), config, dirs_exist_ok=True, symlinks=True)
+    shutil.copytree(stock_config(printer, firmware), config, dirs_exist_ok=True, symlinks=True)
 
 
 def set_line(path: Path, pattern: str, replacement: str) -> None:
@@ -109,7 +110,7 @@ class CarryTests(unittest.TestCase):
         captured = saved_calibration.capture(self.config)
         qidi_package(self.config, NEW)
         kept = config_carry.carry(config_root=self.config, printer_data_root=self.root, backup_zip=backup,
-                                  stock_root=stock_config(MAX4, OLD), manifest=MANIFEST, firmware=NEW)
+                                  stock_root=stock_config(MAX4, OLD), manifest=MANIFEST, printer=MAX4, firmware=NEW)
         protected = {(patch.section, patch.option.lower()) for patch in MANIFEST.patches.set_options
                      if patch.file == "config/printer.cfg"}
         restored = saved_calibration.restore(self.config, captured, protected=protected, firmware=NEW)
@@ -129,6 +130,7 @@ class CarryTests(unittest.TestCase):
         add_to_body(printer, "[skew_correction]\n\n[input_shaper]\ndamping_ratio_x: 0.07   # measured\n"
                              "damping_ratio_y: 0.065\n\n[gcode_macro MY_PARK]\ngcode:\n  G1 X10 Y10 F6000\n"
                              "  M400\n")
+        # The Q2's Valve Oil top speed, which Valve Oil never sets on a Max 4, so here it is the operator's.
         set_line(printer, r"^max_velocity\s*[:=].*$", "max_velocity: 500")
         set_line(printer, r"^square_corner_velocity.*\n", "")
         with printer.open("a", encoding="utf-8") as handle:
@@ -197,7 +199,8 @@ class CarryTests(unittest.TestCase):
         qidi_package(self.config, NEW)
 
         kept = config_carry.carry(config_root=self.config, printer_data_root=self.root, backup_zip=backup,
-                                  stock_root=self.root / "no-such-snapshot", manifest=MANIFEST, firmware=NEW)
+                                  stock_root=self.root / "no-such-snapshot", manifest=MANIFEST, printer=MAX4,
+                                  firmware=NEW)
 
         self.assertEqual((kept.files, kept.carried), ([], []))
         self.assertEqual(len(kept.not_carried), 1)
@@ -249,3 +252,45 @@ class StockSnapshotTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AnotherPrintersValuesTests(unittest.TestCase):
+    """A value Valve Oil sets only on another printer is the operator's on this one. The Plus 5 and the Smart 5 share
+    QIDI version 01.01.02.01, so the printer's values are found by its firmware keys."""
+
+    def update(self, printer_id, old, new, max_velocity):
+        printer = MANIFEST.printer_for_firmware(old)
+        self.assertEqual(printer.id, printer_id)
+        root = stock_printer_data(MANIFEST, old, homing=homing_sync_reset_fixture_bytes())
+        paths = resolve_runtime_paths(bundle_root=REPO_ROOT, environ=build_env(
+            root, moonraker_url="http://moonraker.invalid/printer/objects/query?print_stats"))
+        config = paths.config_root
+        run_install(paths, MANIFEST, PlainReporter(io.StringIO()),
+                    urlopen=moonraker_urlopen(saved_variables_path=config / "saved_variables.cfg"))
+        set_line(config / "printer.cfg", r"^max_velocity\s*[:=].*$", f"max_velocity: {max_velocity}")
+        backup = create_config_backup(printer_data_root=root, source_directory="config",
+                                      backup_label="vo-before-install-carry-test")
+        qidi_package(config, new, printer)
+        kept = config_carry.carry(config_root=config, printer_data_root=root, backup_zip=backup,
+                                  stock_root=stock_config(printer, old), manifest=MANIFEST, printer=printer,
+                                  firmware=new)
+        return kept, klipper_read((config / "printer.cfg").read_text(encoding="utf-8")).get("printer", "max_velocity")
+
+    def test_a_plus5_top_speed_set_to_the_max4s_is_kept(self):
+        kept, value = self.update("plus5", "01.01.02.01", "01.01.02.02", "565")
+        self.assertEqual(kept.carried, ["printer.cfg [printer] max_velocity"])
+        self.assertEqual(value, "565")
+
+    def test_the_plus5s_own_valve_oil_top_speed_is_not_carried(self):
+        kept, value = self.update("plus5", "01.01.02.01", "01.01.02.02", "450")
+        self.assertEqual(kept.carried, [])
+        self.assertEqual(value, "600")
+
+    def test_printers_sharing_a_qidi_version_keep_their_own_values(self):
+        plus5, smart5 = MANIFEST.printer_for_firmware("01.01.02.01"), MANIFEST.printer_for_firmware("smart5-01.01.02.01")
+        self.assertNotEqual(plus5.id, smart5.id)
+        for printer, own, other in ((plus5, "450", "350"), (smart5, "350", "450")):
+            with self.subTest(printer=printer.id):
+                edits = config_carry.valve_oil_edits(MANIFEST, None, printer)
+                self.assertTrue(edits.sets("printer.cfg", "printer", "max_velocity", own))
+                self.assertFalse(edits.sets("printer.cfg", "printer", "max_velocity", other))

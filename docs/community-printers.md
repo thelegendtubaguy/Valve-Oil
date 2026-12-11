@@ -45,7 +45,7 @@ A printer must meet every requirement below. These printers don't, and can't be 
 
 3. **QIDI's firmware, published and mirrored.** Each QIDI firmware the printer supports must be one QIDI has published, mirrored in a `Qidi-<printer>-Defaults` repository like [Qidi-Max4-Defaults](https://github.com/thelegendtubaguy/Qidi-Max4-Defaults), with its stock configuration recorded under `installer/stock/`. Valve Oil supports the printer on those firmware versions only. On an older one, the installer installs nothing and tells the owner to update the printer with QIDI's own update first.
 
-4. **The printer's own motion and positions.** Homing, cutter, wiper, and waste-chute moves, and the printer's positions and calibration defaults, go in `installer/klipper/printers/<printer>/`, under the same macro names every printer uses. Every change the installer makes to QIDI's files must be checked against that printer's stock files.
+4. **The printer's own motion and positions.** Homing, wiper, and chute drop moves, and the printer's positions, including its cutter's and waste chute's, and calibration defaults, go in `installer/klipper/printers/<printer>/`, under the same macro names every printer uses. Every change the installer makes to QIDI's files must be checked against that printer's stock files.
 
 5. **Slicer start G-code** for OrcaSlicer and QIDI Studio, and the printer's G-code path contracts (print start, end, filament change, homing, and the others) passing `scripts/check_gcode_paths.py`.
 

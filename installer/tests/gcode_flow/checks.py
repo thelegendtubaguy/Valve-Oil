@@ -13,8 +13,6 @@ from installer.tests.printer_geometry import REAR_LIMITS
 UNKNOWN_ON_THE_PRINTER = {
     # Both packs send UNLOAD_T[current_extruder]; 01.01.07.01 has no such command (qidi.py's command list).
     "UNLOAD_T": "the packs' UNLOAD_T[n]",
-    # QIDI's CUT_FILAMENT_1 starts with _CG28, which QIDI never defined (the Max 4 cut macro's comment).
-    "_CG28": "QIDI's cut macro",
     # QIDI's homing calls it on the Plus 5, which has no closed-loop drivers.
     "SET_MOTOR_TEMP_PROTECT": "closed-loop driver setting on a printer without them",
     # Stock PAUSE and RESUME_PRINT send it with the Box enabled; it isn't in the recorded 01.01.07.01 command list.

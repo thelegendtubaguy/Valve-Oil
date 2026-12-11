@@ -645,7 +645,7 @@ Forbidden patterns:
 
 Condition: `fresh Box or external-spool start pre-scrape wipe with the nozzle already at the rear wiper`
 
-Source: `installer/klipper/printers/plus5/nozzle_motion.cfg:87-102`
+Source: `installer/klipper/printers/plus5/nozzle_motion.cfg:35-50`
 
 Direct visible macro calls in branch slice:
 
@@ -686,7 +686,7 @@ Forbidden patterns:
 
 Condition: `Valve Oil cleanup with the nozzle already at the rear wiper`
 
-Source: `installer/klipper/printers/plus5/nozzle_motion.cfg:106-118`
+Source: `installer/klipper/printers/plus5/nozzle_motion.cfg:54-66`
 
 Direct visible macro calls in branch slice:
 
@@ -753,7 +753,7 @@ Forbidden patterns:
 
 Condition: `nozzle at the rear wiper after a Valve Oil wipe`
 
-Source: `installer/klipper/printers/plus5/nozzle_motion.cfg:122-131`
+Source: `installer/klipper/printers/plus5/nozzle_motion.cfg:70-78`
 
 Direct visible macro calls in branch slice:
 
@@ -786,7 +786,7 @@ Forbidden patterns:
 
 Condition: `fresh Box or external-spool rear-bed scrape`
 
-Source: `installer/klipper/printers/plus5/nozzle_motion.cfg:59-83`
+Source: `installer/klipper/printers/plus5/nozzle_motion.cfg:7-31`
 
 Direct visible macro calls in branch slice:
 
