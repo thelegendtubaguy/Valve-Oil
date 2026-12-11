@@ -151,14 +151,15 @@ def runs_target_firmware(paths, board: str, target_firmware: str | None = None) 
 def validate_board_targets(manifest: Manifest, bundle_root: Path) -> None:
     """Each board manifest pins images only for printers' target firmware, each target firmware is pinned by at most
     one manifest per board, the THR is pinned for every printer, and the USB Box for every printer whose package
-    carries the Box image a manifest is built from. A pinned image is built from the board image the target package
-    carries, with the mainboard build only where the package carries closed-loop drivers."""
-    from scripts.build_box_firmware import board_spec, pinned_image
+    carries the Box image a manifest is built from or a carried image the manifest lists for it. A pinned image is
+    built from the board image the target package carries, or the package carries the manifest's carried image for that
+    firmware, with the mainboard build only where the package carries closed-loop drivers."""
+    from scripts.build_box_firmware import board_spec, carried_images, pinned_image
 
     targets = {printer.target_firmware.version: printer for printer in manifest.printers}
     for board, paths in BOARD_MANIFESTS.items():
         pinned_by: dict[str, str] = {}
-        built_from = set()
+        built_from, carried_for = set(), set()
         for path in paths:
             board_manifest = json.loads((bundle_root / path).read_text(encoding="utf-8"))
             pinned = set(board_manifest.get("targets", {}))
@@ -167,6 +168,18 @@ def validate_board_targets(manifest: Manifest, bundle_root: Path) -> None:
                                               f"{', '.join(sorted(targets))}.")
             stock_version = board_spec(board_manifest)["stock_version"]
             built_from.add(stock_version)
+            # A carried image is QIDI's image a pinned firmware's package carries in place of the stock image.
+            for entry in carried_images(board_spec(board_manifest)):
+                for firmware in entry["firmware"]:
+                    if firmware not in pinned:
+                        raise ManifestValidationError(f"{path}: carried image {entry['version']} lists {firmware}, "
+                                                      "which the manifest doesn't pin.")
+                    package = targets[firmware].target_firmware.board_version(board)
+                    if package != entry["version"] or entry["version"] == stock_version:
+                        raise ManifestValidationError(f"{path}: carried image {entry['version']} is not the {board} "
+                                                      f"image {targets[firmware].display_name} firmware {firmware} "
+                                                      f"carries ({package}).")
+                    carried_for.add(firmware)
             for firmware in sorted(pinned):
                 if firmware in pinned_by:
                     raise ManifestValidationError(f"{path} and {pinned_by[firmware]} both pin a {board} image for "
@@ -178,7 +191,7 @@ def validate_board_targets(manifest: Manifest, bundle_root: Path) -> None:
                 except ValueError as exc:
                     raise ManifestValidationError(f"{path}: {exc}") from exc
                 carried = printer.target_firmware.board_version(board)
-                if carried != stock_version:
+                if carried != stock_version and firmware not in carried_for:
                     raise ManifestValidationError(f"{path} is built from {board} {stock_version}, but "
                                                   f"{printer.display_name} firmware {firmware} carries {carried}.")
                 if (board == "mcu" and image["build"] == "patched"
@@ -194,7 +207,8 @@ def validate_board_targets(manifest: Manifest, bundle_root: Path) -> None:
                     raise ManifestValidationError(f"{path}: predecessor {entry['version']} is not {board} firmware "
                                                   "that a package of a firmware this release updates from carries.")
         required = {firmware for firmware, printer in targets.items() if board == "thr"
-                    or board == "box" and printer.target_firmware.board_version(board) in built_from}
+                    or board == "box" and (printer.target_firmware.board_version(board) in built_from
+                                           or firmware in carried_for)}
         if required - set(pinned_by):
             raise ManifestValidationError(f"No {board} image is pinned for "
                                           f"{', '.join(sorted(required - set(pinned_by)))}.")

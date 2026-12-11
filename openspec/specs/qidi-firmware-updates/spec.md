@@ -170,8 +170,8 @@ A firmware update, an install, and an automatic update SHALL bring the THR on ev
 
 #### Scenario: Q2 boards
 - **WHEN** an install runs on a Q2 on its target firmware
-- **THEN** its THR is read and brought to the build made from QIDI's `02.02.01.08` image, the same build as on the Max 4 and Plus 5
-- **AND** its mainboard and its USB Boxes are not read, flashed, or listed among the boards, and keep QIDI's firmware
+- **THEN** its THR is read and brought to the build made from QIDI's `02.02.01.08` image, the same build as on the Max 4 and Plus 5, and each USB Box to the same Box build as on the other printers
+- **AND** its mainboard is not read, flashed, or listed among the boards, and keeps QIDI's firmware
 
 ### Requirement: Board images follow the printer's board manifests
 Each board's image SHALL come from the one board manifest that pins it for the printer's target firmware, so a printer whose THR image differs gets the build made from its own image. A board that no manifest pins for the printer's target firmware SHALL NOT be read or flashed.
@@ -188,8 +188,9 @@ Each board's image SHALL come from the one board manifest that pins it for the p
 
 #### Scenario: Which boards a printer's target firmware pins
 - **WHEN** the release's board manifests are checked against `installer/package.yaml`
-- **THEN** every printer's target firmware has a THR image pinned, and a USB Box image is pinned for every printer whose target package carries the Box firmware a Box manifest is built from
-- **AND** a mainboard image, and any other USB Box image, may be left unpinned, as the Q2's are
+- **THEN** every printer's target firmware has a THR image pinned, and a USB Box image is pinned for every printer whose target package carries the Box firmware a Box manifest is built from or a Box image that manifest lists for that firmware
+- **AND** a Box manifest lists a carried image only for a target firmware whose package carries that image's version, and pins its build for that firmware
+- **AND** a mainboard image may be left unpinned, as the Smart 5's and Q2's are
 
 ### Requirement: New installs require admitted boards
 A new installation SHALL read the THR, the mainboard where the release manages it, and every configured USB Box where the release manages it, without erasing, and SHALL be refused before any change when a bootloader or firmware is not admitted by the release, or when a board can't be read.

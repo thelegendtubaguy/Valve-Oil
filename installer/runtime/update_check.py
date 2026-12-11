@@ -31,7 +31,7 @@ from .board_firmware import (
     load_board_admission,
 )
 from .board_images import load_board_manifest, pinned_board_image
-from .box_firmware import Box, discover_boxes, held_boxes, usb_path_for_serial
+from .box_firmware import Box, discover_boxes, held_boxes, is_held, usb_path_for_serial
 from .errors import InstallerError
 from .firmware import detect_firmware_version_best_effort, detect_supported_firmware
 from .fs_atomic import atomic_delete, atomic_write_text
@@ -168,7 +168,7 @@ def _assess_boards(paths, *, manifest, printer, firmware, urlopen, resolve_usb):
         if version is not None and version == image.version:
             status, need = BoardStatus(name, CURRENT, version=version, application=image.build,
                                        bootloader_sha256=prior.bootloader_sha256 if prior else None), NONE
-        elif box is not None and (box.name, box.serial) in held:
+        elif box is not None and is_held(box, held):
             status, need = BoardStatus(name, HELD, version=version), NONE
         elif prior is not None and prior.state in UNADMITTED_STATES and version in (None, prior.version):
             # Found unadmitted before: what that read found, against this release, without reading it again.

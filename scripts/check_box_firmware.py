@@ -31,6 +31,13 @@ resident bootloader.
 RAM (read with debug_read): stock must re-enter shutdown(), patched must reach
 the shutdown report with the original reason.
 
+--carried-image: QIDI's Box image a printer's package carries in place of the
+stock image (the Q2's 02.03.01.13), which the manifest lists as carried: its
+hash and size match the entry, its data dictionary's version is the entry's
+`reports`, its config and pin and bus enumerations equal the stock image's,
+and every command and response it serves is in the stock image with the same
+format, so Klipper's host code that drives it can drive the Valve Oil build.
+
 Requires firmware/check-requirements.txt. No binaries are shipped; pass your own.
 """
 from __future__ import annotations
@@ -157,6 +164,62 @@ def check_image(stock: bytes, manifest: dict) -> bytes:
             "patched dictionary differs beyond the version, FM17550 commands, and sdio commands")
     print("image: patch, changed regions, instructions, and identify dictionary OK")
     return patched
+
+
+# ---- carried image -------------------------------------------------------------
+
+def image_dictionary(image: bytes) -> dict:
+    """The data dictionary compressed in a Klipper image, found by its zlib stream rather than by an address."""
+    for offset in range(len(image) - 2):
+        if image[offset] != 0x78 or image[offset + 1] not in (0x01, 0x5E, 0x9C, 0xDA):
+            continue
+        try:
+            text = zlib.decompressobj().decompress(image[offset:])
+            dictionary = json.loads(text)
+        except (zlib.error, ValueError):
+            continue
+        if isinstance(dictionary, dict) and {"commands", "responses", "config", "version"} <= set(dictionary):
+            return dictionary
+    raise CheckFailed("no data dictionary in the image")
+
+
+ENUMERATIONS = ("pin", "spi_bus", "i2c_bus", "sdio_bus")
+
+
+def compare_carried(carried: dict, stock: dict, reports: str) -> None:
+    """A carried image's dictionary against the stock image's: what Klipper's host code may send it, the stock image
+    serves the same way."""
+    require(carried["version"] == reports, f"carried image reports {carried['version']}, not {reports}")
+    require(carried["config"] == stock["config"], "carried image's build constants differ from the stock image's")
+    for name in ENUMERATIONS:
+        require(carried.get("enumerations", {}).get(name) == stock.get("enumerations", {}).get(name),
+                f"carried image's {name} enumeration differs from the stock image's")
+    for section in ("commands", "responses"):
+        missing = sorted(set(carried[section]) - set(stock[section]))
+        require(not missing, f"stock image lacks the carried image's {section}: {', '.join(missing)}")
+
+
+def check_carried(carried_image: bytes, stock: bytes, manifest: dict) -> None:
+    entries = manifest["box"].get("carried", ())
+    entry = next((entry for entry in entries if entry["sha256"] == tool.digest(carried_image)), None)
+    require(entry is not None and len(carried_image) == entry["size"], "image is not a carried image of the manifest")
+    require(tool.image_identity(carried_image, manifest) == "carried", "carried image is not admitted as carried")
+    carried, stock_dictionary = image_dictionary(carried_image), image_dictionary(stock)
+    compare_carried(carried, stock_dictionary, entry["reports"])
+    # The comparison fails on a dictionary that differs: another pin, another build constant, a command the stock
+    # image serves another way, or another reported version.
+    changes = (lambda d: d["enumerations"]["pin"].update(PZ9=999), lambda d: d["config"].update(CLOCK_FREQ=1),
+               lambda d: d["commands"].update({"get_uptime oid=%c": 0}), lambda d: d.update(version="02.03.01.21"))
+    for change in changes:
+        altered = json.loads(json.dumps(carried))
+        change(altered)
+        try:
+            compare_carried(altered, stock_dictionary, entry["reports"])
+        except CheckFailed:
+            continue
+        raise CheckFailed("the carried image comparison accepted a dictionary that differs")
+    print(f"carried: {entry['version']} ({entry['reports']}) serves a subset of the stock image's dictionary with its "
+          "build constants and pins OK")
 
 
 # ---- RFID handler emulation ------------------------------------------------
@@ -1222,6 +1285,8 @@ def main() -> int:
     parser.add_argument("--stock-image", type=Path, required=True)
     parser.add_argument("--bootloader-backup", type=Path)
     parser.add_argument("--ram-dump", type=Path, help="64 KiB RAM read from a configured Box; needs --bootloader-backup")
+    parser.add_argument("--carried-image", type=Path, action="append", default=[],
+                        help="QIDI's Box image a printer's package carries (the manifest's carried entries)")
     args = parser.parse_args()
     if args.ram_dump and not args.bootloader_backup:
         parser.error("--ram-dump needs --bootloader-backup")
@@ -1233,6 +1298,8 @@ def main() -> int:
         check_reader_wait(stock, patched)
         check_read_card(stock, patched)
         check_autofeed(stock, patched)
+        for carried in args.carried_image:
+            check_carried(carried.read_bytes(), stock, manifest)
         if args.bootloader_backup:
             boot = args.bootloader_backup.read_bytes()
             require(tool.digest(boot) in BOOTLOADER_HOOKS, "bootloader backup is not an admitted build")

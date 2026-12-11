@@ -6,8 +6,6 @@ The **QIDI Box** card in [this project's Fluidd](fluidd.md) shows every Box's sl
 
 This page covers what Valve Oil changes for the Box.
 
-**On the Q2,** the USB Boxes keep QIDI's firmware. See [Board firmware](firmware.md#qidi-box-firmware).
-
 ## Tool mapping
 
 A normal print end restores the default tool mapping, T0 → 1A, T1 → 1B, and so on. `VO_RESET_TOOL_MAPPINGS` restores it while the printer is idle.
@@ -284,7 +282,7 @@ The filaments taken out are kept in `~/printer_data/.vo_removed_filaments.json` 
 
 ## Spool tags
 
-With the [Valve Oil Box firmware](firmware.md#qidi-box-firmware), which the installer puts on every USB Box except on the Q2, the Box reads **Anycubic**, **Elegoo**, **Bambu Lab**, **Creality**, **TigerTag**, and **OpenTag3D** spool tags as well as QIDI's. They read as QIDI spools do, when you insert filament or with **Read RFID** on the touchscreen. Boxes on QIDI's firmware read only QIDI tags.
+With the [Valve Oil Box firmware](firmware.md#qidi-box-firmware), which the installer puts on every USB Box, the Box reads **Anycubic**, **Elegoo**, **Bambu Lab**, **Creality**, **TigerTag**, and **OpenTag3D** spool tags as well as QIDI's. They read as QIDI spools do, when you insert filament or with **Read RFID** on the touchscreen. Boxes on QIDI's firmware read only QIDI tags.
 
 - A tag sets the slot to that brand's filament in QIDI's list, such as **Anycubic PLA High Speed**, **Elegoo Rapid PLA+**, **Bambu PLA Basic**, or **Creality Hyper PLA**. If the list has no such filament, the slot gets the brand's plain filament of that type, then Generic's, then QIDI's. A two-color Bambu Lab spool sets both colors. TigerTag and OpenTag3D tags name their brand, so a TigerTag spool from Polymaker sets the Polymaker filament. A filament you added yourself with the same name is used instead of this project's.
 - Creality, TigerTag, and OpenTag3D support follows their published formats and hasn't been tried on real spools yet. If one doesn't read, [send a report](#spools-that-dont-read).
@@ -306,7 +304,7 @@ When a Box slot or the external spool holds a filament whose ID isn't in the pri
 
 ### Writing spool tags
 
-With the Valve Oil Box firmware, you can write a filament to a spool's RFID tag, so the Box sets the slot from it like a QIDI spool. Use it for spools with no tag, blank tags you stick on yourself, or an empty QIDI spool's tag. MIFARE Classic 1K, NTAG213, NTAG215, and NTAG216 work. On the Q2, whose Box keeps QIDI's firmware, **Write spool tag** stops with an error saying the Box firmware is needed.
+With the Valve Oil Box firmware, you can write a filament to a spool's RFID tag, so the Box sets the slot from it like a QIDI spool. Use it for spools with no tag, blank tags you stick on yourself, or an empty QIDI spool's tag. MIFARE Classic 1K, NTAG213, NTAG215, and NTAG216 work.
 
 On the Box card in [Valve Oil UI](valve-oil-ui.md), or the QIDI Box card in Fluidd, select the slot and use **Write spool tag** beside the pencil. Pick the filament and up to four colors.
 

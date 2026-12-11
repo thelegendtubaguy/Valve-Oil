@@ -20,11 +20,16 @@ The Box and mainboard transfer tools SHALL refuse serial access unless the opera
 - **THEN** the Box and mainboard transfer tools run only to install the pinned images, and never to restore or rescue
 
 ### Requirement: Transfers admit only known images and bootloaders
-The tools SHALL program only the stock or patched application pinned for that board and the printer's target firmware, only through a bootloader of a validated build, and only with explicit write confirmation, using backups of that board's bootloader and application.
+The tools SHALL program only the stock or patched application pinned for that board and the printer's target firmware, or QIDI's image the Box manifest lists as the one that target firmware's package carries, only through a bootloader of a validated build, and only with explicit write confirmation, using backups of that board's bootloader and application.
 
 #### Scenario: Mainboard images per printer
 - **WHEN** the tools program a mainboard
 - **THEN** this project's mainboard build is offered only on the Max 4, and a Plus 5 mainboard receives only QIDI's stock image
+
+#### Scenario: Box images per printer
+- **WHEN** the Box tool programs a USB Box on a printer whose target firmware's package carries a Box image the manifest lists for it, as the Q2's carries `02.03.01.13`
+- **THEN** it programs only the pinned Valve Oil Box build, QIDI's stock image that build is made from, or that listed image
+- **AND** on a printer whose package carries the stock image the build is made from, the listed image is never programmed
 
 #### Scenario: A transfer is not restarted
 - **WHEN** a transfer's start command or first data packet is not acknowledged
@@ -43,11 +48,16 @@ The tools SHALL program only the stock or patched application pinned for that bo
 - **THEN** the board is admitted, flashed, and rescued as that build, its report names the build it matched, and a bootloader with any other byte changed is not admitted
 
 ### Requirement: Earlier Box and mainboard builds are updated from QIDI's stock image
-A Box or mainboard application that matches an earlier build of this project, or QIDI's image of an earlier board version listed in the manifest as a predecessor by exact size and SHA-256, SHALL be admitted for backups and replaced with the image pinned for the printer's target firmware, made from QIDI's stock application for that board. A predecessor image MUST NOT be programmed.
+A Box or mainboard application that matches an earlier build of this project, QIDI's image of an earlier board version listed in the manifest as a predecessor, or QIDI's image the manifest lists as the one a printer's package carries, each by exact size and SHA-256, SHALL be admitted for backups and replaced with the image pinned for the printer's target firmware, made from QIDI's stock application for that board. A predecessor image MUST NOT be programmed.
 
 #### Scenario: Where the stock application comes from
-- **WHEN** an earlier build or a predecessor is replaced
-- **THEN** the pinned image is made from QIDI's stock application found in that board's firmware backups or the printer's update folder, and rescue restores that stock application
+- **WHEN** an earlier build, a predecessor, or a carried image is replaced
+- **THEN** the pinned image is made from QIDI's stock application found in that board's firmware backups, the printer's update folder, or, for the USB Box, the copy the installer bundle carries, each checked against the manifest's size and SHA-256
+
+#### Scenario: A Q2 Box on QIDI's firmware
+- **WHEN** an install, an update check, or `box-firmware.sh install` finds a Q2's USB Box on QIDI's `02.03.01.13` behind an admitted bootloader
+- **THEN** the Box is backed up and receives the Valve Oil Box build made from QIDI's `02.03.01.21`, verified by readback
+- **AND** `box-firmware.sh restore` and Box rescue on a Q2 program QIDI's `02.03.01.13`, from that Box's backups or the printer's update folder, and with no verified copy of it no service is stopped and no Box is reset
 
 #### Scenario: Predecessors wait for the target firmware
 - **WHEN** a board runs a predecessor and the printer doesn't run the target firmware yet
@@ -96,11 +106,15 @@ When readback finds a Box or mainboard bootloader or application that is not adm
 - **THEN** the admission record, the printer warnings, and the Valve Oil status show that Box as an install would have recorded it: current and no longer waiting, or not admitted with its warning and support issue link
 
 ### Requirement: Unverified flashes block until rescue
-When programming may have begun and readback has not verified the board, the flow SHALL leave Klipper and the touchscreen stopped and keep a pending record that blocks every installer operation except that board's rescue. Rescue SHALL program QIDI's stock application from a verified backup or the printer's update folder through the waiting bootloader and verify it by readback before restoring services and clearing the record.
+When programming may have begun and readback has not verified the board, the flow SHALL leave Klipper and the touchscreen stopped and keep a pending record that blocks every installer operation except that board's rescue. Rescue SHALL program QIDI's application for the printer, the image its QIDI package carries, from a verified backup or the printer's update folder through the waiting bootloader and verify it by readback before restoring services and clearing the record.
 
 #### Scenario: Interrupted mainboard transfer
 - **WHEN** a mainboard transfer fails after the application was erased
 - **THEN** installs, updates, and Box operations refuse to run until `mainboard-firmware.sh rescue` restores and verifies stock firmware
+
+#### Scenario: Interrupted Q2 Box transfer
+- **WHEN** a Q2 Box's transfer fails after its application was erased
+- **THEN** `box-firmware.sh rescue` programs and verifies QIDI's `02.03.01.13`, which the Q2's package carries
 
 ### Requirement: Rescue uses only admitted backups
 Rescue SHALL transfer only with a backup whose bootloader and application are admitted. Without one, it MUST NOT stop services or program the board. If a pending record exists and the board enumerates as its running application, no transfer can have reached it, so rescue SHALL restore the recorded services and clear the record without programming.

@@ -3,7 +3,8 @@
 
 Downloads the release the THR manifest pins, kept between runs in the cache scripts/vo_cache.py names, builds the
 THR package, checks it and its transfer safety, checks the Box and mainboard patches against the stock images the
-release holds, and builds the THR package again to check the build is reproducible. Needs firmware/check-
+release holds, checks each Box image a printer's package carries in place of the stock image (read from that package's
+restore set), and builds the THR package again to check the build is reproducible. Needs firmware/check-
 requirements.txt.
 """
 from __future__ import annotations
@@ -53,6 +54,14 @@ def stock_archive(manifest: dict) -> Path:
     return stock
 
 
+def carried_image(sha256: str) -> bytes:
+    """QIDI's board image a printer's package carries, from the restore set installer/package.yaml pins it in."""
+    from installer.runtime.manifest import load_manifest
+    from scripts.usb_drive_image import fetch_restore_image
+
+    return fetch_restore_image(load_manifest(REPO_ROOT / "installer/package.yaml"), sha256, CACHE)
+
+
 def same_tree(left: Path, right: Path) -> bool:
     compare = filecmp.dircmp(left, right)
     if compare.left_only or compare.right_only or compare.funny_files:
@@ -93,7 +102,11 @@ def main() -> int:
         board_manifest = json.loads((REPO_ROOT / path).read_text())
         image = BUILD / f"stock-{board}.bin"
         image.write_bytes(images[board_manifest[board]["stock_sha256"]])
-        run(f"scripts/check_{board}_firmware.py", "--stock-image", image)
+        carried = []
+        for entry in board_manifest[board].get("carried", ()):
+            carried += ["--carried-image", BUILD / f"carried-{board}-{entry['version']}.bin"]
+            carried[-1].write_bytes(carried_image(entry["sha256"]))
+        run(f"scripts/check_{board}_firmware.py", "--stock-image", image, *carried)
 
     run("scripts/build_thr_firmware.py", "--stock-archive", archive, "--output-dir", REPEAT)
     if not same_tree(PATCHED, REPEAT):

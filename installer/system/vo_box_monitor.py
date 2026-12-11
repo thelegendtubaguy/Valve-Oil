@@ -28,7 +28,8 @@ PRINTER_DATA = "/home/qidi/printer_data"
 SERIAL_BY_ID = "/dev/serial/by-id"
 MOONRAKER = "http://127.0.0.1:7125"
 BOX_CFG = "config/box.cfg"
-# Box serial (its /dev/serial/by-id path) to number, from 1. box.cfg lists the first MAX_BOXES connected.
+# Box serial (its /dev/serial/by-id path) to number, from 1. box.cfg lists the first MAX_BOXES connected. A Box is
+# told by the USB serial number in that path (usb_serial).
 RECORD = ".vo_box_numbers.json"
 # A Box change waiting for the printer to be idle, for Klipper's printer warnings.
 STATE = ".vo_box_monitor.json"
@@ -273,10 +274,29 @@ def connected(by_id=SERIAL_BY_ID):
     return sorted(os.path.join(by_id, name) for name in names if is_box(name))
 
 
+def usb_serial(path):
+    """The USB serial number in a /dev/serial/by-id name, usb-Klipper_<product>_<serial>-if<N>, or None. A Box's
+    product name changes with its firmware (QIDI_BOX_V2_1.1.3 for QIDI's 02.03.01.13, QIDI_BOX_V2_1.2.1 for 02.03.01.21
+    and the Valve Oil build); its serial number doesn't."""
+    name = os.path.basename(path)
+    stem, separator, interface = name.rpartition("-if")
+    if not separator or not interface.isdigit() or "_" not in stem:
+        return None
+    serial = stem.rpartition("_")[2]
+    return serial or None
+
+
 def number_boxes(record, boxes):
-    """The record with every connected Box numbered, and the connected Boxes in number order. A Box keeps its number;
-    a new one takes the lowest number no connected Box has, which a disconnected Box gives up."""
+    """The record with every connected Box numbered, and the connected Boxes in number order. A Box keeps its number,
+    also under a new by-id name with the serial number of a recorded Box that isn't connected, as after a flash; a new
+    one takes the lowest number no connected Box has, which a disconnected Box gives up."""
     numbers = dict(record)
+    for box in sorted(box for box in boxes if box not in numbers):
+        serial = usb_serial(box)
+        earlier = next((other for other in sorted(numbers) if other not in boxes and serial is not None
+                        and usb_serial(other) == serial), None)
+        if earlier is not None:
+            numbers[box] = numbers.pop(earlier)
     used = {numbers[box] for box in boxes if box in numbers}
     for box in sorted(box for box in boxes if box not in numbers):
         number = next(number for number in range(1, len(boxes) + 2) if number not in used)

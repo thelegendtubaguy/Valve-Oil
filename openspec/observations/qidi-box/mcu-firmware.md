@@ -35,6 +35,19 @@ EOF
 
 This dictionary is the authoritative command surface of the box MCU: 92 command message ids, 45 response ids, 1 non-response output id, all build constants, and all `shutdown()` string ids. The remainder of this file is derived from it plus targeted disassembly of the handler bodies it names.
 
+## Q2 image `02.03.01.13`
+
+**Static-recovered** (2026-12-11, QIDI's `QD_Q2_BOX_02.03.01.13_20251127.bin`, 33,776 bytes, SHA-256 `c09aa5e0…`, from the Q2 `01.01.03.02` and `01.01.03.04` packages, compared with `QD_MAX4_BOX_02.03.01.21`; nothing run). The image has the same link base, toolchain, and Klipper lineage. Its compressed data dictionary is at address `0x0800EEFC` and decompresses to JSON whose `version` is `KLP_MCU_MKS_V2_1.1.3`, so Klipper reports that string, not `02.03.01.13`, as the Box's `mcu_version`. The USB product string is `QIDI_BOX_V2_1.1.3`, where `02.03.01.21`'s is `QIDI_BOX_V2_1.2.1`; the manufacturer and VID:PID are the same. Neither image holds a serial-number string, so both build it at run time, which Klipper's STM32 USB code does from the chip's unique ID. The `/dev/serial/by-id` name therefore changes with the image, and its serial part is expected to stay; that is **unresolved** until a Box is flashed between the two.
+
+Against `02.03.01.21`'s dictionary:
+
+- `config` is identical (MCU, `CLOCK_FREQ`, `ADC_MAX`, `PWM_MAX`, `BUS_PINS_*`, `RESERVE_PINS_*`, `INITIAL_PINS`), and so are the `pin`, `spi_bus`, `i2c_bus`, and `sdio_bus` enumerations. Only `static_string_id` numbering differs.
+- All 81 commands and 34 responses of `02.03.01.13` are in `02.03.01.21` under the same format strings, including the same FM17550 set. `02.03.01.21` adds `mcb_config`, `mcb_config_stepper`, `mcb_auto_start`, `mcb_auto_abort`, `mcb_query`, `check_queue_empty`, `get_last_step_clk`, `get_last_step_dir`, `set_last_step_clk`, `set_limit_a`, `stepper_abort`, and `irq_button_query`, with the `MCB_*`, `last_step_clk`, `stepper_queue_empty`, and `STEP-set_last_step` responses and the `Move queue overflow` output.
+
+`scripts/check_box_firmware.py --carried-image` repeats this comparison.
+
+**Runtime-confirmed** (2026-12-07, one Q2 on `01.01.03.04`, read with `scripts/capture_board_firmware.py`): the Box application was the `02.03.01.13` image byte for byte, behind bootloader `64962da8…`, the build Max 4 Boxes run.
+
 ## Build constants
 
 | Constant | Value |

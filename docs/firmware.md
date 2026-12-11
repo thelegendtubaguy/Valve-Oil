@@ -2,13 +2,13 @@
 
 [← Back to the README](../README.md)
 
-Valve Oil puts its own firmware on the printer's boards, with fixes for QIDI's: the toolhead board (THR) on every printer, the mainboard on the Max 4, and each USB QIDI Box on every printer but the Q2. Every install and update, automatic ones included, flashes each board that doesn't have it yet, without asking. A board that already has it is left alone.
+Valve Oil puts its own firmware on the printer's boards, with fixes for QIDI's: the toolhead board (THR) on every printer, the mainboard on the Max 4, and each USB QIDI Box. Every install and update, automatic ones included, flashes each board that doesn't have it yet, without asking. A board that already has it is left alone.
 
 | Board | QIDI Max 4 | QIDI Plus 5 | QIDI Smart 5 | QIDI Q2 |
 |---|---|---|---|---|
 | Toolhead board (THR) | [Valve Oil's](#toolhead-accelerometer-fix), `02.02.01.08-valve-oil.1` | [Valve Oil's](#toolhead-accelerometer-fix), `02.02.01.08-valve-oil.1` | [Valve Oil's](#toolhead-accelerometer-fix), `02.02.01.09-valve-oil.1` | [Valve Oil's](#toolhead-accelerometer-fix), `02.02.01.08-valve-oil.1` |
 | Mainboard | [Valve Oil's](#mainboard-closed-loop-reply-fix), `02.01.01.12-valve-oil.1` | QIDI's, `02.01.01.12` | QIDI's, `02.01.01.110`, [left alone](#mainboard-closed-loop-reply-fix) | QIDI's, `02.01.01.09`, [left alone](#mainboard-closed-loop-reply-fix) |
-| USB QIDI Box | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.5` | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.5` | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.5` | QIDI's (the Q2 package carries `02.03.01.13`), [left alone](#qidi-box-firmware) |
+| USB QIDI Box | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.5` | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.5` | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.5` | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.5` |
 | Closed-loop X/Y motor drivers | [QIDI's, updated with a QIDI firmware update](#closed-loop-motor-drivers) | none | none | none |
 
 The versions are what each board reports in Fluidd and `klippy.log`. Valve Oil's are QIDI's version followed by `-valve-oil.` and a revision number that goes up with each new build.
@@ -82,7 +82,7 @@ cd ~/valve-oil
 
 `install` and `restore` ask you to type `FLASH`. A Box you put back on QIDI's firmware with `restore` stays on it through installs and update checks until you install the next Valve Oil release, or until you run `./box-firmware.sh install` for it.
 
-**On the Q2,** whose QIDI firmware `01.01.03.04` carries Box firmware `02.03.01.13`, from which no Valve Oil build is made, Valve Oil neither reads nor flashes USB Boxes. They keep QIDI's firmware, the install doesn't stop Klipper for them, and `./box-firmware.sh` stops without touching them. Without the Valve Oil Box firmware, a Q2's Box can't [write spool tags](qidi-box.md#writing-spool-tags) or read other brands' tags.
+**On the Q2,** whose QIDI firmware `01.01.03.04` carries QIDI's older Box firmware `02.03.01.13`, the Boxes get the same Valve Oil Box firmware as on the other printers, built from QIDI's newer `02.03.01.21`, which the installer brings along. `./box-firmware.sh restore` puts `02.03.01.13` back. Each Box keeps its number and slots, although its USB name changes with its firmware.
 
 **If a flash fails:** see [Valve Oil QIDI Box firmware](../firmware/BOX_FIRMWARE.md).
 

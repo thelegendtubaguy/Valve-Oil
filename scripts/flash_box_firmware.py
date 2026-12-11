@@ -18,12 +18,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 if __package__:
-    from .build_box_firmware import (PATCH_MANIFEST, PREDECESSOR, known_images, load_manifest, programmable_images,
-                                     terminal_signals_ignored)
+    from .build_box_firmware import (CARRIED, PATCH_MANIFEST, PREDECESSOR, known_images, load_manifest,
+                                     programmable_images, terminal_signals_ignored)
     from .klipper_debug_read import read_bytes
 else:
-    from build_box_firmware import (PATCH_MANIFEST, PREDECESSOR, known_images, load_manifest, programmable_images,
-                                    terminal_signals_ignored)
+    from build_box_firmware import (CARRIED, PATCH_MANIFEST, PREDECESSOR, known_images, load_manifest,
+                                    programmable_images, terminal_signals_ignored)
     from klipper_debug_read import read_bytes
 
 UNSUPPORTED = 3
@@ -419,7 +419,7 @@ def main(argv=None, board: Board = BOX) -> int:
     parser.add_argument("--rescue", action="store_true", help=f"transfer to a {board.label} that is in, or is power-cycled into, its bootloader")
     parser.add_argument("--wait", type=float, default=0.0, help=f"seconds to wait for the {board.label} application or bootloader")
     parser.add_argument("--firmware", help="the printer's target QIDI firmware; transfer then programs only the image "
-                                           "pinned for it or QIDI's stock image")
+                                           "pinned for it, QIDI's stock image, or QIDI's image its package carries")
     args = parser.parse_args(argv)
     try:
         manifest = load_manifest(board.manifest)
@@ -456,7 +456,9 @@ def main(argv=None, board: Board = BOX) -> int:
         if args.image is None or args.backup_dir is None:
             raise ValueError("transfer needs --image and --backup-dir")
         image = args.image.read_bytes()
-        programmable_image(image, manifest)
+        if programmable_image(image, manifest) == CARRIED and args.firmware is None:
+            raise ValueError("QIDI's image a printer's package carries needs --firmware, the printer's target QIDI "
+                             "firmware, and is programmed only where that package carries it")
         if args.firmware is not None and digest(image) not in programmable_images(manifest, args.firmware):
             raise ValueError(f"The image is not pinned for QIDI firmware {args.firmware}")
         boot, _ = load_backup(args.backup_dir, manifest)
