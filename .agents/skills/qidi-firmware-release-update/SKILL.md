@@ -42,7 +42,7 @@ DEFAULTS=../Qidi-Plus5-Defaults    # its mirror checkout
 - Never copy `MCU_ID.cfg`, `box.cfg`, `fluidd.cfg`, or `saved_variables.cfg` into a stock snapshot, and never add unredacted hardware identifiers.
 - Keep Valve Oil's behavior unless the firmware needs a compatibility change or the user approves a behavior change. Keep Valve Oil's homing and speed values unless the user decides otherwise.
 - Patches are scoped by firmware key through their `variants`. Don't add per-printer preflight or patch sets.
-- Valve Oil supports only its own slicer G-code packs. Don't design for or test QIDI's stock slicer G-code.
+- Prints sliced with QIDI's stock slicer G-code must keep working on the new firmware as they do on stock. Valve Oil's new features come only with its own slicer G-code packs, so add no workarounds to bring them to stock G-code.
 - Don't contact, install on, or move a printer unless the user asks.
 
 ## Investigate

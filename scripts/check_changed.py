@@ -40,6 +40,7 @@ class Check:
     name: str
     command: tuple[str, ...]
     paths: tuple[str, ...] = ()  # "dir/" matches everything under it; anything else is an fnmatch pattern
+    ignore: tuple[str, ...] = ()  # patterns, as in paths, for changes under paths this check doesn't read
     always: bool = False
     needs: tuple[str, ...] = ()  # toolchains CI sets up first: node, openspec, firmware, bundle, rust
     cwd: str = "."
@@ -96,7 +97,8 @@ CHECKS = (
                  "LICENSES/vo-services-crates.txt",
                  # Built into the VO screen.
                  "scripts/fonts/Montserrat-VF.ttf", "ui/public/favicon.svg"),
-          needs=("rust",), real_time=True),
+          # Nothing builds or tests rust/'s Markdown, which the docs check covers.
+          ignore=("*.md",), needs=("rust",), real_time=True),
     Check("firmware", (FIRMWARE_PY, "scripts/check_firmware.py"),
           paths=("firmware/", "scripts/build_*_firmware.py", "scripts/check_*_firmware.py",
                  "scripts/flash_*_firmware.py", "scripts/check_thr_flashing.py", "scripts/thr_bootloaders.py",
@@ -144,7 +146,8 @@ def plan(paths: list[str], run_all: bool) -> tuple[dict[str, list[str]], list[st
         if run_all or check.always:
             chosen[check.name] = ["every check" if run_all else "every change"]
     for path in paths:
-        hits = [check for check in CHECKS if any(matches(path, pattern) for pattern in check.paths)]
+        hits = [check for check in CHECKS if any(matches(path, pattern) for pattern in check.paths)
+                and not any(matches(path, pattern) for pattern in check.ignore)]
         for check in hits:
             chosen.setdefault(check.name, []).append(path)
         if not hits and not any(matches(path, pattern) for pattern in UNCHECKED):

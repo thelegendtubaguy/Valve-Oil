@@ -67,6 +67,10 @@ sleeps, `Printer::asleep` keeps only what wakes it, what standby acts on, and wh
 `App::subscription_tick` sends a subscription that adds objects at once, and one that drops some after a second and
 twice, since QIDI's Moonraker builds Klipper's subscription with this connection's previous one still in it.
 
+Text Valve Oil writes comes in English and Russian through `Language::select` (`src/data/i18n.rs`). Russian uses
+the terms in `ui/src/i18n/GLOSSARY.md`, as VO UI does, so "Box" stays "Box". Measure and fit text in the language it
+is drawn in, and add a `-ru` fixture (`"language": "ru"`) for a screen whose labels might not fit in Russian.
+
 Memory has the least room of the budget. A screen drops what it holds when the operator leaves it, and two seconds
 after a screen is left, `panel::memory::trim_program` drops the program's pages the new screen doesn't run, which the
 other services' code and the start-up warm-up would otherwise keep counted. Files drops its pictures and a big
