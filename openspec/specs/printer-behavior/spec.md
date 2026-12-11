@@ -340,10 +340,9 @@ Valve Oil's cut, purge, cooldown, cleaning, calibration, and cancel helpers MUST
 
 #### Scenario: Valve Oil's cut keeps the vendor reliability sequence
 - **WHEN** Valve Oil's filament cut or the stock-named cutter macro used by vendor flows runs
-- **THEN** the extruder stepper is released and allowed to settle before the cutter strike
-- **AND** the cutter approach, strike, and post-cut retraction match the newest supported stock cut sequence
-- **AND** only the stock idle dwell after the toolhead leaves the cutter is omitted
-- **AND** the stock-named cutter macro leaves the same modal state as stock for vendor callers
+- **THEN** the move off the cutter's side, the cutter approach point, how far the press goes, and the exit position are the newest supported stock cut's for that printer
+- **AND** the toolhead reaches the approach point in one diagonal move and presses once, and the stock cut's extruder release, its dwells and held presses, and its idle dwell after the toolhead leaves the cutter are omitted
+- **AND** the stock-named cutter macro homes only X and Y, and only when they need it, sets absolute positioning, and otherwise leaves the same modal state as stock for vendor callers
 
 #### Scenario: Pre-scrape wiping retains the cooldown stages
 - **WHEN** a fresh Box or external-spool start reaches an existing guarded pre-scrape chute wipe
@@ -758,7 +757,7 @@ Valve Oil's configuration SHALL provide a console command that cuts the filament
 
 #### Scenario: A cut with the nozzle cold
 - **WHEN** the printer is idle and the nozzle is below `min_extrude_temp`
-- **THEN** X and Y are homed first if either is not, then the cutter sequence runs, including the 4 mm extruder retract of a printer whose cutter sequence has one
+- **THEN** X and Y are homed first if either is not, then the cutter sequence runs, including its 4 mm extruder retract
 - **AND** the acceleration and G-code state are restored afterwards, also when the cut ends with an error
 - **AND** after the cut, extruder moves below `min_extrude_temp` are refused again
 
@@ -786,7 +785,8 @@ Valve Oil's configuration SHALL run `UNLOAD_FILAMENT_CONTROL` and `EJECT_FILAMEN
 
 #### Scenario: A cold unload or eject
 - **WHEN** a Box slot's unload or eject runs with `COLD=1` or no `COLD`, no print is running or paused, and the nozzle is below `min_extrude_temp`
-- **THEN** the vendor flow parks, cuts, retracts, and unloads or ejects without any `M109`, and finishes with the hotend off and without the vendor's post-heat dwell and wipe
+- **THEN** the vendor flow cuts, retracts, and unloads or ejects without any `M109`, and finishes at the chute with the hotend off and without the vendor's post-heat dwell and wipe
+- **AND** when the flow cuts, the heat step's move to the chute is skipped, so the toolhead goes from the bed drop and any X/Y home straight to the cutter
 - **AND** afterwards extruder moves below `min_extrude_temp` are refused again
 
 #### Scenario: QIDI's touchscreen unload
@@ -796,7 +796,8 @@ Valve Oil's configuration SHALL run `UNLOAD_FILAMENT_CONTROL` and `EJECT_FILAMEN
 
 #### Scenario: A cold external spool unload
 - **WHEN** the external spool's unload runs with `COLD=1` or no `COLD`, and no print is running or paused
-- **THEN** the vendor flow parks, cuts, retracts, and wipes without any `M109`, and finishes with the hotend off
+- **THEN** the vendor flow cuts, retracts, and wipes without any `M109`, and finishes at the chute with the hotend off
+- **AND** the heat step's move to the chute is skipped, so the toolhead goes from the bed drop and any X/Y home straight to the cutter
 
 #### Scenario: Retrying a cold flow
 - **WHEN** a cold flow pauses at a failed step and `FLOW_RETRY` runs
@@ -808,7 +809,7 @@ Valve Oil's configuration SHALL run `UNLOAD_FILAMENT_CONTROL` and `EJECT_FILAMEN
 
 #### Scenario: A heated unload or eject
 - **WHEN** an unload or eject runs with `COLD=0`, during a print, or without `vo_cold_cut`, and gives no `COLD=1`
-- **THEN** the vendor flow runs and heats as the vendor's does
+- **THEN** the vendor flow runs and heats as the vendor's does, moving to the chute before it heats
 
 #### Scenario: Cold during a print
 - **WHEN** `COLD=1` is given while a print is running or paused
@@ -2262,15 +2263,15 @@ On the Plus 5, Valve Oil's macros SHALL use the Plus 5's homing sequence, positi
 
 #### Scenario: Plus 5 cut presses the cutter once
 - **WHEN** the filament is cut on a Plus 5, by QIDI's tool change and unload or by Valve Oil's macros
-- **THEN** the extruder motor is released and the toolhead presses the Plus 5 cutter once at QIDI's Plus 5 cutter speed, with no dwell at the cutter
+- **THEN** the toolhead presses the Plus 5 cutter once at QIDI's Plus 5 cutter speed, 83 mm/s, without QIDI's held presses, as every printer's cut does
 
 #### Scenario: Plus 5 chute approach is fast up to the chute entrance
 - **WHEN** QIDI's or Valve Oil's move to the waste chute runs on a Plus 5
-- **THEN** from the bed the toolhead moves in one travel move straight to the chute entrance at Y 320 at the package's chute travel speed and acceleration, then pushes from Y 320 into the chute
+- **THEN** from the bed the toolhead moves in one diagonal move at the Plus 5's top speed to the chute entrance at X 77 Y 320, then pushes from Y 320 into the chute
 
 #### Scenario: Max 4 chute approach is one straight move to the chute entrance
 - **WHEN** QIDI's or Valve Oil's move to the waste chute runs on a Max 4 from the bed
-- **THEN** the toolhead moves in one travel move straight to the chute entrance at X 116 Y 383 at the package's chute travel speed and acceleration, then goes into the chute as QIDI's Max 4 macros do
+- **THEN** the toolhead moves in one diagonal move at the Max 4's top speed to the chute entrance at X 116 Y 383, then pushes in to Y 403 and slides along the chute to X 135, as QIDI's Max 4 macros do
 
 #### Scenario: Plus 5 mainboard fan runs with the X/Y motors
 - **WHEN** any X, Y, or Z motor is on on a Plus 5
@@ -2280,10 +2281,10 @@ On the Plus 5, Valve Oil's macros SHALL use the Plus 5's homing sequence, positi
 - **WHEN** Klipper starts on a Plus 5 with Valve Oil installed
 - **THEN** both TMC2240 X/Y drivers run with `slope_control` 2, and QIDI's `printer.cfg` driver sections are unchanged
 
-#### Scenario: Plus 5 top speed and probing travel are 400 mm/s
+#### Scenario: Plus 5 top speed and probing travel are 450 mm/s
 - **WHEN** install or update runs on a Plus 5
-- **THEN** `max_velocity` at QIDI's 600, Z tilt `speed` and bed mesh `speed` at QIDI's 150 or this project's earlier 565, and any of them above 400, including an operator's own value, become 400
-- **AND** a different value at or below 400 is left unchanged
+- **THEN** `max_velocity` at QIDI's 600 or this project's earlier 400, Z tilt `speed` and bed mesh `speed` at QIDI's 150 or this project's earlier 565 or 400, and any of them above 450, including an operator's own value, become 450
+- **AND** a different value at or below 450 is left unchanged
 - **AND** uninstall restores QIDI's value where this project set it, and otherwise the value the operator had
 
 #### Scenario: Plus 5 slicer start uses its own prime line
@@ -2356,9 +2357,11 @@ On the Smart 5, Valve Oil's macros SHALL use the Smart 5's homing sequence, posi
 - **WHEN** Valve Oil's print start scrapes the nozzle behind the bed on a Smart 5
 - **THEN** it probes the strip once and scrapes 0.1 mm above the probed height, as QIDI's Smart 5 nozzle clean does
 
-#### Scenario: Smart 5 speed and homing values stay at QIDI's
+#### Scenario: Smart 5 top speed and probing travel are 350 mm/s and homing values stay at QIDI's
 - **WHEN** install or update runs on a Smart 5
-- **THEN** `max_velocity`, bed mesh `speed`, X/Y homing speeds and retract distances, and Z homing retract keep the Smart 5's own values
+- **THEN** `max_velocity` at QIDI's 400 and bed mesh `speed` at QIDI's 150, or either above 350, including an operator's own value, become 350, and a lower one is kept
+- **AND** uninstall puts back the values it changed, while they are still 350
+- **AND** X/Y homing speeds and retract distances, and Z homing retract keep the Smart 5's own values
 
 #### Scenario: Smart 5 slicer start keeps the prime line clear of the cutter
 - **WHEN** a print sliced with the project's Smart 5 OrcaSlicer or QIDI Studio pack starts
@@ -2646,7 +2649,7 @@ Continuing after a runout SHALL keep the print's temperatures. A continue that c
 - **THEN** every loaded Box slot is offered with its filament shown
 
 ### Requirement: Q2 motion follows its own hardware
-On the Q2, Valve Oil's macros SHALL use QIDI's Q2 homing sequence, positions, cutter, wiper, scrape, and waste-chute moves under the same macro names as on the other printers, at QIDI's Q2 speeds and accelerations except in the common moves, which keep their own speeds up to QIDI's fastest Q2 travel speed, and SHALL issue no QIDI closed-loop driver command.
+On the Q2, Valve Oil's macros SHALL use QIDI's Q2 homing sequence, positions, wiper, and scrape moves, and QIDI's Q2 cutter and waste-chute positions, under the same macro names as on the other printers, at QIDI's Q2 speeds and accelerations except in the common moves, which keep their own speeds and accelerations up to the Q2's top speed, QIDI's fastest Q2 travel speed, and SHALL issue no QIDI closed-loop driver command.
 
 #### Scenario: Q2 homing keeps QIDI's sequence without staging moves
 - **WHEN** X or Y homes on a Q2
@@ -2655,9 +2658,9 @@ On the Q2, Valve Oil's macros SHALL use QIDI's Q2 homing sequence, positions, cu
 - **AND** a full home first lowers the bed 5 mm and waits 2 seconds, as QIDI's does
 - **AND** an axis a full home has given a made-up position counts as unhomed until a home finds it, so X alone homes Y first while Y's position is made up, and Z alone is a full home while X's or Y's is, and a lazy home (`G28 O`, as before the cut and the move to the chute, QIDI's names included) homes it again; a lazy home left with Z and one of X and Y is a full home
 
-#### Scenario: Q2 cut keeps QIDI's presses
+#### Scenario: Q2 cut presses at QIDI's cutter position
 - **WHEN** the filament is cut on a Q2, by QIDI's tool change and unload or by Valve Oil's macros
-- **THEN** the toolhead homes only X and Y if they aren't homed, presses the front-left cutter twice with QIDI's 1 second holds, and makes no extruder move
+- **THEN** the toolhead homes only X and Y if they aren't homed, and presses the front-left cutter once to QIDI's X -0.5, without QIDI's second press and 1 second holds, as every printer's cut does
 
 #### Scenario: Q2 touchscreen load leaves Z alone
 - **WHEN** QIDI's touchscreen loads (`M604`) filament on a Q2, with Z not homed after a print
@@ -2685,9 +2688,11 @@ On the Q2, Valve Oil's macros SHALL use QIDI's Q2 homing sequence, positions, cu
 - **WHEN** any X, Y, or Z motor is on on a Q2
 - **THEN** the mainboard fan runs, where QIDI ran it only with the Z motors
 
-#### Scenario: Q2 speed and homing values stay at QIDI's
+#### Scenario: Q2 top speed is QIDI's fastest Q2 travel and homing values stay at QIDI's
 - **WHEN** install or update runs on a Q2
-- **THEN** `max_velocity` stays QIDI's 600 mm/s, and X/Y homing speeds and Z homing retract keep the Q2's own values
+- **THEN** `max_velocity` at QIDI's 600, or any value above 500, including an operator's own value, becomes 500, the fastest X/Y travel in QIDI's Q2 macros, and a lower one is kept
+- **AND** uninstall puts back the value it changed, while it is still 500
+- **AND** X/Y homing speeds and Z homing retract keep the Q2's own values
 
 #### Scenario: Q2 probing travel runs at the measured speed
 - **WHEN** install or update runs on a Q2
@@ -2772,3 +2777,21 @@ A continue without the operator SHALL be tried once per runout. The print SHALL 
 #### Scenario: The picked slot doesn't load
 - **WHEN** the picked slot fails to load
 - **THEN** the print stays paused on the slot it had, with QIDI's reason, and no other slot is tried until the operator picks one
+
+### Requirement: Every printer changes filament the same way up to and through the cut
+Valve Oil's slicer filament change, every cut, by hand, in a filament change, or in a vendor Box flow, and every move to the waste chute SHALL run the same commands on every supported printer. Only the cutter's and the chute's positions SHALL differ by printer. Travel to the cutter and to the chute SHALL run at the printer's top speed, its configured `max_velocity`. The command order is `openspec/contracts/gcode-paths/filament-change.path.json`'s.
+
+#### Scenario: Slicer filament change before the cut
+- **WHEN** a print sliced with any of the project's slicer packs reaches a filament change
+- **THEN** the nozzle rises 3 mm above the highest layer printed, or to the printer's maximum print height where that is lower, retracts the slicer's cut retraction length, or 2 mm with long retractions off, and turns the part fan off after the tool change, the same on every printer
+
+#### Scenario: The cut goes diagonally to the cutter and presses once
+- **WHEN** any cut runs, on any supported printer
+- **THEN** the toolhead moves in one diagonal move at the printer's top speed to the printer's cutter approach point, presses the cutter once along X to the printer's cut position at 83 mm/s, pulls the filament back 4 mm at 30 mm/s, and backs out along X to the printer's exit position at 83 mm/s
+- **AND** the extruder is never released, and no dwell or wait runs from the start of the cut to the press, at the cutter, or between the pull-back and the move back out
+- **AND** from behind the bed the toolhead first leaves straight forward to the bed's rear edge, and from the cutter's side of the frame it first moves along X off it, both at the printer's top speed
+
+#### Scenario: Every move to the chute goes diagonally to its entrance
+- **WHEN** QIDI's or Valve Oil's move to the waste chute runs from the bed, on any supported printer
+- **THEN** the toolhead moves in one diagonal move at the printer's top speed and the package's chute travel acceleration to the printer's chute entrance, then pushes into the chute at 58 mm/s, and where the chute position is to the side of the entrance, as on the Max 4, slides along X to it at 58 mm/s
+- **AND** from behind the bed outside the chute's window the toolhead first leaves straight forward at the printer's top speed, and inside the window it moves straight to the chute position at 58 mm/s

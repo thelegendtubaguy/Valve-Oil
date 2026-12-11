@@ -349,12 +349,12 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         state = load_installed_state(printer_root / "config/vo_state.yaml")
         self.assertEqual(state.runtime_firmware, "smart5-01.01.02.01")
         printer_cfg = (printer_root / "config/printer.cfg").read_text(encoding="utf-8")
-        # Motor-stall homing and the speed limits stay QIDI's until measured on a Smart 5.
+        # Motor-stall homing stays QIDI's until measured on a Smart 5. Its top speed is 350 mm/s, probing travel included.
         for stepper in ("stepper_x", "stepper_y"):
             self.assertEqual(klipper_cfg.resolve_unique_option(printer_cfg, stepper, "homing_speed").value, "50")
             self.assertEqual(klipper_cfg.resolve_unique_option(printer_cfg, stepper, "homing_retract_dist").value, "50.0")
         self.assertEqual(klipper_cfg.resolve_unique_option(printer_cfg, "stepper_z", "homing_retract_dist").value, "10.0")
-        self._assert_speeds(printer_root, max_velocity="400", bed_mesh="150")
+        self._assert_speeds(printer_root, max_velocity="350", bed_mesh="350")
         self.assertEqual(
             klipper_cfg.resolve_unique_option(printer_cfg, "virtual_sdcard", "on_error_gcode").value,
             "VO_CANCEL_PRINT_ON_ERROR",
@@ -367,7 +367,9 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         self.assertIn("SET_SECOND_HOMING ENABLE=1", homing)
         self.assertNotIn("SET_TMC_CURRENT", homing)
         self.assertNotIn("SET_HOMING_MODE", homing)
-        self.assertIn("G1 X175 F5000", (installed / "nozzle_motion.cfg").read_text(encoding="utf-8"))
+        profile = (installed / "printer_profile.cfg").read_text(encoding="utf-8")
+        self.assertIn("variable_cutter_approach_x: 175", profile)
+        self.assertIn("variable_cutter_press_x: 180", profile)
         # No Smart 5 Box load has been traced, so no Box motion default is saved.
         saved_variables = (printer_root / "config/saved_variables.cfg").read_text(encoding="utf-8")
         self.assertNotIn("vo_box_load_fast_length", saved_variables)
@@ -422,12 +424,12 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         self._run_install(paths)
 
         printer_cfg = (printer_root / "config/printer.cfg").read_text(encoding="utf-8")
-        # Sensorless X/Y homing stays single-touch at 55 mm/s. The open-loop X/Y motors top out at 400 mm/s,
+        # Sensorless X/Y homing stays single-touch at 55 mm/s. The open-loop X/Y motors top out at 450 mm/s,
         # probing travel included.
         for stepper in ("stepper_x", "stepper_y"):
             self.assertEqual(klipper_cfg.resolve_unique_option(printer_cfg, stepper, "homing_speed").value, "55")
             self.assertEqual(klipper_cfg.resolve_unique_option(printer_cfg, stepper, "homing_retract_dist").value, "0")
-        self._assert_speeds(printer_root, max_velocity="400", bed_mesh="400", z_tilt="400")
+        self._assert_speeds(printer_root, max_velocity="450", bed_mesh="450", z_tilt="450")
         self.assertEqual(
             klipper_cfg.resolve_unique_option(printer_cfg, "virtual_sdcard", "on_error_gcode").value,
             "VO_CANCEL_PRINT_ON_ERROR",
@@ -611,11 +613,11 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
             # Probing travel at 500 mm/s lost no step on a Q2.
             ("z_tilt_speed", printer_cfg, "z_tilt", "speed"): ("150", "500"),
             ("bed_mesh_speed", printer_cfg, "bed_mesh", "speed"): ("100", "500"),
+            # The top speed is the fastest X/Y travel in QIDI's Q2 macros, 500 mm/s in its PRINT_START.
+            ("printer_max_velocity", printer_cfg, "printer", "max_velocity"): ("600", "500"),
         }
         # Homing and the Z retract stay QIDI's until measured on a Q2; so does the chamber limit.
-        # QIDI's 600 mm/s top speed was measured safe on a Q2.
         kept = {
-            ("printer", "max_velocity"): "600",
             ("stepper_x", "homing_speed"): "50", ("stepper_y", "homing_speed"): "50",
             ("stepper_z", "homing_retract_dist"): "10.0",
             ("temperature_sensor Chamber_Thermal_Protection_Sensor", "max_temp"): "150",
@@ -792,7 +794,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         printer_root, paths, _ = self._fixture(firmware, source_variant="sync-reset")
         cfg = printer_root / "config/printer.cfg"
         # The earlier release's 565 mm/s probing travel and error macro name, and an operator's own top speed
-        # above 400.
+        # above 450.
         text = cfg.read_text(encoding="utf-8")
         for section in ("z_tilt", "bed_mesh"):
             text = klipper_cfg.set_option_value(text, section, "speed", "565")
@@ -819,7 +821,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         )
 
         self._run_install(paths)
-        self._assert_speeds(printer_root, max_velocity="400", bed_mesh="400", z_tilt="400")
+        self._assert_speeds(printer_root, max_velocity="450", bed_mesh="450", z_tilt="450")
         self.assertEqual(self._on_error_gcode(printer_root), "VO_CANCEL_PRINT_ON_ERROR")
 
         run_uninstall(
@@ -845,7 +847,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                 text = klipper_cfg.set_option_value(cfg.read_text(encoding="utf-8"), high, "speed", "501")
                 cfg.write_text(klipper_cfg.set_option_value(text, low, "speed", "300"), encoding="utf-8")
                 self._run_install(paths)
-                self._assert_speeds(printer_root, max_velocity="600", **{high: "500", low: "300"})
+                self._assert_speeds(printer_root, max_velocity="500", **{high: "500", low: "300"})
                 run_uninstall(paths, self.manifest, self.compatibility, PlainReporter(io.StringIO()),
                               input_stream=io.StringIO("Y\n"), urlopen=self._fixture_urlopen(printer_root))
                 self._assert_speeds(printer_root, max_velocity="600", **{high: "501", low: "300"})

@@ -317,16 +317,21 @@ class CancelTests(checks.FlowTestCase):
 
 
 class Q2CancelTests(CancelTests):
-    """The Q2's cancel goes into its waste chute along QIDI's own path, one axis at a time: the chute sits in a pocket
-    behind the bed that the toolhead may enter and leave only straight along Y."""
+    """The Q2's cancel goes into its waste chute as every printer's does, diagonally to the chute's entrance in front
+    of the bed's rear edge and then in. The chute sits in a pocket behind the bed that the toolhead may enter and
+    leave only straight along Y."""
 
     error_printers = ("q2",)
     box_unload_printers = ("q2",)
 
     def single_axis(self, moves):
+        """No move changes Z with X or Y, and none crosses the bed's rear edge at Y270 except straight along Y."""
         for move in moves:
-            moved = [axis for axis in range(3) if move.start[axis] != move.end[axis]]
-            self.assertEqual(len(moved), 1, f"{move.start[:3]} -> {move.end[:3]} ({' > '.join(move.stack)})")
+            where = f"{move.start[:3]} -> {move.end[:3]} ({' > '.join(move.stack)})"
+            if move.start[2] != move.end[2]:
+                self.assertEqual(move.start[:2], move.end[:2], where)
+            if (move.start[1] > 270.) != (move.end[1] > 270.):
+                self.assertEqual(move.start[0], move.end[0], where)
 
     def cancel_moves(self, printer, stopped):
         return [tuple(move.end[:3]) for move in printer.toolhead.moves[stopped["moves"]:]]
@@ -338,7 +343,7 @@ class Q2CancelTests(CancelTests):
         self.assertEqual(printer.status("print_stats")["state"], "cancelled")
         self.assert_parked(printer, stopped, drop=BED_DROP, chute=True)
         self.assertEqual(self.cancel_moves(printer, stopped),
-                         [(120., 100., 22.), (85., 100., 22.), (85., 260., 22.), (85., 287.5, 22.)])
+                         [(120., 100., 22.), (85., 260., 22.), (85., 287.5, 22.)])
         self.single_axis(printer.toolhead.moves[stopped["moves"]:])
         lines = [command.line for command in printer.trace[stopped["trace"]:]]
         first_park = next(i for i, line in enumerate(lines) if line.startswith("G1 Z"))
@@ -355,7 +360,7 @@ class Q2CancelTests(CancelTests):
         checks.assert_no_errors(self, printer)
         self.assert_parked(printer, stopped, drop=BED_DROP, chute=True)
         self.assertEqual(self.cancel_moves(printer, stopped),
-                         [(130., 280., 22.), (130., 270., 22.), (85., 270., 22.), (85., 287.5, 22.)])
+                         [(130., 280., 22.), (130., 270., 22.), (85., 260., 22.), (85., 287.5, 22.)])
         self.single_axis(printer.toolhead.moves[stopped["moves"]:])
 
     def test_stop_never_homes_and_moves_only_homed_axes(self):

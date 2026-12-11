@@ -40,7 +40,6 @@ MODULE_ROOT = REPO_ROOT / "installer" / "klipper" / "extras"
 
 # QIDI's Klipper ignores unknown commands silently, so every called name must resolve. Each entry is a name the
 # printer calls that its installed tree does not define; an entry that no longer matches a finding is an error.
-_CG28_REASON = "QIDI's cut macros and their Valve Oil copies call it, and nothing defines it."
 # Prefixes of this project's own names; a call to one is judged even when nothing defines it anywhere.
 OWN_NAME_PREFIXES = ("OPTIMIZED_", "_OPTIMIZED_", "TLTG_", "_TLTG_", "VO_", "_VO_")
 _M204_REASON = "Klipper's acceleration command; the Q2 stock config wraps it in a macro."
@@ -50,17 +49,15 @@ _EXTRUSION_AND_FLUSH_REASON = ("QIDI's multi_color_controller f87e3141 registers
 _BEEP_REASON = "QIDI's stock _HOME_X and _HOME_Y call it, and no stock config file or Python extra on this printer defines it."
 NAME_EXCEPTIONS: dict[str, dict[str, str]] = {
     "max4": {
-        "_CG28": _CG28_REASON,
         "M204": _M204_REASON,
         "SHAPER_CALIBRATE": _SHAPER_CALIBRATE_REASON,
         "EXTRUSION_AND_FLUSH": _EXTRUSION_AND_FLUSH_REASON,
         "resume.saved_extruder_temp": "QIDI's 01.01.06.03 _km_idle_timeout writes it to the stock RESUME, which the "
                                       "Valve Oil's RESUME replaces; Klipper stops that idle G-code there.",
     },
-    "plus5": {"_CG28": _CG28_REASON, "M204": _M204_REASON, "SHAPER_CALIBRATE": _SHAPER_CALIBRATE_REASON,
-              "BEEP": _BEEP_REASON, "EXTRUSION_AND_FLUSH": _EXTRUSION_AND_FLUSH_REASON},
-    "smart5": {"_CG28": _CG28_REASON, "M204": _M204_REASON, "SHAPER_CALIBRATE": _SHAPER_CALIBRATE_REASON,
-               "BEEP": _BEEP_REASON},
+    "plus5": {"M204": _M204_REASON, "SHAPER_CALIBRATE": _SHAPER_CALIBRATE_REASON, "BEEP": _BEEP_REASON,
+              "EXTRUSION_AND_FLUSH": _EXTRUSION_AND_FLUSH_REASON},
+    "smart5": {"M204": _M204_REASON, "SHAPER_CALIBRATE": _SHAPER_CALIBRATE_REASON, "BEEP": _BEEP_REASON},
     "q2": {
         "M300": "QIDI's stock _km_beep_if_available calls it, and nothing on this printer defines it.",
         "_KM_IDLE_TIMEOUT": "QIDI's stock idle timeout G-code calls it, and nothing on this printer defines it.",
@@ -186,11 +183,11 @@ class MacroCallGraphTests(unittest.TestCase):
                 self.assertEqual(sorted({f"{relative(c.path)}:{c.line_number}: {c.name}" for c in calls}), [])
 
     def test_python_module_call_fails_when_its_macro_is_missing(self):
-        # vo_cold_cut presses the cutter through the printer's strike macro, so a printer folder without one would
-        # stop every cut at the cutter.
+        # vo_cold_cut presses the cutter through the common strike macro, so an installed tree without it would stop
+        # every cut at the cutter.
         firmware = next(printer for printer in load_package_manifest().printers if printer.id == "q2").firmware[0]
         files, deleted, texts = stock_and_installed_files("q2", firmware)
-        motion = (REPO_ROOT / "installer/klipper/printers/q2/nozzle_motion.cfg").resolve()
+        motion = (REPO_ROOT / "installer/klipper/macros/cold_cut.cfg").resolve()
         tree = build_macro_tree(files, deleted | {(motion, "gcode_macro _vo_cutter_strike_motion")}, texts)
         calls = unresolved_module_calls(tree, firmware, known_names())
         self.assertEqual({call.name for call in calls} - set(BUILT_IN_COMMANDS["q2"]), {"_VO_CUTTER_STRIKE_MOTION"})

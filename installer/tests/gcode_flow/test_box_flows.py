@@ -292,6 +292,57 @@ class BoxFlowTests(checks.FlowTestCase):
                     self.assertEqual(shown[:3] + shown[-3:], list(TOUCHSCREEN_UNLOAD))
                     self.assertEqual(printer.responses.lines[-1], "echo: Unload finish")
 
+    def test_an_unload_between_prints_goes_straight_to_the_cutter(self):
+        """QIDI's heat steps send MOVE_TO_TRASH before they heat, so ooze drops into the chute. Between prints the
+        unload heats nothing, and with X and Y not homed it homed, went to the chute, then to the cutter, then back
+        to the chute (2026-12-11 report). A cold unload or eject drops the bed first, homes X and Y if they need it,
+        and goes diagonally to the cutter at the printer's top speed with no move to the chute before the cut. It
+        still parks at the chute afterwards, within the printer's rear limits. With COLD=0 the unload heats, and
+        goes to the chute first as QIDI's does."""
+        external = dict(boxes=1, enable_box=0, tools={0: "slot0"}, loaded_slot=EMPTY_SLOT, hub=None)
+        cases = {"M603, Box slot": ("M603", LOADED, True),
+                 "M603, external spool": ("M603", external, True),
+                 "Box slot unload": ("UNLOAD_FILAMENT_CONTROL SLOT=0", LOADED, True),
+                 "Box slot eject": ("EJECT_FILAMENT_CONTROL SLOT=0", LOADED, True),
+                 "external spool unload": ("UNLOAD_FILAMENT_CONTROL SLOT=16", external, True),
+                 "heated Box slot unload": ("UNLOAD_FILAMENT_CONTROL SLOT=0 COLD=0", LOADED, False),
+                 "heated external spool unload": ("UNLOAD_FILAMENT_CONTROL SLOT=16 COLD=0", external, False)}
+        at = (150., 150., 5.)
+        for printer_id in PRINTERS:
+            for case, (command, box, cold) in cases.items():
+                for homed in (False, True):
+                    with self.subTest(printer=printer_id, case=case, homed=homed):
+                        printer = self.printer(printer_id, BoxSetup(**box), at=at, homed=homed)
+                        if box is external:
+                            printer.set_filament_detected(True)
+                        printer.command(command)
+                        checks.assert_no_errors(self, printer)
+                        self.assert_parked_off(printer)
+                        checks.assert_rear_moves_around_the_chute(self, printer)
+                        self.assertEqual(checks.cuts(printer), 1)
+
+                        moves = printer.toolhead.moves
+                        self.assertEqual(moves[0].start[:3], at)
+                        self.assertEqual(moves[0].end[:3], (at[0], at[1], at[2] + (5. if homed else UNLOAD_DROP)))
+                        travel = [move for move in moves[1:] if move.start[:2] != move.end[:2]
+                                  and not any(line.startswith("_VO_HOME_") for line in move.stack)]
+                        first = " > ".join(travel[0].stack)
+                        if not cold:
+                            self.assertIn("MOVE_TO_TRASH > _VO_CHUTE_MOVES", first)
+                            self.assertNotIn("CUT_FILAMENT_1", first)
+                            continue
+                        data = printer.lookup_object("gcode_macro _vo_printer").variables
+                        approach = (float(data["cutter_approach_x"]), float(data["cutter_approach_y"]))
+                        self.assertIn("_VO_CUTTER_STRIKE_MOTION", first)
+                        self.assertEqual((travel[0].end[:2], travel[0].speed),
+                                         (approach, printer.toolhead.max_velocity))
+                        if homed:
+                            self.assertEqual(travel[0].start[:2], at[:2])
+                        cut = next(i for i, move in enumerate(moves)
+                                   if any(line.startswith("_VO_CUTTER_STRIKE") for line in move.stack))
+                        self.assertEqual([" > ".join(move.stack) for move in moves[:cut]
+                                          if any(line.startswith("MOVE_TO_TRASH") for line in move.stack)], [])
+
     def test_a_cold_unload_is_refused_while_a_print_is_paused(self):
         """COLD=1 is for a printer between prints: it skips the flow's heating and lets cold pull-backs through. A
         paused print, where the operator is at the printer and an Unload is a button away, holds its filament and

@@ -634,8 +634,9 @@ patches:
           expected: "10.0"
           desired: "5.0"
 
-    # Max 4: the closed-loop motors' belt-speed limit. Plus 5: its open-loop X/Y motors skipped steps on
-    # 565 mm/s Z-tilt travel, so its top speed is 400.
+    # Each printer's top speed. Max 4: the closed-loop motors' belt-speed limit. Plus 5: its open-loop X/Y motors
+    # skipped steps on 565 mm/s Z-tilt travel, so its top speed is 450. Smart 5: 350, below QIDI's 400. Q2: 500, the
+    # fastest travel in QIDI's Q2 PRINT_START, below QIDI's 600.
     - id: printer_max_velocity
       file: "config/printer.cfg"
       section: "printer"
@@ -647,10 +648,18 @@ patches:
           desired: "565"
         - firmwares: ["01.01.02.01", "01.01.02.02"]
           expected: "600"
-          desired: "400"
-          maximum: "400"
+          desired: "450"
+          maximum: "450"
+        - firmwares: ["smart5-01.01.02.01"]
+          expected: "400"
+          desired: "350"
+          maximum: "350"
+        - firmwares: ["q2-01.01.03.04"]
+          expected: "600"
+          desired: "500"
+          maximum: "500"
 
-    # Probing travel runs at each printer's top speed; on the Q2, at the 500 mm/s measured.
+    # Probing travel runs at each printer's top speed; on the Q2, at the 500 mm/s measured. The Smart 5 has no Z tilt.
     - id: z_tilt_speed
       file: "config/printer.cfg"
       section: "z_tilt"
@@ -665,8 +674,8 @@ patches:
           desired: "565"
         - firmwares: ["01.01.02.01", "01.01.02.02"]
           expected: "150"
-          desired: "400"
-          maximum: "400"
+          desired: "450"
+          maximum: "450"
         # Measured on a Q2: no step lost at 300, 400, or 500 mm/s, and the mesh at 500 matched QIDI's.
         - firmwares: ["q2-01.01.03.04"]
           expected: "150"
@@ -687,8 +696,12 @@ patches:
           desired: "565"
         - firmwares: ["01.01.02.01", "01.01.02.02"]
           expected: "150"
-          desired: "400"
-          maximum: "400"
+          desired: "450"
+          maximum: "450"
+        - firmwares: ["smart5-01.01.02.01"]
+          expected: "150"
+          desired: "350"
+          maximum: "350"
         # Measured on a Q2: no step lost at 300, 400, or 500 mm/s, and the mesh at 500 matched QIDI's.
         - firmwares: ["q2-01.01.03.04"]
           expected: "100"

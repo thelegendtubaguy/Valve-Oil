@@ -106,6 +106,15 @@
 # flow retries it cold. Only flows made of heat, cut, unload, and eject steps
 # run cold; any other, such as a load, heats as usual and says so.
 #
+# QIDI's heat steps, BOX_HEAT and EXT_HEAT, send MOVE_TO_TRASH before their
+# M109 so ooze drops into the chute (QIDI's real multi_color_controller on
+# the Max 4 01.01.07.02, Plus 5 01.01.02.02, Smart 5 01.01.02.01, and Q2
+# 01.01.03.04, 2026-12-11). A cold flow heats nothing, so that move only sent
+# the toolhead to the chute, then to the cutter, then back. When a cold flow
+# starts with a heat step and its cut follows, the heat step's MOVE_TO_TRASH
+# is skipped, and the cut, which homes X and Y if they need it, goes straight
+# to the cutter. A flow that heats keeps QIDI's move to the chute.
+#
 # Homing in a flow: QIDI's external-spool heat step sends a bare G28 O, which
 # homes every axis that isn't homed. PRINT_END turns the motors off, so the
 # first such flow after a print homed Z, probing the middle of the bed and
@@ -282,6 +291,11 @@ SLOT_STATE_LOADED = 1
 # Steps a cold flow may run; heat steps only park once M109 is skipped.
 COLD_STEPS = ("BOX_HEAT", "BOX_CUT", "BOX_UNLOAD", "BOX_EJECT",
               "EXT_HEAT", "EXT_CUT", "EXT_UNLOAD")
+# A cold flow's heat step followed by its cut skips the heat step's move to
+# the chute, so the toolhead goes from homing straight to the cutter.
+HEAT_STEPS = ("BOX_HEAT", "EXT_HEAT")
+CUT_STEPS = ("BOX_CUT", "EXT_CUT")
+PARK = "MOVE_TO_TRASH"
 # Steps that take filament out of the toolhead; a flow with one drops the bed
 # first between prints.
 UNLOAD_STEPS = ("BOX_CUT", "BOX_UNLOAD", "EXT_CUT", "EXT_UNLOAD")
@@ -829,7 +843,8 @@ class BoxFlowRecovery:
                     if not cold:
                         return original(*args, **kwargs)
                     self.manager.current_flow_temp = None
-                    with self._cold():
+                    with self._cold(), self._straight_to_cut(
+                            flow_id if name == "start_flow" else None):
                         return original(*args, **kwargs)
             except Exception as e:
                 try:
@@ -1614,6 +1629,45 @@ class BoxFlowRecovery:
                     self.gcode.register_command("M109", None)
                     self.gcode.register_command(
                         "M109", heat, desc=self.gcode.gcode_help.get("M109"))
+
+    @contextlib.contextmanager
+    def _straight_to_cut(self, flow_id):
+        """For a cold flow FLOW_ID that starts with a heat step and then its
+        cut, the heat step runs without its MOVE_TO_TRASH."""
+        steps = (getattr(self.manager, "FLOW_MAP", None) or {}).get(flow_id) \
+            if flow_id is not None else None
+        method_map = getattr(self.manager, "method_map", None)
+        if not steps or len(steps) < 2 or steps[0] not in HEAT_STEPS \
+                or steps[1] not in CUT_STEPS \
+                or not isinstance(method_map, dict) \
+                or method_map.get(steps[0]) is None:
+            yield
+            return
+        heat_step = method_map[steps[0]]
+
+        def heat_without_park(*args, **kwargs):
+            park = self.gcode.register_command(PARK, None)
+
+            def skip_park(gcmd):
+                logging.info("vo_box_flow_recovery: cold Box flow skipped "
+                             "%s before its cut", PARK)
+
+            if park is not None:
+                self.gcode.register_command(PARK, skip_park)
+            try:
+                return heat_step(*args, **kwargs)
+            finally:
+                if park is not None:
+                    self.gcode.register_command(PARK, None)
+                    self.gcode.register_command(
+                        PARK, park, desc=self.gcode.gcode_help.get(PARK))
+
+        method_map[steps[0]] = heat_without_park
+        try:
+            yield
+        finally:
+            if method_map.get(steps[0]) is heat_without_park:
+                method_map[steps[0]] = heat_step
 
     def _absolute_positioning(self):
         if self._print_state() in ("printing", "paused"):

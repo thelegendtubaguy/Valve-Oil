@@ -1,4 +1,8 @@
+{if max_layer_z + 3 > max_print_height}
+G1 Z{max_print_height} F1200
+{else}
 G1 Z{max_layer_z + 3.0} F1200
+{endif}
 {if current_extruder != next_extruder}
 TOOL_CHANGE_START F=[current_extruder] T=[next_extruder]
 DISABLE_ALL_SENSOR

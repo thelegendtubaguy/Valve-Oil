@@ -11,7 +11,7 @@ M106 S255
 {if long_retractions_when_cut[previous_extruder]}
 G1 E-{retraction_distances_when_cut[previous_extruder]} F{old_filament_e_feedrate}
 {else}
-G1 E-5 F{old_filament_e_feedrate}
+G1 E-2 F{old_filament_e_feedrate}
 {endif}
 M400
 OPTIMIZED_CUT_FILAMENT

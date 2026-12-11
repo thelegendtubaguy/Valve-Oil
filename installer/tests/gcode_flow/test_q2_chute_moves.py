@@ -140,11 +140,11 @@ class Q2ChuteMoveTests(checks.FlowTestCase):
                 checks.assert_no_errors(self, printer)
                 self.assertEqual([axes for axes, _ in homes], homes_expected)
                 # No park to QIDI's clear position first: a home starts where the toolhead was, and without one
-                # the first move is the chute path's, to X85.
+                # the first move is the chute path's, diagonally to its entrance.
                 if homes:
                     self.assertEqual(tuple(homes[0][1][:2]), (150., 20.))
                 else:
-                    self.assertEqual(printer.toolhead.moves[since].end[:2], (85., 20.))
+                    self.assertEqual(printer.toolhead.moves[since].end[:2], (85., 260.))
                 for move in printer.toolhead.moves[since:]:
                     self.assertEqual((move.start[2], move.end[2]), (30., 30.), move)
                     # Behind the bed QIDI's wipe keeps to X85-X140.

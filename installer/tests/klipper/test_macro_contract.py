@@ -47,6 +47,11 @@ def _commands(text):
     return [line.split("#")[0].strip() for line in text.splitlines() if line.split("#")[0].strip()]
 
 
+def _g1(line):
+    """A G1 line's axis words as numbers."""
+    return {word[0]: float(word[1:]) for word in line.split()[1:]}
+
+
 def _moves(text):
     """Moves and acceleration changes, with `range` loops unrolled and each move's feed rate written out."""
     lines, unrolled = _commands(text), []
@@ -113,86 +118,92 @@ class MacroContractTests(unittest.TestCase):
             'TEMPERATURE_WAIT SENSOR="heater_generic chamber" MINIMUM={([chamber_target - 3, 0]|max)}',
         )
 
-    def test_max4_vendor_cut_and_chute_moves_follow_newest_stock(self):
-        def commands(text):
-            return [line.split("#")[0].strip() for line in text.splitlines() if line.split("#")[0].strip()]
+    def test_chutes_keep_each_printers_qidi_chute_positions(self):
+        # Every printer runs one move to the chute (macros/motion.cfg), and only its chute_* positions differ. Those
+        # are QIDI's own for that printer: the window behind the bed it goes straight in from, how far forward it
+        # leaves the chute from elsewhere, and where QIDI's move from the bed reaches before pushing into the chute.
+        # The Plus 5 starts its push at the bed's rear edge, Y320, nearer the chute than QIDI's Y308.
+        for printer, root in NEWEST_STOCK.items():
+            with self.subTest(printer=printer):
+                # QIDI's travel speed is the only global here that _km_globals doesn't read, and only F words use it.
+                km = types.SimpleNamespace(**{"travel_speed_xy": 99999, **vars(self._km_globals(printer))})
+                name = "gcode_macro.cfg" if printer == "q2" else "qd_macro.cfg"
+                text = self._section_gcode(root / "config/klipper-macros-qd" / name, "gcode_macro MOVE_TO_TRASH")
+                text = re.sub(r"\{([^{}%]*km\.[^{}]*)\}", lambda m: f"{eval(m.group(1), {'km': km}):g}", text)
+                stock = _commands(re.sub(r"km\.\w+(\[\d\])?", lambda m: f"{eval(m.group(0), {'km': km}):g}", text))
+                data = self._profile_data(printer, "chute")
+                window = next(index for index, line in enumerate(stock) if "position.x" in line)
+                self.assertEqual(sorted(float(x) for x in re.findall(r"[<>] ([\d.]+)", stock[window])),
+                                 [float(data["chute_window_min_x"]), float(data["chute_window_max_x"])])
+                self.assertEqual(_g1(stock[window + 1]), {"Y": float(data["chute_leave_y"]), "F": _g1(
+                    stock[window + 1])["F"]})
+                position = {}
+                for line in stock[len(stock) - 1 - stock[::-1].index("{% else %}"):]:
+                    if line.startswith("G1 "):
+                        move = _g1(line)
+                        if move["F"] <= 2000:
+                            break
+                        position.update({axis: move[axis] for axis in "XY" if axis in move})
+                entrance = (position["X"], km.print_max[1] if printer == "plus5" else position["Y"])
+                self.assertEqual((float(data["chute_entrance_x"]), float(data["chute_entrance_y"])), entrance)
 
-        def straight_to_entrance(lines):
-            # QIDI reaches the chute entrance at X116 Y383 in legs along one axis at a time (from the bed, Y373
-            # first); here it is one straight move, as on the other printers.
-            out = []
-            for line in lines:
-                if line.startswith("G1 Y383 F") and out and out[-1].startswith("G1 X116 F"):
-                    out.pop()
-                    if out[-1].startswith("G1 Y{km.park_y - 30}") and out[-2] == "{% else %}":
-                        out.pop()
-                    line = "G1 X116 Y383 F" + line.split(" F", 1)[1]
-                out.append(line)
-            return out
+    def test_cuts_keep_each_printers_qidi_cutter_positions(self):
+        # Every printer runs one cut (macros/cold_cut.cfg), and only its cutter_* positions differ. Those are QIDI's
+        # own for that printer: QIDI's guard off the cutter's side, its approach point, how far its press goes, and
+        # its exit X. The press itself, its speed, and the moves between these points are the same on every printer.
+        stock_files = {"max4": "filament.cfg", "plus5": "filament.cfg", "smart5": "filament.cfg",
+                       "q2": "gcode_macro.cfg"}
+        for printer, root in NEWEST_STOCK.items():
+            with self.subTest(printer=printer):
+                stock = _commands(self._section_gcode(root / "config/klipper-macros-qd" / stock_files[printer],
+                                                      "gcode_macro CUT_FILAMENT_1"))
+                data = self._profile_data(printer, "cutter")
+                guard = next(i for i, line in enumerate(stock) if "gcode_move.position.x" in line)
+                side, guard_x = re.fullmatch(r"\{% if \(printer\.gcode_move\.position\.x\) ([<>]) ([\d.]+) %\}",
+                                             stock[guard]).groups()
+                self.assertEqual(int(data["cutter_side"]), {"<": 1, ">": -1}[side])
+                self.assertEqual(float(data["cutter_guard_x"]), float(guard_x))
+                self.assertEqual(_g1(stock[guard + 1])["X"], float(data["cutter_clear_x"]))
+                self.assertEqual(stock[guard + 3], "{% endif %}")
+                moves = [_g1(line) for line in stock[guard + 4:] if line.startswith("G1 ")]
+                self.assertEqual([{axis: move[axis] for axis in move if axis != "F"} for move in moves[:2]],
+                                 [{"Y": float(data["cutter_approach_y"])}, {"X": float(data["cutter_approach_x"])}])
+                exit_index = next(i for i, move in enumerate(moves) if i > 1 and move.get("F") == 3000)
+                self.assertEqual(moves[exit_index], {"X": float(data["cutter_exit_x"]), "F": 3000.})
+                press = [move["X"] for move in moves[2:exit_index] if "X" in move]
+                deepest = min if int(data["cutter_side"]) == 1 else max
+                self.assertEqual(float(data["cutter_press_x"]), deepest(press))
 
-        def chute_path(lines):
-            # The run to the chute entrance is faster than QIDI's; the entrance and the push into the chute are QIDI's.
-            return [
-                line.replace("F{opt.trash_travel_speed_xy}", "F{km.travel_speed_xy}")
-                for line in lines
-                if not line.startswith("M204") and "_vo_globals" not in line
-            ]
-
-        stock_root = NEWEST_STOCK["max4"] / "config/klipper-macros-qd"
-        stock_cut = commands(self._section_gcode(stock_root / "filament.cfg", "gcode_macro CUT_FILAMENT_1"))
-        self.assertEqual(stock_cut[-1], "G4 P2000")
-        motion = MAX4_MACRO_ROOT / "nozzle_motion.cfg"
-        cut = self._expand_cutter_strike(motion, self._section_gcode(motion, "gcode_macro CUT_FILAMENT_1"))
-        self.assertEqual(commands(cut), stock_cut[:-1])
-
-        stock_chute = commands(self._section_gcode(stock_root / "qd_macro.cfg", "gcode_macro MOVE_TO_TRASH"))
-        chute = commands(self._section_gcode(MAX4_MACRO_ROOT / "nozzle_motion.cfg", "gcode_macro MOVE_TO_TRASH"))
-        self.assertEqual(chute_path(chute), chute_path(straight_to_entrance(stock_chute)))
-        accel = None
-        for line in chute:
-            if line.startswith("M204"):
-                accel = line
-            elif "F2000" in line:
-                self.assertEqual(accel, "M204 S10000", line)
-
-    def test_plus5_cut_presses_the_cutter_once(self):
-        for section in ("gcode_macro CUT_FILAMENT_1", "gcode_macro _VO_CUT_FILAMENT_MOTION"):
-            with self.subTest(section=section):
-                motion = PRINTER_MACRO_ROOT / "plus5/nozzle_motion.cfg"
-                gcode = self._expand_cutter_strike(motion, self._section_gcode(motion, section))
-                xs = [float(x) for x in re.findall(r"^\s*G1 X(-?[\d.]+)", gcode, re.M)]
-                strikes = sum(1 for before, after in zip([15.0] + xs, xs) if after <= 0 < before)
-                self.assertEqual(strikes, 1, gcode)
-                self.assertNotIn("G4 P1000", gcode)
+    def test_every_cut_presses_the_cutter_once(self):
+        # One press to the cut position and back out, both at 83 mm/s, with no hold anywhere in the strike.
+        for printer in NEWEST_STOCK:
+            with self.subTest(printer=printer):
+                data = self._profile_data(printer, "cutter")
+                gcode = _commands(self._printer_cut(printer))
+                strike = gcode[gcode.index(next(line for line in gcode if line.startswith(
+                    f"G1 X{data['cutter_approach_x']} Y{data['cutter_approach_y']} "))):]
+                moves = [line for line in strike if line.startswith("G1 X")]
+                self.assertEqual([_g1(line) for line in moves[1:]],
+                                 [{"X": float(data["cutter_press_x"]), "F": 5000.},
+                                  {"X": float(data["cutter_exit_x"]), "F": 5000.}])
+                self.assertFalse([line for line in gcode if line.startswith(("G4", "SET_STEPPER_ENABLE"))])
 
     def test_cuts_press_the_cutter_only_through_the_strike(self):
         # _VO_CUTTER_STRIKE lets the pull-back through with the nozzle cold and leaves the cutter after an error,
-        # so neither can leave the toolhead pressed against the cutter.
+        # so neither can leave the toolhead pressed against the cutter. Every cut runs through CUT_FILAMENT_1, and no
+        # printer has a press of its own.
+        common = PRINTER_MACRO_ROOT.parent / "macros/cold_cut.cfg"
+        self.assertEqual(_commands(self._section_gcode(common, "gcode_macro CUT_FILAMENT_1")).count("_VO_CUTTER_CUT"), 1)
+        cut = self._section_gcode(common, "gcode_macro _VO_CUTTER_CUT")
+        self.assertEqual(len(re.findall(r"^\s*_VO_CUTTER_STRIKE EXIT_X=\S+ EXIT_F=5000\s*$", cut, re.M)), 1)
+        self.assertNotRegex(cut, r"(?m)^\s*G1\b.*\sE-?[\d.]")
+        self.assertEqual(_commands(self._section_gcode(common, "gcode_macro _VO_CUT_FILAMENT_MOTION")).count(
+            "CUT_FILAMENT_1"), 1)
         for printer in NEWEST_STOCK:
-            for section in ("gcode_macro CUT_FILAMENT_1", "gcode_macro _VO_CUT_FILAMENT_MOTION"):
-                with self.subTest(printer=printer, section=section):
-                    gcode = self._section_gcode(PRINTER_MACRO_ROOT / printer / "nozzle_motion.cfg", section)
-                    self.assertEqual(len(re.findall(r"^\s*_VO_CUTTER_STRIKE EXIT_X=\S+ EXIT_F=\S+\s*$", gcode, re.M)),
-                                     1)
-                    self.assertNotRegex(gcode, r"(?m)^\s*G1\b.*\sE-?[\d.]")
-
-    def test_q2_cut_keeps_qidis_presses_without_moving_the_extruder(self):
-        # QIDI's Q2 cut moves no filament, and the Q2's _CG28 is a full home with a Z probe, so both copies keep its
-        # moves, speeds and holds, with the strike's presses and the move off the cutter at QIDI's 3000 mm/min.
-        stock_cut = _commands(self._q2_stock("CUT_FILAMENT_1"))
-        path = PRINTER_MACRO_ROOT / "q2/nozzle_motion.cfg"
-        # QIDI's home when X and Y aren't both homed is a lazy home here, which also homes an axis whose position
-        # a stopped home made up. The lazy home sets absolute moves only when it homes, so the copy sets them itself.
-        self.assertEqual(stock_cut[:3], list(Q2_STOCK_XY_HOME))
-        stock_cut = ["G28 O X Y", *stock_cut[3:]]
-        cut = _commands(self._expand_cutter_strike(path, self._section_gcode(path, "gcode_macro CUT_FILAMENT_1")))
-        self.assertEqual(cut, [stock_cut[0], "G90", *stock_cut[1:]])
-        motion = _commands(self._expand_cutter_strike(
-            path, self._section_gcode(path, "gcode_macro _VO_CUT_FILAMENT_MOTION")))
-        start = motion.index(stock_cut[0])
-        self.assertEqual(motion[start:start + len(stock_cut)], stock_cut)
-        for cut in (stock_cut, motion):
-            self.assertFalse([line for line in cut if re.search(r"\bE-?\d|_CG28|M8[23]\b", line)])
+            with self.subTest(printer=printer):
+                self.assertFalse([path for path in (PRINTER_MACRO_ROOT / printer).glob("*.cfg")
+                                  if re.search(r"^\[gcode_macro (_VO_CUTTER_PRESS|CUT_FILAMENT_1|MOVE_TO_TRASH|"
+                                               r"_VO_CHUTE_APPROACH)\]", path.read_text(encoding="utf-8"), re.M)])
 
     def test_touchscreen_unload_keeps_qidis_states_on_every_printer(self):
         # Every printer's M603 is one macro (its commands are the filament-change path contract's), which has to show
@@ -241,23 +252,6 @@ class MacroContractTests(unittest.TestCase):
                           self._section_gcode(path, f"gcode_macro {name}"))
             text = re.sub(r"km\.\w+(\[\d\])?", lambda match: f"{eval(match.group(0), {'km': km}):g}", text)
             return [line for line in _commands(text) if "_km_globals" not in line]
-
-        chute = _commands(self._q2_stock("MOVE_TO_TRASH"))
-        home = chute.index(Q2_STOCK_XY_HOME[0])
-        self.assertEqual(tuple(chute[home:home + 3]), Q2_STOCK_XY_HOME)
-        chute[home:home + 3] = ["G28 O X Y", "G90"]
-        self.assertEqual(mine("MOVE_TO_TRASH"), chute)
-        # The cancel's approach is QIDI's path without its home.
-        approach = chute[chute.index("M204 S5000"):]
-        self.assertFalse([line for line in approach if "G28" in line])
-        self.assertEqual(mine("_VO_CHUTE_APPROACH"), [
-            "{% set saved_accel = printer.toolhead.max_accel|float %}",
-            "SAVE_GCODE_STATE NAME=vo_chute_approach_state",
-            "G90",
-            *approach,
-            "SET_VELOCITY_LIMIT ACCEL={saved_accel}",
-            "RESTORE_GCODE_STATE NAME=vo_chute_approach_state",
-        ])
 
         # QIDI's nozzle clean: wiper strokes, then the rear-bed scrape up to its lift.
         clean = _commands(self._q2_stock("CLEAR_NOZZLE"))
@@ -437,7 +431,7 @@ class MacroContractTests(unittest.TestCase):
 
     @unittest.skipIf(jinja2 is None, "Jinja2 is not installed")
     def test_q2_xy_moves_run_no_faster_than_qidis_q2_travel(self):
-        # The Q2 keeps QIDI's max_velocity, so its feed rates are the only limit on how fast these moves run.
+        # Moves at the printer's top speed read it from the toolhead, which Valve Oil holds to QIDI's fastest travel.
         xy_feed = re.compile(r"^G[0-3]\b(?=.*\s[XYIJ]\S).*\sF(\{[^{}]*\}|\S+)", re.I)
         stock = [
             float(match.group(1))
@@ -446,7 +440,7 @@ class MacroContractTests(unittest.TestCase):
             if (match := xy_feed.match(strip_gcode_comment(line).strip())) and re.fullmatch(r"[\d.]+", match.group(1))
         ]
         fastest = max(stock)
-        run = _MacroRun("q2", {})
+        run = _MacroRun("q2", {"toolhead": {"max_velocity": _top_speed("q2")}})
         moves = []
 
         def follow(sequence, resolve):
@@ -579,7 +573,8 @@ class MacroContractTests(unittest.TestCase):
 
     def _assert_nozzle_moves_inside(self, printer, limits):
         motion = PRINTER_MACRO_ROOT / printer / "nozzle_motion.cfg"
-        text = self._expand_cutter_strike(motion, motion.read_text(encoding="utf-8"))
+        text = "\n".join((motion.read_text(encoding="utf-8"), self._printer_cut(printer),
+                          self._printer_chute(printer, "MOVE_TO_TRASH")))
         profile = (PRINTER_MACRO_ROOT / printer / "printer_profile.cfg").read_text(encoding="utf-8")
         relative = False
         for line in text.splitlines():
@@ -649,12 +644,14 @@ class MacroContractTests(unittest.TestCase):
             match.group(1): match.group(2)
             for match in re.finditer(
                 r"^\[gcode_macro (\S+)\]\n(.*?)(?=^\[|\Z)",
-                self._expand_cutter_strike(motion, motion.read_text(encoding="utf-8")),
+                motion.read_text(encoding="utf-8"),
                 re.M | re.S,
             )
         }
-        # The strike runs only inside the cuts, where it is inlined above.
-        bodies.pop("_VO_CUTTER_STRIKE_MOTION", None)
+        # The common cut and chute moves, as they run on this printer.
+        bodies["CUT_FILAMENT_1"] = self._printer_cut(printer)
+        for name in ("MOVE_TO_TRASH", "_VO_CHUTE_APPROACH"):
+            bodies[name] = self._printer_chute(printer, name)
         # Pure-motion entry points the common macros and slicer packs call.
         calls = {
             "VO_WIPE_NOZZLE_DROP": ["_VO_WIPE_NOZZLE", "_VO_CHUTE_DROP"],
@@ -832,17 +829,36 @@ class MacroContractTests(unittest.TestCase):
         macro = self.macros[name]
         return "\n".join(line for _, line in macro.gcode_lines)
 
-    def _expand_cutter_strike(self, path, text: str) -> str:
-        """Inlines _VO_CUTTER_STRIKE as what it runs: the printer's strike macro, then the move off the cutter."""
-        if "_VO_CUTTER_STRIKE " not in text:
-            return text
-        strike = [line.strip() for line in self._section_gcode(path, "gcode_macro _VO_CUTTER_STRIKE_MOTION").splitlines()]
+    def _profile_data(self, printer, prefix) -> dict:
+        profile = (PRINTER_MACRO_ROOT / printer / "printer_profile.cfg").read_text(encoding="utf-8")
+        return {name: value.strip('"')
+                for name, value in re.findall(rf"^variable_({prefix}_\w+): *(\S+)", profile, re.M)}
 
-        def inline(match):
-            lines = [line for line in strike if line] + [f"G1 X{match.group(2)} F{match.group(3)}"]
-            return "\n".join(match.group(1) + line for line in lines)
+    def _fill_profile(self, printer, text) -> str:
+        """`text` with the printer's _vo_printer cutter_* and chute_* values written in and its `{% set` lines
+        dropped, so its conditions on the toolhead's position read as tests of that position alone."""
+        data = {**self._profile_data(printer, "cutter"), **self._profile_data(printer, "chute")}
+        text = re.sub(r"\bp\.((?:cutter|chute)_\w+)(\|default\([^()]*\))?",
+                      lambda m: data.get(m.group(1), m.group(0)), text)
+        return "\n".join(line for line in text.splitlines() if not line.strip().startswith("{% set "))
 
-        return re.sub(r"^([ \t]*)_VO_CUTTER_STRIKE EXIT_X=(\S+) EXIT_F=(\S+)[ \t]*$", inline, text, flags=re.M)
+    def _printer_cut(self, printer) -> str:
+        """The common CUT_FILAMENT_1 as it runs on `printer`, with _VO_CUTTER_CUT inlined and _VO_CUTTER_STRIKE
+        inlined as what it runs, the strike macro and then the move back out of the cutter."""
+        common = PRINTER_MACRO_ROOT.parent / "macros/cold_cut.cfg"
+        strike = self._section_gcode(common, "gcode_macro _VO_CUTTER_STRIKE_MOTION")
+        cut = self._section_gcode(common, "gcode_macro CUT_FILAMENT_1").replace(
+            "_VO_CUTTER_CUT", self._section_gcode(common, "gcode_macro _VO_CUTTER_CUT"))
+        cut = re.sub(r"^\s*_VO_CUTTER_STRIKE EXIT_X=(\S+) EXIT_F=(\S+)\s*$",
+                     lambda m: f"{strike}\nG1 X{m.group(1)} F{m.group(2)}", cut, flags=re.M)
+        return re.sub(r"\{(-?[\d.]+)\}", r"\1", self._fill_profile(printer, cut))
+
+    def _printer_chute(self, printer, name) -> str:
+        """The common MOVE_TO_TRASH or _VO_CHUTE_APPROACH as it runs on `printer`, with _VO_CHUTE_MOVES inlined."""
+        common = PRINTER_MACRO_ROOT.parent / "macros/motion.cfg"
+        chute = self._section_gcode(common, f"gcode_macro {name}").replace(
+            "_VO_CHUTE_MOVES", self._section_gcode(common, "gcode_macro _VO_CHUTE_MOVES"))
+        return re.sub(r"\{(-?[\d.]+)\}", r"\1", self._fill_profile(printer, chute))
 
     def _section_gcode(self, path, name: str) -> str:
         lines = path.read_text(encoding="utf-8").splitlines()
@@ -945,6 +961,14 @@ class _MacroRun:
 
     def commands(self, name):
         return [self._params(name, line.partition(" ")[2]) for line in self.output if line.split(" ")[0] == name]
+
+
+def _top_speed(printer):
+    """The printer's max_velocity, mm/s, as Valve Oil's patch sets it on its first listed firmware."""
+    manifest = load_package_manifest()
+    firmware = next(item for item in manifest.printers if item.id == printer).firmware[0]
+    patch = next(item for item in manifest.patches.set_options if item.id == "printer_max_velocity")
+    return float(next(variant for variant in patch.variants if firmware in variant.firmwares).desired)
 
 
 def _q2_status(z_offset=-0.05, **heaters):

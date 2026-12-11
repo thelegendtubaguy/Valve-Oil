@@ -422,18 +422,19 @@ Forbidden patterns:
 
 Condition: `the cancel's move to the chute, and every other move to the chute after X and Y are homed`
 
-Source: `installer/klipper/printers/max4/nozzle_motion.cfg:157-180`
+Source: `installer/klipper/macros/motion.cfg:46-52`
 
 Direct visible macro calls in branch slice:
 
 - `save_gcode_state`
+- `_VO_CHUTE_MOVES`
 - `restore_gcode_state`
 
 Ordered invariants:
 
 - `SAVE_GCODE_STATE NAME=vo_chute_approach_state`
 - `G90`
-- `M204 S10000`
+- `_VO_CHUTE_MOVES`
 - `SET_VELOCITY_LIMIT ACCEL={saved_accel}`
 - `RESTORE_GCODE_STATE NAME=vo_chute_approach_state`
 

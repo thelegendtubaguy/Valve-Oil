@@ -126,6 +126,7 @@ flowchart TD
   branch_cancel_drops_bed_then_chute_without_homing --> restore_gcode_state["restore_gcode_state"]
   _VO_CHUTE_APPROACH --> branch_chute_approach_moves_only["chute_approach_moves_only"]
   branch_chute_approach_moves_only --> save_gcode_state["save_gcode_state"]
+  branch_chute_approach_moves_only --> _VO_CHUTE_MOVES["_VO_CHUTE_MOVES"]
   branch_chute_approach_moves_only --> restore_gcode_state["restore_gcode_state"]
   _VO_CANCEL_COOLDOWN --> branch_cancel_cooldown_without_waiting["cancel_cooldown_without_waiting"]
   branch_cancel_cooldown_without_waiting --> m104["m104"]

@@ -289,9 +289,10 @@ A firmware update SHALL put back what the operator changed in `printer_data/conf
 - **AND** the saved calibration restore that follows treats a section brought back this way as present in the new firmware's config, so its saved profiles, such as `skew_correction <name>`, are carried too
 
 #### Scenario: Valve Oil's own changes are not the operator's
-- **WHEN** a value in the replaced file is one Valve Oil's install set for that option, a line is one Valve Oil's install adds, or a section is missing because Valve Oil's install deleted it
+- **WHEN** a value in the replaced file is one Valve Oil's install sets for that option on the printer being updated, a line is one Valve Oil's install adds, or a section is missing because Valve Oil's install deleted it
 - **THEN** it is not carried, and the install for the new firmware applies Valve Oil's changes as it would to QIDI's stock file
-- **AND** an option the operator changed to a value Valve Oil doesn't set stays the operator's after that install
+- **AND** an option the operator changed to a value Valve Oil doesn't set on that printer stays the operator's after that install, also where Valve Oil sets that value on another printer, such as a Max 4's `max_velocity` of 500, the Q2's top speed
+- **AND** a printer's values are found by its own firmware, never by a QIDI version number another printer shares, as the Plus 5 and Smart 5 share 01.01.02.01
 
 #### Scenario: Changes that are not carried
 - **WHEN** the operator had removed a section or option from QIDI's stock config, had changed a section the new firmware's file no longer has, had edited a QIDI file that isn't Klipper or Moonraker config, or no stock config exists for the replaced firmware
