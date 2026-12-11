@@ -368,7 +368,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         self.assertNotIn("SET_TMC_CURRENT", homing)
         self.assertNotIn("SET_HOMING_MODE", homing)
         profile = (installed / "printer_profile.cfg").read_text(encoding="utf-8")
-        self.assertIn("variable_cutter_approach_x: 175", profile)
+        self.assertIn("variable_cutter_approach_x: 165", profile)
         self.assertIn("variable_cutter_press_x: 180", profile)
         # No Smart 5 Box load has been traced, so no Box motion default is saved.
         saved_variables = (printer_root / "config/saved_variables.cfg").read_text(encoding="utf-8")

@@ -166,8 +166,16 @@ class MacroContractTests(unittest.TestCase):
                 self.assertEqual(_g1(stock[guard + 1])["X"], float(data["cutter_clear_x"]))
                 self.assertEqual(stock[guard + 3], "{% endif %}")
                 moves = [_g1(line) for line in stock[guard + 4:] if line.startswith("G1 ")]
-                self.assertEqual([{axis: move[axis] for axis in move if axis != "F"} for move in moves[:2]],
-                                 [{"Y": float(data["cutter_approach_y"])}, {"X": float(data["cutter_approach_x"])}])
+                self.assertEqual(moves[0]["Y"], float(data["cutter_approach_y"]))
+                # The diagonal to the approach point mustn't cross into the guard's side, where the toolhead meets
+                # the cutter's lever. QIDI's approach X is kept where it's clear of it, and otherwise the cut
+                # approaches at QIDI's clear X, where QIDI's own cut moves along Y.
+                side = int(data["cutter_side"])
+                approach_x = float(data["cutter_approach_x"])
+                self.assertFalse(approach_x * side < float(guard_x) * side, f"approach X{approach_x:g} is past the guard")
+                qidi_x = moves[1]["X"]
+                clear = not qidi_x * side < float(guard_x) * side
+                self.assertEqual(approach_x, qidi_x if clear else float(data["cutter_clear_x"]))
                 exit_index = next(i for i, move in enumerate(moves) if i > 1 and move.get("F") == 3000)
                 self.assertEqual(moves[exit_index], {"X": float(data["cutter_exit_x"]), "F": 3000.})
                 press = [move["X"] for move in moves[2:exit_index] if "X" in move]
