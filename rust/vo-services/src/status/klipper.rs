@@ -507,8 +507,9 @@ pub fn switch(choice: &str, source: &str, jobs: &Jobs) -> Result<Value, Refusal>
     log(&format!(
         "Klipper: {choice} chosen from the {source}; restarting Klipper"
     ));
+    let answer = body(&live, busy, Some(process), locked);
     thread::spawn(restart_later);
-    Ok(body(&live, busy, Some(process), locked))
+    Ok(answer)
 }
 
 fn restart_later() {

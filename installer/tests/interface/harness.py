@@ -69,7 +69,24 @@ def free_ports(count: int) -> list[int]:
             listener.close()
 
 
-PORTS = dict(zip(FIXED_PORTS, free_ports(len(FIXED_PORTS))))
+def test_ports() -> dict[int, int]:
+    """The runner's ports for this worker, or a free set for a direct test process."""
+    configured = os.environ.get(PORTS_ENV)
+    if configured is None:
+        return dict(zip(FIXED_PORTS, free_ports(len(FIXED_PORTS))))
+    try:
+        ports: dict[int, int] = {}
+        for pair in configured.split(","):
+            fixed, moved = pair.split("=", 1)
+            ports[int(fixed)] = int(moved)
+    except ValueError as exc:
+        raise RuntimeError(f"invalid {PORTS_ENV}") from exc
+    if set(ports) != set(FIXED_PORTS) or len(set(ports.values())) != len(FIXED_PORTS):
+        raise RuntimeError(f"invalid {PORTS_ENV}")
+    return ports
+
+
+PORTS = test_ports()
 
 
 def port(fixed: int) -> int:

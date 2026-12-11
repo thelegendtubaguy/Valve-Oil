@@ -63,11 +63,11 @@ def homing_fixture_bytes(firmware: str) -> bytes:
 
 
 def homing_smart5_fixture_bytes() -> bytes:
-    """QIDI's Smart 5 homing.py, rebuilt from the patched copy."""
-    return (REPO_ROOT / "installer/klipper/qidi/homing-smart5.py").read_bytes().replace(
-        b'self.toolhead.dwell(\r\n            .25 if rails[0].get_name() in ("stepper_x", "stepper_y")\r\n            else 1)',
-        b"self.toolhead.dwell(1)",
-    )
+    """QIDI's Smart 5 homing.py."""
+    return (
+        REPO_ROOT / "installer/klipper/qidi/stock/"
+        "homing-9c2d0a479f0fc43e1ec2234e1357e6a19b9d9dadff7fcbd3f85a0d2bf3f9b00f.py"
+    ).read_bytes()
 
 
 def homing_sync_reset_fixture_bytes() -> bytes:
