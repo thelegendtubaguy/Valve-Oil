@@ -390,6 +390,13 @@ Settings → Printer on the VO screen SHALL offer the load alert's tune, with Pl
 - **WHEN** an operator picks Sonar for the load alert on the VO screen
 - **THEN** the printer saves the same variable as from VO UI, and VO UI shows Sonar
 
+### Requirement: Runout setting on the touchscreen
+Settings → Printer on the VO screen SHALL offer `vo_box_runout_auto_continue` as a switch on the printers where VO UI's Settings → Printer offers it, saved with VO UI's command.
+
+#### Scenario: Turning it on
+- **WHEN** an operator turns on Continue after a runout on the VO screen
+- **THEN** the printer saves the same variable as from VO UI, and VO UI shows it on
+
 ### Requirement: Timelapse settings on the touchscreen
 While Moonraker has its timelapse component, Settings → Printer on the VO screen SHALL offer the timelapse settings VO UI's Settings → Timelapse offers, with the same rows under the same conditions and VO UI's steps and limits, each change saved at once. A setting the Moonraker configuration sets SHALL be shown and SHALL NOT be changeable.
 

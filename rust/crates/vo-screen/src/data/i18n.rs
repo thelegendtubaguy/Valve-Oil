@@ -189,6 +189,8 @@ pub fn text(language: Language, source: &str) -> &str {
         "Motors off when idle" => "Отключать двигатели при простое",
         "External spool load tune" => "Сигнал загрузки внешней катушки",
         "Light the RGB light while a load waits" => "Включать RGB-подсветку во время ожидания загрузки",
+        "Continue after a runout" => "Продолжать, когда закончился филамент",
+        "From another slot of the same filament type, in any color" => "С другого слота с тем же типом филамента, любого цвета",
         "Play" => "Воспроизвести",
         "Knock" => "Стук",
         "Heartbeat" => "Сердцебиение",

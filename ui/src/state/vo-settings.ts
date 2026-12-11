@@ -69,6 +69,7 @@ export const VO_SETTINGS: VoSetting[] = [
 
   { name: 'vo_box_humidity_warning', group: 'box', kind: 'switch', default: true, when: (c) => c.box && c.objects.includes('vo_box_humidity'), doc: 'qidi-box.md#box-humidity' },
   { name: 'vo_box_humidity_threshold', group: 'box', kind: 'number', default: 40, min: 10, max: 90, step: 5, digits: 0, unit: '%', needs: 'vo_box_humidity_warning', when: (c) => c.box && c.objects.includes('vo_box_humidity'), doc: 'qidi-box.md#box-humidity' },
+  { name: 'vo_box_runout_auto_continue', group: 'box', kind: 'switch', default: false, when: (c) => c.box && c.objects.includes('vo_box_runout_continue'), doc: 'qidi-box.md#continuing-by-itself' },
   { name: 'vo_box_fan_threshold', group: 'box', kind: 'number', default: 35, min: 35, max: 45, step: 1, digits: 0, unit: '°C', when: usbBox, doc: 'qidi-box.md#box-fans-on-a-warm-printer' },
   { name: 'vo_box_fan_hysteresis', group: 'box', kind: 'number', default: 0.5, min: 0, max: 2, step: 0.1, digits: 1, unit: '°C', when: usbBox, doc: 'qidi-box.md#box-fans-on-a-warm-printer' },
   { name: 'vo_box_heater_pwm_cycle_time', group: 'box', kind: 'number', default: 0.1, min: 0.01, max: 0.1, step: 0.01, digits: 2, unit: 's', restart: true, when: usbBox, doc: 'qidi-box.md#box-heater-switching-speed' },

@@ -747,6 +747,8 @@
     "vo_board_fan_speed": "Velocidad del ventilador de la placa base",
     "vo_box_humidity_warning": "Aviso de humedad",
     "vo_box_humidity_warning_sub": "Avisa cuando una impresión toma filamento que absorbe humedad, como PETG o nailon, de un Box húmedo.",
+    "vo_box_runout_auto_continue": "Continuar tras quedarse sin filamento",
+    "vo_box_runout_auto_continue_sub": "Cuando una ranura del Box se queda sin filamento, la impresión sigue desde otra ranura cargada del mismo tipo de filamento, de cualquier color.",
     "vo_box_humidity_threshold": "Avisar a partir de",
     "vo_box_humidity_threshold_sub": "La humedad del Box a la que empieza el aviso.",
     "vo_box_fan_threshold": "Ventiladores de circulación por encima de",
