@@ -276,6 +276,7 @@ impl Agent {
                 errors::gcode_response(self, &mut inner, params.as_ref());
             }
             "notify_filelist_changed" => {
+                self.files.invalidate();
                 let mut inner = self.lock();
                 errors::file_change(self, &mut inner, params.as_ref());
             }

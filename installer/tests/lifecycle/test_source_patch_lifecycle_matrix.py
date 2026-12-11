@@ -91,8 +91,8 @@ from installer.tests.helpers import (
 from installer.tests.klipper_fakes import EXTRAS_ROOT, load_extra
 
 
-DESIRED_HOMING_SHA256 = "b6e823c7ae1071487c5fe24046ba5b07a40d9acb7886d49fc5a1b3a8a9e6d2b7"
-SYNC_RESET_DESIRED_HOMING_SHA256 = "e3e8cc72da51717024d83c1c33570b18dca52eb38500653f831ef1761ae33380"
+DESIRED_HOMING_SHA256 = "b6542c5a288fa159ff0b9ed80dacae8264964da9a65fd5c9fe0aa4c4ac43b76e"
+SYNC_RESET_DESIRED_HOMING_SHA256 = "104c28418a13fdcd38202447e454308fc36db84dafbfb3d4773c0be6062d057e"
 SOURCE_CASES = (
     ("01.01.06.03", "standard", DESIRED_HOMING_SHA256),
     ("01.01.06.04", "standard", DESIRED_HOMING_SHA256),
@@ -373,7 +373,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         self.assertNotIn("vo_box_load_fast_length", saved_variables)
         self.assertEqual(
             hashlib.sha256((paths.managed_klipper_root / "klippy/extras/homing.py").read_bytes()).hexdigest(),
-            "0419d86046b771bdb482a29f862e59518e03dcfa7b8af150b9003190ef474bf3",
+            "9121c7218f2860ab4ffd731b4aeaac77a68bb7b2be067cab91c2c183fd1eb37f",
         )
         # Issue #414: Klipper moves QIDI's filaments above the Smart 5's 315 C out of QIDI's list, and uninstall puts
         # them back where they were.

@@ -415,9 +415,13 @@ impl App {
         }
     }
 
-    /// Redoes the time order every [`RESORT_EVERY`] answers and with the last; true when it did.
+    /// Redoes the time order every [`RESORT_EVERY`] answers and with the last; true when it did. The last is the
+    /// answer that leaves nothing asked with every file of the folder asked: while a print runs only one request is
+    /// out at a time, so nothing asked alone holds after every answer.
     fn resort_by_time(&mut self) -> bool {
-        let due = self.files.metas.is_empty() || self.files.answered.is_multiple_of(RESORT_EVERY);
+        let listed = self.state.files.listing.as_ref().map_or(0, |l| l.files.len());
+        let last = self.files.metas.is_empty() && self.files.cursor >= listed;
+        let due = last || self.files.answered.is_multiple_of(RESORT_EVERY);
         if self.view.files.sort == Sort::Time && due {
             let before = std::mem::take(&mut self.state.files.order);
             self.state.files.sort(Sort::Time);
@@ -964,6 +968,33 @@ mod tests {
         app.state.printer.merge(&json!({"print_stats": {"state": "printing"}}));
         app.files_fetch();
         assert_eq!(asked_meta(&app).len(), 1);
+    }
+
+    #[test]
+    fn a_running_print_redoes_the_time_order_every_25_answers_and_with_the_last() {
+        let mut app = time_sorted(120);
+        app.state.printer.merge(&json!({"print_stats": {"state": "printing"}}));
+        let mut orders = 0;
+        let mut order = app.state.files.order.clone();
+        loop {
+            app.files_fetch();
+            let pending = asked_meta(&app);
+            if pending.is_empty() {
+                break;
+            }
+            assert_eq!(pending.len(), 1);
+            for (id, path) in pending {
+                let n: f64 = path.trim_start_matches("part").trim_end_matches(".gcode").parse().unwrap();
+                app.moonraker(Incoming::Reply { id, result: Ok(json!({"estimated_time": 1000.0 - n})) });
+            }
+            if app.state.files.order != order {
+                orders += 1;
+                order = app.state.files.order.clone();
+            }
+        }
+        assert!(orders <= 120usize.div_ceil(RESORT_EVERY) + 1, "the order was redone {orders} times");
+        assert_eq!(app.state.files.order[0], 119, "the shortest first");
+        assert_eq!(app.state.files.order[119], 0);
     }
 
     #[test]

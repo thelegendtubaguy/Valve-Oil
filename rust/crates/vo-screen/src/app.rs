@@ -1737,6 +1737,26 @@ mod tests {
         assert_eq!(lines, ["standby", "tap 1 2"]);
     }
 
+    #[test]
+    fn the_control_fifo_blocks_and_reopens_for_each_writer() {
+        let path = std::env::temp_dir().join(format!("vo-screen-control-fifo-{}", std::process::id()));
+        assert!(std::process::Command::new("mkfifo").arg(&path).status().unwrap().success());
+        let (tx, rx) = mpsc::channel();
+        control_reader(path.clone(), tx);
+        for expected in ["tap 1 2", "tap 3 4"] {
+            std::fs::write(&path, format!("{expected}\n")).unwrap();
+            assert_eq!(
+                match rx.recv_timeout(Duration::from_secs(1)).unwrap() {
+                    Event::Control(line) => line,
+                    _ => unreachable!(),
+                },
+                expected
+            );
+            assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
     fn box_app(fixture: &str) -> App {
         let mut app = app();
         let (state, view) = crate::fixture::load(&Path::new("tests/fixtures").join(fixture)).unwrap();

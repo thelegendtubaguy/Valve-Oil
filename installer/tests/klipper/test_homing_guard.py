@@ -1066,3 +1066,109 @@ class UnhomeTest(unittest.TestCase):
         """Homing restores its acceleration after this, so it never raises for the kinematics."""
         with self.assertLogs(level="WARNING"):
             self.unhome(types.SimpleNamespace(), "Z")
+
+
+# ------------------------------------------------------- Z second home
+# QIDI's Z homing touches the bed twice and compares the touches. Every copy of
+# that loop, both QIDI Klipper variants and the Smart 5's, and Valve Oil's
+# Klipper and its Smart 5 tree, stops after VO_Z_CHECKS pairs that disagree.
+Z_SOURCES = HOMING_SOURCES + ("installer/klipper/qidi/homing-smart5.py",
+                              "klipper/printers/smart5/klippy/extras/homing.py")
+
+
+class ZToolhead:
+    def __init__(self):
+        self.position = [150., 150., 10., 0.]
+
+    def get_position(self):
+        return list(self.position)
+
+    def set_position(self, newpos, homing_axes=()):
+        self.position = list(newpos)
+
+    def move(self, newpos, speed):
+        self.position = list(newpos)
+
+    manual_move = move
+
+    def dwell(self, delay):
+        pass
+
+
+class ZProbe:
+    """Each probing touch ends at the next Z in `touches`; the last homing
+    move, which sets Z, isn't a probing touch."""
+
+    def __init__(self, printer, endstops, toolhead=None):
+        self.printer = printer
+
+    def homing_move(self, movepos, speed, probe_pos=False):
+        printer = self.printer
+        if not probe_pos:
+            printer.homed = True
+            return list(movepos)
+        printer.probes += 1
+        epos = list(printer.toolhead.position)
+        epos[2] = printer.touches.pop(0)
+        return epos
+
+
+class ZEndstop:
+    def __init__(self):
+        self.zeroed = 0
+
+    def home_zero(self):
+        self.zeroed += 1
+
+
+def home_z(source, touches):
+    module = load_source("qidi_homing_z", REPO_ROOT / source)
+    module.HomingMove = ZProbe
+    toolhead = ZToolhead()
+    printer = types.SimpleNamespace(
+        command_error=CommandError, toolhead=toolhead, touches=list(touches),
+        probes=0, homed=False,
+        lookup_object=lambda name, default=None: {"toolhead": toolhead}.get(
+            name, types.SimpleNamespace()))
+    homing = module.Homing(printer)
+    hi = types.SimpleNamespace(retract_dist=10., retract_speed=10.,
+                               second_homing_speed=5.)
+    endstop = ZEndstop()
+    error = None
+    try:
+        homing.home_second_genera([None], [None, None, -10., None],
+                                  [None, None, 0., None], hi,
+                                  [(endstop, "z")], endstop)
+    except CommandError as e:
+        error = str(e)
+    return printer, endstop, error, module
+
+
+class ZSecondHomeTest(unittest.TestCase):
+    def test_touches_that_agree_home_z(self) -> None:
+        for source in Z_SOURCES:
+            with self.subTest(source=source):
+                printer, endstop, error, _ = home_z(source, [0.10, 0.12])
+                self.assertIsNone(error)
+                self.assertEqual((printer.probes, printer.homed), (2, True))
+                self.assertEqual(endstop.zeroed, 0)
+
+    def test_touches_that_agree_after_qidis_rezero_home_z(self) -> None:
+        # QIDI re-zeroes the sensor from the third pair that disagrees on.
+        for source in Z_SOURCES:
+            with self.subTest(source=source):
+                touches = [0., .2] * 4 + [.1, .1]
+                printer, endstop, error, _ = home_z(source, touches)
+                self.assertIsNone(error)
+                self.assertEqual((printer.probes, printer.homed), (10, True))
+                self.assertEqual(endstop.zeroed, 2)
+
+    def test_touches_that_never_agree_stop_homing(self) -> None:
+        for source in Z_SOURCES:
+            with self.subTest(source=source):
+                printer, endstop, error, module = home_z(source, [0., .2] * 50)
+                self.assertEqual(module.VO_Z_CHECKS, 10)
+                self.assertEqual(printer.probes, 20)
+                self.assertFalse(printer.homed)
+                self.assertIn("disagreed by more than 0.03 mm 10 times in a"
+                              " row, the last by 0.200 mm", error)

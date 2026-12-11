@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import shutil
+import time
 import zipfile
 
 from installer.tests.interface.agent_printer import PRINTER_DATA, AgentCase
@@ -162,6 +163,46 @@ class Files(AgentCase):
             "file_types": {}, "root_path": str(self.gcodes), "total_filament_weight_grams": 0.0, "total_files": 0,
             "total_plates": 0, "total_print_time_seconds": 0.0}))
 
+    def test_large_nested_library_snapshot_and_file_edges(self) -> None:
+        nested = self.gcodes / "usb" / "projects"
+        nested.mkdir(parents=True)
+        for index in range(100):
+            (nested / f"job-{index:04}.gcode").write_text(ORCA_GCODE, encoding="utf-8")
+        corrupt = nested / "corrupt.gcode.3mf"
+        corrupt.write_bytes(b"not a zip")
+        cached = self.cache / "cached.gcode"
+        cached.write_text(ORCA_GCODE, encoding="utf-8")
+        outside = self.printer.path("/outside")
+        outside.mkdir()
+        (outside / "not-followed.gcode").write_text(ORCA_GCODE, encoding="utf-8")
+        (self.gcodes / "linked-dir").symlink_to(outside, target_is_directory=True)
+        (self.gcodes / "linked-file.gcode").symlink_to(nested / "job-0000.gcode")
+        self.start()
+
+        listed, _ = self.answered("qidiclient.files.list")
+        self.assertEqual(len(listed), 103)
+        self.assertNotIn("not-followed.gcode", [entry["filename"] for entry in listed])
+        self.assertEqual(next(entry for entry in listed if entry["filename"] == corrupt.name)["plate_count"], "0")
+        stats, _ = self.answered("qidiclient.files.stats")
+        self.assertEqual(stats["total_files"], 103)
+
+        for index in range(100, 1000):
+            (nested / f"job-{index:04}.gcode").write_text(ORCA_GCODE, encoding="utf-8")
+        self.moonraker.notify("notify_filelist_changed", [{"action": "create", "item": {"root": "gcodes"}}])
+        listed, _ = self.answered("qidiclient.files.list")
+        stats, _ = self.answered("qidiclient.files.stats")
+        self.assertEqual((len(listed), stats["total_files"]), (1003, 1003))
+        self.assertEqual([entry["filepath"] for entry in listed],
+                         sorted(entry["filepath"] for entry in listed))
+
+        renamed = nested / "renamed.gcode"
+        (nested / "job-0999.gcode").rename(renamed)
+        (nested / "job-0998.gcode").unlink()
+        time.sleep(1.05)
+        names = [entry["filename"] for entry in self.answered("qidiclient.files.list")[0]]
+        self.assertIn(renamed.name, names)
+        self.assertNotIn("job-0998.gcode", names)
+
     def test_a_file_is_read_again_only_when_its_time_or_size_changes(self) -> None:
         self.sliced()
         self.start()
@@ -174,10 +215,12 @@ class Files(AgentCase):
         self.assertEqual(self.answered("qidiclient.files.list")[0], before)
 
         os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+        time.sleep(1.05)
         after = next(entry for entry in self.answered("qidiclient.files.list")[0] if entry["filepath"] == str(path))
         self.assertEqual((after["plate_count"], after["plates"], after["show_print_time"]), ("0", [], ""))
 
         path.unlink()
+        time.sleep(1.05)
         self.assertNotIn(str(path), [entry["filepath"] for entry in self.answered("qidiclient.files.list")[0]])
 
     def test_the_filament_list_is_the_apps(self) -> None:

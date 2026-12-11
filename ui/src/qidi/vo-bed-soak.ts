@@ -15,6 +15,27 @@ export const BED_SOAK_ROOT = 'config'
 export const BED_SOAK_FOLDER = 'vo_bed_soak'
 export const BED_SOAK_PATH = `${BED_SOAK_ROOT}/${BED_SOAK_FOLDER}`
 
+export type BedSoakRunFile = { filename: string; modified: number }
+
+/** Newest run for each target pair while Setup is shown; the whole ordered archive only after Past runs opens. */
+export function wantedBedSoakRunPaths(files: BedSoakRunFile[], archive: boolean, liveFile: string): string[] {
+  const sorted = [...files].sort((a, b) => b.filename.localeCompare(a.filename))
+  const seen = new Set<string>()
+  const wanted = archive
+    ? sorted
+    : sorted.filter((file) => {
+        const parsed = parseBedSoakFilename(file.filename)
+        if (!parsed) return true
+        const target = `${parsed.bed}:${parsed.chamber ?? ''}`
+        if (seen.has(target)) return false
+        seen.add(target)
+        return true
+      })
+  const paths = wanted.map((file) => `${BED_SOAK_FOLDER}/${file.filename}`)
+  if (liveFile && !paths.includes(liveFile)) paths.unshift(liveFile)
+  return paths
+}
+
 /** Chart and status colours, checked against the dark card surface #28282B */
 export const BedSoakColors = Object.freeze({
   bed: '#3987e5',

@@ -8,6 +8,10 @@ import logging, math
 HOMING_START_DELAY = 0.001
 ENDSTOP_SAMPLE_TIME = .000015
 ENDSTOP_SAMPLE_COUNT = 4
+# Valve Oil: QIDI's Z homing touches the bed twice and tries again for as long
+# as the two touches disagree, so a bed sensor that never settles kept Z
+# probing forever. It now stops after this many disagreeing pairs.
+VO_Z_CHECKS = 10
 
 # Return a completion that completes when all completions in a list complete
 def multi_complete(printer, completions):
@@ -314,6 +318,13 @@ class Homing:
             if z_diff < 0.03:
                 break
             retry_count = retry_count + 1
+            if retry_count >= VO_Z_CHECKS:
+                raise self.printer.command_error(
+                    "Z homing stopped because the nozzle's two checking touches"
+                    " on the bed disagreed by more than 0.03 mm %d times in a"
+                    " row, the last by %.3f mm. Check that the nozzle and the"
+                    " bed are clean and that nothing is on the bed, then home"
+                    " again." % (retry_count, z_diff))
             if retry_count > 2:
                 logging.info("WEIGHT:run home_second_genera retry!")
                 # 重新做一次清零

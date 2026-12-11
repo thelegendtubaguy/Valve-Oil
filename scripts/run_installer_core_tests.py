@@ -14,6 +14,7 @@ import logging
 import multiprocessing
 import os
 import re
+import socket
 import subprocess
 import sys
 import time
@@ -34,6 +35,8 @@ EXTRAS = REPO_ROOT / "installer/klipper/extras"
 DURATIONS = REPO_ROOT / "build/test-durations.json"
 # A module that took this long last time runs a test at a time where its tests allow.
 SPLIT_SECONDS = 10
+INTERFACE_PORTS_ENV = "VO_SERVICES_TEST_PORTS"
+INTERFACE_FIXED_PORTS = (7125, 7130, 7131, 7132, 7133, 7134, 8080)
 
 
 def test_modules() -> list[str]:
@@ -68,6 +71,25 @@ def run_module(module: str) -> tuple[str, int, bool, str, float]:
     started = time.monotonic()
     module, tests, passed, report = _run_module(module)
     return module, tests, passed, report, time.monotonic() - started
+
+
+def _worker_ports(port_sets) -> None:
+    """Give each reused worker a disjoint set before it imports an interface test."""
+    os.environ[INTERFACE_PORTS_ENV] = port_sets.get()
+
+
+def _port_sets(count: int) -> list[str]:
+    """Disjoint free port mappings for COUNT workers."""
+    listeners = [socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                 for _ in range(count * len(INTERFACE_FIXED_PORTS))]
+    try:
+        for listener in listeners:
+            listener.bind(("127.0.0.1", 0))
+        moved = iter(listener.getsockname()[1] for listener in listeners)
+        return [",".join(f"{fixed}={next(moved)}" for fixed in INTERFACE_FIXED_PORTS) for _ in range(count)]
+    finally:
+        for listener in listeners:
+            listener.close()
 
 
 def _run_module(module: str) -> tuple[str, int, bool, str]:
@@ -146,8 +168,15 @@ def run_modules(modules: list[str], jobs: int, durations: Path = DURATIONS) -> l
     units.sort(key=lambda unit: -took_before.get(unit, float("inf")))
     # Spawned workers exit as any Python process does, so tests' temporary folders, removed at exit, are removed.
     # Forked ones, Linux's default, exit without that.
-    with ProcessPoolExecutor(max(1, jobs), mp_context=multiprocessing.get_context("spawn")) as pool:
+    workers = max(1, jobs)
+    context = multiprocessing.get_context("spawn")
+    port_sets = context.Queue()
+    for ports in _port_sets(workers):
+        port_sets.put(ports)
+    with ProcessPoolExecutor(workers, mp_context=context, initializer=_worker_ports,
+                             initargs=(port_sets,)) as pool:
         unit_results = list(pool.map(run_module, units))
+    port_sets.close()
     results = []
     for module in modules:
         parts = [result for result in unit_results if result[0] == module or result[0].startswith(module + ".")]

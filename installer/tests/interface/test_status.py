@@ -676,6 +676,14 @@ class Status(StatusCase):
         for action in ("update_now", "uninstall", "check_now"):
             self.assertEqual(state[action]["blocked_by"], [installer_missing])
 
+    def test_a_post_checks_fresh_state_after_a_shared_get(self) -> None:
+        self.start()
+        self.assertTrue(self.status()["update_now"]["allowed"])
+        self.moonraker.objects["print_stats"]["state"] = "printing"
+        status, body = self.post("/api/update-now")
+        self.assertEqual(status, 409)
+        self.assertEqual(self.codes(body["blocked_by"]), ["printing"])
+
     def test_one_klipper_query_answers_a_poll(self) -> None:
         # Klipper answers a query at its next status pass, about once a second, so a second query in a row waits for
         # another pass. From the second poll on, the heaters Klipper listed are asked for with the print state.

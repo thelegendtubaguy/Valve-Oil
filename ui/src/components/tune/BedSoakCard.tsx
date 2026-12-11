@@ -3,7 +3,7 @@ import { ArrowLeft, Flame, Square } from 'lucide-react'
 import { Card, Segmented, Spinner, confirm } from '../ui'
 import { attempt } from '../toast'
 import { client, printer, useObject } from '../../state/printer'
-import { BED_SOAK_FOLDER, BED_SOAK_ROOT, parseBedSoakFilename, parseBedSoakRun, type BedSoakRun, type BedSoakTemp, type VoBedSoakState } from '../../qidi/vo-bed-soak'
+import { BED_SOAK_FOLDER, BED_SOAK_ROOT, parseBedSoakFilename, parseBedSoakRun, wantedBedSoakRunPaths, type BedSoakRun, type BedSoakTemp, type VoBedSoakState } from '../../qidi/vo-bed-soak'
 import { BedSoakSetup } from './BedSoakSetup'
 import { BedSoakRunView, chamberTemp } from './BedSoakRun'
 import { BedSoakPastRuns, type BedSoakRunEntry } from './BedSoakPastRuns'
@@ -13,6 +13,7 @@ import { folders, useFolder } from './tune-dirs'
 
 export type CachedRun = { modified: number; run: BedSoakRun | null }
 export type ListedRun = { filename: string; modified: number }
+const RUN_BATCH = 4
 
 /**
  * Parsed runs by path, with the listed modification time of the copy read. They're kept for the page's life, so going
@@ -37,6 +38,11 @@ export function pruneRuns(kept: Map<string, CachedRun>, files: ListedRun[], live
   for (const path of [...kept.keys()]) if (path !== liveFile && !listed.has(path)) kept.delete(path)
 }
 
+/** Reads the archive without making one request per saved run at once. */
+export async function loadRunBatches(files: ListedRun[], load: (file: ListedRun) => Promise<void>): Promise<void> {
+  for (let i = 0; i < files.length; i += RUN_BATCH) await Promise.all(files.slice(i, i + RUN_BATCH).map(load))
+}
+
 /**
  * A run file. The run being written changes with every mesh, so it's never taken from the browser's cache; a saved
  * run is checked with Moonraker first, which answers unchanged without sending it again.
@@ -45,6 +51,34 @@ async function readRun(path: string, live: boolean): Promise<BedSoakRun | null> 
   const r = await fetch(client.fileUrl(BED_SOAK_ROOT, path), { cache: live ? 'no-store' : 'no-cache' })
   if (!r.ok) throw new Error(`${r.status}`)
   return parseBedSoakRun(await r.text())
+}
+
+export function createRunLoader(
+  read: (path: string, live: boolean) => Promise<BedSoakRun | null>,
+  loaded: (path: string, kept: CachedRun) => void,
+) {
+  const loading = new Set<string>()
+  const reload = new Map<string, { modified: number; live: boolean }>()
+  const load = async (path: string, modified: number, live: boolean): Promise<void> => {
+    if (loading.has(path)) {
+      reload.set(path, { modified, live })
+      return
+    }
+    loading.add(path)
+    try {
+      loaded(path, { modified, run: await read(path, live) })
+    } catch {
+      // Not readable yet; the next change tries again
+    } finally {
+      loading.delete(path)
+    }
+    const next = reload.get(path)
+    if (next) {
+      reload.delete(path)
+      await load(path, next.modified, next.live)
+    }
+  }
+  return load
 }
 
 /** The fork's Bed soak card: setup or the run in progress, and past runs. */
@@ -64,32 +98,20 @@ export function BedSoakCard() {
   const [stopping, setStopping] = useState(false)
   const runsRef = useRef(runs)
   runsRef.current = runs
-  const loading = useRef(new Set<string>())
-  const reload = useRef(new Set<string>())
 
   const running = status.state === 'running'
   const showSetup = !running && (status.state === 'idle' || !status.file || dismissed === status.file)
 
   const refreshList = useCallback(() => folders.refresh(BED_SOAK_ROOT, BED_SOAK_FOLDER), [])
 
-  const loadRun = useCallback(async (path: string, modified: number, live: boolean): Promise<void> => {
-    if (loading.current.has(path)) {
-      reload.current.add(path)
-      return
-    }
-    loading.current.add(path)
-    try {
-      const run = await readRun(path, live)
-      const kept = { modified, run }
-      soakRuns.set(path, kept)
-      setRuns((r) => ({ ...r, [path]: kept }))
-    } catch {
-      // Not readable yet; the next change tries again
-    } finally {
-      loading.current.delete(path)
-    }
-    if (reload.current.delete(path)) await loadRun(path, modified, live)
-  }, [])
+  const loadRun = useMemo(
+    () =>
+      createRunLoader(readRun, (path, kept) => {
+        soakRuns.set(path, kept)
+        setRuns((r) => ({ ...r, [path]: kept }))
+      }),
+    [],
+  )
 
   // The folder is listed again as runs are written and deleted, and when a run starts or ends.
   const shownFile = useRef(status.file)
@@ -99,13 +121,16 @@ export function BedSoakCard() {
     refreshList()
   }, [refreshList, status.file])
 
-  // Read new and changed run files
+  // Read only the newest run for each setup target until Past runs asks for the archive. The live run is read by the
+  // status effect below, including before Moonraker lists it.
   const liveFile = running ? status.file || null : null
+  const wantedPaths = useMemo(() => new Set(wantedBedSoakRunPaths(files, tab === 'past', liveFile || '')), [files, tab, liveFile])
   useEffect(() => {
     if (listed == null) return
     pruneRuns(soakRuns, files, liveFile)
-    for (const f of runsToRead(files, soakRuns, liveFile)) loadRun(`${BED_SOAK_FOLDER}/${f.filename}`, f.modified, false)
-  }, [listed, files, liveFile, loadRun])
+    const wanted = files.filter((f) => wantedPaths.has(`${BED_SOAK_FOLDER}/${f.filename}`))
+    void loadRunBatches(runsToRead(wanted, soakRuns, liveFile), (f) => loadRun(`${BED_SOAK_FOLDER}/${f.filename}`, f.modified, false))
+  }, [listed, files, liveFile, wantedPaths, loadRun])
 
   const entries: BedSoakRunEntry[] = useMemo(
     () =>

@@ -13,7 +13,8 @@ import { useOnScreen } from '../visibility'
 import { useStored } from '../../lib/browser'
 import { PhoneFoldTitle, usePhoneFold } from './fold'
 import { t, type MessageKey } from '../../i18n'
-import { EFFECTS, LIGHT_MACRO, SPEEDS, effectDef, effectPeriod, hueOf, lightEffectGcode, lightState, previewColor, rgbHex, type LightState } from './light-effects'
+import { EFFECTS, LIGHT_MACRO, SPEEDS, effectDef, effectPeriod, hueOf, lightEffectGcode, lightState, rgbHex, type LightState } from './light-effects'
+import { drawLedPreview } from './led-preview'
 
 const SWATCHES = ['#ffffff', '#ffd9a0', '#f2b05a', '#ff3b30', '#34c759', '#2a78d6', '#af52de']
 const pctOrOff = (v: number) => (v > 0 ? `${v}%` : t('common.off'))
@@ -221,7 +222,8 @@ function EffectLight({ obj, shown }: { obj: string; shown: boolean }) {
   const printJob = useJobActive()
   const ref = useRef<HTMLDivElement>(null)
   const onScreen = useOnScreen(ref)
-  const animate = shown && onScreen && !printJob
+  const visible = shown && onScreen
+  const animate = visible && !printJob
   const on = light.effect !== 'off'
   const def = effectDef(light.effect)
   const label = objectLabel(obj)
@@ -240,11 +242,11 @@ function EffectLight({ obj, shown }: { obj: string; shown: boolean }) {
         <span className="font-semibold">{label}</span>
         <span className="text-[12px] text-ink-3">{summary}</span>
       </div>
-      <LedStrip count={count} light={light} effect={light.effect} progress={progress} animate={animate} />
+      <LedStrip count={count} light={light} effect={light.effect} progress={progress} visible={visible} animate={animate} />
       <div className="oc-fxs" role="group" aria-label={t('home.outputs.effect_named', { name: label })}>
         {EFFECTS.map((e) => (
           <button key={e.id} type="button" className={`oc-fx ${light.effect === e.id ? 'on' : ''}`} aria-pressed={light.effect === e.id} onClick={() => set({ effect: e.id })}>
-            <LedStrip count={7} light={light} effect={e.id} progress={null} animate={animate} mini />
+            <LedStrip count={7} light={light} effect={e.id} progress={null} visible={visible} animate={animate} mini />
             <span>{effectName(e.id)}</span>
           </button>
         ))}
@@ -311,7 +313,7 @@ function EffectLight({ obj, shown }: { obj: string; shown: boolean }) {
  * main board and nothing reports it back. Still when the browser asks for less motion, and while `animate` is off,
  * when it shows the frame it would have shown then. An effect that doesn't change over time is drawn once.
  */
-function LedStrip({ count, light, effect, progress, animate, mini }: { count: number; light: LightState; effect: string; progress: number | null; animate: boolean; mini?: boolean }) {
+function LedStrip({ count, light, effect, progress, visible, animate, mini }: { count: number; light: LightState; effect: string; progress: number | null; visible: boolean; animate: boolean; mini?: boolean }) {
   const ref = useRef<HTMLDivElement>(null)
   const rgb = effectDef(effect)?.color === false && effect !== 'rainbow' ? [255, 255, 255] : [light.red, light.green, light.blue]
   const brightness = effect === 'status' ? 100 : light.brightness
@@ -321,23 +323,17 @@ function LedStrip({ count, light, effect, progress, animate, mini }: { count: nu
   const shownProgress = effect === 'status' ? progress : null
   useEffect(() => {
     const el = ref.current
-    if (!el) return
+    if (!el || !visible) return
     const cells = Array.from(el.children) as HTMLElement[]
     // Each cell's color as last written, so a frame only touches the cells that changed.
     const shown: string[] = []
-    const draw = (time: number) => {
-      for (let i = 0; i < cells.length; i++) {
-        const c = previewColor(effect, i, cells.length, time, rgb, brightness, period, direction, shownProgress)
-        const css = c ? `rgb(${Math.round(Math.max(c[0], 18))} ${Math.round(Math.max(c[1], 18))} ${Math.round(Math.max(c[2], 18))})` : ''
-        if (css !== shown[i]) cells[i].style.background = shown[i] = css
-      }
-    }
+    const draw = (time: number) => drawLedPreview(cells, shown, visible, effect, time, rgb, brightness, period, direction, shownProgress)
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return void draw(period * 0.4)
     draw(performance.now())
     if (!animate || isStill(effect, shownProgress)) return
     return addFrame(draw)
     // rgb is rebuilt each render; its parts are the dependencies.
-  }, [effect, light.red, light.green, light.blue, brightness, period, direction, shownProgress, count, animate])
+  }, [effect, light.red, light.green, light.blue, brightness, period, direction, shownProgress, count, visible, animate])
   return (
     <div ref={ref} className={`led-strip ${mini ? 'mini' : ''}`} aria-hidden>
       {Array.from({ length: Math.max(1, Math.min(count, 60)) }, (_, i) => (
@@ -350,9 +346,12 @@ function LedStrip({ count, light, effect, progress, animate, mini }: { count: nu
 /** Effects whose preview is the same at every moment: solid, off, and the status light filling with a print's progress. */
 const isStill = (effect: string, progress: number | null) => effect === 'solid' || effect === 'off' || (effect === 'status' && progress != null)
 
-// One animation frame loop for every strip on the page, rather than one each.
+// One animation frame loop for every strip on the page, rather than one each. It draws at most 15 times a second, and
+// the browser stops it while the tab is hidden.
 const drawers = new Set<(time: number) => void>()
+const FRAME_MS = 1000 / 15
 let frame = 0
+let drawn = -Infinity
 
 function addFrame(draw: (time: number) => void) {
   drawers.add(draw)
@@ -367,6 +366,10 @@ function addFrame(draw: (time: number) => void) {
 }
 
 function tick(time: number) {
-  for (const draw of drawers) draw(time)
+  // A frame a little early still draws, so a 60 Hz display lands on every fourth frame rather than every fifth.
+  if (time - drawn >= FRAME_MS - 4) {
+    drawn = time
+    for (const draw of drawers) draw(time)
+  }
   frame = drawers.size ? requestAnimationFrame(tick) : 0
 }

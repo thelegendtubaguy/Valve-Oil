@@ -21,8 +21,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 
@@ -81,6 +82,7 @@ const GCODE_COMMENTS: [(&str, &str); 3] = [
 ];
 /// The most a .gcode.3mf member the list reads may hold once inflated.
 const MEMBER_LIMIT: usize = 64 * 1024 * 1024;
+const SNAPSHOT_TTL: Duration = Duration::from_secs(1);
 
 /// A JSON object from (key, value) pairs, sorted by key as the app's JSON objects serialize.
 fn sorted<'a>(pairs: impl IntoIterator<Item = (&'a str, Value)>) -> Value {
@@ -798,6 +800,14 @@ struct Cache {
     /// Each file's entry with the modification time and size it was parsed at.
     files: HashMap<String, ((i64, u64), Value)>,
     filaments: Option<(Option<(i64, u64)>, Value)>,
+    snapshot: Option<Snapshot>,
+}
+
+struct Snapshot {
+    created: Instant,
+    root: PathBuf,
+    files: Vec<Value>,
+    stats: Value,
 }
 
 #[derive(Default)]
@@ -855,37 +865,58 @@ impl Files {
         self.cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    fn snapshot<'a>(&self, cache: &'a mut Cache, printer_data: &Path) -> &'a Snapshot {
+        let current = cache
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.root == printer_data && snapshot.created.elapsed() < SNAPSHOT_TTL);
+        if !current {
+            let files = self.scan(cache, printer_data);
+            let mut types: Vec<(String, i64)> = Vec::new();
+            let (mut weight, mut seconds, mut plates) = (0.0f64, 0.0f64, 0i64);
+            for entry in &files {
+                let kind = entry["extension"].as_str().unwrap_or("").to_string();
+                match types.iter_mut().find(|(known, _)| *known == kind) {
+                    Some((_, count)) => *count += 1,
+                    None => types.push((kind, 1)),
+                }
+                weight += leading_number(entry["show_filament_weight"].as_str().unwrap_or(""));
+                plates += number(entry["plate_count"].as_str(), 0);
+                if let Some(first) = entry["plates"].get(0) {
+                    seconds += first["print_time_seconds"].as_f64().unwrap_or(0.0);
+                }
+            }
+            let stats = json!({
+                "file_types": sorted(types.iter().map(|(kind, count)| (kind.as_str(), json!(count)))),
+                "root_path": printer_data.join("gcodes").to_string_lossy(),
+                "total_filament_weight_grams": weight,
+                "total_files": files.len(),
+                "total_plates": plates,
+                "total_print_time_seconds": seconds,
+            });
+            cache.snapshot = Some(Snapshot {
+                created: Instant::now(),
+                root: printer_data.to_path_buf(),
+                files,
+                stats,
+            });
+        }
+        cache.snapshot.as_ref().expect("snapshot just built")
+    }
+
+    pub fn invalidate(&self) {
+        self.lock().snapshot = None;
+    }
+
     pub fn list(&self, printer_data: &Path) -> Value {
         let mut cache = self.lock();
-        Value::Array(self.scan(&mut cache, printer_data))
+        Value::Array(self.snapshot(&mut cache, printer_data).files.clone())
     }
 
     /// The app's statistics over its file list: plate 1's time and weight only, .cache copies included.
     pub fn stats(&self, printer_data: &Path) -> Value {
         let mut cache = self.lock();
-        let files = self.scan(&mut cache, printer_data);
-        let mut types: Vec<(String, i64)> = Vec::new();
-        let (mut weight, mut seconds, mut plates) = (0.0f64, 0.0f64, 0i64);
-        for entry in &files {
-            let kind = entry["extension"].as_str().unwrap_or("").to_string();
-            match types.iter_mut().find(|(known, _)| *known == kind) {
-                Some((_, count)) => *count += 1,
-                None => types.push((kind, 1)),
-            }
-            weight += leading_number(entry["show_filament_weight"].as_str().unwrap_or(""));
-            plates += number(entry["plate_count"].as_str(), 0);
-            if let Some(first) = entry["plates"].get(0) {
-                seconds += first["print_time_seconds"].as_f64().unwrap_or(0.0);
-            }
-        }
-        json!({
-            "file_types": sorted(types.iter().map(|(kind, count)| (kind.as_str(), json!(count)))),
-            "root_path": printer_data.join("gcodes").to_string_lossy(),
-            "total_filament_weight_grams": weight,
-            "total_files": files.len(),
-            "total_plates": plates,
-            "total_print_time_seconds": seconds,
-        })
+        self.snapshot(&mut cache, printer_data).stats.clone()
     }
 
     /// The app's official filament list, read again when the cfg changes.
@@ -1005,6 +1036,72 @@ fn filament_list(path: &Path) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::thread;
+
+    fn test_data() -> PathBuf {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "vo-qidi-files-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(path.join("gcodes")).unwrap();
+        path
+    }
+
+    #[test]
+    fn one_ordered_snapshot_serves_list_and_stats_until_invalidated_or_expired() {
+        let root = test_data();
+        let files = Arc::new(Files::default());
+        assert_eq!(files.list(&root), json!([]));
+        for index in 0..1000 {
+            std::fs::write(
+                root.join("gcodes").join(format!("part-{index:04}.gcode")),
+                "; estimated printing time (normal mode) = 1m\n",
+            )
+            .unwrap();
+        }
+        files.invalidate();
+        let list_worker = {
+            let files = Arc::clone(&files);
+            let root = root.clone();
+            thread::spawn(move || files.list(&root))
+        };
+        let stats_worker = {
+            let files = Arc::clone(&files);
+            let root = root.clone();
+            thread::spawn(move || files.stats(&root))
+        };
+        let list = list_worker.join().unwrap();
+        let concurrent_stats = stats_worker.join().unwrap();
+        assert_eq!(list.as_array().unwrap().len(), 1000);
+        assert_eq!(concurrent_stats["total_files"], 1000);
+        let stats = files.stats(&root);
+        assert_eq!(stats["total_files"], 1000);
+
+        std::fs::write(root.join("gcodes/new.gcode"), "").unwrap();
+        assert_eq!(
+            files.list(&root).as_array().unwrap().len(),
+            1000,
+            "snapshot is reused within its tick"
+        );
+        files.invalidate();
+        assert_eq!(
+            files.list(&root).as_array().unwrap().len(),
+            1001,
+            "Moonraker notification invalidates it"
+        );
+        std::fs::write(root.join("gcodes/external.gcode"), "").unwrap();
+        thread::sleep(SNAPSHOT_TTL + Duration::from_millis(20));
+        assert_eq!(
+            files.list(&root).as_array().unwrap().len(),
+            1002,
+            "unnotified changes expire"
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn times_read_as_the_apps() {
