@@ -209,6 +209,8 @@ pub enum Act {
     PlayTune,
     /// The load alert's RGB light.
     AlertLight(bool),
+    /// Continue a Box slot runout by itself.
+    RunoutAutoContinue(bool),
     /// Open a list of choices, or close it.
     Choose(Option<Choose>),
     /// Open Printer's Timelapse page (Back closes it).

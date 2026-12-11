@@ -881,6 +881,11 @@ impl App {
                     self.send(commands::vo_switch("vo_load_alert_light", on));
                 }
             }
+            Act::RunoutAutoContinue(on) => {
+                if self.state.printer.klippy == Klippy::Ready {
+                    self.send(commands::vo_switch("vo_box_runout_auto_continue", on));
+                }
+            }
             Act::Timelapse => {
                 local.timelapse = Some(TimelapsePage::default());
                 local.choose = None;
@@ -1749,11 +1754,13 @@ mod tests {
         assert_eq!(app.view.settings.choose, None);
         app.settings_act(Act::PlayTune);
         app.settings_act(Act::AlertLight(false));
-        assert_eq!(asked(&app, |r| matches!(r, Req::Action)), 3);
+        app.settings_act(Act::RunoutAutoContinue(true));
+        assert_eq!(asked(&app, |r| matches!(r, Req::Action)), 4);
         app.state.printer.klippy = Klippy::Shutdown;
         app.settings_act(Act::PlayTune);
         app.settings_act(Act::AlertLight(true));
-        assert_eq!(asked(&app, |r| matches!(r, Req::Action)), 3, "nothing while Klipper isn't ready");
+        app.settings_act(Act::RunoutAutoContinue(false));
+        assert_eq!(asked(&app, |r| matches!(r, Req::Action)), 4, "nothing while Klipper isn't ready");
     }
 
     #[test]

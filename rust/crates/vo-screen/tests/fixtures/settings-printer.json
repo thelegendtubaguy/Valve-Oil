@@ -9,6 +9,7 @@
     "heater_generic chamber",
     "save_variables",
     "vo_motors_off",
+    "vo_box_runout_continue",
     "vo_load_alert",
     "neopixel RGB"
   ],
@@ -51,7 +52,9 @@
       "variables": {
         "vo_motors_off_minutes": 10,
         "vo_load_alert_tune": "sonar",
-        "vo_load_alert_light": 1
+        "vo_load_alert_light": 1,
+        "box_count": 1,
+        "vo_box_runout_auto_continue": 1
       }
     }
   },

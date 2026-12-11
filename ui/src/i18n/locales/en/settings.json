@@ -744,6 +744,8 @@
     "vo_board_fan_speed": "Mainboard fan speed",
     "vo_box_humidity_warning": "Humidity warning",
     "vo_box_humidity_warning_sub": "Warns when a print takes filament that takes up moisture, such as PETG or nylon, from a humid Box.",
+    "vo_box_runout_auto_continue": "Continue after a runout",
+    "vo_box_runout_auto_continue_sub": "When a Box slot runs out, the print carries on from another loaded slot of the same filament type, in any color.",
     "vo_box_humidity_threshold": "Warn at",
     "vo_box_humidity_threshold_sub": "The Box humidity the warning starts at.",
     "vo_box_fan_threshold": "Circulation fans start above",

@@ -1,10 +1,11 @@
 //! Settings → Printer: Valve Oil's printer settings VO UI shows in its Settings → Printer, saved on the printer with
 //! `SAVE_VARIABLE` as VO UI saves them, and a way to the timelapse's settings (VO UI's Settings → Timelapse). Motors off
 //! when idle is a row of choices, drawn as Screen's Sleep when idle. The load alert's tune opens a list, as VO UI's
-//! `<select>`, with Play beside it, and its light is a switch.
+//! `<select>`, with Play beside it, and its light is a switch. Continuing after a Box runout is a switch, with a Box.
 
 use super::{open_button, row, Act, Choose};
 use crate::data::printer::{Klippy, Printer};
+use crate::data::qbox;
 use crate::data::state::State;
 use crate::gfx::geom::Rect;
 use crate::gfx::icons::Icon;
@@ -46,10 +47,10 @@ pub fn tune(p: &Printer) -> &'static str {
     TUNES.iter().map(|(id, _)| *id).find(|id| saved.as_deref() == Some(*id)).unwrap_or(TUNE_DEFAULT)
 }
 
-/// Whether the load alert lights the RGB light, as VO UI reads a switch: on unless saved off.
-pub fn alert_light(p: &Printer) -> bool {
-    match p.variable("vo_load_alert_light") {
-        serde_json::Value::Null => true,
+/// A saved switch as VO UI reads one: `default` while unsaved.
+fn switch(p: &Printer, name: &str, default: bool) -> bool {
+    match p.variable(name) {
+        serde_json::Value::Null => default,
         serde_json::Value::String(s) => {
             ["1", "true", "yes", "on", "enable", "enabled"].contains(&s.trim().to_lowercase().as_str())
         }
@@ -57,6 +58,24 @@ pub fn alert_light(p: &Printer) -> bool {
         v => v.as_f64().is_some_and(|n| n != 0.0),
     }
 }
+
+/// Whether the load alert lights the RGB light: on unless saved off.
+pub fn alert_light(p: &Printer) -> bool {
+    switch(p, "vo_load_alert_light", true)
+}
+
+/// Whether a Box slot runout continues by itself from a slot of the same filament type: off unless saved on.
+pub fn runout_auto_continue(p: &Printer) -> bool {
+    switch(p, "vo_box_runout_auto_continue", false)
+}
+
+/// The runout row shows with `vo_box_runout_continue` and a Box (VO UI's `when`).
+fn runout_row(p: &Printer) -> bool {
+    p.has("vo_box_runout_continue") && qbox::box_count(p) > 0
+}
+
+const RUNOUT_TITLE: &str = "Continue after a runout";
+const RUNOUT_SUB: &str = "From another slot of the same filament type, in any color";
 
 /// The load alert's rows show (VO UI's `when`): the tune with `vo_load_alert`, the light also with the RGB light.
 fn alert_rows(p: &Printer) -> (bool, bool) {
@@ -108,6 +127,17 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
     let mut y = card.bottom() + GAP;
 
     let ready = s.printer.klippy == Klippy::Ready;
+    if runout_row(&s.printer) {
+        let sub = ui.tr(RUNOUT_SUB).to_string();
+        let card = Rect::new(c.x, y, c.w, super::row_height(ui, c.w, Some(&sub), ROW));
+        widgets::card(ui, card);
+        let r = row(ui, card, RUNOUT_TITLE, Some(&sub), true);
+        let on = runout_auto_continue(&s.printer);
+        let (tx, ty) = (r.right() - toggle::WIDTH, r.center_y() - toggle::HEIGHT / 2.0);
+        toggle::toggle(ui, tx, ty, on, card, Action::Settings(Act::RunoutAutoContinue(!on)), ready);
+        y = card.bottom() + GAP;
+    }
+
     let (has_tune, has_light) = alert_rows(&s.printer);
     if has_tune {
         let chosen = tune(&s.printer);
@@ -207,5 +237,20 @@ mod tests {
         assert_eq!(alert_rows(&p), (true, true));
         p.set_objects(&json!({"objects": ["neopixel RGB"]}));
         assert_eq!(alert_rows(&p), (false, false));
+    }
+
+    #[test]
+    fn reads_the_runout_switch_as_vo_ui_does() {
+        let mut p = Printer::default();
+        p.set_objects(&json!({"objects": ["save_variables", "vo_box_runout_continue"]}));
+        assert!(!runout_auto_continue(&p), "off unsaved");
+        assert!(!runout_row(&p), "no Box");
+        for (saved, on) in [(json!(1), true), (json!(0), false), (json!("on"), true), (json!("no"), false)] {
+            p.merge(&json!({"save_variables": {"variables": {"vo_box_runout_auto_continue": saved, "box_count": 1}}}));
+            assert_eq!(runout_auto_continue(&p), on, "{saved}");
+        }
+        assert!(runout_row(&p));
+        p.set_objects(&json!({"objects": ["save_variables"]}));
+        assert!(!runout_row(&p), "no vo_box_runout_continue");
     }
 }
