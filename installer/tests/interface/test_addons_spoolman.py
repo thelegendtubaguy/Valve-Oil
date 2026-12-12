@@ -1,6 +1,6 @@
 """vo-addons sets Moonraker's Spoolman address for Valve Oil UI: it checks the address reaches a Spoolman, writes it
 into the one file Moonraker read it from, restarts Moonraker while the printer is idle, and puts the earlier file back
-when Moonraker never took the new one (openspec/specs/optional-addons). These run it against a fake Moonraker whose
+when Moonraker never took the new one (openspec/specs/installer-core). These run it against a fake Moonraker whose
 configuration and restart a test controls, and a stand-in Spoolman over HTTP and HTTPS."""
 from __future__ import annotations
 

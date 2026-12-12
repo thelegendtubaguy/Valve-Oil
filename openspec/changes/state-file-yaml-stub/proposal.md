@@ -24,7 +24,7 @@ None.
 
 ### Modified Capabilities
 
-- `installer-lifecycle`: the installed state's YAML copy becomes a stub naming the record, except for the run an earlier release's updater started.
+- `installer-core`: the installed state's YAML copy becomes a stub naming the record, except for the run an earlier release's updater started.
 
 ## Impact
 

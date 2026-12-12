@@ -1,5 +1,5 @@
 """vo-remote-screen serves the touchscreen to the Printer screen card over one WebSocket on 127.0.0.1:7130
-(openspec/specs/installer-lifecycle, "Printer screen in Fluidd"). These run it against a printer whose framebuffer and
+(openspec/specs/fluidd, "Printer screen in Fluidd"). These run it against a printer whose framebuffer and
 touchscreen are files: `/dev/fb0` holds the pixels, `/dev/input/event1` collects the input events the service writes,
 and the files beside each answer its ioctls (harness.py). A client here speaks the WebSocket protocol as a browser
 behind nginx does."""

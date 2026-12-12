@@ -1,6 +1,7 @@
 """`vo-services shaketune analyze` turns a Shake&Tune capture that Valve Oil's Klipper module recorded into a result
-file for Valve Oil UI and the module (openspec/specs/shaketune, "Measurement and analysis don't burden Klipper" and
-"Shake&Tune results"). These run it as the module does, on a capture file, and read the result and exit status."""
+file for Valve Oil UI and the module (openspec/specs/tuning, "Shake&Tune measurement and analysis don't burden
+Klipper" and "Shake&Tune results"). These run it as the module does, on a capture file, and read the result and exit
+status."""
 from __future__ import annotations
 
 import json

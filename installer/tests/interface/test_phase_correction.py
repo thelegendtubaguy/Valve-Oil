@@ -1,5 +1,5 @@
 """`vo-services phase-correction start|next` plans and analyses Valve Oil's phase correction runs for its Klipper module
-(openspec/specs/phase-correction, "Measurement and analysis don't burden Klipper" and the reports). These drive
+(openspec/specs/tuning, "Phase correction measurement and analysis don't burden Klipper" and the reports). These drive
 whole sessions as the module does, answering every run with a capture from scripts/phase_correction_simulate.py's
 simulated printer, and read the actions, the profile, the reports and progress.json
 (rust/vo-services/src/phase_correction/README.md)."""

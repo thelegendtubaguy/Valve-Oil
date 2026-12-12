@@ -2,7 +2,8 @@
 
 ## Purpose
 
-The VO screen is Valve Oil's touchscreen app. This capability covers the operator's choice between it and QIDI's app, keeping the screen from going blank, how the VO screen looks and performs, and what it shows and controls.
+The VO screen, Valve Oil's touchscreen app in place of QIDI's: what it offers on each printer, how it looks and fits
+each panel, how lightly it runs, standby, and its own settings.
 
 ## Requirements
 

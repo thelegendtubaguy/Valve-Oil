@@ -8,7 +8,7 @@ Machine-checked invariants. Generated views are outputs, not authority.
 
 - A branch names a `source_macro`, or a `source_section` for G-code outside a `gcode_macro` such as `homing_override`.
 - The order of commands inside a macro, and commands a macro must never issue, go in a contract. `installer/tests/klipper/test_macro_contract.py` holds only what takes computing: moves against a printer's travel, cuts compared with QIDI's, rules across every installed file.
-- To change a path: read `openspec/specs/printer-behavior/spec.md`, the path's contract, and its generated view; update the contract; run `python3 scripts/check_gcode_paths.py --write`, then `python3 scripts/check_gcode_paths.py`; commit the changed generated `.md` and `.mmd` files. If a command change leaves the generated views unchanged, the PR says why it isn't a branch-level invariant.
+- To change a path: read the spec for the path's area in `openspec/specs/` (`print-start`, `pause-cancel-and-resume`, `qidi-box-filament`, or `motion-and-hardware`), the path's contract, and its generated view; update the contract; run `python3 scripts/check_gcode_paths.py --write`, then `python3 scripts/check_gcode_paths.py`; commit the changed generated `.md` and `.mmd` files. If a command change leaves the generated views unchanged, the PR says why it isn't a branch-level invariant.
 
 ## Stock config
 

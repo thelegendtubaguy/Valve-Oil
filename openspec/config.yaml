@@ -24,6 +24,7 @@ rules:
     - Change the behavior where it lives rather than adding a mechanism beside it, and follow the product rules in AGENTS.md.
     - Say what the change leaves out and why.
   specs:
+    - A spec covers one area of the product that a change usually touches as a whole, wherever that area shows (Klipper, the installer, Valve Oil UI, the VO screen, Fluidd). Put a new requirement in the spec for its area rather than starting a new spec. A spec holds 10 to 40 requirements. One that would pass 40 splits into areas of its own, and an area under 10 joins the spec nearest it (`scripts/check_spec_size.py`).
     - Keep only repository-controlled observable behavior; put implementation mechanics in design, code, or tests.
     - State shared behavior once instead of repeating it for each firmware, slicer, entrypoint, or operation.
     - Reference installer/package.yaml and openspec/contracts for exhaustive values, hashes, variants, command order, and forbidden patterns.
