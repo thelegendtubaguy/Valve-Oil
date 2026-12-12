@@ -253,17 +253,23 @@
 # outside a print, so the hot nozzle oozed. The part fan now goes to full
 # speed at the first wipe, so the ooze sets and breaks off on the wiper, and
 # stays there until the Box flow or tool change ends, through its dwells,
-# chute moves, and later wipes. Then it goes back to its earlier speed. A wipe
-# run on its own puts the fan back when the wipe ends. Between prints, with the
-# nozzle heater off and the nozzle still at FAN_OFF_BELOW or hotter, the fan
-# stays at full until the nozzle cools below it, as after a cancelled print. A
-# timer checks once a second and holds nothing, so print starts, Box flows, and
-# other commands run meanwhile. Heating the nozzle or starting a print puts the
-# fan back at once; a fan speed set by anything else stays; a Box flow started
-# meanwhile takes the cooldown over and puts the fan back when it ends. The
-# module's status
-# says whether a wipe has started, so the Box card can tell the purge from
-# the wipe, which QIDI reports as one BOX_WIPE step.
+# chute moves, and later wipes. Then it goes back to its speed from when the
+# flow or tool change started. QIDI's scripts set the fan just before their
+# wipes. The external spool's wipe turns it to full (QIDI's real
+# multi_color_controller, every printer's build, 2026-12-11), and a Box
+# slot's load and the auto-reload's purge turn it off, so taking the speed
+# at the first wipe left the fan at full for hours after an external spool
+# load (Smart 5, 2026-12-11) and turned off a fan the operator or print had
+# on. A wipe run on its own puts the fan back to its speed from when the
+# wipe started. Between prints, with the nozzle heater off and the nozzle
+# still at FAN_OFF_BELOW or hotter, the fan stays at full until the nozzle
+# cools below it, as after a cancelled print. A timer checks once a second
+# and holds nothing, so print starts, Box flows, and other commands run
+# meanwhile. Heating the nozzle or starting a print puts the fan back at
+# once; a fan speed set by anything else stays; a Box flow started meanwhile
+# takes the cooldown over and puts the fan back when it ends. The module's
+# status says whether a wipe has started, so the Box card can tell the purge
+# from the wipe, which QIDI reports as one BOX_WIPE step.
 
 import contextlib
 import hashlib
@@ -665,9 +671,11 @@ class BoxFlowRecovery:
         self._external_wipe_fixed = False
         # T_MANAGER is running a print's tool change.
         self._tool_change = False
-        # Box flows and tool changes running, and the part fan speed to put
-        # back when the last ends, once a wipe has turned the fan up.
+        # Box flows and tool changes running, the part fan speed when the
+        # first of them started, and the speed to put back when the last
+        # ends, once a wipe has turned the fan up.
         self._fan_scopes = 0
+        self._fan_before = None
         self._fan_restore = None
         # After a flow between prints, the fan speed to put back once the
         # nozzle has cooled, and the timer that checks.
@@ -1773,8 +1781,11 @@ class BoxFlowRecovery:
     @contextlib.contextmanager
     def _fan_scope(self):
         """A Box flow or tool change, after which the part fan goes back to
-        its speed from before the first wipe in it."""
+        its speed from when the flow or change started, once a wipe in it
+        has turned the fan up."""
         self._take_over_cooldown()
+        if not self._fan_scopes and self._fan_restore is None:
+            self._fan_before = self._part_fan_speed()
         self._fan_scopes += 1
         try:
             yield
@@ -1782,6 +1793,7 @@ class BoxFlowRecovery:
             self._fan_scopes -= 1
             if not self._fan_scopes:
                 self._wiping = False
+                self._fan_before = None
                 self._restore_fan()
 
     def _set_part_fan(self, speed):
@@ -1885,8 +1897,11 @@ class BoxFlowRecovery:
                 return self.originals[name](gcmd)
             self._take_over_cooldown()
             if self._fan_restore is None:
-                status = fan.get_status(self.reactor.monotonic())
-                self._fan_restore = status.get("speed", 0.) or 0.
+                if self._fan_scopes and self._fan_before is not None:
+                    self._fan_restore = self._fan_before
+                else:
+                    status = fan.get_status(self.reactor.monotonic())
+                    self._fan_restore = status.get("speed", 0.) or 0.
             self._wiping = True
             self._set_part_fan(1.)
             try:

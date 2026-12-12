@@ -229,7 +229,7 @@ Between prints, an unload or eject, and a load that cuts first, lowers the bed b
 
 ## Nozzle wipes after loads and unloads
 
-After a load's purge, and after an unload that heated the nozzle, QIDI's Box code turns the nozzle off and wipes it at the waste chute. The part fan now runs at full speed from the first wipe until the load, unload, or tool change finishes, so the ooze cools and breaks off on the wiper. Between prints it keeps running until the nozzle is below 170 °C, then goes back to the speed it had. Nothing waits for it, and heating the nozzle or starting a print puts the fan back at once.
+After a load's purge, and after an unload that heated the nozzle, QIDI's Box code turns the nozzle off and wipes it at the waste chute. The part fan now runs at full speed from the first wipe until the load, unload, or tool change finishes, so the ooze cools and breaks off on the wiper. Between prints it keeps running until the nozzle is below 170 °C. Then it goes back to the speed it had before the load, unload, or tool change started, off unless you had it on, and during a print to the print's own speed. Nothing waits for it, and heating the nozzle or starting a print puts the fan back at once.
 
 ## Moving a slot by hand
 
