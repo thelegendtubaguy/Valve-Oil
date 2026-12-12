@@ -42,12 +42,13 @@ The spools are saved, so they survive restarts and updates.
 
 With a USB Box on the [Valve Oil Box firmware](firmware.md#qidi-box-firmware), which the installer puts on every USB Box, a spool's tag brings its Spoolman spool with it. The tag can be QIDI's or any other the Box [reads](qidi-box.md#spool-tags). Each tag has its own serial number, so two spools of the same filament are told apart.
 
-- **The first time**, give the slot its spool after the Box has read the tag, in any of the ways above. From then on that tag is that spool's.
+- **The first time**, link the tag to its spool in Spoolman, or give the slot its spool after the Box has read the tag, in any of the ways above. From then on that tag is that spool's.
 - **A tag that has its spool** brings it to whichever slot you insert the spool in, and the console says, for example, `Spoolman: 2A is spool 63, from its tag.` The spool leaves the slot it was in before.
+- **A tag linked in Spoolman** brings the spool Spoolman links it to, even when Valve Oil had the tag down as another spool's. This needs Spoolman 0.27 or later. Add the tag to the spool under **Tags** in Spoolman, with the serial number (UID) a phone or reader shows for it.
 - **A tag with no spool yet** clears the slot's spool, so the spool that was in the slot isn't charged for the new one. The console says so, and Valve Oil UI's Spoolman card lists the slot as **New spool**. Tap it to choose its spool. Until you do, the slot has no spool and its filament isn't charged.
 - **A spool without a tag**, or one whose tag the Box doesn't read, keeps the spool you gave the slot. Give the slot its new spool yourself when you change it.
 
-Tags change nothing while no slot has a spool, so Spoolman works as it does without this project. The Box reads a tag when you insert filament, or with **Read RFID** on the touchscreen. Boxes on QIDI's firmware and RS-485 Boxes don't pass on which tag they read, so their slots keep the spool you give them.
+Until a slot has a spool, tags change nothing except a tag linked in Spoolman, so Spoolman works as it does without this project. The Box reads a tag when you insert filament, or with **Read RFID** on the touchscreen. Boxes on QIDI's firmware and RS-485 Boxes don't pass on which tag they read, so their slots keep the spool you give them.
 
 ## How filament use is charged
 

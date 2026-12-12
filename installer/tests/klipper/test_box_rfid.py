@@ -530,19 +530,20 @@ class BoxRfidTests(unittest.TestCase):
 
     def test_each_slot_read_names_the_tag_qidi_accepted_for_the_slot(self):
         """Spoolman spools follow spool tags (issue 480): a new spool in a slot kept the slot's old spool, which was
-        charged for it. The tag of each slot read is named by a hash, never its UID, and only when both of QIDI's
-        confirming reads came from it; a read with no tag, or confirmed by two tags holding the same data, names none.
+        charged for it. The tag of each slot read is named by a hash, which is what logs and saved variables keep, and
+        its UID is passed as Spoolman spells it for Spoolman's own tag links (issue 679); both only when both of QIDI's
+        confirming reads came from it. A read with no tag, or confirmed by two tags holding the same data, names none.
         QIDI's own read and what it saves are unchanged."""
         first = Tag("classic", **QIDI_SPOOL)
         module = self.module(first)
         self.read_slot()
         self.assertEqual(self.rfid.saved, [("slot7", QIDI_SPOOL["block4"])])
-        ((event, slot, tag),) = self.printer.events
-        self.assertEqual((event, slot), (box_rfid.SLOT_READ_EVENT, 7))
+        ((event, slot, tag, uid),) = self.printer.events
+        self.assertEqual((event, slot, uid), (box_rfid.SLOT_READ_EVENT, 7, first.uid.hex().upper()))
         self.assertTrue(tag)
         self.assertNotIn(first.uid.hex(), tag)
         self.read_slot()
-        self.assertEqual(self.printer.events[-1], (box_rfid.SLOT_READ_EVENT, 7, tag))
+        self.assertEqual(self.printer.events[-1], (box_rfid.SLOT_READ_EVENT, 7, tag, uid))
 
         second = Tag("classic", uid=bytes.fromhex("0badcafe"), **QIDI_SPOOL)
         self.reader.tag = second
@@ -550,10 +551,14 @@ class BoxRfidTests(unittest.TestCase):
         other = self.printer.events[-1][2]
         self.assertTrue(other)
         self.assertNotEqual(other, tag)
+        self.assertEqual(self.printer.events[-1][3], "0BADCAFE")
+        self.reader.tag = Tag("ntag", ANYCUBIC)  # a 7-byte UID, without the cascade tag the reader sees
+        self.read_slot()
+        self.assertEqual(self.printer.events[-1][3], "04A1B2C3D4E5F6")
 
         self.reader.tag = None
         self.read_slot()
-        self.assertEqual(self.printer.events[-1], (box_rfid.SLOT_READ_EVENT, 7, None))
+        self.assertEqual(self.printer.events[-1], (box_rfid.SLOT_READ_EVENT, 7, None, None))
 
         reader, send, tags = module.readers["card_reader_4"], module.readers["card_reader_4"].send, [first, second]
 
@@ -563,7 +568,7 @@ class BoxRfidTests(unittest.TestCase):
         reader.send = alternate
         self.read_slot()
         self.assertEqual(self.rfid.saved[-1], ("slot7", QIDI_SPOOL["block4"]))
-        self.assertEqual(self.printer.events[-1], (box_rfid.SLOT_READ_EVENT, 7, None))
+        self.assertEqual(self.printer.events[-1], (box_rfid.SLOT_READ_EVENT, 7, None, None))
 
     def test_startup_tag_read_is_left_out_when_qidis_controller_never_becomes_ready(self):
         """Valve Oil holds INIT_RFID_READ until QIDI's Box controller is ready (issue 265; the wait itself is

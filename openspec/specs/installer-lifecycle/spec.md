@@ -1430,6 +1430,15 @@ Normal install and update SHALL patch QIDI's Moonraker Spoolman component, indep
 - **THEN** Moonraker passes the spool to `VO_SPOOLMAN_SLOT` for that slot without delaying the response
 - **AND** nothing is sent to Klipper when it has no `vo_spoolman` object or no loaded slot
 
+#### Scenario: Klipper asks for a Box spool tag's spool
+- **WHEN** `vo_spoolman` asks Moonraker for the spool of a tag UID read in a Box slot
+- **THEN** Moonraker answers `_VO_SPOOLMAN_TAG` with the spool Spoolman lists that UID among the tags of, or with none when Spoolman is disconnected, fails, predates tag links, or links the UID to no spool
+- **AND** a slot, tag, or UID that isn't in the form Klipper sends reaches neither Spoolman nor Klipper
+
+#### Scenario: An earlier release's patched file is updated
+- **WHEN** Moonraker's Spoolman component holds an earlier release's patch, without the tag lookup
+- **THEN** install and update add the tag lookup and keep the rest of that patch
+
 #### Scenario: Unrecognized Spoolman sources are preserved
 - **WHEN** Moonraker's Spoolman component is missing or does not contain the reviewed source
 - **THEN** it is left unchanged and recorded without failing other host patches

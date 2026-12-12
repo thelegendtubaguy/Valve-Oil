@@ -1147,15 +1147,25 @@ Valve Oil's configuration SHALL keep an operator-assigned Spoolman spool for eac
 - **AND** without parameters the command lists the assignments and the loaded slot, and names a missing Moonraker Spoolman connection
 
 ### Requirement: Spoolman spools follow spool tags
-On USB Boxes running the Valve Oil Box firmware, a spool assigned to a slot SHALL become the spool of the tag last read in that slot, a tag read in a slot SHALL give the slot that tag's spool, and tags SHALL be told apart by their UIDs without the UIDs being recorded.
+On USB Boxes running the Valve Oil Box firmware, a spool assigned to a slot SHALL become the spool of the tag last read in that slot, a tag read in a slot SHALL give the slot that tag's spool, and tags SHALL be told apart by their UIDs without the UIDs being recorded. A tag Spoolman links to a spool SHALL have that spool, whatever Valve Oil had recorded for it, and the UID SHALL go only to the configured Spoolman.
 
 #### Scenario: A tagged spool is inserted
 - **WHEN** QIDI's read of a slot accepts a tag that has a spool
 - **THEN** that spool becomes the slot's spool and leaves any other slot
 
+#### Scenario: A tag linked in Spoolman is inserted
+- **WHEN** QIDI's read of a slot accepts a tag that Spoolman 0.27 or later links to a spool, with or without any slot spools set
+- **THEN** that spool becomes the tag's spool and the slot's, and leaves any other slot, once Spoolman answers
+- **AND** an answer that arrives after the slot read again, the tag was read in another slot, or the operator gave the slot a spool changes nothing
+
 #### Scenario: A spool with a new tag replaces a slot's spool
-- **WHEN** QIDI's read of a slot accepts a tag that has no spool, while any slot or tag has one
+- **WHEN** QIDI's read of a slot accepts a tag that has no spool and Spoolman links to none, while any slot or tag has one
 - **THEN** the slot's spool is cleared so the spool it held is not charged, the console says how to choose one, and Valve Oil UI lists the slot as needing a spool until one is given
+- **AND** while Spoolman is asked, for at most 15 seconds, the console message and the listing wait for its answer
+
+#### Scenario: Spoolman can't be asked
+- **WHEN** Moonraker is not connected, has no Spoolman section, or Spoolman doesn't answer or predates tag links
+- **THEN** the read uses the spools Valve Oil recorded for its tags, as for a tag Spoolman links to nothing
 
 #### Scenario: A read finds no tag
 - **WHEN** QIDI's read of a slot ends without accepting a tag, or its two confirming reads came from different tags
