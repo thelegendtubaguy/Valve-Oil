@@ -52,10 +52,12 @@
 # layouts are in openspec/observations/qidi-box/material-metadata.md.
 #
 # Each of QIDI's slot reads (a spool inserted, or READ_RFID) ends with the
-# SLOT_READ_EVENT Klipper event: the slot, and a short hash of the UID of the
-# tag QIDI accepted for it, or None when QIDI accepted no tag or its two
-# confirming reads came from different tags. vo_spoolman uses it to give the
-# slot the Spoolman spool that tag belongs to.
+# SLOT_READ_EVENT Klipper event: the slot, a short hash of the UID of the tag
+# QIDI accepted for it, and the UID itself as hex, or None for both when QIDI
+# accepted no tag or its two confirming reads came from different tags.
+# vo_spoolman uses it to give the slot the Spoolman spool that tag belongs to,
+# and passes the UID only to Spoolman, which links tags by it; logs and saved
+# variables name tags by the hash.
 #
 # QIDI's INIT_GLOBALS runs INIT_RFID_READ 5 s into Klipper's ready callbacks.
 # QIDI's controller takes its saved variables and Box adapter in its own
@@ -746,9 +748,9 @@ class TagReader:
         self.select, self.transceive, self.original = select, transceive, original
         self.mutex = owner.reactor.mutex()
         self.last, self.last_tag = {}, {}  # latest poll, and latest poll that found a tag
-        # QIDI's polls so far and the hashed UID of the latest one's tag (None without one), for BoxRfid's read
-        # sessions; kept out of the status.
-        self.polls, self.uid = 0, None
+        # QIDI's polls so far, and the latest one's tag (None without one) as the hash of its UID and the UID as
+        # hex, for BoxRfid's read sessions; kept out of the status.
+        self.polls, self.uid, self.uid_hex = 0, None, None
 
     def _select(self):
         params = self.select.send([self.rfid.oid])
@@ -866,7 +868,7 @@ class TagReader:
         oid = data[0]
         with self.mutex:
             self.polls += 1
-            self.uid = None
+            self.uid = self.uid_hex = None
             try:
                 return self._read(oid)
             except Exception:
@@ -878,7 +880,7 @@ class TagReader:
         if status != 1:
             self._record(tag=None, status=status)
             return self._empty(status, oid)
-        self.uid = tag_id(ident)
+        self.uid, self.uid_hex = tag_id(ident), uid_bytes(ident).hex().upper()
         sak = tag_sak(ident)
         if sak & 0x08:
             block = None
@@ -1315,16 +1317,16 @@ class BoxRfid:
             polls = reader.polls
             result = schedule(eventtime)
             if reader.polls != polls:
-                session["uids"].append(reader.uid)
+                session["uids"].append((reader.uid, reader.uid_hex))
             if getattr(rfid, "read_rfid_timer", None) is None and slot is not None:
                 uids, accepted = session["uids"], getattr(rfid, "had_get_value", False) is True
                 session.update(start=None, uids=[])
-                uid = uids[-1] if accepted and len(uids) >= 2 and uids[-1] is not None and uids[-1] == uids[-2] \
-                    else None
+                uid, uid_hex = uids[-1] if accepted and len(uids) >= 2 and uids[-1][0] is not None \
+                    and uids[-1] == uids[-2] else (None, None)
                 if accepted and uid is None:
                     logging.info("vo_box_rfid: slot %s's read wasn't confirmed by one tag", slot_label(slot))
                 try:
-                    self.printer.send_event(SLOT_READ_EVENT, slot, uid)
+                    self.printer.send_event(SLOT_READ_EVENT, slot, uid, uid_hex)
                 except Exception:
                     logging.exception("vo_box_rfid: slot %s's read handlers failed", slot_label(slot))
             return result
