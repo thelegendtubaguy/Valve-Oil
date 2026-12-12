@@ -43,7 +43,7 @@ cd ~/valve-oil
 ./thr-firmware.sh restore   # put QIDI's stock THR firmware back
 ```
 
-`install` and `restore` ask you to type `FLASH`, and need an idle printer with every heater target at zero. `restore` also works after an uninstall that couldn't put QIDI's firmware back. After a restore, the next install, or the next update check with automatic updates on, flashes Valve Oil's THR firmware again. For a THR with no backup of QIDI's firmware, see [Restore the stock THR firmware](../firmware/README.md#restore-the-stock-thr-firmware).
+`install` and `restore` ask you to type `FLASH`, and need an idle printer with every heater target at zero. `restore` also runs while Klipper is stopped with an error, such as `mcu 'THR': Unable to connect`, as long as the THR answers it, and after an uninstall that couldn't put QIDI's firmware back. After a restore, the next install, or the next update check with automatic updates on, flashes Valve Oil's THR firmware again. For a THR with no backup of QIDI's firmware, see [Restore the stock THR firmware](../firmware/README.md#restore-the-stock-thr-firmware).
 
 ### If a THR flash is interrupted
 

@@ -71,7 +71,7 @@ cd ~/valve-oil
 ./thr-firmware.sh restore
 ```
 
-It asks you to type `FLASH` and needs an idle printer with every heater target at zero. It reads the THR, writes QIDI's application through the same recovery-mode transfer an install uses, and reads the board back, and it has finished when it says `THR firmware verified`. Klipper and the touchscreen stop while it runs and start again afterwards. It works the same on a printer Valve Oil was uninstalled from, for an uninstall that couldn't put QIDI's firmware back, and there it also removes the startup rescue files the write needed once the THR is verified.
+It asks you to type `FLASH` and needs an idle printer with every heater target at zero, or Klipper stopped with an error or shutdown, as when the THR doesn't connect. It reads the THR, writes QIDI's application through the same recovery-mode transfer an install uses, and reads the board back, and it has finished when it says `THR firmware verified`. Klipper and the touchscreen stop while it runs and start again afterwards. It works the same on a printer Valve Oil was uninstalled from, for an uninstall that couldn't put QIDI's firmware back, and there it also removes the startup rescue files the write needed once the THR is verified.
 
 [Uninstall](../docs/install.md#uninstall) runs the same restore first. Configuration restore (`restore.sh`) and Valve Oil's QIDI firmware update don't restore THR firmware. While Valve Oil is installed, the next install, or the next update check with automatic updates on, flashes the fix again.
 

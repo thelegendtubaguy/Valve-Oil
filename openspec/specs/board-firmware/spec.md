@@ -229,7 +229,7 @@ The Max 4 mainboard image SHALL be generated only from the pinned stock `02.01.0
 - **THEN** the patched mainboard forwards exactly what stock forwards, at the same time
 
 ### Requirement: THR transfer is admitted and byte-verified
-The THR transfer SHALL require supported firmware, idle ready state, zero heater targets, exclusive service ownership, and exact known THR application/bootloader identities with validated recovery timing. It MUST preserve stock recovery files before erase, run in recovery mode with a journal, and verify the complete resulting application and unchanged bootloader before success. It MUST NOT change `printer.cfg`.
+The THR transfer SHALL require supported firmware, idle ready state with zero heater targets (or, for `thr-firmware.sh restore`, a Klipper stopped in error or shutdown), exclusive service ownership, and exact known THR application/bootloader identities with validated recovery timing. It MUST preserve stock recovery files before erase, run in recovery mode with a journal, and verify the complete resulting application and unchanged bootloader before success. It MUST NOT change `printer.cfg`.
 
 #### Scenario: Known stock or patched application is detected
 - **WHEN** safe preconditions hold and readback matches an admitted image
@@ -451,7 +451,7 @@ A rescue MUST NOT send start to a bootloader unless no session from the interrup
 - **THEN** a bootloader that waits after a quiet session gets start only while time since boot shows its startup window must still be open, or after any window must have ended, and any other bootloader is left to jump, unless the journal shows the application erased and not yet whole again, when any build that answered gets start
 
 ### Requirement: thr-firmware.sh puts QIDI's THR firmware back
-The installer bundle SHALL provide `thr-firmware.sh` with a read-only `status`, and `install` and `restore` actions that write only after the operator types `FLASH`, never inside an automatic update. `restore` SHALL write QIDI's stock THR image, from the THR firmware backups or `~/update`, with the same recovery, rescue record, and readback verification as an install, including on a printer Valve Oil was uninstalled from.
+The installer bundle SHALL provide `thr-firmware.sh` with a read-only `status`, and `install` and `restore` actions that write only after the operator types `FLASH`, never inside an automatic update. `restore` SHALL write QIDI's stock THR image, from the THR firmware backups or `~/update`, with the same recovery, rescue record, and readback verification as an install, including on a printer Valve Oil was uninstalled from. `restore` SHALL also run with Klipper stopped in error or shutdown.
 
 #### Scenario: Restore after an uninstall
 - **WHEN** the operator runs `thr-firmware.sh restore` on a printer whose THR runs Valve Oil's firmware and confirms with `FLASH`
@@ -465,3 +465,13 @@ The installer bundle SHALL provide `thr-firmware.sh` with a read-only `status`, 
 #### Scenario: A restore that didn't finish
 - **WHEN** a restore is interrupted after the THR was erased
 - **THEN** the next boot, or the next `thr-firmware.sh install` or `restore`, finishes it as a restore before anything else
+
+#### Scenario: Restore while Klipper is stopped
+- **WHEN** the operator runs `thr-firmware.sh restore` while Klipper has stopped in error or shutdown, such as `mcu 'THR': Unable to connect`, and confirms with `FLASH`
+- **THEN** the restore says Klipper is stopped and why, writes QIDI's stock image if the THR answers, verifies it by readback, and starts the services that were running
+- **AND** it says so if Klipper stops again after the restore, and leaves no record behind
+- **AND** while Klipper is still starting, the restore waits until Klipper is ready or stopped
+
+#### Scenario: Restore while Klipper is stopped and the THR doesn't answer
+- **WHEN** the THR answers no read during a restore that went ahead with Klipper stopped
+- **THEN** nothing is written to the THR, the services that were running start again, and the restore says the THR firmware was not changed

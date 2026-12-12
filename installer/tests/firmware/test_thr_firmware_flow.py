@@ -27,7 +27,7 @@ class Printer(harness.Host):
 
     failure: "unknown-app" or "unknown-boot" (the first read finds an image or bootloader nothing admits), "transfer",
     "interrupt", "fell-back", "end-unconfirmed", or "end-unconfirmed-stock" (how the write ends), "readback" (the write
-    reports success and the board still holds QIDI's image), or "restore" (Klipper won't start again).
+    reports success and the board still holds QIDI's image), or "restore" (Klipper won't start again), or "no-answer" (the THR answers no read).
     rescue: how the tool's rescue of an unfinished write ends: "patched" (it finishes the write), "stock" (the board
     runs QIDI's image), or "fail".
     timer: whether the automatic-update timer is installed.
@@ -52,12 +52,22 @@ class Printer(harness.Host):
         self.state = 'standby'
         self.idle_state = 'Ready'
         self.restarting_queries = 0
+        # Klipper's state: "ready", stopped in "error" or "shutdown" with stopped_message, or "startup".
+        self.klipper = 'ready'
+        self.stopped_message = "mcu 'THR': Unable to connect\nOnce the underlying issue is corrected, use the"
         self.targets = {'extruder': 0, 'heater_bed': 0, 'heater_generic chamber': 0, 'heater_generic extra': 0}
 
-    def urlopen(self, *args, **kwargs):
+    def urlopen(self, url, *args, **kwargs):
         if self.restarting_queries:
             self.restarting_queries -= 1
             raise OSError('Klippy not connected')
+        if url.endswith('/printer/info'):
+            message = self.stopped_message if self.klipper in ('error', 'shutdown') else ''
+            info = {'state': self.klipper, 'state_message': message, 'process_id': 1234}
+            return io.BytesIO(json.dumps({'result': info}).encode())
+        if self.klipper != 'ready':
+            # A Klipper that isn't ready has no printer objects to report.
+            return io.BytesIO(json.dumps({'result': {'status': {'webhooks': {'state': self.klipper}}}}).encode())
         status = {'print_stats': {'state': self.state}, 'webhooks': {'state': 'ready'},
                   'idle_timeout': {'state': self.idle_state}, 'heaters': {'available_heaters': list(self.targets)}}
         status.update({name: {'target': value} for name, value in self.targets.items()})
@@ -73,6 +83,8 @@ class Printer(harness.Host):
         assert command[1].endswith('/scripts/flash_thr_firmware.py'), command
         if command[2] == 'snapshot':
             self.snapshots += 1
+            if self.failure == 'no-answer':
+                return result(1)
             destination = Path(command[command.index('--output-dir') + 1])
             destination.mkdir()
             image, boot = self.image, self.boot
@@ -588,6 +600,44 @@ class ThrFirmwareScriptTests(ThrFirmwareFlowTests.__base__):
                 printer.state, printer.targets['heater_generic chamber'] = 'standby', 0
                 self.assertEqual(self.script(paths, printer, reporter, 'restore'), 0)
                 self.assertEqual(printer.image, printer.stock)
+
+    def test_restore_goes_ahead_while_klipper_is_stopped(self):
+        for klipper, after in itertools.product(('error', 'shutdown'), ('ready', 'error')):
+            with self.subTest(klipper=klipper, after=after):
+                # A THR that doesn't connect stops Klipper, and the restore can still reach its bootloader.
+                paths, printer, reporter = self.fixture(patched=True)
+                self.qidi_image_in_update(paths, printer)
+                printer.klipper = klipper
+
+                def restored(kwargs, after=after):
+                    printer.klipper = after
+                printer.on_transfer = restored
+                self.assertEqual(self.script(paths, printer, reporter, 'restore'), 0)
+                self.assertEqual((printer.image, printer.transfers, printer.states),
+                                 (printer.stock, 1, printer.original))
+                self.assertFalse((paths.printer_data_root / THR_RECOVERY_MARKER).exists())
+                output = reporter.stream.getvalue()
+                self.assertIn("Klipper is stopped (mcu 'THR': Unable to connect)", output)
+                self.assertEqual("Klipper is still stopped (mcu 'THR': Unable to connect)." in output,
+                                 after == 'error')
+
+    def test_a_stopped_klipper_starts_only_a_restore(self):
+        for case in ('install', 'starting', 'no-answer'):
+            with self.subTest(case=case):
+                paths, printer, reporter = self.fixture(patched=case != 'install',
+                                                        failure='no-answer' if case == 'no-answer' else None)
+                self.qidi_image_in_update(paths, printer)
+                printer.klipper = 'startup' if case == 'starting' else 'error'
+                with self.assertRaises(thr_firmware.ThrFirmwareError) as raised:
+                    self.script(paths, printer, reporter, 'install' if case == 'install' else 'restore')
+                self.assertEqual((printer.transfers, printer.states), (0, printer.original))
+                self.assertFalse((paths.printer_data_root / THR_RECOVERY_MARKER).exists())
+                if case == 'no-answer':
+                    # The THR didn't answer, so nothing is written, and the services run again.
+                    self.assertEqual(printer.tool_runs, 1)
+                    self.assertIn('THR firmware was not changed', raised.exception.message)
+                else:
+                    self.assertEqual((printer.service_changes, printer.tool_runs), (0, 0))
 
     def test_install_puts_valve_oils_image_back_after_a_restore(self):
         paths, printer, reporter = self.fixture(patched=True)
