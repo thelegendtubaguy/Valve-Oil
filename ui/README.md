@@ -94,6 +94,16 @@ To try a build on a printer that already serves `/valve-oil/`, run `dev/sideload
 
 The VO screen's approved mockups, which the touchscreen app (`rust/crates/vo-screen`) is built to, are at `http://localhost:5173/dev/vo-screen/#home` under `npm run dev`. `dev/vo-screen/main.tsx` lists every screen. They use this stylesheet and its components, so a change to Valve Oil UI's look shows in them too.
 
+## Look and layout
+
+These hold for Valve Oil UI and the VO screen alike.
+
+- A new screen or card layout gets a mockup in `dev/` first, in Valve Oil UI's dark theme, and the maintainer approves it before it's built. Offer a choice one piece at a time and recommend one option rather than laying out whole redesigns.
+- New controls go on Home and in Valve Oil UI. Fluidd's fork gets no new features, and UI text never says Fluidd can't do something. Settings Fluidd shares (presets, cameras, macro categories) keep Fluidd's shape in Moonraker's database.
+- No status dots beside labels or pills, no blinking indicators, and no Ready badge. State shows only when the printer isn't ready. The top bar names the printer model, not its address.
+- Nothing jumps or rearranges as data loads or Klipper restarts. A card keeps its room (the camera's last shape, its row count, placeholders) instead of popping content in.
+- Pages draw at once from the last printer snapshot, even a stale one, and buttons wait for Klipper to be ready. When Klipper isn't ready, the page stays up with a short notice instead of blanking.
+
 ## Translations
 
 Valve Oil UI is in English, Spanish, and Russian. The browser chooses: the language picked in **Settings → General**, kept in this browser as `vo-language`, or else the first of the browser's languages the UI has. The printer only sends English, and text from it (printer warnings, Valve Oil's status service, the installer's steps, QIDI's Box errors, the console) is shown as it arrives.

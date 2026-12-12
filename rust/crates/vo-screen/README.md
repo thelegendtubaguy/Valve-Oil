@@ -3,8 +3,9 @@
 The VO screen is Valve Oil's touchscreen app for the Max 4, Plus 5, and Smart 5, and for the Q2 (480x272, scaled). It is
 this library crate, run as `vo-services screen` (`vo_screen::run`), so it ships in the program Valve Oil's services run from. The plan, the
 approved mockups, and the performance budget are in `openspec/changes/add-vo-screen/`. Every screen is built from its
-approved mockup (React source in the mockup page, drawn with VO UI's `ui/src/styles.css`), and does only what VO UI
-does, with VO UI's commands.
+approved mockup (React source in the mockup page, drawn with VO UI's `ui/src/styles.css`), and does what VO UI
+does, with VO UI's commands, except where a difference makes sense on a touchscreen at the printer (`AGENTS.md`). The look and layout rules in [`ui/README.md`](../../../ui/README.md#look-and-layout) apply
+here too.
 
 ## Build and check
 
