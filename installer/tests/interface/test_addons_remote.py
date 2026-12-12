@@ -1,6 +1,6 @@
 """vo-addons reports and drives the remote-access add-ons for Valve Oil UI: OctoEverywhere through its plugin's local
 status and OctoEverywhere's service over HTTPS, Obico from its files, Tailscale through its CLI and tailscaled's
-socket, and ZeroTier through zerotier-one's CLI (openspec/specs/optional-addons). These run it with the add-ons'
+socket, and ZeroTier through zerotier-one's CLI (openspec/specs/installer-core). These run it with the add-ons'
 programs as fakes, OctoEverywhere's plugin on 127.0.0.1:7132, and OctoEverywhere's service as a local HTTPS stand-in
 reached through the printer's trust store."""
 from __future__ import annotations

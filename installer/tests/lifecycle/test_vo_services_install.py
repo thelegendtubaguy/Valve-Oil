@@ -1,5 +1,5 @@
 """Install, update, rollback, and uninstall manage vo-services, the program Valve Oil's moved services run from, and the
-units and Python files of the services it replaces (openspec/specs/installer-lifecycle, "The services' program is
+units and Python files of the services it replaces (openspec/specs/host-optimizations, "The services' program is
 installed and removed with the package"). Each moved service gets the same tests: vo-qidi-block, a root Type=notify
 service, vo-remote-screen, a sandboxed one that ran from Moonraker's virtualenv, vo-qidi-agent, which ran from five
 Python files, and vo-addons and vo-status, whose jobs outlive them. vo-ssh-console, new with the program, starts from
@@ -665,7 +665,7 @@ class AppDutyTests(unittest.TestCase):
 
 
 class SshConsoleTests(unittest.TestCase):
-    """The SSH console's service and socket (openspec/specs/valve-oil-ssh-console, "The console's service is installed
+    """The SSH console's service and socket (openspec/specs/valve-oil-system, "The console's service is installed
     with the package and runs only when used"): install enables only the socket, a new program or unit restarts the
     socket, which restarts a running console only, and uninstall stops the socket and with it the console."""
 

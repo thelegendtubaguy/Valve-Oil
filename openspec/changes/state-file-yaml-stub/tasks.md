@@ -3,7 +3,7 @@
 ## 0. Before starting
 
 - [ ] 0.1 Confirm the precondition in proposal.md: a release with `state-file-as-json` has been out through failed-update rollbacks, `restore.sh` runs, and downgrades by hand, with the state read correctly after each (support reports, or `state-file-as-json` tasks 5.6 to 5.8 run again on a current printer).
-- [ ] 0.2 Once `state-file-as-json` is synced into `openspec/specs/installer-lifecycle/spec.md`, turn this change's ADDED requirement into a MODIFIED block of "The installed state is JSON that earlier releases still read" (its full copy becomes the stub), and run `openspec validate --all --strict`.
+- [ ] 0.2 Once `state-file-as-json` is synced into `openspec/specs/installer-core/spec.md`, turn this change's ADDED requirement into a MODIFIED block of "The installed state is JSON that earlier releases still read" (its full copy becomes the stub), and run `openspec validate --all --strict`.
 
 ## 1. Writing the stub
 

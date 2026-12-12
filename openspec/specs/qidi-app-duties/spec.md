@@ -1,9 +1,109 @@
 # qidi-app-duties Specification
 
 ## Purpose
-Valve Oil does the background duties of QIDI's touchscreen app on the printer and its network, keeps the printer off QIDI's servers, and runs Moonraker's own MQTT, so the app only draws the screen and answers its operator.
+
+What QIDI's touchscreen app and cloud did that Valve Oil takes over or stops, so the printer keeps working whichever app
+is on the screen and stays off QIDI's servers.
 
 ## Requirements
+
+### Requirement: Touchscreen P2P remote access stays out of Peergine's relay mesh
+The reviewed patched builds of QIDI's touchscreen executable SHALL keep its P2P remote access (Peergine's pgLibConnect) from forwarding other peers' sessions, routing its own through other peers, and answering NAT test requests, and SHALL ignore pushed options except the server list, while QIDI's phone app still reaches the camera and files directly and through QIDI's relay server. The patch travels with the firmware notice patch.
+
+#### Scenario: The printer is offered as a relay
+- **WHEN** QIDI's P2P server or another peer asks the printer to forward a session, or QIDI's init string or a pushed option sets a forwarding rate, use of forwarders, or session limit
+- **THEN** the printer's forwarding rate, use of forwarders, and session limit stay zero, it reports no forwarding capacity, and every incoming forwarding message is dropped
+
+#### Scenario: The phone can't reach the printer directly
+- **WHEN** QIDI's phone app opens the camera or files without a direct path to the printer
+- **THEN** the printer neither creates a forwarding key nor sends one to QIDI's server, and the session uses QIDI's relay server instead of another peer
+
+#### Scenario: A NAT test request arrives
+- **WHEN** the printer's P2P port receives a NAT test request (`0x8b`) naming any address, from QIDI's server or anyone else
+- **THEN** the printer sends nothing in reply and never names its public address to the address in the request
+
+#### Scenario: The server pushes options
+- **WHEN** QIDI's P2P server pushes forwarding or remote log pull options
+- **THEN** they are ignored, and a pushed server list is still applied
+
+### Requirement: Touchscreen filament match compares filament types
+The reviewed patched builds of QIDI's touchscreen executable SHALL label each Box slot and the external spool with the `filament_type` Klipper publishes for it, so a print's filament match offers every loaded slot whose type is the file's filament type, while the slot's filament name stays as QIDI reads it. The patch travels with the firmware notice patch.
+
+#### Scenario: A slot's filament name doesn't start with its type
+- **WHEN** a loaded Box slot or the external spool holds a filament of the file's type whose name doesn't start with that type as a separate word, such as Generic PLA+, Polymaker PLA-HT, or Elegoo Rapid PLA+ for a PLA file
+- **THEN** the filament match offers the slot and labels it with the type
+
+#### Scenario: A slot of another type
+- **WHEN** a loaded slot's filament type differs from the file's, such as PLA-CF or ABS for a PLA file
+- **THEN** the filament match greys the slot out, as QIDI's app does
+
+#### Scenario: The slot's filament changes
+- **WHEN** a slot's filament changes while the touchscreen app runs, from the touchscreen, Fluidd, a spool tag, or `SAVE_VARIABLE`
+- **THEN** the slot's label follows the new filament's type, and the slot's edit screen preselects the slot's filament by vendor and full name
+
+### Requirement: Touchscreen never raises its MQTT connection error
+The reviewed patched builds of QIDI's touchscreen executable SHALL never raise the MQTT connection error `QDC_400_004_010_001`, while the app's other errors, its MQTT handling, and LAN only mode stay as QIDI wrote them. The patch travels with the firmware notice patch, with and without QIDI's package updates blocked.
+
+#### Scenario: Moonraker reports MQTT not connected
+- **WHEN** the touchscreen app starts, or Moonraker's MQTT status, the app's QIDI account, or LAN only mode changes, and QIDI's condition for the error holds
+- **THEN** the error is not raised, and the app's later check to clear it finds nothing to clear
+
+### Requirement: Touchscreen never raises the closed-loop version error
+The reviewed patched builds of QIDI's Max 4 touchscreen executable that raise the closed-loop motor firmware version error `QDC_100_005_005_005` SHALL never raise it, while the closed-loop board's firmware notice still compares the drivers' versions with QIDI's manifest. The patch travels with the firmware notice patch, with and without QIDI's package updates blocked.
+
+#### Scenario: Klipper starts before the closed-loop drivers report their versions
+- **WHEN** Klipper is ready and either closed-loop driver has not yet reported its firmware version
+- **THEN** the touchscreen shows no closed-loop version error
+
+### Requirement: Moonraker keeps running while its cloud MQTT connection is made
+The package's Moonraker fixes module SHALL run the TLS handshake of the vendor Moonraker's MQTT connection off Moonraker's event loop, bounded to 10 seconds, and hand the vendor reconnect code the socket after its handshake. The vendor's credentials, broker choice, retry loop, and error handling SHALL stay unchanged, and plain MQTT connections and vendor code the module does not recognize SHALL be left as they are.
+
+#### Scenario: Broker does not answer the handshake
+- **WHEN** the broker accepts the TCP connection and does not answer the TLS handshake
+- **THEN** Moonraker keeps serving API requests, websockets, and Klipper while the handshake waits
+- **AND** the vendor retry loop receives the handshake timeout as its connection error and retries as before
+
+#### Scenario: Broker answers
+- **WHEN** the broker completes the TLS handshake
+- **THEN** the vendor reconnect code sends its MQTT connect over that connection and the client's TLS context is as the vendor set it
+
+#### Scenario: Unrecognized vendor code
+- **WHEN** the vendor MQTT component lacks the attributes the module was written for
+- **THEN** the module changes nothing and Moonraker's log says the fix was not applied
+
+### Requirement: Moonraker starts when its D-Bus startup checks go unanswered
+The package's Moonraker fixes module SHALL bound each D-Bus call the vendor D-Bus component makes while it starts, such as its checks that the touchscreen app and Klipper answer, to 5 seconds, and SHALL give a call that times out the error result the vendor code returns for a failed call. Calls the vendor component makes after it has started SHALL keep the vendor's wait.
+
+#### Scenario: Klipper does not answer
+- **WHEN** Moonraker starts while Klipper holds its D-Bus name and does not answer the vendor startup check
+- **THEN** Moonraker finishes starting within seconds, and its log names the service that did not answer
+
+#### Scenario: Calls after startup
+- **WHEN** the vendor D-Bus component calls another service after Moonraker has started
+- **THEN** the call waits for its answer as the vendor code does
+
+#### Scenario: Unrecognized vendor D-Bus code
+- **WHEN** the vendor D-Bus component lacks the methods the module was written for
+- **THEN** the module changes nothing and Moonraker's log says the fix was not applied
+
+### Requirement: LAN-only mode stops the cloud MQTT retries
+When a vendor config update turns LAN-only mode on (`general.lan_mode` `"1"`) while the vendor MQTT component is not connected, the package's Moonraker fixes module SHALL, after the vendor handler succeeds, send that component its own disconnect request and clear Moonraker's MQTT warning and failed `mqtt` component.
+
+#### Scenario: Retries that never connected
+- **WHEN** LAN-only mode is turned on while the vendor MQTT component is retrying a connection that the broker refuses
+- **THEN** the retries stop, and Moonraker reports no MQTT warning or failed `mqtt` component
+
+#### Scenario: Connected printer
+- **WHEN** LAN-only mode is turned on while the vendor MQTT component is connected
+- **THEN** only the vendor handler closes the connection
+
+#### Scenario: LAN-only mode turned off
+- **WHEN** a config update turns LAN-only mode off or changes another setting
+- **THEN** the vendor MQTT component's connection and retries are as the vendor handler leaves them
+
+#### Scenario: Unrecognized vendor database code
+- **WHEN** the vendor database component has no config update handler the module was written for
+- **THEN** the module leaves it unpatched and Moonraker's log says the fix was not applied
 
 ### Requirement: QIDI's app only draws and answers its operator
 Valve Oil SHALL patch the touchscreen app so that, besides drawing the screen and acting on what an operator does on it, it does none of the duties this capability gives Valve Oil, none of its QIDI cloud work, and does not register as a Moonraker extension agent. The app's power-loss resume prompt SHALL keep working. While Valve Oil is installed, its services SHALL do these duties without checking which app build is on disk.

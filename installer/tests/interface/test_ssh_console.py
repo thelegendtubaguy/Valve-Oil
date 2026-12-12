@@ -1,5 +1,5 @@
 """vo-ssh-console runs shells for Valve Oil UI's SSH console over one WebSocket on 127.0.0.1:7134
-(openspec/specs/valve-oil-ssh-console). These run it against a printer whose `/etc/passwd` names this machine's bash
+(openspec/specs/valve-oil-system). These run it against a printer whose `/etc/passwd` names this machine's bash
 as the user's shell and a home folder under the test root, with the fake `sudo` standing in for the password check. A
 client here speaks the WebSocket protocol as Valve Oil UI does behind nginx."""
 from __future__ import annotations
