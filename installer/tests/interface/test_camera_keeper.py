@@ -1,5 +1,5 @@
 """vo-qidi-agent keeps the camera capturing every frame while a print with Moonraker's timelapse on is printing, so each
-timelapse frame is current (openspec/specs/installer-lifecycle, "The camera captures fully only while it is
+timelapse frame is current (openspec/specs/host-optimizations, "The camera captures fully only while it is
 watched"). crowsnest's ustreamer runs with --slowdown, capturing about a frame a second with no stream client, so the
 agent holds one stream client that asks for frame headers only, and closes it otherwise. A fake ustreamer listens on
 127.0.0.1:8080 here."""

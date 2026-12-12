@@ -39,7 +39,7 @@ The installer, its lifecycle operations, and the Klipper modules and macros are 
 
 ### Modified Capabilities
 
-None. Operator-facing recovery and print behavior is already required in `installer-lifecycle` and `printer-behavior`. That includes "Nothing Valve Oil runs ends a print", which the extended scan checks. This change checks those requirements and doesn't restate them.
+None. Operator-facing recovery and print behavior is already required in `installer-core`, `install-and-update`, and the printer specs such as `print-start` and `pause-cancel-and-resume`. That includes "Nothing Valve Oil runs ends a print", which the extended scan checks. This change checks those requirements and doesn't restate them.
 
 ## Impact
 
