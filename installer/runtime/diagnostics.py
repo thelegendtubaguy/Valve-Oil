@@ -244,7 +244,7 @@ SIGNATURES = {
             ),
             action=(
                 "Turn the printer off and reseat the board's cable at both ends, and check it for damage where it "
-                "bends. If it keeps happening, report it with the support bundle."
+                "bends. If it keeps happening, replace the cable or contact QIDI support."
             ),
             docs="a-boards-connection-keeps-losing-klippers-commands",
         ),

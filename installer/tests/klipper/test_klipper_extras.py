@@ -337,6 +337,25 @@ class PrinterWarningsTest(unittest.TestCase):
         self.assertTrue(warning["message"].startswith("Valve Oil's Klipper didn't become ready. Try"))
         self.assertIn("VO_KLIPPER USE=QIDI", warning["message"])
 
+    def test_each_lossy_link_is_named(self) -> None:
+        calibrated = {"loaded": True, "unshaped_axes": "", "saved": True}
+        seen = []
+
+        def lossy_links(eventtime):
+            seen.append(eventtime)
+            return ["THR", "mcu_box1"]
+
+        thr, box = self.warnings(calibrated, extra={"vo_klipper_health": _Status(lossy_links=lossy_links)})
+        self.assertEqual(seen, [1.])
+        self.assertEqual((thr["id"], thr["level"]), ("lossy_link_thr", "warning"))
+        self.assertEqual(thr["title"], "The connection to THR keeps losing Klipper's commands.")
+        self.assertIn("reseat the board's cable at both ends", thr["message"])
+        self.assertEqual((box["id"], box["title"]),
+                         ("lossy_link_mcu_box1", "The connection to mcu_box1 keeps losing Klipper's commands."))
+        # QIDI's Klipper without Valve Oil's health module, and links that keep their commands, warn of nothing.
+        self.assertEqual(self.warnings(calibrated, extra={"vo_klipper_health": _Status()}), [])
+        self.assertEqual(self.warnings(calibrated, extra={"vo_klipper_health": _Status(lossy_links=lambda e: [])}), [])
+
     def test_input_shaper_states(self) -> None:
         self.assertEqual(self.warnings({"loaded": True, "unshaped_axes": "", "saved": True}), [])
 

@@ -237,9 +237,9 @@ Turn the printer off and reseat the board's cable at both ends. If it keeps happ
 
 ### A board's connection keeps losing Klipper's commands
 
-Klipper had to send a board, usually the toolhead board (THR), its commands again and again because the board didn't get them. A healthy board needs no resends. The console says so, for example `Klipper had to resend commands to THR 9 times in the last 10 minutes`, and repeats it at most once an hour. Each loss delays the board's commands, heater changes included. A longer one [stops the board taking commands](#a-board-stopped-taking-klippers-commands) and can end a print.
+Klipper had to send a board, usually the toolhead board (THR), its commands again and again because the board didn't get them. A healthy board needs no resends. The console says so, for example `Klipper had to resend commands to THR 9 times in the last 10 minutes`, and repeats it at most once an hour. A printer warning, such as `The connection to THR keeps losing Klipper's commands.`, stays until the board has gone an hour without a resend or Klipper restarts. Each loss delays the board's commands, heater changes included. A longer one [stops the board taking commands](#a-board-stopped-taking-klippers-commands) and can end a print.
 
-Turn the printer off and reseat the board's cable at both ends, and check the cable for damage where it bends. If the message comes back, ask QIDI about a replacement cable or board, and [report it](#reporting-a-problem) with the support bundle.
+Turn the printer off and reseat the board's cable at both ends, and check the cable for damage where it bends. If it keeps happening, replace the cable or contact QIDI support.
 
 ### A closed-loop motor driver isn't answering
 
