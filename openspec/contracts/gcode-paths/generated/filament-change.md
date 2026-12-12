@@ -493,7 +493,7 @@ Forbidden patterns:
 
 Condition: `every move to the chute on every printer; positions are the printer's _vo_printer chute_* data and _km_globals' park position, travel runs at the printer's top speed, and the push into the chute and the slide along it at 58 mm/s`
 
-Source: `installer/klipper/macros/motion.cfg:58-75`
+Source: `installer/klipper/macros/motion.cfg:77-94`
 
 Direct visible macro calls in branch slice:
 
@@ -531,7 +531,7 @@ Forbidden patterns:
 
 Condition: `the Box is in use; QIDI's flow controller cuts and unloads for itself`
 
-Source: `installer/klipper/macros/filament.cfg:147-179`
+Source: `installer/klipper/macros/filament.cfg:147-183`
 
 Direct visible macro calls in branch slice:
 
@@ -539,6 +539,7 @@ Direct visible macro calls in branch slice:
 - `OPTIMIZED_MOVE_TO_TRASH`
 - `m104`
 - `VO_WIPE_NOZZLE_DROP`
+- `_VO_PARK_CLEAR_OF_CHUTE`
 - `restore_gcode_state`
 
 Ordered invariants:
@@ -567,7 +568,7 @@ Forbidden patterns:
 
 Condition: `QIDI's touchscreen Unload on every printer; Valve Oil runs the slot 16 unload cold between prints and lets it home only X and Y`
 
-Source: `installer/klipper/macros/filament.cfg:183-192`
+Source: `installer/klipper/macros/filament.cfg:187-196`
 
 Direct visible macro calls in branch slice:
 

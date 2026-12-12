@@ -270,6 +270,13 @@
 # takes the cooldown over and puts the fan back when it ends. The module's
 # status says whether a wipe has started, so the Box card can tell the purge
 # from the wipe, which QIDI reports as one BOX_WIPE step.
+#
+# Park clear of the chute: a flow that finishes between prints, a load,
+# unload, or eject, leaves the toolhead where QIDI's completion parked it, at
+# the chute. It then runs _VO_PARK_CLEAR_OF_CHUTE, which on a printer whose
+# profile sets chute_clear_y (the Smart 5) brings it straight forward out of
+# the rear window, keeping X. A flow that pauses or stops, or runs in a print,
+# stays where it is.
 
 import contextlib
 import hashlib
@@ -302,6 +309,7 @@ COLD_STEPS = ("BOX_HEAT", "BOX_CUT", "BOX_UNLOAD", "BOX_EJECT",
 HEAT_STEPS = ("BOX_HEAT", "EXT_HEAT")
 CUT_STEPS = ("BOX_CUT", "EXT_CUT")
 PARK = "MOVE_TO_TRASH"
+PARK_CLEAR_OF_CHUTE = "_VO_PARK_CLEAR_OF_CHUTE"
 # Steps that take filament out of the toolhead; a flow with one drops the bed
 # first between prints.
 UNLOAD_STEPS = ("BOX_CUT", "BOX_UNLOAD", "EXT_CUT", "EXT_UNLOAD")
@@ -849,11 +857,14 @@ class BoxFlowRecovery:
             try:
                 with self._fan_scope():
                     if not cold:
-                        return original(*args, **kwargs)
-                    self.manager.current_flow_temp = None
-                    with self._cold(), self._straight_to_cut(
-                            flow_id if name == "start_flow" else None):
-                        return original(*args, **kwargs)
+                        result = original(*args, **kwargs)
+                    else:
+                        self.manager.current_flow_temp = None
+                        with self._cold(), self._straight_to_cut(
+                                flow_id if name == "start_flow" else None):
+                            result = original(*args, **kwargs)
+                    self._park_clear_of_chute()
+                    return result
             except Exception as e:
                 try:
                     self._pause_after_error(e)
@@ -869,6 +880,14 @@ class BoxFlowRecovery:
                     self._cold_task = task if getattr(
                         task, "is_paused", False) else None
         return run
+
+    def _park_clear_of_chute(self):
+        """After a flow that finished between prints, the toolhead leaves
+        the chute where the printer's profile says to."""
+        if self._flows > 1 or self._task() is not None \
+                or self._print_state() in ("printing", "paused"):
+            return
+        self.gcode.run_script_from_command(PARK_CLEAR_OF_CHUTE)
 
     # ------------------------------------------------- bed drop on unload
     def _drop_bed_before_unload(self, flow_id):

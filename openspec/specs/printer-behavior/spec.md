@@ -1282,7 +1282,8 @@ Valve Oil's homing SHALL leave an axis it didn't home counted as homed only if i
 
 #### Scenario: X and Y homed with Z not homed
 - **WHEN** X, Y, or both are homed while Z isn't homed, as after the motors were turned off
-- **THEN** Z is still not homed afterwards, and an X-only or Y-only home leaves the other of them as it was
+- **THEN** Z is still not homed afterwards, and a Y-only home, or an X-only home with Y homed, leaves the other of them as it was
+- **AND** an X-only home with Y not homed homes Y too, and on the Max 4 an X-only home always homes Y with it
 
 ### Requirement: X/Y homing guard
 On printers with QIDI's closed-loop X/Y drivers, the X/Y homing guard SHALL stop an X or Y homing touch whose motor falls behind before its driver reports the end of the axis, and QIDI's closed-loop homing SHALL back off and touch again, homing X first when Y is stopped twice. The guard SHALL be on unless its saved variable turns it off, and during a homing move SHALL send only the position-error query, and only to the other X/Y motor's driver.
@@ -2252,7 +2253,7 @@ On the Plus 5, Valve Oil's macros SHALL use the Plus 5's homing sequence, positi
 
 #### Scenario: Plus 5 homing uses QIDI's sensorless currents without staging moves
 - **WHEN** X or Y homes on a Plus 5
-- **THEN** X and Y don't move before they home, and a full or X/Y home homes Y once, then X
+- **THEN** X and Y don't move before they home, and a full or X/Y home touches Y, X, Y, and X, as on every printer
 - **AND** both X/Y drivers use QIDI's homing current during the home, `run_current` is restored afterwards, and each axis backs off as QIDI's Plus 5 macros do
 - **AND** no closed-loop homing mode or enforce-mode command is sent
 
@@ -2344,8 +2345,8 @@ On the Smart 5, Valve Oil's macros SHALL use the Smart 5's homing sequence, posi
 
 #### Scenario: Smart 5 homing uses QIDI's touches without staging moves
 - **WHEN** X or Y homes on a Smart 5
-- **THEN** X and Y don't move before they home, and a full or X/Y home homes X, then Y
-- **AND** each axis takes QIDI's single touch at QIDI's homing current, then QIDI's checked second homing, then backs off 20 mm
+- **THEN** X and Y don't move before they home, and a full or X/Y home touches Y, X, Y, and X, as on every printer
+- **AND** each axis's first touch is QIDI's single touch at QIDI's homing current and its second QIDI's checked second homing, and each backs off 20 mm
 - **AND** no `SET_TMC_CURRENT`, closed-loop homing mode, or enforce-mode command is sent
 
 #### Scenario: Smart 5 nozzle moves stay within its travel
@@ -2356,6 +2357,11 @@ On the Smart 5, Valve Oil's macros SHALL use the Smart 5's homing sequence, posi
 - **WHEN** a Valve Oil macro or a project Smart 5 slicer pack moves the toolhead behind Y 180 on a Smart 5
 - **THEN** the toolhead stays between X 66 and X 100 for the whole move, including where it crosses Y 180
 - **AND** a move from behind Y 180 onto the bed comes straight forward to Y 180 first, including the travel after a filament change, pause, or cancelled part, and before probing
+
+#### Scenario: Smart 5 leaves the chute after a finished load, unload, eject, cancel, or print end
+- **WHEN** a QIDI Box or external spool load, unload, or eject finishes at the waste chute between prints, from Valve Oil UI, the VO screen, QIDI's touchscreen, or the console, or `CANCEL_PRINT` parks at the chute, or a print ends with Valve Oil's end G-code
+- **THEN** the toolhead then comes straight forward along Y, keeping X, to Y 169, clear of the rear window
+- **AND** a filament change or unload during a print that goes on printing, a flow that pauses for the operator or is stopped, and QIDI's touchscreen load waiting for filament stay at the chute
 
 #### Scenario: Smart 5 rear-bed scrape follows the probed strip height
 - **WHEN** Valve Oil's print start scrapes the nozzle behind the bed on a Smart 5
@@ -2657,7 +2663,7 @@ On the Q2, Valve Oil's macros SHALL use QIDI's Q2 homing sequence, positions, wi
 
 #### Scenario: Q2 homing keeps QIDI's sequence without staging moves
 - **WHEN** X or Y homes on a Q2
-- **THEN** X and Y don't move before they home, and a full or X/Y home homes Y, then X, then Y again, as QIDI's Q2 does
+- **THEN** X and Y don't move before they home, and a full or X/Y home touches Y, X, and Y, as QIDI's Q2 does, and then X again, as on every printer
 - **AND** both X/Y drivers use QIDI's 0.9 A homing current during each home, `run_current` is restored afterwards, and each axis backs off 10 mm as QIDI's Q2 macros do
 - **AND** a full home first lowers the bed 5 mm and waits 2 seconds, as QIDI's does
 - **AND** an axis a full home has given a made-up position counts as unhomed until a home finds it, so X alone homes Y first while Y's position is made up, and Z alone is a full home while X's or Y's is, and a lazy home (`G28 O`, as before the cut and the move to the chute, QIDI's names included) homes it again; a lazy home left with Z and one of X and Y is a full home
@@ -2800,3 +2806,17 @@ Valve Oil's slicer filament change, every cut, by hand, in a filament change, or
 - **WHEN** QIDI's or Valve Oil's move to the waste chute runs from the bed, on any supported printer
 - **THEN** the toolhead moves in one diagonal move at the printer's top speed and the package's chute travel acceleration to the printer's chute entrance, then pushes into the chute at 58 mm/s, and where the chute position is to the side of the entrance, as on the Max 4, slides along X to it at 58 mm/s
 - **AND** from behind the bed outside the chute's window the toolhead first leaves straight forward at the printer's top speed, and inside the window it moves straight to the chute position at 58 mm/s
+
+### Requirement: Every printer homes X and Y in the same order, clear of the rear
+Valve Oil's homing SHALL touch Y, then X, then Y again, then X again in every full or X/Y home, on every supported printer, from anywhere the toolhead can be. Each touch SHALL keep the printer's own homing currents, back-offs, homing modes, and speeds, and on the Max 4 QIDI's closed-loop handling and the X/Y homing guard. X SHALL never move behind the bed's rear edge while it homes, where only the chute fits. The command order is the homing contracts' in `openspec/contracts/gcode-paths/`.
+
+#### Scenario: A full or X/Y home from the chute
+- **WHEN** the toolhead is in or at the waste chute, or anywhere on the bed, and a full or X/Y home runs
+- **THEN** Y homes first, toward the front, so the toolhead comes straight forward out of the chute before X moves
+- **AND** X then homes, and Y and X touch again, each backing off as the printer's homing does, and a full home goes on to Z
+
+#### Scenario: X homed alone
+- **WHEN** X homes alone, by `G28 X`, by a lazy home with Y homed and X not, as before the cut and the move to the chute, or by a QIDI Box flow
+- **THEN** with Y homed and the toolhead behind the bed, the toolhead first comes straight forward along Y to the bed's rear edge, keeping X, then X homes
+- **AND** with Y not homed, it is an X/Y home, Y first
+- **AND** on the Max 4, whose homing gives both X and Y a made-up position, it is always an X/Y home

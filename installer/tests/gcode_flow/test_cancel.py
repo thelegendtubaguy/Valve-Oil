@@ -53,7 +53,8 @@ class CancelTests(checks.FlowTestCase):
 
     def assert_parked(self, printer, stopped, *, drop, chute):
         """The cancel's moves: the bed `drop` mm lower first, then, if `chute`, the toolhead into the waste chute at
-        that height, within each printer's rear limits; never a home, and no filament out of the nozzle."""
+        that height, and on the Smart 5 straight forward out of it, within each printer's rear limits; never a home,
+        and no filament out of the nozzle."""
         moves = printer.toolhead.moves[stopped["moves"]:]
         commands = [command.name.upper() for command in printer.trace[stopped["trace"]:]]
         self.assertEqual([name for name in commands if name.startswith("G28")], [])
@@ -66,7 +67,7 @@ class CancelTests(checks.FlowTestCase):
         self.assertTrue(all(move.end[2] == z + drop for move in moves))
         if chute:
             self.assertTrue(all(move.xy_moved for move in moves))
-            self.assertTrue(checks.at_chute(printer, moves[-1].end[:2]), moves[-1].end)
+            self.assertTrue(checks.at_park(printer, moves[-1].end[:2]), moves[-1].end)
         else:
             self.assertEqual(moves, [])
         checks.assert_rear_moves_around_the_chute(self, printer)
@@ -115,8 +116,39 @@ class CancelTests(checks.FlowTestCase):
                     self.assertEqual(printer.status("print_stats")["state"], "cancelled")
                     self.assertFalse(printer.status("pause_resume")["is_paused"])
                     checks.assert_rear_moves_around_the_chute(self, printer)
-                    self.assertTrue(checks.at_chute(printer, printer.toolhead.get_position()[:2]))
+                    self.assertTrue(checks.at_park(printer, printer.toolhead.get_position()[:2]))
                     self.assert_cools_with_the_fan_until(printer)
+
+    def test_the_smart5_ends_a_stopped_or_finished_print_straight_forward_of_its_chute(self):
+        """On the Smart 5 a home with the toolhead left in the chute moved X first and hit the rear window around it
+        (operator report). A cancel, and a print's end, finish at the chute, then come straight forward along Y,
+        keeping X, to Y169, which clears the window (operator). The other printers stay at the chute after a cancel."""
+        for printer_id in FIRMWARE:
+            with self.subTest(printer=printer_id, end="cancel"):
+                printer = self.printer(printer_id)
+                stopped = self.stop_while_printing(printer)
+                checks.assert_no_errors(self, printer)
+                x, y = checks.chute(printer)
+                last = printer.toolhead.moves[-1]
+                if printer_id == "smart5":
+                    self.assertEqual((last.start[:2], last.end[:2]), ((x, y), (x, 169.)))
+                else:
+                    self.assertEqual(last.end[:2], (x, y))
+                self.assert_parked(printer, stopped, drop=BED_DROP, chute=True)
+        for name, box in (("no Box", BoxSetup()), ("Box", BoxSetup(**LOADED))):
+            with self.subTest(printer="smart5", end="print end", box=name):
+                printer = FlowPrinter("smart5", box=box)
+                printer.set_filament_detected(True)
+                start = slicer.print_from_start("qidistudio", "smart5", filaments=[slicer.Filament()], tool=0)
+                end = slicer.expand(slicer.pack_file("qidistudio", "smart5", "end.gcode"),
+                                    {"max_print_height": 180, "max_layer_z": 10, "current_extruder": 0})
+                printer.print_file("\n".join([start.text, "G1 X155 Y150 E0.5 F3000", end]) + "\n")
+                checks.assert_no_errors(self, printer)
+                self.assertEqual(printer.status("print_stats")["state"], "complete")
+                x, y = checks.chute(printer)
+                last = printer.toolhead.moves[-1]
+                self.assertEqual((last.start[:2], last.end[:2]), ((x, y), (x, 169.)))
+                checks.assert_rear_moves_around_the_chute(self, printer)
 
     def test_stop_drops_the_bed_only_as_far_as_z_travels(self):
         """Near the top of Z's travel the bed drops only to its end, and at the end not at all, and the toolhead still
