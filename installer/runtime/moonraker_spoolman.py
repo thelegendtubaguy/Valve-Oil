@@ -90,7 +90,63 @@ REQUEST_PATCHED = (
     "        except Exception:",
     '            logging.exception("Unable to assign the spool to the loaded QIDI Box slot")',
 )
-BLOCKS = (
+# vo_spoolman asks, for each QIDI Box slot read with a tag, which spool Spoolman 0.27 or later links the tag's UID to,
+# and is answered with _VO_SPOOLMAN_TAG: the spool, or 0 for none, for Spoolman unreachable, or for an earlier Spoolman.
+# An earlier Spoolman ignores the tag filter and lists every spool, so only a spool listing the UID among its tags counts.
+REMOTE_STOCK = (
+    "        self.server.register_remote_method(",
+    '            "spoolman_set_active_spool", self.set_active_spool',
+    "        )",
+)
+REMOTE_PATCHED = (
+    "        self.server.register_remote_method(",
+    '            "spoolman_set_active_spool", self.set_active_spool',
+    "        )",
+    "        # vo: the Spoolman spool linked to a QIDI Box slot's spool tag",
+    "        self.server.register_remote_method(",
+    '            "vo_spoolman_find_tag", self._vo_find_tag',
+    "        )",
+)
+FIND_STOCK = ("    async def _handle_status_request(self, web_request: WebRequest) -> Dict[str, Any]:",)
+FIND_PATCHED = (
+    "    def _vo_find_tag(self, slot: int, tag: str, uid: str) -> None:",
+    "        task = self.eventloop.create_task(self._vo_answer_tag(slot, tag, uid))",
+    "        self._vo_slot_tasks.add(task)",
+    "        task.add_done_callback(self._vo_slot_tasks.discard)",
+    "",
+    "    async def _vo_answer_tag(self, slot: int, tag: str, uid: str) -> None:",
+    "        if (",
+    "            type(slot) is not int or not 0 <= slot < 16",
+    '            or not isinstance(tag, str) or re.fullmatch(r"[0-9a-f]{8}", tag) is None',
+    '            or not isinstance(uid, str) or re.fullmatch(r"(?:[0-9A-F]{2}){4,10}", uid) is None',
+    "        ):",
+    "            return",
+    "        spool_id = 0",
+    "        try:",
+    "            if self.ws_connected:",
+    "                response = await self.http_client.get(",
+    '                    f"{self.spoolman_url}/v1/spool?tag={uid}",',
+    "                    connect_timeout=1., request_timeout=3., enable_cache=False",
+    "                )",
+    "                spools = [] if response.has_error() else response.json()",
+    "                for spool in spools if isinstance(spools, list) else []:",
+    '                    tags = spool.get("tags") if isinstance(spool, dict) else None',
+    '                    if isinstance(tags, list) and any(isinstance(t, dict) and t.get("uid") == uid for t in tags):',
+    '                        spool_id = spool["id"] if type(spool.get("id")) is int else 0',
+    "                        break",
+    "        except Exception:",
+    '            logging.exception("Unable to find the spool of a QIDI Box spool tag")',
+    "        try:",
+    "            await self.klippy_apis.run_gcode(",
+    '                f"_VO_SPOOLMAN_TAG SLOT={slot} TAG={tag} SPOOL={spool_id}"',
+    "            )",
+    "        except Exception:",
+    '            logging.exception("Unable to give the QIDI Box slot its tag\'s spool")',
+    "",
+    "    async def _handle_status_request(self, web_request: WebRequest) -> Dict[str, Any]:",
+)
+# Patched by releases before 26.12.06.1, which had no tag lookup.
+EARLIER_BLOCKS = (
     (IMPORT_STOCK, IMPORT_PATCHED),
     (INIT_STOCK, INIT_PATCHED),
     (PING_STOCK, PING_PATCHED),
@@ -99,6 +155,7 @@ BLOCKS = (
     (SET_STOCK, SET_PATCHED),
     (REQUEST_STOCK, REQUEST_PATCHED),
 )
+BLOCKS = EARLIER_BLOCKS + ((REMOTE_STOCK, REMOTE_PATCHED), (FIND_STOCK, FIND_PATCHED))
 
 
 class MoonrakerSpoolmanError(InstallerError):
@@ -108,13 +165,23 @@ class MoonrakerSpoolmanError(InstallerError):
 def patch_spoolman(text: str) -> str:
     newline = "\r\n" if "\r\n" in text else "\n"
     blocks = [(newline.join(stock) + newline, newline.join(patched) + newline) for stock, patched in BLOCKS]
+
+    def is_patched(stock: str, patched: str) -> bool:
+        return text.count(patched) == 1 and text.count(stock) == patched.count(stock)
+
+    def is_stock(stock: str, patched: str) -> bool:
+        return text.count(stock) == 1 and text.count(patched) == 0
+
+    earlier = len(EARLIER_BLOCKS)
     recognized = "class SpoolManager:" in text and 'ACTIVE_SPOOL_KEY = "spoolman.spool_id"' in text
-    if recognized and all(text.count(patched) == 1 and text.count(stock) == 0 for stock, patched in blocks):
+    if recognized and all(is_patched(*block) for block in blocks):
         return text
-    if recognized and all(text.count(stock) == 1 for stock, _ in blocks):
+    if recognized and all(is_stock(*block) for block in blocks[earlier:]) and (
+            all(is_stock(*block) for block in blocks[:earlier]) or all(is_patched(*block) for block in blocks[:earlier])):
         result = text
         for stock, patched in blocks:
-            result = result.replace(stock, patched, 1)
+            if is_stock(stock, patched):
+                result = result.replace(stock, patched, 1)
         compile(result, "spoolman.py", "exec")
         return result
     raise MoonrakerSpoolmanError("Moonraker spoolman.py does not match the reviewed QIDI source; preserving it.")
