@@ -305,3 +305,7 @@ Uninstall puts back everything an install changed in QIDI's own files, including
 Uninstall also puts QIDI's firmware back on the THR, the Max 4's mainboard, and the USB Boxes, first, before it removes anything else. That can add up to ten minutes. **Keep the printer powered on until it finishes.** A Box on firmware Valve Oil didn't flash keeps it, and the QIDI firmware version stays as it is. A board it can't restore keeps its firmware, and the uninstall names the command to run later. If a write to a board can't be verified, the uninstall stops there and says what to run first. See [Board firmware](firmware.md).
 
 Uninstall can't run while a [QIDI firmware update](#qidi-firmware-updates) is unfinished.
+
+### Going back to an earlier release
+
+An earlier release's installer won't run over a newer one. It says `Could not validate previous package version.` Uninstall with the installed release first, then install the earlier release. The uninstall puts QIDI's board firmware back and the install flashes Valve Oil's again, so the printer can restart several minutes after the install says it's done.

@@ -24,11 +24,13 @@ The checks hold the project's rules, and a failing check says what to fix. Branc
 
 The maintainer's standing decisions. A change that breaks one says why, and the maintainer decides.
 
+- Safety comes first. Never leave a printer unable to start or recover, and never fail a print. UI problems rank below both.
 - Every printer runs the same flows and macros. A printer differs only where its hardware or QIDI's firmware forces it.
-- Valve Oil UI and the VO screen do the same thing for the same action, with the same states and wording. A change to one changes the other.
+- Valve Oil UI and the VO screen do the same thing for the same action, with the same states and wording, unless a difference makes sense for where each runs, such as a small touchscreen at the printer against a browser with a keyboard. A change to one changes the other, or says why it doesn't.
 - Show only the actions that apply now. Hide one that can't apply rather than showing it disabled.
 - Settings rows, dialogs, and forms get a bare label. A line under one is there only when it changes what the operator does.
 - Prints sliced with QIDI's stock slicer G-code keep working as they do on stock, and a change must not break them. Valve Oil's new features come with its own G-code (`orcaslicer_gcode/`, `qidistudio_gcode/`). Add no wrappers or workarounds to bring them to stock G-code.
+- Operators take only Valve Oil's start and end G-code from the slicer. Fix a problem on the printer, in Klipper modules or macros, not in other slicer G-code fields or profile settings.
 - Defaults are the safe choice, and an install or update puts back what the operator saved.
 
 ## Keep changes small
@@ -38,6 +40,16 @@ The maintainer's standing decisions. A change that breaks one says why, and the 
 - Use the check the code already has (`_slot_empty` in `box_rfid.py`, `print_in_progress` in `installer/runtime/safety.py`) rather than writing another.
 - Behavior that runs around prints or over a connection handles a paused print, the time between prints, a lost Klipper or Moonraker connection, and a service restart.
 - Merge the latest `origin/dev` before asking for review. Dev moves fast, and what it already covers comes out of the change.
+- Prove behavior with targeted tests or replays of field logs. Add no overnight or soak test runners.
+- QIDI behavior a test can run goes into a stand-in and a test, not prose in `openspec/observations/`. Agents miss docs, and a test runs every time.
+- Copy no code under a licence GPLv3 can't take, such as PolyForm Strict. Reimplement the idea once it has shown it works.
+
+## Pull requests and issues
+
+- One change is one PR. Don't stack PRs. Work split across agents merges into one branch before the PR.
+- A contributor's PR merges with a merge commit so their commits keep authorship. Reworking one keeps their commits in the branch.
+- Credit outside findings by link, without an @ mention.
+- The maintainer posts every reply on issues. An agent gives the triage and a draft reply and posts nothing on an issue.
 
 ## Writing
 
@@ -46,14 +58,19 @@ For everything a person reads: docs, `CHANGELOG.md`, specs, UI text, commit mess
 - Don't join two clauses with a colon. Write two sentences or use a conjunction. Colons are fine in code, list items, table cells, and to introduce a list.
 - Leave out how the work was done, such as test setups, where screenshots came from, or notes on the process.
 - A PR description says what changed and what was tested.
+- A performance PR says what CPU or memory each change saves, marked as measured on a named printer or estimated, with every before and after taken on one base commit it names.
 
 ## Checks
 
-Before a PR, run `python3 scripts/check_changed.py`. It runs the checks for what you changed since `origin/dev`, as CI does, and fails on a changed path no check covers. A change to the THR flashing tool or protocol also needs `scripts/check_thr_recovery.py` with a recoverable build's `--bootloader-backup` (`firmware/FLASHING.md`), which CI can't run.
+Before a PR, run `python3 scripts/check_changed.py`. It runs the checks for what you changed since `origin/dev`, as CI does, and fails on a changed path no check covers. A change to the THR flashing tool or protocol also needs `scripts/check_thr_recovery.py` with a recoverable build's `--bootloader-backup` (`firmware/FLASHING.md`), which CI can't run. While iterating, run only the check for what the edit touches, and fix everything already in view before running it again.
 
 ## Test printers
 
 Install a checkout with `scripts/build_copy_dry_run.sh --host <printer-ip> --install`. It fails unless it installed. Don't run `install.sh` over SSH through your own wrapper for the password or waiting.
+
+- While a printer prints, run only light commands on it, such as Moonraker queries and log greps with bounded output. The boards have about 200 MB free, and reading a large file into memory stalls Klipper long enough to fail the print. Copy a print file off the printer to analyse it.
+- Send no G-code that changes a running print (mesh, Z offset, pressure advance, speeds) without the operator's OK.
+- Home X and Y together (`G28 X Y`) before a scripted move. A single-axis home can leave the other axis at a placeholder position Klipper still counts as homed.
 
 ## Versions
 
