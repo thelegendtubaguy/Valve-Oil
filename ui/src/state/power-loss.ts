@@ -9,6 +9,7 @@
 import { useEffect, useState } from 'react'
 import { client, printer, usePrinter, type KlippyState } from './printer'
 import type { HistoryJob } from './files'
+import { historyChanged } from './history'
 import { createStore, useStore } from '../lib/store'
 
 export const RECORDED_LAYER_SECTION = 'print_state'
@@ -73,10 +74,26 @@ export function usePowerLossOffer(newest: HistoryJob | null | undefined): PowerL
   return powerLossOffer(newest, answer.response, printState, klippy)
 }
 
+const TOOLHEAD_SENSOR = 'filament_switch_sensor filament_switch_sensor'
+
+/**
+ * Whether the toolhead's filament switch sees no filament. Klipper refuses the resume then: a print paused for a runout
+ * when the power went off or Klipper stopped has none, and QIDI's resume prints at once. False without a switch.
+ */
+export function needsFilament(status: Record<string, unknown> | undefined) {
+  const sensor = status?.[TOOLHEAD_SENSOR] as { filament_detected?: unknown } | undefined
+  return sensor?.filament_detected === false
+}
+
+/** Whether the toolhead has no filament for the resume now, as the printer reports. */
+export function useNeedsFilament() {
+  return usePrinter((s) => needsFilament(s.status))
+}
+
 /** Whether Klipper would take the resume right now, checked again just before it's sent. */
 export function resumeAllowedNow() {
   const s = printer.get()
-  return canResume(s.status.print_stats?.state, s.klippy)
+  return canResume(s.status.print_stats?.state, s.klippy) && !needsFilament(s.status)
 }
 
 /** Resumes the print, as the touchscreen's Confirm does. Klipper heats up and carries on from the recorded layer. */
@@ -92,4 +109,5 @@ export async function discardPowerLoss(offer: PowerLossOffer) {
   handled.set((h) => [...h, offer.jobId])
   // Moonraker sends no history notification for this change.
   printer.set((s) => ({ ...s, historyRev: s.historyRev + 1 }))
+  historyChanged()
 }

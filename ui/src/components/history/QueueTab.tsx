@@ -9,6 +9,7 @@ import { useFilesRev } from '../../state/printer'
 import { displayName } from '../../lib/format'
 import { fmtDateTime, fmtLength, fmtSpan, fmtWeight, moveJob, multiplyFilenames, queueTotals, type QueuedJob } from './logic'
 import { Thumb } from './bits'
+import { useSeen } from '../files/seen'
 import { locale, t, type MessageKey } from '../../i18n'
 
 /** When the queue should be done: a time today, else with the day. */
@@ -19,7 +20,7 @@ function eta(seconds: number) {
 
 const STATE_TONE = { ready: 'good', loading: 'accent', starting: 'accent', paused: 'muted' } as const
 
-/** Metadata for each queued file, fetched once per file name and refreshed when files change. */
+/** Metadata for each queued file, kept per file and read again when Moonraker reports that file changed. */
 function useQueueMeta(jobs: QueuedJob[]) {
   const rev = useFilesRev()
   const names = useMemo(() => [...new Set(jobs.map((j) => j.filename))].sort().join('\n'), [jobs])
@@ -27,7 +28,7 @@ function useQueueMeta(jobs: QueuedJob[]) {
   useEffect(() => {
     if (!names) return
     let live = true
-    Promise.all(names.split('\n').map(async (n) => [n, await fetchMeta(n, rev > 0)] as const)).then((r) => live && setMeta(Object.fromEntries(r)))
+    Promise.all(names.split('\n').map(async (n) => [n, await fetchMeta(n)] as const)).then((r) => live && setMeta(Object.fromEntries(r)))
     return () => {
       live = false
     }
@@ -290,14 +291,13 @@ function AddFilesDialog({ onClose }: { onClose: () => void }) {
   )
 }
 
+/** A file's thumbnail, once its row scrolls into view, as the list can hold every file in the library. */
 function FileThumb({ path }: { path: string }) {
-  const [meta, setMeta] = useState<FileMeta | null | undefined>(undefined)
-  useEffect(() => {
-    let live = true
-    fetchMeta(path).then((m) => live && setMeta(m))
-    return () => {
-      live = false
-    }
-  }, [path])
-  return <Thumb filename={path} meta={meta ?? null} size={32} />
+  const [ref, visible] = useSeen<HTMLSpanElement>()
+  const meta = useFileMeta(visible ? path : null)
+  return (
+    <span ref={ref} className="flex-none">
+      <Thumb filename={path} meta={meta ?? null} size={32} />
+    </span>
+  )
 }

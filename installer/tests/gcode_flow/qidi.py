@@ -16,7 +16,10 @@ static-recovered (2026-11-24): the modules' string tables, symbols, and disassem
 them in the harness or tracing them on a printer. Each stand-in gates them on the module build that has them, as
 installer/package.yaml pins it for the printer's firmware (Vendor.controller_0702, box_extras_0702, box485_0702),
 and labels them; builds without them, the Plus 5's and Smart 5's 01.01.02.01, keep the recorded behaviour.
-box_stepper.so's load and unload are unchanged.
+box_stepper.so's load and unload are unchanged. The Q2 01.01.03.04 multi_color_controller.so and box485_multicolor.so
+are the Max 4 01.01.07.02 builds; its box_extras.so and box_stepper.so are builds no stand-in has been recorded for,
+so they run on the recorded earlier behaviour. That build of box_stepper.so has no sync_unbind_extruder (static, from
+its function names), which the stand-in still has.
 """
 from __future__ import annotations
 
@@ -45,6 +48,9 @@ FLOW_MAP = {
     12: ["BOX_HEAT", "BOX_UNLOAD", "EXT_HEAT", "EXT_BITE", "EXT_LOAD", "EXT_WIPE"],
     13: ["BOX_CUT", "BOX_UNLOAD", "BOX_LOAD"],
 }
+# The Smart 5's multi_color_controller.so caee552f... has the same flows without EXT_BITE: its EXT_LOAD waits for
+# the filament instead (harness, 2026-12-09, read from the module).
+SMART5_FLOW_MAP = {flow: [step for step in steps if step != "EXT_BITE"] for flow, steps in FLOW_MAP.items()}
 # On 01.01.07.01 QIDI's compiled Box modules register, by gcode.commands on a two-Box Max 4 (runtime, 2026-10-19):
 # T_MANAGER, EXTRUDER_LOAD, EXTRUDER_UNLOAD, SLOT_UNLOAD, UNLOAD_FILAMENT, UNLOAD_FILAMENT_CONTROL,
 # LOAD_FILAMENT_CONTROL, EJECT_FILAMENT_CONTROL, TRY_RESUME_PRINT, INIT_RFID_READ, CLEAR_FLUSH, CLEAR_OOZE,
@@ -79,6 +85,11 @@ CODES = {
 CONTROLLER_0702 = "f87e3141e1d4a6cc393b3fd6bc09f185490dd2cc641ac385eac74d91426d40a0"
 BOX_EXTRAS_0702 = "e055928801a6958f9b42bb0d4c8f24e9e490cf7761bcb07c6899fb95ef045b25"
 BOX485_0702 = "e5c297a63300a181898daad85934ee1f9bd25c7909b871f1674aaa88b326e78c"
+# The Smart 5 01.01.02.01's multi_color_controller.so, whose external-spool load differs (ExternalAdapter).
+CONTROLLER_SMART5 = "caee552ffb7734e7ef3fd3b861ef5bad6f22e2bdacdf34a586de21fdaf316370"
+# Seconds after an external-spool load finds no filament until its callback sends FLOW_RETRY (harness, 2026-12-09:
+# reactor.register_callback at monotonic() + 5 on f87e3141... and caee552f...).
+EXTERNAL_LOAD_RETRY = 5.
 UNKNOWN_FILAMENT_TOP = 240.
 
 
@@ -101,8 +112,6 @@ class BoxSetup:
     # An error a Box motor raises during an unload, such as a homing timeout.
     unload_error: str | None = None
     auto_reload_detect: int = 0
-    # Boxes (from 0) QIDI's timed drying is running on.
-    drying: frozenset = frozenset()
 
     def write_config(self, config_root: Path):
         # The touchscreen app writes "# No Box Config" with no Box, and otherwise a [box_config box<i>] per Box,
@@ -192,9 +201,10 @@ class TaskQueueManager:
 
     FLOW_MAP = FLOW_MAP
 
-    def __init__(self, gcode, controller_0702=False):
+    def __init__(self, gcode, controller_0702=False, flow_map=FLOW_MAP):
         self.gcode = gcode
         self.controller_0702 = controller_0702
+        self.FLOW_MAP = flow_map
         self.current_task = None
         self.current_flow_temp = None
         self.method_map = {}
@@ -204,7 +214,7 @@ class TaskQueueManager:
         self.current_flow_temp = None
 
     def start_flow(self, flow_id, on_complete=None):
-        self.current_task = Task(flow_id, FLOW_MAP[flow_id])
+        self.current_task = Task(flow_id, self.FLOW_MAP[flow_id])
         self.on_complete = on_complete
         return self._run()
 
@@ -265,9 +275,9 @@ class BoxExtras:
 
     def get_status(self, eventtime=None):
         variables = self.vendor.variables()
-        # Each Box's dry_state is 1 while QIDI's timed drying runs on it (runtime, 2026-11-16 and 2026-11-23).
-        boxes = [{"dry_state": 1 if number in self.vendor.setup.drying else 0}
-                 for number in range(self.vendor.setup.boxes)]
+        # Each Box's dry_state is 1 only while QIDI's own timed drying runs on it (runtime, 2026-11-16 and
+        # 2026-11-23), which vo_box_heat never lets start.
+        boxes = [{"dry_state": 0} for number in range(self.vendor.setup.boxes)]
         return {"last_load_slot": variables.get("last_load_slot", EMPTY_SLOT),
                 "loaded_slot": variables.get("last_load_slot", EMPTY_SLOT),
                 "is_tool_change": self.vendor.is_tool_change, "boxes": boxes, "buffer": {}, "auto_refill": 0}
@@ -432,6 +442,11 @@ class BoxStepper:
         self.stepper = self.extruder_stepper.stepper
         self.enabled = False
 
+    def get_status(self, eventtime=None):
+        # The slot's inlet sensor, r_endstop_state, published as runout_button: 0 with filament at the inlet
+        # (harness, openspec/observations/qidi-box/state-and-commands.md). rfid_state isn't modelled.
+        return {"runout_button": 0 if self.slot in self.vendor.inlets else 1}
+
     def sync_unbind_extruder(self):
         if self.extruder_stepper.synced:
             self.extruder_stepper.sync_to_extruder("")
@@ -585,6 +600,7 @@ class BoxAdapterV1:
         self.box1base = box1base
         self.target_slot = None
         self.targer_eject_slot = None
+        self.unload_slot = None
 
     def init_steps_method(self, manager):
         manager.method_map.update({"BOX_HEAT": self.extruder_heating, "BOX_CUT": self.cut,
@@ -592,9 +608,8 @@ class BoxAdapterV1:
                                    "BOX_EJECT": self.eject})
         manager.method_map["BOX_WIPE"] = self.wipe
         external = ExternalAdapter(self.vendor)
-        manager.method_map.update({"EXT_HEAT": external.heat, "EXT_CUT": external.cut, "EXT_UNLOAD": external.unload})
-        for step in ("EXT_BITE", "EXT_LOAD", "EXT_WIPE"):
-            manager.method_map[step] = _no_stand_in(step)
+        manager.method_map.update({"EXT_HEAT": external.heat, "EXT_CUT": external.cut, "EXT_UNLOAD": external.unload,
+                                   "EXT_BITE": external.bite, "EXT_LOAD": external.load, "EXT_WIPE": external.wipe})
 
     def flow_decision_func(self, action, slot):
         """Which flow a Load, Unload, or Eject of `slot` runs, from the toolhead sensor, the hub sensor, and
@@ -603,7 +618,12 @@ class BoxAdapterV1:
         filament and the last loaded filament; flows 0 and 4 leave it None. On 01.01.07.02 an EJECT with filament at
         the hub and last_load_slot slot16 still gets flow 0, after `!! Code:QDE_004_021; Message:Unable to recognize
         loaded filament.` through box1base.print_sensor_state_to_log (static-recovered, multi_color_controller.so
-        f87e3141...: the one new call in the function, on that branch)."""
+        f87e3141...: the one new call in the function, on that branch).
+
+        BOX_UNLOAD unloads the slot an UNLOAD names, and last_load_slot in a load or an eject (harness, 2026-12-11,
+        multi_color_controller.so f87e3141..., b7e3bc21... and caee552f..., on the Max 4, Smart 5 and Q2 trees:
+        UNLOAD SLOT=1 with slot3 loaded pulled slot1 back, and SLOT=16 raised "Unknown config object 'box_stepper
+        slot16'" at BoxAdapterV1.unload_filament; a Q2 tester's klippy.log shows that shutdown, 2026-12-11)."""
         vendor = self.vendor
         manager = vendor.controller.task_queue_manager
         manager.clear_flow_parameters()
@@ -618,6 +638,7 @@ class BoxAdapterV1:
             else:
                 flow = 3 if hub else -1
             self.target_slot = None
+            self.unload_slot = slot
         elif action == "EJECT":
             if not hub:
                 flow = 4
@@ -630,6 +651,18 @@ class BoxAdapterV1:
             else:
                 flow = 4 if toolhead else 11
             self.targer_eject_slot = slot
+            self.unload_slot = loaded
+        elif slot == EMPTY_SLOT:
+            # The external spool's load (harness, 2026-12-09, f87e3141..., b7e3bc21..., and caee552f...): an empty
+            # toolhead always gets the external load, whatever the hub and last_load_slot; filament at the toolhead
+            # with last_load_slot a Box slot gets that slot's unload first with filament at the hub, and nothing
+            # with the hub clear.
+            if not toolhead or loaded == EMPTY_SLOT:
+                flow = 6
+            else:
+                flow = 9 if hub else -1
+            self.target_slot = EMPTY_SLOT
+            self.unload_slot = loaded
         else:
             if not toolhead:
                 flow = 10 if hub else 1
@@ -638,6 +671,7 @@ class BoxAdapterV1:
             else:
                 flow = 2 if hub else -1
             self.target_slot = slot
+            self.unload_slot = loaded
         if flow not in (0, 4, -1):
             manager.current_flow_temp = UNKNOWN_FILAMENT_TOP
         return flow
@@ -657,7 +691,8 @@ class BoxAdapterV1:
     def unload_filament(self):
         """BOX_UNLOAD: MOVE_TO_TRASH; with the hub clear, True with nothing else; with filament at the hub and
         last_load_slot slot16 or missing, `无法识别到已进料耗材` and False; otherwise M109 to current_flow_temp (or
-        RESUME_PRINT's saved temperature without one) and the unload of the target slot or last_load_slot."""
+        RESUME_PRINT's saved temperature without one) and the unload of the slot flow_decision_func chose: the
+        UNLOAD's own slot, or last_load_slot in a load or an eject."""
         vendor = self.vendor
         vendor.script("MOVE_TO_TRASH")
         if vendor.hub_slot is None:
@@ -670,7 +705,7 @@ class BoxAdapterV1:
         if temperature is None:
             temperature = vendor.printer.lookup_object("gcode_macro RESUME_PRINT").variables["saved_extruder_temp"]
         vendor.script("M109 S%s" % (temperature,))
-        return vendor.stepper(loaded).extruder_unload_single_func()
+        return vendor.stepper(self.unload_slot or loaded).extruder_unload_single_func()
 
     def load_filament(self):
         """BOX_LOAD (harness, 2026-11-23): MOVE_TO_TRASH, then with the hub clear, M109 to current_flow_temp and the
@@ -712,19 +747,19 @@ class ExternalAdapter:
     the Smart 5's caee552f... also sends G1 Y180 F10000 after WIPE_NOZZLE_DROP in EXT_WIPE and EXT_UNLOAD). It has no
     flow decision or resume of its own.
 
-    The external-spool load's own steps (flow 6) have no stand-in, since no flow here runs them; recorded on that
-    harness run:
-    - EXT_BITE saves last_load_slot slot16 (SAVE_VARIABLE) unless it already is, and returns True with filament at
-      the toolhead. The 01.01.07.01 build writes the value with repr(), `VALUE='slot16'`, which QIDI's G-code parser
-      (shlex) hands save_variables' literal_eval as bare slot16; 01.01.07.02 writes `VALUE='"slot16"'`, which parses
-      to the string (static-recovered). Whether the 01.01.07.01 save failed on a printer is unresolved; without, it responds `No filament detected. Please insert filament and try again.`, returns
-      False, and has a reactor callback send FLOW_RETRY, so the step repeats until filament comes.
-    - EXT_LOAD sends G92 E0, G1 E80 F400, M400 and returns True.
+    The external-spool load's steps, flow 6 (harness, 2026-12-09, f87e3141... and caee552f...):
+    - EXT_BITE saves last_load_slot slot16 unless it already is, then returns True with filament at the toolhead. Without, it registers a
+      reactor callback EXTERNAL_LOAD_RETRY seconds on that sends FLOW_RETRY, responds `No filament detected. Please
+      insert filament and try again.`, and returns False, so the step repeats until filament comes. f87e3141...
+      writes `VALUE='"slot16"'`; b7e3bc21... and caee552f... write repr(), `VALUE='slot16'`, which Klipper's
+      parser hands save_variables as bare slot16, and the save fails.
+    - EXT_LOAD sends G92 E0, G1 E80 F400, M400, waits for moves, and returns True. The Smart 5's flows have no
+      EXT_BITE, and its EXT_LOAD is EXT_BITE without the extrusion.
     - EXT_WIPE sends MOVE_TO_TRASH, M109 S<flow temperature>, G92 E0, G1 E120 F300, M400, M106 S255, G92 E0,
       G1 E-4 F1000, M104 S140, TEMPERATURE_WAIT SENSOR=extruder MAXIMUM=<flow temperature - 30>, WIPE_NOZZLE_DROP,
       M400, M106 S0, M104 S0, M118 cleaning complete. It always returns False, so flow 6 ends paused at it after a
       complete wipe (runtime, Smart 5, 2026-11-16 and 2026-11-17: every load logged `Step EXT_WIPE failed. Pausing
-      flow.`)."""
+      flow.`), which Valve Oil's flow recovery turns into success on these builds."""
 
     def __init__(self, vendor):
         self.vendor = vendor
@@ -739,6 +774,33 @@ class ExternalAdapter:
         self.vendor.script("CUT_FILAMENT_1\nMOVE_TO_TRASH\nG92 E0\nG1 E-60 F300")
         self.vendor.printer.set_filament_detected(False)
         return True
+
+    def bite(self):
+        vendor = self.vendor
+        if vendor.variables().get("last_load_slot") != EMPTY_SLOT:
+            value = '\'"%s"\'' % (EMPTY_SLOT,) if vendor.controller_0702 else "'%s'" % (EMPTY_SLOT,)
+            vendor.script("SAVE_VARIABLE VARIABLE=last_load_slot VALUE=%s" % (value,))
+        if vendor.toolhead_detects():
+            return True
+        reactor = vendor.printer.reactor
+        reactor.register_callback(lambda eventtime: vendor.script("FLOW_RETRY"),
+                                  reactor.monotonic() + EXTERNAL_LOAD_RETRY)
+        vendor.gcode.respond_info("No filament detected. Please insert filament and try again.")
+        return False
+
+    def load(self):
+        if self.vendor.controller_smart5:
+            return self.bite()
+        self.vendor.script("G92 E0\nG1 E80 F400\nM400")
+        return True
+
+    def wipe(self):
+        temperature = self.vendor.controller.task_queue_manager.current_flow_temp
+        after_wipe = "\nG1 Y180 F10000" if self.vendor.controller_smart5 else ""
+        self.vendor.script("MOVE_TO_TRASH\nM109 S%s\nG92 E0\nG1 E120 F300\nM400\nM106 S255\nG92 E0\nG1 E-4 F1000\n"
+                           "M104 S140\nTEMPERATURE_WAIT SENSOR=extruder MAXIMUM=%s\nWIPE_NOZZLE_DROP%s\nM400\n"
+                           "M106 S0\nM104 S0\nM118 cleaning complete" % (temperature, temperature - 30, after_wipe))
+        return False
 
     def unload(self):
         after_wipe = "\nG1 Y180 F10000" if self.vendor.printer.printer_id == "smart5" else ""
@@ -796,7 +858,8 @@ class MultiColorController:
 
     def __init__(self, vendor):
         self.vendor = vendor
-        self.task_queue_manager = TaskQueueManager(vendor.gcode, vendor.controller_0702)
+        self.task_queue_manager = TaskQueueManager(
+            vendor.gcode, vendor.controller_0702, SMART5_FLOW_MAP if vendor.controller_smart5 else FLOW_MAP)
         self.box_adapter = None
         self.save_vars = None
         self._initialized = False
@@ -1024,6 +1087,8 @@ class Vendor:
         self.exclude_tool = False
         self.tool_change = None
         self.codes: list[str] = []
+        # Each QIDI drying command QIDI's own handler ran.
+        self.qidi_drying: list[str] = []
         self.box_extras = None
         self.controller = None
         self.steppers: dict[str, BoxStepper] = {}
@@ -1035,6 +1100,7 @@ class Vendor:
         # Which of QIDI's modules are the builds with the 01.01.07.02 changes (see the module docstring).
         builds = printer.qidi_builds
         self.controller_0702 = builds.get("extras/multi_color_controller.so") == CONTROLLER_0702
+        self.controller_smart5 = builds.get("extras/multi_color_controller.so") == CONTROLLER_SMART5
         self.box_extras_0702 = builds.get("extras/box_extras.so") == BOX_EXTRAS_0702
         self.box485_0702 = builds.get("extras/box485_multicolor.so") == BOX485_0702
 
@@ -1088,7 +1154,14 @@ class Vendor:
                 gcode.register_command(command, getattr(controller, "cmd_" + command))
             gcode.register_command("TOOL_CHANGE_START", self.cmd_TOOL_CHANGE_START)
             gcode.register_command("TOOL_CHANGE_END", self.cmd_TOOL_CHANGE_END)
+            # Zeroes only the Boxes a print's BOX_TEMP_SET flagged in box_print_heat_state (harness, 2026-12-08, all
+            # three printers' firmware), which no flow here sets.
             gcode.register_command("DISABLE_BOX_HEATER", lambda gcmd: None)
+            # On 01.01.07 and the Plus 5's and Smart 5's 01.01.02 (harness, 2026-12-08). SET_BOX_TEMP_CONTROL, the
+            # touchscreen's plain Box heat, only runs SET_HEATER_TEMPERATURE.
+            gcode.register_command("SET_BOX_TEMP_CONTROL", self.cmd_SET_BOX_TEMP_CONTROL)
+            gcode.register_command("BOX_START_DRYING", self.cmd_BOX_START_DRYING)
+            gcode.register_command("BOX_STOP_DRYING", self.cmd_BOX_STOP_DRYING)
             if printer.slow_ready:
                 reactor = printer.get_reactor()
                 printer.register_event_handler(
@@ -1106,6 +1179,10 @@ class Vendor:
                 self.steppers[slot] = BoxStepper(self, slot, mcu)
                 printer.add_object("box_stepper %s" % (slot,), self.steppers[slot])
             printer.add_object(section, _Status({}))
+            # box_config builds each Box's heater from box.cfg as heater_generic heater_box<n> (runtime, 2026-10-19).
+            heater = "heater_box%d" % (index + 1,)
+            printer.add_object("heater_generic " + heater, printer.lookup_object("heaters").add_heater(
+                _HeaterConfig("heater_generic " + heater), heater, "box"))
         elif module == "box2base":
             printer.add_object(section, object())
         elif module == "box485":
@@ -1123,6 +1200,22 @@ class Vendor:
         else:
             return False
         return True
+
+    def cmd_SET_BOX_TEMP_CONTROL(self, gcmd):
+        self.gcode.run_script_from_command("SET_HEATER_TEMPERATURE HEATER=heater_box%d TARGET=%d"
+                                           % (gcmd.get_int("BOX"), gcmd.get_int("TEMP")))
+
+    def cmd_BOX_START_DRYING(self, gcmd):
+        """QIDI's timed drying (harness, 2026-12-08): BOX, TIME (hours) and TEMP as whole numbers, then
+        SET_HEATER_TEMPERATURE and a 300 s reactor timer that sends RUN_STEPPER and G4 P5000 for each of the Box's
+        slots. vo_box_heat takes the command at klippy:ready, so this records that it ran and sets the heater."""
+        self.qidi_drying.append(gcmd.get_commandline())
+        self.cmd_SET_BOX_TEMP_CONTROL(gcmd)
+
+    def cmd_BOX_STOP_DRYING(self, gcmd):
+        """With no QIDI drying running it responds and leaves the heater alone (harness, 2026-12-08)."""
+        self.qidi_drying.append(gcmd.get_commandline())
+        self.gcode.respond_info("No active heating for BOX %d" % (gcmd.get_int("BOX", -1),))
 
     def cmd_INIT_BOX_STATE(self, gcmd):
         """INIT_BOX_STATE, from stock INIT_GLOBALS 5 s after Klipper is ready with a Box (harness, 2026-11-23,
@@ -1209,6 +1302,19 @@ class _Status:
 
     def get_status(self, eventtime=None):
         return dict(self.status)
+
+
+class _HeaterConfig:
+    """What the stand-in heater reads of a Box heater's config: QIDI's box.cfg limits for it (runtime, 2026-11)."""
+
+    def __init__(self, name):
+        self.name = name
+
+    def get_name(self):
+        return self.name
+
+    def getfloat(self, option, default=None):
+        return {"min_temp": -100., "max_temp": 100.}.get(option, default)
 
 
 class _AiFuncManager:

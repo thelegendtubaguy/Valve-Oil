@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { BoxToolsCard } from '../box/BoxTools'
 import { ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUp, ArrowUpToLine, ChevronDown, Gauge, House, Move as MoveIcon, Pipette, Snowflake, Wrench } from 'lucide-react'
 import { Card, Choices, MenuButton, Segmented, Stepper } from '../ui'
@@ -249,6 +249,11 @@ export function useTools(): Tool[] {
   const settings = usePrinter((s) => s.settings)
   const objects = usePrinter((s) => s.objects)
   const probing = usePrinter((s) => s.status.manual_probe?.is_active === true)
+  // Looking the macros up lower-cases every object name, so it's done when these change, not on every render.
+  return useMemo(() => tools(settings, objects, probing), [settings, objects, probing])
+}
+
+function tools(settings: Record<string, any>, objects: string[], probing: boolean): Tool[] {
   const macro = (...names: string[]) => names.map((n) => objects.find((o) => o.toLowerCase() === `gcode_macro ${n.toLowerCase()}`)).find(Boolean)?.slice(12)
   const description = (name: string) => {
     const d = settings[`gcode_macro ${name.toLowerCase()}`]?.description
@@ -302,7 +307,13 @@ export function ToolsMenu() {
 
 // ---- extruder ----
 export function ExtruderCard() {
-  const ext = usePrinter((s) => s.status.extruder ?? {})
+  // What the card shows, with the temperature only as far as it decides whether the nozzle can extrude.
+  const ext = usePrinter((s) => {
+    const e = s.status.extruder ?? {}
+    const min = (s.settings.extruder?.min_extrude_temp as number | undefined) ?? 170
+    const temp = typeof e.temperature === 'number' ? e.temperature : undefined
+    return { can_extrude: e.can_extrude, pressure_advance: e.pressure_advance, smooth_time: e.smooth_time, hot: temp != null ? temp >= min : undefined, temperature: e.can_extrude === true || temp == null ? undefined : Math.round(temp) } as Record<string, any>
+  })
   const cfg = usePrinter((s) => s.settings.extruder ?? {})
   const factor = usePrinter((s) => (s.status.gcode_move?.extrude_factor as number | undefined) || 1)
   const direction = usePrinter((s) => Math.sign((s.status.motion_report?.live_extruder_velocity as number | undefined) ?? 0))
@@ -310,7 +321,7 @@ export function ExtruderCard() {
   const clientMacro = useClientMacro()
   const { eLength, eSpeed } = usePrefs()
   const [details, setDetails] = useState(false)
-  const ready = ext.can_extrude ?? (typeof ext.temperature === 'number' && ext.temperature >= (cfg.min_extrude_temp ?? 170))
+  const ready = ext.can_extrude ?? ext.hot === true
   const maxLength = (cfg.max_extrude_only_distance as number | undefined) || 50
   const maxSpeed = (cfg.max_extrude_only_velocity as number | undefined) || 500
   const fil = (cfg.filament_diameter as number | undefined) || 1.75
@@ -356,7 +367,7 @@ export function ExtruderCard() {
           {!ready && (
             <div className="mt-2">
               <Note tone="info">
-                {t('control.extruder.too_cold', { min: cfg.min_extrude_temp ?? '—', temp: typeof ext.temperature === 'number' ? Math.round(ext.temperature) : '—' })}
+                {t('control.extruder.too_cold', { min: cfg.min_extrude_temp ?? '—', temp: ext.temperature ?? '—' })}
               </Note>
             </div>
           )}

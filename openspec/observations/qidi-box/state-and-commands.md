@@ -25,6 +25,7 @@ Evidence qualifiers are defined in `openspec/observations/README.md`. Runtime ca
 - **Static-recovered (Max 4 `qidiclient` SHA-256 `b5285d1a…`, `01.01.07.01`):** the app's only `enable_box` writer (`0x6785d0`, `SAVE_VARIABLE VARIABLE=enable_box VALUE=`) is called only from the Print button of its filament-matching page (`match_filament`, `access/ams/`; handler `0x4d3484`, logging `[AMS] 点击打印按钮，开始打印流程`, "print button tapped, starting the print flow"). When a state check on the app's printer data passes (an int at offset `0x40` above 2 and a flag at `0x98` clear; what they hold is **Unresolved**), it saves `enable_box` 1, then for each of the file's filaments saves `value_t<tool>` to its chosen slot. A filament mapped to slot 16, the external spool, saves `enable_box` 0 instead, or, when the external spool has no filament detected, shows `prepare_to_print_warning` and stops the print (`[AMS] 外置耗材未检测到，弹出警告并中止打印`, "external filament not detected, show a warning and stop the print"). Box detection writes `box.cfg` and `box_count` (see `topology-and-control.md`) and never `enable_box`.
 - **Config-confirmed (Max 4 `01.01.07.01` Moonraker `components/klippy_apis.py`):** `/printer/print/start` with a `fileurl` (a cloud print) saves `enable_box` as `int(bool(consumable))` from the request's `consumable` list, and `value_t<index>` as `slot<n>` for each entry that isn't `-1`, before it downloads and starts the file. Without a `fileurl` it saves neither.
 - **Config-confirmed:** QIDI's `save_variables.py` defaults `enable_box` to 0, and stock macros read it in print start (`BOX_PRINT_START`), `T0`–`T15`, runout reload, and pause/resume. A print started without any of these writers, such as an upload from Fluidd or OrcaSlicer, runs with the value the last print left.
+- **Runtime-confirmed (operator `moonraker.log`, issue 553, Max 4 `01.01.07.02`, OrcaSlicer 2.5):** OrcaSlicer reaches a QIDI printer two ways. Its plain Moonraker print host uploads with `POST /api/files/local` and starts the print with no mapping. Its QIDI print dialog uploads `verify_job.gcode`, then the file through `POST /server/files/upload`, then calls `printer.print.start`. Neither saved `enable_box`, and the dialog's external spool choice reached the printer as nothing, so print start loaded `value_t0`'s Box slot. **Unresolved:** whether OrcaSlicer releases after 2.5.3 save `enable_box` from the dialog.
 - **Static-recovered (same app):** the print preview page's polar cooler checkbox (`draw_page_preview.cpp`, `Checkbox polar_cool 新状态`) saves `enable_polar_cooler` (`0x678734`), so the choice persists across prints.
 
 ## State values
@@ -80,7 +81,7 @@ box_drying_state.boxN.{dry_state,end_time}
 is_tool_change
 ```
 
-On `.07.02` the saved `box_drying_state.boxN` also holds `end_timestamp`, and `boxes[N].end_time` counts down (see [`01.01.07.02`](#firmware-01010702-compiled-module-differences)).
+`box_drying_state` lives only in `box_extras`' memory and is never written to `saved_variables.cfg` (harness-recovered, 2026-12-08, every firmware below). On `.07.02` it also holds `end_timestamp`, and `boxes[N].end_time` counts down in minutes (see [`01.01.07.02`](#firmware-01010702-compiled-module-differences)).
 
 ### `box_stepper slotN`
 
@@ -154,7 +155,7 @@ The observed `mcu_box1` reported firmware `02.03.01.21`, MCU `stm32f401xc`, cloc
 Max 4 `01.01.07.02` (`QD_MAX4_01.01.07.02_20261123_Release.zip`) changes `box2base.so` (`cc1988bd…`), `box485_multicolor.so` (`e5c297a6…`), `box_device.so` (`160926f2…`), `box_extras.so` (`e0559288…`), `box_protocol.so` (`9b5d18ac…`), `box_stepper.so` (`aedb3ea8…`), and `multi_color_controller.so` (`f87e3141…`); every other compiled module and every `klippy` Python file is byte-identical to `.07.01`. Everything below is **static-recovered (2026-11-24)** from the modules' decompressed string tables, symbols, and disassembly, compared with `.07.01`'s; none of it was run in the harness or traced on a printer. The changes the USB Box flows reach are stand-ins in `installer/tests/gcode_flow/qidi.py`: `EXTRUSION_AND_FLUSH`, `T_MANAGER`'s sensor handling, `BOX_PRINT_START`'s `box_count` gate, `FLOW_RETRY`'s chute move and abort, the completion script without its dwell, and `QDE_004_021` in print start, resume, and eject.
 
 - `box_stepper.so`: `do_home_three_steps` and `do_home_double_steps` disassemble identically, the load and unload functions differ only in line numbers, and the string, integer, and float constants are unchanged (550, 380, 240 at 85, 65, 10 mm/s; -350, -1150). The only code change is in `cmd_detect_auto_reload_func`: after a successful runout auto-reload (`SET_PRINT_SUB_STATUS SUB_STATUS=auto_reloading_successful`) it no longer calls `box_extras.save_variable('extrude_state', …)`.
-- `box_extras.so`: besides the `QDE_004_021` message above, only drying changes. `enable_box_drying` saves `end_timestamp` (epoch end) in `box_drying_state.boxN`, and `_build_boxes_status` publishes `end_time` as `ceil(end_timestamp - time.time())` when it is present, so the status changes every second while a Box dries. `.07.01` kept `end_time` where the dry started (the Plus 5, `ui/src/state/box-dry.ts`).
+- `box_extras.so`: besides the `QDE_004_021` message above, only drying changes. `enable_box_drying` keeps `end_timestamp` (epoch end) in `box_drying_state.boxN`, and `_build_boxes_status` publishes `end_time` as the minutes left, rounded up, when it is present (harness-recovered 2026-12-08: 5999 s left reads `100`; the Plus 5's `01.01.02.02` does the same), so the status changes every minute while a Box dries. `.07.01` kept `end_time` where the dry started (the Plus 5, `ui/src/state/box-dry.ts`).
 - `multi_color_controller.so`:
   - New `SET_BOX_BELONG_WITH_ATTR BOX=<n> ATTR=<0|1|2>` (help `设置BOX左右归属`, set a Box's left/right ownership): `BOX` below 1 or another `ATTR` responds `Error: BOX>=1 and ATTR must be 0, 1 or 2.`; otherwise it goes through `BoxAdapterV2.set_box_belong_with_attr` to `box2base` and `box_device`, which sends the RS-485 `SET_BOX_BELONG_WITH_ATTR` frame and publishes `belong_with` (`left`, `right`, `unknow`).
   - RS-485 `BoxAdapterV2`: `cut` sends `CUT_FILAMENT_1\nMOVE_TO_TRASH\n` (was `CUT_FILAMENT_1`); `load_filament` and `unload_filament` no longer start with `MOVE_TO_TRASH`; `wipe` sends `G1 E100 F600\nG1 E-2 F1800\nM400\nM104 S0\nM106 S255\nM400\nG4 P5000\nWIPE_NOZZLE_DROP\nM106 S0\n` without the `MOVE_TO_TRASH` before and after it. `flow_decision_func` now sets `current_flow_temp` from the target slot's filament.
@@ -172,6 +173,8 @@ Max 4 `01.01.07.02` (`QD_MAX4_01.01.07.02_20261123_Release.zip`) changes `box2ba
 ## Task queue
 
 `.07.01`'s `TaskQueueManager.FLOW_MAP` and its pause, stop, and retry are the stand-ins in `installer/tests/gcode_flow/qidi.py`, run by the Box flow tests.
+
+`06.03`–`06.05`'s controller has no `LOAD_FILAMENT_CONTROL`. Its `_decide_flow_id("LOAD", 16, …)` picks flow `6` (`EXT_HEAT`, `EXT_LOAD`, `EXT_BITE`, `EXT_WIPE`) with the toolhead empty, whatever `last_load_slot` holds (harness, 2026-12-09).
 
 The `.04` harness recorded flows `0`–`9` only, with `EXT_LOAD` before `EXT_BITE` and a `WAIT_USER` step between the extruder and Box halves of flows `8` and `9`.
 
@@ -215,6 +218,17 @@ Firmware `.04` fake-manager `_decide_flow_id()` results:
   | `UNLOAD` | filament | clear | another slot | `-1` |
   | `UNLOAD` | empty | any | any | `0` |
 
+- **Harness-recovered (2026-12-09, `multi_color_controller.so` `b7e3bc21…` (Max 4 `.07.01`, Plus 5 `01.01.02.01`), `f87e3141…` (Max 4 `.07.02`, Plus 5 `01.01.02.02`, Q2), and `caee552f…` (Smart 5 `01.01.02.01`), fake objects):** `cmd_LOAD_FILAMENT_CONTROL` passes `SLOT` as an integer to `box_adapter.flow_decision_func("LOAD", slot)` and starts the flow it returns. For slot `16`, the external spool, `BoxAdapterV1` decides by the same three inputs:
+
+  | Toolhead | Hub | `last_load_slot` | Flow |
+  |---|---|---|---:|
+  | empty | any | any | `6` |
+  | filament | any | `slot16` or missing | `6` |
+  | filament | filament | a Box slot | `9` |
+  | filament | clear | a Box slot | `-1` |
+
+  It sets `target_load_slot` `slot16` and `current_flow_temp` from the saved slot 16 filament and vendor (`get_max_temp_id`). Flow `6` is `EXT_HEAT`, `EXT_BITE`, `EXT_LOAD`, `EXT_WIPE`; the Smart 5's flows `6`, `9`, and `12` have no `EXT_BITE`.
+- **Harness-recovered (same builds):** `ExternalAdapter.bite()` (the Smart 5's `load_filament()`) saves `last_load_slot` `slot16` unless it already is, then returns `True` when the toolhead sensor detects filament. Otherwise it registers a reactor callback 5 s on that sends `FLOW_RETRY`, responds `No filament detected. Please insert filament and try again.`, and returns `False`, so the flow pauses and retries itself until filament comes. `f87e3141…` saves `VALUE='"slot16"'`; `b7e3bc21…` and `caee552f…` save `VALUE='slot16'`, which Klipper's parser hands `save_variables` as bare `slot16`, and the save fails with `Unable to parse 'slot16' as a literal`. The other builds' `load_filament()` sends `G92 E0`, `G1 E80 F400`, `M400`. The steps are the stand-ins in `installer/tests/gcode_flow/qidi.py`.
 - **Runtime-confirmed (operator `klippy.log`, issue 380, 2026-11-30 and 2026-12-01, Max 4 `01.01.07.02`, one USB Box, package `26.11.23.3`):** five touchscreen load or unload attempts of the external spool, made while the operator printed from it with Fluidd showing Box slot 1A as loaded, each logged `传感器状态错误，请先清理耗材。` ("sensor state error, clear the filament first") and moved nothing.
 - **Unresolved:** which decision produced that message. The sensor states and `last_load_slot` weren't captured; it fits the table's flow `-1` rows, whose handling the harness didn't record.
 - **Harness-recovered:** `BoxAdapterV1.unload_filament()` sends `MOVE_TO_TRASH`, then returns `True` with nothing else when the hub is clear. With filament at the hub and `last_load_slot` `slot16` or missing, it responds `无法识别到已进料耗材` ("can't identify the loaded filament") and returns `False`, so the flow pauses with `Step BOX_UNLOAD failed. Pausing flow.` Otherwise it sends `M109 S<current_flow_temp>` and calls `extruder_unload_single_func()` on `box_stepper <target_unload_slot>`, or on `last_load_slot` when `target_unload_slot` is empty, as it is in flow `10`.
@@ -290,7 +304,15 @@ Firmware `.04` fake-manager `_decide_flow_id()` results:
 - **Static-recovered (`qidiclient`, Max 4 `01.01.07.01`):**
   - it saves `box_count` at every Klipper ready, at app start, and when a Box is plugged in;
   - its factory reset truncates `saved_variables.cfg` and copies `.bak` over it while Klipper runs, and restarts Klipper only after a cool-down.
-- **Config-confirmed (QIDI's Moonraker, `moonraker_status_update.py`):** each time qidiclient subscribes, Moonraker saves `beep` again from its own `general.sound` setting. **Runtime-confirmed (operator `klippy.log`, 2026-10-29):** three `beep` saves about 2.4 s after each Klipper ready.
+- **Config-confirmed (QIDI's Moonraker, `moonraker_status_update.py`):** each time qidiclient subscribes, Moonraker saves `beep` again from its own `general.sound` setting. The save waits up to 30 s in `wait_started` for Moonraker's Klipper connection to finish starting, and fails with `Klippy Host not connected` (logged as `Failed to sync beep`) when no connection is open. **Runtime-confirmed (operator `klippy.log`, 2026-10-29):** three `beep` saves about 2.4 s after each Klipper ready.
+- **Runtime-confirmed (Max 4 `01.01.07.02` and Plus 5 `01.01.02.02`, `moonraker.log`, 2026-12-02 to 2026-12-07):**
+  - qidiclient subscribes twice, 4 to 20 ms apart, on each new websocket connection.
+  - While Klipper is connected but not ready, it repeats the subscribe every 5 s with the rest of its start-up requests. Those saves all reach Klipper at ready, 3 to 7 per Klipper start.
+  - With qidiclient's connection held and no Klipper restart, it makes no subscribes. The Max 4 logged none on 2026-12-04 and 2026-12-05.
+  - Valve Oil's `vo_save_variables_fast` skips a save that matches the saved value, so these saves leave `saved_variables.cfg` unwritten.
+- **Runtime-confirmed (same printers, idle, 2026-12-07, 3 × 300 sends of the saved value through Moonraker's `/printer/gcode/script`):**
+  - An unchanged `SAVE_VARIABLE VARIABLE=beep` costs 4.6 to 5.0 ms of Klipper's main thread, 3.4 to 3.7 ms of it without Valve Oil's `SAVE_VARIABLE` macro, against 4.8 to 5.2 ms for `M115`.
+  - QIDI's own write and reload of the 146-variable file take 42 ms (Max 4) and 46 ms (Plus 5) of CPU on its own.
 
 ### `.07.01` status cost
 
@@ -340,9 +362,24 @@ An already-matching sync or already-clear runout capture produced no delta; that
 ### Heater/dryer
 
 ```text
-ENABLE_BOX_DRY DISABLE_BOX_DRY DISABLE_BOX_HEATER BOX_TEMP_SET
-MULTI_COLOR_DRY MULTI_COLOR_DISABLE_HEATER MULTI_COLOR_SET_TEMP
+01.01.07.x, Plus 5 and Smart 5 01.01.02.x (multi_color_controller):
+BOX_START_DRYING BOX_STOP_DRYING SET_BOX_TEMP_CONTROL BOX_TEMP_SET DISABLE_BOX_HEATER EX_START_DRYING EX_STOP_DRYING
+Max 4 01.01.06.x (box_extras, then multi_color_controller):
+ENABLE_BOX_DRY DISABLE_BOX_DRY BOX_TEMP_SET DISABLE_BOX_HEATER
+MULTI_COLOR_DRY SET_FILAMENT_DRY MULTI_COLOR_DISABLE_HEATER MULTI_COLOR_SET_TEMP
 ```
+
+Valve Oil's `vo_box_heat` takes the drying start and stop commands at `klippy:ready` and runs them as timed Box heat, so QIDI's handlers below never run on an installed printer.
+
+- **Harness-recovered (2026-12-08, `box_extras.so` and `multi_color_controller.so` of Max 4 `01.01.06.03`–`.07.02`, Plus 5 `01.01.02.01`–`.02.02`, Smart 5 `01.01.02.01`, fake objects):**
+  - `BOX_START_DRYING` reads `BOX`, `TIME` (hours), and `TEMP` as integers with no default or limit. A missing parameter responds `Error: Missing parameters.`, a `BOX` outside 1 to `box_count` `!!Invalid BOX number. Available: 1-N`, and a `TIME` or `TEMP` of 0 or less `QDE_004_014`, all without a G-code error. It runs `SET_HEATER_TEMPERATURE HEATER=heater_box<n> TARGET=<TEMP>`, sets each slot's `box_stepper.is_drying`, and starts a reactor timer every 300 s whose first tick at or after the end sets the target to 0. A second start replaces the first.
+  - `BOX_STOP_DRYING BOX=` stops QIDI's timer, responds `DISABLE_BOX_DRY for BOX n`, and sets the target to 0. With no QIDI drying running it responds `No active heating for BOX n` and leaves the heater alone.
+  - `SET_BOX_TEMP_CONTROL BOX= TEMP=` only runs `SET_HEATER_TEMPERATURE`. `DISABLE_BOX_HEATER` zeroes only Boxes a print's `BOX_TEMP_SET` flagged in `box_print_heat_state`.
+  - On `01.01.06.x`, `ENABLE_BOX_DRY` reads `BOX` (default 0), `END_TIME` (hours, default 8), and `TEMP` (default 0), and ignores `TIME`. `DISABLE_BOX_DRY` reads `BOX` (default 1). `MULTI_COLOR_DRY ACTION=start|stop` runs those two as G-code.
+  - No firmware restarts drying when Klipper starts: a seeded `box_drying_state`, `klippy:connect`, `klippy:ready`, `INIT_BOX_STATE`, and 900 s of reactor time started no timer and changed no heater.
+  - USB Boxes have no heater time limit: a 24-hour dry ran 22 hours of reactor time with only the drying timer, and `box_warning_info` stayed empty. The heater-timeout warnings are RS-485 `BoxAdapterV2`'s, from `box2base` `box_heater_status` (2 while heating, 3 while drying), raised by the RS-485 Box's own firmware. Their length is **unresolved**.
+- **Config-confirmed:** `TURN_OFF_HEATERS` turns every heater off, Box heaters included. Stock `print_end` and `_km_idle_timeout` (outside a pause, from `[idle_timeout] timeout: 43200`) run it on all three printers. QIDI's `verify_heater` with `is_box_heater` sets a Box heater's target to 0 with `QDE_005_001` when it doesn't hold its target, instead of shutting down.
+- **Static-recovered (2026-12-08, `qidiclient` of Max 4 `01.01.07.01`, Plus 5 `01.01.02.02`, Smart 5 `01.01.02.01`):** the touchscreen app's **Dry** sends `BOX_START_DRYING BOX=<n> TIME=<h> TEMP=<t>`, its stop `BOX_STOP_DRYING BOX=<n>`, its plain Box heat `SET_BOX_TEMP_CONTROL BOX=<n> TEMP=<t>`, and its rotate-tray setting `SAVE_VARIABLE VARIABLE=box_drying_roll_enable VALUE=`. On Max 4 `01.01.06.05` it sends `ENABLE_BOX_DRY BOX=<n> END_TIME=<h> TEMP=<t>`, `DISABLE_BOX_DRY BOX=<n>`, and `SET_HEATER_TEMPERATURE`. It reads each Box's `dry_state`, `end_time`, and `box_target_temp` from `multi_color_controller`, so with `vo_box_heat` it sees the heater target and no drying. How it draws that is **unresolved**, as is the app on Max 4 `.06.03`, `.06.04`, `.07.02`, and Plus 5 `.02.01`.
 
 - **Harness-recovered (2026-11-16, `.07.01` `box_extras.so`, fake objects):** drying's timer, `BoxExtras.heating_handler(eventtime, box_num, start_time, end_time)`, reads `get_value_by_key('box_drying_roll_enable', 1)`. When it is truthy, it sends `RUN_STEPPER STEPPER=<slot>` followed by `G4 P5000` through `gcode.run_script_from_command` for each of the Box's four slots (`box_num` 1 gives slots 0–3), then returns `eventtime + 300`. `cmd_RUN_STEPPER` calls the slot's `do_move(-50, 80, 50)`, `dwell(0.5)`, and `disable_stepper()`. `BoxExtruderStepper.do_move` starts its move at `toolhead.get_last_move_time()`, which flushes the toolhead's lookahead, and the `G4 P5000` dwells the toolhead.
 - **Runtime-confirmed (operator Max 4 `klippy.log`, `01.01.07.01`, 2026-11-23):** drying started before a print kept turning all four slots of the Box every 300 s through the print, and `BOX_PRINT_START` did not stop it. The first turn of a later drying landed during print start's Z homing move: `RUN_STEPPER`'s `get_last_move_time()` flushed the toolhead in drip mode, raising `DripModeEndSignal` outside the homing move, and Klipper shut down with `Internal error on command:"RUN_STEPPER"`.

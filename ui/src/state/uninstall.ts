@@ -7,7 +7,7 @@
 import { createStore, useStore } from '../lib/store'
 import { errorText } from '../lib/browser'
 import { parseVoStatus, parseVoStatusJob, VoStatusRequestError, type VoStatusBlocker, type VoStatusJob } from '../qidi/vo-status'
-import { poll, statusRequest, valveOil, type ValveOilState } from './valve-oil'
+import { poll, recentStatus, statusRequest, valveOil, type ValveOilState } from './valve-oil'
 import { t } from '../i18n'
 
 export type UninstallPhase = 'running' | 'failed' | 'done'
@@ -123,12 +123,14 @@ export async function pageRemoved(fetcher: typeof fetch = fetch): Promise<boolea
 /** Asks the printer how the uninstall is going, once. */
 export async function checkUninstall(fetcher: typeof fetch = fetch) {
   const s = uninstall.get()
-  let status = null
-  try {
-    status = parseVoStatus(await statusRequest('/status'))
-  } catch {
-    // The service has stopped, for now or for good.
-  }
+  // While it runs the page polls the status every 2 s anyway; an answer from that poll serves here too.
+  let status = recentStatus(UNINSTALL_POLL_MS)
+  if (!status)
+    try {
+      status = parseVoStatus(await statusRequest('/status'))
+    } catch {
+      // The service has stopped, for now or for good.
+    }
   if (status) {
     const job = status.job?.kind === 'uninstall' && (s.jobId == null || status.job.id === s.jobId) ? status.job : null
     if (job) {

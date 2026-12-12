@@ -28,7 +28,9 @@ If you want to help support content like this, consider subscribing on YouTube, 
 
 These printers are supported by their owners and releases may ship without being tested on them. The installer tells you when your printer is one of them. [What community support means, and how to add a printer →](docs/community-printers.md)
 
-None yet.
+| Printer | QIDI firmware |
+|---|---|
+| QIDI Q2 | `01.01.03.04` |
 
 
 ## Install
@@ -42,7 +44,7 @@ None yet.
 4. In OrcaSlicer 2.4.0 or later, subscribe to the [OrcaCloud bundle](https://cloud.orcaslicer.com/b/49f26b9c2101). For QIDI Studio or older Orca, [copy the start G-code by hand](docs/install.md#slicer-start-g-code).
 5. Slice using your printer's Valve Oil profile, such as `Qidi X-Max 4 0.4 nozzle - Valve Oil`. Optionally, make a copy and customize it.
 
-Before changing anything, the installer reads the printer's boards, which stops Klipper and the touchscreen for a few minutes, and refuses a new install on a board it doesn't support yet. At the end, without asking, it flashes [Valve Oil's board firmware](docs/firmware.md) to the toolhead board, the Max 4's mainboard, and each USB QIDI Box. **After the toolhead board is flashed, run input shaper calibration before bed leveling or printing.** On an older QIDI firmware, it offers to [update the QIDI firmware](docs/install.md#qidi-firmware-updates) first. While Valve Oil is installed, the touchscreen no longer installs QIDI's firmware updates; Valve Oil delivers them.
+Before changing anything, the installer reads the printer's boards, which stops Klipper and the touchscreen for a few minutes, and refuses a new install on a board it doesn't support yet. At the end, without asking, it flashes [Valve Oil's board firmware](docs/firmware.md) to the toolhead board, the Max 4's mainboard, and each USB QIDI Box. **After the toolhead board is flashed, run input shaper calibration before bed leveling or printing.** On an older QIDI firmware, it offers to [update the QIDI firmware](docs/install.md#qidi-firmware-updates) first. While Valve Oil is installed, the touchscreen no longer installs QIDI's firmware updates; Valve Oil delivers them. On the Q2 as well, QIDI's online updates are hidden on the touchscreen.
 
 No computer handy? [Install from a USB drive](docs/install.md#install-from-a-usb-drive) on the printer's touchscreen instead.
 
@@ -89,12 +91,13 @@ No computer handy? [Install from a USB drive](docs/install.md#install-from-a-usb
 [Add-ons →](docs/addons.md)
 
 ### Valve Oil UI
-- This project's own web interface at `http://<your printer's ip>/valve-oil/`, alongside Fluidd, in Valve Oil's look, with everything Fluidd does on these printers plus Valve Oil's updates, in English, Spanish, or Russian.
+- This project's own web interface, the page that opens at `http://<your printer's ip>/`, in Valve Oil's look, with everything Fluidd does on these printers plus Valve Oil's updates, in English, Spanish, or Russian. Fluidd is at `http://<your printer's ip>/fluidd/`.
 
 [Valve Oil UI →](docs/valve-oil-ui.md)
 
 ### Newer Klipper
 - Upstream Klipper v0.14 with QIDI's changes, installed beside QIDI's Klipper and run in its place, with a switch back to QIDI's at any time.
+- Klipper modules you add, such as TMC autotune or LED effects, go in QIDI's `~/klipper/klippy/extras` and load in either Klipper. [How to add them →](docs/klipper.md#modules-you-added-to-klipper)
 
 [Valve Oil's Klipper →](docs/klipper.md)
 
@@ -113,6 +116,7 @@ No computer handy? [Install from a USB drive](docs/install.md#install-from-a-usb
 - On the Max 4, an optional monitor that pauses the print when an X or Y motor slips, or corrects the position and keeps printing.
 - Input shaper calibration with newer Klipper's sweeping resonance test, with a switch back to QIDI's.
 - A bed soak test that shows how long the bed and chamber take to reach temperature and the bed to stop moving.
+- Shake&Tune's belt comparison, input shaper graphs, vibrations profile, and accelerometer check, built in and drawn in Valve Oil UI, without slowing Klipper down, and the toolhead's accelerometer live while you watch.
 - A [Diagnostics](docs/troubleshooting.md#diagnostics) check in Valve Oil UI that finds known faults in the printer's logs and says what to do.
 
 [Tools →](docs/tools.md)

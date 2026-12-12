@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import tempfile
 import types
 import unittest
 from pathlib import Path
 
+from installer.tests.helpers import REPO_ROOT
 from installer.tests.klipper_fakes import CommandError, load_extra
 
 
@@ -318,6 +320,7 @@ class BedSoakTest(unittest.TestCase):
         # The cold mesh came before any heating, after homing and Z tilt.
         heat = printer.scripts.index("M140 S100")
         self.assertLess(printer.scripts.index("Z_TILT_ADJUST"), heat)
+        self.assertLess(printer.scripts.index("_VO_LEAVE_CHUTE"), printer.scripts.index("Z_TILT_ADJUST"))
         self.assertLess(printer.scripts.index("_BED_MESH_CALIBRATE PROFILE=vo_bed_soak "
                                               "MESH_MIN=15,15 MESH_MAX=375,375 PROBE_COUNT=5,5"), heat)
         # As found: no profile saved, the old mesh back, heaters off.
@@ -340,6 +343,35 @@ class BedSoakTest(unittest.TestCase):
         self.assertEqual(printer.heater["heater_bed"].target, 100.)
         self.assertEqual(printer.heater["chamber"].target, 45.)
         self.assertEqual(printer.heater["extruder"].target, 0.)
+
+    def test_chamber_target_stays_within_the_printer_chamber_limit(self):
+        for limit, target in ((None, 67.), (65, 65.)):
+            with self.subTest(limit=limit):
+                printer = self.printer()
+                if limit is not None:
+                    printer.objects["gcode_macro _vo_printer"].variables["chamber_max_temp"] = limit
+
+                printer.command("VO_BED_SOAK BED=100 CHAMBER=67 KEEP_HEATING=1")
+                printer.run_test()
+
+                self.assertEqual(printer.soak.get_status()["settings"]["chamber"], target)
+                self.assertEqual(printer.heater["chamber"].target, target)
+
+    def test_moves_stay_within_the_printer_travel_speed(self):
+        profile = (REPO_ROOT / "installer/klipper/printers/q2/printer_profile.cfg").read_text(encoding="utf-8")
+        q2 = float(re.search(r"^variable_max_travel_speed_xy: *([\d.]+)$", profile, re.M).group(1))
+        for limit in (None, q2):
+            with self.subTest(limit=limit):
+                printer = self.printer(chamber=False)
+                if limit is not None:
+                    printer.objects["gcode_macro _vo_printer"].variables["max_travel_speed_xy"] = limit
+
+                printer.command("VO_BED_SOAK BED=100 TIME_LIMIT=20 STOP_WHEN_SETTLED=0")
+                printer.run_test()
+
+                feeds = [float(feed) for line in printer.scripts for feed in re.findall(r"\bF([\d.]+)", line)]
+                self.assertIn(f"G1 X15 Y202.5 F{limit or 33900:g}", printer.scripts)
+                self.assertLessEqual(max(feeds), limit or 33900)
 
     def test_ends_at_the_time_limit_without_stopping_early(self):
         printer = self.printer(chamber=False)

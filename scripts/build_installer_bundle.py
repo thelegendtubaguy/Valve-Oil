@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -19,7 +20,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from installer.runtime import static_build
+from installer.runtime import static_build, yaml_twin
 from installer.runtime import moonraker_speedups
 from installer.runtime.compatibility import load_supported_upgrade_sources, validate_manifest_compatibility
 from installer.runtime.manifest import load_manifest
@@ -53,7 +54,7 @@ ALLOWED_FILES = [
     "firmware/smart5-thr-valve-oil-v1.json",
     "scripts/flash_box_firmware.py",
     "scripts/build_box_firmware.py",
-    "firmware/max4-box-valve-oil-v1.json",
+    "firmware/max4-box-valve-oil-v5.json",
     "firmware/BOX_FIRMWARE.md",
     "scripts/flash_mcu_firmware.py",
     "scripts/build_mcu_firmware.py",
@@ -93,6 +94,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--build-id")
     parser.add_argument("--smoke-test", action="store_true")
     parser.add_argument("--cache-dir", help=f"where downloads are cached by checksum (default: {DOWNLOAD_CACHE})")
+    parser.add_argument("--pyc-python", default=os.environ.get("VO_PYC_PYTHON") or None,
+                        help="the Python 3.9 that compiles the bundle's runtime, as the printers run it (default: "
+                        "$VO_PYC_PYTHON, python3.9 on PATH, or this Python when it is 3.9); without one the bundle "
+                        "has no compiled files and each printer compiles them on the first run")
     parser.add_argument("--usb-image", action="store_true",
                         help="also build the USB drive image (scripts/usb_drive_image.py)")
     parser.add_argument("--usb-stub-qidi", action="store_true",
@@ -116,6 +121,7 @@ def main(argv: list[str] | None = None) -> int:
     ui_archive, ui_sha256 = build_valve_oil_ui(manifest, ui_version)
     speedup_wheels = fetch_moonraker_speedups(manifest)
     addon_files = fetch_addon_files(manifest)
+    box_stock_name, box_stock = fetch_box_stock_image(manifest)
 
     output_dir = Path(args.output_dir).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -142,9 +148,13 @@ def main(argv: list[str] | None = None) -> int:
         source = REPO_ROOT / directory
         destination = bundle_root / directory
         shutil.copytree(source, destination, ignore=ignore)
+    compile_runtime(bundle_root, args.pyc_python)
     shutil.copy2(fluidd_archive, bundle_root / "installer" / manifest.system_optimizations.fluidd_build.archive)
     shutil.copy2(ui_archive, bundle_root / "installer" / manifest.system_optimizations.valve_oil_ui.archive)
     pin_valve_oil_ui(bundle_root / "installer/package.yaml", ui_sha256)
+    # After the last change to package.yaml. The printer reads these in place of the YAML they were made from.
+    for name in ("installer/package.yaml", "installer/supported_upgrade_sources.yaml"):
+        yaml_twin.write(bundle_root / name)
     for wheel, cached in speedup_wheels:
         destination = bundle_root / "installer" / wheel.archive
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -153,6 +163,8 @@ def main(argv: list[str] | None = None) -> int:
         destination = bundle_root / "installer" / artifact.archive
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(cached, destination)
+    (bundle_root / box_stock_name).parent.mkdir(parents=True, exist_ok=True)
+    (bundle_root / box_stock_name).write_bytes(box_stock)
 
     (bundle_root / "RELEASE_METADATA.yaml").write_text(
         render_release_metadata(manifest.package.version, args.channel, args.build_id),
@@ -204,6 +216,33 @@ def main(argv: list[str] | None = None) -> int:
 
 
 
+# The printers' Python, Debian bullseye's. A compiled file of another version has another name, so they never read it.
+PRINTER_PYTHON = (3, 9)
+# What the printers import from the bundle. Valve Oil's Klipper (klipper/) and the files the installer puts elsewhere
+# are left alone, since the installer copies only sources from them.
+COMPILED_DIRECTORIES = ("installer/runtime", "scripts")
+
+
+def compile_runtime(bundle_root: Path, python: str | None) -> None:
+    """Compile the bundle's runtime with the printers' Python, so a printer doesn't compile it on the first run of a new
+    bundle. Each compiled file is the one the printer would write itself, tied to its source's modification time and
+    size, which the archive and every copy of the bundle keep; a source edited on the printer is compiled again there.
+    (Files tied to the source's hash instead cost the printer about 0.1 s more at every run, to hash the sources.)
+    Without the printers' Python the bundle ships sources only."""
+    interpreter = python or shutil.which("python3.9") or (sys.executable if sys.version_info[:2] == PRINTER_PYTHON else None)
+    if interpreter is None:
+        print("No Python 3.9 found (--pyc-python); the bundle ships without compiled files.", file=sys.stderr)
+        return
+    version = subprocess.run([interpreter, "-I", "-c", "import sys; print('%d.%d' % sys.version_info[:2])"],
+                             check=True, capture_output=True, text=True).stdout.strip()
+    if version != "%d.%d" % PRINTER_PYTHON:
+        raise SystemExit(f"{interpreter} is Python {version}; the printers run {'%d.%d' % PRINTER_PYTHON}.")
+    subprocess.run([interpreter, "-I", "-m", "compileall", "-q", "--invalidation-mode", "timestamp",
+                    *(str(bundle_root / directory) for directory in COMPILED_DIRECTORIES)], check=True)
+    if not any((bundle_root / COMPILED_DIRECTORIES[0]).rglob("*.cpython-39.pyc")):
+        raise SystemExit(f"{interpreter} compiled nothing in the bundle.")
+
+
 def validate_source_payloads(manifest) -> None:
     for patch in manifest.install.source_patches:
         for variant in patch.variants:
@@ -223,26 +262,37 @@ def validate_source_payloads(manifest) -> None:
                 )
 
 
+# A printer's compatibility file supplies stock macros its own firmware lacks, so its sections are that printer's only.
+STOCK_COMPAT_FILE = "stock_compat.cfg"
+
+
+def printer_macro_sections(manifest, printer) -> set[str]:
+    """The config sections of `printer`'s macro folder that every printer's folder must define. Driver sections are
+    left out: they add options to the printer's own stock driver sections, which differ by printer. So are bed screw
+    positions, which only printers with measured screws have, the mainboard temperature sensor, which only the
+    GD32F425 mainboards whose firmware has been checked have (not the Smart 5's or the Q2's), the Max 4's hotend fan
+    pin and mainboard fan speed settings ([vo_max4_fans]), and the compatibility file's sections."""
+    _, printer_source = manifest.managed_tree_sources(printer.firmware[0])
+    sections = {
+        line.strip().lower()
+        for path in sorted((REPO_ROOT / "installer" / printer_source).rglob("*.cfg"))
+        if path.name != STOCK_COMPAT_FILE
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.startswith("[") and not line.lower().startswith(
+            ("[tmc", "[screws_tilt_adjust]", "[adc_temperature gd32f425]", "[temperature_sensor mainboard_mcu]",
+             "[vo_max4_fans]"))
+    }
+    return sections
+
+
 def validate_printer_macro_trees(manifest) -> None:
     """Each printer's macro folder must complete the common macros without replacing any of them, and every
-    printer's folder must define the same config sections so each printer has the same macros. Driver
-    sections are left out: they add options to the printer's own stock driver sections, which differ by printer.
-    So are bed screw positions, which only printers with measured screws have, and the mainboard temperature sensor,
-    which only the GD32F425 mainboards have (not the Smart 5's)."""
+    printer's folder must define the same config sections (printer_macro_sections) so each printer has the same
+    macros."""
     sections_by_printer: dict[str, set[str]] = {}
     for printer in manifest.printers:
-        common, printer_source = manifest.managed_tree_sources(printer.firmware[0])
-        managed_tree_source_files(
-            (REPO_ROOT / "installer" / common, REPO_ROOT / "installer" / printer_source),
-            required_files=manifest.managed_tree.required_files,
-        )
-        sections_by_printer[printer.id] = {
-            line.strip().lower()
-            for path in sorted((REPO_ROOT / "installer" / printer_source).rglob("*.cfg"))
-            for line in path.read_text(encoding="utf-8").splitlines()
-            if line.startswith("[") and not line.lower().startswith(
-                ("[tmc", "[screws_tilt_adjust]", "[adc_temperature gd32f425]", "[temperature_sensor mainboard_mcu]"))
-        }
+        managed_tree_source_files(REPO_ROOT / "installer", manifest, printer.firmware[0])
+        sections_by_printer[printer.id] = printer_macro_sections(manifest, printer)
     expected_id, expected = next(iter(sections_by_printer.items()))
     for printer_id, sections in sections_by_printer.items():
         if sections != expected:
@@ -428,6 +478,19 @@ def render_release_metadata(package_version: str, channel: str, build_id: str | 
         lines.append(f"build_id: \"{build_id}\"")
     return "\n".join(lines) + "\n"
 
+
+
+def fetch_box_stock_image(manifest) -> tuple[str, bytes]:
+    """QIDI's Box image the Valve Oil Box build is made from, and its path in the bundle. A printer whose package
+    carries another Box image, as the Q2's carries 02.03.01.13, has no copy of it to make the build from. It is read
+    from the restore set that pins it (scripts/usb_drive_image.py) and must match the Box manifest's size and hash."""
+    from installer.runtime.box_firmware import BUNDLED_STOCK, MANIFEST
+
+    box = json.loads((REPO_ROOT / MANIFEST).read_text(encoding="utf-8"))["box"]
+    data = usb_drive_image.fetch_restore_image(manifest, box["stock_sha256"], DOWNLOAD_CACHE)
+    if len(data) != box["size"] or hashlib.sha256(data).hexdigest() != box["stock_sha256"]:
+        raise ValueError(f"QIDI's Box image {box['stock_version']} doesn't match {MANIFEST}")
+    return BUNDLED_STOCK.format(version=box["stock_version"]), data
 
 
 def write_sha256(path: Path) -> None:

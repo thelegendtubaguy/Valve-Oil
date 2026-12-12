@@ -1,0 +1,190 @@
+{
+  "schema_version": 1,
+  "path": "homing_smart5",
+  "title": "X, Y, and Z homing (QIDI Smart 5)",
+  "entrypoints": [],
+  "macro_files": [
+    "config/box.cfg",
+    "installer/stock/qidi-smart5-defaults/firmwares/01.01.02.01/config/klipper-macros-qd/*.cfg",
+    "installer/klipper/macros/*.cfg",
+    "installer/klipper/printers/smart5/*.cfg"
+  ],
+  "stock_config": {
+    "root": "installer/stock/qidi-smart5-defaults/firmwares/01.01.02.01",
+    "firmware": "smart5-01.01.02.01"
+  },
+  "branches": [
+    {
+      "name": "full_home_y_x_then_checked_y_x_then_z",
+      "source_section": "homing_override",
+      "condition": "X, Y, and Z are homed, or Z alone before X and Y are; QIDI's single touches, then its checked second homings, Y first, straight forward from the chute",
+      "slice": {
+        "start": "{% if full_home or z_needs_full %}",
+        "end": "{% if xy_home %}"
+      },
+      "must_include_order": [
+        "_VO_PREP_XY_HOME SET_Z=1 MOVE_Z=5",
+        "_VO_HOME_Y_AND_BACKOFF",
+        "_VO_HOME_X_AND_BACKOFF",
+        "_VO_HOME_Y_AND_BACKOFF CHECKED=1",
+        "_VO_HOME_X_AND_BACKOFF CHECKED=1",
+        "_VO_RESTORE_XY_HOMING_STATE",
+        "_VO_HOME_Z_FROM_SAFE_POINT_RAW"
+      ],
+      "must_not_include": [
+        "MOVE_X=",
+        "MOVE_Y=",
+        "_VO_HOME_Z_FROM_SAFE_POINT\n",
+        "G28"
+      ]
+    },
+    {
+      "name": "xy_home_y_x_then_checked_y_x",
+      "source_section": "homing_override",
+      "condition": "X and Y, or X alone with Y unhomed, are homed without Z; Y first, straight forward from the chute",
+      "slice": {
+        "start": "{% if xy_home %}",
+        "end": "{% if y_only %}"
+      },
+      "must_include_order": [
+        "_VO_HOME_Y_AND_BACKOFF",
+        "_VO_HOME_X_AND_BACKOFF",
+        "_VO_HOME_Y_AND_BACKOFF CHECKED=1",
+        "_VO_HOME_X_AND_BACKOFF CHECKED=1",
+        "_VO_RESTORE_XY_HOMING_STATE"
+      ],
+      "must_not_include": [
+        "MOVE_X=",
+        "MOVE_Y=",
+        "_VO_HOME_Z_FROM_SAFE_POINT",
+        "G28"
+      ]
+    },
+    {
+      "name": "lone_x_homes_y_first_while_y_is_unhomed",
+      "source_section": "homing_override",
+      "condition": "X alone; with Y unhomed it is an X/Y home, Y first",
+      "slice": {
+        "start": "{% set xy_home =",
+        "end": "{% set y_only ="
+      },
+      "must_include_order": [
+        "{% set xy_home = has_x and (has_y or 'y' not in homed) and not has_z %}",
+        "{% set x_only = has_x and not has_y and not has_z and 'y' in homed %}"
+      ],
+      "must_not_include": []
+    },
+    {
+      "name": "x_alone_leaves_the_chute_first",
+      "source_section": "homing_override",
+      "condition": "X alone with Y homed; straight forward out of the chute before X moves",
+      "slice": {
+        "start": "{% if x_only %}",
+        "end": "{% if z_only and xy_homed %}"
+      },
+      "must_include_order": [
+        "G90",
+        "_VO_LEAVE_CHUTE",
+        "_VO_HOME_X_AND_BACKOFF",
+        "_VO_HOME_X_AND_BACKOFF CHECKED=1",
+        "_VO_RESTORE_XY_HOMING_STATE"
+      ],
+      "must_not_include": [
+        "_VO_HOME_Y_AND_BACKOFF",
+        "_VO_HOME_Z_FROM_SAFE_POINT",
+        "G28"
+      ]
+    },
+    {
+      "name": "acceleration_restored_after_every_refusal",
+      "source_section": "homing_override",
+      "condition": "the end of every homing request; nothing after it can raise and leave homing acceleration set",
+      "slice": {
+        "start": "_VO_RESTORE_DEFAULT_ACCEL WARN=1"
+      },
+      "must_include_order": [
+        "_VO_RESTORE_DEFAULT_ACCEL WARN=1"
+      ],
+      "must_not_include": [
+        "action_raise_error"
+      ]
+    },
+    {
+      "name": "y_touch_single_or_checked_then_back_off",
+      "source_macro": "_VO_HOME_Y_AND_BACKOFF",
+      "condition": "each Y touch; QIDI's single touch at its homing current, or with CHECKED=1 its checked second homing, then QIDI's 20 mm back-off",
+      "slice": {
+        "start": "{% if params.CHECKED|default(0)|int %}"
+      },
+      "must_include_order": [
+        "SET_SECOND_HOMING ENABLE=1",
+        "G28.6245197 Y",
+        "{% else %}",
+        "SET_SECOND_HOMING ENABLE=0",
+        "_BEFORE_HOME_Y",
+        "G28.6245197 Y",
+        "_AFTER_HOME_Y",
+        "{% endif %}",
+        "G1 Y20 F9000",
+        "M400",
+        "_VO_HOME_SHIFT_REPORT AXIS=Y"
+      ],
+      "must_not_include": [
+        "SET_TMC_CURRENT",
+        "ENFORCE_MODE",
+        "SET_HOMING_MODE",
+        "SET_HOMING_STATE"
+      ]
+    },
+    {
+      "name": "x_touch_single_or_checked_then_back_off",
+      "source_macro": "_VO_HOME_X_AND_BACKOFF",
+      "condition": "each X touch; QIDI's single touch at its homing current, or with CHECKED=1 its checked second homing, then QIDI's 20 mm back-off",
+      "slice": {
+        "start": "{% if params.CHECKED|default(0)|int %}"
+      },
+      "must_include_order": [
+        "SET_SECOND_HOMING ENABLE=1",
+        "G28.6245197 X",
+        "{% else %}",
+        "SET_SECOND_HOMING ENABLE=0",
+        "_BEFORE_HOME_X",
+        "G28.6245197 X",
+        "_AFTER_HOME_X",
+        "{% endif %}",
+        "G1 X20 F9000",
+        "M400",
+        "_VO_HOME_SHIFT_REPORT AXIS=X"
+      ],
+      "must_not_include": [
+        "SET_TMC_CURRENT",
+        "ENFORCE_MODE",
+        "SET_HOMING_MODE",
+        "SET_HOMING_STATE"
+      ]
+    },
+    {
+      "name": "xy_prep_moves_only_z",
+      "source_macro": "_VO_PREP_XY_HOME",
+      "condition": "before a full home; X and Y don't move before they home",
+      "slice": {
+        "start": "{% if params.SET_Z|default(0)|int %}"
+      },
+      "must_include_order": [
+        "SET_KINEMATIC_POSITION X=100 Y=100 Z={printer.toolhead.axis_maximum.z / 2}",
+        "G1 Z{params.MOVE_Z|default(0)|int} F600"
+      ],
+      "must_not_include": [
+        "G1 X",
+        "G1 Y",
+        "G0 X",
+        "G0 Y",
+        "G28"
+      ]
+    }
+  ],
+  "generated": {
+    "markdown": "openspec/contracts/gcode-paths/generated/homing-smart5.md",
+    "mermaid": "openspec/contracts/gcode-paths/generated/homing-smart5.mmd"
+  }
+}

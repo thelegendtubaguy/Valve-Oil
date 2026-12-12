@@ -1,127 +1,138 @@
-// Material, brand, and filament as pills, and colors as swatches, as on the touchscreen's slot screen. Used by the
-// filament editor and the spool tag writer.
-import { useMemo, useRef, useState, type ReactNode } from 'react'
-import { Plus } from 'lucide-react'
+// Material, brand, and filament as pills, and colors as swatches. Used by the Box slot filament dialog and the spool tag
+// writer. The rules for what each row offers are in filament-choices.ts.
+import { useRef, type ReactNode } from 'react'
+import { Check, Plus } from 'lucide-react'
 import { SectionLabel } from '../ui'
-import type { QidiFilament } from '../../state/box'
+import { qidiTextColor, type QidiFilament } from '../../qidi/qidi-box'
 import { t } from '../../i18n'
+import { FILAMENT_PALETTE } from './filament-palette'
+import { brandsOf, colorLabel, familiesOf, familyOf, filamentForType, productLabel, productsOf, sameColor, typeLabel, typesOf, type InUseColor } from './filament-choices'
 
-// Common filament colors as a rainbow: the strong colors red round to pink, each hue's darker shade beside it, then the
-// pastels in the same order, the earth tones, and white to black. 43 of them, so with the custom swatch they make two
-// full rows of 22 in the filament dialog, the strong colors on the first.
-export const FILAMENT_PALETTE = [
-  // strong: red, orange and brown, yellow, green, teal, blue, purple, pink
-  '#8B1E2B', '#E5484D', '#FF6F61', '#FF7A1A', '#B87333', '#8B5A3C', '#D4A82A', '#F5C542', '#C7D93A', '#556B2F', '#39FF14',
-  '#30A46C', '#1E7F5C', '#2EC4B6', '#0E4D64', '#4CC9F0', '#2F6BFF', '#2E3A8C', '#7B5CE5', '#B24BD6', '#E5007E', '#E46FA8',
-  // pastels in the same order, earth tones, then white to black
-  '#F2A1A1', '#FFD6A5', '#FFF3B0', '#CDEAC0', '#A0E7D0', '#BDE0FE', '#A2B9FF', '#C9B6FF', '#E7C6FF', '#FFC8DD',
-  '#F4E9D0', '#E8D9B5', '#C9A27A', '#4A2F1F',
-  '#FFFFFF', '#F2EFE8', '#C8CCD2', '#8A8F98', '#5A6068', '#33373D', '#000000',
-]
+const PALETTE_HEXES: readonly string[] = FILAMENT_PALETTE.map((c) => c.hex)
 
-const shortName = (f: QidiFilament) => (f.vendor && f.name.startsWith(`${f.vendor} `) ? f.name.slice(f.vendor.length + 1) : f.name)
-
-/** The most common values first, then the rest alphabetically. */
-function byCount(values: string[]) {
-  const counts = new Map<string, number>()
-  for (const v of values) if (v) counts.set(v, (counts.get(v) ?? 0) + 1)
-  return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([v]) => v)
+function Pills({ options, value, onChange, disabled, render }: { options: string[]; value: string | null; onChange: (v: string) => void; disabled?: boolean; render?: (v: string) => ReactNode }) {
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {options.map((o) => (
+        <button key={o} type="button" disabled={disabled} className={`choice ${o === value ? 'on' : ''}`} aria-pressed={o === value} onClick={() => onChange(o)}>
+          {render ? render(o) : o}
+        </button>
+      ))}
+    </div>
+  )
 }
 
-/** A row of pills that shows the first few, the picked one, and More for the rest. */
-export function PillRow({ label, options, value, onChange, show = 8, disabled, render }: { label: ReactNode; options: string[]; value: string | null; onChange: (v: string) => void; show?: number; disabled?: boolean; render?: (v: string) => ReactNode }) {
-  const [more, setMore] = useState(false)
-  const shown = more || options.length <= show + 1 ? options : [...options.slice(0, show), ...(value && options.indexOf(value) >= show ? [value] : [])]
+/** A labeled row of pills showing every option. */
+export function PillRow({ label, options, value, onChange, disabled, render }: { label: ReactNode; options: string[]; value: string | null; onChange: (v: string) => void; disabled?: boolean; render?: (v: string) => ReactNode }) {
   return (
     <div className="grid gap-2">
       <SectionLabel>{label}</SectionLabel>
-      <div className="flex flex-wrap gap-1.5">
-        {shown.map((o) => (
-          <button key={o} type="button" disabled={disabled} className={`choice ${o === value ? 'on' : ''}`} aria-pressed={o === value} onClick={() => onChange(o)}>
-            {render ? render(o) : o}
-          </button>
-        ))}
-        {options.length > shown.length && (
-          <button type="button" className="choice" disabled={disabled} onClick={() => setMore(true)}>
-            {t('box.picker.more')}
-          </button>
-        )}
-        {more && options.length > show + 1 && (
-          <button type="button" className="choice text-ink-3!" onClick={() => setMore(false)}>
-            {t('box.picker.fewer')}
-          </button>
-        )}
-      </div>
+      <Pills options={options} value={value} onChange={onChange} disabled={disabled} render={render} />
     </div>
   )
 }
 
 /**
- * Picks a filament from 01.01.07.01's filament database: material, then brand, then (when the brand makes several
- * of that material) the filament. Changing the material keeps the brand when it makes that material.
+ * Picks a filament from 01.01.07.01's filament database: the material family, then its type when it has several, the
+ * brand, and (when the brand makes several of that type) the filament. A new type keeps the brand when it makes that
+ * type, or else takes Generic, QIDI, or the first brand.
  */
 export function FilamentPicker({ database, value, onChange, disabled }: { database: readonly QidiFilament[]; value: string | null; onChange: (id: string) => void; disabled?: boolean }) {
   const current = database.find((f) => f.id === value) ?? null
-  const types = useMemo(() => byCount(database.map((f) => f.type)), [database])
-  const [type, setType] = useState(current?.type ?? types[0] ?? '')
-  const shownType = current?.type ?? type
-  const vendors = useMemo(() => {
-    const all = byCount(database.filter((f) => f.type === shownType).map((f) => f.vendor))
-    // QIDI's own filaments first, as the touchscreen lists them.
-    return all.includes('QIDI') ? ['QIDI', ...all.filter((v) => v !== 'QIDI')] : all
-  }, [database, shownType])
-  const vendor = current?.vendor ?? null
-  const filaments = database.filter((f) => f.type === shownType && f.vendor === vendor)
+  const families = familiesOf(database)
+  const family = current ? familyOf(current.type) : null
+  const types = family ? typesOf(database, family) : []
+  const brands = current ? brandsOf(database, current.type) : []
+  const products = current ? productsOf(database, current.type, current.vendor) : []
 
-  const pickType = (t: string) => {
-    setType(t)
-    const same = database.filter((f) => f.type === t)
-    const next = same.find((f) => f.vendor === vendor) ?? same.find((f) => f.vendor === 'QIDI') ?? same.find((f) => f.vendor === 'Generic') ?? same[0]
-    if (next) onChange(next.id)
-  }
-  const pickVendor = (v: string) => {
-    const next = database.find((f) => f.type === shownType && f.vendor === v)
-    if (next) onChange(next.id)
-  }
+  const pick = (f: QidiFilament | undefined) => f && onChange(f.id)
+  const pickFamily = (fam: string) => pick(filamentForType(database, typesOf(database, fam)[0], current?.vendor ?? null))
+  const pickType = (type: string) => pick(filamentForType(database, type, current?.vendor ?? null))
+  const pickBrand = (vendor: string) => current && pick(productsOf(database, current.type, vendor)[0])
 
   return (
     <div className="grid gap-3.5">
-      <PillRow label={t('box.picker.material')} options={types} value={shownType} onChange={pickType} disabled={disabled} />
-      <PillRow label={t('box.picker.brand')} options={vendors} value={vendor} onChange={pickVendor} show={6} disabled={disabled} />
-      {filaments.length > 1 && (
-        <PillRow label={t('box.picker.filament')} options={filaments.map((f) => f.id)} value={current?.id ?? null} onChange={onChange} disabled={disabled} render={(id) => shortName(database.find((f) => f.id === id)!)} />
+      <div className="grid gap-2">
+        <SectionLabel>{t('box.picker.material')}</SectionLabel>
+        <Pills options={families} value={family} onChange={pickFamily} disabled={disabled} />
+        {types.length > 1 && (
+          <div className="ml-2 border-l-2 border-accent pl-3">
+            <Pills options={types} value={current?.type ?? null} onChange={pickType} disabled={disabled} render={(type) => typeLabel(type, types)} />
+          </div>
+        )}
+      </div>
+      {current && <PillRow label={t('box.picker.brand')} options={brands} value={current.vendor} onChange={pickBrand} disabled={disabled} />}
+      {products.length > 1 && (
+        <PillRow label={t('box.picker.filament')} options={products.map((f) => f.id)} value={current?.id ?? null} onChange={onChange} disabled={disabled} render={(id) => productLabel(database.find((f) => f.id === id)!)} />
       )}
     </div>
   )
 }
 
-/** Color swatches with a custom color behind +. Without onCustom, only the palette can be picked. */
-export function ColorSwatches({ value, onChange, palette = FILAMENT_PALETTE, custom = true, disabled, size = 30 }: { value: string | null; onChange: (c: string) => void; palette?: string[]; custom?: boolean; disabled?: boolean; size?: number }) {
+const ring = (on: boolean) => (on ? '0 0 0 2px var(--surface), 0 0 0 4px var(--accent)' : 'inset 0 0 0 1px rgb(128 128 128 / 0.45)')
+
+function Swatch({ hex, on, size, title, disabled, onPick }: { hex: string; on: boolean; size: number; title: string; disabled?: boolean; onPick: () => void }) {
+  return (
+    <button type="button" role="radio" aria-checked={on} aria-label={title} title={title} disabled={disabled} onClick={onPick} className="grid flex-none place-items-center rounded-full border-0 p-0 disabled:opacity-45" style={{ width: size, height: size, background: hex, boxShadow: ring(on) }}>
+      {on && <Check size={Math.round(size * 0.5)} color={qidiTextColor(hex)} />}
+    </button>
+  )
+}
+
+/**
+ * Colors in use in the Box's slots, each once with the slots holding it, then the palette and a custom color behind +.
+ * Without `custom`, only the palette can be picked. `cols` lays the palette out that many to a row on wider screens.
+ * The label row names the chosen color, and `label={false}` leaves it out.
+ */
+export function ColorSwatches({ value, onChange, palette = PALETTE_HEXES, custom = true, inUse = [], cols, label, disabled, size = 30 }: { value: string | null; onChange: (c: string) => void; palette?: readonly string[]; custom?: boolean; inUse?: InUseColor[]; cols?: number; label?: ReactNode | false; disabled?: boolean; size?: number }) {
   const input = useRef<HTMLInputElement>(null)
   const picked = value?.toUpperCase() ?? null
-  const isCustom = custom && picked != null && !palette.includes(picked)
-  const ring = (on: boolean) => (on ? '0 0 0 2px var(--surface), 0 0 0 4px var(--accent)' : 'inset 0 0 0 1px rgb(128 128 128 / 0.45)')
+  const isCustom = custom && picked != null && !palette.some((c) => sameColor(c, picked))
+  const name = (hex: string) => colorLabel(hex, custom)
   return (
-    <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={t('box.picker.color')}>
-      {palette.map((c) => (
-        <button key={c} type="button" role="radio" aria-checked={picked === c} aria-label={c} title={c} disabled={disabled} onClick={() => onChange(c)} className="rounded-full border-0 p-0 disabled:opacity-45" style={{ width: size, height: size, background: c, boxShadow: ring(picked === c) }} />
-      ))}
-      {custom && (
-        <span className="relative">
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={() => input.current?.click()}
-            className="grid place-items-center rounded-full border border-dashed border-line-strong p-0 text-ink-2 disabled:opacity-45"
-            style={{ width: size, height: size, background: isCustom ? picked! : 'transparent', boxShadow: isCustom ? ring(true) : undefined }}
-            aria-label={t('box.picker.custom_color')}
-            title={t('box.picker.custom_color')}
-          >
-            {!isCustom && <Plus size={14} />}
-          </button>
-          <input ref={input} type="color" tabIndex={-1} aria-hidden className="pointer-events-none absolute inset-0 h-full w-full opacity-0" value={picked ?? '#FFFFFF'} onChange={(e) => onChange(e.target.value.toUpperCase())} />
-        </span>
+    <div className="grid gap-3">
+      {inUse.length > 0 && (
+        <div className="grid gap-2">
+          <SectionLabel>{t('box.picker.in_use')}</SectionLabel>
+          <div className="flex flex-wrap gap-x-3 gap-y-2" role="radiogroup" aria-label={t('box.picker.in_use')}>
+            {inUse.map((c) => (
+              <div key={c.hex} className="grid justify-items-center gap-1 text-center" style={{ maxWidth: Math.max(44, size + 14) }}>
+                <Swatch hex={c.hex} on={sameColor(picked, c.hex)} size={size} title={`${c.slots.join(' ')} · ${name(c.hex)}`} disabled={disabled} onPick={() => onChange(c.hex)} />
+                <span className="text-[11px] leading-tight font-semibold text-ink-3">{c.slots.join(' ')}</span>
+              </div>
+            ))}
+          </div>
+        </div>
       )}
+      <div className="grid gap-2">
+        {label !== false && (
+          <div className="flex min-w-0 items-baseline gap-2">
+            <SectionLabel>{label ?? t('box.picker.color')}</SectionLabel>
+            {picked && <span className="truncate text-[12.5px] text-ink-3">{name(picked)}</span>}
+          </div>
+        )}
+        <div className={`flex flex-wrap gap-2 ${cols ? 'md:grid' : ''}`} style={cols ? { gridTemplateColumns: `repeat(${cols}, ${size}px)` } : undefined} role="radiogroup" aria-label={t('box.picker.color')}>
+          {palette.map((c) => (
+            <Swatch key={c} hex={c} on={sameColor(picked, c)} size={size} title={name(c)} disabled={disabled} onPick={() => onChange(c.toUpperCase())} />
+          ))}
+          {custom && (
+            <span className="relative flex-none">
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => input.current?.click()}
+                className="grid place-items-center rounded-full border border-dashed border-line-strong p-0 text-ink-2 disabled:opacity-45"
+                style={{ width: size, height: size, background: isCustom ? picked! : 'transparent', boxShadow: isCustom ? ring(true) : undefined }}
+                aria-label={isCustom ? name(picked!) : t('box.picker.custom_color')}
+                title={isCustom ? name(picked!) : t('box.picker.custom_color')}
+              >
+                {isCustom ? <Check size={Math.round(size * 0.5)} color={qidiTextColor(picked)} /> : <Plus size={14} />}
+              </button>
+              <input ref={input} type="color" tabIndex={-1} aria-hidden className="pointer-events-none absolute inset-0 h-full w-full opacity-0" value={picked ?? '#FFFFFF'} onChange={(e) => onChange(e.target.value.toUpperCase())} />
+            </span>
+          )}
+        </div>
+      </div>
     </div>
   )
 }

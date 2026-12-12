@@ -1,15 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 
 // Each server.files.list waits for an explicit answer, so tests can overlap callers with a request under way.
-const fake = vi.hoisted(() => ({ calls: [] as { method: string; params: unknown; resolve: (v: unknown) => void; reject: (e: Error) => void }[] }))
-vi.mock('./printer', () => ({
-  client: { call: (method: string, params: unknown) => new Promise((resolve, reject) => fake.calls.push({ method, params, resolve, reject })) },
-  afterKlipperAnswers: () => null,
-  useConnected: () => false,
-  useFilesRev: () => 0,
-  usePrinter: () => 0,
-}))
+vi.mock('./printer', async () => (await import('./test-moonraker')).printerMock)
 import { callShared } from './files'
+import { fake } from './test-moonraker'
 
 const tick = () => new Promise((r) => setTimeout(r, 0))
 const list = (rev: number, root = 'gcodes') => callShared<string[]>('server.files.list', { root }, rev)

@@ -1,21 +1,25 @@
 // QIDI Box state and the commands the Box card sends, derived with the logic ported from the Fluidd fork
 // (src/qidi/). Nothing here touches Moonraker or the browser, so tests import it directly; box.ts adds the stores and
 // hooks and re-exports everything here.
-import type { PrinterState } from './printer'
+import type { ConsoleLine, PrinterState } from './printer'
+import { hasCommand } from './klipper-commands'
 import { gcode } from '../components/control/gcode'
 import { locale, t, type MessageKey } from '../i18n'
-import { QIDI_BOX_EXTERNAL_SLOT, qidiBoxReloadGroups, qidiBoxSlotLabel, qidiBoxSlotNumber, qidiBoxSlots, qidiBoxToolButtons, type QidiBoxReloadGroups, type QidiBoxToolButton, type QidiBoxSlot, type QidiFilament, type QidiFilamentList } from '../qidi/qidi-box'
+import { QIDI_BOX_EXTERNAL_SLOT, qidiBoxReloadGroups, qidiBoxSlotFilament, qidiBoxSlotLabel, qidiBoxSlotNumber, qidiBoxSlots, qidiBoxToolButtons, type QidiBoxReloadGroups, type QidiBoxToolButton, type QidiBoxSlot, type QidiFilament, type QidiFilamentList } from '../qidi/qidi-box'
 import { qidiBoxExternalAtToolhead, qidiBoxHubSensor, qidiBoxHubSlot, qidiBoxLastError, qidiBoxLoadedSlot, qidiBoxStrandedRecovery, qidiBoxTask, qidiBoxTaskText, qidiBoxWarnings, QIDI_BOX_STEP_UNKNOWN, type QidiBoxStepText, type QidiBoxTask } from '../qidi/qidi-box-task'
 
 /** QIDI's filament lists as read from the printer (box.ts's filamentLists store). */
 export type Lists = { legacy: QidiFilamentList | null; database: QidiFilament[] | null; databaseError: boolean }
 
 // ---- derived state ----
-/** A Box's climate. drying is QIDI's timed drying (BOX_START_DRYING); a target without it is a plain heater setting. */
-export type BoxClimate = { box: number; humidity: number | null; temperature: number | null; target: number | null; heater: string | null; drying: boolean }
+/**
+ * A Box's climate. endsAt is when Valve Oil's timed heat (vo_box_heat) turns the heater off, in the printer's epoch
+ * seconds, or null when the heat holds until it's turned off.
+ */
+export type BoxClimate = { box: number; humidity: number | null; temperature: number | null; target: number | null; heater: string | null; endsAt: number | null }
 
-/** Valve Oil's turn spools while heating (vo_box_spool_roll): on, and the slot it's turning now. */
-export type SpoolRoll = { enabled: boolean; rolling: string | null }
+/** Valve Oil's spool turning while a Box heats (vo_box_spool_roll): the slot it's turning now. */
+export type SpoolRoll = { rolling: string | null }
 
 export type BoxState = {
   boxCount: number
@@ -39,6 +43,8 @@ export type BoxState = {
   externalAtToolhead: boolean
   task: QidiBoxTask | null
   taskText: string | null
+  /** A running step heats the nozzle and Klipper reports its temperature, which Operation shows beside taskText. */
+  heatingNozzle: boolean
   warnings: string[]
   busy: boolean
   mappingLocked: boolean
@@ -47,10 +53,8 @@ export type BoxState = {
   climates: BoxClimate[]
   printState: string
   canCold: boolean
-  /** QIDI's timed Box drying (BOX_START_DRYING), on firmware that has it. */
-  canDry: boolean
-  /** QIDI's drying turns each slot's motor, and so its spool, every 5 minutes (box_drying_roll_enable, on by default). */
-  dryRolls: boolean
+  /** Valve Oil's timed heat (vo_box_heat), which turns a Box heater off after a number of hours (BOX_START_DRYING). */
+  canTimeHeat: boolean
   canJog: boolean
   /** Valve Oil's slot jog runs: no print printing and no Box task moving; a paused print or a failed Box step waits. */
   jogFree: boolean
@@ -82,6 +86,13 @@ export type BoxState = {
 
 const num = (v: unknown) => (typeof v === 'number' && isFinite(v) ? v : null)
 
+// A failed Box step's console error, read once per console (300 lines, two patterns each).
+const lastErrors = new WeakMap<readonly ConsoleLine[], ReturnType<typeof qidiBoxLastError>>()
+function consoleLastError(console: readonly ConsoleLine[]) {
+  if (!lastErrors.has(console)) lastErrors.set(console, qidiBoxLastError(console.filter((l) => l.kind !== 'command').map((l) => l.text)))
+  return lastErrors.get(console)!
+}
+
 export function deriveBox(s: PrinterState, lists: Lists): BoxState {
   const st = s.status
   const variables = st.save_variables?.variables ?? {}
@@ -112,21 +123,24 @@ export function deriveBox(s: PrinterState, lists: Lists): BoxState {
     const aht = st[`aht20_f heater_box${b}`]
     const heaterName = `heater_generic heater_box${b}`
     const heater = st[heaterName]
-    const dry = st.box_extras?.boxes?.[b - 1]
+    const end = st.vo_box_heat?.end_times?.[b - 1]
     climates.push({
       box: b,
       humidity: num(aht?.humidity) != null ? Math.round(aht.humidity) : null,
       temperature: num(aht?.temperature) ?? num(heater?.temperature),
       target: num(heater?.target),
       heater: heater ? heaterName : null,
-      drying: Number(dry?.dry_state) === 1,
+      endsAt: num(end),
     })
   }
 
-  const text: QidiBoxStepText | null = qidiBoxTaskText(st)
   const commands = s.commands
   const flowPaused = task?.paused === true
-  const lastError = flowPaused ? qidiBoxLastError(s.console.filter((l) => l.kind !== 'command').map((l) => l.text)) : null
+  const reported: QidiBoxStepText | null = qidiBoxTaskText(st)
+  const heatingNozzle = !flowPaused && !!reported?.key.startsWith('heat') && num(st.extruder?.temperature) != null
+  // The reading beside a heat step's text gives the target, so the text leaves it out.
+  const text = heatingNozzle && reported ? withoutTarget(reported) : reported
+  const lastError = flowPaused ? consoleLastError(s.console) : null
   const warnings = qidiBoxWarnings(st.multi_color_controller?.box_warning_info)
   const toolsBySlot: Record<number, string[]> = {}
   for (const [tool, slot] of Object.entries(toolMap)) (toolsBySlot[slot] ??= []).push(`T${tool}`)
@@ -135,8 +149,7 @@ export function deriveBox(s: PrinterState, lists: Lists): BoxState {
   const roll = st.vo_box_spool_roll
   const fromTag: Record<number, boolean> = {}
   for (const slot of slots) {
-    const infos = slot.index === QIDI_BOX_EXTERNAL_SLOT ? [st.multi_color_controller?.extra?.filament_info] : st.box_extras?.boxes?.[Math.floor(slot.index / 4)]?.filament_info
-    const info = Array.isArray(infos) ? (infos.find((i) => i?.index === slot.index % 4) ?? infos[slot.index % 4]) : undefined
+    const info = qidiBoxSlotFilament(st, slot.index)
     if (slot.present && Number(info?.info_from_rfid) === 1) fromTag[slot.index] = true
   }
   return {
@@ -144,7 +157,7 @@ export function deriveBox(s: PrinterState, lists: Lists): BoxState {
     hasController,
     // QIDI's SET_ENABLE_RFID_READ saves auto_read_rfid and, without a USB Box, also sends it to the RS-485 Boxes online
     // through box485. Without a [box485] section that path stops Klipper with an internal error, so it needs box485.
-    rfidViaController: hasController && commands.includes('SET_ENABLE_RFID_READ') && s.objects.includes('box485'),
+    rfidViaController: hasController && hasCommand(commands, 'SET_ENABLE_RFID_READ') && s.objects.includes('box485'),
     enabled,
     autoReload: Number(variables.auto_reload_detect ?? 0) === 1,
     slots,
@@ -159,6 +172,7 @@ export function deriveBox(s: PrinterState, lists: Lists): BoxState {
     externalAtToolhead: qidiBoxExternalAtToolhead(st),
     task,
     taskText: text ? stepText(text, task?.paused ?? false) : null,
+    heatingNozzle,
     warnings,
     busy,
     mappingLocked: busy || printState === 'paused',
@@ -166,13 +180,12 @@ export function deriveBox(s: PrinterState, lists: Lists): BoxState {
     strandedSlot: strandedRecovery ? hubPick : null,
     climates,
     printState,
-    canCold: commands.includes('VO_CUT_FILAMENT'),
-    canDry: commands.includes('BOX_START_DRYING') && commands.includes('BOX_STOP_DRYING'),
-    dryRolls: Number(variables.box_drying_roll_enable ?? 1) !== 0,
-    canJog: commands.includes('VO_BOX_SLOT_JOG'),
+    canCold: hasCommand(commands, 'VO_CUT_FILAMENT'),
+    canTimeHeat: s.objects.includes('vo_box_heat') && hasCommand(commands, 'BOX_START_DRYING'),
+    canJog: hasCommand(commands, 'VO_BOX_SLOT_JOG'),
     jogFree: ready && printState !== 'printing' && !st.box_extras?.box_button_state && (task == null || task.paused),
-    canCut: commands.includes('VO_CUT_FILAMENT'),
-    canWriteTag: commands.includes('VO_BOX_RFID_WRITE') && hasController && !!lists.database?.length,
+    canCut: hasCommand(commands, 'VO_CUT_FILAMENT'),
+    canWriteTag: hasCommand(commands, 'VO_BOX_RFID_WRITE') && hasController && !!lists.database?.length,
     fromTag,
     toolsBySlot,
     managesTools: variables.box_count != null || hasController,
@@ -183,12 +196,18 @@ export function deriveBox(s: PrinterState, lists: Lists): BoxState {
     flowPaused,
     waitingForFilament: (task?.step === 'EXT_BITE' || task?.step === 'EXT_LOAD') && toolheadFilament === false,
     problems: [...new Set([...(lastError ? [lastError.code ? `${lastError.message} (${lastError.code})` : lastError.message] : []), ...warnings])],
-    spoolRoll: roll ? { enabled: roll.enabled === true, rolling: typeof roll.rolling === 'string' ? roll.rolling : null } : null,
+    spoolRoll: roll ? { rolling: typeof roll.rolling === 'string' ? roll.rolling : null } : null,
   }
 }
 
 // Every step key qidiBoxStepText gives, each with a whole message for the running and the failed step.
 const STEP_KEYS = new Set(['heat', 'heat_slot', 'heat_external', 'heat_temp', 'heat_temp_slot', 'heat_temp_external', 'cut', 'purge', 'wipe', 'bite', 'load', 'load_slot', 'load_external', 'unload', 'unload_slot', 'unload_external', 'eject', 'eject_slot', 'working'])
+
+function withoutTarget(s: QidiBoxStepText): QidiBoxStepText {
+  const params = { ...s.params }
+  delete params.temp
+  return { key: s.key.replace('heat_temp', 'heat'), params }
+}
 
 function stepText(s: QidiBoxStepText, failed: boolean): string {
   const key = STEP_KEYS.has(s.key) ? s.key : 'working'
@@ -203,10 +222,17 @@ export type SlotActions = { load: boolean; unload: boolean; eject: boolean; rfid
 
 /**
  * With no Box connected, the external spool loads and unloads through QIDI's controller, as from the touchscreen:
- * LOAD_FILAMENT_CONTROL and UNLOAD_FILAMENT_CONTROL with slot 16. With a Box, the Box card leaves loading it to the
- * Box's own flows.
+ * LOAD_FILAMENT_CONTROL and UNLOAD_FILAMENT_CONTROL with slot 16.
  */
 export const externalSpoolLoads = (box: BoxState) => box.boxCount === 0 && box.hasController
+
+/**
+ * With a Box connected, the external spool has Load into an empty toolhead while the Box hub is clear. QIDI then runs
+ * its external-spool load whatever slot it last loaded: it heats, waits for the filament to be pushed into the
+ * toolhead, and purges it at the chute.
+ */
+export const externalSpoolLoadsWithBox = (box: BoxState) =>
+  box.boxCount > 0 && box.hasController && box.toolheadFilament === false && box.hubSensor != null && box.hubSensor !== 0
 
 /**
  * With a Box connected, the external spool has Unload, offered for filament at the toolhead while the Box hub is clear
@@ -214,6 +240,13 @@ export const externalSpoolLoads = (box: BoxState) => box.boxCount === 0 && box.h
  * Valve Oil's vo_box_flow_recovery records the external spool first.
  */
 export const externalSpoolUnloadsWithBox = (box: BoxState) => box.boxCount > 0 && box.hasController
+
+/**
+ * The external spool's filament isn't at the toolhead, as far as the printer can tell. No sensor sees a spool on the
+ * external holder, so its saved filament is only what it will be once loaded, and it's shown as not loaded.
+ */
+export const externalIdle = (box: BoxState, slot: QidiBoxSlot) =>
+  slot.index === QIDI_BOX_EXTERNAL_SLOT && box.loadedSlot !== slot.index && box.toolheadFilament != null
 
 /** Which actions the selected slot allows right now, matching the Fluidd fork's QIDI Box card. */
 export function slotActions(box: BoxState, slot: QidiBoxSlot): SlotActions {
@@ -223,6 +256,7 @@ export function slotActions(box: BoxState, slot: QidiBoxSlot): SlotActions {
   // The external spool loads into an empty toolhead and unloads what the toolhead sensor detects.
   const external = !isBox && !box.busy && externalSpoolLoads(box)
   const externalWithBox = !isBox && !box.mappingLocked && externalSpoolUnloadsWithBox(box) && box.externalAtToolhead
+  const externalLoadWithBox = !isBox && !box.mappingLocked && externalSpoolLoadsWithBox(box)
   let unload = (base && atHubLoaded) || (external && box.toolheadFilament === true) || externalWithBox
   let eject = base
   // Filament stranded between the hub and the toolhead can be unloaded or ejected even while a failed flow is paused,
@@ -233,7 +267,7 @@ export function slotActions(box: BoxState, slot: QidiBoxSlot): SlotActions {
     eject = ok
   }
   return {
-    load: (base && !atHubLoaded) || (external && box.toolheadFilament === false),
+    load: (base && box.enabled && !atHubLoaded) || (external && box.toolheadFilament === false) || externalLoadWithBox,
     unload,
     eject,
     rfid: base,
@@ -244,6 +278,30 @@ export function slotActions(box: BoxState, slot: QidiBoxSlot): SlotActions {
     cut: box.canCut && !box.mappingLocked,
     hint: box.strandedRecovery ? strandedHint(box, slot) : null,
   }
+}
+
+export type ShownButtons = { load: boolean; unload: boolean; eject: boolean; cut: boolean }
+
+/**
+ * Which of Load, Unload, Eject, and Cut a slot shows: only those that fit where its filament is. Unload and Eject once
+ * it's at the toolhead, Load and Eject while it's at its slot (Eject alone with Use QIDI Box off), and Cut only for
+ * the filament at the toolhead. An empty
+ * slot has none of them. With no Box, the external spool shows Load or Unload as the toolhead sensor says, and both
+ * when it says nothing. The VO screen's `shown_buttons` is the same.
+ */
+export function shownButtons(box: BoxState, slot: QidiBoxSlot): ShownButtons {
+  const a = slotActions(box, slot)
+  if (slot.index === QIDI_BOX_EXTERNAL_SLOT) {
+    const cut = box.canCut && box.loadedSlot === slot.index
+    if (externalSpoolLoads(box)) return { load: box.toolheadFilament !== true, unload: box.toolheadFilament !== false, eject: false, cut }
+    return { load: externalSpoolLoadsWithBox(box), unload: box.toolheadFilament !== false && externalSpoolUnloadsWithBox(box), eject: false, cut }
+  }
+  if (!slot.present) return { load: false, unload: false, eject: false, cut: false }
+  // At the toolhead: the hub sensor has it from this slot, stranded filament from it, or QIDI's loaded slot.
+  const atToolhead = a.unload || (!a.load && box.loadedSlot === slot.index)
+  // With Use QIDI Box off the Box loads nothing (vo_box_flow_recovery refuses it), so Load is hidden. Unload and
+  // Eject stay, for a slot loaded before the switch was turned off.
+  return { load: !atToolhead && box.enabled, unload: atToolhead, eject: true, cut: box.canCut && atToolhead }
 }
 
 function strandedHint(box: BoxState, slot: QidiBoxSlot) {
@@ -259,7 +317,8 @@ export function slotOverline(box: BoxState, slot: QidiBoxSlot) {
   if (box.boxCount === 0) return box.loadedSlot === slot.index ? t('box.slot.at_toolhead') : t('box.slot.not_at_toolhead')
   const tools = box.toolsBySlot[slot.index] ?? []
   const where = slot.index === QIDI_BOX_EXTERNAL_SLOT ? [t('box.external_spool')] : [t('box.box_n', { n: Math.floor(slot.index / 4) + 1 }), slot.label]
-  return [...where, ...tools, box.loadedSlot === slot.index ? t('box.slot.loaded') : null].filter(Boolean).join(' · ')
+  const state = box.loadedSlot === slot.index ? t('box.slot.loaded') : externalIdle(box, slot) ? t('box.slot.not_loaded') : null
+  return [...where, ...tools, state].filter(Boolean).join(' · ')
 }
 
 /** Automatic reload for a slot, as the fork's card says it. */
@@ -278,16 +337,26 @@ export function slotStatus(box: BoxState, slot: QidiBoxSlot): 'loaded' | 'hub' |
   return slot.present ? 'ready' : 'empty'
 }
 
-// QIDI's Box settings are saved variables its Box modules read; vo_box_spool_roll is Valve Oil's turn spools while heating.
-export type BoxSetting = 'auto_read_rfid' | 'auto_init_detect' | 'auto_reload_detect' | 'enable_box' | 'vo_box_spool_roll'
+/**
+ * The Box card's Use QIDI Box switch (enable_box), which sets every later print's filament source: shown with a Box
+ * attached, and fixed, showing what the print uses, while Klipper isn't ready or a print is running or paused.
+ */
+export function boxSwitch(box: Pick<BoxState, 'boxCount' | 'printState'>, klippyReady: boolean): { shown: boolean; locked: boolean } {
+  return { shown: box.boxCount > 0, locked: !klippyReady || box.printState === 'printing' || box.printState === 'paused' }
+}
 
-// The external spool's unload always heats: Valve Oil's cold flows run Box steps only.
-const cold = (box: BoxState, slot: number) => (box.canCold && box.printState !== 'paused' && slot !== QIDI_BOX_EXTERNAL_SLOT ? ' COLD=1' : '')
+// QIDI's Box settings are saved variables its Box modules read.
+export type BoxSetting = 'auto_read_rfid' | 'auto_init_detect' | 'auto_reload_detect' | 'enable_box'
+
+// Unloads and ejects run cold between prints, the external spool's too, wherever Valve Oil can cut cold.
+const cold = (box: BoxState) => (box.canCold && box.printState !== 'paused' ? ' COLD=1' : '')
+
+const heaterCommand = (heater: string, target: number) => gcode`SET_HEATER_TEMPERATURE HEATER=${heater.replace(/^heater_generic /, '')} TARGET=${target}`
 
 export const boxCommands = {
   load: (box: BoxState, slot: number) => (box.hasController ? gcode`LOAD_FILAMENT_CONTROL SLOT=${slot}` : gcode`E_LOAD slot=${slot}`),
-  unload: (box: BoxState, slot: number) => (box.hasController ? gcode`UNLOAD_FILAMENT_CONTROL SLOT=${slot}${cold(box, slot)}` : gcode`E_UNLOAD slot=${slot}`),
-  eject: (box: BoxState, slot: number) => (box.hasController ? gcode`EJECT_FILAMENT_CONTROL SLOT=${slot}${cold(box, slot)}` : gcode`E_BOX slot=${slot}`),
+  unload: (box: BoxState, slot: number) => (box.hasController ? gcode`UNLOAD_FILAMENT_CONTROL SLOT=${slot}${cold(box)}` : gcode`E_UNLOAD slot=${slot}`),
+  eject: (box: BoxState, slot: number) => (box.hasController ? gcode`EJECT_FILAMENT_CONTROL SLOT=${slot}${cold(box)}` : gcode`E_BOX slot=${slot}`),
   rfid: (box: BoxState, slot: number) => (box.hasController ? gcode`READ_RFID SLOT=${slot}` : gcode`RFID_READ SLOT=slot${slot}`),
   writeTag: (slot: number, filamentId: string, colors: string[]) => gcode`VO_BOX_RFID_WRITE SLOT=${slot} FILAMENT=${filamentId} COLORS=${colors.map((c) => c.replace('#', '').toUpperCase()).join(',')}`,
   cut: () => 'VO_CUT_FILAMENT',
@@ -298,34 +367,27 @@ export const boxCommands = {
   // QIDI's SET_ENABLE_AUTO_RELOAD and SET_ENABLE_INIT_READ_RFID only save their variable, so those stay direct saves.
   setting: (name: BoxSetting, on: boolean, box?: Pick<BoxState, 'rfidViaController'>) => (name === 'auto_read_rfid' && box?.rfidViaController ? gcode`SET_ENABLE_RFID_READ ENABLE=${on ? 1 : 0}` : gcode`SAVE_VARIABLE VARIABLE=${name} VALUE=${on ? 1 : 0}`),
   tool: (tool: number) => gcode`T${tool}`,
-  heater: (heater: string, target: number) => gcode`SET_HEATER_TEMPERATURE HEATER=${heater.replace(/^heater_generic /, '')} TARGET=${target}`,
-  // TIME is whole hours.
-  dry: (boxNumber: number, temp: number, hours: number) => gcode`BOX_START_DRYING BOX=${boxNumber} TEMP=${temp} TIME=${hours}`,
-  stopDry: (boxNumber: number) => gcode`BOX_STOP_DRYING BOX=${boxNumber}`,
-}
-
-/** Box slot indexes of a Box: Box 1 holds slots 0-3. */
-const boxSlotIndexes = (boxNumber: number) => [0, 1, 2, 3].map((i) => (boxNumber - 1) * 4 + i)
-
-/**
- * Why a Box can't start drying now, or null. Drying turns every slot's motor, which would drive any filament fed into
- * the Box, so every slot of the Box must be empty: nothing at its inlet sensor (filament parked between the slot and the
- * hub, READY), and nothing loaded through the hub to the toolhead. It never starts during a print.
- */
-export function dryBlocker(box: BoxState, boxNumber: number): string | null {
-  if (box.printState === 'printing' || box.printState === 'paused') return t('box.dry_blocked.printing')
-  if (box.task != null) return t('box.dry_blocked.busy')
-  const inBox = boxSlotIndexes(boxNumber)
-  const fed = new Set(box.slots.filter((sl) => inBox.includes(sl.index) && sl.present).map((sl) => sl.index))
-  for (const i of [box.loadedSlot, box.hubSlot]) if (i != null && inBox.includes(i)) fed.add(i)
-  if (!fed.size) return null
-  const labels = [...fed].sort((x, y) => x - y).map((i) => slotByIndex(box, i)?.label ?? String(i))
-  return t('box.dry_blocked.fed', { slots: listAnd(labels) })
+  heater: heaterCommand,
+  // Valve Oil's timed heat takes over QIDI's drying commands. TIME is whole hours, and starting again on a Box that
+  // already heats replaces its target and its end.
+  heatFor: (boxNumber: number, temp: number, hours: number) => gcode`BOX_START_DRYING BOX=${boxNumber} TEMP=${temp} TIME=${hours}`,
+  // Ending the timer turns the heater off, so the target goes straight back on in the same script, with nothing between.
+  clearTime: (boxNumber: number, heater: string, target: number) => `${gcode`BOX_STOP_DRYING BOX=${boxNumber}`}\n${heaterCommand(heater, target)}`,
 }
 
 /** Names as one list in the language shown: "1A, 1B, and 1C". */
 export function listAnd(items: string[]): string {
   return new Intl.ListFormat(locale(), { type: 'conjunction' }).format(items)
+}
+
+/**
+ * Seconds left in a Box's timed heat, or null while it holds until turned off. It counts down from the end the printer
+ * reports, by this browser's clock, up to the whole minute like a kitchen timer, so a heat for 8 hours shows 8 hours
+ * the moment it starts.
+ */
+export function heatLeft(c: BoxClimate | undefined, now: number): number | null {
+  if (!c?.target || c.endsAt == null) return null
+  return Math.max(0, Math.ceil((c.endsAt - now) / 60) * 60)
 }
 
 /** Highest Box heater target: the lowest Box limit among loaded filaments, capped by the heater's config. */

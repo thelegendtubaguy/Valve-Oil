@@ -35,6 +35,20 @@ export function shallowEqual(a: unknown, b: unknown): boolean {
   return true
 }
 
+/** Whether two plain values (objects, arrays, primitives) hold the same data, at every depth. */
+export function deepEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true
+  if (typeof a !== 'object' || typeof b !== 'object' || !a || !b) return false
+  if (Array.isArray(a) !== Array.isArray(b)) return false
+  const ka = Object.keys(a)
+  if (ka.length !== Object.keys(b).length) return false
+  for (const k of ka) {
+    if (!Object.prototype.hasOwnProperty.call(b, k)) return false
+    if (!deepEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k])) return false
+  }
+  return true
+}
+
 /** Subscribes to a slice of a store; re-renders only when the slice changes (shallowly). */
 export function useStore<T, S>(store: Store<T>, selector: (s: T) => S, equal: (a: S, b: S) => boolean = shallowEqual): S {
   const last = useRef<{ state: T; sel: (s: T) => S; value: S } | null>(null)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import time
@@ -9,8 +10,9 @@ from dataclasses import replace
 
 from . import earlier_names
 from .addons_cli import maybe_update_installed_addons
-from . import (boot_logo, boot_path, errors, klipper_cfg, klipper_tree, messages, patches, printer_disruption, progress,
-               safety, update_window)
+from . import (boot_logo, boot_path, camera, errors, klipper_cfg, klipper_tree, messages, patches, printer_disruption,
+               probe_offset_reset,
+               printer_time_zone, progress, safety, shaketune_takeover)
 from .auto_update import (
     LOCK_HELD_ENV,
     adopt_legacy_enrollment,
@@ -64,7 +66,7 @@ from .manifest import active_patch_entries
 from .mirror import (
     collect_source_hashes,
     detect_install_managed_tree_drift,
-    managed_tree_source_roots,
+    managed_tree_source_files,
     mirror_tree,
 )
 from .models import (
@@ -102,18 +104,30 @@ from .process_restart import (
 from .postflight import verify_install_postflight
 from .preflight import run_install_config_preflight, run_install_environment_preflight
 from .rollback import RollbackJournal
-from .state_file import StateValidationError, load_installed_state, write_installed_state
+from .state_file import (
+    StateValidationError,
+    load_installed_state,
+    remove_stale_record,
+    state_paths,
+    state_present,
+    write_installed_state,
+)
 from .system_optimizations import (
+    SystemOptimizationRecoveryError,
     discard_legacy_system_ledger_migration,
+    EarlierLedgers,
     earlier_system_ledgers,
+    install_may_recover,
     finalize_legacy_system_ledger_migration,
     load_carried_system_ledger,
     recovered_system_ledger,
     maybe_apply_system_optimizations,
     maybe_emit_system_dry_run,
     migrate_legacy_system_ledger,
+    record_unfinished_host_rollback,
     recover_pending_legacy_system_ledger_migration,
     system_ledger_needs_migration,
+    system_root_allowed,
     validate_legacy_system_ledger,
     validate_system_ledger,
 )
@@ -201,12 +215,13 @@ def run_install(
     state_path = paths.printer_data_root / manifest.state_file
     if not dry_run:
         recover_pending_legacy_system_ledger_migration(paths, state_path)
+        remove_stale_record(state_path)
     prior_state = None
     compatibility = load_supported_upgrade_sources(
         paths.installer_root / "supported_upgrade_sources.yaml"
     )
     validate_manifest_compatibility(manifest, compatibility)
-    if state_path.exists():
+    if state_present(state_path):
         try:
             prior_state = load_installed_state(state_path)
         except StateValidationError as exc:
@@ -313,8 +328,12 @@ def run_install(
     earlier_ledgers = None
     if not dry_run:
         progress.step(progress.BACKUP, reporter)
-        # Read before this backup prunes the oldest, which may be the last to hold what a QIDI update lost.
+        # Read before this backup prunes the oldest, which may be the last to hold what a QIDI update lost, and only by
+        # an install that may need them.
         earlier_ledgers = earlier_system_ledgers(paths)
+        if install_may_recover(prior_state.system_ledger if prior_state is not None else None,
+                               manifest=manifest, paths=paths, environ=env):
+            earlier_ledgers.read()
         existing_backups = list_installer_backups(
             paths.printer_data_root,
             install_label_prefix=manifest.backup.label_prefix,
@@ -374,7 +393,7 @@ def run_install(
             block_qidi_updates=block_qidi_updates,
             run=run,
         )
-        reporter.line(boot_logo.dry_run_line())
+        reporter.line(boot_logo.dry_run_line(env))
         reporter.debug(event="install.complete", dry_run=True, backup_label=plan.backup_label)
         return result
 
@@ -501,7 +520,7 @@ def build_install_plan(
     return InstallPlan(
         backup_label=backup_label,
         file_changes=_build_install_file_changes(
-            paths=paths, manifest=manifest, patch_results=patch_results
+            paths=paths, manifest=manifest, patch_results=patch_results, detected_firmware=detected_firmware
         ),
         managed_tree_intent=managed_tree_intent,
         include_line_intents=include_line_intents,
@@ -531,7 +550,7 @@ def _execute_install(
     started_at,
     plan: InstallPlan,
     backup_zip_path,
-    earlier_ledgers: list[dict] | None = None,
+    earlier_ledgers: EarlierLedgers | None = None,
     input_stream,
     urlopen,
     environ: dict[str, str],
@@ -556,6 +575,8 @@ def _execute_install(
     active_section_patches = _active_install_section_patches(manifest, detected_firmware)
     install_counters = _install_counters_template(manifest, detected_firmware)
     saved_variables_written: dict[str, str] = {}
+    klipper_before = _klipper_process(paths, urlopen=urlopen)
+    host_started = False
     try:
         if prior_state is not None and system_ledger_needs_migration(prior_state.system_ledger):
             prior_state = _replace_legacy_system_ledger(
@@ -568,10 +589,11 @@ def _execute_install(
                     created_paths=migrated_paths,
                 ),
             )
-        touched_files = {state_path}
+        touched_files = set(state_paths(state_path))
         touched_files.update(paths.printer_data_root / spec.file for spec in manifest.install.ensure_lines)
         touched_files.update(paths.printer_data_root / patch.file for patch in active_patches)
         touched_files.update(paths.printer_data_root / patch.file for patch in active_section_patches)
+        touched_files.update(change.path for change in config_changes)
         for touched in touched_files:
             journal.track_file(touched)
         journal.track_tree(paths.printer_data_root / manifest.managed_tree.destination)
@@ -642,10 +664,9 @@ def _execute_install(
             install_counters["extra_modules"][0] += 1
 
         mirror_tree(
-            source_roots=managed_tree_source_roots(paths, manifest, detected_firmware),
+            source_files=managed_tree_source_files(paths.installer_root, manifest, detected_firmware),
             destination_root=paths.printer_data_root / manifest.managed_tree.destination,
             journal=journal,
-            required_files=manifest.managed_tree.required_files,
         )
         install_counters["managed_trees"][0] = 1
         # The same modules under the names releases before 26.11.22.3 gave them, which no config section loads now
@@ -657,6 +678,7 @@ def _execute_install(
         reporter.emit_install_counters(**_freeze_counters(install_counters))
 
         apply_file_change_plan(config_changes, journal=journal)
+        _report_probe_offset_reset(paths, config_changes, reporter)
         install_counters["patches"][0] = len(active_patches) + len(active_section_patches)
         install_counters["ensure_lines"][0] = len(manifest.install.ensure_lines)
         reporter.emit_install_counters(**_freeze_counters(install_counters))
@@ -728,32 +750,38 @@ def _execute_install(
         )
         journal.note_write()
         write_installed_state(state_path, state)
-        clear_install_started(paths)
-        migration_committed = True
-        finalize_legacy_system_ledger_migration(paths)
-        journal.commit()
         install_counters["state_write"][0] = 1
         reporter.emit_install_counters(**_freeze_counters(install_counters))
 
         # Units an earlier release wrote only for automatic updates mean they are on, before this install replaces them.
         adopt_legacy_enrollment(paths, environ)
-        # The printer's clock runs in UTC: the update window needs the operator's timezone (update_window.py).
-        update_window.ensure_timezone(paths, reporter=reporter, urlopen=urlopen)
+        # QIDI leaves the printer on UTC: set its time zone once, never over one an operator chose (printer_time_zone.py).
+        if system_root_allowed(paths=paths, environ=environ):
+            printer_time_zone.settle_at_install(paths, reporter=reporter, environ=environ, run=run, urlopen=urlopen)
         progress.step(progress.SYSTEM_CHANGES, reporter)
+        host_started = True
+        # The configuration commits only with the host changes. Valve Oil's Klipper and QIDI's Klipper files the host
+        # changes replace belong to the release whose configuration is installed: a host change that fails puts every
+        # file back below, so Klipper never starts one release's configuration on another release's Klipper.
         state = maybe_apply_system_optimizations(
             paths=paths,
             manifest=manifest,
             reporter=reporter,
             state=state,
             state_path=state_path,
-            input_stream=None,  # the AI detection answer is in system_options (install_flow.py)
+            input_stream=None,  # the install asked its questions before it started (install_flow.py)
             cli_options=system_options,
             environ=environ,
             auto_update_child=environ.get(LOCK_HELD_ENV) == "1",
             block_qidi_updates=block_qidi_updates,
             run=run,
             urlopen=urlopen,
+            applied=journal.commit,
         )
+        journal.commit()
+        clear_install_started(paths)
+        migration_committed = True
+        finalize_legacy_system_ledger_migration(paths)
         boot_logo.install(paths, reporter=reporter, environ=environ, input_stream=input_stream, run=run)
     except BaseException as exc:
         reporter.debug(
@@ -768,15 +796,19 @@ def _execute_install(
                 exc, backup_label=plan.backup_label, backup_zip_path=backup_zip_path
             )
             _note_outcome(exc, errors.OUTCOME_PUT_BACK)
-            if isinstance(exc, HaltedKlipperDidNotStartError):
-                # The failed process loaded the files that were just put back; start one with the files on disk.
-                try:
-                    request_klipper_restart(paths, urlopen=urlopen)
-                except InstallerError:
-                    pass
+            if host_started:
+                reporter.line(messages.SYSTEM_CHANGES_FAILED_PUT_BACK)
+            if isinstance(exc, SystemOptimizationRecoveryError):
+                # The host rollback couldn't finish, and the next run finishes it from its journal. What that rollback
+                # still owns stays recorded, in the state just put back and in the copy kept beside it.
+                record_unfinished_host_rollback(paths, state_path=state_path, prior_state=prior_state,
+                                                ledger=exc.ledger, environ=environ)
+                migration_committed = True
+                finalize_legacy_system_ledger_migration(paths)
+            _restart_klipper_on_put_back_files(paths, started=klipper_before, urlopen=urlopen)
         else:
-            # Once the state is committed, Valve Oil's files stay installed: the system changes and boot logo that
-            # come after aren't undone by the journal, and a later run finishes them.
+            # Once the state is committed with the host changes, Valve Oil's files stay installed: the boot logo that
+            # comes after isn't undone by the journal, and a later run finishes it.
             _note_outcome(exc, errors.OUTCOME_INSTALLED if journal.committed else errors.OUTCOME_UNCHANGED)
         if not journal.committed and not migration_committed:
             discard_legacy_system_ledger_migration(paths, migrated_paths)
@@ -803,6 +835,9 @@ def _execute_install(
     # The update check runs the bundle in the printer user's home; it is this one from now on.
     settle_installed_bundle(paths, environ)
     apply_auto_update_answer(paths=paths, reporter=reporter, answer=auto_updates, environ=environ)
+    camera.after_install(paths, reporter=reporter, urlopen=urlopen)
+    # Valve Oil's own Shake&Tune replaces one installed by hand, before Klipper restarts on the installed files.
+    shaketune_takeover.remove_hand_install(paths, reporter=reporter, urlopen=urlopen)
     progress.step(progress.RESTART_KLIPPER, reporter)
     if klipper_halted:
         pass  # restarted on the installed files before anything else changed
@@ -842,12 +877,7 @@ def _execute_install(
     # An automatic update reboots from a check once it has recorded the release; a QIDI firmware update reboots when
     # it ends (firmware_update._end_succeeded).
     if environ.get(LOCK_HELD_ENV) == "1" and not environ.get(safety.FIRMWARE_UPDATE_RUN_ENV):
-        arm_auto_update_reboot_followup(
-            paths,
-            reporter=reporter,
-            environ=environ,
-            run=run,
-        )
+        arm_auto_update_reboot_followup(paths, reporter=reporter, run=run)
     record_installed_build(paths)
     return result
 
@@ -867,6 +897,30 @@ def _update_saved_variables(*, paths, reporter, new_install, journal, written, u
     maybe_write_required_tool_slot_variables(
         paths=paths, reporter=reporter, journal=journal, written=written, urlopen=urlopen
     )
+
+
+def _klipper_process(paths, *, urlopen) -> tuple[int, str] | None:
+    """Klipper's process id and state, or None when Moonraker can't say."""
+    try:
+        return read_printer_info(paths.moonraker_url, urlopen=urlopen)
+    except ProcessRestartError:
+        return None
+
+
+def _restart_klipper_on_put_back_files(paths, *, started: tuple[int, str] | None, urlopen) -> None:
+    """After a run put its files back, Klipper must run the files on disk.
+
+    A Klipper still the ready process it was when the run began keeps what it loaded before the run. Any other was
+    started during the run, by the run's own restart or a host change's, on files that are no longer there, or isn't
+    ready, so it starts again. While the run holds QIDI's Klipper, run_install restarts Klipper as it drops the hold."""
+    if (paths.printer_data_root / klipper_tree.HOLD_FILE).exists():
+        return
+    if started is not None and started[1] == "ready" and _klipper_process(paths, urlopen=urlopen) == started:
+        return
+    try:
+        request_klipper_restart(paths, urlopen=urlopen)
+    except InstallerError:
+        pass
 
 
 def _restart_halted_klipper(*, paths, manifest: Manifest, reporter, urlopen) -> None:
@@ -898,10 +952,12 @@ def _collect_install_patch_results(
     for patch in _active_install_patches(manifest, detected_firmware):
         path = paths.printer_data_root / patch.file
         text = klipper_cfg.read_text(path)
-        resolved = klipper_cfg.resolve_unique_option(text, patch.section, patch.option)
+        current = klipper_cfg.option_value(
+            text, patch.section, patch.option, absent_ok=patches.expects_absent(patch)
+        )
         results.append(
             patches.classify_install_patch(
-                resolved.value, patch, detected_firmware, prior_state
+                current, patch, detected_firmware, prior_state
             )
         )
     for patch in _active_install_section_patches(manifest, detected_firmware):
@@ -924,7 +980,7 @@ def _collect_install_patch_results(
     return tuple(results)
 
 
-def _build_install_file_changes(*, paths: RuntimePaths, manifest: Manifest, patch_results):
+def _build_install_file_changes(*, paths: RuntimePaths, manifest: Manifest, patch_results, detected_firmware: str):
     file_plan = FileChangePlan()
     for result in patch_results:
         if result.classification != patches.INSTALL_APPLIED:
@@ -937,7 +993,8 @@ def _build_install_file_changes(*, paths: RuntimePaths, manifest: Manifest, patc
             file_plan.replace_text(
                 path,
                 klipper_cfg.set_option_value(
-                    text, result.section, result.option, result.desired
+                    text, result.section, result.option, result.desired,
+                    add_missing=patches.expects_absent(result),
                 ),
             )
     for ensure_line in manifest.install.ensure_lines:
@@ -946,7 +1003,46 @@ def _build_install_file_changes(*, paths: RuntimePaths, manifest: Manifest, patc
         new_text = ensure_line_after(text, ensure_line.line, ensure_line.after)
         if new_text != text:
             file_plan.replace_text(path, new_text)
+    _plan_probe_offset_reset(file_plan, paths=paths, manifest=manifest, detected_firmware=detected_firmware)
     return file_plan.changes()
+
+
+def _report_probe_offset_reset(paths: RuntimePaths, config_changes, reporter) -> None:
+    notice = probe_offset_reset.notice_path(paths.printer_data_root)
+    for change in config_changes:
+        if change.path != notice or change.desired is None:
+            continue
+        record = json.loads(change.desired)
+        if record.get("reset"):
+            # The nozzle sits (old - stock) higher than before: lower, so closer to the bed, when that's negative.
+            shift = record["from"] - record["to"]
+            reporter.line(messages.PROBE_OFFSET_RESET.format(
+                old=record["from"], stock=record["to"], shift=abs(shift),
+                direction="closer to" if shift < 0 else "farther from"))
+        else:
+            reporter.debug(event="install.probe_offset.checked")
+
+
+def _plan_probe_offset_reset(file_plan: FileChangePlan, *, paths: RuntimePaths, manifest: Manifest,
+                             detected_firmware: str) -> None:
+    """The probe Z offset back at QIDI's value, once per printer (probe_offset_reset.py)."""
+    root = paths.printer_data_root
+    if probe_offset_reset.checked(root):
+        return
+    printer = manifest.printer_for_firmware(detected_firmware)
+    if printer is None:
+        return
+    stock_cfg = paths.installer_root / printer.stock_snapshot(detected_firmware) / "config" / "printer.cfg"
+    try:
+        stock = probe_offset_reset.stock_offset(klipper_cfg.read_text(stock_cfg))
+    except OSError:
+        stock = None
+    if stock is None:
+        return
+    printer_cfg = root / "config" / "printer.cfg"
+    text, reset = probe_offset_reset.plan(file_plan.text(printer_cfg), stock)
+    file_plan.replace_text(printer_cfg, text)
+    file_plan.replace_text(probe_offset_reset.notice_path(root), probe_offset_reset.notice_text(reset))
 
 
 def _active_install_patches(manifest: Manifest, detected_firmware: str):
@@ -1025,10 +1121,9 @@ def _collect_install_include_line_intents(
 
 def _source_hashes(paths: RuntimePaths, manifest: Manifest, detected_firmware: str) -> dict[str, str]:
     return collect_source_hashes(
-        managed_tree_source_roots(paths, manifest, detected_firmware),
+        managed_tree_source_files(paths.installer_root, manifest, detected_firmware),
         destination_root=paths.printer_data_root / manifest.managed_tree.destination,
         relative_to=paths.printer_data_root,
-        required_files=manifest.managed_tree.required_files,
     )
 
 

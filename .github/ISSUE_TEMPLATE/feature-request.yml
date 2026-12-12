@@ -47,6 +47,7 @@ body:
         - QIDI Max 4
         - QIDI Plus 5
         - QIDI Smart 5
+        - QIDI Q2
         - Other
     validations:
       required: true

@@ -37,7 +37,11 @@ function Limit({ label, value, reset, unit, step, min, max, digits = 0, onSet }:
 }
 
 export function LimitsCard() {
-  const th = usePrinter((s) => s.status.toolhead ?? {})
+  // Only the limits. The toolhead's other fields change with every status, and the card would re-render each time.
+  const th = usePrinter((s) => {
+    const h = s.status.toolhead ?? {}
+    return { max_velocity: h.max_velocity, max_accel: h.max_accel, square_corner_velocity: h.square_corner_velocity, minimum_cruise_ratio: h.minimum_cruise_ratio, max_accel_to_decel: h.max_accel_to_decel } as Record<string, unknown>
+  })
   const cfg = usePrinter((s) => s.settings.printer ?? {})
   const velocity = (cfg.max_velocity as number | undefined) ?? 100
   const accel = (cfg.max_accel as number | undefined) ?? 100

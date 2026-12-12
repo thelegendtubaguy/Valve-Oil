@@ -26,7 +26,7 @@ Use this skill when QIDI publishes new firmware for a printer Valve Oil supports
 | `target_firmware` | The firmware Valve Oil updates printers to, with its mirror release, archive, board versions, and `update_from` |
 | `restore_sets` | QIDI's manifest and board images for each firmware, pinned by hash |
 
-The defaults mirror is `target_firmware.mirror` (for example `thelegendtubaguy/Qidi-Plus5-Defaults`). Its checkout is expected one level up, named after the repo (`../Qidi-Plus5-Defaults`). Its hourly workflow downloads each new QIDI release, commits `config/`, `klipper/klippy/`, and `firmware-package.json`, and publishes a release tagged `qidi-<id>-firmware-<version>-<archive sha256>`. `firmware-package.json` holds the archive name and SHA-256, the firmware manifest SHA-256, and the SOC payload name and SHA-256.
+The defaults mirror is `target_firmware.mirror` (for example `thelegendtubaguy/Qidi-Plus5-Defaults`), or `target_firmware.repository` where one is set, as on the Q2, whose `mirror` holds a value only releases up to 26.12.03.2 read. Its checkout is expected one level up, named after the repo (`../Qidi-Plus5-Defaults`). Its hourly workflow downloads each new QIDI release, commits `config/`, `klipper/klippy/`, and `firmware-package.json`, and publishes a release tagged `qidi-<id>-firmware-<version>-<archive sha256>`. `firmware-package.json` holds the archive name and SHA-256, the firmware manifest SHA-256, and the SOC payload name and SHA-256.
 
 Set these once for the commands below.
 
@@ -42,7 +42,7 @@ DEFAULTS=../Qidi-Plus5-Defaults    # its mirror checkout
 - Never copy `MCU_ID.cfg`, `box.cfg`, `fluidd.cfg`, or `saved_variables.cfg` into a stock snapshot, and never add unredacted hardware identifiers.
 - Keep Valve Oil's behavior unless the firmware needs a compatibility change or the user approves a behavior change. Keep Valve Oil's homing and speed values unless the user decides otherwise.
 - Patches are scoped by firmware key through their `variants`. Don't add per-printer preflight or patch sets.
-- Valve Oil supports only its own slicer G-code packs. Don't design for or test QIDI's stock slicer G-code.
+- Prints sliced with QIDI's stock slicer G-code must keep working on the new firmware as they do on stock. Valve Oil's new features come only with its own slicer G-code packs, so add no workarounds to bring them to stock G-code.
 - Don't contact, install on, or move a printer unless the user asks.
 
 ## Investigate
@@ -89,6 +89,8 @@ git switch -c $PRINTER-firmware-<version> origin/dev
 ```
 
 Create an OpenSpec change before broad implementation, named `support-qidi-$PRINTER-firmware-<version with dashes>`. Use the `openspec` skills to create, continue, verify, and archive it. Read `openspec/config.yaml` for the artifact rules.
+
+For a community-supported printer, the change gets no task that needs a real printer (`openspec/config.yaml` `rules.tasks`).
 
 ## Admit the firmware
 

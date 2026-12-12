@@ -1,9 +1,10 @@
-import { client, printer as printerStore, type Status } from '../../state/printer'
+import { client, partlySubscribed, printer as printerStore, type Status } from '../../state/printer'
 import { getItem, postItem, FLUIDD } from '../../state/database'
 import { createStore, useStore } from '../../lib/store'
 import { uuid } from '../../lib/browser'
 import { createBuffer, pushSample, type SeriesBuffer } from './chart-data'
-import { referencedObjects } from './collectors'
+import { collectorObjects, referencedObjects } from './collectors'
+import { pageHidden } from '../visibility'
 import { t } from '../../i18n'
 
 // Fluidd's Diagnostics charts. The cards live where Fluidd keeps them, the `fluidd` namespace's
@@ -120,15 +121,31 @@ export function allCards(containers: DiagnosticsContainers) {
 // ---- collecting ----
 
 let worker: Worker | null = null
+/** The settings the current worker holds, sent again only when Klipper's change (a restart) or the worker is new. */
+let workerSettings: unknown = null
 let nextId = 0
 function getWorker() {
-  return (worker ??= new Worker(new URL('./collector.worker.ts', import.meta.url), { type: 'module' }))
+  if (!worker) {
+    worker = new Worker(new URL('./collector.worker.ts', import.meta.url), { type: 'module' })
+    workerSettings = null
+  }
+  return worker
 }
 
-/** Runs collectors in the sandbox worker against `printer`; a collector that hangs ends the worker. */
-export function evalCollectors(printer: unknown, collectors: string[], timeoutMs = 800): Promise<Record<string, number | string>> {
+/**
+ * Runs collectors in the sandbox worker against `printer`; a collector that hangs ends the worker. The worker keeps
+ * `configfile.settings` between runs, so they're sent again only when they change.
+ */
+export function evalCollectors(input: Status, collectors: string[], timeoutMs = 800): Promise<Record<string, number | string>> {
   const w = getWorker()
   const id = ++nextId
+  const settings = input.configfile?.settings
+  const sendSettings = settings !== undefined && workerSettings !== settings
+  let printer = input
+  if (input.configfile) {
+    const { settings: _, ...configfile } = input.configfile
+    printer = { ...input, configfile }
+  }
   return new Promise((resolve, reject) => {
     const done = (fn: () => void) => (clearTimeout(timer), w.removeEventListener('message', onMsg), fn())
     const onMsg = (e: MessageEvent<{ id: number; results: Record<string, number | string> }>) => e.data.id === id && done(() => resolve(e.data.results))
@@ -142,18 +159,25 @@ export function evalCollectors(printer: unknown, collectors: string[], timeoutMs
       timeoutMs,
     )
     w.addEventListener('message', onMsg)
-    w.postMessage({ id, printer, collectors })
+    w.postMessage(sendSettings ? { id, printer, collectors, settings } : { id, printer, collectors })
+    if (sendSettings) workerSettings = settings
   })
 }
 
 /**
- * Klipper's state as Fluidd's collectors see it: every subscribed object, configfile with its settings, and any object
- * a collector names that this page doesn't subscribe to, queried now.
+ * Klipper's state as Fluidd's collectors see it: the objects the collectors name (every subscribed object when one
+ * reads `printer` some other way), configfile with its settings, and any named object this page doesn't subscribe to,
+ * queried now.
  */
 export async function collectorPrinter(collectors: string[]): Promise<Status> {
   const s = printerStore.get()
-  const out: Status = { ...s.status, configfile: { ...s.status.configfile, settings: s.settings } }
-  const missing = [...new Set(collectors.flatMap(referencedObjects))].filter((o) => !(o in out) && s.objects.includes(o))
+  const named = collectorObjects(collectors)
+  const out: Status = {}
+  const configfile = () => ({ ...s.status.configfile, settings: s.settings })
+  if (named === null) Object.assign(out, s.status, { configfile: configfile() })
+  else for (const o of named) if (o === 'configfile') out.configfile = configfile()
+  else if (o in s.status) out[o] = s.status[o]
+  const missing = (named ?? [...new Set(collectors.flatMap(referencedObjects))]).filter((o) => (!(o in out) || (o !== 'configfile' && partlySubscribed(o))) && s.objects.includes(o))
   if (missing.length) {
     try {
       const r = await client.call<{ status: Status }>('printer.objects.query', { objects: Object.fromEntries(missing.map((o) => [o, null])) })
@@ -166,31 +190,50 @@ export async function collectorPrinter(collectors: string[]): Promise<Status> {
 const buffer: SeriesBuffer = createBuffer()
 const rev = createStore(0)
 let running = false
+/** Seconds to wait after a collector hung, doubling to a minute while it keeps hanging. */
+let backoff = 0
+let resumeAt = 0
 
-/** Starts sampling the charts once a second; it carries on after the tab closes so the charts keep their history. */
+function enabledCollectors() {
+  return [
+    ...new Set(
+      allCards(layout.get().containers)
+        .filter((c) => c.enabled)
+        .flatMap((c) => c.axes.filter((a) => a.enabled).flatMap((a) => a.metrics.map((m) => m.collector))),
+    ),
+  ]
+}
+
+/**
+ * Starts sampling the charts once a second; it carries on after the tab closes so the charts keep their history. It
+ * pauses while the page is hidden, and the lines break where it did.
+ */
 export function startCollecting() {
   if (running) return
   running = true
   let busy = false
+  let gap = false
   setInterval(async () => {
+    // A sample missed while hidden leaves a break in the lines rather than a straight line across.
+    if (pageHidden()) return void (gap = true)
     const s = printerStore.get()
-    if (busy || s.conn !== 'open' || s.klippy !== 'ready') return
-    const collectors = [
-      ...new Set(
-        allCards(layout.get().containers)
-          .filter((c) => c.enabled)
-          .flatMap((c) => c.axes.filter((a) => a.enabled).flatMap((a) => a.metrics.map((m) => m.collector))),
-      ),
-    ]
+    if (busy || s.conn !== 'open' || s.klippy !== 'ready' || Date.now() < resumeAt) return
+    const collectors = enabledCollectors()
     if (!collectors.length) return
     busy = true
     try {
       const results = await evalCollectors(await collectorPrinter(collectors), collectors)
+      backoff = 0
       const values: Record<string, number> = {}
       for (const c of collectors) values[c] = typeof results[c] === 'number' ? (results[c] as number) : NaN
+      if (gap) pushSample(buffer, Date.now() - 1, Object.fromEntries(collectors.map((c) => [c, NaN])), DIAGNOSTICS_RETENTION)
+      gap = false
       pushSample(buffer, Date.now(), values, DIAGNOSTICS_RETENTION)
       rev.set((r) => r + 1)
-    } catch {}
+    } catch {
+      backoff = Math.min(60, Math.max(5, backoff * 2))
+      resumeAt = Date.now() + backoff * 1000
+    }
     busy = false
   }, 1000)
 }

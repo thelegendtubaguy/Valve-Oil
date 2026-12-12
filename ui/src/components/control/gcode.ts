@@ -141,6 +141,21 @@ export function clampJog(position: number | undefined, distance: number, min: nu
   return Math.round((target - position) * 1000) / 1000
 }
 
+/** A jog sent on one axis: where the toolhead was reported then, where it was sent, and when. */
+export type SentJog = { axis: number; from: number | undefined; to: number; at: number }
+
+/** How long a jog's target stands in for the toolhead's position while the printer hasn't reported the move. */
+export const JOG_REPORT_MS = 2000
+
+/**
+ * Where a jog starts from. Klipper reports the toolhead's position up to a second late, so a jog right after another
+ * starts where the last one went while the report still shows where that one started.
+ */
+export function jogFrom(axis: number, reported: number | undefined, last: SentJog | null, now: number) {
+  if (!last || last.axis !== axis || now - last.at > JOG_REPORT_MS || reported !== last.from) return reported
+  return last.to
+}
+
 /** How far short of each end of Z travel the "Z all the way" buttons stop. */
 export const Z_END_MARGIN = 10
 

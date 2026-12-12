@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('./printer', () => ({}))
-import { powerLossOffer, recordedLayer } from './power-loss'
+vi.mock('./history', () => ({ historyChanged: () => {} }))
+import { needsFilament, powerLossOffer, recordedLayer } from './power-loss'
 import type { HistoryJob } from './files'
 
 const job = (status: string): HistoryJob => ({ job_id: '0000A3', filename: 'parts/bracket.gcode', status, start_time: 1, end_time: null, print_duration: 600, total_duration: 700, filament_used: 1200 })
@@ -42,5 +43,15 @@ describe('recordedLayer', () => {
   it("reads QIDI's recorded layer, as a string or a number", () => {
     expect(recordedLayer(layer('32'))).toBe(32)
     expect(recordedLayer(layer(7))).toBe(7)
+  })
+})
+
+describe('needsFilament', () => {
+  it('holds the resume back only while the toolhead switch reports no filament', () => {
+    // A print paused for a runout when the power went off or Klipper stopped has none, and QIDI's resume prints at once.
+    expect(needsFilament({ 'filament_switch_sensor filament_switch_sensor': { filament_detected: false } })).toBe(true)
+    expect(needsFilament({ 'filament_switch_sensor filament_switch_sensor': { filament_detected: true } })).toBe(false)
+    expect(needsFilament({})).toBe(false)
+    expect(needsFilament(undefined)).toBe(false)
   })
 })

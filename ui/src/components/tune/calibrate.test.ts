@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { consoleLines, lastProbeAccuracy, shaperResults, tiltScrews } from './calibrate'
+import { consoleLines, lastProbeAccuracy, sampleScale, tiltScrews } from './calibrate'
 import { meshProfiles, meshScale, meshStats } from './mesh'
 
 const lines = (...texts: string[]) => consoleLines(texts.map((text, time) => ({ text, time })))
@@ -16,31 +16,43 @@ describe('lastProbeAccuracy', () => {
     expect(r).toMatchObject({ range: 0.01, deviation: 0.002658, samples: 20, at: 'X195 Y195' })
   })
 
+  it('keeps each sample when the console holds the whole run', () => {
+    const r = lastProbeAccuracy(
+      lines(
+        '// PROBE_ACCURACY at X:195.000 Y:195.000 Z:10.000 (samples=3 retract=2.000 speed=5.0 lift_speed=5.0)\n',
+        '// probe at 195.000,195.000 is z=0.012500',
+        '// probe at 195.000,195.000 is z=0.010000',
+        '// probe at 195.000,195.000 is z=0.011250',
+        '// probe accuracy results: maximum 0.012500, minimum 0.010000, range 0.002500, average 0.011250, median 0.011250, standard deviation 0.001021',
+      ),
+    )
+    expect(r?.points).toEqual([0.0125, 0.01, 0.01125])
+  })
+
+  it('draws no samples from a partial run', () => {
+    const r = lastProbeAccuracy(
+      lines(
+        '// PROBE_ACCURACY at X:195.000 Y:195.000 Z:10.000 (samples=20 retract=2.000 speed=5.0 lift_speed=5.0)\n',
+        '// probe at 195.000,195.000 is z=0.012500',
+        '// probe accuracy results: maximum 0.012500, minimum 0.002500, range 0.010000, average 0.007875, median 0.007500, standard deviation 0.002658',
+      ),
+    )
+    expect(r?.points).toEqual([])
+  })
+
   it('is null without a result', () => {
     expect(lastProbeAccuracy(lines('// probe at 195.000,195.000 is z=0.012500'))).toBeNull()
   })
 })
 
-describe('shaperResults', () => {
-  it('keeps the latest run of each axis with its fitted shapers and recommendation', () => {
-    const r = shaperResults(
-      lines(
-        '// Calculating the best input shaper parameters for x axis',
-        "// Fitted shaper 'zv' frequency = 58.6 Hz (vibrations = 6.2%, smoothing ~= 0.044)",
-        "// To avoid too much smoothing with 'zv', suggested max_accel <= 14000 mm/sec^2",
-        "// Fitted shaper 'mzv' frequency = 54.2 Hz (vibrations = 1.1%, smoothing ~= 0.063)",
-        "// To avoid too much smoothing with 'mzv', suggested max_accel <= 9600 mm/sec^2",
-        '// Recommended shaper_type_x = mzv, shaper_freq_x = 54.2 Hz',
-        '// Calculating the best input shaper parameters for y axis',
-        "// Fitted shaper 'mzv' frequency = 41.0 Hz (vibrations = 0.9%, smoothing ~= 0.110)",
-      ),
-    )
-    expect(r.x.recommended).toEqual({ type: 'mzv', freq: 54.2 })
-    expect(r.x.fitted.map((f) => [f.type, f.maxAccel])).toEqual([
-      ['zv', 14000],
-      ['mzv', 9600],
-    ])
-    expect(r.y.recommended).toBeNull()
+describe('sampleScale', () => {
+  it('holds every sample within three round steps', () => {
+    expect(sampleScale([-3.75, 0, 3.75])).toEqual({ step: 2, limit: 6 })
+    expect(sampleScale([-40, 12])).toEqual({ step: 20, limit: 60 })
+  })
+
+  it('keeps one step either side when every sample is the same', () => {
+    expect(sampleScale([0, 0, 0])).toEqual({ step: 1, limit: 1 })
   })
 })
 

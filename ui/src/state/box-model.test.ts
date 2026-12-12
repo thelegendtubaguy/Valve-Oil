@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { PrinterState } from './printer'
 import { QIDI_BOX_EXTERNAL_SLOT } from '../qidi/qidi-box'
-import { boxCommands, boxHeaterMax, deriveBox, dryBlocker, slotActions, slotByIndex, slotOverline, type BoxState, type Lists, type SlotActions } from './box-model'
+import { boxCommands, boxHeaterMax, boxSwitch, deriveBox, externalIdle, heatLeft, shownButtons, slotActions, slotByIndex, slotOverline, type BoxState, type Lists, type SlotActions } from './box-model'
 
 type Status = PrinterState['status']
 
@@ -32,6 +32,7 @@ function box({
   const printer: PrinterState = {
     conn: 'open',
     connLost: false,
+    wasOpen: true,
     klippy,
     klippyMessage: '',
     objects,
@@ -62,6 +63,27 @@ const offered = (b: BoxState, slot: number) => {
   const actions = slotActions(b, slotByIndex(b, slot)!)
   return (Object.keys(actions) as (keyof SlotActions)[]).filter((k) => actions[k] === true).sort()
 }
+
+describe('slots read from a tag', () => {
+  it("come from multi_color_controller.box's flattened filament as from box_extras.boxes", () => {
+    const info = (index: number, fromTag: number) => ({ index, filament_id: 'QFA00', info_from_rfid: fromTag })
+    const whole = box({ status: { ...inlets(0, 1, SLOT_2A), box_extras: { boxes: [{ filament_info: [info(0, 1), info(1, 0)] }, { filament_info: [info(0, 1)] }] } } })
+    const flat = box({
+      status: {
+        ...inlets(0, 1, SLOT_2A),
+        multi_color_controller: {
+          box: {
+            box0_filament_info_0_index: 0, box0_filament_info_0_info_from_rfid: 1,
+            box0_filament_info_1_index: 1, box0_filament_info_1_info_from_rfid: 0,
+            box1_filament_info_0_index: 0, box1_filament_info_0_info_from_rfid: 1,
+          },
+        },
+      },
+    })
+    expect(flat.fromTag).toStrictEqual({ 0: true, [SLOT_2A]: true })
+    expect(flat.fromTag).toStrictEqual(whole.fromTag)
+  })
+})
 
 describe('Box commands on firmware 01.01.07.01', () => {
   it('loads a slot and reads its tag by slot number', () => {
@@ -107,7 +129,7 @@ describe('Box commands on firmware before 01.01.07.01', () => {
   })
 })
 
-describe('Box tag, jog, tool, setting, and dryer commands', () => {
+describe('Box tag, jog, tool, setting, and heater commands', () => {
   it('writes a tag with the slot number, the filament ID, and each color as bare upper-case hex', () => {
     expect(boxCommands.writeTag(3, 'QF001', ['#ff8800'])).toBe('VO_BOX_RFID_WRITE SLOT=3 FILAMENT=QF001 COLORS=FF8800')
     expect(boxCommands.writeTag(SLOT_2A, 'QF012', ['#FFFFFF', '#00aa00', '#0000FF', '#101010'])).toBe('VO_BOX_RFID_WRITE SLOT=4 FILAMENT=QF012 COLORS=FFFFFF,00AA00,0000FF,101010')
@@ -125,7 +147,7 @@ describe('Box tag, jog, tool, setting, and dryer commands', () => {
 
   it('saves a Box setting as 1 or 0', () => {
     expect(boxCommands.setting('enable_box', true)).toBe('SAVE_VARIABLE VARIABLE=enable_box VALUE=1')
-    expect(boxCommands.setting('vo_box_spool_roll', false)).toBe('SAVE_VARIABLE VARIABLE=vo_box_spool_roll VALUE=0')
+    expect(boxCommands.setting('auto_reload_detect', false)).toBe('SAVE_VARIABLE VARIABLE=auto_reload_detect VALUE=0')
   })
 
   it("sends detection on insertion through QIDI's command, which also reaches RS-485 Boxes, only where box485 is configured", () => {
@@ -149,16 +171,20 @@ describe('Box tag, jog, tool, setting, and dryer commands', () => {
     expect(boxCommands.tool(15)).toBe('T15')
   })
 
-  it('sets and turns off a Box dryer by the heater’s short name', () => {
+  it('sets and turns off a Box heater by the heater’s short name', () => {
     const b = box({ status: { 'heater_generic heater_box2': { temperature: 31, target: 0 } } })
     const heater = b.climates.find((c) => c.box === 2)!.heater!
     expect(boxCommands.heater(heater, 45)).toBe('SET_HEATER_TEMPERATURE HEATER=heater_box2 TARGET=45')
     expect(boxCommands.heater(heater, 0)).toBe('SET_HEATER_TEMPERATURE HEATER=heater_box2 TARGET=0')
   })
 
-  it('starts and stops QIDI’s timed drying by Box number, in whole hours', () => {
-    expect(boxCommands.dry(2, 45, 12)).toBe('BOX_START_DRYING BOX=2 TEMP=45 TIME=12')
-    expect(boxCommands.stopDry(2)).toBe('BOX_STOP_DRYING BOX=2')
+  it('heats a Box for a number of hours through QIDI’s drying command, which Valve Oil’s timed heat takes over', () => {
+    expect(boxCommands.heatFor(2, 45, 12)).toBe('BOX_START_DRYING BOX=2 TEMP=45 TIME=12')
+    expect(boxCommands.heatFor(1, 50, 1)).toBe('BOX_START_DRYING BOX=1 TEMP=50 TIME=1')
+  })
+
+  it('clears a timed heat’s time and puts the target straight back, in one script', () => {
+    expect(boxCommands.clearTime(2, 'heater_generic heater_box2', 50)).toBe('BOX_STOP_DRYING BOX=2\nSET_HEATER_TEMPERATURE HEATER=heater_box2 TARGET=50')
   })
 
   it('retries or stops a paused flow with QIDI’s commands, and cuts with Valve Oil’s', () => {
@@ -195,6 +221,20 @@ describe('deriveBox', () => {
     const on = box({ variables })
     expect(on.toolButtons.map((t) => boxCommands.tool(t.tool))).toEqual(['T0', 'T1'])
     expect(box({ variables: { ...variables, enable_box: 0 } }).toolButtons).toEqual([])
+  })
+
+  it('shows the nozzle’s reading beside a running heat step, which then leaves the target out of its text', () => {
+    const heating = (step: string, paused: boolean, extruder: Record<string, number>) =>
+      box({ status: { extruder, multi_color_controller: { task: { current_queue: [step], current_step: step, is_paused: paused }, operation: { active_slot: 'slot5' } } } })
+    const running = heating('BOX_HEAT', false, { temperature: 187.4, target: 240 })
+    expect([running.heatingNozzle, running.taskText]).toEqual([true, 'Heating nozzle for 2B'])
+    const external = heating('EXT_HEAT', false, { temperature: 187.4, target: 240 })
+    expect([external.heatingNozzle, external.taskText]).toEqual([true, 'Heating nozzle for the external spool'])
+    const failed = heating('BOX_HEAT', true, { temperature: 187.4, target: 240 })
+    expect([failed.heatingNozzle, failed.taskText]).toEqual([false, 'Heating nozzle to 240 °C for 2B failed'])
+    const loading = heating('BOX_LOAD', false, { temperature: 240, target: 240 })
+    expect([loading.heatingNozzle, loading.taskText]).toEqual([false, 'Loading 2B'])
+    expect(heating('BOX_HEAT', false, { target: 240 }).taskText).toBe('Heating nozzle to 240 °C for 2B')
   })
 })
 
@@ -262,6 +302,65 @@ describe('slotActions', () => {
   })
 })
 
+describe('shownButtons', () => {
+  const shown = (b: BoxState, slot: number) => shownButtons(b, slotByIndex(b, slot)!)
+
+  it('shows Unload, Eject, and Cut for filament at the toolhead, and Load and Eject for filament at its slot', () => {
+    const b = box({ commands: VALVE_OIL_COMMANDS, variables: { last_load_slot: 'slot5' }, status: { ...inlets(SLOT_2A, SLOT_2B), box_extras: { b_endstop_state: 0 } } })
+    expect(shown(b, SLOT_2B)).toEqual({ load: false, unload: true, eject: true, cut: true })
+    expect(shown(b, SLOT_2A)).toEqual({ load: true, unload: false, eject: true, cut: false })
+  })
+
+  it('hides Load with Use QIDI Box off and keeps Unload and Eject for a slot loaded before it went off', () => {
+    // A Box slot's Load drives the Box whatever Use QIDI Box says, and with the Box's tube off for the external spool
+    // it fed the slot's filament out of the hub (2026-12-09).
+    const b = box({ commands: VALVE_OIL_COMMANDS, variables: { enable_box: 0, last_load_slot: 'slot5' }, status: { ...inlets(SLOT_2A, SLOT_2B), box_extras: { b_endstop_state: 0 } } })
+    expect(slotActions(b, slotByIndex(b, SLOT_2A)!).load).toBe(false)
+    expect(shown(b, SLOT_2A)).toEqual({ load: false, unload: false, eject: true, cut: false })
+    expect(slotActions(b, slotByIndex(b, SLOT_2B)!)).toMatchObject({ unload: true, eject: true })
+    expect(shown(b, SLOT_2B)).toEqual({ load: false, unload: true, eject: true, cut: true })
+  })
+
+  it('shows an empty slot none of them', () => {
+    expect(shown(box({ commands: VALVE_OIL_COMMANDS }), SLOT_2B)).toEqual({ load: false, unload: false, eject: false, cut: false })
+  })
+
+  it('keeps the button for where the filament is while the Box is busy, for the operator to see', () => {
+    const b = box({ variables: { last_load_slot: 'slot5', slot_sync: 'slot5' }, status: { ...inlets(SLOT_2A, SLOT_2B), box_extras: { b_endstop_state: 0 }, print_stats: { state: 'printing' } } })
+    expect(shown(b, SLOT_2B).unload).toBe(true)
+    expect(shown(b, SLOT_2A).load).toBe(true)
+  })
+
+  it('shows the external spool Load or Unload as the toolhead sensor says with no Box, and both when it says nothing', () => {
+    const noBox = (detected?: boolean) =>
+      box({ variables: { box_count: 0, slot_sync: 'slot16' }, status: detected === undefined ? {} : { 'filament_switch_sensor filament_switch_sensor': { filament_detected: detected } } })
+    expect(shown(noBox(false), QIDI_BOX_EXTERNAL_SLOT)).toMatchObject({ load: true, unload: false, eject: false })
+    expect(shown(noBox(true), QIDI_BOX_EXTERNAL_SLOT)).toMatchObject({ load: false, unload: true, eject: false })
+    expect(shown(noBox(), QIDI_BOX_EXTERNAL_SLOT)).toMatchObject({ load: true, unload: true })
+  })
+})
+
+describe('externalIdle', () => {
+  const sensor = (detected: boolean) => ({ 'filament_switch_sensor filament_switch_sensor': { filament_detected: detected } })
+  const ext = (b: BoxState) => slotByIndex(b, QIDI_BOX_EXTERNAL_SLOT)!
+
+  it('shows the external spool as not loaded while a Box slot or nothing is at the toolhead', () => {
+    const fromBox = box({ variables: { slot_sync: 'slot5' }, status: { ...inlets(SLOT_2B), ...sensor(true) } })
+    expect(externalIdle(fromBox, ext(fromBox))).toBe(true)
+    expect(slotOverline(fromBox, ext(fromBox))).toBe('External spool · not loaded')
+    const nothing = box({ status: sensor(false) })
+    expect(externalIdle(nothing, ext(nothing))).toBe(true)
+  })
+
+  it('shows it as it is once loaded, or when the toolhead sensor says nothing', () => {
+    const loaded = box({ variables: { slot_sync: 'slot16' }, status: sensor(true) })
+    expect(externalIdle(loaded, ext(loaded))).toBe(false)
+    expect(slotOverline(loaded, ext(loaded))).toBe('External spool · loaded')
+    const unknown = box({})
+    expect(externalIdle(unknown, ext(unknown))).toBe(false)
+  })
+})
+
 describe('the external spool with no Box', () => {
   // Every supported firmware has QIDI's controller, which runs the external spool's flows without a Box.
   const toolhead = (detected: boolean | undefined): Status =>
@@ -299,11 +398,6 @@ describe('the external spool with no Box', () => {
     expect(slotActions(b, slotByIndex(b, QIDI_BOX_EXTERNAL_SLOT)!).hint).toBeNull()
   })
 
-  it('leaves loading the external spool to the Box’s flows when a Box is connected', () => {
-    const b = box({ commands: VALVE_OIL_COMMANDS, lists: DATABASE, status: toolhead(false) })
-    expect(offered(b, QIDI_BOX_EXTERNAL_SLOT)).toEqual(['cut', 'edit'])
-  })
-
   describe('with a Box connected', () => {
     const withBox = (detected: boolean, hub: number | null, options: Parameters<typeof box>[0] = {}) =>
       box({
@@ -316,30 +410,49 @@ describe('the external spool with no Box', () => {
 
     it('unloads filament at the toolhead while the Box hub is clear, whatever QIDI last loaded', () => {
       expect(offered(withBox(true, 1), QIDI_BOX_EXTERNAL_SLOT)).toContain('unload')
-      expect(boxCommands.unload(withBox(true, 1), QIDI_BOX_EXTERNAL_SLOT)).toBe('UNLOAD_FILAMENT_CONTROL SLOT=16')
+      expect(boxCommands.unload(withBox(true, 1), QIDI_BOX_EXTERNAL_SLOT)).toBe('UNLOAD_FILAMENT_CONTROL SLOT=16 COLD=1')
     })
 
     it('leaves filament through the Box hub, an unknown hub, or an empty toolhead to the Box’s slots', () => {
       expect(offered(withBox(true, 0), QIDI_BOX_EXTERNAL_SLOT)).not.toContain('unload')
       expect(offered(withBox(true, null), QIDI_BOX_EXTERNAL_SLOT)).not.toContain('unload')
       expect(offered(withBox(false, 1), QIDI_BOX_EXTERNAL_SLOT)).not.toContain('unload')
-      expect(offered(withBox(false, 1), QIDI_BOX_EXTERNAL_SLOT)).not.toContain('load')
+    })
+
+    it('loads into an empty toolhead while the Box hub is clear, whatever QIDI last loaded, with Use QIDI Box on or off', () => {
+      // QIDI runs its external-spool load for slot 16 into an empty toolhead whatever last_load_slot says.
+      for (const enable_box of [1, 0]) {
+        const b = withBox(false, 1, { variables: { enable_box } })
+        expect(offered(b, QIDI_BOX_EXTERNAL_SLOT)).toContain('load')
+        expect(boxCommands.load(b, QIDI_BOX_EXTERNAL_SLOT)).toBe('LOAD_FILAMENT_CONTROL SLOT=16')
+        expect(shownButtons(b, slotByIndex(b, QIDI_BOX_EXTERNAL_SLOT)!)).toEqual({ load: true, unload: false, eject: false, cut: false })
+      }
+    })
+
+    it('hides the Load with filament at the toolhead, through the hub, or an unknown hub', () => {
+      for (const [detected, hub] of [[true, 1], [false, 0], [false, null]] as const) {
+        const b = withBox(detected, hub)
+        expect(offered(b, QIDI_BOX_EXTERNAL_SLOT)).not.toContain('load')
+        expect(shownButtons(b, slotByIndex(b, QIDI_BOX_EXTERNAL_SLOT)!).load).toBe(false)
+      }
+      expect(shownButtons(withBox(true, 1), slotByIndex(withBox(true, 1), QIDI_BOX_EXTERNAL_SLOT)!).unload).toBe(true)
     })
 
     it.each<[string, Parameters<typeof box>[0]]>([
       ['a print is running', { status: { print_stats: { state: 'printing' } } }],
       ['a print is paused', { status: { print_stats: { state: 'paused' } } }],
       ['a flow is running', { status: { multi_color_controller: { task: { current_queue: ['BOX_LOAD'], current_step: 'BOX_LOAD', is_paused: false } } } }],
-    ])('doesn’t unload it while %s', (_, options) => {
+    ])('doesn’t unload or load it while %s', (_, options) => {
       expect(offered(withBox(true, 1, options), QIDI_BOX_EXTERNAL_SLOT)).not.toContain('unload')
+      expect(offered(withBox(false, 1, options), QIDI_BOX_EXTERNAL_SLOT)).not.toContain('load')
     })
   })
 
-  it('sends QIDI’s controller commands for slot 16, and never unloads it cold', () => {
+  it('sends QIDI’s controller commands for slot 16, and unloads it cold like a Box slot', () => {
     const b = noBox(true)
     expect(boxCommands.load(b, QIDI_BOX_EXTERNAL_SLOT)).toBe('LOAD_FILAMENT_CONTROL SLOT=16')
-    expect(boxCommands.unload(b, QIDI_BOX_EXTERNAL_SLOT)).toBe('UNLOAD_FILAMENT_CONTROL SLOT=16')
-    expect(boxCommands.unload(box({ commands: VALVE_OIL_COMMANDS }), SLOT_2B)).toBe('UNLOAD_FILAMENT_CONTROL SLOT=5 COLD=1')
+    expect(boxCommands.unload(b, QIDI_BOX_EXTERNAL_SLOT)).toBe('UNLOAD_FILAMENT_CONTROL SLOT=16 COLD=1')
+    expect(boxCommands.unload(noBox(true, { commands: [] }), QIDI_BOX_EXTERNAL_SLOT)).toBe('UNLOAD_FILAMENT_CONTROL SLOT=16')
   })
 
   it('shows the external spool loaded exactly while the toolhead sensor detects filament', () => {
@@ -397,28 +510,59 @@ describe('boxHeaterMax', () => {
   })
 })
 
-describe('dryBlocker', () => {
-  // Drying turns every slot's motor, so it must never run with filament fed into the Box, or during a print.
-  it('allows drying a Box with no filament in any slot, whatever the other Box holds', () => {
-    const b = box({ status: inlets(SLOT_2A) })
-    expect(dryBlocker(b, 1)).toBeNull()
+describe('timed Box heat', () => {
+  const heat = (target: number, endTimes?: unknown[], commands = ['BOX_START_DRYING', 'BOX_STOP_DRYING'], objects = ['vo_box_heat']) =>
+    box({ commands, objects, status: { 'heater_generic heater_box1': { temperature: 40, target }, 'heater_generic heater_box2': { temperature: 30, target: 0 }, ...(endTimes ? { vo_box_heat: { end_times: endTimes } } : {}) } })
+
+  it('reads each Box’s end from vo_box_heat, Box 1 first, and none where it reports none', () => {
+    const b = heat(50, [1_000_000.5, null])
+    expect(b.climates.map((c) => c.endsAt)).toEqual([1_000_000.5, null])
+    expect(heat(50, [1_000_000]).climates[1].endsAt).toBeNull()
+    expect(heat(50).climates.map((c) => c.endsAt)).toEqual([null, null])
   })
 
-  it('refuses a Box with filament at a slot’s inlet sensor, naming every such slot', () => {
-    const b = box({ status: inlets(SLOT_2A, SLOT_2B) })
-    const why = dryBlocker(b, 2)
-    expect(why).toMatch(/2A/)
-    expect(why).toMatch(/2B/)
+  it('offers a time only with Valve Oil’s timed heat and QIDI’s drying command', () => {
+    expect(heat(0).canTimeHeat).toBe(true)
+    expect(heat(0, undefined, ['BOX_START_DRYING'], []).canTimeHeat).toBe(false)
+    expect(heat(0, undefined, [], ['vo_box_heat']).canTimeHeat).toBe(false)
   })
 
-  it('refuses a Box with a slot loaded to the toolhead, but not the other Box', () => {
-    const b = box({ variables: { slot_sync: 'slot5' }, status: inlets(SLOT_2B) })
-    expect(dryBlocker(b, 2)).toMatch(/2B/)
-    expect(dryBlocker(b, 1)).toBeNull()
+  it('counts down to the whole minute from the printer’s end', () => {
+    const [c] = heat(50, [1_000_000 + 8 * 3600]).climates
+    expect(heatLeft(c, 1_000_000)).toBe(8 * 3600)
+    expect(heatLeft(c, 1_000_001)).toBe(8 * 3600)
+    expect(heatLeft(c, 1_000_061)).toBe(8 * 3600 - 60)
+    expect(heatLeft(c, 1_000_000 + 8 * 3600 - 1)).toBe(60)
   })
 
-  it.each(['printing', 'paused'])('refuses while a print is %s', (state) => {
-    const b = box({ status: { print_stats: { state } } })
-    expect(dryBlocker(b, 1)).not.toBeNull()
+  it('shows no time past the end, and none without a timer or a target', () => {
+    expect(heatLeft(heat(50, [1_000_000]).climates[0], 1_000_100)).toBe(0)
+    expect(heatLeft(heat(50).climates[0], 1_000_000)).toBeNull()
+    expect(heatLeft(heat(0, [1_000_500]).climates[0], 1_000_000)).toBeNull()
+    expect(heatLeft(undefined, 1_000_000)).toBeNull()
+  })
+
+  it('reads the slot turning its spool', () => {
+    expect(box({ status: { vo_box_spool_roll: { rolling: '1D' } } }).spoolRoll).toEqual({ rolling: '1D' })
+    expect(box({ status: { vo_box_spool_roll: { rolling: null } } }).spoolRoll).toEqual({ rolling: null })
+    expect(box().spoolRoll).toBeNull()
+  })
+})
+
+describe('Use QIDI Box on the Box card', () => {
+  it('is shown with a Box attached and switched while the printer is idle', () => {
+    expect(boxSwitch(box(), true)).toEqual({ shown: true, locked: false })
+    expect(boxSwitch(box({ variables: { box_count: 0 } }), true).shown).toBe(false)
+  })
+
+  it('shows the setting but is fixed while a print runs or is paused, or Klipper is not ready', () => {
+    for (const state of ['printing', 'paused']) expect(boxSwitch(box({ status: { print_stats: { state } } }), true)).toEqual({ shown: true, locked: true })
+    for (const state of ['complete', 'cancelled', 'error']) expect(boxSwitch(box({ status: { print_stats: { state } } }), true).locked).toBe(false)
+    expect(boxSwitch(box({ klippy: 'startup' }), false).locked).toBe(true)
+  })
+
+  it('saves enable_box for every later print', () => {
+    expect(boxCommands.setting('enable_box', false, box())).toBe('SAVE_VARIABLE VARIABLE=enable_box VALUE=0')
+    expect(boxCommands.setting('enable_box', true, box())).toBe('SAVE_VARIABLE VARIABLE=enable_box VALUE=1')
   })
 })

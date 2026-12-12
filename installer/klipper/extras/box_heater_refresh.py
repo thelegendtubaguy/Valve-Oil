@@ -1,15 +1,17 @@
 # QIDI Box heater refresh for Valve Oil.
 #
-# Klipper resends a heater's unchanged output only every 3.75 s, against the
-# 5 s limit after which the heater's MCU shuts down. A QIDI Box heater reads its
-# AHT20 sensor from Klipper's main loop, so while that loop is busy (at print
-# start and end it stalls for over two seconds) the heater gets no updates at
-# all. A Box heater holding a steady output, such as full power while heating,
-# can then run out its 5 s and the Box disconnects.
+# A heater's MCU turns it off and shuts down when it gets no new output within
+# the heater's limit: 5 s in QIDI's Klipper, 3 s in Valve Oil's (upstream's
+# MAX_HEAT_TIME), with an unchanged output resent every three quarters of it.
+# A QIDI Box heater reads its AHT20 sensor from Klipper's main loop, so while
+# that loop is busy (at print start and end it stalls for over two seconds) the
+# heater gets no updates at all. A Box heater holding a steady output, such as
+# full power while heating, can then run out its limit and shut the Box down.
 #
-# This module makes each Box heater resend an unchanged output every second, so
-# it survives stalls of about three seconds. Other heaters, and every heater
-# limit and safety check, are unchanged.
+# This module gives each Box heater QIDI's 5 s limit on either Klipper and makes
+# it resend an unchanged output every second, so it survives stalls of about
+# three seconds. Other heaters, and every other heater limit and safety check,
+# are unchanged.
 #
 # It also stops polling a Box heater's AHT20 once Klipper has shut down. A Box
 # running the shutdown-fix firmware stays connected in its shutdown state and
@@ -28,6 +30,8 @@ import logging
 import re
 
 REFRESH_TIME = 1.0
+# QIDI's MAX_HEAT_TIME, the limit the Box heaters ship with.
+BOX_HEAT_TIME = 5.0
 BOX_HEATER_NAME = re.compile(r"^heater_box\d+$")
 CYCLE_TIME_VARIABLE = "vo_box_heater_pwm_cycle_time"
 # Faster switching only adds work for the Box MCU, which also runs the Box's
@@ -41,9 +45,28 @@ class BoxHeaterRefresh:
     def __init__(self, config):
         self.printer = config.get_printer()
         self.printer.register_event_handler("klippy:mcu_identify",
+                                            self._set_heat_time)
+        self.printer.register_event_handler("klippy:mcu_identify",
                                             self._set_cycle_time)
         self.printer.register_event_handler("klippy:connect", self._connect)
         self.printer.register_event_handler("klippy:ready", self._guard_sensors)
+
+    def _set_heat_time(self):
+        # Runs before Klippy sends the MCUs their configuration, which carries
+        # each heater's limit.
+        pheaters = self.printer.lookup_object("heaters", None)
+        for name, heater in sorted(getattr(pheaters, "heaters", {}).items()):
+            if not BOX_HEATER_NAME.match(name):
+                continue
+            mcu_pwm = getattr(heater, "mcu_pwm", None)
+            if not callable(getattr(mcu_pwm, "setup_max_duration", None)):
+                logging.warning("vo_box_heater_refresh: %s has an unexpected"
+                                " heater layout; heater limit left unchanged",
+                                name)
+                continue
+            mcu_pwm.setup_max_duration(BOX_HEAT_TIME)
+            logging.info("vo_box_heater_refresh: %s has a %g s heater limit",
+                         name, BOX_HEAT_TIME)
 
     def _cycle_time(self):
         variables = getattr(self.printer.lookup_object("save_variables", None),

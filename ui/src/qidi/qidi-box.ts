@@ -177,14 +177,54 @@ const toNumber = (value: unknown): number | null => {
 
 const toText = (value: unknown): string | null => typeof value === 'string' && value.trim() !== '' ? value.trim() : null
 
-// Firmware 01.01.07.01 publishes every slot's resolved filament as box_extras.boxes[].filament_info[];
-// these arrays arrive whole in status updates.
-const resolvedFilament = (printer: Record<string, any>, index: number) => {
+// The fields of a slot's resolved filament.
+const FILAMENT_INFO_FIELDS = [
+  'index', 'filament_id', 'info_from_rfid', 'read_rfid_state', 'vendor_str', 'filament_str', 'filament_type',
+  'color_rgb_str', 'filament_per', 'min_temp', 'max_temp', 'box_min_temp', 'box_max_temp'
+]
+
+// Each status of multi_color_controller.box with the slots' filaments read from it, so they're read once per update.
+const flatFilaments = new WeakMap<object, Map<number, Record<string, any> | undefined>>()
+
+const flatFilament = (flat: Record<string, any>, number: number, slot: number) => {
+  const key = (position: number, field: string) => `box${number}_filament_info_${position}_${field}`
+  const position = [0, 1, 2, 3].find(p => flat[key(p, 'index')] === slot) ?? (key(slot, 'index') in flat ? slot : undefined)
+
+  if (position === undefined) return undefined
+
+  const info: Record<string, any> = {}
+
+  for (const field of FILAMENT_INFO_FIELDS) {
+    if (key(position, field) in flat) info[field] = flat[key(position, field)]
+  }
+
+  return info
+}
+
+// Firmware 01.01.07.01 publishes every slot's resolved filament as box_extras.boxes[].filament_info[], a list
+// resent whole whenever a Box's humidity or temperature moves. multi_color_controller.box carries the same values
+// flattened (boxes[1].filament_info[2].filament_id as box1_filament_info_2_filament_id) and sends only the keys
+// that change, so Valve Oil UI subscribes box_extras without boxes when the controller is there.
+export const qidiBoxSlotFilament = (printer: Record<string, any>, index: number): Record<string, any> | undefined => {
   if (index === QIDI_BOX_EXTERNAL_SLOT) {
     return printer.multi_color_controller?.extra?.filament_info
   }
 
-  const infos = printer.box_extras?.boxes?.[Math.floor(index / 4)]?.filament_info
+  const number = Math.floor(index / 4)
+  const flat = printer.multi_color_controller?.box
+
+  if (flat && typeof flat === 'object') {
+    let slots = flatFilaments.get(flat)
+
+    if (!slots) flatFilaments.set(flat, (slots = new Map()))
+    if (!slots.has(index)) slots.set(index, flatFilament(flat, number, index % 4))
+
+    const info = slots.get(index)
+
+    if (info) return info
+  }
+
+  const infos = printer.box_extras?.boxes?.[number]?.filament_info
 
   if (Array.isArray(infos)) {
     return infos.find(info => info?.index === index % 4) ?? infos[index % 4]
@@ -217,7 +257,7 @@ export const qidiBoxSlots = (printer: Record<string, any>, list: QidiFilamentLis
   const indexes = [...Array.from({ length: boxCount * 4 }, (_, index) => index), QIDI_BOX_EXTERNAL_SLOT]
 
   return indexes.map(index => {
-    const info = resolvedFilament(printer, index) ?? legacyFilament(variables, list, index)
+    const info = qidiBoxSlotFilament(printer, index) ?? legacyFilament(variables, list, index)
     const stepper = printer[`box_stepper slot${index}`]
 
     return {

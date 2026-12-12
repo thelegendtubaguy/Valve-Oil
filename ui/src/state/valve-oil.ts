@@ -3,7 +3,9 @@
 // keep saying an update is running while Moonraker and Klipper are down for it.
 //
 // The service is asked once when the page opens and whenever Moonraker or Klipper goes away, then polled while the
-// Updates screen is open or an update is running.
+// Updates screen is open (every 10 s), while Settings → Klipper or Touchscreen is open (every 30 s, and when a print
+// starts or ends, which is what most often allows or blocks a switch), or while an update is running (every 2 s).
+// Settings' Valve Oil row and About read it once when they open.
 //
 // While an update runs, a service that doesn't answer is taken to be restarting for it. Klipper's vo_printer_warnings
 // reads the same run record as the service and says while a run is going, so once Klipper has been ready for a while
@@ -13,6 +15,7 @@ import { getRenamedItem } from '../lib/storage'
 import { errorText, saveBlob, saveLocal } from '../lib/browser'
 import { client, printer, type PrinterState } from './printer'
 import {
+  parseVoCheckNowAnswer,
   parseVoKlipperAnswer,
   parseVoStatus,
   parseVoStatusJob,
@@ -26,6 +29,7 @@ import {
   voSupportBundle,
   VO_STATUS_RECONNECT_PATIENCE_MS,
   type VoKlipperTree,
+  type VoScreenApp,
   type VoStatus,
   type VoStatusBlocker,
   type VoStatusView,
@@ -56,6 +60,11 @@ export type ValveOilState = {
   updateNowError: string
   /** Why the printer refused Update now, when it said. */
   updateNowBlockedBy: VoStatusBlocker[]
+  /** Check now was asked for and hasn't been answered yet. */
+  checkNowPending: boolean
+  checkNowError: string
+  /** Why the printer refused Check now, when it said. */
+  checkNowBlockedBy: VoStatusBlocker[]
   dismissed: string[]
   supportPending: boolean
   supportError: string
@@ -66,6 +75,11 @@ export type ValveOilState = {
   klipperError: string
   /** Why the printer refused the switch, when it said. */
   klipperBlockedBy: VoStatusBlocker[]
+  /** The touchscreen app a switch is being asked for, until the printer answers. */
+  screenRequest: VoScreenApp | null
+  screenError: string
+  /** Why the printer refused the touchscreen switch, when it said. */
+  screenBlockedBy: VoStatusBlocker[]
 }
 
 // The same keys as the Fluidd fork's section: both are served from the printer's one origin, so a result closed in
@@ -125,6 +139,9 @@ export const valveOil = createStore<ValveOilState>({
   updateNowPending: false,
   updateNowError: '',
   updateNowBlockedBy: [],
+  checkNowPending: false,
+  checkNowError: '',
+  checkNowBlockedBy: [],
   dismissed: loadDismissed(),
   supportPending: false,
   supportBundleName: '',
@@ -132,6 +149,9 @@ export const valveOil = createStore<ValveOilState>({
   klipperRequest: null,
   klipperError: '',
   klipperBlockedBy: [],
+  screenRequest: null,
+  screenError: '',
+  screenBlockedBy: [],
 })
 
 const patch = (changes: Partial<ValveOilState>) => valveOil.set((s) => ({ ...s, ...changes }))
@@ -150,14 +170,62 @@ async function request(path: string, method: 'GET' | 'POST' = 'GET', signal?: Ab
 export const statusRequest = request
 
 // ---- polling ----
-let watchers = 0
+/** How often Settings → Klipper and Touchscreen ask while nothing runs. */
+export const SWITCH_POLL_MS = 30_000
+/** An answer this recent serves a screen that reads the status once when it opens. */
+export const READ_ONCE_FRESH_MS = 10_000
+
+/** Screens that keep the status polled: the Updates screen, and Settings' switch screens. */
+const watchers = { live: 0, switches: 0 }
 let timer: ReturnType<typeof setTimeout> | undefined
 let abortController: AbortController | null = null
+/** When the service last answered with a status this page understood. */
+let answeredAt = -Infinity
 
 const updating = (s: ValveOilState) => s.expectUpdate || s.status?.busy === true
 
 function wanted() {
-  return !document.hidden && (watchers > 0 || updating(valveOil.get()))
+  return !document.hidden && (watchers.live + watchers.switches > 0 || updating(valveOil.get()))
+}
+
+/** How long until the next poll: the Updates screen's pace, or the switch screens' slower one while nothing runs. */
+function interval(s: ValveOilState) {
+  const base = voStatusPollInterval(s.status, s.reconnectingSince != null)
+  return watchers.live > 0 || updating(s) || s.reconnectingSince != null || s.status?.check.running ? base : Math.max(base, SWITCH_POLL_MS)
+}
+
+// Whole answers, for what else reads the same body: the printer's clock (state/printer-clock.ts).
+const bodyListeners = new Set<(body: unknown) => void>()
+/** Calls `fn` with each status body the service answers. */
+export function onStatusBody(fn: (body: unknown) => void) {
+  bodyListeners.add(fn)
+  return () => void bodyListeners.delete(fn)
+}
+
+/** Whether a status read is on its way, whose answer brings what else reads the same body. */
+export const statusReading = () => abortController != null
+
+/** The last status the service answered, when it answered within `maxAgeMs`. */
+export function recentStatus(maxAgeMs: number): VoStatus | null {
+  return Date.now() - answeredAt <= maxAgeMs ? valveOil.get().status : null
+}
+
+/**
+ * Reads a status body: the parsed status, kept as the same object while the body is the one already shown, so
+ * screens showing it don't render again for an answer that changed nothing.
+ */
+let lastBody = ''
+let lastStatus: VoStatus | null = null
+function readBody(body: unknown): VoStatus | null {
+  const status = parseVoStatus(body)
+  if (!status) return null
+  answeredAt = Date.now()
+  for (const fn of bodyListeners) fn(body)
+  const text = JSON.stringify(body)
+  if (text === lastBody && lastStatus && valveOil.get().status === lastStatus) return lastStatus
+  lastBody = text
+  lastStatus = status
+  return status
 }
 
 function stop() {
@@ -171,11 +239,12 @@ function schedule() {
   clearTimeout(timer)
   timer = undefined
   if (!wanted()) return
-  const s = valveOil.get()
-  timer = setTimeout(poll, voStatusPollInterval(s.status, s.reconnectingSince != null))
+  timer = setTimeout(poll, interval(valveOil.get()))
 }
 
 function applyStatus(status: VoStatus) {
+  const s = valveOil.get()
+  if (s.status === status && s.fresh && !s.unavailable && !s.failures && s.reconnectingSince == null && s.expectUpdate === status.busy) return
   patch({ status, fresh: true, unavailable: false, failures: 0, reconnectingSince: null, expectUpdate: status.busy })
   saveUpdating(status.busy)
 }
@@ -183,11 +252,18 @@ function applyStatus(status: VoStatus) {
 /** Since when Klipper has been ready and saying no update is running; null while it can't say or says one is. */
 let klipperQuietSince: number | null = null
 
+// Whether the warnings list says an update runs, worked out once per list Klipper sends.
+let seenWarnings: unknown = undefined
+let seenRunning: boolean | null = null
 function klipperSeesUpdate(s: PrinterState): boolean | null {
   if (s.conn !== 'open' || s.klippy !== 'ready') return null
   const warnings = (s.status.vo_printer_warnings as { warnings?: unknown } | undefined)?.warnings
-  // QIDI's Klipper, and a Klipper without Valve Oil's macros, can't say.
-  return Array.isArray(warnings) ? valveOilWarningIds(warnings).includes(UPDATE_RUNNING_WARNING) : null
+  if (warnings !== seenWarnings) {
+    seenWarnings = warnings
+    // QIDI's Klipper, and a Klipper without Valve Oil's macros, can't say.
+    seenRunning = Array.isArray(warnings) ? valveOilWarningIds(warnings).includes(UPDATE_RUNNING_WARNING) : null
+  }
+  return seenRunning
 }
 
 function onPollFailed() {
@@ -211,8 +287,9 @@ export async function poll() {
   const controller = new AbortController()
   abortController = controller
   try {
-    const status = parseVoStatus(await request('/status', 'GET', controller.signal))
+    const body = await request('/status', 'GET', controller.signal)
     if (controller.signal.aborted) return
+    const status = readBody(body)
     // A body this page doesn't understand, such as a newer schema, means the status isn't available.
     if (status) applyStatus(status)
     else patch({ status: null, unavailable: true, reconnectingSince: null })
@@ -235,12 +312,19 @@ export function startValveOilStatus() {
   // The warnings reach the page at once, so when Valve Oil's warnings change, the status is asked for again, and the
   // Updates screen agrees with the banner that led there.
   let voWarnings: unknown = undefined
+  // A print starting or ending is what most often allows or blocks a Klipper or touchscreen switch.
+  let printState = printer.get().status.print_stats?.state
   if (klipperSeesUpdate(printer.get()) === false) klipperQuietSince = Date.now()
   printer.subscribe(() => {
     const s = printer.get()
     const now = s.conn === 'open' && s.klippy === 'ready'
     if (ready && !now && !timer && !abortController) poll()
     ready = now
+    const state = s.status.print_stats?.state
+    if (state !== printState) {
+      printState = state
+      if (watchers.switches > 0 && !abortController && !document.hidden) poll()
+    }
     klipperQuietSince = klipperSeesUpdate(s) === false ? (klipperQuietSince ?? Date.now()) : null
     const w = (s.status.vo_printer_warnings as { warnings?: unknown } | undefined)?.warnings
     if (w !== voWarnings) {
@@ -257,33 +341,47 @@ function valveOilWarningIds(warnings: unknown): string[] {
   return warnings.map((w) => (w && typeof w === 'object' ? String((w as { id?: unknown }).id ?? '') : '')).filter((id) => id.startsWith('valve_oil_'))
 }
 
-/** Keeps the status polled while the calling screen is shown. */
-export function watchValveOil() {
-  watchers++
-  if (watchers === 1) {
+/**
+ * Keeps the status polled while the calling screen is shown: every 10 s for the Updates screen (`live`), every 30 s
+ * and when a print starts or ends for Settings → Klipper and Touchscreen (`switches`).
+ */
+export function watchValveOil(pace: 'live' | 'switches' = 'live') {
+  const first = watchers.live + watchers.switches === 0
+  watchers[pace]++
+  if (first) {
     // What the page already has may be from when it loaded; the screen says it's checking until this answer arrives.
     patch({ fresh: false })
-    poll()
-  }
+    // A read already on its way answers this screen too, and schedules the next at this screen's pace.
+    if (!abortController) poll()
+  } else if (pace === 'live' && watchers.live === 1 && !abortController) schedule()
   return () => {
-    watchers--
+    watchers[pace]--
     if (!wanted()) stop()
   }
+}
+
+/** Reads the status once for a screen that shows what changes only with an update: unless an answer is recent. */
+export function readValveOilOnce() {
+  if (abortController || Date.now() - answeredAt < READ_ONCE_FRESH_MS) return
+  poll()
 }
 
 // ---- actions ----
 /** Posts to api/auto-update, with `busy` set while it's saving and a failure kept in `error`. */
 async function postAutoUpdate(body: Record<string, unknown>, busy: Partial<ValveOilState>, done: Partial<ValveOilState>, error: 'autoUpdateError' | 'experimentalError' | 'windowError') {
   patch({ ...busy, [error]: '' })
+  let answered = false
   try {
-    const status = parseVoStatus(await request('/auto-update', 'POST', undefined, body))
-    if (status) applyStatus(status)
+    // The answer is the whole status, so it isn't asked for again.
+    const status = readBody(await request('/auto-update', 'POST', undefined, body))
+    if (status) (applyStatus(status), (answered = true))
   } catch (e) {
     patch({ [error]: errorText(e) })
   } finally {
     patch(done)
   }
-  poll()
+  if (answered) schedule()
+  else poll()
 }
 
 export async function setAutoUpdate(enabled: boolean) {
@@ -327,6 +425,35 @@ export async function updateNow() {
   poll()
 }
 
+/**
+ * Runs the update check now. The printer only checks and shows what's waiting, whether or not automatic updates are on;
+ * the status says while it runs and holds what it found once it has.
+ */
+export async function checkNow() {
+  if (checkNowDisabled(valveOil.get())) return
+  patch({ checkNowPending: true, checkNowError: '', checkNowBlockedBy: [] })
+  try {
+    const checkNow = parseVoCheckNowAnswer(await request('/check-now', 'POST'))
+    const status = valveOil.get().status
+    if (checkNow && status) patch({ status: { ...status, check: { ...status.check, running: checkNow.last?.state === 'running' }, check_now: checkNow } })
+  } catch (e) {
+    patch({
+      checkNowError: errorText(e),
+      checkNowBlockedBy: e instanceof VoStatusRequestError && e.status === 409 ? e.blockedBy : [],
+    })
+  } finally {
+    patch({ checkNowPending: false })
+  }
+  poll()
+}
+
+export const clearCheckNowError = () => patch({ checkNowError: '', checkNowBlockedBy: [] })
+
+export const checkNowDisabled = (s: ValveOilState) => {
+  const view = s.status ? viewOf(s.status) : null
+  return view?.checkNow == null || !view.checkNow.allowed || view.updating || s.checkNowPending || reconnecting(s)
+}
+
 export function dismissUpdate(id: string) {
   const s = valveOil.get()
   if (s.dismissed.includes(id)) return
@@ -354,7 +481,7 @@ async function saveSupportBundle(base: string) {
  */
 export function openSupportIssue() {
   const s = valveOil.get()
-  const url = s.status ? voStatusView(s.status).supportIssueUrl : null
+  const url = s.status ? viewOf(s.status).supportIssueUrl : null
   if (url) window.open(url, '_blank', 'noopener,noreferrer')
 }
 
@@ -389,6 +516,35 @@ export async function switchKlipper(use: VoKlipperTree) {
 
 export const clearKlipperError = () => patch({ klipperError: '', klipperBlockedBy: [] })
 
+/**
+ * Puts the chosen app on the touchscreen. The printer starts the installer's switch as a job, which stops the app that
+ * runs, records the choice, and starts the chosen one; the status says while it runs and how it ended.
+ */
+export async function switchScreen(use: VoScreenApp) {
+  if (screenSwitchDisabled(valveOil.get())) return
+  patch({ screenRequest: use, screenError: '', screenBlockedBy: [] })
+  try {
+    const job = parseVoStatusJob(await request('/screen', 'POST', undefined, { use }))
+    const status = valveOil.get().status
+    if (job && status) patch({ status: { ...status, job } })
+  } catch (e) {
+    patch({
+      screenError: errorText(e),
+      screenBlockedBy: e instanceof VoStatusRequestError && e.status === 409 ? e.blockedBy : [],
+    })
+  } finally {
+    patch({ screenRequest: null })
+  }
+  poll()
+}
+
+export const clearScreenError = () => patch({ screenError: '', screenBlockedBy: [] })
+
+/** A touchscreen switch is running. */
+export const screenSwitching = (s: ValveOilState) => s.status?.job?.kind === 'screen' && s.status.job.state === 'running'
+
+export const screenSwitchDisabled = (s: ValveOilState) => s.status?.screen == null || s.screenRequest != null || screenSwitching(s) || reconnecting(s)
+
 export const klipperSwitchDisabled = (s: ValveOilState) => s.status?.klipper == null || s.klipperRequest != null || reconnecting(s)
 
 export const clearSupportError = () => patch({ supportError: '' })
@@ -401,7 +557,7 @@ export const reconnecting = (s: ValveOilState) => s.reconnectingSince != null
 export const autoUpdateDisabled = (s: ValveOilState) => s.status?.auto_update.enabled == null || s.autoUpdateRequest != null || s.experimentalRequest != null || s.windowPending || reconnecting(s)
 
 export const updateNowDisabled = (s: ValveOilState) => {
-  const view = s.status ? voStatusView(s.status) : null
+  const view = s.status ? viewOf(s.status) : null
   return view == null || !view.updateNow.offered || !view.updateNow.allowed || s.updateNowPending || s.experimentalRequest != null || reconnecting(s)
 }
 
@@ -415,9 +571,17 @@ export function useValveOil(): ValveOilState {
   return useStore(valveOil, (s) => s)
 }
 
+// The view of a status, worked out once per status object.
+const views = new WeakMap<VoStatus, VoStatusView>()
+function viewOf(status: VoStatus): VoStatusView {
+  let view = views.get(status)
+  if (!view) views.set(status, (view = voStatusView(status)))
+  return view
+}
+
 export function useValveOilView(): VoStatusView | null {
   const status = useStore(valveOil, (s) => s.status)
-  return status ? voStatusView(status) : null
+  return status ? viewOf(status) : null
 }
 
 /** The update to show: a running one always, a finished one until it's closed, and a success for a day at most. */
@@ -442,7 +606,7 @@ const LIVE_UPDATE_STATE_TIMEOUT_MS = 5_000
 export async function readLiveUpdateState(): Promise<LiveUpdateState> {
   if (updateRunningNow()) return 'running'
   try {
-    const status = parseVoStatus(await request('/status', 'GET', AbortSignal.timeout(LIVE_UPDATE_STATE_TIMEOUT_MS)))
+    const status = readBody(await request('/status', 'GET', AbortSignal.timeout(LIVE_UPDATE_STATE_TIMEOUT_MS)))
     // A poll or live Klipper warning may have observed the update while this request was in flight. Never let an
     // older idle response overwrite that newer safety state or authorize the action that requested this check.
     if (updateRunningNow()) return 'running'

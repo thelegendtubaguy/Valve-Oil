@@ -46,6 +46,7 @@ ALLOWED_EXTERNAL_COMMANDS = {
     "M400",
     "PAUSE",
     "PRINT_END",
+    "SET_GCODE_VARIABLE",
     "SET_PRINT_MAIN_STATUS",
     "SET_PRINT_STATS_INFO",
     "TIMELAPSE_TAKE_FRAME",
@@ -108,7 +109,7 @@ def build_dynamic_prefixes(macros: set[str]) -> set[str]:
 
 
 # Each printer's slicer packs live in a subfolder of each pack folder named for the printer.
-PRINTERS = ("max4", "plus5", "smart5")
+PRINTERS = ("max4", "plus5", "smart5", "q2")
 
 
 def iter_slicer_files(repo_root: Path = REPO_ROOT, printer: str | None = None) -> list[Path]:

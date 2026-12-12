@@ -215,7 +215,7 @@ def fetch(paths, target, *, reporter, environ=None, urlopen=mirror_urlopen) -> P
     final = copy_from_drive(paths, target, environ=environ, reporter=reporter)
     if final is not None:
         return final
-    reporter.line(f"Downloading QIDI firmware {target.version} from {target.url}")
+    reporter.line(f"Downloading QIDI firmware {target.soc_version} from {target.url}")
     return download(paths, target, reporter=reporter, urlopen=urlopen)
 
 
@@ -245,11 +245,11 @@ def copy_from_drive(paths, target, *, environ, reporter) -> Path | None:
             f"couldn't be copied ({exc.strerror or type(exc).__name__})"
     if problem is not None:
         if problem == _MISSING:
-            reporter.line(f"QIDI firmware {target.version}'s package isn't on the USB drive ({where}); downloading it "
-                          "from this project's mirror instead.")
+            reporter.line(f"QIDI firmware {target.soc_version}'s package isn't on the USB drive ({where}); downloading "
+                          "it from this project's mirror instead.")
         else:
-            reporter.line(f"The USB drive's copy of QIDI firmware {target.version} ({where}) {problem}; downloading it "
-                          "from this project's mirror instead.")
+            reporter.line(f"The USB drive's copy of QIDI firmware {target.soc_version} ({where}) {problem}; "
+                          "downloading it from this project's mirror instead.")
         _debug(reporter, "firmware_package_drive_copy", result="fallback", source=str(source), reason=problem)
         return None
     final = cache / target.archive
@@ -272,7 +272,7 @@ def _copy(source: Path, part: Path, target, *, reporter) -> str | None:
         info = os.fstat(handle.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_size != target.size:
             return _MISMATCH
-        reporter.line(f"Copying QIDI firmware {target.version} ({target.size // 2 ** 20} MiB) from the USB drive")
+        reporter.line(f"Copying QIDI firmware {target.soc_version} ({target.size // 2 ** 20} MiB) from the USB drive")
         digest = hashlib.sha256()
         copied = 0
         with part.open("wb") as out:

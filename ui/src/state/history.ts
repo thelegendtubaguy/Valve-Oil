@@ -1,9 +1,10 @@
 // Print history, job queue, and timelapse state for the History screen, kept current from Moonraker's notifications
 // (notify_history_changed, notify_job_queue_changed, notify_timelapse_event) as Fluidd's history, jobQueue, and
 // timelapse stores are.
-import { useEffect, useState } from 'react'
-import { client, printer, useConnected, useFilesRev, usePrinter } from './printer'
-import { callShared } from './files'
+import { useEffect, useMemo } from 'react'
+import { afterKlipperAnswers, client, printer, usePrinter } from './printer'
+import { Read, useRead } from './file-cache'
+import { rootList, type HistoryJob } from './files'
 import { createStore, useStore } from '../lib/store'
 import { toast } from '../components/toast'
 import { t } from '../i18n'
@@ -18,7 +19,59 @@ export function useComponent(name: string): boolean | null {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// History
+// Recent print history for Home and the file browser (last outcomes, "printed N times"): the newest jobs, read once
+// and kept current from notify_history_changed, which carries the job, so a print starting or ending sends nothing.
+
+/** How many of the newest jobs Home and the file browser read. */
+export const RECENT_JOBS = 500
+
+const recent = new Read<HistoryJob[]>(async () => {
+  await afterKlipperAnswers()
+  const r = await client.call<{ jobs: HistoryJob[] }>('server.history.list', { limit: RECENT_JOBS, order: 'desc' })
+  return r.jobs
+})
+
+/** The kept recent history, for tests. */
+export const recentHistory = recent
+
+/** The newest `limit` jobs (up to RECENT_JOBS) while `enabled`: null until read, empty when the read fails. */
+export function useHistory(limit = 200, enabled = true): HistoryJob[] | null {
+  const s = useRead(recent, enabled)
+  return useMemo(() => (s.value ? s.value.slice(0, limit) : s.error ? [] : null), [s.value, s.error, limit])
+}
+
+/** The newest `limit` jobs: the kept ones when current, else read. */
+export async function recentJobs(limit: number): Promise<HistoryJob[]> {
+  const s = recent.get()
+  if (s.value && !s.stale && limit <= RECENT_JOBS) return s.value.slice(0, limit)
+  try {
+    return (await client.call<{ jobs: HistoryJob[] }>('server.history.list', { limit, order: 'desc' })).jobs
+  } catch {
+    return []
+  }
+}
+
+const byStart = (a: { start_time: number }, b: { start_time: number }) => b.start_time - a.start_time
+
+/**
+ * A job added or updated, newest first. Moonraker's notification has no `exists`: a job already listed keeps its own,
+ * and a new one is for a file being printed, which exists.
+ */
+export function withJob<T extends { job_id: string; start_time: number; exists?: boolean }>(jobs: T[], job: T): T[] {
+  const i = jobs.findIndex((j) => j.job_id === job.job_id)
+  if (i >= 0) return jobs.map((j, k) => (k === i ? { ...job, exists: job.exists ?? j.exists } : j))
+  return [{ ...job, exists: job.exists ?? true }, ...jobs].sort(byStart)
+}
+
+/** History changed without a notification (a job's status set by hand), so it's read again. */
+export function historyChanged() {
+  recent.invalidate()
+  historyStale = true
+  if (feeds > 0) reloadHistory()
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// History screen
 
 type HistoryState = { jobs: Job[]; loaded: boolean; allLoaded: boolean; loading: boolean; totals: Totals | null }
 export const history = createStore<HistoryState>({ jobs: [], loaded: false, allLoaded: false, loading: false, totals: null })
@@ -27,10 +80,15 @@ export function useHistoryState<S>(selector: (s: HistoryState) => S): S {
   return useStore(history, selector)
 }
 
-const byStart = (a: Job, b: Job) => b.start_time - a.start_time
-
-/** Loads the newest `limit` jobs; 0 loads every job, as Fluidd's Load all does. */
+/** Loads the newest `limit` jobs; 0 loads every job, as Fluidd's Load all does. Taken from the recent jobs when they
+ * hold that many and are current. */
 export async function loadHistory(limit = HISTORY_LOAD) {
+  const kept = recent.get()
+  if (limit > 0 && limit <= RECENT_JOBS && kept.value && !kept.stale) {
+    const jobs = (kept.value.slice(0, limit) as unknown as Job[]).sort(byStart)
+    history.set((s) => ({ ...s, jobs, loaded: true, loading: false, allLoaded: jobs.length < limit }))
+    return
+  }
   history.set((s) => ({ ...s, loading: true }))
   try {
     const r = await client.call<{ count: number; jobs: Job[] }>('server.history.list', { limit, order: 'desc' })
@@ -52,16 +110,13 @@ export async function loadTotals() {
 }
 
 function upsertJob(job: Job) {
-  history.set((s) => {
-    const i = s.jobs.findIndex((j) => j.job_id === job.job_id)
-    const jobs = i >= 0 ? s.jobs.map((j, k) => (k === i ? job : j)) : [job, ...s.jobs].sort(byStart)
-    return { ...s, jobs }
-  })
+  history.set((s) => ({ ...s, jobs: withJob(s.jobs, job) }))
 }
 
 function dropJobs(ids: string[]) {
   const gone = new Set(ids)
   history.set((s) => ({ ...s, jobs: s.jobs.filter((j) => !gone.has(j.job_id)) }))
+  recent.patch((jobs) => jobs.filter((j) => !gone.has(j.job_id)))
 }
 
 export async function deleteJob(uid: string) {
@@ -72,6 +127,7 @@ export async function deleteJob(uid: string) {
 export async function deleteAllJobs() {
   await client.call<{ deleted_jobs: string[] }>('server.history.delete_job', { all: true })
   history.set((s) => ({ ...s, jobs: [], allLoaded: true }))
+  recent.patch(() => [])
 }
 
 /** Moonraker zeroes the totals; its reply carries only the previous ones. */
@@ -155,73 +211,92 @@ function onTimelapseEvent(e: TimelapseEvent) {
   }
 }
 
-/** The timelapse folder, re-read when Moonraker reports file changes. */
+/** The timelapse folder, kept current from Moonraker's file changes. */
 export function useTimelapseFiles(): TimelapseFile[] | null {
-  const rev = useFilesRev('timelapse')
-  const ready = useConnected()
-  const [files, setFiles] = useState<TimelapseFile[] | null>(null)
-  useEffect(() => {
-    if (!ready) return
-    let live = true
-    callShared<TimelapseFile[]>('server.files.list', { root: 'timelapse' }, rev)
-      .then((f) => live && setFiles(f.filter((x) => !x.path.startsWith('.') && !x.path.includes('/.'))))
-      .catch(() => live && setFiles([]))
-    return () => {
-      live = false
-    }
-  }, [rev, ready])
-  return files
+  const s = useRead(rootList('timelapse'))
+  const list = s.value ?? (s.error ? [] : null)
+  return useMemo(() => list && (list as TimelapseFile[]).filter((x) => !x.path.startsWith('.') && !x.path.includes('/.')), [list])
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Wiring: subscribed once, on first use, and reloaded whenever Moonraker reconnects.
+// Wiring. Notifications are taken from the start; what only the History screen shows (its jobs, totals, the queue,
+// timelapse settings) is read when it opens, and again on reconnect only while it's open or when it next opens.
 
-let started = false
+let feeds = 0
+let historyStale = true
+let totalsStale = true
+let queueStale = true
+let timelapseStale = true
+
 function components() {
   return printer.get().server?.components ?? []
 }
+
+function reloadHistory() {
+  if (!components().includes('history') || !historyStale) return
+  historyStale = false
+  const s = history.get()
+  loadHistory(s.allLoaded && s.loaded ? 0 : Math.max(HISTORY_LOAD, s.jobs.length)).catch(() => (historyStale = true))
+}
+
 function reload() {
+  if (printer.get().conn !== 'open' || !printer.get().server) return
   const c = components()
-  if (c.includes('history')) {
-    const s = history.get()
-    loadHistory(s.allLoaded && s.loaded ? 0 : Math.max(HISTORY_LOAD, s.jobs.length)).catch(() => {})
+  reloadHistory()
+  if (c.includes('history') && totalsStale) {
+    totalsStale = false
     loadTotals()
   }
-  if (c.includes('job_queue')) loadQueue().catch(() => {})
-  if (c.includes('timelapse')) loadTimelapse().catch(() => {})
-}
-
-export function startHistory() {
-  if (started) return
-  started = true
-  client.on('notify_history_changed', (p) => {
-    const e = p[0] as { action: 'added' | 'finished'; job?: Job } | undefined
-    if (e?.job) upsertJob(e.job)
-    else if (history.get().loaded) loadHistory(Math.max(HISTORY_LOAD, history.get().jobs.length)).catch(() => {})
-    loadTotals()
-  })
-  client.on('notify_job_queue_changed', (p) => {
-    const e = p[0] as { queue_state?: QueueState; updated_queue?: QueuedJob[] | null } | undefined
-    if (!e) return
-    queue.set((s) => ({ ...s, loaded: true, state: e.queue_state ?? s.state, jobs: e.updated_queue ?? s.jobs }))
-  })
-  client.on('notify_timelapse_event', (p) => onTimelapseEvent(p[0] as TimelapseEvent))
-  // server.info arrives after the socket opens; load once per connection, when it names the components. (It's
-  // queried again every couple of seconds while Klipper is down, which needs no reload.)
-  let loadedThisConnection = false
-  const check = () => {
-    const s = printer.get()
-    if (s.conn !== 'open') loadedThisConnection = false
-    else if (s.server && !loadedThisConnection) {
-      loadedThisConnection = true
-      reload()
-    }
+  if (c.includes('job_queue') && queueStale) {
+    queueStale = false
+    loadQueue().catch(() => (queueStale = true))
   }
-  printer.subscribe(check)
-  check()
+  if (c.includes('timelapse') && timelapseStale) {
+    timelapseStale = false
+    loadTimelapse().catch(() => (timelapseStale = true))
+  }
 }
 
-/** Starts the History screen's subscriptions. */
+client.on('notify_history_changed', (p) => {
+  const e = p[0] as { action?: string; job?: Job } | undefined
+  const job = e?.job
+  if (job && (e.action === 'added' || e.action === 'finished')) {
+    recent.patch((jobs) => withJob(jobs, job as unknown as HistoryJob))
+    if (history.get().loaded) upsertJob(job)
+  } else if (job && e.action === 'deleted') dropJobs([job.job_id])
+  else {
+    recent.invalidate()
+    historyStale = true
+  }
+  totalsStale = true
+  if (feeds > 0) reload()
+})
+client.on('notify_job_queue_changed', (p) => {
+  const e = p[0] as { queue_state?: QueueState; updated_queue?: QueuedJob[] | null } | undefined
+  if (!e) return
+  queue.set((s) => ({ ...s, loaded: s.loaded || e.updated_queue != null, state: e.queue_state ?? s.state, jobs: e.updated_queue ?? s.jobs }))
+})
+client.on('notify_timelapse_event', (p) => onTimelapseEvent(p[0] as TimelapseEvent))
+// Changes can be missed while disconnected. server.info arrives after the socket opens, naming the components.
+let wasOpen = false
+printer.subscribe(() => {
+  const s = printer.get()
+  if (s.conn !== 'open') {
+    if (wasOpen) historyStale = totalsStale = queueStale = timelapseStale = true
+    wasOpen = false
+    return
+  }
+  wasOpen = true
+  if (feeds > 0 && s.server) reload()
+})
+
+/** Starts the History screen's reads, for as long as it's open. */
 export function useHistoryFeed() {
-  useEffect(startHistory, [])
+  useEffect(() => {
+    feeds++
+    reload()
+    return () => {
+      feeds--
+    }
+  }, [])
 }

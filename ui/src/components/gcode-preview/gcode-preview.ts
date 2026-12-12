@@ -23,7 +23,7 @@ export const rangeBucket = (value: number, range: Readonly<MinMax> | null | unde
   return Math.min(lastRangeBucket, Math.max(0, bucket))
 }
 
-const groupPrefixes = {
+export const groupPrefixes = {
   tool: 'T',
   role: 'R',
   speed: 'S',
@@ -55,7 +55,7 @@ export const binarySearch = (length: number, comp: (index: number) => number): n
 
 // Float32 round-trips to values like 123.44999694824219; rounding to microns
 // keeps the emitted path data short with no visible difference at preview scale
-const formatCoordinate = (value: number): number => {
+export const formatCoordinate = (value: number): number => {
   return decimalRound(value, 3)
 }
 
@@ -99,7 +99,7 @@ const arcToSVGPath = (
     `M${x},${y}`
 }
 
-const moveToSVGPath = (moves: MoveStore, index: number, fromX: number, fromY: number): string => {
+export const moveToSVGPath = (moves: MoveStore, index: number, fromX: number, fromY: number): string => {
   const toX = moves.x[index]
   const toY = moves.y[index]
   const flags = moves.flags[index]

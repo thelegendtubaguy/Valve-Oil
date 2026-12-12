@@ -1,12 +1,25 @@
 #!/usr/bin/env python3
-"""Offline checks for the Valve Oil QIDI Box firmware (shutdown fix and RFID commands) and the Box transfer tool.
+"""Offline checks for the Valve Oil QIDI Box firmware (shutdown fix, RFID commands, reader wait, and auto-feed) and
+the Box transfer tool.
 
 Always: the patch applies only to the pinned stock image, changes only the
 manifest regions, the patched data dictionary served by `identify` (run in
-emulation) differs from stock only in its version and FM17550 commands, and
+emulation) differs from stock only in its version, FM17550 commands, and the
+two sdio commands whose bodies hold auto-feed code, and
 the fm17550_select and fm17550_transceive handlers run in emulation against
 modelled NTAG and MIFARE Classic tags (QIDI's reader routines stubbed at their
-entry points).
+entry points), and QIDI's tag read, its card poll, and those handlers run
+with QIDI's reader routines against FM17550 readers modelled at register
+level: unchanged while the reader answers; with a reader silent from any
+frame, every wait in a task loop pass ends 200 ms after the watchdog reload;
+and QIDI's tag read answers no tag with cleared data when its login or block
+read fails after a good read, where stock repeats the earlier tag's data.
+QIDI's auto-feed runs in emulation from both images (command handlers and the
+timer dispatch): a feed is unchanged with the slot motor idle; behind a step
+Klipper queued seconds ahead, stock piles up move slots and patched waits; a
+re-arm during a feed puts the slot's clock back; an abort of a feed whose
+steps are all queued disarms it; and a full move pool leaves interrupts as
+they were.
 
 --bootloader-backup: runs the transfer tool against the captured bootloader's
 own code (USB stack, delays, PLL setup, and the final jump or reset stubbed;
@@ -17,6 +30,13 @@ resident bootloader.
 --ram-dump: runs the application's shutdown handlers from a configured Box's
 RAM (read with debug_read): stock must re-enter shutdown(), patched must reach
 the shutdown report with the original reason.
+
+--carried-image: QIDI's Box image a printer's package carries in place of the
+stock image (the Q2's 02.03.01.13), which the manifest lists as carried: its
+hash and size match the entry, its data dictionary's version is the entry's
+`reports`, its config and pin and bus enumerations equal the stock image's,
+and every command and response it serves is in the stock image with the same
+format, so Klipper's host code that drives it can drive the Valve Oil build.
 
 Requires firmware/check-requirements.txt. No binaries are shipped; pass your own.
 """
@@ -30,8 +50,10 @@ import zlib
 from pathlib import Path
 
 from capstone import CS_ARCH_ARM, CS_MODE_THUMB, Cs
-from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_HOOK_MEM_WRITE, UC_MODE_MCLASS, UC_MODE_THUMB, Uc, UcError
-from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_SP
+from unicorn import (UC_ARCH_ARM, UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MODE_MCLASS, UC_MODE_THUMB, Uc,
+                     UcError)
+from unicorn.arm_const import (UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_PRIMASK, UC_ARM_REG_R0, UC_ARM_REG_R1,
+                               UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_R10, UC_ARM_REG_SP)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import flash_box_firmware as tool  # noqa: E402
@@ -134,11 +156,70 @@ def check_image(stock: bytes, manifest: dict) -> bytes:
         del expected_dictionary["commands"][name]
     for name in RFID_RESPONSES_REMOVED:
         del expected_dictionary["responses"][name]
+    for name in SDIO_COMMANDS_REMOVED:
+        del expected_dictionary["commands"][name]
     expected_dictionary["commands"].update(RFID_COMMANDS)
     expected_dictionary["responses"].update(RFID_RESPONSES)
-    require(patched_dictionary == expected_dictionary, "patched dictionary differs beyond the version and FM17550 commands")
+    require(patched_dictionary == expected_dictionary,
+            "patched dictionary differs beyond the version, FM17550 commands, and sdio commands")
     print("image: patch, changed regions, instructions, and identify dictionary OK")
     return patched
+
+
+# ---- carried image -------------------------------------------------------------
+
+def image_dictionary(image: bytes) -> dict:
+    """The data dictionary compressed in a Klipper image, found by its zlib stream rather than by an address."""
+    for offset in range(len(image) - 2):
+        if image[offset] != 0x78 or image[offset + 1] not in (0x01, 0x5E, 0x9C, 0xDA):
+            continue
+        try:
+            text = zlib.decompressobj().decompress(image[offset:])
+            dictionary = json.loads(text)
+        except (zlib.error, ValueError):
+            continue
+        if isinstance(dictionary, dict) and {"commands", "responses", "config", "version"} <= set(dictionary):
+            return dictionary
+    raise CheckFailed("no data dictionary in the image")
+
+
+ENUMERATIONS = ("pin", "spi_bus", "i2c_bus", "sdio_bus")
+
+
+def compare_carried(carried: dict, stock: dict, reports: str) -> None:
+    """A carried image's dictionary against the stock image's: what Klipper's host code may send it, the stock image
+    serves the same way."""
+    require(carried["version"] == reports, f"carried image reports {carried['version']}, not {reports}")
+    require(carried["config"] == stock["config"], "carried image's build constants differ from the stock image's")
+    for name in ENUMERATIONS:
+        require(carried.get("enumerations", {}).get(name) == stock.get("enumerations", {}).get(name),
+                f"carried image's {name} enumeration differs from the stock image's")
+    for section in ("commands", "responses"):
+        missing = sorted(set(carried[section]) - set(stock[section]))
+        require(not missing, f"stock image lacks the carried image's {section}: {', '.join(missing)}")
+
+
+def check_carried(carried_image: bytes, stock: bytes, manifest: dict) -> None:
+    entries = manifest["box"].get("carried", ())
+    entry = next((entry for entry in entries if entry["sha256"] == tool.digest(carried_image)), None)
+    require(entry is not None and len(carried_image) == entry["size"], "image is not a carried image of the manifest")
+    require(tool.image_identity(carried_image, manifest) == "carried", "carried image is not admitted as carried")
+    carried, stock_dictionary = image_dictionary(carried_image), image_dictionary(stock)
+    compare_carried(carried, stock_dictionary, entry["reports"])
+    # The comparison fails on a dictionary that differs: another pin, another build constant, a command the stock
+    # image serves another way, or another reported version.
+    changes = (lambda d: d["enumerations"]["pin"].update(PZ9=999), lambda d: d["config"].update(CLOCK_FREQ=1),
+               lambda d: d["commands"].update({"get_uptime oid=%c": 0}), lambda d: d.update(version="02.03.01.21"))
+    for change in changes:
+        altered = json.loads(json.dumps(carried))
+        change(altered)
+        try:
+            compare_carried(altered, stock_dictionary, entry["reports"])
+        except CheckFailed:
+            continue
+        raise CheckFailed("the carried image comparison accepted a dictionary that differs")
+    print(f"carried: {entry['version']} ({entry['reports']}) serves a subset of the stock image's dictionary with its "
+          "build constants and pins OK")
 
 
 # ---- RFID handler emulation ------------------------------------------------
@@ -148,6 +229,7 @@ RFID_RESPONSES = {"fm17550_select_return oid=%c status=%c data=%*s": -24,
                   "fm17550_transceive_return oid=%c status=%c data=%*s": -22}
 RFID_COMMANDS_REMOVED = ("fm17550_write_card_cb oid=%c", "fm17550_read_fifo_cb oid=%c",
                          "fm17550_read_regs_cb oid=%c", "fm17550_init_cb oid=%c")
+SDIO_COMMANDS_REMOVED = ("sdio_set_speed oid=%c speed=%u", "sdio_read_data_buffer oid=%c offset=%u len=%c")
 RFID_RESPONSES_REMOVED = ("fm17550_write_card_return oid=%c status=%c", "fm17550_read_fifo_return oid=%c data=%*s",
                           "fm17550_read_regs_return oid=%c data=%*s", "fm17550_init_return oid=%c")
 COMMAND_TABLE, FM17550_TYPE = 0x0801121C, 0x08009755
@@ -354,6 +436,568 @@ class Reader:
 
 
 SELECT_HANDLER, TRANSCEIVE_HANDLER = 0x0800B228, 0x08009990
+
+
+# QIDI's reader code (tag read, card poll, select cascade, authentication, block read, halt) and Valve Oil's
+# handlers, run unstubbed against FM17550 chips modelled at register level, with DWT->CYCCNT advancing on every SPI
+# transfer.
+CLOCK_FREQ = 84_000_000
+READER_WAIT_LIMIT = 16_800_000  # 200 ms after the watchdog reload, in DWT->CYCCNT at 84 MHz
+WATCHDOG_MIN = CLOCK_FREQ * 4096 * 4 // 47_000  # IWDG PR=0, RLR=0xfff at the LSI's fastest, about 349 ms
+PERIODIC_WAKE = CLOCK_FREQ // 10  # Klipper's periodic timer wakes the task loop every 100 ms
+CYCCNT, CYCLES_PER_TRANSFER = 0xE0001004, 2_000  # a register access is two 1-byte SPI transfers
+TAG_LATENCY = CLOCK_FREQ // 2000  # a tag answers 0.5 ms after its frame went out
+KICK_STAMP = 0x200003AC  # the watchdog reload's cycle count, padding before the u64 at 0x200003b0
+TASK_KICK, TASK_KICK_END = 0x0800880C, 0x0800881A  # IWDG->KR = 0xaaaa; ldr.w r2, [sl, #4]
+READER_WAIT_SITES = (0x08008814, 0x0800AA58)  # the reload's cycle count read; the reader wait's ComIrqReg load
+READ_CARD, SELECT_TAG = 0x0800B0D0, 0x0800AEB8  # fm17550_read_card_cb; the select cascade the card poll runs
+READ_CARD_ENCODER = 0x080102D0
+
+
+def crc_a(data: bytes) -> bytes:
+    crc = 0x6363
+    for byte in data:
+        byte ^= crc & 0xFF
+        byte = (byte ^ (byte << 4)) & 0xFF
+        crc = ((crc >> 8) ^ (byte << 8) ^ (byte << 3) ^ (byte >> 4)) & 0xFFFF
+    return bytes([crc & 0xFF, crc >> 8])
+
+
+class Fm17550:
+    """An FM17550 at register level with a Tag in its field: CommandReg Transceive (sent on StartSend after
+    LoAlert) and MFAuthent, the FIFO, ComIrqReg, ErrorReg, Status2Reg's Crypto1 bit, CRC on frames, and the timer
+    QIDI's timeout setup programs (TAuto), which raises TimerIRq when no tag answers. From frame SILENT_FROM on
+    (counted from 0), the reader raises no interrupt bit again, as a reader that stops answering."""
+
+    def __init__(self, tag=None, silent_from=None):
+        self.tag, self.silent_from = tag, silent_from
+        self.regs = {0x14: 0x80}
+        self.fifo, self.pending, self.frames, self.writes = bytearray(), None, 0, []
+        self.irq, self.command, self.event = 0, 0, None
+
+    @property
+    def silent(self):
+        return self.silent_from is not None and self.frames >= self.silent_from
+
+    def _timer(self):
+        regs = self.regs
+        prescaler = (regs.get(0x2A, 0) & 0x0F) << 8 | regs.get(0x2B, 0)
+        reload = regs.get(0x2C, 0) << 8 | regs.get(0x2D, 0)
+        return (2 * prescaler + 1) * (reload + 1) * CLOCK_FREQ // 13_560_000
+
+    def _send(self, clock, frame):
+        silent, self.frames = self.silent, self.frames + 1
+        if silent:
+            self.event = None
+            return
+        reply = self._answer(frame)
+        if reply is None:
+            self.event = (clock + self._timer(), 0x01, b"")
+        else:
+            self.event = (clock + TAG_LATENCY, 0x10 if self.command == 0x0E else 0x70, reply)
+
+    def _answer(self, frame):
+        """The tag's reply as the FIFO receives it, or None when it doesn't answer."""
+        tag, regs = self.tag, self.regs
+        if self.command == 0x0E:
+            ok = (tag is not None and tag.kind == "classic" and tag.state == "active" and len(frame) == 12
+                  and frame[0] in (0x60, 0x61) and frame[2:8] == b"\xff" * 6 and frame[8:12] == tag.uid)
+            regs[0x08] = regs.get(0x08, 0) & ~0x08 | (0x08 if ok else 0)
+            return b"" if ok else None
+        if tag is None:
+            return None
+        crc_out, crc_in = regs.get(0x12, 0) & 0x80, regs.get(0x13, 0) & 0x80
+        if regs.get(0x0D, 0) & 7 == 7:
+            if frame == b"\x52" or (frame == b"\x26" and tag.state == "idle"):
+                tag.state = "ready"
+                return bytes([0x44 if tag.kind == "ntag" else 0x04, 0x00])
+            return None
+        level = (frame[0] - 0x93) // 2 if frame[0] in (0x93, 0x95, 0x97) else None
+        if level is not None and frame[1:] == b"\x20" and not crc_out:
+            found = tag.cascade(level) if tag.state == "ready" else None
+            return found[0] if found else None
+        if level is not None and len(frame) == 7 and frame[1] == 0x70 and crc_out:
+            found = tag.cascade(level) if tag.state == "ready" else None
+            if not found or frame[2:] != found[0]:
+                return None
+            if not found[1] & 0x04:
+                tag.state = "active"
+            sak = bytes([found[1]])
+            return sak if crc_in else sak + crc_a(sak)
+        if tag.state != "active":
+            return None
+        if frame == b"\x50\x00":
+            tag.state = "halt"
+            return None
+        if len(frame) == 2 and frame[0] == 0x30 and (tag.kind == "ntag" or regs.get(0x08, 0) & 0x08):
+            size = 4 if tag.kind == "ntag" else 16
+            data = bytes(tag.memory[(frame[1] * size + i) % len(tag.memory)] for i in range(16))
+            return data if crc_in else data + crc_a(data)
+        return None
+
+    def _irqs(self, clock):
+        if self.event and clock >= self.event[0]:
+            _, bits, reply = self.event
+            self.event = None
+            self.irq |= bits
+            self.fifo = bytearray(reply)
+            self.regs.update({0x06: 0, 0x0C: 0})
+        return self.irq
+
+    def read(self, reg, clock):
+        if reg == 0x04:
+            return self._irqs(clock)
+        if reg == 0x0A:
+            self._irqs(clock)
+            return len(self.fifo)
+        if reg == 0x09:
+            return self.fifo.pop(0) if self.fifo else 0
+        return self.regs.get(reg, 0)
+
+    def write(self, reg, value, clock, more=b""):
+        if reg == 0x09:
+            self.fifo += bytes([value]) + more
+        elif reg == 0x04:  # ComIrqReg: bit 7 set, else clear, the bits written
+            self.irq = self.irq | value & 0x7F if value & 0x80 else self.irq & ~value
+        elif reg == 0x0A:
+            if value & 0x80:
+                self.fifo.clear()
+        else:
+            self.regs[reg] = value
+            if reg == 0x01:
+                self.command = value & 0x0F
+                if self.command == 0x0E:
+                    self._send(clock, bytes(self.fifo))
+                    self.fifo.clear()
+                elif self.command == 0x0C and not self.silent:
+                    self.irq |= 0x04  # LoAlert: the FIFO is below its water level
+            elif reg == 0x0D and value & 0x80 and self.command == 0x0C:
+                self.regs[0x0D] = value & 0x7F
+                frame = bytes(self.fifo)
+                self.fifo.clear()
+                self._send(clock, frame)
+
+
+class ReaderBox:
+    """A Box image with one Fm17550 per reader oid (0, 1, ...). Calls run in task context from a watchdog reload
+    at kick(); elapsed() is the time since it."""
+
+    def __init__(self, image: bytes, chips, start=0):
+        self.chips, self.clock, self.sent, self.limit = chips, start, [], None
+        self.uc = uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
+        uc.mem_map(0x08000000, 0x40000)
+        uc.mem_write(BASE, image)
+        uc.mem_map(0x20000000, 0x10000)
+        uc.mem_map(0x40000000, 0x10000)
+        uc.mem_map(0xE0000000, 0x100000)
+        self.objects = [READER + 0x100 * i for i in range(len(chips))]
+        self.by_spi = {}
+        uc.mem_write(OID_COUNT, bytes([len(chips)]))
+        uc.mem_write(OID_TABLE, struct.pack("<I", FAKE_TABLE))
+        for oid, (obj, chip) in enumerate(zip(self.objects, chips)):
+            uc.mem_write(FAKE_TABLE + 8 * oid, struct.pack("<II", FM17550_TYPE, obj))
+            uc.mem_write(obj + 0x10, struct.pack("<I", SPI + 0x20 * oid))
+            self.by_spi[SPI + 0x20 * oid] = chip
+        uc.hook_add(UC_HOOK_CODE, self._spi, begin=SPI_TRANSFER, end=SPI_TRANSFER + 1)
+        uc.hook_add(UC_HOOK_CODE, self._sendf, begin=SENDF, end=SENDF + 1)
+        uc.hook_add(UC_HOOK_CODE, self._stop, begin=RETURN, end=RETURN + 1)
+        self._tick(0)
+        self.kick()
+
+    def _tick(self, cycles):
+        self.clock += cycles
+        self.uc.mem_write(CYCCNT, struct.pack("<I", self.clock & 0xFFFFFFFF))
+
+    def kick(self, before=0):
+        """The task loop's watchdog reload, BEFORE cycles ago, as the patched loop records it."""
+        self.kicked = self.clock - before
+        self.uc.mem_write(KICK_STAMP, struct.pack("<I", self.kicked & 0xFFFFFFFF))
+
+    def elapsed(self):
+        return self.clock - self.kicked
+
+    def _spi(self, uc, address, size, user):
+        spi, receive, length, buffer = (uc.reg_read(r) for r in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2,
+                                                                    UC_ARM_REG_R3))
+        chip, data = self.by_spi[spi], bytes(uc.mem_read(buffer, length))
+        self._tick(CYCLES_PER_TRANSFER // 2 * length)
+        if receive:
+            require(length == 1, "register read with more than one byte")
+            value = chip.read(chip.pending, self.clock) if chip.pending is not None else 0
+            chip.pending = (data[0] >> 1) & 0x3F if data[0] & 0x80 else None
+            uc.mem_write(buffer, bytes([value]))
+        else:
+            chip.writes.append(data)
+            chip.pending = None
+            chip.write(data[0] >> 1, data[1], self.clock, data[2:])
+        uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+        if self.clock > self.limit:
+            uc.emu_stop()
+
+    def _sendf(self, uc, address, size, user):
+        encoder, oid, status, count = (uc.reg_read(r) for r in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2,
+                                                                  UC_ARM_REG_R3))
+        pointer, = struct.unpack("<I", uc.mem_read(uc.reg_read(UC_ARM_REG_SP), 4))
+        self.sent.append((encoder, oid, status, bytes(uc.mem_read(pointer, count))))
+        uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+
+    def _stop(self, uc, address, size, user):
+        uc.emu_stop()
+
+    def _call(self, function, registers):
+        """True once FUNCTION returned; False while it still waits when the watchdog would reset the Box."""
+        uc = self.uc
+        for register, value in registers + [(UC_ARM_REG_SP, 0x2000E000), (UC_ARM_REG_LR, RETURN | 1)]:
+            uc.reg_write(register, value)
+        self.limit = self.kicked + WATCHDOG_MIN
+        uc.emu_start(function | 1, RETURN, count=20_000_000)
+        return uc.reg_read(UC_ARM_REG_PC) & ~1 == RETURN
+
+    def command(self, handler, args, payload=b""):
+        self.uc.mem_write(FRAME, payload)
+        self.uc.mem_write(ARGS, struct.pack("<III", *(list(args) + [0, 0, 0])[:3]))
+        return self._call(handler, [(UC_ARM_REG_R0, ARGS)])
+
+    def read_card(self, oid=0):
+        return self.command(READ_CARD, [oid])
+
+    def card_poll(self, oid=0):
+        """The task loop's card poll for one reader: QIDI's select cascade into the reader object."""
+        obj = self.objects[oid]
+        return self._call(SELECT_TAG, [(UC_ARM_REG_R0, obj), (UC_ARM_REG_R1, obj + 0xC2), (UC_ARM_REG_R2, obj + 0xC4),
+                                       (UC_ARM_REG_R3, obj + 0xD3)])
+
+    def select(self, oid=0):
+        return self.command(SELECT_HANDLER, [oid])
+
+    def transceive(self, command, timeout, frame, oid=0):
+        payload = bytes([command, timeout]) + frame
+        return self.command(TRANSCEIVE_HANDLER, [oid, len(payload), FRAME], payload)
+
+
+# Every reader command, the card poll, and Valve Oil's tag read as box_rfid.py sends it: (name, in QIDI's image,
+# tag kind, steps).
+READER_PATHS = (
+    ("fm17550_read_card_cb, MIFARE Classic", True, "classic", lambda box: [box.read_card()]),
+    ("fm17550_read_card_cb, NTAG", True, "ntag", lambda box: [box.read_card()]),
+    ("fm17550_read_card_cb, no tag", True, None, lambda box: [box.read_card()]),
+    ("card poll", True, "classic", lambda box: [box.card_poll()]),
+    ("fm17550_select and Classic READ", False, "classic",
+     lambda box: [box.select(), box.transceive(0x0E, 2, b"\x60\x04" + b"\xff" * 6 + bytes.fromhex("c0ffee42")),
+                  box.transceive(0x0C, 3, b"\x30\x04")]),
+    ("fm17550_select and NTAG READ", False, "ntag", lambda box: [box.select(), box.transceive(0x0C, 3, b"\x30\x04")]),
+)
+
+
+def run_path(image, kind, steps, silent_from=None, start=0, before=0):
+    box = ReaderBox(image, [Fm17550(Tag(kind) if kind else None, silent_from)], start=start)
+    box.kick(before)
+    done = all(step for step in steps(box))
+    return box, done
+
+
+def check_reader_wait(stock: bytes, patched: bytes) -> None:
+    # The task loop records each watchdog reload's cycle count; stock reloads the same way.
+    require(not any(0x200003AB <= struct.unpack_from("<I", stock, offset)[0] < 0x200003B0
+                    for offset in range(0, len(stock) - 3, 2)), "stock code refers to the reload's record")
+    for image, recorded in ((stock, False), (patched, True)):
+        uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
+        uc.mem_map(0x08000000, 0x40000)
+        uc.mem_write(BASE, image)
+        uc.mem_map(0x20000000, 0x10000)
+        uc.mem_map(0x40003000, 0x1000)
+        uc.mem_map(0xE0000000, 0x100000)
+        uc.mem_write(CYCCNT, struct.pack("<I", 0x12345678))
+        uc.reg_write(UC_ARM_REG_R10, CYCCNT - 4)
+        uc.reg_write(UC_ARM_REG_SP, 0x2000E000)
+        uc.emu_start(TASK_KICK | 1, TASK_KICK_END)
+        stamp, = struct.unpack("<I", uc.mem_read(KICK_STAMP, 4))
+        require(uc.mem_read(0x40003000, 4) == struct.pack("<I", 0xAAAA) and uc.reg_read(UC_ARM_REG_R2) == 0x12345678
+                and (stamp == 0x12345678) == recorded, "task loop watchdog reload")
+    # The patched image without its wait limit: the two reader wait sites put back to stock (QIDI's tag read keeps
+    # its status fix, checked in check_read_card).
+    unbounded = bytearray(patched)
+    for site in READER_WAIT_SITES:
+        offset = site - BASE
+        require(patched[offset:offset + 4] != stock[offset:offset + 4], f"reader wait site {site:#x} not patched")
+        unbounded[offset:offset + 4] = stock[offset:offset + 4]
+    unbounded = bytes(unbounded)
+    # A reader that answers: the same frames and replies as without the limit, and for QIDI's own commands the same
+    # reader traffic as stock, also when the task loop pass starts 100 ms after the reload.
+    for name, qidi, kind, steps in READER_PATHS:
+        for before in (0, PERIODIC_WAKE):
+            runs = []
+            for image in (stock, unbounded, patched) if qidi else (unbounded, patched):
+                box, done = run_path(image, kind, steps, before=before)
+                runs.append((done, box.sent, box.chips[0].writes, box.clock, box.chips[0].frames))
+            require(runs[-2] == runs[-1] and runs[-1][0], f"{name}: patched differs with a reader that answers")
+            require(runs[0][0] and runs[0][2:] == runs[-1][2:], f"{name}: reader traffic differs from stock")
+            status = {"fm17550_read_card_cb, MIFARE Classic": 1, "fm17550_read_card_cb, NTAG": 0,
+                      "fm17550_read_card_cb, no tag": 0}.get(name)
+            require(status is None or runs[-1][1][-1][:3] == (READ_CARD_ENCODER, 0, status), f"{name}: status")
+            require(not name.startswith("fm17550_select") or [sent[2] for sent in runs[-1][1]] == [1] * len(runs[-1][1]),
+                    f"{name}: tag not read")
+    # A reader that stops answering at any frame: without the limit it still waits when the watchdog fires; patched
+    # returns within the budget, also across the cycle counter's wrap.
+    for name, qidi, kind, steps in READER_PATHS:
+        frames = run_path(patched, kind, steps)[0].chips[0].frames
+        for silent_from in range(frames + 1):
+            for start in (0, 0x100000000 - READER_WAIT_LIMIT // 2):
+                box, done = run_path(patched, kind, steps, silent_from, start)
+                require(done and box.elapsed() <= READER_WAIT_LIMIT + 2 * CLOCK_FREQ // 1000,
+                        f"{name}, reader silent from frame {silent_from}: {box.elapsed() / CLOCK_FREQ * 1000:.1f} ms")
+            if silent_from < frames:
+                for image in (stock, unbounded) if qidi else (unbounded,):
+                    require(not run_path(image, kind, steps, silent_from)[1], f"{name}: returned from a silent reader "
+                                                                              "without the limit")
+    # One task loop pass with both of a Box's readers silent: the card poll for each, QIDI's tag read, and Valve
+    # Oil's select and read, as the USB task dispatches them, end well before the watchdog.
+    box = ReaderBox(patched, [Fm17550(Tag("classic"), 3), Fm17550(Tag("ntag"), 0)])
+    box.kick(PERIODIC_WAKE)
+    done = (box.card_poll(0) and box.card_poll(1) and box.read_card(0) and box.read_card(1) and box.select(1)
+            and box.transceive(0x0C, 3, b"\x30\x04", oid=1))
+    require(done and box.elapsed() <= READER_WAIT_LIMIT + 5 * CLOCK_FREQ // 1000 < WATCHDOG_MIN,
+            f"silent readers: a task loop pass took {box.elapsed() / CLOCK_FREQ * 1000:.1f} ms")
+    print("rfid: reader commands unchanged while the reader answers; silent at any frame, every wait in a task loop "
+          "pass ends 200 ms after the watchdog reload OK")
+
+
+def check_read_card(stock: bytes, patched: bytes) -> None:
+    """QIDI's tag read answers status 1 only with block 4 as read; a failed login or read answers no tag."""
+    block = bytes(range(0x41, 0x51))
+
+    def classic():
+        tag = Tag("classic")
+        tag.memory[64:80] = block
+        return tag
+
+    def answer(box):
+        encoder, oid, status, data = box.sent[-1]
+        require(encoder == READ_CARD_ENCODER and oid == 0 and len(data) == 16, "tag read response shape")
+        return status, data
+
+    for image in (stock, patched):
+        box = ReaderBox(image, [Fm17550(classic())])
+        require(box.read_card() and answer(box) == (1, block), "MIFARE Classic tag read")
+    # After a good read: a tag that refuses QIDI's login (NTAG), or a reader silent from the login, the read, or
+    # the halt. Stock answers status 1 with the earlier tag's block; patched answers no tag with cleared data.
+    for name, later, stock_answer, patched_answer in (
+            ("refused login", lambda: Fm17550(Tag("ntag")), (1, block), (0, bytes(16))),
+            ("silent from the login", lambda: Fm17550(classic(), silent_from=9), None, (0, bytes(16))),
+            ("silent from the block read", lambda: Fm17550(classic(), silent_from=10), None, (0, bytes(16))),
+            ("silent from the halt", lambda: Fm17550(classic(), silent_from=11), None, (1, block))):
+        for image, expected in ((stock, stock_answer), (patched, patched_answer)):
+            box = ReaderBox(image, [Fm17550(classic())])
+            require(box.read_card(), "first tag read")
+            chip = later()  # a new tag in the field of the same reader, frames counted on from the first read
+            chip.frames, box.by_spi[SPI], box.chips = 6, chip, [chip]
+            box.kick()
+            done = box.read_card()
+            require((answer(box) if done else None) == expected,
+                    f"tag read, {name}: {answer(box) if done else 'no answer'}, expected {expected}")
+    print("rfid: QIDI's tag read answers no tag with cleared data when its login or block read fails OK")
+
+
+# ---- auto-feed emulation ----------------------------------------------------
+
+SENDF, SHUTDOWN, SYSTICK = 0x080083A4, 0x0800831C, 0x0800DAD0
+TIMER_LIST, FREE_LIST = 0x20000000, 0x20000238
+STEPPER_TYPE, PWM_TYPE = 0x0800A7BD, 0x0800D375
+OVERFLOW_ENCODER = 0x080102B0  # output("Move queue overflow")
+MCB_STATE_ENCODER = 0x080102F0  # MCB_STATE, sent as a feed starts
+FEED_HANDLERS = dict(
+    allocate_oids=0x08008334, finalize_config=0x08009690, config_stepper=0x0800A7BC, queue_step=0x0800B504,
+    reset_step_clock=0x0800A768, mcb_config=0x08009D94, mcb_config_stepper=0x08009B28, mcb_query=0x08009DC0,
+    mcb_auto_start=0x08009E58, mcb_auto_abort=0x0800A4C4, set_limit_a=0x08009B90, queue_pwm_out=0x0800D4EC)
+STEPPER, MCB = 0, 1  # oids
+# Feed speed and length in steps: five chunks of up to 128 steps, a fiftieth of a stock feed at a fiftieth of its
+# speed, so a feed takes as long with a fiftieth of the steps to emulate.
+FEED_V, FEED_LMAX = 470, 564
+
+
+def pin(port: str, number: int) -> int:
+    return (ord(port) - ord("A")) * 16 + number
+
+
+class FeedBox:
+    """A Box application image in emulation: its command handlers, called as the command dispatcher calls them, and
+    its timer dispatch (SysTick), driven by a modelled DWT->CYCCNT. Peripheral registers are plain memory. Set up as
+    QIDI's host sets up a slot stepper and auto-feed, with a host step HOLD seconds ahead when HOLD is given."""
+
+    def __init__(self, image: bytes, hold: float = 0):
+        self.uc = uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
+        uc.mem_map(0x08000000, 0x40000)
+        uc.mem_write(BASE, image)
+        uc.mem_map(0x20000000, 0x10000)
+        uc.mem_map(0x30000000, 0x1000)
+        for base, size in ((0x40000000, 0x80000), (0x50000000, 0x40000), (0xE0000000, 0x100000)):
+            uc.mem_map(base, size)
+        # .data and .bss as the reset handler sets them, then the heap start alloc_init sets.
+        uc.mem_write(0x20000000, image[0x080119AC - BASE:0x080119AC - BASE + 0x34])
+        uc.mem_write(0x20000038, struct.pack("<I", 0x200004C4) + bytes(0x200004C4 - 0x2000003C))
+        self.clock, self.sent, self.stopped = 1000, [], None
+        self._write_clock()
+        uc.hook_add(UC_HOOK_MEM_READ, self._read_clock, begin=CYCCNT, end=CYCCNT + 3)
+        uc.hook_add(UC_HOOK_CODE, self._code, begin=SENDF, end=SENDF + 1)
+        uc.hook_add(UC_HOOK_CODE, self._code, begin=SHUTDOWN, end=SHUTDOWN + 1)
+        uc.hook_add(UC_HOOK_CODE, self._code, begin=INVALID_OID, end=INVALID_OID + 1)
+        self.command("allocate_oids", 4)
+        self.command("config_stepper", STEPPER, pin("C", 14), pin("C", 13), 0, 168)
+        self.command("mcb_config", MCB)
+        self.command("finalize_config", 0x1234)
+        self.pool = self.free()
+        self.command("reset_step_clock", STEPPER, self.clock)
+        if hold:
+            self.command("queue_step", STEPPER, int(hold * CLOCK_FREQ), 1, 0)
+        self.arm()
+
+    def arm(self):
+        """As QIDI's box_autofeed.auto_start arms a slot with stock feed settings."""
+        self.command("mcb_config_stepper", MCB, STEPPER)
+        self.command("mcb_query", MCB, self.clock + 84000, 8400, 0, 0)
+        self.command("mcb_auto_start", MCB, FEED_V, 0, FEED_LMAX, 0, pin("C", 15), 1)
+
+    def _write_clock(self):
+        self.uc.mem_write(CYCCNT, struct.pack("<I", self.clock & 0xFFFFFFFF))
+
+    def _read_clock(self, uc, access, address, size, value, user):
+        self.clock += 1  # every read takes a tick, so busy-waits end
+        self._write_clock()
+
+    def _code(self, uc, address, size, user):
+        if address == SENDF:
+            self.sent.append((self.clock, uc.reg_read(UC_ARM_REG_R0)))
+            uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+        else:
+            self.stopped = "shutdown" if address == SHUTDOWN else "invalid oid"
+            uc.emu_stop()
+
+    def _run(self, function, r0):
+        uc = self.uc
+        uc.reg_write(UC_ARM_REG_SP, 0x30000700)
+        uc.reg_write(UC_ARM_REG_LR, RETURN | 1)
+        uc.reg_write(UC_ARM_REG_R0, r0)
+        uc.emu_start(function | 1, RETURN, count=2_000_000)
+        require(self.stopped is None, f"auto-feed emulation: {self.stopped}")
+        require(uc.reg_read(UC_ARM_REG_PC) & ~1 == RETURN, f"auto-feed emulation: {function:#x} did not return")
+
+    def command(self, name, *args):
+        self.uc.mem_write(0x30000800, struct.pack(f"<{len(args)}I", *[a & 0xFFFFFFFF for a in args]))
+        self._run(FEED_HANDLERS[name], 0x30000800)
+
+    def u32(self, address):
+        return struct.unpack("<I", self.uc.mem_read(address, 4))[0]
+
+    def chain(self, address, limit=100_000):
+        count, node = 0, self.u32(address)
+        while node and count < limit:
+            count, node = count + 1, self.u32(node)
+        return count
+
+    def free(self):
+        return self.chain(FREE_LIST)
+
+    def obj(self, oid):
+        return self.u32(self.u32(OID_TABLE) + 8 * oid + 4)
+
+    def state(self):
+        return self.uc.mem_read(self.obj(MCB) + 0x27, 1)[0]
+
+    def step_clock(self):
+        return self.u32(self.obj(STEPPER) + 0x18)
+
+    def queued(self):
+        return self.chain(self.obj(STEPPER) + 0x34)
+
+    def run(self, seconds, until=None):
+        """Run every timer due in the next SECONDS; returns the most moves queued for the slot stepper, or stops once
+        UNTIL()."""
+        end, most = self.clock + int(seconds * CLOCK_FREQ), 0
+        while True:
+            head = self.u32(TIMER_LIST)
+            due = (self.u32(head + 8) - (self.clock & 0xFFFFFFFF)) & 0xFFFFFFFF
+            due = 0 if due >= 0x80000000 else due
+            if self.clock + due >= end:
+                self.clock = end
+                self._write_clock()
+                return most
+            self.clock += due
+            self._write_clock()
+            self._run(SYSTICK, 0)
+            most = max(most, self.queued())
+            if until is not None and until():
+                return most
+
+
+def check_autofeed(stock: bytes, patched: bytes) -> None:
+    # With the slot motor idle, a feed is unchanged: the same messages at the same clocks, and the same step clock.
+    runs = []
+    for image in (stock, patched):
+        box = FeedBox(image)
+        box.command("set_limit_a", MCB, 1)
+        box.run(5)
+        box.command("set_limit_a", MCB, 0)
+        box.run(5)
+        runs.append((box.sent, box.step_clock(), box.free() == box.pool))
+    require(runs[0] == runs[1] and runs[1][2] and len(runs[1][0]) > 6,
+            "auto-feed with the slot motor idle differs from stock")
+    # Behind a host step HOLD seconds ahead, stock keeps starting feeds and piles up their chunks; patched waits.
+    for hold in (5, 10):
+        box = FeedBox(stock, hold)
+        box.command("set_limit_a", MCB, 1)
+        most = box.run(hold)
+        require(most > 3 * hold, f"stock auto-feed behind a {hold} s hold queued only {most} moves")
+        box = FeedBox(patched, hold)
+        box.command("set_limit_a", MCB, 1)
+        most = box.run(hold + 5)
+        feeds = sum(1 for _, encoder in box.sent if encoder == MCB_STATE_ENCODER)
+        box.command("set_limit_a", MCB, 0)
+        box.run(3)
+        require(most <= 5 and box.free() == box.pool and feeds >= 2,
+                f"auto-feed behind a {hold} s hold: {most} moves queued, {feeds} feeds")
+    # Arming again during a feed: stock leaves the slot's step clock where the feed had it; patched puts it back.
+    for image, restored in ((stock, False), (patched, True)):
+        box = FeedBox(image)
+        before = box.step_clock()
+        box.command("set_limit_a", MCB, 1)
+        box.run(5, until=lambda: box.state() == 2)
+        box.run(0.2)
+        box.command("set_limit_a", MCB, 0)
+        box.arm()
+        box.run(5)
+        require((box.step_clock() == before) == restored and box.queued() == 0,
+                f"auto-feed armed again during a feed: step clock {box.step_clock()}, was {before}")
+    # An abort once a feed's steps are all queued (state 3): stock stays armed; patched stops the feed and disarms.
+    for image, after in ((stock, 1), (patched, 0)):
+        box = FeedBox(image)
+        before = box.step_clock()
+        box.command("set_limit_a", MCB, 1)
+        box.run(5, until=lambda: box.state() == 3)
+        require(box.state() == 3, "auto-feed never reached state 3")
+        box.command("set_limit_a", MCB, 0)
+        box.command("mcb_auto_abort", MCB)
+        box.run(1)
+        require((box.state(), box.step_clock(), box.queued()) == (after, before, 0),
+                f"auto-feed aborted in state 3: state {box.state()}, step clock {box.step_clock()}")
+    # A full move pool: both images report the overflow; stock leaves interrupts masked, patched as they were.
+    for image, mask in ((stock, 1), (patched, 0)):
+        box = FeedBox(image, hold=30)
+        for _ in range(box.pool + 1):
+            box.uc.reg_write(UC_ARM_REG_PRIMASK, 0)
+            box.command("queue_step", STEPPER, 1000, 1, 0)
+        pwm = 0x2000C000
+        box.uc.mem_write(pwm, bytes(0x40))
+        box.uc.mem_write(box.u32(OID_TABLE) + 8 * 2, struct.pack("<II", PWM_TYPE, pwm))
+        box.uc.reg_write(UC_ARM_REG_PRIMASK, 0)
+        box.command("queue_pwm_out", 2, box.clock + CLOCK_FREQ, 100)
+        overflows = [encoder for _, encoder in box.sent if encoder == OVERFLOW_ENCODER]
+        require(len(overflows) == 2 and box.uc.reg_read(UC_ARM_REG_PRIMASK) == mask,
+                f"move pool overflow: {len(overflows)} reports, interrupt mask {box.uc.reg_read(UC_ARM_REG_PRIMASK)}")
+        box.uc.reg_write(UC_ARM_REG_PRIMASK, 0)
+        box.command("queue_step", STEPPER, 1000, 1, 0)
+        require(box.uc.reg_read(UC_ARM_REG_PRIMASK) == mask, "move_alloc overflow: interrupt mask")
+    print("auto-feed: feeds unchanged with the slot idle, no pile-up behind a held step, clock put back on re-arm, "
+          "abort in state 3 disarms, overflow keeps the interrupt mask OK")
 
 
 def check_rfid(patched: bytes) -> None:
@@ -641,6 +1285,8 @@ def main() -> int:
     parser.add_argument("--stock-image", type=Path, required=True)
     parser.add_argument("--bootloader-backup", type=Path)
     parser.add_argument("--ram-dump", type=Path, help="64 KiB RAM read from a configured Box; needs --bootloader-backup")
+    parser.add_argument("--carried-image", type=Path, action="append", default=[],
+                        help="QIDI's Box image a printer's package carries (the manifest's carried entries)")
     args = parser.parse_args()
     if args.ram_dump and not args.bootloader_backup:
         parser.error("--ram-dump needs --bootloader-backup")
@@ -649,6 +1295,11 @@ def main() -> int:
         stock = args.stock_image.read_bytes()
         patched = check_image(stock, manifest)
         check_rfid(patched)
+        check_reader_wait(stock, patched)
+        check_read_card(stock, patched)
+        check_autofeed(stock, patched)
+        for carried in args.carried_image:
+            check_carried(carried.read_bytes(), stock, manifest)
         if args.bootloader_backup:
             boot = args.bootloader_backup.read_bytes()
             require(tool.digest(boot) in BOOTLOADER_HOOKS, "bootloader backup is not an admitted build")

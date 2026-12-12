@@ -631,7 +631,10 @@ class BoxUnloadSetup:
             manager._run()
         gcode.handlers["T_MANAGER"] = tool_change
         config = types.SimpleNamespace(get_printer=lambda: printer)
-        box_flow_recovery.BoxFlowRecovery(config)._handle_ready()
+        recovery = box_flow_recovery.BoxFlowRecovery(config)
+        # The bed drop before an unload is test_box_flows.py's; this toolhead has no Z.
+        recovery._drop_bed = lambda min_z, distance: None
+        recovery._handle_ready()
         return printer, gcode, manager, stepper
 
     def unload(self, gcode):
@@ -660,6 +663,26 @@ class AutoFeedArmTest(BoxUnloadSetup, unittest.TestCase):
                 self.assertEqual(autofeed.offset("slot2"), 0.)
                 self.assertEqual((autofeed.bind_stepper, autofeed.device("slot2").state), ("slot2", 1))
                 self.assertFalse(autofeed.box_shut_down)
+
+    def test_qidi_arm_waits_for_klippers_queued_moves_with_the_box_told_not_to_feed(self) -> None:
+        # TIGHTEN_FILAMENT queues slot pulls seconds ahead and then arms; a feed the Box started at the arm would
+        # queue behind them.
+        printer, gcode, manager, stepper = self.setup(40., box=True)
+        autofeed, seen = self.autofeed, []
+
+        def wait_moves():
+            seen.append((len(autofeed.arms), autofeed.device("slot2").limit, autofeed.aborts))
+            self.reactor.now += 6.
+        printer.objects["toolhead"].wait_moves = wait_moves
+        autofeed.buffer(True)
+        logging.disable(logging.NOTSET)
+        with self.assertLogs(level="INFO") as logs:
+            arm(autofeed, stepper)
+        self.assertEqual(seen, [(0, 0, 0)])
+        self.assertGreater(autofeed.aborts, 0)
+        self.assertEqual((autofeed.bind_stepper, autofeed.device("slot2").limit), ("slot2", 1))
+        self.assertTrue(any("waited 6.0 s for Klipper's queued moves before QIDI armed auto-feed on 1C" in line
+                            for line in logs.output))
 
     def test_other_wrappers_of_qidis_arm_still_run(self) -> None:
         printer, gcode, manager, stepper = self.setup(40., box=True)
@@ -783,6 +806,19 @@ class ToolheadUnloadTest(BoxUnloadSetup, unittest.TestCase):
                       "buffer switch pressed", unloads[0])
         self.assertIn("Box auto-feed 0 feeds before it since the last unload from the toolhead, 1 during it",
                       unloads[1])
+
+    def test_a_stopped_unload_unties_the_slot_and_switches_its_motor_off(self) -> None:
+        # The Q2's box_stepper build has no sync_unbind_extruder; the slot is untied through its extruder stepper.
+        for name, has_unbind in (("with sync_unbind_extruder", True), ("Q2 build, without it", False)):
+            with self.subTest(name):
+                printer, gcode, manager, stepper = self.setup(None, box=True)
+                if not has_unbind:
+                    stepper.sync_unbind_extruder = None
+                with self.assertRaises(CommandError):
+                    self.unload(gcode)
+                self.assertEqual(stepper.box_pulls, 0)
+                self.assertIsNone(stepper.extruder_stepper.synced)
+                self.assertFalse(stepper.enabled)
 
     def test_box_code_with_other_pulls_stops_after_the_same_20_mm(self) -> None:
         printer, gcode, manager, stepper = self.setup(None, pull="G1 E-5 F600")

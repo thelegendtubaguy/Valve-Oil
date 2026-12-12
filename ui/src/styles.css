@@ -1,4 +1,5 @@
-@import "tailwindcss";
+/* Classes are found in the app's own files, in this folder. The VO screen mockups add theirs in mockups.css. */
+@import "tailwindcss" source("./");
 @import "@fontsource-variable/montserrat/wght.css";
 
 @custom-variant dark (&:where(.dark, .dark *));
@@ -165,6 +166,17 @@
   .big { font-size: 30px; font-weight: 700; letter-spacing: -0.02em; line-height: 1; }
 
   /* Screen header: the page title the touchscreen puts top left, with tabs or actions after it. */
+  /* Tune's help: a ? beside a title that opens what the tool does and how to use what it finds. */
+  .help-tip { position: relative; display: inline-flex; vertical-align: middle; text-transform: none; letter-spacing: normal; }
+  .help-tip-btn { display: inline-grid; place-items: center; width: 22px; height: 22px; margin: -3px 0; padding: 0; border: 0; border-radius: 999px; background: none; color: var(--ink-3); cursor: pointer; }
+  .help-tip-btn:hover, .help-tip-btn.on { color: var(--accent-ink); background: var(--hover); }
+  .help-tip-pop { position: fixed; z-index: 60; display: grid; gap: 6px; padding: 12px 14px; border-radius: 12px; background: var(--surface); color: var(--ink-2); box-shadow: 0 0 0 1px var(--line), 0 12px 32px rgb(0 0 0 / 0.22); font-size: 13px; font-weight: 500; line-height: 1.45; white-space: normal; text-align: left; }
+  .help-tip-pop b { color: var(--ink); font-size: 13.5px; font-weight: 700; }
+  .help-tip-use { padding-top: 6px; border-top: 1px solid var(--line); }
+  /* Tune's camera, in its own shape and no taller than a third of the screen. */
+  .tune-cam { display: flex; justify-content: center; --cam-max-h: 33vh; }
+  /* A camera with a column of its own, beside the cards from xl up. */
+  @media (width >= 80rem) { .tune-cam-tall { --cam-max-h: calc(100dvh - 140px); } }
   .page-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-height: 40px; }
   .page-head h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
 
@@ -225,7 +237,7 @@
 
   .bar { height: 8px; border-radius: 99px; background: var(--inset); overflow: hidden; }
   .bar > i { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--accent-2), var(--accent)); position: relative; overflow: hidden; transition: width 0.6s ease; }
-  .bar.live > i::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.35), transparent); animation: vo-shim 2.2s infinite; transform: translateX(-100%); }
+  .bar.live > i::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.35), transparent); animation: vo-shim 2.2s infinite; transform: translateX(-100%); will-change: transform; }
 
   .tile { padding: 12px 14px; border-radius: 12px; background: var(--inset); box-shadow: inset 0 0 0 1px var(--line); display: grid; gap: 4px; position: relative; min-width: 0; text-align: left; border: 0; color: inherit; font: inherit; }
   .tile.box-selectable:hover { box-shadow: inset 0 0 0 1px var(--line-strong); }
@@ -242,6 +254,12 @@
   @keyframes bs-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
   @media (prefers-reduced-motion: reduce) { .bs-reader, .bs-tag { animation: none; } }
 
+  /* Phase correction's live grid: a cell's before over its after, popping in once as its point finishes. */
+  .pc-cell { grid-template-rows: 1fr 1fr; }
+  .pc-cell-in { animation: pc-cell-in 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+  @keyframes pc-cell-in { from { transform: scale(0.55); opacity: 0; } to { transform: none; opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { .pc-cell-in { animation: none; } }
+
   /* The selected Box slot's filament name, which opens its editor. */
   .sp-edit { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; margin: -2px -6px; padding: 2px 6px; border: 0; border-radius: 8px; background: none; color: var(--ink); font: inherit; font-size: 18px; font-weight: 700; text-align: left; cursor: pointer; }
   .sp-edit svg { flex: none; color: var(--ink-3); }
@@ -250,20 +268,9 @@
   .sp-edit:disabled { cursor: default; }
   .sp-edit:disabled svg { display: none; }
 
-  /* The Box heater dialog: a readings strip, Dry and Heat as two cards, the running heater's status, and its fields. */
+  /* The Box heater dialog: a readings strip, the running heater's status, and its fields. */
   .hd-read { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 8px 12px; border-radius: 12px; background: var(--inset); box-shadow: inset 0 0 0 1px var(--line); }
   .hd-read > span { display: inline-flex; align-items: center; gap: 6px; }
-  .hd-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  .hd-mode { display: grid; gap: 3px; padding: 10px 12px; border: 0; border-radius: 12px; background: var(--inset); color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line); text-align: left; font: inherit; cursor: pointer; }
-  .hd-mode:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--line-strong); }
-  .hd-mode:disabled { cursor: default; opacity: 0.5; }
-  .hd-mode .t { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 700; color: var(--ink); }
-  .hd-mode .t .w { margin-left: auto; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-3); }
-  .hd-mode .d { font-size: 12.5px; line-height: 1.35; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .hd-mode.on .t .w { color: var(--accent-ink); }
-  .hd-mode.on { background: var(--accent-tint); box-shadow: inset 0 0 0 1.5px var(--accent); }
-  .hd-mode.on .t { color: var(--accent-ink); }
-  .hd-mode.on .d { color: var(--ink-2); }
   .hd-status { display: grid; gap: 8px; padding: 12px 14px; border-radius: 12px; background: var(--accent-tint); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
   .hd-bar { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--accent) 18%, transparent); overflow: hidden; }
   .hd-bar > span { display: block; height: 100%; border-radius: 2px; background: var(--accent); transition: width 0.6s; }

@@ -3,6 +3,10 @@ import { createStore, useStore } from '../lib/store'
 import { readLocal, saveLocal } from '../lib/browser'
 import { misreadGcodeNumber } from '../components/control/gcode'
 import { t } from '../i18n'
+import { START_SPOOL_CHOICE_OBJECT } from './start-spool-choice'
+import { hasCommand } from './klipper-commands'
+
+export { hasCommand }
 
 export type KlippyState = 'startup' | 'ready' | 'error' | 'shutdown' | 'disconnected' | 'unknown'
 // Klipper object status: object name -> field -> value. Values are whatever Klipper reports.
@@ -26,6 +30,8 @@ export type PrinterState = {
   conn: ConnectionState
   /** The connection has dropped or failed since it was last open, so a new attempt isn't a first load. */
   connLost: boolean
+  /** The connection has been open on this page, so its screens hold what the printer reported. */
+  wasOpen: boolean
   klippy: KlippyState
   klippyMessage: string
   objects: string[]
@@ -34,6 +40,8 @@ export type PrinterState = {
   console: ConsoleLine[]
   /** G-code commands Klipper knows, for feature detection. */
   commands: string[]
+  /** Each command's help, from the same query, for the console. */
+  commandHelp?: Record<string, string>
   /** configfile.settings for heaters, for target limits. */
   heaterSettings: Record<string, { min_temp?: number; max_temp?: number; target_max_temp?: number; target_min_temp?: number }>
   /** All of configfile.settings (lower-case section names), queried once per Klipper start. */
@@ -77,6 +85,7 @@ function saveSnapshot() {
 export const printer = createStore<PrinterState>({
   conn: 'closed',
   connLost: false,
+  wasOpen: false,
   klippy: 'unknown',
   klippyMessage: '',
   objects: [],
@@ -84,6 +93,7 @@ export const printer = createStore<PrinterState>({
   temps: {},
   console: [],
   commands: [],
+  commandHelp: {},
   heaterSettings: {},
   settings: {},
   server: null,
@@ -103,7 +113,7 @@ export const useConnected = () => usePrinter((s) => s.conn === 'open')
 export const useFilesRev = (root = 'gcodes') => usePrinter((s) => s.fileRevs[root] ?? 0)
 
 /** Whether Klipper knows a G-code command. */
-export const useHasCommand = (name: string) => usePrinter((s) => s.commands.includes(name.toUpperCase()))
+export const useHasCommand = (name: string) => usePrinter((s) => hasCommand(s.commands, name))
 
 /** Status of one Klipper object, or an empty object when it doesn't exist. */
 export function useObject(name: string) {
@@ -111,14 +121,15 @@ export function useObject(name: string) {
 }
 const EMPTY = Object.freeze({}) as Record<string, never>
 
-// Objects subscribed in full. Prefix entries end with a space and match every object of that type.
+// Objects subscribed in full. Prefix entries end with a space and match every object of that type. Each one costs
+// Klipper a status call every pass and Moonraker an encode per tab, so objects nothing here reads (webhooks,
+// pause_resume, probe, the TMC drivers, closed_loop, box_heater_fan, smart_output_pin) aren't subscribed; the state
+// explorer and diagnostics charts query what isn't.
 const SUBSCRIBE = [
-  'webhooks',
   'print_stats',
   'virtual_sdcard',
   'display_status',
   'idle_timeout',
-  'pause_resume',
   'toolhead',
   'gcode_move',
   'extruder',
@@ -139,14 +150,12 @@ const SUBSCRIBE = [
   'box_extras',
   'multi_color_controller',
   'box_stepper ',
-  'box_heater_fan ',
   'aht20_f ',
   'vo_',
   'mcu',
   'mcu ',
   'configfile',
   'bed_mesh',
-  'probe',
   'heaters',
   'system_stats',
   'stepper_enable',
@@ -157,21 +166,24 @@ const SUBSCRIBE = [
   'manual_probe',
   'firmware_retraction',
   'input_shaper',
-  'smart_output_pin ',
   'neopixel ',
   'led ',
   'dotstar ',
   'pwm_cycle_time ',
-  'tmc2209 ',
-  'tmc2240 ',
-  'tmc5160 ',
-  'closed_loop ',
-  'gcode_macro TIMELAPSE_TAKE_FRAME',
   'gcode_macro VO_LIGHT_EFFECT',
+  // Valve Oil's print start asking to print from the external spool.
+  START_SPOOL_CHOICE_OBJECT,
 ]
 const extraMatchers: ((name: string) => boolean)[] = []
 // Objects subscribed to only some fields: configfile's settings are large and queried once instead.
 const FIELDS: Record<string, string[]> = { configfile: ['save_config_pending', 'save_config_pending_items', 'warnings'] }
+// box_extras' boxes list is resent whole whenever a Box's humidity or temperature moves. multi_color_controller.box
+// carries the same values and sends only the keys that change, so with it box_extras gives only what isn't there.
+const BOX_EXTRAS_FIELDS = ['box_button_state', 'b_endstop_state']
+let partial = new Set<string>()
+
+/** Whether this page subscribes to only some of an object's fields, so its status here lacks the others. */
+export const partlySubscribed = (name: string) => partial.has(name)
 
 /** Lets feature modules subscribe to more objects (for example the QIDI Box). */
 export function registerObjects(match: (name: string) => boolean) {
@@ -190,44 +202,96 @@ export function isTempObject(name: string) {
   return TEMP_TYPES.some((t) => name === t || (t.endsWith(' ') && name.startsWith(t)))
 }
 
-// ---- status batching: apply at most once per animation frame ----
+// ---- batching: status, host statistics and the temperature sample are applied together, at most once per animation
+// frame, so every selector runs once for them. Browsers don't run animation frames in a hidden tab, so there a timer
+// applies them instead: the tab title's print progress and the notices a hidden tab raises stay current. ----
+const HIDDEN_FLUSH_MS = 1000
 let queued: Status | null = null
-function queueStatus(update: Status) {
-  if (!queued) {
-    queued = {}
-    requestAnimationFrame(flushStatus)
-  }
-  for (const [obj, fields] of Object.entries(update)) queued[obj] = mergeFields(obj, queued[obj], fields)
+let hostQueued: ProcStat | null = null
+let sampleDue = false
+let frame: number | null = null
+let frameTimer: ReturnType<typeof setTimeout> | null = null
+
+const pageHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden'
+
+function scheduleFlush() {
+  if (frameTimer) return
+  if (!pageHidden() && typeof requestAnimationFrame === 'function') frame = requestAnimationFrame(flush)
+  // Also when shown: the tab can be hidden before the frame comes.
+  frameTimer = setTimeout(flush, HIDDEN_FLUSH_MS)
 }
-function flushStatus() {
+
+function queueStatus(update: Status) {
+  if (!queued) queued = {}
+  for (const [obj, fields] of Object.entries(update)) queued[obj] = mergeFields(obj, queued[obj], fields)
+  scheduleFlush()
+}
+
+function flush() {
+  if (frame != null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame)
+  if (frameTimer) clearTimeout(frameTimer)
+  frame = null
+  frameTimer = null
   const q = queued
+  const host = hostQueued
+  const sample = sampleDue
   queued = null
-  if (!q) return
+  hostQueued = null
+  sampleDue = false
+  if (!q && !host && !sample) return
   printer.set((s) => {
-    const status = { ...s.status }
-    for (const [obj, fields] of Object.entries(q)) status[obj] = mergeFields(obj, status[obj], fields)
-    return { ...s, status }
+    let next = s
+    if (q) {
+      const status = { ...s.status }
+      for (const [obj, fields] of Object.entries(q)) status[obj] = mergeFields(obj, status[obj], fields)
+      next = { ...next, status }
+    }
+    if (host) next = { ...next, host: hostStats(host, next.host, false) }
+    if (sample) {
+      const temps = sampleTemps(next)
+      if (temps) next = { ...next, temps }
+    }
+    return next
   })
 }
 
-// QIDI's multi_color_controller sends only the changed keys of its nested objects (task, box, operation, extra),
-// so those merge one level deeper. Every other object's fields arrive whole.
+// QIDI's Klipper sends only what changed inside multi_color_controller's objects, at any depth
+// (DEEP_COMPARISON_MODULES in its webhooks.py), so they merge all the way down, as extra.filament_info needs.
+// Every other object's fields arrive whole.
 const DEEP_MERGE = new Set(['multi_color_controller'])
-function mergeFields(obj: string, prev: Record<string, unknown> | undefined, next: Record<string, unknown>) {
-  if (!DEEP_MERGE.has(obj) || !prev) return { ...prev, ...next }
+const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+function mergeChanges(prev: Record<string, unknown>, next: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = { ...prev }
   for (const [k, v] of Object.entries(next)) {
     const old = out[k]
-    out[k] = v && old && typeof v === 'object' && typeof old === 'object' && !Array.isArray(v) && !Array.isArray(old) ? { ...old, ...v } : v
+    out[k] = isRecord(v) && isRecord(old) ? mergeChanges(old, v) : v
   }
   return out
+}
+function mergeFields(obj: string, prev: Record<string, unknown> | undefined, next: Record<string, unknown>) {
+  if (!DEEP_MERGE.has(obj) || !prev) return { ...prev, ...next }
+  return mergeChanges(prev, next)
 }
 
 // ---- temperature history: Moonraker keeps 20 min at 1 s; we append once a second ----
 export const TEMP_POINTS = 1200
-setInterval(() => {
-  const s = printer.get()
-  if (s.klippy !== 'ready') return
+// A sample later than this after the last means samples were missed (the computer slept, or the browser held the
+// page's timers back), and Moonraker's store is read again so the chart doesn't draw the gap as a flat line.
+const TEMP_GAP_MS = 2500
+let lastSampleAt = 0
+// Samples weren't taken (the tab was hidden with the slim subscription), so the next look reads Moonraker's store.
+let tempsMissed = false
+
+/** The series with one more value, keeping the last TEMP_POINTS, copied once. */
+function appended(series: number[], value: number) {
+  const out = series.length >= TEMP_POINTS ? series.slice(series.length - TEMP_POINTS + 1) : series.slice()
+  out.push(value)
+  return out
+}
+
+function sampleTemps(s: PrinterState): Record<string, TempSeries> | null {
+  if (s.klippy !== 'ready') return null
+  lastSampleAt = Date.now()
   const temps: Record<string, TempSeries> = {}
   let changed = false
   for (const [name, series] of Object.entries(s.temps)) {
@@ -238,24 +302,77 @@ setInterval(() => {
     }
     changed = true
     temps[name] = {
-      temperatures: [...series.temperatures.slice(-(TEMP_POINTS - 1)), st.temperature],
-      targets: series.targets && typeof st.target === 'number' ? [...series.targets.slice(-(TEMP_POINTS - 1)), st.target] : series.targets,
-      powers: series.powers && typeof st.power === 'number' ? [...series.powers.slice(-(TEMP_POINTS - 1)), st.power] : series.powers,
+      temperatures: appended(series.temperatures, st.temperature),
+      targets: series.targets && typeof st.target === 'number' ? appended(series.targets, st.target) : series.targets,
+      powers: series.powers && typeof st.power === 'number' ? appended(series.powers, st.power) : series.powers,
       end: (series.end ?? series.temperatures.length) + 1,
     }
   }
-  if (changed) printer.set({ ...s, temps })
+  return changed ? temps : null
+}
+
+setInterval(() => {
+  if (printer.get().klippy !== 'ready') return
+  // The slim subscription doesn't carry temperatures.
+  if (narrowed) {
+    tempsMissed = true
+    return
+  }
+  sampleDue = true
+  scheduleFlush()
 }, 1000)
+
+/** Reads Moonraker's temperature store in place of the series this page holds, unless `stale` says it's too late. */
+function loadTempStore(stale: () => boolean) {
+  void client
+    .call<Record<string, TempSeries>>('server.temperature_store', { include_monitors: false })
+    .then((store) => {
+      if (stale()) return
+      tempsMissed = false
+      lastSampleAt = Date.now()
+      // Moonraker's store already holds every sample taken since ready, so it replaces the live series rather than
+      // being joined to them.
+      printer.set((s) => {
+        const temps = { ...s.temps }
+        for (const [name, history] of Object.entries(store)) if (isTempObject(name)) temps[name] = history
+        return { ...s, temps }
+      })
+    })
+    .catch(() => {})
+}
 
 // ---- console ----
 let lineId = 0
 const CONSOLE_MAX = 300
+// Klipper's replies come one message each; they're added together a frame's time later, so a burst updates the
+// screens once rather than once a line.
+let consoleQueue: ConsoleLine[] = []
+let consoleTimer: ReturnType<typeof setTimeout> | undefined
+function flushConsole() {
+  clearTimeout(consoleTimer)
+  consoleTimer = undefined
+  const lines = consoleQueue
+  if (!lines.length) return
+  consoleQueue = []
+  printer.set((s) => ({ ...s, console: [...s.console, ...lines].slice(-CONSOLE_MAX) }))
+}
+/** Records a console line now, after any queued replies. */
 export function pushConsole(text: string, kind: ConsoleLine['kind']) {
-  printer.set((s) => ({ ...s, console: [...s.console.slice(-(CONSOLE_MAX - 1)), { id: ++lineId, time: Date.now(), text, kind, origin: 'live' }] }))
+  consoleQueue.push({ id: ++lineId, time: Date.now(), text, kind, origin: 'live' })
+  flushConsole()
+}
+/** Records a reply from Klipper with the others that arrive within the same frame. */
+export function queueConsole(text: string, kind: ConsoleLine['kind']) {
+  consoleQueue.push({ id: ++lineId, time: Date.now(), text, kind, origin: 'live' })
+  consoleTimer ??= setTimeout(flushConsole, 16)
 }
 
 /** Replaces the bounded diagnostic projection from the canonical console store. */
 export function replaceConsoleHistory(entries: readonly { message: string; time: number; type: 'command' | 'response' }[]) {
+  // Queued replies are in the history already.
+  clearTimeout(consoleTimer)
+  consoleTimer = undefined
+  consoleQueue = []
   const console = entries.slice(-CONSOLE_MAX).map((entry) => ({
     id: ++lineId,
     time: entry.time * 1000,
@@ -284,6 +401,11 @@ export async function runGcode(script: string, { typed = false }: { typed?: bool
 }
 
 // ---- lifecycle ----
+// While Klipper starts, or Moonraker has lost it, its state is asked for every 2 s, so the page follows the start and
+// comes back quickly. Klipper leaves error and shutdown only through a restart, which Moonraker announces, so those are
+// checked less often.
+const KLIPPY_POLL_MS = 2000
+const KLIPPY_STOPPED_POLL_MS = 10_000
 let klippyPoll: ReturnType<typeof setTimeout> | null = null
 // A Klipper restart can start a second load while one is still waiting on Moonraker; only the newest may store
 // what it read.
@@ -303,7 +425,7 @@ async function initKlippy() {
       // Show a confirmed failure immediately, even if its detailed message is slow to arrive.
       printer.set((s) => ({ ...s, klippy: info.klippy_state }))
       markAnswered()
-      klippyPoll = setTimeout(initKlippy, 2000)
+      klippyPoll = setTimeout(initKlippy, info.klippy_state === 'error' || info.klippy_state === 'shutdown' ? KLIPPY_STOPPED_POLL_MS : KLIPPY_POLL_MS)
       const pi = await client.call<{ state_message: string }>('printer.info')
       if (!stale()) printer.set((s) => ({ ...s, klippyMessage: pi.state_message }))
       return
@@ -313,7 +435,12 @@ async function initKlippy() {
     if (stale()) return
     const sub: Record<string, string[] | null> = {}
     for (const o of objects) if (FIELDS[o]) sub[o] = FIELDS[o]
+    else if (o === 'box_extras' && objects.includes('multi_color_controller')) sub[o] = BOX_EXTRAS_FIELDS
     else if (wanted(o)) sub[o] = null
+    partial = new Set(Object.keys(sub).filter((o) => sub[o] != null))
+    fullSubscription = sub
+    narrowed = false
+    ++subscriptionLoad
     // Status and Klipper's settings are independent reads; neither history nor client identification gates readiness.
     // The settings (heater limits, known commands) don't gate it either: Klipper enforces its own limits, and a query
     // that keeps failing would otherwise hold every screen at Loading. They load in the background until they arrive.
@@ -333,23 +460,16 @@ async function initKlippy() {
         return [o, { temperatures: [], ...(typeof st?.target === 'number' ? { targets: [] } : {}), ...(typeof st?.power === 'number' ? { powers: [] } : {}) }]
       }),
     )
-    printer.set((s) => ({ ...s, klippy: 'ready', klippyMessage: '', temps, ...(q ? settingsFrom(q) : { commands: [], heaterSettings: {}, settings: {} }) }))
+    printer.set((s) => ({ ...s, klippy: 'ready', klippyMessage: '', temps, ...(q ? settingsFrom(q) : { commands: [], commandHelp: {}, heaterSettings: {}, settings: {} }) }))
     if (!q) retrySettings(stale)
     saveSnapshot()
     markAnswered()
+    // Klipper restarted while the tab was hidden past the delay: back to the slim subscription.
+    if (pageHidden() && hiddenSince != null && Date.now() - hiddenSince >= HIDDEN_NARROW_MS) void narrow()
 
-    void client.call<Record<string, TempSeries>>('server.temperature_store', { include_monitors: false }).then((store) => {
-      if (stale()) return
-      // Moonraker's store already holds every sample taken since ready, so it replaces the live series rather than
-      // being joined to them.
-      printer.set((s) => {
-        const temps = { ...s.temps }
-        for (const [name, history] of Object.entries(store)) if (isTempObject(name)) temps[name] = history
-        return { ...s, temps }
-      })
-    }).catch(() => {})
+    loadTempStore(stale)
     void client.call<ProcStat>('machine.proc_stats').then((p) => {
-      if (!stale()) applyHost(p, true)
+      if (!stale()) printer.set((s) => ({ ...s, host: hostStats(p, s.host, true) }))
     }).catch(() => {})
     for (const fn of readyHandlers) fn()
   } catch (error) {
@@ -358,19 +478,22 @@ async function initKlippy() {
     if (klippyPoll) clearTimeout(klippyPoll)
     printer.set((s) => ({ ...s, klippyMessage: error instanceof Error ? error.message : String(error) }))
     markAnswered()
-    klippyPoll = setTimeout(initKlippy, 2000)
+    klippyPoll = setTimeout(initKlippy, KLIPPY_POLL_MS)
   }
 }
 
 // Large, rarely-changing fields are queried once per Klipper start rather than subscribed.
 const querySettings = () => client.call<{ status: Status }>('printer.objects.query', { objects: { gcode: ['commands'], configfile: ['settings'] } })
 
-function settingsFrom(q: { status: Status }): Pick<PrinterState, 'commands' | 'heaterSettings' | 'settings'> {
+function settingsFrom(q: { status: Status }): Pick<PrinterState, 'commands' | 'commandHelp' | 'heaterSettings' | 'settings'> {
   const settings = q.status.configfile?.settings ?? {}
-  const commands = Object.keys(q.status.gcode?.commands ?? {}).map((c) => c.toUpperCase())
+  const known = (q.status.gcode?.commands ?? {}) as Record<string, { help?: string }>
+  const commands = Object.keys(known).map((c) => c.toUpperCase())
+  const commandHelp: Record<string, string> = {}
+  for (const [c, v] of Object.entries(known)) if (typeof v?.help === 'string') commandHelp[c.toUpperCase()] = v.help
   const heaterSettings: PrinterState['heaterSettings'] = {}
   for (const [k, v] of Object.entries(settings)) if (k === 'extruder' || k === 'heater_bed' || k.startsWith('heater_generic ')) heaterSettings[k] = v as PrinterState['heaterSettings'][string]
-  return { commands, heaterSettings, settings }
+  return { commands, commandHelp, heaterSettings, settings }
 }
 
 /** Retries Klipper's settings every 2 s until they arrive or this Klipper session ends. */
@@ -395,20 +518,25 @@ type ProcStat = Record<string, any>
 let hostClockOffsetSeconds = 0
 export const hostClockOffset = () => hostClockOffsetSeconds
 
-function applyHost(p: ProcStat, initial: boolean) {
+function hostStats(p: ProcStat, prev: HostStats | null, initial: boolean): HostStats {
   const mr = initial ? p.moonraker_stats?.[p.moonraker_stats.length - 1] : p.moonraker_stats
+  return {
+    cpuTemp: typeof p.cpu_temp === 'number' ? p.cpu_temp : (prev?.cpuTemp ?? null),
+    cpu: typeof p.system_cpu_usage?.cpu === 'number' ? p.system_cpu_usage.cpu : (prev?.cpu ?? null),
+    memory: p.system_memory ?? prev?.memory ?? null,
+    uptime: typeof p.system_uptime === 'number' ? p.system_uptime : prev?.uptime != null ? prev.uptime + 1 : null,
+    moonrakerCpu: typeof mr?.cpu_usage === 'number' ? mr.cpu_usage : (prev?.moonrakerCpu ?? null),
+  }
+}
+
+/** Moonraker's live host statistics, sent once a second, applied with the next status batch. */
+function liveHost(p: ProcStat) {
   // A stored sample can be a second old; only a live one is sent when it's taken.
-  if (!initial && typeof mr?.time === 'number') hostClockOffsetSeconds = mr.time - Date.now() / 1000
-  printer.set((s) => ({
-    ...s,
-    host: {
-      cpuTemp: typeof p.cpu_temp === 'number' ? p.cpu_temp : (s.host?.cpuTemp ?? null),
-      cpu: typeof p.system_cpu_usage?.cpu === 'number' ? p.system_cpu_usage.cpu : (s.host?.cpu ?? null),
-      memory: p.system_memory ?? s.host?.memory ?? null,
-      uptime: typeof p.system_uptime === 'number' ? p.system_uptime : s.host?.uptime != null ? s.host.uptime + 1 : null,
-      moonrakerCpu: typeof mr?.cpu_usage === 'number' ? mr.cpu_usage : (s.host?.moonrakerCpu ?? null),
-    },
-  }))
+  const time = p.moonraker_stats?.time
+  if (typeof time === 'number') hostClockOffsetSeconds = time - Date.now() / 1000
+  // A sample still waiting is replaced: missing fields fall back to the last applied ones, as they always did.
+  hostQueued = p
+  scheduleFlush()
 }
 
 // Klipper has answered on this connection: it's ready, with its state and settings, or has said why it isn't.
@@ -425,8 +553,14 @@ function markAnswered() {
 export function afterKlipperAnswers(maxMs = 3000): Promise<void> | null {
   if (answered) return null
   return new Promise((resolve) => {
-    answerWaiters.push(resolve)
-    setTimeout(resolve, maxMs)
+    const wake = () => {
+      clearTimeout(timer)
+      const i = answerWaiters.indexOf(wake)
+      if (i >= 0) answerWaiters.splice(i, 1)
+      resolve()
+    }
+    const timer = setTimeout(wake, maxMs)
+    answerWaiters.push(wake)
   })
 }
 
@@ -470,6 +604,102 @@ function takeFileChanges() {
   })
 }
 
+// ---- hidden tabs: after HIDDEN_NARROW_MS hidden, the Klipper subscription shrinks to what a hidden tab still shows or
+// reacts to: the tab title's print state and progress, the update banner and printer warnings, and the pause, runout,
+// Box failure and probe offset notices. The websocket stays open, so console lines and Moonraker's notifications keep
+// coming. Shown again, the page subscribes to everything at once and takes the whole answer, and reads Moonraker's
+// temperature store for the time it didn't sample. ----
+export const HIDDEN_NARROW_MS = 60_000
+/** Objects (with the fields, or null for all) a hidden tab keeps, of those the printer has. */
+export const HIDDEN_SUBSCRIPTION: Record<string, string[] | null> = {
+  print_stats: ['state', 'filename', 'message'],
+  virtual_sdcard: ['progress'],
+  display_status: ['progress'],
+  idle_timeout: ['state'],
+  vo_printer_warnings: null,
+  vo_probe_offset_notice: null,
+  vo_load_alert: null,
+  vo_pause_timeout: null,
+  vo_box_runout_continue: null,
+  [START_SPOOL_CHOICE_OBJECT]: null,
+  multi_color_controller: ['task', 'box_warning_info', 'box'],
+  box_extras: ['box_button_state'],
+}
+// The full subscription of the current Klipper session, as initKlippy built it.
+let fullSubscription: Record<string, string[] | null> = {}
+// This connection's subscription is the hidden one.
+let narrowed = false
+// Each subscribe bumps it, so an answer to an older one is let go.
+let subscriptionLoad = 0
+let hiddenSince: number | null = null
+let narrowTimer: ReturnType<typeof setTimeout> | null = null
+
+export function hiddenSubscription(objects: readonly string[]) {
+  const sub: Record<string, string[] | null> = {}
+  for (const o of objects) if (o in HIDDEN_SUBSCRIPTION) sub[o] = HIDDEN_SUBSCRIPTION[o]
+  return sub
+}
+
+async function narrow() {
+  narrowTimer = null
+  const s = printer.get()
+  if (!pageHidden() || narrowed || s.conn !== 'open' || s.klippy !== 'ready') return
+  narrowed = true
+  const load = ++subscriptionLoad
+  const objects = hiddenSubscription(s.objects)
+  // Every other object's status here is now what it was when the tab went slim.
+  partial = new Set([...Object.keys(fullSubscription), ...Object.keys(objects)].filter((o) => objects[o] !== null))
+  try {
+    // QIDI's Moonraker sends Klipper the union of every connection's subscription with this connection's old one in it,
+    // so Klipper narrows only on the next subscribe; the second one makes it narrow now.
+    for (let i = 0; i < 2; i++) {
+      const res = await client.call<{ status: Status }>('printer.objects.subscribe', { objects })
+      if (load !== subscriptionLoad) return
+      queueStatus(res.status)
+    }
+  } catch {
+    // A lost connection subscribes again in full when it's back; an open one stays as it is until the tab is shown.
+  }
+}
+
+async function widen() {
+  narrowed = false
+  partial = new Set(Object.keys(fullSubscription).filter((o) => fullSubscription[o] != null))
+  const load = ++subscriptionLoad
+  const klippy = klippyLoad
+  try {
+    const res = await client.call<{ status: Status }>('printer.objects.subscribe', { objects: fullSubscription })
+    if (load !== subscriptionLoad || klippy !== klippyLoad) return
+    // As initKlippy does: the answer is newer than any update still waiting.
+    queued = null
+    printer.set((s) => ({ ...s, status: res.status }))
+    loadTempStore(() => klippy !== klippyLoad)
+  } catch {
+    // Read Klipper again from the start, which retries until it answers.
+    if (load === subscriptionLoad && klippy === klippyLoad && printer.get().conn === 'open') void initKlippy()
+  }
+}
+
+function onVisibility() {
+  if (pageHidden()) {
+    hiddenSince ??= Date.now()
+    if (!narrowTimer && !narrowed) narrowTimer = setTimeout(() => void narrow(), HIDDEN_NARROW_MS)
+    return
+  }
+  hiddenSince = null
+  if (narrowTimer) clearTimeout(narrowTimer)
+  narrowTimer = null
+  // Shown: what's waiting draws now, not at the hidden tab's timer.
+  if (queued || hostQueued || sampleDue) scheduleFlush()
+  const s = printer.get()
+  if (s.conn !== 'open') return
+  if (narrowed) void widen()
+  else if (s.klippy === 'ready' && (tempsMissed || (lastSampleAt > 0 && Date.now() - lastSampleAt > TEMP_GAP_MS))) {
+    const klippy = klippyLoad
+    loadTempStore(() => klippy !== klippyLoad)
+  }
+}
+
 let started = false
 export function startPrinterConnection() {
   if (started) return
@@ -478,8 +708,11 @@ export function startPrinterConnection() {
     ++klippyLoad
     if (klippyPoll) clearTimeout(klippyPoll)
     queued = null
+    // A new connection starts with no subscription; initKlippy subscribes it in full.
+    narrowed = false
+    ++subscriptionLoad
     answered = false
-    printer.set((s) => ({ ...s, conn, connLost: conn === 'open' ? false : conn === 'closed' ? true : s.connLost, klippy: 'unknown', klippyMessage: '' }))
+    printer.set((s) => ({ ...s, conn, connLost: conn === 'open' ? false : conn === 'closed' ? true : s.connLost, wasOpen: s.wasOpen || conn === 'open', klippy: 'unknown', klippyMessage: '' }))
     if (conn === 'open') {
       client
         .call('server.connection.identify', { client_name: 'Valve Oil UI', version: __APP_VERSION__, type: 'web', url: 'https://github.com/thelegendtubaguy/Valve-Oil' })
@@ -490,6 +723,10 @@ export function startPrinterConnection() {
   client.on('notify_status_update', (p) => queueStatus(p[0] as Status))
   // The newest state for the next page, as this one closes or reloads.
   if (typeof window !== 'undefined') window.addEventListener('pagehide', saveSnapshot)
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onVisibility)
+    onVisibility()
+  }
   client.on('notify_klippy_ready', () => initKlippy())
   client.on('notify_klippy_shutdown', () => {
     printer.set((s) => ({ ...s, klippy: 'shutdown', klippyMessage: '' }))
@@ -502,7 +739,7 @@ export function startPrinterConnection() {
     printer.set((s) => ({ ...s, klippy: 'disconnected', klippyMessage: '' }))
     klippyPoll = setTimeout(initKlippy, 2000)
   })
-  client.on('notify_proc_stat_update', (p) => applyHost(p[0] as ProcStat, false))
+  client.on('notify_proc_stat_update', (p) => liveHost(p[0] as ProcStat))
   client.on('notify_filelist_changed', fileChanged)
   client.on('notify_history_changed', () => printer.set((s) => ({ ...s, historyRev: s.historyRev + 1 })))
   client.connect()

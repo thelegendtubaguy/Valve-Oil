@@ -1,0 +1,1012 @@
+{
+ "QIDI PLA Basic": {
+  "filament_id": "QFA00",
+  "type": "PLA",
+  "filament_vendor": "QIDI"
+ },
+ "QIDI PLA Matte Basic": {
+  "filament_id": "QFA01",
+  "type": "PLA",
+  "filament_vendor": "QIDI"
+ },
+ "QIDI PLA Rapido": {
+  "filament_id": "QFA02",
+  "type": "PLA",
+  "filament_vendor": "QIDI"
+ },
+ "QIDI PLA Matte Rapido": {
+  "filament_id": "QFA03",
+  "type": "PLA",
+  "filament_vendor": "QIDI"
+ },
+ "QIDI PLA Metal Rapido": {
+  "filament_id": "QFA04",
+  "type": "PLA",
+  "filament_vendor": "QIDI"
+ },
+ "QIDI PLA Silk": {
+  "filament_id": "QFA05",
+  "type": "PLA",
+  "filament_vendor": "QIDI"
+ },
+ "QIDI PLA Wood Rapido": {
+  "filament_id": "QFA16",
+  "type": "PLA",
+  "filament_vendor": "QIDI"
+ },
+ "QIDI PLA-CF": {
+  "filament_id": "QFA50",
+  "type": "PLA-CF",
+  "filament_vendor": "QIDI"
+ },
+ "QIDI ASA": {
+  "filament_id": "QFB01",
+  "type": "ASA",
+  "filament_vendor": "QIDI"
+ },
+ "QIDI ASA-Aero": {
+  "filament_id": "QFB02",
+  "type": "ASA-AERO",
+  "filament_vendor": "QIDI"
+ },
+ "QIDI ABS-GF25": {
+  "filament_id": "QFB50",
+  "type": "ABS-GF",
+  "filament_vendor": "QIDI"
+ },
+ "QIDI ASA-CF20 Core": {
+  "filament_id": "QFB51",
+  "type": "ASA-CF",
+  "filament_vendor": "QIDI"
+ },
+ "QIDI Odorless ABS": {
+  "filament_id": "QFB53",
+  "type": "ABS",
+  "filament_vendor": "QIDI"
+ },
+ "QIDI ABS Rapido": {
+  "filament_id": "QFB54",
+  "type": "ABS",
+  "filament_vendor": "QIDI"
+ },
+ "QIDI ABS Metal Rapido": {
+  "filament_id": "QFB55",
+  "type": "ABS",
+  "filament_vendor": "QIDI"
+ },
+ "QIDI PC/ABS-FR": {
+  "filament_id": "QFC02",
+  "type": "PC-ABS-FR",
+  "filament_vendor": "QIDI"
+ },
+ "QIDI PETG Basic": {
+  "filament_id": "QFG00",
+  "type": "PETG",
+  "filament_vendor": "QIDI"
+ },
+ "QIDI PETG Rapido": {
+  "filament_id": "QFG02",
+  "type": "PETG",
+  "filament_vendor": "QIDI"
+ },
+ "QIDI PETG Tough": {
+  "filament_id": "QFG03",
+  "type": "PETG",
+  "filament_vendor": "QIDI"
+ },
+ "QIDI PETG Translucent": {
+  "filament_id": "QFG04",
+  "type": "PETG",
+  "filament_vendor": "QIDI"
+ },
+ "QIDI PETG-CF": {
+  "filament_id": "QFG50",
+  "type": "PETG-CF",
+  "filament_vendor": "QIDI"
+ },
+ "QIDI PETG-GF": {
+  "filament_id": "QFG51",
+  "type": "PETG-GF",
+  "filament_vendor": "QIDI"
+ },
+ "QIDI PAHT-CF": {
+  "filament_id": "QFN04",
+  "type": "PAHT-CF",
+  "filament_vendor": "QIDI"
+ },
+ "QIDI PA6-CF": {
+  "filament_id": "QFN05",
+  "type": "PA6-CF",
+  "filament_vendor": "QIDI"
+ },
+ "QIDI PA12-CF": {
+  "filament_id": "QFN12",
+  "type": "PA12-CF",
+  "filament_vendor": "QIDI"
+ },
+ "QIDI PAHT-GF": {
+  "filament_id": "QFN14",
+  "type": "PAHT-GF",
+  "filament_vendor": "QIDI"
+ },
+ "QIDI UltraPA": {
+  "filament_id": "QFN20",
+  "type": "UltraPA",
+  "filament_vendor": "QIDI"
+ },
+ "QIDI UltraPA-CF25": {
+  "filament_id": "QFN21",
+  "type": "UltraPA-CF25",
+  "filament_vendor": "QIDI"
+ },
+ "QIDI PPS-CF": {
+  "filament_id": "QFP01",
+  "type": "PPS-CF",
+  "filament_vendor": "QIDI"
+ },
+ "QIDI PPS-GF": {
+  "filament_id": "QFP02",
+  "type": "PPS-GF",
+  "filament_vendor": "QIDI"
+ },
+ "QIDI Support For PET/PA": {
+  "filament_id": "QFS01",
+  "type": "PA-S",
+  "filament_vendor": "QIDI"
+ },
+ "QIDI Support For PAHT": {
+  "filament_id": "QFS03",
+  "type": "PAHT-S",
+  "filament_vendor": "QIDI"
+ },
+ "QIDI PET-CF": {
+  "filament_id": "QFT01",
+  "type": "PET-CF",
+  "filament_vendor": "QIDI"
+ },
+ "QIDI PET-GF": {
+  "filament_id": "QFT02",
+  "type": "PET-GF",
+  "filament_vendor": "QIDI"
+ },
+ "QIDI TPU-Aero": {
+  "filament_id": "QFU00",
+  "type": "TPU-AERO",
+  "filament_vendor": "QIDI"
+ },
+ "QIDI TPU 95A-HF": {
+  "filament_id": "QFU01",
+  "type": "TPU",
+  "filament_vendor": "QIDI"
+ },
+ "QIDI TPU-GF": {
+  "filament_id": "QFU02",
+  "type": "TPU-GF",
+  "filament_vendor": "QIDI"
+ },
+ "QIDI PEBA 95A": {
+  "filament_id": "QFU03",
+  "type": "PEBA",
+  "filament_vendor": "QIDI"
+ },
+ "Generic ABS": {
+  "filament_id": "QFB91",
+  "type": "ABS",
+  "filament_vendor": "Generic"
+ },
+ "Generic PC": {
+  "filament_id": "QFC90",
+  "type": "PC",
+  "filament_vendor": "Generic"
+ },
+ "Generic PETG": {
+  "filament_id": "QFG90",
+  "type": "PETG",
+  "filament_vendor": "Generic"
+ },
+ "Generic PLA": {
+  "filament_id": "QFA90",
+  "type": "PLA",
+  "filament_vendor": "Generic"
+ },
+ "Generic PLA Silk": {
+  "filament_id": "QFA92",
+  "type": "PLA",
+  "filament_vendor": "Generic"
+ },
+ "Generic PLA+": {
+  "filament_id": "QFA91",
+  "type": "PLA",
+  "filament_vendor": "Generic"
+ },
+ "Generic TPU 95A": {
+  "filament_id": "QFU91",
+  "type": "TPU",
+  "filament_vendor": "Generic"
+ },
+ "Bambu ABS": {
+  "filament_id": "QFL32",
+  "type": "ABS",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu PETG": {
+  "filament_id": "QFL31",
+  "type": "PETG",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu PLA": {
+  "filament_id": "QFL30",
+  "type": "PLA",
+  "filament_vendor": "Bambu"
+ },
+ "HATCHBOX ABS": {
+  "filament_id": "QFL12",
+  "type": "ABS",
+  "filament_vendor": "HATCHBOX"
+ },
+ "HATCHBOX PETG": {
+  "filament_id": "QFL11",
+  "type": "PETG",
+  "filament_vendor": "HATCHBOX"
+ },
+ "HATCHBOX PLA": {
+  "filament_id": "QFL10",
+  "type": "PLA",
+  "filament_vendor": "HATCHBOX"
+ },
+ "Overture ABS": {
+  "filament_id": "QFL62",
+  "type": "ABS",
+  "filament_vendor": "Overture"
+ },
+ "Overture PLA": {
+  "filament_id": "QFL60",
+  "type": "PLA",
+  "filament_vendor": "Overture"
+ },
+ "Polymaker ABS": {
+  "filament_id": "QFL22",
+  "type": "ABS",
+  "filament_vendor": "Polymaker"
+ },
+ "Polymaker PLA": {
+  "filament_id": "QFL20",
+  "type": "PLA",
+  "filament_vendor": "Polymaker"
+ },
+ "Polymaker PLA-HT": {
+  "filament_id": "QFL24",
+  "type": "PLA",
+  "filament_vendor": "Polymaker"
+ },
+ "Anycubic ABS": {
+  "filament_id": "QFX00",
+  "type": "ABS",
+  "filament_vendor": "Anycubic"
+ },
+ "Anycubic ASA": {
+  "filament_id": "QFX01",
+  "type": "ASA",
+  "filament_vendor": "Anycubic"
+ },
+ "Anycubic PA": {
+  "filament_id": "QFX02",
+  "type": "PA",
+  "filament_vendor": "Anycubic"
+ },
+ "Anycubic PA6-CF": {
+  "filament_id": "QFX03",
+  "type": "PA6-CF",
+  "filament_vendor": "Anycubic"
+ },
+ "Anycubic PAHT-CF": {
+  "filament_id": "QFX04",
+  "type": "PAHT-CF",
+  "filament_vendor": "Anycubic"
+ },
+ "Anycubic PC": {
+  "filament_id": "QFX05",
+  "type": "PC",
+  "filament_vendor": "Anycubic"
+ },
+ "Anycubic PC-CF": {
+  "filament_id": "QFX06",
+  "type": "PC-CF",
+  "filament_vendor": "Anycubic"
+ },
+ "Anycubic PC-GF": {
+  "filament_id": "QFX07",
+  "type": "PC-GF",
+  "filament_vendor": "Anycubic"
+ },
+ "Anycubic PEBA": {
+  "filament_id": "QFX08",
+  "type": "PEBA",
+  "filament_vendor": "Anycubic"
+ },
+ "Anycubic PEBA 95A": {
+  "filament_id": "QFX09",
+  "type": "PEBA",
+  "filament_vendor": "Anycubic"
+ },
+ "Anycubic PET-CF": {
+  "filament_id": "QFX10",
+  "type": "PET-CF",
+  "filament_vendor": "Anycubic"
+ },
+ "Anycubic PETG": {
+  "filament_id": "QFX11",
+  "type": "PETG",
+  "filament_vendor": "Anycubic"
+ },
+ "Anycubic PETG-CF": {
+  "filament_id": "QFX12",
+  "type": "PETG-CF",
+  "filament_vendor": "Anycubic"
+ },
+ "Anycubic PLA": {
+  "filament_id": "QFX13",
+  "type": "PLA",
+  "filament_vendor": "Anycubic"
+ },
+ "Anycubic PLA Galaxy": {
+  "filament_id": "QFX14",
+  "type": "PLA",
+  "filament_vendor": "Anycubic"
+ },
+ "Anycubic PLA Glow": {
+  "filament_id": "QFX15",
+  "type": "PLA",
+  "filament_vendor": "Anycubic"
+ },
+ "Anycubic PLA High Speed": {
+  "filament_id": "QFX16",
+  "type": "PLA",
+  "filament_vendor": "Anycubic"
+ },
+ "Anycubic PLA Luminous": {
+  "filament_id": "QFX17",
+  "type": "PLA",
+  "filament_vendor": "Anycubic"
+ },
+ "Anycubic PLA Marble": {
+  "filament_id": "QFX18",
+  "type": "PLA",
+  "filament_vendor": "Anycubic"
+ },
+ "Anycubic PLA Matte": {
+  "filament_id": "QFX19",
+  "type": "PLA",
+  "filament_vendor": "Anycubic"
+ },
+ "Anycubic PLA Metal": {
+  "filament_id": "QFX20",
+  "type": "PLA",
+  "filament_vendor": "Anycubic"
+ },
+ "Anycubic PLA SE": {
+  "filament_id": "QFX21",
+  "type": "PLA",
+  "filament_vendor": "Anycubic"
+ },
+ "Anycubic PLA Silk": {
+  "filament_id": "QFX22",
+  "type": "PLA",
+  "filament_vendor": "Anycubic"
+ },
+ "Anycubic PLA Translucent": {
+  "filament_id": "QFX23",
+  "type": "PLA",
+  "filament_vendor": "Anycubic"
+ },
+ "Anycubic PLA+": {
+  "filament_id": "QFX24",
+  "type": "PLA",
+  "filament_vendor": "Anycubic"
+ },
+ "Anycubic PLA-CF": {
+  "filament_id": "QFX25",
+  "type": "PLA-CF",
+  "filament_vendor": "Anycubic"
+ },
+ "Anycubic PVA": {
+  "filament_id": "QFX26",
+  "type": "PVA",
+  "filament_vendor": "Anycubic"
+ },
+ "Anycubic TPU": {
+  "filament_id": "QFX27",
+  "type": "TPU",
+  "filament_vendor": "Anycubic"
+ },
+ "Anycubic TPU 95A": {
+  "filament_id": "QFX28",
+  "type": "TPU",
+  "filament_vendor": "Anycubic"
+ },
+ "Anycubic TPU for ACE": {
+  "filament_id": "QFX29",
+  "type": "TPU",
+  "filament_vendor": "Anycubic"
+ },
+ "Bambu ABS-GF": {
+  "filament_id": "QFZ00",
+  "type": "ABS-GF",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu ASA": {
+  "filament_id": "QFZ01",
+  "type": "ASA",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu ASA-Aero": {
+  "filament_id": "QFZ02",
+  "type": "ASA-AERO",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu ASA-CF": {
+  "filament_id": "QFZ03",
+  "type": "ASA-CF",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu PA-CF": {
+  "filament_id": "QFZ04",
+  "type": "PA-CF",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu PA6-CF": {
+  "filament_id": "QFZ05",
+  "type": "PA6-CF",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu PA6-GF": {
+  "filament_id": "QFZ06",
+  "type": "PA6-GF",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu PAHT-CF": {
+  "filament_id": "QFZ07",
+  "type": "PAHT-CF",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu PC": {
+  "filament_id": "QFZ08",
+  "type": "PC",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu PC FR": {
+  "filament_id": "QFZ09",
+  "type": "PC-FR",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu PET-CF": {
+  "filament_id": "QFZ10",
+  "type": "PET-CF",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu PETG Basic": {
+  "filament_id": "QFZ11",
+  "type": "PETG",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu PETG HF": {
+  "filament_id": "QFZ12",
+  "type": "PETG",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu PETG Matte": {
+  "filament_id": "QFZ13",
+  "type": "PETG",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu PETG Translucent": {
+  "filament_id": "QFZ14",
+  "type": "PETG",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu PETG-CF": {
+  "filament_id": "QFZ15",
+  "type": "PETG-CF",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu PLA Aero": {
+  "filament_id": "QFZ16",
+  "type": "PLA-AERO",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu PLA Basic": {
+  "filament_id": "QFZ17",
+  "type": "PLA",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu PLA Dynamic": {
+  "filament_id": "QFZ18",
+  "type": "PLA",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu PLA Galaxy": {
+  "filament_id": "QFZ19",
+  "type": "PLA",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu PLA Glow": {
+  "filament_id": "QFZ20",
+  "type": "PLA",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu PLA Lite": {
+  "filament_id": "QFZ21",
+  "type": "PLA",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu PLA Marble": {
+  "filament_id": "QFZ22",
+  "type": "PLA",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu PLA Matte": {
+  "filament_id": "QFZ23",
+  "type": "PLA",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu PLA Metal": {
+  "filament_id": "QFZ24",
+  "type": "PLA",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu PLA Palette": {
+  "filament_id": "QFZ25",
+  "type": "PLA",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu PLA Pure": {
+  "filament_id": "QFZ26",
+  "type": "PLA",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu PLA Silk": {
+  "filament_id": "QFZ27",
+  "type": "PLA",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu PLA Silk+": {
+  "filament_id": "QFZ28",
+  "type": "PLA",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu PLA Sparkle": {
+  "filament_id": "QFZ29",
+  "type": "PLA",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu PLA Tough": {
+  "filament_id": "QFZ30",
+  "type": "PLA",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu PLA Tough+": {
+  "filament_id": "QFZ31",
+  "type": "PLA",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu PLA Translucent": {
+  "filament_id": "QFZ32",
+  "type": "PLA",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu PLA Wood": {
+  "filament_id": "QFZ33",
+  "type": "PLA",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu PLA-CF": {
+  "filament_id": "QFZ34",
+  "type": "PLA-CF",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu PPA-CF": {
+  "filament_id": "QFZ35",
+  "type": "PPA-CF",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu PPS-CF": {
+  "filament_id": "QFZ36",
+  "type": "PPS-CF",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu PVA": {
+  "filament_id": "QFZ37",
+  "type": "PVA",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu Support For PA/PET": {
+  "filament_id": "QFZ38",
+  "type": "PA-S",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu Support For PLA": {
+  "filament_id": "QFZ39",
+  "type": "PLA-S",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu Support For PLA/PETG": {
+  "filament_id": "QFZ40",
+  "type": "PLA-S",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu Support G": {
+  "filament_id": "QFZ41",
+  "type": "PA-S",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu Support W": {
+  "filament_id": "QFZ42",
+  "type": "PLA-S",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu Support for ABS": {
+  "filament_id": "QFZ43",
+  "type": "ABS-S",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu TPU 85A": {
+  "filament_id": "QFZ44",
+  "type": "TPU",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu TPU 90A": {
+  "filament_id": "QFZ45",
+  "type": "TPU",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu TPU 95A": {
+  "filament_id": "QFZ46",
+  "type": "TPU",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu TPU 95A HF": {
+  "filament_id": "QFZ47",
+  "type": "TPU",
+  "filament_vendor": "Bambu"
+ },
+ "Bambu TPU for AMS": {
+  "filament_id": "QFZ48",
+  "type": "TPU",
+  "filament_vendor": "Bambu"
+ },
+ "Creality CR-ABS": {
+  "filament_id": "QFW00",
+  "type": "ABS",
+  "filament_vendor": "Creality"
+ },
+ "Creality CR-Nylon": {
+  "filament_id": "QFW01",
+  "type": "PA",
+  "filament_vendor": "Creality"
+ },
+ "Creality CR-PETG": {
+  "filament_id": "QFW02",
+  "type": "PETG",
+  "filament_vendor": "Creality"
+ },
+ "Creality CR-PLA": {
+  "filament_id": "QFW03",
+  "type": "PLA",
+  "filament_vendor": "Creality"
+ },
+ "Creality CR-PLA Carbon": {
+  "filament_id": "QFW04",
+  "type": "PLA-CF",
+  "filament_vendor": "Creality"
+ },
+ "Creality CR-PLA Fluo": {
+  "filament_id": "QFW05",
+  "type": "PLA",
+  "filament_vendor": "Creality"
+ },
+ "Creality CR-PLA Matte": {
+  "filament_id": "QFW06",
+  "type": "PLA",
+  "filament_vendor": "Creality"
+ },
+ "Creality CR-Silk": {
+  "filament_id": "QFW07",
+  "type": "PLA",
+  "filament_vendor": "Creality"
+ },
+ "Creality CR-TPU": {
+  "filament_id": "QFW08",
+  "type": "TPU",
+  "filament_vendor": "Creality"
+ },
+ "Creality CR-Wood": {
+  "filament_id": "QFW09",
+  "type": "PLA",
+  "filament_vendor": "Creality"
+ },
+ "Creality EN-PLA+": {
+  "filament_id": "QFW10",
+  "type": "PLA",
+  "filament_vendor": "Creality"
+ },
+ "Creality ENDER FAST PLA": {
+  "filament_id": "QFW11",
+  "type": "PLA",
+  "filament_vendor": "Creality"
+ },
+ "Creality Ender-PLA": {
+  "filament_id": "QFW12",
+  "type": "PLA",
+  "filament_vendor": "Creality"
+ },
+ "Creality HP Ultra PLA": {
+  "filament_id": "QFW13",
+  "type": "PLA",
+  "filament_vendor": "Creality"
+ },
+ "Creality HP-ASA": {
+  "filament_id": "QFW14",
+  "type": "ASA",
+  "filament_vendor": "Creality"
+ },
+ "Creality HP-TPU": {
+  "filament_id": "QFW15",
+  "type": "TPU",
+  "filament_vendor": "Creality"
+ },
+ "Creality Hyper ABS": {
+  "filament_id": "QFW16",
+  "type": "ABS",
+  "filament_vendor": "Creality"
+ },
+ "Creality Hyper L-W PLA": {
+  "filament_id": "QFW17",
+  "type": "PLA",
+  "filament_vendor": "Creality"
+ },
+ "Creality Hyper Luminous": {
+  "filament_id": "QFW18",
+  "type": "PLA",
+  "filament_vendor": "Creality"
+ },
+ "Creality Hyper Marble": {
+  "filament_id": "QFW19",
+  "type": "PLA",
+  "filament_vendor": "Creality"
+ },
+ "Creality Hyper PA6-CF": {
+  "filament_id": "QFW20",
+  "type": "PA6-CF",
+  "filament_vendor": "Creality"
+ },
+ "Creality Hyper PA612-CF": {
+  "filament_id": "QFW21",
+  "type": "PA-CF",
+  "filament_vendor": "Creality"
+ },
+ "Creality Hyper PAHT-CF": {
+  "filament_id": "QFW22",
+  "type": "PAHT-CF",
+  "filament_vendor": "Creality"
+ },
+ "Creality Hyper PC": {
+  "filament_id": "QFW23",
+  "type": "PC",
+  "filament_vendor": "Creality"
+ },
+ "Creality Hyper PETG": {
+  "filament_id": "QFW24",
+  "type": "PETG",
+  "filament_vendor": "Creality"
+ },
+ "Creality Hyper PETG-CF": {
+  "filament_id": "QFW25",
+  "type": "PETG-CF",
+  "filament_vendor": "Creality"
+ },
+ "Creality Hyper PETG-GF": {
+  "filament_id": "QFW26",
+  "type": "PETG-GF",
+  "filament_vendor": "Creality"
+ },
+ "Creality Hyper PLA": {
+  "filament_id": "QFW27",
+  "type": "PLA",
+  "filament_vendor": "Creality"
+ },
+ "Creality Hyper PLA-CF": {
+  "filament_id": "QFW28",
+  "type": "PLA-CF",
+  "filament_vendor": "Creality"
+ },
+ "Creality Hyper PPA-CF": {
+  "filament_id": "QFW29",
+  "type": "PPA-CF",
+  "filament_vendor": "Creality"
+ },
+ "Creality Hyper Stardust": {
+  "filament_id": "QFW30",
+  "type": "PLA",
+  "filament_vendor": "Creality"
+ },
+ "Creality Silk PLA": {
+  "filament_id": "QFW31",
+  "type": "PLA",
+  "filament_vendor": "Creality"
+ },
+ "Creality Soleyin Basic PETG": {
+  "filament_id": "QFW32",
+  "type": "PETG",
+  "filament_vendor": "Creality"
+ },
+ "Creality Soleyin Ultra PLA": {
+  "filament_id": "QFW33",
+  "type": "PLA",
+  "filament_vendor": "Creality"
+ },
+ "Elegoo ABS": {
+  "filament_id": "QFY00",
+  "type": "ABS",
+  "filament_vendor": "Elegoo"
+ },
+ "Elegoo ASA": {
+  "filament_id": "QFY01",
+  "type": "ASA",
+  "filament_vendor": "Elegoo"
+ },
+ "Elegoo ASA-CF": {
+  "filament_id": "QFY02",
+  "type": "ASA-CF",
+  "filament_vendor": "Elegoo"
+ },
+ "Elegoo PAHT": {
+  "filament_id": "QFY03",
+  "type": "PAHT",
+  "filament_vendor": "Elegoo"
+ },
+ "Elegoo PAHT-CF": {
+  "filament_id": "QFY04",
+  "type": "PAHT-CF",
+  "filament_vendor": "Elegoo"
+ },
+ "Elegoo PC": {
+  "filament_id": "QFY05",
+  "type": "PC",
+  "filament_vendor": "Elegoo"
+ },
+ "Elegoo PC-FR": {
+  "filament_id": "QFY06",
+  "type": "PC-FR",
+  "filament_vendor": "Elegoo"
+ },
+ "Elegoo PET-CF": {
+  "filament_id": "QFY07",
+  "type": "PET-CF",
+  "filament_vendor": "Elegoo"
+ },
+ "Elegoo PETG": {
+  "filament_id": "QFY08",
+  "type": "PETG",
+  "filament_vendor": "Elegoo"
+ },
+ "Elegoo PETG HF": {
+  "filament_id": "QFY09",
+  "type": "PETG",
+  "filament_vendor": "Elegoo"
+ },
+ "Elegoo PETG PRO": {
+  "filament_id": "QFY10",
+  "type": "PETG",
+  "filament_vendor": "Elegoo"
+ },
+ "Elegoo PETG Translucent": {
+  "filament_id": "QFY11",
+  "type": "PETG",
+  "filament_vendor": "Elegoo"
+ },
+ "Elegoo PETG-CF": {
+  "filament_id": "QFY12",
+  "type": "PETG-CF",
+  "filament_vendor": "Elegoo"
+ },
+ "Elegoo PETG-GF": {
+  "filament_id": "QFY13",
+  "type": "PETG-GF",
+  "filament_vendor": "Elegoo"
+ },
+ "Elegoo PLA": {
+  "filament_id": "QFY14",
+  "type": "PLA",
+  "filament_vendor": "Elegoo"
+ },
+ "Elegoo PLA Basic": {
+  "filament_id": "QFY15",
+  "type": "PLA",
+  "filament_vendor": "Elegoo"
+ },
+ "Elegoo PLA Galaxy": {
+  "filament_id": "QFY16",
+  "type": "PLA",
+  "filament_vendor": "Elegoo"
+ },
+ "Elegoo PLA Glow": {
+  "filament_id": "QFY17",
+  "type": "PLA",
+  "filament_vendor": "Elegoo"
+ },
+ "Elegoo PLA Marble": {
+  "filament_id": "QFY18",
+  "type": "PLA",
+  "filament_vendor": "Elegoo"
+ },
+ "Elegoo PLA Matte": {
+  "filament_id": "QFY19",
+  "type": "PLA",
+  "filament_vendor": "Elegoo"
+ },
+ "Elegoo PLA PRO": {
+  "filament_id": "QFY20",
+  "type": "PLA",
+  "filament_vendor": "Elegoo"
+ },
+ "Elegoo PLA Silk": {
+  "filament_id": "QFY21",
+  "type": "PLA",
+  "filament_vendor": "Elegoo"
+ },
+ "Elegoo PLA Sparkle": {
+  "filament_id": "QFY22",
+  "type": "PLA",
+  "filament_vendor": "Elegoo"
+ },
+ "Elegoo PLA Translucent": {
+  "filament_id": "QFY23",
+  "type": "PLA",
+  "filament_vendor": "Elegoo"
+ },
+ "Elegoo PLA Wood": {
+  "filament_id": "QFY24",
+  "type": "PLA",
+  "filament_vendor": "Elegoo"
+ },
+ "Elegoo PLA+": {
+  "filament_id": "QFY25",
+  "type": "PLA",
+  "filament_vendor": "Elegoo"
+ },
+ "Elegoo PLA-CF": {
+  "filament_id": "QFY26",
+  "type": "PLA-CF",
+  "filament_vendor": "Elegoo"
+ },
+ "Elegoo Rapid PETG": {
+  "filament_id": "QFY27",
+  "type": "PETG",
+  "filament_vendor": "Elegoo"
+ },
+ "Elegoo Rapid PLA+": {
+  "filament_id": "QFY28",
+  "type": "PLA",
+  "filament_vendor": "Elegoo"
+ },
+ "Elegoo Rapid TPU 95A": {
+  "filament_id": "QFY29",
+  "type": "TPU",
+  "filament_vendor": "Elegoo"
+ },
+ "Elegoo TPU": {
+  "filament_id": "QFY30",
+  "type": "TPU",
+  "filament_vendor": "Elegoo"
+ },
+ "Elegoo TPU 95A": {
+  "filament_id": "QFY31",
+  "type": "TPU",
+  "filament_vendor": "Elegoo"
+ },
+ "Polymaker ASA": {
+  "filament_id": "QFL23",
+  "type": "ASA",
+  "filament_vendor": "Polymaker"
+ }
+}

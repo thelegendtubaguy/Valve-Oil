@@ -1,6 +1,22 @@
 {
   "job": {
     "now_printing": "Imprimiendo",
+    "starting": "Empezando",
+    "stages": "Inicio de la impresión",
+    "stage": {
+      "heat_bed": "Calentando la cama",
+      "heat_chamber": "Calentando el recinto",
+      "homing": "Haciendo home",
+      "load": "Cargando filamento",
+      "clean_nozzle": "Limpiando la boquilla",
+      "level": "Nivelando",
+      "home_z": "Haciendo home en Z",
+      "mesh": "Malla de la cama",
+      "prime": "Calentando y línea de cebado"
+    },
+    "stage_temp": "{{temp}}°",
+    "stage_to": "A {{temp}}°",
+    "stage_adaptive": "Adaptativa",
     "paused": "En pausa",
     "finished": "Terminada",
     "cancelled": "Cancelada",
@@ -26,6 +42,55 @@
     "slicer": "Slicer",
     "print_again": "Imprimir de nuevo"
   },
+  "runout": {
+    "title": "{{slot}} se quedó sin filamento",
+    "title_external": "La bobina externa se quedó sin filamento",
+    "hint": "Continúa desde una ranura de {{family}} de cualquier color, desde la bobina externa o desde una bobina nueva en {{slot}}. Reanudar vuelve a intentar {{slot}}.",
+    "hint_any": "El filamento de {{slot}} no tiene material asignado, así que se ofrecen todas las ranuras cargadas. Reanudar vuelve a intentar {{slot}}.",
+    "hint_external": "Continúa desde una ranura del Box de {{family}}, o carga la bobina externa y reanuda.",
+    "hint_external_any": "La bobina externa no tiene filamento asignado, así que se ofrecen todas las ranuras cargadas del Box. O carga la bobina externa y reanuda.",
+    "hub_note": "Una ranura del Box carga a través del hub del Box, así que su tubo tiene que llegar al cabezal.",
+    "continuing": "Cargando {{slot}} y reanudando la impresión…",
+    "continuing_external": "Calentando la boquilla. Empuja el filamento de la bobina externa en el cabezal, y la impresión se reanuda cuando esté cargado.",
+    "external": "Bobina externa",
+    "external_sub": "Empuja su filamento cuando la boquilla esté caliente",
+    "same_filament": "Mismo filamento",
+    "refilled": "Bobina nueva",
+    "unknown_filament": "Filamento desconocido",
+    "none_family": "Ninguna ranura cargada tiene {{family}}. Carga una bobina para continuar.",
+    "none_loaded": "Ninguna ranura del Box tiene filamento. Carga una bobina para continuar.",
+    "none_external": "Ninguna ranura del Box tiene {{family}}. Carga la bobina externa y reanuda.",
+    "none_external_any": "Ninguna ranura del Box tiene filamento. Carga la bobina externa y reanuda."
+  },
+  "pause_reason": {
+    "external_runout": {
+      "title": "La bobina externa se quedó sin filamento",
+      "body": "Su filamento se acabó en el cabezal. Carga la bobina externa y luego reanuda."
+    },
+    "reload_failed": {
+      "title": "El Box no pudo recargar",
+      "body": "Una ranura del Box se quedó sin filamento y la recarga automática no cargó otra ranura. Carga una bobina y luego reanuda."
+    },
+    "box_step": {
+      "title": "El QIDI Box se detuvo",
+      "body": "{{step}}. Soluciónalo en la tarjeta del Box y luego reanuda.",
+      "raw": "Paso {{step}}"
+    },
+    "step_loss": {
+      "title": "Un motor se saltó pasos",
+      "body": "Puede que el cabezal no esté en su posición. Reanudar hace home en X e Y primero."
+    },
+    "paused_by_print": {
+      "title": "La impresión se pausó sola",
+      "body": "El archivo de impresión o una macro la pausó, como para un cambio de filamento. Reanuda cuando estés listo."
+    }
+  },
+  "spool_choice": {
+    "title": "Hay filamento cargado desde la bobina externa",
+    "body": "El cabezal tiene filamento y el hub del Box está vacío. Imprime todos los filamentos desde la bobina externa o cancela la impresión.",
+    "external": "Imprimir desde la bobina externa",
+    "cancel": "Cancelar impresión"
+  },
   "ready": {
     "title": "Lista para imprimir",
     "last_finished": "Última impresión, terminada {{ago}}",
@@ -35,7 +100,8 @@
   },
   "power_loss": {
     "title": "Impresión interrumpida",
-    "stopped": "Se detuvo en la capa {{layer}} cuando la impresora se quedó sin corriente.",
+    "stopped": "Se detuvo en la capa {{layer}}.",
+    "load_first": "Carga el filamento primero",
     "resume": "Reanudar impresión",
     "resume_title": "¿Reanudar esta impresión?",
     "resume_body": "La impresora se calienta y continúa desde la capa {{layer}}. Comprueba que la pieza sigue en la cama y que nada se interpone en el camino del cabezal.",
@@ -61,6 +127,7 @@
   },
   "box": {
     "tools_locked": "La asignación de herramientas se puede cambiar con la impresora inactiva",
+    "use_box_locked": "Usar QIDI Box se puede cambiar con la impresora inactiva",
     "filament_library": "Biblioteca de filamentos"
   },
   "exclude": {

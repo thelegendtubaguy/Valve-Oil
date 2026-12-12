@@ -3,39 +3,43 @@
 
 import { basicSetup } from 'codemirror'
 import { EditorView, keymap } from '@codemirror/view'
-import { Compartment, EditorState, type Extension } from '@codemirror/state'
-import { HighlightStyle, StreamLanguage, indentUnit, syntaxHighlighting } from '@codemirror/language'
+import { Compartment, EditorState, Text, type Extension } from '@codemirror/state'
+import { HighlightStyle, StreamLanguage, indentUnit, syntaxHighlighting, type StreamParser } from '@codemirror/language'
 import { indentWithTab } from '@codemirror/commands'
 import { closeSearchPanel, openSearchPanel, search, searchPanelOpen } from '@codemirror/search'
 import { tags as t } from '@lezer/highlight'
-import { json } from '@codemirror/legacy-modes/mode/javascript'
-import { yaml } from '@codemirror/legacy-modes/mode/yaml'
-import { shell } from '@codemirror/legacy-modes/mode/shell'
-import { python } from '@codemirror/legacy-modes/mode/python'
-import { css } from '@codemirror/legacy-modes/mode/css'
-import { toml } from '@codemirror/legacy-modes/mode/toml'
 import { gcodeFile, klipperConfig } from './klipper-mode'
 import { t as tr } from '../../i18n'
 
 export type EditorHandle = {
   getText: () => string
+  /** The text now, as CodeMirror holds it; cheap, for marking it saved once the save finishes. */
+  getDoc: () => Text
+  /** The text that is saved now: the editor says it's changed only while it differs from this. */
+  markSaved: (doc: Text) => void
   focus: () => void
   toggleSearch: () => void
   setDark: (dark: boolean) => void
   destroy: () => void
 }
 
-function languageFor(name: string): Extension {
+// Other files' highlighting loads with the first such file, as nearly every file opened is Klipper config.
+const OTHER_LANGUAGES: [RegExp, () => Promise<StreamParser<unknown>>][] = [
+  [/\.json$/, () => import('@codemirror/legacy-modes/mode/javascript').then((m) => m.json)],
+  [/\.ya?ml$/, () => import('@codemirror/legacy-modes/mode/yaml').then((m) => m.yaml)],
+  [/\.sh$/, () => import('@codemirror/legacy-modes/mode/shell').then((m) => m.shell)],
+  [/\.py$/, () => import('@codemirror/legacy-modes/mode/python').then((m) => m.python)],
+  [/\.css$/, () => import('@codemirror/legacy-modes/mode/css').then((m) => m.css)],
+  [/\.toml$/, () => import('@codemirror/legacy-modes/mode/toml').then((m) => m.toml)],
+]
+
+/** The file's highlighting, or a promise of it for a language that loads when first needed. */
+function languageFor(name: string): Extension | Promise<Extension> {
   const n = name.toLowerCase()
   if (/\.(cfg|conf|ini|bkp|bak)$/.test(n)) return StreamLanguage.define(klipperConfig)
   if (/\.(gcode|g|gco|gc|nc)$/.test(n)) return StreamLanguage.define(gcodeFile)
-  if (n.endsWith('.json')) return StreamLanguage.define(json)
-  if (/\.ya?ml$/.test(n)) return StreamLanguage.define(yaml)
-  if (n.endsWith('.sh')) return StreamLanguage.define(shell)
-  if (n.endsWith('.py')) return StreamLanguage.define(python)
-  if (n.endsWith('.css')) return StreamLanguage.define(css)
-  if (n.endsWith('.toml')) return StreamLanguage.define(toml)
-  return []
+  const other = OTHER_LANGUAGES.find(([pattern]) => pattern.test(n))
+  return other ? other[1]().then((parser) => StreamLanguage.define(parser)) : []
 }
 
 const highlight = HighlightStyle.define([
@@ -92,8 +96,24 @@ const theme = (dark: boolean) =>
     { dark },
   )
 
-export function createEditor(parent: HTMLElement, opts: { doc: string; filename: string; readOnly: boolean; dark: boolean; onChange: (text: string) => void; onSave: () => void }): EditorHandle {
+/** The text as CodeMirror splits it into lines. */
+const toDoc = (text: string) => Text.of(text.split(/\r\n?|\n/))
+
+/**
+ * `doc` is the text to edit and `saved` the file's text, which differ for a kept draft. `onDirty` says when the text
+ * starts or stops differing from what's saved. CodeMirror compares its own document trees, which share every part an
+ * edit didn't touch, so a keystroke doesn't copy or compare the whole file.
+ */
+export function createEditor(parent: HTMLElement, opts: { doc: string; saved: string; filename: string; readOnly: boolean; dark: boolean; onDirty: (dirty: boolean) => void; onSave: () => void }): EditorHandle {
   const themeSlot = new Compartment()
+  let savedDoc: Text | null = null
+  let dirty = false
+  const check = (doc: Text) => {
+    const now = !doc.eq(savedDoc!)
+    if (now !== dirty) (dirty = now), opts.onDirty(now)
+  }
+  const languageSlot = new Compartment()
+  const language = languageFor(opts.filename)
   const view = new EditorView({
     parent,
     state: EditorState.create({
@@ -127,22 +147,38 @@ export function createEditor(parent: HTMLElement, opts: { doc: string; filename:
         }),
         indentUnit.of('  '),
         EditorState.tabSize.of(2),
-        languageFor(opts.filename),
+        languageSlot.of(language instanceof Promise ? [] : language),
         syntaxHighlighting(highlight),
         themeSlot.of(theme(opts.dark)),
         EditorState.readOnly.of(opts.readOnly),
         EditorView.editable.of(!opts.readOnly),
         EditorView.lineWrapping,
         EditorView.contentAttributes.of({ autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false' }),
-        EditorView.updateListener.of((u) => u.docChanged && opts.onChange(u.state.doc.toString())),
+        EditorView.updateListener.of((u) => u.docChanged && check(u.state.doc)),
       ],
     }),
   })
+  savedDoc = opts.saved === opts.doc ? view.state.doc : toDoc(opts.saved)
+  dirty = !view.state.doc.eq(savedDoc)
+  let destroyed = false
+  if (language instanceof Promise) {
+    // Text stays plain if the highlighting can't load.
+    language.then((ext) => destroyed || view.dispatch({ effects: languageSlot.reconfigure(ext) }), () => {})
+  }
   return {
     getText: () => view.state.doc.toString(),
+    getDoc: () => view.state.doc,
+    markSaved: (doc) => {
+      savedDoc = doc
+      dirty = false
+      check(view.state.doc)
+    },
     focus: () => view.focus(),
     toggleSearch: () => (searchPanelOpen(view.state) ? closeSearchPanel(view) : openSearchPanel(view)),
     setDark: (dark) => view.dispatch({ effects: themeSlot.reconfigure(theme(dark)) }),
-    destroy: () => view.destroy(),
+    destroy: () => {
+      destroyed = true
+      view.destroy()
+    },
   }
 }

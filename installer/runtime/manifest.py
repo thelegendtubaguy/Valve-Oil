@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import re
-from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterable
 
 import yaml
 
+from . import yaml_twin
 from .backup import CONFIG_BACKUP_IGNORED_SYMLINKS
+from .klipper_cfg import OPTION_ABSENT
 from .models import (
     AddonSpec,
     AddonsSpec,
@@ -41,7 +42,6 @@ from .models import (
     SystemValveOilUiSpec,
     SystemFluiddBundleSpec,
     SystemFluiddFilamentConfigSpec,
-    SystemOptionalServiceSpec,
     SystemOptimizationsSpec,
     SystemQidiClientStaticGifsSpec,
     SystemMoonrakerMetadata3mfSpec,
@@ -66,16 +66,22 @@ def load_manifest(path: Path) -> Manifest:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:
         raise ManifestValidationError(f"Could not read manifest: {path}") from exc
-    try:
-        return _parse_manifest_text(text)
-    except yaml.YAMLError as exc:
-        raise ManifestValidationError(f"Could not parse manifest: {path}") from exc
+    manifest = _MANIFESTS.get(text)
+    if manifest is None:
+        # The bundle's JSON twin of the same text reads in milliseconds where YAML takes seconds on the printer.
+        found, raw = yaml_twin.load(path, text)
+        try:
+            manifest = parse_manifest(raw if found else yaml.safe_load(text))
+        except yaml.YAMLError as exc:
+            raise ManifestValidationError(f"Could not parse manifest: {path}") from exc
+        if len(_MANIFESTS) >= 4:
+            _MANIFESTS.pop(next(iter(_MANIFESTS)))
+        _MANIFESTS[text] = manifest
+    return manifest
 
 
 # The parsed manifest is immutable, so one parse serves every load of the same text.
-@lru_cache(maxsize=4)
-def _parse_manifest_text(text: str) -> Manifest:
-    return parse_manifest(yaml.safe_load(text))
+_MANIFESTS: dict[str, Manifest] = {}
 
 
 def parse_manifest(raw: Any) -> Manifest:
@@ -213,8 +219,8 @@ def parse_manifest(raw: Any) -> Manifest:
             variants=tuple(
                 PatchVariantSpec(
                     firmwares=_require_unique_str_list(variant, "firmwares", non_empty=True),
-                    expected=_require_str(variant, "expected"),
-                    desired=_require_str(variant, "desired"),
+                    expected=_patch_expected(variant, patch_id),
+                    desired=_patch_desired(variant, patch_id),
                     maximum=_optional_maximum(variant, patch_id),
                 )
                 for variant in _require_list_of_mapping(item, "variants")
@@ -356,6 +362,7 @@ def _parse_printers(raw: dict[str, Any]) -> tuple[PrinterSpec, ...]:
             restore_sets=_parse_restore_sets(item, printer_id, soc_file_prefix, firmware, key_prefix,
                                              target_firmware),
             support=support,
+            ethernet_port=_require_bool(item, "ethernet_port") if "ethernet_port" in item else True,
         )
         ids.add(printer.id)
         prefixes.add(printer.soc_file_prefix)
@@ -367,7 +374,12 @@ def _parse_printers(raw: dict[str, Any]) -> tuple[PrinterSpec, ...]:
 
 
 # QIDI packages come only from this project's mirrors of QIDI's releases.
-QIDI_PACKAGE_MIRRORS = frozenset({
+# A printer's QIDI packages come from the project's mirror of its defaults.
+QIDI_PACKAGE_MIRROR = re.compile(r"thelegendtubaguy/Qidi-[A-Za-z0-9]+-Defaults")
+# Releases up to 26.12.03.2 accept only these as target_firmware.mirror, and their updaters read every printer's entry
+# after an update installs this one. A printer whose mirror isn't one of them names it as target_firmware.repository
+# and gives one of these as mirror, for those parsers only.
+EARLIER_RELEASES_MIRRORS = frozenset({
     "thelegendtubaguy/Qidi-Max4-Defaults",
     "thelegendtubaguy/Qidi-Plus5-Defaults",
     "thelegendtubaguy/Qidi-Smart5-Defaults",
@@ -400,7 +412,14 @@ def _parse_target_firmware(
             f"Printer {printer_id} target firmware must be its newest listed firmware."
         )
     mirror = _require_str(raw, "mirror")
-    if mirror not in QIDI_PACKAGE_MIRRORS:
+    if "repository" in raw:
+        if mirror not in EARLIER_RELEASES_MIRRORS:
+            raise ManifestValidationError(
+                f"Printer {printer_id} target firmware names a repository, so its mirror must be one earlier releases "
+                f"accept: {', '.join(sorted(EARLIER_RELEASES_MIRRORS))}."
+            )
+        mirror = _require_str(raw, "repository")
+    if not QIDI_PACKAGE_MIRROR.fullmatch(mirror):
         raise ManifestValidationError(f"Printer {printer_id} target firmware must come from a project mirror.")
     sha256 = _require_sha256(raw, "sha256")
     release = _require_str(raw, "release")
@@ -699,10 +718,21 @@ def _parse_addons(raw: dict[str, Any], *, zram_swap: SystemZramSwapSpec | None =
             for module in (_require_list_of_mapping(item, "kernel_modules") if "kernel_modules" in item else ())
         )
         names = [module.name for module in kernel_modules]
+        # Kernels a module was rebuilt and checked against that zram cannot use, such as the Q2's, which has no swap.
+        extra_kernel_versions = tuple(
+            _require_list_of_str(item, "extra_kernel_versions") if "extra_kernel_versions" in item else ()
+        )
+        if extra_kernel_versions and not kernel_modules:
+            raise ManifestValidationError(f"addons.catalog.{addon_id}.extra_kernel_versions needs kernel_modules.")
         if len(set(names)) != len(names):
             raise ManifestValidationError(f"addons.catalog.{addon_id}.kernel_modules must name each module once.")
         if kernel_modules and zram_swap is None:
             raise ManifestValidationError(f"addons.catalog.{addon_id}.kernel_modules needs system_optimizations.zram_swap's kernel builds.")
+        if kernel_modules and (
+            len(set(zram_swap.kernel_versions + extra_kernel_versions)) != len(zram_swap.kernel_versions) + len(extra_kernel_versions)
+            or not all(re.fullmatch(r"[A-Za-z0-9#:._+ -]+", version) for version in extra_kernel_versions)
+        ):
+            raise ManifestValidationError(f"addons.catalog.{addon_id}.extra_kernel_versions repeats a build or contains unsupported characters.")
         catalog.append(
             AddonSpec(
                 id=addon_id,
@@ -716,7 +746,8 @@ def _parse_addons(raw: dict[str, Any], *, zram_swap: SystemZramSwapSpec | None =
                 download=download,
                 kernel_modules=kernel_modules,
                 kernel_release=zram_swap.kernel_release if kernel_modules else "",
-                kernel_versions=zram_swap.kernel_versions if kernel_modules else (),
+                kernel_versions=zram_swap.kernel_versions + extra_kernel_versions if kernel_modules else (),
+                extra_kernel_versions=extra_kernel_versions,
             )
         )
     return AddonsSpec(
@@ -759,9 +790,6 @@ def _parse_system_optimizations(raw: dict[str, Any]) -> SystemOptimizationsSpec 
     klipper_print_stats_raw = _require_mapping(system_raw, "klipper_print_stats_manager")
     filament_config_raw = _require_mapping(system_raw, "fluidd_filament_config")
     rockchip_raw = _require_mapping(system_raw, "rockchip_root_sync")
-    optional_raw = services_raw.get("optional_disable", [])
-    if not isinstance(optional_raw, list):
-        raise ManifestValidationError("Expected list at optional_disable.")
 
     return SystemOptimizationsSpec(
         enabled_by_default=_require_bool(system_raw, "enabled_by_default"),
@@ -780,15 +808,6 @@ def _parse_system_optimizations(raw: dict[str, Any]) -> SystemOptimizationsSpec 
         ),
         services=SystemServicesSpec(
             disable=_require_unique_str_list(services_raw, "disable"),
-            optional_disable=tuple(
-                SystemOptionalServiceSpec(
-                    id=_require_str(item, "id"),
-                    service=_require_str(item, "service"),
-                    prompt=_require_str(item, "prompt"),
-                )
-                for item in optional_raw
-                if _ensure_mapping_entry(item, "optional_disable")
-            ),
         ),
         qidiclient_static_gifs=SystemQidiClientStaticGifsSpec(
             archive=_validate_relative_path(
@@ -1085,6 +1104,28 @@ def _require_str(mapping: dict[str, Any], key: str) -> str:
     if not isinstance(value, str) or not value:
         raise ManifestValidationError(f"Expected non-empty string at {key}.")
     return value
+
+
+def _patch_expected(variant: dict[str, Any], patch_id: str) -> str:
+    """A set_options variant's expected value. OPTION_ABSENT is an option QIDI's config doesn't have; the patch adds
+    it, and putting the expected value back removes it.
+
+    package.yaml writes it as the string OPTION_ABSENT, not null. Every release's updater loads the newly installed
+    package.yaml with its own parser, and releases up to 26.12.03.2 reject a null expected value
+    (scripts/check_release_manifest_loads.py). null still means the same."""
+    if variant.get("expected", "") is None or variant.get("expected") == OPTION_ABSENT:
+        if "maximum" in variant:
+            raise ManifestValidationError(f"Patch {patch_id} can't have a maximum for an option it adds.")
+        return OPTION_ABSENT
+    return _require_str(variant, "expected")
+
+
+def _patch_desired(variant: dict[str, Any], patch_id: str) -> str:
+    desired = _require_str(variant, "desired")
+    if desired == OPTION_ABSENT:
+        raise ManifestValidationError(f"Patch {patch_id} desired value is reserved for an option QIDI's config "
+                                      "doesn't have.")
+    return desired
 
 
 def _optional_maximum(item: dict[str, Any], patch_id: str) -> float | None:

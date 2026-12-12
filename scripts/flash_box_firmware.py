@@ -18,17 +18,21 @@ from dataclasses import dataclass
 from pathlib import Path
 
 if __package__:
-    from .build_box_firmware import (PATCH_MANIFEST, PREDECESSOR, known_images, load_manifest, programmable_images,
-                                     terminal_signals_ignored)
+    from .build_box_firmware import (CARRIED, PATCH_MANIFEST, PREDECESSOR, known_images, load_manifest,
+                                     programmable_images, terminal_signals_ignored)
     from .klipper_debug_read import read_bytes
 else:
-    from build_box_firmware import (PATCH_MANIFEST, PREDECESSOR, known_images, load_manifest, programmable_images,
-                                    terminal_signals_ignored)
+    from build_box_firmware import (CARRIED, PATCH_MANIFEST, PREDECESSOR, known_images, load_manifest,
+                                    programmable_images, terminal_signals_ignored)
     from klipper_debug_read import read_bytes
 
 UNSUPPORTED = 3
-# The update check's timer, under its name before 26.11.22.3 too; either may be absent.
-SERVICES = ("klipper.service", "qidi-client.service", "vo-auto-update.timer", "tltg-optimized-auto-update.timer")
+# installer/runtime/board_guard.py SERVICES: Klipper, both touchscreen apps, and the update check's timer, under its
+# name before 26.11.22.3 too. The VO screen and either timer may be absent, and a touchscreen app that failed is stopped.
+SERVICES = ("klipper.service", "vo-screen.service", "qidi-client.service", "vo-auto-update.timer",
+            "tltg-optimized-auto-update.timer")
+OPTIONAL_SERVICES = frozenset({"vo-screen.service", "vo-auto-update.timer", "tltg-optimized-auto-update.timer"})
+STOPPED_STATES = {"vo-screen.service": ("inactive", "failed"), "qidi-client.service": ("inactive", "failed")}
 APP_IDS = ("1d50", "614e")
 BOOT_IDS = ("0483", "5740")
 BOOTLOADER_BYTES = 0x8000
@@ -147,9 +151,9 @@ def require_ownership(idle_confirmed: bool) -> None:
         result = subprocess.run(["systemctl", "show", service, "--property=LoadState,ActiveState"],
                                 capture_output=True, text=True, timeout=5)
         values = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
-        if values.get("LoadState") == "not-found" and service.endswith(".timer"):
+        if values.get("LoadState") == "not-found" and service in OPTIONAL_SERVICES:
             continue
-        if result.returncode or values.get("ActiveState") != "inactive":
+        if result.returncode or values.get("ActiveState") not in STOPPED_STATES.get(service, ("inactive",)):
             raise ValueError(f"Stop {service} before USB serial access")
 
 
@@ -297,6 +301,20 @@ def wait_for(usb_path: str, ids: tuple[str, str], timeout: float) -> str:
     raise TimeoutError(f"USB device {usb_path} did not appear as {ids[0]}:{ids[1]}")
 
 
+def read_application_region(block, manifest: dict, board: Board, *, supported: bool) -> bytes:
+    """The application flash a snapshot keeps, read with block(start, end). On an admitted bootloader that is the
+    largest admitted image and its 1 KiB of padding; when no admitted image starts there, the rest of the region too,
+    since an image Valve Oil doesn't know, such as another printer's, can be longer than every admitted one."""
+    end = APPLICATION_BASE + board.application_region
+    if not supported:
+        return block(APPLICATION_BASE, end)
+    length = ((max(application_sizes(manifest)) + 1023) // 1024 + 1) * 1024
+    region = block(APPLICATION_BASE, APPLICATION_BASE + length)
+    if any(image_identity(region[:size], manifest) for size in application_sizes(manifest)):
+        return region
+    return region + block(APPLICATION_BASE + length, end)
+
+
 def application_session(tty: str, manifest: dict, *, application: bool = True, reset_expected_boot: bytes | None = None,
                         board: Board = BOX):
     # Reuse the installed Klipper transport.
@@ -328,10 +346,8 @@ def application_session(tty: str, manifest: dict, *, application: bool = True, r
             boot = block(0x08000000, 0x08000000 + BOOTLOADER_BYTES)
             region = b""
             if application:
-                supported = admitted_bootloader(boot, manifest) is not None
-                # Admitted boards: the largest admitted image plus its 1 KiB padding; otherwise the whole region.
-                length = ((max(application_sizes(manifest)) + 1023) // 1024 + 1) * 1024 if supported else board.application_region
-                region = block(APPLICATION_BASE, APPLICATION_BASE + length)
+                region = read_application_region(block, manifest, board,
+                                                 supported=admitted_bootloader(boot, manifest) is not None)
             result["snapshot"] = boot, region, metadata
             if reset_expected_boot is not None:
                 if boot != reset_expected_boot:
@@ -403,7 +419,7 @@ def main(argv=None, board: Board = BOX) -> int:
     parser.add_argument("--rescue", action="store_true", help=f"transfer to a {board.label} that is in, or is power-cycled into, its bootloader")
     parser.add_argument("--wait", type=float, default=0.0, help=f"seconds to wait for the {board.label} application or bootloader")
     parser.add_argument("--firmware", help="the printer's target QIDI firmware; transfer then programs only the image "
-                                           "pinned for it or QIDI's stock image")
+                                           "pinned for it, QIDI's stock image, or QIDI's image its package carries")
     args = parser.parse_args(argv)
     try:
         manifest = load_manifest(board.manifest)
@@ -440,7 +456,9 @@ def main(argv=None, board: Board = BOX) -> int:
         if args.image is None or args.backup_dir is None:
             raise ValueError("transfer needs --image and --backup-dir")
         image = args.image.read_bytes()
-        programmable_image(image, manifest)
+        if programmable_image(image, manifest) == CARRIED and args.firmware is None:
+            raise ValueError("QIDI's image a printer's package carries needs --firmware, the printer's target QIDI "
+                             "firmware, and is programmed only where that package carries it")
         if args.firmware is not None and digest(image) not in programmable_images(manifest, args.firmware):
             raise ValueError(f"The image is not pinned for QIDI firmware {args.firmware}")
         boot, _ = load_backup(args.backup_dir, manifest)

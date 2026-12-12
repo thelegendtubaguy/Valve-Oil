@@ -6,11 +6,12 @@ import signal
 import sys
 import threading
 import traceback
+import uuid
 from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from dataclasses import replace
 from pathlib import Path
 
-from . import addons_cli, boot_path, earlier_names, firmware_update, install_flow, install_screen, messages, progress, safety, thr_firmware, update_window, valve_oil_status
+from . import addons_cli, boot_path, earlier_names, firmware_update, install_flow, install_screen, messages, progress, safety, startup_rfid_skip, thr_firmware, touchscreen, update_folder, update_window, valve_oil_status
 from .auto_update import (
     KIND_ENV,
     LOCK_HELD_ENV,
@@ -23,6 +24,7 @@ from .auto_update import (
     selected_update_channel,
     prefetch_latest_release,
     newer_release,
+    record_installer_failure,
     run_auto_update_check,
 )
 from .box_enablement import maybe_reconcile_tool_slots_after_box_count_change
@@ -30,7 +32,7 @@ from .backup import BackupArchiveError
 from .compatibility import CompatibilityValidationError, load_supported_upgrade_sources, validate_manifest_compatibility
 from .demo import resolve_demo_tui_delay_seconds, run_demo
 from .errors import (ActivePrintError, InstallerError, KlipperNotReadyError, LockAcquisitionError, OperationCancelled,
-                     PrinterStateError, RecoveryRequiredError)
+                     PrinterStateError, RecoveryRequiredError, UnsupportedFirmwareError)
 from .host_reboot import (
     HostRebootError,
     maybe_schedule_recommended_reboot,
@@ -200,12 +202,16 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
             reporter.debug(event="cli.earlier_names.moved")
 
         if args.mode in AUTO_UPDATE_SWITCH_MODES:
-            # Only the enrollment marker and the window's settings change: no sudo, no lock, and the check reads them at
-            # its next run.
+            # Only the enrollment marker, the window, and the printer's time zone change: no sudo, no lock, and the check
+            # reads them at its next run. The zone is set as root through systemd-run, as the status service sets it.
             if args.window is not _UNCHANGED:
                 update_window.set_window(paths, args.window)
             if args.timezone is not None:
-                update_window.set_timezone(paths, args.timezone, source="operator")
+                try:
+                    update_window.set_timezone(paths, args.timezone, source="operator")
+                except (OSError, update_window.UpdateWindowError) as exc:
+                    reporter.line(f"The time zone wasn't set: {exc}")
+                    return 1
             if args.mode == "enable-auto-updates":
                 enable_auto_updates(paths=paths, reporter=reporter, environ=env)
             elif args.mode == "disable-auto-updates":
@@ -216,6 +222,14 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
             reporter.debug(event="cli.complete", mode=args.mode, return_code=0)
             return 0
 
+        if args.mode == "screen":
+            from . import screen_switch
+
+            rc = screen_switch.main(paths=paths, reporter=reporter, use=args.use, source=args.source, environ=env,
+                                    input_stream=input_stream)
+            reporter.debug(event="cli.complete", mode=args.mode, return_code=rc)
+            return rc
+
         in_firmware_update = bool(env.get(safety.FIRMWARE_UPDATE_RUN_ENV))
         if args.mode == "install" and not in_firmware_update:
             # A QIDI firmware update this or an earlier session started: follow or finish it, or report how it ended.
@@ -225,8 +239,8 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
                 reporter.debug(event="cli.complete", mode=args.mode, return_code=rc, action="firmware-update")
                 return rc
 
-        # A check on a printer that isn't enrolled uses no sudo at all.
-        checking_only = args.mode == "auto-update-check" and not auto_update_enrolled(paths)
+        # A check on a printer that isn't enrolled, or one asked for with --check-only, uses no sudo at all.
+        checking_only = args.mode == "auto-update-check" and (args.check_only or not auto_update_enrolled(paths))
         if not args.dry_run and not (args.mode in FIRMWARE_MODES and args.box_action == "status") and not checking_only:
             repair_installer_ownership(paths, reporter=reporter, environ=env, input_stream=input_stream)
 
@@ -324,6 +338,9 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
             # Fetched before the lock: an exclusive hold stops print starts, and the network may be slow.
             channel = selected_update_channel(paths)
             latest = prefetch_latest_release(env, channel=channel)
+            # Parsed before the lock too; the loads inside it reuse the parse while package.yaml is unchanged.
+            with suppress(ValueError):
+                load_manifest(paths.installer_root / "package.yaml")
             with ExitStack() as held:
                 try:
                     held.enter_context(acquire_shared(paths.lock_path) if checking_only else acquire(paths.lock_path))
@@ -341,12 +358,16 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
                 if channel != selected_update_channel(paths):
                     reporter.line("The update source changed during the check; try again.")
                     return 0
-                enrolled = not checking_only and auto_update_enrolled(paths)
-                if not enrolled:
+                enrolled = auto_update_enrolled(paths)
+                if checking_only or not enrolled:
                     # Only check and publish: no recovery, reconciliation, install, board flash, service change, or
-                    # reboot on a printer whose operator hasn't turned automatic updates on.
-                    result = run_auto_update_check(paths=paths, reporter=reporter, environ=env, enrolled=False,
-                                                   latest=latest)
+                    # reboot on a printer whose operator hasn't turned automatic updates on, or when the operator
+                    # asked for a check (Valve Oil UI's Check now). An enrolled printer's check publishes why the
+                    # waiting work hasn't run, as its automatic run would.
+                    enrolled = enrolled and checking_only
+                    result = run_auto_update_check(
+                        paths=paths, reporter=reporter, environ=env, enrolled=enrolled, act=False,
+                        recovery_required=enrolled and paths.recovery_sentinel_path.exists(), latest=latest)
                     reporter.debug(event="cli.complete", mode=args.mode, return_code=0, action=result.action)
                     return 0
                 try:
@@ -455,7 +476,6 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
                     maybe_schedule_recommended_reboot(
                         paths,
                         reporter=reporter,
-                        input_stream=None,
                         environ=env,
                         require_klipper_idle=True,
                     )
@@ -509,6 +529,8 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
                     lock_path=paths.lock_path,
                 )
                 safety.ensure_no_pending_firmware(paths.recovery_sentinel_path)
+                update_folder.restore_for_run(paths, manifest, reporter=reporter, environ=env,
+                                              input_stream=input_stream)
                 rc = run_restore_helper(
                     paths,
                     manifest,
@@ -555,10 +577,15 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
                     reporter=reporter,
                     environ=env,
                 )
+            # QIDI's Offline Update empties QIDI's update folder; without its manifest no run can read the firmware.
+            update_folder.restore_for_run(paths, manifest, reporter=reporter, environ=env, input_stream=input_stream,
+                                          dry_run=args.dry_run)
             if args.mode == "install":
-                firmware = _install(args, paths=paths, manifest=manifest, reporter=reporter, env=env,
-                                    input_stream=input_stream, in_firmware_update=in_firmware_update,
-                                    front_end=front_end)
+                # Each Klipper restart the install waits for would otherwise wait for QIDI's start-up tag read too.
+                with nullcontext() if args.dry_run else startup_rfid_skip.skipped_during(paths):
+                    firmware = _install(args, paths=paths, manifest=manifest, reporter=reporter, env=env,
+                                        input_stream=input_stream, in_firmware_update=in_firmware_update,
+                                        front_end=front_end)
             else:
                 uninstall_result = run_uninstall(
                     paths,
@@ -608,7 +635,6 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
             maybe_schedule_recommended_reboot(
                 paths,
                 reporter=reporter,
-                input_stream=None,
                 environ=env,
             )
         reporter.debug(event="cli.complete", mode=args.mode, return_code=0)
@@ -656,6 +682,9 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
             message=getattr(exc, "message", str(exc)),
         )
         reporter.emit_error(exc)
+        if isinstance(exc, UnsupportedFirmwareError):
+            # An automatic update or Update now that ran this install shows the owner what to do.
+            record_installer_failure(paths, env, exc.message)
         _name_log(reporter)
         if args.debug:
             traceback.print_exc(file=reporter.stream)
@@ -682,6 +711,7 @@ def _install(args, *, paths, manifest, reporter, env, input_stream, in_firmware_
     install is done; a firmware update started here takes it over (install_screen.py). A front end that holds the
     screen itself (usb_install.py) has it from its first screen."""
     firmware = None
+    started_at = valve_oil_status.now()
     if not args.dry_run:
         # First of all: a printer QIDI's app left unable to start can also leave Klipper in error (boot_path.py).
         boot_path.protect(paths, reporter=reporter, environ=env, dry_run=False, input_stream=input_stream)
@@ -707,7 +737,29 @@ def _install(args, *, paths, manifest, reporter, env, input_stream, in_firmware_
         progress.end()
     if not args.dry_run and (firmware is None or not firmware.handled):
         _settle_waiting_release(paths, manifest.package.version)
+        if not in_firmware_update:
+            _supersede_stopped_update(paths, manifest.package.version, started_at)
+        _refresh_update_folder_copy(paths, manifest, reporter)
     return firmware
+
+
+def _refresh_update_folder_copy(paths, manifest, reporter) -> None:
+    """Valve Oil's copy of QIDI's update folder, which puts it back after QIDI's Offline Update empties it. The
+    install is done either way."""
+    from .firmware import detect_supported_firmware_best_effort
+
+    found = detect_supported_firmware_best_effort(paths.firmware_manifest_path, manifest)
+    if found is None:
+        return
+    try:
+        update_folder.refresh_copy(paths, manifest, *found, reporter=reporter)
+    except OSError as exc:
+        reporter.debug(event="update_folder.copy_failed", error=str(exc))
+
+
+def _screen_flag(args) -> str | None:
+    """The touchscreen app --keep-stock-screen or --use-vo-screen chose, or None."""
+    return touchscreen.QIDI if args.keep_stock_screen else touchscreen.VALVE_OIL if args.use_vo_screen else None
 
 
 def _install_held(args, hold, *, paths, manifest, reporter, env, input_stream, in_firmware_update, front_end):
@@ -726,8 +778,8 @@ def _install_held(args, hold, *, paths, manifest, reporter, env, input_stream, i
         # The session that started the firmware update asked the questions.
         answers = install_flow.load_pending_answers(paths)
     else:
-        overview = install_flow.plan_install(paths, manifest, environ=env, system_options=options,
-                                             admission=admission)
+        overview = install_flow.plan_install(paths, manifest, environ=env, admission=admission,
+                                             screen_flag=_screen_flag(args), reporter=reporter)
         reporter.debug(event="install.overview", printer=overview.printer_id, firmware=overview.firmware,
                        installed=overview.installed_version, firmware_update=overview.firmware_update,
                        questions=",".join(question.id for question in overview.questions))
@@ -736,7 +788,10 @@ def _install_held(args, hold, *, paths, manifest, reporter, env, input_stream, i
             answers = front_end.ask(overview)
         elif input_stream is not None and not args.dry_run:
             answers = install_flow.ask_in_terminal(overview, reporter=reporter, input_stream=input_stream)
-    options = install_flow.system_options_for(answers, options)
+    screen = install_flow.screen_choice(overview, answers)
+    if screen is not None and not args.dry_run and not in_firmware_update:
+        # The install's hold starts the chosen app when it ends (install_screen.py).
+        touchscreen.write_choice(paths.printer_data_root, screen, "install")
     if not args.dry_run:
         progress.begin(install_flow.install_steps(overview), origin=_progress_origin(env), reporter=reporter,
                        from_version=overview.installed_version if overview else None,
@@ -895,6 +950,30 @@ def _settle_waiting_release(paths, version: str) -> None:
         pass
 
 
+def _supersede_stopped_update(paths, version: str, started_at: str) -> None:
+    """An update that failed or stopped before this install is past once the install finishes: the install's result
+    replaces it, so Valve Oil UI, Fluidd, and the VO screen stop showing the old failure. A run still going, such as
+    the automatic update or Update now this install runs under, stays. A QIDI firmware update left to continue never
+    gets here: the install continues it, drops it when nothing of it was installed, or stops."""
+
+    def past(run: valve_oil_status.RunInfo | None) -> bool:
+        return run is not None and run.state != valve_oil_status.SUCCEEDED and not valve_oil_status.run_active(run)
+
+    def change(current: valve_oil_status.ValveOilStatus) -> valve_oil_status.ValveOilStatus:
+        if not past(current.run):
+            return current
+        return replace(current, run=valve_oil_status.RunInfo(
+            id=uuid.uuid4().hex, kind="install", state=valve_oil_status.SUCCEEDED, started_at=started_at,
+            finished_at=valve_oil_status.now(), message=messages.INSTALL_SUPERSEDED_UPDATE.format(version=version)))
+
+    if not past(valve_oil_status.load_status(paths).run):
+        return
+    try:
+        valve_oil_status.update_status(paths, change)
+    except OSError:
+        pass
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Valve Oil installer runtime")
     parser.add_argument(
@@ -914,6 +993,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "mainboard-firmware",
             "thr-firmware",
             "usb",
+            "screen",
         ],
     )
     parser.add_argument("box_action", nargs="?", choices=["status", "install", "restore", "rescue"], help="box-firmware, mainboard-firmware, or thr-firmware action: status, install, restore, or rescue (box and mainboard only).")
@@ -928,8 +1008,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--yes", action="store_true", help="Run non-interactively using default yes-mode choices.")
     # Every install now brings the THR to Valve Oil's firmware; the old opt-in is accepted and does nothing.
     parser.add_argument("--flash-thr-fifo", action="store_true", help=argparse.SUPPRESS)
-    parser.add_argument("--disable-ai-detection", action="store_true", help="Disable the QIDI AI detection backend service when system optimizations run.")
-    parser.add_argument("--keep-ai-detection", action="store_true", help="Keep the QIDI AI detection backend service enabled when system optimizations run.")
+    # Every install now turns QIDI's AI detection off; the old opt-in is accepted and does nothing.
+    parser.add_argument("--disable-ai-detection", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--use-vo-screen", action="store_true", help="Install: use the VO screen, Valve Oil's touchscreen app (the default for a new install, except on a Q2).")
+    parser.add_argument("--keep-stock-screen", action="store_true", help="Install: keep QIDI's touchscreen app instead of the VO screen.")
+    # screen: the touchscreen switch the status service runs for VO UI and the VO screen (screen_switch.py).
+    parser.add_argument("--use", choices=["valve_oil", "qidi"], help=argparse.SUPPRESS)
+    parser.add_argument("--source", choices=["ui", "screen", "console"], default="console", help=argparse.SUPPRESS)
     parser.add_argument("--keep-system-optimizations", action="store_true", help="During uninstall, keep the DNS, APT, qidiclient GIF, Rockchip root-mount, VPN, Bluetooth, and AI service changes.")
     parser.add_argument("--reboot-host", action="store_true", help="Authorize a pending managed host OS reboot after successful uninstall; install reboots without it.")
     parser.add_argument("--require-klipper-idle", action="store_true", help=argparse.SUPPRESS)
@@ -939,6 +1024,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--clear-recovery-sentinel", action="store_true", help="Compatibility alias for the clear-recovery-sentinel mode.")
     auto_update_actions = parser.add_mutually_exclusive_group()
     auto_update_actions.add_argument("--run", dest="auto_update_action", action="store_const", const="run", help="Run the update check now (auto-update mode only).")
+    parser.add_argument("--check-only", action="store_true", help="With auto-update --run: only check and show what is waiting, installing nothing even when automatic updates are on.")
     # The check is scheduled by every install; these only turn automatic updates on or off. The -systemd names are
     # what earlier releases documented.
     for flags, action, text in ((("--enable", "--enable-systemd"), "enable", "Turn automatic updates on"),
@@ -947,7 +1033,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         auto_update_actions.add_argument(*flags, dest="auto_update_action", action="store_const", const=action,
                                          help=text + " (auto-update mode only).")
     parser.add_argument("--window", metavar="HOURS", help="Limit automatic updates to these hours, such as 2-5 or 22-4 (up to, not including, the end hour), or any (auto-update mode only).")
-    parser.add_argument("--timezone", metavar="ZONE", help="The IANA timezone the update window is read in, such as America/Chicago (auto-update mode only).")
+    parser.add_argument("--timezone", metavar="ZONE", help="Set the printer's time zone, which the update window is read in, to this IANA name, such as America/Chicago (auto-update mode only).")
     args = parser.parse_args(_normalize_command_aliases(argv))
     if args.uninstall:
         if args.mode != "install":
@@ -972,6 +1058,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         args.auto_update_action = args.auto_update_action or "status"
     else:
         args.window = _UNCHANGED
+    if args.check_only and (args.mode != "auto-update" or args.auto_update_action != "run"):
+        parser.error("--check-only goes with auto-update --run.")
     if args.mode == "auto-update":
         if args.auto_update_action == "run":
             args.mode = "auto-update-check"
@@ -995,10 +1083,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error("--backup is only supported with restore-backup.")
     if args.yes and args.mode not in {"install", "uninstall", "auto-update-check"}:
         parser.error("--yes is only supported with install, uninstall, and auto-update-check.")
-    if args.disable_ai_detection and args.keep_ai_detection:
-        parser.error("--disable-ai-detection and --keep-ai-detection cannot be combined.")
-    if (args.disable_ai_detection or args.keep_ai_detection) and args.mode not in {"install", "uninstall"}:
-        parser.error("system optimization flags are only supported with install and uninstall.")
+    if args.disable_ai_detection and args.mode not in {"install", "uninstall"}:
+        parser.error("--disable-ai-detection is only supported with install and uninstall.")
+    if args.use_vo_screen and args.keep_stock_screen:
+        parser.error("--use-vo-screen and --keep-stock-screen cannot be combined.")
+    if (args.use_vo_screen or args.keep_stock_screen) and args.mode != "install":
+        parser.error("--use-vo-screen and --keep-stock-screen are only supported with install.")
+    if (args.mode == "screen") != (args.use is not None):
+        parser.error("screen needs --use valve_oil or --use qidi, which only screen takes.")
     if args.keep_system_optimizations and args.mode != "uninstall":
         parser.error("--keep-system-optimizations is only supported with uninstall.")
     if args.flash_thr_fifo and args.mode != "install":
@@ -1034,8 +1126,6 @@ def installer_version(bundle_root: Path) -> str:
 
 def _system_options_from_args(args: argparse.Namespace) -> SystemOptimizationCliOptions:
     return SystemOptimizationCliOptions(
-        disable_ai_detection=args.disable_ai_detection,
-        keep_ai_detection=args.keep_ai_detection,
         keep_system_optimizations=args.keep_system_optimizations,
         reboot_host=args.reboot_host,
     )

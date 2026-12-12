@@ -7,6 +7,18 @@ export type ConnectionState = 'connecting' | 'open' | 'closed'
 // For requests that end when Klipper finishes, however long that takes; a lost connection still rejects them.
 const UNTIL_DONE_MS = 24 * 3600 * 1000
 
+// Moonraker sends every connection its host statistics once a second, so a connection that has been silent this long
+// may be half open (the printer lost power, or the phone changed network, without either end closing it). It's then
+// asked a cheap question, and closed if no answer comes in LIVENESS_ANSWER_MS.
+export const LIVENESS_SILENCE_MS = 10_000
+export const LIVENESS_ANSWER_MS = 5_000
+const LIVENESS_CHECK_MS = 5_000
+// Reconnect delays double from the first to the last, each spread by up to this fraction either way, so tabs that lost
+// Moonraker together don't all come back in the same instant.
+const RETRY_FIRST_MS = 1000
+const RETRY_LAST_MS = 10_000
+const RETRY_JITTER = 0.3
+
 type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }
 
 export class RpcError extends Error {
@@ -27,7 +39,12 @@ export class MoonrakerClient {
   private pending = new Map<number, Pending>()
   private handlers = new Map<string, Set<NotificationHandler>>()
   private stateHandlers = new Set<(s: ConnectionState) => void>()
-  private retryMs = 1000
+  private retryMs = RETRY_FIRST_MS
+  private retryTimer: ReturnType<typeof setTimeout> | null = null
+  private livenessTimer: ReturnType<typeof setInterval> | null = null
+  private lastMessageAt = 0
+  private probing = false
+  private watching = false
   state: ConnectionState = 'closed'
 
   constructor(origin: string) {
@@ -37,26 +54,85 @@ export class MoonrakerClient {
   }
 
   connect() {
+    if (this.retryTimer) clearTimeout(this.retryTimer)
+    this.retryTimer = null
+    this.watchPage()
     this.setState('connecting')
     const ws = new WebSocket(this.wsUrl)
     this.ws = ws
     ws.onopen = () => {
-      this.retryMs = 1000
+      if (this.ws !== ws) return
+      this.retryMs = RETRY_FIRST_MS
+      this.lastMessageAt = Date.now()
+      this.probing = false
+      if (this.livenessTimer) clearInterval(this.livenessTimer)
+      this.livenessTimer = setInterval(() => this.checkLiveness(), LIVENESS_CHECK_MS)
       this.setState('open')
     }
-    ws.onmessage = (ev) => this.onMessage(ev.data)
-    ws.onclose = () => {
+    ws.onmessage = (ev) => {
       if (this.ws !== ws) return
-      this.ws = null
-      for (const [, p] of this.pending) {
-        clearTimeout(p.timer)
-        p.reject(new Error(t('app.moonraker.connection_closed')))
-      }
-      this.pending.clear()
-      this.setState('closed')
-      setTimeout(() => this.connect(), this.retryMs)
-      this.retryMs = Math.min(this.retryMs * 2, 10000)
+      this.lastMessageAt = Date.now()
+      this.onMessage(ev.data)
     }
+    ws.onclose = () => this.lost(ws)
+  }
+
+  /** Drops a connection that closed or stopped answering, and schedules the next attempt. */
+  private lost(ws: WebSocket) {
+    if (this.ws !== ws) return
+    this.ws = null
+    if (this.livenessTimer) clearInterval(this.livenessTimer)
+    this.livenessTimer = null
+    this.probing = false
+    for (const [, p] of this.pending) {
+      clearTimeout(p.timer)
+      p.reject(new Error(t('app.moonraker.connection_closed')))
+    }
+    this.pending.clear()
+    this.setState('closed')
+    const spread = 1 - RETRY_JITTER + Math.random() * 2 * RETRY_JITTER
+    this.retryTimer = setTimeout(() => this.connect(), Math.round(this.retryMs * spread))
+    this.retryMs = Math.min(this.retryMs * 2, RETRY_LAST_MS)
+  }
+
+  /** After a silence, asks Moonraker something small; a connection that doesn't answer is closed and opened again. */
+  private checkLiveness() {
+    const ws = this.ws
+    if (!ws || this.state !== 'open' || this.probing || Date.now() - this.lastMessageAt < LIVENESS_SILENCE_MS) return
+    this.probing = true
+    this.call('server.info', undefined, LIVENESS_ANSWER_MS).then(
+      () => {
+        if (this.ws === ws) this.probing = false
+      },
+      () => {
+        if (this.ws !== ws) return
+        // A half-open socket can take minutes to report its close, so it's let go of now.
+        ws.onclose = null
+        ws.onmessage = null
+        try {
+          ws.close()
+        } catch {
+          // Already closing.
+        }
+        this.lost(ws)
+      },
+    )
+  }
+
+  /** Coming back to the page, or back online, tries again at once instead of at the end of the back-off. */
+  private watchPage() {
+    if (this.watching || typeof window === 'undefined' || typeof document === 'undefined') return
+    this.watching = true
+    const now = () => {
+      if (this.state === 'closed' && this.retryTimer) {
+        this.retryMs = RETRY_FIRST_MS
+        this.connect()
+      } else this.checkLiveness()
+    }
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') now()
+    })
+    window.addEventListener('online', now)
   }
 
   call<T = unknown>(method: string, params?: Record<string, unknown>, timeoutMs = 30000): Promise<T> {

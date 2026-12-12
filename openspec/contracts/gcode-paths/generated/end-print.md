@@ -134,13 +134,54 @@ Forbidden patterns:
 - `complete_print_exhaust_fan_speed`
 - `VO_END_FAN_COOLDOWN`
 
+### OrcaSlicer end (Q2)
+
+Path: `orcaslicer_gcode/q2/end.gcode`
+
+Ordered invariants:
+
+- `G0 Z{min(max_print_height, max_layer_z + 3)} F600`
+- `OPTIMIZED_MOVE_TO_TRASH`
+- `OPTIMIZED_END_PRINT_FILAMENT_PREP T=[current_extruder]`
+- `{if activate_air_filtration[current_extruder] and activate_air_filtration_on_completion[current_extruder]}`
+- `OPTIMIZED_END_NOZZLE_COOLDOWN_START EXHAUST_SPEED={complete_print_exhaust_fan_speed[current_extruder] * 255 / 100}`
+- `{else}`
+- `OPTIMIZED_END_NOZZLE_COOLDOWN_START EXHAUST_SPEED=0`
+- `G1 Z{min(max_print_height, max_print_height / 2 + 10)} F600`
+- `OPTIMIZED_END_STAGED_NOZZLE_WIPE`
+- `PRINT_END`
+
+Forbidden patterns:
+
+- `VO_END_FAN_COOLDOWN`
+
+### QIDI Studio end (Q2)
+
+Path: `qidistudio_gcode/q2/end.gcode`
+
+Ordered invariants:
+
+- `G0 Z{min(max_print_height, max_layer_z + 3)} F600`
+- `OPTIMIZED_MOVE_TO_TRASH`
+- `OPTIMIZED_END_PRINT_FILAMENT_PREP T=[current_extruder]`
+- `OPTIMIZED_END_NOZZLE_COOLDOWN_START EXHAUST_SPEED=0`
+- `G1 Z{min(max_print_height, max_print_height / 2 + 10)} F600`
+- `OPTIMIZED_END_STAGED_NOZZLE_WIPE`
+- `PRINT_END`
+
+Forbidden patterns:
+
+- `activate_air_filtration_on_completion`
+- `complete_print_exhaust_fan_speed`
+- `VO_END_FAN_COOLDOWN`
+
 ## Branches
 
 ### retained_filament_record
 
 Condition: `keep filament loaded between prints is on, the Box is in use, and filament is at the toolhead`
 
-Source: `installer/klipper/macros/filament.cfg:449-456`
+Source: `installer/klipper/macros/filament.cfg:550-557`
 
 Direct visible macro calls in branch slice:
 
@@ -166,7 +207,7 @@ Forbidden patterns:
 
 Condition: `filament is not kept loaded for the next print`
 
-Source: `installer/klipper/macros/filament.cfg:457-472`
+Source: `installer/klipper/macros/filament.cfg:558-573`
 
 Direct visible macro calls in branch slice:
 
@@ -198,7 +239,7 @@ Forbidden patterns:
 
 Condition: `every print end; tool mappings reset only after a print that ended normally`
 
-Source: `installer/klipper/macros/filament.cfg:513-546`
+Source: `installer/klipper/macros/filament.cfg:618-656`
 
 Direct visible macro calls in branch slice:
 
@@ -236,13 +277,14 @@ Forbidden patterns:
 
 Condition: `after the cooldown starts; each wipe waits for the nozzle to cool to its stage`
 
-Source: `installer/klipper/macros/filament.cfg:559-574`
+Source: `installer/klipper/macros/filament.cfg:669-685`
 
 Direct visible macro calls in branch slice:
 
 - `VO_WIPE_NOZZLE_DROP`
 - `save_gcode_state`
 - `restore_gcode_state`
+- `_VO_PARK_CLEAR_OF_CHUTE`
 
 Ordered invariants:
 
@@ -254,6 +296,7 @@ Ordered invariants:
 - `G91`
 - `G1 Y-{pull_forward_y} F6000`
 - `RESTORE_GCODE_STATE NAME=vo_end_staged_nozzle_wipe_state`
+- `_VO_PARK_CLEAR_OF_CHUTE`
 
 Forbidden patterns:
 
@@ -267,7 +310,7 @@ Forbidden patterns:
 
 Condition: `older slicer packs' single end-cleanup command`
 
-Source: `installer/klipper/macros/filament.cfg:578-581`
+Source: `installer/klipper/macros/filament.cfg:689-692`
 
 Direct visible macro calls in branch slice:
 
@@ -313,7 +356,7 @@ Forbidden patterns:
 
 Condition: `the operator stops the print from Fluidd, the touchscreen, or the console`
 
-Source: `installer/klipper/macros/cancel.cfg:46-70`
+Source: `installer/klipper/macros/cancel.cfg:70-95`
 
 Direct visible macro calls in branch slice:
 
@@ -344,12 +387,13 @@ Forbidden patterns:
 
 Condition: `every operator cancel; the bed drops only with Z homed in Klipper, and the toolhead goes to the chute only with X and Y homed`
 
-Source: `installer/klipper/macros/cancel.cfg:74-89`
+Source: `installer/klipper/macros/cancel.cfg:99-119`
 
 Direct visible macro calls in branch slice:
 
 - `save_gcode_state`
 - `_VO_CHUTE_APPROACH`
+- `_VO_PARK_CLEAR_OF_CHUTE`
 - `restore_gcode_state`
 
 Ordered invariants:
@@ -362,6 +406,7 @@ Ordered invariants:
 - `{% endif %}`
 - `{% if 'x' in th.homed_axes and 'y' in th.homed_axes %}`
 - `_VO_CHUTE_APPROACH`
+- `_VO_PARK_CLEAR_OF_CHUTE`
 - `{% endif %}`
 - `RESTORE_GCODE_STATE NAME=vo_cancel_park_state`
 
@@ -381,18 +426,19 @@ Forbidden patterns:
 
 Condition: `the cancel's move to the chute, and every other move to the chute after X and Y are homed`
 
-Source: `installer/klipper/printers/max4/nozzle_motion.cfg:157-180`
+Source: `installer/klipper/macros/motion.cfg:46-55`
 
 Direct visible macro calls in branch slice:
 
 - `save_gcode_state`
+- `_VO_CHUTE_MOVES`
 - `restore_gcode_state`
 
 Ordered invariants:
 
 - `SAVE_GCODE_STATE NAME=vo_chute_approach_state`
 - `G90`
-- `M204 S10000`
+- `_VO_CHUTE_MOVES`
 - `SET_VELOCITY_LIMIT ACCEL={saved_accel}`
 - `RESTORE_GCODE_STATE NAME=vo_chute_approach_state`
 
@@ -409,7 +455,7 @@ Forbidden patterns:
 
 Condition: `the nozzle is at or above 170C when the print is stopped`
 
-Source: `installer/klipper/macros/cancel.cfg:97-108`
+Source: `installer/klipper/macros/cancel.cfg:127-138`
 
 Direct visible macro calls in branch slice:
 
@@ -432,11 +478,11 @@ Forbidden patterns:
 - `M109`
 - `TEMPERATURE_WAIT`
 
-### cancel_on_error_without_moving
+### cancel_on_error_drops_the_bed_only
 
-Condition: `a print error cancels the print where the toolhead is`
+Condition: `a print error cancels the print, dropping the bed up to 50 mm when Z is homed and moving nothing else`
 
-Source: `installer/klipper/macros/cancel.cfg:18-40`
+Source: `installer/klipper/macros/cancel.cfg:26-64`
 
 Direct visible macro calls in branch slice:
 
@@ -447,6 +493,7 @@ Direct visible macro calls in branch slice:
 - `M107`
 - `M106`
 - `restore_gcode_state`
+- `save_gcode_state`
 - `G31`
 - `clear_pause`
 
@@ -457,6 +504,11 @@ Ordered invariants:
 - `M141 S0`
 - `VO_DISABLE_BOX_HEATER`
 - `M106 P4 S0`
+- `RESTORE_GCODE_STATE NAME={printer["gcode_macro _vo_printer"].pause_state|default("_KM_PAUSE_OVERRIDE_STATE")} MOVE=0`
+- `{% if 'z' in th.homed_axes and drop > 0 %}`
+- `G91`
+- `G1 Z{drop} F600`
+- `RESTORE_GCODE_STATE NAME=vo_error_drop_state`
 - `G31`
 - `CLEAR_PAUSE`
 - `_KM_CANCEL_PRINT_BASE`
@@ -464,9 +516,12 @@ Ordered invariants:
 Forbidden patterns:
 
 - `G0 `
-- `G1 `
+- `G1 X`
+- `G1 Y`
+- `G1 E`
 - `G28`
 - `OPTIMIZED_MOVE_TO_TRASH`
+- `_VO_CHUTE_APPROACH`
 - `_VO_RESET_TOOL_MAPPINGS`
 
 ## Macro scope

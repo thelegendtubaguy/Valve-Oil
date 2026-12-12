@@ -106,7 +106,9 @@ export interface VoZerotierStatus {
 export const VO_OBICO_CLOUD = 'https://app.obico.io'
 
 export const VO_ADDONS_POLL_BUSY_MS = 2000
-export const VO_ADDONS_POLL_IDLE_MS = 10000
+/** While an add-on waits on something done away from the printer: a sign-in, a link, or a network's approval. */
+export const VO_ADDONS_POLL_WAITING_MS = 10000
+export const VO_ADDONS_POLL_IDLE_MS = 30000
 
 const ADDON_STATES: readonly string[] = ['not_installed', 'installed', 'update_available', 'foreign']
 const ADDON_ACTIONS: readonly string[] = ['install', 'update', 'remove', 'relink']
@@ -370,10 +372,36 @@ export const voServerUrlValid = (value: unknown): boolean => (
   /^https?:\/\/(?:[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*|\[[0-9A-Fa-f:.]+\])(?::\d{1,5})?(?:\/[\w.~%/-]*)?$/.test(value.trim())
 )
 
+const ZEROTIER_WAITING: readonly string[] = ['requesting_configuration', 'access_denied', 'authentication_required']
+
+/**
+ * Whether an installed add-on waits on something done away from the printer, which the page should see soon: a
+ * service starting, Tailscale's sign-in or approval, a ZeroTier network's approval, or a link to OctoEverywhere or Obico.
+ */
+export const voAddonWaiting = (addon: VoAddon): boolean => {
+  if (addon.state !== 'installed' && addon.state !== 'update_available') return false
+  if (addon.service?.active === 'activating') return true
+  const status = addon.status
+  if (!status) return false
+  if (addon.id === 'tailscale') {
+    const tailscale = parseVoTailscaleStatus(status)
+    return tailscale != null && tailscale.state !== 'running' && tailscale.state !== 'stopped'
+  }
+  if (addon.id === 'zerotier') {
+    const zerotier = parseVoZerotierStatus(status)
+    return zerotier != null && (!zerotier.online || zerotier.networks.some((n) => ZEROTIER_WAITING.includes(n.state)))
+  }
+  if (addon.id === 'octoeverywhere') return status.linked !== true || status.connected !== true
+  if (addon.id === 'obico') return status.linked !== true || status.discovering === true
+  return false
+}
+
 export const voAddonsPollInterval = (list: VoAddonsList | null): number => (
   list?.busy
     ? VO_ADDONS_POLL_BUSY_MS
-    : VO_ADDONS_POLL_IDLE_MS
+    : list?.addons.some(voAddonWaiting)
+      ? VO_ADDONS_POLL_WAITING_MS
+      : VO_ADDONS_POLL_IDLE_MS
 )
 
 export class VoAddonsRequestError extends Error {

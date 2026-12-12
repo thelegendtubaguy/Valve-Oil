@@ -10,6 +10,7 @@ import { FilterMenu, FiltersDialog } from '../components/console/Filters'
 import { useConsoleEntries, useConsoleSettings, useGcodeHelp } from '../components/console/store'
 import type { ConsoleEntry } from '../components/console/model'
 import { copyText } from '../components/console/clipboard'
+import { useDebounced } from '../components/visibility'
 import '../components/console/console.css'
 import { locale, t } from '../i18n'
 
@@ -19,7 +20,9 @@ export function ConsoleScreen() {
   const [manage, setManage] = useState(false)
   const [list, setList] = useState(false)
   const settings = useConsoleSettings()
-  const { shown, loaded } = useConsoleEntries(search)
+  // The scrollback filters and marks after typing pauses.
+  const filter = useDebounced(search)
+  const { shown, loaded } = useConsoleEntries(filter)
   const { known } = useGcodeHelp()
   const fill = useRef<HTMLDivElement>(null)
   const height = useFillHeight(fill)
@@ -67,9 +70,9 @@ export function ConsoleScreen() {
             className="flex-1"
             entries={shown}
             known={known}
-            search={search}
+            search={filter}
             flip={settings.flip}
-            empty={!loaded ? t('common.loading') : search ? t('console.no_match') : t('console.empty')}
+            empty={!loaded ? t('common.loading') : filter ? t('console.no_match') : t('console.empty')}
           />
           {!settings.flip && input}
         </section>

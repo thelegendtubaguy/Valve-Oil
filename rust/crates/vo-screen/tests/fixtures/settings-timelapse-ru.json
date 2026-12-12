@@ -1,0 +1,168 @@
+{
+  "now": 1796589120.0,
+  "objects": [
+    "webhooks",
+    "print_stats",
+    "virtual_sdcard",
+    "extruder",
+    "heater_bed",
+    "heater_generic chamber",
+    "save_variables",
+    "vo_motors_off",
+    "vo_load_alert",
+    "neopixel RGB"
+  ],
+  "identity": {
+    "name": "",
+    "model": "QIDI Max 4",
+    "color": "#f0b158",
+    "icon": null
+  },
+  "view": {
+    "tab": "settings",
+    "pane": "printer",
+    "timelapse": {
+      "group": "capture"
+    }
+  },
+  "status": {
+    "webhooks": {
+      "state": "ready",
+      "state_message": "Printer is ready"
+    },
+    "print_stats": {
+      "state": "standby",
+      "filename": ""
+    },
+    "virtual_sdcard": {
+      "is_active": false,
+      "progress": 0
+    },
+    "extruder": {
+      "temperature": 26.2,
+      "target": 0
+    },
+    "heater_bed": {
+      "temperature": 25.1,
+      "target": 0
+    },
+    "heater_generic chamber": {
+      "temperature": 24.3,
+      "target": 0
+    },
+    "save_variables": {
+      "variables": {
+        "vo_motors_off_minutes": 10,
+        "vo_load_alert_tune": "sonar",
+        "vo_load_alert_light": 1
+      }
+    }
+  },
+  "vo_screen": {
+    "brightness": 85,
+    "sleep_minutes": 10,
+    "language": "ru"
+  },
+  "vo_status": {
+    "schema": 1,
+    "release": {
+      "installed": "26.12.06.1",
+      "channel": "release",
+      "commit": "a1b2c3d"
+    },
+    "printer": {
+      "name": "QIDI Max 4",
+      "firmware": "01.01.07.02"
+    },
+    "auto_update": {
+      "enabled": true,
+      "experimental": false,
+      "window": {
+        "start": 2,
+        "end": 6
+      }
+    },
+    "check": {
+      "at": "2026-12-06T20:22:00Z",
+      "result": "ok",
+      "running": false
+    },
+    "check_now": {
+      "allowed": true,
+      "blocked_by": [],
+      "last": null
+    },
+    "pending": [],
+    "busy": false,
+    "printer_busy": false,
+    "update_now": {
+      "allowed": true,
+      "blocked_by": []
+    },
+    "uninstall": {
+      "allowed": true,
+      "blocked_by": []
+    },
+    "screen": {
+      "selected": "valve_oil",
+      "installed": true,
+      "running": "valve_oil",
+      "fallback": null,
+      "switch": {
+        "to": "qidi",
+        "allowed": true,
+        "blocked_by": []
+      }
+    }
+  },
+  "timelapse": {
+    "enabled": true,
+    "mode": "layermacro",
+    "camera": "",
+    "snapshoturl": "http://localhost:8080/?action=snapshot",
+    "gcode_verbose": false,
+    "parkhead": true,
+    "parkpos": "back_left",
+    "park_custom_pos_x": 10.0,
+    "park_custom_pos_y": 10.0,
+    "park_custom_pos_dz": 0.0,
+    "park_travel_speed": 100,
+    "park_retract_speed": 15,
+    "park_extrude_speed": 15,
+    "park_retract_distance": 1.0,
+    "park_extrude_distance": 1.0,
+    "park_time": 0.1,
+    "fw_retract": false,
+    "hyperlapse_cycle": 30,
+    "autorender": true,
+    "constant_rate_factor": 23,
+    "output_framerate": 30,
+    "pixelformat": "yuv420p",
+    "time_format_code": "%Y%m%d_%H%M",
+    "extraoutputparams": "",
+    "variable_fps": false,
+    "targetlength": 10,
+    "variable_fps_min": 5,
+    "variable_fps_max": 60,
+    "flip_x": false,
+    "flip_y": false,
+    "duplicatelastframe": 0,
+    "previewimage": true,
+    "saveframes": false,
+    "wget_skip_cert_check": false,
+    "stream_delay_compensation": 0.05,
+    "blockedsettings": []
+  },
+  "webcams": [
+    {
+      "name": "Chamber",
+      "uid": "5c1e8a",
+      "enabled": true
+    },
+    {
+      "name": "USB camera",
+      "uid": "91f0d2",
+      "enabled": true
+    }
+  ]
+}

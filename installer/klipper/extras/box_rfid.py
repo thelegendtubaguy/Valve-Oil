@@ -52,10 +52,12 @@
 # layouts are in openspec/observations/qidi-box/material-metadata.md.
 #
 # Each of QIDI's slot reads (a spool inserted, or READ_RFID) ends with the
-# SLOT_READ_EVENT Klipper event: the slot, and a short hash of the UID of the
-# tag QIDI accepted for it, or None when QIDI accepted no tag or its two
-# confirming reads came from different tags. vo_spoolman uses it to give the
-# slot the Spoolman spool that tag belongs to.
+# SLOT_READ_EVENT Klipper event: the slot, a short hash of the UID of the tag
+# QIDI accepted for it, and the UID itself as hex, or None for both when QIDI
+# accepted no tag or its two confirming reads came from different tags.
+# vo_spoolman uses it to give the slot the Spoolman spool that tag belongs to,
+# and passes the UID only to Spoolman, which links tags by it; logs and saved
+# variables name tags by the hash.
 #
 # QIDI's INIT_GLOBALS runs INIT_RFID_READ 5 s into Klipper's ready callbacks.
 # QIDI's controller takes its saved variables and Box adapter in its own
@@ -63,11 +65,16 @@
 # When an earlier callback waits past those 5 s the command raised an
 # internal error that shut Klipper down. Here it runs once the controller
 # has both, and is left out, with a log line, if that takes over a minute.
+#
+# The read keeps Klipper busy until it ends, about 30 s for each slot with
+# filament whose tag QIDI can't read. While it runs, the console says so and
+# get_status's init_read is true, so the installer can say what it waits for.
+# While a Valve Oil install runs it holds the boot ID in SKIP_INIT_READ, and
+# the read is left out, with a console line, until the next Klipper start.
 
 import hashlib
 import hmac
 import collections
-import copy
 import json
 import logging
 import os
@@ -81,6 +88,8 @@ except ImportError:  # imported outside Klipper's extras package
 DATABASE_DIR = "/home/qidi/QIDI_Client/resource/filament_config"
 DATABASE_NOZZLES = ("0.2", "0.4", "0.6", "0.8")
 REMOVED_RECORD = ".vo_removed_filaments.json"  # in printer_data
+SKIP_INIT_READ = ".vo_skip_box_rfid_read"  # in printer_data; installer/runtime/startup_rfid_skip.py
+BOOT_ID = "/proc/sys/kernel/random/boot_id"
 SELECT = ("fm17550_select oid=%c", "fm17550_select_return oid=%c status=%c data=%*s")
 TRANSCEIVE = ("fm17550_transceive oid=%c data=%*s",
               "fm17550_transceive_return oid=%c status=%c data=%*s")
@@ -161,9 +170,23 @@ def gmul(a, b):
     return out
 
 
-def aes128_ecb(key, data, decrypt=False):
-    """AES-128 in ECB mode (FIPS-197), for Creality tags; the printer's Python
-    has no AES library."""
+def _gmul_table(factor):
+    return bytes(gmul(x, factor) for x in range(256))
+
+
+AES_MUL2, AES_MUL3, AES_MUL9, AES_MUL11, AES_MUL13, AES_MUL14 = (
+    _gmul_table(factor) for factor in (2, 3, 9, 11, 13, 14))
+AES_SHIFT_ROWS = tuple(i % 4 + 4 * ((i // 4 + i % 4) % 4) for i in range(16))
+AES_INV_SHIFT_ROWS = tuple(i % 4 + 4 * ((i // 4 - i % 4) % 4) for i in range(16))
+# Round keys by key. aes128_ecb is only used with Creality's two keys.
+_AES_ROUND_KEYS = {}
+
+
+def _aes_round_keys(key):
+    key = bytes(key)
+    round_keys = _AES_ROUND_KEYS.get(key)
+    if round_keys is not None:
+        return round_keys
     words = [list(key[i:i + 4]) for i in range(0, 16, 4)]
     rcon = 1
     for i in range(4, 44):
@@ -174,48 +197,89 @@ def aes128_ecb(key, data, decrypt=False):
             rcon = gmul(rcon, 2)
         words.append([a ^ b for a, b in zip(words[i - 4], word)])
     round_keys = [sum(words[4 * r:4 * r + 4], []) for r in range(11)]
+    if len(_AES_ROUND_KEYS) >= 8:
+        _AES_ROUND_KEYS.clear()
+    _AES_ROUND_KEYS[key] = round_keys
+    return round_keys
+
+
+def aes128_ecb(key, data, decrypt=False):
+    """AES-128 in ECB mode (FIPS-197), for Creality tags; the printer's Python
+    has no AES library. Its column mixing reads multiplication tables. It
+    runs in Klipper's main loop for each poll of a Creality, blank, or copied
+    tag, and multiplying bit by bit took about 33 ms a tag on the printer."""
+    round_keys = _aes_round_keys(key)
+    sbox, rsbox = AES_SBOX, AES_RSBOX
+    m2, m3, m9, m11, m13, m14 = (AES_MUL2, AES_MUL3, AES_MUL9, AES_MUL11,
+                                 AES_MUL13, AES_MUL14)
     out = bytearray()
     for start in range(0, len(data), 16):
-        state = list(data[start:start + 16])
-        add = lambda r: [a ^ b for a, b in zip(state, round_keys[r])]
+        state = [a ^ b for a, b in zip(data[start:start + 16], round_keys[0 if not decrypt else 10])]
         if not decrypt:
-            state = add(0)
             for r in range(1, 11):
-                state = [AES_SBOX[b] for b in state]
-                state = [state[i % 4 + 4 * ((i // 4 + i % 4) % 4)] for i in range(16)]
+                # SubBytes and ShiftRows; then MixColumns before the last round.
+                state = [sbox[state[i]] for i in AES_SHIFT_ROWS]
                 if r < 10:
-                    state = sum(([gmul(c[0], 2) ^ gmul(c[1], 3) ^ c[2] ^ c[3],
-                                  c[0] ^ gmul(c[1], 2) ^ gmul(c[2], 3) ^ c[3],
-                                  c[0] ^ c[1] ^ gmul(c[2], 2) ^ gmul(c[3], 3),
-                                  gmul(c[0], 3) ^ c[1] ^ c[2] ^ gmul(c[3], 2)]
-                                 for c in (state[j:j + 4] for j in range(0, 16, 4))), [])
-                state = add(r)
+                    mixed = []
+                    for j in (0, 4, 8, 12):
+                        a, b, c, d = state[j:j + 4]
+                        mixed += [m2[a] ^ m3[b] ^ c ^ d, a ^ m2[b] ^ m3[c] ^ d,
+                                  a ^ b ^ m2[c] ^ m3[d], m3[a] ^ b ^ c ^ m2[d]]
+                    state = mixed
+                state = [a ^ b for a, b in zip(state, round_keys[r])]
         else:
-            state = add(10)
             for r in range(9, -1, -1):
-                state = [state[i % 4 + 4 * ((i // 4 - i % 4) % 4)] for i in range(16)]
-                state = [AES_RSBOX[b] for b in state]
-                state = add(r)
+                # InvShiftRows, InvSubBytes, AddRoundKey; then InvMixColumns.
+                key_r = round_keys[r]
+                state = [rsbox[state[j]] ^ key_r[i] for i, j in enumerate(AES_INV_SHIFT_ROWS)]
                 if r:
-                    state = sum(([gmul(c[0], 14) ^ gmul(c[1], 11) ^ gmul(c[2], 13) ^ gmul(c[3], 9),
-                                  gmul(c[0], 9) ^ gmul(c[1], 14) ^ gmul(c[2], 11) ^ gmul(c[3], 13),
-                                  gmul(c[0], 13) ^ gmul(c[1], 9) ^ gmul(c[2], 14) ^ gmul(c[3], 11),
-                                  gmul(c[0], 11) ^ gmul(c[1], 13) ^ gmul(c[2], 9) ^ gmul(c[3], 14)]
-                                 for c in (state[j:j + 4] for j in range(0, 16, 4))), [])
+                    mixed = []
+                    for j in (0, 4, 8, 12):
+                        a, b, c, d = state[j:j + 4]
+                        mixed += [m14[a] ^ m11[b] ^ m13[c] ^ m9[d], m9[a] ^ m14[b] ^ m11[c] ^ m13[d],
+                                  m13[a] ^ m9[b] ^ m14[c] ^ m11[d], m11[a] ^ m13[b] ^ m9[c] ^ m14[d]]
+                    state = mixed
         out += bytes(state)
     return bytes(out)
 
 
+# The latest Creality keys and records worked out, by UID and by stored
+# blocks. QIDI polls a tag every 0.3 s and reads it until two answers agree.
+_CREALITY_CACHE = collections.OrderedDict()
+CREALITY_CACHE_SIZE = 8
+
+
+def _creality_cached(kind, data, compute):
+    key = (kind, data)
+    if key in _CREALITY_CACHE:
+        _CREALITY_CACHE.move_to_end(key)
+        return _CREALITY_CACHE[key]
+    value = compute()
+    _CREALITY_CACHE[key] = value
+    while len(_CREALITY_CACHE) > CREALITY_CACHE_SIZE:
+        _CREALITY_CACHE.popitem(last=False)
+    return value
+
+
 def creality_key(uid):
     """Creality's sector 1 key for a tag's UID."""
-    return aes128_ecb(CREALITY_KEYGEN, (bytes(uid) * 4)[:16])[:6]
+    uid = bytes(uid)
+    return _creality_cached("key", uid, lambda: aes128_ecb(CREALITY_KEYGEN, (uid * 4)[:16])[:6])
+
+
+def _creality_text(area):
+    """The decrypted record of blocks 4-6, or None when it isn't ASCII."""
+    try:
+        return aes128_ecb(CREALITY_DATA_KEY, area, decrypt=True).decode("ascii")
+    except UnicodeDecodeError:
+        return None
 
 
 def decode_creality(area, catalog):
     """area: MIFARE blocks 4-6 as stored. Returns Decoded or None."""
-    try:
-        text = aes128_ecb(CREALITY_DATA_KEY, bytes(area[:48]), decrypt=True).decode("ascii")
-    except UnicodeDecodeError:
+    area = bytes(area[:48])
+    text = _creality_cached("record", area, lambda: _creality_text(area))
+    if text is None:
         return None
     code, color = text[12:17], text[18:24]
     if not code.isdigit() or not all(c in "0123456789abcdefABCDEF" for c in color):
@@ -481,6 +545,7 @@ class FilamentDatabase:
         self.limit = limit  # the [extruder] max_temp, or None for no limit
         self.record = record  # REMOVED_RECORD's path, or None
         self.cache = (None, {})
+        self.index = (None, {}, {}, [])
         self.removed = {}
         self.restored = {}
 
@@ -540,6 +605,8 @@ class FilamentDatabase:
     def _plan(self, record, move_out):
         """For each readable file: (path, its new entries, its record items,
         catalog names added, names put back, names moved out)."""
+        # Parsed here, for this merge only (see filament_catalog).
+        catalog = self.catalog["filaments"]
         plans = {}
         for nozzle in DATABASE_NOZZLES:
             path = self.path(nozzle)
@@ -565,17 +632,17 @@ class FilamentDatabase:
                 value = entries[name]
                 if not hasattr(value, "get") or self.fits(value):
                     continue
-                if self.catalog["filaments"].get(name, {}).get("entry") != value:
+                if catalog.get(name, {}).get("entry") != value:
                     kept = [item for item in kept if item["name"] != name]
                     kept.append({"name": name, "after": names[index - 1] if index else None, "entry": value})
                 del entries[name]
                 removed.append(name)
             used = {e.get("filament_id") for e in entries.values() if hasattr(e, "get")}
-            new = [name for name, item in self.catalog["filaments"].items()
+            new = [name for name, item in catalog.items()
                    if nozzle in item["nozzles"] and name not in entries
                    and item["entry"]["filament_id"] not in used and self.fits(item["entry"])]
             for name in new:
-                entries[name] = dict(self.catalog["filaments"][name]["entry"])
+                entries[name] = dict(catalog[name]["entry"])
             plans[nozzle] = (path, entries, kept, new, restored, removed)
         return plans
 
@@ -633,20 +700,30 @@ class FilamentDatabase:
             logging.exception("vo_box_rfid: cannot read %s", path)
         return self.cache[1]
 
+    def _find_index(self):
+        """The entries with a filament ID, by name and by lowercased name,
+        built again only when entries() reads the file again. find runs in
+        Klipper's main loop for each poll of a vendor tag."""
+        entries = self.entries()
+        if self.index[0] is not entries:
+            usable = {name: entry for name, entry in entries.items() if hasattr(entry, "get")
+                      and is_filament_id(entry.get("filament_id"))}
+            by_name = {name.lower(): (name, entry) for name, entry in usable.items()}
+            self.index = (entries, usable, by_name, sorted(usable))
+        return self.index[1:]
+
     def find(self, brand, material, kind=None):
         """ID of the database entry for BRAND's MATERIAL: exact name, then the
         brand's entry for the base material (KIND, else MATERIAL's first word),
         then Generic's by name, then a Generic or QIDI entry of that type."""
-        entries = {name: entry for name, entry in self.entries().items() if hasattr(entry, "get")
-                   and is_filament_id(entry.get("filament_id"))}
-        by_name = {name.lower(): (name, entry) for name, entry in entries.items()}
+        entries, by_name, names = self._find_index()
         brand = self.catalog.get("brand_aliases", {}).get(brand.lower(), brand)
         base = kind or (material.split()[0] if material else "")
         for name in ("%s %s" % (brand, material), "%s %s" % (brand, base), "Generic %s" % (base,)):
             if name.lower() in by_name:
                 return name, by_name[name.lower()][1]["filament_id"]
         for vendor in ("Generic", "QIDI"):
-            for name in sorted(entries):
+            for name in names:
                 entry = entries[name]
                 if entry.get("filament_vendor") == vendor and str(entry.get("type", "")).upper() == base.upper():
                     return name, entry["filament_id"]
@@ -671,9 +748,9 @@ class TagReader:
         self.select, self.transceive, self.original = select, transceive, original
         self.mutex = owner.reactor.mutex()
         self.last, self.last_tag = {}, {}  # latest poll, and latest poll that found a tag
-        # QIDI's polls so far and the hashed UID of the latest one's tag (None without one), for BoxRfid's read
-        # sessions; kept out of the status.
-        self.polls, self.uid = 0, None
+        # QIDI's polls so far, and the latest one's tag (None without one) as the hash of its UID and the UID as
+        # hex, for BoxRfid's read sessions; kept out of the status.
+        self.polls, self.uid, self.uid_hex = 0, None, None
 
     def _select(self):
         params = self.select.send([self.rfid.oid])
@@ -791,7 +868,7 @@ class TagReader:
         oid = data[0]
         with self.mutex:
             self.polls += 1
-            self.uid = None
+            self.uid = self.uid_hex = None
             try:
                 return self._read(oid)
             except Exception:
@@ -803,7 +880,7 @@ class TagReader:
         if status != 1:
             self._record(tag=None, status=status)
             return self._empty(status, oid)
-        self.uid = tag_id(ident)
+        self.uid, self.uid_hex = tag_id(ident), uid_bytes(ident).hex().upper()
         sak = tag_sak(ident)
         if sak & 0x08:
             block = None
@@ -886,8 +963,9 @@ class TagReader:
             info = {"type": "mifare_classic"}
             if not self._sector_login(ident, 4, QIDI_KEYS):
                 area, ident = self._creality_area(ident)
-                if area is not None and decode_creality(area, self.owner.catalog):
-                    return self._vendor(info, decode_creality(area, self.owner.catalog))
+                decoded = area is not None and decode_creality(area, self.owner.catalog)
+                if decoded:
+                    return self._vendor(info, decoded)
                 status, ident = self._reselect()
                 bambu = status == 1 and self._login(ident, 4, bambu_keys(uid_tail(ident))[1])
                 info.update(layout="bambu" if bambu else "locked", writable=False,
@@ -898,8 +976,9 @@ class TagReader:
                 return dict(info, layout="read_failed", writable=False, reason="the tag left the field")
             if text_block(area[:16]):
                 return dict(info, layout="bambu", writable=False, reason="a copy of a Bambu Lab tag")
-            if decode_creality(area, self.owner.catalog):
-                return self._vendor(info, decode_creality(area, self.owner.catalog))
+            decoded = decode_creality(area, self.owner.catalog)
+            if decoded:
+                return self._vendor(info, decoded)
             return self._classify(info, area, area[:16].strip(b"\0") == b"" and not area[16:].strip(b"\0"))
         if sak & 0x7F:
             return {"type": "sak_%02x" % (sak,), "layout": "unsupported", "writable": False,
@@ -1110,8 +1189,11 @@ class BoxRfid:
         self.catalog = CATALOG
         start_args = self.printer.get_start_args()
         config_file = start_args.get("config_file")
-        record = config.get("removed_record", os.path.join(os.path.dirname(os.path.dirname(config_file)), REMOVED_RECORD)
-                            if config_file else None)
+        printer_data = os.path.dirname(os.path.dirname(config_file)) if config_file else None
+        record = config.get("removed_record", os.path.join(printer_data, REMOVED_RECORD) if printer_data else None)
+        self.skip_marker = config.get("skip_marker", os.path.join(printer_data, SKIP_INIT_READ) if printer_data else None)
+        self.boot_id_path = config.get("boot_id_path", BOOT_ID)
+        self.init_read = False
         limit = config.getsection("extruder").getfloat("max_temp", None) if config.has_section("extruder") else None
         self.database = FilamentDatabase(config.get("database_dir", DATABASE_DIR), self.catalog, limit, record)
         self.added = self.database.merge()
@@ -1145,9 +1227,29 @@ class BoxRfid:
         def started():
             return controller.save_vars is not None and controller.box_adapter is not None
 
-        def cmd_INIT_RFID_READ(gcmd):
-            if started():
+        def run(gcmd):
+            boxes = getattr(controller.box_adapter, "box_count", 0)
+            if boxes:
+                gcmd.respond_info("QIDI's start-up Box RFID read is running. Klipper stays busy until it finishes, "
+                                  "about 30 s for each slot with filament whose tag it can't read.")
+            start = self.reactor.monotonic()
+            self.init_read = True
+            try:
                 return original(gcmd)
+            finally:
+                self.init_read = False
+                if boxes:
+                    gcmd.respond_info("QIDI's start-up Box RFID read finished after %.0f s."
+                                      % (self.reactor.monotonic() - start,))
+
+        def cmd_INIT_RFID_READ(gcmd):
+            if self._install_running():
+                logging.info("vo_box_rfid: a Valve Oil install is running; %s left out", INIT_READ)
+                gcmd.respond_info("Valve Oil is installing, so QIDI's start-up Box RFID read is skipped. "
+                                  "It runs at the next Klipper start.")
+                return None
+            if started():
+                return run(gcmd)
             logging.info("vo_box_rfid: %s ran before QIDI's Box controller was ready; waiting for it", INIT_READ)
             deadline = self.reactor.monotonic() + INIT_READ_WAIT
 
@@ -1164,6 +1266,17 @@ class BoxRfid:
                 return self.reactor.NEVER
             self.reactor.register_timer(retry, self.reactor.monotonic() + INIT_READ_POLL)
         gcode.register_command(INIT_READ, cmd_INIT_RFID_READ, desc=getattr(gcode, "gcode_help", {}).get(INIT_READ))
+
+    def _install_running(self):
+        """True while SKIP_INIT_READ holds this boot's ID; a marker from an earlier boot skips nothing."""
+        if not self.skip_marker:
+            return False
+        try:
+            with open(self.skip_marker) as marker, open(self.boot_id_path) as boot:
+                held = marker.read().strip()
+                return bool(held) and held == boot.read().strip()
+        except OSError:
+            return False
 
     def _ready(self):
         for name, rfid in self.printer.lookup_objects("box_rfid"):
@@ -1204,16 +1317,16 @@ class BoxRfid:
             polls = reader.polls
             result = schedule(eventtime)
             if reader.polls != polls:
-                session["uids"].append(reader.uid)
+                session["uids"].append((reader.uid, reader.uid_hex))
             if getattr(rfid, "read_rfid_timer", None) is None and slot is not None:
                 uids, accepted = session["uids"], getattr(rfid, "had_get_value", False) is True
                 session.update(start=None, uids=[])
-                uid = uids[-1] if accepted and len(uids) >= 2 and uids[-1] is not None and uids[-1] == uids[-2] \
-                    else None
+                uid, uid_hex = uids[-1] if accepted and len(uids) >= 2 and uids[-1][0] is not None \
+                    and uids[-1] == uids[-2] else (None, None)
                 if accepted and uid is None:
                     logging.info("vo_box_rfid: slot %s's read wasn't confirmed by one tag", slot_label(slot))
                 try:
-                    self.printer.send_event(SLOT_READ_EVENT, slot, uid)
+                    self.printer.send_event(SLOT_READ_EVENT, slot, uid, uid_hex)
                 except Exception:
                     logging.exception("vo_box_rfid: slot %s's read handlers failed", slot_label(slot))
             return result
@@ -1491,8 +1604,10 @@ class BoxRfid:
         return {"readers": {name: reader.last for name, reader in self.readers.items()},
                 "last_tag": {name: reader.last_tag for name, reader in self.readers.items()},
                 "catalog_added": self.added, "filaments_removed": self.database.removed,
-                "last_report": self.last_report,
-                "job": copy.deepcopy(self.job)}
+                "last_report": self.last_report, "init_read": self.init_read,
+                # _job_update replaces the job, and nothing changes a dict in
+                # it once it is in the job, so it is reported as it is.
+                "job": self.job}
 
 
 def load_config(config):

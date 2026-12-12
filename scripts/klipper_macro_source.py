@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 from installer.runtime.manifest import load_manifest
+from installer.runtime.mirror import managed_tree_source_files
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -14,18 +16,20 @@ MACRO_ROOT = REPO_ROOT / "installer" / "klipper" / "macros"
 PRINTER_MACRO_ROOT = REPO_ROOT / "installer" / "klipper" / "printers"
 
 
-def installed_macro_files(printer: str) -> tuple[Path, ...]:
-    """The optimized macro files a printer receives: the common macros and the printer's own folder."""
-    return tuple(
-        sorted((*MACRO_ROOT.glob("*.cfg"), *(PRINTER_MACRO_ROOT / printer).glob("*.cfg")))
-    )
+def installed_macro_files(printer: str, firmware: str | None = None) -> tuple[Path, ...]:
+    """The Valve Oil macro files a printer receives on a firmware (its first by default), as the installer selects
+    them."""
+    manifest = load_package_manifest()
+    firmware = firmware or next(item for item in manifest.printers if item.id == printer).firmware[0]
+    files = managed_tree_source_files(REPO_ROOT / "installer", manifest, firmware).values()
+    return tuple(sorted(path for path in files if path.suffix == ".cfg"))
 
 
 SECTION_RE = re.compile(r"^\s*\[(?P<name>[^\]]+)\]\s*(?:[#;].*)?$")
 GCODE_MACRO_RE = re.compile(r"^gcode_macro\s+(?P<name>.+)$", re.IGNORECASE)
 OPTION_RE = re.compile(r"^(?P<indent>\s*)(?P<key>[A-Za-z0-9_.-]+)(?P<sep>\s*[:=]\s*)(?P<rest>.*)$")
 JINJA_BLOCK_RE = re.compile(r"\{%.*?%\}")
-COMMAND_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_.-]*)(?=$|[\s\[])")
+COMMAND_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_.-]*)(?=$|[\s\[{])")
 COMMENT_PREFIXES = ("#", ";")
 EXCLUDED_CONFIG_DIRS = {"kamp"}
 EXCLUDED_CONFIG_FILES = {"fluidd.cfg"}
@@ -37,6 +41,7 @@ class MacroDefinition:
     path: Path
     line_number: int
     gcode_lines: tuple[tuple[int, str], ...]
+    options: tuple[tuple[str, str], ...] = ()
 
     @property
     def key(self) -> str:
@@ -57,14 +62,16 @@ def installed_config_trees() -> tuple[tuple[str, Path, str | None], ...]:
     the repository's own config/, the Max 4's, which every Max 4 firmware's patches apply to)."""
     plus5_root = REPO_ROOT / "installer/stock/qidi-plus5-defaults/firmwares/01.01.02.01"
     smart5_root = REPO_ROOT / "installer/stock/qidi-smart5-defaults/firmwares/01.01.02.01"
-    return (("max4", REPO_ROOT, None), ("plus5", plus5_root, "01.01.02.01"), ("smart5", smart5_root, "smart5-01.01.02.01"))
+    q2_roots = REPO_ROOT / "installer/stock/qidi-q2-defaults/firmwares"
+    return (("max4", REPO_ROOT, None), ("plus5", plus5_root, "01.01.02.01"), ("smart5", smart5_root, "smart5-01.01.02.01"),
+            ("q2", q2_roots / "01.01.03.04", "q2-01.01.03.04"))
 
 
 def macro_call_graph_errors() -> list[str]:
     """Duplicate gcode_macro definitions and recursive macro calls in what each printer runs once installed."""
     errors: list[str] = []
     for printer, root, firmware in installed_config_trees():
-        files = unique_paths((*collect_config_tree_files(root / "config"), *installed_macro_files(printer)))
+        files = unique_paths((*collect_config_tree_files(root / "config"), *installed_macro_files(printer, firmware)))
         macros, duplicates = parse_macro_definitions(files, excluded_sections=manifest_deleted_sections(root, firmware))
         if duplicates:
             errors.append(f"{printer}: duplicate gcode_macro definitions:\n"
@@ -136,15 +143,27 @@ def manifest_deleted_sections(
     )
 
 
+@lru_cache(maxsize=None)
+def load_package_manifest():
+    return load_manifest(REPO_ROOT / "installer/package.yaml")
+
+
+def config_lines(path: Path, texts: dict[Path, str] | None = None) -> list[str]:
+    """A config file's lines, or those of its patched text when one is given."""
+    text = (texts or {}).get(path.resolve())
+    return (path.read_text(encoding="utf-8") if text is None else text).splitlines()
+
+
 def parse_macro_definitions(
     files: tuple[Path, ...],
     *,
     excluded_sections: frozenset[tuple[Path, str]] = frozenset(),
+    texts: dict[Path, str] | None = None,
 ) -> tuple[dict[str, MacroDefinition], list[tuple[MacroDefinition, MacroDefinition]]]:
     macros: dict[str, MacroDefinition] = {}
     duplicates: list[tuple[MacroDefinition, MacroDefinition]] = []
     for path in files:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = config_lines(path, texts)
         resolved_path = path.resolve()
         for section_name, header_index, end_index in iter_sections(lines):
             if (resolved_path, section_name.lower()) in excluded_sections:
@@ -157,6 +176,7 @@ def parse_macro_definitions(
                 path=path,
                 line_number=header_index + 1,
                 gcode_lines=extract_gcode_lines(lines, header_index + 1, end_index),
+                options=extract_options(lines, header_index + 1, end_index),
             )
             existing = macros.get(macro.key)
             if existing is not None:
@@ -203,21 +223,31 @@ def iter_sections(lines: list[str]):
 def extract_gcode_lines(lines: list[str], start_index: int, end_index: int) -> tuple[tuple[int, str], ...]:
     result: list[tuple[int, str]] = []
     in_gcode = False
+    # Every option that runs G-code: gcode, runout_gcode, on_error_gcode and the like, with any inline value.
     for index in range(start_index, end_index):
         raw_line = lines[index]
-        if not in_gcode:
-            option = OPTION_RE.match(raw_line)
-            if option and option.group("key").lower() == "gcode":
-                in_gcode = True
+        option = OPTION_RE.match(raw_line)
+        if raw_line.strip() and not raw_line[0].isspace() and option:
+            key = option.group("key").lower()
+            in_gcode = key == "gcode" or (key.endswith("_gcode") and not key.startswith("variable_"))
+            if in_gcode and option.group("rest").strip():
+                result.append((index + 1, option.group("rest")))
             continue
-        if raw_line.strip() and not raw_line[0].isspace() and OPTION_RE.match(raw_line):
-            break
-        result.append((index + 1, raw_line))
+        if in_gcode:
+            result.append((index + 1, raw_line))
     return tuple(result)
 
 
-def iter_static_macro_calls(macros: dict[str, MacroDefinition]):
-    macro_keys = set(macros)
+def extract_options(lines: list[str], start_index: int, end_index: int) -> tuple[tuple[str, str], ...]:
+    return tuple(
+        (match.group("key").lower(), strip_gcode_comment(match.group("rest")).strip())
+        for match in map(OPTION_RE.match, lines[start_index:end_index])
+        if match and not match.group("indent")
+    )
+
+
+def iter_static_macro_calls(macros: dict[str, MacroDefinition], callee_keys=None):
+    macro_keys = set(macros) if callee_keys is None else callee_keys
     for caller_key, macro in macros.items():
         for line_number, raw_line in macro.gcode_lines:
             for command in iter_static_commands(raw_line):

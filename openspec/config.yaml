@@ -19,8 +19,22 @@ context: |
 # Per-artifact rules (optional)
 # Add custom rules for specific artifacts.
 rules:
+  proposal:
+    - Name the problem someone has seen and its evidence, an issue, a log, or a measurement. Work that waits on a measurement is a proposal of its own once the measurement shows a problem.
+    - Change the behavior where it lives rather than adding a mechanism beside it, and follow the product rules in AGENTS.md.
+    - Say what the change leaves out and why.
   specs:
+    - A spec covers one area of the product that a change usually touches as a whole, wherever that area shows (Klipper, the installer, Valve Oil UI, the VO screen, Fluidd). Put a new requirement in the spec for its area rather than starting a new spec. A spec holds 10 to 40 requirements. One that would pass 40 splits into areas of its own, and an area under 10 joins the spec nearest it (`scripts/check_spec_size.py`).
     - Keep only repository-controlled observable behavior; put implementation mechanics in design, code, or tests.
     - State shared behavior once instead of repeating it for each firmware, slicer, entrypoint, or operation.
     - Reference installer/package.yaml and openspec/contracts for exhaustive values, hashes, variants, command order, and forbidden patterns.
     - Use the fewest scenarios that distinguish materially different success, safety, ownership, or failure outcomes.
+    - Change an existing requirement with MODIFIED, carrying the main spec's whole text and changing only what the change needs. Don't add a second requirement for behavior one already covers.
+    - Scenarios say what the operator sees or the printer does, never the layout, the code, or the diff.
+    - A requirement that acts around prints or over a connection covers a paused print, the time between prints, a lost Klipper or Moonraker connection, and a service restart, wherever they behave differently.
+  tasks:
+    - Add no task that has to be run or checked on a real printer to a change for a community-supported printer (`support` is `community` in installer/package.yaml, as for the Q2). The maintainer doesn't own one, and its owners report what they find.
+    - Add no task to measure or check something on a printer unless the maintainer asked for it.
+    - A change operators see has tasks for its CHANGELOG.md line and its docs.
+    - Tasks say what to do, with no notes on how the work went.
+    - Every task is done and checked when the PR opens. Sync the change's specs and archive it in the same branch before the PR. A printer check worth doing goes in the PR description, not in a task.

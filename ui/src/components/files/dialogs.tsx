@@ -21,7 +21,8 @@ export async function promptName(title: string, label: string, value = '', same?
 /** Picks a folder of the same root to move items into. */
 export function MoveDialog({ root, rootLabel, items, from, onMove, onClose }: { root: string; rootLabel: string; items: FsEntry[]; from: string; onMove: (dest: string) => void; onClose: () => void }) {
   const [at, setAt] = useState(from)
-  const { dir, loading } = useDirectory(root, at)
+  // Only folders are shown, so no G-code metadata is asked for.
+  const { dir, loading } = useDirectory(root, at, { extended: false })
   const moving = new Set(items.filter((e) => e.kind === 'dir').map((e) => e.path))
   const dirs = (dir?.dirs ?? []).filter((d) => !alwaysHidden(d) && !moving.has(d.path))
   const parts = at ? at.split('/') : []

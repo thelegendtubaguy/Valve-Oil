@@ -8,7 +8,7 @@ from installer.runtime.errors import ActivePrintError, LockAcquisitionError, Pri
 from installer.runtime.locking import acquire, acquire_shared
 from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter
 from installer.tests.gcode_flow.qidi import BoxSetup
-from installer.tests.helpers import MOONRAKER_QUERY_URL, moonraker_urlopen, load_source, REPO_ROOT
+from installer.tests.helpers import MOONRAKER_QUERY_URL, moonraker_urlopen
 from installer.tests.klipper_fakes import load_extra
 
 
@@ -33,6 +33,52 @@ class PrintGuardTests(unittest.TestCase):
             # Once the installer run ends, prints start again.
             printer.print_file("M118 MSG=print_admission_pass\n")
             self.assertEqual(printer.status("print_stats")["state"], "complete")
+
+    def test_probe_offset_reset_holds_print_starts_until_acknowledged(self):
+        """A probe offset the installer reset moves the nozzle, so no print starts on it before the operator has seen
+        that. Box drying doesn't depend on it and still starts."""
+        module = load_extra("print_guard")
+        notice_file = load_extra("probe_offset_notice").NOTICE_FILE
+        printer = self.printer()
+        notice = printer.lookup_object("vo_probe_offset_notice")
+        record = {"schema_version": 1, "reset": True, "from": -0.12, "to": -0.05, "acknowledged": False}
+        (printer.root / notice_file).write_text(json.dumps(record))
+        notice.record = notice._read()
+        self.assertEqual(notice.get_status(), {"pending": True, "from": -0.12, "to": -0.05, "adjust": 0.07})
+        self.assertTrue(any(w["id"] == "probe_offset_reset" for w in printer.status("vo_printer_warnings")["warnings"]))
+        for command in module.PRINT_COMMANDS:
+            if command not in printer.gcode.ready_gcode_handlers:
+                continue
+            with self.subTest(command=command), self.assertRaisesRegex(printer.command_error, "VO_PROBE_OFFSET_ACKNOWLEDGE"):
+                printer.run(command)
+            self.assertFalse(printer.status("virtual_sdcard")["is_active"])
+        printer.run("VO_PROBE_OFFSET_ACKNOWLEDGE")
+        self.assertFalse(printer.status("vo_probe_offset_notice")["pending"])
+        self.assertTrue(json.loads((printer.root / notice_file).read_text())["acknowledged"])
+        self.assertFalse(any(w["id"] == "probe_offset_reset" for w in printer.status("vo_printer_warnings")["warnings"]))
+        printer.print_file("M118 MSG=acknowledged_pass\n")
+        self.assertEqual(printer.status("print_stats")["state"], "complete")
+
+    def test_power_loss_resume_waits_for_filament_at_the_toolhead(self):
+        """QIDI's power-loss resume heats, homes X and Y, and prints at once. A print paused for a runout when the power
+        went off, or when Klipper stopped (Max 4, 2026-12-11), has no filament at the toolhead, so the resume is refused
+        until there is."""
+        module = load_extra("print_guard")
+        for printer_id in FIRMWARE:
+            printer = self.printer(printer_id)
+            if module.RESUME_COMMAND not in printer.gcode.ready_gcode_handlers:
+                continue
+            with self.subTest(printer=printer_id):
+                printer.set_filament_detected(False)
+                with self.assertRaisesRegex(printer.command_error, "Load filament before resuming"):
+                    printer.run(module.RESUME_COMMAND)
+                self.assertFalse(printer.status("virtual_sdcard")["is_active"])
+                self.assertEqual(printer.status("extruder")["target"], 0.)
+                # With filament loaded the resume gets past the guard to QIDI's code, which needs its saved state.
+                printer.set_filament_detected(True)
+                with self.assertRaises(printer.command_error) as refused:
+                    printer.run(module.RESUME_COMMAND)
+                self.assertNotIn("Load filament", str(refused.exception))
 
     def test_paused_print_resumes_while_the_installer_lock_is_held(self):
         from installer.tests.gcode_flow import slicer
@@ -122,17 +168,6 @@ class PrintGuardTests(unittest.TestCase):
             payload = {"result": {"status": {"print_stats": {"state": "standby"}, "virtual_sdcard": sd}}}
             with self.subTest(sd=sd), self.assertRaises(PrinterStateError):
                 safety.ensure_printer_idle(MOONRAKER_QUERY_URL, urlopen=moonraker_urlopen(raw_payload=payload))
-
-    def test_status_service_reports_extracting_and_scheduled_start_as_busy(self):
-        server = load_source("vo_status_print_guard", REPO_ROOT / "installer/system/vo_status.py")
-        for state, active, expected in (("extracting", False, ("printing",)),
-                                         ("standby", None, ("printer_state_unknown",)),
-                                         ("standby", True, ("printing",)),
-                                         ("standby", False, ())):
-            status = {"print_stats": {"state": state}, "virtual_sdcard": {"is_active": active},
-                      "webhooks": {"state": "ready"}, "heaters": {"available_heaters": []}}
-            with mock.patch.object(server, "_moonraker_objects", return_value=status):
-                self.assertEqual(server.live_printer(), expected)
 
 
 if __name__ == "__main__":

@@ -20,71 +20,179 @@ export async function getItem<T>(namespace: string, key?: string): Promise<T | u
 }
 
 export async function postItem<T>(namespace: string, key: string, value: T): Promise<void> {
+  const id = `${namespace}:${key}`
+  wrote(id)
   await client.call('server.database.post_item', { namespace, key, value })
-  cache.set((c) => ({ ...c, [`${namespace}:${key}`]: value }))
+  wrote(id)
+  readAt.set(id, Date.now())
+  cache.set((c) => ({ ...c, [id]: value }))
 }
 
 export async function deleteItem(namespace: string, key: string): Promise<void> {
+  const id = `${namespace}:${key}`
+  wrote(id)
   await client.call('server.database.delete_item', { namespace, key })
-  cache.set((c) => without(`${namespace}:${key}`, c))
+  wrote(id)
+  readAt.set(id, Date.now())
+  cache.set((c) => without(id, c))
 }
 
 /** Reads a key again, for a value another browser may have changed since this page loaded it. */
 export async function reloadItem(namespace: string, key: string): Promise<void> {
-  const v = await getItem<unknown>(namespace, key)
   const id = `${namespace}:${key}`
+  const sent = writeCount
+  const v = await getItem<unknown>(namespace, key)
+  if ((lastWrite.get(id) ?? -1) > sent) return
+  readAt.set(id, Date.now())
   cache.set((c) => (v === undefined ? without(id, c) : { ...c, [id]: v }))
 }
 
 /** The cache without one key. */
 const without = (id: string, { [id]: _gone, ...rest }: Record<string, unknown>) => rest
 const cache = createStore<Record<string, unknown>>({})
-const loading = new Set<string>()
 const loaded = createStore<Record<string, true>>({})
 
-// Loads a key once Moonraker is connected. A key that doesn't exist (404) counts as loaded with the fallback; any other
-// failure, such as the socket dropping first, leaves it to load again on the next connect.
-function load(namespace: string, key: string) {
-  const id = `${namespace}:${key}`
-  if (loading.has(id) || loaded.get()[id]) return
-  loading.add(id)
-  const run = () =>
+// ---- reading ----
+// Keys asked for in the same moment are read together: keys under one top-level key (`uiSettings.general.x` and
+// `uiSettings.fileSystem.y`) with one read of that key, which is also what Moonraker reads from its store for either.
+// A key read on its own is read as itself.
+//
+// Moonraker says nothing when a value changes, so a value another browser or the VO screen changed is read again when
+// a component that shows it mounts, when the tab is shown again, and when Moonraker reconnects, once it is older than
+// REFRESH_MS. A write made while a read was on its way wins over what that read brings back.
+
+/** How old a value may be before it's read again on mount, on showing the tab, or on reconnecting. */
+export const REFRESH_MS = 60_000
+
+const readAt = new Map<string, number>()
+/** Components showing each key now. */
+const mounted = new Map<string, number>()
+/** Keys waiting for the next batch, and keys whose read is on its way. */
+const queued = new Set<string>()
+const reading = new Set<string>()
+let flushTimer: ReturnType<typeof setTimeout> | undefined
+// Each write takes the next number; a read sent before a key's last write started is not applied to that key.
+let writeCount = 0
+const lastWrite = new Map<string, number>()
+function wrote(id: string) {
+  lastWrite.set(id, ++writeCount)
+}
+
+const split = (id: string) => {
+  const at = id.indexOf(':')
+  return { namespace: id.slice(0, at), key: id.slice(at + 1) }
+}
+
+function queue(id: string) {
+  if (reading.has(id)) return
+  queued.add(id)
+  flushTimer ??= setTimeout(flush, 0)
+}
+
+/** A value inside one read: `path` is the key below the one that was read. Undefined when it isn't there. */
+function pick(value: unknown, path: string[]): { found: boolean; value?: unknown } {
+  let v = value
+  for (const part of path) {
+    if (v === null || typeof v !== 'object' || Array.isArray(v) || !(part in v)) return { found: false }
+    v = (v as Record<string, unknown>)[part]
+  }
+  return { found: true, value: v }
+}
+
+function flush() {
+  flushTimer = undefined
+  if (client.state !== 'open') return // read again once Moonraker connects
+  const groups = new Map<string, string[]>()
+  for (const id of queued) {
+    const { namespace, key } = split(id)
+    const group = `${namespace}:${key.split('.')[0]}`
+    groups.set(group, [...(groups.get(group) ?? []), id])
+  }
+  queued.clear()
+  for (const [group, ids] of groups) {
+    const { namespace, key: top } = split(group)
+    // One key is read as itself, so a small value inside a big one doesn't bring the big one along.
+    const key = ids.length === 1 ? split(ids[0]).key : top
+    const sent = writeCount
+    for (const id of ids) reading.add(id)
     client
       .call<{ value: unknown }>('server.database.get_item', { namespace, key })
-      .then((r) => cache.set((c) => ({ ...c, [id]: r.value })))
-      .then(() => true, (e) => e instanceof RpcError && e.code === 404)
-      .then((done) => {
-        loading.delete(id)
-        if (done) loaded.set((l) => ({ ...l, [id]: true }))
+      .then(
+        (r) => ({ ok: true as const, value: r.value }),
+        (e) => ({ ok: false as const, missing: e instanceof RpcError && e.code === 404 }),
+      )
+      .then((r) => {
+        const now = Date.now()
+        const values: Record<string, unknown> = {}
+        const gone: string[] = []
+        const done: string[] = []
+        for (const id of ids) {
+          reading.delete(id)
+          // A failure such as the socket dropping first leaves the key to be read on the next connect.
+          if (!r.ok && !r.missing) continue
+          done.push(id)
+          if ((lastWrite.get(id) ?? -1) > sent) continue
+          readAt.set(id, now)
+          const below = split(id).key.split('.').slice(key.split('.').length)
+          const found = r.ok ? pick(r.value, below) : { found: false }
+          if (found.found) values[id] = found.value
+          else gone.push(id)
+        }
+        if (Object.keys(values).length || gone.some((id) => id in cache.get()))
+          cache.set((c) => {
+            const next = { ...c, ...values }
+            for (const id of gone) delete next[id]
+            return next
+          })
+        if (done.some((id) => !loaded.get()[id])) loaded.set((l) => ({ ...l, ...Object.fromEntries(done.map((id) => [id, true as const])) }))
       })
-  if (client.state === 'open') return void run()
-  const off = client.onState((st) => {
-    if (st !== 'open') return
-    off()
-    run()
-  })
-}
-client.onState((st) => {
-  if (st !== 'open') return
-  // Keys that failed while the socket was down load again now.
-  for (const id of watched) {
-    const [namespace, ...rest] = id.split(':')
-    load(namespace, rest.join(':'))
   }
+}
+
+const stale = (id: string, now = Date.now()) => now - (readAt.get(id) ?? -Infinity) >= REFRESH_MS
+
+/** Reads every shown key that hasn't loaded or is older than REFRESH_MS. */
+function refreshShown() {
+  const now = Date.now()
+  for (const id of mounted.keys()) if (!loaded.get()[id] || stale(id, now)) queue(id)
+}
+
+client.onState((st) => {
+  // Keys that failed while the socket was down load now, and shown ones another client may have changed meanwhile.
+  if (st === 'open') refreshShown()
 })
-const watched = new Set<string>()
+if (typeof document !== 'undefined')
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) refreshShown()
+  })
+
+/** Follows a key for as long as something shows it: loads it, and reads it again as above. Returns the stop. */
+export function watchDbItem(namespace: string, key: string): () => void {
+  return show(`${namespace}:${key}`)
+}
+
+/** The value this page holds for a key, undefined while it hasn't one. */
+export const peekDbItem = (namespace: string, key: string): unknown => cache.get()[`${namespace}:${key}`]
+
+function show(id: string) {
+  mounted.set(id, (mounted.get(id) ?? 0) + 1)
+  if (!loaded.get()[id] || stale(id)) queue(id)
+  return () => {
+    const n = (mounted.get(id) ?? 1) - 1
+    if (n > 0) mounted.set(id, n)
+    else mounted.delete(id)
+  }
+}
 
 /**
- * One database value, loaded once per page and shared by every component that asks for it. The setter saves it to
- * Moonraker. `fallback` is used until it loads and when the key doesn't exist.
+ * One database value, shared by every component that asks for it. It loads once Moonraker is connected and is read
+ * again as described above. The setter saves it to Moonraker. `fallback` is used until it loads and when the key
+ * doesn't exist.
  */
 export function useDbItem<T>(namespace: string, key: string, fallback: T): [T, (v: T) => Promise<void>, boolean] {
   const id = `${namespace}:${key}`
   const value = useStore(cache, (c) => c[id]) as T | undefined
   const isLoaded = useStore(loaded, (l) => !!l[id]) || value !== undefined
-  useEffect(() => {
-    watched.add(id)
-    load(namespace, key)
-  }, [id, namespace, key])
+  useEffect(() => show(id), [id])
   return [value ?? fallback, (v: T) => postItem(namespace, key, v), isLoaded]
 }

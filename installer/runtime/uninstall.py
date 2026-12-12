@@ -4,9 +4,10 @@ import dataclasses
 import shutil
 import subprocess
 import urllib.request
+from pathlib import Path
 
 from .addons_cli import maybe_remove_addons
-from . import boot_logo, box_config, filament_database, klipper_cfg, klipper_tree, messages, patches
+from . import boot_logo, box_config, camera, filament_database, klipper_cfg, klipper_tree, messages, patches, touchscreen
 from .legacy_manual_install import install_started_path
 from .auto_update import (
     SYSTEM_ROOT_ENV,
@@ -16,13 +17,13 @@ from .auto_update import (
     remove_state as remove_auto_update_state,
     set_experimental_updates,
 )
-from . import update_check, update_window
+from . import printer_clock, printer_time_zone, update_check, update_folder, update_window
 from .box_enablement import saved_variable_verify_marker_path
 from . import firmware_update, thr_firmware
 from .board_firmware import ADMISSION_FILE
 from .board_restore import restore_board_firmware
 from .box_firmware import HOLD_FILE
-from .sudo import SudoError, authenticate_sudo
+from .sudo import SudoError, authenticate_sudo, run_sudo
 from .valve_oil_status import remove_status
 from .backup import (
     build_uninstall_backup_label,
@@ -72,7 +73,14 @@ from .models import (
 from .postflight import verify_uninstall_postflight
 from .preflight import run_uninstall_preflight
 from .rollback import RollbackJournal
-from .state_file import StateValidationError, delete_state_file, load_installed_state
+from .state_file import (
+    StateValidationError,
+    delete_state_file,
+    load_installed_state,
+    remove_stale_record,
+    state_paths,
+    state_present,
+)
 from . import earlier_names
 from .system_optimizations import (
     ROCKCHIP_ROOT_SYNC_OPERATION,
@@ -85,6 +93,7 @@ from .system_optimizations import (
     remove_system_ledger_copy,
     retire_earlier_host_names,
     system_ledger_needs_migration,
+    system_root_allowed,
     validate_legacy_system_ledger,
     validate_system_ledger,
 )
@@ -132,7 +141,7 @@ def run_uninstall(
 
     pending_saved_variables_marker = saved_variable_verify_marker_path(paths)
     non_patch_markers = {
-        "state_file": state_path.exists(),
+        "state_file": state_present(state_path),
         "managed_tree": managed_tree_root.exists(),
         "include_line": include_line_path.exists()
         and has_active_line(klipper_cfg.read_text(include_line_path), include_line.line),
@@ -147,7 +156,7 @@ def run_uninstall(
 
     state = None
     state_invalid = False
-    if state_path.exists():
+    if state_present(state_path):
         try:
             state = load_installed_state(state_path)
             validate_installed_state_identity(state, manifest)
@@ -174,7 +183,11 @@ def run_uninstall(
         if install_started_path(paths).exists() and not dry_run:
             atomic_delete(install_started_path(paths))
         if not dry_run:
+            # An earlier release's uninstall removed only the state's YAML copy.
+            remove_stale_record(state_path)
             _remove_update_check(paths=paths, reporter=reporter, input_stream=input_stream, environ=env, run=run)
+            # A boot partition an earlier uninstall left partly written, or a record of QIDI's it kept, is seen to.
+            boot_logo.uninstall(paths, reporter=reporter, environ=env, input_stream=input_stream, run=run)
         reporter.emit_nothing_to_uninstall()
         reporter.debug(event="uninstall.complete", action="nothing-to-uninstall")
         return UninstallResult(
@@ -435,8 +448,11 @@ def _execute_uninstall(
     patch_results = []
     uninstall_counters = _uninstall_counters_template(state)
     uninstall_counters["managed_tree_drift"][0] = 1
+    # Removing the VO screen stops it; QIDI's app takes the touchscreen at the end, if an app was on it.
+    screen_root = touchscreen.system_root(environ)
+    screen_was_running = touchscreen.running(run, screen_root)
     try:
-        touched_files = {state_path, include_line_path, saved_variable_verify_marker_path(paths)}
+        touched_files = {*state_paths(state_path), include_line_path, saved_variable_verify_marker_path(paths)}
         touched_files.update(paths.printer_data_root / entry.file for entry in state.patch_ledger)
         for path in touched_files:
             journal.track_file(path)
@@ -521,14 +537,20 @@ def _execute_uninstall(
         # QIDI's touchscreen app is back and writes box.cfg again; the Box monitor and its rule are gone with the host
         # changes, and its records go with them.
         box_config.remove_files(paths)
+        # The VO screen's unit went with the host changes; its copy and the operator's choice go too.
+        _remove_vo_screen(paths=paths, reporter=reporter, input_stream=input_stream, environ=environ, run=run)
         # Valve Oil's Klipper is gone with the host changes: the operator's choice, the launcher's record, and Klipper's
         # acknowledgement go with it.
         klipper_tree.remove_state_files(paths.printer_data_root)
         # vo_box_rfid is gone: the filaments it moved out of QIDI's list for being above the nozzle's limit go back.
         for problem in filament_database.restore_removed(paths.printer_data_root):
             reporter.line(f"  QIDI's filaments above the nozzle limit could not all be put back: {problem}.")
+        # The camera's crowsnest.conf flag went with the config patches; QIDI's camera entry goes back with it.
+        camera.after_uninstall(paths, reporter=reporter, urlopen=urlopen)
+        # The 12-hour clock the status service set from the time zone, while nobody has changed it.
+        printer_clock.restore_at_uninstall(paths, reporter=reporter, urlopen=urlopen)
 
-        if state_path.exists():
+        if any(path.exists() for path in state_paths(state_path)):
             journal.note_write()
             delete_state_file(state_path)
         remove_system_ledger_copy(paths)
@@ -567,6 +589,8 @@ def _execute_uninstall(
     )
     _remove_update_check(paths=paths, reporter=reporter, input_stream=input_stream, environ=environ, run=run)
     _remove_firmware_delivery_state(paths=paths, reporter=reporter, input_stream=input_stream, environ=environ, run=run)
+    _give_touchscreen_to_qidi(paths=paths, reporter=reporter, input_stream=input_stream, environ=environ, run=run,
+                              root=screen_root, was_running=screen_was_running)
     if paths.restart_marker_path.exists():
         maybe_restart_pending_service_if_idle(
             paths=paths,
@@ -622,7 +646,10 @@ def _remove_update_check(*, paths: RuntimePaths, reporter, input_stream, environ
     remove_status(paths)
     remove_auto_update_state(paths)
     update_check.remove_files(paths)
+    update_folder.remove_copy(paths)
     update_window.remove_settings(paths)
+    if system_root_allowed(paths=paths, environ=environ):
+        printer_time_zone.restore_at_uninstall(paths, reporter=reporter, environ=environ, run=run)
     try:
         set_experimental_updates(paths, False)
     except OSError:
@@ -638,6 +665,27 @@ def _remove_update_check(*, paths: RuntimePaths, reporter, input_stream, environ
             return
     remove_auto_update_units(environ=environ, run=run, password=password)
 
+
+
+def _remove_vo_screen(*, paths: RuntimePaths, reporter, input_stream, environ, run) -> None:
+    """The touchscreen choice goes with the VO screen; its unit and files go with the other host patches."""
+    try:
+        touchscreen.remove_choice(paths.printer_data_root)
+    except OSError:
+        pass  # with the VO screen gone, QIDI's app starts whatever the choice says
+
+
+def _give_touchscreen_to_qidi(*, paths: RuntimePaths, reporter, input_stream, environ, run, root, was_running) -> None:
+    """Once everything else is undone: QIDI's app starts, if a touchscreen app ran when the uninstall began and none
+    runs now. With the VO screen gone, QIDI's app is the one the touchscreen helper starts."""
+    if not was_running or touchscreen.running(run, root):
+        return
+    try:
+        password = authenticate_sudo(run=run, environ=environ, reporter=reporter, input_stream=input_stream)
+        touchscreen.start(paths, sudo=lambda command: run_sudo(command, run=run, password=password, timeout=120),
+                          root=root)
+    except (SudoError, touchscreen.TouchscreenError) as exc:
+        reporter.line(messages.QIDI_APP_NOT_STARTED.format(reason=getattr(exc, "message", None) or exc))
 
 
 def _remove_firmware_delivery_state(*, paths: RuntimePaths, reporter, input_stream, environ, run) -> None:
@@ -717,8 +765,10 @@ def _collect_uninstall_patch_results(
             current = _section_text_or_deleted(text, entry.section)
             results.append(patches.classify_uninstall_patch(current, entry))
         else:
-            resolved = klipper_cfg.resolve_unique_option(text, entry.section, entry.option)
-            results.append(patches.classify_uninstall_patch(resolved.value, entry))
+            current = klipper_cfg.option_value(
+                text, entry.section, entry.option, absent_ok=patches.expects_absent(entry)
+            )
+            results.append(patches.classify_uninstall_patch(current, entry))
     return tuple(results)
 
 
@@ -735,8 +785,10 @@ def _build_uninstall_file_changes(
             if result.classification == patches.UNINSTALL_REVERTED:
                 file_plan.replace_text(path, klipper_cfg.append_section(text, result.expected))
         else:
-            resolved = klipper_cfg.resolve_unique_option(text, entry.section, entry.option)
-            result = patches.classify_uninstall_patch(resolved.value, entry)
+            current = klipper_cfg.option_value(
+                text, entry.section, entry.option, absent_ok=patches.expects_absent(entry)
+            )
+            result = patches.classify_uninstall_patch(current, entry)
             if result.classification == patches.UNINSTALL_REVERTED:
                 file_plan.replace_text(
                     path,

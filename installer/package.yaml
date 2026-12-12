@@ -7,7 +7,7 @@ package:
   # moves to this id (earlier_names).
   id: valve-oil
   display_name: Valve Oil
-  version: "26.12.03.2"
+  version: "26.12.06.1"
 # Each firmware version belongs to exactly one printer; patch variants are keyed by firmware version.
 # target_firmware is the QIDI firmware this release brings the printer to: its newest listed firmware, downloaded only
 # from this project's mirror release and checked against the archive's size and SHA-256. Every other listed firmware
@@ -151,6 +151,8 @@ printers:
   # keys carry the printer id. The firmware manifest's SOC file name tells the two apart.
   - id: smart5
     display_name: QIDI Smart 5
+    # Its board's Ethernet port is inside the case, with no socket on the outside.
+    ethernet_port: false
     soc_file_prefix: S5_SOC_
     firmware_key_prefix: "smart5-"
     stock_snapshots: stock/qidi-smart5-defaults/firmwares
@@ -177,29 +179,54 @@ printers:
           S5_BUFFER_02.05.01.01_20261010.bin: {size: 8516, sha256: ef08f7450a14b91b21283eb8dcbb36aafa5fe94aa2ed4a7fa809dad3298e781f}
           S5_MCU_02.01.01.110_20260918.bin: {size: 74484, sha256: 2f1ac6ba1d1bb39791b38e6bf7572d11622a11a09917839660796a0115369b0b}
           S5_THR_02.02.01.09_20260520.bin: {size: 35072, sha256: 4bcc5dea3fec9d114dc444c0b9b24933eca901adf0051932a9c5b6afca144b54}
+  # Q2 firmware keys carry the printer id as well, so a later Q2 version can't collide with another printer's.
+  - id: q2
+    display_name: QIDI Q2
+    support: community
+    soc_file_prefix: QD_Q2_SOC_
+    firmware_key_prefix: "q2-"
+    stock_snapshots: stock/qidi-q2-defaults/firmwares
+    macros: klipper/printers/q2
+    firmware:
+      - "q2-01.01.03.04"
+    target_firmware:
+      version: "q2-01.01.03.04"
+      # Releases up to 26.12.03.2 read this entry with a parser that accepts only the three earlier printers' mirrors;
+      # the Q2's packages come from repository.
+      mirror: thelegendtubaguy/Qidi-Max4-Defaults
+      repository: thelegendtubaguy/Qidi-Q2-Defaults
+      release: qidi-q2-firmware-01.01.03.04-fef2290a30f7d19cb725f182829b05698a7c15c9e08ad0d762ccc69f610507bd
+      archive: QD_Q2_01.01.03.04_20261123_Release.zip
+      sha256: fef2290a30f7d19cb725f182829b05698a7c15c9e08ad0d762ccc69f610507bd
+      size: 242617367
+      boards: {mcu: "02.01.01.09", thr: "02.02.01.08", box: "02.03.01.13"}
+      update_from: {}
+    restore_sets:
+      "01.01.03.04":
+        release: qidi-q2-firmware-01.01.03.04-fef2290a30f7d19cb725f182829b05698a7c15c9e08ad0d762ccc69f610507bd
+        archive: QD_Q2_01.01.03.04_20261123_Release.zip
+        files:
+          firmware_manifest.json: {size: 612, sha256: 1157fccdf014bdf1e02a4007bb64defdd768b2822637b5e1fa4f2475238ba7f9}
+          QD_Q2_BOX485_02.04.01.08_20261120.bin: {size: 51721, sha256: a83f90ff402e5c33957c231073c2470bd551b59e602a537663c8429f7c79c110}
+          QD_Q2_BOX_02.03.01.13_20251127.bin: {size: 33776, sha256: c09aa5e0a07161f197c597571d96a48ac1cfb3f19a3758576b3428547a424ba9}
+          QD_Q2_BUFFER_02.05.00.04_20261029.bin: {size: 8800, sha256: 76b52cffaeb330babe9cf7e0ba2d3f5dd44940fa6a1dd3904218b5acd4ee62f7}
+          QD_Q2_MCU_02.01.01.09_20260303.bin: {size: 40388, sha256: c31c4c7d0980e73acdd675e6954218ceb473c2ec48499bcbe5c6d4bb78e7f62f}
+          QD_Q2_THR_02.02.01.08_20260303.bin: {size: 35056, sha256: 1d34b4b0142f2a2047f08c2fae59d827bcee0adbd1563b4bd1de311dff8b2d62}
 
 backup:
   source_directory: "config"
   label_prefix: "vo-before-install"
 
 state:
-  record_file: "config/vo_state.yaml"
+  record_file: "config/vo_state.json"
 
 preflight:
   required_files:
     - "config/printer.cfg"
-    - "config/klipper-macros-qd/bed_mesh.cfg"
-    - "config/klipper-macros-qd/filament.cfg"
-    - "config/klipper-macros-qd/kinematics.cfg"
-    - "config/klipper-macros-qd/start_end.cfg"
 
   required_sections:
     - file: "config/printer.cfg"
       section: "save_variables"
-    - file: "config/klipper-macros-qd/bed_mesh.cfg"
-      section: "gcode_macro g29"
-    - file: "config/klipper-macros-qd/start_end.cfg"
-      section: "gcode_macro print_start"
 
   required_lines:
     - file: "config/printer.cfg"
@@ -243,9 +270,11 @@ install:
       - "box_loaded_slot.cfg"
       - "box_slot_jog.cfg"
       - "box_spool_roll.cfg"
+      - "box_heat.cfg"
       - "box_humidity.cfg"
-      - "box_dry_guard.cfg"
+      - "box_runout_continue.cfg"
       - "print_guard.cfg"
+      - "probe_offset_notice.cfg"
       - "box_circulation.cfg"
       - "box_rfid.cfg"
       - "box_flow_recovery.cfg"
@@ -259,8 +288,12 @@ install:
       - "printer_warnings.cfg"
       - "resonance_sweep.cfg"
       - "bed_soak.cfg"
+      - "shaketune.cfg"
+      - "phase_correction.cfg"
       - "update_lights.cfg"
+      - "motors_off.cfg"
       - "lights.cfg"
+      - "load_alert.cfg"
       - "renamed_commands.cfg"
       - "klipper.cfg"
 
@@ -319,12 +352,18 @@ install:
     - id: box_humidity
       source: "klipper/extras/box_humidity.py"
       destination: "klippy/extras/vo_box_humidity.py"
-    - id: box_dry_guard
-      source: "klipper/extras/box_dry_guard.py"
-      destination: "klippy/extras/vo_box_dry_guard.py"
+    - id: box_heat
+      source: "klipper/extras/box_heat.py"
+      destination: "klippy/extras/vo_box_heat.py"
+    - id: box_runout_continue
+      source: "klipper/extras/box_runout_continue.py"
+      destination: "klippy/extras/vo_box_runout_continue.py"
     - id: print_guard
       source: "klipper/extras/print_guard.py"
       destination: "klippy/extras/vo_print_guard.py"
+    - id: probe_offset_notice
+      source: "klipper/extras/probe_offset_notice.py"
+      destination: "klippy/extras/vo_probe_offset_notice.py"
     - id: part_fan
       source: "klipper/extras/part_fan.py"
       destination: "klippy/extras/vo_part_fan.py"
@@ -364,6 +403,9 @@ install:
     - id: step_loss_monitor
       source: "klipper/extras/step_loss_monitor.py"
       destination: "klippy/extras/vo_step_loss_monitor.py"
+    - id: closed_loop_watch
+      source: "klipper/extras/closed_loop_watch.py"
+      destination: "klippy/extras/vo_closed_loop_watch.py"
     - id: homing_guard
       source: "klipper/extras/homing_guard.py"
       destination: "klippy/extras/vo_homing_guard.py"
@@ -382,6 +424,16 @@ install:
     - id: update_lights
       source: "klipper/extras/update_lights.py"
       destination: "klippy/extras/vo_update_lights.py"
+    - id: motors_off
+      source: "klipper/extras/motors_off.py"
+      destination: "klippy/extras/vo_motors_off.py"
+    # Its section is only in the Max 4's own macros (printers/max4/fans.cfg).
+    - id: max4_fans
+      source: "klipper/extras/max4_fans.py"
+      destination: "klippy/extras/vo_max4_fans.py"
+    - id: load_alert
+      source: "klipper/extras/load_alert.py"
+      destination: "klippy/extras/vo_load_alert.py"
     - id: probe_report
       source: "klipper/extras/probe_report.py"
       destination: "klippy/extras/vo_probe_report.py"
@@ -394,6 +446,24 @@ install:
     - id: prime_handoff
       source: "klipper/extras/prime_handoff.py"
       destination: "klippy/extras/vo_prime_handoff.py"
+    - id: print_choice
+      source: "klipper/extras/print_choice.py"
+      destination: "klippy/extras/vo_print_choice.py"
+    - id: start_stages
+      source: "klipper/extras/start_stages.py"
+      destination: "klippy/extras/vo_start_stages.py"
+    - id: print_offset
+      source: "klipper/extras/print_offset.py"
+      destination: "klippy/extras/vo_print_offset.py"
+    - id: accel_capture
+      source: "klipper/extras/accel_capture.py"
+      destination: "klippy/extras/vo_accel_capture.py"
+    - id: shaketune
+      source: "klipper/extras/shaketune.py"
+      destination: "klippy/extras/vo_shaketune.py"
+    - id: phase_correction
+      source: "klipper/extras/phase_correction.py"
+      destination: "klippy/extras/vo_phase_correction.py"
     - id: klipper_switch
       source: "klipper/extras/klipper_switch.py"
       destination: "klippy/extras/vo_klipper.py"
@@ -408,39 +478,43 @@ install:
       variants:
         - firmware: "01.01.06.03"
           expected_sha256: "89428b465b7f3d62bd8b65b3155b8aa8e93cd917f59779e40a246b5d89ff8d71"
-          desired_sha256: "b6e823c7ae1071487c5fe24046ba5b07a40d9acb7886d49fc5a1b3a8a9e6d2b7"
+          desired_sha256: "b6542c5a288fa159ff0b9ed80dacae8264964da9a65fd5c9fe0aa4c4ac43b76e"
         - firmware: "01.01.06.04"
           expected_sha256: "ff0439f8b9e702537f66c16508f7b0a137b27cff51eb653aa951172d3e5184a0"
-          desired_sha256: "b6e823c7ae1071487c5fe24046ba5b07a40d9acb7886d49fc5a1b3a8a9e6d2b7"
+          desired_sha256: "b6542c5a288fa159ff0b9ed80dacae8264964da9a65fd5c9fe0aa4c4ac43b76e"
         - firmware: "01.01.06.04"
           source: "klipper/qidi/homing-sync-reset.py"
           expected_sha256: "0310d9ed0a838b2a7ecff8cd2ec15488b1ae3d8f165a458addd16d8366a60761"
-          desired_sha256: "e3e8cc72da51717024d83c1c33570b18dca52eb38500653f831ef1761ae33380"
+          desired_sha256: "104c28418a13fdcd38202447e454308fc36db84dafbfb3d4773c0be6062d057e"
         - firmware: "01.01.06.05"
           source: "klipper/qidi/homing-sync-reset.py"
           expected_sha256: "0310d9ed0a838b2a7ecff8cd2ec15488b1ae3d8f165a458addd16d8366a60761"
-          desired_sha256: "e3e8cc72da51717024d83c1c33570b18dca52eb38500653f831ef1761ae33380"
+          desired_sha256: "104c28418a13fdcd38202447e454308fc36db84dafbfb3d4773c0be6062d057e"
         - firmware: "01.01.07.01"
           source: "klipper/qidi/homing-sync-reset.py"
           expected_sha256: "0310d9ed0a838b2a7ecff8cd2ec15488b1ae3d8f165a458addd16d8366a60761"
-          desired_sha256: "e3e8cc72da51717024d83c1c33570b18dca52eb38500653f831ef1761ae33380"
+          desired_sha256: "104c28418a13fdcd38202447e454308fc36db84dafbfb3d4773c0be6062d057e"
         - firmware: "01.01.07.02"
           source: "klipper/qidi/homing-sync-reset.py"
           expected_sha256: "0310d9ed0a838b2a7ecff8cd2ec15488b1ae3d8f165a458addd16d8366a60761"
-          desired_sha256: "e3e8cc72da51717024d83c1c33570b18dca52eb38500653f831ef1761ae33380"
+          desired_sha256: "104c28418a13fdcd38202447e454308fc36db84dafbfb3d4773c0be6062d057e"
         - firmware: "01.01.02.01"
           source: "klipper/qidi/homing-sync-reset.py"
           expected_sha256: "0310d9ed0a838b2a7ecff8cd2ec15488b1ae3d8f165a458addd16d8366a60761"
-          desired_sha256: "e3e8cc72da51717024d83c1c33570b18dca52eb38500653f831ef1761ae33380"
+          desired_sha256: "104c28418a13fdcd38202447e454308fc36db84dafbfb3d4773c0be6062d057e"
         - firmware: "01.01.02.02"
           source: "klipper/qidi/homing-sync-reset.py"
           expected_sha256: "0310d9ed0a838b2a7ecff8cd2ec15488b1ae3d8f165a458addd16d8366a60761"
-          desired_sha256: "e3e8cc72da51717024d83c1c33570b18dca52eb38500653f831ef1761ae33380"
+          desired_sha256: "104c28418a13fdcd38202447e454308fc36db84dafbfb3d4773c0be6062d057e"
         # The Smart 5's homing.py has no closed-loop homing scripts; only the 1 s dwell before each X/Y home shortens.
         - firmware: "smart5-01.01.02.01"
           source: "klipper/qidi/homing-smart5.py"
           expected_sha256: "9c2d0a479f0fc43e1ec2234e1357e6a19b9d9dadff7fcbd3f85a0d2bf3f9b00f"
-          desired_sha256: "0419d86046b771bdb482a29f862e59518e03dcfa7b8af150b9003190ef474bf3"
+          desired_sha256: "9121c7218f2860ab4ffd731b4aeaac77a68bb7b2be067cab91c2c183fd1eb37f"
+        # The Q2 ships the Max 4 01.01.06.04 homing.py.
+        - firmware: "q2-01.01.03.04"
+          expected_sha256: "ff0439f8b9e702537f66c16508f7b0a137b27cff51eb653aa951172d3e5184a0"
+          desired_sha256: "b6542c5a288fa159ff0b9ed80dacae8264964da9a65fd5c9fe0aa4c4ac43b76e"
 
 patches:
   set_options:
@@ -560,8 +634,9 @@ patches:
           expected: "10.0"
           desired: "5.0"
 
-    # Max 4: the closed-loop motors' belt-speed limit. Plus 5: its open-loop X/Y motors skipped steps on
-    # 565 mm/s Z-tilt travel, so its top speed is 400.
+    # Each printer's top speed. Max 4: the closed-loop motors' belt-speed limit. Plus 5: its open-loop X/Y motors
+    # skipped steps on 565 mm/s Z-tilt travel, so its top speed is 450. Smart 5: 350, below QIDI's 400. Q2: 500, the
+    # fastest travel in QIDI's Q2 PRINT_START, below QIDI's 600.
     - id: printer_max_velocity
       file: "config/printer.cfg"
       section: "printer"
@@ -573,10 +648,18 @@ patches:
           desired: "565"
         - firmwares: ["01.01.02.01", "01.01.02.02"]
           expected: "600"
-          desired: "400"
-          maximum: "400"
+          desired: "450"
+          maximum: "450"
+        - firmwares: ["smart5-01.01.02.01"]
+          expected: "400"
+          desired: "350"
+          maximum: "350"
+        - firmwares: ["q2-01.01.03.04"]
+          expected: "600"
+          desired: "500"
+          maximum: "500"
 
-    # Probing travel runs at each printer's top speed.
+    # Probing travel runs at each printer's top speed; on the Q2, at the 500 mm/s measured. The Smart 5 has no Z tilt.
     - id: z_tilt_speed
       file: "config/printer.cfg"
       section: "z_tilt"
@@ -591,8 +674,13 @@ patches:
           desired: "565"
         - firmwares: ["01.01.02.01", "01.01.02.02"]
           expected: "150"
-          desired: "400"
-          maximum: "400"
+          desired: "450"
+          maximum: "450"
+        # Measured on a Q2: no step lost at 300, 400, or 500 mm/s, and the mesh at 500 matched QIDI's.
+        - firmwares: ["q2-01.01.03.04"]
+          expected: "150"
+          desired: "500"
+          maximum: "500"
 
     - id: bed_mesh_speed
       file: "config/printer.cfg"
@@ -608,8 +696,17 @@ patches:
           desired: "565"
         - firmwares: ["01.01.02.01", "01.01.02.02"]
           expected: "150"
-          desired: "400"
-          maximum: "400"
+          desired: "450"
+          maximum: "450"
+        - firmwares: ["smart5-01.01.02.01"]
+          expected: "150"
+          desired: "350"
+          maximum: "350"
+        # Measured on a Q2: no step lost at 300, 400, or 500 mm/s, and the mesh at 500 matched QIDI's.
+        - firmwares: ["q2-01.01.03.04"]
+          expected: "100"
+          desired: "500"
+          maximum: "500"
 
     - id: virtual_sdcard_on_error_gcode
       file: "config/printer.cfg"
@@ -619,7 +716,8 @@ patches:
         - firmwares: ["01.01.06.03"]
           expected: "CANCEL_PRINT"
           desired: "VO_CANCEL_PRINT_ON_ERROR"
-        - firmwares: ["01.01.06.04", "01.01.06.05", "01.01.07.01", "01.01.07.02", "01.01.02.01", "01.01.02.02", "smart5-01.01.02.01"]
+        - firmwares: ["01.01.06.04", "01.01.06.05", "01.01.07.01", "01.01.07.02", "01.01.02.01", "01.01.02.02", "smart5-01.01.02.01",
+                      "q2-01.01.03.04"]
           expected: "CANCEL_PRINT"
           desired: "VO_CANCEL_PRINT_ON_ERROR"
 
@@ -631,17 +729,18 @@ patches:
         - firmwares: ["01.01.06.03", "01.01.06.04"]
           expected: "0.0015"
           desired: "0.00075"
-        - firmwares: ["01.01.06.05", "01.01.07.01", "01.01.07.02", "01.01.02.01", "01.01.02.02", "smart5-01.01.02.01"]
+        - firmwares: ["01.01.06.05", "01.01.07.01", "01.01.07.02", "01.01.02.01", "01.01.02.02", "smart5-01.01.02.01",
+                      "q2-01.01.03.04"]
           expected: "0.0005"
           desired: "0.00075"
 
-    # The Plus 5's X/Y drivers are on the mainboard this fan cools.
+    # The Plus 5's and Q2's X/Y drivers are on the mainboard this fan cools.
     - id: board_fan_steppers
       file: "config/printer.cfg"
       section: "controller_fan board_fan"
       option: "stepper"
       variants:
-        - firmwares: ["01.01.02.01", "01.01.02.02"]
+        - firmwares: ["01.01.02.01", "01.01.02.02", "q2-01.01.03.04"]
           expected: "stepper_z,stepper_z1"
           desired: "stepper_x,stepper_y,stepper_z,stepper_z1"
 
@@ -666,7 +765,8 @@ patches:
         - firmwares: ["01.01.06.03"]
           expected: "True"
           desired: "False"
-        - firmwares: ["01.01.06.04", "01.01.06.05", "01.01.07.01", "01.01.07.02", "01.01.02.01", "01.01.02.02", "smart5-01.01.02.01"]
+        - firmwares: ["01.01.06.04", "01.01.06.05", "01.01.07.01", "01.01.07.02", "01.01.02.01", "01.01.02.02", "smart5-01.01.02.01",
+                      "q2-01.01.03.04"]
           expected: "True"
           desired: "False"
 
@@ -769,6 +869,20 @@ patches:
           expected: "PA-CF"
           desired: "PA6-CF"
 
+    # With no stream viewer, ustreamer captures about one frame a second instead of 10 to 15. Capture costs the USB
+    # camera driver's kernel worker 10 to 17% of a core at 720p and 1080p, nobody watching (camera.py).
+    # "__VO_OPTION_ABSENT__" is an option QIDI's section doesn't have, so install adds it and uninstall removes it.
+    # It is a string, not null, because earlier releases' updaters load this file and reject null (manifest.py).
+    - id: crowsnest_slowdown
+      file: "config/crowsnest.conf"
+      section: "cam 1"
+      option: "custom_flags"
+      variants:
+        - firmwares: ["01.01.06.03", "01.01.06.04", "01.01.06.05", "01.01.07.01", "01.01.07.02", "01.01.02.01", "01.01.02.02", "smart5-01.01.02.01",
+                      "q2-01.01.03.04"]
+          expected: "__VO_OPTION_ABSENT__"
+          desired: "--slowdown"
+
   delete_sections:
     - id: filament_switch_sensor
       file: "config/printer.cfg"
@@ -780,7 +894,7 @@ patches:
           expected_normalized_sha256: "82ddb60dd79950a1b0e551295aca9c3c05cd3f4f0ed77ac2888d4faf18c724a8"
         - firmwares: ["01.01.07.01", "01.01.07.02"]
           expected_normalized_sha256: "4466d08166d675b207e2256e4072b1b79ca5b3d83b07a272efc2bef4d41ab4cc"
-        - firmwares: ["01.01.02.01", "01.01.02.02", "smart5-01.01.02.01"]
+        - firmwares: ["01.01.02.01", "01.01.02.02", "smart5-01.01.02.01", "q2-01.01.03.04"]
           expected_normalized_sha256: "171e3cdbbb8f049a2c1aa43a7ad0176e8a5027ba0c51c8acbf95794a13877112"
 
     - id: pause_resume_cancel_resume
@@ -818,6 +932,18 @@ patches:
         - firmwares: ["smart5-01.01.02.01"]
           expected_normalized_sha256: "946104d879cf23285845e33357c82a54c3c51307a542ee463dcc026b3c4ff4f0"
 
+    # QIDI's touchscreen unload heated to 250 °C. Valve Oil's (vo-macros/filament.cfg) runs cold between prints.
+    - id: filament_m603
+      file: "config/klipper-macros-qd/filament.cfg"
+      section: "gcode_macro M603"
+      variants:
+        - firmwares: ["01.01.06.03", "01.01.06.04", "01.01.06.05", "01.01.07.01", "01.01.07.02"]
+          expected_normalized_sha256: "c29be3e466868f8faf7ce86cd1ea71fd8bc91db26bf845a3563d70e0c17d6d02"
+        - firmwares: ["01.01.02.01", "01.01.02.02"]
+          expected_normalized_sha256: "1df2b6695daabffaddd5d82749b1e8cc1834822c92ede71218c49b1b1524f1da"
+        - firmwares: ["smart5-01.01.02.01"]
+          expected_normalized_sha256: "69e52085c89802f0b93f44bdffcd3f580c7bfce68a57901e67ae44476024e99a"
+
     - id: qd_macro_move_to_trash
       file: "config/klipper-macros-qd/qd_macro.cfg"
       section: "gcode_macro MOVE_TO_TRASH"
@@ -854,6 +980,14 @@ patches:
         - firmwares: ["01.01.06.03", "01.01.06.04", "01.01.06.05", "01.01.07.01", "01.01.07.02", "01.01.02.01", "01.01.02.02", "smart5-01.01.02.01"]
           expected_normalized_sha256: "ae9cded70775f7b20903d3d6b43d12bfb0c7d26a6241643a38243d8e64b74885"
 
+    # Valve Oil's M84 (vo-macros/kinematics.cfg) does the same without QIDI's console line.
+    - id: kinematics_m84
+      file: "config/klipper-macros-qd/kinematics.cfg"
+      section: "gcode_macro M84"
+      variants:
+        - firmwares: ["01.01.02.01", "01.01.02.02", "smart5-01.01.02.01"]
+          expected_normalized_sha256: "327a22a1834f1d08378d67b95bd35a12e98835e5b1e6307b20a6f7dda03d948b"
+
     - id: kinematics_homing_override
       file: "config/klipper-macros-qd/kinematics.cfg"
       section: "homing_override"
@@ -875,6 +1009,119 @@ patches:
           expected_normalized_sha256: "ea8be4dae3bc5bbe881b8e3ca5c49e0b28a74b17cb9a4d8515d598bd006ce3a7"
         - firmwares: ["01.01.06.04", "01.01.06.05", "01.01.07.01", "01.01.07.02", "01.01.02.01", "01.01.02.02", "smart5-01.01.02.01"]
           expected_normalized_sha256: "ea8be4dae3bc5bbe881b8e3ca5c49e0b28a74b17cb9a4d8515d598bd006ce3a7"
+
+    # The Q2 keeps every stock macro in gcode_macro.cfg, so its deletions are patches of their own.
+    - id: gcode_macro_resume
+      file: "config/klipper-macros-qd/gcode_macro.cfg"
+      section: "gcode_macro RESUME"
+      variants:
+        - firmwares: ["q2-01.01.03.04"]
+          expected_normalized_sha256: "cdb356171ea9cd3fb2f0bbe5130c3785c4ab45181f791437efe1a347d6012544"
+
+    - id: gcode_macro_cut_filament_1
+      file: "config/klipper-macros-qd/gcode_macro.cfg"
+      section: "gcode_macro CUT_FILAMENT_1"
+      variants:
+        - firmwares: ["q2-01.01.03.04"]
+          expected_normalized_sha256: "c26b079766d8328ef891cf5a11fd9c7368597bdc745fa924436d549e23991ac7"
+
+    - id: gcode_macro_move_to_trash
+      file: "config/klipper-macros-qd/gcode_macro.cfg"
+      section: "gcode_macro MOVE_TO_TRASH"
+      variants:
+        - firmwares: ["q2-01.01.03.04"]
+          expected_normalized_sha256: "7a7e5aa0c05e2431a848e0bbcc18898eb3204ea138b1b9b1c6dc22e936f4ccf6"
+
+    - id: gcode_macro_m106
+      file: "config/klipper-macros-qd/gcode_macro.cfg"
+      section: "gcode_macro M106"
+      variants:
+        - firmwares: ["q2-01.01.03.04"]
+          expected_normalized_sha256: "563d6fa9392df4e688d3c547bc9eeb4d5405ff70652d8bfd021f8e8ada9643cf"
+
+    - id: gcode_macro_homing_override
+      file: "config/klipper-macros-qd/gcode_macro.cfg"
+      section: "homing_override"
+      variants:
+        - firmwares: ["q2-01.01.03.04"]
+          expected_normalized_sha256: "54045849f5a28552d404c0124e68b1f1496c88209279fb32bddbb086883735f0"
+
+    - id: gcode_macro_save_zoffset
+      file: "config/klipper-macros-qd/gcode_macro.cfg"
+      section: "gcode_macro save_zoffset"
+      variants:
+        - firmwares: ["q2-01.01.03.04"]
+          expected_normalized_sha256: "7d584210393fcd2bff8acf70ba630369f6600aaf34f3d135bff6c8dad3ab4345"
+
+    - id: gcode_macro_set_zoffset
+      file: "config/klipper-macros-qd/gcode_macro.cfg"
+      section: "gcode_macro set_zoffset"
+      variants:
+        - firmwares: ["q2-01.01.03.04"]
+          expected_normalized_sha256: "d5208feb0de62cfe9d75a8a32ae57be255cba071e42daa4aa92c95c4d859cdc8"
+
+    - id: gcode_macro_pause
+      file: "config/klipper-macros-qd/gcode_macro.cfg"
+      section: "gcode_macro PAUSE"
+      variants:
+        - firmwares: ["q2-01.01.03.04"]
+          expected_normalized_sha256: "0a59f842b9e45f0dc2c6a7e2d847027514940aca19d0c5b9add254c60801f623"
+
+    - id: gcode_macro_cancel_print
+      file: "config/klipper-macros-qd/gcode_macro.cfg"
+      section: "gcode_macro CANCEL_PRINT"
+      variants:
+        - firmwares: ["q2-01.01.03.04"]
+          expected_normalized_sha256: "9904e0c6e73ce562e83b1b2377107f0567a5b50ef8b732c324d0f9793c76aa0b"
+
+    - id: gcode_macro_m107
+      file: "config/klipper-macros-qd/gcode_macro.cfg"
+      section: "gcode_macro M107"
+      variants:
+        - firmwares: ["q2-01.01.03.04"]
+          expected_normalized_sha256: "ae9cded70775f7b20903d3d6b43d12bfb0c7d26a6241643a38243d8e64b74885"
+
+    # Valve Oil's M84 (vo-macros/kinematics.cfg) runs M84.1, which turns off every stepper that QIDI's Q2 M84 then
+    # turned off again one at a time.
+    - id: gcode_macro_m84
+      file: "config/klipper-macros-qd/gcode_macro.cfg"
+      section: "gcode_macro M84"
+      variants:
+        - firmwares: ["q2-01.01.03.04"]
+          expected_normalized_sha256: "9578a30315685ffcb412964c140cd261abc09b7ffc759cac95ae0a8e802f010d"
+
+    # QIDI's Q2 lazy home sends a bare G28.6245197, a full home, when every axis asked for is homed.
+    - id: gcode_macro_lazy_home_inner
+      file: "config/klipper-macros-qd/gcode_macro.cfg"
+      section: "gcode_macro _lazy_home_inner"
+      variants:
+        - firmwares: ["q2-01.01.03.04"]
+          expected_normalized_sha256: "152cdbbb9da379351bd923484dd8c8baa475275650488e8fc8a5e4c05f10fba8"
+
+    # Valve Oil's Q2 SHAPER_CALIBRATE (vo-macros/stock_compat.cfg) shakes less hard, within the Q2's max_accel.
+    - id: gcode_macro_shaper_calibrate
+      file: "config/klipper-macros-qd/gcode_macro.cfg"
+      section: "gcode_macro SHAPER_CALIBRATE"
+      variants:
+        - firmwares: ["q2-01.01.03.04"]
+          expected_normalized_sha256: "b64e0a065a7313762fee2249b5c3ad5c448d6421eda4e96e825788d182757768"
+
+    # QIDI's Q2 touchscreen unload and load start with _CG28, a full home that probes Z onto a print still on the
+    # plate. Valve Oil's home only X and Y, and its unload (vo-macros/filament.cfg, as on every printer) runs cold
+    # between prints. Its load is in vo-macros/stock_compat.cfg.
+    - id: gcode_macro_m603
+      file: "config/klipper-macros-qd/gcode_macro.cfg"
+      section: "gcode_macro M603"
+      variants:
+        - firmwares: ["q2-01.01.03.04"]
+          expected_normalized_sha256: "a3a4a0943b598c60c8e629bb2bae6959bf993b06c3655f46496619816aa6f47f"
+
+    - id: gcode_macro_m604
+      file: "config/klipper-macros-qd/gcode_macro.cfg"
+      section: "gcode_macro M604"
+      variants:
+        - firmwares: ["q2-01.01.03.04"]
+          expected_normalized_sha256: "32b679f25aa6fd37f55be6b9f38b6ecd0145ed266d1ab1c0c49587b3c782cb13"
 
 postflight:
   verify_lines:
@@ -904,10 +1151,7 @@ system_optimizations:
     disable:
       - xl2tpd
       - bluetooth
-    optional_disable:
-      - id: algo_app
-        service: algo_app.service
-        prompt: Would you like us to disable QIDI AI detection features?
+      - algo_app.service
   qidiclient_static_gifs:
     archive: system/qidiclient-static-gifs.tar.gz
     sha256: 616c11226addbc09c9d4dc83b0e1d359f15e2f4c1d84c1d8bb008f841d616fce
@@ -924,10 +1168,10 @@ system_optimizations:
     service_worker: /home/qidi/fluidd/sw.js
   # The project's Fluidd fork release; the bundle builder downloads and verifies it.
   fluidd_build:
-    version: v1.37.7-vo-bc3da53
-    url: https://github.com/thelegendtubaguy/fluidd/releases/download/v1.37.7-vo-bc3da53/fluidd.zip
+    version: v1.37.7-vo-96b7980
+    url: https://github.com/thelegendtubaguy/fluidd/releases/download/v1.37.7-vo-96b7980/fluidd.zip
     archive: system/fluidd.zip
-    sha256: 066f04e1c344098d91292a683625b4d0dda87931f8bca42db214cee876ca5c0f
+    sha256: fa281cf697d1114f55a10d62615188f2d1084000be4771f7599113311d218db8
   # Valve Oil UI; the bundle builder builds it from source and adds the archive's sha256 to the bundled manifest.
   valve_oil_ui:
     source: ui
@@ -1315,8 +1559,12 @@ addons:
         archive: addons/zerotier/zerotier-one_1.16.2_arm64.deb
         sha256: 62c1c6ec2c2d66d855d1987c02387e076043165e0e07d85d073f2a68e0573c5c
       # QIDI's kernel has no TUN device. This module is built from the same kernel tree as zram_swap's and loads only on
-      # its kernel builds; scripts/build_kernel_modules.py rebuilds it and checks this hash.
+      # its kernel builds and the ones listed below; scripts/build_kernel_modules.py rebuilds it and checks this hash.
       kernel_modules:
         - name: tun
           archive: system/tun/tun.ko
           sha256: 013346a463275f1ef255852aa479d32e2efc4ed26b3728fa1f2e6ef9de14e881
+      # The Q2's kernel is the same tree with swap turned off: zram cannot run there, and this module rebuilt against
+      # it is identical apart from its build ID.
+      extra_kernel_versions:
+        - "#1 SMP PREEMPT Thu Feb 27 14:22:34 CST 2025"

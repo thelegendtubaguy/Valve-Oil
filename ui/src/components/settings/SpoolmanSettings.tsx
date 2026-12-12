@@ -1,19 +1,20 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { t } from '../../i18n'
 import { errorText } from '../../lib/browser'
 import { VoAddonsRequestError } from '../../qidi/vo-addons'
 import { addonsRequest } from '../../state/addons'
+import { client, printer } from '../../state/printer'
 import { Notice } from '../ui'
 
 const PATH = '/addons/spoolman'
 // The service answers a save within about a minute, refusing it or with Moonraker restarted. Waiting longer means the
 // page never reports a failure for a save that then goes through.
 const SAVE_TIMEOUT_MS = 90_000
-// Each poll reads Moonraker's whole configuration, so it polls often only for a minute after the screen opens or a
-// save, while Moonraker connects to Spoolman.
+// Each read makes the printer read Moonraker's whole configuration, so the card reads once when it opens, and again
+// when Moonraker says its Spoolman connection changed, when Moonraker reconnects, when a print starts or ends, and when
+// the tab is shown again. Only for a minute after a save, while Moonraker connects to the new address, it asks often.
 const FAST_POLL_MS = 3000
 const FAST_POLL_FOR_MS = 60_000
-const SLOW_POLL_MS = 15_000
 const EXAMPLE_ADDRESS = 'http://spoolman.local:7912'
 type SpoolmanStatus = { server: string | null; connected: boolean; printer_busy: boolean }
 
@@ -30,20 +31,25 @@ export function SpoolmanSettings({ addonBusy }: { addonBusy: boolean }) {
   const [saving, setSaving] = useState(false)
   const [unavailable, setUnavailable] = useState(false)
   const [error, setError] = useState('')
+  // Until when reads repeat, after a save, while the saved address isn't connected yet.
+  const fastUntil = useRef(0)
 
   useEffect(() => {
     if (saving) return
     const controller = new AbortController()
     let next: ReturnType<typeof setTimeout> | undefined
     let running = false
-    const fastUntil = Date.now() + FAST_POLL_FOR_MS
-    const poll = async () => {
+    let again = false
+    const read = async () => {
       clearTimeout(next)
-      if (document.hidden || running || controller.signal.aborted) return
+      if (document.hidden || controller.signal.aborted) return
+      if (running) return void (again = true)
       running = true
+      let answer: SpoolmanStatus | undefined
       try {
         const value = await addonsRequest(PATH, 'GET', controller.signal)
         if (!isStatus(value)) throw new Error(t('spoolman.setup.unavailable'))
+        answer = value
         if (!controller.signal.aborted) {
           setStatus(value)
           setUnavailable(false)
@@ -52,16 +58,32 @@ export function SpoolmanSettings({ addonBusy }: { addonBusy: boolean }) {
         if (!controller.signal.aborted) setUnavailable(true)
       } finally {
         running = false
-        if (!controller.signal.aborted && !document.hidden) next = setTimeout(poll, Date.now() < fastUntil ? FAST_POLL_MS : SLOW_POLL_MS)
+        if (!controller.signal.aborted && !document.hidden) {
+          if (again) (again = false), void read()
+          // Connected, or no address saved: nothing left to wait for.
+          else if (Date.now() < fastUntil.current && !(answer && (answer.server === null || answer.connected))) next = setTimeout(read, FAST_POLL_MS)
+        }
       }
     }
-    const onVisibility = () => { if (!document.hidden) void poll() }
+    const onVisibility = () => { if (!document.hidden) void read() }
     document.addEventListener('visibilitychange', onVisibility)
-    void poll()
+    const offSpoolman = client.on('notify_spoolman_status_changed', () => void read())
+    const offState = client.onState((st) => { if (st === 'open') void read() })
+    let printState = printer.get().status.print_stats?.state
+    const offPrinter = printer.subscribe(() => {
+      const state = printer.get().status.print_stats?.state
+      if (state === printState) return
+      printState = state
+      void read()
+    })
+    void read()
     return () => {
       controller.abort()
       clearTimeout(next)
       document.removeEventListener('visibilitychange', onVisibility)
+      offSpoolman()
+      offState()
+      offPrinter()
     }
   }, [saving])
 
@@ -92,6 +114,7 @@ export function SpoolmanSettings({ addonBusy }: { addonBusy: boolean }) {
     } catch (e) {
       setError(e instanceof VoAddonsRequestError && e.status ? errorText(e) : t('spoolman.setup.unavailable'))
     } finally {
+      fastUntil.current = Date.now() + FAST_POLL_FOR_MS
       setSaving(false)
     }
   }

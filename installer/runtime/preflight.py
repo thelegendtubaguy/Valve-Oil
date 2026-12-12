@@ -9,7 +9,8 @@ from . import klipper_cfg, patches, safety
 from .ensure_lines import has_active_line
 from .manifest import active_patch_entries, select_patch_variant
 from .errors import PathSafetyError, PreflightTargetsError
-from .mirror import managed_tree_source_files, managed_tree_source_roots
+from .mirror import managed_tree_source_files
+from .state_file import state_paths
 from .path_safety import (
     ensure_external_path_has_no_symlink_components,
     ensure_install_paths_safe,
@@ -42,10 +43,7 @@ def run_install_environment_preflight(
     """allow_halted: an install over an existing Valve Oil, which may repair a Klipper halted on an error."""
     ensure_install_paths_safe(paths=paths, manifest=manifest)
     printer_state = safety.ensure_printer_idle(paths.moonraker_url, urlopen=urlopen, allow_halted=allow_halted)
-    source_files = managed_tree_source_files(
-        managed_tree_source_roots(paths, manifest, detected_firmware),
-        required_files=manifest.managed_tree.required_files,
-    )
+    source_files = managed_tree_source_files(paths.installer_root, manifest, detected_firmware)
     required_bytes = estimate_install_free_bytes(
         paths=paths, manifest=manifest, managed_tree_files=tuple(source_files.values())
     )
@@ -148,7 +146,7 @@ def run_uninstall_preflight(
     disk_usage: DiskUsageFn = shutil.disk_usage,
     urlopen: UrlOpenFn = urllib.request.urlopen,
 ) -> None:
-    for path in (state.managed_tree.root, include_line_file, state_file_path):
+    for path in (state.managed_tree.root, include_line_file, *state_paths(Path(state_file_path))):
         ensure_runtime_path_has_no_symlink_components(
             printer_data_root=paths.printer_data_root,
             target=paths.printer_data_root / path,
@@ -304,7 +302,7 @@ def estimate_uninstall_free_bytes(
 
 
 def _install_rollup_paths(*, paths: RuntimePaths, manifest: Manifest) -> set[Path]:
-    rollup = {paths.printer_data_root / manifest.state_file, paths.restart_marker_path}
+    rollup = {*state_paths(paths.printer_data_root / manifest.state_file), paths.restart_marker_path}
     rollup.update(paths.printer_data_root / spec.file for spec in manifest.install.ensure_lines)
     rollup.update(paths.managed_klipper_root / patch.destination for patch in manifest.install.source_patches)
     rollup.update(
@@ -327,7 +325,7 @@ def _uninstall_rollup_paths(
 ) -> set[Path]:
     rollup = {
         paths.printer_data_root / include_line_file,
-        paths.printer_data_root / state_file_path,
+        *state_paths(paths.printer_data_root / state_file_path),
     }
     rollup.update(paths.printer_data_root / entry.file for entry in state.patch_ledger)
     rollup.update(paths.managed_klipper_root / entry.destination for entry in state.source_patches)
@@ -396,7 +394,7 @@ def _patch_target_issues(
                             )
                         )
             else:
-                klipper_cfg.resolve_unique_option(text, entry.section, entry.option)
+                klipper_cfg.option_value(text, entry.section, entry.option, absent_ok=patches.expects_absent(entry))
         except klipper_cfg.TargetResolutionError as exc:
             if (
                 entry.option == "__section__"

@@ -31,11 +31,12 @@ from .board_firmware import (
     load_board_admission,
 )
 from .board_images import load_board_manifest, pinned_board_image
-from .box_firmware import Box, discover_boxes, held_boxes, usb_path_for_serial
+from .box_firmware import Box, discover_boxes, held_boxes, is_held, usb_path_for_serial
 from .errors import InstallerError
 from .firmware import detect_firmware_version_best_effort, detect_supported_firmware
 from .fs_atomic import atomic_delete, atomic_write_text
 from .manifest import load_manifest
+from .state_file import RECORD_FILE, state_present
 from .valve_oil_status import Blocker, PendingItem
 
 # The boards the check last tried to bring to their pinned image, by version and release; see the module docstring.
@@ -89,8 +90,9 @@ def installed(paths, *, enrolled: bool) -> bool:
     try:
         state_file = load_manifest(paths.installer_root / "package.yaml").state_file
     except (InstallerError, ValueError):
-        state_file = "config/vo_state.yaml"
-    return enrolled or (paths.printer_data_root / state_file).exists() or board_firmware.admission_path(paths).exists()
+        state_file = RECORD_FILE
+    return (enrolled or state_present(paths.printer_data_root / state_file)
+            or board_firmware.admission_path(paths).exists())
 
 
 def discover(paths, *, enrolled: bool, latest_version: str | None, reconciliation_required: bool,
@@ -166,7 +168,7 @@ def _assess_boards(paths, *, manifest, printer, firmware, urlopen, resolve_usb):
         if version is not None and version == image.version:
             status, need = BoardStatus(name, CURRENT, version=version, application=image.build,
                                        bootloader_sha256=prior.bootloader_sha256 if prior else None), NONE
-        elif box is not None and (box.name, box.serial) in held:
+        elif box is not None and is_held(box, held):
             status, need = BoardStatus(name, HELD, version=version), NONE
         elif prior is not None and prior.state in UNADMITTED_STATES and version in (None, prior.version):
             # Found unadmitted before: what that read found, against this release, without reading it again.
@@ -273,8 +275,8 @@ def pending_items(found: Findings) -> tuple[PendingItem, ...]:
         items.append(replace(found.release_item, blocked_by=blocked()))
     plan = found.plan
     if plan is not None and plan.needed:
-        items.append(PendingItem(kind=valve_oil_status.FIRMWARE, version=plan.target, current=plan.installed,
-                                 blocked_by=blocked(plan.blockers)))
+        items.append(PendingItem(kind=valve_oil_status.FIRMWARE, version=plan.printer.soc_version(plan.target),
+                                 current=plan.printer.soc_version(plan.installed), blocked_by=blocked(plan.blockers)))
     for board in found.boards:
         if board.need not in (FLASH, READ):
             continue
@@ -305,7 +307,8 @@ def _printer_info(found: Findings) -> valve_oil_status.PrinterInfo:
     printer = found.printer
     return valve_oil_status.PrinterInfo(
         id=getattr(printer, "id", None), name=getattr(printer, "display_name", None), firmware=found.firmware,
-        target_firmware=printer.target_firmware.version if printer is not None else None)
+        target_firmware=printer.target_firmware.version if printer is not None else None,
+        ethernet_port=printer.ethernet_port if printer is not None else None)
 
 
 def publish(paths, found: Findings, *, urlopen=urllib.request.urlopen) -> None:
@@ -332,7 +335,8 @@ def publish_failed(paths, *, enrolled: bool, message: str) -> None:
         manifest = load_manifest(paths.installer_root / "package.yaml")
         printer, firmware = detect_supported_firmware(paths.firmware_manifest_path, manifest)
         info = valve_oil_status.PrinterInfo(id=printer.id, name=printer.display_name, firmware=firmware,
-                                            target_firmware=printer.target_firmware.version)
+                                            target_firmware=printer.target_firmware.version,
+                                            ethernet_port=printer.ethernet_port)
     except (InstallerError, ValueError):
         manifest, info = None, valve_oil_status.PrinterInfo(
             firmware=detect_firmware_version_best_effort(paths.firmware_manifest_path))

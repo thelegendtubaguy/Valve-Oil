@@ -1,22 +1,17 @@
 import { describe, expect, it, vi } from 'vitest'
 
 // files.ts reaches Moonraker through the printer's client; the resolver tests answer its calls from `moonraker`.
-const moonraker = vi.hoisted(() => ({ jobs: [] as unknown[], files: {} as Record<string, { modified: number }> }))
-vi.mock('./printer', () => ({
-  client: {
-    call: async (method: string, params: { filename?: string }) => {
-      if (method === 'server.history.list') return { jobs: moonraker.jobs }
-      const meta = moonraker.files[params.filename ?? '']
-      if (method === 'server.files.metadata' && meta) return { filename: params.filename, size: 1, ...meta }
-      throw new Error(`Metadata not available for <${params.filename}>`)
-    },
-  },
-  afterKlipperAnswers: () => null,
-  useConnected: () => false,
-  useFilesRev: () => 0,
-  usePrinter: () => 0,
-}))
+vi.mock('./printer', async () => (await import('./test-moonraker')).printerMock)
 import { fileHistory, resolveGcodesFile, type HistoryJob } from './files'
+import { fake, notFound, notify } from './test-moonraker'
+
+const moonraker = { jobs: [] as unknown[], files: {} as Record<string, { modified: number }> }
+fake.answer = (method, params) => {
+  if (method === 'server.history.list') return { jobs: moonraker.jobs }
+  const meta = moonraker.files[String(params.filename ?? '')]
+  if (method === 'server.files.metadata' && meta) return { filename: params.filename, size: 1, ...meta }
+  throw notFound(String(params.filename))
+}
 
 const job = (job_id: string, filename: string, start_time: number, status: string): HistoryJob => ({ job_id, filename, start_time, status, end_time: start_time + 10, print_duration: 10, total_duration: 10, filament_used: 0 })
 
@@ -50,6 +45,8 @@ describe('resolveGcodesFile', () => {
   // Each case is its own files revision, so no lookup is reused from an earlier case.
   const resolve = (name: string, jobs: HistoryJob[], files: Record<string, { modified: number }>) => {
     Object.assign(moonraker, { jobs, files })
+    // The files changed, as Moonraker would report.
+    notify('notify_filelist_changed', { action: 'root_update', item: { root: 'gcodes', path: '' } })
     return resolveGcodesFile(name, ++rev)
   }
 

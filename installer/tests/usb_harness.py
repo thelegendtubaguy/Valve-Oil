@@ -1,10 +1,11 @@
 """A fake printer for the USB hand-off's shell scripts (installer/usb/): QIDI's update folder, printer_data, a mounted
-drive, and stand-ins for dpkg, dpkg-query, systemctl, systemd-run, and chown on PATH.
+drive, and stand-ins for dpkg, dpkg-query, systemctl, systemd-run, and chown on PATH, with an interpreter that finds a
+framebuffer of the printer's size.
 
 `offline_update` does what QIDI's offline update does with a printer zip from the drive (empty the update folder, unzip
 it there, copy the SOC file to qidi.deb) and runs the package's postinst as dpkg would. `launch` then runs the unit the
 postinst started, as systemd would, with the interpreter it execs recorded instead of run, and the starting screen's
-drawing recorded instead of drawn.
+drawing recorded instead of drawn, or, with VO_USB_SCREEN_PYTHON set to `screen-python`, drawn on the file `fb0`.
 """
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tarfile
 import zipfile
 from pathlib import Path
@@ -53,8 +55,20 @@ exit 0
     "chown": """#!/bin/sh
 exit 0
 """,
-    "fake-python": """#!/bin/sh
+    # The launcher's interpreter: runs the bundle's framebuffer reader on a framebuffer of the size in
+    # $FAKE/framebuffer, and records the installer it execs.
+    "fake-python": f"""#!/bin/sh
+case "$*" in
+  *update_screen.py*) exec {sys.executable} -I "$FAKE/framebuffer.py" "$@" ;;
+esac
 for argument in "$@"; do printf '%s\\n' "$argument"; done > "$FAKE/exec"
+""",
+    "python3": f"""#!/bin/sh
+exec {sys.executable} "$@"
+""",
+    # Draws the starting screen as the printer does, on $FAKE/fb0 as a framebuffer of $FAKE/framebuffer's size.
+    "screen-python": f"""#!/bin/sh
+exec {sys.executable} -I "$FAKE/framebuffer.py" "$@"
 """,
     # Draws the starting screen: records the image and exits with $FAKE/screen-exit (0 when absent).
     "fake-screen": """#!/bin/sh
@@ -63,15 +77,50 @@ exit "$(cat "$FAKE/screen-exit" 2>/dev/null || echo 0)"
 """,
 }
 
+# Runs the framebuffer reader, or the starting screen's drawing (-I -c), with FBIOGET_VSCREENINFO answering for a 32-bit
+# framebuffer of $FAKE/framebuffer's size, which is the file $FAKE/fb0.
+FRAMEBUFFER_READER = """import fcntl, os, runpy, struct, sys
+width, height = map(int, open(os.path.join(os.environ["FAKE"], "framebuffer")).read().split())
+
+
+def ioctl(fd, request, argument):
+    if request != 0x4600:
+        raise OSError(25, "Inappropriate ioctl for device")
+    info = [0] * 40
+    info[0:4] = width, height, width, height
+    info[6], info[8:10], info[11:13], info[14:16] = 32, (16, 8), (8, 8), (0, 8)
+    return struct.pack("40I", *info)
+
+
+fcntl.ioctl = ioctl
+device = os.path.join(os.environ["FAKE"], "fb0")
+open(device, "ab").close()
+if sys.argv[1:3] == ["-I", "-c"]:
+    import pathlib  # before os.open is replaced: Python 3.9's pathlib keeps os.open as a class attribute
+    real_open = os.open
+    os.open = lambda path, *args: real_open(device if path == "/dev/fb0" else path, *args)
+    code, sys.argv = sys.argv[3], ["-c", *sys.argv[4:]]
+    exec(compile(code, "<string>", "exec"), {"__name__": "__main__"})
+else:
+    reader = next(argument for argument in sys.argv[1:] if argument.endswith("update_screen.py"))
+    sys.argv = [reader, device]
+    runpy.run_path(reader, run_name="__main__")
+"""
+
 
 STARTING_PNG = b"starting screen"
 
 
 def make_bundle(path: Path, members: dict[str, bytes] | None = None, *, symlink: str | None = None) -> Path:
-    """A small bundle archive with valve-oil/install.sh and the bootstrap the launcher runs."""
-    members = members if members is not None else {
-        "valve-oil/install.sh": b"#!/bin/sh\n",
-        "valve-oil/installer/runtime/bootstrap.py": b"raise SystemExit(0)\n",
+    """A small bundle archive with valve-oil/install.sh and the bootstrap the launcher runs, or `members`; either way
+    with the framebuffer reader the launcher checks the touchscreen with."""
+    members = {
+        "valve-oil/installer/runtime/update_screen.py": (
+            usb_drive_image.REPO_ROOT / "installer/runtime/update_screen.py").read_bytes(),
+        **(members if members is not None else {
+            "valve-oil/install.sh": b"#!/bin/sh\n",
+            "valve-oil/installer/runtime/bootstrap.py": b"raise SystemExit(0)\n",
+        }),
     }
     with tarfile.open(path, "w:gz") as tar:
         for name, data in members.items():
@@ -87,7 +136,8 @@ def make_bundle(path: Path, members: dict[str, bytes] | None = None, *, symlink:
 
 class FakePrinter:
     def __init__(self, root: Path, *, printer_id: str = "max4", system_package: str = "qd-max4-system",
-                 qidi_version: str | None = "01.01.07.01", drive_name: str = "USB drive"):
+                 qidi_version: str | None = "01.01.07.01", drive_name: str = "USB drive",
+                 framebuffer: tuple[int, int] = (800, 480)):
         self.root = root
         self.printer_id = printer_id
         self.home = root / "home/qidi"
@@ -109,6 +159,8 @@ class FakePrinter:
         if qidi_version is not None:
             (self.fake / f"version-{system_package}").write_text(qidi_version, encoding="utf-8")
         (self.fake / "invocation").write_text("before\n", encoding="utf-8")
+        (self.fake / "framebuffer").write_text("%d %d\n" % framebuffer, encoding="utf-8")
+        (self.fake / "framebuffer.py").write_text(FRAMEBUFFER_READER, encoding="utf-8")
         mount_point = str(self.drive).replace(" ", "\\040")
         (self.fake / "mounts").write_text(f"/dev/root / ext4 rw 0 0\n/dev/sda1 {mount_point} vfat rw 0 0\n",
                                           encoding="utf-8")
@@ -172,6 +224,7 @@ class FakePrinter:
         """What a postinst that restored the update folder and copied `bundle` leaves for the launcher."""
         self.cached_bundle.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(bundle, self.cached_bundle)
+        (self.cached_bundle.parent / "restore").write_text("result=restored\n", encoding="utf-8")
         self.run_dir.mkdir(parents=True, exist_ok=True)
         shutil.copy2(usb_drive_image.USB_SOURCE / "launch.sh", self.run_dir / "launch.sh")
         shutil.copy2(usb_drive_image.UPDATE_SCREEN, self.run_dir / "update_screen.py")
@@ -180,6 +233,16 @@ class FakePrinter:
         sha256 = hashlib.sha256(bundle.read_bytes()).hexdigest()
         (self.fake / "unit").write_text("\n".join(["/bin/sh", str(self.run_dir / "launch.sh"), "launch",
                                                    str(self.printer_data), str(self.drive), sha256, "before", ""]),
+                                        encoding="utf-8")
+
+    def stage_start(self, bundle: Path, *, sha256: str | None = None) -> None:
+        """What usb_start.py leaves for the launcher's `start` mode, the run the VO screen starts: no hand-off package,
+        and no app restart to wait for."""
+        self.stage_launch(bundle)
+        (self.fake / "handoff").unlink()
+        sha256 = sha256 or hashlib.sha256(bundle.read_bytes()).hexdigest()
+        (self.fake / "unit").write_text("\n".join(["/bin/sh", str(self.run_dir / "launch.sh"), "start",
+                                                   str(self.printer_data), str(self.drive), sha256, ""]),
                                         encoding="utf-8")
 
     def unit_command(self) -> list[str]:

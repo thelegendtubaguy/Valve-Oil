@@ -1,5 +1,6 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, type PointerEvent } from 'react'
 import { buildLayerPaths } from './gcode-preview'
+import { LayerPathBuilder, pieceText, type PathPiece } from './layer-paths'
 import type { BBox, BuildLayerPathsOptions, Layer, LayerPaths, ParsedGcode, Point } from './types'
 import type { PreviewSettings } from './settings'
 import { t } from '../../i18n'
@@ -82,8 +83,11 @@ export const PreviewCanvas = forwardRef<PreviewCanvasHandle, PreviewCanvasProps>
   const prev = useMemo(() => (settings.showPreviousLayer ? greyLayer(data, layers, layer - 1) : null), [data, layers, layer, settings.showPreviousLayer])
   const active = useMemo(() => (settings.showCurrentLayer ? greyLayer(data, layers, layer) : null), [data, layers, layer, settings.showCurrentLayer])
   const next = useMemo(() => (settings.showNextLayer ? greyLayer(data, layers, layer + 1) : null), [data, layers, layer, settings.showNextLayer])
+  // While following a print the current layer grows a few moves per status update. The paths built so far are
+  // kept and extended with the new moves, and built again only for another layer, settings, or a step back.
+  const following = useRef<{ data: ParsedGcode; layers: readonly Layer[]; layer: number; options: string; b: LayerPathBuilder; extrusions: Map<string, Path2D>; moves: Path2D | null } | null>(null)
   const current = useMemo(() => {
-    if (!layers.length) return { paths: EMPTY_PATHS, extrusions: [] as [string, Path2D][], moves: null as Path2D | null }
+    if (!layers.length) return { paths: EMPTY_PATHS as Pick<LayerPaths, 'retractions' | 'unretractions' | 'toolhead' | 'tool'>, extrusions: [] as [string, Path2D][], moves: null as Path2D | null }
     const options: BuildLayerPathsOptions = {
       colorBy: settings.colorMode,
       speedRange: data.speedRange,
@@ -93,12 +97,23 @@ export const PreviewCanvas = forwardRef<PreviewCanvasHandle, PreviewCanvasProps>
       includeRetractions: settings.showRetractions,
       includeTools: true,
     }
-    const paths = buildLayerPaths(data.moves, layers[layer]?.move ?? 0, moveEnd, options)
-    return {
-      paths,
-      extrusions: Object.entries(paths.extrusions).map(([group, d]) => [group, new Path2D(d)] as [string, Path2D]),
-      moves: paths.moves ? new Path2D(paths.moves) : null,
+    const key = JSON.stringify(options)
+    let f = following.current
+    if (!f || f.data !== data || f.layers !== layers || f.layer !== layer || f.options !== key || moveEnd < f.b.end) {
+      f = { data, layers, layer, options: key, b: new LayerPathBuilder(data.moves, layers[layer]?.move ?? 0, options), extrusions: new Map(), moves: null }
+      following.current = f
     }
+    const b = f.b
+    const extend = (path: Path2D | null | undefined, p: PathPiece) => {
+      if (!path) return new Path2D(b.text(p.key))
+      path.addPath(new Path2D(pieceText(p)))
+      return path
+    }
+    for (const p of b.advance(moveEnd)) {
+      if (p.key === 'moves') f.moves = extend(f.moves, p)
+      else f.extrusions.set(p.key, extend(f.extrusions.get(p.key), p))
+    }
+    return { paths: b.marks(), extrusions: [...f.extrusions], moves: f.moves }
   }, [data, layers, layer, moveEnd, settings.colorMode, settings.showExtrusions, settings.showMoves, settings.showRetractions])
   const parts = useMemo(() => data.parts.map((p) => outline(p.polygon.map((pt) => [pt.x, pt.y]))), [data.parts])
   const objectPaths = useMemo(() => (objects ?? []).filter((o) => o.polygon?.length && o.center && o.center.length >= 2).map((o) => ({ ...o, path: outline(o.polygon!) })), [objects])

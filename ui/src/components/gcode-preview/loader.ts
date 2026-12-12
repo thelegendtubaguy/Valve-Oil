@@ -27,7 +27,25 @@ export type PreviewFile = {
   errorVars?: Record<string, string | number>
 }
 
-const KEEP = 2
+/** The device's memory in GB as the browser tells it (Chrome, up to 8), else a guess: a phone or tablet 2, else 8. */
+function deviceMemoryGb(): number {
+  if (typeof navigator === 'undefined') return 8
+  const reported = (navigator as Navigator & { deviceMemory?: number }).deviceMemory
+  if (typeof reported === 'number' && reported > 0) return reported
+  return typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? 2 : 8
+}
+
+/**
+ * Files above this many bytes wait for a tap before the preview screen loads them. Parsing holds about one and a
+ * half times the file in memory at its peak and keeps three quarters of it, so a big file can crash a phone's tab.
+ */
+export function askAboveBytes(): number {
+  const gb = deviceMemoryGb()
+  return (gb >= 8 ? 200 : gb >= 4 ? 100 : 50) * 1024 * 1024
+}
+
+// Two files stay loaded (the printing one and another looked at), one on a device with little memory.
+const keep = () => (deviceMemoryGb() >= 4 ? 2 : 1)
 const files = createStore<PreviewFile[]>([])
 const workers = new Map<string, Worker>()
 
@@ -46,19 +64,27 @@ export function loadGcode(path: string, size: number, modified: number) {
   const entry: PreviewFile = { path, modified, size, phase: /\.3mf$/i.test(path) ? 'download' : 'parse', received: 0, parsed: 0, data: null, error: null }
   files.set((all) => {
     const rest = all.filter((f) => f.path !== path)
-    // Drop the oldest beyond KEEP, along with any parse still running for it.
-    for (const old of rest.slice(KEEP - 1)) stop(old.path)
-    return [entry, ...rest.slice(0, KEEP - 1)]
+    // Drop the oldest beyond the number kept, along with any parse still running for it.
+    const n = keep()
+    for (const old of rest.slice(n - 1)) stop(old.path)
+    return [entry, ...rest.slice(0, n - 1)]
   })
 
   const worker = new Worker(new URL('../../workers/parseGcode.worker.ts', import.meta.url), { type: 'module' })
   workers.set(path, worker)
+  // Parse progress comes a hundred times a file; a few updates a second are shown.
+  let shown = 0
   worker.onmessage = (event: MessageEvent<ParseGcodeWorkerResponseMessage>) => {
     if (workers.get(path) !== worker) return
     const m = event.data
     // The worker reports the served size first; progress is measured against it.
     if (m.action === 'download') update(path, { received: m.received, size: m.total || size })
-    else if (m.action === 'progress') update(path, { phase: 'parse', parsed: m.filePosition })
+    else if (m.action === 'progress') {
+      const now = performance.now()
+      if (now - shown < 100 && shown) return
+      shown = now
+      update(path, { phase: 'parse', parsed: m.filePosition })
+    }
     else if (m.action === 'result') {
       stop(path)
       const { action: _, ...data } = m
@@ -72,7 +98,9 @@ export function loadGcode(path: string, size: number, modified: number) {
     stop(path)
     update(path, { phase: 'error', error: e.message || t('preview.load.failed_detail') })
   }
-  const message: ParseGcodeWorkerRequestMessage = { action: 'parse', url: client.fileUrl('gcodes', path), fileSize: size }
+  // The modified time in the URL lets the browser keep the file. A reload or another tab takes it from the browser's
+  // cache rather than Moonraker, and a file uploaded again under the same name is a new URL.
+  const message: ParseGcodeWorkerRequestMessage = { action: 'parse', url: `${client.fileUrl('gcodes', path)}?v=${modified}`, fileSize: size }
   worker.postMessage(message)
 }
 

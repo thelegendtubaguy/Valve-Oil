@@ -18,8 +18,14 @@ function useToolButtons(box: BoxState) {
 
 /** The tool buttons, or nothing when no Box tool can be loaded (no Box, or the Box is off). */
 export function BoxTools({ box: given }: { box?: BoxState }) {
-  const own = useBox()
-  const box = given ?? own
+  return given ? <BoxToolButtons box={given} /> : <OwnBoxTools />
+}
+
+function OwnBoxTools() {
+  return <BoxToolButtons box={useBox()} />
+}
+
+function BoxToolButtons({ box }: { box: BoxState }) {
   const ready = usePrinter((s) => s.klippy === 'ready')
   const buttons = useToolButtons(box)
   if (buttons.length === 0) return null

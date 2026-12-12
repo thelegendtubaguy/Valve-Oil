@@ -43,16 +43,40 @@ A printer must meet every requirement below. These printers don't, and can't be 
 
 2. **QIDI's Klipper platform**, as on the printers Valve Oil supports: a `qidi` user with `~/printer_data`, QIDI's Klipper, Moonraker, and Fluidd, and a QIDI firmware that names the printer in its firmware manifest (`QD_MAX4_SOC_…`, `S5_SOC_…`).
 
-3. **QIDI's firmware, published and mirrored.** Each QIDI firmware the printer supports must be one QIDI has published, mirrored in a `Qidi-<printer>-Defaults` repository like [Qidi-Max4-Defaults](https://github.com/thelegendtubaguy/Qidi-Max4-Defaults), with its stock configuration recorded under `installer/stock/`. Valve Oil supports the printer on those firmware versions only.
+3. **QIDI's firmware, published and mirrored.** Each QIDI firmware the printer supports must be one QIDI has published, mirrored in a `Qidi-<printer>-Defaults` repository like [Qidi-Max4-Defaults](https://github.com/thelegendtubaguy/Qidi-Max4-Defaults), with its stock configuration recorded under `installer/stock/`. Valve Oil supports the printer on those firmware versions only. On an older one, the installer installs nothing and tells the owner to update the printer with QIDI's own update first.
 
-4. **The printer's own motion and positions.** Homing, cutter, wiper, and waste-chute moves, and the printer's positions and calibration defaults, go in `installer/klipper/printers/<printer>/`, under the same macro names every printer uses. Every change the installer makes to QIDI's files must be checked against that printer's stock files.
+4. **The printer's own motion and positions.** Homing, wiper, and chute drop moves, and the printer's positions, including its cutter's and waste chute's, and calibration defaults, go in `installer/klipper/printers/<printer>/`, under the same macro names every printer uses. Every change the installer makes to QIDI's files must be checked against that printer's stock files.
 
 5. **Slicer start G-code** for OrcaSlicer and QIDI Studio, and the printer's G-code path contracts (print start, end, filament change, homing, and the others) passing `scripts/check_gcode_paths.py`.
 
 6. **Board firmware recorded.** The printer's toolhead board, mainboard, and QIDI Box firmware, and their bootloaders, are read from a real printer and recorded, so the installer knows which boards it may flash and leaves the others alone. A board Valve Oil doesn't build firmware for stays on QIDI's. Serial numbers and other hardware identifiers are never committed.
+
+   The [printer survey](#surveying-the-printer) reads them.
 
 7. **Every check passing**, as for any change: the installer tests, the release bundle's smoke test, and the checks in `AGENTS.md`.
 
 8. **An owner who tests it.** Before the printer is added, its owner installs the release that adds it, then runs through updating, uninstalling, and restoring, a print start, homing, and the filament changes it has, and sends the logs. After that, they agree to report what they find in later releases.
 
 The printer is added to `installer/package.yaml` with `support: community`, and to the README's community-supported table.
+
+### Surveying the printer
+
+Everything the maintainer needs from the printer itself comes from one survey that its owner runs once. It reads the printer's software, settings, logs, and board firmware. Then it asks you to home, load and unload filament, and run two short prints from the touchscreen while it records what QIDI's software does. It takes about an hour. It changes no firmware or setting, and it never moves the printer itself.
+
+You need:
+
+- the printer idle, on the QIDI firmware it normally runs
+- filament in two QIDI Box slots, or on the spool holder without a Box
+- a small print with at least two colour changes, sliced with QIDI's own profile for the printer in QIDI Studio or OrcaSlicer, not a Valve Oil profile
+
+Over SSH, run:
+
+```bash
+cd ~
+curl -L -o valve-oil.tar.gz https://github.com/thelegendtubaguy/Valve-Oil/archive/refs/heads/dev.tar.gz
+tar xzf valve-oil.tar.gz
+cd Valve-Oil-dev
+python3 scripts/printer_survey/survey_printer.py
+```
+
+Follow its prompts. Klipper restarts twice, so the axes need homing again afterwards, and Klipper and the touchscreen stop for under a minute while the boards are read. If the survey stops or the connection drops, run the same command again and it goes on from where it stopped. When it finishes, attach the `vo-survey-<time>.tar.gz` file it leaves in the home folder to the printer's issue or pull request.

@@ -1,0 +1,29 @@
+{
+ "now": 1796589120.0,
+ "objects": [
+  "webhooks",
+  "print_stats",
+  "extruder",
+  "heater_bed"
+ ],
+ "identity": {
+  "name": "",
+  "model": "QIDI Max 4",
+  "color": null,
+  "icon": null
+ },
+ "view": {
+  "tab": "home"
+ },
+ "status": {
+  "webhooks": {
+   "state": "shutdown",
+   "state_message": "MCU 'mcu' shutdown: Timer too close"
+  },
+  "print_stats": {
+   "state": "standby",
+   "filename": ""
+  }
+ },
+ "connected": true
+}

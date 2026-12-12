@@ -1,6 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { bedCorners, gridX, gridY, meshColor, nearestCell, niceStep, type BedBounds, type MeshGrid, type MeshMarker } from './mesh'
 import { useWidth } from './common'
+import { orbitProject, type Projected } from './orbit'
 import { saveUrl } from '../../lib/browser'
 import { t } from '../../i18n'
 
@@ -26,8 +27,35 @@ const DEFAULT_VIEW = { az: -32, el: 32, zoom: 1 }
 // The Z axis box is this tall relative to the bed's longer side, like ECharts' default 3D grid.
 const BOX_HEIGHT = 0.55
 
-type Projected = { sx: number; sy: number; depth: number }
 type Point = { sx: number; sy: number }
+
+type Hover = { x: number; y: number; z: number; sx: number; sy: number; label?: string }
+
+/** The theme's colours the surface is drawn in. */
+type Colors = { ink: string; line: string; warn: string; surface: string; ink2: string; accentInk: string }
+
+function readColors(el: Element): Colors {
+  const css = getComputedStyle(el)
+  const warn = css.getPropertyValue('--accent').trim() || '#f2b05a'
+  return {
+    ink: css.getPropertyValue('--ink-3').trim() || '#888',
+    line: css.getPropertyValue('--line-strong').trim() || '#444',
+    warn,
+    surface: css.getPropertyValue('--surface').trim() || '#161c25',
+    ink2: css.getPropertyValue('--ink-2').trim() || '#aaa',
+    accentInk: css.getPropertyValue('--accent-ink').trim() || warn,
+  }
+}
+
+/** Sizes a canvas's backing store for the device pixel ratio, only when it changes: a reassignment clears and reallocates it. */
+function fitCanvas(c: HTMLCanvasElement, width: number, height: number, dpr: number) {
+  const W = Math.round(width * dpr)
+  const H = Math.round(height * dpr)
+  if (c.width !== W) c.width = W
+  if (c.height !== H) c.height = H
+}
+
+const sameHover = (a: Hover | null, b: Hover | null) => a === b || (!!a && !!b && a.x === b.x && a.y === b.y && a.z === b.z && a.sx === b.sx && a.sy === b.sy && a.label === b.label)
 
 /** A line from a to b in the current stroke style. */
 function seg(ctx: CanvasRenderingContext2D, a: Point, b: Point) {
@@ -52,8 +80,14 @@ export const MeshSurface3D = forwardRef<MeshSurfaceHandle, Props>(function MeshS
   const { grid, bed, zMin, zMax, zBoxMin, zBoxMax, wireframe, flatAt, markers, height, unit = 'mm' } = props
   const [wrap, width] = useWidth<HTMLDivElement>()
   const canvas = useRef<HTMLCanvasElement>(null)
+  const overlay = useRef<HTMLCanvasElement>(null)
   const [view, setView] = useState(DEFAULT_VIEW)
-  const [hover, setHover] = useState<{ x: number; y: number; z: number; sx: number; sy: number; label?: string } | null>(null)
+  const [hover, setHoverState] = useState<Hover | null>(null)
+  // A pointer move that lands on the same point keeps the state, so nothing renders again.
+  const setHover = useCallback((h: Hover | null) => setHoverState((old) => (sameHover(old, h) ? old : h)), [])
+  // Bumped when the theme changes, so the colours are read again then and not on every draw.
+  const [theme, setTheme] = useState(0)
+  const colors = useRef<{ theme: number; c: Colors } | null>(null)
   const drag = useRef<{ x: number; y: number; pointers: Map<number, { x: number; y: number }>; pinch: number | null } | null>(null)
 
   // World to screen. x/y are normalised to the bed's longer side, z to the box height.
@@ -63,17 +97,7 @@ export const MeshSurface3D = forwardRef<MeshSurfaceHandle, Props>(function MeshS
       const xn = (x - (bed.minX + bed.maxX) / 2) / span
       const yn = (y - (bed.minY + bed.maxY) / 2) / span
       const zn = ((z - (zBoxMin + zBoxMax) / 2) / (zBoxMax - zBoxMin || 1)) * BOX_HEIGHT
-      const a = (view.az * Math.PI) / 180
-      const e = (view.el * Math.PI) / 180
-      const x1 = xn * Math.cos(a) - yn * Math.sin(a)
-      const y1 = xn * Math.sin(a) + yn * Math.cos(a)
-      const up = zn * Math.cos(e) + y1 * Math.sin(e)
-      const depth = zn * Math.sin(e) - y1 * Math.cos(e)
-      // A little perspective, so the box doesn't look inside out.
-      const p = 3.2 / (3.2 - depth)
-      // Fits the box's bounding sphere, so it stays the same size as it turns, with room for the axis labels.
-      const scale = ((Math.min(width, height * 1.3) - 56) / 2 / 0.86) * view.zoom * p
-      return { sx: width / 2 + x1 * scale, sy: height / 2 + 6 - up * scale, depth }
+      return orbitProject(xn, yn, zn, view, width, height)
     },
     [bed, zBoxMin, zBoxMax, view, width, height],
   )
@@ -82,16 +106,16 @@ export const MeshSurface3D = forwardRef<MeshSurfaceHandle, Props>(function MeshS
     const c = canvas.current
     if (!c) return
     const dpr = window.devicePixelRatio || 1
-    c.width = Math.round(width * dpr)
-    c.height = Math.round(height * dpr)
+    fitCanvas(c, width, height, dpr)
     const ctx = c.getContext('2d')
     if (!ctx) return
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     ctx.clearRect(0, 0, width, height)
-    const css = getComputedStyle(c)
-    const ink = css.getPropertyValue('--ink-3').trim() || '#888'
-    const line = css.getPropertyValue('--line-strong').trim() || '#444'
-    const warn = css.getPropertyValue('--accent').trim() || '#f2b05a'
+    // A canvas kept from the last draw keeps its state: start from a fresh canvas's.
+    ctx.globalAlpha = 1
+    ctx.lineJoin = 'miter'
+    if (colors.current?.theme !== theme) colors.current = { theme, c: readColors(c) }
+    const { ink, line, warn, surface, ink2, accentInk } = colors.current.c
     const font = '11px Montserrat Variable, Montserrat, sans-serif'
 
     // Floor of the box with a 50 mm grid, and the Z axis at the back corner.
@@ -120,9 +144,6 @@ export const MeshSurface3D = forwardRef<MeshSurfaceHandle, Props>(function MeshS
     ]
     const back = corners.reduce((best, c) => (project(c[0], c[1], zBoxMin).depth < project(best[0], best[1], zBoxMin).depth ? c : best))
     // The mesh's corners by name, out past each corner. Laid out first so the axis labels can make way for them.
-    const surface = css.getPropertyValue('--surface').trim() || '#161c25'
-    const ink2 = css.getPropertyValue('--ink-2').trim() || '#aaa'
-    const accentInk = css.getPropertyValue('--accent-ink').trim() || warn
     const mid = project((grid.min[0] + grid.max[0]) / 2, (grid.min[1] + grid.max[1]) / 2, (zBoxMin + zBoxMax) / 2)
     const meshBed = { minX: grid.min[0], maxX: grid.max[0], minY: grid.min[1], maxY: grid.max[1] }
     ctx.font = `600 ${font}`
@@ -271,25 +292,35 @@ export const MeshSurface3D = forwardRef<MeshSurfaceHandle, Props>(function MeshS
       ctx.fillText(t.label, t.cx, t.cy + 0.5)
     }
     drawPrinter(ctx, view, bed, width < 560 ? 36 : 46, dpr, { surface, line, warn, accentInk, ink: ink2 })
-
-    if (hover) {
-      ctx.fillStyle = '#fff'
-      ctx.strokeStyle = '#0b0b0b'
-      ctx.lineWidth = 2
-      ctx.beginPath()
-      ctx.arc(hover.sx, hover.sy, 4.5, 0, Math.PI * 2)
-      ctx.fill()
-      ctx.stroke()
-    }
-  }, [grid, bed, zMin, zMax, zBoxMin, zBoxMax, wireframe, flatAt, markers, width, height, project, hover, unit])
+  }, [grid, bed, zMin, zMax, zBoxMin, zBoxMax, wireframe, flatAt, markers, width, height, project, unit, theme])
 
   useEffect(draw, [draw])
   // Redraw when the theme changes the colours.
   useEffect(() => {
-    const mo = new MutationObserver(draw)
+    const mo = new MutationObserver(() => setTheme((n) => n + 1))
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
     return () => mo.disconnect()
-  }, [draw])
+  }, [])
+
+  // The hovered point's dot, on a canvas over the surface, so hovering doesn't paint the whole mesh again.
+  useEffect(() => {
+    const c = overlay.current
+    if (!c) return
+    const dpr = window.devicePixelRatio || 1
+    fitCanvas(c, width, height, dpr)
+    const ctx = c.getContext('2d')
+    if (!ctx) return
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    ctx.clearRect(0, 0, width, height)
+    if (!hover) return
+    ctx.fillStyle = '#fff'
+    ctx.strokeStyle = '#0b0b0b'
+    ctx.lineWidth = 2
+    ctx.beginPath()
+    ctx.arc(hover.sx, hover.sy, 4.5, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.stroke()
+  }, [hover, width, height])
 
   useImperativeHandle(ref, () => ({
     download: (name: string) => {
@@ -321,7 +352,7 @@ export const MeshSurface3D = forwardRef<MeshSurfaceHandle, Props>(function MeshS
   }, [])
 
   const pick = (sx: number, sy: number) => {
-    let best: { d: number; x: number; y: number; z: number; sx: number; sy: number; label?: string } | null = null
+    let best: (Hover & { d: number }) | null = null
     for (const m of markers) {
       const { row, col } = nearestCell(grid, m.x, m.y)
       const p = project(m.x, m.y, grid.z[row][col] + (zBoxMax - zBoxMin) * 0.12)
@@ -389,6 +420,7 @@ export const MeshSurface3D = forwardRef<MeshSurfaceHandle, Props>(function MeshS
         onPointerLeave={() => setHover(null)}
         onDoubleClick={() => setView(DEFAULT_VIEW)}
       />
+      <canvas ref={overlay} aria-hidden style={{ position: 'absolute', left: 0, top: 0, width: '100%', height, pointerEvents: 'none', display: 'block' }} />
       {hover && (
         <div
           className="pointer-events-none absolute z-10 rounded-lg bg-surface px-2.5 py-1.5 text-[12px] leading-snug"

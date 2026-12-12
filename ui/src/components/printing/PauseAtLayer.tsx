@@ -14,9 +14,18 @@ registerObjects((n) => n === 'gcode_macro SET_PRINT_STATS_INFO')
 type PauseNextLayer = { enable: boolean; call: string }
 type PauseAtLayerState = { enable: boolean; call: string; layer: number }
 
+// Klipper's object names in lower case, worked out once per object list rather than on every update.
+const lowerCache = new WeakMap<string[], Set<string>>()
+function lowerNames(objects: string[]) {
+  let names = lowerCache.get(objects)
+  if (!names) lowerCache.set(objects, (names = new Set(objects.map((o) => o.toLowerCase()))))
+  return names
+}
+
 function usePauseAtLayer() {
   return usePrinter((s) => {
-    const has = (n: string) => s.objects.some((o) => o.toLowerCase() === `gcode_macro ${n.toLowerCase()}`)
+    const names = lowerNames(s.objects)
+    const has = (n: string) => names.has(`gcode_macro ${n.toLowerCase()}`)
     const vars = s.status['gcode_macro SET_PRINT_STATS_INFO'] ?? {}
     const info = s.status.print_stats?.info ?? {}
     return {

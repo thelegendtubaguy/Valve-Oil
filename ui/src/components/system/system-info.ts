@@ -62,13 +62,16 @@ client.on('notify_service_state_changed', (p) => {
   })
 })
 
-/** Loads the info when the System screen opens and again whenever Moonraker or Klipper reconnects. */
-export function useLoadSystemInfo() {
+/**
+ * Loads the info when a System tab that shows it opens, and again when Moonraker reconnects or Klipper becomes ready
+ * or stops being ready.
+ */
+export function useLoadSystemInfo(wanted: boolean) {
   const open = useConnected()
-  const klippy = usePrinter((s) => s.klippy)
+  const ready = usePrinter((s) => s.klippy === 'ready')
   useEffect(() => {
-    if (open) refreshSystemInfo()
-  }, [open, klippy])
+    if (open && wanted) refreshSystemInfo()
+  }, [open, ready, wanted])
 }
 
 export function useSystemInfo(): Info {

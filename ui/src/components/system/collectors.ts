@@ -9,6 +9,22 @@ export function referencedObjects(collector: string): string[] {
   return [...out]
 }
 
+/**
+ * Every object the collectors read, or null when one reads `printer` other than by a plain name (`printer[name]`,
+ * `Object.keys(printer)`), so it needs all of it.
+ */
+export function collectorObjects(collectors: string[]): string[] | null {
+  const out = new Set<string>()
+  for (const c of collectors) {
+    const named = referencedObjects(c)
+    const uses = c.match(/\bprinter\b/g)?.length ?? 0
+    const plain = (c.match(/\bprinter\s*\.\s*[A-Za-z_$][\w$]*/g)?.length ?? 0) + (c.match(/\bprinter\s*\[\s*(['"`])(.+?)\1\s*\]/g)?.length ?? 0)
+    if (uses !== plain) return null
+    for (const o of named) out.add(o)
+  }
+  return [...out]
+}
+
 /** The collector path to a value in the state explorer: printer.toolhead.position[0], printer['mcu THR'].mcu_version. */
 export function collectorPath(segments: (string | number)[]): string {
   let out = 'printer'

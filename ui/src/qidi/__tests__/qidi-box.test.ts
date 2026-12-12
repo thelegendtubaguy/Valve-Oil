@@ -53,6 +53,34 @@ describe('qidiBoxSlots', () => {
     ])
   })
 
+  it('reads the same filaments from multi_color_controller.box as from box_extras.boxes', () => {
+    // Listed out of order, as each entry's index allows, and with what Box 2 reports from a tag.
+    const boxes = [
+      { filament_info: [filamentInfo(1, 'PLA', 'ff362d'), filamentInfo(0, 'PLA', '#228332'), filamentInfo(2, 'PETG', '#FFFFFF'), filamentInfo(3, 'PLA', '#000000')] },
+      { filament_info: [0, 1, 2, 3].map(i => ({ ...filamentInfo(i, 'ASA', '#E5007E'), info_from_rfid: 1, min_temp: 240, max_temp: 280, box_max_temp: 45 })) }
+    ]
+    // As QIDI's controller flattens box_extras' status into its box object.
+    const flat = Object.fromEntries(boxes.flatMap((box, b) => box.filament_info.flatMap((info, i) =>
+      Object.entries(info).map(([k, v]) => [`box${b}_filament_info_${i}_${k}`, v]))))
+    const status = (extra: Record<string, unknown>) => ({
+      save_variables: { variables: { box_count: 2 } },
+      ...Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`box_stepper slot${i}`, { runout_button: i % 3 === 0 ? 1 : 0 }])),
+      ...extra
+    })
+
+    const whole = qidiBoxSlots(status({ box_extras: { boxes } }), null)
+    const fromController = qidiBoxSlots(status({ box_extras: { b_endstop_state: 1 }, multi_color_controller: { box: { b_endstop_state: 1, box0_aht20_temp: 25.8, ...flat } } }), null)
+
+    expect(fromController).toStrictEqual(whole)
+    expect(fromController[1]).toMatchObject({ label: '1B', type: 'PLA', color: '#FF362D' })
+    expect(fromController[5]).toMatchObject({ label: '2B', type: 'ASA', minTemp: 240, maxTemp: 280, boxMaxTemp: 45 })
+
+    // A controller update that changes one key gives a new box object, read again.
+    const changed = qidiBoxSlots(status({ multi_color_controller: { box: { ...flat, box0_filament_info_0_filament_type: 'PETG' } } }), null)
+    expect(changed[1].type).toBe('PETG')
+    expect(changed[0].type).toBe('PLA')
+  })
+
   it('resolves numeric IDs from earlier firmware through the filament list', () => {
     const [slot] = qidiBoxSlots({
       save_variables: { variables: { box_count: 1, filament_slot0: 18, color_slot0: 2, vendor_slot0: 0 } },

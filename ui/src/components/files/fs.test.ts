@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { columnsFor, configService, copyName, isFiltered, isLocked, isReadonly, mergeColumns, sortEntries, splitName, validName, type FsEntry } from './fs'
+import { columnsFor, configService, copyName, isFiltered, isLocked, isReadonly, mergeColumns, searchEntries, sortEntries, splitName, validName, type FsEntry } from './fs'
 
 const f = (name: string, more: Partial<FsEntry> = {}): FsEntry => ({ kind: 'file', name, path: name, modified: 0, size: 0, permissions: 'rw', ...more })
 const d = (name: string, more: Partial<FsEntry> = {}): FsEntry => ({ kind: 'dir', name, path: name, modified: 0, size: 4096, permissions: 'rw', ...more })
@@ -112,5 +112,31 @@ describe('sorting', () => {
     const list = [f('part10.gcode', { meta: { filename: 'x', layer_height: lh('0.28') } }), f('part2.gcode', { meta: { filename: 'y', layer_height: lh('0.12') } })]
     expect(sortEntries(list, 'name', false).map((e) => e.name)).toEqual(['part2.gcode', 'part10.gcode'])
     expect(sortEntries(list, 'layer_height', false).map((e) => e.name)).toEqual(['part2.gcode', 'part10.gcode'])
+  })
+})
+
+describe('search', () => {
+  it('finds every match before sorting, so the newest are there however many match', () => {
+    // Moonraker lists the root in path order; the newest match is the last of 500.
+    const all = Array.from({ length: 500 }, (_, i) => ({ path: `p/part${String(i).padStart(3, '0')}.gcode`, modified: i, size: 1 }))
+    const found = sortEntries(searchEntries(all, 'part'), 'modified', true)
+    expect(found).toHaveLength(500)
+    expect(found[0].path).toBe('p/part499.gcode')
+  })
+
+  it("leaves out thumbnails and git internals, and matches the path's folders too", () => {
+    const all = [{ path: '.thumbs/part-300.png', modified: 1, size: 1 }, { path: 'USB/.git/part', modified: 1, size: 1 }, { path: 'Parts/a.gcode', modified: 1, size: 1 }]
+    expect(searchEntries(all, 'part').map((e) => e.path)).toEqual(['Parts/a.gcode'])
+    expect(searchEntries(all, 'part')[0]).toMatchObject({ kind: 'file', name: 'a.gcode', permissions: 'rw' })
+  })
+
+  it('looks up the last job only to sort by a history column', () => {
+    let asked = 0
+    const jobOf = () => (asked++, undefined)
+    const list = [f('a.gcode'), f('b.gcode'), f('c.gcode')]
+    sortEntries(list, 'modified', true, jobOf)
+    expect(asked).toBe(0)
+    sortEntries(list, 'history.status', true, jobOf)
+    expect(asked).toBe(3)
   })
 })

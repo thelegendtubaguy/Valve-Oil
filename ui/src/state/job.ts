@@ -1,5 +1,32 @@
+import { useMemo } from 'react'
 import { usePrinter } from './printer'
 import type { FileMeta } from './files'
+import { startStages } from './start-stages'
+import { startSpoolChoicePending } from './start-spool-choice'
+import { runoutStatus } from './runout'
+import { pauseReason } from './pause-reason'
+
+/** The print start's stages while one is under way, else null. */
+export function useStartStages() {
+  const [status, state] = usePrinter((s) => [s.status.vo_start_stages, s.status.print_stats?.state] as const)
+  return useMemo(() => startStages(status, state), [status, state])
+}
+
+/** The print start is paused to ask whether to print every filament from the external spool. */
+export function useStartSpoolChoice() {
+  return usePrinter((s) => startSpoolChoicePending(s.status))
+}
+
+/** The print is paused because a Box slot or the external spool ran out, with the sources it can continue from. */
+export function useRunout() {
+  const [runout, state] = usePrinter((s) => [s.status.vo_box_runout_continue, s.status.print_stats?.state] as const)
+  return useMemo(() => runoutStatus(runout, state), [runout, state])
+}
+
+/** Why the print paused without the operator asking, for Home's pause card. */
+export function usePauseReason() {
+  return usePrinter((s) => pauseReason(s.status))
+}
 
 export type JobState = 'printing' | 'paused' | 'complete' | 'cancelled' | 'error' | 'standby'
 
@@ -30,7 +57,7 @@ export function useJob() {
 export type Job = ReturnType<typeof useJob>
 
 /** Progress 0..1; QIDI's M73 display progress when the slicer sends it, else file position. */
-export function jobProgress(job: Job): number {
+export function jobProgress(job: Pick<Job, 'displayProgress' | 'fileProgress'>): number {
   return job.displayProgress > 0 ? job.displayProgress : job.fileProgress
 }
 

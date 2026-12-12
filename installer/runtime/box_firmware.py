@@ -19,8 +19,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .auto_update import LOCK_HELD_ENV
-from .board_guard import critical_window, detached
-from .board_images import BOARD_MANIFESTS, runs_target_firmware
+from .board_guard import SERVICES, critical_window, detached, service_states
+from .board_images import BOARD_MANIFESTS, board_manifest_path, not_managed, runs_target_firmware, told_printer
 from . import printer_disruption
 from .errors import InstallerError
 from .fs_atomic import atomic_delete, atomic_write_text, fsync_directory
@@ -30,11 +30,9 @@ from .sudo import authenticate_sudo, run_sudo
 from .thr_firmware import ThrFirmwareError, wait_for_thr_printer_ready
 
 SUBJECT = "Box firmware"
-# The board tools refuse to open a port while any of these runs, the update check's timer under its name before
-# 26.11.22.3 too (scripts/flash_box_firmware.py); a timer that isn't installed is skipped.
-SERVICES = ("klipper.service", "qidi-client.service", "vo-auto-update.timer", "tltg-optimized-auto-update.timer")
+# The board tools refuse to open a port while any of board_guard.SERVICES runs (scripts/flash_box_firmware.py).
 BACKUP_DIRECTORY = ".vo_box_firmware_backups"
-# Every printer carries the same Box image, so one manifest pins it for all of them (board_images).
+# One manifest pins the Box image for each printer whose Box is managed (board_images).
 MANIFEST = BOARD_MANIFESTS["box"][0]
 CONFIRMATION = "FLASH"
 APP_RETURN_SECONDS = 30
@@ -46,6 +44,11 @@ LOG_REPORT = re.compile(r"^vo_box_firmware_box(\d+)\.json$")
 # A Box on QIDI's image of an earlier version: the flash changes its version, which the installed Klipper may not
 # support, so it waits for the target firmware.
 _WAITING = "this Box will be updated after the QIDI firmware update"
+# QIDI's Box image the Valve Oil build is made from, which the bundle carries for printers that have no copy of it: the
+# Q2's package carries 02.03.01.13 instead (scripts/build_installer_bundle.py).
+BUNDLED_STOCK = "firmware/qidi/box-{version}.bin"
+# How long a flashed Box's /dev/serial/by-id link may take to appear after its readback, which waited for the Box.
+LINK_SECONDS = 15
 
 
 class BoxFirmwareError(InstallerError):
@@ -110,9 +113,9 @@ def _versions(paths, boxes, urlopen) -> dict[str, str | None]:
 
 
 def _known_versions(manifest: dict) -> set[str]:
-    """The versions of every image the manifest names: the ones this release can flash a Box from or to."""
-    return {manifest["box"]["stock_version"], manifest["box"]["patched_version"], *_superseded_versions(manifest),
-            *_predecessor_versions(manifest)}
+    """The versions a Box reports on each image the manifest names: the ones this release can flash a Box from or to."""
+    from scripts.build_box_firmware import reported_versions
+    return reported_versions(manifest["box"])
 
 
 def _superseded_versions(manifest: dict) -> set[str]:
@@ -122,6 +125,18 @@ def _superseded_versions(manifest: dict) -> set[str]:
 def _predecessor_versions(manifest: dict) -> set[str]:
     from scripts.build_box_firmware import predecessor_versions
     return predecessor_versions(manifest["box"])
+
+
+def _not_stock_versions(manifest: dict) -> set[str]:
+    """What a Box reports on an admitted QIDI or Valve Oil image the build can't be made from, so it is made from QIDI's
+    stock image: an earlier Valve Oil build, a predecessor, or an image a printer's package carries."""
+    return (_superseded_versions(manifest) | _predecessor_versions(manifest)
+            | {entry["reports"] for entry in manifest["box"].get("carried", ())})
+
+
+def _no_stock_image(manifest: dict) -> str:
+    return ("Flashing this Box needs QIDI's Box firmware " + manifest["box"]["stock_version"] + " from the Box firmware "
+            "backups, ~/update, or the installer bundle; none was found. No Box firmware was changed.")
 
 
 def _describe(version: str | None, manifest: dict) -> str:
@@ -134,6 +149,9 @@ def _describe(version: str | None, manifest: dict) -> str:
         return "QIDI firmware of an earlier package (" + version + "); replaced once the printer runs its target QIDI firmware"
     if version == box["stock_version"]:
         return "QIDI stock firmware (" + version + ")"
+    carried = next((entry for entry in box.get("carried", ()) if entry["reports"] == version), None)
+    if carried is not None:
+        return "QIDI stock firmware (" + carried["version"] + ", reported as " + version + ")"
     if version is None:
         return "not connected or Klipper not ready"
     return "firmware Valve Oil doesn't know (" + version + ")"
@@ -257,19 +275,47 @@ def _select(boxes: list[Box], requested: list[int] | None) -> list[Box]:
     return [known[number] for number in sorted(set(requested))]
 
 
-def _stock_image(paths, manifest) -> bytes | None:
-    from scripts.flash_box_firmware import image_identity
+def _qidi_image(paths, manifest, version: str, sha256: str, *, bundled: bool = False) -> bytes | None:
+    """A verified copy of QIDI's Box image `version` (its SHA-256 `sha256`), from the Box firmware backups, ~/update,
+    and with `bundled`, the copy the installer bundle carries, in that order."""
+    from scripts.flash_box_firmware import digest, image_identity
     candidates = sorted((paths.printer_data_root / BACKUP_DIRECTORY).glob("*/*/before/application.bin"))
-    # The Box is one accessory for every printer; QIDI names its image after the printer's package (QD_MAX4_, QD_PLUS5_, S5_).
-    candidates += sorted((paths.printer_data_root.parent / "update").glob("*_BOX_" + manifest["box"]["stock_version"] + "_*.bin"))
+    # The Box is one accessory for every printer; QIDI names its image after the printer's package (QD_MAX4_, QD_PLUS5_,
+    # S5_, QD_Q2_).
+    candidates += sorted((paths.printer_data_root.parent / "update").glob("*_BOX_" + version + "_*.bin"))
+    if bundled:
+        candidates.append(paths.bundle_root / BUNDLED_STOCK.format(version=version))
     for candidate in candidates:
         try:
             data = candidate.read_bytes()
         except OSError:
             continue
-        if image_identity(data, manifest) == "stock":
+        if digest(data) == sha256 and image_identity(data, manifest) is not None:
             return data
     return None
+
+
+def _stock_image(paths, manifest) -> bytes | None:
+    """QIDI's Box image the Valve Oil build is made from."""
+    box = manifest["box"]
+    return _qidi_image(paths, manifest, box["stock_version"], box["stock_sha256"], bundled=True)
+
+
+def _restore_entry(manifest, firmware: str | None) -> dict:
+    """QIDI's image restore and rescue program for target firmware `firmware`; the stock image when it isn't known."""
+    from scripts.build_box_firmware import restore_image
+    box = manifest["box"]
+    if firmware is not None and firmware in manifest.get("targets", {}):
+        return restore_image(manifest, firmware)
+    return {"build": "stock", "version": box["stock_version"], "reports": box["stock_version"], "size": box["size"],
+            "sha256": box["stock_sha256"]}
+
+
+def _restore_image(paths, manifest, entry: dict) -> bytes | None:
+    """A verified copy of the image `entry` (_restore_entry) names."""
+    if entry["build"] == "stock":
+        return _stock_image(paths, manifest)
+    return _qidi_image(paths, manifest, entry["version"], entry["sha256"])
 
 
 def admitted_backup(candidates, manifest) -> Path | None:
@@ -307,19 +353,71 @@ def start_recorded_services(states, *, run, password, paths, urlopen, sleep, clo
         raise error(subject + " service restoration is incomplete; recovery record retained: " + str(marker)) from exc
 
 
+def _refuse_unmanaged(paths) -> str | None:
+    """Refuse on a printer whose Box this release doesn't manage (told_printer); Box images are pinned per printer, for
+    its target firmware. Returns that target firmware, or None when nothing tells the printer."""
+    from .manifest import load_manifest
+
+    printer = told_printer(paths, load_manifest(paths.installer_root / "package.yaml"))
+    if printer is not None and board_manifest_path(paths.bundle_root, printer, "box") is None:
+        raise BoxFirmwareError(not_managed(printer, "Box"))
+    return printer.target_firmware.version if printer is not None else None
+
+
+def _hold_key(name: str | None, serial: str | None) -> tuple[str | None, str | None]:
+    """A held Box as holds compare it: its name and the USB serial number in its by-id path, which a restore that
+    renames the Box over USB keeps."""
+    from .box_config import monitor
+    return name, (monitor().usb_serial(serial) if serial else None) or serial
+
+
+def is_held(box: Box, held) -> bool:
+    """Whether `box` is one of `held` (held_boxes), also under a new by-id name with the same USB serial number."""
+    return _hold_key(box.name, box.serial) in {_hold_key(name, serial) for name, serial in held}
+
+
+def _follow_renamed_boxes(paths, reporter, flashed: list[Box], *, by_id, sleep, clock) -> None:
+    """Before Klipper starts again: when a flash renamed a Box over USB, as one between QIDI's 02.03.01.13 and an
+    image built from 02.03.01.21 does, wait for its new /dev/serial/by-id link and write box.cfg for the Boxes
+    connected, numbered as before. A link that doesn't appear in time is left to the Box monitor, which writes box.cfg
+    and restarts Klipper once it does."""
+    from .box_config import monitor, write_for_connected
+    module = monitor()
+    by_id = by_id or module.SERIAL_BY_ID
+    renamed = [box for box in flashed if box.serial and not os.path.lexists(box.serial)]
+    if not renamed:
+        return
+    wanted = {module.usb_serial(box.serial) for box in renamed}
+    deadline = clock() + LINK_SECONDS
+    while wanted - {module.usb_serial(path) for path in module.connected(by_id)}:
+        if None in wanted or clock() >= deadline:
+            reporter.line("A flashed Box isn't on USB under a new name yet; the Box monitor updates box.cfg and "
+                          "restarts Klipper once it is.")
+            return
+        sleep(0.5)
+    try:
+        count = write_for_connected(paths, by_id=by_id)
+    except (OSError, ValueError) as exc:
+        reporter.line(f"box.cfg could not be written for the Boxes' new USB names: {exc}")
+        return
+    if count is not None:
+        reporter.line("box.cfg names the flashed Boxes by their new USB names.")
+
+
 def run_box_firmware(
     *, paths, reporter, action, boxes=None, input_stream=None, environ=None,
     run=None, urlopen=urllib.request.urlopen, sleep=time.sleep, clock=time.monotonic,
     resolve_usb=usb_path_for_serial, usb_state=None, confirmed=False,
-    services_stopped=False, firmware=None, outcomes=None,
+    services_stopped=False, firmware=None, outcomes=None, by_id=None,
 ) -> int:
     """confirmed: the operator already chose this by running the installer, so no FLASH prompt, and Boxes the
     operator restored to QIDI's firmware are left there until the next release.
 
     services_stopped: the caller already checked the printer and stopped Klipper, the touchscreen, and the update timer,
     and starts them again itself, as a firmware update does; each Box is then read to see whether it needs flashing.
-    firmware: the printer's target QIDI firmware; transfers then program only the image pinned for it or QIDI's stock
-    image. outcomes, when given, receives each Box's name mapped to (outcome, description), with outcome one of
+    firmware: the printer's target QIDI firmware, else the one of the printer told_printer finds; transfers then program
+    only the image pinned for it, QIDI's stock image, or QIDI's image its package carries, which restore and rescue
+    program. by_id: the /dev/serial/by-id folder, where a flashed Box's new USB name appears. outcomes, when given, receives each Box's name mapped to (outcome, description), with outcome one of
     "current", "flashed", "restored", "held", "skipped", "not_admitted", or "waiting" (_WAITING).
     """
     from scripts import build_box_firmware
@@ -330,6 +428,8 @@ def run_box_firmware(
     usb_state = protocol.usb_state if usb_state is None else usb_state
     env = {} if environ is None else environ
     manifest = build_box_firmware.load_manifest(paths.bundle_root / MANIFEST)
+    if firmware is None:
+        firmware = _refuse_unmanaged(paths)
     configured = discover_boxes(paths, resolve_usb=resolve_usb)
     marker = paths.printer_data_root / BOX_RECOVERY_MARKER
 
@@ -364,7 +464,9 @@ def run_box_firmware(
     for target in (marker, backup_root):
         ensure_runtime_path_has_no_symlink_components(printer_data_root=paths.printer_data_root, target=target)
 
-    target = "patched" if action == "install" else "stock"
+    restore = _restore_entry(manifest, firmware)
+    # The image the Boxes end on: Valve Oil's build, or QIDI's image of the printer's package ("stock" or "carried").
+    target = "patched" if action == "install" else restore["build"]
     automatic = env.get(LOCK_HELD_ENV) == "1"
     release = current_release(paths) if action in ("install", "restore") else None
     held = held_boxes(paths, release) if action == "install" and confirmed else set()
@@ -388,12 +490,15 @@ def run_box_firmware(
             start_recorded_services(unfinished.get("services") or {}, run=run, password=password, paths=paths, urlopen=urlopen,
                                     sleep=sleep, clock=clock, marker=marker, subject=SUBJECT, error=BoxFirmwareError)
             return 0
+    # QIDI's image a Box gets: the one the Valve Oil build is made from, or for restore and rescue the printer's own.
     stock_image = None
     if action in ("restore", "rescue"):
-        stock_image = _stock_image(paths, manifest)
+        stock_image = _restore_image(paths, manifest, restore)
         if stock_image is None:
-            raise BoxFirmwareError("No verified copy of QIDI's Box firmware " + manifest["box"]["stock_version"]
-                                   + " was found in the Box firmware backups or ~/update.")
+            raise BoxFirmwareError("No verified copy of QIDI's Box firmware " + restore["version"] + " was found in "
+                                   + ("the Box firmware backups, ~/update, or the installer bundle"
+                                      if restore["build"] == "stock" else "the Box firmware backups or ~/update")
+                                   + ". No Box firmware was changed.")
     previous = {}
     kinds = {}
     if action == "rescue":
@@ -412,8 +517,8 @@ def run_box_firmware(
             version = versions.get(box.name)
             if not services_stopped:
                 reporter.line(f"{box.label} ({box.name}): {_describe(version, manifest)}")
-            wanted = manifest["box"]["patched_version" if target == "patched" else "stock_version"]
-            if (box.name, box.serial) in held:
+            wanted = manifest["box"]["patched_version"] if target == "patched" else restore["reports"]
+            if is_held(box, held):
                 previous[box.name], kinds[box.name] = HELD, "held"
             elif version == wanted:
                 previous[box.name], kinds[box.name] = "already " + ("installed" if target == "patched" else "stock"), "current"
@@ -433,13 +538,11 @@ def run_box_firmware(
                 kinds[box.name] = "not_admitted"
             else:
                 plan.append((box, box.usb))
-                if version in _superseded_versions(manifest) | _predecessor_versions(manifest) and stock_image is None:
+                if (target == "patched" and version in _not_stock_versions(manifest) and stock_image is None):
                     # The fix is built from QIDI's stock image, which the Box doesn't hold.
                     stock_image = _stock_image(paths, manifest)
                     if stock_image is None:
-                        raise BoxFirmwareError("Updating earlier Valve Oil Box firmware needs QIDI's Box firmware "
-                                               + manifest["box"]["stock_version"] + " from the Box firmware backups "
-                                               "or ~/update; none was found. No Box firmware was changed.")
+                        raise BoxFirmwareError(_no_stock_image(manifest))
         if not plan:
             if action == "install" and not confirmed:
                 # Boxes found on this firmware by the version they report: current, and no longer waiting.
@@ -471,15 +574,7 @@ def run_box_firmware(
             wait_for_thr_printer_ready(paths, urlopen=urlopen, sleep=sleep, clock=clock, reporter=reporter, subject=SUBJECT)
     except ThrFirmwareError as exc:
         raise BoxFirmwareError(str(exc)) from exc
-    states = {}
-    for service in () if services_stopped else SERVICES:
-        result = run(["systemctl", "show", service, "--property=LoadState,ActiveState"], capture_output=True, text=True, timeout=5)
-        values = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
-        if service.endswith(".timer") and values.get("LoadState") == "not-found":
-            continue
-        if result.returncode or values.get("LoadState") != "loaded" or values.get("ActiveState") not in {"active", "inactive"}:
-            raise BoxFirmwareError("Cannot establish serial service ownership: " + service)
-        states[service] = values["ActiveState"]
+    states = {} if services_stopped else service_states(run, BoxFirmwareError)
     if action == "rescue" and marker.is_file():
         try:
             states = json.loads(marker.read_text()).get("services") or states
@@ -550,9 +645,7 @@ def run_box_firmware(
                     # Read only now, with the services the caller stopped: QIDI's image the update is built from.
                     stock_image = _stock_image(paths, manifest)
             if stock_image is None:
-                raise BoxFirmwareError("Updating earlier Valve Oil Box firmware needs QIDI's Box firmware "
-                                       + manifest["box"]["stock_version"] + " from the Box firmware backups or "
-                                       "~/update; none was found. No Box firmware was changed.")
+                raise BoxFirmwareError(_no_stock_image(manifest))
         return build_box_firmware.patch_box(app if current == "stock" else stock_image, manifest)
 
     def flash(box, usb):
@@ -594,7 +687,8 @@ def run_box_firmware(
         evidence = protocol.verify_readback(image, after, manifest,
                                             expected_bootloader=(before / "bootloader.bin").read_bytes())
         atomic_write_text(box_dir / "verification.json", json.dumps(evidence, indent=2) + "\n", mode=0o600)
-        results[box.name] = ("Valve Oil Box firmware installed" if target == "patched" else "QIDI stock firmware restored") + " and verified"
+        results[box.name] = ("Valve Oil Box firmware installed" if target == "patched" else
+                             f"QIDI stock firmware {restore['version']} restored") + " and verified"
         kinds[box.name] = "flashed" if target == "patched" else "restored"
         if target == "patched":
             with lock:
@@ -616,6 +710,9 @@ def run_box_firmware(
                     failure = future.exception()
         except Exception as exc:
             failure = exc
+        if not programming:
+            _follow_renamed_boxes(paths, reporter, [box for box, _ in plan if kinds.get(box.name) in ("flashed", "restored")],
+                                  by_id=by_id, sleep=sleep, clock=clock)
         if programming:
             names = sorted(programming)
             numbers = {b.name: b.number for b, _ in plan}
@@ -682,10 +779,13 @@ def _report_findings(paths, *, action, confirmed, configured, kinds, captures, r
 def _settle_holds(paths, action, confirmed, release, selected, kinds) -> None:
     if action == "restore":
         restored = {(box.name, box.serial) for box in selected if kinds.get(box.name) in ("restored", "current")}
-        _write_holds(paths, release, held_boxes(paths, release) | restored)
+        keys = {_hold_key(*entry) for entry in restored}
+        _write_holds(paths, release, {entry for entry in held_boxes(paths, release) if _hold_key(*entry) not in keys}
+                     | restored)
     elif action == "install" and not confirmed:
         # The operator asked for these Boxes again.
-        _write_holds(paths, release, held_boxes(paths, release) - {(box.name, box.serial) for box in selected})
+        asked = {_hold_key(box.name, box.serial) for box in selected}
+        _write_holds(paths, release, {entry for entry in held_boxes(paths, release) if _hold_key(*entry) not in asked})
 
 
 def flash_box_firmware_after_install(*, paths, reporter, dry_run=False, environ=None, input_stream=None, **seams) -> None:

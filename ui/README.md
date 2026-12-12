@@ -15,17 +15,19 @@ npm run dev                            # http://localhost:5173/?moonraker=localh
 
 `?moonraker=<host:port>` points the dev server at any Moonraker, the fake or a printer, and is remembered in development builds. Production builds always use the page's own origin.
 
-The fake Moonraker (`dev/fake-moonraker.mjs`) models a Max 4 on firmware 01.01.07.01 with two Boxes. It simulates printing, temperatures, Box loads and unloads, and the commands the UI sends. Pause turns the nozzle off, as QIDI's does, and Resume heats it back up and purges for 8 seconds before printing, reporting `vo_pause_timeout.resuming` meanwhile. Pick a starting state with `--scenario`:
+The fake Moonraker (`dev/fake-moonraker.mjs`) models a Max 4 on firmware 01.01.07.01 with two Boxes. It simulates printing, temperatures, Box loads and unloads, Valve Oil's timed Box heat (`vo_box_heat`), and the commands the UI sends. Pause turns the nozzle off, as QIDI's does, and Resume heats it back up and purges for 8 seconds before printing, reporting `vo_pause_timeout.resuming` meanwhile. A print started from it runs a Max 4 print start with a Box load first, reporting `vo_start_stages` for 4 seconds a stage. Pick a starting state with `--scenario`:
 
 | Scenario | State |
 |---|---|
-| `printing` | A two-color print at 62% |
+| `printing` | A two-color print at 62%, with Box 1 heating on a timer |
 | `idle` | Ready, with print history and a printer warning |
 | `box-busy` | A Box load running |
 | `box-failed` | A Box unload paused on `QDE_004_008` |
 | `stranded` | Filament stuck between the hub and the toolhead |
 | `external-box` | Two Boxes, the hub clear, and the external spool's filament at the toolhead while QIDI still records 1B as loaded |
+| `external-start` | A two-color print paused at its start to ask whether to print every filament from the external spool, with the external spool's filament at the toolhead and the hub clear. Resume clears the question, turns Use QIDI Box off for the print, and prints after heating and purging. Cancel clears it and leaves the Box on. Use QIDI Box comes back on when the print ends |
 | `no-box` | No QIDI Box, the external spool loaded; a load waits 8 seconds for filament at the toolhead |
+| `runout` | The `printing` print paused because 1C, T2's PETG slot, ran out. The printer offers 2D, which holds the same filament, then the external spool. `VO_RUNOUT_CONTINUE` continues from one of them after heating and loading for 8 seconds, `VO_RUNOUT_FAIL` makes the next one fail as a load QIDI couldn't finish, and `VO_RUNOUT_REFILL` puts a new spool in 1C, which is then offered too. Resume with 1C still empty stays paused on `QDE_004_005` |
 
 `VO_BOX_RFID_WRITE` and `VO_BOX_RFID_TEST` write and scan made-up spool tags: 1A holds a QIDI tag, 1D (an empty slot, so the Box turns its spool) and 2C blank tags, 2A Elegoo data, and 2D a locked tag; 1B and 1C have none.
 
@@ -48,11 +50,13 @@ It also stands in for Valve Oil's status service at `/vo-status/api`, which feed
 | `reinstall` | Valve Oil's installed files are missing or changed, so the installed release waits to be installed again |
 | `dev` | A dev prerelease whose update check failed, which the screen leaves out |
 | `absent` | No status service (404), as on a printer without it |
+| `check-finds` | Nothing waiting; **Check now** finds a Valve Oil release after 4 seconds |
+| `check-fails` | The next **Check now** ends after 4 seconds without checking, as when another installer run holds the lock |
 | `uninstall-fails` | The next **Uninstall** stops partway with its output. Any other scenario's uninstall runs for about 15 seconds, with the service gone for 6 of them, then answers the status service and `version.json` with Fluidd's page, as nginx does once Valve Oil UI is removed |
 
-Every scenario sends `update_now`, `check.next_at`, `job.run_id`, `run.firmware_update` and `run.can_continue`, `pending[].reinstall`, and `boards[].waiting_for_firmware_update`, `release.channel` and `release.commit`, and `support.issue_url` as the service does, answers `GET /vo-status/api/support-bundle` with an empty zip, and the printer warnings Klipper would report for it (with **Details** and **Open a support issue** links).
+Every scenario sends `update_now`, `check.next_at`, `check.running` and `check_now` (**Check now** runs for 4 seconds and publishes a check), `job.run_id`, `run.firmware_update` and `run.can_continue`, `pending[].reinstall`, and `boards[].waiting_for_firmware_update`, `release.channel` and `release.commit`, and `support.issue_url` as the service does, answers `GET /vo-status/api/support-bundle` with an empty zip, and the printer warnings Klipper would report for it (with **Details** and **Open a support issue** links).
 
-Switch at runtime from the console with `VO_UPDATES NAME=<scenario>`. **Update now** runs the same simulated update from any of them. `npm run dev` proxies `/vo-status`, `/vo-addons`, and `/vo-remote-screen` to `VO_PRINTER` (default `http://localhost:7125`), so point both at the same place, for example `VO_PRINTER=http://192.168.1.166 npm run dev` with `?moonraker=192.168.1.166`.
+Switch at runtime from the console with `VO_UPDATES NAME=<scenario>`. **Update now** runs the same simulated update from any of them. `npm run dev` proxies `/vo-status`, `/vo-addons`, `/vo-remote-screen`, and `/vo-ssh-console` to `VO_PRINTER` (default `http://localhost:7125`), so point both at the same place, for example `VO_PRINTER=http://192.168.1.166 npm run dev` with `?moonraker=192.168.1.166`.
 
 The fake is split by feature: `dev/fake-moonraker.mjs` is the core (printer state, the Box, Valve Oil's status service, scenarios) and each `dev/fake/*.mjs` adds one screen's methods, G-code, routes, and objects (see `dev/fake/README.md`). Their options:
 
@@ -63,26 +67,50 @@ The fake is split by feature: `dev/fake-moonraker.mjs` is the core (printer stat
 | `--resumed` | Runs the `printing` scenario as QIDI's power-loss resume leaves it, printing QIDI's copy of the file in `~/printer_data/.cache/`, which Moonraker has no metadata for and won't serve, after the interrupted job of the original |
 | `--addons <state>`, `VO_ADDONS NAME=<state>` | The add-ons service: `none`, `installed`, `linking`, `busy`, `foreign`, `failed`, `absent` |
 | `--diagnostics <scenario>`, `VO_DIAGNOSTICS NAME=<scenario>` | System → Diagnostics' fault check (`/vo-status/api/diagnostics`): `found` (the default: a Box step clock the installed release fixes and a QIDI error code), `clean`, `partial` (only the newest part of a large log read), `failed`, `idle` (no check run yet), `absent` (404, an older Valve Oil). A check runs for about 3 seconds |
+| `--phase-correction <state>`, `VO_PHASE_CORRECTION_STATE NAME=<state>` | Tune → Motion's Phase correction card, on a Plus 5's X and Y motors: `ready` (the default: calibrated and on, with a calibration and a verification report), `off`, `uncalibrated`, `setup-changed` (stepper_y's driver changed since calibration), `unavailable` (QIDI's Klipper). Calibrate and Verify run for about 20 and 30 seconds, rewriting `progress.json` after each point or run, then save the fixture report from `src/components/tune/fixtures/phase_correction/`. Stop (`printer.vo_phase_correction.stop`) ends one after its current run. `VO_PC_FIXTURES=<folder>` serves other reports |
+| `--probe-offset-reset`, `VO_PROBE_OFFSET_RESET [FROM=-0.12] [TO=-0.05]` | The installer having reset the probe's Z offset (`vo_probe_offset_notice`), from -0.120 mm to -0.050 mm unless given, not yet acknowledged. Every screen shows the dialog, and starting a print is refused, until `VO_PROBE_OFFSET_ACKNOWLEDGE` |
 | `--lan-mode 0\|1\|none` | QIDI's LAN only mode off, on, or missing |
+| `--wifi <scenario>`, `VO_WIFI NAME=<scenario>` | Settings → Network (`/vo-status/api/wifi`) and Settings → Password (`/vo-status/api/password`): `wifi` (the default: on Wi-Fi, networks with a colon and quotes in their names), `ethernet` (on Ethernet, Wi-Fi not connected), `no-adapter`, `root-refused` (the scan and a password change fail as `systemd-run` can't start them as root), `absent` (404, an older Valve Oil). A scan runs for about 3 seconds and is refused during a print. A join takes about 5 seconds, and every network's password is `valve-oil-1`. Neighbours turns out to be out of range and ☕ Kitchen never answers. On Wi-Fi the printer stops answering the Wi-Fi requests while it joins, as a page that reaches it over Wi-Fi loses it. The `qidi` password starts as `qiditech`, and a change takes about a second |
 | `--klipper <state>`, `VO_KLIPPER_STATE NAME=<state>` | Which Klipper runs, for **Settings → Klipper**: `off` (QIDI's, the default), `on` (Valve Oil's), `fallback` (Valve Oil's chosen, QIDI's running with the printer warning; trying again fails again), `not-installed`, `absent` (a status service without it). Switching, from the screen or with `VO_KLIPPER USE=VALVE_OIL\|QIDI`, restarts Klipper for 4 seconds and is refused during a print |
+| `--screen <state>`, `VO_SCREEN_STATE NAME=<state>` | Which app owns the touchscreen, for **Settings → Touchscreen**: `vo` (the VO screen, the default), `qidi`, `fallback` (the VO screen chosen, QIDI's app running because it kept stopping, with its last error), `unsupported` (the same for a panel it doesn't support), `not-installed`, `switch-fails` (the next switch fails with its output), `absent` (a status service without it). A switch runs for 3 seconds and is refused during a print |
 | `--spoolman` | Loads Moonraker's `spoolman` component with made-up spools. Without this flag, connect it from **Settings → Add-ons** using `http://127.0.0.1:7125/spoolman` (or your fake's port). Any other address simulates an unreachable server. |
 | `VO_SPOOLMAN_TAG SLOT=<n> [TAG=<name>]` | A QIDI read of a slot's spool tag, as vo_box_rfid reports it, for the Spoolman card's slot spools. A tag the fake hasn't given a spool clears the slot's spool and lists it as a new spool; `a1` and `b1` are 1A's and 1B's tags |
 | `--power-loss [layer]`, `VO_POWER_LOSS [LAYER=32] [FILE=<path>]` | A print cut off by a power cut, for Home's **Print interrupted**: the printer starts idle with an interrupted job on top of history and QIDI's recorded layer (32 unless given). The command cuts the power at any time, stopping a running print and restarting Klipper. **Resume print** (`printer.print.power_off_print`) prints the file from that layer, and **Discard** (`server.history.update.one_job_id`) marks the job cancelled |
+| `--ssh <state>`, `VO_SSH NAME=<state>` | System → **SSH console**'s service (`/vo-ssh-console/ws`), with a made-up shell that marks its prompt as Valve Oil's bash integration does, runs a handful of commands with canned output (`help` lists them), follows `klippy.log` with `tail -f` until Ctrl+C, draws a full-screen `top` until `q`, and asks for the password on `sudo`. Sign-in takes the fake's `qidi` password (`qiditech` until changed under Settings → Password); three wrong ones make it wait 30 seconds. `normal` (the default), `full` (four shells already run), `absent` (connections close before any message, as without the service) |
+| `--ssh-lock-seconds <n>`, `--ssh-detach-seconds <n>` | Shortens the console's lock after no typing (1800) and how long a shell outlives its page (600) |
+| `VO_SSH_LOCK`, `VO_SSH_RESTART` | Locks every console shell now; ends every shell, as an update restarting the service does |
+| `VO_PAUSE_REASON REASON=<reason> [STEP=<step>]` | Pauses the print as one that paused on its own, with `vo_load_alert`'s reason for Home's pause card: `external_runout`, `reload_failed`, `box_step` (with QIDI's Box step, such as `EXT_CUT`), `step_loss`, or `paused_by_print`. Resume and cancel clear it |
 | `VO_KLIPPY_SHUTDOWN [SECONDS=30]` | Shuts Klipper down for a while, for the stop screen |
 | `--install ssh\|usb\|automatic`, `VO_INSTALL ORIGIN=<origin>` | Runs an install's steps, as the installer publishes them, for the Updates screen's steps, the banner, and the installer logs |
 | `--install-fail <step>`, `--install-interrupt <step>`, `VO_INSTALL FAIL=<step>` or `INTERRUPT=<step>` | Stops that install at that step (1-based), failed or interrupted |
+| `--accel <state>`, `VO_ACCEL NAME=<state>` | Tune → Motion's live accelerometer at `/vo-status/live` (`dev/fake/accel.mjs`): `live` (the default: a Max 4 toolhead's modes and the hotend fan, ten spectra and traces a second), `unavailable` (no accelerometer), `absent` (no websocket, as an older Valve Oil; flag only), or `idle` (paused as after 10 idle minutes, until **Resume**; command only). **Tap test** hears a knock after 2 to 3 seconds, and `VO_ACCEL TAP=none` makes the next one hear none and end after 15 seconds. **Hold** runs `VO_SHAKETUNE_HOLD`, which follows the slider over the socket and stops when its viewer leaves. A print stops the stream until it ends |
+| `--accel-idle <seconds>` | Pauses an idle stream after this long instead of 10 minutes |
 
-The G-code files it serves are generated: OrcaSlicer-style `.gcode` and QIDI Studio-style `.gcode.3mf`, with objects, feature types, retractions, fan changes, and a tool change, and the printing scenario moves through the file. It also has a `config` folder, logs, history, a job queue, timelapse videos, cameras, services, the touchscreen stream at `/vo-remote-screen/ws`, bed meshes, and the add-ons service.
+The G-code files it serves are generated: OrcaSlicer-style `.gcode` and QIDI Studio-style `.gcode.3mf`, with objects, feature types, retractions, fan changes, and a tool change, and the printing scenario moves through the file. It also has a `config` folder, logs, history, Valve Oil's Shake&Tune (its five commands run for a few seconds each and save made-up results, a result of each tool is there from the start, and the input shaper and belts sweep 8 times faster than on a printer, tagging the live view's frames with the frequency, while vibrations and the axes map step through their measurements), a job queue, timelapse videos, cameras, services, the touchscreen stream at `/vo-remote-screen/ws`, the SSH console's service at `/vo-ssh-console/ws`, bed meshes, and the add-ons service.
 
 `npm run build` writes `dist/`, which the fake serves at `http://localhost:7125/valve-oil/`, the same layout as the printer.
 
 To try a build on a printer that already serves `/valve-oil/`, run `dev/sideload.sh qidi@<printer-ip>`. It builds the UI and swaps it into `~/vo-valve-oil-ui` without restarting anything or changing nginx. Open tabs pick it up on refresh. The next real install replaces it.
+
+The VO screen's approved mockups, which the touchscreen app (`rust/crates/vo-screen`) is built to, are at `http://localhost:5173/dev/vo-screen/#home` under `npm run dev`. `dev/vo-screen/main.tsx` lists every screen. They use this stylesheet and its components, so a change to Valve Oil UI's look shows in them too.
+
+## Look and layout
+
+These hold for Valve Oil UI and the VO screen alike.
+
+- A new screen or card layout gets a mockup in `dev/` first, in Valve Oil UI's dark theme, and the maintainer approves it before it's built. Offer a choice one piece at a time and recommend one option rather than laying out whole redesigns.
+- New controls go on Home and in Valve Oil UI. Fluidd's fork gets no new features, and UI text never says Fluidd can't do something. Settings Fluidd shares (presets, cameras, macro categories) keep Fluidd's shape in Moonraker's database.
+- No status dots beside labels or pills, no blinking indicators, and no Ready badge. State shows only when the printer isn't ready. The top bar names the printer model, not its address.
+- Nothing jumps or rearranges as data loads or Klipper restarts. A card keeps its room (the camera's last shape, its row count, placeholders) instead of popping content in.
+- Pages draw at once from the last printer snapshot, even a stale one, and buttons wait for Klipper to be ready. When Klipper isn't ready, the page stays up with a short notice instead of blanking.
 
 ## Translations
 
 Valve Oil UI is in English, Spanish, and Russian. The browser chooses: the language picked in **Settings → General**, kept in this browser as `vo-language`, or else the first of the browser's languages the UI has. The printer only sends English, and text from it (printer warnings, Valve Oil's status service, the installer's steps, QIDI's Box errors, the console) is shown as it arrives.
 
 Every message the UI writes is in `src/i18n/locales/<language>/<area>.json`, one file per area of the UI, as nested objects in i18next's JSON format. English is the source; the other languages have the same keys.
+
+A build loads the messages the first page uses with it, and the rest with the first screen opened later (`scripts/messages-plugin.ts`). A message is the first page's when a module the first page loads names its key, or the fixed start of a key built from a template, as the check below counts a message as used. Every dynamic `import()` in `src/` waits for the rest, so a screen loaded later needs nothing more. The dev server and the tests load every message at once.
 
 `src/i18n/preference.ts` owns language selection for both the app and the initial document. Vite inlines `document-language.ts` as a classic head script so browsers see the selected language before downloading the app or translation chunks. A deferred module or updating `lang` only after translations load is too late: Chromium can classify the empty shell as English and retain that decision. Browser translation stays enabled; switching languages and falling back after a failed translation download update `lang` to match the displayed UI.
 
@@ -107,7 +135,7 @@ tr('updates.run_hint', { cmd: <code>./install.sh</code> }, { a: (c) => <a href={
 
 `node scripts/check-i18n.mjs`, run by `npm run build`, fails on a message missing from a language or with other `{{values}}`, `<tags>`, or plural forms than English needs, on English written in JSX and in text props (`title`, `label`, `sub`, ...), `toast()`, `confirm()`, `prompt()`, and `new Error()`, on dates and times formatted without `locale()`, on `t()` at module level, and on English messages nothing uses.
 
-To add a language, copy `src/i18n/locales/en/` to the language's code, translate it with the terms in [`src/i18n/GLOSSARY.md`](src/i18n/GLOSSARY.md), and add it to `LANGUAGES` in `src/i18n/index.ts`. Translations and fixes to them are welcome as pull requests.
+To add a language, copy `src/i18n/locales/en/` to the language's code, translate it with the terms in [`src/i18n/GLOSSARY.md`](src/i18n/GLOSSARY.md), and add it to `LANGUAGES` in `src/i18n/preference.ts`. Translations and fixes to them are welcome as pull requests.
 
 ## Check
 

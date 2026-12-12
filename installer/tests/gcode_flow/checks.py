@@ -13,8 +13,6 @@ from installer.tests.printer_geometry import REAR_LIMITS
 UNKNOWN_ON_THE_PRINTER = {
     # Both packs send UNLOAD_T[current_extruder]; 01.01.07.01 has no such command (qidi.py's command list).
     "UNLOAD_T": "the packs' UNLOAD_T[n]",
-    # QIDI's CUT_FILAMENT_1 starts with _CG28, which QIDI never defined (the Max 4 cut macro's comment).
-    "_CG28": "QIDI's cut macro",
     # QIDI's homing calls it on the Plus 5, which has no closed-loop drivers.
     "SET_MOTOR_TEMP_PROTECT": "closed-loop driver setting on a printer without them",
     # Stock PAUSE and RESUME_PRINT send it with the Box enabled; it isn't in the recorded 01.01.07.01 command list.
@@ -100,3 +98,46 @@ def cuts(printer) -> int:
     return sum(1 for command in printer.trace if command.name == "_VO_CUTTER_STRIKE")
 
 
+
+
+def park(printer):
+    """Where a load, unload, eject, cancel, or print end that finished at the chute leaves the toolhead: at the chute,
+    or straight forward of it at the printer's chute_clear_y where it has one (the Smart 5, clear of its rear
+    window)."""
+    x, y = chute(printer)
+    clear_y = printer.lookup_object("gcode_macro _vo_printer").variables.get("chute_clear_y")
+    return (x, y) if clear_y is None else (x, float(clear_y))
+
+
+def at_park(printer, xy) -> bool:
+    x, y = park(printer)
+    return math.hypot(xy[0] - x, xy[1] - y) <= CHUTE_REACH
+
+
+def trace_homes(printer):
+    """Each G28.6245197 from now on, as (axes, XY it starts from, moves before it). The harness's home queues no
+    moves, so a touch is where it starts. The first is the one the homing override runs for, the rest its touches."""
+    homes = []
+    home = printer.gcode.register_command("G28.6245197", None)
+
+    def traced(gcmd):
+        homes.append(("".join(a for a in "XYZ" if gcmd.get(a, None) is not None),
+                      tuple(printer.toolhead.get_position()[:2]), len(printer.toolhead.moves)))
+        home(gcmd)
+    printer.gcode.register_command("G28.6245197", traced)
+    return homes
+
+
+def assert_x_homes_clear_of_the_rear(test, printer, homes, since):
+    """X never moves behind the printer's rear limit while it homes: nothing moves X before the first touch, which
+    from behind the bed is Y's, straight forward, or a straight move forward first, and every X touch starts in
+    front of the rear limit. Moves from `since` on stay inside the rear limits too."""
+    rear_y = min(limit[0] for limit in REAR_LIMITS[printer.printer_id])
+    touches = homes[1:]
+    first = touches[0][2] if touches else len(printer.toolhead.moves)
+    for move in printer.toolhead.moves[since:first]:
+        test.assertEqual(move.start[0], move.end[0], f"X moved before homing ({' > '.join(move.stack)})")
+    for axes, (_, y), _ in touches:
+        if "X" in axes:
+            test.assertLessEqual(y, rear_y, f"X homed from Y{y:g}, behind Y{rear_y:g}: {touches}")
+    assert_rear_moves_around_the_chute(test, printer)

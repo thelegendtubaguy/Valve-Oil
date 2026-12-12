@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from . import messages
 from .errors import FirmwareDetectionError, UnsupportedFirmwareError
 from .models import Manifest, PrinterSpec
 
@@ -64,11 +65,45 @@ def supported_printer(manifest: Manifest, detected: DetectedFirmware) -> Printer
     return candidates[0] if len(candidates) == 1 else None
 
 
+def _version_tuple(version: str) -> tuple[int, ...] | None:
+    try:
+        return tuple(int(part) for part in version.split("."))
+    except ValueError:
+        return None
+
+
+def _join(items: list[str]) -> str:
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + ("," if len(items) > 2 else "") + " and " + items[-1]
+
+
+def unsupported_firmware_error(manifest: Manifest, detected: DetectedFirmware) -> UnsupportedFirmwareError:
+    """The error for firmware no printer lists; firmware_not_listed's when the SOC file names a printer this release
+    knows."""
+    printer = manifest.printer_for_soc_file(detected.soc_file) if detected.soc_file is not None else None
+    return UnsupportedFirmwareError() if printer is None else firmware_not_listed(manifest, printer, detected.version)
+
+
+def firmware_not_listed(manifest: Manifest, printer: PrinterSpec, version: str) -> UnsupportedFirmwareError:
+    """The refusal for a printer this release knows, on QIDI firmware `version` that it doesn't list. It names the QIDI
+    firmware this release supports there. On firmware older than the newest of those, it says to update the printer to
+    that one with QIDI's own update before installing, since the installer updates only from firmware it lists."""
+    target = printer.target_firmware.soc_version
+    message = messages.PRINTER_FIRMWARE_NOT_SUPPORTED.format(
+        printer=printer.display_name, version=version, release=manifest.package.version,
+        supported=_join([printer.soc_version(key) for key in printer.firmware]))
+    found, newest = _version_tuple(version), _version_tuple(target)
+    if found is not None and newest is not None and len(found) == len(newest) and found < newest:
+        return UnsupportedFirmwareError(f"{message} {messages.UPDATE_QIDI_FIRMWARE_FIRST.format(target=target)}",
+                                        printer=printer, version=version, update_to=target)
+    return UnsupportedFirmwareError(f"{message} {messages.NEWER_RELEASE_MAY_SUPPORT_FIRMWARE.format(version=version)}",
+                                    printer=printer, version=version)
+
+
 def detect_supported_firmware(path: Path, manifest: Manifest) -> tuple[PrinterSpec, str]:
     detected = detect_firmware(path)
     printer = supported_printer(manifest, detected)
     if printer is None:
-        raise UnsupportedFirmwareError()
+        raise unsupported_firmware_error(manifest, detected)
     return printer, printer.firmware_key(detected.version)
 
 

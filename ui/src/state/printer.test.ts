@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 // Each RPC waits for an explicit answer so tests can interleave reconnects, notifications and slow history.
-type Call = { method: string; resolve: (v: unknown) => void; reject: (e: Error) => void }
+type Call = { method: string; params?: Record<string, unknown>; resolve: (v: unknown) => void; reject: (e: Error) => void }
 const fake = vi.hoisted(() => ({
   calls: [] as Call[],
   handlers: new Map<string, (params: unknown[]) => void>(),
@@ -11,8 +11,8 @@ const fake = vi.hoisted(() => ({
 vi.mock('../moonraker/client', () => ({
   resolveMoonrakerOrigin: () => 'http://printer.test',
   MoonrakerClient: class {
-    call(method: string) {
-      return new Promise((resolve, reject) => fake.calls.push({ method, resolve, reject }))
+    call(method: string, params?: Record<string, unknown>) {
+      return new Promise((resolve, reject) => fake.calls.push({ method, params, resolve, reject }))
     }
     on(method: string, fn: (params: unknown[]) => void) {
       fake.handlers.set(method, fn)
@@ -25,6 +25,7 @@ vi.mock('../moonraker/client', () => ({
 }))
 
 const tick = () => vi.advanceTimersByTimeAsync(0)
+const frame = () => vi.advanceTimersByTimeAsync(20)
 function take(method: string) {
   const i = fake.calls.findIndex((c) => c.method === method)
   if (i < 0) throw new Error(`no pending ${method}; pending: ${fake.calls.map((c) => c.method).join(', ')}`)
@@ -151,11 +152,14 @@ it('takes delayed temperature history in place of the live samples it already ho
   await answer('printer.objects.query', SETTINGS)
   pushConsole('live reply', 'response')
   await vi.advanceTimersByTimeAsync(3000)
+  // Samples are applied with the next frame.
+  await frame()
   expect(printer.get().temps.extruder.temperatures).toEqual([22, 22, 22])
   // Moonraker sampled the same three seconds; joining them would chart those seconds twice.
   await answer('server.temperature_store', { extruder: { temperatures: [20, 21, 22, 22, 22], targets: [0, 0, 0, 0, 0] } })
   expect(printer.get().temps.extruder).toEqual({ temperatures: [20, 21, 22, 22, 22], targets: [0, 0, 0, 0, 0] })
   await vi.advanceTimersByTimeAsync(1000)
+  await frame()
   expect(printer.get().temps.extruder).toEqual({ temperatures: [20, 21, 22, 22, 22, 22], targets: [0, 0, 0, 0, 0, 0], end: 6 })
   expect(printer.get().console.map((l) => [l.text, l.origin])).toEqual([['live reply', 'live']])
 })
@@ -282,4 +286,218 @@ it('takes file changes per root, back-to-back ones at most once a second (issue 
   await vi.advanceTimersByTimeAsync(5000)
   changed([{}])
   expect(printer.get().fileRevs.gcodes).toBe(2)
+})
+
+it("subscribes box_extras without its boxes list when the Box controller carries them, and in full without it", async () => {
+  const { partlySubscribed } = await load()
+  await answer('server.info', READY_INFO)
+  await answer('printer.objects.list', { objects: ['multi_color_controller', 'box_extras', 'extruder'] })
+  expect(fake.calls.find((c) => c.method === 'printer.objects.subscribe')?.params).toEqual({
+    objects: { multi_color_controller: null, box_extras: ['box_button_state', 'b_endstop_state'], extruder: null },
+  })
+  expect(partlySubscribed('box_extras') && !partlySubscribed('multi_color_controller')).toBe(true)
+
+  await load()
+  await answer('server.info', READY_INFO)
+  await answer('printer.objects.list', { objects: ['box_extras'] })
+  expect(fake.calls.find((c) => c.method === 'printer.objects.subscribe')?.params).toEqual({ objects: { box_extras: null } })
+})
+
+it("merges the Box controller's partial updates at every depth and keeps other objects' fields whole", async () => {
+  const { printer } = await load()
+  await answer('server.info', READY_INFO)
+  await answer('printer.objects.list', { objects: ['multi_color_controller', 'box_extras'] })
+  await answer('printer.objects.subscribe', {
+    status: {
+      multi_color_controller: { box: { b_endstop_state: 0, box0_aht20_temp: 25.7 }, extra: { filament_info: { filament_id: 'QFA00', min_temp: 190 } } },
+      box_extras: { buffer: { photo0: true, photo1: false } },
+    },
+  })
+  // As the Max 4 sends once a second: only the keys that changed.
+  fake.handlers.get('notify_status_update')?.([{ multi_color_controller: { box: { box0_aht20_temp: 25.76 }, extra: { filament_info: { min_temp: 200 } } } }])
+  fake.handlers.get('notify_status_update')?.([{ box_extras: { buffer: { photo0: false } } }])
+  await tick()
+  const mc = printer.get().status.multi_color_controller as Record<string, Record<string, unknown>>
+  expect(mc.box).toEqual({ b_endstop_state: 0, box0_aht20_temp: 25.76 })
+  expect(mc.extra.filament_info).toEqual({ filament_id: 'QFA00', min_temp: 200 })
+  expect(printer.get().status.box_extras?.buffer).toEqual({ photo0: false })
+})
+
+// ---- hidden tabs ----
+
+/** A page whose visibility the test sets; rAF never runs while it's hidden, as in a browser. */
+function stubPage() {
+  const page = { visibilityState: 'visible' as 'visible' | 'hidden', listeners: [] as (() => void)[] }
+  vi.stubGlobal('document', {
+    get visibilityState() {
+      return page.visibilityState
+    },
+    addEventListener: (type: string, fn: () => void) => {
+      if (type === 'visibilitychange') page.listeners.push(fn)
+    },
+  })
+  const set = (v: 'visible' | 'hidden') => {
+    page.visibilityState = v
+    for (const fn of page.listeners) fn()
+  }
+  return { hide: () => set('hidden'), show: () => set('visible') }
+}
+
+const PRINTING_OBJECTS = ['webhooks', 'tmc2209 stepper_x', 'print_stats', 'virtual_sdcard', 'display_status', 'extruder', 'box_extras', 'vo_printer_warnings', 'mcu']
+// Nothing on the page reads these from the subscription.
+const UNREAD = ['webhooks', 'tmc2209 stepper_x']
+const FULL = PRINTING_OBJECTS.filter((o) => !UNREAD.includes(o))
+async function loadPrinting() {
+  const page = stubPage()
+  const mod = await load()
+  await answer('server.info', READY_INFO)
+  await answer('printer.objects.list', { objects: PRINTING_OBJECTS })
+  await answer('printer.objects.subscribe', {
+    status: { print_stats: { state: 'printing', filename: 'a.gcode' }, virtual_sdcard: { progress: 0.1 }, extruder: { temperature: 220, target: 220 }, mcu: { last_stats: { mcu_awake: 0.01 } } },
+  })
+  await finishLoad()
+  fake.calls.length = 0
+  return { ...mod, ...page }
+}
+
+it('keeps applying status in a hidden tab, where animation frames never run, so the title progress moves', async () => {
+  const { printer, hide } = await loadPrinting()
+  vi.stubGlobal('requestAnimationFrame', () => 0)
+  hide()
+  fake.handlers.get('notify_status_update')?.([{ virtual_sdcard: { progress: 0.4 } }])
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(printer.get().status.virtual_sdcard?.progress).toBe(0.4)
+})
+
+it('subscribes to the slim set, twice, once the tab has been hidden for the delay, and stops sampling temperatures', async () => {
+  const { printer, hide, HIDDEN_NARROW_MS } = await loadPrinting()
+  hide()
+  await vi.advanceTimersByTimeAsync(HIDDEN_NARROW_MS - 1000)
+  expect(fake.calls.some((c) => c.method === 'printer.objects.subscribe')).toBe(false)
+  await vi.advanceTimersByTimeAsync(1000)
+  const slim = {
+    print_stats: ['state', 'filename', 'message'],
+    virtual_sdcard: ['progress'],
+    display_status: ['progress'],
+    vo_printer_warnings: null,
+    box_extras: ['box_button_state'],
+  }
+  expect(take('printer.objects.subscribe').params).toEqual({ objects: slim })
+  // The state explorer and Diagnostics query whatever the slim subscription doesn't carry whole.
+  const { partlySubscribed } = await import('./printer')
+  expect(['print_stats', 'extruder', 'mcu', 'box_extras'].every(partlySubscribed)).toBe(true)
+  expect(partlySubscribed('vo_printer_warnings')).toBe(false)
+  await answer('printer.objects.subscribe', { status: {} }).catch(() => {})
+  // The first answer comes before the second is sent, for QIDI's Moonraker to narrow Klipper at once.
+  fake.calls.length = 0
+  const before = printer.get().temps.extruder.temperatures.length
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(printer.get().temps.extruder.temperatures.length).toBe(before)
+  expect(fake.calls.map((c) => c.method)).toEqual([])
+  // The websocket stays open and Klipper stays ready: nothing reconnects.
+  expect(printer.get().conn).toBe('open')
+  expect(printer.get().klippy).toBe('ready')
+})
+
+it('sends the slim subscribe a second time after the first answer', async () => {
+  const { hide, HIDDEN_NARROW_MS } = await loadPrinting()
+  hide()
+  await vi.advanceTimersByTimeAsync(HIDDEN_NARROW_MS)
+  await answer('printer.objects.subscribe', { status: { print_stats: { state: 'printing' } } })
+  const second = take('printer.objects.subscribe')
+  expect(Object.keys(second.params!.objects as object)).toContain('print_stats')
+  expect(Object.keys(second.params!.objects as object)).not.toContain('extruder')
+})
+
+it('subscribes in full at once when shown again, takes the whole answer, and reads the temperature store', async () => {
+  const { printer, hide, show, HIDDEN_NARROW_MS } = await loadPrinting()
+  hide()
+  await vi.advanceTimersByTimeAsync(HIDDEN_NARROW_MS)
+  await answer('printer.objects.subscribe', { status: {} })
+  await answer('printer.objects.subscribe', { status: {} })
+  // While slim, only the slim objects move.
+  fake.handlers.get('notify_status_update')?.([{ virtual_sdcard: { progress: 0.7 } }])
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(printer.get().status.virtual_sdcard?.progress).toBe(0.7)
+  show()
+  const full = take('printer.objects.subscribe')
+  expect(Object.keys(full.params!.objects as object).sort()).toEqual([...FULL].sort())
+  // The page keeps drawing what it has meanwhile, with Klipper ready.
+  expect(printer.get().klippy).toBe('ready')
+  full.resolve({ status: { print_stats: { state: 'printing', filename: 'a.gcode' }, virtual_sdcard: { progress: 0.7 }, extruder: { temperature: 180, target: 220 } } })
+  await tick()
+  expect(printer.get().status.extruder?.temperature).toBe(180)
+  const { partlySubscribed } = await import('./printer')
+  expect(['print_stats', 'extruder', 'mcu'].some(partlySubscribed)).toBe(false)
+  await answer('server.temperature_store', { extruder: { temperatures: [220, 200, 180], targets: [220, 220, 220] } })
+  expect(printer.get().temps.extruder.temperatures).toEqual([220, 200, 180])
+  expect(fake.calls.map((c) => c.method)).toEqual([])
+  // Sampling goes on from there.
+  await vi.advanceTimersByTimeAsync(1000)
+  await frame()
+  expect(printer.get().temps.extruder.temperatures).toEqual([220, 200, 180, 180])
+})
+
+it('keeps the full subscription and needs no temperature store for a short hide', async () => {
+  const { hide, show, HIDDEN_NARROW_MS } = await loadPrinting()
+  hide()
+  await vi.advanceTimersByTimeAsync(HIDDEN_NARROW_MS / 2)
+  show()
+  await vi.advanceTimersByTimeAsync(HIDDEN_NARROW_MS)
+  expect(fake.calls.map((c) => c.method)).toEqual([])
+})
+
+it('reads the temperature store when shown after samples were missed', async () => {
+  const { hide, show } = await loadPrinting()
+  hide()
+  // The computer slept: no timer ran for a minute.
+  vi.setSystemTime(Date.now() + 60_000)
+  show()
+  expect(fake.calls.map((c) => c.method)).toEqual(['server.temperature_store'])
+})
+
+it('lists only the slim objects the printer has', async () => {
+  const { hiddenSubscription } = await load()
+  expect(hiddenSubscription(['extruder', 'idle_timeout', 'vo_box_runout_continue', 'gcode_macro _VO_START_SPOOL_CHOICE'])).toEqual({
+    idle_timeout: ['state'],
+    vo_box_runout_continue: null,
+    'gcode_macro _VO_START_SPOOL_CHOICE': null,
+  })
+})
+
+it('narrows again after a Klipper restart while the tab stays hidden', async () => {
+  const { hide, HIDDEN_NARROW_MS } = await loadPrinting()
+  hide()
+  await vi.advanceTimersByTimeAsync(HIDDEN_NARROW_MS)
+  await answer('printer.objects.subscribe', { status: {} })
+  await answer('printer.objects.subscribe', { status: {} })
+  fake.handlers.get('notify_klippy_ready')?.([])
+  await answer('server.info', READY_INFO)
+  await answer('printer.objects.list', { objects: PRINTING_OBJECTS })
+  expect(Object.keys(take('printer.objects.subscribe').params!.objects as object).sort()).toEqual([...FULL].sort())
+})
+
+it('checks a stopped Klipper every 10 s, and one that is starting every 2 s', async () => {
+  await load()
+  await answer('server.info', { ...READY_INFO, klippy_state: 'error' })
+  await answer('printer.info', { state_message: 'MCU error' })
+  await vi.advanceTimersByTimeAsync(9000)
+  expect(fake.calls.some((c) => c.method === 'server.info')).toBe(false)
+  await vi.advanceTimersByTimeAsync(1000)
+  await answer('server.info', { ...READY_INFO, klippy_state: 'startup' })
+  await answer('printer.info', { state_message: 'Starting' })
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(fake.calls.some((c) => c.method === 'server.info')).toBe(true)
+})
+
+it('applies host statistics with the status batch', async () => {
+  const { printer } = await loadPrinting()
+  const sets = vi.fn()
+  printer.subscribe(sets)
+  fake.handlers.get('notify_status_update')?.([{ virtual_sdcard: { progress: 0.2 } }])
+  fake.handlers.get('notify_proc_stat_update')?.([{ system_cpu_usage: { cpu: 12 }, moonraker_stats: { time: Date.now() / 1000, cpu_usage: 3 } }])
+  await frame()
+  expect(sets).toHaveBeenCalledOnce()
+  expect(printer.get().host?.cpu).toBe(12)
+  expect(printer.get().status.virtual_sdcard?.progress).toBe(0.2)
 })

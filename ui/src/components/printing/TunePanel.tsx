@@ -31,13 +31,17 @@ export function TuneDialog({ onClose }: { onClose: () => void }) {
   )
 }
 
+// Kept, so the fan list compares equal from one update to the next on printers without QIDI's fans.
+const PART_FAN_ONLY = [{ obj: 'fan', labelKey: null, p: -1 }]
+const NO_FANS: typeof PART_FAN_ONLY = []
+
 export function TunePanel() {
   const [zStep, setZStep] = useState(Z_STEPS[0])
   const [tStep, setTStep] = useState(TEMP_STEPS[0])
   const heaters = usePrinter((s) => ['extruder', 'heater_bed', 'heater_generic chamber'].filter((o) => s.objects.includes(o)))
   const fans = usePrinter((s) => {
     const qidi = QIDI_FANS.filter((f) => s.objects.includes(f.obj))
-    return qidi.length ? qidi : s.objects.includes('fan') ? [{ obj: 'fan', labelKey: null, p: -1 }] : []
+    return qidi.length ? qidi : s.objects.includes('fan') ? PART_FAN_ONLY : NO_FANS
   })
   return (
     <div className="grid gap-3">

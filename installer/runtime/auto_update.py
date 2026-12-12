@@ -35,7 +35,8 @@ from .box_enablement import (
     maybe_repair_saved_variables,
     verify_pending_saved_variable_expectations,
 )
-from . import earlier_names, messages, printer_disruption, safety, update_window
+from . import earlier_names, messages, printer_disruption, safety, update_folder, update_window
+from .bootstrap import INSTALL_NICE_ENV, restore_install_priority
 from .errors import (
     ActivePrintError,
     FirmwareDetectionError,
@@ -43,6 +44,7 @@ from .errors import (
     KlipperNotReadyError,
     PreflightTargetsError,
     PrinterStateError,
+    UpdateFolderMissingError,
 )
 from .firmware import detect_firmware, firmware_key, supported_printer
 from .fs_atomic import atomic_write_text
@@ -51,11 +53,11 @@ from .path_safety import ensure_external_path_has_no_symlink_components
 from .postflight import verify_install_postflight
 from .process_restart import ProcessRestartError, restart_entries, restart_pending
 from .manifest import ManifestValidationError, load_manifest
-from .state_file import StateValidationError, load_installed_state
+from .state_file import StateValidationError, copy_path, load_installed_state, read_state_bytes
 from .naming import (
     has_marker,ARCHIVE_NAME, BUNDLE_ROOT_NAME, CACHE_DIRECTORY, LEGACY_BUNDLE_ROOT_NAME, LEGACY_CACHE_DIRECTORIES,
                      REPOSITORY_URL)
-from .sudo import run_sudo_ignore_failure as _run_sudo_ignore_failure
+from .sudo import run_installer, run_sudo_ignore_failure as _run_sudo_ignore_failure
 
 DEFAULT_ARCHIVE_URL = f"{REPOSITORY_URL}/releases/latest/download/{ARCHIVE_NAME}"
 DEFAULT_CHECKSUM_URL = f"{DEFAULT_ARCHIVE_URL}.sha256"
@@ -64,9 +66,18 @@ DEV_ARCHIVE_NAME = "valve-oil-dev.tar.gz"
 DEFAULT_DEV_ARCHIVE_URL = f"{REPOSITORY_URL}/releases/download/prerelease/{DEV_ARCHIVE_NAME}"
 DEFAULT_DEV_CHECKSUM_URL = f"{DEFAULT_DEV_ARCHIVE_URL}.sha256"
 LOCK_HELD_ENV = "VO_INSTALLER_LOCK_HELD"
+# Set for the install that this release's update check or firmware update starts and reads the installed state after,
+# since this release reads a pointer in the state's YAML copy (state_file.POINTER_SCHEMA_VERSION). Such an install
+# started without it has a parent from before 26.12.06.1, which needs the whole state there.
+STATE_POINTER_READER_ENV = "VO_STATE_POINTER_READER"
 # Who asked for an install's QIDI firmware update, as its status-file run kind: "automatic", "update_now", or by default
 # "install" (firmware_update.py).
 KIND_ENV = "VO_FIRMWARE_UPDATE_KIND"
+# Where in its staging directory the installer an update runs writes why it stopped, when that says what the owner must
+# do first, such as updating QIDI's firmware (record_installer_failure). The update reports it in place of
+# AUTO_UPDATE_INSTALLER_FAILED.
+FAILURE_FILE_ENV = "VO_INSTALLER_FAILURE_FILE"
+FAILURE_FILE = "installer-failure.txt"
 STATE_FILE = "config/vo_auto_update_state.json"
 ENROLLMENT_FILE = ".vo_auto_update_enrolled"
 SERVICE_NAME = "vo-auto-update.service"
@@ -98,6 +109,12 @@ TIMER_FILE = str(SYSTEMD_DIR / TIMER_NAME)
 INSTALLED_BUNDLE = Path("/home/qidi") / BUNDLE_ROOT_NAME
 SERVICE_MARKER = "# vo:auto-update-service\n"
 TIMER_MARKER = "# vo:auto-update-timer\n"
+# The hourly check's 15 to 25 s of Python on the printer runs where Valve Oil's other services do, off Klipper's CPUs
+# 1 and 2 (service_priority.py). An install, board flash, or firmware update it starts gets the priority it had before
+# (bootstrap.restore_install_priority), since the board tools have timing windows.
+CHECK_NICE = 10
+CHECK_CPU_AFFINITY = "0 3"
+INSTALL_NICE = 0
 SERVICE_CONTENT = SERVICE_MARKER + f"""\
 # Valve Oil's update check: shows what is waiting, and installs it only when automatic updates are on. Installed by
 # Valve Oil.
@@ -109,9 +126,14 @@ ConditionPathExists={INSTALLED_BUNDLE}/auto-update.sh
 
 [Service]
 Type=oneshot
-User=qidi
 WorkingDirectory={INSTALLED_BUNDLE}
 UnsetEnvironment={' '.join(URL_OVERRIDE_ENVIRONMENT)}
+# The check runs at low priority off Klipper's CPUs. What it starts, an install, board reads and flashes, or QIDI's
+# firmware update, runs at nice {INSTALL_NICE} on every CPU, as before; LimitNICE lets the check get back to it.
+Nice={CHECK_NICE}
+CPUAffinity={CHECK_CPU_AFFINITY}
+LimitNICE=+{INSTALL_NICE}
+Environment={INSTALL_NICE_ENV}={INSTALL_NICE}
 ExecStart={INSTALLED_BUNDLE}/auto-update.sh --run
 """
 TIMER_CONTENT = TIMER_MARKER + """\
@@ -344,12 +366,15 @@ def run_auto_update_check(
     enrolled: bool | None = None,
     recovery_required: bool = False,
     latest: tuple[str, str | None] | AutoUpdateError | None = None,
+    act: bool = True,
     **seams,
 ) -> AutoUpdateRunResult:
     """One update check: publish what is waiting, then, on an enrolled idle printer, do it.
 
     A printer that is not enrolled is only checked: nothing is installed, reconciled, flashed, stopped, or rebooted,
-    and its checksum state records the latest release. `recovery_required` publishes and stops. `seams` reach
+    and its checksum state records the latest release. With `act` false (a check the operator asked for) an enrolled
+    printer is only checked too, publishing why the waiting work hasn't run, and its checksum state is left for its
+    next automatic run, which decides from it. `recovery_required` publishes and stops. `seams` reach
     update_check (firmware update start and board tools). `latest` is prefetch_latest_release's answer when the caller
     fetched it before taking the installer lock.
     """
@@ -360,9 +385,18 @@ def run_auto_update_check(
     if not update_check.installed(paths, enrolled=enrolled):
         reporter.line(messages.AUTO_UPDATE_NOT_INSTALLED)
         return AutoUpdateRunResult(action="not-installed")
+    try:
+        # QIDI's Offline Update empties QIDI's update folder. Putting QIDI's own files back changes nothing of Valve
+        # Oil's, so every check does it, a check that only looks and a check during a print too.
+        update_folder.restore_for_run(paths, load_manifest(paths.installer_root / "package.yaml"), reporter=reporter,
+                                      environ=dict(env))
+    except UpdateFolderMissingError as exc:
+        reporter.line(exc.message)
+        update_check.publish_failed(paths, enrolled=enrolled, message=exc.message)
+        return AutoUpdateRunResult(action="update-folder-missing")
     settings = update_window.load_settings(paths)
     in_window = settings.in_window()
-    if enrolled and not recovery_required and in_window:
+    if act and enrolled and not recovery_required and in_window:
         _complete_pending_activation(paths, reporter=reporter, urlopen=urlopen)
     channel = selected_update_channel(paths)
     try:
@@ -380,7 +414,11 @@ def run_auto_update_check(
     installed_channel = installed_release_channel(paths)
     changed = _release_changed(state, channel=channel, checksum=checksum, latest_version=latest_version,
                                installed_version=installed_version, installed_channel=installed_channel)
-    record_available_build(paths, checksum, channel)
+    # An enrolled printer's next automatic run decides from what the last check recorded (_release_changed), so a check
+    # that only looks records nothing there.
+    records = act or not enrolled
+    if records:
+        record_available_build(paths, checksum, channel)
     refused_version = state.get("refused_version") if state.get("refused_checksum") == checksum else None
     if isinstance(refused_version, str) and version_key(refused_version) is not None:
         # This archive was downloaded and found older than the installed release; discover leaves it out until the
@@ -406,6 +444,9 @@ def run_auto_update_check(
         write_state(paths, checksum, channel=channel)
         reporter.line(messages.AUTO_UPDATE_CHECKED_NOT_ENROLLED)
         return AutoUpdateRunResult(action="checked", checksum=checksum)
+    if not act:
+        reporter.line(messages.AUTO_UPDATE_CHECKED_ONLY)
+        return AutoUpdateRunResult(action="checked", checksum=checksum)
     if recovery_required:
         return AutoUpdateRunResult(action="recovery-required", checksum=checksum)
     if not in_window:
@@ -413,13 +454,16 @@ def run_auto_update_check(
         return AutoUpdateRunResult(action="skipped-outside-window", checksum=checksum)
 
     if found.release_waiting:
-        if found.printer_blockers:
+        repair = _repairs_failed_update(paths, found, urlopen=urlopen)
+        if found.printer_blockers and not repair:
             return _skipped(reporter, found, checksum)
+        restore_install_priority(env)
         update_window.hold_lights_if_off(paths, urlopen=urlopen)
         # A new build or release, or the current one installed again: drifted installation state.
         updating = changed or found.newer_release
-        reporter.line(messages.AUTO_UPDATE_AVAILABLE if updating else messages.AUTO_UPDATE_RECONCILING)
-        record = valve_oil_status.begin_run(paths, kind="automatic", step="install",
+        reporter.line(messages.AUTO_UPDATE_REPAIRING if repair else
+                      messages.AUTO_UPDATE_AVAILABLE if updating else messages.AUTO_UPDATE_RECONCILING)
+        record = valve_oil_status.begin_run(paths, kind="automatic", step=REPAIR_STEP if repair else "install",
                                             step_label=f"Installing Valve Oil {found.latest_version or ''}".strip())
         try:
             run_latest_installer(
@@ -450,6 +494,7 @@ def run_auto_update_check(
 
     if found.printer_blockers:
         return _skipped(reporter, found, checksum)
+    restore_install_priority(env)
     try:
         maybe_repair_saved_variables(paths=paths, reporter=reporter, urlopen=urlopen)
     except SavedVariablePersistenceError:
@@ -485,6 +530,30 @@ def _release_changed(state: dict[str, object], *, channel: UpdateChannel, checks
     if previous is None and channel == UpdateChannel.STABLE:
         previous = state.get("latest_checksum")
     return previous not in (None, checksum)
+
+
+# The step of an automatic run that installs a release once more over a Klipper halted after an update failed.
+REPAIR_STEP = "repair"
+
+
+def _repairs_failed_update(paths: RuntimePaths, found, *, urlopen: UrlOpenFn) -> bool:
+    """Whether this check installs the waiting release although Klipper is halted on an error.
+
+    Only once, after an update's install (an automatic one or Update now's) failed or stopped without finishing, as a
+    power cut stops it: what it left may be what halts Klipper, and an install over an existing installation repairs a
+    halted Klipper or puts every file back (runner._execute_install). A halt with any other cause, a Klipper shut down
+    or not answering, and a retry that failed too, are left to the operator."""
+    from . import valve_oil_status
+
+    if [blocker.code for blocker in found.printer_blockers] != ["klipper_not_ready"]:
+        return False
+    run = valve_oil_status.load_status(paths).run
+    if run is None or run.kind not in ("automatic", "update_now") or run.step != "install":
+        return False
+    if run.state != valve_oil_status.FAILED and not (run.state == valve_oil_status.RUNNING
+                                                     and not valve_oil_status.run_active(run)):
+        return False
+    return safety.klipper_halted(paths.moonraker_url, urlopen=urlopen)
 
 
 def _skipped(reporter, found, checksum: str) -> AutoUpdateRunResult:
@@ -645,8 +714,8 @@ def run_latest_installer(
     try:
         archive_path = stage / "bundle.tar.gz"
         extract_root = stage / "extract"
-        _download_archive(archive_url, archive_path, urlopen=urlopen)
-        _verify_archive_checksum(archive_path, expected_checksum)
+        digest = _download_archive(archive_url, archive_path, urlopen=urlopen)
+        _verify_archive_checksum(archive_path, expected_checksum, digest=digest)
         _extract_validated_archive(archive_path, extract_root)
         staged_bundle = extract_root / BUNDLE_ROOT_NAME
         if not (staged_bundle / "install.sh").is_file():
@@ -659,14 +728,16 @@ def run_latest_installer(
                                                                               installed=installed_version))
         previous_bundle = _replace_bundle(staged_bundle, paths.bundle_root, previous=stage / "previous")
         archive_path.unlink()
-        result = run(
+        result = run_installer(
             ["/bin/sh", str(paths.bundle_root / "install.sh"), "--yes", "--plain"],
+            run=run,
             cwd=str(paths.bundle_root),
             text=True,
-            env={**os.environ, **environ, LOCK_HELD_ENV: "1"},
+            env={**os.environ, **environ, LOCK_HELD_ENV: "1", STATE_POINTER_READER_ENV: "1",
+                 FAILURE_FILE_ENV: str(stage / FAILURE_FILE)},
         )
         if result.returncode != 0:
-            raise AutoUpdateError(messages.AUTO_UPDATE_INSTALLER_FAILED)
+            raise AutoUpdateError(_installer_failure(stage / FAILURE_FILE) or messages.AUTO_UPDATE_INSTALLER_FAILED)
     except BaseException:
         # Only an installer that failed before it changed the installed state gets the previous bundle back; one that
         # failed after leaves the installed release's own bundle in place for the next check.
@@ -677,10 +748,38 @@ def run_latest_installer(
         shutil.rmtree(stage, ignore_errors=True)
 
 
+def record_installer_failure(paths: RuntimePaths, environ, message: str) -> None:
+    """In an installer run an update started, leave why it stopped for that update to report (FAILURE_FILE_ENV). Only
+    into a staging directory of this printer's update cache, and never over a file or through a link."""
+    target = environ.get(FAILURE_FILE_ENV)
+    if not target:
+        return
+    path = Path(target)
+    if (path.name != FAILURE_FILE or path.parent.parent != staging_root(paths)
+            or not path.parent.name.startswith(STAGING_PREFIX)):
+        return
+    try:
+        handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            stream.write(message)
+    except OSError:
+        pass
+
+
+def _installer_failure(path: Path) -> str | None:
+    """What the installer run left at `path` (record_installer_failure), or None."""
+    try:
+        handle = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(handle, encoding="utf-8", errors="replace") as stream:
+            return stream.read(2000).strip() or None
+    except OSError:
+        return None
+
+
 def _installed_state_bytes(paths: RuntimePaths) -> bytes | None:
     try:
         manifest = load_manifest(paths.installer_root / "package.yaml")
-        return (paths.printer_data_root / manifest.state_file).read_bytes()
+        return read_state_bytes(paths.printer_data_root / manifest.state_file)
     except (ManifestValidationError, OSError):
         return None
 
@@ -749,47 +848,65 @@ def _restore_bundle(previous: Path, bundle_root: Path, *, failed: Path) -> None:
     shutil.move(str(previous), bundle_root)
 
 
-def _download_archive(archive_url: str, archive_path: Path, *, urlopen: UrlOpenFn) -> None:
+def _download_archive(archive_url: str, archive_path: Path, *, urlopen: UrlOpenFn) -> str:
+    """Write the archive and return its SHA-256, hashed as it is written."""
+    digest = hashlib.sha256()
     try:
         with urlopen(archive_url, timeout=60) as response, archive_path.open("wb") as handle:
-            shutil.copyfileobj(response, handle, 1 << 20)
+            while chunk := response.read(1 << 20):
+                digest.update(chunk)
+                handle.write(chunk)
     except (OSError, urllib.error.URLError) as exc:
         raise AutoUpdateError(messages.AUTO_UPDATE_INSTALLER_FETCH_FAILED) from exc
+    return digest.hexdigest()
 
 
-def _verify_archive_checksum(archive_path: Path, expected_checksum: str) -> None:
-    digest = hashlib.sha256()
-    with archive_path.open("rb") as handle:
-        while chunk := handle.read(1 << 20):
-            digest.update(chunk)
-    if digest.hexdigest().lower() != expected_checksum.lower():
+def _verify_archive_checksum(archive_path: Path, expected_checksum: str, *, digest: str | None = None) -> None:
+    """`digest` is the archive's SHA-256 from its download; without it the file is read."""
+    if digest is None:
+        hasher = hashlib.sha256()
+        with archive_path.open("rb") as handle:
+            while chunk := handle.read(1 << 20):
+                hasher.update(chunk)
+        digest = hasher.hexdigest()
+    if digest.lower() != expected_checksum.lower():
         raise AutoUpdateError(messages.AUTO_UPDATE_CHECKSUM_INVALID)
 
 
 def _extract_validated_archive(archive_path: Path, extract_root: Path) -> None:
+    """Unpack the archive in one pass, checking each member before it is written. A refused member stops the run,
+    which removes what was unpacked with the rest of its staging folder."""
     extract_root.mkdir(parents=True, exist_ok=True)
     try:
-        with tarfile.open(archive_path, "r:gz") as archive:
-            members = archive.getmembers()
-            _validate_archive_members(members)
-            archive.extractall(extract_root, members=members)
+        with tarfile.open(archive_path, "r|gz") as archive:
+            seen: list[tarfile.TarInfo] = []
+
+            def checked():
+                for member in archive:
+                    _validate_archive_member(member)
+                    seen.append(member)
+                    yield member
+
+            archive.extractall(extract_root, members=checked())
     except (tarfile.TarError, OSError) as exc:
         raise AutoUpdateError(messages.AUTO_UPDATE_INSTALLER_FAILED) from exc
+    _validate_archive_members(seen)
+
+
+def _validate_archive_member(member: tarfile.TarInfo) -> None:
+    path = PurePosixPath(member.name)
+    if path.is_absolute() or ".." in path.parts:
+        raise AutoUpdateError(messages.AUTO_UPDATE_INSTALLER_FAILED)
+    if not path.parts or path.parts[0] != BUNDLE_ROOT_NAME:
+        raise AutoUpdateError(messages.AUTO_UPDATE_INSTALLER_FAILED)
+    if not (member.isfile() or member.isdir()):
+        raise AutoUpdateError(messages.AUTO_UPDATE_INSTALLER_FAILED)
 
 
 def _validate_archive_members(members: list[tarfile.TarInfo]) -> None:
-    has_install_sh = False
     for member in members:
-        path = PurePosixPath(member.name)
-        if path.is_absolute() or ".." in path.parts:
-            raise AutoUpdateError(messages.AUTO_UPDATE_INSTALLER_FAILED)
-        if not path.parts or path.parts[0] != BUNDLE_ROOT_NAME:
-            raise AutoUpdateError(messages.AUTO_UPDATE_INSTALLER_FAILED)
-        if not (member.isfile() or member.isdir()):
-            raise AutoUpdateError(messages.AUTO_UPDATE_INSTALLER_FAILED)
-        if member.name == f"{BUNDLE_ROOT_NAME}/install.sh" and member.isfile():
-            has_install_sh = True
-    if not has_install_sh:
+        _validate_archive_member(member)
+    if not any(member.name == f"{BUNDLE_ROOT_NAME}/install.sh" and member.isfile() for member in members):
         raise AutoUpdateError(messages.AUTO_UPDATE_INSTALLER_FAILED)
 
 
@@ -830,11 +947,17 @@ def write_state(paths: RuntimePaths, checksum: str, *, channel: str = "release")
     path = state_path(paths)
     state = _read_state(paths)
     state.update({"latest_checksum": checksum, "latest_channel": UpdateChannel(channel).value})
-    atomic_write_text(
-        path,
-        json.dumps(state, sort_keys=True, indent=2) + "\n",
-        mode=0o644,
-    )
+    _write_state_text(path, json.dumps(state, sort_keys=True, indent=2) + "\n")
+
+
+def _write_state_text(path: Path, text: str) -> None:
+    """Write the state unless the file already holds exactly this text, as on most hourly checks."""
+    try:
+        if not path.is_symlink() and path.is_file() and path.read_bytes() == text.encode("utf-8"):
+            return
+    except OSError:
+        pass
+    atomic_write_text(path, text, mode=0o644)
 
 
 def remove_state(paths: RuntimePaths) -> None:
@@ -867,7 +990,7 @@ def installed_release(paths: RuntimePaths, manifest=None) -> str | None:
     try:
         manifest = manifest or load_manifest(paths.installer_root / "package.yaml")
         state_path_ = paths.printer_data_root / manifest.state_file
-        if not state_path_.is_file() or state_path_.is_symlink():
+        if not copy_path(state_path_).is_file() or copy_path(state_path_).is_symlink():
             return None
         return load_installed_state(state_path_).package_version
     except (ManifestValidationError, StateValidationError, OSError):
@@ -883,7 +1006,7 @@ def _installation_requires_reconciliation(paths: RuntimePaths) -> bool:
 
     detected_firmware = firmware_key(manifest, detected)
     installed_state_path = paths.printer_data_root / manifest.state_file
-    if not installed_state_path.is_file() or installed_state_path.is_symlink():
+    if not copy_path(installed_state_path).is_file() or copy_path(installed_state_path).is_symlink():
         return True
     try:
         installed_state = load_installed_state(installed_state_path)
@@ -957,7 +1080,7 @@ def _bundle_metadata(paths: RuntimePaths, version: str | None) -> dict:
 def _write_state_fields(paths: RuntimePaths, fields: dict[str, object]) -> None:
     state = _read_state(paths)
     state.update(fields)
-    atomic_write_text(state_path(paths), json.dumps(state, sort_keys=True, indent=2) + "\n", mode=0o644)
+    _write_state_text(state_path(paths), json.dumps(state, sort_keys=True, indent=2) + "\n")
 
 
 def record_available_build(paths: RuntimePaths, checksum: str, channel: str) -> None:

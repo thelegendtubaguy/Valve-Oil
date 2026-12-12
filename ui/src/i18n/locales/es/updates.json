@@ -39,21 +39,24 @@
     "open_issue": "Abrir una incidencia",
     "support_error": "No se pudo descargar el paquete de soporte: {{error}}",
     "last_checked": "Última búsqueda de actualizaciones: {{time}}",
-    "checking": "Comprobando…"
+    "checking": "Comprobando…",
+    "check_now": "Buscar ahora",
+    "checking_now": "Buscando actualizaciones…",
+    "never_checked": "Aún no se han buscado actualizaciones",
+    "check_now_failed": "La búsqueda de actualizaciones no terminó.",
+    "check_now_failed_message": "La búsqueda de actualizaciones no terminó: {{message}}",
+    "check_now_blocked": "No se pudo iniciar la búsqueda. {{reasons}}",
+    "check_now_error": "No se pudo iniciar la búsqueda: {{error}}"
   },
   "window": {
     "title": "Franja de actualización",
     "hours": "Las actualizaciones automáticas solo empiezan entre estas horas.",
     "any_hour": "Las actualizaciones automáticas pueden empezar a cualquier hora.",
     "timezone": {
-      "this_browser": "Las horas están en {{timezone}} (la zona horaria de este navegador).",
-      "utc": "Las horas están en UTC.",
-      "lookup": "Las horas están en {{timezone}} (deducida de la dirección de internet de la impresora).",
-      "operator": "Las horas están en {{timezone}} (configurada por SSH).",
-      "browser": "Las horas están en {{timezone}} (configurada desde un navegador).",
-      "other": "Las horas están en {{timezone}}."
+      "printer": "En la zona horaria de la impresora, {{timezone}}.",
+      "this_browser": "Las horas están en {{timezone}} (la zona horaria de este navegador)."
     },
-    "use_timezone": "Usar {{timezone}}",
+    "change_timezone": "Cambiar",
     "any_time": "Cualquier hora",
     "set_hours": "Elegir horas",
     "start_hour": "Hora de inicio",
@@ -99,6 +102,7 @@
     "code": {
       "run_in_progress": "Disponible cuando termine la actualización en curso.",
       "installer_busy": "Valve Oil está buscando actualizaciones o instalando. Disponible cuando termine.",
+      "check_running": "Valve Oil está buscando actualizaciones. Disponible cuando termine la búsqueda.",
       "printing": "Hay una impresión en curso o en pausa. Disponible cuando termine.",
       "heaters_on": "Hay un calentador encendido. Disponible cuando todos los calentadores estén apagados.",
       "printer_state_unknown": "Klipper no ha dicho si la impresora está inactiva. Disponible cuando esté lista.",

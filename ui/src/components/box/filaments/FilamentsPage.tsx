@@ -5,11 +5,11 @@ import { Check, Copy, Download, Pencil, Plus, RefreshCw, Search, Trash2, Triangl
 import { Card, confirm, Empty, Loading } from '../../ui'
 import { attempt, toast } from '../../toast'
 import { readText, writeText } from '../../../state/files'
-import { client, usePrinter } from '../../../state/printer'
+import { client, printer, usePrinter } from '../../../state/printer'
 import { useJobActive } from '../../../state/job'
-import { errorText, saveBlob } from '../../../lib/browser'
-import { useBox } from '../../../state/box'
-import { useDbItem, FLUIDD } from '../../../state/database'
+import { errorText, saveBlob, useMedia } from '../../../lib/browser'
+import { deriveBox, filamentLists } from '../../../state/box'
+import { useUiSetting } from '../../settings/fluidd'
 import {
   QIDI_FILAMENT_CONFIG_FILE,
   applyQidiFilamentImport,
@@ -44,14 +44,15 @@ type Editor = { draft: QidiFilamentDraft; previousKey?: string; sourceKey?: stri
 type Imported = { config: QidiFilamentConfig; items: QidiFilamentImportItem[] }
 
 export function FilamentsPage() {
-  const box = useBox()
   const printing = useJobActive()
   // The printer's nozzle limit, which QIDI's flushes and Box flows heat up to; unknown while Klipper isn't ready.
   const maxTemp = usePrinter((s) => {
     const v = Number(s.settings.extruder?.max_temp)
     return s.settings.extruder?.max_temp != null && Number.isFinite(v) ? v : null
   })
-  const [uiSettings] = useDbItem<{ general?: { instanceName?: string } }>(FLUIDD, 'uiSettings', {})
+  const [instanceName] = useUiSetting('general.instanceName')
+  // One layout at a time, the table on a wide page and the list on a narrow one.
+  const wide = useMedia('(min-width: 48rem)')
   const [config, setConfig] = useState<QidiFilamentConfig | null>(null)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -86,7 +87,7 @@ export function FilamentsPage() {
   const rows = useMemo(() => (config ? qidiFilamentRows(config) : []), [config])
   const vendors = useMemo(() => [...new Set(rows.map((r) => r.vendor))].filter(Boolean).sort((a, b) => a.localeCompare(b)), [rows])
   const q = search.trim().toLowerCase()
-  const shown = rows.filter((r) => (!vendor || r.vendor === vendor) && (!q || [r.vendor, r.name, r.type, r.id].some((v) => v.toLowerCase().includes(q))))
+  const shown = useMemo(() => rows.filter((r) => (!vendor || r.vendor === vendor) && (!q || [r.vendor, r.name, r.type, r.id].some((v) => v.toLowerCase().includes(q)))), [rows, vendor, q])
 
   const update = async (change: (c: QidiFilamentConfig) => QidiFilamentConfig) => {
     setBusy(true)
@@ -117,7 +118,10 @@ export function FilamentsPage() {
     if (await update((c) => setQidiFilament(c, draft, { previousKey, baseKey, maxTemp }))) setEditor(null)
   }
   const remove = async (row: QidiFilamentRow) => {
-    const slots = box.slots.filter((s) => s.filamentId === row.id).map((s) => s.label)
+    // Read when asked, so the page doesn't re-render with every printer update just to name the slots here.
+    const slots = deriveBox(printer.get(), filamentLists.get())
+      .slots.filter((s) => s.filamentId === row.id)
+      .map((s) => s.label)
     const ok = await confirm({
       title: t('box.filaments.remove_title'),
       body: slots.length ? t('box.filaments.remove_body_slots', { name: row.key, slots: slots.join(', ') }) : t('box.filaments.remove_body', { name: row.key }),
@@ -130,7 +134,7 @@ export function FilamentsPage() {
   const exportList = async () => {
     try {
       const text = serializeQidiFilamentConfig(await readConfig())
-      saveBlob(new Blob([text], { type: 'application/json' }), `qidi-filaments-${uiSettings.general?.instanceName || location.hostname}.json`)
+      saveBlob(new Blob([text], { type: 'application/json' }), `qidi-filaments-${instanceName || location.hostname}.json`)
     } catch {
       toast(t('box.filaments.export_failed'), 'error')
     }
@@ -236,57 +240,60 @@ export function FilamentsPage() {
           <Empty>{t('box.filaments.no_match')}</Empty>
         ) : (
           <>
-            <div className="hidden overflow-x-auto md:block">
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>{t('box.filaments.edit.vendor')}</th>
-                    <th>{t('box.filaments.edit.filament')}</th>
-                    <th>{t('box.filaments.edit.type')}</th>
-                    <th>ID</th>
-                    <th>{t('box.filaments.nozzle')}</th>
-                    <th>{t('box.filaments.edit.box_max')}</th>
-                    <th>{t('box.filaments.edit.chamber')}</th>
-                    <th>{t('box.filaments.support')}</th>
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {shown.map((r) => (
-                    <tr key={r.key}>
-                      <td className="text-ink-2">{r.vendor}</td>
-                      <td className="font-semibold">{r.name}</td>
-                      <td>
-                        <span className="chip">{r.type}</span>
-                      </td>
-                      <td className="code text-ink-2">{r.id}</td>
-                      <td className="num whitespace-nowrap">
-                        {r.nozzleMin}–{r.nozzleMax} °C
-                      </td>
-                      <td className="num whitespace-nowrap">{r.boxMax ? `${r.boxMax} °C` : <span className="text-ink-3">{t('box.filaments.no_heating')}</span>}</td>
-                      <td className="num whitespace-nowrap">{r.chamber ? `${r.chamber} °C` : <span className="text-ink-3">–</span>}</td>
-                      <td>{r.support && <Check size={15} className="text-good" aria-label={t('box.filaments.support')} />}</td>
-                      <td className="whitespace-nowrap text-right">{actions(r)}</td>
+            {wide ? (
+              <div className="overflow-x-auto">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>{t('box.filaments.edit.vendor')}</th>
+                      <th>{t('box.filaments.edit.filament')}</th>
+                      <th>{t('box.filaments.edit.type')}</th>
+                      <th>ID</th>
+                      <th>{t('box.filaments.nozzle')}</th>
+                      <th>{t('box.filaments.edit.box_max')}</th>
+                      <th>{t('box.filaments.edit.chamber')}</th>
+                      <th>{t('box.filaments.support')}</th>
+                      <th />
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5 md:hidden">
-              {shown.map((r) => (
-                <div key={r.key} className="flex items-center gap-2 rounded-xl bg-inset px-3 py-2 shadow-[inset_0_0_0_1px_var(--line)]">
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate font-semibold">
-                      {r.vendor} {r.name}
+                  </thead>
+                  <tbody>
+                    {shown.map((r) => (
+                      <tr key={r.key}>
+                        <td className="text-ink-2">{r.vendor}</td>
+                        <td className="font-semibold">{r.name}</td>
+                        <td>
+                          <span className="chip">{r.type}</span>
+                        </td>
+                        <td className="code text-ink-2">{r.id}</td>
+                        <td className="num whitespace-nowrap">
+                          {r.nozzleMin}–{r.nozzleMax} °C
+                        </td>
+                        <td className="num whitespace-nowrap">{r.boxMax ? `${r.boxMax} °C` : <span className="text-ink-3">{t('box.filaments.no_heating')}</span>}</td>
+                        <td className="num whitespace-nowrap">{r.chamber ? `${r.chamber} °C` : <span className="text-ink-3">–</span>}</td>
+                        <td>{r.support && <Check size={15} className="text-good" aria-label={t('box.filaments.support')} />}</td>
+                        <td className="whitespace-nowrap text-right">{actions(r)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
+                {shown.map((r) => (
+                  <div key={r.key} className="flex items-center gap-2 rounded-xl bg-inset px-3 py-2 shadow-[inset_0_0_0_1px_var(--line)]">
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-semibold">
+                        {r.vendor} {r.name}
+                      </div>
+                      <div className="truncate text-[12px] text-ink-3">
+                        {[r.type, r.id, `${r.nozzleMin}–${r.nozzleMax} °C`, r.boxMax ? t('box.filaments.box_temp', { temp: r.boxMax }) : t('box.filaments.no_heating'), r.support ? t('box.filaments.support') : null].filter(Boolean).join(' · ')}
+                      </div>
                     </div>
-                    <div className="truncate text-[12px] text-ink-3">
-                      {[r.type, r.id, `${r.nozzleMin}–${r.nozzleMax} °C`, r.boxMax ? t('box.filaments.box_temp', { temp: r.boxMax }) : t('box.filaments.no_heating'), r.support ? t('box.filaments.support') : null].filter(Boolean).join(' · ')}
-                    </div>
+                    {actions(r)}
                   </div>
-                  {actions(r)}
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </>
         )}
       </Card>

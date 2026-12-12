@@ -7,6 +7,7 @@ import { useConnected } from '../../state/printer'
 import { readLocal, saveLocal } from '../../lib/browser'
 import { VO_RUN_LOG_NAME, type VoProgressOrigin, type VoStatusProgress } from '../../qidi/vo-status'
 import { t, type MessageKey } from '../../i18n'
+import { usePageVisible } from '../visibility'
 
 // The System screen's log viewer, loaded when a log is opened.
 const LogViewer = lazy(() => import('../system/Logs').then((m) => ({ default: m.LogViewer })))
@@ -42,13 +43,16 @@ export function installStepText(p: VoStatusProgress) {
   return step ? t('updates.install.step_named', { n: p.index, total: p.steps.length, step }) : t('updates.install.checking')
 }
 
+// Ticks each second while the install runs and the tab is shown; coming back, the clock is right at once.
 function useNow(running: boolean) {
   const [now, setNow] = useState(() => Date.now())
+  const visible = usePageVisible()
   useEffect(() => {
-    if (!running) return
+    if (!running || !visible) return
+    setNow(Date.now())
     const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
-  }, [running])
+  }, [running, visible])
   return now
 }
 

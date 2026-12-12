@@ -14,6 +14,7 @@ UNINSTALL_REVERTED = "reverted"
 UNINSTALL_NOOP_EXPECTED = "noop_expected"
 USER_MODIFIED = "user_modified"
 SECTION_DELETED = "__VO_SECTION_DELETED__"
+OPTION_ABSENT = klipper_cfg.OPTION_ABSENT
 _SECTION_HASH = re.compile(r"[0-9a-f]{64}")
 
 
@@ -30,6 +31,14 @@ def stock_section_text(stock_root: Path, file: str, section: str, normalized_sha
     except (OSError, klipper_cfg.TargetResolutionError):
         return None
     return text if klipper_cfg.normalized_section_sha256(text) == normalized_sha256 else None
+
+
+def expects_absent(entry) -> bool:
+    """Whether a set_options patch, or its ledger entry, is for an option QIDI's config doesn't have."""
+    variants = getattr(entry, "variants", None)
+    if variants is not None:
+        return any(getattr(variant, "expected", None) == OPTION_ABSENT for variant in variants)
+    return getattr(entry, "expected", None) == OPTION_ABSENT
 
 
 def classify_install_patch(current: str, patch: PatchSpec, firmware_version: str, prior_state=None) -> PatchResult:
@@ -124,8 +133,18 @@ def classify_install_section_delete(
 
 
 
+def same_value(current: str, expected: str, option: str) -> bool:
+    """Whether a patch target holds the expected value. A section compares without its final line break: QIDI ends
+    some files on a section with none, and a section put back there by uninstall gains one when another is put back
+    after it."""
+    if current == expected:
+        return True
+    texts = option == "__section__" and SECTION_DELETED not in (current, expected)
+    return texts and current.rstrip("\r\n") == expected.rstrip("\r\n")
+
+
 def classify_uninstall_patch(current: str, entry: PatchLedgerEntry) -> PatchResult:
-    if current == entry.expected:
+    if same_value(current, entry.expected, entry.option):
         classification = UNINSTALL_NOOP_EXPECTED
     elif current == entry.desired:
         classification = UNINSTALL_REVERTED

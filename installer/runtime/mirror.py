@@ -5,7 +5,7 @@ from pathlib import Path
 
 from .errors import ManagedTreeSourceError, PathSafetyError
 from .fs_atomic import atomic_delete, atomic_write_bytes, fsync_directory
-from .models import DriftRecord, InstalledState, Manifest, RuntimePaths
+from .models import DriftRecord, InstalledState, Manifest
 from .rollback import RollbackJournal
 
 
@@ -32,31 +32,24 @@ def collect_tree_hashes(root: Path, *, relative_to: Path) -> dict[str, str]:
 
 
 def collect_source_hashes(
-    source_roots: tuple[Path, ...],
+    source_files: dict[Path, Path],
     *,
     destination_root: Path,
     relative_to: Path,
-    required_files: tuple[str, ...] = (),
 ) -> dict[str, str]:
     result: dict[str, str] = {}
-    for rel, item in managed_tree_source_files(source_roots, required_files=required_files).items():
+    for rel, item in source_files.items():
         runtime_path = destination_root / rel
         result[runtime_path.relative_to(relative_to).as_posix()] = sha256_file(item)
     return result
 
 
 
-def managed_tree_source_roots(paths: RuntimePaths, manifest: Manifest, firmware_version: str) -> tuple[Path, ...]:
-    return tuple(paths.installer_root / source for source in manifest.managed_tree_sources(firmware_version))
-
-
-
 # The common macros and the printer's own macros install into one tree, so no file may come from both.
-def managed_tree_source_files(
-    source_roots: tuple[Path, ...], *, required_files: tuple[str, ...] = ()
-) -> dict[Path, Path]:
+def managed_tree_source_files(installer_root: Path, manifest: Manifest, firmware_version: str) -> dict[Path, Path]:
+    common_root, printer_root = (installer_root / source for source in manifest.managed_tree_sources(firmware_version))
     files: dict[Path, Path] = {}
-    for source_root in source_roots:
+    for source_root in (common_root, printer_root):
         for item in validate_managed_tree_source(source_root):
             rel = item.relative_to(source_root)
             if rel in files:
@@ -64,7 +57,7 @@ def managed_tree_source_files(
                     f"Managed-tree sources both provide {rel.as_posix()}: {files[rel]} and {item}"
                 )
             files[rel] = item
-    missing_required = sorted(set(required_files) - {rel.as_posix() for rel in files})
+    missing_required = sorted(set(manifest.managed_tree.required_files) - {rel.as_posix() for rel in files})
     if missing_required:
         raise ManagedTreeSourceError(
             "Managed-tree source is missing required file(s): "
@@ -154,13 +147,11 @@ def detect_uninstall_managed_tree_drift(
 
 def mirror_tree(
     *,
-    source_roots: tuple[Path, ...],
+    source_files: dict[Path, Path],
     destination_root: Path,
     journal: RollbackJournal,
-    required_files: tuple[str, ...] = (),
 ) -> None:
     journal.track_tree(destination_root)
-    source_files = managed_tree_source_files(source_roots, required_files=required_files)
     destination_files = {
         item.relative_to(destination_root): item
         for item in sorted(destination_root.rglob("*"))

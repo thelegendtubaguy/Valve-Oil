@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
+import operator
+import random
 import shutil
 import sys
 import tempfile
@@ -340,14 +343,15 @@ class Jog:
 
 
 class Config:
-    def __init__(self, printer, directory, max_temp=None, record=None):
+    def __init__(self, printer, directory, max_temp=None, record=None, **paths):
         self.printer, self.directory, self.max_temp, self.record = printer, directory, max_temp, record
+        self.paths = paths
 
     def get_printer(self):
         return self.printer
 
     def get(self, name, default=None):
-        return {"database_dir": str(self.directory), "removed_record": self.record}.get(name) or default
+        return {"database_dir": str(self.directory), "removed_record": self.record, **self.paths}.get(name) or default
 
     def getfloat(self, name, default=None):
         return self.max_temp if name == "max_temp" else default
@@ -379,7 +383,10 @@ class BoxRfidTests(unittest.TestCase):
         self.rfid = BoxRfid(Mcu(self.reader, firmware))
         self.printer = Printer(self.rfid, self.root)
         record = str(self.root / box_rfid.REMOVED_RECORD)
-        module = box_rfid.load_config(Config(self.printer, self.database, max_temp, record))
+        (self.root / "boot_id").write_text("this boot\n")
+        module = box_rfid.load_config(Config(self.printer, self.database, max_temp, record,
+                                             skip_marker=str(self.root / box_rfid.SKIP_INIT_READ),
+                                             boot_id_path=str(self.root / "boot_id")))
         self.printer.handlers["klippy:connect"]()
         self.printer.handlers["klippy:ready"]()
         return module
@@ -523,19 +530,20 @@ class BoxRfidTests(unittest.TestCase):
 
     def test_each_slot_read_names_the_tag_qidi_accepted_for_the_slot(self):
         """Spoolman spools follow spool tags (issue 480): a new spool in a slot kept the slot's old spool, which was
-        charged for it. The tag of each slot read is named by a hash, never its UID, and only when both of QIDI's
-        confirming reads came from it; a read with no tag, or confirmed by two tags holding the same data, names none.
+        charged for it. The tag of each slot read is named by a hash, which is what logs and saved variables keep, and
+        its UID is passed as Spoolman spells it for Spoolman's own tag links (issue 679); both only when both of QIDI's
+        confirming reads came from it. A read with no tag, or confirmed by two tags holding the same data, names none.
         QIDI's own read and what it saves are unchanged."""
         first = Tag("classic", **QIDI_SPOOL)
         module = self.module(first)
         self.read_slot()
         self.assertEqual(self.rfid.saved, [("slot7", QIDI_SPOOL["block4"])])
-        ((event, slot, tag),) = self.printer.events
-        self.assertEqual((event, slot), (box_rfid.SLOT_READ_EVENT, 7))
+        ((event, slot, tag, uid),) = self.printer.events
+        self.assertEqual((event, slot, uid), (box_rfid.SLOT_READ_EVENT, 7, first.uid.hex().upper()))
         self.assertTrue(tag)
         self.assertNotIn(first.uid.hex(), tag)
         self.read_slot()
-        self.assertEqual(self.printer.events[-1], (box_rfid.SLOT_READ_EVENT, 7, tag))
+        self.assertEqual(self.printer.events[-1], (box_rfid.SLOT_READ_EVENT, 7, tag, uid))
 
         second = Tag("classic", uid=bytes.fromhex("0badcafe"), **QIDI_SPOOL)
         self.reader.tag = second
@@ -543,10 +551,14 @@ class BoxRfidTests(unittest.TestCase):
         other = self.printer.events[-1][2]
         self.assertTrue(other)
         self.assertNotEqual(other, tag)
+        self.assertEqual(self.printer.events[-1][3], "0BADCAFE")
+        self.reader.tag = Tag("ntag", ANYCUBIC)  # a 7-byte UID, without the cascade tag the reader sees
+        self.read_slot()
+        self.assertEqual(self.printer.events[-1][3], "04A1B2C3D4E5F6")
 
         self.reader.tag = None
         self.read_slot()
-        self.assertEqual(self.printer.events[-1], (box_rfid.SLOT_READ_EVENT, 7, None))
+        self.assertEqual(self.printer.events[-1], (box_rfid.SLOT_READ_EVENT, 7, None, None))
 
         reader, send, tags = module.readers["card_reader_4"], module.readers["card_reader_4"].send, [first, second]
 
@@ -556,7 +568,7 @@ class BoxRfidTests(unittest.TestCase):
         reader.send = alternate
         self.read_slot()
         self.assertEqual(self.rfid.saved[-1], ("slot7", QIDI_SPOOL["block4"]))
-        self.assertEqual(self.printer.events[-1], (box_rfid.SLOT_READ_EVENT, 7, None))
+        self.assertEqual(self.printer.events[-1], (box_rfid.SLOT_READ_EVENT, 7, None, None))
 
     def test_startup_tag_read_is_left_out_when_qidis_controller_never_becomes_ready(self):
         """Valve Oil holds INIT_RFID_READ until QIDI's Box controller is ready (issue 265; the wait itself is
@@ -568,6 +580,24 @@ class BoxRfidTests(unittest.TestCase):
         self.printer.controller.ready()
         self.printer.reactor.advance(300)
         self.assertEqual(self.printer.controller.init_reads, 0)
+
+    def test_startup_tag_read_is_left_out_only_while_an_install_runs_on_this_boot(self):
+        """QIDI's start-up read held Klipper busy for 127 s after an install's restart, and the install's Box
+        firmware step gave up waiting (issue #576). While the installer's marker holds this boot's ID the read is left
+        out and the console says so. A marker an interrupted install left before a reboot must not skip it."""
+        self.module()
+        self.printer.controller.ready()
+        marker = self.root / box_rfid.SKIP_INIT_READ
+        marker.write_text("this boot\n")
+        gcmd = Gcmd()
+        self.printer.commands["INIT_RFID_READ"](gcmd)
+        self.assertEqual(self.printer.controller.init_reads, 0)
+        self.assertTrue(any("skipped" in message for message in gcmd.messages), gcmd.messages)
+        marker.write_text("an earlier boot\n")
+        self.printer.commands["INIT_RFID_READ"](Gcmd())
+        marker.unlink()
+        self.printer.commands["INIT_RFID_READ"](Gcmd())
+        self.assertEqual(self.printer.controller.init_reads, 2)
 
     def test_report_command_saves_the_whole_tag_without_its_uid(self):
         self.module(Tag("ntag", ANYCUBIC))
@@ -694,6 +724,70 @@ class BoxRfidTests(unittest.TestCase):
         self.module(Tag("ntag", opentag3d("Bambu Lab", "PLA", "Silk", ["112233", "445566"])))
         self.assertEqual(self.qidi_read()["data"][:9], b"L" + bytes([33, 0x12]) + bytes.fromhex("112233445566"))
         self.assertEqual(self.reports(), [])
+
+
+def fips197_aes128_ecb(key, data, decrypt=False):
+    """AES-128-ECB straight from FIPS-197, multiplying in GF(2^8) bit by bit."""
+    def gmul(a, b):
+        out = 0
+        while b:
+            if b & 1:
+                out ^= a
+            a = ((a << 1) ^ (0x1B if a & 0x80 else 0)) & 0xFF
+            b >>= 1
+        return out
+    sbox, rsbox = box_rfid.AES_SBOX, box_rfid.AES_RSBOX
+    words = [list(key[i:i + 4]) for i in range(0, 16, 4)]
+    rcon = 1
+    for i in range(4, 44):
+        word = list(words[i - 1])
+        if i % 4 == 0:
+            word = [sbox[b] for b in word[1:] + word[:1]]
+            word[0] ^= rcon
+            rcon = gmul(rcon, 2)
+        words.append([a ^ b for a, b in zip(words[i - 4], word)])
+    round_keys = [sum(words[4 * r:4 * r + 4], []) for r in range(11)]
+    mix = ((2, 3, 1, 1), (1, 2, 3, 1), (1, 1, 2, 3), (3, 1, 1, 2))
+    unmix = ((14, 11, 13, 9), (9, 14, 11, 13), (13, 9, 14, 11), (11, 13, 9, 14))
+    out = b""
+    for start in range(0, len(data), 16):
+        state = [a ^ b for a, b in zip(data[start:start + 16], round_keys[10 if decrypt else 0])]
+        for r in (range(9, -1, -1) if decrypt else range(1, 11)):
+            if decrypt:
+                state = [rsbox[state[i % 4 + 4 * ((i // 4 - i % 4) % 4)]] for i in range(16)]
+                state = [a ^ b for a, b in zip(state, round_keys[r])]
+            else:
+                state = [sbox[state[i % 4 + 4 * ((i // 4 + i % 4) % 4)]] for i in range(16)]
+            if (decrypt and r) or (not decrypt and r < 10):
+                matrix = unmix if decrypt else mix
+                state = [functools.reduce(operator.xor, (gmul(state[c + k], matrix[row][k]) for k in range(4)))
+                         for c in range(0, 16, 4) for row in range(4)]
+            if not decrypt:
+                state = [a ^ b for a, b in zip(state, round_keys[r])]
+        out += bytes(state)
+    return out
+
+
+class CrealityCipherTest(unittest.TestCase):
+    def test_creality_keys_and_records_match_fips197_aes(self):
+        # Every poll of a Creality, blank, or copied MIFARE tag decrypts in Klipper's main loop, so the cipher uses
+        # multiplication tables and remembers recent answers; both must give what AES itself gives.
+        rng = random.Random(0xC0FFEE)
+        for _ in range(200):
+            key, data = rng.randbytes(16), rng.randbytes(48)
+            for decrypt in (False, True):
+                self.assertEqual(box_rfid.aes128_ecb(key, data, decrypt), fips197_aes128_ecb(key, data, decrypt))
+        for _ in range(20):
+            uid = rng.randbytes(rng.choice((4, 7)))
+            for _ in range(2):
+                self.assertEqual(box_rfid.creality_key(uid),
+                                 fips197_aes128_ecb(box_rfid.CREALITY_KEYGEN, (uid * 4)[:16])[:6])
+        self.assertEqual(box_rfid.creality_key(bytes.fromhex("c0ffee42")), CREALITY_KEY)
+        record = box_rfid.decode_creality(CREALITY_BLOCKS, box_rfid.CATALOG)
+        for _ in range(2):
+            self.assertEqual(box_rfid.decode_creality(bytearray(CREALITY_BLOCKS), box_rfid.CATALOG), record)
+        self.assertIsNone(box_rfid.decode_creality(bytes(48), box_rfid.CATALOG))
+        self.assertIsNone(box_rfid.decode_creality(bytes(48), box_rfid.CATALOG))
 
 
 if __name__ == "__main__":

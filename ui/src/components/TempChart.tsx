@@ -17,8 +17,38 @@ export function heaterObjects(objs: string[]) {
   return [...['extruder', 'heater_bed'].filter((o) => objs.includes(o)), ...generic.filter((o) => !isBoxHeater(o)), ...generic.filter(isBoxHeater)]
 }
 
+// The heaters as one string, which compares equal while they stay the same, so the chart doesn't draw again for every
+// status update.
 function useSeries(): Series[] {
-  return usePrinter((s) => heaterObjects(s.objects).slice(0, SLOTS).map((obj, i) => ({ obj, slot: i + 1, label: obj === 'extruder' ? t('app.heaters.nozzle') : obj === 'heater_bed' ? t('app.heaters.bed') : isBoxHeater(obj) ? t('app.heaters.box', { n: obj.slice(-1) }) : prettyName(obj) })))
+  const names = usePrinter((s) => heaterObjects(s.objects).slice(0, SLOTS).join('\n'))
+  return useMemo(
+    () =>
+      (names ? names.split('\n') : []).map((obj, i) => ({ obj, slot: i + 1, label: obj === 'extruder' ? t('app.heaters.nozzle') : obj === 'heater_bed' ? t('app.heaters.bed') : isBoxHeater(obj) ? t('app.heaters.box', { n: obj.slice(-1) }) : prettyName(obj) })),
+    [names],
+  )
+}
+
+/** Each heater's whole-degree temperature and target, as the legend shows them. */
+function useLive(series: Series[]): Record<string, { t?: number; target?: number }> {
+  const key = usePrinter((s) =>
+    series
+      .map((x) => {
+        const st = s.status[x.obj]
+        const temp = st?.temperature
+        const target = st?.target
+        return `${typeof temp === 'number' ? Math.round(temp) : ''}:${typeof target === 'number' ? Math.round(target) : ''}`
+      })
+      .join('|'),
+  )
+  return useMemo(() => {
+    const parts = key.split('|')
+    return Object.fromEntries(
+      series.map((x, i) => {
+        const [temp, target] = (parts[i] ?? ':').split(':')
+        return [x.obj, { t: temp === '' ? undefined : Number(temp), target: target === '' ? undefined : Number(target) }]
+      }),
+    )
+  }, [key, series])
 }
 
 /** A series' line colour, as a short stroke. */
@@ -31,7 +61,7 @@ const WINDOWS = [300, 600, 1200]
 export function TempChart({ className = '' }: { className?: string }) {
   const series = useSeries()
   const temps = usePrinter((s) => s.temps)
-  const live = usePrinter((s) => Object.fromEntries(series.map((x) => [x.obj, { t: s.status[x.obj]?.temperature as number | undefined, target: s.status[x.obj]?.target as number | undefined }])))
+  const live = useLive(series)
   const [hidden, setHidden] = useState<Set<string>>(new Set())
   const [win, setWin] = useState(600)
   const [hover, setHover] = useState<number | null>(null)
@@ -46,7 +76,7 @@ export function TempChart({ className = '' }: { className?: string }) {
     return () => ro.disconnect()
   }, [])
 
-  const shown = series.filter((x) => !hidden.has(x.obj))
+  const shown = useMemo(() => series.filter((x) => !hidden.has(x.obj)), [series, hidden])
   const n = Math.min(win, Math.max(0, ...series.map((x) => temps[x.obj]?.temperatures.length ?? 0)))
   const data = useMemo(
     () =>
@@ -100,6 +130,13 @@ export function TempChart({ className = '' }: { className?: string }) {
     }
     return d
   }
+
+  // The lines change with the samples, not with the pointer, so hovering draws only the crosshair.
+  const lines = useMemo(
+    () => shown.map((x) => ({ x, target: path(data[x.obj].targets, data[x.obj].targetsFirst, 'last'), temp: path(data[x.obj].temps, data[x.obj].first, 'mean') })),
+    // path reads the scales, which follow from these.
+    [shown, data, W, H, win, n, bottom, top, step],
+  )
 
   const onMove = (e: React.PointerEvent<SVGSVGElement>) => {
     const r = e.currentTarget.getBoundingClientRect()
@@ -161,11 +198,11 @@ export function TempChart({ className = '' }: { className?: string }) {
               {tick.text}
             </text>
           ))}
-          {shown.map((x) => (
-            <path key={`${x.obj}-t`} d={path(data[x.obj].targets, data[x.obj].targetsFirst, 'last')} fill="none" stroke={`var(--series-${x.slot})`} strokeOpacity={0.55} strokeWidth={1.25} strokeDasharray="4 4" />
+          {lines.map(({ x, target }) => (
+            <path key={`${x.obj}-t`} d={target} fill="none" stroke={`var(--series-${x.slot})`} strokeOpacity={0.55} strokeWidth={1.25} strokeDasharray="4 4" />
           ))}
-          {shown.map((x) => (
-            <path key={x.obj} d={path(data[x.obj].temps, data[x.obj].first, 'mean')} fill="none" stroke={`var(--series-${x.slot})`} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+          {lines.map(({ x, temp }) => (
+            <path key={x.obj} d={temp} fill="none" stroke={`var(--series-${x.slot})`} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
           ))}
           {hover != null && (
             <g>

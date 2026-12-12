@@ -4,7 +4,7 @@ from . import klipper_cfg
 from .ensure_lines import has_active_line
 from .errors import PreflightTargetsError
 from .manifest import source_patch_variants_for_firmware
-from .mirror import collect_source_hashes, managed_tree_source_roots, sha256_file
+from .mirror import collect_source_hashes, managed_tree_source_files, sha256_file
 from .models import (
     EnsureLineSpec,
     InstalledState,
@@ -15,7 +15,7 @@ from .models import (
     PreflightReport,
     RuntimePaths,
 )
-from .patches import SECTION_DELETED, USER_MODIFIED
+from .patches import SECTION_DELETED, USER_MODIFIED, expects_absent, same_value
 
 
 
@@ -27,10 +27,9 @@ def verify_install_postflight(
     detected_firmware: str,
 ) -> None:
     expected_files = collect_source_hashes(
-        managed_tree_source_roots(paths, manifest, detected_firmware),
+        managed_tree_source_files(paths.installer_root, manifest, detected_firmware),
         destination_root=paths.printer_data_root / manifest.managed_tree.destination,
         relative_to=paths.printer_data_root,
-        required_files=manifest.managed_tree.required_files,
     )
     missing_files = []
     for rel_path, expected_sha256 in expected_files.items():
@@ -87,9 +86,9 @@ def verify_install_postflight(
                     else:
                         raise
             else:
-                current = klipper_cfg.resolve_unique_option(
-                    text, result.section, result.option
-                ).value
+                current = klipper_cfg.option_value(
+                    text, result.section, result.option, absent_ok=expects_absent(result)
+                )
         except klipper_cfg.TargetResolutionError as exc:
             patch_target_issues.append(
                 PatchTargetIssue(
@@ -167,9 +166,9 @@ def verify_uninstall_postflight(
             if result.option == "__section__":
                 current = klipper_cfg.resolve_unique_section(text, result.section).text
             else:
-                current = klipper_cfg.resolve_unique_option(
-                    text, result.section, result.option
-                ).value
+                current = klipper_cfg.option_value(
+                    text, result.section, result.option, absent_ok=expects_absent(result)
+                )
         except klipper_cfg.TargetResolutionError as exc:
             patch_target_issues.append(
                 PatchTargetIssue(
@@ -181,7 +180,7 @@ def verify_uninstall_postflight(
                 )
             )
             continue
-        if current != result.expected:
+        if not same_value(current, result.expected, result.option):
             patch_target_issues.append(
                 PatchTargetIssue(
                     id=result.id,

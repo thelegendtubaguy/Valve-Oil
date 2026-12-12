@@ -10,12 +10,12 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable
 
-from . import boot_path, messages, printer_disruption, safety
+from . import boot_path, messages, printer_disruption, safety, zram_swap
 from .errors import ActivePrintError, InstallerError, KlipperBusyError, KlipperNotReadyError, PrinterStateError
 from .fs_atomic import atomic_delete, atomic_write_text
 from .interaction import prompt_yes
 from .models import RuntimePaths
-from .sudo import SudoError, authenticate_sudo, run_sudo, run_sudo_or_raise
+from .sudo import root_helper_active, run_as_root
 
 HOST_REBOOT_SCHEMA_VERSION = 1
 HOST_REBOOT_REASON = "rockchip_root_sync"
@@ -30,6 +30,7 @@ STATE_WAIT_SECONDS = 300
 STATE_POLL_SECONDS = 10
 # A QIDI firmware update reboots this long after it has finished.
 FIRMWARE_UPDATE_REBOOT_DELAY = "5s"
+ROOT_COMMAND_TIMEOUT_SECONDS = 30
 
 
 class HostRebootError(InstallerError):
@@ -183,14 +184,7 @@ def verify_completed_host_reboot(
     return True
 
 
-def arm_auto_update_reboot_followup(
-    paths: RuntimePaths,
-    *,
-    reporter,
-    environ: dict[str, str],
-    input_stream=None,
-    run=subprocess.run,
-) -> bool:
+def arm_auto_update_reboot_followup(paths: RuntimePaths, *, reporter, run=subprocess.run) -> bool:
     marker = read_host_reboot_marker(paths)
     if marker is None or marker.source != "auto_update_child":
         return False
@@ -198,33 +192,38 @@ def arm_auto_update_reboot_followup(
     if not script.is_file():
         reporter.line(messages.HOST_REBOOT_FOLLOWUP_FAILED)
         return False
-    try:
-        password = authenticate_sudo(
-            run=run,
-            environ=environ,
-            reporter=reporter,
-            input_stream=input_stream,
-        )
-        run_sudo_or_raise(
-            [
-                "systemd-run",
-                f"--unit={HOST_REBOOT_FOLLOWUP_UNIT}",
-                "--on-active=30s",
-                "--collect",
-                f"--uid={os.getuid()}",
-                "/bin/sh",
-                str(script),
-                "--run",
-            ],
-            messages.HOST_REBOOT_FOLLOWUP_FAILED,
-            run=run,
-            password=password,
-        )
-    except SudoError:
+    # As root, as the hourly check's unit starts it, so its bootstrap.py keeps a root helper and needs no password.
+    command = [
+        "systemd-run",
+        "--no-ask-password",
+        f"--unit={HOST_REBOOT_FOLLOWUP_UNIT}",
+        "--on-active=30s",
+        "--collect",
+        "/bin/sh",
+        str(script),
+        "--run",
+    ]
+    if not _run_as_root(command, run=run):
         reporter.line(messages.HOST_REBOOT_FOLLOWUP_FAILED)
         return False
     reporter.line(messages.HOST_REBOOT_FOLLOWUP_ARMED)
     return True
+
+
+def _run_as_root(command: list[str], *, run) -> bool:
+    """Run `command`, a systemd-run or systemctl that needs root, without a password. It goes to the root helper when
+    this run has one, and otherwise runs as this run's user, whom QIDI's polkit rule lets start units and reboot.
+    Never through sudo, whose password an operator may have changed and an unattended run can't ask for."""
+    try:
+        if root_helper_active():
+            result = run_as_root(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, timeout=ROOT_COMMAND_TIMEOUT_SECONDS)
+        else:
+            result = run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         timeout=ROOT_COMMAND_TIMEOUT_SECONDS)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0
 
 
 def recommend_reboot(paths: RuntimePaths) -> None:
@@ -250,7 +249,6 @@ def maybe_schedule_recommended_reboot(
     paths: RuntimePaths,
     *,
     reporter,
-    input_stream,
     environ: dict[str, str],
     require_klipper_idle: bool = False,
     urlopen=urllib.request.urlopen,
@@ -262,13 +260,15 @@ def maybe_schedule_recommended_reboot(
     if not _schedule_reboot(
         paths,
         reporter=reporter,
-        input_stream=input_stream,
         environ=environ,
         require_klipper_idle=require_klipper_idle,
         urlopen=urlopen,
         run=run,
     ):
-        reporter.line(messages.REBOOT_RECOMMENDED)
+        root = boot_path.root_for(paths, environ)
+        # A kernel the zram modules aren't built for never gets the zram service.
+        zram = root is None or boot_path.resolve(root, zram_swap.UNIT_FILE) is not None
+        reporter.line(messages.REBOOT_RECOMMENDED if zram else messages.REBOOT_RECOMMENDED_WITHOUT_ZRAM)
         return False
     reporter.line(messages.REBOOT_SCHEDULED)
     return True
@@ -312,13 +312,15 @@ def _printer_allows_reboot(paths: RuntimePaths, *, reporter, require_klipper_idl
 
 def _reboot_unit_command(paths: RuntimePaths, *, delay: str, require_klipper_idle: bool,
                          require_ready: bool = True) -> list[str]:
-    """The transient unit that runs complete-host-reboot, which checks the printer again before rebooting."""
+    """The transient unit that runs complete-host-reboot, which checks the printer again before rebooting. It starts as
+    root, as Valve Oil's other unattended runs do, so its bootstrap.py keeps a root helper and switches to the printer's
+    user, and the reboot and the steps before it need no password."""
     return [
         "systemd-run",
+        "--no-ask-password",
         f"--unit={HOST_REBOOT_UNIT}",
         f"--on-active={delay}",
         "--collect",
-        f"--uid={os.getuid()}",
         sys.executable,
         "-I",
         "-S",
@@ -341,7 +343,7 @@ def reboot_pending(paths: RuntimePaths) -> bool:
         return False
 
 
-def schedule_reboot_after_firmware_update(paths: RuntimePaths, *, password: str, run=subprocess.run, reporter=None,
+def schedule_reboot_after_firmware_update(paths: RuntimePaths, *, run=subprocess.run, reporter=None,
                                           environ: dict[str, str] | None = None) -> bool:
     """At the end of a QIDI firmware update, reboot for its install's host changes once the update has ended and the
     printer is idle, whether a session follows the update or not. Returns whether the reboot was scheduled."""
@@ -350,18 +352,14 @@ def schedule_reboot_after_firmware_update(paths: RuntimePaths, *, password: str,
     if reporter is not None and not boot_path.boot_files_allow_reboot(
             paths, reporter=reporter, environ=os.environ if environ is None else environ):
         return False
-    command = _reboot_unit_command(paths, delay=FIRMWARE_UPDATE_REBOOT_DELAY, require_klipper_idle=False)
-    try:
-        return run_sudo(command, run=run, password=password, timeout=30).returncode == 0
-    except (OSError, subprocess.SubprocessError):
-        return False
+    return _run_as_root(_reboot_unit_command(paths, delay=FIRMWARE_UPDATE_REBOOT_DELAY, require_klipper_idle=False),
+                        run=run)
 
 
 def _schedule_reboot(
     paths: RuntimePaths,
     *,
     reporter,
-    input_stream,
     environ: dict[str, str],
     require_klipper_idle: bool,
     urlopen,
@@ -374,21 +372,8 @@ def _schedule_reboot(
     if not _printer_allows_reboot(paths, reporter=reporter, require_klipper_idle=require_klipper_idle, urlopen=urlopen,
                                   require_ready=require_ready):
         return False
-    try:
-        password = authenticate_sudo(
-            run=run,
-            environ=environ,
-            reporter=reporter,
-            input_stream=input_stream,
-        )
-        run_sudo_or_raise(
-            _reboot_unit_command(paths, delay="5s", require_klipper_idle=require_klipper_idle,
-                                 require_ready=require_ready),
-            messages.HOST_REBOOT_SCHEDULE_FAILED,
-            run=run,
-            password=password,
-        )
-    except SudoError:
+    if not _run_as_root(_reboot_unit_command(paths, delay="5s", require_klipper_idle=require_klipper_idle,
+                                             require_ready=require_ready), run=run):
         reporter.line(messages.HOST_REBOOT_SCHEDULE_FAILED)
         return False
     return True
@@ -424,7 +409,6 @@ def maybe_schedule_host_reboot(
     if not _schedule_reboot(
         paths,
         reporter=reporter,
-        input_stream=input_stream,
         environ=environ,
         require_klipper_idle=require_klipper_idle,
         urlopen=urlopen,
@@ -466,18 +450,7 @@ def perform_scheduled_host_reboot(
     if not boot_path.boot_files_allow_reboot(paths, reporter=reporter, environ=environ):
         return False
     try:
-        password = authenticate_sudo(
-            run=run,
-            environ=environ,
-            reporter=reporter,
-            input_stream=None,
-        )
-        run_sudo_or_raise(
-            printer_disruption.reboot(paths),
-            messages.HOST_REBOOT_SCHEDULE_FAILED,
-            run=run,
-            password=password,
-        )
+        rebooted = _run_as_root(printer_disruption.reboot(paths), run=run)
     except ActivePrintError:
         # A print started after the check above; the reboot waits for a later run.
         reporter.line(messages.HOST_REBOOT_DEFERRED_ACTIVE_PRINT)
@@ -485,7 +458,6 @@ def perform_scheduled_host_reboot(
     except PrinterStateError:
         reporter.line(messages.HOST_REBOOT_DEFERRED_UNKNOWN_STATE)
         return False
-    except SudoError:
+    if not rebooted:
         reporter.line(messages.HOST_REBOOT_SCHEDULE_FAILED)
-        return False
-    return True
+    return rebooted

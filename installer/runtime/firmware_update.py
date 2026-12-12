@@ -43,8 +43,9 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import box_config, install_screen, qidi_package, safety, saved_calibration, update_screen, valve_oil_status
-from .auto_update import KIND_ENV, LOCK_HELD_ENV, TIMER_NAME, current_user
+from . import (box_config, config_carry, install_screen, messages, qidi_package, safety, saved_calibration,
+               touchscreen, update_screen, valve_oil_status)
+from .auto_update import KIND_ENV, LOCK_HELD_ENV, STATE_POINTER_READER_ENV, TIMER_NAME
 from .backup import build_install_backup_label, create_config_backup, utc_now
 from .board_firmware import NEEDS_IMAGE, UNREAD, load_board_admission, record_board_admission
 from .box_firmware import usb_path_for_serial
@@ -59,7 +60,7 @@ from .mainboard_firmware import mainboard_serial
 from .manifest import load_manifest
 from .naming import ARCHIVE_NAME, BUNDLE_ROOT_NAME, REPOSITORY_URL
 from .host_reboot import schedule_reboot_after_firmware_update
-from .sudo import PUBLIC_DEFAULT_SUDO_PASSWORD, SudoError, authenticate_sudo, run_sudo, sudo_command
+from .sudo import SudoError, authenticate_sudo, run_installer, run_sudo, second_account
 from .system_optimizations import clear_carried_system_ledger, save_carried_system_ledger
 from .valve_oil_status import Blocker
 
@@ -73,8 +74,10 @@ LOG_NAME = "update.log"
 PACKAGE_LOG_NAME = "qidi-package.log"
 PACKAGE_LOG_TAIL_LINES = 20  # shown when dpkg fails
 SCHEMA = 1
-QIDI_SERVICES = ("qidi-client.service", "klipper.service", "moonraker.service")  # stopped in this order
-TOUCHSCREEN = QIDI_SERVICES[0]
+# The touchscreen app the operator chose, QIDI's or the VO screen, stopped and started through touchscreen.py: stopping
+# it stops whichever runs, and starting it starts the chosen one.
+TOUCHSCREEN = "touchscreen"
+QIDI_SERVICES = (TOUCHSCREEN, "klipper.service", "moonraker.service")  # stopped in this order
 KLIPPER_AND_MOONRAKER = ("moonraker.service", "klipper.service")
 # At boot Moonraker and Klipper take a while before they report whether the printer is idle.
 READY_WAIT_SECONDS = 180
@@ -237,9 +240,10 @@ def _foreign(record: dict, manifest) -> tuple[str, bool] | None:
     printer = next((printer for printer in manifest.printers if printer.id == record.get("printer")), None)
     if printer is not None and printer.target_firmware.version == record.get("target_firmware"):
         return None
+    target = _qidi_version(printer, record.get("target_firmware"))
     if not record.get("soc_attempted"):
-        return f"Valve Oil {release} started for QIDI firmware {record.get('target_firmware')}", True
-    return (f"Valve Oil {release} was installing QIDI firmware {record.get('target_firmware')}, which this release "
+        return f"Valve Oil {release} started for QIDI firmware {target}", True
+    return (f"Valve Oil {release} was installing QIDI firmware {target}, which this release "
             f"doesn't update to; install Valve Oil {release} again to finish it: {release_command(release)}"), False
 
 
@@ -271,9 +275,17 @@ def _settle_foreign(paths, reporter, record: dict, reason: str, droppable: bool,
     return FirmwareUpdateResult(FAILED, message)
 
 
-def _start_units(units, *, run, password, reporter) -> None:
+def _start_units(units, *, paths, run, password, reporter) -> None:
     for unit in ("moonraker.service", "klipper.service", TOUCHSCREEN, TIMER_NAME):
-        if unit in units and run_sudo(["systemctl", "start", unit], run=run, password=password, timeout=180).returncode:
+        if unit not in units:
+            continue
+        if unit == TOUCHSCREEN:
+            try:
+                touchscreen.start(paths, sudo=lambda command: run_sudo(command, run=run, password=password, timeout=180),
+                                  root=touchscreen.system_root(os.environ))
+            except touchscreen.TouchscreenError as exc:
+                reporter.line(f"  ({exc})")
+        elif run_sudo(["systemctl", "start", unit], run=run, password=password, timeout=180).returncode:
             reporter.line(f"  (Could not start {unit}.)")
 
 
@@ -362,12 +374,12 @@ def _deliverability_blockers(paths, printer, admission) -> tuple[Blocker, ...]:
                 deliverable = False
             if not deliverable:
                 blockers.append(Blocker.of("board_not_deliverable", f"the {status.label} firmware can't be updated "
-                                           f"for QIDI firmware {printer.target_firmware.version} by this release"))
+                                           f"for QIDI firmware {printer.target_firmware.soc_version} by this release"))
     return tuple(blockers)
 
 
 # What each record of an unfinished board or installer operation asks the operator to run, as a recovery_required
-# blocker's message. installer/system/vo_status.py says the same for update now.
+# blocker's message. The status service (rust/vo-services/src/status/body.rs) says the same for update now.
 RECOVERY_STEPS = (
     (safety.MAINBOARD_RECOVERY_MARKER, "a mainboard firmware write wasn't verified; run ./mainboard-firmware.sh rescue "
                                        "first"),
@@ -386,8 +398,8 @@ RESUME_RECOVERY_MARKERS = tuple(marker for marker, _ in RECOVERY_STEPS)
 
 def resume_blocker(paths) -> Blocker | None:
     """What has to run before a recorded firmware update can be continued, saying what to run; None when nothing.
-    The CLI, Update now, and the unit all ask this before stopping anything; installer/system/vo_status.py's
-    update_now.blocked_by says the same while a firmware update is recorded."""
+    The CLI, Update now, and the unit all ask this before stopping anything; the status service's
+    update_now.blocked_by (rust/vo-services/src/status/body.rs) says the same while a firmware update is recorded."""
     root = paths.printer_data_root
     steps = [step for marker, step in RECOVERY_STEPS if marker in RESUME_RECOVERY_MARKERS and (root / marker).exists()]
     return Blocker.of("recovery_required", "; ".join(steps)) if steps else None
@@ -408,9 +420,15 @@ def recovery_blocker(paths) -> Blocker | None:
     return Blocker.of("recovery_required", "; ".join(steps)) if steps else None
 
 
+def _qidi_version(printer, key: str | None) -> str | None:
+    """QIDI's version for a firmware key, as the operator knows it; a missing key or printer stays as it is."""
+    return printer.soc_version(key) if printer is not None and key else key
+
+
 def describe_plan(plan: FirmwareUpdatePlan) -> list[str]:
     printer = plan.printer
-    lines = [f"QIDI firmware {plan.target} is available for this {printer.display_name}, which runs {plan.installed}."]
+    lines = [f"QIDI firmware {printer.soc_version(plan.target)} is available for this {printer.display_name}, which "
+             f"runs {_qidi_version(printer, plan.installed)}."]
     if not plan.download_bytes:
         download = "uses QIDI's package it already downloaded, "
     elif plan.from_drive:
@@ -419,7 +437,7 @@ def describe_plan(plan: FirmwareUpdatePlan) -> list[str]:
         download = f"downloads QIDI's package ({plan.download_bytes / 1e6:.0f} MB) from this project's mirror, "
     boards = ", ".join(plan.boards) if plan.boards else "none"
     lines.append(f"Valve Oil {download}installs it, updates the board firmware that needs it ({boards}), and installs "
-                 f"Valve Oil for firmware {plan.target}.")
+                 f"Valve Oil for firmware {printer.soc_version(plan.target)}.")
     if plan.closed_loop:
         lines.append("It updates the closed-loop X/Y motor drivers first, one at a time, if they run the firmware "
                      "QIDI's older package installed; otherwise they keep their firmware. The X and Y motors turn off, "
@@ -475,12 +493,20 @@ def start_firmware_update(*, paths, reporter, manifest, kind, environ, admission
                                                       for blocker in plan.blockers)
     if plan.blockers and not short_of_space_only:
         return _not_started(paths, reporter, plan, plan.blockers)
-    # The run can't ask for a password, so it needs what automatic updates use. -k ignores credentials sudo cached
-    # for this session, which the run won't have.
-    password = PUBLIC_DEFAULT_SUDO_PASSWORD
-    if run(sudo_command(["-k", "-v"]), input=password + "\n", text=True, stdout=subprocess.DEVNULL,
-           stderr=subprocess.DEVNULL).returncode:
-        return _not_started(paths, reporter, plan, plan.blockers + (Blocker.of("sudo_password"),))
+    # It doesn't ask for a password: it has the root helper (a run Valve Oil's services start), QIDI's default, or the
+    # password the operator typed earlier in this run.
+    try:
+        password = authenticate_sudo(run=run, environ=environ, reporter=reporter, input_stream=None)
+    except SudoError as exc:
+        # Through QIDI's second account, the error says which part of that route failed. That account's password is
+        # wrong only as QIDI's default, since this run can't ask for another.
+        account = second_account()
+        if account is not None and exc.message == messages.SUDO_SECOND_ACCOUNT_FAILED.format(account=account):
+            message = (f"sudo needs the {account} account's password, which isn't QIDI's default; run ./install.sh "
+                       "over SSH and enter it")
+        else:
+            message = None if exc.message == messages.AUTO_UPDATE_SUDO_FAILED else exc.message.rstrip(".")
+        return _not_started(paths, reporter, plan, plan.blockers + (Blocker.of("sudo_password", message),))
     if short_of_space_only:
         qidi_package.free_up_space(paths, reporter=reporter, disk_usage=disk_usage,
                                    sudo=lambda command: run_sudo(command, run=run, password=password, timeout=300))
@@ -538,13 +564,19 @@ def resume_firmware_update(*, paths, reporter, environ, manifest=None, input_str
 
         def start(units):
             password = authenticate_sudo(run=run, environ=environ, reporter=reporter, input_stream=input_stream)
-            _start_units(units, run=run, password=password, reporter=reporter)
+            _start_units(units, paths=paths, run=run, password=password, reporter=reporter)
 
         return _settle_foreign(paths, reporter, record, *foreign, start=start)
     step = next((step for step in STEPS if step not in record.get("done", ())), "finish")
-    reporter.line(f"A QIDI firmware update to {record.get('target_firmware')} is "
+    try:
+        manifest = manifest or load_manifest(paths.installer_root / "package.yaml")
+        printer = next((printer for printer in manifest.printers if printer.id == record.get("printer")), None)
+    except (OSError, ValueError):
+        printer = None  # the update's own key, then
+    target = _qidi_version(printer, record.get("target_firmware"))
+    reporter.line(f"A QIDI firmware update to {target} is "
                   + ("running" if active else "waiting to finish")
-                  + f"; it is at: {LABELS[step].format(target=record.get('target_firmware'))}.")
+                  + f"; it is at: {LABELS[step].format(target=target)}.")
     if record.get("message"):
         reporter.line("Last attempt: " + record["message"])
     blocker = None if active else resume_blocker(paths)
@@ -711,8 +743,9 @@ def _not_started(paths, reporter, plan, blockers) -> FirmwareUpdateResult:
 
 
 def _publish_waiting(paths, plan, blockers) -> None:
-    item = valve_oil_status.PendingItem(kind=valve_oil_status.FIRMWARE, version=plan.target, current=plan.installed,
-                                        blocked_by=tuple(blockers))
+    item = valve_oil_status.PendingItem(kind=valve_oil_status.FIRMWARE,
+                                        version=_qidi_version(plan.printer, plan.target),
+                                        current=_qidi_version(plan.printer, plan.installed), blocked_by=tuple(blockers))
     valve_oil_status.update_status(paths, lambda status: replace(status, pending=tuple(
         entry for entry in status.pending if entry.kind != valve_oil_status.FIRMWARE) + (item,)))
 
@@ -759,7 +792,7 @@ def unit_text(paths, bundle: Path) -> str:
             f"ConditionPathExists={record_path(paths)}\n\n"
             "[Service]\n"
             "Type=exec\n"
-            f"User={current_user()}\n"
+            # Started as root, the installer keeps a root helper and needs no password (bootstrap.py).
             f"WorkingDirectory={bundle}\n"
             f"Environment=VO_PRINTER_DATA_ROOT={paths.printer_data_root}\n"
             f"ExecStart={python} -I -S {bundle / 'installer/runtime/bootstrap.py'} firmware-update --plain\n\n"
@@ -875,8 +908,25 @@ class _Run:
 
     def systemctl(self, action: str, units, *, strict=True) -> None:
         for unit in units:
-            if self.sudo(printer_disruption.systemctl(self.paths, action, unit), timeout=180).returncode and strict:
+            if unit == TOUCHSCREEN:
+                self._touchscreen(action, strict=strict)
+            elif self.sudo(printer_disruption.systemctl(self.paths, action, unit), timeout=180).returncode and strict:
                 raise InstallerError(f"Could not {action} {unit}.")
+
+    def _touchscreen(self, action: str, *, strict: bool) -> None:
+        """Stop whichever touchscreen app runs, or start the one the operator chose."""
+        root = touchscreen.system_root(self.environ)
+        try:
+            if action == "stop":
+                touchscreen.stop(self.paths, run=self.run, sudo=lambda command: self.sudo(command, timeout=180),
+                                 root=root)
+            elif action == "start":
+                touchscreen.start(self.paths, sudo=lambda command: self.sudo(command, timeout=180), root=root)
+            else:
+                raise InstallerError(f"The touchscreen has no {action}.")
+        except touchscreen.TouchscreenError as exc:
+            if strict:
+                raise InstallerError(str(exc)) from exc
 
     def start_services(self, units) -> None:
         """Start what a stop or a failure leaves stopped, in dependency order; a unit that won't start is logged."""
@@ -954,8 +1004,8 @@ def _run_update(*, paths, reporter, environ, manifest, run, urlopen, mirror_urlo
     foreign = _foreign(record, manifest)
     if foreign is not None:
         def start(units):
-            _start_units(units, run=run, password=authenticate_sudo(run=run, environ=environ, reporter=reporter,
-                                                                     input_stream=None), reporter=reporter)
+            _start_units(units, paths=paths, run=run, password=authenticate_sudo(
+                run=run, environ=environ, reporter=reporter, input_stream=None), reporter=reporter)
 
         result = _settle_foreign(paths, reporter, record, *foreign, start=start)
         return 0 if result.state == NOT_NEEDED else 1
@@ -980,8 +1030,9 @@ def _run_update(*, paths, reporter, environ, manifest, run, urlopen, mirror_urlo
             return 1
     record["boot_attempts"] = int(record.get("boot_attempts", 0)) + 1 if boot else 0
     if record["boot_attempts"] > MAX_BOOT_ATTEMPTS:
+        label = LABELS[first].format(target=_qidi_version(printer, record.get("target_firmware")))
         message = (f"The firmware update stopped continuing at boot after {MAX_BOOT_ATTEMPTS} attempts at: "
-                   f"{LABELS[first].format(target=record.get('target_firmware'))}. Run ./install.sh to continue it.")
+                   f"{label}. Run ./install.sh to continue it.")
         record.update(state="failed", message=message, failed_step=first)
         with _record_lock(paths):
             _save(record_path(paths), record)
@@ -999,9 +1050,9 @@ def _run_update(*, paths, reporter, environ, manifest, run, urlopen, mirror_urlo
     ctx.save()
     previous_run = valve_oil_status.load_status(paths).run
     status_run = valve_oil_status.begin_run(paths, kind=record["kind"], step=first, resumed=record["attempts"] > 1,
-                                            step_label=LABELS[first].format(target=ctx.target.version),
+                                            step_label=LABELS[first].format(target=ctx.target.soc_version),
                                             firmware_update=record["id"])
-    reporter.line(f"Valve Oil firmware update to QIDI firmware {ctx.target.version}"
+    reporter.line(f"Valve Oil firmware update to QIDI firmware {ctx.target.soc_version}"
                   + (f", continuing (attempt {record['attempts']})" if record["attempts"] > 1 else "") + ".")
     step = first
     # Continuing after the printer changed: boot, or a failure's recovery, started the services again. Stop them
@@ -1012,7 +1063,7 @@ def _run_update(*, paths, reporter, environ, manifest, run, urlopen, mirror_urlo
         for step in STEPS:
             if step in record["done"]:
                 continue
-            label = LABELS[step].format(target=ctx.target.version)
+            label = LABELS[step].format(target=ctx.target.soc_version)
             # A step with nothing to do runs without being announced.
             silent = step == "closed_loop" and not _closed_loop_changes(ctx)
             if not silent:
@@ -1082,7 +1133,7 @@ def _mark_failed(paths, message: str) -> None:
 
 
 def _failure_at(ctx, step: str, message: str) -> _Failed:
-    target = ctx.target.version
+    target = ctx.target.soc_version
     if step == "closed_loop":
         return _closed_loop_failure(ctx, message)
     if step in ("soc", "update_folder"):
@@ -1137,7 +1188,7 @@ def _stranded_mainboard(ctx, detail: str, *, outcome: str | None = None) -> _Fai
         return None
     return _Failed(
         f"The mainboard still runs firmware {version or 'of an unknown version'}, which the Klipper in QIDI firmware "
-        f"{ctx.target.version} can't use, and it could not be updated ({detail}). Klipper, Moonraker, and the "
+        f"{ctx.target.soc_version} can't use, and it could not be updated ({detail}). Klipper, Moonraker, and the "
         "touchscreen were started again. Update the mainboard from the touchscreen's firmware page, then run "
         "./install.sh to finish the firmware update.", keep=True, start=QIDI_SERVICES + (TIMER_NAME,), screen=False)
 
@@ -1150,7 +1201,8 @@ def _check(ctx: _Run) -> None:
         return
     installed = detect_firmware_key_best_effort(ctx.paths.firmware_manifest_path, ctx.manifest)
     if installed != ctx.record["from_firmware"] or not ctx.target.can_update_from(installed or ""):
-        raise _NotStarted(f"the printer's firmware is now {installed}, not {ctx.record['from_firmware']}",
+        raise _NotStarted(f"the printer's firmware is now {_qidi_version(ctx.printer, installed)}, not "
+                          f"{_qidi_version(ctx.printer, ctx.record['from_firmware'])}",
                           "run_failed")
     for blocker in printer_blockers(ctx.paths, urlopen=ctx.urlopen, wait_seconds=READY_WAIT_SECONDS):
         raise _NotStarted(blocker.message, blocker.code)
@@ -1187,7 +1239,7 @@ def _stage(ctx: _Run):
         if staged is None:
             if not qidi_package.cached(ctx.paths, ctx.target):
                 # Gone since the update started, as after a lost cache: fetch and verify it again.
-                ctx.reporter.line(f"QIDI firmware {ctx.target.version}'s package is no longer in the cache.")
+                ctx.reporter.line(f"QIDI firmware {ctx.target.soc_version}'s package is no longer in the cache.")
                 qidi_package.fetch(ctx.paths, ctx.target, reporter=ctx.reporter, environ=ctx.environ,
                                    urlopen=ctx.mirror_urlopen)
             staged = qidi_package.stage(ctx.paths, ctx.target, ctx.printer, archive=archive,
@@ -1291,7 +1343,7 @@ def _record_services(ctx: _Run) -> None:
     if "services" in ctx.record:
         return
     states = {}
-    for unit in (*QIDI_SERVICES, TIMER_NAME):
+    for unit in (*QIDI_SERVICES[1:], *touchscreen.UNITS, TIMER_NAME):
         result = ctx.run(["systemctl", "show", unit, "--property=ActiveState"], capture_output=True, text=True,
                          timeout=10)
         states[unit] = (result.stdout or "").strip().partition("=")[2] or "unknown"
@@ -1443,7 +1495,9 @@ def _soc(ctx: _Run) -> None:
                 printer_data_root=ctx.paths.printer_data_root, source_directory=ctx.manifest.backup.source_directory,
                 backup_label=label))
         except (OSError, ValueError, InstallerError) as exc:
-            ctx.reporter.line(f"  (The config folder could not be backed up first: {exc})")
+            # QIDI's package deletes what isn't backed up, so it isn't installed without a backup.
+            raise InstallerError(f"the config folder could not be backed up ({getattr(exc, 'message', exc)}), so "
+                                 "QIDI's package wasn't installed") from exc
     ctx.record["soc_attempted"] = True
     ctx.save()
     ctx.show(update_screen.UPDATING)
@@ -1463,12 +1517,14 @@ def _soc(ctx: _Run) -> None:
 
 
 def _restore_calibration(ctx: _Run) -> None:
-    """Put the operator's saved calibration back into the config QIDI's package installed, before the boards step
-    (which records the saved input shaper calibration a THR flash invalidates) and the installer run read it. Done
-    after every dpkg run, since each one replaces printer.cfg again; never fails the update."""
+    """Put the operator's config changes and saved calibration back into the config QIDI's package installed, before
+    the boards step (which records the saved input shaper calibration a THR flash invalidates) and the installer run
+    read it. Done after every dpkg run, since each one replaces the config again; never fails the update. The config
+    changes come first, so the calibration restore finds the sections they bring back."""
     captured = ctx.record.get("calibration") or {}
     backup = ctx.record.get("config_backup")
     where = f" The config folder from before the update is in {backup}." if backup else ""
+    kept = _carry_config(ctx, backup)
     if captured.get("error"):
         ctx.record["calibration_result"] = {"summary": f"Not restored: {captured['error']}.{where}"}
     else:
@@ -1478,11 +1534,14 @@ def _restore_calibration(ctx: _Run) -> None:
                       if patch.file == "config/printer.cfg"}
         try:
             restored = saved_calibration.restore(ctx.paths.config_root, captured, protected=protected,
-                                                 firmware=ctx.target.version)
+                                                 firmware=ctx.target.soc_version)
             summary = restored.summary() + (where if restored.dropped else "")
         except (OSError, UnicodeDecodeError, ValueError) as exc:
             summary = f"The saved calibration could not be restored ({type(exc).__name__}: {exc}).{where}"
         ctx.record["calibration_result"] = {"summary": summary}
+    if kept:
+        summary = ctx.record["calibration_result"]["summary"]
+        ctx.record["calibration_result"]["summary"] = f"{kept} {summary}" if summary else kept
     # QIDI's postinst copies variables saved_variables.cfg lacks out of its .bak without their quotes, and Klipper
     # won't start with a value it can't read.
     try:
@@ -1498,6 +1557,22 @@ def _restore_calibration(ctx: _Run) -> None:
     if ctx.record["calibration_result"]["summary"]:
         ctx.reporter.line("  " + ctx.record["calibration_result"]["summary"])
     ctx.save()
+
+
+def _carry_config(ctx: _Run, backup: str | None) -> str:
+    """The operator's config changes from the backup taken before QIDI's package, put back (config_carry)."""
+    if not backup:
+        return ""
+    stock = ctx.paths.installer_root / ctx.printer.stock_snapshot(ctx.record["from_firmware"]) / "config"
+    try:
+        kept = config_carry.carry(config_root=ctx.paths.config_root, printer_data_root=ctx.paths.printer_data_root,
+                                  backup_zip=Path(backup), stock_root=stock, manifest=ctx.manifest,
+                                  printer=ctx.printer, firmware=ctx.target.soc_version)
+    except (OSError, ValueError) as exc:
+        return (f"Your config changes from before the update could not be put back ({getattr(exc, 'message', exc)}). "
+                f"They're in the config backup {backup}.")
+    ctx.record["config_carry"] = {"files": kept.files, "carried": kept.carried, "not_carried": kept.not_carried}
+    return kept.summary(backup)
 
 
 def _update_folder(ctx: _Run) -> None:
@@ -1592,11 +1667,11 @@ def _install(ctx: _Run) -> None:
     ctx.systemctl("start", KLIPPER_AND_MOONRAKER)
     ctx.show(update_screen.UPDATING)
     bootstrap = ctx.paths.bundle_root / "installer/runtime/bootstrap.py"
-    env = {**os.environ, **ctx.environ, LOCK_HELD_ENV: "1", KIND_ENV: ctx.record["kind"],
-           safety.FIRMWARE_UPDATE_RUN_ENV: ctx.record["id"]}
+    env = {**os.environ, **ctx.environ, LOCK_HELD_ENV: "1", STATE_POINTER_READER_ENV: "1",
+           KIND_ENV: ctx.record["kind"], safety.FIRMWARE_UPDATE_RUN_ENV: ctx.record["id"]}
     kwargs = {"stdout": ctx.log, "stderr": subprocess.STDOUT} if ctx.log is not None else {}
-    result = ctx.run([sys.executable, "-I", "-S", str(bootstrap), "install", "--yes", "--plain"],
-                     cwd=str(ctx.paths.bundle_root), env=env, text=True, **kwargs)
+    result = run_installer([sys.executable, "-I", "-S", str(bootstrap), "install", "--yes", "--plain"], run=ctx.run,
+                           cwd=str(ctx.paths.bundle_root), env=env, text=True, **kwargs)
     if result.returncode:
         raise InstallerError(f"the installer exited with {result.returncode}; see {log_path(ctx.paths)}")
 
@@ -1624,7 +1699,7 @@ _STEP_FUNCTIONS = {"check": _check, "stage": _stage, "closed_loop": _closed_loop
 
 
 def _end_succeeded(ctx: _Run, status_run) -> int:
-    notes = [f"QIDI firmware {ctx.target.version} is installed, with Valve Oil for it."]
+    notes = [f"QIDI firmware {ctx.target.soc_version} is installed, with Valve Oil for it."]
     unfinished = [entry for entry in ctx.record.get("boards", ())
                   if entry["outcome"] not in ("current", "flashed", "held")]
     for entry in unfinished:
@@ -1641,7 +1716,7 @@ def _end_succeeded(ctx: _Run, status_run) -> int:
     notes.append((ctx.record.get("calibration_result") or {}).get("summary", ""))
     # The install's host changes that need a reboot get it here, whoever follows the update: a session may have
     # ended, and an automatic update has none.
-    rebooting = schedule_reboot_after_firmware_update(ctx.paths, password=ctx.password, run=ctx.run,
+    rebooting = schedule_reboot_after_firmware_update(ctx.paths, run=ctx.run,
                                                       reporter=ctx.reporter, environ=ctx.environ)
     if rebooting:
         notes.append("The printer restarts in a few seconds, once it is idle.")

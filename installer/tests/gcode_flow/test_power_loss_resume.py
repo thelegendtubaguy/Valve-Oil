@@ -26,7 +26,7 @@ def two_parts():
     return lines
 
 
-def saved_state(file_position, cancelled):
+def saved_state(file_position, cancelled, **extra):
     """What QIDI's Moonraker saves for a power-loss resume (its components/database.py and virtual_sdcard.py, Max 4
     01.01.06.05 and 01.01.07.01, Plus 5 and Smart 5 01.01.02.01): positions, temperatures, the file position, every
     defined part and the cancelled ones, but not the part being printed. With more than 64 parts it saves neither
@@ -35,6 +35,7 @@ def saved_state(file_position, cancelled):
               "all_objects": [{"name": "PART_1"}, {"name": "PART_2"}], "exclude_objects": cancelled,
               "extruder_target": 220, "heater_bed_target": 60, "file_position": file_position,
               "absolute_coord": True, "absolute_extrude": False, "speed_factor": 1 / 60., "extrude_factor": 1.}
+    params.update(extra)
     return base64.b64encode(json.dumps({"params": params}).encode()).decode()
 
 
@@ -46,7 +47,8 @@ class PowerLossResumeTests(checks.FlowTestCase):
         part again once QIDI has put the toolhead back."""
         lines = two_parts()
         lost_at = sum(len(line) + 1 for line in lines[:5 + WALL_LINES - 20])
-        for printer_id in FIRMWARE:
+        # The Q2's QIDI virtual_sdcard resumes with the same code (01.01.03.04).
+        for printer_id in (*FIRMWARE, "q2"):
             with self.subTest(printer=printer_id):
                 printer = FlowPrinter(printer_id, box=BoxSetup())
                 (printer.root / ".cache/job.gcode").write_text("\n".join(lines), encoding="utf-8")
@@ -105,6 +107,58 @@ class PowerLossResumeTests(checks.FlowTestCase):
                 printed = [m for m in printer.toolhead.moves[part_2:] if m.extrude > 0 and m.xy_moved]
                 self.assertEqual(len(printed), 20)
                 self.assertTrue(all(120 <= m.end[0] <= 130 and 70 <= m.end[1] <= 90 for m in printed))
+
+
+    def resumed_height(self, printer_id, **extra):
+        """Resume a print of one part at Z 2.0 with Z offset 0.09 and the extras in its record, the head physically
+        where `vo_toolhead_position` says, or at the record's Z with none. Returns the moves' Z changes before X and
+        Y were homed and the physical Z of the first printed move."""
+        lines = two_parts()
+        lost_at = sum(len(line) + 1 for line in lines[:5 + 100])
+        printer = FlowPrinter(printer_id, box=BoxSetup())
+        (printer.root / ".cache/job.gcode").write_text("\n".join(lines), encoding="utf-8")
+        printer.job_lines = lines
+        printer.toolhead.moves.clear()
+        state = json.loads(base64.b64decode(saved_state(lost_at, [], **extra)))["params"]
+        state.update(homing_position=[0, 0, 0.09, 0], base_position=[0, 0, 0.09, 0])
+        printer.command("SDCARD_POWER_OFF_CONTINUES_PINT_FILE STATE=%s"
+                        % (base64.b64encode(json.dumps({"params": state}).encode()).decode(),))
+        restart = "\n".join(lines)[lost_at - 4096:].split("\n")[0]
+        printer.unknown_commands = [c for c in printer.unknown_commands if c != restart]
+        checks.assert_no_errors(self, printer)
+        moves = printer.toolhead.moves
+        try:
+            physical_start = json.loads(extra["vo_toolhead_position"])[2]
+        except (KeyError, ValueError):
+            physical_start = 2.0
+        set_at = moves[0].start[2]
+        first = next(m for m in moves if m.extrude > 0 and m.xy_moved)
+        return moves[0], physical_start + first.end[2] - set_at
+
+    def test_a_print_resumed_after_a_pause_carries_on_at_its_height(self):
+        """2026-12-11 Max 4: Klipper stopped during a runout pause, whose raise of 5 mm nothing recorded, and QIDI's
+        resume took the raised head to be at the print's height: the print carried on 5.12 mm up, in the air. With
+        the toolhead's position in the record the resume starts from it, never lowers the head before X and Y are
+        homed, and comes down to the print's height."""
+        for printer_id in (*FIRMWARE, "q2"):
+            with self.subTest(printer=printer_id):
+                lift, height = self.resumed_height(printer_id, vo_toolhead_position="[45.0,80.0,7.09,0.0]")
+                self.assertGreaterEqual(lift.end[2], lift.start[2])
+                self.assertAlmostEqual(height, 2.09, places=3)
+
+    def test_a_print_stopped_while_printing_resumes_at_its_height(self):
+        for printer_id in FIRMWARE:
+            with self.subTest(printer=printer_id):
+                _, height = self.resumed_height(printer_id, vo_toolhead_position="[45.0,80.0,2.09,0.0]")
+                self.assertAlmostEqual(height, 2.09, places=3)
+
+    def test_a_record_without_a_usable_toolhead_position_resumes_as_qidis(self):
+        for printer_id, extra in itertools.product(FIRMWARE, ({}, {"vo_toolhead_position": "[45.0,80.0,9999.0,0]"},
+                                                              {"vo_toolhead_position": "nonsense"})):
+            with self.subTest(printer=printer_id, extra=extra):
+                lift, _ = self.resumed_height(printer_id, **extra)
+                # QIDI's script: Klipper takes the head to be at the record's G-code Z and lifts 5 mm.
+                self.assertEqual((lift.start[2], lift.end[2]), (2.0, 7.0))
 
 
 if __name__ == "__main__":

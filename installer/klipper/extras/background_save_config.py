@@ -21,6 +21,18 @@
 # empty, as after input shaper calibration from the screen (M901). SAVE_CONFIG
 # and SAVE_CONFIG_QD here flush printer.cfg and its folder after QIDI's handler
 # has written them, before Klipper restarts.
+#
+# SAVE_CONFIG RESTART=0, from Kalico (KalicoCrew/kalico#191), saves as
+# SAVE_CONFIG_QD does and doesn't restart Klipper. Values Klipper reads only
+# when it starts, such as PID values and the probe's z_offset, take effect at
+# the next restart, and the console says so.
+#
+# QIDI's own SAVE_CONFIG_QD, which QIDI's calibration macros and the
+# touchscreen's mesh run, still parses the include tree twice and runs `sync`.
+# Here it runs in a thread with its checks, file, errors, and `sync` as they
+# are, while the command waits with reactor pauses; G-code commands wait for
+# it as for any command, and timers and heater checks keep running. Klipper's
+# idle garbage collection waits for the save to end.
 
 import logging
 import os
@@ -57,15 +69,40 @@ class BackgroundSaveConfig:
             setattr(self.pending_owner, name,
                     self._track_changes(getattr(self.pending_owner, name)))
         self._refresh_pending()
-        for name in ("SAVE_CONFIG", "SAVE_CONFIG_QD"):
+        handlers = {}
+        for name in ("SAVE_CONFIG_QD", "SAVE_CONFIG"):
             original = self.gcode.register_command(name, None)
             if original is not None:
+                handlers[name] = handler = self._waiting(
+                    name, original, self._stock_save_qd(name, original))
+                if name == "SAVE_CONFIG":
+                    handler = self._restart_choice(
+                        handler, handlers.get("SAVE_CONFIG_QD"))
                 self.gcode.register_command(
-                    name, self._waiting(name, original),
+                    name, handler,
                     desc="Overwrite config file (waits for a background save)")
         self.gcode.register_command(
             "VO_SAVE_CONFIG_QD", self.cmd_VO_SAVE_CONFIG_QD,
             desc="Save pending SAVE_CONFIG values without blocking Klipper")
+
+    def _restart_choice(self, save, save_without_restart):
+        """SAVE_CONFIG, which with RESTART=0 saves as SAVE_CONFIG_QD does."""
+        def handler(gcmd):
+            if gcmd.get_int("RESTART", 1, minval=0, maxval=1):
+                return save(gcmd)
+            if save_without_restart is None:
+                raise gcmd.error("SAVE_CONFIG RESTART=0 needs SAVE_CONFIG_QD,"
+                                 " which this Klipper doesn't have")
+            if not self.pending_owner.save_config_pending:
+                gcmd.respond_info("Nothing to save.")
+                return None
+            result = save_without_restart(gcmd)
+            gcmd.respond_info(
+                "Saved without restarting. Values Klipper reads only when it"
+                " starts, such as PID values and the probe's z_offset, take"
+                " effect at the next restart.")
+            return result
+        return handler
 
     def _track_changes(self, original):
         def change(*args, **kwargs):
@@ -120,14 +157,57 @@ class BackgroundSaveConfig:
             self.saved_values, self.saved_autosave = saved
         self._refresh_pending()
 
-    def _waiting(self, name, original):
+    def _stock_save_qd(self, name, handler):
+        """Whether handler is Klipper's own SAVE_CONFIG_QD, which reads the
+        config and writes files only, and so can run in a thread. It is the
+        configfile's cmd_SAVE_CONFIG_QD (on PrinterConfig in QIDI's Klipper,
+        on ConfigAutoSave in Valve Oil's), as register_command keeps it.
+        Another module's wrapper stays on the main loop."""
+        if name != "SAVE_CONFIG_QD":
+            return False
+        registered = _registered_handler(handler)
+        for owner in (self.pconfig, getattr(self.pconfig, "autosave", None)):
+            stock = getattr(owner, "cmd_SAVE_CONFIG_QD", None)
+            # A bound method is made anew on each lookup; equal ones share
+            # the function and the object.
+            if stock is not None and registered == stock:
+                return True
+        return False
+
+    def _off_main_loop(self, original, gcmd):
+        """Run original(gcmd) in the save thread and wait for it with
+        reactor pauses; its result, or its error raised here."""
+        global _save_thread
+        outcome = {}
+
+        def save():
+            try:
+                outcome["result"] = original(gcmd)
+            except Exception as e:
+                outcome["error"] = e
+        _save_thread = threading.Thread(target=save,
+                                        name="vo-save-config-qd")
+        resume_gc = _hold_idle_gc(self.reactor)
+        try:
+            _save_thread.start()
+            self._wait_for_save()
+        finally:
+            resume_gc()
+        if "error" in outcome:
+            raise outcome["error"]
+        return outcome.get("result")
+
+    def _waiting(self, name, original, in_thread=False):
         def handler(gcmd):
             self._wait_for_save()
             serial = self._next_save()
             cfgname = self.printer.get_start_args()["config_file"]
             before = _file_id(cfgname)
             try:
-                result = original(gcmd)
+                if in_thread:
+                    result = self._off_main_loop(original, gcmd)
+                else:
+                    result = original(gcmd)
             except Exception:
                 # A save refused before it wrote anything, such as for an
                 # option that conflicts with an included file, leaves
@@ -293,6 +373,53 @@ class _config_api:
 class _Wrapped:
     def __init__(self, fileconfig):
         self.fileconfig = fileconfig
+
+
+def _hold_idle_gc(reactor):
+    """Keep Klipper's idle garbage collection from running until the
+    returned function is called. Klipper collects when its main loop is idle
+    and enough objects were made; while QIDI's save makes them in the save
+    thread, the waiting command leaves the loop idle, and a full collection
+    then holds it, as on the Plus 5, for 0.3 s. Held, the collection waits
+    for the end of the save, as it did when the save held the main loop.
+    QIDI's Klipper reads reactor._check_gc; Valve Oil's runs it from the
+    reactor's idle notifier."""
+    if hasattr(reactor, "_check_gc"):
+        checking = reactor._check_gc
+        reactor._check_gc = False
+        def resume():
+            reactor._check_gc = checking
+        return resume
+    notifier = getattr(reactor, "_idle_callback", None)
+    if notifier is not None and hasattr(reactor, "set_idle_notifier"):
+        reactor.set_idle_notifier(lambda eventtime, start_busy_time: False)
+        def resume():
+            reactor.set_idle_notifier(notifier)
+        return resume
+    return lambda: None
+
+
+def _registered_handler(handler):
+    """The handler given to Klipper's register_command. Both Klippers keep a
+    command such as SAVE_CONFIG_QD, which isn't a letter and a number, in a
+    lambda that parses its parameters first:
+        origfunc = func
+        func = lambda params: origfunc(self._get_extended_params(params))
+    so the handler is read from that lambda's closure. Anything else is
+    returned as it is."""
+    code = getattr(handler, "__code__", None)
+    closure = getattr(handler, "__closure__", None)
+    if (code is None or not closure
+            or not getattr(handler, "__qualname__", "").startswith(
+                "GCodeDispatch.register_command.")):
+        return handler
+    cells = dict(zip(code.co_freevars, closure))
+    if "origfunc" not in cells:
+        return handler
+    try:
+        return cells["origfunc"].cell_contents
+    except ValueError:
+        return handler
 
 
 def _normal(value):

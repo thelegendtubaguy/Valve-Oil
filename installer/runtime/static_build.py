@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
 
+from . import file_digest
 from .errors import InstallerError
 
 
@@ -80,7 +81,7 @@ class StaticBuild:
             return OUTDATED
         for relative, expected in hashes.items():
             target = destination / relative
-            if target.is_symlink() or not target.is_file() or hashlib.sha256(target.read_bytes()).hexdigest() != expected:
+            if target.is_symlink() or not target.is_file() or file_digest.sha256_file(target) != expected:
                 return OUTDATED
         return CURRENT
 
@@ -124,7 +125,7 @@ FLUIDD = StaticBuild(
     destination="/home/qidi/vo-fluidd",
     marker=".vo-fluidd",
 )
-# Valve Oil UI, built from ui/ when the release bundle is built, and served beside Fluidd under /valve-oil/.
+# Valve Oil UI, built from ui/ when the release bundle is built, and served at the site's root and under /valve-oil/.
 VALVE_OIL_UI = StaticBuild(
     operation="valve_oil_ui",
     name="Valve Oil UI",

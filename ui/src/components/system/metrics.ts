@@ -1,5 +1,6 @@
 import { createStore, useStore } from '../../lib/store'
 import { printer, type HostStats, type Status } from '../../state/printer'
+import { onPageShown, pageHidden } from '../visibility'
 import { createBuffer, klipperChartValues, mcuChartValues, pushSample, round2, type SeriesBuffer } from './chart-data'
 
 // Rolling buffers behind the System screen's charts, sampled once a second from the printer state whether or not the
@@ -53,7 +54,11 @@ function sample() {
       pushSample((buffers.mcus[name] ??= createBuffer()), now, v, SYSTEM_RETENTION)
     }
   } else lastCpu = null
-  rev.set((r) => r + 1)
+  // Charts aren't redrawn while the page is hidden; they catch up when it's shown.
+  if (!pageHidden()) rev.set((r) => r + 1)
 }
 
-if (typeof window !== 'undefined') setInterval(sample, 1000)
+if (typeof window !== 'undefined') {
+  setInterval(sample, 1000)
+  onPageShown(() => rev.set((r) => r + 1))
+}

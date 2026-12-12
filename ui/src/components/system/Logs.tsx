@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Download, FileText, LifeBuoy, RefreshCw, ScrollText, Search } from 'lucide-react'
 import { CancelButton, Card, Dialog, Empty, Loading, Spinner, Toggle } from '../ui'
 import { attempt, toast } from '../toast'
@@ -8,7 +8,8 @@ import { href } from '../../lib/router'
 import { errorText } from '../../lib/browser'
 import { fmtAgo } from '../../lib/format'
 import { fmtSize, LogButtons, useLogFiles, type LogFile } from './bits'
-import { tailText, type LogTail } from './log-tail'
+import { hasMore, readEarlier, readNew, readTail, shownBytes, type LogTail } from './log-tail'
+import { onPageShown, pageHidden, useDebounced } from '../visibility'
 import { locale, t } from '../../i18n'
 import { tr } from '../../i18n/rich'
 
@@ -97,9 +98,13 @@ export function Logs() {
 const rank = (name: string) => (/\.log$/.test(name) ? 0 : 1)
 
 const CHUNK = 256 * 1024
+/** Lines per block of the view; a block off screen is skipped by the browser, and one that didn't change isn't redrawn. */
+const BLOCK = 200
+const FOLLOW_MS = 3000
+
+type Row = { n: number; text: string }
 
 export function LogViewer({ file, onClose }: { file: LogFile; onClose: () => void }) {
-  const [bytes, setBytes] = useState(CHUNK)
   const [tail, setTail] = useState<LogTail | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -108,38 +113,82 @@ export function LogViewer({ file, onClose }: { file: LogFile; onClose: () => voi
   const [follow, setFollow] = useState(false)
   const pre = useRef<HTMLDivElement>(null)
   const atBottom = useRef(true)
+  const url = client.fileUrl('logs', file.filename)
+  // Bytes from the end Show more asks for; following reads only what was written since.
+  const want = useRef(CHUNK)
+  const current = useRef<LogTail | null>(null)
+  const busy = useRef(false)
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    return () => void (alive.current = false)
+  }, [])
 
-  const load = useCallback(async () => {
+  // One read at a time: a poll that comes while one runs is skipped.
+  const run = useCallback(async (read: (tail: LogTail | null) => Promise<LogTail>) => {
+    if (busy.current) return
+    busy.current = true
     setLoading(true)
     try {
-      setTail(await fetchTail(client.fileUrl('logs', file.filename), file.size, bytes))
-      setError(null)
+      const next = await read(current.current)
+      if (alive.current) {
+        current.current = next
+        setTail(next)
+        setError(null)
+      }
     } catch (e) {
-      setError(errorText(e))
+      if (alive.current) setError(errorText(e))
     }
-    setLoading(false)
-  }, [file.filename, bytes])
+    busy.current = false
+    if (alive.current) setLoading(false)
+  }, [])
+  const refresh = useCallback(() => run((t) => (t ? readNew(url, t, want.current) : readTail(url, file.size, want.current))), [run, url, file.size])
   useEffect(() => {
-    load()
-  }, [load])
+    current.current = null
+    want.current = CHUNK
+    void refresh()
+  }, [refresh])
+  // Following stops while the page is hidden and catches up when it's shown again.
   useEffect(() => {
     if (!follow) return
-    const timer = setInterval(load, 3000)
-    return () => clearInterval(timer)
-  }, [follow, load])
+    const tick = () => {
+      if (!pageHidden()) void refresh()
+    }
+    const timer = setInterval(tick, FOLLOW_MS)
+    const stop = onPageShown(tick)
+    return () => {
+      clearInterval(timer)
+      stop()
+    }
+  }, [follow, refresh])
+  const more = () => {
+    want.current = Math.max(want.current, tail ? shownBytes(tail) : 0) * 4
+    void run((t) => (t ? readEarlier(url, t, want.current) : readTail(url, file.size, want.current)))
+  }
+
+  const q = useDebounced(query.trim().toLowerCase())
+  const { blocks, matches } = useMemo(() => {
+    const blocks: { id: number; rows: Row[] }[] = []
+    let matches = 0
+    if (!tail) return { blocks, matches }
+    const add = (n: number, text: string) => {
+      const hit = !!q && text.toLowerCase().includes(q)
+      if (hit) matches++
+      if (q && onlyMatches && !hit) return
+      const id = Math.floor(n / BLOCK)
+      const last = blocks[blocks.length - 1]
+      if (last?.id === id) last.rows.push({ n, text })
+      else blocks.push({ id, rows: [{ n, text }] })
+    }
+    tail.lines.forEach((text, i) => add(tail.base + i, text))
+    if (tail.partial) add(tail.base + tail.lines.length, tail.partial)
+    return { blocks, matches }
+  }, [tail, q, onlyMatches])
   // Stay at the end as the log grows, unless the reader has scrolled up.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = pre.current
     if (el && atBottom.current) el.scrollTop = el.scrollHeight
-  }, [tail, query, onlyMatches])
-
-  const q = query.trim().toLowerCase()
-  const lines = useMemo(() => {
-    const all = tail?.lines ?? []
-    const numbered = all.map((text, i) => ({ n: i, text }))
-    return q && onlyMatches ? numbered.filter((l) => l.text.toLowerCase().includes(q)) : numbered
-  }, [tail, q, onlyMatches])
-  const matches = q ? (onlyMatches ? lines.length : lines.filter((l) => l.text.toLowerCase().includes(q)).length) : 0
+  }, [blocks])
 
   return (
     <Dialog
@@ -155,14 +204,14 @@ export function LogViewer({ file, onClose }: { file: LogFile; onClose: () => voi
       footer={
         <>
           <span className="mr-auto text-[12.5px] text-ink-3">
-            {tail ? (tail.truncated ? t('system.logs.showing_last', { shown: fmtSize(tail.shown), total: fmtSize(tail.total) }) : t('system.logs.all_shown', { total: fmtSize(tail.total) })) : ''}
+            {tail ? (tail.first > 0 ? t('system.logs.showing_last', { shown: fmtSize(shownBytes(tail)), total: fmtSize(tail.total) }) : t('system.logs.all_shown', { total: fmtSize(tail.total) })) : ''}
           </span>
-          {tail?.truncated && (
-            <button className="btn btn-sm" disabled={loading} onClick={() => setBytes((b) => b * 4)}>
+          {tail && hasMore(tail) && (
+            <button className="btn btn-sm" disabled={loading} onClick={more}>
               {t('system.logs.show_more')}
             </button>
           )}
-          <a className="btn btn-sm" href={client.fileUrl('logs', file.filename)} download={file.filename}>
+          <a className="btn btn-sm" href={url} download={file.filename}>
             <Download size={14} /> {t('system.logs.download')}
           </a>
         </>
@@ -183,7 +232,7 @@ export function LogViewer({ file, onClose }: { file: LogFile; onClose: () => voi
           <label className="flex items-center gap-2 text-[13px] text-ink-2" title={t('system.logs.follow_hint')}>
             <Toggle checked={follow} onChange={setFollow} label={t('system.logs.follow')} /> {t('system.logs.follow')}
           </label>
-          <button className="btn btn-sm" onClick={load} disabled={loading}>
+          <button className="btn btn-sm" onClick={refresh} disabled={loading}>
             <RefreshCw size={14} className={loading ? 'spin' : ''} /> {t('system.refresh')}
           </button>
         </div>
@@ -200,20 +249,34 @@ export function LogViewer({ file, onClose }: { file: LogFile; onClose: () => voi
             <div className="text-bad">{error}</div>
           ) : !tail ? (
             <Spinner size={18} />
-          ) : lines.length === 0 ? (
+          ) : blocks.length === 0 ? (
             <div className="text-ink-3">{q ? t('system.logs.no_match') : t('system.logs.empty')}</div>
           ) : (
-            lines.map((l) => (
-              <div key={l.n} className={`break-all whitespace-pre-wrap ${/^(!!|Traceback|.*\bERROR\b|.*\bError\b:)/.test(l.text) ? 'text-bad' : ''}`}>
-                {q ? highlight(l.text, q) : l.text || ' '}
-              </div>
-            ))
+            blocks.map((b) => <LogBlock key={b.id} rows={b.rows} q={q} />)
           )}
         </div>
       </div>
     </Dialog>
   )
 }
+
+const ERROR_LINE = /^(!!|Traceback|.*\bERROR\b|.*\bError\b:)/
+
+/** A block of lines, redrawn only when its lines or the search change; the browser skips laying it out off screen. */
+const LogBlock = memo(
+  function LogBlock({ rows, q }: { rows: Row[]; q: string }) {
+    return (
+      <div style={{ contentVisibility: 'auto', containIntrinsicBlockSize: `auto ${rows.length * 19}px` }}>
+        {rows.map((l) => (
+          <div key={l.n} className={`break-all whitespace-pre-wrap ${ERROR_LINE.test(l.text) ? 'text-bad' : ''}`}>
+            {q ? highlight(l.text, q) : l.text || ' '}
+          </div>
+        ))}
+      </div>
+    )
+  },
+  (a, b) => a.q === b.q && a.rows.length === b.rows.length && a.rows.every((r, i) => r.n === b.rows[i].n && r.text === b.rows[i].text),
+)
 
 function highlight(text: string, q: string) {
   const lower = text.toLowerCase()
@@ -225,20 +288,6 @@ function highlight(text: string, q: string) {
   }
   out.push(text.slice(i))
   return out
-}
-
-/**
- * The last `bytes` of a log through an HTTP range request, so a 50 MB klippy.log isn't downloaded to read its end. The
- * size comes from the listing: logs only grow until they're rolled over, which a 416 answer catches.
- */
-async function fetchTail(url: string, size: number, bytes: number): Promise<LogTail> {
-  const start = Math.max(0, size - bytes)
-  let res = await fetch(url, start > 0 ? { headers: { Range: `bytes=${start}-` }, cache: 'no-store' } : { cache: 'no-store' })
-  if (res.status === 416) res = await fetch(url, { cache: 'no-store' })
-  if (!res.ok) throw new Error(t('system.logs.read_failed', { status: res.status }))
-  const text = await res.text()
-  const from = res.status === 206 ? start : 0
-  return tailText(text, from, Math.max(size, from + text.length))
 }
 
 function RolloverDialog({ open, onClose, onDone }: { open: boolean; onClose: () => void; onDone: () => void }) {

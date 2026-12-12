@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
 import { Activity, ChevronRight } from 'lucide-react'
 import { href } from '../lib/router'
-import { client, useConnected, useFilesRev, usePrinter } from '../state/printer'
+import { usePrinter } from '../state/printer'
+import { useGcodesDisk } from '../state/files'
 import { fmtDuration, prettyName } from '../lib/format'
 import { usePopup } from '../lib/browser'
 import { KV } from './ui'
@@ -21,6 +21,17 @@ const LIMITS = { klipper: [0.7, 0.9], cpu: [0.75, 0.92], mem: [0.8, 0.92], mcu: 
 type Level = 'ok' | 'warn' | 'bad'
 const level = (v: number, [warn, bad]: readonly [number, number]): Level => (v >= bad ? 'bad' : v >= warn ? 'warn' : 'ok')
 
+// The MCUs and the sensors the popup lists, worked out once per Klipper object list rather than on every update.
+const mcuCache = new WeakMap<string[], string[]>()
+const sensorCache = new WeakMap<string[], string[]>()
+function cached(cache: WeakMap<string[], string[]>, objects: string[], keep: (o: string) => boolean) {
+  let list = cache.get(objects)
+  if (!list) cache.set(objects, (list = objects.filter(keep)))
+  return list
+}
+const mcuObjects = (objects: string[]) => cached(mcuCache, objects, (o) => o === 'mcu' || o.startsWith('mcu '))
+const sensorObjects = (objects: string[]) => cached(sensorCache, objects, (o) => o.startsWith('temperature_sensor ') && !/chamber|heater_temp/i.test(o))
+
 /** The worst of the health readings, for the top bar's health button. */
 function useHealthLevel(): Level {
   const disk = useDisk()
@@ -31,7 +42,7 @@ function useHealthLevel(): Level {
     if (h?.timers != null && h.timers > LIMITS.timers) levels.push('warn')
     if (s.host?.cpu != null) levels.push(level(s.host.cpu / 100, LIMITS.cpu))
     if (s.host?.memory) levels.push(level(1 - s.host.memory.available / s.host.memory.total, LIMITS.mem))
-    for (const o of s.objects) if (o === 'mcu' || o.startsWith('mcu ')) {
+    for (const o of mcuObjects(s.objects)) {
       const awake = s.status[o]?.last_stats?.mcu_awake as number | undefined
       if (awake != null) levels.push(level(awake, LIMITS.mcu))
     }
@@ -68,17 +79,16 @@ export function HealthButton() {
 function Health() {
   const health = usePrinter((s) => s.status.vo_klipper_health as { main_thread_load?: number | null; timers?: number } | undefined)
   const host = usePrinter((s) => s.host)
-  const mcus = usePrinter((s) =>
-    s.objects
-      .filter((o) => o === 'mcu' || o.startsWith('mcu '))
-      .map((o) => ({ name: mcuName(o), awake: s.status[o]?.last_stats?.mcu_awake as number | undefined }))
-      .filter((m) => m.awake != null),
-  )
-  const sensors = usePrinter((s) =>
-    s.objects
-      .filter((o) => o.startsWith('temperature_sensor ') && !/chamber|heater_temp/i.test(o))
-      .map((o) => ({ name: prettyName(o), t: s.status[o]?.temperature as number | undefined })),
-  )
+  // Flat lists of names and readings, which compare equal while nothing changes, so the popup doesn't re-render then.
+  const mcuLoads = usePrinter((s) => mcuObjects(s.objects).flatMap((o) => {
+    const awake = s.status[o]?.last_stats?.mcu_awake as number | undefined
+    return awake != null ? [o, awake] : []
+  }))
+  const sensorTemps = usePrinter((s) => sensorObjects(s.objects).flatMap((o) => [o, (s.status[o]?.temperature as number | undefined) ?? null]))
+  const mcus: { name: string; awake: number }[] = []
+  for (let i = 0; i < mcuLoads.length; i += 2) mcus.push({ name: mcuName(mcuLoads[i] as string), awake: mcuLoads[i + 1] as number })
+  const sensors: { name: string; t: number | undefined }[] = []
+  for (let i = 0; i < sensorTemps.length; i += 2) sensors.push({ name: prettyName(sensorTemps[i] as string), t: (sensorTemps[i + 1] as number | null) ?? undefined })
   const disk = useDisk()
   const mem = host?.memory ? 1 - host.memory.available / host.memory.total : null
   return (
@@ -133,16 +143,5 @@ function LevelBar({ v, limits: [warn, bad] }: { v: number; limits: readonly [num
   )
 }
 
-function useDisk(): Disk | null {
-  const [disk, setDisk] = useState<Disk | null>(null)
-  const rev = useFilesRev()
-  const ready = useConnected()
-  useEffect(() => {
-    if (!ready) return
-    client
-      .call<{ disk_usage?: Disk }>('server.files.get_directory', { path: 'gcodes', extended: false })
-      .then((r) => setDisk(r.disk_usage ?? null))
-      .catch(() => setDisk(null))
-  }, [rev, ready])
-  return disk
-}
+// One read shared by the top bar and its popup, kept current after changes in gcodes at most every 30 s.
+const useDisk = (): Disk | null => useGcodesDisk()

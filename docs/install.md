@@ -10,20 +10,20 @@ SSH into your printer as `qidi@<your printer's ip>` and run:
 /bin/bash -c "$(curl -fsSL https://github.com/thelegendtubaguy/valve-oil/releases/latest/download/install-latest.sh)"
 ```
 
-Running it with `sudo` works the same. The installer runs as `qidi` and asks for `sudo` itself when it needs it. The same goes for `restore.sh`, `auto-update.sh`, and `box-firmware.sh`.
+Running it with `sudo` works the same, and the installer doesn't ask for the password again. Without `sudo`, it runs as `qidi` and asks for the [`qidi` password](#the-qidi-password) when a step needs `sudo` and the password isn't QIDI's default. The same goes for `restore.sh`, `auto-update.sh`, and `box-firmware.sh`. On the Q2, start it as `qidi` without `sudo`, which refuses `qidi` there, and the installer reaches root through QIDI's `mks` account. See [The `qidi` password](#the-qidi-password).
 
 Before writing anything, the installer checks the printer, its firmware (see [Supported printers](../README.md#supported-printers)), its state, and free space, and backs up your configuration. It needs Python 3.9, which every supported printer has. On a [community-supported printer](community-printers.md), it tells you that releases may ship without being tested on it.
 
 A new install needs a printer that works on QIDI's firmware as it is. If Klipper isn't ready, for example stopped with a config error, the installer shows Klipper's error and installs nothing. Fix the error first. See [Klipper is stopped with an error](troubleshooting.md#the-installer-stopped).
 
-The installer then reads the bootloader and firmware of the toolhead board (THR), the mainboard, and each USB QIDI Box, without changing them. Klipper and the touchscreen stop for under a minute while it does. An update reads only the boards that aren't on Valve Oil's firmware yet. A new install on a board this release doesn't support is refused. See [Boards Valve Oil doesn't support yet](#boards-valve-oil-doesnt-support-yet).
+The installer then reads the bootloader and firmware of the toolhead board (THR), the mainboard, and each USB QIDI Box, without changing them. Klipper and the touchscreen stop for under a minute while it does. An update reads only the boards that aren't on Valve Oil's firmware yet. A new install on a board this release doesn't support is refused. See [Boards Valve Oil doesn't support yet](#boards-valve-oil-doesnt-support-yet). On the Q2 it reads the THR and the USB Boxes, and leaves the Q2's mainboard on QIDI's firmware.
 
-On an older QIDI firmware this release updates from, it updates the QIDI firmware first, without asking, and that update installs Valve Oil itself. See [QIDI firmware updates](#qidi-firmware-updates).
+On an older QIDI firmware this release updates from, it updates the QIDI firmware first, without asking, and that update installs Valve Oil itself. On an older one it doesn't update from, it installs nothing and says to update the printer with QIDI's update first. See [QIDI firmware updates](#qidi-firmware-updates).
 
 The installer asks all its questions first, shows a summary of what it will do, and asks `Install now?`. Answer `N` and nothing changes. After `Y`, it needs nothing more from you. It asks about:
 
 - **Automatic updates**, while they're off. See [Automatic updates](#automatic-updates).
-- **Turning off QIDI AI detection**, while it's on. Afterwards, also turn off Spaghetti Detection and Foreign Object Detection in the touchscreen's Settings -> Printing Options, so the screen matches.
+- **Using the VO screen**, Valve Oil's touchscreen app, on a new install. A printer that had Valve Oil before the VO screen gets it at its next update without being asked. See [The VO screen](vo-screen.md).
 
 It doesn't ask about the rest:
 
@@ -31,24 +31,27 @@ It doesn't ask about the rest:
 - **Tool-to-slot mappings:** a tool with no slot gets the slot with its number. Mappings you've set are kept.
 - **Restarting Klipper:** every install ends by restarting Klipper once the printer is idle.
 - **Rebooting:** when the [OS optimizations](#os-optimizations) need it, the printer reboots a few seconds after the install finishes.
+- **QIDI's AI detection:** every install turns it off. See [QIDI's AI detection](settings.md#qidis-ai-detection).
 
 ### Install from a USB drive
+
+On the Q2's smaller touchscreen the installer's screens are shown scaled down, without the QR codes the other printers show: the finish screen names the project's GitHub page instead, and a board screen says the report link is in the log on the drive. On a Q2, a screen left untouched for 10 minutes quits the installer and gives the touchscreen back to the app you chose.
 
 You can install from the touchscreen with a USB drive, without SSH or a computer at the printer:
 
 1. Download `valve-oil-usb-<version>.zip` from the [latest release](https://github.com/thelegendtubaguy/valve-oil/releases/latest).
-2. Extract it to the top folder of a FAT32 USB drive. The drive then has a `QD_Update` folder and a `valve-oil` folder. The same drive works on the Max 4, the Plus 5, and the Smart 5.
-3. Plug the drive into the printer. On the touchscreen, open **Firmware → Offline Update** and choose the Valve Oil package.
-4. QIDI's app installs the package and restarts. The touchscreen then shows Valve Oil's installer, which reads the printer's boards before it shows what it found. On the Smart 5 that takes about two minutes.
-5. Answer its questions, check the summary, and tap **Install**. Nothing changes before that tap. **Quit** on any screen before it gives the touchscreen back to QIDI's app.
+2. Extract it to the top folder of a FAT32 USB drive. The drive then has a `QD_Update` folder and a `valve-oil` folder. The same drive works on the Max 4, the Plus 5, the Smart 5, and the Q2.
+3. Plug the drive into the printer. With the [VO screen](vo-screen.md#installing-from-a-usb-drive) on the touchscreen, open **Settings → Updates** and tap **Install from USB drive**. With QIDI's app, open **Firmware → Offline Update** and choose the Valve Oil package, and QIDI's app installs the package and restarts.
+4. The touchscreen shows Valve Oil's installer, which reads the printer's boards before it shows what it found. On the Smart 5 that takes about two minutes.
+5. Answer its questions, check the summary, and tap **Install**. Nothing changes before that tap. **Quit** on any screen before it gives the touchscreen back to the app you chose.
 6. The install runs by itself. Keep the printer, and every QIDI Box, on.
 7. When it's done, take the drive out. The printer restarts by itself. Leaving the drive in is harmless.
 
 The installer saves its log on the drive as `valve-oil-install.log`, and on the printer in `~/printer_data/logs`. **Log** on any screen shows its last lines.
 
-QIDI's Offline Update empties QIDI's update folder, `/home/qidi/update`. The Valve Oil package puts QIDI's files back from the drive, whether you install or quit. On a QIDI firmware the drive has no copies for, the touchscreen says the folder was emptied and how to get QIDI's files back.
+QIDI's Offline Update empties QIDI's update folder, `/home/qidi/update`. Starting from the VO screen leaves it as it is. The Valve Oil package puts QIDI's files back from the drive, whether you install or quit. When the drive has no copies for the printer's QIDI firmware, as an older drive may not, it uses the copy Valve Oil keeps on the printer, and the installer reads them from this project's mirror when there's no copy either. When none of those has them, the touchscreen says the folder was emptied and how to get QIDI's files back.
 
-On an older QIDI firmware this release updates from, the [QIDI firmware update](#qidi-firmware-updates) runs first, from QIDI's package on the drive, with no network needed. That's why the download is about 600 MB.
+On an older QIDI firmware this release updates from, the [QIDI firmware update](#qidi-firmware-updates) runs first, from QIDI's package on the drive, with no network needed. That's why the download is about 600 MB. On an older one it doesn't update from, the touchscreen shows **Update QIDI's firmware first** with the firmware to update to, and nothing is installed.
 
 On a printer that already has Valve Oil, the drive offers **Update** when it has a newer release, **Change settings**, and, when Valve Oil is up to date, **Install again** and **Restore a backup**. Uninstalling isn't on the drive. See [Uninstall](#uninstall).
 
@@ -58,11 +61,15 @@ Every install, update, and uninstall saves a log in `~/printer_data/logs`, such 
 
 ### The touchscreen at boot
 
-The touchscreen shows the Valve Oil logo at power-on instead of QIDI's, with an oil drop animation until QIDI's touchscreen app starts. If the installer doesn't recognize the printer's boot partition, it says `Kept QIDI's boot logo:` and why, and leaves QIDI's logo. [Uninstall](#uninstall) puts QIDI's logo back.
+The touchscreen shows the Valve Oil logo at power-on instead of QIDI's, with an oil drop animation until the touchscreen app starts. If the installer doesn't recognize the printer's boot partition, it says `Kept QIDI's boot logo:` and why, and leaves QIDI's logo. On the Q2's 480x272 touchscreen the logo and the animation are shrunk to fit, as the install screens are. On a touchscreen of another size it leaves the boot partition alone and says `Kept QIDI's boot logo:` with the touchscreen's size. On the Q2 it writes the logo only over the one boot image Valve Oil has checked, the one Q2s that shipped with QIDI firmware `01.01.03.02` have, or over its own; on a Q2 whose factory boot image differs it keeps QIDI's logo and says the boot image isn't one Valve Oil has checked. Before writing, it saves the boot partition in `~/printer_data/vo_system_backups/`. A write that fails is undone. If it can't be undone, the installer says the boot partition may be partly written; after that, or a power loss during the write, the next install or uninstall puts QIDI's partition back first. If the saved copy is gone too, the installer says so and leaves the partition as it is: put the saved copy, or a copy of QIDI's boot partition, back where it names and run the installer or uninstall again, or delete `~/printer_data/.vo_boot_logo.json` to keep the partition as it is. [Uninstall](#uninstall) puts QIDI's logo back.
+
+### The SSH login message
+
+When you log in over SSH, the printer shows the Valve Oil logo instead of QIDI's "QIDI TECH" banner and warranty notice. Under the logo are the Valve Oil release, the printer, its QIDI firmware, which Klipper is running, and the addresses of Valve Oil UI and Fluidd. The printer's load, memory, and disk figures follow as before. If you already have your own `/etc/default/armbian-motd`, the installer keeps it, and QIDI's banner shows above Valve Oil's. [Uninstall](#uninstall) puts QIDI's banner back.
 
 ### The touchscreen during an install
 
-While an install or update has Klipper stopped, the touchscreen shows Valve Oil's install screen with the step it's on, and can't be used. **Don't turn the printer off.** QIDI's touchscreen app starts again when the install ends, whether it worked or not. If a board's firmware write can't be verified, the touchscreen stays on the install screen until you run the rescue command the installer printed.
+While an install or update has Klipper stopped, the touchscreen shows Valve Oil's install screen with the step it's on, and can't be used. **Don't turn the printer off.** The touchscreen app you chose, QIDI's or the [VO screen](vo-screen.md), starts again when the install ends, whether it worked or not. If a board's firmware write can't be verified, the touchscreen stays on the install screen until you run the rescue command the installer printed.
 
 An install restarts Klipper once the printer is idle, without asking. If a print or a heater has started by then, it leaves Klipper alone and says so.
 
@@ -70,7 +77,7 @@ At the end, without asking, it flashes [Valve Oil's board firmware](firmware.md)
 
 While Valve Oil is installed, the touchscreen no longer offers QIDI's online firmware updates. Valve Oil delivers them instead. See [QIDI's own firmware updates](#qidis-own-firmware-updates).
 
-After installing, close every Fluidd tab and open Fluidd again.
+After installing, the printer's address opens [Valve Oil UI](valve-oil-ui.md), and Fluidd is at `http://<your printer's ip>/fluidd/`.
 
 ### Boards Valve Oil doesn't support yet
 
@@ -98,8 +105,9 @@ Every install and update applies these. Each release is tested with them on. Uni
 
 - Fallback DNS servers `1.1.1.1` and `8.8.8.8`, on Max 4 firmware `01.01.06.03` only. Later QIDI firmware adds its own.
 - The printer's package sources pointed at Debian's official servers.
-- Unused services turned off: `xl2tpd`, `bluetooth`, and QIDI AI detection if you choose.
+- Unused services turned off: `xl2tpd`, `bluetooth`, and [QIDI's AI detection](settings.md#qidis-ai-detection), `algo_app`, on the Max 4, which runs it on the printer.
 - [ADB](#adb) taken off the network.
+- [Limits on SSH connections](#ssh-connection-limits) that haven't logged in yet, so a burst of them can't use up the printer's memory.
 - A fix for a broken QIDI boot service that left the printer's storage in slow synchronous mode.
 - Compressed swap in memory ([zram](#zram-swap)), so the printer doesn't run out of memory.
 - The CPU at full speed, so Klipper's short bursts of work don't start slowed down.
@@ -121,9 +129,9 @@ Uninstall keeps both. No reboot Valve Oil starts goes ahead while the printer wo
 
 ### Zram swap
 
-The Max 4 has 486 MB of memory and no swap. When memory runs out, Klipper stalls, and a stall during a print can end it with `MCU 'mcu' shutdown: Missed scheduling of next digital out event`, often right when a print is cancelled. Zram gives the printer 256 MB of compressed swap in memory, which stops those stalls.
+The Max 4 has 486 MB of memory and no swap. When memory runs out, Klipper stalls, and a stall during a print can end it with `MCU 'mcu' shutdown: Missed scheduling of next digital out event`, often right when a print is cancelled. Zram gives the printer 256 MB of compressed swap in memory, which stops those stalls. Klipper's own memory stays out of swap, as [Klipper freezing when memory runs low](fixes.md#klipper-freezing-when-memory-runs-low) explains.
 
-QIDI's kernel has no zram, so Valve Oil carries its own modules, built for the kernels of the Max 4, Plus 5, and Smart 5. After a QIDI update that changes the kernel, the printer runs without zram until a Valve Oil release supports it. To check that zram is on, run `cat /proc/swaps` over SSH and look for `/dev/zram0`.
+QIDI's kernel has no zram, so Valve Oil carries its own modules, built for the kernels of the Max 4, Plus 5, and Smart 5. The Q2's kernel is built without swap, so zram doesn't run on a Q2. After a QIDI update that changes the kernel, the printer runs without zram until a Valve Oil release supports it. To check that zram is on (not on a Q2), run `cat /proc/swaps` over SSH and look for `/dev/zram0`.
 
 ### ADB
 
@@ -133,6 +141,43 @@ The installer takes ADB off the network. ADB over the USB-C port of the board in
 
 To check that ADB is off the network, run `sudo ss -tlnp | grep 5555` over SSH. It should print nothing.
 
+### SSH connection limits
+
+The printer lets at most 3 SSH connections wait to log in at once. It turns away half of the new connections while one is waiting and three quarters while two are, and drops a connection that hasn't logged in after 20 seconds. Each waiting connection holds several MB of the printer's memory, and a burst of them once stalled a Max 4's Klipper mid-print ([issue #594](https://github.com/thelegendtubaguy/valve-oil/issues/594)). Logged-in sessions don't count, so you can stay logged in from several places. A login with a key takes under a second, so one `ssh` or `scp` after another always gets in. Valve Oil UI's [SSH console](valve-oil-ui.md#ssh-console) isn't affected.
+
+Connections started at the same moment, such as a script's parallel `scp` commands, may be closed with `kex_exchange_identification: read: Connection reset by peer`. Run them one after another, retry, or share one connection with SSH's `ControlMaster` option.
+
+The limits are in `/etc/ssh/sshd_config.d/vo-limits.conf`. If you already have a file of that name, the installer keeps yours, and the printer runs without Valve Oil's limits. To see the limits in effect, run `sudo sshd -T | grep -E 'maxstartups|logingracetime'` over SSH.
+
+### The `qidi` password
+
+The printer's `qidi` user comes with QIDI's default password, `qiditech`, which is the same on every QIDI printer. Valve Oil doesn't need it for what it does by itself. Automatic updates, **Update now**, **Uninstall**, add-on installs, the Wi-Fi scan, and the restart after an install or update keep working after you change it, because they start as root through `systemd-run`, which QIDI's system lets `qidi` use without a password.
+
+Change it in Valve Oil UI under **Settings → Password**, which asks for the current one first, or with `passwd` over SSH. After that, the installer and Valve Oil's scripts run over SSH as `qidi` ask for the new one when they need `sudo`.
+
+A new password protects SSH logins and `sudo`. Programs already running on the printer as `qidi` can still get root without it, as QIDI's system allows.
+
+On the Q2, QIDI's system doesn't let `qidi` use `sudo`, but its second account, `mks`, may. There the installer and Valve Oil's scripts run over SSH as `qidi` and reach root through `mks`, as `su mks -c 'sudo …'`, with QIDI's default `mks` password, `makerbase`. On a Q2 whose `mks` password has been changed, they ask for it once: `Enter the password of the mks account to continue:`. The reboot Valve Oil schedules after an install or update needs no password, as on the other printers. Commands in these pages and in Valve Oil's messages that start with `sudo` are refused for `qidi` on the Q2. There `systemctl start`, `restart`, and `reboot` work without `sudo`, and anything else runs as `su mks -c 'sudo …'`.
+
+### What QIDI's touchscreen app still does
+
+QIDI's touchscreen app does much more than draw the screen, and two programs doing one job get in each other's way, as the app did with `box.cfg`. So Valve Oil does the app's background work on the printer and its network itself, and the app no longer does it. Its work with QIDI's cloud is done by nothing: Valve Oil [keeps the printer off QIDI's servers](settings.md#qidis-cloud). The app still draws the screen and does everything you do on it, including the offer to resume a print after a power cut. Its account screen shows **LAN Only Mode**.
+
+Valve Oil now:
+
+- **Records each print's progress** for resuming after a power cut, as the app did, so the touchscreen's resume offer and QIDI's resume work as before.
+- **Restarts Klipper after a lost connection to a board,** a heater that didn't heat at the expected rate, or a full move queue, past the print's first layer, and resumes a print that was printing, as the app did. A paused print isn't resumed. The touchscreen and Valve Oil UI offer to resume it, as after a power cut, so nothing moves or heats until you choose. When the restart ends with `Failed automated reset of MCU`, as when a Box's USB link dropped without the Box losing power, Valve Oil restarts Klipper's firmware once more, which the app didn't.
+- **Mounts USB drives** at `USB` in the file list, with the app's settings, and unmounts them when they're removed. QIDI's other USB mounter, which mounted a drive again each time the system saw it, is switched off.
+- **Keeps `MCU_ID.cfg` naming the mainboard,** and removes `SAVE_CONFIG`'s `printer-*.cfg` backups, at startup and when the mainboard connects, as the app did.
+- **Saves the number of USB Boxes** for QIDI's Box macros.
+- **Answers what QIDI's software asks the app for** through Moonraker: the print files, the official filament list, and the app's list of errors.
+- **Writes the thumbnails of `.gcode.3mf` prints** that Fluidd, Valve Oil UI, and the touchscreen show, and removes them with their file.
+- **Announces the printer on the network,** so QIDI Studio finds it.
+
+The touchscreen app also no longer reports the printer to QIDI's cloud, checks QIDI's servers for firmware updates, starts QIDI's P2P remote access, pauses a print for QIDI's AI detection, or runs `ntpdate`, which isn't installed on the Max 4, Plus 5, and Smart 5. Nothing pauses for AI detection, since Valve Oil [keeps it off](settings.md#qidis-ai-detection).
+
+Uninstall puts QIDI's app back, which takes all of it back. Valve Oil's side logs to `journalctl -u vo-qidi-agent`.
+
 ## Slicer start G-code
 
 > [!TIP]
@@ -140,10 +185,10 @@ To check that ADB is off the network, run `sudo ss -tlnp | grep 5555` over SSH. 
 
 Otherwise, copy the machine G-code into your slicer by hand from the folder for your slicer and printer:
 
-| Slicer | QIDI Max 4 | QIDI Plus 5 | QIDI Smart 5 |
-|---|---|---|---|
-| OrcaSlicer | [`orcaslicer_gcode/max4/`](../orcaslicer_gcode/max4/) | [`orcaslicer_gcode/plus5/`](../orcaslicer_gcode/plus5/) | [`orcaslicer_gcode/smart5/`](../orcaslicer_gcode/smart5/) |
-| QIDI Studio | [`qidistudio_gcode/max4/`](../qidistudio_gcode/max4/) | [`qidistudio_gcode/plus5/`](../qidistudio_gcode/plus5/) | [`qidistudio_gcode/smart5/`](../qidistudio_gcode/smart5/) |
+| Slicer | QIDI Max 4 | QIDI Plus 5 | QIDI Smart 5 | QIDI Q2 |
+|---|---|---|---|---|
+| OrcaSlicer | [`orcaslicer_gcode/max4/`](../orcaslicer_gcode/max4/) | [`orcaslicer_gcode/plus5/`](../orcaslicer_gcode/plus5/) | [`orcaslicer_gcode/smart5/`](../orcaslicer_gcode/smart5/) | [`orcaslicer_gcode/q2/`](../orcaslicer_gcode/q2/) |
+| QIDI Studio | [`qidistudio_gcode/max4/`](../qidistudio_gcode/max4/) | [`qidistudio_gcode/plus5/`](../qidistudio_gcode/plus5/) | [`qidistudio_gcode/smart5/`](../qidistudio_gcode/smart5/) | [`qidistudio_gcode/q2/`](../qidistudio_gcode/q2/) |
 
 The two do the same thing. Only their placeholder syntax differs.
 
@@ -162,26 +207,36 @@ Each Valve Oil release brings the printer to one QIDI firmware, the newest it su
 | QIDI Max 4 | `01.01.07.02` | `01.01.06.03`, `01.01.06.04`, `01.01.06.05`, `01.01.07.01` |
 | QIDI Plus 5 | `01.01.02.02` | `01.01.02.01` |
 | QIDI Smart 5 | `01.01.02.01` | nothing older yet |
+| QIDI Q2 | `01.01.03.04` | nothing older yet |
 
-On an older firmware, any install or update, automatic ones included, updates the QIDI firmware first, without asking. It says what it will do before it starts. It downloads QIDI's package from this project's mirror ([Max 4](https://github.com/thelegendtubaguy/Qidi-Max4-Defaults/releases), [Plus 5](https://github.com/thelegendtubaguy/Qidi-Plus5-Defaults/releases), [Smart 5](https://github.com/thelegendtubaguy/Qidi-Smart5-Defaults/releases)), installs it, flashes the boards that need it, and installs Valve Oil for the new firmware. On the Max 4 it also updates the [closed-loop X/Y motor drivers](firmware.md#closed-loop-motor-drivers) when QIDI's package changes their firmware.
+On an older firmware listed there, any install or update, automatic ones included, updates the QIDI firmware first, without asking. It says what it will do before it starts. It downloads QIDI's package from this project's mirror ([Max 4](https://github.com/thelegendtubaguy/Qidi-Max4-Defaults/releases), [Plus 5](https://github.com/thelegendtubaguy/Qidi-Plus5-Defaults/releases), [Smart 5](https://github.com/thelegendtubaguy/Qidi-Smart5-Defaults/releases), [Q2](https://github.com/thelegendtubaguy/Qidi-Q2-Defaults/releases)), installs it, flashes the boards that need it, and installs Valve Oil for the new firmware. On the Max 4 it also updates the [closed-loop X/Y motor drivers](firmware.md#closed-loop-motor-drivers) when QIDI's package changes their firmware.
 
 **It takes 10 to 30 minutes, and the printer can't be used.** The touchscreen shows **Updating Firmware**, and Fluidd can't reach the printer for part of it. **Don't turn the printer off.** It carries on if your SSH session disconnects, and continues by itself if the power goes off, but a board that loses power while it's being flashed may not come back by itself.
 
 **Afterwards, home the printer and run input shaper calibration before bed leveling or printing.**
 
-**Your configuration.** QIDI's package replaces the config folder with QIDI's stock files, as a QIDI update from the touchscreen does. Valve Oil backs up your configuration first, then puts back your saved calibration (the `SAVE_CONFIG` block with bed mesh, input shaper, PID, and offsets) and your saved variables. Other changes you made to the config folder, such as your own macro files or edits to `printer.cfg` or `moonraker.conf`, aren't put back. They're in the [backup](troubleshooting.md#restore-a-backup).
+**Your configuration.** QIDI's package replaces the config folder with QIDI's stock files, as a QIDI update from the touchscreen does. Valve Oil backs up your configuration first, and doesn't install QIDI's package without that backup. Then it puts back what you changed, compared with QIDI's stock files for the firmware you had:
+
+- Your own files, such as macro files, Shake&Tune's results, and Valve Oil's bed soak and Shake&Tune results.
+- Sections you added to `printer.cfg`, `moonraker.conf`, or QIDI's other config files, such as `[skew_correction]` or `[spoolman]`, after QIDI's new contents under `# Kept from before QIDI firmware <version> was installed`.
+- Options you added or changed in QIDI's sections, such as `max_velocity` or a variable in one of QIDI's macros, with your value even where the new firmware ships a different one.
+- Your saved calibration, the `SAVE_CONFIG` block with bed mesh, input shaper, PID, offsets, and the profiles of sections put back such as `[skew_correction]`, and your saved variables.
+
+Valve Oil's own changes aren't counted as yours, and the install that follows sets them again for the new firmware. The update's result lists what it put back, and names what it didn't, with the [backup](troubleshooting.md#restore-a-backup)'s path. It doesn't put back a section or option you removed from QIDI's files, a change to a section the new firmware's file doesn't have, or your edits to QIDI files that aren't Klipper or Moonraker config.
 
 **If it doesn't start,** it says `The firmware update did not start:` and why, then `Nothing was changed; it is tried again at the next install or update check.`, and Valve Oil installs for the current firmware as usual. It won't start while a print is running or paused, a heater is on, or a board needs recovery, or without enough free space (about 2.1 GB on the Max 4). When space is short, it first clears files the printer doesn't need, such as old rotated logs and download caches, but never your prints or timelapses. See [The firmware update didn't start](troubleshooting.md#the-firmware-update-didnt-start).
 
-**The `qidi` password.** The update uses `sudo` with QIDI's default password, `qiditech`. On a printer whose `qidi` password has been changed, it doesn't start, with `the update needs sudo with QIDI's default password, as automatic updates do`.
+**The `qidi` password.** Automatic updates and **Update now** start the update without it. An install over SSH as `qidi` uses the password you entered, or QIDI's default. See [The `qidi` password](#the-qidi-password).
 
 **If it stopped part way,** run `./install.sh` again. It continues the update once nothing is printing and no heater is on, or shows how it went if it already finished. Until then, other installer commands stop with `A QIDI firmware update is in progress or did not finish; run ./install.sh to follow or finish it before anything else`. See [A QIDI firmware update stopped part way](troubleshooting.md#a-qidi-firmware-update-stopped-part-way).
 
 **China-region printers.** The mirror holds QIDI's global (`NA`) packages. On a printer that came with China-region firmware, the update installs the `NA` package, including its global network settings.
 
+**On an older firmware that isn't listed,** such as the Q2's `01.01.03.02`, Valve Oil can't update the printer and installs nothing. The installer says which QIDI firmware the printer runs and which this release supports on it, then `Update the printer to QIDI firmware <version> with QIDI's update on its touchscreen first, then install Valve Oil again.` Update the printer with QIDI's own update, then run the install command or the USB drive again. An automatic update that stops for this gives the same reason. On a QIDI firmware newer than the newest listed, the installer says a newer Valve Oil release may support it.
+
 ### QIDI's own firmware updates
 
-While Valve Oil is installed, the touchscreen doesn't offer QIDI's online firmware updates, so a QIDI update can't remove Valve Oil or move the printer to firmware Valve Oil doesn't support yet. The touchscreen's **Update** for single boards, such as the closed-loop motor drivers, still works. This applies to the touchscreen apps Valve Oil has reviewed: Max 4 `01.01.07.01` and `01.01.07.02`, Plus 5 `01.01.02.01` and `01.01.02.02`, and Smart 5 `01.01.02.01`. Uninstalling Valve Oil brings QIDI's online updates back.
+While Valve Oil is installed, the touchscreen doesn't offer QIDI's online firmware updates, so a QIDI update can't remove Valve Oil or move the printer to firmware Valve Oil doesn't support yet. The touchscreen's **Update** for single boards, such as the closed-loop motor drivers, still works. This applies to the touchscreen apps Valve Oil has reviewed: Max 4 `01.01.07.01` and `01.01.07.02`, Plus 5 `01.01.02.01` and `01.01.02.02`, Smart 5 `01.01.02.01`, and Q2 `01.01.03.04`. Uninstalling Valve Oil brings QIDI's online updates back.
 
 An update from a USB drive, or from a `QD_Mandatory_Update.zip` file, still installs QIDI's package. It's the way back onto a printer that can no longer be reached over the network. It removes much of Valve Oil, so run the install command again afterwards. Valve Oil keeps its record of what it changed outside the config folder, so a later [uninstall](#uninstall) still undoes everything.
 
@@ -199,9 +254,12 @@ Turn automatic updates on or off with the **Automatic updates** switch in Fluidd
 ~/valve-oil/auto-update.sh --disable   # turn them off
 ~/valve-oil/auto-update.sh --status    # whether they're on, the update window, the last check, and what's waiting
 ~/valve-oil/auto-update.sh --run       # check now; installs only with automatic updates on
+~/valve-oil/auto-update.sh --run --check-only   # check now and install nothing, as Check now does
 ```
 
-Automatic updates use `sudo` with QIDI's default password, `qiditech`. On a printer whose `qidi` password has been changed, they can't install releases or the QIDI firmware update.
+**Check now**, on Valve Oil UI's [Updates](valve-oil-ui.md#updates) screen, runs the check straight away instead of waiting for the next hour. It only looks, with automatic updates on or off, so it installs nothing and the printer can keep printing. The screen then shows what's waiting, and **Update now** installs it. Automatic updates still install it at their next check. It can't start while another check, an update, or an uninstall runs, and **Update now** and **Uninstall** can't start until it finishes.
+
+Automatic updates don't need the `qidi` password, so they keep working after you [change it](#the-qidi-password).
 
 #### Experimental updates
 
@@ -213,7 +271,7 @@ Turning it off installs nothing older. The development build stays until a stabl
 
 An **Update window** sets the hours automatic updates start in, such as 02:00 to 05:00. Outside it, the hourly check still shows what's waiting but installs nothing. A window can run past midnight, such as 22:00 to 04:00. An update starts within the window's first hour and may run past its end. Each check does one step, so when a release, QIDI firmware, and board firmware are all waiting, a short window can spread them over several nights. **Update now** and `./install.sh` ignore the window.
 
-The window is read in your timezone. The first install looks it up from the printer's public internet address (`ipapi.co`, or `worldtimeapi.org` if that doesn't answer). Setting a window in Fluidd or Valve Oil UI saves your browser's timezone when none is saved yet, and **Use <timezone>** switches to the browser's. Without a timezone, the window is read in UTC.
+The window is read in the [printer's time zone](settings.md#time-zone), which the first install sets while the printer is on UTC. Setting a window in Fluidd or Valve Oil UI while the printer is still on UTC and Valve Oil hasn't set its zone sets it to your browser's.
 
 Set the window under the **Automatic updates** switch in Fluidd's **Valve Oil** settings or on Valve Oil UI's [Updates](valve-oil-ui.md#updates) screen, or over SSH:
 
@@ -221,7 +279,7 @@ Set the window under the **Automatic updates** switch in Fluidd's **Valve Oil** 
 ~/valve-oil/auto-update.sh --window 2-5                 # 02:00 to 05:00
 ~/valve-oil/auto-update.sh --window 22-4                # 22:00 to 04:00, past midnight
 ~/valve-oil/auto-update.sh --window any                 # any hour
-~/valve-oil/auto-update.sh --timezone America/Chicago   # the timezone the window is read in
+~/valve-oil/auto-update.sh --timezone America/Chicago   # the printer's time zone, which the window is read in
 ```
 
 #### The chamber light
@@ -242,8 +300,12 @@ Or fetch the latest installer and uninstall with it:
 
 Valve Oil UI's [Updates](valve-oil-ui.md#updates) screen also has **Uninstall**, which runs the same uninstall without the questions. It undoes the OS optimizations unless you turn that off, and restarts the printer if that needs it.
 
-Uninstall puts back everything an install changed in QIDI's own files, including QIDI's Fluidd, Moonraker and Klipper files, and touchscreen app, so the touchscreen offers QIDI's firmware updates again. It turns automatic updates off. It asks whether to also undo the [OS optimizations](#os-optimizations) (`--keep-system-optimizations` keeps them without asking), and whether to restart the printer when that needs it (`--reboot-host` answers yes). Every question comes before anything is removed. Files you changed after installing are left alone and listed.
+Uninstall puts back everything an install changed in QIDI's own files, including QIDI's Fluidd, Moonraker and Klipper files, and touchscreen app, so the touchscreen offers QIDI's firmware updates again. It removes the [VO screen](vo-screen.md) and gives the touchscreen back to QIDI's app. It turns automatic updates off, and puts back the [time zone](settings.md#time-zone) the printer had before Valve Oil set it. It asks whether to also undo the [OS optimizations](#os-optimizations) (`--keep-system-optimizations` keeps them without asking), and whether to restart the printer when that needs it (`--reboot-host` answers yes). Every question comes before anything is removed. Files you changed after installing are left alone and listed.
 
 Uninstall also puts QIDI's firmware back on the THR, the Max 4's mainboard, and the USB Boxes, first, before it removes anything else. That can add up to ten minutes. **Keep the printer powered on until it finishes.** A Box on firmware Valve Oil didn't flash keeps it, and the QIDI firmware version stays as it is. A board it can't restore keeps its firmware, and the uninstall names the command to run later. If a write to a board can't be verified, the uninstall stops there and says what to run first. See [Board firmware](firmware.md).
 
 Uninstall can't run while a [QIDI firmware update](#qidi-firmware-updates) is unfinished.
+
+### Going back to an earlier release
+
+An earlier release's installer won't run over a newer one. It says `Could not validate previous package version.` Uninstall with the installed release first, then install the earlier release. The uninstall puts QIDI's board firmware back and the install flashes Valve Oil's again, so the printer can restart several minutes after the install says it's done.

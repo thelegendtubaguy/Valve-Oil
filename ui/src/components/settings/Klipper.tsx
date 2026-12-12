@@ -41,7 +41,7 @@ async function choose(k: VoKlipper, use: VoKlipperTree) {
 }
 
 export function KlipperSettings() {
-  useEffect(watchValveOil, [])
+  useEffect(() => watchValveOil('switches'), [])
   const s = useValveOil()
   const klippy = usePrinter((p) => p.klippy)
   // Klipper coming back after a switch shows which one started.

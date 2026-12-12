@@ -7,7 +7,7 @@
 # macros are the ones Valve Oil ships, unchanged, this module runs a part
 # fan M106 (no P, or P0, and S a plain number) and a plain M107 in Python
 # with the macros' result: the fan speed the macro's SET_FAN_SPEED would
-# set, and M107 doing nothing while a cancel holds the fan on. Every other
+# set, and M107 or M106 S0 doing nothing while a cancel holds the fan on. Every other
 # M106 and M107 runs its macro, including the exhaust guard and its
 # warnings. An operator's own macro turns this off, as does a SET_FAN_SPEED
 # that isn't Klipper's own (a rename_existing macro or another module's
@@ -33,7 +33,7 @@ COOLDOWN_MACRO = "gcode_macro _VO_CANCEL_COOLDOWN"
 # line stripped and blank lines left out. Change these with the macros:
 # installer/tests/klipper/test_part_fan.py prints the new values.
 SHIPPED_MACROS = {
-    "M106": "7100f58b78a915f3be7f6a79bd8faadac3ee455f03c84d35155f81025983ee48",
+    "M106": "b72041705dd3960c0911a60ba40a9f335e9755cb0d9944c8ce0043ee9ac60137",
     "M107": "96bde933dff219fce470f6254ca7909cd3121744f606a0ac87fbd4ecac907843",
 }
 # What the macros' params.S|float reads the same as Python's float.
@@ -201,7 +201,14 @@ class PartFan:
             # Other fans, no S, an S the macro reads its own way, or a
             # SET_FAN_SPEED that isn't Klipper's.
             return self.originals["M106"](gcmd)
-        self.fan.set_speed_from_command(float(value) / 255.0)
+        speed = float(value) / 255.0
+        cooldown = self.cooldown
+        if not speed and cooldown is not None \
+                and cooldown.variables.get("holding"):
+            # The cancel's own print end, as M107; QIDI's Q2 PRINT_END
+            # turns the part fan off with M106 P0 S0.
+            return
+        self.fan.set_speed_from_command(speed)
         self._end_cooldown()
 
     def cmd_M107(self, gcmd):

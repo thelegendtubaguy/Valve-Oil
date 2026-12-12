@@ -1,6 +1,6 @@
 // Home's Temperatures card: one row per heater (now, target, power, trend, and its last 10 minutes), then the sensors
 // grouped by Box and printer. Chart, or a heater's little chart, opens the full chart.
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { ChartLine, Flame } from 'lucide-react'
 import { draftKeys, objectLabel, send } from '../control/common'
 import { boxHeaterNumber, heaterGcode, targetError, targetRange, type HeaterConfig } from '../control/heaters'
@@ -8,7 +8,8 @@ import { heaterObjects } from '../TempChart'
 import { bucketPoints } from '../temp-chart-points'
 import { toast } from '../toast'
 import { usePrinter } from '../../state/printer'
-import { boxHeaterMax, useBox } from '../../state/box'
+import { boxHeaterMax } from '../../state/box'
+import { useBoxSelect } from '../box/use-box-select'
 import { prettyName } from '../../lib/format'
 import { TempActions } from './Deck'
 import { TempHistoryDialog, type ChartGroup, type ChartSeries } from './TempHistory'
@@ -33,7 +34,10 @@ type Sensor = { obj: string; label: string; group: string; color: string }
 /** The card's sensors, in groups: each Box's (QIDI names them with the Box number), then the printer's. */
 function useSensorGroups() {
   const objs = usePrinter((s) => s.objects.filter((o) => (o.startsWith('temperature_sensor ') || o.startsWith('temperature_fan ')) && !o.split(' ')[1].startsWith('_')))
-  const climates = useBox().climates
+  // Each Box's humidity, as [box, humidity or -1, ...], so the card re-renders only when one changes.
+  const humidities = useBoxSelect((b) => b.climates.flatMap((c) => [c.box, c.humidity ?? -1]))
+  const climates: { box: number; humidity: number | null }[] = []
+  for (let i = 0; i < humidities.length; i += 2) climates.push({ box: humidities[i], humidity: humidities[i + 1] < 0 ? null : humidities[i + 1] })
   const byBox = new Map<number | null, Sensor[]>()
   objs.forEach((obj, i) => {
     const name = obj.slice(obj.indexOf(' ') + 1)
@@ -153,15 +157,16 @@ function HeaterRow({ obj, label, color, onChart }: { obj: string; label: string;
   const st = usePrinter((s) => s.status[obj] ?? {})
   const cfg = usePrinter((s) => s.settings[obj.toLowerCase()] as HeaterConfig | undefined)
   const history = usePrinter((s) => s.temps[obj])
-  const box = useBox()
   const n = boxHeaterNumber(obj)
-  const limit = n != null ? boxHeaterMax(box, n, Infinity) : Infinity
+  const limit = useBoxSelect(n != null ? (box) => boxHeaterMax(box, n, Infinity) : null) ?? Infinity
   const target = Math.round((st.target as number | undefined) ?? 0)
   const range = targetRange(cfg, Number.isFinite(limit) ? limit : null, target)
   const power = st.power as number | undefined
   const temp = st.temperature as number | undefined
   const on = target > 0
   const temps = history?.temperatures ?? []
+  // Drawn again only when the history moves, once a second, not on every temperature update.
+  const spark = useMemo(() => <Spark vals={temps.slice(-SPARK_SECONDS)} first={(history?.end ?? temps.length) - Math.min(temps.length, SPARK_SECONDS)} color={color} />, [history, color])
   const set = (v: number) => {
     const err = targetError(v, range)
     if (err) return toast(err, 'error')
@@ -192,7 +197,7 @@ function HeaterRow({ obj, label, color, onChart }: { obj: string; label: string;
       <td className="tc-trend">{trendText(heaterTrend(temps, target))}</td>
       <td className="tc-hist">
         <button type="button" className="spark" onClick={onChart} title={t('home.temps.chart_for', { name: label })} aria-label={t('home.temps.chart_for', { name: label })}>
-          <Spark vals={temps.slice(-SPARK_SECONDS)} first={(history?.end ?? temps.length) - Math.min(temps.length, SPARK_SECONDS)} color={color} />
+          {spark}
         </button>
       </td>
     </tr>

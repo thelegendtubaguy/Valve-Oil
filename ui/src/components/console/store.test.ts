@@ -53,7 +53,7 @@ vi.mock('../../state/printer', () => ({
       return () => fake.printerSubscribers.delete(subscriber)
     },
   },
-  pushConsole: (text: string, kind: ConsoleLine['kind']) => {
+  queueConsole: (text: string, kind: ConsoleLine['kind']) => {
     fake.printer = { ...fake.printer, console: [...fake.printer.console, { id: ++fake.lineId, time: Date.now(), text, kind, origin: 'live' }] }
     for (const subscriber of fake.printerSubscribers) subscriber()
   },
@@ -262,4 +262,44 @@ it('asks for the history only once Klipper has answered, keeping the lines that 
   take('server.gcode_store').resolve({ gcode_store: [{ message: 'older', time: Date.now() / 1000 - 60, type: 'response' }] })
   await settle()
   expect(consoleStore.get().entries.map((entry) => entry.message)).toEqual(['older', 'while waiting'])
+})
+
+it('adds a burst of replies in one update, in order, before a command sent after them', async () => {
+  const { consoleStore } = await load()
+  setConnection('open')
+  take('server.gcode_store').resolve({ gcode_store: [] })
+  await settle()
+  const updates = vi.fn()
+  consoleStore.subscribe(updates)
+  for (let i = 0; i < 50; i++) emit('notify_gcode_response', [`probe at ${i}`])
+  expect(updates).not.toHaveBeenCalled()
+  // A command sent right after goes in after the replies already received.
+  pushPrinterLine('G28', 'command')
+  expect(updates).toHaveBeenCalledOnce()
+  vi.advanceTimersByTime(16)
+  expect(updates).toHaveBeenCalledOnce()
+  const messages = consoleStore.get().entries.map((entry) => entry.message)
+  expect(messages.length).toBe(51)
+  expect(messages[0]).toBe('probe at 0')
+  expect(messages.at(-1)).toBe('G28')
+
+  emit('notify_gcode_response', ['ok'])
+  emit('notify_gcode_response', ['ok'])
+  vi.advanceTimersByTime(16)
+  expect(updates).toHaveBeenCalledTimes(2)
+  expect(consoleStore.get().entries.slice(-2).map((entry) => entry.message)).toEqual(['ok', 'ok'])
+})
+
+it('reloads history without repeating replies still waiting to be added', async () => {
+  const { consoleStore } = await load()
+  setConnection('open')
+  take('server.gcode_store').resolve({ gcode_store: [] })
+  await settle()
+  emit('notify_gcode_response', ['before'])
+  setConnection('closed')
+  setConnection('open')
+  take('server.gcode_store').resolve({ gcode_store: [{ message: 'before', time: Date.now() / 1000, type: 'response' }] })
+  await settle()
+  vi.advanceTimersByTime(16)
+  expect(consoleStore.get().entries.map((entry) => entry.message)).toEqual(['before'])
 })

@@ -4,15 +4,26 @@ import copy
 import hashlib
 import io
 import json
+import random
 import shutil
+import subprocess
+import sys
 import tempfile
+import types
 import unittest
 from unittest import mock
 from dataclasses import replace
 from pathlib import Path
 
+from installer.runtime import klipper_cfg, yaml_twin
 from installer.runtime.backup import requires_external_backup_manifest
-from installer.runtime.board_images import BOARD_MANIFESTS, managed_boards, pinned_board_image, validate_board_targets
+from installer.runtime.board_images import (
+    BOARD_MANIFESTS,
+    board_manifest_path,
+    managed_boards,
+    pinned_board_image,
+    validate_board_targets,
+)
 from installer.runtime.cli import resolve_runtime_paths
 from installer.runtime.compatibility import (
     CompatibilityValidationError,
@@ -34,9 +45,26 @@ from installer.runtime.models import (
 from installer.runtime.reporter import PlainReporter
 from installer.runtime.runner import run_install
 from installer.runtime.source_patches import SourcePatchError, validate_source_state
-from installer.runtime.state_file import load_installed_state, write_installed_state
+from installer.runtime import auto_update, board_firmware, state_file
+from installer.runtime.fs_atomic import atomic_write_text
+from installer.runtime.state_file import (
+    StateValidationError,
+    copy_path,
+    load_installed_state,
+    render_state,
+    state_present,
+    write_installed_state,
+)
 from installer.runtime.uninstall import run_uninstall
-from installer.tests.helpers import REPO_ROOT, build_env, copy_base_runtime, load_source, moonraker_urlopen
+from installer.tests.helpers import (
+    REPO_ROOT,
+    as_earlier_releases_wrote_state,
+    build_env,
+    copy_base_runtime,
+    load_source,
+    moonraker_urlopen,
+    temp_path,
+)
 
 
 class InstallerCompatibilityTests(unittest.TestCase):
@@ -55,12 +83,37 @@ class InstallerCompatibilityTests(unittest.TestCase):
             json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
         self.assertEqual(self.envelope.schema_version, 2)
-        self.assertEqual(len(self.envelope.allowed_patch_targets), 38)
-        self.assertEqual(len(self.envelope.source_patches), 29)
+        self.assertEqual(len(self.envelope.allowed_patch_targets), 56)
+        self.assertEqual(len(self.envelope.source_patches), 40)
         self.assertEqual(
             digest,
-            "d881c3bd0e056bb07f97a08f7f21cc04e416f70fe14cd41ace1e43d117a3c991",
+            "82da7a7d643fae31511e34e1b3fba8978873ba6038bd1a0127f877e865c864e7",
         )
+
+    def test_json_twins_are_read_only_for_the_yaml_they_were_made_from(self) -> None:
+        """A bundle reads package.yaml and the upgrade envelope from their JSON twins. A YAML edited after the bundle
+        was built, as a sideload or an operator might, is read from the YAML; a twin never stands in for other text."""
+        folder = Path(tempfile.mkdtemp(prefix="vo-yaml-twin-"))
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        for name, load in (("package.yaml", load_manifest), ("supported_upgrade_sources.yaml", load_supported_upgrade_sources)):
+            with self.subTest(name):
+                path = folder / name
+                # Text no earlier load parsed, so the parse below can't come from memory.
+                path.write_text((REPO_ROOT / "installer" / name).read_text(encoding="utf-8") + "# a bundle's copy\n",
+                                encoding="utf-8")
+                yaml_twin.write(path)
+                expected = load(REPO_ROOT / "installer" / name)
+                with mock.patch.object(yaml, "safe_load", side_effect=AssertionError("parsed the YAML")):
+                    self.assertEqual(load(path), expected)
+                # The twin of the earlier text no longer counts once the YAML changes.
+                edited = path.read_text(encoding="utf-8").replace("schema_version:", "schema_version: 99 #", 1)
+                path.write_text(edited, encoding="utf-8")
+                with self.assertRaises((ManifestValidationError, CompatibilityValidationError)):
+                    load(path)
+        with self.assertRaises(ValueError):
+            yaml_twin.render("built: 2026-12-08\n", yaml.safe_load("built: 2026-12-08\n"))
+        with self.assertRaises(ValueError):
+            yaml_twin.render("1: one\n", yaml.safe_load("1: one\n"))
 
     def test_manifest_rejects_printers_that_share_an_identity(self) -> None:
         # Patch variants are keyed by firmware version, so a version or SOC file prefix
@@ -77,12 +130,72 @@ class InstallerCompatibilityTests(unittest.TestCase):
                 with self.assertRaises(ManifestValidationError):
                     parse_manifest({**raw, "printers": [max4, other]})
 
+    def test_zerotier_loads_tun_on_the_q2_kernel_but_zram_stays_off_there(self) -> None:
+        manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
+        q2_kernel = "#1 SMP PREEMPT Thu Feb 27 14:22:34 CST 2025"
+        zram = manifest.system_optimizations.zram_swap
+        (zerotier,) = (addon for addon in manifest.addons.catalog if addon.id == "zerotier")
+        self.assertNotIn(q2_kernel, zram.kernel_versions)
+        self.assertEqual(zerotier.kernel_versions, zram.kernel_versions + (q2_kernel,))
+
+    def test_extra_kernel_builds_are_checked_like_zrams(self) -> None:
+        raw = yaml.safe_load((REPO_ROOT / "installer/package.yaml").read_text(encoding="utf-8"))
+        catalog = raw["addons"]["catalog"]
+        zerotier = next(addon for addon in catalog if addon["id"] == "zerotier")
+        zram_build = raw["system_optimizations"]["zram_swap"]["kernel_versions"][0]
+        without_modules = {key: value for key, value in zerotier.items() if key != "kernel_modules"}
+        for name, addon in (
+            ("quote", {**zerotier, "extra_kernel_versions": ["#1 SMP PREEMPT 'x"]}),
+            ("repeat", {**zerotier, "extra_kernel_versions": [zram_build]}),
+            ("no modules", without_modules),
+        ):
+            with self.subTest(name):
+                broken = copy.deepcopy(raw)
+                broken["addons"]["catalog"] = [addon if item["id"] == "zerotier" else item for item in catalog]
+                with self.assertRaises(ManifestValidationError):
+                    parse_manifest(broken)
+
+    def test_preflight_checks_only_what_every_printer_has(self) -> None:
+        # Each firmware splits its stock macros into different files; its guarded patches check those.
+        preflight = load_manifest(REPO_ROOT / "installer/package.yaml").preflight
+        self.assertEqual(
+            (preflight.required_files, [(spec.file, spec.section) for spec in preflight.required_sections],
+             [(spec.file, spec.line) for spec in preflight.required_lines]),
+            (("config/printer.cfg",), [("config/printer.cfg", "save_variables")],
+             [("config/printer.cfg", "[include klipper-macros-qd/*.cfg]")]),
+        )
+
+    def test_absent_option_reads_alike_as_null_or_placeholder_and_is_never_a_desired_value(self) -> None:
+        # package.yaml writes an absent option as a string because releases up to 26.12.03.2 load the new
+        # package.yaml after an update and reject null; this release reads both as the same absent option.
+        raw = yaml.safe_load((REPO_ROOT / "installer/package.yaml").read_text(encoding="utf-8"))
+        index = next(i for i, patch in enumerate(raw["patches"]["set_options"]) if patch["id"] == "crowsnest_slowdown")
+
+        def parsed(**change):
+            document = copy.deepcopy(raw)
+            document["patches"]["set_options"][index]["variants"][0].update(change)
+            return parse_manifest(document)
+
+        placeholder = parsed().patches.set_options[index].variants[0]
+        self.assertEqual(raw["patches"]["set_options"][index]["variants"][0]["expected"], klipper_cfg.OPTION_ABSENT)
+        self.assertEqual(parsed(expected=None).patches.set_options[index].variants[0], placeholder)
+        for case, change in {
+            "placeholder as the desired value": {"desired": klipper_cfg.OPTION_ABSENT},
+            "maximum for an added option": {"maximum": 10},
+        }.items():
+            with self.subTest(case=case), self.assertRaises(ManifestValidationError):
+                parsed(**change)
+
     def test_target_firmware_comes_only_from_the_mirror_and_updates_every_older_firmware(self) -> None:
         raw = yaml.safe_load((REPO_ROOT / "installer/package.yaml").read_text(encoding="utf-8"))
         target = raw["printers"][0]["target_firmware"]
         older = next(iter(target["update_from"]))
         invalid = {
             "other mirror": {"mirror": "someone/Qidi-Max4-Defaults"},
+            "other repository": {"repository": "someone/Qidi-Q2-Defaults"},
+            # Earlier releases' parsers would refuse the whole file.
+            "repository beside a mirror earlier releases refuse": {"mirror": "thelegendtubaguy/Qidi-Q2-Defaults",
+                                                                    "repository": "thelegendtubaguy/Qidi-Q2-Defaults"},
             "tag of another archive": {"sha256": "0" * 64},
             "another printer's archive": {"archive": target["archive"].replace("QD_MAX4_", "QD_PLUS5_")},
             "empty archive": {"size": 0},
@@ -97,6 +210,13 @@ class InstallerCompatibilityTests(unittest.TestCase):
                 printers[0]["target_firmware"].update(change)
                 with self.assertRaises(ManifestValidationError):
                     parse_manifest({**raw, "printers": printers})
+
+        # A printer whose mirror earlier releases' parsers don't know downloads from its repository, target and
+        # restore sets alike.
+        q2 = next(printer for printer in self.manifest.printers if printer.id == "q2")
+        self.assertEqual({q2.target_firmware.mirror, *(item.mirror for item in q2.restore_sets)},
+                         {"thelegendtubaguy/Qidi-Q2-Defaults"})
+        self.assertTrue(q2.target_firmware.url.startswith("https://github.com/thelegendtubaguy/Qidi-Q2-Defaults/"))
 
         # A firmware QIDI published twice with different board images may change that board.
         printers = copy.deepcopy(raw["printers"])
@@ -146,16 +266,26 @@ class InstallerCompatibilityTests(unittest.TestCase):
 
     def test_board_images_are_pinned_for_each_target_firmware(self) -> None:
         validate_board_targets(self.manifest, REPO_ROOT)
-        # THR and Box get this project's build everywhere; the mainboard build only with closed-loop drivers, and the
-        # Smart 5's i.MX RT mainboard is not managed.
+        # The THR gets this project's build everywhere, the Box wherever its manifest pins it; the mainboard build only
+        # with closed-loop drivers, and the Smart 5's i.MX RT mainboard is not managed. The Q2 shares the Max 4's THR
+        # image, and its Boxes get the same Box build, from QIDI's 02.03.01.21 in place of the 02.03.01.13 its package
+        # carries; no Valve Oil image is built from its mainboard.
         expected = {"max4": {"thr": True, "box": True, "mcu": True}, "plus5": {"thr": True, "box": True, "mcu": False},
-                    "smart5": {"thr": True, "box": True}}
+                    "smart5": {"thr": True, "box": True}, "q2": {"thr": True, "box": True}}
         self.assertEqual({printer.id: {board: pinned_board_image(REPO_ROOT, printer, board).is_project_build
                                        for board in managed_boards(REPO_ROOT, printer)}
                           for printer in self.manifest.printers}, expected)
         smart5 = next(printer for printer in self.manifest.printers if printer.id == "smart5")
         with self.assertRaises(ValueError):
             pinned_board_image(REPO_ROOT, smart5, "mcu")
+        # Only the Q2's package carries Box firmware no Box manifest is built from; the Box manifest lists it as carried.
+        built_from = {json.loads((REPO_ROOT / path).read_text())["box"]["stock_version"] for path in BOARD_MANIFESTS["box"]}
+        self.assertEqual({printer.id for printer in self.manifest.printers
+                          if printer.target_firmware.board_version("box") not in built_from}, {"q2"})
+        q2 = next(printer for printer in self.manifest.printers if printer.id == "q2")
+        self.assertEqual([board_manifest_path(REPO_ROOT, q2, board) for board in ("thr", "mcu", "box")],
+                         ["firmware/max4-thr-valve-oil-v1.json", None, "firmware/max4-box-valve-oil-v5.json"])
+        q2_firmware = q2.target_firmware.version
         plus5 = next(printer for printer in self.manifest.printers if printer.target_firmware.board_version("closed_loop") is None)
         changes = {
             "mainboard build without closed-loop drivers": ("mcu", lambda m: m["targets"].update({plus5.target_firmware.version: "patched"})),
@@ -165,6 +295,16 @@ class InstallerCompatibilityTests(unittest.TestCase):
             "unknown build": ("box", lambda m: m["targets"].update({plus5.target_firmware.version: "latest"})),
             "built from another board image": ("box", lambda m: m["box"].update(stock_version="02.03.01.22")),
             "predecessor no older package carries": ("mcu", lambda m: m["mcu"]["predecessors"][0].update(version="02.01.01.10")),
+            "no Box image for a target that carries the Box image": (
+                "box", lambda m: m["targets"].pop(plus5.target_firmware.version)),
+            "a package carrying another Box image with no carried entry": ("box", lambda m: m["box"].pop("carried")),
+            "no Box image for a target with a carried entry": ("box", lambda m: m["targets"].pop(q2_firmware)),
+            "carried entry for a firmware the manifest doesn't pin": (
+                "box", lambda m: m["box"]["carried"][0]["firmware"].append("09.09.09.09")),
+            "carried entry for a firmware carrying the stock image": (
+                "box", lambda m: m["box"]["carried"][0]["firmware"].append(plus5.target_firmware.version)),
+            "carried entry of another version than the package carries": (
+                "box", lambda m: m["box"]["carried"][0].update(version="02.03.01.12")),
         }
         for case, (board, change) in changes.items():
             with self.subTest(case=case):
@@ -417,6 +557,180 @@ class InstallerCompatibilityTests(unittest.TestCase):
                 ["installer/package.yaml", "installer/klipper/macros/globals.cfg"],
             )
             self.assertEqual(envelope_path.read_bytes(), before)
+
+
+class InstalledStateFileTests(unittest.TestCase):
+    """The installed state is JSON in config/vo_state.json, with the same text in config/vo_state.yaml. Releases before
+    26.12.06.1 read only the YAML copy, with their pure-Python YAML parser, which took about 3 s a read on the printers.
+    Their install, uninstall, and restore read it, and so does their update check, again after it ran this release's
+    installer (by its own name for it, or by the new package.yaml's). Run by hand, their uninstall removes only the copy,
+    and their install writes only the copy."""
+
+    def setUp(self) -> None:
+        self.manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
+        self.envelope = load_supported_upgrade_sources(REPO_ROOT / "installer/supported_upgrade_sources.yaml")
+        self.printer_root, self.paths = _runtime_paths()
+        self.record = self.printer_root / self.manifest.state_file
+        self.copy = copy_path(self.record)
+
+    def install(self) -> None:
+        run_install(self.paths, self.manifest, PlainReporter(io.StringIO()),
+                    urlopen=moonraker_urlopen(saved_variables_path=self.printer_root / "config/saved_variables.cfg"))
+
+    def uninstall(self) -> None:
+        run_uninstall(self.paths, self.manifest, self.envelope, PlainReporter(io.StringIO()),
+                      input_stream=io.StringIO("Y\nN\n"), urlopen=moonraker_urlopen())
+
+    def test_an_install_writes_the_record_and_the_copy_earlier_releases_read(self) -> None:
+        self.install()
+        data = self.record.read_bytes()
+        self.assertEqual(self.copy.read_bytes(), data)
+        self.assertEqual({path.stat().st_mode & 0o777 for path in (self.record, self.copy)}, {0o600})
+        document = json.loads(data)
+        self.assertEqual(yaml.safe_load(data.decode("utf-8")), document)
+        self.assertEqual(document["package"]["version"], self.manifest.package.version)
+
+    def test_every_state_reads_back_the_same_through_earlier_releases_yaml_parser(self) -> None:
+        # QIDI's macro text in the patch ledger is Chinese; files and the host can carry any character.
+        rng = random.Random(20261208)
+        risky = ((0, 0x250), (0x2000, 0x2100), (0xd7f0, 0xd800), (0xe000, 0xe010), (0xfff0, 0x10000),
+                 (0x10000, 0x110000))
+
+        def text(length: int) -> str:
+            return "".join(chr(rng.randrange(*rng.choice(risky))) for _ in range(length))
+
+        documents = [{"text": "执行 M84：正在重置归零状态标志位... 🙂", "big": 2 ** 70, "flags": [True, False, None]},
+                     {"k" * 1022: "the longest key that parser reads"}]
+        documents += [{text(5): [text(30), {text(3): text(10)}], text(4): -(10 ** 20), "": ""} for _ in range(500)]
+        for document in documents:
+            rendered = render_state(document)
+            rendered.encode("utf-8")
+            self.assertEqual(json.loads(rendered), document)
+            self.assertEqual(yaml.safe_load(rendered), document)
+        # What that parser can't read back is refused before anything is written.
+        for refused in ({"fraction": 0.5}, {"nested": [{"exponent": 1e20}]}, {"k" * 1023: 1}, {"half": "\ud800"},
+                        {1: "not a string key"}, {"bytes": b"x"}):
+            with self.subTest(refused=str(refused)[:40]):
+                with self.assertRaises(StateValidationError):
+                    render_state(refused)
+
+    def test_the_yaml_copy_decides_which_state_counts(self) -> None:
+        self.install()
+        current = self.record.read_bytes()
+        # A release before 26.12.06.1 wrote the copy last, after a downgrade. Its state counts until a write of this
+        # release puts it in both files.
+        as_earlier_releases_wrote_state(self.record)
+        self.record.write_bytes(current)
+        older = self.copy.read_text(encoding="utf-8").replace(
+            f"version: {self.manifest.package.version}", "version: 26.12.03.2")
+        self.assertNotEqual(older, self.copy.read_text(encoding="utf-8"))
+        self.copy.write_text(older, encoding="utf-8")
+        self.assertEqual(load_installed_state(self.record).package_version, "26.12.03.2")
+        self.assertEqual(auto_update.installed_release(self.paths), "26.12.03.2")
+        self.assertTrue(write_installed_state(self.record, load_installed_state(self.record)))
+        self.assertEqual(self.record.read_bytes(), self.copy.read_bytes())
+        self.assertEqual(json.loads(self.record.read_bytes())["package"]["version"], "26.12.03.2")
+        # A run stopped between the copy and the record leaves the newer copy, which counts.
+        state = load_installed_state(self.record)
+        written = []
+
+        def stops_after_the_copy(path, text, **kwargs):
+            if written:
+                raise OSError("power cut")
+            written.append(path)
+            atomic_write_text(path, text, **kwargs)
+
+        with mock.patch("installer.runtime.state_file.atomic_write_text", stops_after_the_copy):
+            with self.assertRaises(OSError):
+                write_installed_state(self.record, replace(state, package_version="26.12.06.9"))
+        self.assertEqual(written, [self.copy])
+        self.assertEqual(load_installed_state(self.record).package_version, "26.12.06.9")
+        # A later release may leave a pointer to the record in the copy.
+        write_installed_state(self.record, state)
+        self.copy.write_text(json.dumps({"schema_version": 2, "record_file": "config/vo_state.json"}), encoding="utf-8")
+        self.assertEqual(load_installed_state(self.record).package_version, "26.12.03.2")
+        self.record.unlink()
+        with self.assertRaises(StateValidationError):
+            load_installed_state(self.record)
+        # An earlier release's uninstall removed only the copy. There is no state, and the record left over goes.
+        self.copy.write_bytes(current)
+        self.record.write_bytes(current)
+        self.uninstall()
+        self.record.write_bytes(current)
+        self.assertFalse(state_present(self.record))
+        self.assertIsNone(auto_update.installed_release(self.paths))
+        self.uninstall()
+        self.assertFalse(self.record.exists())
+
+    def test_an_update_from_an_earlier_release_writes_both_files_from_its_state(self) -> None:
+        self.install()
+        as_earlier_releases_wrote_state(self.record)
+        self.copy.write_text(self.copy.read_text(encoding="utf-8").replace(
+            f"version: {self.manifest.package.version}", "version: 26.12.03.2"), encoding="utf-8")
+        before = load_installed_state(self.record)
+        self.install()
+        after = load_installed_state(self.record)
+        self.assertEqual(self.record.read_bytes(), self.copy.read_bytes())
+        self.assertEqual(after.package_version, self.manifest.package.version)
+        self.assertEqual([(entry.id, entry.expected) for entry in after.patch_ledger],
+                         [(entry.id, entry.expected) for entry in before.patch_ledger])
+        self.uninstall()
+        self.assertFalse(self.record.exists() or self.copy.exists())
+
+    def test_a_run_reads_the_state_once_and_leaves_an_unchanged_state_alone(self) -> None:
+        # The hourly check read it four or five times, each a full YAML parse.
+        self.install()
+        state_file._LOADED.clear()  # as in a run of its own
+        reads = []
+        read = state_file._read
+
+        def counted(path):
+            reads.append(path.name)
+            return read(path)
+
+        with mock.patch("installer.runtime.state_file._read", counted):
+            for _ in range(3):
+                self.assertEqual(auto_update.installed_release(self.paths), self.manifest.package.version)
+            self.assertEqual(sorted(reads), ["vo_state.json", "vo_state.yaml"])
+            before = [(path.stat().st_ino, path.stat().st_mtime_ns) for path in (self.record, self.copy)]
+            self.assertFalse(write_installed_state(self.record, load_installed_state(self.record)))
+            self.assertEqual([(path.stat().st_ino, path.stat().st_mtime_ns) for path in (self.record, self.copy)],
+                             before)
+            # A file replaced since is read again.
+            self.copy.write_text(self.copy.read_text(encoding="utf-8"), encoding="utf-8")
+            self.assertEqual(auto_update.installed_release(self.paths), self.manifest.package.version)
+            self.assertEqual(len(reads), 4)
+
+    def test_printer_details_and_the_docs_block_read_the_state_of_every_release(self) -> None:
+        docs = (REPO_ROOT / "docs/troubleshooting.md").read_text(encoding="utf-8")
+        block = docs.split("python3 - <<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+        self.install()
+        current, version = self.record.read_bytes(), self.manifest.package.version
+        installed_at = json.loads(current)["installed_at"]
+        as_earlier_releases_wrote_state(self.record)
+        earlier = self.copy.read_bytes()
+        pointer = json.dumps({"schema_version": 2, "record_file": "config/vo_state.json"}).encode("utf-8")
+        cases = {
+            "this release": ({"vo_state.json": current, "vo_state.yaml": current}, f"{version} installed {installed_at}"),
+            "an earlier release": ({"vo_state.yaml": earlier}, f"{version} installed {installed_at}"),
+            "a later release's pointer": ({"vo_state.json": current, "vo_state.yaml": pointer},
+                                          f"{version} installed {installed_at}"),
+            "a record without its copy": ({"vo_state.json": current}, "not installed"),
+            "nothing": ({}, "not installed"),
+        }
+        for name, (files, expected) in cases.items():
+            with self.subTest(name):
+                home = temp_path("vo-printer-details-")
+                config = home / "printer_data/config"
+                config.mkdir(parents=True)
+                for file_name, data in files.items():
+                    (config / file_name).write_bytes(data)
+                paths = types.SimpleNamespace(printer_data_root=home / "printer_data", config_root=config,
+                                              firmware_manifest_path=home / "none.json")
+                self.assertEqual(board_firmware.printer_details(paths).splitlines()[0], f"Valve Oil: {expected}")
+                printed = subprocess.run([sys.executable, "-I", "-c", block], env={"HOME": str(home), "PATH": "/usr/bin:/bin"},
+                                         capture_output=True, text=True, timeout=60).stdout
+                self.assertEqual(printed.splitlines()[0], f"Valve Oil: {expected}")
 
 
 def _state(

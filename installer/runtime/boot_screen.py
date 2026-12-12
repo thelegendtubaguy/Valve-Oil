@@ -1,9 +1,9 @@
-"""Valve Oil's boot screen: the boot logo in the boot partition, and the boot animation until QIDI's app draws.
+"""Valve Oil's boot screen: the boot logo in the boot partition, and the boot animation until a touchscreen app draws.
 
 The bootloader shows the boot logo from the moment the printer is switched on, and the kernel keeps it until Linux
 starts; boot_logo.py replaces QIDI's logo with installer/system/touchscreen/boot-logo.png. From a few seconds after
-Linux starts until QIDI's touchscreen app first draws, vo-boot-animation.service plays boot-animation.bin, whose first
-frame is the boot logo, so the animation starts where the logo leaves off.
+Linux starts until the touchscreen app, QIDI's or the VO screen, first draws, vo-boot-animation.service plays
+boot-animation.bin, whose first frame is the boot logo, so the animation starts where the logo leaves off.
 
 The animation file holds its first frame whole and, for each later frame, only the rectangles that changed:
 
@@ -11,7 +11,8 @@ The animation file holds its first frame whole and, for each later frame, only t
     per frame: rectangle count (<B), then per rectangle x, y, width, height, compressed size (<HHHHI) and that many
     bytes of zlib-compressed RGB rows
 
-Coordinates are those of the upright 800x480 screen; the player turns them for a portrait framebuffer.
+Coordinates are those of the upright 800x480 screen; the player turns them for a portrait framebuffer and shrinks the
+frames for the Q2's 480x272 one.
 """
 from __future__ import annotations
 
@@ -44,7 +45,7 @@ UNIT_MARKER = "# vo:boot-animation-unit\n"
 # The player's data line, which the installed copy carries the animation in.
 DATA_LINE = "ANIMATION = None\n"
 
-# Started as soon as local file systems are mounted, without waiting for the rest of the boot. It plays until QIDI's
+# Started as soon as local file systems are mounted, without waiting for the rest of the boot. It plays until a
 # touchscreen app runs, or at most 2 minutes, at low priority so the boot isn't slowed. Starting it after boot draws
 # nothing, since the app is already running.
 UNIT_CONTENT = UNIT_MARKER + f"""\

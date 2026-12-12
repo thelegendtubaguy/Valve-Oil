@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Cable, Cpu, Database, HardDrive, RefreshCw, RotateCcw, Server, Trash2, TriangleAlert, Usb } from 'lucide-react'
 import { Card, Dialog, Empty, Loading, SectionLabel, Segmented, Spinner, confirm } from '../ui'
 import { attempt, toast } from '../toast'
-import { client, usePrinter } from '../../state/printer'
+import { client, printer, usePrinter } from '../../state/printer'
 import { useJobActive } from '../../state/job'
 import { errorText } from '../../lib/browser'
 import { Row, fmtFreq, fmtSize, mcuLabel, timestampName } from './bits'
@@ -125,25 +125,35 @@ function HostCard() {
 }
 
 type Disk = { total: number; used: number; free: number }
+/** Disk usage per folder, kept for a minute while the folder's files don't change, as listing a big folder is slow. */
+const DISK_TTL_MS = 60_000
+const diskCache = new Map<string, { disk: Disk | null; rev: number; at: number }>()
+
 function DiskCard() {
   const roots = usePrinter((s) => (s.server?.registered_directories ?? []).filter((r) => !r.startsWith('.')))
   const [root, setRoot] = useState('gcodes')
   const [disk, setDisk] = useState<Record<string, Disk | null>>({})
   const [loading, setLoading] = useState(false)
   const current = roots.includes(root) ? root : roots[0]
-  const load = useCallback(async (r: string) => {
+  const load = useCallback(async (r: string, force: boolean) => {
+    const rev = printer.get().fileRevs[r] ?? 0
+    const kept = diskCache.get(r)
+    if (!force && kept && kept.rev === rev && Date.now() - kept.at < DISK_TTL_MS) return setDisk((d) => ({ ...d, [r]: kept.disk }))
     setLoading(true)
+    let value: Disk | null = null
     try {
       const res = await client.call<{ disk_usage?: Disk }>('server.files.get_directory', { path: r, extended: false })
-      setDisk((d) => ({ ...d, [r]: res.disk_usage ?? null }))
+      value = res.disk_usage ?? null
+      diskCache.set(r, { disk: value, rev, at: Date.now() })
     } catch {
-      setDisk((d) => ({ ...d, [r]: null }))
+      diskCache.delete(r)
     }
+    setDisk((d) => ({ ...d, [r]: value }))
     setLoading(false)
   }, [])
   useEffect(() => {
-    if (current && !(current in disk)) load(current)
-  }, [current, disk, load])
+    if (current) void load(current, false)
+  }, [current, load])
   if (!roots.length) return null
   const d = current ? disk[current] : null
   const pct = d && d.total ? (d.used / d.total) * 100 : 0
@@ -163,7 +173,7 @@ function DiskCard() {
               ))}
             </select>
           )}
-          <button className="iconbtn h-7 w-7" onClick={() => current && load(current)} disabled={loading} aria-label={t('system.refresh')} title={t('system.refresh')}>
+          <button className="iconbtn h-7 w-7" onClick={() => current && load(current, true)} disabled={loading} aria-label={t('system.refresh')} title={t('system.refresh')}>
             <RefreshCw size={14} className={loading ? 'spin' : ''} />
           </button>
         </span>

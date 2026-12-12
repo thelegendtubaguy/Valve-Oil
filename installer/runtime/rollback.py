@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 from pathlib import Path
 
 import yaml
 
 from .backup import (
     BackupArchiveError,
+    SnapshotEntry,
     describe_snapshot_difference,
     load_backup_snapshot,
     load_external_backup_entries,
@@ -17,6 +19,7 @@ from .backup import (
 from .errors import PathSafetyError, RecoverySentinelClearError, RollbackFailedError
 from .fs_atomic import atomic_delete, atomic_write_bytes, atomic_write_text, fsync_directory
 from .path_safety import ensure_external_path_has_no_symlink_components
+from .state_file import parse_state_text, snapshot_state
 
 
 RECOVERY_CLEAR_PREFIX = (
@@ -30,6 +33,8 @@ class FileSnapshot:
     existed: bool
     content: bytes | None
     mode: int | None
+    # A link's target, for a link that existed: put back as the same link, never as a copy of what it points to.
+    link: str | None = None
 
 
 @dataclass
@@ -81,7 +86,9 @@ class RollbackJournal:
             path == root or root in path.parents for root in self.tree_snapshots
         ):
             return
-        if path.exists() and path.is_file():
+        if path.is_symlink():
+            self.file_snapshots[path] = _link_snapshot(path)
+        elif path.exists() and path.is_file():
             self.file_snapshots[path] = FileSnapshot(
                 path=path,
                 existed=True,
@@ -103,16 +110,18 @@ class RollbackJournal:
             return
         files: dict[Path, FileSnapshot] = {}
         directories: set[Path] = {root}
-        for item in root.rglob("*"):
-            if item.is_dir():
+        for item, kind in _tree_entries(root):
+            if kind == "dir":
                 directories.add(item)
-                continue
-            files[item] = FileSnapshot(
-                path=item,
-                existed=True,
-                content=item.read_bytes(),
-                mode=item.stat().st_mode & 0o777,
-            )
+            elif kind == "link":
+                files[item] = _link_snapshot(item)
+            else:
+                files[item] = FileSnapshot(
+                    path=item,
+                    existed=True,
+                    content=item.read_bytes(),
+                    mode=item.stat().st_mode & 0o777,
+                )
         self.tree_snapshots[root] = TreeSnapshot(
             root=root, existed=True, files=files, directories=directories
         )
@@ -152,12 +161,13 @@ class RollbackJournal:
         root = snapshot.root
         if not snapshot.existed:
             if root.exists():
-                for path in sorted(root.rglob("*"), key=lambda item: len(item.parts), reverse=True):
-                    if path.is_file():
-                        atomic_delete(path)
-                    elif path.is_dir():
+                entries = sorted(_tree_entries(root), key=lambda entry: len(entry[0].parts), reverse=True)
+                for path, kind in entries:
+                    if kind == "dir":
                         path.rmdir()
                         fsync_directory(path.parent)
+                    else:
+                        _delete(path)
                 if root.exists():
                     root.rmdir()
                     fsync_directory(root.parent)
@@ -166,11 +176,12 @@ class RollbackJournal:
         root.mkdir(parents=True, exist_ok=True)
         for directory in sorted(snapshot.directories, key=lambda item: len(item.parts)):
             directory.mkdir(parents=True, exist_ok=True)
-        current_files = {item for item in root.rglob("*") if item.is_file()}
+        current = list(_tree_entries(root))
+        current_files = {item for item, kind in current if kind != "dir"}
         original_files = set(snapshot.files.keys())
         for extra_file in sorted(current_files - original_files, reverse=True):
-            atomic_delete(extra_file)
-        current_dirs = {item for item in root.rglob("*") if item.is_dir()}
+            _delete(extra_file)
+        current_dirs = {item for item, kind in current if kind == "dir"}
         extra_dirs = sorted(
             current_dirs - snapshot.directories,
             key=lambda item: len(item.parts),
@@ -184,12 +195,22 @@ class RollbackJournal:
             self._restore_file(file_snapshot)
 
     def _restore_file(self, snapshot: FileSnapshot) -> None:
+        path = snapshot.path
+        if snapshot.existed and snapshot.link is not None:
+            if path.is_symlink() and os.readlink(path) == snapshot.link:
+                return
+            _delete(path)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.symlink_to(snapshot.link)
+            fsync_directory(path.parent)
+            return
         if snapshot.existed:
             assert snapshot.content is not None
-            atomic_write_bytes(snapshot.path, snapshot.content, mode=snapshot.mode)
+            if path.is_symlink():
+                _delete(path)
+            atomic_write_bytes(path, snapshot.content, mode=snapshot.mode)
             return
-        if snapshot.path.exists():
-            atomic_delete(snapshot.path)
+        _delete(path)
 
     def _write_recovery_sentinel(
         self,
@@ -212,6 +233,32 @@ class RollbackJournal:
             force_mode=True,
         )
 
+
+
+def _link_snapshot(path: Path) -> FileSnapshot:
+    return FileSnapshot(path=path, existed=True, content=None, mode=None, link=os.readlink(path))
+
+
+def _tree_entries(root: Path):
+    """Each folder ("dir"), link ("link") and other file ("file") under root, without following links: a link to a
+    folder is a link here, and what it points to is never walked or changed."""
+    for directory, dirnames, filenames in os.walk(root, followlinks=False):
+        base = Path(directory)
+        for name in dirnames:
+            item = base / name
+            yield item, "link" if item.is_symlink() else "dir"
+        for name in filenames:
+            item = base / name
+            yield item, "link" if item.is_symlink() else "file"
+
+
+def _delete(path: Path) -> None:
+    """Remove a file or a link (never what a link points to)."""
+    if path.is_symlink():
+        path.unlink()
+        fsync_directory(path.parent)
+    else:
+        atomic_delete(path)
 
 
 def clear_recovery_sentinel(
@@ -291,13 +338,13 @@ def clear_recovery_sentinel(
 
 
 
-def _snapshot_declares_source_patches(snapshot: dict[str, bytes]) -> bool:
-    state = snapshot.get("config/vo_state.yaml")
+def _snapshot_declares_source_patches(snapshot: dict[str, SnapshotEntry]) -> bool:
+    state = snapshot_state(snapshot)
     if state is None:
         return False
     try:
-        raw = yaml.safe_load(state)
-    except yaml.YAMLError as exc:
+        raw = parse_state_text(state)
+    except (ValueError, yaml.YAMLError) as exc:
         raise RecoverySentinelClearError(
             f"{RECOVERY_CLEAR_PREFIX} Archived installed state is malformed."
         ) from exc

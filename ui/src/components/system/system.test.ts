@@ -1,8 +1,8 @@
 // The System screen's calculations, one block per source file.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createBuffer, klipperChartValues, mcuChartValues, pushSample } from './chart-data'
-import { collectorPath, referencedObjects } from './collectors'
-import { MAX_LINES, tailText } from './log-tail'
+import { collectorObjects, collectorPath, referencedObjects } from './collectors'
+import { MAX_LINES, hasMore, readEarlier, readNew, readTail, shownBytes, tailFrom } from './log-tail'
 import { faultReportName, parseFaultCheck } from './fault-check'
 
 function fakeStorage() {
@@ -162,6 +162,15 @@ describe('collectors.ts', () => {
     })
   })
 
+  describe('collectorObjects', () => {
+    it('lists the objects plain names read', () => {
+      expect(collectorObjects(["printer.toolhead.max_velocity * 2", "printer['mcu THR'].last_stats.mcu_awake", '12'])).toEqual(['toolhead', 'mcu THR'])
+    })
+    it('asks for everything when a collector reads printer some other way', () => {
+      expect(collectorObjects(['printer.toolhead.max_velocity', 'Object.keys(printer).length'])).toBeNull()
+      expect(collectorObjects(['printer[name].value'])).toBeNull()
+    })
+  })
   describe('collectorPath', () => {
     it('builds paths a collector can evaluate', () => {
       expect(collectorPath(['toolhead', 'position', 0])).toBe('printer.toolhead.position[0]')
@@ -172,24 +181,127 @@ describe('collectors.ts', () => {
 })
 
 describe('log-tail.ts', () => {
-  describe('tailText', () => {
+  const enc = new TextEncoder()
+  const bytes = (s: string) => enc.encode(s)
+
+  describe('tailFrom', () => {
     it('keeps a whole log whole', () => {
-      expect(tailText('a\nb\n', 0, 4)).toEqual({ lines: ['a', 'b'], shown: 4, total: 4, truncated: false })
+      const t = tailFrom(0, bytes('a\nb\n'), 4)
+      expect([t.lines, t.partial, t.first, t.end, t.total]).toEqual([['a', 'b'], '', 0, 4, 4])
     })
     it('drops the partial first line of a tail', () => {
-      expect(tailText('ial line\nnext\nlast\n', 100, 119)).toEqual({ lines: ['next', 'last'], shown: 19, total: 119, truncated: true })
+      const t = tailFrom(100, bytes('ial line\nnext\nlast\n'), 119)
+      expect([t.lines, t.first, shownBytes(t), t.total]).toEqual([['next', 'last'], 109, 10, 119])
+    })
+    it('keeps an unfinished last line apart, and reads Windows line ends as Klipper does', () => {
+      const t = tailFrom(0, bytes('a\r\nb\npart'), 0)
+      expect([t.lines, t.partial, t.end, t.size]).toEqual([['a', 'b'], 'part', 5, 9])
     })
     it('caps very long logs to the newest lines', () => {
-      const t = tailText(Array.from({ length: MAX_LINES + 5 }, (_, i) => `l${i}`).join('\n'), 0, 1)
+      const t = tailFrom(0, bytes(Array.from({ length: MAX_LINES + 5 }, (_, i) => `l${i}\n`).join('')), 1)
       expect(t.lines.length).toBe(MAX_LINES)
       expect(t.lines[0]).toBe('l5')
-      expect(t.truncated).toBe(true)
+      expect(t.cut).toBe(true)
+      expect(t.first).toBe(15)
+      expect(hasMore(t)).toBe(false)
     })
+    it('counts the size shown in bytes, not characters', () => {
+      const t = tailFrom(0, bytes('größe 20 °C\n'), 0)
+      expect(shownBytes(t)).toBe(15)
+    })
+  })
+
+  // A log file behind Moonraker's file handler, answering range requests as Tornado does.
+  function logServer(initial: string) {
+    let file = bytes(initial)
+    const requests: (string | null)[] = []
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      const range = (init?.headers as Record<string, string> | undefined)?.Range ?? null
+      requests.push(range)
+      const size = file.length
+      if (!range) return new Response(file.slice(), { status: 200 })
+      const [, a, b] = /bytes=(\d+)-(\d*)/.exec(range)!
+      const start = Number(a)
+      const end = b ? Number(b) + 1 : size
+      if (start >= size) return new Response('', { status: 416, headers: { 'Content-Range': `bytes */${size}` } })
+      if (start === 0 && end >= size) return new Response(file.slice(), { status: 200 })
+      return new Response(file.slice(start, Math.min(end, size)), { status: 206, headers: { 'Content-Range': `bytes ${start}-${Math.min(end, size) - 1}/${size}` } })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    return {
+      requests,
+      write: (s: string) => void (file = new Uint8Array([...file, ...bytes(s)])),
+      replace: (s: string) => void (file = bytes(s)),
+    }
+  }
+  const lines = (from: number, n: number) => Array.from({ length: n }, (_, i) => `line ${from + i}\n`).join('')
+
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('follows a log reading only what was written since', async () => {
+    const log = logServer(lines(0, 100))
+    const size = bytes(lines(0, 100)).length
+    let t = await readTail('/log', size, 200)
+    expect(log.requests).toEqual([`bytes=${size - 200}-`])
+    log.write('line 100\nline 1')
+    t = await readNew('/log', t, 200)
+    // One byte early, to check the file is the same one.
+    expect(log.requests[1]).toBe(`bytes=${size - 1}-`)
+    expect(t.lines.at(-1)).toBe('line 100')
+    expect(t.partial).toBe('line 1')
+    log.write('01\n')
+    t = await readNew('/log', t, 200)
+    expect(t.lines.slice(-2)).toEqual(['line 100', 'line 101'])
+    expect(t.partial).toBe('')
+    const same = await readNew('/log', t, 200)
+    expect(same).toBe(t)
+  })
+
+  it('reads a log again from its new end after a rollover, at any size', async () => {
+    const log = logServer(lines(0, 100))
+    let t = await readTail('/log', bytes(lines(0, 100)).length, 300)
+    log.replace('new 1\nnew 2\n')
+    t = await readNew('/log', t, 300)
+    expect(t.lines).toEqual(['new 1', 'new 2'])
+    expect(t.first).toBe(0)
+    // Written past the old end before the next read: the byte before the old end isn't a line end any more.
+    log.replace(lines(500, 200))
+    t = await readNew('/log', t, 300)
+    expect(t.lines.at(-1)).toBe('line 699')
+    expect(t.first + shownBytes(t)).toBe(bytes(lines(500, 200)).length)
+    log.write('line 700\n')
+    t = await readNew('/log', t, 300)
+    expect(t.lines.at(-1)).toBe('line 700')
+    expect(t.lines.filter((l) => l === 'line 699').length).toBe(1)
+  })
+
+  it('reads only earlier lines for Show more, and stops offering more at the line cap', async () => {
+    const log = logServer(lines(0, 100))
+    const size = bytes(lines(0, 100)).length
+    let t = await readTail('/log', size, 100)
+    const first = t.first
+    const before = t.lines.length
+    t = await readEarlier('/log', t, 400)
+    expect(log.requests[1]).toBe(`bytes=${size - 400}-${first - 1}`)
+    expect(t.lines.length).toBeGreaterThan(before)
+    expect(t.lines.at(-1)).toBe('line 99')
+    expect(t.lines.join('\n') + '\n').toBe(lines(100 - t.lines.length, t.lines.length))
+    t = await readEarlier('/log', t, 1e6)
+    expect(t.first).toBe(0)
+    expect(hasMore(t)).toBe(false)
+
+    logServer(lines(0, MAX_LINES + 50))
+    const big = bytes(lines(0, MAX_LINES + 50)).length
+    let c = await readTail('/log', big, 1000)
+    c = await readEarlier('/log', c, big)
+    expect(c.lines.length).toBe(MAX_LINES)
+    expect(c.cut).toBe(true)
+    expect(hasMore(c)).toBe(false)
   })
 })
 
 describe('fault-check.ts', () => {
-  // A finished check as installer/system/vo_status.py sends it.
+  // A finished check as the status service (`vo-services status`) sends it.
   const finding = (over: Record<string, unknown> = {}) => ({
     id: 'box_step_clock_offset',
     title: "A Box slot motor's step clock is off Klipper's",

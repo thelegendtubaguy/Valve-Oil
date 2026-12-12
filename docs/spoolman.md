@@ -42,19 +42,20 @@ The spools are saved, so they survive restarts and updates.
 
 With a USB Box on the [Valve Oil Box firmware](firmware.md#qidi-box-firmware), which the installer puts on every USB Box, a spool's tag brings its Spoolman spool with it. The tag can be QIDI's or any other the Box [reads](qidi-box.md#spool-tags). Each tag has its own serial number, so two spools of the same filament are told apart.
 
-- **The first time**, give the slot its spool after the Box has read the tag, in any of the ways above. From then on that tag is that spool's.
+- **The first time**, link the tag to its spool in Spoolman, or give the slot its spool after the Box has read the tag, in any of the ways above. From then on that tag is that spool's.
 - **A tag that has its spool** brings it to whichever slot you insert the spool in, and the console says, for example, `Spoolman: 2A is spool 63, from its tag.` The spool leaves the slot it was in before.
+- **A tag linked in Spoolman** brings the spool Spoolman links it to, even when Valve Oil had the tag down as another spool's. This needs Spoolman 0.27 or later. Add the tag to the spool under **Tags** in Spoolman, with the serial number (UID) a phone or reader shows for it.
 - **A tag with no spool yet** clears the slot's spool, so the spool that was in the slot isn't charged for the new one. The console says so, and Valve Oil UI's Spoolman card lists the slot as **New spool**. Tap it to choose its spool. Until you do, the slot has no spool and its filament isn't charged.
 - **A spool without a tag**, or one whose tag the Box doesn't read, keeps the spool you gave the slot. Give the slot its new spool yourself when you change it.
 
-Tags change nothing while no slot has a spool, so Spoolman works as it does without this project. The Box reads a tag when you insert filament, or with **Read RFID** on the touchscreen. Boxes on QIDI's firmware and RS-485 Boxes don't pass on which tag they read, so their slots keep the spool you give them.
+Until a slot has a spool, tags change nothing except a tag linked in Spoolman, so Spoolman works as it does without this project. The Box reads a tag when you insert filament, or with **Read RFID** on the touchscreen. Boxes on QIDI's firmware and RS-485 Boxes don't pass on which tag they read, so their slots keep the spool you give them.
 
 ## How filament use is charged
 
 When the printer records a slot as loaded, that slot's spool becomes Spoolman's active spool. QIDI records the slot as soon as its filament reaches the Box hub, before the extruder draws it in, so the load's purge and everything printed until the next filament change are charged to that spool. Each print's history lists every spool it used.
 
 - **A slot without a spool** makes no spool active, so its filament isn't charged to another slot's spool. Give it a spool to start recording it.
-- **With no slot spools set,** the active spool is never changed, and Spoolman works as it does without this project.
+- **With no slot spools set,** the active spool is left alone, and Spoolman works as it does without this project. Clearing the last one, or `RESET=1`, makes no spool active first, so filament stops being charged to the spool that was cleared.
 - **A load that fails** before the filament reaches the extruder is still charged for the extruder's draw, about 30 mm, because Spoolman charges whatever the extruder moves.
 - **Fluidd's spool prompt at print start** asks for one spool and gives it to whichever slot is loaded at that moment, which may not be the first one the print uses. If you give each slot its spool, turn off **Show spool selection dialog on print start** in Fluidd's Spoolman settings.
 

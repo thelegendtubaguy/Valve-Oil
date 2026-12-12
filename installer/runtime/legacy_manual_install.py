@@ -7,7 +7,7 @@ from pathlib import Path
 
 from . import messages
 from .backup import create_config_backup, format_backup_timestamp, utc_now
-from . import printer_disruption
+from . import touchscreen
 from .errors import InstallerError, OperationCancelled
 from .fs_atomic import atomic_delete, atomic_write_bytes, atomic_write_text
 from .install_screen import touchscreen_held
@@ -16,10 +16,10 @@ from .mirror import mirror_tree, remove_tree, validate_managed_tree_source
 from .models import Manifest, RuntimePaths
 from .path_safety import ensure_runtime_path_has_no_symlink_components, ensure_runtime_tree_has_no_symlinks
 from .rollback import RollbackJournal
-from .sudo import SudoError, authenticate_sudo, run_sudo_or_raise
+from .state_file import state_present
+from .sudo import SudoError, authenticate_sudo, run_sudo
 
 LEGACY_RESET_FIRMWARE_TOKEN = "legacy-manual-reset"
-QIDICLIENT_SERVICE = "qidi-client.service"
 LEGACY_MARKERS = (
     ("config/printer.cfg", "[include vo-macros/*.cfg]"),
     ("config/klipper-macros-qd/filament.cfg", "[gcode_macro OPTIMIZED_CUT_FILAMENT]"),
@@ -138,7 +138,7 @@ def detect_legacy_manual_install(
     paths: RuntimePaths,
     manifest: Manifest,
 ) -> LegacyManualInstallReport | None:
-    if (paths.printer_data_root / manifest.state_file).exists() or install_started_path(paths).exists():
+    if state_present(paths.printer_data_root / manifest.state_file) or install_started_path(paths).exists():
         return None
 
     markers = []
@@ -236,7 +236,11 @@ def _restore_stock_files(*, source_root: Path, paths: RuntimePaths, journal: Rol
         )
         if item.is_dir():
             ensure_runtime_tree_has_no_symlinks(target)
-            mirror_tree(source_roots=(item,), destination_root=target, journal=journal)
+            mirror_tree(
+                source_files={path.relative_to(item): path for path in validate_managed_tree_source(item)},
+                destination_root=target,
+                journal=journal,
+            )
         elif item.is_file():
             journal.track_file(target)
             data = item.read_bytes()
@@ -247,6 +251,7 @@ def _restore_stock_files(*, source_root: Path, paths: RuntimePaths, journal: Rol
 
 
 def _restart_qidiclient(*, paths: RuntimePaths, reporter, input_stream, environ: dict[str, str], run) -> None:
+    """QIDI's app reads the stock config again, when it is the touchscreen app running."""
     if touchscreen_held():
         return  # the install starts the app when it ends (install_screen.py)
     if shutil.which("systemctl") is None:
@@ -260,12 +265,12 @@ def _restart_qidiclient(*, paths: RuntimePaths, reporter, input_stream, environ:
             reporter=reporter,
             input_stream=input_stream,
         )
-        run_sudo_or_raise(
-            printer_disruption.systemctl(paths, "restart", QIDICLIENT_SERVICE),
-            messages.LEGACY_MANUAL_QIDICLIENT_RESTART_FAILED,
-            run=run,
-            password=sudo_password,
-        )
+        restarted = touchscreen.restart(
+            paths, run=run, sudo=lambda command: run_sudo(command, run=run, password=sudo_password),
+            root=touchscreen.system_root(environ), units=(touchscreen.QIDI_APP,))
     except SudoError as exc:
         raise LegacyManualInstallError(exc.message) from exc
-    reporter.line(messages.LEGACY_MANUAL_QIDICLIENT_RESTARTED)
+    except touchscreen.TouchscreenError as exc:
+        raise LegacyManualInstallError(messages.LEGACY_MANUAL_QIDICLIENT_RESTART_FAILED) from exc
+    if restarted == touchscreen.QIDI_APP:
+        reporter.line(messages.LEGACY_MANUAL_QIDICLIENT_RESTARTED)

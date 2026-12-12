@@ -9,6 +9,8 @@ package, which QIDI's offline update then installs with dpkg; the hand-off packa
 installer/usb/postinst; and valve-oil-restore/, which the postinst reads and then removes:
 
     printer                  the printer's id in installer/package.yaml
+    version                  the Valve Oil release the drive carries, which the VO screen's start compares with the
+                             installed one (installer/runtime/usb_start.py)
     zip                      this zip's name, by which the postinst finds the drive in the mount table
     valve-oil.tar.gz.sha256  the bundle's SHA-256
     launch.sh                installer/usb/launch.sh, which the postinst starts as its own systemd unit
@@ -27,23 +29,23 @@ import hashlib
 import io
 import json
 import re
-import struct
 import sys
 import tarfile
 import urllib.request
 import zipfile
-import zlib
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from installer.runtime import remote_zip
 from installer.runtime.naming import ARCHIVE_NAME
 
 USB_SOURCE = REPO_ROOT / "installer/usb"
 UPDATE_SCREEN = REPO_ROOT / "installer/runtime/update_screen.py"
 HANDOFF_PACKAGE = "valve-oil-usb-handoff"
+USER_AGENT = "valve-oil-build"
 # Higher than any QIDI version, so QIDI's app always counts the package as an update; it compares only after it has
 # emptied its update folder and unzipped the package there.
 SOC_VERSION = "99.99.99.99"
@@ -148,81 +150,56 @@ def read_deb(data: bytes) -> dict[str, bytes]:
 # ---- QIDI's files ---------------------------------------------------------------------------------------------------
 
 
-def _get(url: str, start: int, end: int) -> tuple[bytes, int]:
-    request = urllib.request.Request(url, headers={"Range": f"bytes={start}-{end}", "User-Agent": "valve-oil-build"})
-    with urllib.request.urlopen(request, timeout=60) as response:
-        if response.status != 206:
-            raise ValueError(f"{url}: no range support (HTTP {response.status})")
-        total = int(response.headers["Content-Range"].rsplit("/", 1)[1])
-        return response.read(), total
-
-
 def _central_directory(url: str) -> dict[str, dict]:
-    _, total = _get(url, 0, 0)
-    tail, _ = _get(url, max(0, total - 65557), total - 1)
-    eocd = tail.rfind(b"PK\x05\x06")
-    if eocd < 0:
-        raise ValueError(f"{url}: no end of central directory")
-    _, _, _, _, count, cd_size, cd_offset, _ = struct.unpack_from("<IHHHHIIH", tail, eocd)
-    if cd_offset == 0xFFFFFFFF or count == 0xFFFF:
-        raise ValueError(f"{url}: zip64 is not handled")
-    directory, _ = _get(url, cd_offset, cd_offset + cd_size - 1)
-    members, pos = {}, 0
-    for _ in range(count):
-        (signature, _, _, _, method, _, _, crc, compressed, size, name_length, extra_length, comment_length, _, _, _,
-         offset) = struct.unpack_from("<IHHHHHHIIIHHHHHII", directory, pos)
-        if signature != 0x02014B50:
-            raise ValueError(f"{url}: bad central directory")
-        name = directory[pos + 46:pos + 46 + name_length].decode("utf-8")
-        members[name] = dict(method=method, crc=crc, compressed=compressed, size=size, offset=offset)
-        pos += 46 + name_length + extra_length + comment_length
-    return members
+    return remote_zip.central_directory(url, user_agent=USER_AGENT)
 
 
 def _read_member(url: str, member: dict) -> bytes:
-    header, _ = _get(url, member["offset"], member["offset"] + 29)
-    name_length, extra_length = struct.unpack_from("<HH", header, 26)
-    start = member["offset"] + 30 + name_length + extra_length
-    data, _ = _get(url, start, start + member["compressed"] - 1)
-    if member["method"] == 8:
-        data = zlib.decompress(data, -15)
-    elif member["method"] != 0:
-        raise ValueError(f"compression method {member['method']} is not handled")
-    if len(data) != member["size"] or zlib.crc32(data) & 0xFFFFFFFF != member["crc"]:
-        raise ValueError("size or CRC mismatch")
-    return data
+    return remote_zip.read_member(url, member, user_agent=USER_AGENT)
 
 
 def _pinned(data: bytes, pin) -> bool:
     return len(data) == pin.size and hashlib.sha256(data).hexdigest() == pin.sha256
 
 
+def _restore_file(restore_set, name: str, pin, store: Path, members: dict) -> bytes:
+    """One file of a restore set, from the cache or read from the set's archive, matching its pin. `members` keeps
+    each archive's central directory between calls."""
+    cached = store / pin.sha256
+    data = cached.read_bytes() if cached.is_file() else None
+    if data is not None and _pinned(data, pin):
+        return data
+    if restore_set.url not in members:
+        print(f"Reading QIDI's update folder from {restore_set.url}", file=sys.stderr)
+        members[restore_set.url] = _central_directory(restore_set.url)
+    if name not in members[restore_set.url]:
+        raise ValueError(f"{restore_set.archive} has no {name}")
+    data = _read_member(restore_set.url, members[restore_set.url][name])
+    if not _pinned(data, pin):
+        raise ValueError(f"{name} in {restore_set.archive} does not match its pin in package.yaml")
+    store.mkdir(parents=True, exist_ok=True)
+    partial = cached.with_name(cached.name + ".partial")
+    partial.write_bytes(data)
+    partial.replace(cached)
+    return data
+
+
 def fetch_restore_sets(manifest, cache: Path) -> dict[tuple[str, str], dict[str, bytes]]:
     """Every printer's restore sets, {(printer id, set name): {file: bytes}}, each file matching its pin."""
-    store = cache / "qidi-restore"
-    sets = {}
+    store, members = cache / "qidi-restore", {}
+    return {(printer.id, restore_set.name): {name: _restore_file(restore_set, name, pin, store, members)
+                                             for name, pin in restore_set.files}
+            for printer in manifest.printers for restore_set in printer.restore_sets}
+
+
+def fetch_restore_image(manifest, sha256: str, cache: Path) -> bytes:
+    """The QIDI file some printer's restore set pins with `sha256`, matching that pin."""
     for printer in manifest.printers:
         for restore_set in printer.restore_sets:
-            files, members = {}, None
             for name, pin in restore_set.files:
-                cached = store / pin.sha256
-                data = cached.read_bytes() if cached.is_file() else None
-                if data is None or not _pinned(data, pin):
-                    if members is None:
-                        print(f"Reading QIDI's update folder from {restore_set.url}", file=sys.stderr)
-                        members = _central_directory(restore_set.url)
-                    if name not in members:
-                        raise ValueError(f"{restore_set.archive} has no {name}")
-                    data = _read_member(restore_set.url, members[name])
-                    if not _pinned(data, pin):
-                        raise ValueError(f"{name} in {restore_set.archive} does not match its pin in package.yaml")
-                    store.mkdir(parents=True, exist_ok=True)
-                    partial = cached.with_name(cached.name + ".partial")
-                    partial.write_bytes(data)
-                    partial.replace(cached)
-                files[name] = data
-            sets[(printer.id, restore_set.name)] = files
-    return sets
+                if pin.sha256 == sha256:
+                    return _restore_file(restore_set, name, pin, cache / "qidi-restore", {})
+    raise ValueError(f"No restore set in package.yaml pins a file with SHA-256 {sha256}")
 
 
 def _file_sha256(path: Path) -> str:
@@ -271,7 +248,8 @@ def starting_screen(printer, version: str) -> bytes:
 
 
 def printer_zip(*, printer_id: str, zip_name: str, deb: bytes, deb_file: str, bundle_sha256: str,
-                restore_sets: list[tuple[str, dict[str, bytes]]], starting_png: bytes | None = None) -> bytes:
+                restore_sets: list[tuple[str, dict[str, bytes]]], starting_png: bytes | None = None,
+                version: str | None = None) -> bytes:
     """One printer's zip: the 99.99.99.99 manifest, the hand-off package, and valve-oil-restore/ with each set and,
     given starting_png, the starting screen."""
     buffer = io.BytesIO()
@@ -280,6 +258,8 @@ def printer_zip(*, printer_id: str, zip_name: str, deb: bytes, deb_file: str, bu
         _write(archive, deb_file, deb, compress=zipfile.ZIP_STORED)
         _write(archive, f"{HANDOFF_FOLDER}/printer", f"{printer_id}\n".encode())
         _write(archive, f"{HANDOFF_FOLDER}/zip", f"{zip_name}\n".encode())
+        if version is not None:
+            _write(archive, f"{HANDOFF_FOLDER}/version", f"{version}\n".encode())
         _write(archive, f"{HANDOFF_FOLDER}/{ARCHIVE_NAME}.sha256", f"{bundle_sha256}  {ARCHIVE_NAME}\n".encode())
         _write(archive, f"{HANDOFF_FOLDER}/launch.sh", (USB_SOURCE / "launch.sh").read_bytes(), mode=0o755)
         if starting_png is not None:
@@ -317,7 +297,8 @@ def build_image(manifest, *, bundle_archive: Path, image: Path, label: str, cach
             _write(archive, f"{QD_UPDATE}/{zip_name}",
                    printer_zip(printer_id=printer.id, zip_name=zip_name, deb=deb, deb_file=deb_file,
                                bundle_sha256=bundle_sha256, restore_sets=sets,
-                               starting_png=starting_screen(printer, manifest.package.version)),
+                               starting_png=starting_screen(printer, manifest.package.version),
+                               version=manifest.package.version),
                    compress=zipfile.ZIP_STORED)
         info = zipfile.ZipInfo(BUNDLE_ON_DRIVE, date_time=ZIP_TIMESTAMP)
         info.external_attr = 0o100644 << 16

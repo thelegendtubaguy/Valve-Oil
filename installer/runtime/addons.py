@@ -12,7 +12,7 @@ import tarfile
 import time
 import urllib.request
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
@@ -37,8 +37,15 @@ SYSTEM_ROOT = "/usr/local/lib/vo-addons"
 # Where releases before 26.11.22.3 put add-on kernel modules; move_earlier_addons moves them with their add-on.
 EARLIER_SYSTEM_ROOT = "/usr/local/lib/tltg-addons"
 MODULE_LOADER = "load-modules.sh"
+# Left by a load on a kernel build the modules are new to, until the add-on has come up using them.
+LOAD_ATTEMPT = "load-attempt"
+# How often, and for how long in all, the add-on is checked for being up before the try is left to count as a strike.
+LOAD_ATTEMPT_CHECK_SECONDS = 30
+LOAD_ATTEMPT_CHECKS = 120
 OSRELEASE = "/proc/sys/kernel/osrelease"
 KERNEL_VERSION = "/proc/sys/kernel/version"
+BOOT_ID = "/proc/sys/kernel/random/boot_id"
+NET_CLASS = "/sys/class/net"
 UNIT_DIR = "/etc/systemd/system"
 SYSTEM_PYTHON = "/usr/bin/python3"
 # Marks a package-owned add-on directory and records what it was built from.
@@ -86,7 +93,9 @@ class AddonDefinition:
     service: str
     # Paths that mean the add-on was installed some other way; the package leaves those installs alone.
     foreign_paths: tuple[str, ...]
-    render_unit: Callable[["AddonPaths"], str]
+    # tried_once: the unit for a kernel build the modules are tried once on (render_module_loader); only add-ons with
+    # extra kernel builds take it.
+    render_unit: Callable[..., str]
     # Settings the package owns in the add-on's configuration files: relative path -> section -> key -> value.
     settings: dict[str, dict[str, dict[str, str]]]
     # Directories in the data directory the add-on needs before it starts.
@@ -105,6 +114,8 @@ class AddonDefinition:
     before_remove: Callable[["AddonPaths"], list[str]] | None = None
     # A downloaded Debian package's files the add-on uses: path in the package -> path under app.
     deb_members: dict[str, str] | None = None
+    # A shell command that succeeds once the add-on is up and using its kernel modules, run as root.
+    ready_check: Callable[["AddonPaths"], str] | None = None
 
     @property
     def unit(self) -> str:
@@ -345,7 +356,12 @@ TAILSCALE = AddonDefinition(
 ZEROTIER_PORT = 9993
 
 
-def _zerotier_unit(paths: AddonPaths) -> str:
+def _zerotier_unit(paths: AddonPaths, *, tried_once: bool = False) -> str:
+    # As root: skip starting, without failing or restarting, while a load from an earlier boot that ZeroTier never came
+    # online on a network after is on record. Restarts in the boot that loaded it go ahead.
+    condition = f"""\
+ExecCondition=+/bin/sh -c 'if [ -e {paths.system}/{LOAD_ATTEMPT} ] && ! grep -qxFf {BOOT_ID} {paths.system}/{LOAD_ATTEMPT}; then echo "ZeroTier did not come online on a network in the boot that last loaded the tun module on this kernel: the printer restarted first, or no network was joined within an hour. So ZeroTier is not started. To try again, delete {paths.system}/{LOAD_ATTEMPT} as root." >&2; exit 1; fi'
+""" if tried_once else ""
     return ZEROTIER.unit_marker + f"""\
 # ZeroTier, installed by Valve Oil. Remove it from Fluidd's Settings or with addons.sh remove zerotier.
 [Unit]
@@ -358,7 +374,7 @@ ConditionPathExists={paths.code}/{MARKER}
 Type=simple
 User=qidi
 WorkingDirectory={paths.data}
-# As root: the tun module, on the kernel builds it is made for only.
+{condition}# As root: the tun module, on the kernel builds it is made for only.
 ExecStartPre=+{paths.system}/{MODULE_LOADER}
 # -U: run as this user instead of insisting on root.
 ExecStart={paths.app}/zerotier-one -U -p{ZEROTIER_PORT} {paths.data}
@@ -389,6 +405,12 @@ ZEROTIER = AddonDefinition(
     log_hint="`journalctl -u zerotier-one` over SSH",
     # zerotier-cli and zerotier-idtool are the same program under other names; it is run as `zerotier-one -q`.
     deb_members={"usr/sbin/zerotier-one": "zerotier-one"},
+    # Online only means it reached ZeroTier's servers; a zt interface means it has also opened a TUN device for a network.
+    # The token is passed so root doesn't look for one in its own home.
+    ready_check=lambda paths: (
+        f"{paths.app}/zerotier-one -q -D{paths.data} -T`cat {paths.data}/authtoken.secret` info 2>/dev/null | grep -q ' ONLINE'"
+        f" && ls -d {NET_CLASS}/zt* >/dev/null 2>&1"
+    ),
 )
 
 DEFINITIONS: dict[str, AddonDefinition] = {
@@ -410,6 +432,7 @@ def list_addons(spec: AddonsSpec | None, *, root: Path = Path("/"), run: RunFn =
         definition = DEFINITIONS.get(addon.id)
         if definition is None:
             continue
+        addon = for_running_kernel(addon, root=root)
         marker = read_marker(addon.id, root=root)
         state = addon_state(definition, addon, marker, root=root)
         installed = state in {INSTALLED, UPDATE_AVAILABLE}
@@ -462,36 +485,95 @@ def render_module_loader(addon: AddonSpec) -> str:
     """The root-run script that loads the add-on's kernel modules, on the kernel builds they are made for only."""
     directory = addon_paths(addon.id).system
     names = " ".join(module.name for module in addon.kernel_modules)
-    builds = " | ".join(f"'{addon.kernel_release} {version}'" for version in addon.kernel_versions)
+    builds = " | ".join(f"'{addon.kernel_release} {version}'" for version in addon.kernel_versions if version not in addon.extra_kernel_versions)
+    head = extra_case = try_once = stayed_up = ""
+    failed = "exit 1"
+    if addon.extra_kernel_versions:
+        # A module that hangs or panics one of these kernels would do so every boot, so it is tried once, and again only
+        # after a boot where the add-on came up using it, or once the file is deleted by hand; the unit checks for it.
+        attempt = f"{directory}/{LOAD_ATTEMPT}"
+        extras = " | ".join(f"'{addon.kernel_release} {version}'" for version in addon.extra_kernel_versions)
+        head = "attempt=\n"
+        extra_case = f"    {extras}) attempt={attempt} ;;\n"
+        try_once = f"""if [ -n "$attempt" ]; then
+    for module in {names}; do
+        grep -q "^$module " /proc/modules && continue
+        cat {BOOT_ID} > "$attempt" && sync || exit 1
+        break
+    done
+fi
+"""
+        # An insmod that fails cleanly crashed nothing, so it doesn't count.
+        failed = '{ [ -z "$attempt" ] || rm -f "$attempt"; exit 1; }'
+        # A transient service of its own, so the add-on restarting, stopping, or failing doesn't cancel it. Its command
+        # has no $, which systemd would expand. Not up within the checks: the try stays a strike.
+        # Backquotes are escaped so this script's own shell leaves them to the transient one.
+        watch = _load_attempt_watch(addon.id).replace("`", "\\`")
+        stayed_up = f"""if [ -n "$attempt" ] && [ "$loaded" = 1 ]; then
+    systemd-run --quiet --no-block --collect --unit={_load_attempt_unit(addon.id)} /bin/sh -c "{watch}" \\
+        || echo "Could not start the check that clears $attempt; delete it by hand once {addon.id} has come up." >&2
+fi
+"""
     return f"""#!/bin/sh
 # Loads the kernel modules the {addon.id} add-on needs, built for QIDI's kernel. Installed by Valve Oil.
 set -u
-case "$(cat {OSRELEASE}) $(cat {KERNEL_VERSION})" in
+{head}case "$(cat {OSRELEASE}) $(cat {KERNEL_VERSION})" in
     {builds}) ;;
-    *)
+{extra_case}    *)
         echo "Kernel $(cat {OSRELEASE}) $(cat {KERNEL_VERSION}) is not a build Valve Oil's {names} module is made for." >&2
         exit 1
         ;;
 esac
-loaded=0
+{try_once}loaded=0
 for module in {names}; do
     grep -q "^$module " /proc/modules && continue
-    insmod "{directory}/$module.ko" || exit 1
+    insmod "{directory}/$module.ko" || {failed}
     loaded=1
 done
-# udev gives a new device its permissions, such as /dev/net/tun's 0666, just after the module loads.
+{stayed_up}# udev gives a new device its permissions, such as /dev/net/tun's 0666, just after the module loads.
 [ "$loaded" = 0 ] || udevadm settle --timeout=10
 """
 
 
+def _load_attempt_unit(addon_id: str, prefix: str = "vo") -> str:
+    """The transient unit that clears the add-on's load-attempt strike once it has stayed up."""
+    return f"{prefix}-addon-{addon_id}-load-attempt"
+
+
+def _load_attempt_watch(addon_id: str) -> str:
+    """The shell command that clears the load-attempt strike once the add-on is ready twice, a check apart, so the
+    network has stayed up for a while. Not up within the checks: the try stays a strike. It has no $, which systemd
+    would expand."""
+    paths = addon_paths(addon_id)
+    tries = " ".join(str(number) for number in range(1, LOAD_ATTEMPT_CHECKS + 1))
+    check = DEFINITIONS[addon_id].ready_check(paths)
+    wait = f"sleep {LOAD_ATTEMPT_CHECK_SECONDS}"
+    return (f"for try in {tries}; do {wait}; if {check}; then {wait}; if {check}; then rm -f {paths.system}/{LOAD_ATTEMPT}; "
+            "exit 0; fi; fi; done; exit 1")
+
+
 def kernel_supported(addon: AddonSpec, *, root: Path) -> bool:
     """Whether the running kernel is one of the builds the add-on's kernel modules are made for."""
+    return _running_kernel(addon, root=root, versions=addon.kernel_versions)
+
+
+def _running_kernel(addon: AddonSpec, *, root: Path, versions: tuple[str, ...]) -> bool:
     try:
         release = _map(root, OSRELEASE).read_text(encoding="utf-8").strip()
         version = _map(root, KERNEL_VERSION).read_text(encoding="utf-8").strip()
     except OSError:
         return False
-    return release == addon.kernel_release and version in addon.kernel_versions
+    return release == addon.kernel_release and version in versions
+
+
+def for_running_kernel(addon: AddonSpec, *, root: Path) -> AddonSpec:
+    """The add-on as this printer installs it: its extra kernel builds only while one of them runs, so elsewhere its
+    loader, unit, and build are those of its other builds alone."""
+    if not addon.extra_kernel_versions or _running_kernel(addon, root=root, versions=addon.extra_kernel_versions):
+        return addon
+    return replace(addon, kernel_versions=tuple(version for version in addon.kernel_versions
+                                                if version not in addon.extra_kernel_versions),
+                   extra_kernel_versions=())
 
 
 def read_marker(addon_id: str, *, root: Path, base: str = ROOT) -> dict[str, Any] | None:
@@ -559,6 +641,7 @@ def install_addon(
 ) -> str:
     """Install the pinned add-on, or bring an installed one to the pinned build. Returns the resulting state."""
     definition, addon = _resolve(addon_id, spec)
+    addon = for_running_kernel(addon, root=root)
     marker = read_marker(addon_id, root=root)
     state = addon_state(definition, addon, marker, root=root)
     if state == FOREIGN:
@@ -588,7 +671,7 @@ def install_addon(
         status(f"Repairing the {definition.name} service")
         _ensure_data(definition, root=root)
         _install_system_files(addon, installer_root=installer_root, root=root, sudo_password=sudo_password, run=run)
-        _install_unit(definition, root=root, sudo_password=sudo_password, run=run)
+        _install_unit(definition, root=root, sudo_password=sudo_password, run=run, addon=addon)
         _start(definition, root=root, sudo_password=sudo_password, run=run, wait=True, sleep=sleep)
         return INSTALLED
 
@@ -651,7 +734,7 @@ def install_addon(
     staging.rename(code)
     try:
         _install_system_files(addon, installer_root=installer_root, root=root, sudo_password=sudo_password, run=run)
-        _install_unit(definition, root=root, sudo_password=sudo_password, run=run)
+        _install_unit(definition, root=root, sudo_password=sudo_password, run=run, addon=addon)
         _start(definition, root=root, sudo_password=sudo_password, run=run, wait=True, sleep=sleep)
     except AddonError:
         _systemctl(["stop", definition.unit], root=root, sudo_password=sudo_password, run=run, check=False)
@@ -786,6 +869,7 @@ def update_installed_addons(
         marker = read_marker(addon.id, root=root)
         if definition is None or marker is None:
             continue
+        addon = for_running_kernel(addon, root=root)
         if addon_state(definition, addon, marker, root=root) == INSTALLED and _current(definition, addon, root=root):
             continue
         try:
@@ -1082,7 +1166,7 @@ def unit_owned(definition: AddonDefinition, *, root: Path) -> bool:
 
 def _current(definition: AddonDefinition, addon: AddonSpec, *, root: Path) -> bool:
     """Whether the installed unit, and any kernel modules and their loader, are the ones this build installs."""
-    return _unit_current(definition, root=root) and _system_current(addon, root=root)
+    return _unit_current(definition, root=root, addon=addon) and _system_current(addon, root=root)
 
 
 def _system_current(addon: AddonSpec, *, root: Path) -> bool:
@@ -1145,17 +1229,24 @@ def _remove_system_dir(definition: AddonDefinition, system_root: str, *, root: P
         run_sudo(["rmdir", system_root], run=run, password=sudo_password or "")
 
 
-def _unit_current(definition: AddonDefinition, *, root: Path) -> bool:
+def _unit_text(definition: AddonDefinition, addon: AddonSpec | None) -> str:
+    """The add-on's unit; `addon` as for_running_kernel gives it, or None where the catalog isn't at hand."""
+    paths = addon_paths(definition.id)
+    return definition.render_unit(paths, tried_once=True) if addon and addon.extra_kernel_versions else definition.render_unit(paths)
+
+
+def _unit_current(definition: AddonDefinition, *, root: Path, addon: AddonSpec | None = None) -> bool:
     unit = _map(root, f"{UNIT_DIR}/{definition.unit}")
     try:
-        return not unit.is_symlink() and unit.read_text(encoding="utf-8") == definition.render_unit(addon_paths(definition.id))
+        return not unit.is_symlink() and unit.read_text(encoding="utf-8") == _unit_text(definition, addon)
     except OSError:
         return False
 
 
-def _install_unit(definition: AddonDefinition, *, root: Path, sudo_password: str | None, run: RunFn) -> None:
+def _install_unit(definition: AddonDefinition, *, root: Path, sudo_password: str | None, run: RunFn,
+                  addon: AddonSpec | None = None) -> None:
     path = f"{UNIT_DIR}/{definition.unit}"
-    content = definition.render_unit(addon_paths(definition.id))
+    content = _unit_text(definition, addon)
     if _fake(root):
         target = _map(root, path)
         target.parent.mkdir(parents=True, exist_ok=True)

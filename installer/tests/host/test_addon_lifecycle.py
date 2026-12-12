@@ -1,27 +1,22 @@
 from __future__ import annotations
 
+import dataclasses
 import hashlib
-import http.client
 import io
 import json
 import os
+import shlex
 import shutil
+import subprocess
 import tarfile
 import tempfile
-import threading
-import time
-import types
 import unittest
-import urllib.error
-import urllib.request
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 from subprocess import CompletedProcess
-from unittest.mock import patch
+from unittest import mock
 
 from installer.runtime import addons
 from installer.runtime.models import AddonSpec, AddonsSpec, SystemKernelModuleSpec, SystemWheelSpec
-from installer.tests.helpers import load_source
 
 ADDON = addons.OCTOEVERYWHERE
 OBICO = addons.OBICO
@@ -433,6 +428,154 @@ class AddonLifecycleTests(unittest.TestCase):
         self.assertFalse(self.path(paths.system).exists())
         self.assertFalse(self.path(paths.code).exists())
 
+    def test_the_module_loader_tries_an_extra_kernel_build_once_until_the_addon_comes_up(self) -> None:
+        normal, extra = "#4 SMP PREEMPT Wed Sep 3 15:21:57 CST 2025", "#1 SMP PREEMPT Thu Feb 27 14:22:34 CST 2025"
+        modules = tuple(SystemKernelModuleSpec(name=name, archive=f"system/{name}.ko", sha256=hashlib.sha256(name.encode()).hexdigest()) for name in ("tun", "veth"))
+
+        def addon(extras: tuple[str, ...]) -> AddonSpec:
+            return AddonSpec(
+                id=ZEROTIER.id, version="1.0", source=SystemWheelSpec(url="", archive="", sha256=""), wheels=(),
+                kernel_modules=modules, kernel_release="5.10.160", kernel_versions=(normal, *extras), extra_kernel_versions=extras,
+            )
+
+        paths = addons.addon_paths(ZEROTIER.id)
+        system, app = self.path(paths.system), self.path(paths.app)
+        bin_dir, proc, log, broken = self.root / "bin", self.root / "proc", self.root / "calls", self.root / "insmod-fails"
+        online_after = self.root / "online-after"
+        bin_dir.mkdir(parents=True)
+        app.mkdir(parents=True)
+        stubs = {
+            "insmod": f"[ ! -e {broken} ] || exit 1\n",
+            # Runs the command at once, as the transient service would.
+            "systemd-run": 'while [ "${1#--}" != "$1" ]; do shift; done\n"$@"\nexit 0\n',
+            "sync": "", "udevadm": "", "sleep": "",
+        }
+        for name, body in stubs.items():
+            (bin_dir / name).write_text(f'#!/bin/sh\necho "{name} $*" >> {log}\n{body}', encoding="utf-8")
+            (bin_dir / name).chmod(0o755)
+        # zerotier-one -q info: needs the data directory's token; offline for the first checks, then online.
+        data = self.path(paths.data)
+        data.mkdir(parents=True)
+        (data / "authtoken.secret").write_text("secret-token", encoding="utf-8")
+        (app / "zerotier-one").write_text(
+            f'#!/bin/sh\n[ "$3" = -Tsecret-token ] || exit 1\n'
+            f'n=$(($(cat {self.root}/checks 2>/dev/null || echo 0) + 1))\necho $n > {self.root}/checks\n'
+            f'[ "$n" -ge "$(cat {online_after})" ] && echo "200 info 0123456789 1.16.2 ONLINE" || echo "200 info 0123456789 1.16.2 OFFLINE"\n',
+            encoding="utf-8",
+        )
+        (app / "zerotier-one").chmod(0o755)
+        net = self.root / "sys/class/net"
+        net.mkdir(parents=True)
+
+        def local(text: str) -> str:
+            text = text.replace("/proc/", f"{proc}/").replace(addons.NET_CLASS, str(net))
+            return text.replace(addons.SYSTEM_ROOT, str(self.path(addons.SYSTEM_ROOT))).replace(addons.ROOT, str(self.path(addons.ROOT)))
+
+        def run(command: list[str]) -> tuple[int, list[str], str]:
+            log.write_text("", encoding="utf-8")
+            result = subprocess.run(command, env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}, capture_output=True, text=True)
+            return result.returncode, [call.split()[0] for call in log.read_text(encoding="utf-8").splitlines()], result.stderr
+
+        def booted(boot_id: str) -> None:
+            (proc / "sys/kernel/random").mkdir(parents=True, exist_ok=True)
+            (proc / "sys/kernel/random/boot_id").write_text(f"{boot_id}\n", encoding="utf-8")
+
+        def boot(spec: AddonSpec, version: str, loaded: str = "", online: int = 1, joined: bool = True) -> tuple[int, list[str], str]:
+            (proc / "sys/kernel/osrelease").write_text("5.10.160\n", encoding="utf-8")
+            (proc / "sys/kernel/version").write_text(f"{version}\n", encoding="utf-8")
+            (proc / "modules").write_text(loaded, encoding="utf-8")
+            online_after.write_text(f"{online}\n", encoding="utf-8")
+            (self.root / "checks").unlink(missing_ok=True)
+            shutil.rmtree(net / "zt0", ignore_errors=True)
+            if joined:
+                (net / "zt0").mkdir()
+            system.mkdir(parents=True, exist_ok=True)
+            script = system / addons.MODULE_LOADER
+            script.write_text(local(addons.render_module_loader(spec)), encoding="utf-8")
+            return run(["/bin/sh", str(script)])
+
+        unit = addons.ZEROTIER.render_unit(paths, tried_once=True)
+        (condition,) = (line.removeprefix("ExecCondition=+") for line in unit.splitlines() if line.startswith("ExecCondition="))
+        self.assertNotIn("RestartPreventExitStatus", unit)
+
+        def start_allowed() -> tuple[int, str]:
+            code, _, stderr = run([local(part) for part in shlex.split(condition)])
+            return code, stderr
+
+        attempt = system / addons.LOAD_ATTEMPT
+        both = ["insmod", "insmod", "udevadm"]
+        loaded = "tun 49152 0 - Live 0x0\nveth 16384 0 - Live 0x0\n"
+        booted("first")
+        # The other printers' builds load every boot as before and leave nothing behind, with or without extra builds,
+        # and the unit's start condition passes.
+        for spec in (addon(()), addon((extra,))):
+            with self.subTest(extras=spec.extra_kernel_versions):
+                for _ in range(2):
+                    self.assertEqual(boot(spec, normal)[:2], (0, both))
+                self.assertEqual(list(system.iterdir()), [system / addons.MODULE_LOADER])
+                self.assertEqual(start_allowed()[0], 0)
+
+        # An extra build is tried once for all its modules, and ZeroTier never coming online leaves the try in place.
+        spec = addon((extra,))
+        checks = ["sleep"] * addons.LOAD_ATTEMPT_CHECKS
+        self.assertEqual(boot(spec, extra, online=10**6)[:2], (0, ["sync", *both[:2], "systemd-run", *checks, "udevadm"]))
+        self.assertTrue(attempt.exists())
+        with self.subTest("same boot"):
+            self.assertEqual(start_allowed()[0], 0)
+        with self.subTest("restart in the same boot"):
+            self.assertEqual(boot(spec, extra, loaded)[:2], (0, []))
+            self.assertEqual(start_allowed()[0], 0)
+            self.assertTrue(attempt.exists())
+        with self.subTest("next boot"):
+            booted("second")
+            code, stderr = start_allowed()
+            self.assertEqual(code, 1)
+            self.assertIn(f"delete {attempt} as root", stderr)
+
+        # Online but with no network joined, so no TUN device in use: the try stays.
+        attempt.unlink()
+        self.assertEqual(boot(spec, extra, online=1, joined=False)[:2], (0, ["sync", *both[:2], "systemd-run", *checks, "udevadm"]))
+        self.assertTrue(attempt.exists())
+
+        # Online with a network: cleared one check after it is first seen.
+        attempt.unlink()
+        self.assertEqual(boot(spec, extra, online=3)[:2], (0, ["sync", *both[:2], "systemd-run", *["sleep"] * 4, "udevadm"]))
+        self.assertFalse(attempt.exists())
+        booted("third")
+        self.assertEqual(start_allowed()[0], 0)
+
+        # An insmod that fails without crashing anything is not a strike.
+        broken.touch()
+        self.assertEqual(boot(spec, extra)[:2], (1, ["sync", "insmod"]))
+        self.assertFalse(attempt.exists())
+
+    def test_only_an_extra_kernel_build_changes_the_loader_unit_and_build(self) -> None:
+        normal, extra = "#4 SMP PREEMPT Wed Sep 3 15:21:57 CST 2025", "#1 SMP PREEMPT Thu Feb 27 14:22:34 CST 2025"
+        modules = (SystemKernelModuleSpec(name="tun", archive="system/tun.ko", sha256=hashlib.sha256(b"tun").hexdigest()),)
+        plain = AddonSpec(
+            id=ZEROTIER.id, version="1.0", source=SystemWheelSpec(url="", archive="", sha256=""), wheels=(),
+            kernel_modules=modules, kernel_release="5.10.160", kernel_versions=(normal,),
+        )
+        with_extra = dataclasses.replace(plain, kernel_versions=(normal, extra), extra_kernel_versions=(extra,))
+
+        def on(version: str) -> tuple[str, str, str]:
+            proc = self.path("/proc/sys/kernel")
+            proc.mkdir(parents=True, exist_ok=True)
+            (proc / "osrelease").write_text("5.10.160\n", encoding="utf-8")
+            (proc / "version").write_text(f"{version}\n", encoding="utf-8")
+            addon = addons.for_running_kernel(with_extra, root=self.root)
+            return (addons.render_module_loader(addon), addons._unit_text(ZEROTIER, addon),
+                    addons.build_id(addon, ZEROTIER))
+
+        without_extra = (addons.render_module_loader(plain), addons._unit_text(ZEROTIER, plain), addons.build_id(plain, ZEROTIER))
+        self.assertNotIn("ExecCondition=", without_extra[1])
+        # Where an extra build isn't running, everything is as without extra builds, so an installed add-on stays current.
+        self.assertEqual(on(normal), without_extra)
+        loader, unit, build = on(extra)
+        self.assertIn(addons.LOAD_ATTEMPT, loader)
+        self.assertIn("ExecCondition=", unit)
+        self.assertNotEqual(build, without_extra[2])
+
     def test_files_that_do_not_match_the_manifest_are_refused(self) -> None:
         spec = _bundle(self.installer_root, "1.0")
         (self.installer_root / spec.catalog[0].wheels[0].archive).write_bytes(b"tampered")
@@ -451,277 +594,10 @@ def _deb(members: dict[str, bytes]) -> bytes:
     return out.getvalue()
 
 
-def _load_server():
-    path = Path(__file__).resolve().parents[2] / "system/vo_addons.py"
-    return load_source("vo_addons_under_test", path)
-
-
-class SpoolmanSetupTests(unittest.TestCase):
-    def setUp(self):
-        self.server = _load_server()
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.path = Path(folder.name) / "moonraker.conf"
-        self.server.MOONRAKER_CONF = self.path
-        self.original = b"[server]\r\nport: 7125\r\n"
-        self.path.write_bytes(self.original)
-        self.address = "http://spoolman.local:7912"
-        self.config = {"orig": {}, "files": [{"filename": "moonraker.conf", "sections": ["server"]}]}
-        self.server._spoolman_config = lambda: self.config
-        self.server._spoolman_busy = lambda: False
-        self.server._check_spoolman = lambda _: None
-        self.server._moonraker = lambda _: {"spoolman_connected": False}
-
-    def test_idle_save_waits_for_reload_and_reports_actual_connection(self):
-        def restart():
-            self.assertEqual(self.path.read_bytes(), self.original + b"\r\n[spoolman]\r\nserver: http://spoolman.local:7912\r\n")
-            self.config["orig"]["spoolman"] = {"server": self.address}
-
-        self.server._restart_moonraker = restart
-        self.assertEqual(self.server.save_spoolman({"server": self.address, "previous": None}), {
-            "server": self.address, "connected": False, "printer_busy": False,
-        })
-        self.server._moonraker = lambda _: {"spoolman_connected": True}
-        self.assertTrue(self.server.spoolman_status()["connected"])
-
-    def test_busy_or_unreachable_leaves_config_untouched(self):
-        self.server._spoolman_busy = lambda: True
-        with patch.object(self.server, "_restart_moonraker") as restart, patch.object(self.server, "_check_spoolman") as probe:
-            with self.assertRaises(self.server.Conflict):
-                self.server.save_spoolman({"server": self.address, "previous": None})
-            probe.assert_not_called()
-            self.server._spoolman_busy = lambda: False
-            probe.side_effect = self.server.RequestError(502, "unreachable")
-            with self.assertRaises(self.server.RequestError):
-                self.server.save_spoolman({"server": self.address, "previous": None})
-            restart.assert_not_called()
-        self.assertEqual(self.path.read_bytes(), self.original)
-
-    def _clock(self):
-        clock = types.SimpleNamespace(now=0.0)
-        clock.monotonic = lambda: clock.now
-        clock.sleep = lambda seconds: setattr(clock, "now", clock.now + seconds)
-        self.server.time = clock
-        return clock
-
-    def test_restart_that_never_happens_restores_original(self):
-        # Moonraker kept answering with the old address for the whole wait, so it still runs on the old file.
-        clock = self._clock()
-        with patch.object(self.server, "_restart_moonraker", side_effect=OSError):
-            with self.assertRaisesRegex(self.server.RequestError, "previous address was put back"):
-                self.server.save_spoolman({"server": self.address, "previous": None})
-        self.assertGreaterEqual(clock.now, self.server.SPOOLMAN_RESTART_SECONDS)
-        self.assertEqual(self.path.read_bytes(), self.original)
-
-    def test_refused_restart_restores_original_at_once(self):
-        clock = self._clock()
-        refused = urllib.error.HTTPError(self.server.MOONRAKER_URL + "/server/restart", 400, "Bad Request", {}, io.BytesIO())
-        self.addCleanup(refused.close)
-        with patch.object(self.server, "_restart_moonraker", side_effect=refused):
-            with self.assertRaisesRegex(self.server.RequestError, "refused"):
-                self.server.save_spoolman({"server": self.address, "previous": None})
-        self.assertEqual(clock.now, 0.0)
-        self.assertEqual(self.path.read_bytes(), self.original)
-
-    def test_slow_restart_keeps_the_new_file(self):
-        # Moonraker stopped answering after the restart and isn't back by the deadline. It may have read the new
-        # file already, so putting the old one back could leave Moonraker and the file disagreeing.
-        self._clock()
-        config = self.server._spoolman_config
-        answers = iter([config()])
-
-        def down():
-            try:
-                return next(answers)
-            except StopIteration:
-                raise self.server.RequestError(503, "down") from None
-
-        self.server._restart_moonraker = lambda: setattr(self.server, "_spoolman_config", down)
-        with self.assertRaisesRegex(self.server.RequestError, "new address is saved"):
-            self.server.save_spoolman({"server": self.address, "previous": None})
-        self.assertIn(b"server: http://spoolman.local:7912", self.path.read_bytes())
-
-    def test_restart_that_comes_back_after_going_down_succeeds(self):
-        self._clock()
-        config = self.server._spoolman_config
-        answers = iter([None, None])
-
-        def restarting():
-            if next(answers, "back") is None:
-                raise self.server.RequestError(503, "down")
-            self.config["orig"]["spoolman"] = {"server": self.address}
-            return config()
-
-        self.server._restart_moonraker = lambda: setattr(self.server, "_spoolman_config", restarting)
-        self.assertEqual(self.server.save_spoolman({"server": self.address, "previous": None})["server"], self.address)
-
-    def test_config_folder_reached_through_a_link_saves(self):
-        real = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, real)
-        link = Path(tempfile.mkdtemp()) / "config"
-        self.addCleanup(shutil.rmtree, link.parent)
-        link.symlink_to(real, target_is_directory=True)
-        self.path = link / "moonraker.conf"
-        self.path.write_bytes(self.original)
-        self.server.MOONRAKER_CONF = self.path
-        self.server._restart_moonraker = lambda: self.config["orig"].update(spoolman={"server": self.address})
-        self.server.save_spoolman({"server": self.address, "previous": None})
-        self.assertIn(b"[spoolman]", (real / "moonraker.conf").read_bytes())
-
-    def test_linked_or_outside_file_is_refused(self):
-        outside = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, outside)
-        (outside / "spoolman.conf").write_text("[spoolman]\nserver: http://previous.local:7912\n")
-        self.path.with_name("linked.conf").symlink_to(outside / "spoolman.conf")
-        self.config["orig"]["spoolman"] = {"server": "http://previous.local:7912"}
-        for name in ("linked.conf", f"../{outside.name}/spoolman.conf"):
-            self.config["files"][1:] = [{"filename": name, "sections": ["spoolman"]}]
-            with self.subTest(name=name), self.assertRaises(self.server.Conflict):
-                self.server.save_spoolman({"server": self.address, "previous": "http://previous.local:7912"})
-        self.assertIn("previous.local", (outside / "spoolman.conf").read_text())
-
-    def test_hand_written_address_is_shown_and_can_be_replaced(self):
-        written = "https://user:pass@proxy.example/spoolman"
-        self.path.write_text(f"[server]\nport: 7125\n\n[spoolman]\nserver: {written}\n")
-        self.config["files"][0]["sections"].append("spoolman")
-        self.config["orig"]["spoolman"] = {"server": written}
-        self.assertEqual(self.server.spoolman_status()["server"], written)
-        self.server._restart_moonraker = lambda: self.config["orig"]["spoolman"].update(server=self.address)
-        self.server.save_spoolman({"server": self.address, "previous": written})
-        self.assertEqual(self.path.read_text(), f"[server]\nport: 7125\n\n[spoolman]\nserver: {self.address}\n")
-
-    def test_moonraker_errors_become_request_errors(self):
-        server = _load_server()
-        for result in (http.client.IncompleteRead(b""), {"orig": {}, "files": [{"filename": 1}]}, {"orig": [], "files": []}):
-            def moonraker(_path, result=result):
-                if isinstance(result, Exception):
-                    raise result
-                return result
-
-            server._moonraker = moonraker
-            with self.subTest(result=result), self.assertRaises(server.RequestError):
-                server._spoolman_config()
-        with patch.object(server, "_get_json", side_effect=http.client.BadStatusLine("")):
-            self.assertTrue(server._spoolman_busy())
-
-    def test_slow_name_lookup_fails_within_its_limit(self):
-        server = _load_server()
-        server.SPOOLMAN_LOOKUP_SECONDS = 0.05
-        release = threading.Event()
-        self.addCleanup(release.set)
-        with patch.object(server.socket, "getaddrinfo", side_effect=lambda *_a, **_k: release.wait(5) and []):
-            started = time.monotonic()
-            with self.assertRaises(server.RequestError):
-                server._check_spoolman("http://spoolman.local:7912")
-        self.assertLess(time.monotonic() - started, 1.0)
-
-    def test_update_preserves_other_options_in_the_included_file(self):
-        other = self.path.with_name("spoolman.conf")
-        previous = "http://previous.local:7912"
-        old = "# Keep me\n[spoolman]\nserver = previous.local:7912 # keep\nsync_rate: 6\n"
-        other.write_text(old)
-        self.config["files"].append({"filename": other.name, "sections": ["spoolman"]})
-        self.config["orig"]["spoolman"] = {"server": "previous.local:7912"}
-        self.server._restart_moonraker = lambda: self.config["orig"]["spoolman"].update(server=self.address)
-        with self.assertRaises(self.server.Conflict):
-            self.server.save_spoolman({"server": self.address, "previous": None})
-        self.server.save_spoolman({"server": self.address, "previous": previous})
-        self.assertEqual(other.read_text(), old.replace("previous.local:7912", self.address))
-        self.assertEqual(self.path.read_bytes(), self.original)
-
-    def test_rejects_addresses_that_could_change_configuration_syntax(self):
-        for value in ("file:///etc/hosts", "http://a:p@spoolman.local", "http://a\n[server]", "http://a/#fragment", "http://a/../x", "http://a:0"):
-            with self.subTest(value=value), self.assertRaises(self.server.RequestError):
-                self.server._spoolman_address(value)
-
-
-class AddonServiceRequestTests(unittest.TestCase):
-    """The add-ons service starts root-level changes, so only same-origin Fluidd requests may start them."""
-
-    @classmethod
-    def setUpClass(cls) -> None:
-        server = _load_server()
-        started: list[tuple[str, str]] = []
-
-        class Catalog:
-            error = None
-
-            def entries(self):
-                return [{"id": "octoeverywhere", "state": "not_installed"}, {"id": "obico", "state": "installed"}]
-
-            def reload(self, *, force=False):
-                pass
-
-        class Jobs:
-            def busy(self):
-                return False
-
-            def current(self):
-                return None
-
-            def start(self, addon, action, options=()):
-                started.append((addon, action, *options))
-                return {"addon": addon, "action": action, "state": "running"}
-
-        server.printer_busy = lambda: False
-        server.Handler.catalog = Catalog()
-        server.Handler.jobs = Jobs()
-        cls.started = started
-        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
-        threading.Thread(target=cls.httpd.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
-        cls.base = f"http://127.0.0.1:{cls.httpd.server_address[1]}"
-
-    @classmethod
-    def tearDownClass(cls) -> None:
-        cls.httpd.shutdown()
-        cls.httpd.server_close()
-
-    def request(self, path: str, *, method: str = "POST", headers: dict[str, str] | None = None, body: bytes = b"{}") -> tuple[int, dict]:
-        request = urllib.request.Request(self.base + path, data=body if method == "POST" else None, method=method, headers=headers or {})
-        try:
-            with urllib.request.urlopen(request, timeout=5) as response:
-                return response.status, json.load(response)
-        except urllib.error.HTTPError as exc:
-            with exc:
-                return exc.code, json.load(exc)
-
-    def test_only_marked_same_origin_json_posts_start_jobs(self) -> None:
-        good = {"X-Valve-Oil": "addons", "Content-Type": "application/json", "Host": "printer.local", "Origin": "http://printer.local"}
-        rejected = (
-            {key: value for key, value in good.items() if key != "X-Valve-Oil"},
-            {**good, "Content-Type": "application/x-www-form-urlencoded"},
-            {**good, "Origin": "http://evil.example"},
-        )
-        for headers in rejected:
-            with self.subTest(headers=headers):
-                status, _ = self.request("/api/addons/octoeverywhere/install", headers=headers)
-                self.assertIn(status, {400, 403})
-        self.assertEqual(self.started, [])
-        self.assertEqual(self.request("/api/addons/unknown/install", headers=good)[0], 404)
-        self.assertEqual(self.request("/api/addons/octoeverywhere/reboot", headers=good)[0], 404)
-        status, body = self.request("/api/addons/octoeverywhere/install", headers=good)
-        self.assertEqual((status, body["job"]["action"]), (202, "install"))
-        self.assertEqual(self.started, [("octoeverywhere", "install")])
-        # A relink may name a server, passed to addons.sh as a single option; nothing else takes a body.
-        for body in (b'{"server": ["x"]}', b'{"server": "' + b"a" * 300 + b'"}', b"[]", b"not json"):
-            with self.subTest(body=body[:20]):
-                self.assertEqual(self.request("/api/addons/obico/relink", headers=good, body=body)[0], 400)
-        self.assertEqual(self.request("/api/addons/obico/install", headers=good, body=b'{"server": "http://x"}')[0], 400)
-        status, _ = self.request("/api/addons/obico/relink", headers=good, body=b'{"server": "--help http://x"}')
-        self.assertEqual(status, 202)
-        self.assertEqual(self.started[-1], ("obico", "relink", "--server=--help http://x"))
-        # A ZeroTier network ID reaches zerotier-one's command line, so only 16 hex digits are accepted.
-        for body in (b'{"network": "--help"}', b'{"network": "8056c2e21c00000"}', b'{"network": "8056c2e21c00000g"}', b"{}"):
-            with self.subTest(body=body):
-                self.assertEqual(self.request("/api/addons/zerotier/join", headers=good, body=body)[0], 400)
-                self.assertEqual(self.request("/api/addons/zerotier/leave", headers=good, body=body)[0], 400)
-        status, body = self.request("/api/addons", method="GET")
-        self.assertEqual((status, body["addons"][0]["id"], body["busy"]), (200, "octoeverywhere", False))
-
-
 class AddonPrinterStateTests(unittest.TestCase):
-    """Building an add-on takes the CPU and memory a print or a calibration needs, so the service and addons.sh refuse
-    installs, updates, and relinks while either runs; a heater that is on doesn't block."""
+    """Building an add-on takes the CPU and memory a print or a calibration needs, so addons.sh refuses installs,
+    updates, and relinks while either runs; a heater that is on doesn't block. The service's own check is in
+    installer/tests/interface/test_addons.py."""
 
     STATES = (
         ({"print_stats": {"state": "printing"}, "idle_timeout": {"state": "Printing"}}, True),
@@ -736,12 +612,8 @@ class AddonPrinterStateTests(unittest.TestCase):
     def test_installs_wait_for_prints_and_calibrations_but_not_heaters(self) -> None:
         from installer.runtime import addons_cli
 
-        server = _load_server()
         for status, busy in self.STATES:
             with self.subTest(status=status):
-                server._get_json = lambda url, timeout, status=status: {"result": {"status": status}}
-                self.assertEqual(server.printer_busy(), busy)
-
                 def urlopen(url, timeout, status=status):
                     return io.BytesIO(json.dumps({"result": {"status": status}}).encode())
 
@@ -750,6 +622,34 @@ class AddonPrinterStateTests(unittest.TestCase):
                         addons_cli._ensure_not_printing("http://moonraker/printer/objects/query?print_stats", urlopen=urlopen)
                 else:
                     addons_cli._ensure_not_printing("http://moonraker/printer/objects/query?print_stats", urlopen=urlopen)
+
+    def test_a_job_sudo_refuses_says_which_password_to_enter_over_ssh_or_that_none_would_do(self) -> None:
+        from installer.runtime import addons_cli, sudo
+        from installer.runtime.cli import resolve_runtime_paths
+        from installer.tests.helpers import MOONRAKER_QUERY_URL, REPO_ROOT, build_env
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        env = build_env(Path(tmp.name), moonraker_url=MOONRAKER_QUERY_URL)
+        printer_refused, mks_refused = "Sorry, user qidi may not run sudo.\n", "Sorry, user mks may not run sudo.\n"
+        command = f"~/valve-oil/addons.sh remove {ADDON.id}"
+        # (what sudo says to the printer user, what it says to mks, and what the job reports)
+        cases = (
+            ("", None, f"sudo didn't accept the printer's default password. Run {command} over SSH and enter it there."),
+            (printer_refused, "", sudo.messages.ADDON_SUDO_SECOND_ACCOUNT_FAILED.format(account="mks", command=command)),
+            (printer_refused, mks_refused, sudo.messages.SUDO_SECOND_ACCOUNT_REFUSED.format(account="mks")),
+        )
+        for printer, mks, expected in cases:
+            def run(command, **kwargs):
+                said = mks if command[0] == "su" else printer
+                return CompletedProcess(command, 1, stdout="", stderr=("Password: " if command[0] == "su" else "") + said)
+
+            with self.subTest(expected=expected), mock.patch.object(sudo, "_through", None), \
+                    mock.patch.object(sudo, "pwd", mock.Mock(getpwnam=lambda name: mock.Mock(pw_shell="/bin/bash"))):
+                out = io.StringIO()
+                self.assertEqual(addons_cli.main(["remove", ADDON.id, "--yes", "--plain"], paths=resolve_runtime_paths(
+                    bundle_root=REPO_ROOT, environ=env), stream=out, environ=env, run=run), 1)
+                self.assertIn(expected, out.getvalue())
 
 
 if __name__ == "__main__":

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Regenerate firmware/max4-box-valve-oil-v1.json from QIDI's stock Box image.
+"""Regenerate firmware/max4-box-valve-oil-v5.json from QIDI's stock Box image.
 
 Maintainer tool. It compiles firmware/box-rfid/*.c for the Box's Cortex-M4,
-places the code in two handler bodies QIDI's host software never calls,
-rewrites the data dictionary, and records every change as a hash-locked patch.
+places the code in handler bodies QIDI's host software never calls,
+points QIDI's reader wait and auto-feed at the helpers, rewrites the data dictionary, and records every change as a
+hash-locked patch.
 Installs and scripts/build_box_firmware.py use only the manifest.
 
 Needs clang with the Thumb target and the zopfli Python package.
@@ -22,15 +23,23 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_DIR = ROOT / "firmware/box-rfid"
-OUTPUT = ROOT / "firmware/max4-box-valve-oil-v1.json"
+OUTPUT = ROOT / "firmware/max4-box-valve-oil-v5.json"
 
 BASE = 0x08008000
 STOCK_SIZE = 39392
 STOCK_SHA256 = "dcf6bb191d77fb2d70e2cdabce7b24f277d4eb143ed28fe55c9ce19f1531cd12"
 STOCK_VERSION = "02.03.01.21"
-PATCHED_VERSION = "02.03.01.21-valve-oil.1"
-PATCH_ID = "max4-box-valve-oil-v1"
-SUPERSEDED = [{"patch_id": "max4-box-rfid-v1", "version": "02.03.01.21-tltg-rfid1",
+PATCHED_VERSION = "02.03.01.21-valve-oil.5"
+PATCH_ID = "max4-box-valve-oil-v5"
+SUPERSEDED = [{"patch_id": "max4-box-valve-oil-v5", "version": "02.03.01.21-valve-oil.4",
+               "sha256": "1b753f3a29818ee3b49ba3377d99a65250719227594f5ee55845f71117bb46eb"},
+              {"patch_id": "max4-box-valve-oil-v3", "version": "02.03.01.21-valve-oil.3",
+               "sha256": "5d69b4ccdde889e3febba74fa59081a90967afa91c985fb273d77691b688ac93"},
+              {"patch_id": "max4-box-valve-oil-v2", "version": "02.03.01.21-valve-oil.2",
+               "sha256": "5bd0e8aad0e94df409eb4aced6c5b875f4276a1283dd56a1fb383d504c944b65"},
+              {"patch_id": "max4-box-valve-oil-v1", "version": "02.03.01.21-valve-oil.1",
+               "sha256": "8168e5b71a079ff21be39ade6322685f061a744f1f3868305cd32249afc7bc52"},
+              {"patch_id": "max4-box-rfid-v1", "version": "02.03.01.21-tltg-rfid1",
                "sha256": "564bee0576a7f11830507994cb3e0be3c7d2a919028f9d6ca3a8d8bb6b0f4f93"},
               {"patch_id": "max4-box-shutdown-fix-v1", "version": "02.03.01.21-tltg-shutdownfix1",
                "sha256": "bbd5c025ba98956cd7c5ed83d52601d55db50e1f96be4fcf597376510c863a5d"}]
@@ -39,7 +48,13 @@ BOOTLOADERS = [
     {"sha256": "1e00811df777a8cf21098b1386319a440c90e04aa2a9ab0aeef11dc810891b1e", "identity_reply": "01120103"},
 ]
 # The image a Box must end on for each printer's target QIDI firmware (installer/package.yaml).
-TARGETS = {"01.01.07.02": "patched", "01.01.02.02": "patched", "smart5-01.01.02.01": "patched"}
+TARGETS = {"01.01.07.02": "patched", "01.01.02.02": "patched", "smart5-01.01.02.01": "patched",
+           "q2-01.01.03.04": "patched"}
+# QIDI's Box images a target firmware's package carries in place of the stock image: restore and rescue program them
+# on those printers only. `reports` is the dictionary version Klipper reports as the Box's mcu_version.
+CARRIED = [{"version": "02.03.01.13", "reports": "KLP_MCU_MKS_V2_1.1.3", "size": 33776,
+            "sha256": "c09aa5e0a07161f197c597571d96a48ac1cfb3f19a3758576b3428547a424ba9",
+            "firmware": ["q2-01.01.03.04"]}]
 
 CLANG_FLAGS = ["--target=thumbv7em-none-eabi", "-mcpu=cortex-m4", "-mthumb", "-mfloat-abi=soft", "-Os",
                "-ffreestanding", "-fno-builtin", "-fno-common", "-fno-stack-protector", "-fno-jump-tables",
@@ -49,6 +64,43 @@ CLANG_FLAGS = ["--target=thumbv7em-none-eabi", "-mcpu=cortex-m4", "-mthumb", "-m
 CAVES = [
     ("select.c", 0x0800B228, 0x0800B400, "fm17550_select_cb", "QIDI's fm17550_write_card_cb, which wrote a fixed test pattern"),
     ("transceive.c", 0x08009990, 0x08009B28, "fm17550_transceive_cb", "QIDI's fm17550_init_cb and fm17550_read_regs_cb debug handlers"),
+    ("rearm.c", 0x08009CB0, 0x08009D94, "mcb_stop_feed", "QIDI's fm17550_read_fifo_cb debug handler"),
+    ("feed.c", 0x0800BC58, 0x0800BD00, "feed_start_gate",
+     "QIDI's sdio_set_speed and sdio_read_data_buffer handlers (the Box has no SD card)"),
+]
+# QIDI's reader exchange (fm_execute, 0x0800a970) waits for the reader with no limit, and QIDI's tag read, card poll,
+# and command dispatch run several exchanges before the task loop reloads the watchdog. The task loop records the
+# time of each reload, and every reader wait ends 200 ms after it, through helpers compiled with transceive.c:
+# (address, original Thumb-2 instruction, helper symbol, what it replaces).
+READER_WAIT = [
+    (0x08008814, "daf80420", "fm_kick_stamp", "ldr.w r2, [sl, #4], the task loop's read of the cycle counter right "
+     "after it reloads the watchdog, which also records it"),
+    (0x0800AA58, "9df80c40", "fm_wait_check", "ldrb.w r4, [sp, #0xc], the reader wait's load of ComIrqReg, which ends "
+     "the wait once 200 ms have passed since the watchdog reload"),
+]
+# QIDI's tag read reported status 1 with stale data when its block 4 login or read failed: (address, original
+# instruction, helper symbol compiled with transceive.c, what it replaces).
+READ_CARD = [
+    (0x0800B1E4, "04f0dafc", "read_card_block", "fm17550_read_card_cb's call of its block 4 login and read, so a "
+     "failed login or read answers no tag with cleared data"),
+]
+# QIDI's auto-feed (MCB) and move allocation, pointed at helpers compiled with feed.c and rearm.c:
+# (address, original instruction(s), "bl" or "b.w", helper symbol, what it replaces).
+AUTOFEED = [
+    (0x0800B852, "002bc3d0", "bl", "feed_start_gate",
+     "the MCB timer's state 1 check of the buffer signal (cmp r3, #0; beq), so a feed starts only with the slot "
+     "motor idle"),
+    (0x0800B794, "744b627c", "bl", "feed_end_gate",
+     "the MCB timer's state 3 loads before putting the slot's step clock back, so a feed ends only once its steps "
+     "have run"),
+    (0x0800A4E6, "94f82730", "bl", "abort_state", "mcb_auto_abort's load of the feed state, so it stops a feed in state 3"),
+    (0x08009B48, "5c682174", "bl", "config_stepper_hook",
+     "mcb_config_stepper's load of the MCB object, so it stops a running feed first"),
+    (0x08009E86, "fef717fa", "bl", "auto_start_hook", "mcb_auto_start's sched_del_timer call, so it stops a running feed first"),
+    (0x08009600, "fef7d0fe", "bl", "alloc_overflow",
+     "move_alloc's Move queue overflow send, so it puts the saved interrupt mask back"),
+    (0x0800D572, "bde83840", "b.w", "pwm_overflow",
+     "queue_pwm_out's Move queue overflow exit, so it puts the saved interrupt mask back"),
 ]
 COMMAND_TABLE = 0x0801121C  # entry n at COMMAND_TABLE + 16 * n
 DEBUG_NOP = 0x08008215  # debug_nop handler (bx lr)
@@ -62,7 +114,9 @@ SHUTDOWN_FIX = {"offset": "0x10b6", "before": "0024", "after": "19e0",
                                "pointer and re-enters shutdown: movs r4, #0 -> b.n 0x080090ec."}
 
 COMMANDS_REMOVED = ["fm17550_write_card_cb oid=%c", "fm17550_read_fifo_cb oid=%c",
-                    "fm17550_read_regs_cb oid=%c", "fm17550_init_cb oid=%c"]
+                    "fm17550_read_regs_cb oid=%c", "fm17550_init_cb oid=%c",
+                    "sdio_set_speed oid=%c speed=%u", "sdio_read_data_buffer oid=%c offset=%u len=%c"]
+SDIO_COMMANDS = (64, 60)  # sdio_set_speed, sdio_read_data_buffer: their bodies hold feed.c
 COMMANDS_ADDED = {"fm17550_select oid=%c": 15, "fm17550_transceive oid=%c data=%*s": 17}
 RESPONSES_REMOVED = ["fm17550_write_card_return oid=%c status=%c", "fm17550_read_fifo_return oid=%c data=%*s",
                      "fm17550_read_regs_return oid=%c data=%*s", "fm17550_init_return oid=%c"]
@@ -74,8 +128,9 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def elf_text(path: Path, symbol: str) -> bytes:
-    """.text of a relocatable ELF object, refusing relocations or a non-zero entry offset."""
+def elf_text(path: Path, symbol: str) -> tuple[bytes, dict[str, int]]:
+    """.text of a relocatable ELF object and its symbols' offsets, refusing relocations or a non-zero entry
+    offset."""
     data = path.read_bytes()
     shoff, = struct.unpack_from("<I", data, 0x20)
     shentsize, shnum, shstrndx = struct.unpack_from("<HHH", data, 0x2E)
@@ -90,16 +145,18 @@ def elf_text(path: Path, symbol: str) -> bytes:
         raise ValueError(f"{path.name}: code needs relocations; call QIDI routines by absolute address only")
     text = by_name[".text"]
     symtab, strtab = by_name[".symtab"], sections[by_name[".symtab"][6]]
+    symbols = {}
     for offset in range(0, symtab[5], 16):
-        st_name, st_value, _size, _info, _other, st_shndx = struct.unpack_from("<IIIBBH", data, symtab[4] + offset)
-        if data[strtab[4] + st_name:].split(b"\0", 1)[0].decode() == symbol:
-            if st_value & ~1:
-                raise ValueError(f"{path.name}: {symbol} must start the section")
-            return data[text[4]:text[4] + text[5]]
-    raise ValueError(f"{path.name}: {symbol} not found")
+        st_name, st_value, _size, _info, _other, _shndx = struct.unpack_from("<IIIBBH", data, symtab[4] + offset)
+        symbols[data[strtab[4] + st_name:].split(b"\0", 1)[0].decode()] = st_value & ~1
+    if symbol not in symbols:
+        raise ValueError(f"{path.name}: {symbol} not found")
+    if symbols[symbol]:
+        raise ValueError(f"{path.name}: {symbol} must start the section")
+    return data[text[4]:text[4] + text[5]], symbols
 
 
-def compile_handler(source: Path, symbol: str, workdir: Path) -> bytes:
+def compile_handler(source: Path, symbol: str, workdir: Path) -> tuple[bytes, dict[str, int]]:
     obj = workdir / (source.stem + ".o")
     subprocess.run(["clang", *CLANG_FLAGS, "-c", str(source), "-o", str(obj)], check=True)
     return elf_text(obj, symbol)
@@ -123,6 +180,23 @@ def movw_r3(value: int) -> bytes:
     first = 0xF240 | ((value >> 11) & 1) << 10 | (value >> 12) & 0xF
     second = ((value >> 8) & 7) << 12 | 3 << 8 | value & 0xFF
     return struct.pack("<HH", first, second)
+
+
+def thumb_bl(source: int, target: int) -> bytes:
+    """Thumb-2 bl from SOURCE to TARGET."""
+    offset = target - (source + 4)
+    if offset & 1 or not -(1 << 24) <= offset < 1 << 24:
+        raise ValueError(f"bl from {source:#x} cannot reach {target:#x}")
+    s, imm10, imm11 = (offset >> 24) & 1, (offset >> 12) & 0x3FF, (offset >> 1) & 0x7FF
+    j1, j2 = (~(offset >> 23) ^ s) & 1, (~(offset >> 22) ^ s) & 1
+    return struct.pack("<HH", 0xF000 | s << 10 | imm10, 0xD000 | j1 << 13 | j2 << 11 | imm11)
+
+
+def thumb_b_w(source: int, target: int) -> bytes:
+    """Thumb-2 b.w from SOURCE to TARGET."""
+    bl = thumb_bl(source, target)
+    first, second = struct.unpack("<HH", bl)
+    return struct.pack("<HH", first, second & ~0x4000)
 
 
 def patch_entry(stock: bytes, address: int, after: bytes, description: str) -> dict:
@@ -159,14 +233,36 @@ def build_manifest(stock: bytes, workdir: Path) -> dict:
          "description": f"identify: low byte of the new data dictionary length (rsb.w r2, r1, #0x54 -> #{length & 0xFF:#x})."},
     ]
 
+    helpers = {}
     for source, start, end, symbol, old in CAVES:
-        code = compile_handler(SOURCE_DIR / source, symbol, workdir)
+        code, symbols = compile_handler(SOURCE_DIR / source, symbol, workdir)
+        helpers.update({name: start + offset for name, offset in symbols.items()})
         size = end - start
         if len(code) > size:
             raise ValueError(f"{source}: {len(code)} bytes does not fit the {size}-byte handler body")
         patches.append(patch_entry(stock, start, code + bytes(size - len(code)),
                                    f"{symbol} ({len(code)} bytes from firmware/box-rfid/{source}, zero-filled) "
                                    f"in place of {old}."))
+
+    for label, address, original, helper, what in ([("Reader wait", *site) for site in READER_WAIT]
+                                                   + [("Tag read", *site) for site in READ_CARD]):
+        if helper not in helpers:
+            raise ValueError(f"{helper} is not compiled into a handler body")
+        patch = patch_entry(stock, address, thumb_bl(address, helpers[helper]),
+                            f"{label}: {what} -> bl {helper} ({helpers[helper]:#010x}).")
+        if patch["before"] != original:
+            raise ValueError(f"unexpected instruction at {address:#x}")
+        patches.append(patch)
+
+    for address, original, kind, helper, what in AUTOFEED:
+        if helper not in helpers:
+            raise ValueError(f"{helper} is not compiled into a handler body")
+        encode = thumb_bl if kind == "bl" else thumb_b_w
+        patch = patch_entry(stock, address, encode(address, helpers[helper]),
+                            f"Auto-feed: {what} -> {kind} {helper} ({helpers[helper]:#010x}).")
+        if patch["before"] != original:
+            raise ValueError(f"unexpected instruction at {address:#x}")
+        patches.append(patch)
 
     entry17 = COMMAND_TABLE + 16 * 17
     old17 = stock[entry17 - BASE:entry17 - BASE + 16]
@@ -179,12 +275,17 @@ def build_manifest(stock: bytes, workdir: Path) -> dict:
         patches.append(patch_entry(stock, COMMAND_TABLE + 16 * number + 12, struct.pack("<I", DEBUG_NOP),
                                    f"Command {number}: handler -> debug_nop; its old body now holds fm17550_transceive_cb "
                                    "and the command is no longer in the data dictionary."))
+    for number in SDIO_COMMANDS:
+        patches.append(patch_entry(stock, COMMAND_TABLE + 16 * number + 12, struct.pack("<I", DEBUG_NOP),
+                                   f"Command {number}: handler -> debug_nop; its old body now holds feed.c and the "
+                                   "command is no longer in the data dictionary."))
     for address, msgid, what in ENCODERS:
         patches.append(patch_entry(stock, address, struct.pack("<HBBI", msgid, 0x40, 3, PARAMS_OID_STATUS_BUFFER),
                                    f"Response encoder {what}: oid=%c status=%c data=%*s, 64-byte maximum."))
     patches.append(patch_entry(stock, DICTIONARY, compressed + bytes(DICTIONARY_BYTES - length),
                                f"Data dictionary with version {PATCHED_VERSION}, fm17550_select and "
-                               f"fm17550_transceive in place of QIDI's four FM17550 debug commands, otherwise "
+                               f"fm17550_transceive in place of QIDI's four FM17550 debug commands, without "
+                               f"sdio_set_speed and sdio_read_data_buffer, otherwise "
                                f"identical JSON; zopfli (100 iterations) to {length} bytes, zero-filled to "
                                f"{DICTIONARY_BYTES}."))
 
@@ -200,7 +301,8 @@ def build_manifest(stock: bytes, workdir: Path) -> dict:
         "box": {
             "size": STOCK_SIZE, "load_address": hex(BASE), "stock_version": STOCK_VERSION,
             "patched_version": PATCHED_VERSION, "stock_sha256": STOCK_SHA256,
-            "patched_sha256": sha256(bytes(patched)), "superseded": SUPERSEDED, "patches": patches,
+            "patched_sha256": sha256(bytes(patched)), "superseded": SUPERSEDED, "carried": CARRIED,
+            "patches": patches,
         },
         "bootloaders": BOOTLOADERS,
         "targets": TARGETS,

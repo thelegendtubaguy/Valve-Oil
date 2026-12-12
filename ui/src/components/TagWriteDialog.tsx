@@ -9,6 +9,7 @@ import { useStore } from '../lib/store'
 import { boxCommands, filamentLists, type BoxState, type QidiBoxSlot } from '../state/box'
 import { runGcode, usePrinter } from '../state/printer'
 import { ColorSwatches, FilamentPicker } from './box/FilamentPicker'
+import { colorLabel, inUseColors } from './box/filament-choices'
 import { BoxScene } from './box/BoxScene'
 import { t } from '../i18n'
 import { tr } from '../i18n/rich'
@@ -81,12 +82,17 @@ export function TagWriteDialog({ box, slot, onClose }: { box: BoxState; slot: Qi
 
   const filament = database.find((f) => f.id === id)
   // The Box turns a spool sitting on an empty slot's rollers; with filament fed, it's turned by hand.
-  const turns = !slot.present && Number(variables[`slot${slot.index}`] ?? 0) === 0
+  const slotName = `slot${slot.index}`
+  const turns =
+    !slot.present &&
+    Number(variables[slotName]) === 0 &&
+    variables.slot_sync !== slotName &&
+    variables.last_load_slot !== slotName
 
   const setColor = (c: string) => setColors((cs) => cs.map((x, i) => (i === picked ? c.toUpperCase() : x)))
 
   const write = async () => {
-    if (!filament) return
+    if (!filament || box.busy || !box.canWriteTag) return
     startRun.current = job?.run ?? 0
     setPhase('running')
     try {
@@ -121,7 +127,14 @@ export function TagWriteDialog({ box, slot, onClose }: { box: BoxState; slot: Qi
           phase === 'running' ? (
             <button className="btn" onClick={close}>{t('box.tag.hide')}</button>
           ) : phase === 'done' ? (
-            <button className="btn btn-primary" onClick={close}>{t('common.done')}</button>
+            <>
+              <button className="btn" disabled={!filament || box.busy || !box.canWriteTag} onClick={write}>
+                {t('box.tag.write_again')}
+              </button>
+              <button className="btn btn-primary" onClick={close}>
+                {t('common.done')}
+              </button>
+            </>
           ) : (
             <>
               <button className="btn" onClick={close}>
@@ -143,9 +156,12 @@ export function TagWriteDialog({ box, slot, onClose }: { box: BoxState; slot: Qi
         </div>
         {phase === 'running' && <Progress job={mine} turns={turns} />}
         {phase === 'done' && (
-          <Outcome tone="tone-good" icon={<CircleCheck size={17} className="mt-px flex-none" />}>
-            {tr('box.tag.done', { filament: filament?.name ?? '' }, BOLD)}
-          </Outcome>
+          <>
+            <Outcome tone="tone-good" icon={<CircleCheck size={17} className="mt-px flex-none" />}>
+              {tr('box.tag.done', { filament: filament?.name ?? '' }, BOLD)}
+            </Outcome>
+            <p className="mt-2.5 text-[12.5px] text-ink-3">{t('box.tag.flip_hint')}</p>
+          </>
         )}
         {phase === 'failed' && (
           <Outcome tone="tone-bad" icon={<CircleAlert size={17} className="mt-px flex-none" />}>
@@ -166,7 +182,7 @@ export function TagWriteDialog({ box, slot, onClose }: { box: BoxState; slot: Qi
           <button className="btn" onClick={close}>
             {t('common.cancel')}
           </button>
-          <button className="btn btn-primary" disabled={!filament || !box.canWriteTag} onClick={write}>
+          <button className="btn btn-primary" disabled={!filament || box.busy || !box.canWriteTag} onClick={write}>
             {t('box.tag.write')}
           </button>
         </>
@@ -181,7 +197,7 @@ export function TagWriteDialog({ box, slot, onClose }: { box: BoxState; slot: Qi
           <div className="flex flex-wrap items-center gap-1.5">
             {colors.map((c, i) => (
               <span key={i} className="relative">
-                <button type="button" aria-label={t('box.tag.color_n', { n: i + 1 })} onClick={() => setPicked(i)} className="h-8 w-8 rounded-full border-0" style={{ background: c, boxShadow: picked === i ? '0 0 0 2px var(--surface), 0 0 0 4px var(--accent)' : 'inset 0 0 0 1px oklch(0 0 0 / .25)' }} />
+                <button type="button" aria-label={t('box.tag.color_n', { n: i + 1 })} title={colorLabel(c)} onClick={() => setPicked(i)} className="h-8 w-8 rounded-full border-0" style={{ background: c, boxShadow: picked === i ? '0 0 0 2px var(--surface), 0 0 0 4px var(--accent)' : 'inset 0 0 0 1px oklch(0 0 0 / .25)' }} />
                 {colors.length > 1 && picked === i && (
                   <button
                     type="button"
@@ -212,7 +228,7 @@ export function TagWriteDialog({ box, slot, onClose }: { box: BoxState; slot: Qi
               </button>
             )}
           </div>
-          <ColorSwatches value={colors[picked] ?? null} onChange={setColor} size={26} />
+          <ColorSwatches value={colors[picked] ?? null} onChange={setColor} inUse={inUseColors(box.slots, slot.index)} size={26} />
         </div>
         <div className="tone-muted flex items-start gap-2.5 rounded-lg px-3 py-2.5">
           {turns ? <RotateCcw size={16} className="mt-0.5 flex-none" /> : <Hand size={16} className="mt-0.5 flex-none" />}
@@ -227,9 +243,9 @@ function ColorRow({ colors }: { colors: string[] }) {
   return (
     <div className="mt-1 flex items-center gap-1">
       {colors.map((c, i) => (
-        <span key={i} className="inline-block h-3.5 w-3.5 rounded-full" style={{ background: c, boxShadow: 'inset 0 0 0 1px oklch(0 0 0 / .25)' }} title={c} />
+        <span key={i} className="inline-block h-3.5 w-3.5 rounded-full" style={{ background: c, boxShadow: 'inset 0 0 0 1px oklch(0 0 0 / .25)' }} title={colorLabel(c)} />
       ))}
-      <span className="num ml-1 text-[12.5px] text-ink-3">{colors.join(' · ')}</span>
+      <span className="ml-1 text-[12.5px] text-ink-3">{colors.map((c) => colorLabel(c)).join(' · ')}</span>
     </div>
   )
 }
@@ -252,14 +268,3 @@ function Progress({ job, turns }: { job: TagJob | undefined; turns: boolean }) {
     </div>
   )
 }
-
-export function WriteTagIcon({ size = 15 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <path d="M6 8.32a7.43 7.43 0 0 1 0 7.36" />
-      <path d="M9.46 6.21a11.76 11.76 0 0 1 0 11.58" />
-      <path d="m20.5 12.5-6.6 6.6-3 .9.9-3 6.6-6.6a1.5 1.5 0 0 1 2.1 2.1Z" />
-    </svg>
-  )
-}
-

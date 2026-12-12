@@ -27,7 +27,7 @@ def manifest(name):
 
 THR = manifest("max4-thr-valve-oil-v1.json")["thr"]
 MCU = manifest("max4-mcu-valve-oil-v1.json")["mcu"]
-BOX = manifest("max4-box-valve-oil-v1.json")["box"]
+BOX = manifest("max4-box-valve-oil-v5.json")["box"]
 
 
 class UninstallBoardRestoreTests(unittest.TestCase):

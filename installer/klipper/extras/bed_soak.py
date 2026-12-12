@@ -356,6 +356,11 @@ class BedSoak:
         bed = self._target_arg(gcmd, "BED", self.heaters["bed"], True)
         chamber = self._target_arg(gcmd, "CHAMBER",
                                    self.heaters.get("chamber"), False)
+        if chamber:
+            # Some vendors cap the chamber below the heater's max_temp.
+            chamber = min(chamber,
+                          self._profile_var("chamber_max_temp", chamber))
+        travel = self._profile_var("max_travel_speed_xy", 33900.)
         count = gcmd.get_int("PROBE_COUNT", 5, minval=MIN_PROBE_COUNT,
                              maxval=MAX_PROBE_COUNT)
         limit = gcmd.get_float("TIME_LIMIT", DEFAULT_TIME_LIMIT, minval=10.,
@@ -368,6 +373,7 @@ class BedSoak:
         self.settings = {"bed": bed, "chamber": chamber, "nozzle": nozzle,
                          "probe_count": count, "time_limit": limit,
                          "stop_when_settled": settle, "keep_heating": keep}
+        self.max_travel = travel
         self.state = "running"
         self.started = time.time()
         self.prev_mesh = self.bed_mesh.get_mesh()
@@ -571,8 +577,8 @@ class BedSoak:
         self._note_target("extruder")
         zx = self._profile_var("z_tilt_staging_x", None)
         zy = self._profile_var("z_tilt_staging_y", None)
-        staging = "G1 X%g Y%g F33900" % (zx, zy) if zx is not None \
-            and zy is not None else ""
+        staging = "G1 X%g Y%g F%g" % (zx, zy, self.max_travel) \
+            if zx is not None and zy is not None else ""
         # The Smart 5 has a single Z motor and no Z tilt.
         if self.printer.lookup_object("z_tilt", None) is not None:
             self._script("z_tilt", "\n".join(

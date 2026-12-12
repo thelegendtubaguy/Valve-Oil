@@ -2,12 +2,26 @@ import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, typ
 import { attempt, toast } from '../toast'
 import { MenuButton } from '../ui'
 import { printer, runGcode, usePrinter } from '../../state/printer'
-import { clampJog, moveGcode } from './gcode'
+import { clampJog, jogFrom, moveGcode, type SentJog } from './gcode'
+import { printerValueReplacesDraft } from './step-burst'
 import { t } from '../../i18n'
 import './control.css'
 
 /** Runs G-code, logging it to the console and toasting a failure. */
 export const send = (gcode: string) => attempt(() => runGcode(gcode))
+
+// Lists picked from Klipper's object list, kept until the list changes (at a Klipper start), since selectors run on
+// every printer update.
+const picked = new WeakMap<string[], Map<string, string[]>>()
+
+/** `pick(objects)`, worked out once per object list. `key` names the pick, and must differ between picks. */
+export function pickObjects(objects: string[], key: string, pick: (objects: string[]) => string[]) {
+  let byKey = picked.get(objects)
+  if (!byKey) picked.set(objects, (byKey = new Map()))
+  let list = byKey.get(key)
+  if (!list) byKey.set(key, (list = pick(objects)))
+  return list
+}
 
 /** The axes Klipper has homed, such as 'xyz'. */
 export const useHomedAxes = () => usePrinter((s) => (s.status.toolhead?.homed_axes as string | undefined) ?? '')
@@ -22,13 +36,19 @@ export const useZOffset = () => usePrinter((s) => (s.status.gcode_move?.homing_o
  * Jogs an axis by a relative distance, shortened to stay within the axis limits. Says so instead of moving when the
  * toolhead is already at the end of travel. Rates are mm/s.
  */
-export function jog(axis: 'X' | 'Y' | 'Z', distance: number, rate: number, clientMacro: string | null) {
+export async function jog(axis: 'X' | 'Y' | 'Z', distance: number, rate: number, clientMacro: string | null) {
   const th = printer.get().status.toolhead ?? {}
   const i = 'XYZ'.indexOf(axis)
-  const d = clampJog(th.position?.[i], distance, th.axis_minimum?.[i], th.axis_maximum?.[i])
+  const reported = th.position?.[i] as number | undefined
+  const from = jogFrom(i, reported, lastJog, Date.now())
+  const d = clampJog(from, distance, th.axis_minimum?.[i], th.axis_maximum?.[i])
   if (d === 0) return toast(t('control.end_of_travel', { axis }), 'error')
-  return send(moveGcode({ [axis]: d }, rate, false, clientMacro))
+  const sent: SentJog | null = from == null ? null : { axis: i, from: reported, to: from + d, at: Date.now() }
+  lastJog = sent
+  // A jog Klipper refused didn't move, so the next one starts from the report again.
+  if ((await send(moveGcode({ [axis]: d }, rate, false, clientMacro))) === undefined && lastJog === sent) lastJog = null
 }
+let lastJog: SentJog | null = null
 
 /** How far a finger moves sideways before a slider takes it as a drag. */
 const TOUCH_SLOP_PX = 10
@@ -75,17 +95,39 @@ export function Slider({
     latest.current = v
     setDraftState(v)
   }
+  const input = useRef<HTMLInputElement>(null)
+  const drag = useRef<SliderDrag | null>(null)
+  // Arrow keys move the slider at once and send once they stop, as a drag sends on release.
+  const keyTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const stopKeys = () => {
+    if (keyTimer.current) clearTimeout(keyTimer.current)
+    keyTimer.current = null
+  }
   useEffect(() => {
+    if (!printerValueReplacesDraft(drag.current != null, keyTimer.current != null)) return
     latest.current = null
     setDraftState(null)
   }, [value])
+  // The value and handler as of the last render, for a commit the key timer makes later.
+  const now = useRef({ value, onCommit })
+  now.current = { value, onCommit }
   const commit = () => {
+    stopKeys()
     const v = latest.current
-    if (v != null && v !== value) onCommit(v)
+    if (v != null && v !== now.current.value) now.current.onCommit(v)
     else setDraft(null)
   }
-  const input = useRef<HTMLInputElement>(null)
-  const drag = useRef<SliderDrag | null>(null)
+  const keyUp = () => {
+    stopKeys()
+    keyTimer.current = setTimeout(commit, 400)
+  }
+  // Keys pressed just before the slider goes, as when its dialog closes, are still sent.
+  useEffect(
+    () => () => {
+      if (keyTimer.current) commit()
+    },
+    [],
+  )
   const snap = (v: number) => Math.min(max, Math.max(min, min + Math.round((v - min) / step) * step))
   const track = () => {
     const r = input.current!.getBoundingClientRect()
@@ -146,7 +188,7 @@ export function Slider({
           disabled={disabled}
           style={{ ['--fill' as string]: `${((shown - min) / (max - min || 1)) * 100}%` }}
           onChange={(e) => setDraft(Number(e.target.value))}
-          onKeyUp={commit}
+          onKeyUp={keyUp}
           onBlur={() => latest.current != null && !drag.current && commit()}
         />
       </div>

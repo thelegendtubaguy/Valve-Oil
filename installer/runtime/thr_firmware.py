@@ -13,14 +13,15 @@ import urllib.request
 from pathlib import Path
 
 from . import messages
-from .board_guard import critical_window, detached
+from .board_guard import SERVICES, critical_window, detached, service_states
+from .touchscreen import RUNNING_STATES
 from .board_images import board_manifest_path, installed_printer, pinned_for_installed_printer, runs_target_firmware
 from . import printer_disruption
-from .errors import InstallerError
+from .errors import InstallerError, PrinterStateError
 from .fs_atomic import atomic_delete, atomic_write_bytes, atomic_write_text, fsync_directory
 from .naming import ISSUES_URL
 from .path_safety import ensure_runtime_path_has_no_symlink_components
-from .safety import THR_RECOVERY_MARKER
+from .safety import THR_RECOVERY_MARKER, klipper_state
 from .sudo import authenticate_sudo, run_sudo
 
 
@@ -32,7 +33,10 @@ class ThrPrinterNotReady(ThrFirmwareError):
     pass
 
 
-READY_TIMEOUT_SECONDS = 120
+# Covers QIDI's start-up commands after a Klipper restart. Its Box RFID read, the longest of them (about 30 s for each
+# slot with filament whose tag it can't read), doesn't run during an install (startup_rfid_skip.py) unless the printer's
+# Klipper still has an earlier release's vo_box_rfid.
+READY_TIMEOUT_SECONDS = 240
 
 
 WARNING = (
@@ -78,18 +82,52 @@ def check_thr_printer_ready(paths, *, urlopen=urllib.request.urlopen, subject="T
         raise ThrPrinterNotReady("Could not verify idle/ready state and all heater targets for " + subject + ".") from exc
 
 
-def wait_for_thr_printer_ready(paths, *, urlopen, sleep, clock, reporter=None, subject="THR firmware"):
+def _startup_rfid_read_running(paths, urlopen) -> bool:
+    """Whether vo_box_rfid reports QIDI's start-up Box RFID read running."""
+    url = urllib.parse.urlunsplit(urllib.parse.urlsplit(paths.moonraker_url)._replace(query="vo_box_rfid=init_read"))
+    try:
+        with urlopen(url, timeout=5) as response:
+            return json.load(response)["result"]["status"]["vo_box_rfid"]["init_read"] is True
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def _klipper_stopped(paths, urlopen) -> str | None:
+    """The first line of Klipper's message when it stopped in error or shutdown, as it does when the THR doesn't
+    connect; None while it is ready, starting, or can't be read."""
+    try:
+        state, message = klipper_state(paths.moonraker_url, urlopen=urlopen)
+    except PrinterStateError:
+        return None
+    if state not in ("error", "shutdown"):
+        return None
+    return (message.strip().splitlines() or [state])[0]
+
+
+def wait_for_thr_printer_ready(paths, *, urlopen, sleep, clock, reporter=None, subject="THR firmware",
+                               stopped_ok=False) -> str | None:
+    """Wait for Klipper ready, idle, and every heater target at zero. stopped_ok (a restore): a Klipper stopped in error
+    or shutdown can't print or heat either, so its message is returned instead of waiting; None once Klipper is ready."""
     deadline = clock() + READY_TIMEOUT_SECONDS
-    waiting = False
+    said = set()
     while True:
         try:
-            return check_thr_printer_ready(paths, urlopen=urlopen, subject=subject)
+            check_thr_printer_ready(paths, urlopen=urlopen, subject=subject)
+            return None
         except ThrPrinterNotReady:
+            stopped = _klipper_stopped(paths, urlopen) if stopped_ok else None
+            if stopped is not None:
+                return stopped
             if clock() >= deadline:
                 raise
-            if reporter is not None and not waiting:
-                reporter.line("Waiting for Klipper to be ready before " + subject + "...")
-            waiting = True
+            if reporter is not None:
+                if "rfid" not in said and _startup_rfid_read_running(paths, urlopen):
+                    said.update(("rfid", "waiting"))
+                    reporter.line("Klipper is running QIDI's start-up Box RFID read, about 30 s for each slot with "
+                                  "filament whose tag it can't read; waiting for it to finish before " + subject + ".")
+                elif "waiting" not in said:
+                    said.add("waiting")
+                    reporter.line("Waiting for Klipper to be ready before " + subject + " (up to 4 minutes)...")
             sleep(1)
 
 
@@ -155,12 +193,19 @@ def flash_thr_firmware(
     # Valve Oil's THR firmware is validated under the Klipper of the firmware it is pinned for, so a printer on an
     # older QIDI firmware gets it only after the QIDI firmware update.
     if not restore and not runs_target_firmware(paths, "thr", pinned.firmware):
-        raise ThrFirmwareError(f"The THR will be updated after the QIDI firmware update to {pinned.firmware}.")
+        try:
+            target = installed_printer(paths)[1].soc_version(pinned.firmware)
+        except (InstallerError, ValueError, OSError):
+            target = pinned.firmware
+        raise ThrFirmwareError(f"The THR will be updated after the QIDI firmware update to {target}.")
     if paths.restart_marker_path.exists():
         raise ThrFirmwareError("Complete pending Klipper source activation before THR firmware programming.")
     reporter.line(WARNING)
+    # Set when a restore goes ahead with Klipper stopped in error or shutdown, as it is when the THR doesn't connect.
+    stopped = None
     if not services_stopped:
-        wait_for_thr_printer_ready(paths, urlopen=urlopen, sleep=sleep, clock=clock, reporter=reporter)
+        stopped = wait_for_thr_printer_ready(paths, urlopen=urlopen, sleep=sleep, clock=clock, reporter=reporter,
+                                             stopped_ok=restore)
     if dry_run:
         reporter.line("THR firmware dry-run: would back up and admit THR, skip a board already on Valve Oil's THR firmware, or flash and verify it. No UART or services accessed.")
         return None
@@ -178,18 +223,14 @@ def flash_thr_firmware(
         ensure_runtime_path_has_no_symlink_components(printer_data_root=paths.printer_data_root, target=target)
     if marker.exists():
         raise ThrFirmwareError("Unresolved THR firmware operation: " + str(marker))
-    states = {}
-    for service in () if services_stopped else protocol.SERVICES:
-        result = run(["systemctl", "show", service, "--property=LoadState,ActiveState"], capture_output=True, text=True, timeout=5)
-        values = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
-        if service.endswith(".timer") and values.get("LoadState") == "not-found":
-            continue
-        if result.returncode or values.get("LoadState") != "loaded" or values.get("ActiveState") not in {"active", "inactive"}:
-            raise ThrFirmwareError("Cannot establish serial service ownership: " + service)
-        states[service] = values["ActiveState"]
+    states = {} if services_stopped else service_states(run, ThrFirmwareError)
     password = authenticate_sudo(run=run, environ=env, reporter=reporter, input_stream=input_stream)
     if not services_stopped:
-        wait_for_thr_printer_ready(paths, urlopen=urlopen, sleep=sleep, clock=clock, reporter=reporter)
+        stopped = wait_for_thr_printer_ready(paths, urlopen=urlopen, sleep=sleep, clock=clock, reporter=reporter,
+                                             stopped_ok=restore)
+    if stopped is not None:
+        reporter.line("Klipper is stopped (" + stopped + "), so the printer can't print or heat. The restore goes ahead "
+                      "if the THR answers.")
     backup_root.mkdir(mode=0o700, exist_ok=True)
     directory = Path(tempfile.mkdtemp(prefix="thr-", dir=backup_root))
     fsync_directory(backup_root)
@@ -212,7 +253,7 @@ def flash_thr_firmware(
 
     with critical_window(reporter) as reporter:
         try:
-            for service in reversed(protocol.SERVICES):
+            for service in reversed(SERVICES):
                 if service in states:
                     service_action("stop", service)
             before = directory / "before"
@@ -297,7 +338,8 @@ def flash_thr_firmware(
             atomic_write_text(directory / "verification.json", json.dumps(evidence, indent=2) + "\n", mode=0o600)
             verified = True
         except Exception as exc:
-            raise ThrFirmwareError("THR firmware operation failed; configuration installation is retained. Recovery files: " + str(directory) + ". " + str(exc)) from exc
+            unchanged = " THR firmware was not changed." if stopped is not None and not firmware_may_have_changed else ""
+            raise ThrFirmwareError("THR firmware operation failed; configuration installation is retained. Recovery files: " + str(directory) + ". " + str(exc) + unchanged) from exc
         finally:
             if verified or not firmware_may_have_changed:
                 try:
@@ -305,7 +347,7 @@ def flash_thr_firmware(
                         reporter.line(messages.KLIPPER_SERVICE_RESTARTING)
                     # Every service is started even when one fails; the record stays until all of them run.
                     failed = []
-                    for service in protocol.SERVICES:
+                    for service in SERVICES:
                         if states.get(service) == "active":
                             try:
                                 service_action("start", service)
@@ -314,7 +356,9 @@ def flash_thr_firmware(
                     if failed:
                         raise ThrFirmwareError("Could not start " + ", ".join(failed))
                     if states.get("klipper.service") == "active":
-                        wait_for_thr_printer_ready(paths, urlopen=urlopen, sleep=sleep, clock=clock)
+                        # Klipper may stop again as it did before the restore, and the THR's firmware is settled.
+                        stopped = wait_for_thr_printer_ready(paths, urlopen=urlopen, sleep=sleep, clock=clock,
+                                                             stopped_ok=stopped is not None)
                     atomic_delete(marker)
                 except BaseException as exc:
                     raise ThrFirmwareError("THR service restoration/readiness is incomplete; recovery marker retained: " + str(marker)) from exc
@@ -329,6 +373,8 @@ def flash_thr_firmware(
                       "states restored. Recovery files: " + str(directory))
         return FELL_BACK
     reporter.line("THR firmware verified; bootloader unchanged and previous service states restored.")
+    if stopped is not None:
+        reporter.line("Klipper is still stopped (" + stopped + ").")
     if not firmware_may_have_changed:
         return CURRENT
     reporter.line("Run input shaper calibration now, before bed leveling or printing: your saved calibration was measured with the old THR firmware. The installer has not run calibration.")
@@ -433,9 +479,9 @@ def finish_pending(*, paths, reporter, environ=None, input_stream=None, run=None
         pass  # Klipper can't be ready without a working THR, and with it neither prints nor heats.
     password = authenticate_sudo(run=run, environ=env, reporter=reporter, input_stream=input_stream)
     states = {}
-    for service in protocol.SERVICES:
+    for service in SERVICES:
         result = run(["systemctl", "is-active", service], capture_output=True, text=True, timeout=5)
-        states[service] = "active" if (result.stdout or "").strip() == "active" else "inactive"
+        states[service] = "active" if (result.stdout or "").strip() in RUNNING_STATES else "inactive"
     session = detached(run)
     directory = Path(record["backup_directory"])
     python = paths.printer_data_root.parent / "klippy-env/bin/python"
@@ -444,7 +490,7 @@ def finish_pending(*, paths, reporter, environ=None, input_stream=None, run=None
     with critical_window(reporter) as reporter:
         # The boot unit this bundle writes, should this rescue not finish either.
         install_rescue_unit(paths, run=session, password=password)
-        for service in reversed(protocol.SERVICES):
+        for service in reversed(SERVICES):
             if states[service] == "active":
                 run_sudo(printer_disruption.systemctl(paths, "stop", service), run=session, password=password, timeout=60)
         try:
@@ -454,7 +500,7 @@ def finish_pending(*, paths, reporter, environ=None, input_stream=None, run=None
             raise
         if outcome == FLASHED:
             mark_thr_flashed(paths)
-        for service in protocol.SERVICES:
+        for service in SERVICES:
             if states[service] == "active" or service == "klipper.service":
                 run_sudo(["systemctl", "start", service], run=session, password=password, timeout=60)
         wait_for_thr_printer_ready(paths, urlopen=urlopen, sleep=sleep, clock=clock)
@@ -505,7 +551,7 @@ def rescue_unit_text(paths, bundle: Path) -> str:
             "Description=Valve Oil THR firmware rescue\n"
             "DefaultDependencies=no\n"
             "After=local-fs.target\n"
-            "Before=klipper.service qidi-client.service vo-auto-update.service\n"
+            "Before=klipper.service vo-screen.service qidi-client.service vo-auto-update.service\n"
             f"ConditionPathExists={record}\n\n"
             "[Service]\n"
             "Type=oneshot\n"
@@ -518,7 +564,8 @@ def rescue_unit_text(paths, bundle: Path) -> str:
             # The tool next, without the installer's imports.
             f"ExecStart=-{klippy} {bundle / 'scripts/flash_thr_firmware.py'} rescue --record {record} "
             "--printer-idle-confirmed --at-boot\n"
-            f"ExecStart={python} -I -S {bundle / 'installer/runtime/bootstrap.py'} thr-rescue --plain\n"
+            # The installer last, started as root (+) so it keeps a root helper and needs no password (bootstrap.py).
+            f"ExecStart=+{python} -I -S {bundle / 'installer/runtime/bootstrap.py'} thr-rescue --plain\n"
             f"TimeoutStartSec={RESCUE_WAIT_SECONDS}\n\n"
             "[Install]\n"
             "WantedBy=sysinit.target\n")

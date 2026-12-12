@@ -17,8 +17,9 @@ import urllib.request
 from pathlib import Path
 
 from .auto_update import LOCK_HELD_ENV
-from .board_guard import critical_window, detached
-from .board_images import BOARD_MANIFESTS, board_manifest_path, installed_printer, pinned_for_installed_printer, runs_target_firmware
+from .board_guard import critical_window, detached, service_states
+from .board_images import (BOARD_MANIFESTS, board_manifest_path, installed_printer, not_managed,
+                           pinned_for_installed_printer, runs_target_firmware)
 from .box_firmware import (SERVICES, _write_image, admitted_backup, pending_record, start_recorded_services,
                            support_message, tool_finding, usb_path_for_serial)
 from . import printer_disruption
@@ -152,8 +153,7 @@ def run_mainboard_firmware(
     except (InstallerError, ValueError):
         printer = None  # an unsupported firmware is refused below, as before
     if printer is not None and board_manifest_path(paths.bundle_root, printer, "mcu") is None:
-        raise MainboardFirmwareError(f"Valve Oil doesn't read or flash the {printer.display_name} mainboard; it keeps "
-                                     "QIDI's firmware.")
+        raise MainboardFirmwareError(not_managed(printer, "mainboard"))
 
     if action == "status":
         reporter.line("Mainboard: " + _describe(_version(paths, urlopen), manifest))
@@ -256,15 +256,7 @@ def run_mainboard_firmware(
             wait_for_thr_printer_ready(paths, urlopen=urlopen, sleep=sleep, clock=clock, reporter=reporter, subject=SUBJECT)
     except ThrFirmwareError as exc:
         raise MainboardFirmwareError(str(exc)) from exc
-    states = {}
-    for service in () if services_stopped else SERVICES:
-        result = run(["systemctl", "show", service, "--property=LoadState,ActiveState"], capture_output=True, text=True, timeout=5)
-        values = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
-        if service.endswith(".timer") and values.get("LoadState") == "not-found":
-            continue
-        if result.returncode or values.get("LoadState") != "loaded" or values.get("ActiveState") not in {"active", "inactive"}:
-            raise MainboardFirmwareError("Cannot establish serial service ownership: " + service)
-        states[service] = values["ActiveState"]
+    states = {} if services_stopped else service_states(run, MainboardFirmwareError)
     if action == "rescue" and marker.is_file():
         try:
             states = json.loads(marker.read_text()).get("services") or states

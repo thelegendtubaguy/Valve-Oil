@@ -49,9 +49,8 @@ class PrimeHandoff:
     def _printing(self):
         if self.print_stats is None:
             return False
-        state = self.print_stats.get_status(
-            self.reactor.monotonic()).get("state")
-        return state in ("printing", "paused")
+        # print_stats' status also works out the filament used.
+        return self.print_stats.state in ("printing", "paused")
 
     def _move_extruder(self, distance):
         # SAVE/RESTORE_GCODE_STATE keep the G-code E position, so a print in
@@ -72,6 +71,9 @@ class PrimeHandoff:
     def cmd_VO_PRIME_RETRACT(self, gcmd):
         length = gcmd.get_float("LENGTH", DEFAULT_LENGTH, minval=0.,
                                 maxval=MAX_LENGTH)
+        # The prime line is done, and with it the print start
+        # (vo_start_stages).
+        self.printer.send_event("vo_prime_handoff:retract")
         if self.pending or not length:
             return
         self._move_extruder(-length)

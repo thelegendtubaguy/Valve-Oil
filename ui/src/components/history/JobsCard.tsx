@@ -5,7 +5,7 @@ import { attempt, toast } from '../toast'
 import { FLUIDD, useDbItem } from '../../state/database'
 import { deleteAllJobs, history, loadHistory, useHistoryState } from '../../state/history'
 import { displayName } from '../../lib/format'
-import { saveBlob } from '../../lib/browser'
+import { saveBlob, useMedia } from '../../lib/browser'
 import { csvHeader, exportValue, filterJobs, fmtDateTime, fmtLength, fmtSpan, groupLabel, historyColumns, isVisible, mergeColumns, sortJobs, statusGroup, STATUS_GROUPS, toggleColumn, type Column, type ConfiguredColumn, type StatusGroup } from './logic'
 import { toCsv } from './csv'
 import { Cell, StatusPill, Thumb, confirmDelete } from './bits'
@@ -38,6 +38,8 @@ export function JobsCard() {
     return c
   }, [jobs])
   const list = useMemo(() => sortJobs(filterJobs(jobs, query, group), sort.key, sort.desc), [jobs, query, group, sort])
+  // One layout at a time, the table on wider screens and the list on phones.
+  const wide = useMedia('(min-width: 768px)')
   const pages = Math.max(1, Math.ceil(list.length / PAGE))
   const p = Math.min(page, pages - 1)
   const rows = list.slice(p * PAGE, p * PAGE + PAGE)
@@ -120,68 +122,72 @@ export function JobsCard() {
       ) : (
         <>
           {/* Phones: one row per job with the essentials; the dialog has the rest. */}
-          <div className="grid gap-1.5 md:hidden">
-            {rows.map((j) => (
-              <button key={j.job_id} className={`flex items-center gap-3 rounded-xl border-0 bg-inset p-2.5 text-left text-ink ${j.exists ? '' : 'text-ink-2'}`} style={{ boxShadow: 'inset 0 0 0 1px var(--line)' }} onClick={() => setOpen(j.job_id)}>
-                <Thumb filename={j.filename} meta={j.metadata} exists={j.exists} size={46} />
-                <span className="grid min-w-0 flex-1 gap-1">
-                  <span className="truncate font-semibold">{displayName(j.filename)}</span>
-                  <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-ink-3">
-                    <StatusPill status={j.status} />
-                    <span>{fmtDateTime(j.start_time)}</span>
-                    <span className="num">{fmtSpan(j.print_duration)}</span>
-                    {j.filament_used > 0 && <span className="num">{fmtLength(j.filament_used)}</span>}
+          {!wide && (
+            <div className="grid gap-1.5">
+              {rows.map((j) => (
+                <button key={j.job_id} className={`flex items-center gap-3 rounded-xl border-0 bg-inset p-2.5 text-left text-ink ${j.exists ? '' : 'text-ink-2'}`} style={{ boxShadow: 'inset 0 0 0 1px var(--line)' }} onClick={() => setOpen(j.job_id)}>
+                  <Thumb filename={j.filename} meta={j.metadata} exists={j.exists} size={46} />
+                  <span className="grid min-w-0 flex-1 gap-1">
+                    <span className="truncate font-semibold">{displayName(j.filename)}</span>
+                    <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-ink-3">
+                      <StatusPill status={j.status} />
+                      <span>{fmtDateTime(j.start_time)}</span>
+                      <span className="num">{fmtSpan(j.print_duration)}</span>
+                      {j.filament_used > 0 && <span className="num">{fmtLength(j.filament_used)}</span>}
+                    </span>
                   </span>
-                </span>
-              </button>
-            ))}
-          </div>
+                </button>
+              ))}
+            </div>
+          )}
 
           {/* Tablets and desktops: Fluidd's table, with the columns picked in either UI. */}
-          <div className="-mx-4 hidden overflow-x-auto md:block">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th className="w-[56px] !pl-4" />
-                  <SortHeader label={t('history.columns.name')} k="filename" sort={sort} onSort={sortBy} />
-                  {columns.map((c) => (
-                    <SortHeader key={c.key} label={c.label} k={c.key} sort={sort} onSort={c.kind === 'colors' ? undefined : sortBy} />
-                  ))}
-                  <th className="w-[44px]" />
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((j) => (
-                  <tr key={j.job_id} className={`cursor-pointer ${j.exists ? '' : 'text-ink-2'}`} onClick={() => setOpen(j.job_id)}>
-                    <td className="!py-1.5 !pl-4">
-                      <Thumb filename={j.filename} meta={j.metadata} exists={j.exists} size={36} />
-                    </td>
-                    <td className="max-w-[340px] min-w-[180px]">
-                      <div className="truncate font-semibold" title={j.filename}>
-                        {displayName(j.filename)}
-                      </div>
-                      {j.filename.includes('/') && <div className="truncate text-[11.5px] text-ink-3">{j.filename.slice(0, j.filename.lastIndexOf('/'))}</div>}
-                    </td>
+          {wide && (
+            <div className="-mx-4 overflow-x-auto">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th className="w-[56px] !pl-4" />
+                    <SortHeader label={t('history.columns.name')} k="filename" sort={sort} onSort={sortBy} />
                     {columns.map((c) => (
-                      <td key={c.key} className="whitespace-nowrap text-ink-2">
-                        <Cell job={j} col={c} />
-                      </td>
+                      <SortHeader key={c.key} label={c.label} k={c.key} sort={sort} onSort={c.kind === 'colors' ? undefined : sortBy} />
                     ))}
-                    <td className="!pr-3" onClick={(e) => e.stopPropagation()}>
-                      <MenuButton
-                        button={<Ellipsis size={16} />}
-                        label={t('history.jobs.job_actions')}
-                        items={[
-                          { label: t('history.jobs.details'), onSelect: () => setOpen(j.job_id) },
-                          { label: t('common.delete'), icon: <Trash2 size={15} />, danger: true, onSelect: () => confirmDelete(j) },
-                        ]}
-                      />
-                    </td>
+                    <th className="w-[44px]" />
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {rows.map((j) => (
+                    <tr key={j.job_id} className={`cursor-pointer ${j.exists ? '' : 'text-ink-2'}`} onClick={() => setOpen(j.job_id)}>
+                      <td className="!py-1.5 !pl-4">
+                        <Thumb filename={j.filename} meta={j.metadata} exists={j.exists} size={36} />
+                      </td>
+                      <td className="max-w-[340px] min-w-[180px]">
+                        <div className="truncate font-semibold" title={j.filename}>
+                          {displayName(j.filename)}
+                        </div>
+                        {j.filename.includes('/') && <div className="truncate text-[11.5px] text-ink-3">{j.filename.slice(0, j.filename.lastIndexOf('/'))}</div>}
+                      </td>
+                      {columns.map((c) => (
+                        <td key={c.key} className="whitespace-nowrap text-ink-2">
+                          <Cell job={j} col={c} />
+                        </td>
+                      ))}
+                      <td className="!pr-3" onClick={(e) => e.stopPropagation()}>
+                        <MenuButton
+                          button={<Ellipsis size={16} />}
+                          label={t('history.jobs.job_actions')}
+                          items={[
+                            { label: t('history.jobs.details'), onSelect: () => setOpen(j.job_id) },
+                            { label: t('common.delete'), icon: <Trash2 size={15} />, danger: true, onSelect: () => confirmDelete(j) },
+                          ]}
+                        />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
 
           <div className="mt-3 flex flex-wrap items-center gap-2 text-[12.5px] text-ink-3">
             <span className="num">

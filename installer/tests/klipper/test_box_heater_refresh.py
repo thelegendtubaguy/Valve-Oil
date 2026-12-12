@@ -9,13 +9,18 @@ box_heater_refresh = load_extra("box_heater_refresh", "extras.vo_box_heater_refr
 
 
 class Pwm:
-    """Klipper's MCU_pwm keeps its cycle time until the MCU is configured."""
+    """Klipper's MCU_pwm keeps its cycle time and limit until the MCU is configured. Valve Oil's Klipper gives
+    every heater upstream's 3 s limit."""
 
     def __init__(self):
         self.cycle_time = 0.1
+        self.max_duration = 3.0
 
     def setup_cycle_time(self, cycle_time, hardware_pwm=False):
         self.cycle_time = cycle_time
+
+    def setup_max_duration(self, max_duration):
+        self.max_duration = max_duration
 
 
 class Heater:
@@ -58,8 +63,8 @@ class Config:
         return self.printer
 
 
-def mcu_cycle_times(variables, *, box_pwm_delay=0.8):
-    """Starts Klippy up to MCU configuration and returns each heater's cycle time."""
+def configure_mcus(variables, *, box_pwm_delay=0.8):
+    """Starts Klippy up to MCU configuration and returns each heater's MCU pin."""
     heaters = {
         "heater_bed": Heater(),
         "chamber": Heater(),
@@ -72,7 +77,27 @@ def mcu_cycle_times(variables, *, box_pwm_delay=0.8):
     printer = Printer(objects)
     box_heater_refresh.load_config(Config(printer))
     printer.send_event("klippy:mcu_identify")
-    return {name: heater.mcu_pwm.cycle_time for name, heater in heaters.items()}
+    return {name: heater.mcu_pwm for name, heater in heaters.items()}
+
+
+def mcu_cycle_times(variables, *, box_pwm_delay=0.8):
+    return {name: pwm.cycle_time for name, pwm in configure_mcus(variables, box_pwm_delay=box_pwm_delay).items()}
+
+
+class BoxHeaterLimitTests(unittest.TestCase):
+    def test_box_heaters_get_qidis_five_second_limit(self):
+        for variables in (None, {"vo_box_heater_pwm_cycle_time": 0.02}):
+            with self.subTest(variables=variables):
+                limits = {name: pwm.max_duration for name, pwm in configure_mcus(variables).items()}
+                self.assertEqual(limits, {"heater_bed": 3.0, "chamber": 3.0, "heater_box1": 5.0, "heater_box2": 5.0})
+
+    def test_unexpected_heater_layout_is_left_alone(self):
+        heater = Heater()
+        heater.mcu_pwm = object()
+        printer = Printer({"heaters": Heaters({"heater_box1": heater})})
+        box_heater_refresh.load_config(Config(printer))
+        with self.assertLogs(level="WARNING"):
+            printer.send_event("klippy:mcu_identify")
 
 
 class BoxHeaterCycleTimeTests(unittest.TestCase):

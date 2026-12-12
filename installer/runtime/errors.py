@@ -26,9 +26,24 @@ class FirmwareDetectionError(InstallerError):
         super().__init__(messages.COULD_NOT_DETECT_FIRMWARE_VERSION)
 
 
+class UpdateFolderMissingError(FirmwareDetectionError):
+    """QIDI's update folder has no firmware manifest and couldn't be put back (update_folder.py)."""
+
+    def __init__(self, message: str):
+        InstallerError.__init__(self, message)
+
+
 class UnsupportedFirmwareError(InstallerError):
-    def __init__(self):
-        super().__init__(messages.YOUR_FIRMWARE_VERSION_IS_NOT_SUPPORTED)
+    """Firmware this release doesn't list. On a printer it knows by the SOC file name, the message says which firmware
+    it supports there (`printer`, `version`), and `update_to` is the QIDI firmware to update the printer to first when
+    it runs older."""
+
+    def __init__(self, message: str | None = None, *, printer=None, version: str | None = None,
+                 update_to: str | None = None):
+        super().__init__(message or messages.YOUR_FIRMWARE_VERSION_IS_NOT_SUPPORTED)
+        self.printer = printer
+        self.version = version
+        self.update_to = update_to
 
 
 class PreviousPackageValidationError(InstallerError):

@@ -1,19 +1,26 @@
-import { memo, useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight, Search } from 'lucide-react'
 import { Empty } from '../ui'
 import { toast } from '../toast'
-import { client, usePrinter, type Status } from '../../state/printer'
+import { client, partlySubscribed, usePrinter, type Status } from '../../state/printer'
 import { collectorPath } from './collectors'
+import { onPageShown, pageHidden } from '../visibility'
 import './system.css'
 import { t } from '../../i18n'
 
 // Browse every Klipper object's fields as a live tree, as Fluidd's state explorer. Objects this page subscribes to
-// update with the page; the rest are queried every two seconds while open. Clicking a field gives its collector path.
+// update with the page; the rest are queried together every two seconds while open and the page is shown, except
+// the ones that change only when Klipper restarts, which are queried once. Clicking a field gives its collector path.
+
+/** Objects that change only when Klipper restarts. */
+const ONCE = new Set(['configfile', 'gcode'])
+const POLL_MS = 2000
 
 export function StateExplorer({ onPick }: { onPick?: (path: string) => void }) {
   const objects = usePrinter((s) => s.objects)
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState<Set<string>>(new Set())
+  const polled = usePolled(open)
   const q = query.trim().toLowerCase()
   const shown = useMemo(() => [...new Set(objects)].filter((o) => !q || o.toLowerCase().includes(q) || open.has(o)).sort((a, b) => a.localeCompare(b)), [objects, q, open])
   const toggle = (o: string) => setOpen((s) => new Set(s.has(o) ? [...s].filter((x) => x !== o) : [...s, o]))
@@ -37,7 +44,7 @@ export function StateExplorer({ onPick }: { onPick?: (path: string) => void }) {
       ) : (
         <div className="vo-tree">
           {shown.map((o) => (
-            <ObjectNode key={o} name={o} open={open.has(o)} onToggle={() => toggle(o)} query={q} onPick={pick} />
+            <ObjectNode key={o} name={o} open={open.has(o)} polled={polled[o]} onToggle={() => toggle(o)} query={q} onPick={pick} />
           ))}
         </div>
       )}
@@ -45,27 +52,48 @@ export function StateExplorer({ onPick }: { onPick?: (path: string) => void }) {
   )
 }
 
-function ObjectNode({ name, open, onToggle, query, onPick }: { name: string; open: boolean; onToggle: () => void; query: string; onPick: (p: string) => void }) {
-  const live = usePrinter((s) => (open ? (name === 'configfile' ? { ...s.status.configfile, settings: s.settings } : s.status[name]) : undefined))
-  const [polled, setPolled] = useState<Status[string] | null>(null)
-  const subscribed = live != null && name !== 'configfile'
+/** The open objects this page doesn't subscribe to, read with one query each time. */
+function usePolled(open: Set<string>): Record<string, Status[string]> {
+  const names = usePrinter((s) => [...open].filter((o) => ONCE.has(o) || partlySubscribed(o) || s.status[o] == null).sort())
+  const ready = usePrinter((s) => s.klippy === 'ready')
+  const [polled, setPolled] = useState<Record<string, Status[string]>>({})
+  const once = useRef(new Set<string>())
+  // A Klipper restart can change the objects queried once.
   useEffect(() => {
-    if (!open || subscribed) return
+    if (ready) once.current.clear()
+  }, [ready])
+  const key = names.join('\n')
+  useEffect(() => {
+    const list = key ? key.split('\n') : []
+    // Closing one of the objects read once reads it again when it opens.
+    for (const o of once.current) if (!list.includes(o)) once.current.delete(o)
+    if (!list.length) return
     let stop = false
     const poll = async () => {
+      const want = list.filter((o) => !(ONCE.has(o) && once.current.has(o)))
+      if (!want.length || pageHidden()) return
       try {
-        const r = await client.call<{ status: Status }>('printer.objects.query', { objects: { [name]: null } })
-        if (!stop) setPolled(r.status[name] ?? {})
+        const r = await client.call<{ status: Status }>('printer.objects.query', { objects: Object.fromEntries(want.map((o) => [o, null])) })
+        if (stop) return
+        for (const o of want) if (ONCE.has(o)) once.current.add(o)
+        setPolled((p) => ({ ...p, ...Object.fromEntries(want.map((o) => [o, r.status[o] ?? {}])) }))
       } catch {}
     }
-    poll()
-    // configfile is large and only changes on restart; query it once.
-    const timer = name === 'configfile' ? undefined : setInterval(poll, 2000)
+    void poll()
+    const timer = list.every((o) => ONCE.has(o)) ? undefined : setInterval(poll, POLL_MS)
+    const shown = onPageShown(() => void poll())
     return () => {
       stop = true
       clearInterval(timer)
+      shown()
     }
-  }, [open, subscribed, name])
+  }, [key, ready])
+  return polled
+}
+
+function ObjectNode({ name, open, polled, onToggle, query, onPick }: { name: string; open: boolean; polled: Status[string] | undefined; onToggle: () => void; query: string; onPick: (p: string) => void }) {
+  const live = usePrinter((s) => (open ? (name === 'configfile' ? { ...s.status.configfile, settings: s.settings } : s.status[name]) : undefined))
+  const subscribed = live != null && !ONCE.has(name) && !partlySubscribed(name)
   const value = subscribed ? live : (polled ?? (name === 'configfile' ? live : undefined))
   return (
     <div>

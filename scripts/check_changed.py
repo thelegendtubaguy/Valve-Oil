@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -39,10 +40,14 @@ class Check:
     name: str
     command: tuple[str, ...]
     paths: tuple[str, ...] = ()  # "dir/" matches everything under it; anything else is an fnmatch pattern
+    ignore: tuple[str, ...] = ()  # patterns, as in paths, for changes under paths this check doesn't read
     always: bool = False
-    needs: tuple[str, ...] = ()  # toolchains CI sets up first: node, openspec, firmware, bundle
+    needs: tuple[str, ...] = ()  # toolchains CI sets up first: node, openspec, firmware, bundle, rust
     cwd: str = "."
     lane: str = ""  # checks in the same lane run one after another; each other check runs alongside them
+    # Tests that wait in real time, as the interface tests do, flake when starved of CPU. With other checks alongside,
+    # every check without this runs under `nice`, so these are scheduled first.
+    real_time: bool = False
 
 
 CHECKS = (
@@ -53,14 +58,18 @@ CHECKS = (
           paths=("CHANGELOG.md", "scripts/check_changelog.py")),
     Check("core-tests", (PY, "scripts/run_installer_core_tests.py"),
           paths=("installer/", "klipper/", "chelper/", "config/", "orcaslicer_gcode/", "qidistudio_gcode/",
-                 "openspec/contracts/", "scripts/box_trace/", "scripts/check_gcode_paths.py",
+                 "openspec/contracts/", "scripts/box_trace/", "scripts/xy_lag_trace/", "scripts/check_gcode_paths.py",
                  "scripts/check_print_disruption.py", "scripts/run_installer_core_tests.py",
                  "scripts/klipper_macro_source.py", "scripts/bump_installer_version.py", "scripts/build_*_firmware.py",
                  "scripts/flash_*_firmware.py", "scripts/check_klippy_log.py", "scripts/generate_filament_catalog.py",
-                 "scripts/klipper_debug_read.py")),
+                 "scripts/klipper_debug_read.py", "scripts/capture_board_firmware.py",
+                 "scripts/printer_survey/")),
     Check("known-versions", (PY, "scripts/check_installer_known_versions.py"),
           paths=(*BUNDLE_SOURCES, "CHANGELOG.md", "README.md", "scripts/check_installer_known_versions.py",
                  "scripts/bump_installer_version.py", "scripts/build_installer_bundle.py")),
+    # Earlier releases' updaters load the new package.yaml, and read the installed state, with their own code.
+    Check("release-manifests", (PY, "scripts/check_release_manifest_loads.py"),
+          paths=("installer/package.yaml", "installer/runtime/state_file.py", "scripts/check_release_manifest_loads.py")),
     Check("stock-config", (PY, "scripts/check_stock_config.py"),
           paths=("config/", "installer/stock/", "openspec/contracts/stock-config.json",
                  "scripts/check_stock_config.py")),
@@ -79,6 +88,18 @@ CHECKS = (
           # Building the bundle runs Valve Oil UI's npm ci, tests, typecheck, and build.
           needs=("node", "bundle")),
     Check("openspec", ("openspec", "validate", "--all", "--strict"), paths=("openspec/",), needs=("openspec",)),
+    Check("spec-size", (PY, "scripts/check_spec_size.py"), paths=("openspec/specs/", "scripts/check_spec_size.py")),
+    # vo-services: its source, unit and interface tests, license notices, and the committed build of it. CI runs it on
+    # an arm64 runner of its own, where the build's container runs natively.
+    Check("rust", (PY, "scripts/check_vo_services.py"),
+          paths=("rust/", "installer/system/vo_services/", "installer/tests/interface/", "scripts/build_vo_services.py",
+                 "scripts/check_vo_services.py", "scripts/rust_licenses.py", "scripts/shaketune_reference.py",
+                 "scripts/phase_correction_*.py",
+                 "LICENSES/vo-services-crates.txt",
+                 # Built into the VO screen.
+                 "scripts/fonts/Montserrat-VF.ttf", "ui/public/favicon.svg"),
+          # Nothing builds or tests rust/'s Markdown, which the docs check covers.
+          ignore=("*.md",), needs=("rust",), real_time=True),
     Check("firmware", (FIRMWARE_PY, "scripts/check_firmware.py"),
           paths=("firmware/", "scripts/build_*_firmware.py", "scripts/check_*_firmware.py",
                  "scripts/flash_*_firmware.py", "scripts/check_thr_flashing.py", "scripts/thr_bootloaders.py",
@@ -93,7 +114,7 @@ RUN_ALL = ("scripts/check_changed.py", ".github/workflows/check-changed.yml")
 UNCHECKED = (".agents/", ".claude/skills", ".github/", "kernel/", ".gitignore", ".gitattributes",
              # Checks every change runs, and tools run by hand or by a workflow of their own.
              "scripts/check_changed.py", "scripts/check_identifiers.py", "scripts/build_rescue_kit.py",
-             "scripts/support_bundle_reminder.py", "scripts/build_copy_dry_run.sh",
+             "scripts/support_bundle_reminder.py", "scripts/build_copy_dry_run.sh", "scripts/measure_vo_services.sh",
              # Needs a THR bootloader backup, so it's run by hand (AGENTS.md).
              "scripts/check_thr_recovery.py")
 
@@ -126,7 +147,8 @@ def plan(paths: list[str], run_all: bool) -> tuple[dict[str, list[str]], list[st
         if run_all or check.always:
             chosen[check.name] = ["every check" if run_all else "every change"]
     for path in paths:
-        hits = [check for check in CHECKS if any(matches(path, pattern) for pattern in check.paths)]
+        hits = [check for check in CHECKS if any(matches(path, pattern) for pattern in check.paths)
+                and not any(matches(path, pattern) for pattern in check.ignore)]
         for check in hits:
             chosen.setdefault(check.name, []).append(path)
         if not hits and not any(matches(path, pattern) for pattern in UNCHECKED):
@@ -135,17 +157,20 @@ def plan(paths: list[str], run_all: bool) -> tuple[dict[str, list[str]], list[st
     return ordered, uncovered
 
 
-def run_check(check: Check, capture: bool) -> tuple[int, str, float]:
+def run_check(check: Check, capture: bool, yield_cpu: bool = False) -> tuple[int, str, float]:
     started = time.monotonic()
-    result = subprocess.run(check.command, cwd=REPO_ROOT / check.cwd, check=False, text=True,
+    command = check.command
+    if yield_cpu and not check.real_time and shutil.which("nice"):
+        command = ("nice", "-n", "10", *command)
+    result = subprocess.run(command, cwd=REPO_ROOT / check.cwd, check=False, text=True,
                             stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE if capture else None,
                             stderr=subprocess.STDOUT if capture else None)
     return result.returncode, result.stdout or "", time.monotonic() - started
 
 
-def run_lane(checks: list[Check], capture: bool) -> list[tuple[Check, int, str, float]]:
-    return [(check, *run_check(check, capture)) for check in checks]
+def run_lane(checks: list[Check], capture: bool, yield_cpu: bool) -> list[tuple[Check, int, str, float]]:
+    return [(check, *run_check(check, capture, yield_cpu)) for check in checks]
 
 
 def report(check: Check, returncode: int, output: str, took: float) -> None:
@@ -173,8 +198,9 @@ def run_checks(checks: list[Check], jobs: int) -> list[str]:
         lanes.setdefault(check.lane or check.name, []).append(check)
     print(f"\nRunning {', '.join(check.name for check in checks)}", flush=True)
     returncodes = {}
+    yield_cpu = any(check.real_time for check in checks) and len(lanes) > 1
     with ThreadPoolExecutor(max_workers=min(jobs, len(lanes))) as pool:
-        for future in as_completed([pool.submit(run_lane, lane, True) for lane in lanes.values()]):
+        for future in as_completed([pool.submit(run_lane, lane, True, yield_cpu) for lane in lanes.values()]):
             for check, returncode, output, took in future.result():
                 report(check, returncode, output, took)
                 returncodes[check.name] = returncode
@@ -221,7 +247,7 @@ def main(argv: list[str] | None = None) -> int:
         needs = {need for name in chosen for need in by_name[name].needs}
         with open(args.github_output, "a", encoding="utf-8") as out:
             out.write(f"run={'true' if chosen else 'false'}\n")
-            for need in ("node", "openspec", "firmware", "bundle"):
+            for need in ("node", "openspec", "firmware", "bundle", "rust"):
                 out.write(f"{need}={'true' if need in needs else 'false'}\n")
     if args.plan:
         return 1 if uncovered else 0

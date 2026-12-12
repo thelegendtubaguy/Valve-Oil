@@ -1,6 +1,6 @@
 import { Fan, Lightbulb, ToggleRight } from 'lucide-react'
 import { Card, Empty, Toggle } from '../ui'
-import { ColorInput, Columns, Note, Slider, objectLabel, send } from './common'
+import { ColorInput, Columns, Note, Slider, objectLabel, pickObjects, send } from './common'
 import { encodeGcodeParamValue, gcode } from './gcode'
 import { usePrinter } from '../../state/printer'
 import { t, type MessageKey } from '../../i18n'
@@ -34,9 +34,11 @@ const percentOrOff = (v: number) => (v > 0 ? `${v}%` : t('common.off'))
 
 export function useOutputs(types: string[]) {
   return usePrinter((s) =>
-    s.objects
-      .filter((o) => types.includes(typeOf(o)) && (o === 'fan' || !nameOf(o).startsWith('_')))
-      .sort((a, b) => types.indexOf(typeOf(a)) - types.indexOf(typeOf(b)) || a.localeCompare(b)),
+    pickObjects(s.objects, `outputs:${types}`, (objects) =>
+      objects
+        .filter((o) => types.includes(typeOf(o)) && (o === 'fan' || !nameOf(o).startsWith('_')))
+        .sort((a, b) => types.indexOf(typeOf(a)) - types.indexOf(typeOf(b)) || a.localeCompare(b)),
+    ),
   )
 }
 
@@ -96,13 +98,20 @@ export function fanSpeedGcode(obj: string, pct: number, hasM106Macro: boolean) {
 }
 
 export function FanRow({ obj, inline }: { obj: string; inline?: boolean }) {
-  const st = usePrinter((s) => s.status[obj] ?? {})
+  // The speed, and the speed in whole turns a minute as shown, since the reading's decimals change every status.
+  const st = usePrinter((s) => {
+    const f = s.status[obj] ?? {}
+    return { speed: f.speed, rpm: typeof f.rpm === 'number' ? Math.round(f.rpm) : f.rpm } as Record<string, unknown>
+  })
   const cfg = usePrinter((s) => s.settings[obj.toLowerCase()] ?? {})
   const hasM106Macro = usePrinter((s) => s.objects.includes('gcode_macro M106'))
   const type = typeOf(obj)
   const controllable = type === 'fan' || type === 'fan_generic'
   const value = Math.round((((st.speed as number | undefined) ?? 0) / ((cfg.max_power as number | undefined) || 1)) * 100)
-  const rpm = typeof st.rpm === 'number' && st.rpm > 0 ? t('control.outputs.rpm', { rpm: st.rpm.toFixed(0) }) : null
+  // Klipper reports rpm as null for a fan without a tachometer. A fan with one keeps its rpm space while stopped, so
+  // the card doesn't jump as the fan starts and stops.
+  const hasTach = typeof st.rpm === 'number'
+  const rpm = hasTach && (st.rpm as number) > 0 ? t('control.outputs.rpm', { rpm: (st.rpm as number).toFixed(0) }) : null
   const offBelow = ((cfg.off_below as number | undefined) ?? 0) * 100
   const set = (pct: number) => {
     if (offBelow && pct > 0 && pct < offBelow) pct = offBelow
@@ -113,7 +122,7 @@ export function FanRow({ obj, inline }: { obj: string; inline?: boolean }) {
       <div className="grid grid-cols-[minmax(0,150px)_minmax(0,1fr)] items-center gap-3">
         <span className="min-w-0">
           <span className="block truncate font-semibold">{fanLabel(obj)}</span>
-          {rpm && <span className="num block text-[11px] text-ink-3">{rpm}</span>}
+          {hasTach && <span className="num block text-[11px] text-ink-3">{rpm ?? '\u00a0'}</span>}
         </span>
         <Slider label={fanLabel(obj)} value={value} onCommit={set} format={percentOrOff} presets={FAN_PRESETS} />
       </div>
@@ -122,7 +131,7 @@ export function FanRow({ obj, inline }: { obj: string; inline?: boolean }) {
     <div className={controllable ? 'grid gap-0.5' : 'row-k'}>
       <div className={`flex items-baseline gap-2 ${controllable ? '' : 'col-span-2'}`}>
         <span className={`min-w-0 flex-1 truncate ${controllable ? 'font-semibold' : 'text-ink-2'}`}>{fanLabel(obj)}</span>
-        {rpm && <span className="num text-[11.5px] text-ink-3">{rpm}</span>}
+        {hasTach && <span className="num min-w-[8ch] text-right text-[11.5px] text-ink-3">{rpm}</span>}
         {!controllable && <span className={`num font-semibold ${value > 0 ? 'text-accent-ink' : 'text-ink-3'}`}>{value > 0 ? `${value}%` : t('common.off')}</span>}
       </div>
       {controllable && <Slider label={fanLabel(obj)} value={value} onCommit={set} format={percentOrOff} />}

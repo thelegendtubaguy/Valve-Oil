@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // A fake Moonraker for developing Valve Oil UI without a printer.
 //
-//   node dev/fake-moonraker.mjs [--port 7125] [--scenario printing|idle|box-busy|box-failed|stranded|external-box|no-box]
+//   node dev/fake-moonraker.mjs [--port 7125] [--scenario printing|idle|box-busy|box-failed|stranded|external-box|external-start|no-box|runout]
 //                               [--updates none|release-off|firmware-printing|boards|running|failed|interrupted|refused|
 //                                          firmware-failed|firmware-rescue|closed-loop|thr-waiting|reinstall|dev|absent|
 //                                          uninstall-fails]
@@ -158,6 +158,8 @@ function baseStatus() {
     'filament_switch_sensor filament_switch_sensor': { filament_detected: true, enabled: true },
     save_variables: { variables },
     box_extras: { boxes: [0, 1].map((b) => ({ filament_info: [0, 1, 2, 3].map((i) => fi(i, ...BOX_SLOTS[b * 4 + i])) })) },
+    // Valve Oil's timed Box heat: when each Box's heater turns off, in epoch seconds, or null.
+    vo_box_heat: { end_times: [null, null] },
     // QIDI's 01.01.07.01 config has [box485] on every printer, with or without RS-485 Boxes.
     box485: { box_count: 0, boxes: [] },
     multi_color_controller: {
@@ -238,6 +240,8 @@ function applyScenario(name) {
     Object.assign(st.heater_bed, { temperature: 60.1, target: 60 })
     Object.assign(st['heater_generic chamber'], { temperature: 34 })
     Object.assign(st['heater_generic heater_box1'], { temperature: 42, target: 45 })
+    // Box 1 heats on a timer through the print.
+    st.vo_box_heat.end_times = [now() + 3 * 3600 + 20 * 60, null]
     Object.assign(st.idle_timeout, { state: 'Printing' })
     st.toolhead.homed_axes = 'xyz'
     st.fan.speed = 1
@@ -335,6 +339,14 @@ function set(obj, fields) {
   sendStatus({ [obj]: fields })
 }
 
+/** Sets when Box b's timed heat ends (epoch seconds) or clears it (null), publishing vo_box_heat only on a change. */
+function setHeatEnd(b, end) {
+  const ends = [...(state.status.vo_box_heat?.end_times ?? [])]
+  if ((ends[b - 1] ?? null) === end) return
+  ends[b - 1] = end
+  set('vo_box_heat', { end_times: ends })
+}
+
 const temps = {}
 for (const k of ['extruder', 'heater_bed', 'heater_generic chamber', 'heater_generic heater_box1', 'heater_generic heater_box2']) temps[k] = { temperatures: [], targets: [] }
 
@@ -379,14 +391,19 @@ async function gcode(script) {
       set('save_variables', { variables: { ...vars(), [p.VARIABLE]: v } })
       if (p.VARIABLE.startsWith('filament_slot') || p.VARIABLE.startsWith('color_slot')) refreshBoxInfo()
     } else if (C === 'BOX_START_DRYING' || C === 'BOX_STOP_DRYING') {
-      // QIDI's timed drying: TIME is whole hours, and end_time reads the minutes left (hours × 60 − 1 at the start).
+      // Valve Oil's timed heat (vo_box_heat) in place of QIDI's drying: start sets the Box heater's target and when it
+      // turns off, TIME in whole hours, replacing any timer the Box had; stop turns the heater off and ends the timer.
       const b = Number(p.BOX)
+      if (!state.status[`heater_generic heater_box${b}`]) throw rpcError(`Box ${b} has no heater`)
       const on = C === 'BOX_START_DRYING'
-      set('box_extras', { boxes: state.status.box_extras.boxes.map((x, i) => (i === b - 1 ? { ...x, dry_state: on ? 1 : 0, end_time: on ? Number(p.TIME) * 60 - 1 : 0 } : x)) })
+      setHeatEnd(b, on ? now() + Number(p.TIME) * 3600 : null)
       set(`heater_generic heater_box${b}`, { target: on ? Number(p.TEMP) : 0 })
     } else if (C === 'SET_HEATER_TEMPERATURE') {
       const obj = p.HEATER === 'extruder' || p.HEATER === 'heater_bed' ? p.HEATER : `heater_generic ${p.HEATER}`
       set(obj, { target: Number(p.TARGET) })
+      // A Box heater set to 0 ends its timer; any other target keeps it running.
+      const box = /^heater_box(\d+)$/.exec(p.HEATER ?? '')
+      if (box && Number(p.TARGET) === 0) setHeatEnd(Number(box[1]), null)
     } else if (C === 'M220') set('gcode_move', { speed_factor: Number(p.S ?? rest[0]?.slice(1)) / 100 })
     else if (C === 'M221') set('gcode_move', { extrude_factor: Number(p.S ?? rest[0]?.slice(1)) / 100 })
     else if (C === 'SET_GCODE_OFFSET') {
@@ -750,6 +767,12 @@ setInterval(() => {
   }
   set('extruder', { can_extrude: st.extruder.temperature >= 135 })
   for (const b of [1, 2]) set(`aht20_f heater_box${b}`, { temperature: st[`heater_generic heater_box${b}`].temperature })
+  // A timed Box heat whose time has run out turns its heater off.
+  for (const [i, end] of (st.vo_box_heat?.end_times ?? []).entries()) {
+    if (end == null || end > now()) continue
+    setHeatEnd(i + 1, null)
+    set(`heater_generic heater_box${i + 1}`, { target: 0 })
+  }
   uptime++
   broadcast('notify_proc_stat_update', [procStats(false)])
   set('vo_klipper_health', { main_thread_load: 0.18 + Math.random() * 0.12 })
@@ -805,21 +828,21 @@ setInterval(() => {
   }
 }, 1000)
 
-// ---------- Valve Oil status service (/vo-status/api, installer/system/vo_status.py) ----------
+// ---------- Valve Oil status service (/vo-status/api, rust/vo-services/src/status/) ----------
 // Pick a starting state with --updates, or switch at runtime with `VO_UPDATES NAME=<scenario>`. Update now runs a
 // simulated update; with QIDI or board firmware waiting it takes Moonraker and this API away for a while, as the real
 // one restarts them.
-const UPDATE_SCENARIOS = ['none', 'release-off', 'firmware-printing', 'boards', 'running', 'failed', 'interrupted', 'refused', 'firmware-failed', 'firmware-rescue', 'closed-loop', 'thr-waiting', 'reinstall', 'dev', 'absent', 'uninstall-fails']
+const UPDATE_SCENARIOS = ['none', 'release-off', 'firmware-printing', 'boards', 'running', 'failed', 'interrupted', 'refused', 'firmware-failed', 'firmware-rescue', 'closed-loop', 'thr-waiting', 'reinstall', 'dev', 'absent', 'uninstall-fails', 'check-finds', 'check-fails']
 const ISSUE_URL =
   'https://github.com/thelegendtubaguy/valve-oil/issues/new?template=printer-support.yml&title=Box+1+bootloader+not+supported&printer=QIDI+Max+4&firmware=01.01.07.01&board=box1'
-// vo_status.py support_issue_url: the bug report form with what the printer knows filled in.
+// status/support.rs issue_url: the bug report form with what the printer knows filled in.
 const SUPPORT_ISSUE_URL =
   'https://github.com/thelegendtubaguy/valve-oil/issues/new?template=bug-report.yml&printer=QIDI%20Max%204&install_source=Release%20install%20command%20from%20the%20README&printer_details=Valve%20Oil%3A%2026.11.11.3'
 // An empty zip archive stands in for the support bundle.
 const SUPPORT_BUNDLE = Buffer.concat([Buffer.from('PK\x05\x06'), Buffer.alloc(18)])
 const iso = (secondsAgo = 0) => new Date(Date.now() - secondsAgo * 1000).toISOString().replace(/\.\d+Z$/, 'Z')
 const board = (id, state, firmware, build, extra = {}) => ({ id, state, name: { thr: 'THR', mcu: 'Mainboard', closed_loop: 'Closed-loop drivers' }[id] ?? `Box ${id.slice(3)}`, firmware, build, pinned: firmware, bootloader: null, issue_url: null, report: null, detail: null, checked_at: iso(3600), waiting_for_firmware_update: false, ...extra })
-// installer/runtime/valve_oil_status.py BLOCKERS and installer/system/vo_status.py UPDATE_NOW_BLOCKERS.
+// installer/runtime/valve_oil_status.py BLOCKERS and rust/vo-services/src/status/body.rs blockers.
 const BLOCKERS = {
   printing: 'a print is running or paused',
   heaters_on: 'a heater is set to a temperature',
@@ -827,6 +850,7 @@ const BLOCKERS = {
   last_run_failed: "the last attempt didn't finish",
   run_in_progress: 'another update is still running',
   installer_busy: 'another installer run is in progress',
+  check_running: 'an update check is running',
   // As the service names the rescue to run, for the mainboard write the firmware-rescue scenario leaves unverified.
   recovery_required: "a mainboard firmware write wasn't verified; run ./mainboard-firmware.sh rescue first",
 }
@@ -876,12 +900,15 @@ function applyUpdates(name) {
     absent: name === 'absent',
     auto: true,
     experimental: false,
-    // The feed the last check read, as vo_status.py's source_checked compares it with the switch.
+    // The feed the last check read, as status/settings.rs update_builds' source_checked compares it with the switch.
     checkedExperimental: false,
-    // vo_status.py: the update window and its timezone, as the install looked it up.
+    // status/time_zone.rs: the printer's time zone, as the install looked it up; the update window is read in it.
     window: null,
     timezone: 'America/Chicago',
     timezoneSource: 'lookup',
+    // status/clock.rs: whether the clock follows the zone, and the time format it last wrote.
+    clockFollows: true,
+    clockWrote: null,
     release: '26.11.11.3',
     channel: 'release',
     commit: null,
@@ -903,6 +930,11 @@ function applyUpdates(name) {
     // Uninstall: the next one stops partway (uninstall-fails); once one finishes, Valve Oil UI and the service are gone.
     failUninstall: false,
     uninstalled: false,
+    // Check now (status/jobs.rs CheckNow): the check it started last, and what the next one finds (check-finds) or
+    // whether it ends without publishing (check-fails).
+    checkNow: null,
+    checkFinds: name === 'check-finds',
+    checkFails: name === 'check-fails',
   }
   const release = { kind: 'release', version: '26.11.12.1', current: '26.11.11.3', board: null, reinstall: false }
   const firmware = { kind: 'firmware', version: '01.01.07.01', current: '01.01.06.02', board: null, reinstall: false }
@@ -1041,15 +1073,19 @@ function voStatusBody() {
   if (vo.recovery) blockers.push('recovery_required')
   if (vo.run?.state === 'failed') blockers.push('last_run_failed')
   const running = vo.run?.state === 'running' || vo.job?.state === 'running'
-  // vo_status.py _update_now: every reason POST api/update-now would refuse, read live.
-  const refusal = [running ? 'run_in_progress' : Date.now() < vo.installerBusyUntil ? 'installer_busy' : null, ...live, vo.recovery ? 'recovery_required' : null].filter(Boolean)
+  const checking = vo.checkNow?.state === 'running'
+  // status/body.rs update_now: every reason POST api/update-now would refuse, read live.
+  const refusal = [running ? 'run_in_progress' : Date.now() < vo.installerBusyUntil ? 'installer_busy' : checking ? 'check_running' : null, ...live, vo.recovery ? 'recovery_required' : null].filter(Boolean)
+  // status/body.rs check_now_block: a check running, an update running, or the installer lock held.
+  const checkRefusal = [checking ? 'check_running' : null, running ? 'run_in_progress' : Date.now() < vo.installerBusyUntil ? 'installer_busy' : null].filter(Boolean)
   return {
     schema: 1,
     updated_at: iso(60),
     release: { installed: vo.release, channel: vo.channel, commit: vo.commit },
     printer: { id: 'max4', name: 'QIDI Max 4', firmware: vo.firmware, target_firmware: vo.target },
     auto_update: { enabled: vo.auto, experimental: vo.experimental, installed_build: 'a'.repeat(64), available_build: vo.experimental === vo.checkedExperimental ? (vo.experimental ? 'b' : 'a').repeat(64) : null, source_checked: vo.experimental == null ? null : vo.experimental === vo.checkedExperimental, scheduled: true, window: vo.window, timezone: vo.timezone, timezone_source: vo.timezoneSource, in_window: !outside },
-    check: { ...vo.check, next_at: nextCheck() },
+    check: { ...vo.check, next_at: nextCheck(), running: checking },
+    check_now: { allowed: checkRefusal.length === 0, blocked_by: checkRefusal.map((code) => ({ code, message: BLOCKERS[code] })), last: vo.checkNow },
     pending: vo.pending.map((item) => ({ ...item, blocked_by: vo.auto ? [...blockers.map((code) => ({ code, message: BLOCKERS[code] })), ...(outside ? [voWindowBlocker()] : [])] : [] })),
     boards: vo.boards,
     run: vo.run && { firmware_update: false, can_continue: false, ...vo.run, job: undefined },
@@ -1059,8 +1095,9 @@ function voStatusBody() {
     busy: running || vo.progress?.state === 'running',
     printer_busy: voPrinterBusy(),
     update_now: { allowed: refusal.length === 0, blocked_by: refusal.map((code) => ({ code, message: BLOCKERS[code] })) },
-    // vo_status.py _uninstall: Update now's reasons, and a QIDI firmware update that hasn't finished.
+    // status/body.rs uninstall: Update now's reasons, and a QIDI firmware update that hasn't finished.
     uninstall: voUninstallOffer(running, live),
+    clock: voClock(),
     support: { issue_url: SUPPORT_ISSUE_URL },
   }
 }
@@ -1070,6 +1107,27 @@ const UNINSTALL_BLOCKERS = { ...BLOCKERS, firmware_update_pending: "a QIDI firmw
 function voUninstallOffer(running, live) {
   const codes = [running ? 'run_in_progress' : Date.now() < vo.installerBusyUntil ? 'installer_busy' : null, ...live, vo.continueFirmware ? 'firmware_update_pending' : null, vo.recovery ? 'recovery_required' : null].filter(Boolean)
   return { allowed: codes.length === 0, blocked_by: codes.map((code) => ({ code, message: UNINSTALL_BLOCKERS[code] })) }
+}
+
+// installer/runtime/cli.py auto-update --run --check-only, run by the status service's Check now: it publishes what's
+// waiting after a few seconds and installs nothing, whether or not automatic updates are on.
+function startCheck() {
+  const generation = voGeneration
+  vo.checkNow = { state: 'running', started_at: iso(), finished_at: null, error: null }
+  setTimeout(() => {
+    if (generation !== voGeneration) return
+    if (vo.checkFails) {
+      vo.checkFails = false
+      Object.assign(vo.checkNow, { state: 'failed', finished_at: iso(), error: 'Update check skipped because another installer run is in progress; the next check runs after it.' })
+      return
+    }
+    if (vo.checkFinds && !vo.pending.some((item) => item.kind === 'release')) vo.pending = [...vo.pending, { kind: 'release', version: '26.11.12.1', current: vo.release, board: null, reinstall: false }]
+    vo.check = { at: iso(), result: 'ok', message: '' }
+    vo.checkedExperimental = vo.experimental
+    Object.assign(vo.checkNow, { state: 'done', finished_at: iso() })
+    voWarnings()
+  }, 4000)
+  return { ...vo.checkNow }
 }
 
 // installer/runtime/uninstall.py, run by the status service: Moonraker and the service restart partway, and Valve Oil
@@ -1250,6 +1308,39 @@ function startUpdate() {
   return vo.job
 }
 
+// vo_common::tz::zone_names: the zones in zone.tab's regions, and Etc/UTC.
+const TIME_ZONES = [
+  ...Intl.supportedValuesOf('timeZone').filter((z) => /^(Africa|America|Antarctica|Asia|Atlantic|Australia|Europe|Indian|Pacific)\//.test(z)),
+  'Etc/UTC',
+]
+const timeZoneBody = () => ({ source: vo.timezoneSource, zone: vo.timezone ?? 'Etc/UTC', zones: TIME_ZONES })
+
+// status/clock.rs: the printer's clock is Fluidd's time format, which follows the zone's country until one is picked.
+// A few zones' countries stand in for zone.tab, and US and AU for the 12-hour regions.
+const ZONE_COUNTRIES = { 'America/Chicago': 'US', 'America/New_York': 'US', 'America/Denver': 'US', 'America/Los_Angeles': 'US', 'Australia/Sydney': 'AU', 'Europe/Berlin': 'DE', 'Europe/London': 'GB', 'Asia/Tokyo': 'JP' }
+const timeFormat = () => state.database?.fluidd?.uiSettings?.general?.timeFormat ?? null
+function setTimeFormat(value) {
+  const general = ((((state.database ??= {}).fluidd ??= {}).uiSettings ??= {}).general ??= {})
+  if (value == null) delete general.timeFormat
+  else general.timeFormat = value
+}
+function voClock(pick) {
+  const country = ZONE_COUNTRIES[vo.timezone ?? 'Etc/UTC'] ?? null
+  const want = country === 'US' || country === 'AU' ? 'hours12' : null
+  if (pick === 'zone') [vo.clockFollows, vo.clockWrote] = [true, timeFormat()]
+  else if (pick) {
+    vo.clockFollows = false
+    if (pick === '12') setTimeFormat('hours12')
+    else if (timeFormat() !== 'iso' && timeFormat() !== 'hours24') setTimeFormat('hours24')
+  }
+  if (vo.clockFollows && timeFormat() !== vo.clockWrote) vo.clockFollows = false
+  if (vo.clockFollows) {
+    if (timeFormat() !== want) setTimeFormat(want)
+    vo.clockWrote = want
+  }
+  return { hours: timeFormat() === 'hours12' ? 12 : 24, follows_zone: vo.clockFollows, country, zone_hours: want ? 12 : 24 }
+}
+
 async function statusApi(req, res, path) {
   const send = (code, body) => res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(body))
   // nginx answers for the service while Moonraker (its authorizer) or the service is down.
@@ -1262,6 +1353,8 @@ async function statusApi(req, res, path) {
     const name = `valve-oil-support-max4-${iso().replace(/[-:]/g, '')}.zip`
     return res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="${name}"`, 'Cache-Control': 'no-store' }).end(SUPPORT_BUNDLE)
   }
+  if (req.method === 'GET' && route === 'time-zone') return send(200, timeZoneBody())
+  if (req.method === 'GET' && route === 'clock') return send(200, { clock: voClock() })
   if (req.method === 'GET') return route === 'status' ? send(200, voStatus()) : send(404, { error: 'Not found.' })
   if (req.method !== 'POST') return send(405, { error: 'Use GET.' })
   if (req.headers['x-valve-oil'] !== 'status') return send(403, { error: 'Missing X-Valve-Oil header.' })
@@ -1275,7 +1368,7 @@ async function statusApi(req, res, path) {
   }
   await new Promise((r) => setTimeout(r, 400))
   if (route === 'auto-update') {
-    // vo_status.py Handler._auto_update: any of enabled, experimental, window, and timezone.
+    // status/mod.rs auto_update: any of enabled, experimental, window, and timezone.
     const keys = Object.keys(body)
     if (!keys.length || keys.some((key) => !['enabled', 'experimental', 'window', 'timezone'].includes(key)))
       return send(400, { error: 'Expected any of "enabled", "experimental", "window", and "timezone", such as {"enabled": true}.' })
@@ -1294,10 +1387,25 @@ async function statusApi(req, res, path) {
       }
     }
     if ('window' in body) vo.window = body.window && { start: body.window.start, end: body.window.end }
-    if ('timezone' in body) [vo.timezone, vo.timezoneSource] = [body.timezone, 'browser']
+    // A browser's zone sent with a window sets the printer's only while nothing has set it.
+    if ('timezone' in body && (vo.timezone ?? 'Etc/UTC') === 'Etc/UTC' && vo.timezoneSource == null)
+      [vo.timezone, vo.timezoneSource] = [body.timezone, 'browser']
     if ('enabled' in body) vo.auto = body.enabled
     if ('experimental' in body) vo.experimental = body.experimental
     return send(200, voStatus())
+  }
+  if (route === 'time-zone') {
+    const keys = Object.keys(body)
+    if (keys.length !== 1 || typeof body.zone !== 'string')
+      return send(400, { error: 'Expected {"zone": "<IANA name>"}, such as {"zone": "America/Chicago"}.' })
+    if (!TIME_ZONES.includes(body.zone)) return send(400, { error: `${body.zone} isn't a time zone this printer knows.` })
+    ;[vo.timezone, vo.timezoneSource] = [body.zone, 'operator']
+    return send(200, timeZoneBody())
+  }
+  if (route === 'clock') {
+    if (Object.keys(body).length !== 1 || !['zone', '12', '24'].includes(body.clock))
+      return send(400, { error: 'Expected {"clock": "zone"}, "12", or "24".' })
+    return send(200, { clock: voClock(body.clock) })
   }
   if (route === 'update-now') {
     if (vo.refuseNext) {
@@ -1309,6 +1417,13 @@ async function statusApi(req, res, path) {
     if (blocked.length) return send(409, { error: `Update now can't start: ${blocked.map((b) => b.message).join('; ')}.`, blocked_by: blocked })
     const job = startUpdate()
     return send(202, { job: { ...job, log: [...job.log], message: job.log.at(-1), run_id: null } })
+  }
+  if (route === 'check-now') {
+    if (Object.keys(body).length) return send(400, { error: 'Check now takes no options.' })
+    const blocked = voStatus().check_now.blocked_by
+    if (blocked.length) return send(409, { error: `The update check can't start: ${blocked.map((b) => b.message).join('; ')}.`, blocked_by: blocked })
+    const last = startCheck()
+    return send(202, { check_now: { allowed: false, blocked_by: [{ code: 'check_running', message: BLOCKERS.check_running }], last } })
   }
   if (route === 'uninstall') {
     const keys = Object.keys(body)
@@ -1351,7 +1466,8 @@ const server = createServer(async (req, res) => {
     }
     if (path.startsWith('/server/files/gcodes/') && path.includes('/.thumbs/')) {
       const name = path.split('/').pop().replace(/-\d+x\d+\.png$/, '')
-      res.writeHead(200, { 'Content-Type': 'image/svg+xml' })
+      // Moonraker (Tornado's static handler) lets the browser keep a file asked for with ?v= for good.
+      res.writeHead(200, { 'Content-Type': 'image/svg+xml', ...(url.searchParams.has('v') ? { 'Cache-Control': 'max-age=315360000' } : {}) })
       return res.end(thumbSvg(name))
     }
     if (path === '/server/files/config/qidi_filament_config/filament-0.4.json') {

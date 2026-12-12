@@ -1,5 +1,5 @@
 # vo:boot-animation
-"""Valve Oil's boot animation, played on the touchscreen from early in the boot until QIDI's touchscreen app runs.
+"""Valve Oil's boot animation, played on the touchscreen from early in the boot until a touchscreen app runs.
 
 Installed by Valve Oil as /usr/local/lib/vo_boot_animation.py, with the animation (installer/runtime/boot_screen.py
 describes its format) in ANIMATION, and run by vo-boot-animation.service. It draws the first frame whole, then only
@@ -9,7 +9,17 @@ its logo alone on a plain background for a few seconds: the player waits for the
 screen over it once and plays on, and stops once the app draws anything else, as its home screen. After 2 minutes, or when a QIDI firmware
 update or an install takes the screen, it puts the changing areas back to the first frame and ends, so the screen
 holds the Valve Oil logo. It draws nothing while a firmware update or an install holds the screen, and nothing when
-the app already runs.
+a touchscreen app already runs. An install's marker counts only in the boot it was written in: the USB installer
+restarts the printer while it holds the screen, so its marker outlives that boot, and the player removes it.
+
+The VO screen, Valve Oil's own touchscreen app, may be the app chosen instead of QIDI's (installer/runtime/
+touchscreen.py). It draws a whole screen when it starts, so the player ends as soon as the VO screen's process runs,
+with the first frame back in place, and leaves the screen to it.
+
+On the Q2's 480x272 framebuffer the animation is shown as the installer's screens are there (installer/runtime/
+update_screen.py): shrunk by 9/16 to 450x270, 15 px from the left and 1 px from the top, with the margins in the first
+frame's top-left colour. Before playing, each changed rectangle is widened to whole 16x16 blocks of its frame and
+shrunk, so each frame shows what shrinking it whole would.
 
 Rockchip's kernel keeps showing the bootloader's logo until a program sets the display's mode, so what is written to the
 framebuffer stays unseen until then: after drawing the first frame, the player sets the framebuffer's mode as it is,
@@ -28,9 +38,17 @@ ANIMATION = None
 
 FRAMEBUFFER = "/dev/fb0"
 PRINTER_DATA = "/home/qidi/printer_data"
-# A firmware update resuming at boot, or an install, shows its own screen.
-SCREEN_OWNERS = (".vo_firmware_update_pending.json", ".vo_install_screen")
+# A firmware update resuming at boot, or an install, shows its own screen. The install's marker
+# (installer/runtime/install_screen.py) holds the installer's process id and the boot id it was written in.
+FIRMWARE_UPDATE = ".vo_firmware_update_pending.json"
+INSTALL_SCREEN = ".vo_install_screen"
+SCREEN_OWNERS = (FIRMWARE_UPDATE, INSTALL_SCREEN)
+BOOT_ID = "/proc/sys/kernel/random/boot_id"
 APP = b"qidiclient"
+# The VO screen is `vo-services screen`: a process of Valve Oil's services program (installer/runtime/vo_services.py),
+# whose name every Valve Oil service shares, told apart by the unit it runs in, vo-screen.service.
+VO_SERVICES_APP = b"vo-services"
+VO_SCREEN_UNIT = b"/vo-screen.service"
 LONGEST_SECONDS = 120
 # udev gives the framebuffer to the video group partway through boot, and until then only root can open it. On the
 # Smart 5 the player got there first on two boots of three.
@@ -41,6 +59,9 @@ FBIOPUT_VSCREENINFO = 0x4601
 FBIOGET_FSCREENINFO = 0x4602
 FB_ACTIVATE_FORCE = 128
 FIX_SCREENINFO = struct.Struct("@16sLIIIIHHHI")
+# The Q2's framebuffer, which shows the 800x480 animation shrunk with its top-left pixel at SCALED_ORIGIN.
+SCALED_SIZE = (480, 272)
+SCALED_ORIGIN = (15, 1)
 
 
 def decode(data):
@@ -204,24 +225,114 @@ class Screen:
             self._write(data, self.start + (self.height - 1 - (x + column)) * self.stride + y * self.pixel_bytes)
 
 
-def app_running():
-    for entry in os.listdir("/proc"):
+def app_running(proc="/proc"):
+    """The touchscreen app running: "qidi" for QIDI's app, "vo_screen" for the VO screen, or None."""
+    for entry in os.listdir(proc):
         if entry.isdigit():
             try:
-                with open(f"/proc/{entry}/comm", "rb") as handle:
-                    if handle.read().strip() == APP:
-                        return True
+                with open(f"{proc}/{entry}/comm", "rb") as handle:
+                    name = handle.read().strip()
+                if name == APP:
+                    return "qidi"
+                if name == VO_SERVICES_APP:
+                    with open(f"{proc}/{entry}/cgroup", "rb") as handle:
+                        if any(line.rstrip().endswith(VO_SCREEN_UNIT) for line in handle):
+                            return "vo_screen"
             except OSError:
                 pass
-    return False
+    return None
 
 
 def screen_owned():
-    return any(os.path.exists(os.path.join(PRINTER_DATA, name)) for name in SCREEN_OWNERS)
+    if os.path.exists(os.path.join(PRINTER_DATA, FIRMWARE_UPDATE)):
+        return True
+    marker = os.path.join(PRINTER_DATA, INSTALL_SCREEN)
+    try:
+        with open(marker, encoding="utf-8") as handle:
+            lines = handle.read().split()
+    except OSError:
+        return False
+    try:
+        with open(BOOT_ID, encoding="utf-8") as handle:
+            boot_id = handle.read().strip()
+    except OSError:
+        return True  # which boot wrote it can't be told: the install may be running
+    if lines[1:2] == [boot_id]:
+        return True
+    # Left by an install the printer restarted in the middle of: nothing holds the screen.
+    try:
+        os.unlink(marker)
+        log("removed an install's screen marker from an earlier boot")
+    except OSError as exc:
+        log(f"an install's screen marker from an earlier boot could not be removed: {exc}")
+    return False
 
 
 def crop(rgb, width, x, y, w, h):
     return b"".join(rgb[((y + row) * width + x) * 3:((y + row) * width + x + w) * 3] for row in range(h))
+
+
+# update_screen.shrink, which the player can't import: how many ninths of each of 16 source pixels fall in each of the 9
+# pixels they shrink to.
+_WEIGHTS = tuple(tuple(max(0, min(16 * k + 16, 9 * p + 9) - max(16 * k, 9 * p)) for p in range(16)) for k in range(9))
+
+
+def _lanes(data):
+    wide = bytearray(2 * len(data))
+    wide[0::2] = data
+    return int.from_bytes(wide, "little")
+
+
+def shrink(rgb, width, height):
+    """RGB `rgb`, width x height, both multiples of 16, shrunk by 9/16 with a box filter, as update_screen.shrink: the
+    bytes of many pixels are summed at once in the 16-bit lanes of one int."""
+    stride = width * 3
+    rows = [_lanes(rgb[y * stride:(y + 1) * stride]) for y in range(height)]
+    tall = bytearray()
+    for top in range(0, height, 16):
+        for weights in _WEIGHTS:
+            total = sum(weight * rows[top + p] for p, weight in enumerate(weights) if weight)
+            tall += total.to_bytes(2 * stride, "little")
+    count = len(tall) // 96
+    rounding = int.from_bytes(b"\x80\x00" * count, "little")
+    out = bytearray(len(tall) // 2 * 9 // 16)
+    for channel in range(3):
+        phases = []
+        for p in range(16):
+            lane = 2 * (3 * p + channel)
+            wide = bytearray(2 * count)
+            wide[0::2], wide[1::2] = tall[lane::96], tall[lane + 1::96]
+            phases.append(int.from_bytes(wide, "little"))
+        for k, weights in enumerate(_WEIGHTS):
+            total = rounding + sum(weight * phases[p] for p, weight in enumerate(weights) if weight)
+            out[3 * k + channel::27] = total.to_bytes(2 * count, "little")[1::2]
+    return bytes(out)
+
+
+def scaled(animation):
+    """The animation as the 480x272 screen shows it: the first frame shrunk whole within its margins, and each later
+    rectangle widened to whole 16x16 blocks of its frame and shrunk to its place."""
+    fps, width, height, frames = animation
+    canvas = bytearray(frames[0][0][4])
+    small, small_width = shrink(bytes(canvas), width, height), width * 9 // 16
+    left, top = SCALED_ORIGIN
+    first = bytearray(canvas[0:3] * (SCALED_SIZE[0] * SCALED_SIZE[1]))
+    for row in range(height * 9 // 16):
+        at = ((top + row) * SCALED_SIZE[0] + left) * 3
+        first[at:at + small_width * 3] = small[row * small_width * 3:(row + 1) * small_width * 3]
+    out = [[(0, 0, SCALED_SIZE[0], SCALED_SIZE[1], bytes(first))]]
+    for frame in frames[1:]:
+        for x, y, w, h, rgb in frame:
+            for row in range(h):
+                at = ((y + row) * width + x) * 3
+                canvas[at:at + w * 3] = rgb[row * w * 3:(row + 1) * w * 3]
+        rectangles = []
+        for x, y, w, h, _ in frame:
+            x0, y0, x1, y1 = x // 16 * 16, y // 16 * 16, -(-(x + w) // 16) * 16, -(-(y + h) // 16) * 16
+            rectangles.append((left + x0 * 9 // 16, top + y0 * 9 // 16, (x1 - x0) * 9 // 16, (y1 - y0) * 9 // 16,
+                               shrink(crop(canvas, width, x0, y0, x1 - x0, y1 - y0), x1 - x0, y1 - y0)))
+        out.append(rectangles)
+    return fps, SCALED_SIZE[0], SCALED_SIZE[1], out
 
 
 def play(animation, screen, *, stop, clock=time.monotonic, sleep=time.sleep):
@@ -318,13 +429,17 @@ def main():
     started = time.monotonic()
     screen = open_screen()
     log(f"playing on a {screen.width}x{screen.height} framebuffer")
+    if (screen.width, screen.height) == SCALED_SIZE:
+        animation = scaled(animation)
     why, app = [], []
 
     def stop():
-        if not app and app_running():
-            app.append(True)
-            log("the touchscreen app started")
+        running = None if app else app_running()
+        if running is not None:
+            app.append(running)
+            log("the VO screen started" if running == "vo_screen" else "the touchscreen app started")
         reason = ("a firmware update or an install took the screen" if screen_owned() else
+                  "the VO screen started" if app and app[0] == "vo_screen" else
                   "the time limit" if time.monotonic() - started > LONGEST_SECONDS else None)
         if reason is not None:
             why.append(reason)

@@ -7,15 +7,19 @@
     ui.close()
 
 The screens are those of openspec/changes/archive/2026-11-17-add-usb-touchscreen-installer/screens.html, laid out as it lays them out at
-800x480, and drawn turned on the Plus 5's and Smart 5's portrait panels (update_screen.Geometry). compose() is the pure
-part: a screen and its fields to an RGB canvas and its buttons' rectangles. A screen that can't be composed is drawn as
+800x480, drawn turned on the Plus 5's and Smart 5's portrait panels (update_screen.Geometry), and shrunk by 9/16 on the
+Q2's 480x272 panel (update_screen.shrink), where taps are mapped back to the 800x480 screen. compose() is the pure part:
+a screen and its fields to an RGB canvas and its buttons' rectangles. A screen that can't be composed is drawn as
 update_screen's text instead, and show() then returns no buttons. Nothing is drawn while the screen waits for a tap;
 update() and show() write only the rectangles that changed, so ticking a clock costs one small write.
+
+A shrunk QR code doesn't scan, so the Q2's panel shows none (TouchUi.qr_shown): the done and board_not_supported
+screens then give their text the code's room.
 
 Fields every screen takes:
     footer        the line at the bottom, e.g. "Valve Oil 26.11.12.1 · USB installer · QIDI firmware 01.01.07.01"
     where         the printer's name in the header, e.g. "QIDI Max 4"
-    header_step   the header's right-hand text, e.g. "Question 1 of 2", "Step 4 of 10 · 1:52", "Finished in 13:48"
+    header_step   the header's right-hand text, e.g. "Question 1 of 1", "Step 4 of 10 · 1:52", "Finished in 13:48"
 
 Text fields take a paragraph or a list of paragraphs. A paragraph is a str, a (tone, str) pair, or a list of such
 pairs drawn as one paragraph; tone is "plain", "muted", "good", "warn", or "bad" (the smaller pink error line), and a
@@ -26,7 +30,7 @@ Screens (mockup id in screens.html; fields; buttons, in order, besides "log" for
 but the log itself):
     checking             01-checking. text, note (default "Checking the printer…", "Nothing has been changed yet.").
     found                02-welcome, 02b-firmware-first. title, rows, text (muted), firmware_first. quit, start.
-    question             03-auto-updates, 04-ai-detection. title, text (first paragraph plain, the rest muted),
+    question             03-auto-updates. title, text (first paragraph plain, the rest muted),
                          no_label, yes_label. back, no, yes.
     ready                07-ready. title (default "Ready to install"), rows, text (small, muted). back, install.
     installing           08-installing, 09-box-firmware, 18-ssh-install, 19-auto-update. title (default
@@ -34,14 +38,14 @@ but the log itself):
                          index (1-based, the current step), progress (0 to 1; default the steps done), warning (the
                          amber line at the bottom). No buttons but log.
     done                 10-done. title (default "Valve Oil is installed"), lines (the numbered instructions; default
-                         the mockup's, with fluidd_url), fluidd_url, qr_url (the code beside them), waiting_text (the
+                         the mockup's, with web_url), web_url, qr_url (the code beside them), waiting_text (the
                          amber box; none when empty). restart.
     update               11-update. title (default "Update available"), rows, text (muted). settings, update, quit.
     up_to_date           12-up-to-date. title (default "Valve Oil is up to date"), rows, restore (default True: offer
                          "Restore a backup"). restore, settings, again, quit.
     busy                 14-busy. title, text, rows, note (small, muted). quit, again.
-    unsupported          15-unsupported. title, rows, text. back_to_qidi.
-    board_not_supported  15b-board-not-supported. title, rows, text, qr_url. quit, back_to_qidi. A code too large
+    unsupported          15-unsupported. title, rows, text, back_label (default "Back to QIDI's screen"). back_to_qidi.
+    board_not_supported  15b-board-not-supported. title, rows, text, qr_url, back_label. quit, back_to_qidi. A code too large
                          for the space beside the text moves beside the rows, from the top of the body.
     failed               16-failed. title (default "Install stopped"), text (plain), log_name (the file named in the
                          closing small note). quit, view_log, again.
@@ -54,7 +58,7 @@ EXAMPLES holds every mockup's content by its screens.html id. To check screens w
 
     python3 -m installer.runtime.touch_ui --preview all build/touch-ui-previews
 
-writes each example upright and as the turned portrait framebuffer holds it.
+writes each example upright, as the turned portrait framebuffer holds it, and as the Q2's 480x272 framebuffer holds it.
 """
 from __future__ import annotations
 
@@ -114,9 +118,10 @@ class Composition:
 
 
 class _Screen:
-    def __init__(self, screen_id: str, fields: dict):
+    def __init__(self, screen_id: str, fields: dict, qr: bool = True):
         self.id = screen_id
         self.f = fields
+        self.qr = qr
         self.c = Canvas(assets=load_assets())
         self.buttons: dict[str, list] = {}
 
@@ -385,7 +390,7 @@ def _actions_for(screen_id: str, f: dict) -> list[Action]:
     if screen_id == "busy":
         return [Action("quit", "Quit", "small"), Action("again", "Check again", "primary")]
     if screen_id in ("unsupported", "board_not_supported"):
-        return [Action("back_to_qidi", "Back to QIDI's screen", "primary")]
+        return [Action("back_to_qidi", str(f.get("back_label") or "Back to QIDI's screen"), "primary")]
     if screen_id == "failed":
         return [Action("quit", "Quit", "small"), Action("view_log", "View log"), Action("again", "Try again", "primary")]
     if screen_id == "log":
@@ -490,13 +495,14 @@ def _draw_done(s: _Screen) -> None:
     if lines is None:
         lines = ["Take out the USB drive. The log is already saved on it.",
                  "The printer restarts by itself. Wait for the home screen."]
-        if f.get("fluidd_url"):
-            lines.append(f"Open Fluidd at **{f['fluidd_url']}**")
-        lines.append("Set up your slicer: scan the code, or see\n**github.com/thelegendtubaguy/valve-oil**")
-    modules = _qr_modules(str(f.get("qr_url") or REPOSITORY_URL))
-    size = _qr_size(modules)
+        if f.get("web_url"):
+            lines.append(f"Open Valve Oil UI at **{f['web_url']}**")
+        lines.append("Set up your slicer: scan the code, or see\n**github.com/thelegendtubaguy/valve-oil**" if s.qr
+                     else "Set up your slicer: see **github.com/thelegendtubaguy/valve-oil**")
+    modules = _qr_modules(str(f.get("qr_url") or REPOSITORY_URL)) if s.qr else []
+    size = _qr_size(modules) if s.qr else 0
     top = BODY_TOP
-    text_width = BODY_WIDTH - 22 - size
+    text_width = BODY_WIDTH - 22 - size if s.qr else BODY_WIDTH
     flow = _Flow(s, top=top + 6, left=LEFT + 26, width=text_width - 26)
     body = s.font("body")
     for number, line in enumerate(_paragraphs(lines), 1):
@@ -506,7 +512,8 @@ def _draw_done(s: _Screen) -> None:
                  INK, BG)
         flow.paragraph(line, margin_bottom=5)
     text_height = flow.y + (flow.margin or 0) - top
-    _qr(s, RIGHT - size, top, size, modules)
+    if s.qr:
+        _qr(s, RIGHT - size, top, size, modules)
     waiting = f.get("waiting_text")
     if waiting:
         box_top = top + max(text_height, size) + 14
@@ -561,19 +568,20 @@ def _draw_unsupported(s: _Screen) -> None:
 def _draw_board_not_supported(s: _Screen) -> None:
     f = s.f
     _title(s, "icon_stop", "This board isn't supported yet")
-    modules = _qr_modules(str(f.get("qr_url") or REPOSITORY_URL + "/issues/new"))
+    modules = _qr_modules(str(f.get("qr_url") or REPOSITORY_URL + "/issues/new")) if s.qr else []
     size = _qr_size(modules)
     probe = _Flow(s)
     probe.card(f.get("rows") or (), draw=False)
     split_top = probe.y + 14
-    if split_top + size <= ACTIONS_TOP - 8:
-        # As in the mockup: the rows, then the text with the code beside it.
+    if not s.qr or split_top + size <= ACTIONS_TOP - 8:
+        # As in the mockup: the rows, then the text with the code beside it, or across the body without one.
         flow = _Flow(s)
         flow.card(f.get("rows") or ())
-        text_flow = _Flow(s, top=flow.space(14), width=BODY_WIDTH - 22 - size)
+        text_flow = _Flow(s, top=flow.space(14), width=BODY_WIDTH - 22 - size if s.qr else BODY_WIDTH)
         for paragraph in _paragraphs(f.get("text")):
             text_flow.paragraph(paragraph)
-        _qr(s, RIGHT - size, split_top, size, modules)
+        if s.qr:
+            _qr(s, RIGHT - size, split_top, size, modules)
         return
     # A long link's code is too tall for that: it goes beside the rows and the text, from the top of the body.
     size = min(size, ACTIONS_TOP - 8 - (BODY_TOP + 8))
@@ -629,12 +637,12 @@ SCREENS = {
     "question": (_draw_question, False, {"title", "text", "no_label", "yes_label"}),
     "ready": (_draw_ready, False, {"title", "rows", "text"}),
     "installing": (_draw_installing, False, {"title", "step", "detail", "steps", "index", "progress", "warning"}),
-    "done": (_draw_done, False, {"title", "lines", "fluidd_url", "qr_url", "waiting_text"}),
+    "done": (_draw_done, False, {"title", "lines", "web_url", "qr_url", "waiting_text"}),
     "update": (_draw_update, True, {"title", "rows", "text"}),
     "up_to_date": (_draw_up_to_date, True, {"title", "rows", "restore"}),
     "busy": (_draw_busy, True, {"title", "text", "rows", "note"}),
-    "unsupported": (_draw_unsupported, False, {"title", "rows", "text"}),
-    "board_not_supported": (_draw_board_not_supported, True, {"title", "rows", "text", "qr_url"}),
+    "unsupported": (_draw_unsupported, False, {"title", "rows", "text", "back_label"}),
+    "board_not_supported": (_draw_board_not_supported, True, {"title", "rows", "text", "qr_url", "back_label"}),
     "failed": (_draw_failed, False, {"title", "text", "log_name"}),
     "log": (_draw_log, False, {"title", "lines"}),
     "backups": (_draw_backups, False, {"title", "rows", "text"}),
@@ -663,11 +671,11 @@ def buttons_for(screen_id: str, fields: dict) -> tuple[str, ...]:
     return tuple(ids) + (() if screen_id == "log" else ("log",))
 
 
-def compose(screen_id: str, **fields) -> Composition:
-    """The screen drawn on the upright 800x480 canvas, with its buttons."""
+def compose(screen_id: str, *, qr: bool = True, **fields) -> Composition:
+    """The screen drawn on the upright 800x480 canvas, with its buttons; qr False leaves out its QR code."""
     check_fields(screen_id, fields)
     draw, quit_chip, _ = SCREENS[screen_id]
-    s = _Screen(screen_id, fields)
+    s = _Screen(screen_id, fields, qr)
     _header(s, quit_chip)
     draw(s)
     _actions(s, _actions_for(screen_id, fields))
@@ -746,7 +754,8 @@ def changed_rectangles(before: bytes, after: bytes, width: int = WIDTH, height: 
 # ---- Framebuffer -----------------------------------------------------------------------------------------------------
 
 class Panel:
-    """The framebuffer, written in the coordinates of the upright screen."""
+    """The framebuffer, written in the coordinates of the upright screen: on a scaled one (the Q2's), of the 800x480
+    screen it shows shrunk."""
 
     def __init__(self, fd: int, geometry: update_screen.Geometry):
         self.fd, self.geometry = fd, geometry
@@ -781,6 +790,14 @@ class Panel:
 
     def write(self, canvas: Canvas, x: int, y: int, w: int, h: int) -> None:
         g, pixels, row_bytes = self.geometry, canvas.pixels, canvas.width * 3
+        if g.scaled:
+            try:
+                self._write_scaled(canvas, x, y, w, h)
+            except (OSError, ValueError):
+                raise
+            except Exception as exc:  # noqa: BLE001 - the front end catches only these two
+                raise ValueError(f"the screen could not be shrunk: {type(exc).__name__}: {exc}") from exc
+            return
         if (canvas.width, canvas.height) != g.upright:
             raise ValueError(f"the screen is {g.upright[0]}x{g.upright[1]}, the canvas {canvas.width}x{canvas.height}")
         if not g.turned:
@@ -796,6 +813,29 @@ class Panel:
             data = self._convert(pixels[start:stop:row_bytes], pixels[start + 1:stop + 1:row_bytes],
                                  pixels[start + 2:stop + 2:row_bytes])
             os.pwrite(self.fd, data, g.start + (g.height - 1 - column) * g.stride + y * g.pixel_bytes)
+
+    def _write_scaled(self, canvas: Canvas, x: int, y: int, w: int, h: int) -> None:
+        """The rectangle, widened to whole 16x16 blocks, shrunk to its place on the scaled screen. A write of the
+        whole canvas also fills the margins around it with its top-left colour."""
+        g = self.geometry
+        if (canvas.width, canvas.height) != update_screen.IMAGE_SIZE or not update_screen.supported(g):
+            raise ValueError(f"the screen is {g.width}x{g.height}, the canvas {canvas.width}x{canvas.height}")
+        left, top, right, bottom = x // 16 * 16, y // 16 * 16, -(-(x + w) // 16) * 16, -(-(y + h) // 16) * 16
+        row_bytes = canvas.width * 3
+        picture = update_screen.shrink(b"".join(canvas.pixels[row * row_bytes + left * 3:row * row_bytes + right * 3]
+                                                for row in range(top, bottom)), right - left, bottom - top)
+        width = (right - left) * 9 // 16
+        at_x, at_y = g.origin[0] + left * 9 // 16, g.origin[1] + top * 9 // 16
+        if (x, y, w, h) == (0, 0, canvas.width, canvas.height):
+            screen = bytearray(canvas.pixels[0:3] * (g.width * g.height))
+            for row in range(len(picture) // (width * 3)):
+                start = ((at_y + row) * g.width + at_x) * 3
+                screen[start:start + width * 3] = picture[row * width * 3:(row + 1) * width * 3]
+            picture, width, at_x, at_y = screen, g.width, 0, 0
+        for row in range(len(picture) // (width * 3)):
+            line = picture[row * width * 3:(row + 1) * width * 3]
+            os.pwrite(self.fd, self._convert(line[0::3], line[1::3], line[2::3]),
+                      g.start + (at_y + row) * g.stride + at_x * g.pixel_bytes)
 
 
 # ---- Touch -----------------------------------------------------------------------------------------------------------
@@ -843,7 +883,8 @@ def find_touchscreen(root: Path = INPUT_ROOT) -> Path | None:
 @dataclass(frozen=True)
 class TouchAxes:
     """The touchscreen's raw ranges and the framebuffer they cover. QIDI's panels report touches in the
-    framebuffer's own coordinates, so a portrait panel's touches turn with its picture."""
+    framebuffer's own coordinates, so a portrait panel's touches turn with its picture, and the Q2's map back from
+    its shrunk picture to the 800x480 screen."""
 
     x_min: int
     x_max: int
@@ -860,7 +901,25 @@ class TouchAxes:
         if self.framebuffer_height > self.framebuffer_width:
             # Upright (x, y) shows at framebuffer (y, height - 1 - x).
             return self.framebuffer_height - 1 - fy, fx
+        if (self.framebuffer_width, self.framebuffer_height) == update_screen.SCALED_SIZE:
+            # The pixel's centre, on the 800x480 screen shown shrunk by 9/16 at the origin; a margin is its edge.
+            left, top = update_screen.SCALED_ORIGIN
+            return (int(min(max((fx + 0.5 - left) * 16 / 9, 0), WIDTH - 1)),
+                    int(min(max((fy + 0.5 - top) * 16 / 9, 0), HEIGHT - 1)))
         return fx, fy
+
+    @classmethod
+    def advertised(cls, ranges, geometry: update_screen.Geometry) -> "TouchAxes":
+        """The axes for the X and Y ranges (low, high, low, high) the touchscreen advertises. The Q2's device tree
+        declares the 800x480 of QIDI's larger screens for a controller that reports its own 480x272 panel, one count
+        per pixel, so an advertised span of 800 or 480 larger than the framebuffer's side is taken as the side, as the
+        VO screen does (vo_common::device::touch_range). A finer range, such as 0..4095, is a controller's own."""
+        axes = []
+        for low, high, size in ((ranges[0], ranges[1], geometry.width), (ranges[2], ranges[3], geometry.height)):
+            if high - low > size - 1 and high - low + 1 in (800, 480):
+                high = low + size - 1
+            axes += [low, high]
+        return cls(*axes, geometry.width, geometry.height)
 
 
 class Taps:
@@ -934,7 +993,7 @@ class Touch:
         except BaseException:
             os.close(self.fd)
             raise
-        self.taps = Taps(TouchAxes(*ranges, geometry.width, geometry.height))
+        self.taps = Taps(TouchAxes.advertised(ranges, geometry))
 
     def _open_relay(self, path, geometry, root) -> None:
         self.process = root([sys.executable, "-I", "-S", "-c", RELAY, str(path)])
@@ -949,7 +1008,7 @@ class Touch:
                 raise OSError("the touchscreen relay didn't start")
             header += chunk
         os.set_blocking(self.fd, False)
-        self.taps = Taps(TouchAxes(*struct.unpack("4i", header), geometry.width, geometry.height))
+        self.taps = Taps(TouchAxes.advertised(struct.unpack("4i", header), geometry))
 
     def events(self) -> list[tuple]:
         """The presses and releases queued now."""
@@ -1002,10 +1061,21 @@ class TouchUi:
         self.buttons: dict = {}
         self.pressed: str | None = None
         self.lock = threading.RLock()  # a clock may tick the screen from another thread
+        self.scaled = panel is not None and panel.geometry.scaled
 
     @property
     def touch_available(self) -> bool:
         return self.touch is not None
+
+    @property
+    def qr_shown(self) -> bool:
+        """Whether screens show their QR code: not where the screen is shrunk, which a code doesn't survive."""
+        return not self.scaled
+
+    @property
+    def drawn(self) -> bool:
+        """Whether the screen shown last was drawn with its buttons."""
+        return self.current is not None
 
     def _report(self, message: str) -> None:
         if self.reporter is not None:
@@ -1019,7 +1089,7 @@ class TouchUi:
     def _show(self, screen_id: str, fields: dict) -> tuple[str, ...]:
         check_fields(screen_id, fields)
         try:
-            composed = compose(screen_id, **fields)
+            composed = compose(screen_id, qr=self.qr_shown, **fields)
         except Exception as exc:  # noqa: BLE001 - the run goes on with the text screen
             self._report(f"The touchscreen screen {screen_id} could not be drawn, so its text is: "
                          f"{type(exc).__name__}: {exc}")
@@ -1111,15 +1181,23 @@ class TouchUi:
 
 def open(reporter=None, *, device: str = update_screen.FRAMEBUFFER, sudo=None,  # noqa: A001
          root=None, touch: bool = True) -> TouchUi | None:
-    """The front end on the printer's screen; None, after logging why, when the framebuffer can't be opened. `sudo`,
-    which runs a command as root, turns on a backlight QIDI's app left off. `root(command)`, which starts a command as
-    root with its output piped, reads a touchscreen this user can't (Touch). Without a readable touchscreen, screens
-    are still drawn and wait() only waits out its timeout; touch False doesn't try, for a screen nobody taps."""
+    """The front end on the printer's screen; None, after logging why, when the framebuffer can't be opened or the
+    screens can't be drawn on it (update_screen.supported). `sudo`, which runs a command as root, turns on a backlight
+    QIDI's app left off. `root(command)`, which starts a command as root with its output piped, reads a touchscreen
+    this user can't (Touch). Without a readable touchscreen, screens are still drawn and wait() only waits out its
+    timeout; touch False doesn't try, for a screen nobody taps."""
     try:
         panel = Panel.open(device)
     except Exception as exc:  # noqa: BLE001
         if reporter is not None:
             reporter.line(f"  (The touchscreen can't be drawn on: {type(exc).__name__}: {exc})")
+        return None
+    if not update_screen.supported(panel.geometry):
+        # Said once here: every screen drawn afterwards would fail the same way.
+        if reporter is not None:
+            reporter.line(f"  (The touchscreen can't be drawn on: it is {panel.geometry.width}x{panel.geometry.height}, "
+                          f"and the screens are drawn for {WIDTH}x{HEIGHT}.)")
+        panel.close()
         return None
     if sudo is not None:
         update_screen.light(sudo, reporter=reporter)
@@ -1149,6 +1227,9 @@ class FakeUi:
         self.fields: dict = {}
         self.closed = False
         self.touch_available = True
+        self.drawn = True
+        self.scaled = False
+        self.qr_shown = True
 
     def show(self, screen_id: str, **fields) -> tuple[str, ...]:
         buttons = buttons_for(screen_id, fields)
@@ -1211,19 +1292,12 @@ EXAMPLES = {
                                              "updates the printer to it first, from this drive. That adds about 15 "
                                              "minutes.",
                                      "footer": f"Valve Oil {_VERSION} · USB installer · QIDI firmware 01.01.06.05"}),
-    "03-auto-updates": ("question", {**_HEADER, "header_step": "Question 1 of 2", "title": "Keep Valve Oil updated?",
+    "03-auto-updates": ("question", {**_HEADER, "header_step": "Question 1 of 1", "title": "Keep Valve Oil updated?",
                                      "text": ["The printer checks for a new release every hour and installs it by "
                                               "itself.",
                                               "It never updates during a print, while a print is paused, or while a "
                                               "heater is on. You can turn this off later."],
                                      "no_label": "No, I'll update by hand", "yes_label": "Yes, update automatically"}),
-    "04-ai-detection": ("question", {**_HEADER, "header_step": "Question 2 of 2", "title": "Turn off QIDI AI detection?",
-                                     "text": ["QIDI's spaghetti and foreign object detection can use about 190 MB of "
-                                              "the printer's 486 MB of memory during a print.",
-                                              "If you turn it off, also switch off Spaghetti Detection and Foreign "
-                                              "Object Detection in the touchscreen's Settings → Printing Options "
-                                              "afterwards, so the screen matches."],
-                                     "no_label": "Keep it on", "yes_label": "Turn it off"}),
     "07-ready": ("ready", {**_HEADER, "rows": [
         ("Valve Oil", _VERSION, "on QIDI Max 4"), ("Automatic updates", "On"), ("QIDI AI detection", "Turned off"),
         ("QIDI Box", "2 found", "Box support turned on"), ("Board firmware", "Toolhead, mainboard, Box 1, Box 2")],
@@ -1237,14 +1311,14 @@ EXAMPLES = {
                                        "steps": _STEPS, "index": 8, "progress": 0.74,
                                        "warning": "Keep the printer and Box 2 powered on."}),
     "10-done": ("done", {**_HEADER, "header_step": "Finished in 13:48", "title": "Valve Oil is installed",
-                         "fluidd_url": "http://192.168.1.50", "qr_url": REPOSITORY_URL,
+                         "web_url": "http://192.168.1.50", "qr_url": REPOSITORY_URL,
                          "waiting_text": "Waiting for the USB drive to be taken out…"}),
     "11-update": ("update", {**_HEADER, "rows": [
         ("Installed", "26.11.11.3"), ("On this drive", _VERSION, "newer"),
-        ("Settings kept", "Automatic updates on · AI detection off · Box support on")],
+        ("Settings kept", "Automatic updates on · Box support on")],
         "text": "Your settings and configuration are kept. Your configuration is backed up first."}),
     "12-up-to-date": ("up_to_date", {**_HEADER, "rows": [
-        ("Installed", _VERSION, "3 days ago"), ("Settings", "Automatic updates on · AI detection off · Box support on"),
+        ("Installed", _VERSION, "3 days ago"), ("Settings", "Automatic updates on · Box support on"),
         ("Last backup", "12 Nov 2026, 09:14")]}),
     "18-ssh-install": ("installing", {**_HEADER, "header_step": "Step 4 of 10 · 1:52", "title": "Installing",
                                       "step": "System changes", "detail": "restarting Moonraker…", "steps": _STEPS,
@@ -1304,19 +1378,21 @@ EXAMPLES = {
 }
 
 PORTRAIT = update_screen.Geometry(480, 800, 4, ((16, 8), (8, 8), (0, 8)), 480 * 4, 0)
+Q2 = update_screen.Geometry(480, 272, 4, ((16, 8), (8, 8), (0, 8)), 480 * 4, 0)
 
 
-def portrait_rgb(canvas: Canvas) -> bytes:
-    """What a Plus 5's or Smart 5's 480x800 framebuffer holds once the screen is written to it, as RGB."""
+def framebuffer_rgb(canvas: Canvas, geometry: update_screen.Geometry = PORTRAIT) -> bytes:
+    """What a 32-bit framebuffer of `geometry` holds once the screen is written to it, as RGB: a Plus 5's or Smart 5's
+    (PORTRAIT), or a Q2's (Q2)."""
     import tempfile
 
     with tempfile.TemporaryFile() as handle:
-        handle.truncate(PORTRAIT.stride * PORTRAIT.height)
-        panel = Panel(handle.fileno(), PORTRAIT)
+        handle.truncate(geometry.stride * geometry.height)
+        panel = Panel(handle.fileno(), geometry)
         panel.write(canvas, 0, 0, WIDTH, HEIGHT)
         handle.seek(0)
         data = handle.read()
-    rgb = bytearray(PORTRAIT.width * PORTRAIT.height * 3)
+    rgb = bytearray(geometry.width * geometry.height * 3)
     rgb[0::3], rgb[1::3], rgb[2::3] = data[2::4], data[1::4], data[0::4]
     return bytes(rgb)
 
@@ -1326,7 +1402,8 @@ def main(argv=None) -> int:
                                      description="Write PNG previews of the touchscreen screens.")
     parser.add_argument("--preview", metavar="EXAMPLES", required=True,
                         help=f"'all', or a comma-separated list of: {', '.join(EXAMPLES)}")
-    parser.add_argument("output", type=Path, help="the folder to write <example>.png and <example>-portrait.png to")
+    parser.add_argument("output", type=Path, help="the folder to write <example>.png, <example>-portrait.png, and "
+                                                  "<example>-480x272.png to")
     args = parser.parse_args(argv)
     names = list(EXAMPLES) if args.preview == "all" else args.preview.split(",")
     args.output.mkdir(parents=True, exist_ok=True)
@@ -1334,7 +1411,12 @@ def main(argv=None) -> int:
         screen_id, fields = EXAMPLES[name]
         canvas = compose(screen_id, **fields).canvas
         (args.output / f"{name}.png").write_bytes(encode_png(WIDTH, HEIGHT, bytes(canvas.pixels)))
-        (args.output / f"{name}-portrait.png").write_bytes(encode_png(480, 800, portrait_rgb(canvas)))
+        (args.output / f"{name}-portrait.png").write_bytes(encode_png(480, 800, framebuffer_rgb(canvas)))
+        if isinstance(fields.get("text"), str):  # no code on the Q2, so the preview carries its wording
+            fields = {**fields, "text": fields["text"].replace(
+                "Scan the code to report it.", "To report it, open the link in valve-oil-install.log on the drive.")}
+        q2 = compose(screen_id, qr=False, **fields).canvas
+        (args.output / f"{name}-480x272.png").write_bytes(encode_png(480, 272, framebuffer_rgb(q2, Q2)))
         print(args.output / f"{name}.png")
     return 0
 

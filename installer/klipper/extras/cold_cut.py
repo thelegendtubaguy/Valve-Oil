@@ -15,10 +15,11 @@
 # lets nothing else retract cold.
 #
 # Every cut, by hand, in a filament change, or in QIDI's Box flows, presses
-# the cutter through _VO_CUTTER_STRIKE: it runs the printer's
-# _VO_CUTTER_STRIKE_MOTION (the strike and the 4 mm pull-back) inside
-# cold_retracts(), then moves the toolhead off the cutter to EXIT_X, also when
-# the strike ends with an error. Otherwise an error there, such as the
+# the cutter through _VO_CUTTER_STRIKE. It runs _VO_CUTTER_STRIKE_MOTION
+# (the diagonal move to the printer's cutter, one press, then the 4 mm
+# pull-back, the same on every printer) inside cold_retracts(), then backs
+# the toolhead out of the cutter to EXIT_X, also when the strike ends with an
+# error. Otherwise an error there, such as the
 # pull-back refused below min_extrude_temp, ended the macro with the toolhead
 # held against the cutter, where homing Y after a restart could catch on it.
 #

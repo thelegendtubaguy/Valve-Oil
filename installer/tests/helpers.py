@@ -63,11 +63,11 @@ def homing_fixture_bytes(firmware: str) -> bytes:
 
 
 def homing_smart5_fixture_bytes() -> bytes:
-    """QIDI's Smart 5 homing.py, rebuilt from the patched copy."""
-    return (REPO_ROOT / "installer/klipper/qidi/homing-smart5.py").read_bytes().replace(
-        b'self.toolhead.dwell(\r\n            .25 if rails[0].get_name() in ("stepper_x", "stepper_y")\r\n            else 1)',
-        b"self.toolhead.dwell(1)",
-    )
+    """QIDI's Smart 5 homing.py."""
+    return (
+        REPO_ROOT / "installer/klipper/qidi/stock/"
+        "homing-9c2d0a479f0fc43e1ec2234e1357e6a19b9d9dadff7fcbd3f85a0d2bf3f9b00f.py"
+    ).read_bytes()
 
 
 def homing_sync_reset_fixture_bytes() -> bytes:
@@ -153,6 +153,8 @@ def stock_printer_data(manifest, firmware: str, *, homing: bytes | None = None) 
     printer_root = copy_base_runtime()
     printer = manifest.printer_for_firmware(firmware)
     if firmware != "01.01.06.03":
+        # Printers split their stock macros into different files.
+        shutil.rmtree(printer_root / "config/klipper-macros-qd")
         shutil.copytree(REPO_ROOT / "installer" / printer.stock_snapshot(firmware) / "config", printer_root / "config",
                         dirs_exist_ok=True)
     (printer_root / "firmware_manifest.json").write_text(
@@ -178,6 +180,10 @@ def build_env(printer_data_root: Path, *, moonraker_url: str) -> dict[str, str]:
 
 
 
+# The takeover site of the stand-in: the type the app identifies to Moonraker as.
+AGENT_TYPE, OTHER_TYPE = b"agent\x00\x00\x00", b"display\x00"
+
+
 def fake_qidiclient(variant: int = 0) -> tuple[bytes, bytes, bytes]:
     # A small stand-in for QIDI's touchscreen executable, admitted as a reviewed build, with its patched forms with and
     # without QIDI's package updates blocked. Each variant is a different build of the same size.
@@ -185,6 +191,7 @@ def fake_qidiclient(variant: int = 0) -> tuple[bytes, bytes, bytes]:
     stock = (
         b"\x7fELF\xff\xfe" + bytes([variant]) + bytes(57) + popup.BRANCH_IF_EQUAL + bytes(64) + popup.BRANCH_IF_EQUAL + bytes(60)
         + popup.STORE_NEED_UPDATE + bytes(28) + popup.EXTRACT_PROLOGUE + bytes(24) + popup.DETECTOR_CHANGED + bytes(12)
+        + AGENT_TYPE + bytes(8)
     )
     sites = (
         popup.Site(64, popup.BRANCH_IF_EQUAL, popup.BRANCH_IF_NOT_LONGER),
@@ -192,12 +199,13 @@ def fake_qidiclient(variant: int = 0) -> tuple[bytes, bytes, bytes]:
         popup.Site(196, popup.STORE_NEED_UPDATE, popup.STORE_ZERO, blocking=True),
         popup.Site(228, popup.EXTRACT_PROLOGUE, popup.RETURN_FALSE, retired=True),
         popup.Site(260, popup.DETECTOR_CHANGED, popup.DETECTOR_UNCHANGED),
+        popup.Site(276, AGENT_TYPE, OTHER_TYPE, duty="agent"),
     )
     unblocked = stock.replace(popup.BRANCH_IF_EQUAL, popup.BRANCH_IF_NOT_LONGER).replace(
-        popup.DETECTOR_CHANGED, popup.DETECTOR_UNCHANGED)
+        popup.DETECTOR_CHANGED, popup.DETECTOR_UNCHANGED).replace(AGENT_TYPE, OTHER_TYPE)
     blocked = unblocked.replace(popup.STORE_NEED_UPDATE, popup.STORE_ZERO)
     popup.BUILDS[hashlib.sha256(stock).hexdigest()] = popup.Build(
-        size=len(stock), sites=sites,
+        model="QD_TEST", size=len(stock), sites=sites,
         patched_sha256=hashlib.sha256(unblocked).hexdigest(), blocked_sha256=hashlib.sha256(blocked).hexdigest(),
         other_blocked_sha256=(hashlib.sha256(earlier_blocked_qidiclient(blocked)).hexdigest(),),
     )
@@ -223,8 +231,17 @@ def fake_system_root(
     include_moonraker_metadata: bool = False,
     include_qidiclient: bool = False,
     qidi_kernel: bool = True,
+    sshd_includes: bool = True,
 ) -> Path:
     root = temp_path("system-optimization-flow-")
+    sshd_config = root / "etc/ssh/sshd_config"
+    sshd_config.parent.mkdir(parents=True)
+    # The printers' sshd_config, Debian bullseye's, reads its drop-in directory first.
+    stock = (REPO_ROOT / "installer/tests/fixtures/sshd_config").read_text(encoding="utf-8")
+    if not sshd_includes:
+        stock = stock.replace("Include /etc/ssh/sshd_config.d/*.conf\n", "")
+    sshd_config.write_text(stock, encoding="utf-8")
+    (root / "etc/ssh/sshd_config.d").mkdir()
     if include_qidiclient:
         qidiclient = root / qidiclient_firmware_popup.FILE.lstrip("/")
         qidiclient.parent.mkdir(parents=True)
@@ -471,11 +488,50 @@ def fake_klipper_tree(system_root: Path, manifest, firmware: str, *, unit: bool 
     return pinned, patch
 
 
+def fake_vo_screen(root: Path, *, choice: str | None = None) -> Path:
+    """The VO screen as an install leaves it under the system root `root`: its units, the start check, the drop-in on
+    QIDI's app, and the services program it runs; with `choice`, the operator's choice. Returns printer_data under
+    `root`."""
+    from installer.runtime import touchscreen as screen, vo_screen_service as service, vo_services
+
+    for path, text in ((service.UNIT_FILE, service.UNIT_CONTENT), (service.FALLBACK_UNIT_FILE, service.FALLBACK_UNIT_CONTENT),
+                       (service.CHECK_FILE, service.check_source()), (service.QIDI_DROPIN_FILE, service.QIDI_DROPIN_CONTENT),
+                       (vo_services.PROGRAM_FILE, "program\n")):
+        target = root / path.lstrip("/")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+    printer_data = root / "home/qidi/printer_data"
+    printer_data.mkdir(parents=True, exist_ok=True)
+    if choice is not None:
+        screen.write_choice(printer_data, choice, "install")
+    return printer_data
+
+
+def touchscreen_may_start(root: Path, unit: str) -> bool:
+    """Whether systemd starts a touchscreen app under `root`: the VO screen needs its unit file, the services program
+    (its ConditionPathExists=), and its start check; QIDI's app runs the start check of Valve Oil's drop-in while the
+    drop-in and the check are there (installer/runtime/vo_screen_service.py), and starts otherwise."""
+    from installer.runtime import touchscreen as screen, vo_screen_service as service, vo_services
+
+    check = screen.check_program()
+    if unit == screen.VO_SCREEN:
+        return ((root / service.UNIT_FILE.lstrip("/")).is_file()
+                and (root / vo_services.PROGRAM_FILE.lstrip("/")).is_file() and check.allowed(unit, str(root)))
+    if (root / service.QIDI_DROPIN_FILE.lstrip("/")).is_file() and (root / service.CHECK_FILE.lstrip("/")).is_file():
+        return check.allowed(unit, str(root))
+    return True
+
+
 def fake_host_run(root: Path):
-    """Bounded command fixture for systemd and root-mount interactions."""
+    """Bounded command fixture for systemd and root-mount interactions. The touchscreen apps start only as their start
+    checks allow (touchscreen_may_start)."""
+    from installer.runtime import touchscreen as screen
+
     def service_state(service: str) -> dict:
         path = root / "systemd" / f"{service}.json"
         if not path.exists():
+            if service == screen.VO_SCREEN:
+                return {"exists": True, "service": service, "enabled": "disabled", "active": "inactive"}
             return {"exists": True, "service": service, "enabled": "enabled", "active": "active"}
         return json.loads(path.read_text(encoding="utf-8"))
 
@@ -526,9 +582,22 @@ def fake_host_run(root: Path):
             return result(command)
         if command[:2] in (["systemctl", "start"], ["systemctl", "stop"]):
             service = command[-1]
+            if service == screen.VO_SCREEN and not (root / "etc/systemd/system" / service).exists():
+                return result(command, returncode=5)
             state = service_state(service)
-            state["active"] = "active" if command[1] == "start" else "inactive"
+            # Starting a unit that runs does nothing; one that doesn't runs its start checks first.
+            if command[1] == "stop" or (state["active"] != "active" and service in screen.UNITS
+                                        and not touchscreen_may_start(root, service)):
+                state["active"] = "inactive"
+            else:
+                state["active"] = "active"
             write_service_state(service, state)
+            return result(command)
+        if command == ["/usr/sbin/sshd", "-t"]:
+            # A test makes sshd refuse its config by writing what sshd says to sshd.reject.
+            reject = root / "sshd.reject"
+            return result(command, stdout=reject.read_text(encoding="utf-8"), returncode=255) if reject.exists() else result(command)
+        if command[:2] == ["systemctl", "reload"]:
             return result(command)
         if command[:2] in (["systemctl", "restart"], ["systemctl", "try-restart"]):
             # systemd can't restart a unit whose file is gone ("Unit ... not found."); the fixture holds only the
@@ -536,6 +605,11 @@ def fake_host_run(root: Path):
             service = command[-1]
             if service.startswith("vo-") and not (root / "etc/systemd/system" / service).exists():
                 return result(command, returncode=5)
+            if service in screen.UNITS:
+                state = service_state(service)
+                if command[1] == "restart" or state["active"] == "active":
+                    state["active"] = "active" if touchscreen_may_start(root, service) else "inactive"
+                    write_service_state(service, state)
             return result(command)
         if command[:2] == ["systemctl", "daemon-reload"] or command[:2] == ["systemctl", "reset-failed"]:
             return result(command)
@@ -558,6 +632,20 @@ def fake_host_run(root: Path):
         raise AssertionError(f"Unexpected host command: {command}")
 
     return run
+
+
+def as_earlier_releases_wrote_state(state_path: Path) -> None:
+    """Leave the installed state as releases before 26.12.06.1 wrote it, as block YAML in vo_state.yaml with no JSON
+    record beside it."""
+    import yaml
+
+    from installer.runtime.state_file import load_state_document, state_paths
+
+    record, copy = state_paths(state_path)
+    document = load_state_document(state_path)
+    copy.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+    copy.chmod(0o600)
+    record.unlink(missing_ok=True)
 
 
 def snapshot_tree(root: Path) -> dict[str, bytes]:

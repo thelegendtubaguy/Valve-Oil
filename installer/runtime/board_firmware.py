@@ -25,8 +25,9 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from .board_guard import critical_window, detached
-from .board_images import board_manifest_path, deliverable_on, load_board_manifest, managed_boards, pinned_board_image
+from .board_guard import critical_window, detached, service_states
+from .board_images import (board_manifest_path, deliverable_on, load_board_manifest, managed_boards, not_managed,
+                           pinned_board_image)
 from .box_firmware import (
     BACKUP_DIRECTORY as BOX_BACKUP_DIRECTORY,
     SERVICES,
@@ -34,6 +35,7 @@ from .box_firmware import (
     discover_boxes,
     flash_box_firmware_after_install,
     held_boxes,
+    is_held,
     usb_path_for_serial,
 )
 from . import progress
@@ -44,6 +46,7 @@ from .mainboard_firmware import BACKUP_DIRECTORY as MAINBOARD_BACKUP_DIRECTORY, 
 from .naming import REPOSITORY_URL
 from .path_safety import ensure_runtime_path_has_no_symlink_components
 from .safety import BOX_RECOVERY_MARKER, MAINBOARD_RECOVERY_MARKER, THR_RECOVERY_MARKER
+from .state_file import copy_path, state_paths
 from .sudo import authenticate_sudo, run_sudo
 from .thr_firmware import (
     BACKUP_DIRECTORY as THR_BACKUP_DIRECTORY,
@@ -69,7 +72,9 @@ UNADMITTED_STATES = frozenset({UNRECOGNIZED_FIRMWARE, UNRECOGNIZED_BOOTLOADER})
 
 # `application` values: the manifest's "patched", "stock", or "superseded" image; "qidi" for one of the manifest's
 # predecessors, QIDI's image of an earlier board version (by its hash; flashed once the printer runs the target
-# firmware); "unrecognized"; or None when the board was not read.
+# firmware), or for a carried image, QIDI's image a target firmware's package carries in place of the stock image (as
+# the Q2's carries Box 02.03.01.13; flashed on any supported firmware); "unrecognized"; or None when the board was not
+# read.
 QIDI_APPLICATION = "qidi"
 
 # Printer warnings read these from Klipper's log folder; vo_box_firmware_box<N>.json is the Box flow's own.
@@ -232,7 +237,7 @@ def existing_installation(paths, manifest) -> bool:
 
     # A new install that stopped before writing its state is finished by the next run, as an install over its own.
     return any(path.exists() for path in (
-        paths.printer_data_root / manifest.state_file, admission_path(paths), enrollment_path(paths),
+        copy_path(paths.printer_data_root / manifest.state_file), admission_path(paths), enrollment_path(paths),
         install_started_path(paths)))
 
 
@@ -273,7 +278,7 @@ def classify(kind: str, report: dict, *, board_manifest: dict, pinned, printer, 
     Admission is by hash only: the bootloader and the application must each be an image the manifest names. What the
     board reports as its version is never evidence, so an image the manifest doesn't name is unrecognized.
     """
-    from scripts.build_box_firmware import PREDECESSOR, board_spec, known_images
+    from scripts.build_box_firmware import CARRIED, PREDECESSOR, board_spec, known_images
 
     spec = board_spec(board_manifest)
     # A bootloader that differs from an admitted build only in the manifest's inert bytes: the transfer tool names the
@@ -281,8 +286,8 @@ def classify(kind: str, report: dict, *, board_manifest: dict, pinned, printer, 
     admitted = _admitted_bootloaders(kind, board_manifest)
     if report.get("bootloader_sha256") not in admitted and report.get("bootloader_build") not in admitted:
         return UNRECOGNIZED_BOOTLOADER, "unrecognized"
-    # A predecessor (QIDI's image of an earlier version, by its exact hash) is QIDI's image too.
-    known = {sha256: QIDI_APPLICATION if entry["identity"] == PREDECESSOR else entry["identity"]
+    # A predecessor (QIDI's image of an earlier version, by its exact hash) and a carried image are QIDI's images too.
+    known = {sha256: QIDI_APPLICATION if entry["identity"] in (PREDECESSOR, CARRIED) else entry["identity"]
              for sha256, entry in known_images(spec).items()}
     application = known.get(report.get("application_sha256"))
     if application is None:
@@ -302,7 +307,7 @@ def read_boards(
     only); an install another installer run started (an automatic update, update now, or a firmware update, which set
     LOCK_HELD_ENV) instead checks that earlier read against this release without stopping Klipper, so an unsupported
     board doesn't stop the printer every hour. Boards that can't be read (dry run, Klipper not ready) keep their last
-    recorded state, or are UNREAD.
+    recorded state, unless it was current on an image this release no longer pins, or are UNREAD.
     """
     from .auto_update import LOCK_HELD_ENV
 
@@ -337,7 +342,7 @@ def read_boards(
         box = next((box for box in boxes if f"box{box.number}" == name), None)
         if box is not None and box.usb is None:
             # Klipper can't start with it missing either, so this, not Klipper, is what to tell the operator.
-            statuses[name] = (prior if prior is not None and version in (None, prior.version) else
+            statuses[name] = (prior if still_holds(prior, version, pinned[kind]) else
                               BoardStatus(name, UNREAD, version=version, detail=NOT_CONNECTED.format(BoardStatus(name, UNREAD).label)))
         elif new_install:
             to_read.append(name)
@@ -350,7 +355,7 @@ def read_boards(
             # and is read before anything is done to it.
             statuses[name] = BoardStatus(name, CURRENT, version=version, application=pinned[kind].build,
                                          bootloader_sha256=prior.bootloader_sha256 if prior else None)
-        elif box is not None and (box.name, box.serial) in held:
+        elif box is not None and is_held(box, held):
             statuses[name] = BoardStatus(name, HELD, version=version)
         elif automatic and prior is not None and prior.state in UNADMITTED_STATES and version in (None, prior.version):
             # Found unadmitted before: check what that read found against this release instead of reading again.
@@ -388,7 +393,7 @@ def read_boards(
                 state, application = classify(kind, report, board_manifest=manifests[kind], pinned=pinned[kind],
                                               printer=printer, firmware=firmware)
                 box = next((box for box in boxes if f"box{box.number}" == name), None)
-                if state == NEEDS_IMAGE and box is not None and (box.name, box.serial) in held:
+                if state == NEEDS_IMAGE and box is not None and is_held(box, held):
                     state = HELD
                 statuses[name] = BoardStatus(
                     name, state, version=report.get("version") or versions[name], application=application,
@@ -398,13 +403,23 @@ def read_boards(
     if unread_reason is not None:
         for name in to_read:
             prior = previous.board(name) if previous is not None else None
-            statuses[name] = (prior if prior is not None and versions[name] in (None, prior.version)
+            statuses[name] = (prior if still_holds(prior, versions[name], pinned[kinds[name]])
                               else BoardStatus(name, UNREAD, version=versions[name], detail=unread_reason))
 
     admission = BoardAdmission(package_version=release, printer=printer.id, firmware=firmware,
                                target_firmware=printer.target_firmware.version, new_install=new_install,
                                boards=tuple(statuses[name] for name in names))
     return with_issue_links(paths, admission, printer=printer, box_count=len(boxes))
+
+
+def still_holds(prior, version, pinned):
+    """Whether a board's last recorded state stands for a board that can't be read now.
+
+    It does while Klipper reports no other version for it, unless it was current on a version this release no longer
+    pins: that board needs its new image, and is read before anything is done to it.
+    """
+    return (prior is not None and version in (None, prior.version)
+            and not (prior.state == CURRENT and prior.version != pinned.version))
 
 
 def read_session(paths, reporter, boards, *, environ, input_stream, run, urlopen, sleep, clock, resolve_usb,
@@ -428,16 +443,7 @@ def read_session(paths, reporter, boards, *, environ, input_stream, run, urlopen
         if (paths.printer_data_root / marker).exists():
             raise ThrFirmwareError("A board firmware operation did not finish: " + str(paths.printer_data_root / marker))
     wait_for_thr_printer_ready(paths, urlopen=urlopen, sleep=sleep, clock=clock, reporter=reporter, subject=SUBJECT)
-    states = {}
-    for service in SERVICES:
-        result = run(["systemctl", "show", service, "--property=LoadState,ActiveState"], capture_output=True, text=True,
-                     timeout=5)
-        values = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
-        if service.endswith(".timer") and values.get("LoadState") == "not-found":
-            continue
-        if result.returncode or values.get("LoadState") != "loaded" or values.get("ActiveState") not in {"active", "inactive"}:
-            raise ThrFirmwareError("Cannot establish serial service ownership: " + service)
-        states[service] = values["ActiveState"]
+    states = service_states(run, ThrFirmwareError)
     try:
         password = authenticate_sudo(run=run, environ=environ, reporter=reporter, input_stream=input_stream)
     except InstallerError as exc:
@@ -603,13 +609,23 @@ def printer_details(paths) -> str:
     hostname, user name, address, or network name: the kernel's build string and free text are left out.
     """
     lines = []
-    state = paths.config_root / "vo_state.yaml"
+    record, copy = state_paths(paths.config_root / "vo_state.json")
     try:
-        text = state.read_text(encoding="utf-8")
-        version = re.search(r"^  version: *'?([0-9.]+)", text, re.M).group(1)
-        installed = re.search(r"^installed_at: *'?([0-9T:.+Z -]+?)'?$", text, re.M).group(1)
+        # The copy decides, as for every reader (state_file.choose_state_text). It is JSON since 26.12.06.1, a pointer to
+        # the record in a later release, and YAML before, which is matched rather than parsed.
+        text = copy.read_text(encoding="utf-8")
+        try:
+            state = json.loads(text)
+            if "package" not in state:
+                state = json.loads(record.read_text(encoding="utf-8"))
+            version, installed = state["package"]["version"], state["installed_at"]
+        except ValueError:
+            version = re.search(r"^  version: *'?([0-9.]+)", text, re.M).group(1)
+            installed = re.search(r"^installed_at: *'?([0-9T:.+Z -]+?)'?$", text, re.M).group(1)
+        if not (re.fullmatch(r"[0-9.]+", version) and re.fullmatch(r"[0-9T:.+Z -]+", installed)):
+            raise ValueError("not a version and time")
         lines.append(f"Valve Oil: {version} installed {installed}")
-    except (OSError, AttributeError):
+    except (OSError, AttributeError, KeyError, TypeError, ValueError):
         lines.append("Valve Oil: not installed")
     try:
         for name, part in json.loads(paths.firmware_manifest_path.read_text(encoding="utf-8")).items():
@@ -723,11 +739,24 @@ def _log_report_name(status: BoardStatus) -> str:
     return LOG_REPORTS.get(status.board) or f"vo_box_firmware_box{status.board[3:]}.json"
 
 
+def _reported_box_version(printer) -> str | None:
+    """What a Box on the image `printer`'s target package carries reports: the image's version, or for a carried image
+    its dictionary version, as the Q2's 02.03.01.13 reports KLP_MCU_MKS_V2_1.1.3."""
+    from scripts.build_box_firmware import carried_images, load_manifest
+
+    try:
+        spec = load_manifest()["box"]
+    except (OSError, ValueError, KeyError):
+        return None
+    return next((entry["reports"] for entry in carried_images(spec, printer.target_firmware.version)), None)
+
+
 def box_note(status: BoardStatus, printer) -> str | None:
     """For a Box this release doesn't admit that reports another version than QIDI's firmware carries, such as the
     board maker's own build on a Box QIDI's update never reached: updating it from the touchscreen may be all it needs."""
     target = printer.target_firmware.board_version("box")
-    if status.kind == "box" and status.state in UNADMITTED_STATES and status.version not in (None, target):
+    if status.kind == "box" and status.state in UNADMITTED_STATES and status.version not in (
+            None, target, _reported_box_version(printer)):
         return (f"QIDI firmware {printer.target_firmware.version} carries Box firmware {target}; update this Box from "
                 "the touchscreen's firmware page.")
     return None
@@ -949,18 +978,21 @@ def _settle_shaper_marker(paths) -> None:
 
 def waiting_detail(printer) -> str:
     """Why a board that needs its pinned image is left as it is for now."""
-    return f"will be updated after the QIDI firmware update to {printer.target_firmware.version}"
+    return f"will be updated after the QIDI firmware update to {printer.target_firmware.soc_version}"
 
 
 def deliverable_now(status: BoardStatus, printer, firmware: str, bundle_root: Path) -> bool:
     """Whether a board that needs its pinned image can get it with QIDI firmware `firmware` installed. A board on QIDI's
-    image of another version gets it only when the manifest knows that image (a predecessor, by its hash) and the
-    printer runs the target firmware."""
-    from scripts.build_box_firmware import board_spec, predecessor_hashes
+    image of another version gets it only when the manifest knows that image: a predecessor, by its hash, once the
+    printer runs the target firmware, or an image a target firmware's package carries (a carried image, such as a Q2
+    Box's 02.03.01.13, also on a Box moved to another printer), as a board on the stock image does."""
+    from scripts.build_box_firmware import board_spec, carried_images, predecessor_hashes
 
+    spec = board_spec(load_board_manifest(bundle_root, status.kind, printer))
     from_predecessor = status.application == QIDI_APPLICATION
-    if from_predecessor and status.application_sha256 not in predecessor_hashes(
-            board_spec(load_board_manifest(bundle_root, status.kind, printer))):
+    if from_predecessor and status.application_sha256 in {entry["sha256"] for entry in carried_images(spec)}:
+        from_predecessor = False
+    elif from_predecessor and status.application_sha256 not in predecessor_hashes(spec):
         return False
     return deliverable_on(printer, status.kind, firmware, bundle_root, from_predecessor=from_predecessor)
 
@@ -983,6 +1015,9 @@ def deliver_board_firmware(
     seams = {"run": run, "urlopen": urlopen, "sleep": sleep, "clock": clock}
     # A firmware update calls this after installing QIDI's package, so the installed firmware is read again.
     firmware = detect_firmware_key_best_effort(paths.firmware_manifest_path, manifest) or admission.firmware
+    managed = managed_boards(paths.bundle_root, printer)
+    # A record written while a board was managed says nothing about it once this release doesn't manage it.
+    admission = replace(admission, boards=tuple(status for status in admission.boards if status.kind in managed))
     results: list[BoardResult] = []
     statuses = {status.board: status for status in admission.boards}
     if dry_run:
@@ -997,6 +1032,8 @@ def deliver_board_firmware(
                 action = "would be left as it is"
             reporter.line(f"Board firmware dry-run: {status.label} {action}. No board or service was touched.")
             results.append(BoardResult(status.board, "dry_run", action))
+        if "box" not in managed and discover_boxes(paths, resolve_usb=resolve_usb):
+            reporter.line(f"Board firmware dry-run: {not_managed(printer, 'Box')} No board or service was touched.")
         return BoardDelivery(tuple(results), admission)
 
     clear_stale_holds(paths, manifest.package.version)

@@ -80,6 +80,16 @@
 # console and klippy.log say so, and again with the stall's length when it
 # takes commands again or Klipper shuts down first.
 #
+# Lossy links: once Klipper is ready, a healthy board takes every command the
+# first time, and field logs from seven Max 4s show no resends at all. The
+# THR of issue #544 lost commands in bursts of a second or two, 4 to 55
+# times every 10 minutes for two days, printing or idle, until one loss
+# lasted 4 s and stopped a print. The same counters show each run of
+# readings with resends; LINK_LOSS_RUNS of them within LINK_LOSS_WINDOW go to
+# the console and klippy.log, again at most every LINK_LOSS_REPEAT while the
+# link stays that way. vo_printer_warnings then names the board until its link
+# has gone LINK_LOSS_REPEAT without a resend, or Klipper restarts.
+#
 # Main-loop blocks: Klipper sends the boards their steps from its main loop,
 # at most 0.7 s ahead of the moves. When one callback holds the loop longer
 # than that, the motion queue runs dry, the toolhead stops, and it restarts
@@ -93,6 +103,28 @@
 # then goes to klippy.log with the stacks it spent its time in, most
 # frequent first. This needs a Klipper that records when its loop last went
 # round (Valve Oil's, upstream v0.14); on QIDI's it does nothing.
+#
+# Memory lock: when another program takes most of the host's memory, the
+# kernel swaps out memory Klipper isn't touching at that moment and drops its
+# code pages, and Klipper waits for them when it next needs them. On a field
+# Max 4 (issue #594) available memory fell from 158 MB to 19 MB in 7 s, every
+# Klipper thread froze for about 3.4 s, and X and Y slipped. Klipper's memory
+# is locked with mlockall when this module loads. That locks what is resident
+# now, and every page of every mapping, current or later, once Klipper
+# touches it (MCL_ONFAULT), so thread stacks and malloc's reserved arenas cost
+# only what Klipper uses. On the test Plus 5, idle Klipper held the same 57 MB either
+# way. A process that filled memory and zram and kept touching its pages
+# swapped 30 MB of unlocked Klipper out, with 258 to 715 major page faults
+# and its timers up to 143 to 363 ms late; a locked Klipper took no faults
+# and ran its timers at most 77 to 116 ms late. Locking only the mappings
+# that existed at start-up still let 12 MB of later ones be swapped out.
+# QIDI's SHAPER_CALIBRATE holds its samples in Klipper, about 53 MB at the
+# Plus 5's 1600 Hz and 105 MB at 3200 Hz for one axis, locked while held and
+# returned when freed. klipper.service's vo-priority.conf raises the
+# locked-memory limit (service_priority.py). Without it mlockall fails,
+# klippy.log says so, and Klipper runs unlocked. What Klipper keeps can't be
+# swapped, so the drop-in also has the kernel's out-of-memory killer pick
+# another process first.
 
 import collections
 import copy
@@ -168,6 +200,12 @@ LATE_COMMAND_STACK = 8
 # A board acknowledges within milliseconds, and Klipper's resends start after
 # 25 ms; counters read once a second can overstate a stall by up to a second.
 COMMAND_STALL = 3.
+# Runs of once-a-second readings with resends to one board, within this many
+# seconds, that make its link lossy, and how often a lossy link is reported
+# again while it stays that way.
+LINK_LOSS_RUNS = 3
+LINK_LOSS_WINDOW = 600.
+LINK_LOSS_REPEAT = 3600.
 # Main-loop blocks: how long the loop has to be stuck before its stack is
 # sampled, how often it is sampled then, how often the loop is checked
 # otherwise, and the shortest block reported. Upstream Klipper v0.14 flushes
@@ -184,12 +222,87 @@ BLOCK_STACK = 12
 BLOCK_STACKS_LOGGED = 3
 # Reports come at most this often; the next one counts the blocks between.
 BLOCK_REPEAT = 10.
+# The most recent blocks of BLOCK_SAMPLE_AFTER or more, and step underruns,
+# kept for the step-loss monitor's slip reports.
+EVENT_HISTORY_COUNT = 100
+# Step underruns are reported at most this often; the next report counts
+# the ones between.
+UNDERRUN_REPEAT = 10.
+# Trapq move direction ratios below this are no motion on that axis.
+AXIS_RATIO_MIN = 1e-9
 # The reactor function the main thread waits in while the loop is idle.
 REACTOR_WAIT = "_check_fd_activity"
 
 # The KlipperHealth of the running Klipper; the endstop wrapper outlives a
 # RESTART, which creates a new one.
 _current = [None]
+
+# mlockall(2) flags, the same on every architecture QIDI's printers use.
+MCL_CURRENT = 1
+MCL_FUTURE = 2
+MCL_ONFAULT = 4
+# Klipper's memory as it is now and every mapping it makes later, each page
+# locked once it is touched.
+MEMORY_LOCK = MCL_CURRENT | MCL_FUTURE | MCL_ONFAULT
+# What mlockall did in this process, kept across RESTARTs. "error" is None
+# once it locked, or the error it failed with.
+_memory_lock = {}
+
+
+def _proc_kb(path, field):
+    try:
+        with open(path) as handle:
+            for line in handle:
+                if line.startswith(field + ":"):
+                    return int(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+def _mlockall(flags):
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.mlockall.argtypes = (ctypes.c_int,)
+    if libc.mlockall(flags) != 0:
+        errno = ctypes.get_errno()
+        raise OSError(errno, os.strerror(errno))
+
+
+def lock_memory(mlockall=_mlockall, proc="/proc/self"):
+    """Lock Klipper's memory in RAM, once per process, and say in
+    klippy.log what is locked or why it isn't."""
+    if "error" not in _memory_lock:
+        try:
+            mlockall(MEMORY_LOCK)
+            _memory_lock["error"] = None
+        except Exception as e:
+            _memory_lock["error"] = e
+    error = _memory_lock["error"]
+    if error is None:
+        logging.info("vo_klipper_health: memory locked in RAM, %s kB of "
+                     "%s kB resident so far; the rest locks as Klipper "
+                     "uses it",
+                     _proc_kb(proc + "/smaps_rollup", "Locked"),
+                     _proc_kb(proc + "/status", "VmRSS"))
+        return
+    try:
+        import resource
+        limit = resource.getrlimit(resource.RLIMIT_MEMLOCK)[0]
+        limit = ("unlimited" if limit == resource.RLIM_INFINITY
+                 else "%d kB" % (limit // 1024,))
+    except Exception:
+        limit = "unknown"
+    logging.info("vo_klipper_health: memory not locked (%s, locked-memory "
+                 "limit %s); Klipper runs unlocked and can be swapped out "
+                 "when memory runs low", error, limit)
+
+
+def _and_list(items):
+    items = list(items)
+    if len(items) < 2:
+        return "".join(items)
+    return "%s and %s" % (", ".join(items[:-1]), items[-1])
 
 
 def _held_ids(owner):
@@ -400,10 +513,26 @@ def _irq_label(name, description):
     return None
 
 
+PREEMPTIONS = "\nnonvoluntary_ctxt_switches:"
+
+
+def _preemptions(status):
+    """A thread's nonvoluntary_ctxt_switches from its /proc status, or
+    None."""
+    start = status.find(PREEMPTIONS)
+    if start < 0:
+        return None
+    start += len(PREEMPTIONS)
+    end = status.find("\n", start)
+    return int(status[start:] if end < 0 else status[start:end])
+
+
 def _system_snapshot(cache=[None, None]):
-    """How often each Klipper thread has been preempted, and the per-CPU
-    counts of the serial and USB interrupts and of softirqs. A snapshot
-    taken in the last SYSTEM_SNAPSHOT_REUSE seconds is reused."""
+    """How often each Klipper thread has been preempted, and the text of
+    /proc/interrupts and /proc/softirqs, which _parse_system turns into
+    per-CPU counts. Only a failed sync reads them, so every sync's start
+    reads the files but leaves the parsing to that. A snapshot taken in the
+    last SYSTEM_SNAPSHOT_REUSE seconds is reused."""
     now = time.monotonic()
     if cache[0] is not None and now - cache[0] < SYSTEM_SNAPSHOT_REUSE:
         return cache[1]
@@ -413,23 +542,42 @@ def _system_snapshot(cache=[None, None]):
     except OSError:
         tids = []
     for tid in tids:
-        for line in (_read("/proc/self/task/%s/status" % (tid,)) or
-                     "").splitlines():
-            if line.startswith("nonvoluntary_ctxt_switches:"):
-                threads[tid] = int(line.split()[1])
+        count = _preemptions("\n" + (_read("/proc/self/task/%s/status"
+                                           % (tid,)) or ""))
+        if count is not None:
+            threads[tid] = count
     snapshot = {
         "threads": threads,
-        "interrupts": _per_cpu(_read("/proc/interrupts"), _irq_label),
-        "softirqs": _per_cpu(_read("/proc/softirqs"),
-                             lambda name, _rest: name),
+        "interrupts": _read("/proc/interrupts"),
+        "softirqs": _read("/proc/softirqs"),
     }
     cache[0], cache[1] = now, snapshot
     return snapshot
 
 
+def _parse_system(snapshot):
+    """A snapshot with its interrupt and softirq counts per CPU."""
+    return {
+        "threads": snapshot["threads"],
+        "interrupts": _per_cpu(snapshot["interrupts"], _irq_label),
+        "softirqs": _per_cpu(snapshot["softirqs"], lambda name, _rest: name),
+    }
+
+
 def _counter_change(before, after):
     return {name: after[name] - before[name]
             for name in after if name in (before or {})}
+
+
+def _klippers_clocksync(clocksync):
+    """True when clocksync converts clocks with Klipper's own ClockSync
+    methods, which sync_timing then runs inline."""
+    for name in ("estimate_clock_systime", "clock32_to_clock64"):
+        method = getattr(type(clocksync), name, None)
+        if getattr(method, "__qualname__", None) != "ClockSync." + name \
+                or name in getattr(clocksync, "__dict__", ()):
+            return False
+    return True
 
 
 def sync_timing(trsyncs):
@@ -438,7 +586,11 @@ def sync_timing(trsyncs):
     the longest a report took from the board to Klipper, and its link
     counters' change. Klipper renews a board's deadline to the earliest of
     the other boards' latest report send times plus the timeout, as its C
-    serial code does; a sync on one board renews from its own reports."""
+    serial code does; a sync on one board renews from its own reports.
+    A two-board sync, such as a Box feed's, can have thousands of reports,
+    and this runs in Klipper's main loop when the move ends, so the loops
+    are kept short, with Klipper's clock conversions inline, and for two
+    boards only the other board's deadline renewed by each report."""
     boards = []
     for name, trsync in trsyncs:
         sync = getattr(trsync, "_vo_sync", None)
@@ -452,26 +604,61 @@ def sync_timing(trsyncs):
         return {}
     figures = {}
     events = []
+    append = events.append
     for name, mcu, clocksync, sync in boards:
         figures[name] = {"spare": None, "from": None, "delay": None,
                          "link": _counter_change(sync["link"],
                                                  link_counters(mcu) or {})}
+        inline = _klippers_clocksync(clocksync)
+        estimate = clocksync.estimate_clock_systime
+        clock64 = clocksync.clock32_to_clock64
+        worst = None
         for receive_time, clock, can_trigger, _reason in sync["timing"]:
             if receive_time is None or clock is None:
                 continue
             if not can_trigger:
-                events.append((receive_time, name, None))
+                append((receive_time, name, None))
                 continue
-            sent = clocksync.estimate_clock_systime(
-                clocksync.clock32_to_clock64(clock))
-            events.append((receive_time, name, sent))
+            if inline:
+                # clock32_to_clock64 and estimate_clock_systime.
+                last_clock = clocksync.last_clock
+                diff = (clock - last_clock) & 0xffffffff
+                diff -= (diff & 0x80000000) << 1
+                sample_time, est_clock, freq = clocksync.clock_est
+                sent = (float(last_clock + diff - est_clock) / freq
+                        + sample_time)
+            else:
+                sent = estimate(clock64(clock))
+            append((receive_time, name, sent))
             delay = receive_time - sent
-            if figures[name]["delay"] is None or delay > figures[name]["delay"]:
-                figures[name]["delay"] = delay
+            if worst is None or delay > worst:
+                worst = delay
+        figures[name]["delay"] = worst
     events.sort(key=lambda event: event[0])
     status = {name: sync["start"] for name, _m, _c, sync in boards}
     timeouts = {name: sync["timeout"] for name, _m, _c, sync in boards}
     expire = {name: status[name] + timeouts[name] for name in status}
+    if len(boards) == 2:
+        # Each report renews only the other board. A board's own reports
+        # leave the earliest of the other boards' reports, which renews it,
+        # where it was when it was last looked at.
+        first, second = status
+        other = {first: second, second: first}
+        for receive_time, sender, sent in events:
+            if sent is None:
+                break
+            status[sender] = sent
+            name = other[sender]
+            timeout = timeouts[name]
+            renewed = sent + timeout
+            if renewed - expire[name] < MIN_EXTEND * timeout:
+                continue
+            spare = expire[name] - receive_time
+            board = figures[name]
+            if board["spare"] is None or spare < board["spare"]:
+                board["spare"], board["from"] = spare, sender
+            expire[name] = renewed
+        return figures
     for receive_time, sender, sent in events:
         if sent is None:
             # A board triggered or timed out; Klipper stops renewing.
@@ -490,6 +677,18 @@ def sync_timing(trsyncs):
                 board["spare"], board["from"] = spare, source
             expire[name] = renewed
     return figures
+
+
+def _release_timing(trsyncs):
+    """Drop a reported sync's timing reports and host snapshot, thousands of
+    reports after a long Box feed, which nothing reads again. A later
+    failure of the same endstop reads its own sync, and the last reports
+    stay for its report."""
+    for _name, trsync in trsyncs:
+        sync = getattr(trsync, "_vo_sync", None)
+        if sync:
+            sync["timing"] = []
+            sync["system"] = None
 
 
 def _ms(seconds):
@@ -538,6 +737,7 @@ def _system_detail(trsyncs, eventtime_snapshot):
     after = eventtime_snapshot
     if not before or not after:
         return ""
+    before, after = _parse_system(before), _parse_system(after)
     main = str(threading.main_thread().native_id) \
         if hasattr(threading.main_thread(), "native_id") else None
     preempted = {tid: after["threads"][tid] - before["threads"][tid]
@@ -808,13 +1008,83 @@ def _clock_time(wall):
     return time.strftime("%H:%M:%S", time.localtime(wall))
 
 
+class LinkLoss:
+    """Whether Klipper keeps resending a board its commands, from its serial
+    counters read once a second."""
+
+    def __init__(self, name):
+        self.name = name
+        self.resent = None
+        self.resending = False
+        # When each run of readings with resends began, within the window,
+        # and how many runs there were since Klipper was ready.
+        self.runs = collections.deque()
+        self.total = 0
+        self.next_report = None
+        # Whether the link was reported lossy, and the reading that last
+        # had resends.
+        self.reported = False
+        self.last_resend = None
+
+    def lossy(self, eventtime):
+        """Whether the link was reported lossy and has had resends within
+        LINK_LOSS_REPEAT."""
+        if self.reported and eventtime - self.last_resend >= LINK_LOSS_REPEAT:
+            self.reported = False
+        return self.reported
+
+    def update(self, eventtime, stats, stalled=False):
+        """A message when the link has been lossy, else None. A reported
+        stall's resends, which come further apart as Klipper backs off,
+        count as one run."""
+        resent = stats.get("bytes_retransmit")
+        if resent is None:
+            return None
+        previous, self.resent = self.resent, resent
+        if previous is not None and resent > previous:
+            self.last_resend = eventtime
+        if stalled:
+            self.resending = True
+            return None
+        if previous is None or resent <= previous:
+            self.resending = False
+            return None
+        if not self.resending:
+            self.runs.append(eventtime)
+            self.total += 1
+        self.resending = True
+        while eventtime - self.runs[0] > LINK_LOSS_WINDOW:
+            self.runs.popleft()
+        if len(self.runs) < LINK_LOSS_RUNS or (
+                self.next_report is not None
+                and eventtime < self.next_report):
+            return None
+        self.next_report = eventtime + LINK_LOSS_REPEAT
+        self.reported = True
+        return ("Klipper had to resend commands to %s %d times in the last "
+                "%d minutes, and %d times since Klipper started. A healthy "
+                "board needs no resends. Its commands, heater changes "
+                "included, reach it late, and a longer loss can stop a print "
+                "with an error such as \"Missed scheduling of next digital "
+                "out event\". Turn the printer off and reseat the board's "
+                "cable at both ends. If it keeps happening, replace the cable "
+                "or contact QIDI support."
+                % (self.name, len(self.runs), round(LINK_LOSS_WINDOW / 60.),
+                   self.total))
+
+
 class CommandStall:
     """Whether a board takes Klipper's commands, from its serial counters
     read once a second."""
 
-    def __init__(self, name, serial):
+    def __init__(self, name, serial, mcu=None):
         self.name = name
         self.serial = serial
+        self.mcu = mcu
+        # The MCU's last_stats dict read last, to skip it until Klipper's
+        # stats pass replaces it.
+        self.last_stats = None
+        self.loss = LinkLoss(name)
         self.receive_seq = None
         # When the board last had nothing waiting or acknowledged more, and
         # its counters then.
@@ -823,9 +1093,33 @@ class CommandStall:
         self.progress_stats = None
         self.reported = False
 
-    def _read(self, eventtime):
+    def _read(self, eventtime, fresh=False):
+        """The board's serial counters, or None. Klipper's stats pass parses
+        them every second into the MCU's last_stats; those are read when
+        they have the counters, are new since the last reading, and `fresh`
+        doesn't ask for the counters now."""
+        if not fresh:
+            stats = self._last_stats(eventtime)
+            if stats is not None:
+                if stats is self.last_stats:
+                    return None
+                self.last_stats = stats
+                return stats
         stats = _parse_stats(self.serial.stats(eventtime))
         if "send_seq" not in stats or "receive_seq" not in stats:
+            return None
+        return stats
+
+    def _last_stats(self, eventtime):
+        get_status = getattr(self.mcu, "get_status", None)
+        if get_status is None:
+            return None
+        try:
+            stats = get_status(eventtime).get("last_stats")
+        except Exception:
+            return None
+        if not isinstance(stats, dict) or "send_seq" not in stats \
+                or "receive_seq" not in stats:
             return None
         return stats
 
@@ -839,10 +1133,17 @@ class CommandStall:
                 and eventtime - self.progress >= COMMAND_STALL)
 
     def update(self, eventtime, wall):
-        """A message when a stall starts or ends, else None."""
+        """Messages for a stall that starts or ends and for a lossy link."""
         stats = self._read(eventtime)
         if stats is None:
-            return None
+            return []
+        stall = self._stall(eventtime, wall, stats)
+        messages = [stall, self.loss.update(eventtime, stats,
+                                            stalled=self.reported)]
+        return [message for message in messages if message]
+
+    def _stall(self, eventtime, wall, stats):
+        """A message when a stall starts or ends, else None."""
         if self.progress is None or stats["receive_seq"] != self.receive_seq \
                 or stats["send_seq"] <= stats["receive_seq"]:
             message = None
@@ -875,7 +1176,7 @@ class CommandStall:
         """A message when Klipper shuts down during a stall, else None."""
         if self.progress is None:
             return None
-        stats = self._read(eventtime)
+        stats = self._read(eventtime, fresh=True)
         if stats is None or not self._stalled(eventtime, stats):
             return None
         self.reported = True
@@ -898,6 +1199,10 @@ class LoopBlockWatcher:
         self.main_ident = main_ident
         self.frames = frames
         self.log = log
+        # The loop's last pass when a sample found it asleep. It notes a new
+        # pass as soon as it wakes, so while the pass is the same it is still
+        # asleep and its stack needn't be taken again.
+        self.asleep_from = None
         # The loop's last pass when the current block's samples started.
         self.block_from = None
         self.samples = collections.Counter()
@@ -906,6 +1211,10 @@ class LoopBlockWatcher:
         self.slept = False
         self.last_report = None
         self.skipped = 0
+        # (end, duration) of recent blocks of BLOCK_SAMPLE_AFTER or more.
+        # Appended on this thread and copied whole on the main thread, both
+        # single steps under the GIL.
+        self.history = collections.deque(maxlen=EVENT_HISTORY_COUNT)
         self.stop = threading.Event()
         self.thread = None
 
@@ -919,8 +1228,15 @@ class LoopBlockWatcher:
         self.thread.start()
 
     def _run(self):
+        # time.sleep, not Event.wait with a timeout. On Python 3.9 each of
+        # those builds and waits on a new lock, about three times the CPU
+        # of a sleep on the printer, 10 to 20 times a second. The watcher
+        # stops within one sleep of being told to.
         interval = BLOCK_CHECK_INTERVAL
-        while not self.stop.wait(interval):
+        while not self.stop.is_set():
+            time.sleep(interval)
+            if self.stop.is_set():
+                break
             try:
                 interval = self.check(self.reactor.monotonic())
             except Exception:
@@ -932,7 +1248,11 @@ class LoopBlockWatcher:
         last = self.reactor._recent_eventtime
         if self.block_from is not None and last != self.block_from:
             self._ended(last)
-        if now - last < BLOCK_SAMPLE_AFTER:
+        since = now - last
+        if since < BLOCK_SAMPLE_AFTER:
+            # Look again when this pass would have taken that long.
+            return min(BLOCK_SAMPLE_AFTER - since, BLOCK_CHECK_INTERVAL * 2)
+        if last == self.asleep_from:
             return BLOCK_CHECK_INTERVAL
         frame = self.frames().get(self.main_ident)
         if frame is None:
@@ -943,6 +1263,7 @@ class LoopBlockWatcher:
             # at its last busy sample.
             if self.block_from is not None:
                 self.slept = True
+            self.asleep_from = last
             return BLOCK_CHECK_INTERVAL
         self.block_from = last
         self.busy_at = now
@@ -972,6 +1293,8 @@ class LoopBlockWatcher:
         lines, self.lines = self.lines, {}
         self.block_from = None
         self.slept = False
+        if samples:
+            self.history.append((end, duration))
         if duration < BLOCK_REPORT or not samples:
             return
         if self.last_report is not None \
@@ -1010,7 +1333,11 @@ class KlipperHealth:
         self._next_cleanup = 0.
         self._next_report = None
         self._waketime = None
+        self.underruns = collections.deque(maxlen=EVENT_HISTORY_COUNT)
+        self.last_underrun_report = None
+        self.underruns_skipped = 0
         _current[0] = self
+        lock_memory()
         try:
             import mcu
         except ImportError:
@@ -1032,6 +1359,8 @@ class KlipperHealth:
                                             self._shutdown)
         self.printer.register_event_handler("klippy:disconnect",
                                             self._disconnect)
+        self.printer.register_event_handler(
+            "vo_motion_queuing:late_step_gen", self._late_step_gen)
 
     def _connect(self):
         air = sys.modules.get("extras.air")
@@ -1059,7 +1388,8 @@ class KlipperHealth:
             if serial is None or getattr(serial, "stats", None) is None \
                     or getattr(mcu, "is_fileoutput", lambda: False)():
                 continue
-            self.command_stalls.append(CommandStall(mcu.get_name(), serial))
+            self.command_stalls.append(CommandStall(mcu.get_name(), serial,
+                                                    mcu))
         self.reactor.register_timer(self._sample, self._waketime)
         if self.block_watcher is None:
             if LoopBlockWatcher.supported(self.reactor):
@@ -1085,6 +1415,84 @@ class KlipperHealth:
                 continue
             if message:
                 self._say(message)
+
+    # ------------------------------------------------------- step underruns
+    def _late_step_gen(self, start, est_print_time):
+        """Valve Oil's Klipper generated steps from print time `start` with
+        the boards already at `est_print_time`. It's an underrun if the
+        toolhead or an extruder had moves in that span: the boards ran out
+        of steps, and the late ones arrive at once."""
+        try:
+            late, axes = self._late_motion(start, est_print_time)
+        except Exception:
+            logging.exception("vo_klipper_health: step underrun check")
+            return
+        if late is None:
+            return
+        eventtime = self.reactor.monotonic()
+        self.underruns.append((eventtime, late, axes))
+        self.printer.send_event("vo_klipper_health:underrun", eventtime,
+                                late, axes)
+        if self.last_underrun_report is not None \
+                and eventtime - self.last_underrun_report < UNDERRUN_REPEAT:
+            self.underruns_skipped += 1
+            return
+        self.last_underrun_report = eventtime
+        skipped, self.underruns_skipped = self.underruns_skipped, 0
+        self._say("Klipper's main loop was held longer than the motor steps"
+                  " it had sent, so the boards ran out of steps while %s %s"
+                  " moving. The next steps were %d ms late and ran at once.%s"
+                  % (_and_list(axes), "was" if len(axes) == 1 else "were",
+                     round(late * 1000.),
+                     " (%d more since the last report)" % (skipped,)
+                     if skipped else ""))
+
+    def _late_motion(self, start, end):
+        """How late the first move in [start, end) was, and which of X, Y,
+        Z, and the extruder moved in it; (None, ()) without moves."""
+        report = self.printer.lookup_object("motion_report", None)
+        dumps = getattr(report, "dtrapqs", None) or {}
+        first = None
+        moved = set()
+        for name, dump in dumps.items():
+            if name != "toolhead" and not name.startswith("extruder"):
+                continue
+            for move in dump.extract_trapq(start, end)[0]:
+                # The history keeps null moves and SET_KINEMATIC_POSITION's
+                # markers, which have no speed, and an extrude-only move has
+                # no X/Y/Z ratio on the toolhead's queue.
+                if move.print_time >= end \
+                        or (not move.start_v and not move.accel):
+                    continue
+                if name != "toolhead":
+                    axes = ("the extruder",)
+                else:
+                    axes = tuple(axis for axis, ratio in (
+                        ("X", move.x_r), ("Y", move.y_r), ("Z", move.z_r))
+                        if abs(ratio) > AXIS_RATIO_MIN)
+                    if not axes:
+                        continue
+                moved.update(axes)
+                begin = max(start, move.print_time)
+                first = begin if first is None else min(first, begin)
+        if first is None:
+            return None, ()
+        axes = tuple(axis for axis in ("X", "Y", "Z", "the extruder")
+                     if axis in moved)
+        return end - first, axes
+
+    def recent_events(self, since, until):
+        """Main-loop blocks of BLOCK_SAMPLE_AFTER or more that ended, and
+        step underruns reported, between two reactor times: (blocks,
+        underruns), with blocks None where the loop isn't watched."""
+        watcher = self.block_watcher
+        blocks = None
+        if watcher is not None:
+            blocks = [(end, duration) for end, duration in list(watcher.history)
+                      if since <= end <= until]
+        underruns = [event for event in list(self.underruns)
+                     if since <= event[0] <= until]
+        return blocks, underruns
 
     def _say(self, message):
         logging.warning("vo_klipper_health: %s", message)
@@ -1117,11 +1525,11 @@ class KlipperHealth:
         wall = time.time()
         for stall in self.command_stalls:
             try:
-                message = stall.update(eventtime, wall)
+                messages = stall.update(eventtime, wall)
             except Exception:
                 logging.exception("vo_klipper_health: command stall check")
                 continue
-            if message:
+            for message in messages:
                 self._say(message)
         if eventtime >= self._next_cleanup:
             self._next_cleanup = eventtime + CLEANUP_INTERVAL
@@ -1200,6 +1608,7 @@ class KlipperHealth:
             self.log_sync_summary()
             figures = sync_timing(trsyncs)
             system = _system_detail(trsyncs, _system_snapshot())
+            _release_timing(trsyncs)
             summary += _timing_summary(figures)
         load, peak, delay = self._window(eventtime, TIMEOUT_CONTEXT)
         if load is None:
@@ -1242,6 +1651,7 @@ class KlipperHealth:
         if not self._take_syncs(trsyncs):
             return
         figures = sync_timing(trsyncs)
+        _release_timing(trsyncs)
         if not figures:
             return
         eventtime = self.reactor.monotonic()
@@ -1304,6 +1714,14 @@ class KlipperHealth:
             " < ".join("%s:%d %s" % (os.path.basename(call.filename),
                                      call.lineno, call.name)
                        for call in calls) or "unknown")
+
+    def lossy_links(self, eventtime=None):
+        """The names of the boards whose links are lossy now, for
+        vo_printer_warnings."""
+        if eventtime is None:
+            eventtime = self.reactor.monotonic()
+        return [stall.name for stall in self.command_stalls
+                if stall.loss.lossy(eventtime)]
 
     def get_status(self, eventtime=None):
         """Live figures for Fluidd's System Utilization charts: the timer

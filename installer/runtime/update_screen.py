@@ -2,11 +2,15 @@
 (install_screen.py).
 
 A still image is written to the framebuffer: a landscape screen drawn upright on the Max 4's 800x480 panel and turned
-for the Plus 5's 480x800 panel, which QIDI's app also draws on its side (see vo_remote_screen.py). The geometry, pixel
-format, and line length are read from the framebuffer each time. A screen is either text drawn from the 5x7 font below,
-or an Image: an 800x480 PNG rendered by scripts/render_touchscreen_images.py, saved so that zlib alone decodes it, with
-text to draw instead when it can't be shown. No third-party module is needed. Drawing is best-effort: any failure is
-logged and the work goes on. The app repaints the whole panel when it starts again.
+for the Plus 5's 480x800 panel, which QIDI's app also draws on its side (see rust/vo-services/src/remote_screen/). On
+the Q2's 480x272 panel the 800x480 screen is shrunk by 9/16 to 450x270 (shrink) and centred, 15 px from the left and
+right and 1 px from the top and bottom, with the margins in the picture's top-left colour; the VO screen shows its
+screens at the same scale and place. The geometry, pixel format, and line length are read from the framebuffer each
+time. A screen is either text drawn from the 5x7 font below, or an Image: an 800x480 PNG rendered by
+scripts/render_touchscreen_images.py, saved so that zlib alone decodes it, with text to draw instead when it can't be
+shown. A framebuffer of any other size than those three, or a 480x272 one of a pixel format it can't draw, gets
+nothing drawn. No third-party module is needed. Drawing is best-effort: any failure is logged and the work goes on.
+The app repaints the whole panel when it starts again.
 
 QIDI's app puts the panel to sleep by setting the backlight's brightness to 0 and leaves it there when it is stopped,
 so the message would sit on a dark panel; light() turns the backlight on. The app sets its own brightness as it starts.
@@ -60,6 +64,9 @@ class Image:
 
 
 IMAGE_SIZE = (800, 480)
+# The Q2's landscape screen, which shows IMAGE_SIZE shrunk by 9/16 to 450x270 with its top-left pixel here.
+SCALED_SIZE = (480, 272)
+SCALED_ORIGIN = (15, 1)
 IMAGES_DIR = Path(__file__).resolve().parents[1] / "system/touchscreen"
 INSTALLING_IMAGE = IMAGES_DIR / "installing.png"
 UPDATING_IMAGE = IMAGES_DIR / "updating.png"
@@ -110,7 +117,7 @@ def draw(screen=UPDATING, *, device: str = FRAMEBUFFER, reporter=None) -> bool:
             _draw(_image_rows(screen.path), device)
             return True
         except Exception as exc:  # noqa: BLE001 - the work must never stop for the screen
-            if not Path(device).exists():
+            if isinstance(exc, UnsupportedScreen) or not Path(device).exists():
                 return _failed(reporter, exc)
             if reporter is not None:
                 reporter.line(f"  (The touchscreen image could not be shown, so its text is: {type(exc).__name__}: "
@@ -228,13 +235,43 @@ class Geometry:
     def upright(self) -> tuple[int, int]:
         return (self.height, self.width) if self.turned else (self.width, self.height)
 
+    @property
+    def scaled(self) -> bool:
+        """The Q2's 480x272 landscape screen, which shows the 800x480 screens shrunk (shrink) at `origin`."""
+        return (self.width, self.height) == SCALED_SIZE
+
+    @property
+    def origin(self) -> tuple[int, int]:
+        return SCALED_ORIGIN if self.scaled else (0, 0)
+
+
+class UnsupportedScreen(ValueError):
+    """A framebuffer of a size the screens aren't drawn for: they are left undrawn."""
+
+
+def native(screen: Geometry) -> bool:
+    """Whether the framebuffer is the 800x480 screen the screens are laid out for, upright or turned."""
+    return screen.upright == IMAGE_SIZE
+
+
+def supported(screen: Geometry) -> bool:
+    """Whether the screens can be drawn on the framebuffer: natively, or shrunk on a 480x272 one of a pixel format
+    Geometry describes fully (whole bytes of 2 to 4 per pixel, each channel of 1 to 8 bits inside the pixel)."""
+    return native(screen) or screen.scaled and screen.pixel_bytes in (2, 3, 4) \
+        and screen.stride >= screen.width * screen.pixel_bytes \
+        and all(0 < length <= 8 and offset + length <= 8 * screen.pixel_bytes for offset, length in screen.channels)
+
 
 def geometry(fd: int) -> Geometry:
-    """The geometry of the framebuffer open as `fd`; ValueError for a pixel format it can't draw."""
+    """The geometry of the framebuffer open as `fd`; ValueError for a pixel format it can't draw on a screen of the
+    size the screens are drawn for."""
     info = struct.unpack_from("17I", fcntl.ioctl(fd, FBIOGET_VSCREENINFO, bytes(160)))
     width, height, xoffset, yoffset, bits = info[0], info[1], info[4], info[5], info[6]
     channels = ((info[8], info[9]), (info[11], info[12]), (info[14], info[15]))
-    if bits not in (16, 24, 32) or not width or not height or any(not 0 < length <= 8 for _, length in channels):
+    # A screen of another size is reported as that size, whatever its pixel format, and is never drawn on.
+    fits = sorted((width, height)) == sorted(IMAGE_SIZE)
+    if not width or not height or fits and (bits not in (16, 24, 32)
+                                             or any(not 0 < length <= 8 for _, length in channels)):
         raise ValueError(f"unsupported framebuffer format: {bits} bpp, RGB {channels}")
     pixel_bytes = bits // 8
     try:
@@ -245,12 +282,35 @@ def geometry(fd: int) -> Geometry:
     return Geometry(width, height, pixel_bytes, channels, stride, yoffset * stride + xoffset * pixel_bytes)
 
 
+def unsupported_reason(device: str = FRAMEBUFFER, *, scaled: bool = False) -> str | None:
+    """Why images made for 800x480 upright or turned, such as QIDI's app stills, don't fit the framebuffer at
+    `device`, a 480x272 one included unless `scaled`, for images shrunk to it, such as the boot logo; None when they
+    do, or when the framebuffer can't be read."""
+    try:
+        screen = read_geometry(device)
+    except (OSError, ValueError):
+        return None
+    return None if native(screen) or scaled and screen.scaled else f"the touchscreen is {screen.width}x{screen.height}"
+
+
+def read_geometry(device: str = FRAMEBUFFER) -> Geometry:
+    """The geometry of the framebuffer at `device`; OSError or ValueError when it can't be read."""
+    fd = os.open(device, os.O_RDONLY | os.O_CLOEXEC)
+    try:
+        return geometry(fd)
+    finally:
+        os.close(fd)
+
+
 def _draw(rows_for, device: str) -> None:
     fd = os.open(device, os.O_RDWR | os.O_CLOEXEC)
     try:
         screen = geometry(fd)
+        if not supported(screen):
+            raise UnsupportedScreen(f"the screen is {screen.width}x{screen.height}, and its messages are drawn for "
+                                    f"{IMAGE_SIZE[0]}x{IMAGE_SIZE[1]}")
         width, height, turned = screen.width, screen.height, screen.turned
-        upright = rows_for(*screen.upright)
+        upright = _scaled_rows(rows_for(*IMAGE_SIZE)) if screen.scaled else rows_for(*screen.upright)
         pixels: dict[int, bytes] = {}
         for y in range(height):
             # Upright (x, y) shows at framebuffer (y, height - 1 - x) when turned.
@@ -260,6 +320,68 @@ def _draw(rows_for, device: str) -> None:
             os.pwrite(fd, data, screen.start + y * screen.stride)
     finally:
         os.close(fd)
+
+
+def _scaled_rows(rows: list[list[int]]) -> list[list[int]]:
+    """The 800x480 screen's rows of RGB keys as the scaled screen shows them: shrunk, at SCALED_ORIGIN, with margins
+    in its top-left colour."""
+    small = shrink(b"".join(key.to_bytes(3, "big") * len(tuple(run)) for row in rows
+                            for key, run in itertools.groupby(row)), *IMAGE_SIZE)
+    left, top = SCALED_ORIGIN
+    width = IMAGE_SIZE[0] * 9 // 16
+    out = [[rows[0][0]] * SCALED_SIZE[0] for _ in range(SCALED_SIZE[1])]
+    for y in range(IMAGE_SIZE[1] * 9 // 16):
+        line = small[y * width * 3:(y + 1) * width * 3]
+        out[top + y][left:left + width] = [(line[i] << 16) | (line[i + 1] << 8) | line[i + 2]
+                                           for i in range(0, len(line), 3)]
+    return out
+
+
+# How many ninths of each of 16 source pixels fall in each of the 9 pixels they shrink to: each row sums to 16.
+_WEIGHTS = tuple(tuple(max(0, min(16 * k + 16, 9 * p + 9) - max(16 * k, 9 * p)) for p in range(16)) for k in range(9))
+
+
+def _lanes(data) -> int:
+    """`data`'s bytes as the 16-bit lanes of one int."""
+    wide = bytearray(2 * len(data))
+    wide[0::2] = data
+    return int.from_bytes(wide, "little")
+
+
+def shrink(rgb: bytes, width: int, height: int) -> bytes:
+    """RGB `rgb`, width x height, shrunk by 9/16 with a box filter: each pixel is the rounded average of the area it
+    covers. Width and height are multiples of 16, so each 16x16 block becomes a 9x9 one and a block-aligned part of a
+    picture shrinks to the pixels the whole picture gives there. ValueError for another size.
+
+    The printer's Python has no numpy, so each sum is done for many pixels at once: their bytes are spread to 16-bit
+    lanes of one int, multiplied by their weight, and added. A sum is at most 255 * 256 + 128 for the rounding, so no
+    lane carries into the next."""
+    if width % 16 or height % 16 or len(rgb) != width * height * 3:
+        raise ValueError(f"{len(rgb)} bytes can't be shrunk as a {width}x{height} picture")
+    stride = width * 3
+    rows = [_lanes(rgb[y * stride:(y + 1) * stride]) for y in range(height)]
+    # Rows first: each 16 rows become 9, a whole row at a time.
+    tall = bytearray()
+    for top in range(0, height, 16):
+        for weights in _WEIGHTS:
+            total = sum(weight * rows[top + p] for p, weight in enumerate(weights) if weight)
+            tall += total.to_bytes(2 * stride, "little")
+    # Then columns: the lanes of one channel at one of 16 column positions, every 48th, likewise; the high byte of each
+    # rounded sum is the pixel's.
+    count = len(tall) // 96
+    rounding = int.from_bytes(b"\x80\x00" * count, "little")
+    out = bytearray(len(tall) // 2 * 9 // 16)
+    for channel in range(3):
+        phases = []
+        for p in range(16):
+            lane = 2 * (3 * p + channel)
+            wide = bytearray(2 * count)
+            wide[0::2], wide[1::2] = tall[lane::96], tall[lane + 1::96]
+            phases.append(int.from_bytes(wide, "little"))
+        for k, weights in enumerate(_WEIGHTS):
+            total = rounding + sum(weight * phases[p] for p, weight in enumerate(weights) if weight)
+            out[3 * k + channel::27] = total.to_bytes(2 * count, "little")[1::2]
+    return bytes(out)
 
 
 def _render(lines, width: int, height: int) -> list[bytearray]:
@@ -298,3 +420,17 @@ def _pixel(color, channels, pixel_bytes: int) -> bytes:
     for component, (offset, length) in zip(color, channels):
         value |= (component >> (8 - length)) << offset
     return value.to_bytes(pixel_bytes, "little")
+
+
+if __name__ == "__main__":
+    # The USB launcher's check (installer/usb/launch.sh) before it changes anything: prints the framebuffer's size, and
+    # exits 3 when the screens can't be drawn on it. A framebuffer that can't be read is left to the installer.
+    import sys
+
+    try:
+        found = read_geometry(sys.argv[1] if len(sys.argv) > 1 else FRAMEBUFFER)
+    except (OSError, ValueError) as exc:
+        print(f"unknown ({exc})")
+        sys.exit(0)
+    print(f"{found.width}x{found.height}")
+    sys.exit(0 if supported(found) else 3)

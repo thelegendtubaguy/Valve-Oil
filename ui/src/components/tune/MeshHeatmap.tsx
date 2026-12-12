@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import { bedCorners, gridX, gridY, meshColor, nearestCell, niceStep, type BedBounds, type MeshGrid, type MeshMarker } from './mesh'
 import { useWidth } from './common'
 import { t } from '../../i18n'
@@ -78,16 +78,7 @@ export function MeshHeatmap({ grid, bed, zMin, zMax, markers, height, unit = 'mm
             const x = sx(gridX(grid, c)) - cw / 2
             const y = sy(gridY(grid, r)) - ch / 2
             const on = hover?.row === r && hover.col === c
-            return (
-              <g key={k} onPointerEnter={() => setHover({ row: r, col: c })}>
-                <rect x={x + gap / 2} y={y + gap / 2} width={cw - gap} height={ch - gap} rx={gap ? 3 : 0} fill={meshColor(z, zMin, zMax)} stroke={on ? 'var(--ink)' : 'none'} strokeWidth={1.5} />
-                {showValues && (
-                  <text x={x + cw / 2} y={y + ch / 2 + 4} textAnchor="middle" fontSize={Math.min(12, cw / 4.6)} fontWeight={600} fill={contrast(meshColor(z, zMin, zMax))} pointerEvents="none">
-                    {fmt(z)}
-                  </text>
-                )}
-              </g>
-            )
+            return <Cell key={k} r={r} c={c} x={x} y={y} cw={cw} ch={ch} gap={gap} color={meshColor(z, zMin, zMax)} text={showValues ? fmt(z) : null} on={on} onHover={setHover} />
           }),
         )}
         <line x1={sx(bed.minX) + 6} y1={sy(bed.minY)} x2={sx(bed.maxX) - 6} y2={sy(bed.minY)} stroke="var(--accent)" strokeWidth={2} pointerEvents="none" />
@@ -128,6 +119,20 @@ export function MeshHeatmap({ grid, bed, zMin, zMax, markers, height, unit = 'mm
     </div>
   )
 }
+
+/** One point's cell. Memoised, so a hover redraws only the cells it leaves and enters. */
+const Cell = memo(function Cell({ r, c, x, y, cw, ch, gap, color, text, on, onHover }: { r: number; c: number; x: number; y: number; cw: number; ch: number; gap: number; color: string; text: string | null; on: boolean; onHover: (h: { row: number; col: number }) => void }) {
+  return (
+    <g onPointerEnter={() => onHover({ row: r, col: c })}>
+      <rect x={x + gap / 2} y={y + gap / 2} width={cw - gap} height={ch - gap} rx={gap ? 3 : 0} fill={color} stroke={on ? 'var(--ink)' : 'none'} strokeWidth={1.5} />
+      {text != null && (
+        <text x={x + cw / 2} y={y + ch / 2 + 4} textAnchor="middle" fontSize={Math.min(12, cw / 4.6)} fontWeight={600} fill={contrast(color)} pointerEvents="none">
+          {text}
+        </text>
+      )}
+    </g>
+  )
+})
 
 /** Dark or light text over a ramp colour. */
 function contrast(rgb: string) {

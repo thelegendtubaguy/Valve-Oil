@@ -53,6 +53,9 @@ function SpoolmanCardBody({ className, showSlots }: { className: string; showSlo
   const spools = useMemo(() => new Map(raw.map((s) => [s.id, toSpool(s)])), [raw])
   const active = connected && activeId != null ? spools.get(activeId) : undefined
   const [open, setOpen] = useState(false)
+  // The selection dialog is built once first opened, so a card that never opens it doesn't read its settings.
+  const [opened, setOpened] = useState(false)
+  if (open && !opened) setOpened(true)
   // Set when a slot's row opened the selection, for that slot's spool rather than the active one.
   const [choice, setChoice] = useState<SlotChoice | null>(null)
   const fold = usePhoneFold('spoolman')
@@ -124,7 +127,7 @@ function SpoolmanCardBody({ className, showSlots }: { className: string; showSlo
           </div>
         </div>
       )}
-      <SpoolSelectionDialog open={open} onClose={() => setOpen(false)} target={choice ? slotTarget(choice.slot) : target} slot={choice} />
+      {opened && <SpoolSelectionDialog open={open} onClose={() => setOpen(false)} target={choice ? slotTarget(choice.slot) : target} slot={choice} />}
     </Card>
   )
 }

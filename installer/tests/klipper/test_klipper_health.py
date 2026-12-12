@@ -2,15 +2,22 @@ from __future__ import annotations
 
 import collections
 import copy
+import importlib.util
 import json
+import random
 import sys
+import tempfile
 import types
 import unittest
+from pathlib import Path
+from unittest import mock
 
+from installer.tests.helpers import REPO_ROOT
 from installer.tests.klipper_fakes import load_extra
 
 
 klipper_health = load_extra("klipper_health")
+printer_warnings = load_extra("printer_warnings")
 
 NEVER = 9999999999999999.
 
@@ -378,6 +385,104 @@ class LoadCellProbeSyncFailureTest(unittest.TestCase):
         self.assertEqual(self.messages, [])
         self.assertIsNone(health.sync_summary)
 
+    def test_a_failed_sync_logs_thread_preemptions_and_interrupts_during_it(self) -> None:
+        proc = {
+            "/proc/self/task/100/status": "Name:\tpython3\nvoluntary_ctxt_switches:\t900\nnonvoluntary_ctxt_switches:\t40\n",
+            "/proc/self/task/101/status": "Name:\tpython3\nnonvoluntary_ctxt_switches:\t7",
+            "/proc/interrupts": ("           CPU0       CPU1\n 21:       6000          0     GICv2  ttyS1\n"
+                                 " 30:        100        200     GICv2  ehci_hcd:usb1\n 40:  5  5  GICv2  eth0\n"),
+            "/proc/softirqs": "                    CPU0       CPU1\n      TIMER:      10      20\n     NET_RX:       1       1\n",
+        }
+        klipper_health._system_snapshot.__defaults__[0][:] = [None, None]
+        with mock.patch.object(klipper_health, "_read", lambda path: proc.get(path)), \
+                mock.patch.object(klipper_health.os, "listdir", lambda path: ["100", "101"]):
+            self.timed_boards()
+            self.run_sync([.002, .002, .002, .045], thr_result=4)
+            proc["/proc/self/task/100/status"] = proc["/proc/self/task/100/status"].replace("40", "52")
+            proc["/proc/interrupts"] = proc["/proc/interrupts"].replace("6000", "6090").replace("200 ", "203 ")
+            proc["/proc/softirqs"] = proc["/proc/softirqs"].replace("20\n", "26\n")
+            klipper_health._system_snapshot.__defaults__[0][:] = [None, None]
+            self.endstop.error = "WEIGHT sensor error"
+            with self.assertLogs(level="INFO") as logs, self.assertRaises(RuntimeError):
+                self.endstop.home_wait(3.)
+        detail = "\n".join(logs.output)
+        self.assertIn("Klipper threads preempted: main +0, others 100:+12", detail)
+        self.assertIn("interrupts per CPU: ehci_hcd:usb1 0/3, ttyS1 90/0", detail)
+        self.assertIn("softirqs per CPU: TIMER 0/6", detail)
+
+    def test_sync_figures_follow_klippers_renewals_for_any_number_of_boards(self) -> None:
+        # A two-Box Box feed's sync has thousands of reports, worked through in Klipper's main loop when it ends, so
+        # the figures take shortcuts; they have to give what renewing each board as Klipper's serial code does gives.
+        source = REPO_ROOT / "klipper/klippy/clocksync.py"
+        spec = importlib.util.spec_from_file_location("vo_test_clocksync", source)
+        clocksync = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(clocksync)
+        reactor = types.SimpleNamespace(register_timer=lambda callback, waketime=None: None)
+        rng = random.Random(1)
+
+        def board(name, freq, timeout, start):
+            clock = clocksync.ClockSync(reactor)
+            clock.mcu_freq = freq
+            clock.last_clock = int(rng.uniform(1, 9) * 2**32) + rng.randrange(freq)
+            clock.clock_est = (start - 1., float(clock.last_clock), float(freq))
+            mcu = types.SimpleNamespace(_clocksync=clock, _serial=None, get_name=lambda: name)
+            trsync = types.SimpleNamespace(get_mcu=lambda: mcu)
+            trsync._vo_sync = {"start": start, "timeout": timeout, "link": {}, "timing": []}
+            return name, trsync
+
+        def renewals(trsyncs):
+            """Every board's deadline renewed at each report from the other boards' latest send times."""
+            figures, events, status, timeouts = {}, [], {}, {}
+            for name, trsync in trsyncs:
+                sync, clock = trsync._vo_sync, trsync.get_mcu()._clocksync
+                figures[name] = {"spare": None, "from": None, "delay": None, "link": {}}
+                status[name], timeouts[name] = sync["start"], sync["timeout"]
+                for receive_time, report_clock, can_trigger, _reason in sync["timing"]:
+                    if not can_trigger:
+                        events.append((receive_time, name, None))
+                        continue
+                    sent = clock.estimate_clock_systime(clock.clock32_to_clock64(report_clock))
+                    events.append((receive_time, name, sent))
+                    delay = receive_time - sent
+                    if figures[name]["delay"] is None or delay > figures[name]["delay"]:
+                        figures[name]["delay"] = delay
+            events.sort(key=lambda event: event[0])
+            expire = {name: status[name] + timeouts[name] for name in status}
+            for receive_time, sender, sent in events:
+                if sent is None:
+                    break
+                status[sender] = sent
+                for name in expire:
+                    earliest, source = min([(status[o], o) for o in status if o != name] or [(status[name], name)])
+                    renewed = earliest + timeouts[name]
+                    if renewed - expire[name] < klipper_health.MIN_EXTEND * timeouts[name]:
+                        continue
+                    spare = expire[name] - receive_time
+                    if figures[name]["spare"] is None or spare < figures[name]["spare"]:
+                        figures[name]["spare"], figures[name]["from"] = spare, source
+                    expire[name] = renewed
+            return figures
+
+        for count in (1, 2, 2, 2, 3):
+            for _ in range(30):
+                start = rng.uniform(100., 1000.)
+                timeout = rng.choice((0.025, 0.050, 0.250))
+                trsyncs = [board(name, freq, timeout, start) for name, freq in
+                           zip(("mcu_box1", "mcu_box2", "THR"), (72000000, 64000000, 168000000))][:count]
+                for _name, trsync in trsyncs:
+                    clock = trsync.get_mcu()._clocksync
+                    sent = start
+                    for _ in range(rng.randrange(0, 400)):
+                        sent += timeout * .3 * rng.uniform(.5, 1.5)
+                        report = (sent + rng.uniform(0., timeout * 1.2), (clock.last_clock + int(
+                            (sent - start + 1.) * clock.mcu_freq)) & 0xffffffff, 1, 0)
+                        trsync._vo_sync["timing"].append(report)
+                    if rng.random() < .3:
+                        trsync._vo_sync["timing"].append((sent + timeout, 0, 0, 4))
+                expected = renewals(trsyncs)
+                self.assertTrue(all(klipper_health._klippers_clocksync(t.get_mcu()._clocksync) for _n, t in trsyncs))
+                self.assertEqual(klipper_health.sync_timing(trsyncs), expected)
+
     def test_other_probe_errors_are_not_reported(self) -> None:
         self.endstop.error = "Probe triggered prior to movement"
 
@@ -506,9 +611,11 @@ class CommandStallTest(unittest.TestCase):
         self.counters = {"send_seq": 100, "receive_seq": 100,
                          "bytes_read": 5000, "bytes_retransmit": 9}
         self.now = [1000.]
+        self.fresh_reads = []
 
         class Serial:
             def stats(self, eventtime):
+                test.fresh_reads.append(eventtime)
                 return " ".join("%s=%d" % item for item in test.counters.items()) \
                     + " srtt=0.001 rto=0.025"
 
@@ -523,7 +630,17 @@ class CommandStallTest(unittest.TestCase):
             def is_fileoutput(self):
                 return False
 
-        mcus = [("mcu", MCU("mcu", None)), ("mcu THR", MCU("THR", Serial()))]
+        class StatsMCU(MCU):
+            """Klipper's MCU, whose stats pass parses the serial counters into a new last_stats every second."""
+
+            def get_status(self, eventtime=None):
+                return {"mcu_version": "v0.14", "last_stats": test.last_stats}
+
+        if self.klippers_stats:
+            self.last_stats = None
+            mcus = [("mcu", MCU("mcu", None)), ("mcu THR", StatsMCU("THR", Serial()))]
+        else:
+            mcus = [("mcu", MCU("mcu", None)), ("mcu THR", MCU("THR", Serial()))]
         self.handlers = {}
         health = object.__new__(klipper_health.KlipperHealth)
         health.printer = types.SimpleNamespace(
@@ -536,7 +653,11 @@ class CommandStallTest(unittest.TestCase):
         self.messages = []
         health.gcode = types.SimpleNamespace(respond_info=self.messages.append)
         health._ready()
+        # The minute's main-loop report isn't what these tests watch.
+        health._next_report = float("inf")
         self.health = health
+
+    klippers_stats = False
 
     def tick(self, seconds=1., sent=0, acked=0, read=40, resent=0):
         self.now[0] += seconds
@@ -544,6 +665,8 @@ class CommandStallTest(unittest.TestCase):
         self.counters["receive_seq"] += acked
         self.counters["bytes_read"] += read
         self.counters["bytes_retransmit"] += resent
+        if self.klippers_stats:
+            self.last_stats = dict(self.counters, srtt=0.001, rto=0.025)
         self.health._sample(self.now[0])
 
     def test_boards_without_a_serial_link_are_not_watched(self) -> None:
@@ -614,6 +737,157 @@ class CommandStallTest(unittest.TestCase):
         self.tick(sent=1)
         self.health._shutdown()
         self.assertEqual(self.messages, [])
+
+    def lose(self, gap, resent=(183,)):
+        """A burst of resends over consecutive readings, after `gap` quiet
+        seconds, as the THR of issue #544 lost commands."""
+        for _ in range(int(gap)):
+            self.tick(sent=27, acked=27)
+        for count in resent:
+            self.tick(sent=27, acked=27, resent=count)
+
+    def test_resends_now_and_then_are_not_reported(self) -> None:
+        self.tick(sent=5, acked=5)
+        with self.assertNoLogs(level="WARNING"):
+            for _ in range(6):
+                # Two bursts in any 10 minutes.
+                self.lose(400, resent=(56, 182))
+        self.assertEqual(self.messages, [])
+
+    def test_a_lossy_link_is_reported_and_repeated_hourly(self) -> None:
+        self.tick(sent=5, acked=5)
+        self.lose(60, resent=(44,))
+        self.lose(200, resent=(99, 36))
+        with self.assertLogs(level="WARNING") as logs:
+            self.lose(200, resent=(48, 16))
+        self.assertEqual(len(self.messages), 1)
+        self.assertTrue(self.messages[0].startswith(
+            "Klipper had to resend commands to THR 3 times in the last 10 "
+            "minutes, and 3 times since Klipper started. A healthy board "
+            "needs no resends."), self.messages[0])
+        self.assertIn("vo_klipper_health: Klipper had to resend commands to "
+                      "THR 3 times", logs.output[0])
+
+        # Still lossy: nothing more until an hour after the first report.
+        for _ in range(17):
+            self.lose(200)
+        self.assertEqual(len(self.messages), 1)
+        self.lose(200)
+        self.assertEqual(len(self.messages), 2)
+        self.assertIn("THR 3 times in the last 10 minutes, and 21 times "
+                      "since Klipper started", self.messages[1])
+
+    def test_a_stall_alone_is_not_a_lossy_link(self) -> None:
+        self.tick(sent=5, acked=5)
+        self.tick(sent=12)
+        # Klipper's resends come further apart as it backs off.
+        for second in range(41):
+            self.tick(sent=1, resent=143 if second % 5 == 0 else 0)
+        self.tick(acked=53, resent=143)
+        self.assertEqual(len(self.messages), 2)
+        self.assertTrue(self.messages[1].startswith("THR took no commands"))
+        self.assertEqual(self.health.lossy_links(), [])
+
+    def printer_warnings(self, print_state):
+        """vo_printer_warnings reading this module, with print_stats in `print_state`."""
+        objects = {"vo_klipper_health": self.health,
+                   "print_stats": types.SimpleNamespace(state=print_state)}
+        printer = types.SimpleNamespace(
+            get_printer=lambda: printer, get_start_args=lambda: {},
+            register_event_handler=lambda event, handler: None,
+            lookup_object=lambda name, default=None: objects.get(name, default))
+        return printer_warnings.PrinterWarnings(printer)
+
+    def lossy_warnings(self, warnings):
+        return [warning for warning in warnings.get_status(self.now[0])["warnings"]
+                if warning["id"].startswith("lossy_link_")]
+
+    def test_a_lossy_link_is_a_printer_warning_until_an_hour_without_resends(self) -> None:
+        warnings = self.printer_warnings("printing")
+        self.tick(sent=5, acked=5)
+        self.lose(60, resent=(44,))
+        self.lose(200, resent=(99, 36))
+        self.assertEqual(self.lossy_warnings(warnings), [])
+        self.lose(200, resent=(48, 16))
+        warning, = self.lossy_warnings(warnings)
+        self.assertEqual(warning, {
+            "id": "lossy_link_thr",
+            "level": "warning",
+            "title": "The connection to THR keeps losing Klipper's commands.",
+            "message": "A longer loss can stop a print. Turn the printer off and reseat the board's cable at both ends. "
+                       "If it keeps happening, replace the cable or contact QIDI support.",
+        })
+        self.assertTrue(self.messages[0].endswith(
+            "Turn the printer off and reseat the board's cable at both ends. If it keeps happening, replace the cable "
+            "or contact QIDI support."), self.messages[0])
+
+        # Losses now and then keep it, through a pause and between prints, though they come too far apart to report
+        # again.
+        for state in ("paused", "complete", "standby"):
+            warnings = self.printer_warnings(state)
+            self.lose(1500, resent=(30,))
+            self.assertEqual([w["id"] for w in self.lossy_warnings(warnings)], ["lossy_link_thr"])
+        self.assertEqual(len(self.messages), 1)
+
+        # An hour from the last resend, it goes.
+        self.lose(klipper_health.LINK_LOSS_REPEAT - 1, resent=())
+        self.assertEqual(len(self.lossy_warnings(warnings)), 1)
+        self.tick(sent=27, acked=27)
+        self.assertEqual(self.lossy_warnings(warnings), [])
+        self.assertEqual(self.health.lossy_links(), [])
+
+        # A link that turns lossy again is reported again, and warned about again.
+        for _ in range(3):
+            self.lose(100, resent=(52,))
+        self.assertEqual(len(self.messages), 2)
+        self.assertEqual(self.health.lossy_links(), ["THR"])
+
+    def test_resends_during_a_stall_keep_a_lossy_link_warned(self) -> None:
+        self.tick(sent=5, acked=5)
+        for _ in range(3):
+            self.lose(100, resent=(60,))
+        self.lose(klipper_health.LINK_LOSS_REPEAT - 60, resent=())
+        self.tick(sent=12)
+        for _ in range(10):
+            self.tick(sent=1, resent=133)
+        self.tick(acked=23)
+        self.lose(klipper_health.LINK_LOSS_REPEAT - 60, resent=())
+        self.assertEqual(self.health.lossy_links(), ["THR"])
+
+    def test_a_klipper_restart_clears_a_lossy_link(self) -> None:
+        self.tick(sent=5, acked=5)
+        for _ in range(3):
+            self.lose(100, resent=(60,))
+        self.assertEqual(self.health.lossy_links(), ["THR"])
+        # A RESTART or FIRMWARE_RESTART makes Klipper ready again.
+        self.health._ready()
+        self.assertEqual(self.health.lossy_links(), [])
+        self.assertEqual(self.lossy_warnings(self.printer_warnings("standby")), [])
+
+
+class CommandStallFromKlippersStatsTest(CommandStallTest):
+    """The same, with the counters Klipper's own stats pass has parsed each second rather than parsing them again."""
+
+    klippers_stats = True
+
+    def tearDown(self) -> None:
+        # Only a shutdown reads the counters at once.
+        if "shutdown" not in self._testMethodName:
+            self.assertEqual(self.fresh_reads, [])
+
+    def test_a_reading_klipper_has_not_renewed_counts_once(self) -> None:
+        # The stats pass and this sample both run once a second; a sample that comes first sees last second's counters
+        # again, which must not end a run of resends and start another.
+        self.tick(sent=5, acked=5)
+        for _ in range(3):
+            # Two seconds of resends, with a sample between them that finds the stats pass hasn't run yet.
+            self.tick(sent=27, acked=27, resent=56)
+            self.now[0] += .5
+            self.health._sample(self.now[0])
+            self.tick(seconds=.5, sent=27, acked=27, resent=56)
+            self.tick(sent=27, acked=27)
+        self.assertEqual(self.health.command_stalls[0].loss.total, 3)
+        self.assertEqual(len(self.messages), 1)
 
 
 if __name__ == "__main__":
@@ -701,6 +975,178 @@ class LoopBlockWatcherTest(unittest.TestCase):
         self.assertEqual(len(self.logged), 2)
         self.assertIn("(2 more since the last report)", self.logged[1])
 
+    def test_blocks_of_a_tenth_of_a_second_or_more_are_kept_for_slip_reports(self) -> None:
+        watcher = self.watcher()
+        # 0.06 s is never sampled; 0.2 s and 0.7 s are, and only 0.7 s is logged.
+        for start, end in ((10., 10.06), (11., 11.2), (12., 12.7)):
+            self.reactor._recent_eventtime = start
+            self.run_block(watcher, start + 0.02, end)
+            self.reactor._recent_eventtime = end
+            watcher.check(end + 0.01)
+        self.assertEqual(len(self.logged), 1)
+        self.assertEqual([(end, round(duration, 2)) for end, duration in watcher.history],
+                         [(11.2, 0.2), (12.7, 0.7)])
+
+    def test_the_watcher_wakes_only_as_often_as_a_block_could_need_sampling(self) -> None:
+        # The watcher runs for as long as Klipper does, idle included; on the Smart 5 it took 0.78% of a core idle.
+        watcher = self.watcher()
+        taken = []
+        watcher.frames = lambda: taken.append(1) or {1: self.frame}
+        # A loop that goes round often is looked at next when its current pass would reach 0.1 s.
+        self.assertAlmostEqual(watcher.check(10.03), 0.07)
+        # Asleep in one pass for a second, its stack is taken once, and a pass after it is looked at again.
+        self.frame = _check_fd_activity()
+        for step in range(1, 20):
+            self.assertEqual(watcher.check(10.1 + step * .05), klipper_health.BLOCK_CHECK_INTERVAL)
+        self.assertEqual(len(taken), 1)
+        self.reactor._recent_eventtime = 11.1
+        self.frame = render_macro()
+        self.run_block(watcher, 11.2, 11.8)
+        self.reactor._recent_eventtime = 11.8
+        watcher.check(11.81)
+        self.assertEqual(len(self.logged), 1)
+        self.assertIn("blocked for 0.70 s", self.logged[0])
+
     def test_a_klipper_that_does_not_note_its_loop_passes_is_not_watched(self) -> None:
         self.assertFalse(klipper_health.LoopBlockWatcher.supported(Reactor()))
         self.assertTrue(klipper_health.LoopBlockWatcher.supported(LoopReactor(1.)))
+
+
+class Move:
+    def __init__(self, print_time, move_t, x_r=0., y_r=0., z_r=0., start_v=100., accel=0.):
+        self.print_time, self.move_t = print_time, move_t
+        self.start_v, self.accel = start_v, accel
+        self.x_r, self.y_r, self.z_r = x_r, y_r, z_r
+
+
+class DumpTrapQ:
+    """motion_report's trapq dump: real moves overlapping [start, end)."""
+
+    def __init__(self, moves):
+        self.moves = moves
+
+    def extract_trapq(self, start, end):
+        moves = [m for m in self.moves if m.print_time + m.move_t > start and m.print_time < end]
+        return moves, None
+
+
+class StepUnderrunTest(unittest.TestCase):
+    """A main-loop block longer than the steps sent leaves the boards without steps, and QIDI's mainboard runs the late
+    ones at once, which slipped the Max 4's X/Y motors (issue #454). Valve Oil's Klipper hands each step generation
+    that starts behind the boards to vo_klipper_health, which reports it only if the toolhead or an extruder moved."""
+
+    def setUp(self) -> None:
+        test = self
+        self.now = [500.]
+        self.dumps = {"toolhead": DumpTrapQ([]), "extruder": DumpTrapQ([]), "manual_stepper belt": DumpTrapQ([])}
+        self.events = []
+        health = object.__new__(klipper_health.KlipperHealth)
+        health.printer = types.SimpleNamespace(
+            lookup_object=lambda name, default=None: (
+                types.SimpleNamespace(dtrapqs=test.dumps) if name == "motion_report" else default),
+            send_event=lambda event, *params: test.events.append((event,) + params))
+        health.reactor = types.SimpleNamespace(monotonic=lambda: test.now[0])
+        self.messages = []
+        health.gcode = types.SimpleNamespace(respond_info=self.messages.append)
+        health.underruns = collections.deque(maxlen=klipper_health.EVENT_HISTORY_COUNT)
+        health.last_underrun_report = None
+        health.underruns_skipped = 0
+        self.health = health
+
+    def test_moves_in_the_late_span_are_an_underrun(self) -> None:
+        # Steps ran out at 99.5; the loop came back with the boards at 100.0, mid X/Y move and mid extrusion.
+        self.dumps["toolhead"].moves = [Move(99.0, 0.8, x_r=0.6, y_r=0.8)]
+        self.dumps["extruder"].moves = [Move(99.0, 0.8)]
+        with self.assertLogs(level="WARNING") as logs:
+            self.health._late_step_gen(99.5, 100.)
+        self.assertEqual(len(self.messages), 1)
+        self.assertIn("ran out of steps while X, Y and the extruder were moving", self.messages[0])
+        self.assertIn("The next steps were 500 ms late", self.messages[0])
+        self.assertIn("vo_klipper_health: Klipper's main loop was held", logs.output[0])
+        self.assertEqual(self.events, [("vo_klipper_health:underrun", 500., 0.5, ("X", "Y", "the extruder"))])
+
+    def test_lateness_counts_from_the_first_late_move(self) -> None:
+        # A dwell until 99.8, then a Z move.
+        self.dumps["toolhead"].moves = [Move(99.8, 0.5, z_r=1.)]
+        with self.assertLogs(level="WARNING"):
+            self.health._late_step_gen(99.5, 100.)
+        self.assertIn("while Z was moving. The next steps were 200 ms late", self.messages[0])
+
+    def test_no_moves_in_the_span_is_no_underrun(self) -> None:
+        # Motion starting after the toolhead was still, or after a dwell, starts after the span, and a stepper other
+        # than the toolhead's and extruders' isn't counted.
+        self.dumps["toolhead"].moves = [Move(90., 2.), Move(100.25, 0.4, x_r=1.)]
+        self.dumps["manual_stepper belt"].moves = [Move(99., 2.)]
+        with self.assertNoLogs(level="WARNING"):
+            self.health._late_step_gen(95., 100.)
+        self.assertEqual((self.messages, self.events, list(self.health.underruns)), ([], [], []))
+
+    def test_history_markers_and_extrude_only_moves_are_no_underrun(self) -> None:
+        # QIDI's homing runs SET_KINEMATIC_POSITION, which leaves a marker with no speed in the trapq history; the
+        # history also keeps null moves. Both showed as underruns with no axis at the start of every home. An
+        # extrude-only move has no X/Y/Z ratio on the toolhead's queue, and the extruder's queue reports it.
+        self.dumps["toolhead"].moves = [
+            Move(99.6, 0., start_v=0.), Move(99.0, 0.8, start_v=0.), Move(99.2, 0.5, start_v=20.)]
+        with self.assertNoLogs(level="WARNING"):
+            self.health._late_step_gen(98.5, 100.)
+        self.assertEqual((self.messages, self.events), ([], []))
+
+    def test_reports_are_rate_limited_and_count_the_rest(self) -> None:
+        self.dumps["toolhead"].moves = [Move(0., 1000., x_r=1.)]
+        with self.assertLogs(level="WARNING"):
+            for when in (500., 503., 506., 512.):
+                self.now[0] = when
+                self.health._late_step_gen(when - 0.5, when)
+        self.assertEqual(len(self.messages), 2)
+        self.assertIn("(2 more since the last report)", self.messages[1])
+        self.assertEqual(len(self.events), 4)
+        self.assertEqual([event[0] for event in self.health.underruns], [500., 503., 506., 512.])
+
+    def test_recent_events_returns_blocks_and_underruns_in_the_window(self) -> None:
+        self.dumps["toolhead"].moves = [Move(0., 1000., x_r=1.)]
+        with self.assertLogs(level="WARNING"):
+            self.health._late_step_gen(499.5, 500.)
+        self.health.block_watcher = None
+        blocks, underruns = self.health.recent_events(495., 501.)
+        self.assertIsNone(blocks)
+        self.assertEqual(underruns, [(500., 0.5, ("X",))])
+        self.health.block_watcher = types.SimpleNamespace(history=collections.deque([(490., 0.3), (499.9, 2.4)]))
+        self.assertEqual(self.health.recent_events(495., 501.), ([(499.9, 2.4)], [(500., 0.5, ("X",))]))
+        self.assertEqual(self.health.recent_events(501., 510.), ([], []))
+
+
+class MemoryLockTest(unittest.TestCase):
+    def setUp(self) -> None:
+        klipper_health._memory_lock.clear()
+        self.addCleanup(klipper_health._memory_lock.clear)
+        self.calls = []
+
+    def proc(self) -> str:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        folder = Path(directory.name)
+        (folder / "smaps_rollup").write_text("Rss: 57000 kB\nLocked:  52100 kB\n")
+        (folder / "status").write_text("VmLck:\t588232 kB\nVmRSS:\t57280 kB\n")
+        return str(folder)
+
+    def test_locks_current_and_future_memory_on_fault_once_per_process(self) -> None:
+        proc = self.proc()
+        with self.assertLogs(level="INFO") as logs:
+            klipper_health.lock_memory(self.calls.append, proc)
+            # A RESTART loads the module's config again in the same process.
+            klipper_health.lock_memory(self.calls.append, proc)
+        self.assertEqual(self.calls, [klipper_health.MCL_CURRENT | klipper_health.MCL_FUTURE
+                                      | klipper_health.MCL_ONFAULT])
+        self.assertEqual(len(logs.output), 2)
+        self.assertIn("memory locked in RAM, 52100 kB of 57280 kB resident", logs.output[0])
+
+    def test_a_failed_lock_is_logged_and_klipper_carries_on(self) -> None:
+        def refuse(flags):
+            self.calls.append(flags)
+            raise OSError(12, "Cannot allocate memory")
+        with self.assertLogs(level="INFO") as logs:
+            klipper_health.lock_memory(refuse, self.proc())
+            klipper_health.lock_memory(refuse, self.proc())
+        self.assertEqual(len(self.calls), 1)
+        self.assertIn("memory not locked ([Errno 12] Cannot allocate memory, locked-memory limit", logs.output[0])
+        self.assertIn("Klipper runs unlocked", logs.output[1])

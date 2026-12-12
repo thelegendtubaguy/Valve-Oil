@@ -1,10 +1,12 @@
 // Valve Oil's add-ons (src/qidi/vo-addons.ts), from the add-ons service the printer's nginx serves at
 // /vo-addons/api. The polling, dismissal, and request handling follow the Fluidd fork's VoAddonsSettings.vue; the
-// service is polled only while the Add-ons settings are shown.
+// service is polled only while the Add-ons settings are shown: every 30 s, every 10 s while an add-on waits on a
+// sign-in, link, or approval, every 2 s while a change runs, and when a print starts or ends, which allows or blocks
+// changes.
 import { createStore, useStore } from '../lib/store'
 import { getRenamedItem } from '../lib/storage'
 import { errorText, saveLocal } from '../lib/browser'
-import { client } from './printer'
+import { client, printer } from './printer'
 import { t } from '../i18n'
 import {
   parseVoAddonsJob,
@@ -130,17 +132,28 @@ export async function poll() {
 
 const onVisibility = () => (document.hidden ? stop() : poll())
 
+let offPrinter: (() => void) | undefined
+
 /** Keeps the list polled while the calling screen is shown. */
 export function watchAddons() {
   watchers++
   if (watchers === 1) {
     document.addEventListener('visibilitychange', onVisibility)
+    let printState = printer.get().status.print_stats?.state
+    offPrinter = printer.subscribe(() => {
+      const state = printer.get().status.print_stats?.state
+      if (state === printState) return
+      printState = state
+      if (!abortController) poll()
+    })
     poll()
   }
   return () => {
     watchers--
     if (watchers === 0) {
       document.removeEventListener('visibilitychange', onVisibility)
+      offPrinter?.()
+      offPrinter = undefined
       stop()
     }
   }

@@ -101,7 +101,6 @@ DETECTOR_TIMEOUT = 0.6
 # How long to wait for one 0xF2 reply.
 READ_TIMEOUT = 0.6
 ARM_ATTEMPTS = 2
-WAIT_STEP = 0.005
 
 
 def _is_true(value):
@@ -196,6 +195,10 @@ class HomingGuard:
         # driver, each with the time it arrived.
         self.acks = {}
         self.homing_reads = {}
+        # arm() calls running, and the completion an arming wait sleeps on
+        # until the next arming reply.
+        self.arming = 0
+        self.arm_waiter = None
         for name in STEPPERS:
             self.printer.register_event_handler(
                 "cl:" + name, self._make_rx_handler(name))
@@ -204,7 +207,10 @@ class HomingGuard:
         self.printer.register_event_handler(
             "homing:homing_move_end", self._move_end)
         self.printer.register_event_handler("klippy:ready", self._ready)
+        self.printer.register_event_handler("klippy:shutdown",
+                                            self._wake_arm_wait)
         self.home_shift = HomeShift(self.printer)
+        self.homed_axes = HomedAxes(self.printer)
 
     def _ready(self):
         cl = self.printer.lookup_object("cl_interface", None)
@@ -358,6 +364,12 @@ class HomingGuard:
                 logging.exception("vo_homing_guard: reply failed")
 
         def handler(data):
+            # Every step-loss read's reply comes here too. With no touch
+            # watched, no question of the guard's waiting and no arming,
+            # _rx would drop it, so it skips the trip through the reactor.
+            if self.touch is None and self.waiting is None \
+                    and not self.arming:
+                return
             data = bytes(data)
             self.reactor.register_async_callback(
                 lambda eventtime: rx(eventtime, data))
@@ -423,13 +435,24 @@ class HomingGuard:
                 self.homing_reads[name] = (now, tuple(data[3:6]))
         elif len(data) == 5:
             self.acks[(name, data[2])] = (now, data[3])
+        self._wake_arm_wait()
+
+    def _wake_arm_wait(self):
+        waiter = self.arm_waiter
+        if waiter is not None:
+            self.arm_waiter = None
+            waiter.complete(None)
 
     def _wait(self, until, done):
+        # Wakes at each arming reply, at shutdown, and at until.
         while not done():
             now = self.reactor.monotonic()
             if now >= until or self.printer.is_shutdown():
                 return done()
-            self.reactor.pause(min(until, now + WAIT_STEP))
+            waiter = self.arm_waiter = self.reactor.completion()
+            waiter.wait(until)
+            if self.arm_waiter is waiter:
+                self.arm_waiter = None
         return True
 
     def _reads_homing(self, name):
@@ -515,6 +538,13 @@ class HomingGuard:
         if self.cl is None or name not in STEPPERS or not self._enabled():
             run_arm()
             return
+        self.arming += 1
+        try:
+            self._arm(name, run_arm)
+        finally:
+            self.arming -= 1
+
+    def _arm(self, name, run_arm):
         if self._upgrading():
             raise self.printer.command_error(
                 "A closed-loop motor firmware upgrade is running, so homing %s"
@@ -685,6 +715,49 @@ class HomeShift:
                      " %s=%.3f where Klipper had %s=%.3f, %+.3f mm off",
                      axis.upper(), axis.upper(), found, axis.upper(),
                      marked[index], found - marked[index])
+
+
+class HomedAxes:
+    """`_VO_UNHOME AXES=…` makes Klipper count the listed axes as not homed.
+
+    The Max 4's `_VO_PREP_XY_HOME` sets X and Y to 150 with
+    SET_KINEMATIC_POSITION before homing them, and SET_KINEMATIC_POSITION
+    counts X, Y, and Z as homed, on QIDI's Klipper and Valve Oil's. An X/Y
+    home then left Z counted as homed where Klipper last had it, even with
+    the motors turned off since, and an X-only home did the same to Y. The
+    Max 4's homing ends with this command for the axes it didn't home and
+    that weren't homed before. QIDI's Klipper has no command for it."""
+
+    def __init__(self, printer):
+        self.printer = printer
+        printer.lookup_object("gcode").register_command(
+            "_VO_UNHOME", self.cmd_UNHOME,
+            desc="Makes Klipper count the listed axes as not homed")
+
+    def cmd_UNHOME(self, gcmd):
+        axes = gcmd.get("AXES", "").lower()
+        if not set(axes) <= set("xyz"):
+            raise gcmd.error("AXES must be made of X, Y, and Z")
+        if not axes:
+            return
+        kin = self.printer.lookup_object("toolhead").get_kinematics()
+        if callable(getattr(kin, "clear_homing_state", None)):
+            # Valve Oil's Klipper (v0.14).
+            kin.clear_homing_state(axes)
+        elif isinstance(getattr(kin, "limits", None), list):
+            # QIDI's Klipper: an axis whose range is empty isn't homed, as
+            # its own note_z_not_homed() does for Z.
+            for index, axis in enumerate("xyz"):
+                if axis in axes:
+                    kin.limits[index] = (1.0, -1.0)
+        else:
+            # Homing runs this before it restores its acceleration, so it
+            # never raises for the Klipper it runs on.
+            logging.warning("vo_homing_guard: this Klipper can't count %s "
+                            "as not homed", axes.upper())
+            return
+        logging.info("vo_homing_guard: %s counted as not homed",
+                     axes.upper())
 
 
 def load_config(config):

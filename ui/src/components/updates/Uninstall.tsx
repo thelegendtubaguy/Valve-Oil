@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react'
 import { CircleCheck, CircleX, ExternalLink, LoaderCircle, Trash2, TriangleAlert } from 'lucide-react'
 import { Dialog, Notice } from '../ui'
 import { LogoMark } from '../Logo'
-import { JobView, RunningBox } from '../settings/Addons'
-import { fluiddUrl } from '../../lib/links'
+import { JobView, RunningBox } from '../settings/job-view'
+import { rootUrl } from '../../lib/links'
 import { voSentence, VO_UPDATE_NOW_BLOCKERS, type VoStatusBlocker } from '../../qidi/vo-status'
 import { useValveOil, type ValveOilState } from '../../state/valve-oil'
 import {
@@ -157,7 +157,7 @@ export function UninstallScreen() {
           )}
         </div>
         {phase === 'done' && (
-          <a className="btn btn-primary btn-lg" href={fluiddUrl()}>
+          <a className="btn btn-primary btn-lg" href={rootUrl()}>
             <ExternalLink size={16} /> {t('updates.uninstall.open_fluidd')}
           </a>
         )}

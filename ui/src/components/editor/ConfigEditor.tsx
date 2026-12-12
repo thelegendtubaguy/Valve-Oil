@@ -2,9 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowLeft, BookOpen, Download, Lock, RotateCw, Save, Search } from 'lucide-react'
 import { Loading, Spinner, confirm } from '../ui'
 import { attempt, toast } from '../toast'
-import { client } from '../../state/printer'
-import { downloadFile, readText, useDirectory, writeText } from '../../state/files'
-import { baseName, configService, isLocked, parentOf, rootProps } from '../files/fs'
+import { client, useConnected } from '../../state/printer'
+import { downloadFile, readText, writeText } from '../../state/files'
+import { baseName, configService, isLocked, joinPath, parentOf, rootProps } from '../files/fs'
 import { useJobActive } from '../../state/job'
 import { useTheme } from '../../lib/theme'
 import { errorText } from '../../lib/browser'
@@ -60,6 +60,29 @@ function useServices() {
 
 const SERVICE_NAMES: Record<string, string> = { moonraker: 'Moonraker', crowsnest: 'Crowsnest', webcamd: 'webcamd' }
 
+/**
+ * The file's permissions, from a plain listing of its folder read once per open (and after a reconnect): they don't
+ * change when other files there do, and a plain listing leaves out G-code metadata.
+ */
+function usePermissions(root: string, path: string): string | undefined {
+  const ready = useConnected()
+  const key = `${root}/${path}`
+  const [found, setFound] = useState<{ key: string; permissions?: string }>()
+  useEffect(() => {
+    if (!ready) return
+    let live = true
+    const folder = parentOf(path)
+    client
+      .call<{ files: { filename: string; permissions?: string }[] }>('server.files.get_directory', { path: joinPath(root, folder), extended: false })
+      .then((r) => live && setFound({ key, permissions: r.files.find((f) => joinPath(folder, f.filename) === path)?.permissions }))
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [key, root, path, ready])
+  return found?.key === key ? found.permissions : undefined
+}
+
 type Props = { root: string; path: string; onClose: () => void }
 
 /** The editor as a screen: full screen on phones, a tall card on larger screens. */
@@ -96,10 +119,9 @@ export function EditorDialog(props: Props) {
 function EditorBody({ root, path, onClose, route }: Props & { route?: boolean }) {
   const key = `${root}/${path}`
   const name = baseName(path)
-  const { dir } = useDirectory(root, parentOf(path))
-  const entry = dir?.files.find((f) => f.path === path)
+  const permissions = usePermissions(root, path)
   const locked = isLocked(root, path)
-  const readOnly = rootProps(root).readonly || locked || entry?.permissions === 'r'
+  const readOnly = rootProps(root).readonly || locked || permissions === 'r'
   const service = configService(name)
   const supported = useServices()
   const printing = useJobActive()
@@ -107,7 +129,6 @@ function EditorBody({ root, path, onClose, route }: Props & { route?: boolean })
 
   const host = useRef<HTMLDivElement>(null)
   const editor = useRef<EditorHandle | null>(null)
-  const saved = useRef('')
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading')
   const [error, setError] = useState('')
   const [changed, setChanged] = useState(false)
@@ -135,14 +156,14 @@ function EditorBody({ root, path, onClose, route }: Props & { route?: boolean })
     Promise.all([readText(root, path), import('./codemirror')])
       .then(([text, cm]) => {
         if (!live || !host.current) return
-        saved.current = text
         const draft = drafts.get(key)
         handle = cm.createEditor(host.current, {
           doc: draft ?? text,
+          saved: text,
           filename: name,
           readOnly,
           dark: document.documentElement.classList.contains('dark'),
-          onChange: (t) => (t !== saved.current) !== changedRef.current && markDirty(t !== saved.current),
+          onDirty: (on) => on !== changedRef.current && markDirty(on),
           onSave: () => saveRef.current(false),
         })
         editor.current = handle
@@ -170,13 +191,15 @@ function EditorBody({ root, path, onClose, route }: Props & { route?: boolean })
   const restartable = !!service && supported(service.service) && !readOnly
   const save = async (restart: boolean) => {
     if (readOnly || saving || !editor.current) return
-    const text = editor.current.getText()
+    const doc = editor.current.getDoc()
+    const text = doc.toString()
     setSaving(true)
     const ok = await attempt(async () => (await writeText(root, path, text), true))
     setSaving(false)
     if (ok === undefined) return
-    saved.current = text
     markDirty(false)
+    // Text typed while it saved is still unsaved.
+    editor.current?.markSaved(doc)
     if (!restart || !service) return toast(t('editor.saved', { name }))
     if (service.service === 'klipper') {
       toast(t('editor.saved_restarting_firmware', { name }))

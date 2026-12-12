@@ -2,7 +2,8 @@
 // with the network turned off, as Fluidd's sandboxedEval worker does. Collectors come from Moonraker's database, which
 // anyone who can reach Moonraker can write, so they must not run with the page's access.
 
-type CollectRequest = { id: number; printer: unknown; collectors: string[] }
+/** `settings` comes once per Klipper start and is kept; `printer.configfile` gets it back. */
+type CollectRequest = { id: number; printer: Record<string, unknown>; collectors: string[]; settings?: unknown }
 type Scope = { onmessage: ((e: MessageEvent<CollectRequest>) => void) | null; postMessage: (m: unknown) => void }
 const scope = self as unknown as Scope & Record<string, unknown>
 
@@ -29,8 +30,13 @@ disable('caches')
 // Indirect eval runs in the worker's global scope; `printer` is the only name a collector sees from us.
 const evaluate = (0, eval)('(function (printer, collector) { return eval(collector) })') as (printer: unknown, collector: string) => unknown
 
+let settings: unknown = {}
+
 scope.onmessage = (e) => {
-  const { id, printer, collectors } = e.data
+  const { id, collectors } = e.data
+  if ('settings' in e.data) settings = e.data.settings
+  const printer = e.data.printer
+  if (printer.configfile) printer.configfile = { ...(printer.configfile as object), settings }
   const results: Record<string, number | string> = {}
   for (const c of collectors) {
     try {

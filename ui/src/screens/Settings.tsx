@@ -1,9 +1,10 @@
 import { useEffect, type ReactNode } from 'react'
-import { Camera, ChevronLeft, ChevronRight, Cpu, Film, Folder, Info, Layers, Move, Printer, Puzzle, RefreshCw, SlidersHorizontal, Thermometer } from 'lucide-react'
+import { Camera, ChevronLeft, ChevronRight, Cpu, Film, Folder, Info, KeyRound, Layers, Move, Printer, Puzzle, RefreshCw, SlidersHorizontal, Tablet, Thermometer, Wifi } from 'lucide-react'
 import { PageHeader, Spinner } from '../components/ui'
 import { href, useSubPath } from '../lib/router'
 import { useConnected, usePrinter } from '../state/printer'
-import { useValveOil, useValveOilView, watchValveOil } from '../state/valve-oil'
+import { readValveOilOnce, useValveOilView, valveOil } from '../state/valve-oil'
+import { useStore } from '../lib/store'
 import { t, type MessageKey } from '../i18n'
 import { GeneralSettings } from '../components/settings/General'
 import { ToolheadSettings } from '../components/settings/Toolhead'
@@ -14,6 +15,9 @@ import { GcodePreviewSettings } from '../components/settings/GcodePreviewSetting
 import { TimelapseSettingsSection } from '../components/settings/Timelapse'
 import { AddonsSettings } from '../components/settings/Addons'
 import { KlipperSettings } from '../components/settings/Klipper'
+import { TouchscreenSettings } from '../components/settings/Touchscreen'
+import { NetworkSettings } from '../components/settings/Network'
+import { PasswordSettings } from '../components/settings/Password'
 import { PrinterSettings } from '../components/settings/PrinterSettings'
 import { AboutSettings } from '../components/settings/About'
 
@@ -35,6 +39,9 @@ const SECTIONS: Section[] = [
   { id: 'gcode-preview', key: 'gcode_preview', icon: <Layers size={I} />, body: () => <GcodePreviewSettings /> },
   { id: 'timelapse', key: 'timelapse', icon: <Film size={I} />, body: () => <TimelapseSettingsSection />, when: (c) => c.includes('timelapse') },
   { id: 'addons', key: 'addons', icon: <Puzzle size={I} />, body: () => <AddonsSettings /> },
+  { id: 'network', key: 'network', icon: <Wifi size={I} />, body: () => <NetworkSettings /> },
+  { id: 'touchscreen', key: 'touchscreen', icon: <Tablet size={I} />, body: () => <TouchscreenSettings /> },
+  { id: 'password', key: 'password', icon: <KeyRound size={I} />, body: () => <PasswordSettings /> },
   { id: 'klipper', key: 'klipper', icon: <Cpu size={I} />, body: () => <KlipperSettings /> },
   { id: 'about', key: 'about', icon: <Info size={I} />, body: () => <AboutSettings /> },
 ]
@@ -101,12 +108,15 @@ function NavRow({ href, icon, title, sub, subClass = 'text-ink-3', on }: { href:
   )
 }
 
-/** Valve Oil's own settings live on the Updates screen, as the fork's Valve Oil section does in Fluidd. */
+/**
+ * Valve Oil's own settings live on the Updates screen, as the fork's Valve Oil section does in Fluidd. The row reads the
+ * status once when Settings opens; the page reads it again when Valve Oil's printer warnings change, which is how a
+ * waiting update shows up.
+ */
 function UpdatesLink() {
-  useEffect(watchValveOil, [])
-  const s = useValveOil()
+  useEffect(readValveOilOnce, [])
+  const auto = useStore(valveOil, (s) => s.status?.auto_update.enabled)
   const view = useValveOilView()
-  const auto = s.status?.auto_update.enabled
   const release = view?.release
   const waiting = !!view && view.waiting.length > 0
   const summary = !view

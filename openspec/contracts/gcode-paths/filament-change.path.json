@@ -1,16 +1,18 @@
 {
   "schema_version": 1,
   "path": "filament_change",
-  "title": "Filament change, cut, and unload (QIDI Max 4)",
+  "title": "Filament change, cut, and unload (every printer's slicer packs; macros as installed on the Max 4)",
   "entrypoints": [
     {
       "name": "OrcaSlicer filament change (Max 4)",
       "path": "orcaslicer_gcode/max4/change_filament.gcode",
       "must_include_order": [
+        "{if max_layer_z + 3 > max_print_height}\nG1 Z{max_print_height} F1200\n{else}\nG1 Z{max_layer_z + 3.0} F1200\n{endif}\n",
+        "TOOL_CHANGE_START F=[current_extruder] T=[next_extruder]",
+        "{else}\nG1 E-2 F{old_filament_e_feedrate}\n{endif}\nM400\n",
         "OPTIMIZED_CUT_FILAMENT\n",
         "OPTIMIZED_MOVE_TO_TRASH",
-        "UNLOAD_T[current_extruder]",
-        "T[next_extruder]",
+        "M106 P2 S0\nUNLOAD_T[current_extruder]\nT[next_extruder]\nM106 S0\n",
         "M109.0 S"
       ],
       "must_not_include": [
@@ -22,10 +24,12 @@
       "name": "QIDI Studio filament change (Max 4)",
       "path": "qidistudio_gcode/max4/change_filament.gcode",
       "must_include_order": [
+        "{if max_layer_z + 3 > max_print_height}\nG1 Z{max_print_height} F1200\n{else}\nG1 Z{max_layer_z + 3.0} F1200\n{endif}\n",
+        "TOOL_CHANGE_START F=[current_extruder] T=[next_extruder]",
+        "{else}\nG1 E-2 F{old_filament_e_feedrate}\n{endif}\nM400\n",
         "OPTIMIZED_CUT_FILAMENT\n",
         "OPTIMIZED_MOVE_TO_TRASH",
-        "UNLOAD_T[current_extruder]",
-        "T[next_extruder]",
+        "M106 P2 S0\nUNLOAD_T[current_extruder]\nT[next_extruder]\nM106 S0\n",
         "M109.0 S"
       ],
       "must_not_include": [
@@ -37,10 +41,12 @@
       "name": "OrcaSlicer filament change (Plus 5)",
       "path": "orcaslicer_gcode/plus5/change_filament.gcode",
       "must_include_order": [
+        "{if max_layer_z + 3 > max_print_height}\nG1 Z{max_print_height} F1200\n{else}\nG1 Z{max_layer_z + 3.0} F1200\n{endif}\n",
+        "TOOL_CHANGE_START F=[current_extruder] T=[next_extruder]",
+        "{else}\nG1 E-2 F{old_filament_e_feedrate}\n{endif}\nM400\n",
         "OPTIMIZED_CUT_FILAMENT\n",
         "OPTIMIZED_MOVE_TO_TRASH",
-        "UNLOAD_T[current_extruder]",
-        "T[next_extruder]",
+        "M106 P2 S0\nUNLOAD_T[current_extruder]\nT[next_extruder]\nM106 S0\n",
         "M109.0 S"
       ],
       "must_not_include": [
@@ -52,10 +58,12 @@
       "name": "QIDI Studio filament change (Plus 5)",
       "path": "qidistudio_gcode/plus5/change_filament.gcode",
       "must_include_order": [
+        "{if max_layer_z + 3 > max_print_height}\nG1 Z{max_print_height} F1200\n{else}\nG1 Z{max_layer_z + 3.0} F1200\n{endif}\n",
+        "TOOL_CHANGE_START F=[current_extruder] T=[next_extruder]",
+        "{else}\nG1 E-2 F{old_filament_e_feedrate}\n{endif}\nM400\n",
         "OPTIMIZED_CUT_FILAMENT\n",
         "OPTIMIZED_MOVE_TO_TRASH",
-        "UNLOAD_T[current_extruder]",
-        "T[next_extruder]",
+        "M106 P2 S0\nUNLOAD_T[current_extruder]\nT[next_extruder]\nM106 S0\n",
         "M109.0 S"
       ],
       "must_not_include": [
@@ -67,10 +75,12 @@
       "name": "OrcaSlicer filament change (Smart 5)",
       "path": "orcaslicer_gcode/smart5/change_filament.gcode",
       "must_include_order": [
+        "{if max_layer_z + 3 > max_print_height}\nG1 Z{max_print_height} F1200\n{else}\nG1 Z{max_layer_z + 3.0} F1200\n{endif}\n",
+        "TOOL_CHANGE_START F=[current_extruder] T=[next_extruder]",
+        "{else}\nG1 E-2 F{old_filament_e_feedrate}\n{endif}\nM400\n",
         "OPTIMIZED_CUT_FILAMENT\n",
         "OPTIMIZED_MOVE_TO_TRASH",
-        "UNLOAD_T[current_extruder]",
-        "T[next_extruder]",
+        "M106 P2 S0\nUNLOAD_T[current_extruder]\nT[next_extruder]\nM106 S0\n",
         "M109.0 S"
       ],
       "must_not_include": [
@@ -82,10 +92,46 @@
       "name": "QIDI Studio filament change (Smart 5)",
       "path": "qidistudio_gcode/smart5/change_filament.gcode",
       "must_include_order": [
+        "{if max_layer_z + 3 > max_print_height}\nG1 Z{max_print_height} F1200\n{else}\nG1 Z{max_layer_z + 3.0} F1200\n{endif}\n",
+        "TOOL_CHANGE_START F=[current_extruder] T=[next_extruder]",
+        "{else}\nG1 E-2 F{old_filament_e_feedrate}\n{endif}\nM400\n",
         "OPTIMIZED_CUT_FILAMENT\n",
         "OPTIMIZED_MOVE_TO_TRASH",
-        "UNLOAD_T[current_extruder]",
-        "T[next_extruder]",
+        "M106 P2 S0\nUNLOAD_T[current_extruder]\nT[next_extruder]\nM106 S0\n",
+        "M109.0 S"
+      ],
+      "must_not_include": [
+        "_VO_START_PRE_SCRAPE_WIPE",
+        "VO_RESET_TOOL_MAPPINGS"
+      ]
+    },
+    {
+      "name": "OrcaSlicer filament change (Q2)",
+      "path": "orcaslicer_gcode/q2/change_filament.gcode",
+      "must_include_order": [
+        "{if max_layer_z + 3 > max_print_height}\nG1 Z{max_print_height} F1200\n{else}\nG1 Z{max_layer_z + 3.0} F1200\n{endif}\n",
+        "TOOL_CHANGE_START F=[current_extruder] T=[next_extruder]",
+        "{else}\nG1 E-2 F{old_filament_e_feedrate}\n{endif}\nM400\n",
+        "OPTIMIZED_CUT_FILAMENT\n",
+        "OPTIMIZED_MOVE_TO_TRASH",
+        "M106 P2 S0\nUNLOAD_T[current_extruder]\nT[next_extruder]\nM106 S0\n",
+        "M109.0 S"
+      ],
+      "must_not_include": [
+        "_VO_START_PRE_SCRAPE_WIPE",
+        "VO_RESET_TOOL_MAPPINGS"
+      ]
+    },
+    {
+      "name": "QIDI Studio filament change (Q2)",
+      "path": "qidistudio_gcode/q2/change_filament.gcode",
+      "must_include_order": [
+        "{if max_layer_z + 3 > max_print_height}\nG1 Z{max_print_height} F1200\n{else}\nG1 Z{max_layer_z + 3.0} F1200\n{endif}\n",
+        "TOOL_CHANGE_START F=[current_extruder] T=[next_extruder]",
+        "{else}\nG1 E-2 F{old_filament_e_feedrate}\n{endif}\nM400\n",
+        "OPTIMIZED_CUT_FILAMENT\n",
+        "OPTIMIZED_MOVE_TO_TRASH",
+        "M106 P2 S0\nUNLOAD_T[current_extruder]\nT[next_extruder]\nM106 S0\n",
         "M109.0 S"
       ],
       "must_not_include": [
@@ -165,22 +211,84 @@
     {
       "name": "cut_motion_restores_state",
       "source_macro": "_VO_CUT_FILAMENT_MOTION",
-      "condition": "the cut itself; the strike and its move off the cutter are _VO_CUTTER_STRIKE's",
+      "condition": "Valve Oil's own cut; it runs the same cut as QIDI's Box flows and restores acceleration and G-code state",
       "slice": {
         "start": "{% set saved_accel = printer.toolhead.max_accel|float %}"
       },
       "must_include_order": [
         "SAVE_GCODE_STATE NAME=vo_cut_filament_state",
-        "G90",
-        "G28 O X Y",
-        "M204 S10000",
-        "_VO_CUTTER_STRIKE EXIT_X=15 EXIT_F=8000",
+        "CUT_FILAMENT_1",
         "SET_VELOCITY_LIMIT ACCEL={saved_accel}",
         "RESTORE_GCODE_STATE NAME=vo_cut_filament_state"
       ],
       "must_not_include": [
-        "G4 P2000",
-        "G1 E"
+        "G4 P",
+        "G1 "
+      ]
+    },
+    {
+      "name": "cut_homes_x_y_first",
+      "source_macro": "CUT_FILAMENT_1",
+      "condition": "every cut on every printer, by hand, in a filament change, or in QIDI's Box flows",
+      "slice": {
+        "start": "G28 O X Y"
+      },
+      "must_include_order": [
+        "G28 O X Y",
+        "G90",
+        "M204 S10000",
+        "_VO_CUTTER_CUT"
+      ],
+      "must_not_include": [
+        "_CG28",
+        "G1 ",
+        "G4 P",
+        "SET_STEPPER_ENABLE"
+      ]
+    },
+    {
+      "name": "cut_leaves_the_chute_or_the_cutter_side_then_strikes",
+      "source_macro": "_VO_CUTTER_CUT",
+      "condition": "rendered after CUT_FILAMENT_1's home; positions are the printer's _vo_printer cutter_* data, and travel runs at the printer's top speed",
+      "slice": {
+        "start": "{% set p = printer[\"gcode_macro _vo_printer\"] %}"
+      },
+      "must_include_order": [
+        "{% if printer.gcode_move.position.y > km.print_max[1] %}",
+        "G1 Y{km.print_max[1]} F{printer.toolhead.max_velocity * 60}",
+        "{% endif %}",
+        "{% if printer.gcode_move.position.x * p.cutter_side < p.cutter_guard_x * p.cutter_side %}",
+        "G1 X{p.cutter_clear_x} F{printer.toolhead.max_velocity * 60}",
+        "{% endif %}",
+        "_VO_CUTTER_STRIKE EXIT_X={p.cutter_exit_x} EXIT_F=5000",
+        "M400"
+      ],
+      "must_not_include": [
+        "G28",
+        "G1 E",
+        "G4",
+        "SET_STEPPER_ENABLE"
+      ]
+    },
+    {
+      "name": "strike_goes_diagonally_to_the_cutter_and_presses_once",
+      "source_macro": "_VO_CUTTER_STRIKE_MOTION",
+      "condition": "every strike on every printer, inside _VO_CUTTER_STRIKE, which then backs out of the cutter at EXIT_F; one diagonal move at the printer's top speed, one press at 83 mm/s, no release and no wait",
+      "slice": {
+        "start": "{% set p = printer[\"gcode_macro _vo_printer\"] %}"
+      },
+      "must_include_order": [
+        "G1 X{p.cutter_approach_x} Y{p.cutter_approach_y} F{printer.toolhead.max_velocity * 60}",
+        "G1 X{p.cutter_press_x} F5000",
+        "M83",
+        "G1 E-4 F1800"
+      ],
+      "must_not_include": [
+        "SET_STEPPER_ENABLE",
+        "G4",
+        "M400",
+        "_VO_CUTTER_PRESS",
+        "G28"
       ]
     },
     {
@@ -196,6 +304,57 @@
       ],
       "must_not_include": [
         "G1 "
+      ]
+    },
+    {
+      "name": "stock_named_chute_move_homes_x_y_first",
+      "source_macro": "MOVE_TO_TRASH",
+      "condition": "QIDI's flows and macros on every printer; X and Y are homed first if they aren't",
+      "slice": {
+        "start": "G28 O X Y"
+      },
+      "must_include_order": [
+        "G28 O X Y",
+        "G90",
+        "_VO_CHUTE_MOVES"
+      ],
+      "must_not_include": [
+        "_CG28",
+        "G1 "
+      ]
+    },
+    {
+      "name": "chute_moves_diagonally_to_the_entrance_then_in",
+      "source_macro": "_VO_CHUTE_MOVES",
+      "condition": "every move to the chute on every printer; positions are the printer's _vo_printer chute_* data and _km_globals' park position, travel runs at the printer's top speed, and the push into the chute and the slide along it at 58 mm/s",
+      "slice": {
+        "start": "{% set p = printer[\"gcode_macro _vo_printer\"] %}"
+      },
+      "must_include_order": [
+        "M204 S10000",
+        "{% if printer.gcode_move.position.y > km.print_max[1] and printer.gcode_move.position.x >= p.chute_window_min_x and printer.gcode_move.position.x <= p.chute_window_max_x %}",
+        "G1 X{km.park_x} Y{km.park_y} F{opt.trash_final_approach_speed_xy}",
+        "{% else %}",
+        "{% if printer.gcode_move.position.y > km.print_max[1] %}",
+        "G1 Y{p.chute_leave_y} F{printer.toolhead.max_velocity * 60}",
+        "{% endif %}",
+        "M204 S{opt.trash_travel_accel}",
+        "G1 X{p.chute_entrance_x} Y{p.chute_entrance_y} F{printer.toolhead.max_velocity * 60}",
+        "M204 S10000",
+        "G1 Y{km.park_y} F{opt.trash_final_approach_speed_xy}",
+        "{% if p.chute_entrance_x != km.park_x %}",
+        "G1 X{km.park_x} F{opt.trash_final_approach_speed_xy}",
+        "{% endif %}",
+        "{% endif %}"
+      ],
+      "must_not_include": [
+        "G28",
+        "G1 E",
+        "G1 Z",
+        "G4",
+        "M204 S5000",
+        "F2000",
+        "F1500"
       ]
     },
     {
@@ -224,6 +383,35 @@
       "must_not_include": [
         "PATTERN=MIXED",
         "_VO_REAR_BED_SCRAPE"
+      ]
+    },
+    {
+      "name": "touchscreen_unload_is_valve_oils_unload",
+      "source_macro": "M603",
+      "condition": "QIDI's touchscreen Unload on every printer; Valve Oil runs the slot 16 unload cold between prints and lets it home only X and Y",
+      "slice": {
+        "start": "SET_PRINT_MAIN_STATUS MAIN_STATUS=filament_unload_7"
+      },
+      "must_include_order": [
+        "SET_PRINT_MAIN_STATUS MAIN_STATUS=filament_unload_7",
+        "DISABLE_ALL_SENSOR",
+        "M118 Heat up complete",
+        "SET_PRINT_SUB_STATUS SUB_STATUS=cut_filamenting",
+        "UNLOAD_FILAMENT_CONTROL SLOT=16",
+        "SET_PRINT_SUB_STATUS SUB_STATUS=unload_filamenting",
+        "M400",
+        "M118 Unload finish",
+        "SET_PRINT_MAIN_STATUS MAIN_STATUS=ready"
+      ],
+      "must_not_include": [
+        "G28",
+        "_CG28",
+        "G1 ",
+        "M104",
+        "M109",
+        "E_UNLOAD",
+        "CUT_FILAMENT",
+        "COLD=0"
       ]
     }
   ],

@@ -7,14 +7,14 @@ import sys
 import urllib.request
 from pathlib import Path
 
-from . import addons
+from . import addons, messages
 from .errors import InstallerError
 from .locking import acquire
 from .manifest import load_manifest
 from .models import RuntimePaths
 from .reporter import create_reporter
 from .safety import ensure_no_recovery_sentinel
-from .sudo import SudoError, authenticate_sudo
+from .sudo import SudoError, authenticate_sudo, second_account
 
 SYSTEM_ROOT_ENV = "VO_SYSTEM_ROOT"
 DEFAULT_PRINTER_DATA_ROOT = Path("/home/qidi/printer_data")
@@ -74,10 +74,17 @@ def main(
                         input_stream=None if args.yes else (input_stream or sys.stdin),
                     )
                 except SudoError as exc:
-                    raise addons.AddonError(
-                        "sudo didn't accept the printer's default password. Run "
-                        f"~/valve-oil/addons.sh {args.action} {args.addon} over SSH and enter it there."
-                    ) from exc
+                    command, account = f"~/valve-oil/addons.sh {args.action} {args.addon}", second_account()
+                    if exc.message == messages.AUTO_UPDATE_SUDO_FAILED:
+                        raise addons.AddonError(
+                            "sudo didn't accept the printer's default password. Run "
+                            f"{command} over SSH and enter it there."
+                        ) from exc
+                    if account is not None and exc.message == messages.SUDO_SECOND_ACCOUNT_FAILED.format(account=account):
+                        raise addons.AddonError(messages.ADDON_SUDO_SECOND_ACCOUNT_FAILED.format(
+                            account=account, command=command)) from exc
+                    # Neither account can run sudo: no password entered over SSH would do.
+                    raise addons.AddonError(exc.message) from exc
             for failure in addons.move_earlier_addons(root=root, sudo_password=sudo_password, run=run, status=reporter.status):
                 raise addons.AddonError(f"Could not move an add-on to {addons.ROOT}. {failure}")
             if args.action == "relink":
@@ -107,7 +114,7 @@ def _ensure_not_printing(moonraker_url: str, *, urlopen=urllib.request.urlopen) 
     """Refuse while a print is running or paused, or Klipper is running G-code, such as a calibration, which
     idle_timeout reports as "Printing": building an add-on's environment takes the CPU and memory those need. A heater
     that is on doesn't count. A stopped Moonraker or Klipper can't be printing, so an unknown state doesn't block.
-    installer/system/vo_addons.py busy_state reads the same answer the same way."""
+    rust/vo-services/src/addons/mod.rs busy_state reads the same answer the same way."""
     base = moonraker_url.split("?", 1)[0]
     try:
         with urlopen(f"{base}?print_stats=state&idle_timeout=state", timeout=5) as response:

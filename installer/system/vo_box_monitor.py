@@ -1,10 +1,11 @@
 # vo:box-monitor
 """Valve Oil's Box monitor: writes box.cfg for the USB QIDI Boxes connected, and restarts Klipper for them when idle.
+It also keeps MCU_ID.cfg naming the mainboard and removes SAVE_CONFIG's printer-*.cfg backups, as QIDI's app did at
+its start and when the mainboard connected, as Valve Oil's patch has taken those duties from the app.
 
 Installed by Valve Oil as /usr/local/lib/vo_box_monitor.py and run by vo-box-monitor.service, which a udev rule
 starts when a USB Box connects or disconnects, and which also runs once at boot. Valve Oil's patch of QIDI's touchscreen
-app stops the app from writing box.cfg (installer/runtime/qidiclient_firmware_popup.py); APP_BUILDS, filled in at
-install, says where that patch is in each reviewed build, and with any other app the monitor does nothing.
+app stops the app from writing box.cfg (installer/runtime/qidiclient_firmware_popup.py).
 
 Once the Boxes found have stayed the same for SETTLE_SECONDS, which outlasts a Box board reset, the monitor writes
 box.cfg in the layout QIDI's app writes, only when the file would change, and restarts Klipper only while no print runs
@@ -23,14 +24,12 @@ import time
 import urllib.error
 import urllib.request
 
-APP_BUILDS = None
-
 PRINTER_DATA = "/home/qidi/printer_data"
-APP = "/home/qidi/QIDI_Client/bin/qidiclient"
 SERIAL_BY_ID = "/dev/serial/by-id"
 MOONRAKER = "http://127.0.0.1:7125"
 BOX_CFG = "config/box.cfg"
-# Box serial (its /dev/serial/by-id path) to number, from 1. box.cfg lists the first MAX_BOXES connected.
+# Box serial (its /dev/serial/by-id path) to number, from 1. box.cfg lists the first MAX_BOXES connected. A Box is
+# told by the USB serial number in that path (usb_serial).
 RECORD = ".vo_box_numbers.json"
 # A Box change waiting for the printer to be idle, for Klipper's printer warnings.
 STATE = ".vo_box_monitor.json"
@@ -133,7 +132,27 @@ lmax: 120
 dir: 0
 
 """
+# The Q2's app writes the buffer's pin into [box_extras] and has no [box_autofeed].
+Q2_EXTRAS_TEMPLATE = """\
+[box_extras]
+b_button_pin : ^mcu_box{N}:PB1
+b_endstop_pin : mcu_box{N}:PA9
+e_endstop_pin : mcu_box{N}:PA10
+
+buffer_pin : ^mcu_box{N}:PB0
+"""
 MCU_TEMPLATE = "[mcu mcu_box{M}]\nserial: {SERIAL}\nrestart_method : command\n\n"
+# QIDI's firmware manifest names the printer by its SOC file's prefix, and Valve Oil's install state by its firmware
+# key's (soc_file_prefix and firmware_key_prefix in installer/package.yaml). QIDI's Offline Update empties the folder
+# the manifest is in, and QIDI's firmware package deletes the config folder the state is in.
+FIRMWARE_MANIFEST = "/home/qidi/update/firmware_manifest.json"
+Q2_SOC_FILE_PREFIX = "QD_Q2_SOC_"
+OTHER_SOC_FILE_PREFIXES = ("QD_MAX4_SOC_", "QD_PLUS5_SOC_", "S5_SOC_")
+Q2_FIRMWARE_KEY_PREFIX = "q2-"
+# The install state's copy decides whether there is one, and holds the state or names its record
+# (installer/runtime/state_file.py).
+STATE_COPY = "config/vo_state.yaml"
+STATE_RECORD = "config/vo_state.json"
 
 
 def log(message):
@@ -141,19 +160,71 @@ def log(message):
     sys.stderr.flush()
 
 
-def generate(serials):
+def _load(path):
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError, ValueError):
+        return None
+
+
+def installed_firmware(printer_data):
+    """The firmware key Valve Oil's install state records, or None when there is no state it can read."""
+    state = _load(os.path.join(printer_data, STATE_COPY))
+    if isinstance(state, dict) and "runtime" not in state:
+        state = _load(os.path.join(printer_data, STATE_RECORD))
+    runtime = state.get("runtime") if isinstance(state, dict) else None
+    firmware = runtime.get("firmware") if isinstance(runtime, dict) else None
+    return firmware if isinstance(firmware, str) and firmware else None
+
+
+FRAMEBUFFER = "/dev/fb0"
+FBIOGET_VSCREENINFO = 0x4600
+Q2_SCREEN_SIZE = (480, 272)
+
+
+def screen_size(device=None):
+    """The touchscreen's visible (width, height), or None when its framebuffer can't be read."""
+    try:
+        with open(device or FRAMEBUFFER, "rb") as handle:
+            info = fcntl.ioctl(handle.fileno(), FBIOGET_VSCREENINFO, bytes(160))
+    except OSError:
+        return None
+    return (int.from_bytes(info[0:4], sys.byteorder), int.from_bytes(info[4:8], sys.byteorder))
+
+
+def extras_template(printer_data, manifest=FIRMWARE_MANIFEST):
+    """The [box_extras] block this printer's touchscreen app writes, the Q2's or the other printers', as QIDI's firmware
+    manifest names the printer, else as Valve Oil's install state does, else the Q2's only on the Q2's touchscreen
+    size."""
+    manifest = _load(manifest)
+    try:
+        soc_file = manifest["SOC"]["file"]
+    except (KeyError, TypeError):
+        soc_file = None
+    if isinstance(soc_file, str) and soc_file.startswith(Q2_SOC_FILE_PREFIX):
+        return Q2_EXTRAS_TEMPLATE
+    if isinstance(soc_file, str) and soc_file.startswith(OTHER_SOC_FILE_PREFIXES):
+        return EXTRAS_TEMPLATE
+    firmware = installed_firmware(printer_data)
+    if firmware is None:
+        return Q2_EXTRAS_TEMPLATE if screen_size() == Q2_SCREEN_SIZE else EXTRAS_TEMPLATE
+    return Q2_EXTRAS_TEMPLATE if firmware.startswith(Q2_FIRMWARE_KEY_PREFIX) else EXTRAS_TEMPLATE
+
+
+def generate(serials, extras=EXTRAS_TEMPLATE):
     """box.cfg for the Boxes in order, each a /dev/serial/by-id path, as QIDI's touchscreen app writes it."""
     serials = list(serials)[:MAX_BOXES]
     if not serials:
         return NO_BOXES
     text = "".join(BOX_TEMPLATE.replace("{B}", str(index)).replace("{M}", str(index + 1)).replace(
         "{SLOTS}", ", ".join("slot%d" % (4 * index + slot) for slot in range(4))) for index in range(len(serials)))
-    text += EXTRAS_TEMPLATE.replace("{N}", str(len(serials)))
+    text += extras.replace("{N}", str(len(serials)))
     return text + "".join(MCU_TEMPLATE.replace("{M}", str(number)).replace("{SERIAL}", serial)
                           for number, serial in enumerate(serials, 1))
 
 
-def parse(text):
+def parse(text, extras=EXTRAS_TEMPLATE):
     """The Boxes, in order, of a box.cfg in QIDI's layout, or None for a file in another layout, which is left alone.
     A file of comments only, such as the one QIDI's firmware package installs, lists no Box."""
     if all(not line.strip() or line.lstrip().startswith("#") for line in text.splitlines()):
@@ -167,7 +238,7 @@ def parse(text):
                 return None
             serials.append(line[len("serial: "):])
             number = None
-    return serials if serials and generate(serials) == text else None
+    return serials if serials and generate(serials, extras) == text else None
 
 
 def listed(text):
@@ -203,10 +274,29 @@ def connected(by_id=SERIAL_BY_ID):
     return sorted(os.path.join(by_id, name) for name in names if is_box(name))
 
 
+def usb_serial(path):
+    """The USB serial number in a /dev/serial/by-id name, usb-Klipper_<product>_<serial>-if<N>, or None. A Box's
+    product name changes with its firmware (QIDI_BOX_V2_1.1.3 for QIDI's 02.03.01.13, QIDI_BOX_V2_1.2.1 for 02.03.01.21
+    and the Valve Oil build); its serial number doesn't."""
+    name = os.path.basename(path)
+    stem, separator, interface = name.rpartition("-if")
+    if not separator or not interface.isdigit() or "_" not in stem:
+        return None
+    serial = stem.rpartition("_")[2]
+    return serial or None
+
+
 def number_boxes(record, boxes):
-    """The record with every connected Box numbered, and the connected Boxes in number order. A Box keeps its number;
-    a new one takes the lowest number no connected Box has, which a disconnected Box gives up."""
+    """The record with every connected Box numbered, and the connected Boxes in number order. A Box keeps its number,
+    also under a new by-id name with the serial number of a recorded Box that isn't connected, as after a flash; a new
+    one takes the lowest number no connected Box has, which a disconnected Box gives up."""
     numbers = dict(record)
+    for box in sorted(box for box in boxes if box not in numbers):
+        serial = usb_serial(box)
+        earlier = next((other for other in sorted(numbers) if other not in boxes and serial is not None
+                        and usb_serial(other) == serial), None)
+        if earlier is not None:
+            numbers[box] = numbers.pop(earlier)
     used = {numbers[box] for box in boxes if box in numbers}
     for box in sorted(box for box in boxes if box not in numbers):
         number = next(number for number in range(1, len(boxes) + 2) if number not in used)
@@ -281,16 +371,18 @@ def seed(printer_data):
     return record
 
 
-def plan(printer_data, boxes):
-    """(the record, box.cfg as it is, box.cfg for these Boxes, or None to leave a file in another layout)."""
+def plan(printer_data, boxes, extras=EXTRAS_TEMPLATE):
+    """(the record, box.cfg as it is, box.cfg for these Boxes, or None to leave a file in another layout). On a Q2, a
+    file in the other printers' layout, as written while nothing told the printer, is written again in the Q2's."""
     record, ordered = number_boxes(seed(printer_data), boxes)
     current = read_text(os.path.join(printer_data, BOX_CFG))
-    return record, current, (generate(ordered) if parse(current) is not None else None)
+    known = any(parse(current, layout) is not None for layout in (extras, EXTRAS_TEMPLATE))
+    return record, current, (generate(ordered, extras) if known else None)
 
 
-def write_config(printer_data, boxes):
+def write_config(printer_data, boxes, extras=EXTRAS_TEMPLATE):
     """Write box.cfg for these Boxes when it would change, and return whether it did."""
-    record, current, wanted = plan(printer_data, boxes)
+    record, current, wanted = plan(printer_data, boxes, extras)
     save_record(printer_data, record)
     if wanted is None or wanted == current:
         return False
@@ -301,19 +393,44 @@ def write_config(printer_data, boxes):
     return True
 
 
-def app_patched(app=APP, builds=None):
-    """Whether the touchscreen app is a reviewed build with Valve Oil's patch of its Box detector."""
-    builds = APP_BUILDS if builds is None else builds
+MAINBOARD_NAMES = ("usb-Klipper_QIDI_MAIN_", "usb-Klipper_02.01", "usb-Klipper_stm32f407xx_")
+MCU_ID_CFG = "config/MCU_ID.cfg"
+
+
+def mainboard(by_id=SERIAL_BY_ID):
+    """The mainboard's /dev/serial/by-id path as QIDI's app finds it: the first name, in directory order, containing
+    one of MAINBOARD_NAMES; None when there is none."""
     try:
-        size = os.stat(app).st_size
-        site = (builds or {}).get(str(size))
-        if site is None:
-            return False
-        with open(app, "rb") as handle:
-            data = os.pread(handle.fileno(), len(site[1]) // 2, site[0])
+        names = os.listdir(by_id)
     except OSError:
-        return False
-    return data == bytes.fromhex(site[1])
+        return None
+    for name in names:
+        if any(part in name for part in MAINBOARD_NAMES):
+            return os.path.join(by_id, name)
+    return None
+
+
+def keep_mcu_id(printer_data, by_id=SERIAL_BY_ID):
+    """Write MCU_ID.cfg in QIDI's app's form when it would change, and remove printer-*.cfg in the config folder, as
+    the app did; both only when the mainboard is found. Klipper reads the new name at its next start. Returns whether
+    MCU_ID.cfg was written, or None without a mainboard."""
+    path = mainboard(by_id)
+    if path is None:
+        return None
+    wanted = "[mcu]\nserial: " + path + "\nrestart_method: command\n"
+    target = os.path.join(printer_data, MCU_ID_CFG)
+    written = read_text(target) != wanted
+    if written:
+        _write(target, wanted)
+    config = os.path.dirname(target)
+    try:
+        names = os.listdir(config)
+    except OSError:
+        names = []
+    for name in names:
+        if name.startswith("printer-") and ".cfg" in name and os.path.isfile(os.path.join(config, name)):
+            _remove(os.path.join(config, name))
+    return written
 
 
 def board_work(printer_data):
@@ -408,13 +525,13 @@ def settle(boxes_now, *, clock, sleep):
     return boxes
 
 
-def run(printer_data=PRINTER_DATA, *, boxes_now=connected, patched=app_patched, busy=printer_busy,
-        restart=restart_klipper, clock=time.monotonic, sleep=time.sleep, uptime=None, say=log):
+def run(printer_data=PRINTER_DATA, *, boxes_now=connected, busy=printer_busy, restart=restart_klipper,
+        clock=time.monotonic, sleep=time.sleep, uptime=None, say=log, by_id=SERIAL_BY_ID, manifest=FIRMWARE_MANIFEST):
     """Bring box.cfg to the Boxes connected; return what was done."""
-    if not patched():
-        return "the touchscreen app manages box.cfg"
     if uptime is not None:
         sleep(max(0.0, BOOT_SECONDS - uptime()))
+    if keep_mcu_id(printer_data, by_id):
+        say("MCU_ID.cfg now names the mainboard connected.")
     waiting = None
     while True:
         work = board_work(printer_data)
@@ -425,7 +542,8 @@ def run(printer_data=PRINTER_DATA, *, boxes_now=connected, patched=app_patched, 
             sleep(WAIT_SECONDS)
             continue
         boxes = settle(boxes_now, clock=clock, sleep=sleep)
-        record, current, wanted = plan(printer_data, boxes)
+        extras = extras_template(printer_data, manifest)
+        record, current, wanted = plan(printer_data, boxes, extras)
         if wanted is None:
             save_record(printer_data, record)
             _remove(os.path.join(printer_data, STATE))
@@ -448,7 +566,7 @@ def run(printer_data=PRINTER_DATA, *, boxes_now=connected, patched=app_patched, 
         # An installer run or board operation may have started while the printer was checked.
         if board_work(printer_data) or boxes_now() != boxes:
             continue
-        write_config(printer_data, boxes)
+        write_config(printer_data, boxes, extras)
         _remove(os.path.join(printer_data, STATE))
         while True:
             try:

@@ -11,13 +11,19 @@ const TONE = {
   plain: 'text-ink',
 } as const
 
-const time = (t: number) => new Date(t * 1000).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+let clock: { locale: string; format: Intl.DateTimeFormat } | null = null
+/** A line's time; the format is made once per language rather than for every line. */
+function time(t: number) {
+  const l = locale()
+  if (clock?.locale !== l) clock = { locale: l, format: new Intl.DateTimeFormat(l, { hour: '2-digit', minute: '2-digit', second: '2-digit' }) }
+  return clock.format.format(t * 1000)
+}
 
 /** One console entry: a sent command (click to send again), or a reply with the commands it names clickable. */
 export const ConsoleLineView = memo(function ConsoleLineView({ entry, known, search, showTime }: { entry: ConsoleEntry; known: Set<string>; search?: string; showTime?: boolean }) {
   const error = entry.type === 'response' && entry.message.startsWith('!!')
   return (
-    <div className={`flex min-h-6 items-center gap-3 rounded px-1 ${error ? 'bg-bad-tint' : ''}`}>
+    <div className={`console-line flex min-h-6 items-center gap-3 rounded px-1 ${error ? 'bg-bad-tint' : ''}`}>
       {showTime && entry.time > 0 && <span className="hidden flex-none text-ink-3 select-none sm:inline">{time(entry.time)}</span>}
       <div className="min-w-0 flex-1 break-words whitespace-pre-wrap">
         {entry.type === 'command' ? (

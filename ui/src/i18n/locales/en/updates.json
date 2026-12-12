@@ -39,21 +39,24 @@
     "open_issue": "Open an issue",
     "support_error": "The support bundle couldn't be downloaded: {{error}}",
     "last_checked": "Last checked for updates {{time}}",
-    "checking": "Checking…"
+    "checking": "Checking…",
+    "check_now": "Check now",
+    "checking_now": "Checking for updates…",
+    "never_checked": "Not checked for updates yet",
+    "check_now_failed": "The check for updates didn't finish.",
+    "check_now_failed_message": "The check for updates didn't finish: {{message}}",
+    "check_now_blocked": "The check couldn't start. {{reasons}}",
+    "check_now_error": "The check couldn't be started: {{error}}"
   },
   "window": {
     "title": "Update window",
     "hours": "Automatic updates start only between these hours.",
     "any_hour": "Automatic updates can start at any hour.",
     "timezone": {
-      "this_browser": "Times are in {{timezone}} (this browser's timezone).",
-      "utc": "Times are in UTC.",
-      "lookup": "Times are in {{timezone}} (found from the printer's internet address).",
-      "operator": "Times are in {{timezone}} (set over SSH).",
-      "browser": "Times are in {{timezone}} (set from a browser).",
-      "other": "Times are in {{timezone}}."
+      "printer": "In the printer's time zone, {{timezone}}.",
+      "this_browser": "Times are in {{timezone}} (this browser's timezone)."
     },
-    "use_timezone": "Use {{timezone}}",
+    "change_timezone": "Change",
     "any_time": "Any time",
     "set_hours": "Set hours",
     "start_hour": "Start hour",
@@ -99,6 +102,7 @@
     "code": {
       "run_in_progress": "Available once the running update finishes.",
       "installer_busy": "Valve Oil is checking for updates or installing. Available once it finishes.",
+      "check_running": "Valve Oil is checking for updates. Available once the check finishes.",
       "printing": "A print is running or paused. Available once it finishes.",
       "heaters_on": "A heater is on. Available once every heater is off.",
       "printer_state_unknown": "Klipper hasn't said whether the printer is idle. Available once it's ready.",

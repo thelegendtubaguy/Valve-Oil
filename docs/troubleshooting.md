@@ -17,21 +17,27 @@ Read the installer's output first. It says why it stopped, and when a check fail
 - **A new install** refuses to start and changes nothing, with `Klipper isn't ready (error: ...), so nothing was installed.` Valve Oil isn't installed yet, so the error comes from the printer as it is. Fix it using the error Fluidd or the touchscreen shows, then run the installer again.
 - **An update over an installed Valve Oil** may be what fixes the error, so it installs its Klipper files and restarts Klipper first. If Klipper still doesn't start, it puts its files back, changes nothing else, and stops with `Klipper still did not start with Valve Oil's files, so they were put back and nothing else was changed.` Fix the error shown in Fluidd and run the installer again.
 
-Automatic updates and **Update now** don't install anything while Klipper isn't ready. They say `Klipper isn't ready; fix the error Fluidd shows, or run the Valve Oil installer`.
+Automatic updates and **Update now** don't install anything while Klipper isn't ready. They say `Klipper isn't ready; fix the error Fluidd shows, or run the Valve Oil installer`. The one exception is an automatic update or **Update now** that didn't finish, for example because the printer lost power during it. If Klipper is then stopped with an error, the next automatic update installs that release once more, as the installer would. If that doesn't fix it, it doesn't try again.
 
 **`This release of Valve Oil doesn't support a board on this printer yet, so nothing was installed.`** Open the prefilled support issue link the installer printed above that line, and submit it. See [Boards Valve Oil doesn't support yet](install.md#boards-valve-oil-doesnt-support-yet). If it says a Box `is listed in box.cfg but is not connected`, connect that Box, or remove it in the touchscreen's Box setup, and run the installer again.
+
+**`sudo authentication through the mks account failed.`** on the Q2: the installer asked for the password of QIDI's `mks` account, through which it reaches root there, and the one entered was wrong. Run it again and enter the `mks` password. See [The `qidi` password](install.md#the-qidi-password).
 
 **The install or uninstall was cut off** by a power cut or the printer restarting. Run the same command again. It finishes from wherever the stopped run got to. If an uninstall says `An earlier install stopped before it finished`, run the installer again first, then uninstall. If the next run says an earlier run left system changes it couldn't roll back, attach `~/printer_data/.vo_system_journal.json.set-aside-<time>` when you [report a problem](#reporting-a-problem).
 
 **`A QIDI firmware update is in progress or did not finish; run ./install.sh to follow or finish it before anything else`:** run `~/valve-oil/install.sh`. See [A QIDI firmware update stopped part way](#a-qidi-firmware-update-stopped-part-way).
 
+### QIDI's update folder is empty
+
+**`QIDI's update folder, /home/qidi/update, is empty`** from the installer, an uninstall, or Valve Oil UI's Updates screen. Valve Oil reads the printer's QIDI firmware from `/home/qidi/update/firmware_manifest.json`, and QIDI's Offline Update empties that folder before it runs any package, such as an older Valve Oil USB drive with no copy of QIDI's files for the printer's firmware. The installer, uninstall, and the hourly update check put QIDI's files back by themselves, from the copy Valve Oil keeps on the printer or from this project's mirror, so this shows only when neither had them. Connect the printer to the internet and run `~/valve-oil/install.sh` again. Otherwise, download the QIDI firmware the message names for your printer from [QIDI's firmware page](https://wiki.qidi3d.com/en/firmware) and unzip it into `/home/qidi/update`. Don't install QIDI's package itself from the touchscreen for this, since it deletes the files in `~/printer_data/config`.
+
 ## The USB installer
 
-**The Valve Oil package isn't listed under Firmware → Offline Update.** The drive must be formatted FAT32, with the `QD_Update` folder at its top level as the zip has it. Each printer lists only its own package, named `QD_MAX4_…` on the Max 4, `QD_PLUS5_…` on the Plus 5, and `S5_…` on the Smart 5.
+**The Valve Oil package isn't listed under Firmware → Offline Update.** The drive must be formatted FAT32, with the `QD_Update` folder at its top level as the zip has it. Each printer lists only its own package, named `QD_MAX4_…` on the Max 4, `QD_PLUS5_…` on the Plus 5, `S5_…` on the Smart 5, and `QD_Q2_…` on the Q2.
 
 **QIDI's app came back after the package installed, and Valve Oil's installer never appeared.** The installer can take several minutes to appear while the touchscreen app restarts and Klipper gets ready. If it never does, the drive has a log of why in `valve-oil/logs`, and the printer has one in `~/printer_data/logs`.
 
-**The touchscreen says QIDI's update files are missing.** QIDI's Offline Update empties `/home/qidi/update` before it runs any package, and the drive had no copy of QIDI's files for this printer's firmware. Nothing else was changed. Extract QIDI's firmware files for your printer and version into `/home/qidi/update`, or run the Offline Update with QIDI's own package.
+**The touchscreen says QIDI's update files are missing.** QIDI's Offline Update empties `/home/qidi/update` before it runs any package, and neither the drive, the copy Valve Oil keeps, nor this project's mirror had QIDI's files for this printer's firmware. Nothing else was changed. See [QIDI's update folder is empty](#qidis-update-folder-is-empty).
 
 **Install stopped.** The screen names the step that didn't finish, why, and what state the printer was left in. The log is on the drive as `valve-oil-install.log`. **Try again** runs the install again, and **Quit** gives the touchscreen back to QIDI's app.
 
@@ -48,10 +54,12 @@ The installer, the printer warning, and the **Valve Oil** section in Fluidd and 
 | Reason | What to do |
 |---|---|
 | `a print is running or paused`, `a heater is set to a temperature`, or `Klipper didn't report whether the printer is idle` | Wait until the printer is idle, with every heater off, and Klipper is ready. |
-| `The firmware update needs <N> MiB free in /home/qidi.` or `there isn't enough free space on the printer` | The update already removed old logs and QIDI's leftover download. Free up more space in `/home/qidi`, such as large G-code files, timelapse videos, or old `vo-macros-before-…zip` backups in `~/printer_data/`. `df -h /home/qidi` shows the free space. On the Max 4 the update needs about 2.1 GB. |
+| `The firmware update needs <N> MiB free in /home/qidi.` or `there isn't enough free space on the printer` | The update already removed old logs and QIDI's leftover download. Free up more space in `/home/qidi`, such as large G-code files, timelapse videos, or old `vo-before-…zip` backups in `~/printer_data/`. `df -h /home/qidi` shows the free space. On the Max 4 the update needs about 2.1 GB. |
 | `The firmware package could not be downloaded from this project's mirror` or `the firmware download couldn't be reached` | Check that the printer is online and can reach `github.com`. A partial download resumes next time. |
 | `The downloaded firmware package does not match its pinned size and SHA-256.` | Try again. The bad download is deleted. If it keeps happening, [report it](#reporting-a-problem). |
-| `the update needs sudo with QIDI's default password, as automatic updates do` | The `qidi` password isn't QIDI's default, `qiditech`. Set it back with `passwd` while you update, or keep the firmware you have. |
+| `sudo needs the qidi password, which isn't QIDI's default; run ./install.sh over SSH and enter it` | An install that couldn't ask for the [`qidi` password](install.md#the-qidi-password), such as `./install.sh --yes`, started the update. Run `./install.sh` over SSH and enter the password when asked, or run it with `sudo`. |
+| `sudo needs the mks account's password, which isn't QIDI's default; run ./install.sh over SSH and enter it` | On the Q2, an install run over SSH as `qidi` reaches root through QIDI's `mks` account, and one that couldn't ask for its [password](install.md#the-qidi-password), such as `./install.sh --yes`, started the update. Run `./install.sh` over SSH and enter the `mks` password when asked. |
+| `sudo authentication failed: neither the printer's user nor the mks account may run sudo` or `sudo authentication failed: the printer's user may not run sudo, and the mks account's login shell, <shell>, can't run Valve Oil's commands` | Valve Oil has no way to reach root on this printer: QIDI's `sudo` refuses `qidi`, and `mks` can't be used instead. No password fixes it. [Report it](#reporting-a-problem) with the [printer details](#printer-details). |
 | `a board's bootloader or firmware isn't supported yet`, or `the THR firmware can't be updated for QIDI firmware … by this release` | Report the board with the link in its printer warning. |
 | What to run first, such as `a mainboard firmware write wasn't verified; run ./mainboard-firmware.sh rescue first`, or `an earlier installer or firmware operation needs recovery first; run the Valve Oil installer to see what is needed` | Finish that first. See the board's [rescue](#a-board-flash-couldnt-be-verified), or [Restore a backup](#restore-a-backup). |
 | `the printer's firmware is now …` | The QIDI firmware changed between the check and the start. Run the installer again. |
@@ -106,7 +114,7 @@ QIDI's touchscreen shows `Update failed. Please ensure the MCU is properly conne
 Klipper shows this, and the touchscreen shows it under `QDC_100_005_000_001`, when `~/printer_data/config/printer.cfg` is empty. A factory reset isn't needed. Over SSH, put back `printer.cfg` from the newest backup of a Valve Oil install or update, and run the installer again, which puts back its own changes to the file:
 
 ```bash
-cd ~/printer_data && ls -t vo-macros-before-*.zip | head -1
+cd ~/printer_data && ls -t vo-before-install-*.zip | head -1
 unzip -p <that backup>.zip config/printer.cfg > config/printer.cfg
 cd ~/valve-oil && ./install.sh
 ```
@@ -115,7 +123,7 @@ Then press **Restart Firmware** on the touchscreen, or run `FIRMWARE_RESTART` fr
 
 ## The toolhead is stuck in the filament cutter
 
-If a cut stopped with the toolhead pressed against the cutter, homing Y can catch on it. Turn the motors off with `M84`, or turn the printer off, slide the toolhead away from the cutter by hand, then home. On the Max 4 and Plus 5 the cutter is at the front left, so slide the toolhead right. On the Smart 5 it's at the front right, so slide it left.
+If a cut stopped with the toolhead pressed against the cutter, homing Y can catch on it. Turn the motors off with `M84`, or turn the printer off, slide the toolhead away from the cutter by hand, then home. On the Max 4, Plus 5, and Q2 the cutter is at the front left, so slide the toolhead right. On the Smart 5 it's at the front right, so slide it left.
 
 ## A filament change without a QIDI Box doesn't stop for a new spool
 
@@ -127,7 +135,7 @@ QIDI's `makerbase-webcam.service` can write an empty `device:` line into `~/prin
 
 ## Restore a backup
 
-Every install and uninstall saves a backup `.zip` of your configuration under `/home/qidi/printer_data/`, named `vo-macros-before-optimize-...zip` or `vo-macros-before-uninstall-...zip`.
+Every install and uninstall saves a backup `.zip` of your configuration under `/home/qidi/printer_data/`, named `vo-before-install-...zip` or `vo-before-uninstall-...zip`. Links in the config folder are saved as links, without the files they point to, and a restore makes the same links again.
 
 Restore interactively over SSH:
 
@@ -142,6 +150,8 @@ cd ~/valve-oil && ./restore.sh --backup /home/qidi/printer_data/<backup-name>.zi
 ```
 
 Restore refuses while a print is running or paused, or a heater is on. It stops Klipper, puts the backup's files back, and starts Klipper again. It uses `sudo` with QIDI's default password, `qiditech`, and asks for yours if it has been changed.
+
+A backup made by an update holds the configuration of the release before it. Restore can't put that release's Klipper and programs back, so after restoring such a backup it installs the release the printer has over it, as an update would. Klipper then starts, with your settings from the backup.
 
 If restore completed and the recovery sentinel is still present, clear it with:
 
@@ -174,6 +184,12 @@ The `reset-reason mcu_boxN` lines give the most serious reset each Box has had s
 - `Software`: Klipper restarted the Box with `FIRMWARE_RESTART`, and nothing more serious happened.
 - `IndependentWatchdog`: the Box's firmware stopped responding and its watchdog restarted it at least once.
 
+## The printer running low on memory
+
+The printers have 486 MB of memory. When something takes most of it, the system pushes everything else out to make room, and Klipper can stop for a few seconds. A print can then lose steps and shift its layers. Add-ons are the usual cause, since they run alongside Klipper and Moonraker.
+
+Valve Oil keeps `printer_data/logs/vo_memory.log` for this. It's in Fluidd's log list and the [support bundle](#reporting-a-problem). When the printer's available memory drops below 64 MB, or falls 60 MB within 5 seconds on its way there, the log records the time, memory and swap, and the processes holding the most memory and those that grew the most, with how much each grew. It also adds up the processes of each name, since a program can start many of them, as SSH does for each connection. A line follows once memory has recovered, with how low it went and for how long. Look for the process, or the name, that grew by a hundred megabytes or more in seconds. The biggest process isn't always the cause, since others' memory goes to swap to make room. If it's an add-on, update it or remove it. A burst of SSH connections comes from something on your network logging in over and over. Either way, [report it](#reporting-a-problem) with the support bundle if it keeps happening.
+
 ## Diagnostics
 
 **Diagnostics**, on the Diagnostics tab of Valve Oil UI's [System](valve-oil-ui.md#diagnostics) screen, checks the printer's `klippy.log` for faults Valve Oil knows, and says what each one means and what to do. Pick how far back to look: since Klipper last started, the last 24 hours, or the whole log. **Download report** saves what it found, to attach to an issue. **Download support bundle** downloads the [support bundle](#reporting-a-problem), which includes the last report.
@@ -195,7 +211,7 @@ A filament change ran inside a part you'd cancelled, and its moves were dropped,
 
 The Box's slot motor timing got out of step with Klipper's, so an unload pulled that slot back late or in bursts and the toolhead sensor never cleared. Diagnostics names the slot and how far off it was. It also shows **A slot's step clock was reset during a Box feed** when a load or unload homed another slot while the Box was feeding.
 
-The current release lines the timing back up before each unload, so this needs nothing from you. If Diagnostics says it needs attention, update Valve Oil. Until then, restarting Klipper clears it until the next print start.
+The current release lines the timing back up before each unload, so this needs nothing from you. If Diagnostics says it needs attention, update Valve Oil. Until then, restarting Klipper clears it until the next print start. On the Q2, which has no QIDI Box auto-feed, nothing lines the timing up before an unload.
 
 ### The Box switched off a slot motor Klipper had on
 
@@ -218,6 +234,18 @@ Two parts of QIDI's code asked the toolhead's load cell for a reading at the sam
 A board, usually the toolhead board (THR), stopped taking Klipper's commands for several seconds while it went on sending its reports. On the THR the nozzle cools, and Klipper shuts down with an error that names something else, such as `Heater extruder not heating at expected rate`, `Probing failed due to printer shutdown`, or `MCU 'THR' shutdown: Missed scheduling of next digital out event`. The console says so, for example `THR took no commands from Klipper for about 42 s`.
 
 Turn the printer off and reseat the board's cable at both ends. If it keeps happening, [report it](#reporting-a-problem) with the support bundle and say where the toolhead was each time.
+
+### A board's connection keeps losing Klipper's commands
+
+Klipper had to send a board, usually the toolhead board (THR), its commands again and again because the board didn't get them. A healthy board needs no resends. The console says so, for example `Klipper had to resend commands to THR 9 times in the last 10 minutes`, and repeats it at most once an hour. A printer warning, such as `The connection to THR keeps losing Klipper's commands.`, stays until the board has gone an hour without a resend or Klipper restarts. Each loss delays the board's commands, heater changes included. A longer one [stops the board taking commands](#a-board-stopped-taking-klippers-commands) and can end a print.
+
+Turn the printer off and reseat the board's cable at both ends, and check the cable for damage where it bends. If it keeps happening, replace the cable or contact QIDI support.
+
+### A closed-loop motor driver isn't answering
+
+On the Max 4, the X or Y closed-loop motor driver went more than 30 seconds without answering Klipper as ready. The console and the printer warnings say which, for example `The Y closed-loop motor driver has been silent or not ready for over 30 seconds`, and the warning stays until the driver answers. Each Klipper start takes a few seconds before the drivers answer, and that isn't counted.
+
+Check that motor's cable, then turn the printer off and on. If it comes back, or it started after a QIDI firmware update, see [The closed-loop motor driver update failed](#the-closed-loop-motor-driver-update-failed), and [report it](#reporting-a-problem) with the support bundle.
 
 ### Box unload stopped with filament at the toolhead
 
@@ -245,7 +273,7 @@ Open a [GitHub issue](https://github.com/thelegendtubaguy/valve-oil/issues/new/c
 
 The quickest way is **Open an issue** under **Report a problem**, in the **Valve Oil** section of Fluidd's Settings or on Valve Oil UI's [Updates](valve-oil-ui.md#updates) screen. It downloads a support bundle, `valve-oil-support-<printer>-<time>.zip`, then opens the bug report form with the printer details filled in. Drag the zip into the form's **Logs and files**. **Download support bundle** on Valve Oil UI's [Diagnostics](valve-oil-ui.md#diagnostics) tab downloads the same bundle on its own.
 
-The bundle holds the printer's logs, the output of the last update, add-on change, and QIDI firmware update, the last [Diagnostics](#diagnostics) report, and the printer details. Logs can show the printer's network addresses, so look through it before you attach it. It doesn't include what the installer printed over SSH, so paste that in yourself.
+The bundle holds the printer's logs, the kernel's messages about USB devices and drives, which show a USB drive, Box, or board dropping off the printer's USB, the output of the last update, add-on change, and QIDI firmware update, the newest install and uninstall logs, the USB installer's hand-off log, the [memory log](#the-printer-running-low-on-memory) with a list of what holds the printer's memory as the bundle is made, the last [Diagnostics](#diagnostics) report with when it ran and on which release, and the printer details. Logs can show the printer's network addresses, so look through it before you attach it. It doesn't include what the installer printed over SSH, so paste that in yourself.
 
 For a board Valve Oil doesn't support yet, use the link in the installer's output or in the board's printer warning instead. It opens the support form with the board's report filled in.
 
@@ -260,11 +288,17 @@ def run(*cmd):
     try: return subprocess.run(cmd, capture_output=True, text=True, timeout=10).stdout.strip()
     except Exception as exc: return f"unavailable ({exc.__class__.__name__})"
 home = os.path.expanduser("~")
-state = os.path.join(home, "printer_data/config/vo_state.yaml")
+config = os.path.join(home, "printer_data/config")
 try:
-    text = open(state).read()
-    print("Valve Oil:", re.search(r"^  version: *'?([0-9.]+)", text, re.M).group(1),
-          "installed", re.search(r"^installed_at: *'?([^'\n]+)", text, re.M).group(1))
+    text = open(os.path.join(config, "vo_state.yaml")).read()
+    try:
+        state = json.loads(text)
+        if "package" not in state:
+            state = json.load(open(os.path.join(config, "vo_state.json")))
+        print("Valve Oil:", state["package"]["version"], "installed", state["installed_at"])
+    except ValueError:
+        print("Valve Oil:", re.search(r"^  version: *'?([0-9.]+)", text, re.M).group(1),
+              "installed", re.search(r"^installed_at: *'?([^'\n]+)", text, re.M).group(1))
 except Exception:
     print("Valve Oil: not installed")
 try:
@@ -278,7 +312,10 @@ except OSError:
     print("USB Boxes in box.cfg: no box.cfg")
 print("Kernel:", run("uname", "-rv"))
 print("Auto-updates:", "on" if os.path.isfile(os.path.join(home, "printer_data/.vo_auto_update_enrolled")) else "off")
-print("zram:", "on" if "zram" in open("/proc/swaps").read() else "off")
+try:
+    print("zram:", "on" if "zram" in open("/proc/swaps").read() else "off")
+except OSError:
+    print("zram: unknown")
 print("AI detection:", run("systemctl", "is-active", "algo_app.service") or "unknown")
 print("THR fix backups:", "yes" if os.path.isdir(os.path.join(home, "printer_data/.vo_thr_firmware_backups")) else "no")
 try:
@@ -302,5 +339,6 @@ It prints the installed Valve Oil version, QIDI's firmware versions for every bo
 - **Automatic update output:** `journalctl -u vo-auto-update.service --since "2 days ago"`.
 - **QIDI firmware update output:** `~/.cache/valve-oil/firmware-update/update.log` and `qidi-package.log` beside it, and `journalctl -u vo-firmware-update.service --since "2 days ago"`.
 - **Update now output:** `~/.cache/valve-oil/status/job.log`, the log **Show log** shows in Fluidd and Valve Oil UI.
+- **Check now output:** `~/.cache/valve-oil/status/check.log`, from the last **Check now** on Valve Oil UI's Updates screen.
 - **`moonraker.log`:** `~/printer_data/logs/moonraker.log`, for Fluidd or file upload problems.
 - **The sliced file**, for print problems: attach the `.gcode` or `.gcode.3mf`, zipped.

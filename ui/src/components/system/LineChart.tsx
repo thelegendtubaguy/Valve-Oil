@@ -85,13 +85,18 @@ export function LineChart({
   const x = (t: number) => left + ((t - tStart) / spanMs) * plotW
   const y = (v: number) => top + plotH - ((Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo)) * plotH
 
+  const base = top + plotH
   const paths = series.map((s) => {
     let d = ''
     let area = ''
-    let run: string[] = []
+    // The run of points since the last gap: its path, its first and last x, and how many points.
+    let run = ''
+    let firstX = ''
+    let lastX = ''
+    let count = 0
     const flush = () => {
-      if (run.length > 1 && s.fill) area += `M${run[0].split(',')[0]},${top + plotH}L${run.join('L')}L${run[run.length - 1].split(',')[0]},${top + plotH}Z`
-      run = []
+      if (count > 1 && s.fill) area += `M${firstX},${base}L${run}L${lastX},${base}Z`
+      count = 0
     }
     for (let i = 0; i < times.length; i++) {
       const v = s.values[i]
@@ -99,9 +104,18 @@ export function LineChart({
         flush()
         continue
       }
-      const p = `${x(times[i]).toFixed(1)},${y(v).toFixed(1)}`
-      d += run.length ? `L${p}` : `M${p}`
-      run.push(p)
+      const px = x(times[i]).toFixed(1)
+      const p = `${px},${y(v).toFixed(1)}`
+      if (count) {
+        d += `L${p}`
+        run += `L${p}`
+      } else {
+        d += `M${p}`
+        run = p
+        firstX = px
+      }
+      lastX = px
+      count++
     }
     flush()
     return { s, d, area }
@@ -141,7 +155,7 @@ export function LineChart({
           {axis &&
             xTicks.map((t) => (
               <text key={t} x={x(t)} y={height - 4} textAnchor="middle" fontSize={10.5} fill="var(--ink-3)" className="num">
-                {new Date(t).toLocaleTimeString(locale(), { hour: 'numeric', minute: '2-digit' })}
+                {hourMinute().format(t)}
               </text>
             ))}
           {paths.map(({ s, area }) => area && <path key={`a${s.key}`} d={area} fill={s.color} fillOpacity={s.fill} stroke="none" />)}
@@ -177,6 +191,14 @@ export function LineChart({
       )}
     </div>
   )
+}
+
+let clock: { locale: string; format: Intl.DateTimeFormat } | null = null
+/** The axis labels' time format, made once per language rather than for every label. */
+function hourMinute() {
+  const l = locale()
+  if (clock?.locale !== l) clock = { locale: l, format: new Intl.DateTimeFormat(l, { hour: 'numeric', minute: '2-digit' }) }
+  return clock.format
 }
 
 function nearest(times: number[], t: number) {

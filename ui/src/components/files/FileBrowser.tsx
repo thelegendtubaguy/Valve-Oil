@@ -46,7 +46,6 @@ import { Cell } from './cells'
 import { filesFromDrop, filesWithPath, hasFiles } from './drop'
 import {
   alwaysHidden,
-  baseName,
   canPreview,
   columnsFor,
   copyName,
@@ -63,6 +62,7 @@ import {
   mergeColumns,
   parentOf,
   rootProps,
+  searchEntries,
   sortEntries,
   type Column,
   type ConfiguredHeader,
@@ -89,6 +89,7 @@ import {
   useRootFiles,
   writeText,
   zipName,
+  type FileMeta,
   type HistoryJob,
 } from '../../state/files'
 import { client, runGcode, usePrinter } from '../../state/printer'
@@ -96,6 +97,8 @@ import { FLUIDD, VALVE_OIL_UI, useDbItem } from '../../state/database'
 import { useJobActive } from '../../state/job'
 import { displayName, fmtDuration } from '../../lib/format'
 import { fmtDate, fmtSize } from './cells'
+import { useSeen } from './seen'
+import { useMedia } from '../../lib/browser'
 import { gcode } from '../control/gcode'
 import { t, type MessageKey } from '../../i18n'
 
@@ -159,18 +162,16 @@ export function FileBrowser({ root, path: given, dirHref, editHref, previewHref,
   const all = useRootFiles(root, !!q)
   const listed = useMemo(() => [...(dir?.dirs ?? []), ...(dir?.files ?? [])], [dir])
 
+  // Every match, sorted; the list draws them a page at a time as it's scrolled.
   const entries = useMemo(() => {
-    let list: FsEntry[]
-    if (q) {
-      list = (all ?? [])
-        .filter((f) => f.path.toLowerCase().includes(q) && !f.path.split('/').some((seg) => seg === '.thumbs' || seg === '.git'))
-        .slice(0, 300)
-        .map((f) => ({ kind: 'file', name: baseName(f.path), path: f.path, modified: f.modified, size: f.size, permissions: f.permissions ?? 'rw' }))
-    } else list = listed
-    list = list.filter((e) => !alwaysHidden(e) && !isFiltered(e, filters))
+    const list = (q ? searchEntries(all ?? [], q) : listed).filter((e) => !alwaysHidden(e) && !isFiltered(e, filters))
     return sortEntries(list, sortBy, sortDesc, jobOf)
   }, [q, all, listed, filters, sortBy, sortDesc, jobOf])
   const names = useMemo(() => new Set(listed.map((e) => e.name)), [listed])
+  const [shownCount, setShownCount] = useState(PAGE_ROWS)
+  useEffect(() => setShownCount(PAGE_ROWS), [root, path, q])
+  const shown = entries.length > shownCount ? entries.slice(0, shownCount) : entries
+  const wide = useMedia('(min-width: 768px)')
 
   // ---- selection ----
   const [selected, setSelected] = useState<Set<string>>(new Set())
@@ -518,67 +519,48 @@ export function FileBrowser({ root, path: given, dirHref, editHref, previewHref,
 
   // ---- body ----
   const empty = !loading && entries.length === 0
-  const listBody = (
-    <>
-      <div className="hidden overflow-x-auto md:block">
-        <table className="table">
-          <thead>
-            <tr>
-              <th className="w-8 pr-0!">
-                <input type="checkbox" className="h-4 w-4 accent-[var(--accent)]" aria-label={t('files.browser.select_all')} checked={entries.length > 0 && picked.length === entries.length} onChange={(e) => setSelected(new Set(e.target.checked ? entries.map((x) => x.path) : []))} />
-              </th>
-              {[{ value: 'name', label: t('files.browser.name') }, ...shownColumns].map((c: Pick<Column, 'value' | 'label' | 'numeric'>) => (
-                <SortHead key={c.value} value={c.value} label={c.label} numeric={c.numeric} sortBy={sortBy} desc={sortDesc} onSort={(by, desc) => (setSortBy(by), setSortDesc(desc))} />
-              ))}
-              <th className="sticky right-0 w-10 bg-surface" />
-            </tr>
-          </thead>
-          <tbody>
-            {entries.map((e) => (
-              <tr
-                key={e.path}
-                {...dragRow(e)}
-                {...(e.kind === 'dir' ? dropOn(e.path) : {})}
-                className={`cursor-pointer ${selected.has(e.path) ? '[&>td]:bg-accent-tint!' : ''} ${dropDir === e.path ? '[&>td]:bg-accent-tint!' : ''}`}
-                onClick={(ev) => (ev.shiftKey || ev.metaKey || ev.ctrlKey ? select(e, !selected.has(e.path), ev.shiftKey) : open(e, ev.clientX, ev.clientY))}
-                onContextMenu={onMenu(e)}
-              >
-                <td className="pr-0!" onClick={(ev) => ev.stopPropagation()}>
-                  <input type="checkbox" className="h-4 w-4 accent-[var(--accent)]" aria-label={t('files.browser.select', { name: e.name })} checked={selected.has(e.path)} onChange={(ev) => select(e, ev.target.checked, (ev.nativeEvent as MouseEvent).shiftKey)} />
-                </td>
-                <td className="max-w-[420px] min-w-[200px]">
-                  <NameCell root={root} entry={e} searching={!!q} />
-                </td>
-                {shownColumns.map((c) => (
-                  <td key={c.value} className={`whitespace-nowrap ${c.numeric ? 'num' : ''} text-ink-2`}>
-                    <MetaCell root={root} entry={e} column={c.value} job={jobOf(e)} />
-                  </td>
-                ))}
-                <td className="sticky right-0 bg-surface" onClick={(ev) => ev.stopPropagation()}>
-                  {more(e, 'iconbtn h-7 w-7')}
-                </td>
-              </tr>
+  const rowHandlers = (e: FsEntry) => ({
+    selected: selected.has(e.path),
+    dropTarget: dropDir === e.path,
+    job: jobOf(e),
+    rowProps: { ...dragRow(e), ...(e.kind === 'dir' ? dropOn(e.path) : {}), onContextMenu: onMenu(e) },
+    onOpen: (x: number, y: number) => open(e, x, y),
+    onSelect: (on: boolean, shift: boolean) => select(e, on, shift),
+    more: (className: string) => more(e, className),
+  })
+  // One layout at a time, the table on wider screens and the list on phones.
+  const listBody = wide ? (
+    <div className="overflow-x-auto">
+      <table className="table">
+        <thead>
+          <tr>
+            <th className="w-8 pr-0!">
+              <input type="checkbox" className="h-4 w-4 accent-[var(--accent)]" aria-label={t('files.browser.select_all')} checked={entries.length > 0 && picked.length === entries.length} onChange={(e) => setSelected(new Set(e.target.checked ? entries.map((x) => x.path) : []))} />
+            </th>
+            {[{ value: 'name', label: t('files.browser.name') }, ...shownColumns].map((c: Pick<Column, 'value' | 'label' | 'numeric'>) => (
+              <SortHead key={c.value} value={c.value} label={c.label} numeric={c.numeric} sortBy={sortBy} desc={sortDesc} onSort={(by, desc) => (setSortBy(by), setSortDesc(desc))} />
             ))}
-          </tbody>
-        </table>
-      </div>
-      <div className="grid gap-0.5 md:hidden">
-        {entries.map((e) => (
-          <div key={e.path} className={`flex items-center gap-2 rounded-lg px-1 ${selected.has(e.path) ? 'bg-accent-tint' : ''}`} onContextMenu={onMenu(e)}>
-            <input type="checkbox" className="h-4 w-4 flex-none accent-[var(--accent)]" aria-label={t('files.browser.select', { name: e.name })} checked={selected.has(e.path)} onChange={(ev) => select(e, ev.target.checked, false)} />
-            <button className="flex min-w-0 flex-1 items-center gap-2.5 border-0 bg-transparent py-2 text-left text-inherit" onClick={(ev) => open(e, ev.clientX, ev.clientY)}>
-              <NameCell root={root} entry={e} searching={!!q} sub={<SubLine root={root} entry={e} job={jobOf(e)} />} />
-            </button>
-            {more(e, 'iconbtn flex-none')}
-          </div>
-        ))}
-      </div>
-    </>
+            <th className="sticky right-0 w-10 bg-surface" />
+          </tr>
+        </thead>
+        <tbody>
+          {shown.map((e) => (
+            <TableRow key={e.path} root={root} entry={e} searching={!!q} columns={shownColumns} {...rowHandlers(e)} />
+          ))}
+        </tbody>
+      </table>
+    </div>
+  ) : (
+    <div className="grid gap-0.5">
+      {shown.map((e) => (
+        <PhoneRow key={e.path} root={root} entry={e} searching={!!q} {...rowHandlers(e)} />
+      ))}
+    </div>
   )
 
   // Folders sit in a compact strip above the cards, so a folder doesn't take a whole card's space.
-  const gridDirs = entries.filter((e) => e.kind === 'dir')
-  const gridFiles = entries.filter((e) => e.kind === 'file')
+  const gridDirs = shown.filter((e) => e.kind === 'dir')
+  const gridFiles = shown.filter((e) => e.kind === 'file')
   const check = (e: FsEntry) => (
     <input type="checkbox" className="h-4 w-4 flex-none accent-[var(--accent)]" checked={selected.has(e.path)} onChange={(ev) => select(e, ev.target.checked, (ev.nativeEvent as MouseEvent).shiftKey)} onClick={(ev) => ev.stopPropagation()} aria-label={t('files.browser.select', { name: e.name })} />
   )
@@ -658,6 +640,7 @@ export function FileBrowser({ root, path: given, dirHref, editHref, previewHref,
         </div>
         {toolbar}
         {error ? <Empty>{root === 'gcodes' || !dir ? t('files.browser.open_failed', { error }) : error}</Empty> : empty ? <Empty>{q ? t('files.browser.no_results') : gcodes && !path ? t('files.browser.empty_gcodes') : t('files.browser.empty')}</Empty> : view === 'grid' ? gridBody : listBody}
+        {!error && shown.length < entries.length && <MoreRows key={shownCount} onSeen={() => setShownCount((n) => n + PAGE_ROWS)} />}
         {disk && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-3 text-[12px] text-ink-3">
             <span className={low ? 'font-semibold text-warn' : ''}>{t(low ? 'files.browser.disk_low' : 'files.browser.disk', { free: fmtSize(disk.free), total: fmtSize(disk.total) })}</span>
@@ -717,10 +700,81 @@ function SortHead({ value, label, numeric, sortBy, desc, onSort }: { value: stri
   )
 }
 
-/** G-code metadata for a row, from the folder listing or, for search results, fetched when shown. */
-function useEntryMeta(root: string, e: FsEntry) {
-  const fetched = useFileMeta(root === 'gcodes' && e.kind === 'file' && !e.meta && isPrintable(e.name) ? e.path : null)
+/** G-code metadata for a row, from the folder listing or, for search results, fetched once the row is on screen. */
+function useEntryMeta(root: string, e: FsEntry, visible: boolean) {
+  const fetched = useFileMeta(visible && root === 'gcodes' && e.kind === 'file' && !e.meta && isPrintable(e.name) ? e.path : null)
   return e.meta ?? fetched ?? undefined
+}
+
+// Rows drawn at first, and added each time the end of the list scrolls into view.
+const PAGE_ROWS = 200
+
+/** Shows the next page of rows when it scrolls into view. */
+function MoreRows({ onSeen }: { onSeen: () => void }) {
+  const [ref, seen] = useSeen<HTMLDivElement>()
+  const latest = useRef(onSeen)
+  latest.current = onSeen
+  useEffect(() => {
+    if (seen) latest.current()
+  }, [seen])
+  return <div ref={ref} className="h-8" aria-hidden />
+}
+
+type RowProps = {
+  root: string
+  entry: FsEntry
+  searching: boolean
+  selected: boolean
+  dropTarget: boolean
+  job?: HistoryJob
+  rowProps: Record<string, unknown>
+  onOpen: (x: number, y: number) => void
+  onSelect: (on: boolean, shift: boolean) => void
+  more: (className: string) => ReactNode
+}
+
+function TableRow({ root, entry: e, searching, selected, dropTarget, job, rowProps, onOpen, onSelect, more, columns }: RowProps & { columns: Column[] }) {
+  const [ref, visible] = useSeen<HTMLTableRowElement>()
+  const meta = useEntryMeta(root, e, visible)
+  const withMeta = meta && !e.meta ? { ...e, meta } : e
+  return (
+    <tr
+      ref={ref}
+      {...rowProps}
+      className={`cursor-pointer ${selected ? '[&>td]:bg-accent-tint!' : ''} ${dropTarget ? '[&>td]:bg-accent-tint!' : ''}`}
+      onClick={(ev) => (ev.shiftKey || ev.metaKey || ev.ctrlKey ? onSelect(!selected, ev.shiftKey) : onOpen(ev.clientX, ev.clientY))}
+    >
+      <td className="pr-0!" onClick={(ev) => ev.stopPropagation()}>
+        <input type="checkbox" className="h-4 w-4 accent-[var(--accent)]" aria-label={t('files.browser.select', { name: e.name })} checked={selected} onChange={(ev) => onSelect(ev.target.checked, (ev.nativeEvent as MouseEvent).shiftKey)} />
+      </td>
+      <td className="max-w-[420px] min-w-[200px]">
+        <NameCell root={root} entry={e} meta={meta} searching={searching} />
+      </td>
+      {columns.map((c) => (
+        <td key={c.value} className={`whitespace-nowrap ${c.numeric ? 'num' : ''} text-ink-2`}>
+          <Cell entry={withMeta} column={c.value} job={job} />
+        </td>
+      ))}
+      <td className="sticky right-0 bg-surface" onClick={(ev) => ev.stopPropagation()}>
+        {more('iconbtn h-7 w-7')}
+      </td>
+    </tr>
+  )
+}
+
+function PhoneRow({ root, entry: e, searching, selected, job, rowProps, onOpen, onSelect, more }: RowProps) {
+  const [ref, visible] = useSeen<HTMLDivElement>()
+  const meta = useEntryMeta(root, e, visible)
+  const { onContextMenu } = rowProps as { onContextMenu: (ev: ReactMouseEvent) => void }
+  return (
+    <div ref={ref} className={`flex items-center gap-2 rounded-lg px-1 ${selected ? 'bg-accent-tint' : ''}`} onContextMenu={onContextMenu}>
+      <input type="checkbox" className="h-4 w-4 flex-none accent-[var(--accent)]" aria-label={t('files.browser.select', { name: e.name })} checked={selected} onChange={(ev) => onSelect(ev.target.checked, false)} />
+      <button className="flex min-w-0 flex-1 items-center gap-2.5 border-0 bg-transparent py-2 text-left text-inherit" onClick={(ev) => onOpen(ev.clientX, ev.clientY)}>
+        <NameCell root={root} entry={e} meta={meta} searching={searching} sub={<SubLine entry={e} meta={meta} job={job} />} />
+      </button>
+      {more('iconbtn flex-none')}
+    </div>
+  )
 }
 
 function EntryIcon({ entry, size = 18 }: { entry: FsEntry; size?: number }) {
@@ -731,8 +785,7 @@ function EntryIcon({ entry, size = 18 }: { entry: FsEntry; size?: number }) {
   return <File size={size} className="text-ink-3" />
 }
 
-function NameCell({ root, entry, searching, sub }: { root: string; entry: FsEntry; searching: boolean; sub?: ReactNode }) {
-  const meta = useEntryMeta(root, entry)
+function NameCell({ root, entry, meta, searching, sub }: { root: string; entry: FsEntry; meta: FileMeta | undefined; searching: boolean; sub?: ReactNode }) {
   const thumb = root === 'gcodes' && entry.kind === 'file' ? thumbnailUrl(entry.path, meta, 32) : null
   const locked = isLocked(root, entry.path) || entry.permissions === 'r'
   return (
@@ -752,13 +805,7 @@ function NameCell({ root, entry, searching, sub }: { root: string; entry: FsEntr
   )
 }
 
-function MetaCell({ root, entry, column, job }: { root: string; entry: FsEntry; column: string; job?: HistoryJob }) {
-  const meta = useEntryMeta(root, entry)
-  return <Cell entry={meta && !entry.meta ? { ...entry, meta } : entry} column={column} job={job} />
-}
-
-function SubLine({ root, entry, job }: { root: string; entry: FsEntry; job?: HistoryJob }) {
-  const meta = useEntryMeta(root, entry)
+function SubLine({ entry, meta, job }: { entry: FsEntry; meta: FileMeta | undefined; job?: HistoryJob }) {
   if (entry.kind === 'dir') return <span className="block text-[12px] text-ink-3">{t('files.browser.folder')}</span>
   const parts: ReactNode[] = []
   if (meta?.estimated_time != null) parts.push(fmtDuration(Number(meta.estimated_time)))

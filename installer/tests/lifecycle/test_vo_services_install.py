@@ -1,0 +1,777 @@
+"""Install, update, rollback, and uninstall manage vo-services, the program Valve Oil's moved services run from, and the
+units and Python files of the services it replaces (openspec/specs/host-optimizations, "The services' program is
+installed and removed with the package"). Each moved service gets the same tests: vo-qidi-block, a root Type=notify
+service, vo-remote-screen, a sandboxed one that ran from Moonraker's virtualenv, vo-qidi-agent, which ran from five
+Python files, and vo-addons and vo-status, whose jobs outlive them. vo-ssh-console, new with the program, starts from
+its socket."""
+from __future__ import annotations
+
+import dataclasses
+import io
+import json
+import types
+import unittest
+from pathlib import Path
+from subprocess import CompletedProcess
+from unittest import mock
+
+from installer.runtime import (
+    addons_service,
+    box_config,
+    install_flow,
+    qidi_agent,
+    remote_screen,
+    screen_switch,
+    ssh_console,
+    status_service,
+    system_optimizations,
+    touchscreen,
+    update_screen,
+    vo_screen_service,
+    vo_services,
+)
+from installer.runtime.cli import resolve_runtime_paths
+from installer.runtime.manifest import load_manifest
+from installer.runtime.reporter import PlainReporter
+from installer.runtime.system_optimizations import (
+    SYSTEM_ROOT_ENV,
+    GUARDED_FILE_PATCHES,
+    SystemOptimizationApplyError,
+    apply_system_optimizations,
+)
+from installer.tests.helpers import (
+    REPO_ROOT,
+    build_env,
+    copy_base_runtime,
+    fake_host_run,
+    fake_system_root,
+    moonraker_urlopen,
+)
+
+PROGRAM = vo_services.PROGRAM_FILE
+EARLIER_BUILD = b"\x7fELF" + b"\0" * 60 + vo_services.MARKER + b"\0an earlier build\0"
+
+
+@dataclasses.dataclass(frozen=True)
+class Python:
+    """One of the Python files a service ran from before it moved, and what a release before the move put there."""
+    file: str
+    operation: str
+    label: str
+    earlier: str
+
+
+@dataclasses.dataclass(frozen=True)
+class Moved:
+    """A service that moved into vo-services: its old Python files, the one its unit ran first, its unit, and what a
+    release before the move installed."""
+    pythons: tuple[Python, ...]
+    unit: str
+    unit_file: str
+    unit_operation: str
+    unit_content: str
+    subcommand: str
+    # The install order of the service's operations after the program's.
+    operations: tuple[str, ...]
+    earlier_exec_start: str
+
+    @property
+    def python(self) -> Python:
+        return self.pythons[0]
+
+    @property
+    def earlier_unit(self) -> str:
+        return self.unit_content.replace(f"ConditionPathExists={PROGRAM}", f"ConditionPathExists={self.python.file}").replace(
+            f"ExecStart={PROGRAM} {self.subcommand}", f"ExecStart={self.earlier_exec_start}")
+
+
+def agent_python(payload) -> Python:
+    return Python(file=payload.file, operation=payload.operation, label=qidi_agent.LABELS[payload.operation],
+                  earlier=payload.marker + f"\"\"\"{payload.name} as a release before the move had it.\"\"\"\n")
+
+
+QIDI_BLOCK = Moved(
+    pythons=(agent_python(qidi_agent.BLOCK_PYTHON),), unit=qidi_agent.BLOCK_UNIT,
+    unit_file=qidi_agent.BLOCK_UNIT_FILE, unit_operation=qidi_agent.BLOCK_UNIT_OPERATION,
+    unit_content=qidi_agent.BLOCK_UNIT_CONTENT, subcommand="qidi-block",
+    operations=(qidi_agent.BLOCK_PYTHON.operation, qidi_agent.BLOCK_UNIT_OPERATION),
+    earlier_exec_start=f"/usr/bin/python3 -I -S {qidi_agent.BLOCK_PYTHON.file}",
+)
+REMOTE_SCREEN = Moved(
+    pythons=(Python(file=remote_screen.SERVER_FILE, operation=remote_screen.SERVER_OPERATION,
+                    label=remote_screen.SERVER_LABEL,
+                    earlier=remote_screen.SERVER_MARKER + "\"\"\"Serve the QIDI touchscreen.\"\"\"\nprint('serving')\n"),),
+    unit=remote_screen.UNIT, unit_file=remote_screen.UNIT_FILE,
+    unit_operation=remote_screen.UNIT_OPERATION, unit_content=remote_screen.UNIT_CONTENT, subcommand="remote-screen",
+    operations=(remote_screen.UNIT_OPERATION, remote_screen.SERVER_OPERATION),
+    earlier_exec_start=f"/home/qidi/moonraker-env/bin/python3 {remote_screen.SERVER_FILE}",
+)
+QIDI_AGENT = Moved(
+    pythons=tuple(agent_python(payload) for payload in (qidi_agent.AGENT_PYTHON, *qidi_agent.AGENT_HELPERS)),
+    unit=qidi_agent.UNIT, unit_file=qidi_agent.UNIT_FILE, unit_operation=qidi_agent.UNIT_OPERATION,
+    unit_content=qidi_agent.UNIT_CONTENT, subcommand="qidi-agent",
+    operations=(*qidi_agent.AGENT_PYTHON_OPERATIONS, qidi_agent.UNIT_OPERATION),
+    earlier_exec_start=f"/usr/bin/python3 -I {qidi_agent.AGENT_PYTHON.file}",
+)
+
+ADDONS = Moved(
+    pythons=(Python(file=addons_service.SERVER_FILE, operation=addons_service.SERVER_OPERATION,
+                    label=addons_service.SERVER_LABEL,
+                    earlier=addons_service.SERVER_MARKER + "\"\"\"Valve Oil add-ons service for Fluidd.\"\"\"\n"),),
+    unit=addons_service.UNIT, unit_file=addons_service.UNIT_FILE,
+    unit_operation=addons_service.UNIT_OPERATION, unit_content=addons_service.UNIT_CONTENT, subcommand="addons",
+    operations=(addons_service.UNIT_OPERATION, addons_service.SERVER_OPERATION),
+    earlier_exec_start=f"/usr/bin/python3 -I {addons_service.SERVER_FILE}",
+)
+
+STATUS = Moved(
+    pythons=(Python(file=status_service.SERVER_FILE, operation=status_service.SERVER_OPERATION,
+                    label=status_service.SERVER_LABEL,
+                    earlier=status_service.SERVER_MARKER + "\"\"\"Valve Oil status and settings service.\"\"\"\n"),),
+    unit=status_service.UNIT, unit_file=status_service.UNIT_FILE,
+    unit_operation=status_service.UNIT_OPERATION, unit_content=status_service.UNIT_CONTENT, subcommand="status",
+    operations=(status_service.UNIT_OPERATION, status_service.SERVER_OPERATION),
+    earlier_exec_start=f"/usr/bin/python3 -I {status_service.SERVER_FILE}",
+)
+
+
+class MovedServiceTests:
+    service: Moved
+
+    def setUp(self) -> None:
+        printer_root = copy_base_runtime(homing_patched=True)
+        self.root = fake_system_root()
+        self.env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
+        self.env[SYSTEM_ROOT_ENV] = str(self.root)
+        boot = printer_root / "boot-id"
+        boot.write_text("test-boot\n", encoding="utf-8")
+        self.env["VO_BOOT_ID_PATH"] = str(boot)
+        self.paths = resolve_runtime_paths(bundle_root=REPO_ROOT, environ=self.env)
+        self.manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
+        self.commands: list[list[str]] = []
+        self.fail_start = False
+        self.ledger = {"policy": {"system_optimizations": "disabled", "ai_detection": "unset"}, "restore_preimages": {}, "actions": []}
+
+    def host(self, path: str) -> Path:
+        return self.root / path.lstrip("/")
+
+    def run_host(self, command, **kwargs):
+        actual = list(command[4:] if list(command[:4]) == ["sudo", "-S", "-p", ""] else command)
+        self.commands.append(actual)
+        if actual == ["systemctl", "restart", self.service.unit] and self.fail_start and self.new_service_in_place():
+            # A service that exits at once, or a Type=notify one that exits before READY=1, fails its start.
+            return CompletedProcess(command, 1, stdout=f"Job for {self.service.unit} failed.")
+        return fake_host_run(self.root)(command, **kwargs)
+
+    def new_service_in_place(self) -> bool:
+        """Whether the unit runs this release's program, the start that fails in the rollback tests."""
+        program = self.host(PROGRAM)
+        return (f"ExecStart={PROGRAM}" in self.host(self.service.unit_file).read_text() and program.is_file()
+                and program.read_bytes() == vo_services.bundled())
+
+    def earlier_release_patches(self) -> dict:
+        """The service's patches as a release before the move made them."""
+        def created(content):
+            return lambda current: content if current in ("", content) else (_ for _ in ()).throw(AssertionError(current))
+        return {
+            **{python.operation: dataclasses.replace(
+                GUARDED_FILE_PATCHES[python.operation], patch=created(python.earlier), removes=False)
+               for python in self.service.pythons},
+            self.service.unit_operation: dataclasses.replace(
+                GUARDED_FILE_PATCHES[self.service.unit_operation], patch=created(self.service.earlier_unit)),
+        }
+
+    def apply(self, *, patches: dict | None = None, operations=None) -> str:
+        output = io.StringIO()
+        operations = operations or (vo_services.OPERATION, *self.service.operations)
+        with mock.patch.object(system_optimizations, "_selected_operation_ids", return_value=operations), \
+                mock.patch.dict(GUARDED_FILE_PATCHES, patches or {}):
+            self.ledger = apply_system_optimizations(
+                paths=self.paths, spec=self.manifest.system_optimizations, ledger=self.ledger,
+                reporter=PlainReporter(output), input_stream=io.StringIO(), environ=self.env, source="test",
+                block_qidi_updates=True, run=self.run_host, urlopen=moonraker_urlopen())
+        return output.getvalue()
+
+    def install_earlier_release(self) -> None:
+        with mock.patch.object(system_optimizations, "_vo_services_current", return_value=True):
+            self.apply(patches=self.earlier_release_patches(), operations=self.service.operations)
+        self.assert_pythons_as_the_earlier_release_left_them()
+        self.commands.clear()
+
+    def assert_pythons_as_the_earlier_release_left_them(self) -> None:
+        for python in self.service.pythons:
+            self.assertEqual(self.host(python.file).read_text(), python.earlier, python.file)
+
+    def assert_pythons_gone(self) -> None:
+        for python in self.service.pythons:
+            self.assertFalse(self.host(python.file).exists(), python.file)
+
+    def uninstall(self) -> None:
+        state = types.SimpleNamespace(system_ledger=self.ledger)
+        system_optimizations.restore_system_optimizations(
+            paths=self.paths, manifest=self.manifest, state=state, reporter=PlainReporter(io.StringIO()),
+            input_stream=io.StringIO(), environ=self.env, include_optional=True, run=self.run_host,
+            urlopen=moonraker_urlopen())
+
+    def restarts(self) -> list[str]:
+        return [command[-1] for command in self.commands if command[:2] == ["systemctl", "restart"]]
+
+    def assert_runs_from_the_program(self) -> None:
+        program = self.host(PROGRAM)
+        self.assertEqual(program.read_bytes(), vo_services.bundled())
+        self.assertEqual(program.stat().st_mode & 0o777, 0o755)
+        self.assertEqual(self.host(self.service.unit_file).read_text(), self.service.unit_content)
+        self.assertIn(f"ExecStart={PROGRAM} {self.service.subcommand}\n", self.service.unit_content)
+
+    def test_install_puts_the_program_in_place_and_uninstall_removes_it(self) -> None:
+        self.apply()
+        self.assert_runs_from_the_program()
+        self.assert_pythons_gone()
+        self.assertEqual(self.restarts(), [self.service.unit])
+        self.assertEqual(self.ledger["restore_preimages"][vo_services.OPERATION], {"path": PROGRAM, "exists": False})
+
+        # A second install finds everything current and changes and restarts nothing.
+        before = self.host(PROGRAM).stat()
+        self.commands.clear()
+        self.apply()
+        self.assertEqual(self.restarts(), [])
+        self.assertEqual(self.host(PROGRAM).stat().st_ino, before.st_ino)
+
+        self.uninstall()
+        self.assertFalse(self.host(PROGRAM).exists())
+        self.assertFalse(self.host(vo_services.DIRECTORY).exists())
+        self.assertFalse(self.host(self.service.unit_file).exists())
+        self.assertIn(["systemctl", "disable", "--now", "--no-reload", self.service.unit], self.commands)
+
+    def dry_run(self) -> str:
+        output = io.StringIO()
+        operations = (vo_services.OPERATION, *self.service.operations)
+        with mock.patch.object(system_optimizations, "_selected_operation_ids", return_value=operations):
+            system_optimizations.maybe_emit_system_dry_run(
+                paths=self.paths, manifest=self.manifest, reporter=PlainReporter(output),
+                prior_state=types.SimpleNamespace(system_ledger=self.ledger),
+                cli_options=system_optimizations.SystemOptimizationCliOptions(), environ=self.env,
+                block_qidi_updates=True, run=self.run_host)
+        return output.getvalue()
+
+    def test_a_dry_run_names_the_python_files_only_while_they_are_there(self) -> None:
+        self.install_earlier_release()
+        planned = self.dry_run()
+        for python in self.service.pythons:
+            self.assertIn(f"  - would apply {python.operation}", planned)
+        self.apply()
+        planned = self.dry_run()
+        self.assertIn(f"  - {self.service.unit_operation}: already current", planned)
+        for python in self.service.pythons:
+            self.assertNotIn(f"  - {python.operation}:", planned)
+            self.assertNotIn(f"would apply {python.operation}", planned)
+
+    def test_an_update_moves_the_service_and_removes_its_python_file(self) -> None:
+        self.install_earlier_release()
+        self.apply()
+        self.assert_runs_from_the_program()
+        self.assert_pythons_gone()
+        self.assertEqual(self.restarts(), [self.service.unit])
+        # The Python files were the package's from the start, so uninstall has nothing of them to put back.
+        for python in self.service.pythons:
+            self.assertEqual(self.ledger["restore_preimages"][python.operation], {"path": python.file, "exists": False})
+        self.uninstall()
+        self.assert_pythons_gone()
+        for path in (PROGRAM, self.service.unit_file, vo_services.DIRECTORY):
+            self.assertFalse(self.host(path).exists(), path)
+
+    def test_a_python_file_an_operator_changed_is_kept_and_not_run(self) -> None:
+        self.install_earlier_release()
+        changed = self.service.python.earlier + "# my change\n"
+        self.host(self.service.python.file).write_text(changed)
+        output = self.apply()
+        self.assertIn(f"{self.service.python.label} was modified after install and was preserved.", output)
+        self.assertEqual(self.host(self.service.python.file).read_text(), changed)
+        for python in self.service.pythons[1:]:
+            self.assertFalse(self.host(python.file).exists(), python.file)
+        self.assert_runs_from_the_program()
+
+    def test_a_service_that_doesnt_start_puts_the_earlier_release_back(self) -> None:
+        self.install_earlier_release()
+        self.fail_start = True
+        with self.assertRaises(SystemOptimizationApplyError) as failed:
+            self.apply()
+        self.assertIn(self.service.unit, str(failed.exception.message) + "\n".join(map(" ".join, self.commands)))
+        self.assert_pythons_as_the_earlier_release_left_them()
+        self.assertEqual(self.host(self.service.unit_file).read_text(), self.service.earlier_unit)
+        self.assertFalse(self.host(PROGRAM).exists())
+        self.assertFalse(self.host(vo_services.DIRECTORY).exists())
+        # The earlier unit is enabled and running again, not left stopped.
+        failed_at = self.commands.index(["systemctl", "restart", self.service.unit])
+        after = self.commands[failed_at + 1:]
+        self.assertIn(["systemctl", "enable", "--no-reload", self.service.unit], after)
+        self.assertIn(["systemctl", "restart", self.service.unit], after)
+        self.assertNotIn(["systemctl", "disable", "--now", "--no-reload", self.service.unit], after)
+        # The ledger is as the earlier release left it, so the next install tries again from there.
+        self.assertNotIn(vo_services.OPERATION, self.ledger["restore_preimages"])
+        self.fail_start = False
+        self.apply()
+        self.assert_runs_from_the_program()
+
+    def test_an_earlier_build_is_replaced_and_comes_back_on_rollback(self) -> None:
+        with mock.patch.object(vo_services, "bundled", return_value=EARLIER_BUILD):
+            self.apply()
+        self.assertEqual(self.host(PROGRAM).read_bytes(), EARLIER_BUILD)
+        self.fail_start = True
+        with self.assertRaises(SystemOptimizationApplyError):
+            self.apply()
+        self.assertEqual(self.host(PROGRAM).read_bytes(), EARLIER_BUILD)
+        self.fail_start = False
+        self.commands.clear()
+        self.apply()
+        self.assert_runs_from_the_program()
+        self.assertEqual(self.restarts(), [self.service.unit])
+        # Still the package's from the start, so uninstall removes it.
+        self.assertEqual(self.ledger["restore_preimages"][vo_services.OPERATION], {"path": PROGRAM, "exists": False})
+
+    def test_a_file_the_package_didnt_put_there_is_kept_and_the_service_runs_as_before(self) -> None:
+        self.install_earlier_release()
+        foreign = b"#!/bin/sh\necho someone else's program\n"
+        self.host(PROGRAM).parent.mkdir(parents=True)
+        self.host(PROGRAM).write_bytes(foreign)
+        output = self.apply()
+        self.assertIn(vo_services.UNRECOGNIZED, output)
+        self.assertEqual(self.host(PROGRAM).read_bytes(), foreign)
+        self.assert_pythons_as_the_earlier_release_left_them()
+        self.assertEqual(self.host(self.service.unit_file).read_text(), self.service.earlier_unit)
+        self.assertEqual(self.restarts(), [])
+
+
+class QidiBlockMoveTests(MovedServiceTests, unittest.TestCase):
+    service = QIDI_BLOCK
+
+
+class QidiAgentMoveTests(MovedServiceTests, unittest.TestCase):
+    service = QIDI_AGENT
+
+    def test_the_unit_keeps_its_user_and_priority(self) -> None:
+        unit = self.service.unit_content
+        for line in ("Type=simple", "User=qidi", "Restart=always", "RestartSec=5", "Nice=10", "CPUAffinity=0",
+                     "After=moonraker.service network.target", "WantedBy=multi-user.target"):
+            self.assertIn(f"\n{line}\n", unit)
+        self.assertIn(f"\nExecStart={PROGRAM} qidi-agent\n", unit)
+        self.assertNotIn("python", unit)
+
+
+class RemoteScreenMoveTests(MovedServiceTests, unittest.TestCase):
+    service = REMOTE_SCREEN
+
+    def test_the_unit_keeps_its_sandbox_and_leaves_moonrakers_virtualenv(self) -> None:
+        unit = self.service.unit_content
+        for line in ("User=qidi", "SupplementaryGroups=video input", "Nice=10", "CPUAffinity=0", "CPUQuota=60%",
+                     "NoNewPrivileges=yes", "ProtectSystem=strict", "ProtectHome=read-only", "PrivateTmp=yes",
+                     "Restart=on-failure", "RestartSec=10", "Type=simple"):
+            self.assertIn(f"\n{line}\n", unit)
+        self.assertIn(f"\nExecStart={PROGRAM} remote-screen\n", unit)
+
+
+class AddonsMoveTests(MovedServiceTests, unittest.TestCase):
+    service = ADDONS
+
+    def test_the_unit_keeps_its_user_priority_and_lets_jobs_outlive_it(self) -> None:
+        unit = self.service.unit_content
+        for line in ("Type=simple", "User=qidi", "Restart=on-failure", "RestartSec=10", "KillMode=process", "Nice=10",
+                     "CPUAffinity=0", "After=network.target", "WantedBy=multi-user.target"):
+            self.assertIn(f"\n{line}\n", unit)
+        self.assertIn(f"\nExecStart={PROGRAM} addons\n", unit)
+        self.assertNotIn("python", unit)
+
+
+class StatusMoveTests(MovedServiceTests, unittest.TestCase):
+    service = STATUS
+
+    def test_the_unit_keeps_its_user_priority_and_lets_updates_outlive_it(self) -> None:
+        unit = self.service.unit_content
+        for line in ("Type=simple", "User=qidi", "Restart=on-failure", "RestartSec=10", "KillMode=process", "Nice=10",
+                     "CPUAffinity=0", "After=network.target", "WantedBy=multi-user.target"):
+            self.assertIn(f"\n{line}\n", unit)
+        self.assertIn(f"\nExecStart={PROGRAM} status\n", unit)
+        self.assertNotIn("python", unit)
+
+
+class VoScreenProgramTests(unittest.TestCase):
+    """The VO screen is `vo-services screen`, with no file of its own to run: its unit goes in only once the program is
+    in place, and a new program restarts it as the touchscreen app chosen."""
+
+    def setUp(self) -> None:
+        printer_root = copy_base_runtime(homing_patched=True)
+        self.root = fake_system_root(include_qidiclient=True)
+        self.env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
+        self.env[SYSTEM_ROOT_ENV] = str(self.root)
+        boot = printer_root / "boot-id"
+        boot.write_text("test-boot\n", encoding="utf-8")
+        self.env["VO_BOOT_ID_PATH"] = str(boot)
+        self.paths = resolve_runtime_paths(bundle_root=REPO_ROOT, environ=self.env)
+        self.manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
+        self.commands: list[list[str]] = []
+        self.ledger = {"policy": {"system_optimizations": "disabled", "ai_detection": "unset"}, "restore_preimages": {}, "actions": []}
+
+    def run_host(self, command, **kwargs):
+        actual = list(command[4:] if list(command[:4]) == ["sudo", "-S", "-p", ""] else command)
+        self.commands.append(actual)
+        return fake_host_run(self.root)(command, **kwargs)
+
+    def apply(self, operations) -> str:
+        output = io.StringIO()
+        with mock.patch.object(system_optimizations, "_selected_operation_ids", return_value=operations):
+            self.ledger = apply_system_optimizations(
+                paths=self.paths, spec=self.manifest.system_optimizations, ledger=self.ledger,
+                reporter=PlainReporter(output), input_stream=io.StringIO(), environ=self.env, source="test",
+                block_qidi_updates=True, run=self.run_host, urlopen=moonraker_urlopen())
+        return output.getvalue()
+
+    def uninstall(self) -> None:
+        state = types.SimpleNamespace(system_ledger=self.ledger)
+        system_optimizations.restore_system_optimizations(
+            paths=self.paths, manifest=self.manifest, state=state, reporter=PlainReporter(io.StringIO()),
+            input_stream=io.StringIO(), environ=self.env, include_optional=True, run=self.run_host,
+            urlopen=moonraker_urlopen())
+
+    def test_the_unit_goes_in_with_the_program_and_a_new_program_restarts_the_vo_screen(self) -> None:
+        screen = (vo_screen_service.CHECK_OPERATION, vo_screen_service.FALLBACK_UNIT_OPERATION,
+                  vo_screen_service.UNIT_OPERATION, vo_screen_service.QIDI_DROPIN_OPERATION)
+        unit = self.root / vo_screen_service.UNIT_FILE.lstrip("/")
+        self.apply(screen)
+        self.assertFalse(unit.exists(), "never a unit whose program isn't there")
+        with mock.patch.object(vo_services, "bundled", return_value=EARLIER_BUILD):
+            self.apply((vo_services.OPERATION, *screen))
+        self.assertEqual(unit.read_text(), vo_screen_service.UNIT_CONTENT)
+        # The VO screen is on the touchscreen; a new program restarts it, and only it.
+        state = self.root / "systemd" / f"{touchscreen.VO_SCREEN}.json"
+        state.write_text(json.dumps({**json.loads(state.read_text()), "active": "active"}))
+        self.commands.clear()
+        self.apply((vo_services.OPERATION, *screen))
+        self.assertEqual(self.root.joinpath(PROGRAM.lstrip("/")).read_bytes(), vo_services.bundled())
+        restarted = [command[-1] for command in self.commands if command[:2] == ["systemctl", "restart"]]
+        self.assertIn(touchscreen.VO_SCREEN, restarted)
+        self.assertNotIn(touchscreen.QIDI_APP, restarted)
+
+
+    SCREEN = (vo_screen_service.CHECK_OPERATION, vo_screen_service.FALLBACK_UNIT_OPERATION,
+              vo_screen_service.UNIT_OPERATION, vo_screen_service.QIDI_DROPIN_OPERATION,
+              vo_screen_service.BACKLIGHT_RULE_OPERATION)
+    SCREEN_FILES = (vo_screen_service.CHECK_FILE, vo_screen_service.FALLBACK_UNIT_FILE, vo_screen_service.UNIT_FILE,
+                    vo_screen_service.QIDI_DROPIN_FILE, vo_screen_service.BACKLIGHT_RULE_FILE)
+
+    @staticmethod
+    def screen(width: int, height: int):
+        return mock.patch.object(update_screen, "read_geometry", return_value=update_screen.Geometry(
+            width, height, 4, ((16, 8), (8, 8), (0, 8)), width * 4, 0))
+
+    def screen_files(self) -> list[bool]:
+        return [(self.root / path.lstrip("/")).is_file() for path in self.SCREEN_FILES]
+
+    def test_a_touchscreen_the_vo_screen_cant_draw_on_gets_none_of_its_files(self) -> None:
+        unreadable = mock.patch.object(update_screen, "read_geometry", side_effect=OSError(2, "No such file"))
+        for size, screen in (("1024x600", self.screen(1024, 600)), ("800x480", self.screen(800, 480)),
+                             ("480x800", self.screen(480, 800)), ("480x272", self.screen(480, 272)),
+                             ("unreadable", unreadable)):
+            fits = size != "1024x600"
+            with self.subTest(size), screen:
+                self.setUp()
+                self.apply((vo_services.OPERATION, *self.SCREEN))
+                self.assertEqual(self.screen_files(), [fits] * 5)
+                self.assertEqual([operation in self.ledger["restore_preimages"] for operation in self.SCREEN],
+                                 [fits] * 5)
+                # Without its unit, the switch and the status offer only QIDI's app (touchscreen.installed), and
+                # QIDI's app unit gets no drop-in.
+                self.assertEqual(touchscreen.installed(self.root), fits)
+                self.assertEqual((self.root / vo_screen_service.QIDI_DROPIN_FILE.lstrip("/")).parent.exists(), fits)
+
+    def test_the_vo_screen_files_an_earlier_install_put_on_such_a_touchscreen_go(self) -> None:
+        operations = (vo_services.OPERATION, *self.SCREEN)
+        self.apply(operations)
+        self.assertEqual(self.screen_files(), [True] * 5)
+        with self.screen(1024, 600):
+            for run in ("update", "reconcile"):
+                with self.subTest(run):
+                    self.commands.clear()
+                    output = self.apply(operations)
+                    self.assertNotIn("preserved", output)
+                    self.assertEqual(self.screen_files(), [False] * 5)
+                    for operation in self.SCREEN:
+                        self.assertNotIn(operation, self.ledger["restore_preimages"])
+                    self.assertEqual(["systemctl", "disable", "--now", "--no-reload", touchscreen.VO_SCREEN]
+                                     in self.commands, run == "update")
+                    self.assertNotIn(touchscreen.VO_SCREEN, [command[-1] for command in self.commands
+                                                             if command[:2] == ["systemctl", "restart"]])
+            self.uninstall()
+        self.assertEqual(self.screen_files(), [False] * 5)
+        self.assertFalse(touchscreen.installed(self.root))
+
+    def test_vo_screen_files_edited_after_install_stay_and_its_unit_stops_on_such_a_touchscreen(self) -> None:
+        operations = (vo_services.OPERATION, *self.SCREEN)
+        self.apply(operations)
+        edited = {}
+        for path in (vo_screen_service.UNIT_FILE, vo_screen_service.QIDI_DROPIN_FILE):
+            file = self.root / path.lstrip("/")
+            file.write_text(file.read_text(encoding="utf-8") + "# the operator's own line\n", encoding="utf-8")
+            edited[path] = file.read_bytes()
+        touchscreen.write_choice(self.paths.printer_data_root, touchscreen.VALVE_OIL, "install")
+
+        def dry_run() -> str:
+            output = io.StringIO()
+            with mock.patch.object(system_optimizations, "_selected_operation_ids", return_value=operations):
+                system_optimizations.maybe_emit_system_dry_run(
+                    paths=self.paths, manifest=self.manifest, reporter=PlainReporter(output),
+                    prior_state=types.SimpleNamespace(system_ledger=self.ledger),
+                    cli_options=system_optimizations.SystemOptimizationCliOptions(), environ=self.env,
+                    block_qidi_updates=True, run=self.run_host)
+            return output.getvalue()
+
+        with self.screen(1024, 600):
+            planned = dry_run()
+            label = system_optimizations.GUARDED_FILE_PATCHES[vo_screen_service.UNIT_OPERATION].label
+            self.assertIn(f"would preserve modified {label} and stop and disable {touchscreen.VO_SCREEN}, since the VO "
+                          "screen draws only on 800x480 and 480x272 touchscreens", planned)
+            self.assertIn(f"would restore {vo_screen_service.CHECK_OPERATION} as it was before Valve Oil, since",
+                          planned)
+            for run in ("update", "reconcile"):
+                with self.subTest(run):
+                    self.commands.clear()
+                    output = self.apply(operations)
+                    # The kept unit can still start, so QIDI's app is the one chosen.
+                    self.assertEqual(touchscreen.read_choice(self.paths.printer_data_root), touchscreen.QIDI)
+                    # Once it is stopped, a dry run no longer says it would stop it.
+                    self.assertNotIn("and stop and disable", dry_run())
+                    for operation in (vo_screen_service.UNIT_OPERATION, vo_screen_service.QIDI_DROPIN_OPERATION):
+                        label = system_optimizations.GUARDED_FILE_PATCHES[operation].label
+                        self.assertIn(f"{label} was modified after install and was preserved.", output)
+                        self.assertIn(operation, self.ledger["restore_preimages"])
+                    self.assertEqual(["systemctl", "disable", "--now", "--no-reload", touchscreen.VO_SCREEN]
+                                     in self.commands, run == "update")
+                    self.assertNotIn(touchscreen.VO_SCREEN, [command[-1] for command in self.commands
+                                                             if command[:2] == ["systemctl", "restart"]])
+                    self.assertEqual(self.screen_files(), [path in edited for path in self.SCREEN_FILES])
+            self.uninstall()
+        for path, data in edited.items():
+            self.assertEqual((self.root / path.lstrip("/")).read_bytes(), data)
+
+    def test_systemd_reads_its_units_again_once_an_edited_vo_screen_unit_stops_on_such_a_touchscreen(self) -> None:
+        self.apply((vo_services.OPERATION, *self.SCREEN))
+        unit = self.root / vo_screen_service.UNIT_FILE.lstrip("/")
+        unit.write_text(unit.read_text(encoding="utf-8") + "# the operator's own line\n", encoding="utf-8")
+        disable = ["systemctl", "disable", "--now", "--no-reload", touchscreen.VO_SCREEN]
+        with self.screen(1024, 600):
+            self.commands.clear()
+            self.apply((vo_screen_service.UNIT_OPERATION,))
+            self.assertIn(["systemctl", "daemon-reload"], self.commands[self.commands.index(disable):])
+            self.commands.clear()
+            self.apply((vo_screen_service.UNIT_OPERATION,))
+            self.assertNotIn(["systemctl", "daemon-reload"], self.commands)
+
+
+DUTY_FILES = (box_config.MONITOR_FILE, box_config.UNIT_FILE, box_config.RULE_FILE, qidi_agent.UNIT_FILE,
+              qidi_agent.USB_MOUNT.file, qidi_agent.USB_UNIT_FILE, qidi_agent.USB_RULE_FILE,
+              qidi_agent.MAKERBASE_RULE_FILE)
+
+
+class AppDutyTests(unittest.TestCase):
+    """The services that do the touchscreen app's duties: the agent, the USB mounter with QIDI's automount switched
+    off, and the Box monitor, beside the block of QIDI's servers."""
+
+    def setUp(self) -> None:
+        printer_root = copy_base_runtime(homing_patched=True)
+        self.root = fake_system_root()
+        self.env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
+        self.env[SYSTEM_ROOT_ENV] = str(self.root)
+        boot = printer_root / "boot-id"
+        boot.write_text("test-boot\n", encoding="utf-8")
+        self.env["VO_BOOT_ID_PATH"] = str(boot)
+        self.paths = resolve_runtime_paths(bundle_root=REPO_ROOT, environ=self.env)
+        self.manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
+        self.commands: list[list[str]] = []
+        self.ledger = {"policy": {"system_optimizations": "disabled", "ai_detection": "unset"}, "restore_preimages": {}, "actions": []}
+
+    def run_host(self, command, **kwargs):
+        actual = list(command[4:] if list(command[:4]) == ["sudo", "-S", "-p", ""] else command)
+        self.commands.append(actual)
+        return fake_host_run(self.root)(command, **kwargs)
+
+    @staticmethod
+    def operations() -> tuple[str, ...]:
+        return (vo_services.OPERATION, box_config.MONITOR_OPERATION, box_config.UNIT_OPERATION,
+                box_config.RULE_OPERATION, *qidi_agent.OPERATIONS)
+
+    def apply(self, operations=None) -> str:
+        output = io.StringIO()
+        with mock.patch.object(system_optimizations, "_selected_operation_ids",
+                               return_value=operations or self.operations()):
+            self.ledger = apply_system_optimizations(
+                paths=self.paths, spec=self.manifest.system_optimizations, ledger=self.ledger,
+                reporter=PlainReporter(output), input_stream=io.StringIO(), environ=self.env, source="test",
+                block_qidi_updates=True, run=self.run_host, urlopen=moonraker_urlopen())
+        return output.getvalue()
+
+    def uninstall(self) -> None:
+        state = types.SimpleNamespace(system_ledger=self.ledger)
+        system_optimizations.restore_system_optimizations(
+            paths=self.paths, manifest=self.manifest, state=state, reporter=PlainReporter(io.StringIO()),
+            input_stream=io.StringIO(), environ=self.env, include_optional=True, run=self.run_host,
+            urlopen=moonraker_urlopen())
+
+    def restarted(self) -> list[str]:
+        return [command[-1] for command in self.commands if command[:2] == ["systemctl", "restart"]]
+
+    def assert_files(self, present: bool) -> None:
+        for path in DUTY_FILES:
+            self.assertEqual((self.root / path.lstrip("/")).is_file(), present, path)
+
+    def test_the_box_monitor_agent_and_usb_mounter_go_in_and_come_out_with_valve_oil(self) -> None:
+        for run in ("install", "update"):
+            with self.subTest(run):
+                self.commands.clear()
+                self.apply()
+                self.assert_files(True)
+                self.assertEqual((self.root / qidi_agent.BLOCK_UNIT_FILE.lstrip("/")).read_text(),
+                                 qidi_agent.BLOCK_UNIT_CONTENT)
+                self.assertEqual(qidi_agent.UNIT in self.restarted(), run == "install")
+                self.assertEqual(box_config.UNIT in self.restarted(), run == "install")
+        self.uninstall()
+        for path in (*DUTY_FILES, qidi_agent.BLOCK_UNIT_FILE, vo_services.PROGRAM_FILE):
+            self.assertFalse((self.root / path.lstrip("/")).exists(), path)
+
+    def test_a_q2_gets_the_vo_screen_as_the_other_printers_do(self) -> None:
+        # The VO screen's files go in on the Q2's 480x272 touchscreen; the question is asked on a new install, and left
+        # unanswered, or on an update with no app recorded, the VO screen is recorded, as on the other printers. A
+        # switch to the VO screen isn't refused for the printer.
+        self.paths.firmware_manifest_path.write_text(
+            json.dumps({"SOC": {"version": "01.01.03.04", "file": "QD_Q2_SOC_01.01.03.04.deb"}}), encoding="utf-8")
+        with VoScreenProgramTests.screen(480, 272):
+            self.apply((vo_services.OPERATION, *VoScreenProgramTests.SCREEN, *self.operations()))
+            self.assertTrue(all((self.root / path.lstrip("/")).is_file() for path in VoScreenProgramTests.SCREEN_FILES))
+            self.assertTrue(touchscreen.installed(self.root))
+            for new_install in (True, False):
+                with self.subTest(new_install=new_install), mock.patch(
+                        "installer.runtime.board_firmware.existing_installation", return_value=not new_install):
+                    overview = install_flow.plan_install(
+                        self.paths, self.manifest, environ=self.env, urlopen=moonraker_urlopen(),
+                        run=lambda command, **kwargs: CompletedProcess(command, 3, "inactive\n"))
+                    self.assertEqual(overview.printer_id, "q2")
+                    self.assertEqual(install_flow.VO_SCREEN in [question.id for question in overview.questions],
+                                     new_install)
+                    self.assertEqual(install_flow.screen_choice(overview, install_flow.Answers()),
+                                     touchscreen.VALVE_OIL)
+                    self.assertEqual(install_flow.screen_choice(overview, install_flow.Answers(vo_screen=False)),
+                                     touchscreen.QIDI)
+            codes = screen_switch.blockers(self.paths, touchscreen.VALVE_OIL, root=self.root)
+            self.assertNotIn("vo_screen_unavailable", codes)
+            self.assertNotIn("vo_screen_unsupported_panel", codes)
+
+
+class SshConsoleTests(unittest.TestCase):
+    """The SSH console's service and socket (openspec/specs/valve-oil-system, "The console's service is installed
+    with the package and runs only when used"): install enables only the socket, a new program or unit restarts the
+    socket, which restarts a running console only, and uninstall stops the socket and with it the console."""
+
+    OPERATIONS = (vo_services.OPERATION, ssh_console.SERVICE_OPERATION, ssh_console.SOCKET_OPERATION)
+
+    def setUp(self) -> None:
+        printer_root = copy_base_runtime(homing_patched=True)
+        self.root = fake_system_root()
+        self.env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
+        self.env[SYSTEM_ROOT_ENV] = str(self.root)
+        boot = printer_root / "boot-id"
+        boot.write_text("test-boot\n", encoding="utf-8")
+        self.env["VO_BOOT_ID_PATH"] = str(boot)
+        self.paths = resolve_runtime_paths(bundle_root=REPO_ROOT, environ=self.env)
+        self.manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
+        self.commands: list[list[str]] = []
+        self.fail_socket = False
+        self.ledger = {"policy": {"system_optimizations": "disabled", "ai_detection": "unset"}, "restore_preimages": {}, "actions": []}
+
+    def host(self, path: str) -> Path:
+        return self.root / path.lstrip("/")
+
+    def run_host(self, command, **kwargs):
+        actual = list(command[4:] if list(command[:4]) == ["sudo", "-S", "-p", ""] else command)
+        self.commands.append(actual)
+        if actual == ["systemctl", "restart", ssh_console.SOCKET] and self.fail_socket:
+            return CompletedProcess(command, 1, stdout=f"Job for {ssh_console.SOCKET} failed.")
+        return fake_host_run(self.root)(command, **kwargs)
+
+    def apply(self, operations=OPERATIONS) -> str:
+        output = io.StringIO()
+        with mock.patch.object(system_optimizations, "_selected_operation_ids", return_value=operations):
+            self.ledger = apply_system_optimizations(
+                paths=self.paths, spec=self.manifest.system_optimizations, ledger=self.ledger,
+                reporter=PlainReporter(output), input_stream=io.StringIO(), environ=self.env, source="test",
+                block_qidi_updates=True, run=self.run_host, urlopen=moonraker_urlopen())
+        return output.getvalue()
+
+    def uninstall(self) -> None:
+        state = types.SimpleNamespace(system_ledger=self.ledger)
+        system_optimizations.restore_system_optimizations(
+            paths=self.paths, manifest=self.manifest, state=state, reporter=PlainReporter(io.StringIO()),
+            input_stream=io.StringIO(), environ=self.env, include_optional=True, run=self.run_host,
+            urlopen=moonraker_urlopen())
+
+    def started(self) -> list[str]:
+        return [command[-1] for command in self.commands if command[:2] in (["systemctl", "restart"], ["systemctl", "start"])]
+
+    def test_the_units_go_in_only_with_the_program(self) -> None:
+        self.apply(self.OPERATIONS[1:])
+        self.assertFalse(self.host(ssh_console.SERVICE_FILE).exists())
+        self.assertFalse(self.host(ssh_console.SOCKET_FILE).exists())
+
+    def test_install_enables_the_socket_only_and_uninstall_stops_and_removes_both(self) -> None:
+        self.apply()
+        self.assertEqual(self.host(ssh_console.SERVICE_FILE).read_text(), ssh_console.SERVICE_CONTENT)
+        self.assertEqual(self.host(ssh_console.SOCKET_FILE).read_text(), ssh_console.SOCKET_CONTENT)
+        self.assertIn(["systemctl", "enable", "--no-reload", ssh_console.SOCKET], self.commands)
+        self.assertNotIn(["systemctl", "enable", "--no-reload", ssh_console.SERVICE], self.commands)
+        # The console itself never starts at install; the socket does, once.
+        self.assertEqual(self.started(), [ssh_console.SOCKET])
+
+        self.commands.clear()
+        self.apply()
+        self.assertEqual(self.started(), [])
+
+        self.uninstall()
+        self.assertIn(["systemctl", "disable", "--now", "--no-reload", ssh_console.SOCKET], self.commands)
+        self.assertFalse(self.host(ssh_console.SERVICE_FILE).exists())
+        self.assertFalse(self.host(ssh_console.SOCKET_FILE).exists())
+        self.assertNotIn(ssh_console.SOCKET, self.started())
+
+    def test_a_new_program_restarts_the_socket(self) -> None:
+        with mock.patch.object(vo_services, "bundled", return_value=EARLIER_BUILD):
+            self.apply()
+        self.commands.clear()
+        self.apply()
+        self.assertEqual(self.started().count(ssh_console.SOCKET), 1)
+        self.assertNotIn(ssh_console.SERVICE, self.started())
+
+    def test_a_unit_an_operator_wrote_is_kept(self) -> None:
+        mine = "[Service]\nExecStart=/bin/true\n"
+        self.host(ssh_console.SERVICE_FILE).parent.mkdir(parents=True, exist_ok=True)
+        self.host(ssh_console.SERVICE_FILE).write_text(mine)
+        output = self.apply()
+        self.assertIn(f"Existing {ssh_console.SERVICE_FILE} is unrecognized and was preserved.", output)
+        self.assertEqual(self.host(ssh_console.SERVICE_FILE).read_text(), mine)
+        self.uninstall()
+        self.assertEqual(self.host(ssh_console.SERVICE_FILE).read_text(), mine)
+
+    def test_a_socket_that_doesnt_start_takes_the_install_back(self) -> None:
+        self.fail_socket = True
+        with self.assertRaises(SystemOptimizationApplyError):
+            self.apply()
+        for path in (ssh_console.SERVICE_FILE, ssh_console.SOCKET_FILE, PROGRAM):
+            self.assertFalse(self.host(path).exists(), path)
+
+    def test_the_unit_runs_the_shells_as_qidi_off_klippers_cpus(self) -> None:
+        unit = ssh_console.SERVICE_CONTENT
+        for line in ("Type=notify", "User=qidi", "KillMode=control-group", "Nice=10", "CPUAffinity=0 3",
+                     f"PartOf={ssh_console.SOCKET}", "RuntimeDirectory=vo-ssh-console"):
+            self.assertIn(f"\n{line}\n", unit)
+        self.assertIn(f"\nExecStart={PROGRAM} ssh-console\n", unit)
+        self.assertNotIn("[Install]", unit)
+        self.assertIn(f"\nListenStream=127.0.0.1:{ssh_console.LISTEN_PORT}\n", ssh_console.SOCKET_CONTENT)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -16,13 +16,13 @@ import tempfile
 import threading
 import zipfile
 from contextlib import contextmanager
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from installer.runtime import klipper_tree, static_build
+from installer.runtime import klipper_tree, static_build, yaml_twin
 from installer.runtime.manifest import load_manifest
 from installer.runtime.naming import (
     ARCHIVE_NAME,
@@ -141,6 +141,8 @@ def check_bundle(archive_path: Path, workspace: Path) -> None:
     except static_build.StaticBuildError as exc:
         raise SystemExit(f"bundle Valve Oil UI archive is invalid: {exc.message}") from exc
     check_klipper_tree(bundle_root, package_manifest)
+    check_parsed_twins(bundle_root)
+    check_compiled_runtime(bundle_root)
     package_version = read_package_version(bundle_root / "installer/package.yaml")
     help_output = run_command([str(bundle_root / "install.sh"), "--help"], cwd=bundle_root, env=os.environ.copy())
     if help_output.returncode != 0:
@@ -154,8 +156,6 @@ def check_bundle(archive_path: Path, workspace: Path) -> None:
         "--dry-run",
         "--demo-tui",
         "--yes",
-        "--disable-ai-detection",
-        "--keep-ai-detection",
         "--keep-system-optimizations",
         "--reboot-host",
     ):
@@ -172,9 +172,15 @@ def check_bundle(archive_path: Path, workspace: Path) -> None:
     thr_help = run_command([str(bundle_root / "thr-firmware.sh"), "--help"], cwd=bundle_root, env=os.environ.copy())
     if thr_help.returncode != 0 or "thr-firmware" not in thr_help.stdout:
         raise SystemExit(thr_help.stdout + thr_help.stderr)
-    for relative in ("box-firmware.sh", "scripts/flash_box_firmware.py", "scripts/build_box_firmware.py", "firmware/max4-box-valve-oil-v1.json", "firmware/BOX_FIRMWARE.md"):
+    for relative in ("box-firmware.sh", "scripts/flash_box_firmware.py", "scripts/build_box_firmware.py", "firmware/max4-box-valve-oil-v5.json", "firmware/BOX_FIRMWARE.md"):
         if not (bundle_root / relative).is_file():
             raise SystemExit("bundle is missing Box firmware support: " + relative)
+    # QIDI's Box image the Valve Oil build is made from, for printers whose package carries another one (the Q2's).
+    box = json.loads((bundle_root / "firmware/max4-box-valve-oil-v5.json").read_text(encoding="utf-8"))["box"]
+    box_stock = bundle_root / f"firmware/qidi/box-{box['stock_version']}.bin"
+    if not box_stock.is_file() or hashlib.sha256(box_stock.read_bytes()).hexdigest() != box["stock_sha256"]:
+        raise SystemExit("bundle is missing QIDI's Box firmware the Valve Oil Box build is made from, or it is changed: "
+                         + str(box_stock.relative_to(bundle_root)))
     box_tool_help = run_command([sys.executable, str(bundle_root / "scripts/flash_box_firmware.py"), "--help"], cwd=bundle_root, env=os.environ.copy())
     box_help = run_command([str(bundle_root / "box-firmware.sh"), "--help"], cwd=bundle_root, env=os.environ.copy())
     if box_tool_help.returncode != 0 or box_help.returncode != 0 or "rescue" not in box_help.stdout:
@@ -224,6 +230,46 @@ run_install(paths, load_manifest(paths.installer_root / "package.yaml"), PlainRe
 """
 
 
+# Python 3.9's compiled files (importlib.util.MAGIC_NUMBER on the printers' Python).
+PRINTER_PYC_MAGIC = (3425).to_bytes(2, "little") + b"\r\n"
+
+
+def check_compiled_runtime(bundle_root: Path) -> None:
+    """Every compiled file in the unpacked bundle is the printers' Python's, of a source beside it, and still matches
+    that source as Python checks it at import (modification time and size), so the printer uses it rather than
+    compiling the source again."""
+    # Imported here: the stand-in printers' scripts import this module from inside the bundle, which hasn't the builder.
+    from scripts.build_installer_bundle import COMPILED_DIRECTORIES
+
+    for directory in COMPILED_DIRECTORIES:
+        for compiled in sorted((bundle_root / directory).rglob("*.pyc")):
+            name = compiled.relative_to(bundle_root)
+            stem, _, tag = compiled.name.partition(".")
+            source = compiled.parent.parent / f"{stem}.py"
+            header = compiled.read_bytes()[:16]
+            if compiled.parent.name != "__pycache__" or tag != "cpython-39.pyc" or not source.is_file():
+                raise SystemExit(f"bundle has a compiled file that isn't the printers' Python's for a source: {name}")
+            status = source.stat()
+            if (header[:4] != PRINTER_PYC_MAGIC or int.from_bytes(header[4:8], "little") != 0
+                    or int.from_bytes(header[8:12], "little") != int(status.st_mtime) & 0xFFFFFFFF
+                    or int.from_bytes(header[12:16], "little") != status.st_size & 0xFFFFFFFF):
+                raise SystemExit(f"bundle compiled file doesn't match its source as unpacked: {name}")
+
+
+def check_parsed_twins(bundle_root: Path) -> None:
+    """Each JSON twin is of its YAML as bundled, and holds what YAML reads from it (installer/runtime/yaml_twin.py)."""
+    import yaml
+
+    for name in ("installer/package.yaml", "installer/supported_upgrade_sources.yaml"):
+        path = bundle_root / name
+        text = path.read_text(encoding="utf-8")
+        found, value = yaml_twin.load(path, text)
+        if not found:
+            raise SystemExit(f"bundle smoke test found no current JSON twin of {name}")
+        if value != yaml.safe_load(text):
+            raise SystemExit(f"bundle JSON twin of {name} differs from the YAML")
+
+
 def check_klipper_tree(bundle_root: Path, manifest) -> None:
     """Valve Oil's Klipper is in the bundle with a C helper library built from its sources, and makes a whole tree
     for every printer on every firmware with a list of QIDI's modules."""
@@ -270,13 +316,21 @@ def check_installs(bundle_root: Path, workspace: Path, manifest) -> None:
     """Run the bundle against stand-in printers: a new install's plan, a first install, an update through each front
     end, uninstall, and the restore helper. None of it may ask this host for root."""
     install_sh = str(bundle_root / "install.sh")
-    state_file = "config/vo_state.yaml"
+    # The installed state's record and the YAML copy earlier releases read, written together and removed together.
+    state_files = (manifest.state_file, str(PurePosixPath(manifest.state_file).with_suffix(".yaml")))
+
+    def any_state(printer_root: Path) -> bool:
+        return any((printer_root / name).exists() for name in state_files)
+
+    def whole_state(printer_root: Path) -> bool:
+        files = [printer_root / name for name in state_files]
+        return all(path.is_file() for path in files) and len({path.read_bytes() for path in files}) == 1
 
     with stand_in_printer(manifest, workspace) as (printer_root, env):
         dry_run = run_command([install_sh, "--dry-run", "--plain"], cwd=bundle_root, env=env)
         if dry_run.returncode != 0:
             raise SystemExit(dry_run.stdout + dry_run.stderr)
-        if (printer_root / state_file).exists():
+        if any_state(printer_root):
             raise SystemExit("install dry-run smoke test unexpectedly created state file")
         if list(printer_root.glob(f"{INSTALL_BACKUP_LABEL_PREFIX}-*.zip")):
             raise SystemExit("install dry-run smoke test unexpectedly created a backup zip")
@@ -287,8 +341,8 @@ def check_installs(bundle_root: Path, workspace: Path, manifest) -> None:
 
     with stand_in_printer(manifest, workspace) as (printer_root, env):
         first_install(bundle_root, workspace, env)
-        if not (printer_root / state_file).exists():
-            raise SystemExit("install smoke test did not create state file")
+        if not whole_state(printer_root):
+            raise SystemExit("install smoke test did not create the state file and its copy alike")
         check_installed_modules(bundle_root, printer_root, manifest, installed=True)
         backups = sorted(printer_root.glob(f"{INSTALL_BACKUP_LABEL_PREFIX}-*.zip"))
         if len(backups) != 1:
@@ -302,8 +356,8 @@ def check_installs(bundle_root: Path, workspace: Path, manifest) -> None:
         uninstall_dry_run = run_command([install_sh, "--uninstall", "--dry-run", "--plain"], cwd=bundle_root, env=env)
         if uninstall_dry_run.returncode != 0:
             raise SystemExit(uninstall_dry_run.stdout + uninstall_dry_run.stderr)
-        if not (printer_root / state_file).exists():
-            raise SystemExit("uninstall dry-run smoke test unexpectedly removed state file")
+        if not whole_state(printer_root):
+            raise SystemExit("uninstall dry-run smoke test unexpectedly changed the state file")
         if list(printer_root.glob(f"{UNINSTALL_BACKUP_LABEL_PREFIX}-*.zip")):
             raise SystemExit("uninstall dry-run smoke test unexpectedly created a backup zip")
         if "Dry-run summary:" not in uninstall_dry_run.stdout:
@@ -312,7 +366,7 @@ def check_installs(bundle_root: Path, workspace: Path, manifest) -> None:
         uninstall = run_command([install_sh, "--uninstall", "--yes", "--plain"], cwd=bundle_root, env=env)
         if uninstall.returncode != 0:
             raise SystemExit(uninstall.stdout + uninstall.stderr)
-        if (printer_root / state_file).exists():
+        if any_state(printer_root):
             raise SystemExit("uninstall smoke test did not remove state file")
         check_installed_modules(bundle_root, printer_root, manifest, installed=False)
 
@@ -349,7 +403,7 @@ def check_installs(bundle_root: Path, workspace: Path, manifest) -> None:
             raise SystemExit("demo TUI smoke test did not render the live TUI")
         if "Installed." not in rich_demo.stdout:
             raise SystemExit("demo TUI smoke test did not emit the install success line")
-        if (printer_root / state_file).exists():
+        if any_state(printer_root):
             raise SystemExit("demo TUI smoke test unexpectedly created state file")
         if list(printer_root.glob(f"{INSTALL_BACKUP_LABEL_PREFIX}-*.zip")):
             raise SystemExit("demo TUI smoke test unexpectedly created a backup zip")
@@ -378,7 +432,7 @@ def check_installs(bundle_root: Path, workspace: Path, manifest) -> None:
             raise SystemExit(restore.stdout + restore.stderr)
         if printer_cfg.read_text(encoding="utf-8") != stock_printer_cfg:
             raise SystemExit("restore helper smoke test did not restore the archived printer.cfg")
-        if (printer_root / state_file).exists():
+        if any_state(printer_root):
             raise SystemExit("restore helper smoke test unexpectedly preserved the installed state file")
 
     refused = refused_host_commands(workspace)
@@ -410,7 +464,8 @@ def check_usb_image(image: Path, bundle_archive: Path, *, stub_qidi: bool) -> No
             if len(own) != 1 or not re.fullmatch(rf"{re.escape(usb.zip_prefix(printer))}ValveOil_[^/]+\.zip",
                                                  Path(own[0]).name):
                 raise SystemExit(f"USB image does not hold exactly one {usb.zip_prefix(printer)} zip: {zips}")
-            check_usb_printer_zip(printer, Path(own[0]).name, drive.read(own[0]), bundle_sha256)
+            check_usb_printer_zip(printer, Path(own[0]).name, drive.read(own[0]), bundle_sha256,
+                                  manifest.package.version)
             target = printer.target_firmware
             data = drive.read(f"{usb.DRIVE_FOLDER}/{target.archive}")
             carried = data.startswith(usb.STUB_PREFIX) if stub_qidi else (
@@ -448,7 +503,7 @@ def check_usb_image(image: Path, bundle_archive: Path, *, stub_qidi: bool) -> No
             shutil.rmtree(workspace, ignore_errors=True)
 
 
-def check_usb_printer_zip(printer, zip_name: str, data: bytes, bundle_sha256: str) -> None:
+def check_usb_printer_zip(printer, zip_name: str, data: bytes, bundle_sha256: str, package_version: str) -> None:
     from scripts import usb_drive_image as usb
 
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
@@ -459,7 +514,8 @@ def check_usb_printer_zip(printer, zip_name: str, data: bytes, bundle_sha256: st
                 not re.fullmatch(rf"{usb.HANDOFF_PACKAGE}_[^_/]+_all\.deb", deb_file):
             raise SystemExit(f"{zip_name} firmware_manifest.json is not the {usb.SOC_VERSION} SOC manifest: {manifest}")
         folder = usb.HANDOFF_FOLDER
-        expected = {"firmware_manifest.json", deb_file, f"{folder}/printer", f"{folder}/zip", f"{folder}/launch.sh",
+        expected = {"firmware_manifest.json", deb_file, f"{folder}/printer", f"{folder}/zip", f"{folder}/version",
+                    f"{folder}/launch.sh",
                     f"{folder}/{ARCHIVE_NAME}.sha256", f"{folder}/update_screen.py", f"{folder}/starting.png"}
         # The starting screen launch.sh draws from QIDI's app restart until the installer draws its own.
         if archive.read(f"{folder}/update_screen.py") != usb.UPDATE_SCREEN.read_bytes():
@@ -481,6 +537,9 @@ def check_usb_printer_zip(printer, zip_name: str, data: bytes, bundle_sha256: st
         if archive.read(f"{folder}/printer").decode() != f"{printer.id}\n" or \
                 archive.read(f"{folder}/zip").decode() != f"{zip_name}\n":
             raise SystemExit(f"{zip_name} does not name its printer and itself")
+        # The release the VO screen's start compares with the installed one (installer/runtime/usb_start.py).
+        if archive.read(f"{folder}/version").decode() != f"{package_version}\n":
+            raise SystemExit(f"{zip_name} does not name the release it carries")
         if archive.read(f"{folder}/{ARCHIVE_NAME}.sha256").decode() != f"{bundle_sha256}  {ARCHIVE_NAME}\n":
             raise SystemExit(f"{zip_name} does not pin the bundle on the drive")
         if archive.read(f"{folder}/launch.sh") != (REPO_ROOT / "installer/usb/launch.sh").read_bytes():

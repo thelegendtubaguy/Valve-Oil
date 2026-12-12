@@ -21,8 +21,8 @@ from dataclasses import dataclass, field
 
 NEVER = 9999999999999999.
 # How fast the stand-in heaters heat and cool, in degrees per second, and the room they cool to.
-HEAT_RATE = {"extruder": 4., "heater_bed": 1., "chamber": .2}
-COOL_RATE = {"extruder": 1.5, "heater_bed": .2, "chamber": .05}
+HEAT_RATE = {"extruder": 4., "heater_bed": 1., "chamber": .2, "box": .1}
+COOL_RATE = {"extruder": 1.5, "heater_bed": .2, "chamber": .05, "box": .02}
 AMBIENT = 25.
 # The longest a heater wait may take before the harness reports it would never finish, in seconds.
 LONGEST_WAIT = 3600.
@@ -104,6 +104,15 @@ class Reactor:
         self.timers.append(timer)
         return timer
 
+    def register_callback(self, callback, waketime=NOW):
+        """Run `callback(eventtime)` once at `waketime`, as Klipper's reactor does."""
+        def once(eventtime):
+            self.unregister_timer(timer)
+            callback(eventtime)
+            return self.NEVER
+        timer = self.register_timer(once, waketime)
+        return timer
+
     def update_timer(self, timer, waketime):
         timer.waketime = waketime
 
@@ -162,10 +171,10 @@ class Buttons:
 class Webhooks:
     def __init__(self, printer):
         self.printer = printer
-        self.endpoints = {}
+        self._endpoints = {}
 
     def register_endpoint(self, path, callback, *args, **kwargs):
-        self.endpoints[path] = callback
+        self._endpoints[path] = callback
 
     def get_status(self, eventtime):
         message, state = self.printer.get_state_message()
@@ -412,6 +421,15 @@ class Kinematics:
         return {"homed_axes": "".join(a for a in "xyz" if a in self.toolhead.homed),
                 "axis_minimum": gcode.Coord(*[r[0] for r in self.ranges], 0.),
                 "axis_maximum": gcode.Coord(*[r[1] for r in self.ranges], 0.)}
+
+    def clear_homing_state(self, clear_axes):
+        """Valve Oil's Klipper (v0.14)."""
+        for axis in clear_axes:
+            self.toolhead.homed.discard(axis.lower())
+
+    def note_z_not_homed(self):
+        """QIDI's Klipper."""
+        self.toolhead.homed.discard("z")
 
     def check_move(self, move):
         for i, axis in enumerate("xyz"):
@@ -758,11 +776,14 @@ def probe_points(printer, points, speed, move_z):
 
 class BedMesh:
     """bed_mesh. BED_MESH_CALIBRATE probes a zigzag grid from mesh_min to mesh_max, or from the MESH_MIN, MESH_MAX,
-    and PROBE_COUNT QIDI's BED_MESH_CALIBRATE macro passes for the printed area, as QIDI's bed_mesh.py does."""
+    and PROBE_COUNT QIDI's BED_MESH_CALIBRATE macro passes for the printed area, as QIDI's bed_mesh.py does. The
+    saved meshes it reports are the [bed_mesh <name>] sections SAVE_CONFIG wrote and the ones calibrated since."""
 
     def __init__(self, printer, config):
         self.printer = printer
         self.profile_name = ""
+        self.profiles = {section.get_name().split(None, 1)[1]: {}
+                         for section in config.get_prefix_sections("bed_mesh ")}
         self.speed = config.getfloat("speed", 50.)
         self.horizontal_move_z = config.getfloat("horizontal_move_z", 5.)
         self.mesh_min = config.getfloatlist("mesh_min", count=2)
@@ -804,10 +825,11 @@ class BedMesh:
         probe_points(self.printer, self.grid(mesh_min, mesh_max, count), self.speed,
                      gcmd.get_float("HORIZONTAL_MOVE_Z", self.horizontal_move_z))
         self.profile_name = gcmd.get("PROFILE", "default")
+        self.profiles[self.profile_name] = {}
 
     def get_status(self, eventtime):
         return {"profile_name": self.profile_name, "mesh_min": (0., 0.), "mesh_max": (0., 0.),
-                "probed_matrix": [[]], "mesh_matrix": [[]], "profiles": {}}
+                "probed_matrix": [[]], "mesh_matrix": [[]], "profiles": dict(self.profiles)}
 
 
 def register_bed_commands(printer, heater):

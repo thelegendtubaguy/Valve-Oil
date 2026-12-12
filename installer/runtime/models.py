@@ -253,6 +253,9 @@ class PrinterSpec:
     # "official" or "community": releases may ship without being tested on a community printer; the installer
     # says so and the README lists it apart (docs/community-printers.md).
     support: str = "official"
+    # Whether the printer has an Ethernet port an operator can reach. The Smart 5's board has one inside the case,
+    # with no socket on the outside, so Valve Oil UI doesn't show Ethernet there.
+    ethernet_port: bool = True
 
     @property
     def community_supported(self) -> bool:
@@ -262,7 +265,7 @@ class PrinterSpec:
         return self.firmware_key_prefix + soc_version
 
     def soc_version(self, firmware_key: str) -> str:
-        return firmware_key[len(self.firmware_key_prefix) :]
+        return firmware_key.removeprefix(self.firmware_key_prefix)
 
     def stock_snapshot(self, firmware_key: str) -> str:
         return f"{self.stock_snapshots}/{self.soc_version(firmware_key)}"
@@ -351,16 +354,8 @@ class SystemAptSourcesSpec:
 
 
 @dataclass(frozen=True)
-class SystemOptionalServiceSpec:
-    id: str
-    service: str
-    prompt: str
-
-
-@dataclass(frozen=True)
 class SystemServicesSpec:
     disable: tuple[str, ...]
-    optional_disable: tuple[SystemOptionalServiceSpec, ...]
 
 
 @dataclass(frozen=True)
@@ -504,6 +499,8 @@ class AddonSpec:
     kernel_modules: tuple["SystemKernelModuleSpec", ...] = ()
     kernel_release: str = ""
     kernel_versions: tuple[str, ...] = ()
+    # The builds in kernel_versions that the add-on adds to zram swap's, where its modules are tried once per boot that stays up.
+    extra_kernel_versions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -643,8 +640,6 @@ class InstalledState:
 
 @dataclass(frozen=True)
 class SystemOptimizationCliOptions:
-    disable_ai_detection: bool = False
-    keep_ai_detection: bool = False
     keep_system_optimizations: bool = False
     reboot_host: bool = False
 

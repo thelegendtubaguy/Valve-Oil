@@ -3,8 +3,7 @@
 // share `uiSettings.tableHeaders.*` in the `fluidd` database namespace.
 import type { FileMeta, HistoryJob } from '../../state/files'
 import { fmtDuration } from '../../lib/format'
-import { locale, t, type MessageKey, type Messages } from '../../i18n'
-import { en } from '../../i18n/en'
+import { inEnglish, locale, t, type MessageKey, type Messages } from '../../i18n'
 
 export type AuxData = { provider: string; name: string; value: unknown; description: string; units: string | null }
 export type Job = Omit<HistoryJob, 'metadata'> & { user?: string; auxiliary_data?: AuxData[]; metadata?: FileMeta | Record<string, never> }
@@ -217,7 +216,7 @@ const TAIL_COLUMNS: Column[] = [
 ]
 
 /** A column's CSV header: in English whatever the language shown, as the export is read by programs. */
-export const csvHeader = (c: Pick<Column, 'label' | 'name'>) => (c.name ? en.history.columns[c.name] : c.label)
+export const csvHeader = (c: Pick<Column, 'label' | 'name'>) => (c.name ? inEnglish(`history.columns.${c.name}` as MessageKey) : c.label)
 
 /** Every history column: Fluidd's, then one per auxiliary data field the loaded jobs carry, then modified and size. */
 export function historyColumns(jobs: Job[]): Column[] {
@@ -307,14 +306,22 @@ export function exportValue(job: Job, key: string): unknown {
 // ---------------------------------------------------------------------------------------------------------------
 // Searching, filtering, sorting
 
+// Each job's searchable text, made once per job and language rather than on every keystroke.
+const searchText = new WeakMap<Job, { lang: string; text: string }>()
+
 export function filterJobs(jobs: Job[], query: string, group: StatusGroup | 'all'): Job[] {
   const q = query.trim().toLowerCase()
+  const lang = q ? locale() : ''
   return jobs.filter((j) => {
     if (group !== 'all' && statusGroup(j.status) !== group) return false
     if (!q) return true
-    const m = (j.metadata ?? {}) as Record<string, unknown>
-    const hay = [j.filename, statusLabel(j.status), j.user, m.slicer, m.filament_type, m.filament_name].filter((x) => typeof x === 'string').join(' ').toLowerCase()
-    return hay.includes(q)
+    let kept = searchText.get(j)
+    if (kept?.lang !== lang) {
+      const m = (j.metadata ?? {}) as Record<string, unknown>
+      kept = { lang, text: [j.filename, statusLabel(j.status), j.user, m.slicer, m.filament_type, m.filament_name].filter((x) => typeof x === 'string').join(' ').toLowerCase() }
+      searchText.set(j, kept)
+    }
+    return kept.text.includes(q)
   })
 }
 

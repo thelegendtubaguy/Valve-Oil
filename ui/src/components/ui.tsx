@@ -2,13 +2,14 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboard
 import { CircleAlert, CircleCheck, Info, TriangleAlert, X } from 'lucide-react'
 import { t } from '../i18n'
 import { PhoneFoldTitle, type PhoneFold } from './home-deck/fold'
+import { useStepBurst } from './control/step-burst'
 
 const dialogStack: HTMLElement[] = []
 // Everything Tab can land on inside a dialog, for keeping Tab within it.
 const FOCUSABLE = 'a[href], area[href], button, input, select, textarea, summary, iframe, audio[controls], video[controls], [contenteditable]:not([contenteditable="false"]), [tabindex]'
 
 /** A card with a title. With `fold` (a Home card's usePhoneFold), the title folds it on a phone. */
-export function Card({ title, icon, aside, children, className = '', fold }: { title?: ReactNode; icon?: ReactNode; aside?: ReactNode; children: ReactNode; className?: string; fold?: PhoneFold }) {
+export function Card({ title, icon, aside, help, children, className = '', fold }: { title?: ReactNode; icon?: ReactNode; aside?: ReactNode; help?: ReactNode; children: ReactNode; className?: string; fold?: PhoneFold }) {
   const open = fold?.open ?? true
   const heading = (
     <>
@@ -21,6 +22,7 @@ export function Card({ title, icon, aside, children, className = '', fold }: { t
       {title && (
         <h3 className="card-title">
           {fold ? <PhoneFoldTitle fold={fold}>{heading}</PhoneFoldTitle> : heading}
+          {help}
           {aside && open && <span className="aside">{aside}</span>}
         </h3>
       )}
@@ -342,15 +344,21 @@ export function Stepper({
 }) {
   const [draft, setDraft] = useState<string | null>(null)
   const clamp = (v: number) => Math.min(max, Math.max(min, Number(v.toFixed(Math.max(digits, 4)))))
+  // Quick clicks each count, and go to the printer as one change once they stop.
+  const { burst, shown } = useStepBurst(value, onChange, (a, b) => a.toFixed(digits) === b.toFixed(digits))
   const commit = () => {
     if (draft == null) return
     const v = Number(draft)
     setDraft(null)
-    if (draft.trim() !== '' && Number.isFinite(v)) onChange(clamp(v))
+    if (draft.trim() !== '' && Number.isFinite(v)) {
+      burst.cancel()
+      onChange(clamp(v))
+    }
   }
+  const stepBy = (d: number) => burst.click(clamp(burst.base(value) + d))
   return (
     <div className="flex items-center gap-1.5">
-      <button type="button" className="pm" disabled={disabled || value <= min} onClick={() => onChange(clamp(value - step))} aria-label={label ? t('common.lower_named', { name: label }) : t('common.lower')}>
+      <button type="button" className="pm" disabled={disabled || shown <= min} onClick={() => stepBy(-step)} aria-label={label ? t('common.lower_named', { name: label }) : t('common.lower')}>
         −
       </button>
       <div className="relative min-w-0 flex-1">
@@ -359,8 +367,8 @@ export function Stepper({
           inputMode="decimal"
           aria-label={label}
           disabled={disabled}
-          value={draft ?? value.toFixed(digits)}
-          onFocus={(e) => (setDraft(value.toFixed(digits)), e.target.select())}
+          value={draft ?? shown.toFixed(digits)}
+          onFocus={(e) => (setDraft(shown.toFixed(digits)), e.target.select())}
           onChange={(e) => setDraft(e.target.value)}
           onBlur={commit}
           onKeyDown={(e) => {
@@ -370,7 +378,7 @@ export function Stepper({
         />
         {unit && <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-[12px] font-semibold text-ink-3">{unit}</span>}
       </div>
-      <button type="button" className="pm" disabled={disabled || value >= max} onClick={() => onChange(clamp(value + step))} aria-label={label ? t('common.raise_named', { name: label }) : t('common.raise')}>
+      <button type="button" className="pm" disabled={disabled || shown >= max} onClick={() => stepBy(step)} aria-label={label ? t('common.raise_named', { name: label }) : t('common.raise')}>
         +
       </button>
     </div>

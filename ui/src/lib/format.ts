@@ -1,4 +1,4 @@
-import { locale, t } from '../i18n'
+import { dateTimeFormat, t } from '../i18n'
 
 export function fmtDuration(seconds: number | null | undefined): string {
   if (seconds == null || !isFinite(seconds) || seconds < 0) return '—'
@@ -12,7 +12,7 @@ export function fmtDuration(seconds: number | null | undefined): string {
 
 export function fmtEta(remainingSeconds: number | null | undefined): string {
   if (remainingSeconds == null || !isFinite(remainingSeconds)) return '—'
-  return new Date(Date.now() + remainingSeconds * 1000).toLocaleTimeString(locale(), { hour: 'numeric', minute: '2-digit' })
+  return dateTimeFormat({ hour: 'numeric', minute: '2-digit' }).format(Date.now() + remainingSeconds * 1000)
 }
 
 export function fmtBytes(n: number): string {
@@ -27,7 +27,7 @@ export function fmtAgo(epochSeconds: number): string {
   if (d < 3600) return t('common.time.minutes_ago', { m: Math.round(d / 60) })
   if (d < 86400) return t('common.time.hours_ago', { h: Math.round(d / 3600) })
   if (d < 86400 * 14) return t('common.time.days_ago', { count: Math.round(d / 86400) })
-  return new Date(epochSeconds * 1000).toLocaleDateString(locale())
+  return dateTimeFormat().format(epochSeconds * 1000)
 }
 
 /** Name without directories and without .gcode / .gcode.3mf. */

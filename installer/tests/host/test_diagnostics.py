@@ -39,10 +39,29 @@ THR_STALL = [
     "Klipper resent 1331 bytes to it meanwhile. Commands sent to it in that time, heater changes included, reached it "
     "late.",
 ]
+# The line vo_klipper_health writes when Klipper keeps resending the THR its commands, as for the THR of issue #544
+# in the days before a 4 s loss stopped its print, and again an hour later.
+THR_LOSS = [
+    "2026-11-22 12:31:00 - vo_klipper_health: Klipper had to resend commands to THR 3 times in the last 10 minutes, "
+    "and 3 times since Klipper started. A healthy board needs no resends. Its commands, heater changes included, "
+    "reach it late, and a longer loss can stop a print with an error such as \"Missed scheduling of next digital "
+    "out event\". Turn the printer off and reseat the board's cable at both ends.",
+    "2026-11-22 13:31:00 - vo_klipper_health: Klipper had to resend commands to THR 13 times in the last 10 "
+    "minutes, and 124 times since Klipper started. A healthy board needs no resends.",
+]
 HEALTH_ONLY = [
     "2026-11-22 12:30:00 - vo_klipper_health: timers=53 removed=0 main_thread_load=0.17 peak=0.26 max_delay=0.017",
     "2026-11-22 12:30:06 - vo_klipper_health: 33 endstop syncs from 12:29:01 passed; THR spare 26.7 ms from mcu, "
     "delay 6.4 ms, no link errors; mcu spare 28.6 ms from THR, delay 6.2 ms, no link errors",
+]
+
+# A Max 4 whose Y closed-loop driver never answered after a Klipper start, and one whose X driver answered late.
+CLOSED_LOOP_SILENT = [
+    "2026-11-22 12:00:40 - vo_closed_loop_watch: Y closed-loop driver not answering for 30 s: version None, state not ready",
+]
+CLOSED_LOOP_ANSWERED = [
+    "2026-11-22 12:00:10 - Stepper x software version: 03.01.10.15, hardware version: 9.1",
+    "2026-11-22 12:05:00 - vo_closed_loop_watch: X closed-loop driver answered after 45 s: version 03.01.10.15, state idle",
 ]
 
 
@@ -73,6 +92,8 @@ class SignatureTest(unittest.TestCase):
             ("toolhead load-cell readings nothing waited for, and the load they failed", LOGS / "load-cell-reply-lost.log",
              {"load_cell_reply_lost", "qidi_error"}),
             ("the THR stopped taking commands while probing", _log(THR_STALL), {"board_command_stall"}),
+            ("Klipper kept resending the THR its commands", _log(THR_LOSS), {"board_link_losing_commands"}),
+            ("a closed-loop driver didn't answer", _log(CLOSED_LOOP_SILENT), {"closed_loop_driver_not_answering"}),
         ):
             with self.subTest(name):
                 self.assertEqual(set(_found(path)), expected)
@@ -82,6 +103,7 @@ class SignatureTest(unittest.TestCase):
             ("feeds that keep their clock, and an idle re-arm", LOGS / "box-feeds-normal.log"),
             ("an unload whose pull-backs moved", _log(CLEARED_UNLOAD)),
             ("Klipper's health lines without a stall", _log(HEALTH_ONLY)),
+            ("closed-loop drivers that answered", _log(CLOSED_LOOP_ANSWERED)),
         ):
             with self.subTest(name):
                 self.assertEqual(_found(path), {})
@@ -98,6 +120,19 @@ class SignatureTest(unittest.TestCase):
         self.assertEqual(finding["details"], ["THR: 29 s when Klipper shut down", "THR: 42 s"])
         self.assertEqual(finding["first"], "2026-11-22 12:30:00")
         self.assertEqual(len(finding["evidence"]), 4)
+
+    def test_lossy_link_names_the_board_and_how_often(self) -> None:
+        finding = _found(_log(THR_LOSS))["board_link_losing_commands"]
+        self.assertEqual(finding["count"], 2)
+        self.assertEqual(finding["severity"], "fault")
+        self.assertEqual(finding["details"], ["THR: 3 resends in 10 minutes", "THR: 13 resends in 10 minutes"])
+        self.assertTrue(finding["docs"].startswith(diagnostics.DOCS_URL + "#"))
+
+    def test_silent_closed_loop_driver_names_the_axis_and_what_it_reported(self) -> None:
+        finding = _found(_log(CLOSED_LOOP_SILENT))["closed_loop_driver_not_answering"]
+        self.assertEqual(finding["severity"], "fault")
+        self.assertEqual(finding["details"], ["Y: version None, state not ready"])
+        self.assertTrue(finding["docs"].startswith(diagnostics.DOCS_URL + "#"))
 
     def test_severity_follows_the_release_that_ran_and_the_one_installed(self) -> None:
         offset = LOGS / "step-clock-offset.log"

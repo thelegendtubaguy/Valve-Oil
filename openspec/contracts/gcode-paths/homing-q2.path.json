@@ -1,0 +1,311 @@
+{
+  "schema_version": 1,
+  "path": "homing_q2",
+  "title": "X, Y, and Z homing (QIDI Q2)",
+  "entrypoints": [],
+  "macro_files": [
+    "config/box.cfg",
+    "installer/stock/qidi-q2-defaults/firmwares/01.01.03.04/config/klipper-macros-qd/*.cfg",
+    "installer/klipper/macros/*.cfg",
+    "installer/klipper/printers/q2/*.cfg"
+  ],
+  "stock_config": {
+    "root": "installer/stock/qidi-q2-defaults/firmwares/01.01.03.04",
+    "firmware": "q2-01.01.03.04"
+  },
+  "branches": [
+    {
+      "name": "g28_goes_through_lazy_home",
+      "source_macro": "g28",
+      "condition": "every G28; O skips axes already homed",
+      "slice": {
+        "start": "{% set axes"
+      },
+      "must_include_order": [
+        "LAZY_HOME LAZY={('O' in params)|int}"
+      ],
+      "must_not_include": [
+        "G28.6245197"
+      ]
+    },
+    {
+      "name": "lazy_home_skips_when_nothing_is_left",
+      "source_macro": "_lazy_home_inner",
+      "condition": "a lazy home drops homed axes whose position a home found, homes nothing when every axis asked for is one, and is a full home when Z and one of X and Y are left",
+      "slice": {
+        "start": "{% if params.LAZY"
+      },
+      "must_include_order": [
+        "{% set axes = axes|reject('in', printer.toolhead.homed_axes|upper|reject('in', unknown)|join())|join() %}",
+        "{% if 'Z' in axes and axes != 'Z' %}",
+        "{% if axes %}",
+        "G28.6245197{% for k in axes %}"
+      ],
+      "must_not_include": [
+        "G28 "
+      ]
+    },
+    {
+      "name": "made_up_positions_count_as_unhomed",
+      "source_section": "homing_override",
+      "condition": "every homing request; an axis a full home gave a made-up position counts as unhomed until a home finds it",
+      "slice": {
+        "start": "{% set known =",
+        "end": "{% set full_home ="
+      },
+      "must_include_order": [
+        "{% set known = homed|reject('in', printer[\"gcode_macro _vo_printer\"].homing_positions_unknown|string)|join() %}",
+        "{% set xy_homed = 'x' in known and 'y' in known %}"
+      ],
+      "must_not_include": []
+    },
+    {
+      "name": "lone_x_homes_y_first_while_y_is_unhomed",
+      "source_section": "homing_override",
+      "condition": "X alone with Y unhomed, or homed at a made-up position, takes the X and Y branch; X alone runs only with Y's position found",
+      "slice": {
+        "start": "{% set xy_home =",
+        "end": "{% set y_only ="
+      },
+      "must_include_order": [
+        "{% set xy_home = has_x and (has_y or 'y' not in known) and not has_z %}",
+        "{% set x_only = has_x and not has_y and not has_z and 'y' in known %}"
+      ],
+      "must_not_include": []
+    },
+    {
+      "name": "an_xy_home_keeps_the_mesh_only_while_z_is_homed",
+      "source_section": "homing_override",
+      "condition": "every homing request; the mesh is measured from Z's zero, so an X/Y home keeps it while Z stays homed",
+      "slice": {
+        "start": "{% set z_needs_full =",
+        "end": "SET_VELOCITY_LIMIT ACCEL=10000"
+      },
+      "must_include_order": [
+        "M400",
+        "{% if has_z or 'z' not in homed %}",
+        "BED_MESH_CLEAR",
+        "{% endif %}"
+      ],
+      "must_not_include": []
+    },
+    {
+      "name": "home_shift_marked_before_any_position_changes",
+      "source_section": "homing_override",
+      "condition": "every X/Y home; logs how far the home moved the toolhead position and moves nothing",
+      "slice": {
+        "start": "SET_STEPPER_ENABLE STEPPER=extruder enable=0",
+        "end": "{% if xy_home %}"
+      },
+      "must_include_order": [
+        "{% set shift_axes = 'XY' if full_home or z_needs_full or xy_home",
+        "_VO_HOME_SHIFT_MARK AXES={shift_axes}",
+        "{% if full_home or z_needs_full %}",
+        "_VO_PREP_XY_HOME SET_Z=1 MOVE_Z=5"
+      ],
+      "must_not_include": [
+        "MADE_UP="
+      ]
+    },
+    {
+      "name": "full_home_y_x_y_x_then_z",
+      "source_section": "homing_override",
+      "condition": "X, Y, and Z are homed, or Z alone before X and Y are; QIDI's Y, X, Y with a second X touch, Y first, straight forward from the chute's pocket",
+      "slice": {
+        "start": "{% if full_home or z_needs_full %}",
+        "end": "{% if xy_home %}"
+      },
+      "must_include_order": [
+        "_VO_PREP_XY_HOME SET_Z=1 MOVE_Z=5",
+        "_VO_HOME_Y_AND_BACKOFF",
+        "_VO_HOME_X_AND_BACKOFF",
+        "_VO_HOME_Y_AND_BACKOFF",
+        "_VO_HOME_X_AND_BACKOFF",
+        "_VO_RESTORE_XY_HOMING_STATE",
+        "_VO_HOME_Z_FROM_SAFE_POINT_RAW"
+      ],
+      "must_not_include": [
+        "MOVE_X=",
+        "MOVE_Y=",
+        "_VO_HOME_Z_FROM_SAFE_POINT\n",
+        "G28"
+      ]
+    },
+    {
+      "name": "xy_home_y_x_y_x",
+      "source_section": "homing_override",
+      "condition": "X and Y, or X alone with Y unhomed, are homed without Z; Y first, straight forward from the chute's pocket",
+      "slice": {
+        "start": "{% if xy_home %}",
+        "end": "{% if y_only %}"
+      },
+      "must_include_order": [
+        "_VO_HOME_Y_AND_BACKOFF",
+        "_VO_HOME_X_AND_BACKOFF",
+        "_VO_HOME_Y_AND_BACKOFF",
+        "_VO_HOME_X_AND_BACKOFF",
+        "_VO_RESTORE_XY_HOMING_STATE"
+      ],
+      "must_not_include": [
+        "MOVE_X=",
+        "MOVE_Y=",
+        "_VO_HOME_Z_FROM_SAFE_POINT",
+        "G28"
+      ]
+    },
+    {
+      "name": "y_alone",
+      "source_section": "homing_override",
+      "condition": "Y alone without X or Z",
+      "slice": {
+        "start": "{% if y_only %}",
+        "end": "{% if x_only %}"
+      },
+      "must_include_order": [
+        "_VO_HOME_Y_AND_BACKOFF",
+        "_VO_RESTORE_XY_HOMING_STATE"
+      ],
+      "must_not_include": [
+        "_VO_HOME_X_AND_BACKOFF",
+        "_VO_HOME_Z_FROM_SAFE_POINT",
+        "G28"
+      ]
+    },
+    {
+      "name": "x_alone_leaves_the_chute_first",
+      "source_section": "homing_override",
+      "condition": "X alone with Y homed; the toolhead comes forward out of the chute before X homes",
+      "slice": {
+        "start": "{% if x_only %}",
+        "end": "{% if z_only and xy_homed %}"
+      },
+      "must_include_order": [
+        "_VO_LEAVE_CHUTE",
+        "_VO_HOME_X_AND_BACKOFF",
+        "_VO_RESTORE_XY_HOMING_STATE"
+      ],
+      "must_not_include": [
+        "_VO_HOME_Y_AND_BACKOFF",
+        "_VO_HOME_Z_FROM_SAFE_POINT",
+        "G28"
+      ]
+    },
+    {
+      "name": "z_alone_from_the_safe_point",
+      "source_section": "homing_override",
+      "condition": "Z alone with X and Y homed at positions a home found",
+      "slice": {
+        "start": "{% if z_only and xy_homed %}",
+        "end": "{% if not (full_home or z_needs_full or xy_home or x_only or y_only or z_only) %}"
+      },
+      "must_include_order": [
+        "_VO_HOME_Z_FROM_SAFE_POINT_RAW"
+      ],
+      "must_not_include": [
+        "_VO_HOME_Y_AND_BACKOFF",
+        "_VO_HOME_X_AND_BACKOFF",
+        "_VO_HOME_Z_FROM_SAFE_POINT\n",
+        "G28"
+      ]
+    },
+    {
+      "name": "acceleration_restored_after_every_refusal",
+      "source_section": "homing_override",
+      "condition": "the end of every homing request; nothing after it can raise and leave homing acceleration set",
+      "slice": {
+        "start": "_VO_RESTORE_DEFAULT_ACCEL WARN=1"
+      },
+      "must_include_order": [
+        "_VO_RESTORE_DEFAULT_ACCEL WARN=1"
+      ],
+      "must_not_include": [
+        "action_raise_error"
+      ]
+    },
+    {
+      "name": "sensorless_y_home_at_homing_current",
+      "source_macro": "_VO_HOME_Y_AND_BACKOFF",
+      "condition": "Y homes against the frame at the lower motor current, then backs off",
+      "slice": {
+        "start": "{% set homing_current"
+      },
+      "must_include_order": [
+        "SET_TMC_CURRENT STEPPER=stepper_x CURRENT={homing_current}",
+        "SET_TMC_CURRENT STEPPER=stepper_y CURRENT={homing_current}",
+        "G28.6245197 Y",
+        "CURRENT={drivers[\"tmc2240 stepper_x\"].run_current}",
+        "CURRENT={drivers[\"tmc2240 stepper_y\"].run_current}",
+        "G1 Y10 F3000",
+        "M400",
+        "_VO_HOME_SHIFT_REPORT AXIS=Y"
+      ],
+      "must_not_include": [
+        "ENFORCE_MODE",
+        "SET_HOMING_MODE",
+        "SET_HOMING_STATE"
+      ]
+    },
+    {
+      "name": "sensorless_x_home_at_homing_current",
+      "source_macro": "_VO_HOME_X_AND_BACKOFF",
+      "condition": "X homes against the frame at the lower motor current, then backs off",
+      "slice": {
+        "start": "{% set homing_current"
+      },
+      "must_include_order": [
+        "SET_TMC_CURRENT STEPPER=stepper_x CURRENT={homing_current}",
+        "SET_TMC_CURRENT STEPPER=stepper_y CURRENT={homing_current}",
+        "G28.6245197 X",
+        "CURRENT={drivers[\"tmc2240 stepper_x\"].run_current}",
+        "CURRENT={drivers[\"tmc2240 stepper_y\"].run_current}",
+        "G1 X-10 F3000",
+        "M400",
+        "_VO_HOME_SHIFT_REPORT AXIS=X"
+      ],
+      "must_not_include": [
+        "ENFORCE_MODE",
+        "SET_HOMING_MODE",
+        "SET_HOMING_STATE"
+      ]
+    },
+    {
+      "name": "xy_prep_moves_only_z",
+      "source_macro": "_VO_PREP_XY_HOME",
+      "condition": "before a full home; X and Y don't move before they home",
+      "slice": {
+        "start": "{% if params.SET_Z|default(0)|int %}"
+      },
+      "must_include_order": [
+        "SET_KINEMATIC_POSITION X=100 Y=100 Z={printer.toolhead.axis_maximum.z / 2}",
+        "G1 Z{params.MOVE_Z|default(0)|int} F600",
+        "G4 P2000"
+      ],
+      "must_not_include": [
+        "G1 X",
+        "G1 Y",
+        "G0 X",
+        "G0 Y",
+        "G28"
+      ]
+    },
+    {
+      "name": "z_homes_at_the_z_home_point_then_lifts",
+      "source_macro": "_VO_HOME_Z_FROM_SAFE_POINT_RAW",
+      "condition": "every Z home",
+      "slice": {
+        "start": "_VO_MOVE_TO_Z_HOME_POINT"
+      },
+      "must_include_order": [
+        "_VO_MOVE_TO_Z_HOME_POINT",
+        "M400",
+        "G28.6245197 Z",
+        "G1 Z20 F600"
+      ],
+      "must_not_include": []
+    }
+  ],
+  "generated": {
+    "markdown": "openspec/contracts/gcode-paths/generated/homing-q2.md",
+    "mermaid": "openspec/contracts/gcode-paths/generated/homing-q2.mmd"
+  }
+}

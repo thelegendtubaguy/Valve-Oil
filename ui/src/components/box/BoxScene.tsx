@@ -223,20 +223,24 @@ function pose(t: number) {
   }
 }
 
+const WHITE = ['#FFFFFF']
+
 /** The Box holding `slot`, its lid opening and the view swinging round to the reader that slot's tag passes. */
 export function BoxScene({ slots, slot, colors }: { slots: QidiBoxSlot[]; slot: QidiBoxSlot; colors: string[] }) {
   const id = useId().replace(/:/g, '')
   const boxNo = Math.floor(slot.index / 4)
   const target = slot.index % 4
-  const spoolColors = colors.length ? colors : ['#FFFFFF']
-  // The slot being written is in its new colors; the others are plain outlines, or nothing when empty.
+  const spoolColors = colors.length ? colors : WHITE
+  // The slot being written is in its new colors; the others are plain outlines, or nothing when empty. Keyed on what
+  // the sketch shows, as the slots come anew with every printer update.
+  const present = [0, 1, 2, 3].map((i) => (slots.find((x) => x.index === boxNo * 4 + i)?.present ? 1 : 0)).join('')
   const inBox = useMemo(
     () =>
       [0, 1, 2, 3].map((i) => {
-        if (i === target) return spoolColors.map((_, k) => `c${k}`)
-        return slots.find((x) => x.index === boxNo * 4 + i)?.present ? null : undefined
+        if (i === target) return Array.from({ length: spoolColors.length }, (_, k) => `c${k}`)
+        return present[i] === '1' ? null : undefined
       }) as (string[] | null)[],
-    [slots, boxNo, target, spoolColors],
+    [present, target, spoolColors.length],
   )
   const [ms, setMs] = useState(0)
   const [run, setRun] = useState(0)
@@ -253,8 +257,12 @@ export function BoxScene({ slots, slot, colors }: { slots: QidiBoxSlot[]; slot: 
     return () => cancelAnimationFrame(raf.current)
   }, [run])
 
-  const p = pose(ms)
-  const drawn = render(buildScene(inBox, target, p.open), p.cam)
+  // Drawn once per frame of the opening, then kept.
+  const [still, pulsing] = useMemo(() => {
+    const p = pose(ms)
+    const drawn = render(buildScene(inBox, target, p.open), p.cam)
+    return [drawn.filter((f) => !f.cls), drawn.filter((f) => f.cls)]
+  }, [ms, inBox, target])
   const fillOf = (k: string) => (k === 'paper' ? 'var(--bs-paper)' : k === 'none' ? 'none' : `url(#${id}-${k})`)
   const strokeOf = { ink: 'var(--bs-ink)', faint: 'var(--bs-faint)', accent: 'var(--accent)', none: 'none' }
   const hatch = (key: string, color: string, gap: number, angle: number, width = 0.9) => (
@@ -277,11 +285,15 @@ export function BoxScene({ slots, slot, colors }: { slots: QidiBoxSlot[]; slot: 
           {hatch('accent', 'var(--accent)', 2.2, -30, 1.4)}
           {spoolColors.map((c, k) => hatch(`c${k}`, c, 3.2, -30 + k * 25, 1.3))}
         </defs>
-        <g filter={`url(#${id}-pencil)`} strokeLinejoin="round" strokeLinecap="round">
-          {drawn.map((f, i) => (
-            <path key={i} d={f.d} className={f.cls} style={{ fill: fillOf(f.fill), stroke: strokeOf[f.stroke ?? 'ink'], strokeWidth: f.stroke === 'faint' ? 0.8 : 1.15 }} />
-          ))}
-        </g>
+        {/* The pulsing reader and tag have a pencil group of their own, so each step of their pulse redraws the pencil
+            over them alone and not over the whole sketch. They draw last either way. */}
+        {[still, pulsing].map((group, g) => (
+          <g key={g} filter={`url(#${id}-pencil)`} strokeLinejoin="round" strokeLinecap="round">
+            {group.map((f, i) => (
+              <path key={i} d={f.d} className={f.cls} style={{ fill: fillOf(f.fill), stroke: strokeOf[f.stroke ?? 'ink'], strokeWidth: f.stroke === 'faint' ? 0.8 : 1.15 }} />
+            ))}
+          </g>
+        ))}
       </svg>
       <button type="button" className="iconbtn bs-replay" onClick={() => setRun((r) => r + 1)} title={t('box.scene.replay')} aria-label={t('box.scene.replay')}>
         <RotateCcw size={14} />

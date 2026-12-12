@@ -15,7 +15,8 @@ from installer.runtime.reporter import PlainReporter
 from installer.runtime.runner import run_install
 from installer.runtime.state_file import load_installed_state
 from installer.runtime.uninstall import run_uninstall
-from installer.tests.helpers import EARLIER_AUTO_UPDATE_UNITS, REPO_ROOT, build_env, homing_fixture_bytes, moonraker_urlopen, stock_printer_data
+from installer.tests.helpers import (EARLIER_AUTO_UPDATE_UNITS, REPO_ROOT, as_earlier_releases_wrote_state, build_env,
+                                     homing_fixture_bytes, moonraker_urlopen, stock_printer_data)
 
 FIRMWARE = "01.01.06.03"
 # Modules releases before 26.11.22.3 already installed under vo_ names.
@@ -42,6 +43,7 @@ class EarlierNamesTests(unittest.TestCase):
     def age(self) -> None:
         """Leave the printer as an earlier release did: the same install under the tltg names."""
         root = self.root
+        as_earlier_releases_wrote_state(root / self.manifest.state_file)
         for earlier, current, _ in earlier_names.PRINTER_DATA_MOVES:
             if (root / current).exists() and current != earlier_names.MACROS:
                 os.replace(root / current, root / earlier)
@@ -106,6 +108,22 @@ class EarlierNamesTests(unittest.TestCase):
         self.assertEqual([name for name in self.names() if not name.startswith(("config/vo_bed_soak", "logs/"))], [])
         self.assertFalse((self.root / earlier_names.MACROS).exists())
         self.assertNotIn("vo-macros", (self.root / "config/printer.cfg").read_text(encoding="utf-8"))
+
+    def test_install_and_uninstall_remove_the_box_drying_guard_under_either_name(self) -> None:
+        extras = self.paths.managed_klipper_root / "klippy/extras"
+        for run in ("install", "uninstall"):
+            with self.subTest(run):
+                self.install()
+                for name in ("vo_box_dry_guard.py", "tltg_box_dry_guard.py"):
+                    (extras / name).write_text("# an earlier release's drying guard\n", encoding="utf-8")
+                if run == "install":
+                    self.install()
+                else:
+                    compatibility = load_supported_upgrade_sources(REPO_ROOT / "installer/supported_upgrade_sources.yaml")
+                    run_uninstall(self.paths, self.manifest, compatibility, PlainReporter(io.StringIO()),
+                                  input_stream=io.StringIO("Y\n"),
+                                  urlopen=moonraker_urlopen(saved_variables_path=self.paths.config_root / "saved_variables.cfg"))
+                self.assertEqual(sorted(path.name for path in extras.glob("*box_dry_guard*")), [])
 
     def test_an_earlier_release_update_check_keeps_the_files_it_writes_after_the_install(self) -> None:
         # The earlier update check holds only the earlier lock and started its run under the earlier names.

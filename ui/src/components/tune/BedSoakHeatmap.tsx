@@ -1,18 +1,18 @@
-import { useMemo, useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import { TriangleAlert } from 'lucide-react'
 import { Toggle } from '../ui'
 import { navigate } from '../../lib/router'
 import { useTheme } from '../../lib/theme'
 import { BedSoakColors, bedSoakChangeGrid, bedSoakHeatmapColor, bedSoakPointPosition, bedSoakProblemPoints, type BedSoakMesh, type BedSoakProblemPoint, type BedSoakRun } from '../../qidi/vo-bed-soak'
 import { bedSoakClock, bedSoakMeshList, bedSoakMeshName, bedSoakPointName, formatChange } from './bed-soak-format'
-import { meshPreview, type MeshMarker } from './mesh'
+import { MESH_CARD_ID, meshPreview, type MeshMarker } from './mesh'
 import { t } from '../../i18n'
 
 const SIZE = 260
 const PAD = 2
 
 /** The fork's change-from-cold heat map: one mesh at a time, its flagged points, and the run's problems. */
-export function BedSoakHeatmap({ run }: { run: BedSoakRun }) {
+export const BedSoakHeatmap = memo(function BedSoakHeatmap({ run }: { run: BedSoakRun }) {
   const [theme] = useTheme()
   const [withHeight, setWithHeight] = useState(false)
   const [showAll, setShowAll] = useState(false)
@@ -98,7 +98,8 @@ export function BedSoakHeatmap({ run }: { run: BedSoakRun }) {
       matrix: grid.map((r) => r.map((v) => v / 1000)),
       markers,
     })
-    navigate('tune')
+    navigate('tune', 'bed')
+    document.getElementById(MESH_CARD_ID)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
   return (
@@ -207,4 +208,4 @@ export function BedSoakHeatmap({ run }: { run: BedSoakRun }) {
       )}
     </div>
   )
-}
+})

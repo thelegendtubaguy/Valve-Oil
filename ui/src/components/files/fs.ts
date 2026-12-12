@@ -257,14 +257,15 @@ function sortKey(v: unknown): number | string | null {
 // Names sort in the browser's own order, whatever language the UI shows. i18n-ignore
 export const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 
-/** Folders first, then by the column; empty values last either way, names to break ties. */
+/** Folders first, then by the column; empty values last either way, names to break ties. Each entry's sort value is
+ * worked out once, and its last job only for a history column. */
 export function sortEntries(entries: FsEntry[], by: string, desc: boolean, jobOf?: (e: FsEntry) => HistoryJob | undefined): FsEntry[] {
   const dir = desc ? -1 : 1
-  return [...entries].sort((a, b) => {
+  const history = by.startsWith('history.')
+  const keyed = entries.map((e) => ({ e, k: by === 'name' ? null : sortKey(columnValue(e, by, history ? jobOf?.(e) : undefined)) }))
+  keyed.sort(({ e: a, k: va }, { e: b, k: vb }) => {
     if (a.kind !== b.kind) return a.kind === 'dir' ? -1 : 1
     if (by !== 'name') {
-      const va = sortKey(columnValue(a, by, jobOf?.(a)))
-      const vb = sortKey(columnValue(b, by, jobOf?.(b)))
       if (va == null && vb != null) return 1
       if (vb == null && va != null) return -1
       if (va != null && vb != null && va !== vb) {
@@ -274,4 +275,12 @@ export function sortEntries(entries: FsEntry[], by: string, desc: boolean, jobOf
     }
     return collator.compare(a.name, b.name) * (by === 'name' ? dir : 1)
   })
+  return keyed.map((x) => x.e)
+}
+
+/** The files of a whole-root list whose path holds `q` (lower case), as entries; thumbnails and git internals left out. */
+export function searchEntries(all: readonly { path: string; modified: number; size: number; permissions?: string }[], q: string): FsEntry[] {
+  return all
+    .filter((f) => f.path.toLowerCase().includes(q) && !f.path.split('/').some((seg) => seg === '.thumbs' || seg === '.git'))
+    .map((f) => ({ kind: 'file', name: baseName(f.path), path: f.path, modified: f.modified, size: f.size, permissions: f.permissions ?? 'rw' }))
 }

@@ -9,10 +9,14 @@ import { t } from '../../i18n'
 type Part = { name: string; center?: [number, number]; polygon?: [number, number][] }
 export type ExcludeObjectState = { objects: Part[]; excluded_objects: string[]; current_object: string | null }
 
+// Kept for when Klipper reports none, so the answer compares equal from one update to the next.
+const NO_PARTS: Part[] = []
+const NONE_EXCLUDED: string[] = []
+
 export function useExcludeObject(): ExcludeObjectState {
   return usePrinter((s) => {
     const eo = s.status.exclude_object
-    return { objects: (eo?.objects as Part[] | undefined) ?? [], excluded_objects: (eo?.excluded_objects as string[] | undefined) ?? [], current_object: (eo?.current_object as string | null | undefined) ?? null }
+    return { objects: (eo?.objects as Part[] | undefined) ?? NO_PARTS, excluded_objects: (eo?.excluded_objects as string[] | undefined) ?? NONE_EXCLUDED, current_object: (eo?.current_object as string | null | undefined) ?? null }
   })
 }
 

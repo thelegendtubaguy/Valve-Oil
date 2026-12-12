@@ -5,6 +5,7 @@
 # This file may be distributed under the terms of the GNU GPLv3 license.
 import traceback, logging, ast, copy, json
 import jinja2
+import configfile
 
 
 ######################################################################
@@ -48,6 +49,7 @@ class TemplateWrapper:
     def __init__(self, printer, env, name, script):
         self.printer = printer
         self.name = name
+        self.script = script
         self.gcode = self.printer.lookup_object('gcode')
         gcode_macro = self.printer.lookup_object('gcode_macro')
         self.create_template_context = gcode_macro.create_template_context
@@ -82,6 +84,9 @@ class PrinterGCodeMacro:
     def __init__(self, config):
         self.printer = config.get_printer()
         self.env = jinja2.Environment('{%', '%}', '{', '}')
+        self.printer.lookup_object('gcode').register_command(
+            "RELOAD_GCODE_MACROS", self.cmd_RELOAD_GCODE_MACROS,
+            desc=self.cmd_RELOAD_GCODE_MACROS_help)
     def load_template(self, config, option, default=None):
         name = "%s:%s" % (config.get_name(), option)
         if default is None:
@@ -119,6 +124,60 @@ class PrinterGCodeMacro:
             'action_call_remote_method': self._action_call_remote_method,
             'action_send_event': self._action_send_event,
         }
+    # Valve Oil, from Kalico (KalicoCrew/kalico#305): read the config files
+    # again and replace the G-code of each loaded macro whose G-code changed.
+    # Every changed macro is compiled before any is replaced, so a template
+    # error changes none. Variables, descriptions, renames, and macros added
+    # or removed take a restart.
+    cmd_RELOAD_GCODE_MACROS_help = (
+        "Reload the G-code of macros from the config files")
+    def cmd_RELOAD_GCODE_MACROS(self, gcmd):
+        filename = self.printer.get_start_args()['config_file']
+        autosave = self.printer.lookup_object('configfile').autosave
+        cfgrdr = configfile.ConfigFileReader()
+        try:
+            data = cfgrdr.read_config_file(filename)
+            regular_data, _autosave_data = autosave._find_autosave_data(data)
+            fileconfig = cfgrdr.build_fileconfig_with_includes(
+                regular_data, filename)
+        except Exception as e:
+            raise gcmd.error("Unable to read the config files: %s" % (e,))
+        loaded = {name: obj
+                  for name, obj in self.printer.lookup_objects('gcode_macro')
+                  if isinstance(obj, GCodeMacro)}
+        reloaded = []
+        for name, obj in sorted(loaded.items()):
+            if not fileconfig.has_option(name, 'gcode'):
+                continue
+            script = fileconfig.get(name, 'gcode')
+            if script == getattr(obj.template, 'script', None):
+                continue
+            try:
+                template = TemplateWrapper(self.printer, self.env,
+                                           "%s:gcode" % (name,), script)
+            except Exception as e:
+                raise gcmd.error("No macros reloaded. %s" % (e,))
+            reloaded.append((obj, template))
+        for obj, template in reloaded:
+            obj.template = template
+        names = [obj.alias for obj, template in reloaded]
+        if names:
+            msg = "Reloaded %s." % (", ".join(names),)
+        else:
+            msg = "No macro's G-code changed."
+        added = sorted(section.split(None, 1)[-1].upper()
+                       for section in fileconfig.sections()
+                       if section.split()[0] == 'gcode_macro'
+                       and section not in loaded)
+        removed = sorted(obj.alias for name, obj in loaded.items()
+                         if not fileconfig.has_section(name))
+        if added:
+            msg += " New macros load at the next restart: %s." % (
+                ", ".join(added),)
+        if removed:
+            msg += " Removed macros stay until the next restart: %s." % (
+                ", ".join(removed),)
+        gcmd.respond_info(msg)
 
 def load_config(config):
     return PrinterGCodeMacro(config)

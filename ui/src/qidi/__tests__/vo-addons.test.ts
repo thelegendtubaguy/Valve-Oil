@@ -107,8 +107,27 @@ describe('parseVoAddonsList', () => {
 
     expect(finished?.busy).toBe(false)
     expect(finished?.job?.state).toBe('failed')
-    expect(voAddonsPollInterval(finished)).toBe(10000)
-    expect(voAddonsPollInterval(null)).toBe(10000)
+    expect(voAddonsPollInterval(finished)).toBe(30000)
+    expect(voAddonsPollInterval(null)).toBe(30000)
+  })
+
+  it('polls every 10 s while an add-on waits on a sign-in, a link, or an approval', () => {
+    const addon = (id: string, status: Record<string, unknown> | null, state = 'installed', active = 'active') => ({
+      id, name: id, description: '', homepage: '', available_version: null, installed_version: '1', state, service: { name: `${id}.service`, active }, status, blocked_by: [],
+    })
+    const list = (...addons: unknown[]) => parseVoAddonsList({ busy: false, printer_busy: false, addons, job: null })
+    const tailscale = (state: string) => addon('tailscale', { state, login_url: '', name: '', addresses: [], tailnet: '', key_expiry: null, problems: [] })
+    const zerotier = (online: boolean, state: string) => addon('zerotier', { node_id: '0123456789', online, networks: [{ id: '0123456789abcdef', name: 'home', status: state, addresses: [] }] })
+
+    expect(voAddonsPollInterval(list(tailscale('Running'), zerotier(true, 'ok'), addon('octoeverywhere', { linked: true, connected: true }), addon('obico', { linked: true })))).toBe(30000)
+    expect(voAddonsPollInterval(list(tailscale('NeedsLogin')))).toBe(10000)
+    expect(voAddonsPollInterval(list(zerotier(true, 'access_denied')))).toBe(10000)
+    expect(voAddonsPollInterval(list(zerotier(false, 'ok')))).toBe(10000)
+    expect(voAddonsPollInterval(list(addon('octoeverywhere', { linked: false, connected: true })))).toBe(10000)
+    expect(voAddonsPollInterval(list(addon('obico', { linked: false })))).toBe(10000)
+    expect(voAddonsPollInterval(list(addon('obico', null, 'installed', 'activating')))).toBe(10000)
+    // Not installed, nothing to wait for.
+    expect(voAddonsPollInterval(list(addon('octoeverywhere', null, 'not_installed')))).toBe(30000)
   })
 })
 

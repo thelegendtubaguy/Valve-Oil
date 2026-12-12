@@ -16,6 +16,9 @@ BGFLUSH_HIGH_TIME = 0.400
 # with these, keeping upstream's spacing.
 BGFLUSH_SG_LOW_TIME = 1.950
 BGFLUSH_SG_HIGH_TIME = 2.200
+# Valve Oil: a catch-up sends the steps up to this far ahead (upstream's
+# BGFLUSH_SG_HIGH_TIME) before it generates the rest.
+BGFLUSH_SG_FIRST_TIME = 0.700
 BGFLUSH_EXTRA_TIME = 0.250
 
 MOVE_HISTORY_EXPIRE = 30.
@@ -165,11 +168,18 @@ class PrinterMotionQueuing:
     # Flush tracking
     def _handle_shutdown(self):
         self.can_pause = False
-    def _advance_flush_time(self, want_flush_time, want_step_gen_time=0.):
+    def _advance_flush_time(self, want_flush_time, want_step_gen_time=0.,
+                            partial=False):
+        # Valve Oil: 'partial' when the next call generates the rest of the
+        # same span. Each stepper's move that may continue into it waits for
+        # that call, so the split doesn't change how steps are grouped into
+        # moves.
         flush_time = max(want_flush_time, self.last_flush_time,
                          want_step_gen_time - STEPCOMPRESS_FLUSH_TIME)
         step_gen_time = max(want_step_gen_time, self.last_step_gen_time,
                             flush_time)
+        if step_gen_time > self.last_step_gen_time and self.can_pause:
+            self._note_late_step_gen(self.last_step_gen_time)
         # Invoke flush callbacks (if any)
         with self.reactor.assert_no_pause():
             for cb in self.flush_callbacks:
@@ -181,7 +191,8 @@ class PrinterMotionQueuing:
             clear_history_time = max(0., trapq_free_time - MOVE_HISTORY_EXPIRE)
         # Generate stepper movement and transmit
         ret = self.steppersyncmgr_gen_steps(self.steppersyncmgr, flush_time,
-                                            step_gen_time, clear_history_time)
+                                            step_gen_time, clear_history_time,
+                                            partial)
         if ret:
             msg = "Internal error in stepcompress"
             queue_name = self.syncemitter_to_name.get(ret)
@@ -199,6 +210,20 @@ class PrinterMotionQueuing:
         for trapq in self.trapqs:
             self.trapq_finalize_moves(trapq, trapq_free_time,
                                       clear_history_time)
+    def _note_late_step_gen(self, start):
+        # Valve Oil: steps about to be generated from `start` may already be
+        # due when the main loop was held past the steps sent. QIDI's
+        # mainboards then run them at once, which can slip the Max 4's X/Y
+        # motors. Motion starting after the toolhead was still, or after a
+        # dwell, also starts behind, so vo_klipper_health checks for real
+        # moves in the span before it reports an underrun. The event is sent
+        # outside the flush, which mustn't pause.
+        est_print_time = self.mcu.estimated_print_time(self.reactor.monotonic())
+        if est_print_time <= start:
+            return
+        self.reactor.register_callback(
+            lambda eventtime: self.printer.send_event(
+                "vo_motion_queuing:late_step_gen", start, est_print_time))
     def _await_flush_time(self, want_flush_time):
         while 1:
             if self.last_flush_time >= want_flush_time or not self.can_pause:
@@ -233,7 +258,15 @@ class PrinterMotionQueuing:
                 want_sg_time = est_print_time + BGFLUSH_SG_HIGH_TIME
                 batch_time = BGFLUSH_SG_HIGH_TIME - BGFLUSH_SG_LOW_TIME
                 next_batch_time = self.last_step_gen_time + batch_time
-                if next_batch_time > est_print_time:
+                # Valve Oil: batch only while the lead is near its low mark
+                # (upstream: while any lead is left). After a main-loop block
+                # the lead is short, and other work (an accelerometer's
+                # backlog during a resonance test) can hold the loop for
+                # longer than one batch between flushes, so a batch at a
+                # time drained the lead until the boards ran out.
+                if self.last_step_gen_time >= (est_print_time
+                                               + BGFLUSH_SG_LOW_TIME
+                                               - batch_time):
                     # Improve run-to-run reproducibility by batching from last
                     if next_batch_time > want_sg_time + 0.005:
                         # Delay flushing until next wakeup
@@ -242,6 +275,16 @@ class PrinterMotionQueuing:
                 want_sg_time = min(want_sg_time, aggr_sg_time)
                 # Flush motion queues (if needed)
                 if want_sg_time > self.last_step_gen_time:
+                    # Valve Oil: a catch-up can generate 1.95 s of steps,
+                    # up to 350 ms of work with phase correction, and a call
+                    # sends steps only once it has generated them all. The
+                    # nearest ones are generated and sent first, then the
+                    # rest in the same run, so the lead at the end is the
+                    # same.
+                    first_sg_time = est_print_time + BGFLUSH_SG_FIRST_TIME
+                    if self.last_step_gen_time < first_sg_time < want_sg_time:
+                        self._advance_flush_time(0., first_sg_time,
+                                                 partial=True)
                     self._advance_flush_time(0., want_sg_time)
             else:
                 # Not stepping (or only step remnants) - use relaxed flushing

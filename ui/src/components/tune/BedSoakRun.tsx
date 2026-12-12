@@ -1,6 +1,7 @@
+import { useMemo } from 'react'
 import { CircleCheck, Download, TriangleAlert } from 'lucide-react'
 import { Spinner } from '../ui'
-import { client, usePrinter } from '../../state/printer'
+import { client, usePrinter, type PrinterState } from '../../state/printer'
 import {
   BED_SOAK_ROOT,
   BED_SOAK_SETTLED_MESHES,
@@ -32,18 +33,24 @@ const STEPS: Record<string, MessageKey> = {
   finishing: 'tune.soak.step.finishing',
 }
 
+const NO_TEMPS: BedSoakTemp[] = []
+
 type Stat = { id: string; label: string; value: string; detail?: string; state: 'done' | 'active' | 'warning' | 'none' }
 
 /** Chamber temperature as the fork reads it: the chamber heater, else a chamber sensor. */
-export function useChamberTemp() {
-  return usePrinter((s) => (s.status['heater_generic chamber']?.temperature ?? s.status['temperature_sensor chamber']?.temperature) as number | undefined)
+export const chamberTemp = (s: PrinterState) => (s.status['heater_generic chamber']?.temperature ?? s.status['temperature_sensor chamber']?.temperature) as number | undefined
+
+/** A temperature as a run's tile shows it while heating, to 0.1 °C, read only while `live` so a saved run's view doesn't render again on every update. */
+function useLiveTemp(live: boolean, read: (s: PrinterState) => number | undefined) {
+  return usePrinter((s) => (live ? read(s)?.toFixed(1) : undefined))
 }
+const bedTemp = (s: PrinterState) => s.status.heater_bed?.temperature as number | undefined
 
 /** A run, live or saved: what it's doing or was, its milestones, charts, and change map. */
-export function BedSoakRunView({ run, status, live, liveTemps = [], file }: { run: BedSoakRun | null; status?: VoBedSoakState | null; live?: boolean; liveTemps?: BedSoakTemp[]; file?: string }) {
-  const bedNow = usePrinter((s) => s.status.heater_bed?.temperature as number | undefined)
-  const chamberNow = useChamberTemp()
+export function BedSoakRunView({ run, status, live, liveTemps = NO_TEMPS, file }: { run: BedSoakRun | null; status?: VoBedSoakState | null; live?: boolean; liveTemps?: BedSoakTemp[]; file?: string }) {
   const isLive = !!live && !!status
+  const bedNow = useLiveTemp(isLive, bedTemp)
+  const chamberNow = useLiveTemp(isLive, chamberTemp)
 
   const s = run?.settings ?? status?.settings
   const settings = {
@@ -54,12 +61,17 @@ export function BedSoakRunView({ run, status, live, liveTemps = [], file }: { ru
     timeLimit: s?.time_limit ?? null,
   }
   const speedLimit = status?.limits?.speed ?? run?.settings.limits.speed ?? 0.002
-  const milestones: VoBedSoakMilestones = isLive ? status!.milestones : run ? bedSoakMilestones(run) : { bed: null, chamber: null, chamber_max: null, settled: null, ready: null }
-  const temps = (() => {
+  // Kept while the run and live samples are, so the charts and change map only draw again when they change.
+  const liveMilestones = isLive ? status!.milestones : null
+  const milestones: VoBedSoakMilestones = useMemo(
+    () => liveMilestones ?? (run ? bedSoakMilestones(run) : { bed: null, chamber: null, chamber_max: null, settled: null, ready: null }),
+    [liveMilestones, run],
+  )
+  const temps = useMemo(() => {
     const saved = run?.temps ?? []
     const lastT = saved.length ? saved[saved.length - 1][0] : -Infinity
     return live ? [...saved, ...liveTemps.filter((x) => x[0] > lastT)] : saved
-  })()
+  }, [run, live, liveTemps])
 
   const stepText = !status ? '' : status.stop_requested ? t('tune.soak.step.stopping') : t(STEPS[status.step] ?? 'tune.soak.step.running', { temp: status.settings?.nozzle ?? '', n: status.meshes })
 
@@ -73,8 +85,8 @@ export function BedSoakRunView({ run, status, live, liveTemps = [], file }: { ru
     const heating = isLive ? status!.heaters_on != null : true
     const finished = run?.result?.state === 'finished'
     const start = !isLive && run ? bedSoakStartTemps(run) : null
-    const pending = (value: number | undefined): Pick<Stat, 'value' | 'detail' | 'state'> =>
-      isLive && heating ? { value: t('tune.soak.heating'), detail: value != null ? `${value.toFixed(1)} °C` : undefined, state: 'active' } : { value: '—', state: 'none' }
+    const pending = (value: string | undefined): Pick<Stat, 'value' | 'detail' | 'state'> =>
+      isLive && heating ? { value: t('tune.soak.heating'), detail: value != null ? `${value} °C` : undefined, state: 'active' } : { value: '—', state: 'none' }
     const from = (v: number | null | undefined) => (v != null ? t('tune.soak.from_temp', { temp: v.toFixed(1) }) : undefined)
     const out: Stat[] = [{ id: 'bed', label: t('tune.soak.bed_at', { temp: settings.bed }), ...(milestones.bed != null ? { value: bedSoakDuration(milestones.bed), detail: from(start?.[1]), state: 'done' as const } : pending(bedNow)) }]
     if (!settings.chamber) out.push({ id: 'chamber', label: t('tune.soak.chamber'), value: t('common.off'), state: 'none' })

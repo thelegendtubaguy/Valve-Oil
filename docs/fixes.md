@@ -10,9 +10,9 @@ When Klipper stopped on an error, such as a heater or fan fault or a lost Box co
 
 ## QIDI Box disconnects
 
-Boxes dropped with `Lost communication with MCU 'mcu_boxN'`, most often at print start or end with the Box heater on. Klipper was too busy to keep the Box heater checked in, and QIDI's Box firmware restarts the Box instead of reporting that. Valve Oil has the Box heater check in more often, takes the slow work out of print start and end, makes `SAVE_VARIABLE` skip saves that change nothing, and stops reading Box heater sensors after a shutdown. A power cut during a save can no longer leave `saved_variables.cfg` empty or half written.
+Boxes dropped with `Lost communication with MCU 'mcu_boxN'`, most often at print start or end with the Box heater on. Klipper was too busy to keep the Box heater checked in, and QIDI's Box firmware restarts the Box instead of reporting that. Valve Oil gives each Box heater QIDI's 5-second limit with either Klipper and has it check in every second, takes the slow work out of print start and end, makes `SAVE_VARIABLE` skip saves that change nothing, and stops reading Box heater sensors after a shutdown. A power cut during a save can no longer leave `saved_variables.cfg` empty or half written.
 
-For a Box that still drops, the [Valve Oil Box firmware](firmware.md#qidi-box-firmware) keeps it connected so Klipper shows why, and the [Box link monitor](troubleshooting.md#box-link-monitor) records what happened.
+For a Box that still drops, the [Valve Oil Box firmware](firmware.md#qidi-box-firmware) keeps it connected so Klipper shows why, keeps it running when a spool tag reader stops answering, keeps its filament feeding from filling its move queue, and the [Box link monitor](troubleshooting.md#box-link-monitor) records what happened.
 
 ## Klipper slowing down during long Box prints
 
@@ -30,11 +30,23 @@ When reporting a slip, a stall, or a homing timeout, include the `vo_klipper_hea
 
 QIDI runs Klipper, Moonraker, and the touchscreen app at the same priority, so a busy touchscreen or Moonraker could delay Klipper. Klipper now gets the CPU first, then Moonraker, then the touchscreen app. Each service also starts on the CPUs QIDI meant for it and stays there, instead of QIDI's script moving them back every 35 seconds.
 
-## Moonraker freezing while it connects to QIDI's cloud
+Klipper has CPUs 1 and 2 to itself. The hourly update check runs on the other two at low priority, and the storage, Wi-Fi, and network interrupts stay there too. On the Smart 5 the mainboard's serial port interrupt goes to CPU 1, beside the toolhead's on CPU 2, instead of sharing CPU 0 with the touchscreen and the camera. A timelapse video and the reading of an uploaded file's details run below Moonraker's priority, so Fluidd, Valve Oil UI, and the VO screen keep answering while they run.
 
-On a printer linked to a QIDI account, Moonraker could freeze for 60 seconds at a time when QIDI's cloud server accepted a connection and then didn't answer. Fluidd and the touchscreen got no answers, and `moonraker.log` said `EVENT LOOP BLOCKED: 62 seconds` after `The handshake operation timed out`. At power-on this could show on the touchscreen as **Printer service failed to start** (`QDC_400_005_015_001`) while Klipper ran normally.
+## Klipper freezing when memory runs low
 
-Moonraker now waits for the server in the background and keeps answering while it waits. This doesn't change whether QIDI's cloud accepts your printer. For the `MQTT Connection Failed: Not authorized` warning, see the next section.
+When another program takes most of the printer's memory, Linux makes room by swapping out the memory of programs that aren't using it right then, Klipper included. Klipper then has to wait for its memory to come back, and when every Klipper thread waits for seconds, the motors run out of steps. On a Max 4 that slipped X and Y during a print. Klipper's memory now stays in RAM, and when memory runs out completely, Linux stops another program before Klipper. Other programs get the [zram swap](install.md#zram-swap) instead.
+
+`klippy.log` says at each Klipper start whether its memory is locked, in a line starting `vo_klipper_health: memory`. Include it when you report a slip or a freeze.
+
+## The camera using CPU with nobody watching
+
+QIDI's camera service captures every frame the camera sends, 10 to 15 a second, whether or not anyone is watching. Capturing alone took 10 to 17% of a CPU core on the Max 4 and Smart 5, more than Moonraker uses. Valve Oil has the camera capture about one frame a second while nobody streams it, which brings that down to about 2%. A stream in Fluidd, Valve Oil UI, or a phone app gets every frame again within a tenth of a second, and so does a print with a timelapse, so its frames show the printer as it is. Snapshots taken outside a timelapse print, such as Obico's, can be up to a second old.
+
+## Moonraker freezing and MQTT errors from QIDI's cloud
+
+<a id="moonraker-freezing-while-it-connects-to-qidis-cloud"></a><a id="not-authorized-from-qidis-cloud-after-the-printer-starts"></a><a id="mqtt-errors-after-turning-lan-only-mode-on"></a>QIDI's Moonraker kept its own connection open to QIDI's cloud, and it went wrong in several ways. While it waited for QIDI's server to answer, Moonraker stopped for up to 60 seconds at a time, so Fluidd and the touchscreen got no answers, and at power-on the touchscreen could show **Printer service failed to start** (`QDC_400_005_015_001`) while Klipper was running normally. At power-on it connected before the touchscreen app had started and was refused, so Fluidd showed **Moonraker has failed plugins** with `mqtt` and `MQTT Connection Failed: Not authorized`. With a slicer connected first, it couldn't read the printer's QIDI account at all. On a printer with no QIDI account it kept retrying after LAN only mode was turned on, and the touchscreen kept an MQTT error until Moonraker restarted.
+
+Valve Oil [keeps the printer off QIDI's servers](settings.md#qidis-cloud), and Moonraker runs [its own MQTT](settings.md#mqtt-and-home-assistant) in place of QIDI's, which connects only to a broker you set up. None of this happens.
 
 ## Moonraker not starting after a restart
 
@@ -44,33 +56,23 @@ QIDI's Moonraker checks at startup that the touchscreen app and Klipper answer o
 
 With a large G-code library or a USB drive in the printer, every file list request made Moonraker re-read the whole folder, and the requests came back to back. Moonraker stopped answering for up to 35 seconds at a time. The touchscreen showed every temperature as 220 °C and restarted, Fluidd and Valve Oil UI timed out, and `moonraker.log` had `Updating File List <gcodes>...` every few seconds with `EVENT LOOP BLOCKED` lines between them.
 
-Moonraker now reads the folder in the background, shares one read between requests, and spaces the reads out. New files still show up as before. If Moonraker still doesn't answer, installing, updating, and uninstalling Valve Oil ask Klipper directly whether the printer is printing or heating.
+Moonraker now reads the folder in the background, shares one read between requests, and spaces the reads out. New files still show up as before. Moonraker also reads each file once, where QIDI's code read it five to seven times, and works out which of its protected folders hold a folder once for the folder instead of once for each file in it. A folder opened on Fluidd's or Valve Oil UI's Files page is read in the background too, and Moonraker starts sooner with a large library, since it reads the whole library as it starts. The lists are the same as before. If QIDI changes `file_manager.py`, Moonraker reads files the way QIDI's code does.
 
-## `Not authorized` from QIDI's cloud after the printer starts
-
-At power-on, QIDI's Moonraker connected to QIDI's cloud before the touchscreen app had started, so it connected without the printer's account and was refused. Fluidd showed **Moonraker has failed plugins** with `mqtt`, and `MQTT Connection Failed: Not authorized`, even when the printer connected seconds later. OrcaSlicer connecting before the touchscreen could also stop the account being read at all.
-
-Now Moonraker waits up to two minutes for the touchscreen app before it first connects, and always reads the account through it. Fluidd clears the warning within 10 seconds of the printer connecting. The warning still appears when QIDI's server refuses the account or answers too late.
-
-## MQTT errors after turning LAN only mode on
-
-On a printer with no QIDI account, turning LAN only mode off and on again left QIDI's connection attempts running. The touchscreen kept showing an MQTT connection error, and Fluidd showed **Moonraker has failed plugins** with `mqtt` and `MQTT Connection Failed: Bad user name or password`, until Moonraker restarted. Turning LAN only mode on, on the touchscreen or in [Valve Oil UI](settings.md#qidis-cloud), now stops those attempts and clears the warning.
+If Moonraker still doesn't answer, installing, updating, and uninstalling Valve Oil ask Klipper directly whether the printer is printing or heating.
 
 ## Touchscreen offering firmware you already have
 
 With this project's [toolhead board](firmware.md#toolhead-accelerometer-fix) or [mainboard](firmware.md#mainboard-closed-loop-reply-fix) firmware, QIDI's touchscreen showed **New MCU or THR firmware has been detected. Please go to the firmware page to update.** and the firmware page then had nothing to update. The pop-up now accepts Valve Oil's board versions. It still appears when QIDI ships a newer version than the board has.
 
-This and the next three fixes change QIDI's touchscreen app on Max 4 firmware `01.01.07.01` and `01.01.07.02`, Plus 5 firmware `01.01.02.01` and `01.01.02.02`, and Smart 5 firmware `01.01.02.01`. A touchscreen app the installer doesn't recognize is left as it is. The same change [hides QIDI's online firmware updates](install.md#qidis-own-firmware-updates) on the touchscreen.
+This and the next three fixes change QIDI's touchscreen app on Max 4 firmware `01.01.07.01` and `01.01.07.02`, Plus 5 firmware `01.01.02.01` and `01.01.02.02`, Smart 5 firmware `01.01.02.01`, and Q2 firmware `01.01.03.04`. A touchscreen app the installer doesn't recognize is left as it is. The same change [hides QIDI's online firmware updates](install.md#qidis-own-firmware-updates) on the touchscreen.
 
 ## QIDI app connections disabled for security
 
-On a printer linked to a QIDI account, QIDI's touchscreen app runs the peer-to-peer (P2P) remote access that QIDI's phone app uses for the camera and files. Some of its connections are disabled due to security concerns. The printer no longer relays other people's sessions or sends its own through other people's devices, and it ignores QIDI's P2P server about them.
-
-QIDI's phone app still reaches the printer on the same network. Away from it, for example over a phone's cellular connection, the session goes through QIDI's relay server, and the camera may show a black picture there.
+QIDI's touchscreen app ran the peer-to-peer (P2P) remote access that QIDI's phone app uses for the camera and files, on a printer linked to a QIDI account. Some of its connections raised security concerns. Valve Oil keeps the printer off QIDI's servers, and the touchscreen app no longer starts P2P at all. Its P2P code also no longer relays other people's sessions or sends its own through other people's devices.
 
 ## Touchscreen greying out filament of the right type
 
-On the touchscreen's **Match filament** screen, QIDI's app took a slot's type from the first word of its filament's name. For a PLA file it greyed out filaments such as Generic PLA+, Polymaker PLA-HT, and Elegoo Rapid PLA+. The touchscreen now uses the filament's type, so those slots show **PLA** and can be picked. A slot of another type, such as PLA-CF or ABS, is still greyed out. Max 4 firmware `01.01.07.02` and Plus 5 firmware `01.01.02.02` already do this and need no change.
+On the touchscreen's **Match filament** screen, QIDI's app took a slot's type from the first word of its filament's name. For a PLA file it greyed out filaments such as Generic PLA+, Polymaker PLA-HT, and Elegoo Rapid PLA+. The touchscreen now uses the filament's type, so those slots show **PLA** and can be picked. A slot of another type, such as PLA-CF or ABS, is still greyed out. Max 4 firmware `01.01.07.02`, Plus 5 firmware `01.01.02.02`, and Q2 firmware `01.01.03.04` already do this and need no change.
 
 ## Touchscreen MQTT connection error
 
@@ -97,7 +99,7 @@ Valve Oil replaces QIDI's compiled Klipper helper, `klippy/chelper/c_helper.so`,
 - A step far in the future can no longer corrupt Klipper's memory.
 - Each board reconnect, such as at `FIRMWARE_RESTART`, no longer leaves files open.
 
-Only the helper QIDI ships with Max 4 firmware `01.01.06.04` and later and Plus 5 and Smart 5 firmware `01.01.02.01` is replaced. Any other is left as it is. Install restarts Klipper once to load it, and uninstall puts QIDI's back.
+Only the helper QIDI ships with Max 4 firmware `01.01.06.04` and later and Plus 5 and Smart 5 firmware `01.01.02.01` is replaced. Any other is left as it is. The Q2's is the same build, so it is replaced too. Install restarts Klipper once to load it, and uninstall puts QIDI's back.
 
 ## Probe points retrying forever
 
@@ -109,7 +111,7 @@ QIDI also re-zeroed the nozzle load cell for a retry while the nozzle was still 
 
 On the Max 4, the first homing move after X and Y were turned off scheduled the motors' turn-on too late, and `klippy.log` showed `Timer too close` between the `ENABLE delay: stepper=stepper_x` and `stepper_y` lines. The turn-on now always comes before the move. The Plus 5 needed no change.
 
-When Klipper sends a board a command too late, or too far ahead, `klippy.log` gets a `late MCU command` or `MCU command too far ahead` warning naming the board and command. A board that stops taking Klipper's commands for 3 seconds is reported in the console. See [A board stopped taking Klipper's commands](troubleshooting.md#a-board-stopped-taking-klippers-commands). Include those lines when reporting a problem.
+When Klipper sends a board a command too late, or too far ahead, `klippy.log` gets a `late MCU command` or `MCU command too far ahead` warning naming the board and command. A board that stops taking Klipper's commands for 3 seconds is reported in the console, and so is a board whose commands Klipper keeps having to resend. See [A board stopped taking Klipper's commands](troubleshooting.md#a-board-stopped-taking-klippers-commands) and [A board's connection keeps losing Klipper's commands](troubleshooting.md#a-boards-connection-keeps-losing-klippers-commands). Include those lines when reporting a problem.
 
 ## Fans and lights switching at the wrong time
 
@@ -121,9 +123,17 @@ QIDI sets the Max 4's top speed to 800 mm/s for the toolhead, but on a CoreXY a 
 
 The Max 4's top speed is now 565 mm/s, which keeps every motor at or below 800 mm/s in any direction. Bed mesh, leveling, and Valve Oil's fast travel moves run at 565 mm/s. A slicer or command that asks for more with `SET_VELOCITY_LIMIT VELOCITY=` or `M203` gets 565 mm/s and a console note. The slicer's own speeds, up to 500 mm/s travel in QIDI's Max 4 profile, are unchanged.
 
-The Plus 5's X/Y motors skipped steps at 565 mm/s, so its top speed is 400 mm/s instead of QIDI's 600, and its bed mesh and Z-tilt speeds are raised from 150 to 400.
+The Plus 5's X/Y motors skipped steps at 565 mm/s, so its top speed is 450 mm/s instead of QIDI's 600, and its bed mesh and Z-tilt speeds are raised from 150 to 450.
 
-Install and update lower any `max_velocity`, bed mesh `speed`, or Z-tilt `speed` in `printer.cfg` above that limit, including ones you set yourself. Lower values are kept, and uninstall puts back the values you had. On the Max 4, the [X/Y step-loss monitor](tools.md#xy-step-loss-monitor) can tell you if a motor skips anyway.
+The Smart 5's top speed is 350 mm/s instead of QIDI's 400, and its bed mesh speed is raised from 150 to 350.
+
+The Q2's top speed is 500 mm/s instead of QIDI's 600. Its Z-tilt and bed mesh speeds are raised from 150 and 100 to 500 mm/s. A higher `SET_VELOCITY_LIMIT VELOCITY=` gets 500 mm/s and a console note, and Valve Oil's fast travel moves run at 500 mm/s, the fastest travel in QIDI's Q2 macros.
+
+Install and update lower a `max_velocity` in `printer.cfg` above the printer's top speed, including one you set yourself, and a bed mesh or Z-tilt `speed` above it too. Lower values are kept, and uninstall puts back the values you had. On the Max 4, the [X/Y step-loss monitor](tools.md#xy-step-loss-monitor) can tell you if a motor skips anyway.
+
+## Homing into the rear window from the waste chute
+
+Behind the bed only the waste chute fits, so an X move there can hit the rear window or the frame. Every printer homes Y first, which brings the toolhead straight forward out of the chute, then X, then Y and X again. Homing X on its own, as `G28 X` or before a cut, first brings the toolhead straight forward to the bed's rear edge, or homes Y first if Y isn't homed. On the Max 4, homing X always homes Y too.
 
 ## X/Y homing grinding into the frame
 
@@ -191,6 +201,10 @@ Cancelling a print during its start no longer wipes your saved Z offset to `0`. 
 ## Box eject homing the toolhead
 
 An eject that only needs the Box to pull filament back no longer homes and parks the toolhead. See [QIDI Box](qidi-box.md#eject).
+
+## `Invalid stepper "box_stepper slot0"` on pause
+
+On the Q2, QIDI's `PAUSE` ends by switching the Box feeder off under a name Klipper doesn't know, so every pause while a Box slot fed the extruder ended in this error. Valve Oil's Q2 `PAUSE` is QIDI's without that step. The feeder stays powered while the print is paused, as it did when the step failed.
 
 ## Cancelled parts printing again after a power loss
 

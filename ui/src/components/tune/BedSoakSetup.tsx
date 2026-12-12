@@ -6,19 +6,22 @@ import { runGcode, usePrinter } from '../../state/printer'
 import { usePresets } from '../../state/presets'
 import { BED_SOAK_SETTLED_MESHES, bedSoakMilestones, bedSoakStartCommand, type BedSoakRun, type VoBedSoakState } from '../../qidi/vo-bed-soak'
 import { bedSoakDuration, fmtDate } from './bed-soak-format'
-import { useChamberTemp } from './BedSoakRun'
+import { chamberTemp } from './BedSoakRun'
 import { Banner, usePrinterFlags } from './common'
 import { t } from '../../i18n'
 
 /** Above this, the bed or chamber is still warm and the cold mesh won't be cold */
 const WARM = 35
 
+/** A temperature as the warning shows it, rounded, or null while it isn't warm, so cooler updates don't render. */
+const warm = (v: number | undefined) => (v != null && v > WARM ? Math.round(v) : null)
+
 /** The fork's bed soak setup: targets, mesh size, time limit, and how the test ends. */
 export function BedSoakSetup({ status, runs }: { status: VoBedSoakState; runs: { started: number; run: BedSoakRun }[] }) {
   const settings = usePrinter((s) => s.settings)
   const ready = usePrinter((s) => s.klippy === 'ready')
-  const bedNow = usePrinter((s) => s.status.heater_bed?.temperature as number | undefined)
-  const chamberNow = useChamberTemp()
+  const bedWarmAt = usePrinter((s) => warm(s.status.heater_bed?.temperature as number | undefined))
+  const chamberWarmAt = usePrinter((s) => warm(chamberTemp(s)))
   const { busy } = usePrinterFlags()
   const [presets] = usePresets()
   const chamberAvailable = !!status.chamber_available
@@ -52,11 +55,11 @@ export function BedSoakSetup({ status, runs }: { status: VoBedSoakState; runs: {
   const idle = ready && !busy && status.state !== 'running'
   const warning = (() => {
     if (!idle) return t('tune.soak.busy')
-    const bedWarm = bedNow != null && bedNow > WARM
-    const chamberWarm = chamberAvailable && chamberNow != null && chamberNow > WARM
-    if (bedWarm && chamberWarm) return t('tune.soak.warm_both', { bed: Math.round(bedNow!), chamber: Math.round(chamberNow!) })
-    if (bedWarm) return t('tune.soak.warm_bed', { bed: Math.round(bedNow!) })
-    if (chamberWarm) return t('tune.soak.warm_chamber', { chamber: Math.round(chamberNow!) })
+    const bedWarm = bedWarmAt != null
+    const chamberWarm = chamberAvailable && chamberWarmAt != null
+    if (bedWarm && chamberWarm) return t('tune.soak.warm_both', { bed: bedWarmAt, chamber: chamberWarmAt })
+    if (bedWarm) return t('tune.soak.warm_bed', { bed: bedWarmAt })
+    if (chamberWarm) return t('tune.soak.warm_chamber', { chamber: chamberWarmAt! })
     return null
   })()
 

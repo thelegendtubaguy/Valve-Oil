@@ -200,7 +200,70 @@ def _sweep_calc_junction(self, prev_move):
         max_start_v2, prev_move.max_smoothed_v2 + prev_move.smooth_delta_v2)
 
 
-def run_sweep(printer, test_seq, axis, gcmd):
+class TestProgress:
+    """The running resonance test's axis, and the print times it starts,
+    reaches each whole hertz, and ends, for the X/Y step-loss monitor's slip
+    reports. Moves are planned up to 2.5 s ahead, so these come from the
+    toolhead's lookahead callbacks rather than from when the test code runs."""
+    def __init__(self, printer):
+        self.printer = printer
+        self.test = None
+
+    def _at_queue_end(self, callback):
+        # Tracking never stops a test.
+        try:
+            toolhead = self.printer.lookup_object('toolhead')
+            register = getattr(toolhead, 'register_lookahead_callback', None)
+            if register is not None:
+                register(callback)
+        except Exception:
+            logging.exception("vo_resonance_sweep: test progress")
+
+    def begin(self, axis):
+        name = axis.get_name() if callable(getattr(axis, 'get_name', None)) \
+            else None
+        test = {'axis': name, 'start': None, 'end': None, 'marks': []}
+        self.test = test
+        self._at_queue_end(lambda pt: test.__setitem__('start', pt))
+
+    def mark(self, freq):
+        test = self.test
+        if test is not None and test['end'] is None:
+            self._at_queue_end(lambda pt: test['marks'].append((pt, freq)))
+
+    def finish(self):
+        test = self.test
+        if test is not None:
+            self._at_queue_end(lambda pt: test.__setitem__('end', pt))
+
+    def run(self, run_test, axis, *args):
+        self.begin(axis)
+        try:
+            return run_test(axis, *args)
+        finally:
+            self.finish()
+
+    def during(self, start, end):
+        """(axis, low_hz, high_hz) for the test running at some time between
+        two print times, with the frequencies None where the test doesn't
+        report them; None if no test ran then."""
+        test = self.test
+        if test is None or test['start'] is None or end < test['start'] \
+                or (test['end'] is not None and start > test['end']):
+            return None
+        marks = test['marks']
+        if not marks:
+            return test['axis'], None, None
+        def freq_at(print_time):
+            for mark_time, freq in marks:
+                if mark_time >= print_time:
+                    return freq
+            return marks[-1][1]
+        return (test['axis'], freq_at(max(start, test['start'])),
+                freq_at(end))
+
+
+def run_sweep(printer, test_seq, axis, gcmd, progress=None):
     """Upstream's ResonanceTestExecutor.run_test on QIDI's toolhead."""
     gcode = printer.lookup_object('gcode')
     reactor = printer.get_reactor()
@@ -259,6 +322,8 @@ def run_sweep(printer, test_seq, axis, gcmd):
             else:
                 th.move([nX, nY, Z, E], max(abs_v, abs_last_v))
             if math.floor(freq) > math.floor(last_freq):
+                if progress is not None:
+                    progress.mark(freq)
                 gcmd.respond_info("Testing frequency %.0f Hz" % (freq,))
                 reactor.pause(reactor.monotonic() + 0.01)
             X, Y = nX, nY
@@ -302,13 +367,21 @@ def _normalize_to_frequencies(original):
     return normalize_to_frequencies
 
 
+def _require_known_position(printer, gcmd):
+    # A stopped home leaves made-up positions that Klipper still counts as homed.
+    macro = printer.lookup_object("gcode_macro _vo_printer", None)
+    if getattr(macro, "variables", {}).get("homing_positions_unknown"):
+        raise gcmd.error("Home X, Y and Z first.")
+
+
 # -------------------------------------------------------------------- test
 class SweepingTest:
     """Takes the place of QIDI's VibrationPulseTest on the resonance
     tester, and runs it when sweeping is off."""
-    def __init__(self, printer, stock):
+    def __init__(self, printer, stock, progress=None):
         self.printer = printer
         self.stock = stock
+        self.progress = progress
         self.accel_per_hz = stock.accel_per_hz
         self.test_accel_per_hz = stock.accel_per_hz
         self.sweeping_period = SWEEPING_PERIOD
@@ -338,6 +411,7 @@ class SweepingTest:
         return self.stock.get_max_freq()
 
     def prepare_test(self, gcmd):
+        _require_known_position(self.printer, gcmd)
         self.stock.prepare_test(gcmd)
         self.test_accel_per_hz = gcmd.get_float(
             "ACCEL_PER_HZ", self.accel_per_hz, above=0.)
@@ -401,6 +475,11 @@ class SweepingTest:
         return limit if limit > 0. else None
 
     def run_test(self, axis, gcmd):
+        if self.progress is not None:
+            return self.progress.run(self._run_test, axis, gcmd)
+        return self._run_test(axis, gcmd)
+
+    def _run_test(self, axis, gcmd):
         stock = self.stock
         if not self.sweeping_period:
             stock.accel_per_hz = self.test_accel_per_hz
@@ -413,7 +492,7 @@ class SweepingTest:
             vibration_test(stock.freq_start, stock.freq_end,
                            self.test_accel_per_hz, stock.hz_per_sec),
             self.sweeping_accel, self.sweeping_period)
-        run_sweep(self.printer, test_seq, axis, gcmd)
+        run_sweep(self.printer, test_seq, axis, gcmd, self.progress)
 
 
 def _differs(tester):
@@ -458,6 +537,7 @@ class NativeSweepLimits:
         generator.prepare_test = self._prepare_test
 
     def _prepare_test(self, gcmd, is_z):
+        _require_known_position(self.printer, gcmd)
         self.prepare_test(gcmd, is_z)
         generator = self.generator
         vibrations = generator.vibration_generator
@@ -499,7 +579,22 @@ class NativeSweepLimits:
 class ResonanceSweep:
     def __init__(self, config):
         self.printer = config.get_printer()
+        self.progress = TestProgress(self.printer)
         self.printer.register_event_handler("klippy:connect", self._connect)
+
+    def _track_native(self, executor):
+        """Valve Oil's Klipper: record the test's progress around its
+        executor, which reports each whole hertz through on_frequency."""
+        run_test = getattr(executor, 'run_test', None)
+        if not callable(run_test) or not hasattr(executor, 'on_frequency'):
+            logging.info("vo_resonance_sweep: Klipper's resonance test"
+                         " doesn't report its frequencies; slips during it"
+                         " aren't placed")
+            return
+        progress = self.progress
+        executor.on_frequency = progress.mark
+        executor.run_test = lambda test_seq, axis, gcmd: progress.run(
+            lambda axis, gcmd: run_test(test_seq, axis, gcmd), axis, gcmd)
 
     def _connect(self):
         tester = self.printer.lookup_object('resonance_tester', None)
@@ -510,13 +605,15 @@ class ResonanceSweep:
         if hasattr(generator, 'vibration_generator') \
                 and hasattr(generator, 'prepare_test'):
             NativeSweepLimits(self.printer, generator)
+            self._track_native(getattr(tester, 'executor', None))
             logging.info("vo_resonance_sweep: Klipper sweeps natively;"
                          " sweeping switch and acceleration limits installed")
             return
         try:
             differs = _differs(tester)
             if not differs:
-                sweeping_test = SweepingTest(self.printer, tester.test)
+                sweeping_test = SweepingTest(self.printer, tester.test,
+                                             self.progress)
                 cls = shaper_calibrate.CalibrationData
                 normalize = cls.__dict__['normalize_to_frequencies']
                 if not getattr(normalize, MARKER, False):

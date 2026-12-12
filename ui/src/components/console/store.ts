@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from 'react'
 import { createStore, useStore } from '../../lib/store'
-import { afterKlipperAnswers, client, hostClockOffset, printer, pushConsole, replaceConsoleHistory, runGcode, useConnected, usePrinter, type ConsoleLine } from '../../state/printer'
+import { afterKlipperAnswers, client, hostClockOffset, printer, queueConsole, replaceConsoleHistory, runGcode, usePrinter, type ConsoleLine } from '../../state/printer'
 import { FLUIDD, useDbItem } from '../../state/database'
 import { CONSOLE_RETENTION, EXTRA_KNOWN, addToHistory, fromStore, normalizeFilter, visibleEntries, type ConsoleEntry, type ConsoleFilter } from './model'
 
@@ -9,13 +9,30 @@ import { CONSOLE_RETENTION, EXTRA_KNOWN, addToHistory, fromStore, normalizeFilte
 type ConsoleState = { entries: ConsoleEntry[]; loaded: boolean }
 export const consoleStore = createStore<ConsoleState>({ entries: [], loaded: false })
 
+type PendingEntry = Omit<ConsoleEntry, 'id'>
+
 let nextId = 1
-function append(lines: Omit<ConsoleEntry, 'id'>[]) {
+// Replies wait here a frame's time, so a burst of them updates the console once.
+let queue: PendingEntry[] = []
+let queueTimer: ReturnType<typeof setTimeout> | undefined
+function flushQueue() {
+  clearTimeout(queueTimer)
+  queueTimer = undefined
+  const lines = queue
   if (!lines.length) return
+  queue = []
   consoleStore.set((s) => ({ ...s, entries: [...s.entries, ...lines.map((l) => ({ ...l, id: nextId++ }))].slice(-CONSOLE_RETENTION) }))
 }
+/** Adds lines now, after any queued replies. */
+function append(lines: PendingEntry[]) {
+  queue.push(...lines)
+  flushQueue()
+}
+function appendSoon(line: PendingEntry) {
+  queue.push(line)
+  queueTimer ??= setTimeout(flushQueue, 16)
+}
 
-type PendingEntry = Omit<ConsoleEntry, 'id'>
 type ConsoleLifecycle = {
   loadRevision: number
   pending: PendingEntry[] | null
@@ -72,7 +89,7 @@ function mergeSnapshot(entries: ConsoleEntry[], pending: PendingEntry[], started
 function finishPending(active: ConsoleLifecycle) {
   const pending = active.pending
   active.pending = null
-  if (pending?.length) append(pending)
+  append(pending ?? [])
 }
 
 async function loadStore(active: ConsoleLifecycle) {
@@ -106,9 +123,9 @@ async function loadStore(active: ConsoleLifecycle) {
 function onResponse(active: ConsoleLifecycle, params: unknown[]) {
   const message = String(params[0] ?? '')
   const time = printerNow()
-  pushConsole(message, message.startsWith('!!') ? 'error' : 'response')
+  queueConsole(message, message.startsWith('!!') ? 'error' : 'response')
   if (active.pending) active.pending.push({ message, time, type: 'response' })
-  else append([{ message, time, type: 'response' }])
+  else appendSoon({ message, time, type: 'response' })
 }
 
 // Commands any screen sends go through runGcode, which records them in printer state; the console picks them up
@@ -123,7 +140,7 @@ function mirrorPrinterConsole(active: ConsoleLifecycle, prev: { lines: ConsoleLi
   lastSeen = Math.max(lastSeen, ...s.console.map((l) => l.id))
   const now = Date.now()
   const offset = hostClockOffset()
-  const recent = [...consoleStore.get().entries.slice(-30), ...(active.pending ?? [])]
+  const recent = [...consoleStore.get().entries.slice(-30), ...queue, ...(active.pending ?? [])]
   const add: Omit<ConsoleEntry, 'id'>[] = []
   for (const l of fresh) {
     if (now - l.time > 5000) continue
@@ -132,7 +149,7 @@ function mirrorPrinterConsole(active: ConsoleLifecycle, prev: { lines: ConsoleLi
     else if (l.kind === 'error' && !l.text.startsWith('!!') && !recent.some((e) => e.message === `!! ${l.text}` && now / 1000 + offset - e.time < 10)) add.push({ message: `!! ${l.text}`, time, type: 'response' })
   }
   if (active.pending) active.pending.push(...add)
-  else append(add)
+  else if (add.length) append(add)
 }
 
 /** Attaches the one console history/stream lifecycle. Repeated starts keep the existing attachment. */
@@ -169,40 +186,59 @@ export function stopConsoleStore() {
 startConsoleStore()
 
 // ---- G-code help: every command Klipper knows, with its help text ----
+// The help comes with the command list printer state reads once per Klipper start. A Klipper that leaves it out of
+// its status is asked for it once per start instead.
 const helpStore = createStore<Record<string, string>>({})
-async function loadHelp() {
-  try {
-    const h = await client.call<Record<string, string>>('printer.gcode.help')
-    helpStore.set(Object.fromEntries(Object.entries(h).map(([k, v]) => [k.toUpperCase(), v ?? ''])))
-  } catch {
-    /* Klipper isn't running; printer.commands may still have names */
-  }
+let helpFor: string[] | null = null
+function loadHelp(commands: string[]) {
+  if (helpFor === commands) return
+  helpFor = commands
+  client.call<Record<string, string>>('printer.gcode.help').then(
+    (h) => helpStore.set(Object.fromEntries(Object.entries(h).map(([k, v]) => [k.toUpperCase(), v ?? '']))),
+    () => {
+      // Klipper isn't running; the next start asks again.
+      if (helpFor === commands) helpFor = null
+    },
+  )
 }
 
-/** Every command Klipper knows, upper case, with help; reloaded each time Klipper becomes ready. */
-export function useGcodeHelp() {
-  const klippy = usePrinter((s) => s.klippy)
-  const connected = useConnected()
-  useEffect(() => {
-    if (connected) loadHelp()
-  }, [klippy, connected])
-  const help = useStore(helpStore, (h) => h)
+type GcodeHelp = { help: Record<string, string>; names: string[]; known: Set<string> }
+let derived: { commands: string[]; help: Record<string, string>; value: GcodeHelp } | null = null
+function gcodeHelp(commands: string[], help: Record<string, string>): GcodeHelp {
+  if (derived?.commands === commands && derived.help === help) return derived.value
+  const all: Record<string, string> = Object.fromEntries(commands.map((c) => [c, '']))
+  Object.assign(all, help)
+  const names = Object.keys(all).sort()
+  const value = { help: all, names, known: new Set([...names, ...EXTRA_KNOWN]) }
+  derived = { commands, help, value }
+  return value
+}
+
+const NO_HELP: Record<string, string> = {}
+
+/** Every command Klipper knows, upper case, with help; read again each time Klipper starts. */
+export function useGcodeHelp(): GcodeHelp {
   const commands = usePrinter((s) => s.commands)
-  return useMemo(() => {
-    const all: Record<string, string> = Object.fromEntries(commands.map((c) => [c, '']))
-    Object.assign(all, help)
-    const names = Object.keys(all).sort()
-    return { help: all, names, known: new Set([...names, ...EXTRA_KNOWN]) }
-  }, [help, commands])
+  const fromStatus = usePrinter((s) => s.commandHelp)
+  const ready = usePrinter((s) => s.klippy === 'ready')
+  const asked = useStore(helpStore, (h) => h)
+  const missing = ready && commands.length > 0 && !(fromStatus && Object.keys(fromStatus).length)
+  useEffect(() => {
+    if (missing) loadHelp(commands)
+  }, [missing, commands])
+  return gcodeHelp(commands, missing ? asked : (fromStatus ?? NO_HELP))
 }
 
 // ---- settings shared with Fluidd ----
+
+const NO_FILTERS: ConsoleFilter[] = []
+const NO_HISTORY: string[] = []
 
 /** Fluidd's console settings, read and written in its namespace with its keys. */
 export function useConsoleSettings() {
   const [hideTempWaits, setHideTempWaits] = useDbItem(FLUIDD, 'uiSettings.general.hideTempWaits', true)
   const [flip, setFlip] = useDbItem(FLUIDD, 'uiSettings.general.flipConsoleLayout', false)
-  const [rawFilters, setFilters] = useDbItem<ConsoleFilter[]>(FLUIDD, 'console.consoleFilters', [])
+  const [rawFilters, setFilters] = useDbItem<ConsoleFilter[]>(FLUIDD, 'console.consoleFilters', NO_FILTERS)
   const [lastCleared, setLastCleared] = useDbItem(FLUIDD, 'console.lastCleared', 0)
   const filters = useMemo(() => (Array.isArray(rawFilters) ? rawFilters.map(normalizeFilter) : []), [rawFilters])
   return { hideTempWaits, setHideTempWaits, flip, setFlip, filters, setFilters, lastCleared, clear: () => setLastCleared(Date.now()) }
@@ -219,8 +255,8 @@ export function useConsoleEntries(search?: string) {
 
 /** Command history, newest first, shared with Fluidd. */
 export function useCommandHistory() {
-  const [history, setHistory] = useDbItem<string[]>(FLUIDD, 'console.commandHistory', [])
-  return [Array.isArray(history) ? history : [], setHistory] as const
+  const [history, setHistory] = useDbItem<string[]>(FLUIDD, 'console.commandHistory', NO_HISTORY)
+  return [Array.isArray(history) ? history : NO_HISTORY, setHistory] as const
 }
 
 // ---- the command being typed, shared so clicking a command in any console puts it in the input ----

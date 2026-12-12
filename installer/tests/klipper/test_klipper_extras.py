@@ -28,6 +28,20 @@ class _Status:
         return self.status
 
 
+class _PrintStats:
+    """print_stats, whose state attribute Valve Oil's modules read, as its status reports it."""
+
+    def __init__(self, state):
+        self.status = {"state": state}
+
+    @property
+    def state(self):
+        return self.status["state"]
+
+    def get_status(self, eventtime=None):
+        return self.status
+
+
 class MacroStatusTest(unittest.TestCase):
     """The facts macros read must match what they read before from the
     printer objects, for each way a Box connects."""
@@ -83,6 +97,17 @@ class MacroStatusTest(unittest.TestCase):
         self.assertEqual(self.status({})["loaded_slot"], "")
         self.assertEqual(self.status({})["max_accel"], 20000.)
 
+    def test_hub_clear_only_when_a_usb_box_hub_reads_no_filament(self) -> None:
+        cases = [
+            ("hub clear", {"box_extras": _Status(b_endstop_state=1)}, True),
+            ("filament at the hub", {"box_extras": _Status(b_endstop_state=0)}, False),
+            ("no reading", {"box_extras": _Status()}, False),
+            ("no USB Box", {}, False),
+        ]
+        for label, objects, expected in cases:
+            with self.subTest(label):
+                self.assertIs(self.status(objects)["hub_clear"], expected)
+
     def test_input_shaper_reports_live_and_saved_calibration(self) -> None:
         class FileConfig:
             def __init__(self, options):
@@ -121,8 +146,11 @@ class PrinterWarningsTest(unittest.TestCase):
     warning for each Box the installer left a firmware report for."""
 
     def warnings(self, shaper, unshaped_accel=10000, log_dir=None, saved=None, extra=None):
+        return self.module(shaper, unshaped_accel, log_dir, saved, extra).get_status(1.)["warnings"]
+
+    def module(self, shaper, unshaped_accel=10000, log_dir=None, saved=None, extra=None):
         objects = {
-            "vo_macro_status": _Status(max_accel=30000., input_shaper=lambda: shaper,
+            "vo_macro_status": _Status(max_accel=30000., input_shaper=lambda: dict(shaper),
                                          saved_shaper_freq=lambda axis: (saved or {}).get(axis, 0.)),
             "gcode_macro _vo_globals": _Status(variables={"unshaped_accel": unshaped_accel}),
             **(extra or {}),
@@ -144,7 +172,7 @@ class PrinterWarningsTest(unittest.TestCase):
 
         warnings = printer_warnings.PrinterWarnings(Printer())
         handlers["klippy:ready"]()
-        return warnings.get_status(1.)["warnings"]
+        return warnings
 
     def test_unsupported_box_firmware_reports(self) -> None:
         calibrated = {"loaded": True, "unshaped_axes": "", "saved": True}
@@ -309,6 +337,25 @@ class PrinterWarningsTest(unittest.TestCase):
         self.assertTrue(warning["message"].startswith("Valve Oil's Klipper didn't become ready. Try"))
         self.assertIn("VO_KLIPPER USE=QIDI", warning["message"])
 
+    def test_each_lossy_link_is_named(self) -> None:
+        calibrated = {"loaded": True, "unshaped_axes": "", "saved": True}
+        seen = []
+
+        def lossy_links(eventtime):
+            seen.append(eventtime)
+            return ["THR", "mcu_box1"]
+
+        thr, box = self.warnings(calibrated, extra={"vo_klipper_health": _Status(lossy_links=lossy_links)})
+        self.assertEqual(seen, [1.])
+        self.assertEqual((thr["id"], thr["level"]), ("lossy_link_thr", "warning"))
+        self.assertEqual(thr["title"], "The connection to THR keeps losing Klipper's commands.")
+        self.assertIn("reseat the board's cable at both ends", thr["message"])
+        self.assertEqual((box["id"], box["title"]),
+                         ("lossy_link_mcu_box1", "The connection to mcu_box1 keeps losing Klipper's commands."))
+        # QIDI's Klipper without Valve Oil's health module, and links that keep their commands, warn of nothing.
+        self.assertEqual(self.warnings(calibrated, extra={"vo_klipper_health": _Status()}), [])
+        self.assertEqual(self.warnings(calibrated, extra={"vo_klipper_health": _Status(lossy_links=lambda e: [])}), [])
+
     def test_input_shaper_states(self) -> None:
         self.assertEqual(self.warnings({"loaded": True, "unshaped_axes": "", "saved": True}), [])
 
@@ -323,6 +370,23 @@ class PrinterWarningsTest(unittest.TestCase):
             self.assertEqual((off["id"], off["level"]), ("input_shaper_off", "error"))
         capped, = self.warnings({"loaded": True, "unshaped_axes": "", "saved": False}, unshaped_accel=40000)
         self.assertIn("30000 mm/s²", capped["message"])
+
+    def test_settled_warnings_are_worked_out_every_few_seconds(self) -> None:
+        # Klipper's status pass asks every second; the input shaper, board
+        # report and fallback warnings follow within SETTLED_POLL, the X/Y
+        # warnings at once.
+        shaper = {"loaded": True, "unshaped_axes": "", "saved": True}
+        monitor = _Status(message=None)
+        warnings = self.module(shaper, extra={"vo_step_loss_monitor": monitor})
+        self.assertEqual(warnings.get_status(1.)["warnings"], [])
+        shaper["unshaped_axes"] = "x"
+        monitor.message = "X slipped."
+        ids = [w["id"] for w in warnings.get_status(2.)["warnings"]]
+        self.assertEqual(ids, ["xy_step_loss"])
+        later = warnings.get_status(1. + printer_warnings.SETTLED_POLL)["warnings"]
+        self.assertEqual([w["id"] for w in later], ["xy_step_loss", "input_shaper_off"])
+        self.assertEqual([w["id"] for w in warnings.get_status()["warnings"]],
+                         ["xy_step_loss", "input_shaper_off"])
 
 
 chamber_exhaust_guard = load_extra("chamber_exhaust_guard")
@@ -404,7 +468,7 @@ class ChamberExhaustGuardTest(unittest.TestCase):
         guard_obj.check = check
         guard_obj.heater = types.SimpleNamespace(get_temp=lambda e: (sim.temp, target))
         guard_obj.fan = types.SimpleNamespace(get_status=lambda e: {"speed": sim.fan})
-        guard_obj.print_stats = types.SimpleNamespace(get_status=lambda e: {"state": sim.state})
+        guard_obj.print_stats = type("PrintStats", (), {"state": property(lambda stats: sim.state)})()
         guard_obj.sdcard = types.SimpleNamespace(is_cmd_from_sd=lambda: sim.from_file)
         guard_obj.stopped = guard_obj.stopping = False
         guard_obj.reset_edge(None)
@@ -959,7 +1023,7 @@ class PrimeHandoffTest(unittest.TestCase):
 
         gcode = types.SimpleNamespace(register_command=register_command, gcode_help={},
                                       run_script_from_command=run_script_from_command)
-        print_stats = _Status({"state": state})
+        print_stats = _PrintStats(state)
         objects = {
             "gcode": gcode,
             "print_stats": print_stats,
@@ -971,7 +1035,7 @@ class PrimeHandoffTest(unittest.TestCase):
         printer = types.SimpleNamespace(
             get_reactor=lambda: types.SimpleNamespace(monotonic=lambda: 1.),
             lookup_object=lambda name, default=None: objects.get(name, default),
-            register_event_handler=events.__setitem__)
+            register_event_handler=events.__setitem__, send_event=lambda name, *args: None)
         prime_handoff.load_config(types.SimpleNamespace(get_printer=lambda: printer))
         events["klippy:connect"]()
         handlers["_VO_PRIME_RETRACT"](_Move("_VO_PRIME_RETRACT"))
@@ -1004,6 +1068,312 @@ class PrimeHandoffTest(unittest.TestCase):
         run("G1 E10 F300")
         self.assertEqual(ran, [-0.8, "G1 E10 F300"])
         self.assertIs(handlers["G1"], klipper["G1"])
+
+
+print_choice = load_extra("print_choice")
+
+
+class _ChoiceCommand:
+    """VO_PRINT_CHOICE's parameters as Klipper reads them."""
+
+    def __init__(self, **params):
+        self.params = {name: str(value) for name, value in params.items()}
+
+    def get(self, name, default=None):
+        return self.params.get(name, default)
+
+    def get_int(self, name, default=None, minval=None, maxval=None):
+        if name not in self.params:
+            return default
+        value = int(self.params[name])
+        if (minval is not None and value < minval) or (maxval is not None and value > maxval):
+            raise CommandError("%s out of range" % name)
+        return value
+
+    def error(self, message):
+        return CommandError(message)
+
+
+class PrintChoiceTest(unittest.TestCase):
+    """A mesh or polar cooler chosen in Valve Oil UI's print dialog applies to
+    the print of that file it starts, and to no other print: not a print of
+    another file that starts first, not a later print, and not a print that
+    starts long after, as from a slicer."""
+
+    def setUp(self):
+        self.reactor = Reactor()
+        self.print_stats = _Status({"state": "standby", "filename": ""}, print_start_time=None)
+        self.commands = {}
+        objects = {
+            "gcode": types.SimpleNamespace(
+                register_command=lambda name, func, desc=None: self.commands.__setitem__(name, func)),
+            "print_stats": self.print_stats,
+            "bed_mesh": _Status({"profiles": {"default": {}, 'cold "plate"': {}}}),
+            "output_pin polar_cooler": object(),
+        }
+        self.objects = objects
+        events = {}
+        printer = types.SimpleNamespace(
+            get_reactor=lambda: self.reactor,
+            lookup_object=lambda name, default=None: objects.get(name, default),
+            register_event_handler=events.__setitem__)
+        self.module = print_choice.load_config(types.SimpleNamespace(get_printer=lambda: printer))
+        events["klippy:connect"]()
+
+    def choose(self, **params):
+        self.commands["VO_PRINT_CHOICE"](_ChoiceCommand(**params))
+
+    def start(self, filename, state="printing"):
+        self.reactor.now += 1.
+        self.print_stats.status = {"state": state, "filename": filename}
+        self.print_stats.print_start_time = self.reactor.now
+
+    def end(self, state="complete"):
+        self.reactor.now += 1.
+        self.print_stats.status["state"] = state
+
+    def chosen(self):
+        status = self.module.get_status(self.reactor.now)
+        return status["mesh_profile"], status["polar_cooler"]
+
+    def run_timers(self):
+        for timer in self.reactor.timers:
+            if timer.waketime <= self.reactor.now:
+                timer.waketime = timer.callback(self.reactor.now)
+
+    def test_the_choice_applies_to_that_files_print_only(self) -> None:
+        self.choose(FILE="/parts/cube.gcode", MESH_PROFILE='cold "plate"', POLAR_COOLER=0)
+        self.assertEqual(self.chosen(), (None, None))
+        self.start("parts/cube.gcode")
+        self.assertEqual(self.chosen(), ('cold "plate"', 0))
+        self.print_stats.status["state"] = "paused"
+        self.assertEqual(self.chosen(), ('cold "plate"', 0))
+        self.end()
+        for ending in ("complete", "cancelled", "error"):
+            with self.subTest(ending=ending):
+                self.choose(FILE="parts/cube.gcode", MESH_PROFILE="")
+                self.start("parts/cube.gcode")
+                self.assertEqual(self.chosen(), ("", None))
+                self.end(ending)
+                self.assertEqual(self.chosen(), (None, None))
+                # The same file again, as from a slicer: the printer's settings.
+                self.start("parts/cube.gcode")
+                self.assertEqual(self.chosen(), (None, None))
+                self.end()
+
+    def test_a_print_restarted_before_anything_read_the_choice_does_not_keep_it(self) -> None:
+        self.choose(FILE="cube.gcode", POLAR_COOLER=1)
+        self.start("cube.gcode")
+        self.assertEqual(self.chosen(), (None, 1))
+        self.end()
+        self.start("cube.gcode")
+        self.assertEqual(self.chosen(), (None, None))
+
+    def test_another_file_starting_first_drops_the_choice(self) -> None:
+        self.choose(FILE="cube.gcode", MESH_PROFILE="default")
+        self.start("other.gcode")
+        self.assertEqual(self.chosen(), (None, None))
+        self.end()
+        self.start("cube.gcode")
+        self.assertEqual(self.chosen(), (None, None))
+
+    def test_a_choice_no_print_takes_up_is_dropped(self) -> None:
+        self.choose(FILE="cube.gcode", MESH_PROFILE="default")
+        self.reactor.now += print_choice.TIMEOUT
+        self.run_timers()
+        self.start("cube.gcode")
+        self.assertEqual(self.chosen(), (None, None))
+
+        # While QIDI extracts a 3MF, the choice waits for the print.
+        self.end()
+        self.choose(FILE="plate.3mf", POLAR_COOLER=0)
+        self.print_stats.status = {"state": "extracting", "filename": ""}
+        self.reactor.now += print_choice.TIMEOUT
+        self.run_timers()
+        self.start("plate.3mf")
+        self.assertEqual(self.chosen(), (None, 0))
+
+        self.end()
+        self.choose(FILE="cube.gcode", MESH_PROFILE="default")
+        self.choose(CLEAR=1)
+        self.start("cube.gcode")
+        self.assertEqual(self.chosen(), (None, None))
+
+    def test_a_choice_the_printer_cannot_use_is_refused(self) -> None:
+        cases = (("unknown mesh", {"FILE": "cube.gcode", "MESH_PROFILE": "gone"}, "No saved bed mesh"),
+                 ("no file", {"MESH_PROFILE": "default"}, "FILE="))
+        for label, params, message in cases:
+            with self.subTest(label):
+                with self.assertRaisesRegex(CommandError, message):
+                    self.choose(**params)
+        del self.objects["output_pin polar_cooler"]
+        with self.assertRaisesRegex(CommandError, "no polar cooler"):
+            self.choose(FILE="cube.gcode", POLAR_COOLER=0)
+        self.start("cube.gcode")
+        with self.assertRaisesRegex(CommandError, "print is running"):
+            self.choose(FILE="next.gcode", MESH_PROFILE="default")
+        self.assertEqual(self.chosen(), (None, None))
+
+
+start_stages = load_extra("start_stages")
+
+
+class _SubStatusCommand(_ChoiceCommand):
+    pass
+
+
+class _StatusManager:
+    """QIDI's print_stats_manager: in print_start it takes only the start's sub statuses."""
+
+    def __init__(self):
+        self.current_main_status = "ready"
+        self.current_sub_status = ""
+        self.sub_status_list = {"print_start": ["tool_head_reset", "change_filament", "flush_filament", "clear_nozzle",
+                                                "wait_bed_temp", "wait_chamber_temp", "z_tilt_adjust",
+                                                "auto_bed_adjust"]}
+        self.refused = []
+
+    def set_sub_status(self, sub):
+        allowed = self.sub_status_list.get(self.current_main_status)
+        if allowed is not None and sub not in allowed:
+            self.refused.append(sub)
+            return
+        self.current_sub_status = sub
+
+
+class StartStagesTest(unittest.TestCase):
+    """Valve Oil UI lists the print start's stages from vo_start_stages, with the current one marked, whichever UI
+    started the print, from the start G-code already shipped. The list has to be what the start does: stages planned
+    but skipped leave it, and nothing is left over once the start is over, however it ends."""
+
+    def setUp(self):
+        self.print_stats = types.SimpleNamespace(state="printing", info_current_layer=0)
+        self.manager = _StatusManager()
+        self.commands = {"SET_PRINT_SUB_STATUS": lambda gcmd: self.manager.set_sub_status(gcmd.get("SUB_STATUS", ""))}
+        self.events = {}
+
+        def register_command(name, func, desc=None):
+            if func is None:
+                return self.commands.pop(name, None)
+            self.commands[name] = func
+        objects = {
+            "gcode": types.SimpleNamespace(register_command=register_command, gcode_help={}),
+            "print_stats": self.print_stats,
+            "print_stats_manager": self.manager,
+        }
+        printer = types.SimpleNamespace(
+            lookup_object=lambda name, default=None: objects.get(name, default),
+            register_event_handler=self.events.__setitem__)
+        self.module = start_stages.load_config(types.SimpleNamespace(get_printer=lambda: printer))
+        self.events["klippy:connect"]()
+
+    def report(self, **params):
+        self.commands["_VO_START_STAGE"](_ChoiceCommand(**params))
+
+    def shown(self):
+        """(stages done, the current one, stages to come, details)"""
+        status = self.module.get_status(1.)
+        current = status["current"]
+        stages = status["stages"]
+        return (stages[:current] if current >= 0 else [], stages[current] if current >= 0 else None,
+                stages[current + 1:], status["details"])
+
+    def test_the_list_follows_what_the_start_does(self) -> None:
+        # Print start's homing knows its own heating; the filament prep plans the rest once it knows its branch.
+        self.report(PLAN="heat_bed:60,homing,clean_nozzle,mesh,prime", STAGE="heat_bed")
+        self.report(STAGE="homing")
+        self.assertEqual(self.shown()[:3], (["heat_bed"], "homing", ["clean_nozzle", "mesh", "prime"]))
+        # Heating already done before homing isn't planned again where the prep would wait for it.
+        self.report(PLAN="homing,load,clean_nozzle,heat_bed:60,level,home_z,mesh,prime:250")
+        self.assertEqual(self.shown()[2], ["load", "clean_nozzle", "level", "home_z", "mesh", "prime"])
+        self.report(STAGE="load", DETAIL="slot5")
+        # A wait for a bed already hot changes nothing.
+        self.report(STAGE="heat_bed")
+        self.assertEqual(self.shown()[1], "load")
+        # Leveling skipped: it leaves the list rather than showing as done.
+        self.report(STAGE="clean_nozzle")
+        self.report(STAGE="mesh", DETAIL='cold "PEI" plate')
+        done, current, rest, details = self.shown()
+        self.assertEqual((done, current, rest), (["heat_bed", "homing", "load", "clean_nozzle"], "mesh", ["prime"]))
+        self.assertEqual(details, {"heat_bed": "60", "load": "slot5", "mesh": 'cold "PEI" plate', "prime": "250"})
+        # A stage nobody planned goes in where it runs.
+        self.report(STAGE="purge")
+        self.assertEqual(self.shown()[1:3], ("purge", ["prime"]))
+
+    def test_nothing_is_reported_outside_a_print(self) -> None:
+        for state in ("standby", "complete", "cancelled", "error"):
+            with self.subTest(state=state):
+                self.print_stats.state = state
+                self.report(PLAN="homing,mesh", STAGE="homing")
+                self.assertEqual(self.shown(), ([], None, [], {}))
+        with self.assertRaisesRegex(CommandError, "PLAN= or STAGE="):
+            self.print_stats.state = "printing"
+            self.report()
+
+    def test_the_list_clears_when_the_start_ends(self) -> None:
+        changed = self.events["print_stats_manager:main_stats_changed"]
+        endings = (
+            ("prime line retracted", lambda: self.events["vo_prime_handoff:retract"]()),
+            ("printing", lambda: changed("print_start", "printing")),
+            ("cancelled", lambda: changed("print_start", "cancelling")),
+            # QIDI's status goes to ready on any command error.
+            ("error", lambda: changed("print_start", "ready")),
+            ("print stopped", lambda: self.events["print_stats:printer_stats_changed"]("printing", "error")),
+            ("next start", lambda: changed("print_start", "print_start")),
+            ("shutdown", lambda: self.events["klippy:shutdown"]()),
+        )
+        for name, end in endings:
+            with self.subTest(name):
+                self.report(PLAN="homing,mesh", STAGE="homing")
+                end()
+                self.assertEqual(self.shown(), ([], None, [], {}))
+        # A print that stopped with no event for it.
+        self.report(PLAN="homing,mesh", STAGE="homing")
+        self.print_stats.state = "cancelled"
+        self.assertEqual(self.shown(), ([], None, [], {}))
+
+    def test_a_pause_during_the_start_keeps_the_list(self) -> None:
+        """A Box load that fails pauses the start; QIDI's status goes from pausing to printing at the resume, and
+        the start carries on. It ends at the prime line's retract, or, with start G-code that has none, at the first
+        layer."""
+        changed = self.events["print_stats_manager:main_stats_changed"]
+        for ending in ("prime line retracted", "first layer"):
+            with self.subTest(ending):
+                self.print_stats.info_current_layer = 0
+                self.report(PLAN="homing,load,mesh,prime", STAGE="homing")
+                self.report(STAGE="load")
+                changed("print_start", "pausing")
+                self.print_stats.state = "paused"
+                self.events["print_stats:printer_stats_changed"]("printing", "paused")
+                self.print_stats.state = "printing"
+                changed("pausing", "printing")
+                self.assertEqual(self.shown()[1], "load")
+                self.report(STAGE="mesh")
+                self.report(STAGE="prime")
+                self.assertEqual(self.shown()[:3], (["homing", "load", "mesh"], "prime", []))
+                if ending == "first layer":
+                    self.print_stats.info_current_layer = 1
+                else:
+                    self.events["vo_prime_handoff:retract"]()
+                self.assertEqual(self.shown(), ([], None, [], {}))
+
+    def test_qidi_is_never_sent_a_sub_status_it_refuses_in_a_start(self) -> None:
+        """QIDI's print_stats_manager refuses homing, heating, and mesh sub statuses during print_start with a
+        console line each, and Valve Oil's homing and QIDI's M109 and mesh macros set them on every start. In a start
+        they become QIDI's value for the step, or nothing; outside one they reach QIDI unchanged."""
+        def sub(value):
+            self.commands["SET_PRINT_SUB_STATUS"](_SubStatusCommand(SUB_STATUS=value))
+            return self.manager.current_sub_status
+
+        self.manager.current_main_status = "print_start"
+        for value, expected in (("homing", "tool_head_reset"), ("bed_heating", "wait_bed_temp"),
+                                ("chamber_heating", "wait_chamber_temp"), ("meshing", "auto_bed_adjust"),
+                                ("z_tilt_adjust", "z_tilt_adjust"), ("extruder_heating", "z_tilt_adjust")):
+            with self.subTest(value):
+                self.assertEqual(sub(value), expected)
+        self.assertEqual(self.manager.refused, [])
+        self.manager.current_main_status = "ready"
+        self.assertEqual(sub("homing"), "homing")
 
 
 klipper_switch = load_extra("klipper_switch", "vo_klipper")
@@ -1097,6 +1467,8 @@ class KlipperSwitchTest(unittest.TestCase):
         for timer in list(sim.reactor.timers):
             if timer.waketime <= sim.reactor.now:
                 timer.waketime = timer.callback(sim.reactor.now)
+        if sim.switch.ready_writer is not None:
+            sim.switch.ready_writer.join(10)
         return sim
 
     def command(self, sim, **params):

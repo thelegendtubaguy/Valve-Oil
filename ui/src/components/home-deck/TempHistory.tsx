@@ -1,9 +1,9 @@
 // The Temperatures card's full chart: every heater and sensor the card shows, over the time the page keeps, with heater
 // power in a lane underneath. Opened from the card's Chart button, or from a heater's little chart with that heater
 // picked: its line is drawn on top and the others fade.
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Dialog } from '../ui'
-import { TEMP_POINTS, usePrinter } from '../../state/printer'
+import { TEMP_POINTS, usePrinter, type TempSeries } from '../../state/printer'
 import { useStored } from '../../lib/browser'
 import { bucketPoints, chartRange } from '../temp-chart-points'
 import { t } from '../../i18n'
@@ -148,7 +148,99 @@ function HistoryChart({ series, picked, power, win }: { series: ChartSeries[]; p
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
+  // The lines are built again only when the history, the lines shown, or the chart's size change, not for each
+  // render of the card behind or each move of the pointer.
+  const seriesKey = JSON.stringify(series)
+  const g = useMemo(() => layout(series, temps, picked, power, win, size), [seriesKey, temps, picked, power, win, size]) // series is read through its key, as the card builds it anew each render
+  const { data, lane, W, H, pad, PH, ih, iw, laneTop, xAge, yAt, ticks, gridLines, paths } = g
 
+  // Pointer moves are taken once a frame.
+  const move = useRef<{ x: number; left: number } | null>(null)
+  const moveFrame = useRef(0)
+  useEffect(() => () => cancelAnimationFrame(moveFrame.current), [])
+  const longest = Math.max(0, ...data.map((d) => d.vals.length))
+  const onMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    move.current = { x: e.clientX, left: e.currentTarget.getBoundingClientRect().left }
+    if (moveFrame.current) return
+    moveFrame.current = requestAnimationFrame(() => {
+      moveFrame.current = 0
+      const m = move.current
+      if (!m) return
+      const age = Math.round(((pad.l + iw - (m.x - m.left)) / iw) * (win - 1))
+      setHover(age >= 0 && age < longest ? age : null)
+    })
+  }
+  const leave = () => {
+    move.current = null
+    setHover(null)
+  }
+  const at = (vals: number[], age: number) => vals[vals.length - 1 - age]
+
+  return (
+    <div ref={box} className="tcx-chart">
+      <svg width={W} height={H} className="absolute inset-0 block touch-none" onPointerMove={onMove} onPointerLeave={leave} role="img" aria-label={t('app.chart.aria')}>
+        {gridLines}
+        {lane && (
+          <g>
+            <text x={pad.l} y={laneTop - 7} fontSize={10.5} fontWeight={600} fill="var(--ink-3)">
+              {t('home.temps.power')}
+            </text>
+            {[0, 0.5, 1].map((p) => (
+              <g key={p}>
+                <line x1={pad.l} x2={W - pad.r} y1={g.yPower(p)} y2={g.yPower(p)} stroke="var(--line)" strokeDasharray={p === 0.5 ? '2 4' : undefined} />
+                <text x={pad.l - 6} y={g.yPower(p) + 3.5} textAnchor="end" fontSize={10.5} fill="var(--ink-3)" className="num">
+                  {p * 100}%
+                </text>
+              </g>
+            ))}
+          </g>
+        )}
+        {ticks.map((tick) => (
+          <text key={tick.x} x={tick.x} y={H - 5} textAnchor={tick.now ? 'end' : tick.x === pad.l ? 'start' : 'middle'} fontSize={10.5} fill="var(--ink-3)">
+            {tick.text}
+          </text>
+        ))}
+        {paths}
+        {hover != null && (
+          <g>
+            <line x1={xAge(hover)} x2={xAge(hover)} y1={pad.t} y2={lane ? laneTop + PH : pad.t + ih} stroke="var(--ink-3)" strokeDasharray="2 3" />
+            {data.map((d) => {
+              const v = at(d.vals, hover)
+              return v > 0 ? <circle key={d.x.obj} cx={xAge(hover)} cy={yAt(v)} r={3.5} fill={d.x.color} stroke="var(--surface)" strokeWidth={1.5} /> : null
+            })}
+          </g>
+        )}
+      </svg>
+      {hover != null && (
+        <div
+          className="tcx-tip"
+          style={{ transform: `translateX(clamp(0px, calc(${xAge(hover)}px ${xAge(hover) > W / 2 ? '- 14px - 100%' : '+ 14px'}), calc(${W}px - 100%)))` }}
+        >
+          <div className="when">{hover === 0 ? t('app.chart.now') : ago(hover)}</div>
+          {data.map((d) => {
+            const v = at(d.vals, hover)
+            const tg = at(d.targets, hover)
+            const p = at(d.powers, hover)
+            return (
+              <div key={d.x.obj} className="l" style={{ '--c': d.x.color } as React.CSSProperties}>
+                <i />
+                <span>{d.x.group && !d.x.heater ? `${d.x.group} · ${d.x.label}` : d.x.label}</span>
+                <b className="num">
+                  {v > 0 ? `${v.toFixed(1)}°` : '—'}
+                  {tg > 0 && <small> → {Math.round(tg)}°</small>}
+                  {p > 0.005 && <em> {Math.round(p * 100)}%</em>}
+                </b>
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** The chart's scales, grid, and lines for its size, which is everything but the pointer's crosshair. */
+function layout(series: ChartSeries[], temps: Record<string, TempSeries>, picked: string | null, power: boolean, win: number, size: { w: number; h: number }) {
   // Each line's samples in the window, newest last; `first` is the first one's number in the whole history.
   const data = series.map((x) => {
     const h = temps[x.obj]
@@ -194,92 +286,30 @@ function HistoryChart({ series, picked, power, win }: { series: ChartSeries[]; p
     }
     return d
   }
-  const longest = Math.max(0, ...data.map((d) => d.vals.length))
-  const onMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    const r = e.currentTarget.getBoundingClientRect()
-    const age = Math.round(((pad.l + iw - (e.clientX - r.left)) / iw) * (win - 1))
-    setHover(age >= 0 && age < longest ? age : null)
-  }
   const minutes = win / 60
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => ({ x: pad.l + f * iw, now: f === 1, text: f === 1 ? t('app.chart.now') : t('app.chart.minutes_back', { m: Math.round(minutes * (1 - f)) }) }))
   // The picked line goes last, on top of the rest.
   const order = [...data.filter((d) => d.x.obj !== picked), ...data.filter((d) => d.x.obj === picked)]
   const faded = (obj: string) => (picked && obj !== picked ? 0.45 : 1)
-  const at = (vals: number[], age: number) => vals[vals.length - 1 - age]
-
-  return (
-    <div ref={box} className="tcx-chart">
-      <svg width={W} height={H} className="absolute inset-0 block touch-none" onPointerMove={onMove} onPointerLeave={() => setHover(null)} role="img" aria-label={t('app.chart.aria')}>
-        {Array.from({ length: (top - bottom) / step + 1 }, (_, i) => bottom + i * step).map((v) => (
-          <g key={v}>
-            <line x1={pad.l} x2={W - pad.r} y1={yAt(v)} y2={yAt(v)} stroke="var(--line)" />
-            <text x={pad.l - 6} y={yAt(v) + 3.5} textAnchor="end" fontSize={10.5} fill="var(--ink-3)" className="num">
-              {v}°
-            </text>
-          </g>
-        ))}
-        {lane && (
-          <g>
-            <text x={pad.l} y={laneTop - 7} fontSize={10.5} fontWeight={600} fill="var(--ink-3)">
-              {t('home.temps.power')}
-            </text>
-            {[0, 0.5, 1].map((p) => (
-              <g key={p}>
-                <line x1={pad.l} x2={W - pad.r} y1={yPower(p)} y2={yPower(p)} stroke="var(--line)" strokeDasharray={p === 0.5 ? '2 4' : undefined} />
-                <text x={pad.l - 6} y={yPower(p) + 3.5} textAnchor="end" fontSize={10.5} fill="var(--ink-3)" className="num">
-                  {p * 100}%
-                </text>
-              </g>
-            ))}
-          </g>
-        )}
-        {ticks.map((tick) => (
-          <text key={tick.x} x={tick.x} y={H - 5} textAnchor={tick.now ? 'end' : tick.x === pad.l ? 'start' : 'middle'} fontSize={10.5} fill="var(--ink-3)">
-            {tick.text}
-          </text>
-        ))}
-        {order.map((d) => (
-          <path key={`${d.x.obj}-t`} d={path(d.targets, d.first, 'last', yAt)} fill="none" stroke={d.x.color} strokeOpacity={d.x.obj === picked ? 0.85 : 0.45} strokeWidth={1.25} strokeDasharray="4 4" />
-        ))}
-        {lane &&
-          order.map((d) => d.powers.some((p) => p > 0.005) && <path key={`${d.x.obj}-p`} d={path(d.powers, d.first, 'mean', yPower, false)} fill="none" stroke={d.x.color} strokeWidth={d.x.obj === picked ? 1.8 : 1.2} opacity={picked && d.x.obj !== picked ? 0.35 : 0.85} />)}
-        {order.map((d) => (
-          <path key={d.x.obj} d={path(d.vals, d.first, 'mean', yAt)} fill="none" stroke={d.x.color} strokeWidth={d.x.obj === picked ? 2.6 : d.x.heater ? 2 : 1.4} opacity={faded(d.x.obj)} strokeLinejoin="round" strokeLinecap="round" />
-        ))}
-        {hover != null && (
-          <g>
-            <line x1={xAge(hover)} x2={xAge(hover)} y1={pad.t} y2={lane ? laneTop + PH : pad.t + ih} stroke="var(--ink-3)" strokeDasharray="2 3" />
-            {data.map((d) => {
-              const v = at(d.vals, hover)
-              return v > 0 ? <circle key={d.x.obj} cx={xAge(hover)} cy={yAt(v)} r={3.5} fill={d.x.color} stroke="var(--surface)" strokeWidth={1.5} /> : null
-            })}
-          </g>
-        )}
-      </svg>
-      {hover != null && (
-        <div
-          className="tcx-tip"
-          style={{ transform: `translateX(clamp(0px, calc(${xAge(hover)}px ${xAge(hover) > W / 2 ? '- 14px - 100%' : '+ 14px'}), calc(${W}px - 100%)))` }}
-        >
-          <div className="when">{hover === 0 ? t('app.chart.now') : ago(hover)}</div>
-          {data.map((d) => {
-            const v = at(d.vals, hover)
-            const tg = at(d.targets, hover)
-            const p = at(d.powers, hover)
-            return (
-              <div key={d.x.obj} className="l" style={{ '--c': d.x.color } as React.CSSProperties}>
-                <i />
-                <span>{d.x.group && !d.x.heater ? `${d.x.group} · ${d.x.label}` : d.x.label}</span>
-                <b className="num">
-                  {v > 0 ? `${v.toFixed(1)}°` : '—'}
-                  {tg > 0 && <small> → {Math.round(tg)}°</small>}
-                  {p > 0.005 && <em> {Math.round(p * 100)}%</em>}
-                </b>
-              </div>
-            )
-          })}
-        </div>
-      )}
-    </div>
+  const gridLines = Array.from({ length: (top - bottom) / step + 1 }, (_, i) => bottom + i * step).map((v) => (
+    <g key={v}>
+      <line x1={pad.l} x2={W - pad.r} y1={yAt(v)} y2={yAt(v)} stroke="var(--line)" />
+      <text x={pad.l - 6} y={yAt(v) + 3.5} textAnchor="end" fontSize={10.5} fill="var(--ink-3)" className="num">
+        {v}°
+      </text>
+    </g>
+  ))
+  const paths = (
+    <>
+      {order.map((d) => (
+        <path key={`${d.x.obj}-t`} d={path(d.targets, d.first, 'last', yAt)} fill="none" stroke={d.x.color} strokeOpacity={d.x.obj === picked ? 0.85 : 0.45} strokeWidth={1.25} strokeDasharray="4 4" />
+      ))}
+      {lane &&
+        order.map((d) => d.powers.some((p) => p > 0.005) && <path key={`${d.x.obj}-p`} d={path(d.powers, d.first, 'mean', yPower, false)} fill="none" stroke={d.x.color} strokeWidth={d.x.obj === picked ? 1.8 : 1.2} opacity={picked && d.x.obj !== picked ? 0.35 : 0.85} />)}
+      {order.map((d) => (
+        <path key={d.x.obj} d={path(d.vals, d.first, 'mean', yAt)} fill="none" stroke={d.x.color} strokeWidth={d.x.obj === picked ? 2.6 : d.x.heater ? 2 : 1.4} opacity={faded(d.x.obj)} strokeLinejoin="round" strokeLinecap="round" />
+      ))}
+    </>
   )
+  return { data, lane, W, H, pad, PH, ih, iw, laneTop, xAge, yAt, yPower, ticks, gridLines, paths }
 }

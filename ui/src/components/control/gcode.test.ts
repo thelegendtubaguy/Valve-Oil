@@ -1,6 +1,8 @@
 import { afterAll, describe, it, expect, vi } from 'vitest'
 import {
   clampJog,
+  JOG_REPORT_MS,
+  jogFrom,
   excludeObjectGcode,
   extrudeGcode,
   gcode,
@@ -199,5 +201,21 @@ describe('zEnds', () => {
   it('has no way down without a max Z with room past Z 10', () => {
     expect(zEnds(undefined).bottom).toBeNull()
     expect(zEnds(20).bottom).toBeNull()
+  })
+})
+
+describe('jogFrom', () => {
+  const sent = { axis: 0, from: 300, to: 325, at: 1000 }
+  it("starts a quick second jog where the first went while the report still shows the first one's start", () => {
+    expect(jogFrom(0, 300, sent, 1500)).toBe(325)
+    // So a second +25 near the 325 mm end of travel is clamped instead of running out of range.
+    expect(clampJog(jogFrom(0, 300, sent, 1500), 25, 0, 325)).toBe(0)
+  })
+  it('takes the report once it has moved, after a while, or on another axis', () => {
+    expect(jogFrom(0, 325, sent, 1500)).toBe(325)
+    expect(jogFrom(0, 310, sent, 1500)).toBe(310)
+    expect(jogFrom(0, 300, sent, 1000 + JOG_REPORT_MS + 1)).toBe(300)
+    expect(jogFrom(1, 300, sent, 1500)).toBe(300)
+    expect(jogFrom(0, 300, null, 1500)).toBe(300)
   })
 })

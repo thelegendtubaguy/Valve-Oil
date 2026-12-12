@@ -439,6 +439,36 @@ class ArmTest(unittest.TestCase):
             printer.guard.arm("x", run)
         self.assertEqual(run.count, 2)
 
+    def test_an_arming_wait_wakes_at_the_reply_and_at_shutdown(self):
+        printer = GuardPrinter()
+        Drivers(printer)
+        run = x_arm_script(printer)
+        started = printer.reactor.now
+        with self.assertLogs(level="INFO") as logs:
+            printer.guard.arm("x", run)
+        # Arm frames and two 0xF2 reads, each answered 4 ms later. Woken by
+        # the replies, the whole arm takes a few of those, not a timeout.
+        self.assertLess(printer.reactor.now - started, .05)
+        self.assertTrue(any("replies in 4 ms" in line for line in logs.output))
+        self.assertEqual(printer.guard.arming, 0)
+        waiter = printer.guard.arm_waiter = printer.reactor.completion()
+        printer.send_event("klippy:shutdown")
+        self.assertTrue(waiter.test())
+        self.assertIsNone(printer.guard.arm_waiter)
+
+    def test_replies_nothing_waits_for_skip_the_reactor(self):
+        # Every step-loss monitor read's reply reaches the guard too.
+        printer = GuardPrinter()
+        printer.send_event("cl:y", reply(ADDRS["y"], 0))
+        self.assertEqual(printer.reactor.callbacks, [])
+        printer.guard.arming = 1
+        printer.send_event("cl:x", frame(ADDRS["x"], 0x56, 1))
+        self.assertEqual(len(printer.reactor.callbacks), 1)
+        printer.guard.arming = 0
+        printer.begin("x")
+        printer.send_event("cl:y", reply(ADDRS["y"], 0))
+        self.assertEqual(len(printer.reactor.callbacks), 2)
+
     def test_driver_still_armed_is_disarmed_first(self):
         printer = GuardPrinter()
         drivers = Drivers(printer)
@@ -989,7 +1019,7 @@ class HomeShiftTest(unittest.TestCase):
             self.commands["_VO_HOME_SHIFT_REPORT"](ShiftGcmd(AXIS="Z"))
 
     def test_every_printers_homing_marks_before_positions_change_and_reports_after_back_off(self):
-        for printer, made_up in (("max4", " MADE_UP=XY"), ("plus5", ""), ("smart5", "")):
+        for printer, made_up in (("max4", " MADE_UP=XY"), ("plus5", ""), ("smart5", ""), ("q2", "")):
             with self.subTest(printer=printer):
                 text = (REPO_ROOT / "installer/klipper/printers" / printer / "homing.cfg").read_text()
                 override = text.split("[homing_override]")[1]
@@ -1001,3 +1031,144 @@ class HomeShiftTest(unittest.TestCase):
                     lines = [line.strip() for line in macro.split("\n[")[0].splitlines()
                              if line.strip()]
                     self.assertEqual(lines[-2:], ["M400", "_VO_HOME_SHIFT_REPORT AXIS=%s" % axis])
+
+
+class UnhomeTest(unittest.TestCase):
+    """_VO_UNHOME on QIDI's Klipper, whose kinematics keep an empty range for
+    an axis that isn't homed, and on Valve Oil's, which clears it itself."""
+
+    def unhome(self, kin, axes):
+        commands = {}
+        gcode = types.SimpleNamespace(
+            register_command=lambda name, handler, desc=None: commands.__setitem__(name, handler))
+        toolhead = types.SimpleNamespace(get_kinematics=lambda: kin)
+        objects = {"gcode": gcode, "toolhead": toolhead}
+        printer = types.SimpleNamespace(lookup_object=lambda name, default=None: objects[name])
+        homing_guard.HomedAxes(printer)
+        commands["_VO_UNHOME"](ShiftGcmd(AXES=axes))
+
+    def test_qidis_klipper_empties_the_axes_ranges(self):
+        kin = types.SimpleNamespace(limits=[(0., 392.), (0., 410.), (0., 342.)])
+        self.unhome(kin, "YZ")
+        self.assertEqual(kin.limits, [(0., 392.), (1.0, -1.0), (1.0, -1.0)])
+
+    def test_valve_oils_klipper_clears_them_itself(self):
+        cleared = []
+        kin = types.SimpleNamespace(clear_homing_state=cleared.append, limits=[(0., 1.)] * 3)
+        self.unhome(kin, "Z")
+        self.assertEqual(cleared, ["z"])
+
+    def test_other_axes_are_refused(self):
+        with self.assertRaises(CommandError):
+            self.unhome(types.SimpleNamespace(limits=[(0., 1.)] * 3), "E")
+
+    def test_a_klipper_that_cant_only_logs(self):
+        """Homing restores its acceleration after this, so it never raises for the kinematics."""
+        with self.assertLogs(level="WARNING"):
+            self.unhome(types.SimpleNamespace(), "Z")
+
+
+# ------------------------------------------------------- Z second home
+# QIDI's Z homing touches the bed twice and compares the touches. Every copy of
+# that loop, both QIDI Klipper variants and the Smart 5's, and Valve Oil's
+# Klipper and its Smart 5 tree, stops after VO_Z_CHECKS pairs that disagree.
+Z_SOURCES = HOMING_SOURCES + ("installer/klipper/qidi/homing-smart5.py",
+                              "klipper/printers/smart5/klippy/extras/homing.py")
+
+
+class ZToolhead:
+    def __init__(self):
+        self.position = [150., 150., 10., 0.]
+
+    def get_position(self):
+        return list(self.position)
+
+    def set_position(self, newpos, homing_axes=()):
+        self.position = list(newpos)
+
+    def move(self, newpos, speed):
+        self.position = list(newpos)
+
+    manual_move = move
+
+    def dwell(self, delay):
+        pass
+
+
+class ZProbe:
+    """Each probing touch ends at the next Z in `touches`; the last homing
+    move, which sets Z, isn't a probing touch."""
+
+    def __init__(self, printer, endstops, toolhead=None):
+        self.printer = printer
+
+    def homing_move(self, movepos, speed, probe_pos=False):
+        printer = self.printer
+        if not probe_pos:
+            printer.homed = True
+            return list(movepos)
+        printer.probes += 1
+        epos = list(printer.toolhead.position)
+        epos[2] = printer.touches.pop(0)
+        return epos
+
+
+class ZEndstop:
+    def __init__(self):
+        self.zeroed = 0
+
+    def home_zero(self):
+        self.zeroed += 1
+
+
+def home_z(source, touches):
+    module = load_source("qidi_homing_z", REPO_ROOT / source)
+    module.HomingMove = ZProbe
+    toolhead = ZToolhead()
+    printer = types.SimpleNamespace(
+        command_error=CommandError, toolhead=toolhead, touches=list(touches),
+        probes=0, homed=False,
+        lookup_object=lambda name, default=None: {"toolhead": toolhead}.get(
+            name, types.SimpleNamespace()))
+    homing = module.Homing(printer)
+    hi = types.SimpleNamespace(retract_dist=10., retract_speed=10.,
+                               second_homing_speed=5.)
+    endstop = ZEndstop()
+    error = None
+    try:
+        homing.home_second_genera([None], [None, None, -10., None],
+                                  [None, None, 0., None], hi,
+                                  [(endstop, "z")], endstop)
+    except CommandError as e:
+        error = str(e)
+    return printer, endstop, error, module
+
+
+class ZSecondHomeTest(unittest.TestCase):
+    def test_touches_that_agree_home_z(self) -> None:
+        for source in Z_SOURCES:
+            with self.subTest(source=source):
+                printer, endstop, error, _ = home_z(source, [0.10, 0.12])
+                self.assertIsNone(error)
+                self.assertEqual((printer.probes, printer.homed), (2, True))
+                self.assertEqual(endstop.zeroed, 0)
+
+    def test_touches_that_agree_after_qidis_rezero_home_z(self) -> None:
+        # QIDI re-zeroes the sensor from the third pair that disagrees on.
+        for source in Z_SOURCES:
+            with self.subTest(source=source):
+                touches = [0., .2] * 4 + [.1, .1]
+                printer, endstop, error, _ = home_z(source, touches)
+                self.assertIsNone(error)
+                self.assertEqual((printer.probes, printer.homed), (10, True))
+                self.assertEqual(endstop.zeroed, 2)
+
+    def test_touches_that_never_agree_stop_homing(self) -> None:
+        for source in Z_SOURCES:
+            with self.subTest(source=source):
+                printer, endstop, error, module = home_z(source, [0., .2] * 50)
+                self.assertEqual(module.VO_Z_CHECKS, 10)
+                self.assertEqual(printer.probes, 20)
+                self.assertFalse(printer.homed)
+                self.assertIn("disagreed by more than 0.03 mm 10 times in a"
+                              " row, the last by 0.200 mm", error)

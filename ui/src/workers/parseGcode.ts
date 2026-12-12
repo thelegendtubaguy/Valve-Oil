@@ -54,6 +54,20 @@ const updateRange = (range: ValueRange | null, value: number): ValueRange => {
 
 const INITIAL_MOVE_CAPACITY = 1 << 14
 const MOVE_GROWTH_FACTOR = 1.5
+// Valve Oil UI: the move arrays start sized from the file, at more moves than it can hold (sliced G-code runs about 30
+// to 40 bytes a move), so they don't grow a dozen times, each a copy of every array. The pages past the last move are
+// never written, so the system doesn't give them memory, and the arrays are cut to length at the end.
+const BYTES_PER_MOVE_GUESS = 20
+
+// Valve Oil UI: an array cut to its length. Moving its buffer to the shorter length frees the oversized one at once,
+// so the worker doesn't hold both sizes of every array before sending them; slicing is the fallback.
+type MoveArray = Float32Array<ArrayBuffer> | Uint32Array<ArrayBuffer> | Uint16Array<ArrayBuffer> | Uint8Array<ArrayBuffer>
+const trimmed = <T extends MoveArray>(source: T, length: number): T => {
+  const buffer = source.buffer as ArrayBuffer & { transfer?: (length: number) => ArrayBuffer }
+  if (typeof buffer.transfer !== 'function') return source.slice(0, length) as T
+  const Kind = source.constructor as new (buffer: ArrayBuffer) => T
+  return new Kind(buffer.transfer(length * source.BYTES_PER_ELEMENT))
+}
 
 const growFloat32Array = (source: Float32Array<ArrayBuffer>, capacity: number) => {
   const result = new Float32Array(capacity)
@@ -292,7 +306,7 @@ const parseGcode = async (
   const progressStep = Math.max(1, Math.floor(size / 100))
   let nextProgressByte = 0
 
-  let moveCapacity = INITIAL_MOVE_CAPACITY
+  let moveCapacity = Math.min(MAX_MOVES, Math.max(INITIAL_MOVE_CAPACITY, Math.ceil(size / BYTES_PER_MOVE_GUESS)))
   let moveX = new Float32Array(moveCapacity)
   let moveY = new Float32Array(moveCapacity)
   let moveZ = new Float32Array(moveCapacity)
@@ -756,18 +770,18 @@ const parseGcode = async (
   reportProgress(filePosition)
 
   const moves: MoveStore = {
-    // sliced to length so the transferred buffers carry no slack
-    x: moveX.slice(0, moveCount),
-    y: moveY.slice(0, moveCount),
-    z: moveZ.slice(0, moveCount),
-    i: moveI.slice(0, lastArcMoveIndex + 1),
-    j: moveJ.slice(0, lastArcMoveIndex + 1),
-    tool: moveTool.slice(0, moveCount),
-    flags: moveFlags.slice(0, moveCount),
-    role: moveRole.slice(0, moveCount),
-    speed: moveSpeed.slice(0, moveCount),
-    fan: moveFan.slice(0, moveCount),
-    filePosition: moveFilePosition.slice(0, moveCount),
+    // cut to length so the transferred buffers carry no slack
+    x: trimmed(moveX, moveCount),
+    y: trimmed(moveY, moveCount),
+    z: trimmed(moveZ, moveCount),
+    i: trimmed(moveI, lastArcMoveIndex + 1),
+    j: trimmed(moveJ, lastArcMoveIndex + 1),
+    tool: trimmed(moveTool, moveCount),
+    flags: trimmed(moveFlags, moveCount),
+    role: trimmed(moveRole, moveCount),
+    speed: trimmed(moveSpeed, moveCount),
+    fan: trimmed(moveFan, moveCount),
+    filePosition: trimmed(moveFilePosition, moveCount),
     length: moveCount
   }
 
