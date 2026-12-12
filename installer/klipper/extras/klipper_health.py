@@ -87,7 +87,8 @@
 # lasted 4 s and stopped a print. The same counters show each run of
 # readings with resends; LINK_LOSS_RUNS of them within LINK_LOSS_WINDOW go to
 # the console and klippy.log, again at most every LINK_LOSS_REPEAT while the
-# link stays that way.
+# link stays that way. vo_printer_warnings then names the board until its link
+# has gone LINK_LOSS_REPEAT without a resend, or Klipper restarts.
 #
 # Main-loop blocks: Klipper sends the boards their steps from its main loop,
 # at most 0.7 s ahead of the moves. When one callback holds the loop longer
@@ -1020,6 +1021,17 @@ class LinkLoss:
         self.runs = collections.deque()
         self.total = 0
         self.next_report = None
+        # Whether the link was reported lossy, and the reading that last
+        # had resends.
+        self.reported = False
+        self.last_resend = None
+
+    def lossy(self, eventtime):
+        """Whether the link was reported lossy and has had resends within
+        LINK_LOSS_REPEAT."""
+        if self.reported and eventtime - self.last_resend >= LINK_LOSS_REPEAT:
+            self.reported = False
+        return self.reported
 
     def update(self, eventtime, stats, stalled=False):
         """A message when the link has been lossy, else None. A reported
@@ -1029,6 +1041,8 @@ class LinkLoss:
         if resent is None:
             return None
         previous, self.resent = self.resent, resent
+        if previous is not None and resent > previous:
+            self.last_resend = eventtime
         if stalled:
             self.resending = True
             return None
@@ -1046,13 +1060,15 @@ class LinkLoss:
                 and eventtime < self.next_report):
             return None
         self.next_report = eventtime + LINK_LOSS_REPEAT
+        self.reported = True
         return ("Klipper had to resend commands to %s %d times in the last "
                 "%d minutes, and %d times since Klipper started. A healthy "
                 "board needs no resends. Its commands, heater changes "
                 "included, reach it late, and a longer loss can stop a print "
                 "with an error such as \"Missed scheduling of next digital "
                 "out event\". Turn the printer off and reseat the board's "
-                "cable at both ends."
+                "cable at both ends. If it keeps happening, replace the cable "
+                "or contact QIDI support."
                 % (self.name, len(self.runs), round(LINK_LOSS_WINDOW / 60.),
                    self.total))
 
@@ -1698,6 +1714,14 @@ class KlipperHealth:
             " < ".join("%s:%d %s" % (os.path.basename(call.filename),
                                      call.lineno, call.name)
                        for call in calls) or "unknown")
+
+    def lossy_links(self, eventtime=None):
+        """The names of the boards whose links are lossy now, for
+        vo_printer_warnings."""
+        if eventtime is None:
+            eventtime = self.reactor.monotonic()
+        return [stall.name for stall in self.command_stalls
+                if stall.loss.lossy(eventtime)]
 
     def get_status(self, eventtime=None):
         """Live figures for Fluidd's System Utilization charts: the timer

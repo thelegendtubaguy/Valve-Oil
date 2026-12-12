@@ -7,7 +7,9 @@
 # before the installer last flashed the THR, an X/Y motor slip reported by
 # vo_step_loss_monitor (until X and Y are homed again), a Max 4 closed-loop
 # X/Y driver that hasn't answered for 30 s, reported by vo_closed_loop_watch
-# (until it answers), and a board the installer can't flash because its
+# (until it answers), a board whose link keeps losing Klipper's commands,
+# reported by vo_klipper_health (until an hour passes without a resend, or
+# Klipper restarts), and a board the installer can't flash because its
 # bootloader or firmware isn't supported yet. The installer leaves that board's shareable report, with a prefilled
 # support-issue link, in Klipper's log folder as vo_thr_firmware.json,
 # vo_mainboard_firmware.json, or vo_box_firmware_box<N>.json, and the
@@ -255,6 +257,22 @@ class PrinterWarnings:
             "title": "A closed-loop motor driver isn't answering.",
             "message": message,
         }]
+
+    def _lossy_links(self, eventtime):
+        health = self.printer.lookup_object("vo_klipper_health", None)
+        lossy = getattr(health, "lossy_links", None)
+        if not callable(lossy):
+            return []
+        return [{
+            "id": "lossy_link_" + re.sub(r"\W", "_", name.lower()),
+            "level": "warning",
+            "title": "The connection to %s keeps losing Klipper's commands."
+                     % name,
+            "message": "A longer loss can stop a print. Turn the printer off"
+                       " and reseat the board's cable at both ends. If it"
+                       " keeps happening, replace the cable or contact QIDI"
+                       " support.",
+        } for name in lossy(eventtime)]
 
     def _support(self, warning, name, report):
         # The prefilled link is kilobytes long, so it goes in "url" rather
@@ -629,6 +647,7 @@ class PrinterWarnings:
                     + self._klipper(eventtime))
             warnings = (self._probe_offset() + self._step_loss()
                         + self._closed_loop()
+                        + self._lossy_links(eventtime)
                         + self.settled_warnings
                         + self._unknown_filament(eventtime)
                         + self._box_humidity()

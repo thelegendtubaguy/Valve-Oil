@@ -17,6 +17,7 @@ from installer.tests.klipper_fakes import load_extra
 
 
 klipper_health = load_extra("klipper_health")
+printer_warnings = load_extra("printer_warnings")
 
 NEVER = 9999999999999999.
 
@@ -785,6 +786,83 @@ class CommandStallTest(unittest.TestCase):
         self.tick(acked=53, resent=143)
         self.assertEqual(len(self.messages), 2)
         self.assertTrue(self.messages[1].startswith("THR took no commands"))
+        self.assertEqual(self.health.lossy_links(), [])
+
+    def printer_warnings(self, print_state):
+        """vo_printer_warnings reading this module, with print_stats in `print_state`."""
+        objects = {"vo_klipper_health": self.health,
+                   "print_stats": types.SimpleNamespace(state=print_state)}
+        printer = types.SimpleNamespace(
+            get_printer=lambda: printer, get_start_args=lambda: {},
+            register_event_handler=lambda event, handler: None,
+            lookup_object=lambda name, default=None: objects.get(name, default))
+        return printer_warnings.PrinterWarnings(printer)
+
+    def lossy_warnings(self, warnings):
+        return [warning for warning in warnings.get_status(self.now[0])["warnings"]
+                if warning["id"].startswith("lossy_link_")]
+
+    def test_a_lossy_link_is_a_printer_warning_until_an_hour_without_resends(self) -> None:
+        warnings = self.printer_warnings("printing")
+        self.tick(sent=5, acked=5)
+        self.lose(60, resent=(44,))
+        self.lose(200, resent=(99, 36))
+        self.assertEqual(self.lossy_warnings(warnings), [])
+        self.lose(200, resent=(48, 16))
+        warning, = self.lossy_warnings(warnings)
+        self.assertEqual(warning, {
+            "id": "lossy_link_thr",
+            "level": "warning",
+            "title": "The connection to THR keeps losing Klipper's commands.",
+            "message": "A longer loss can stop a print. Turn the printer off and reseat the board's cable at both ends. "
+                       "If it keeps happening, replace the cable or contact QIDI support.",
+        })
+        self.assertTrue(self.messages[0].endswith(
+            "Turn the printer off and reseat the board's cable at both ends. If it keeps happening, replace the cable "
+            "or contact QIDI support."), self.messages[0])
+
+        # Losses now and then keep it, through a pause and between prints, though they come too far apart to report
+        # again.
+        for state in ("paused", "complete", "standby"):
+            warnings = self.printer_warnings(state)
+            self.lose(1500, resent=(30,))
+            self.assertEqual([w["id"] for w in self.lossy_warnings(warnings)], ["lossy_link_thr"])
+        self.assertEqual(len(self.messages), 1)
+
+        # An hour from the last resend, it goes.
+        self.lose(klipper_health.LINK_LOSS_REPEAT - 1, resent=())
+        self.assertEqual(len(self.lossy_warnings(warnings)), 1)
+        self.tick(sent=27, acked=27)
+        self.assertEqual(self.lossy_warnings(warnings), [])
+        self.assertEqual(self.health.lossy_links(), [])
+
+        # A link that turns lossy again is reported again, and warned about again.
+        for _ in range(3):
+            self.lose(100, resent=(52,))
+        self.assertEqual(len(self.messages), 2)
+        self.assertEqual(self.health.lossy_links(), ["THR"])
+
+    def test_resends_during_a_stall_keep_a_lossy_link_warned(self) -> None:
+        self.tick(sent=5, acked=5)
+        for _ in range(3):
+            self.lose(100, resent=(60,))
+        self.lose(klipper_health.LINK_LOSS_REPEAT - 60, resent=())
+        self.tick(sent=12)
+        for _ in range(10):
+            self.tick(sent=1, resent=133)
+        self.tick(acked=23)
+        self.lose(klipper_health.LINK_LOSS_REPEAT - 60, resent=())
+        self.assertEqual(self.health.lossy_links(), ["THR"])
+
+    def test_a_klipper_restart_clears_a_lossy_link(self) -> None:
+        self.tick(sent=5, acked=5)
+        for _ in range(3):
+            self.lose(100, resent=(60,))
+        self.assertEqual(self.health.lossy_links(), ["THR"])
+        # A RESTART or FIRMWARE_RESTART makes Klipper ready again.
+        self.health._ready()
+        self.assertEqual(self.health.lossy_links(), [])
+        self.assertEqual(self.lossy_warnings(self.printer_warnings("standby")), [])
 
 
 class CommandStallFromKlippersStatsTest(CommandStallTest):
