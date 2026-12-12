@@ -269,7 +269,7 @@ On Max 4 firmware `01.01.07.01` and later, the Vendor and Filament lists on the 
 - Changes are saved straight away. Klipper, the Box, and the touchscreen use them after **Restart Klipper and touchscreen** on the page, or a reboot.
 - **Export** downloads the list, and **Import** puts filaments from an exported file back.
 
-The installer adds a `qidi_filament_config` folder to Fluidd's configuration files, linked to QIDI's filament files. The other nozzle sizes' files are there too and can be edited by hand. Keep them valid JSON, as a missing comma or bracket can break the touchscreen's filament list. Uninstall removes the link but never your edits.
+The installer adds a `qidi_filament_config` folder to Fluidd's configuration files, linked to QIDI's filament files. The other nozzle sizes' files are there too and can be edited by hand. Keep them valid JSON, as a missing comma or bracket can break the touchscreen's filament list. If you made your own link to the same folder, install and update remove it, since Moonraker warns when two links in the configuration files reach one folder. Uninstall removes the installer's link, puts yours back, and never undoes your edits.
 
 > [!WARNING]
 > These are QIDI's own files, not copies. Firmware updates replace them and remove your changes, so **Export** the list before updating and **Import** it afterwards. They aren't part of the installer's backups. The [spool brands' filaments](#anycubic-elegoo-bambu-lab-and-creality-filaments) come back by themselves.
