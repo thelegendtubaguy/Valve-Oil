@@ -882,8 +882,10 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             self.assertEqual((root / dropin.lstrip("/")).read_text(encoding="utf-8"),
                              cpu_tuning.content(operation, "ttyS1"))
 
-        # The pins and bans, run as systemd runs them, on a printer where Klipper opens its ports late: the mainboard's
-        # after 70 waits in all and the toolhead's after 100, as when Klipper starts only once its config is fixed.
+        # The pins and bans, run as systemd runs them, on a printer where Klipper opens its ports late, as when Klipper
+        # starts only once its config is fixed: the mainboard's once one port's wait has made 70 tries and the
+        # toolhead's once one has made 100. Counting each wait's own tries, not both waits' together, puts a wait
+        # past its fast tries however the two waits interleave.
         host = temp_path("vo-irqs-")
         (host / "tty/ttyS1").mkdir(parents=True)
         (host / "tty/ttyS1/irq").write_text("21\n", encoding="utf-8")
@@ -898,7 +900,8 @@ class SystemOptimizationFlowTests(unittest.TestCase):
         (host / "bin").mkdir()
         # sleep returns at once and records which port's wait asked for how long.
         (host / "bin/sleep").write_text(
-            f"#!/bin/sh\necho \"$PPID $1\" >> {host}/sleeps\nn=$(wc -l < {host}/sleeps); n=$((n + 0))\n"
+            f"#!/bin/sh\necho \"$PPID $1\" >> {host}/sleeps\n"
+            f"n=$(awk '{{c[$1]++}} END {{m = 0; for (k in c) if (c[k] > m) m = c[k]; print m}}' {host}/sleeps)\n"
             f"[ $n -ge 70 ] && mkdir -p {host}/irq/21\n[ $n -ge 100 ] && mkdir -p {host}/irq/22\nexit 0\n",
             encoding="utf-8")
         (host / "bin/irqbalance").write_text(f"#!/bin/sh\necho \"$@\" > {host}/irqbalance\n", encoding="utf-8")
