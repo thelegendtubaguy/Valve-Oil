@@ -1374,6 +1374,95 @@ class SystemOptimizationFlowTests(unittest.TestCase):
         self.assertTrue(zram.is_dir())
         self.assertFalse((system_root / zram_swap.UNIT_FILE.lstrip("/")).exists())
 
+    def test_other_links_to_the_filament_folder_go_and_uninstall_puts_them_back(self):
+        """Moonraker watches a folder once, so an operator's own link to QIDI's filament folder beside the installer's
+        raises its "roots overlap" notice. Install and update remove such links, and uninstall puts them back."""
+        printer_root = copy_base_runtime(homing_patched=True)
+        system_root = fake_system_root(include_moonraker_cache=True, include_filament_config=True)
+        host_run = fake_host_run(system_root)
+        env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
+        env[SYSTEM_ROOT_ENV] = str(system_root)
+        boot = printer_root / "boot-id"
+        boot.write_text("test-boot\n")
+        env["VO_BOOT_ID_PATH"] = str(boot)
+        paths = resolve_runtime_paths(bundle_root=REPO_ROOT, environ=env)
+        manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
+        compatibility = load_supported_upgrade_sources(REPO_ROOT / "installer/supported_upgrade_sources.yaml")
+        config = manifest.system_optimizations.fluidd_filament_config
+        filament_link = printer_root / config.link
+        folder = filament_link.parent
+        # Named as the Q2 owner who saw the notice named theirs; another, unrelated link stays.
+        operator_link = folder / "qidi_filaments"
+        operator_link.symlink_to(config.target + "/")
+        unrelated = folder / "timelapse_frames"
+        unrelated.symlink_to("/home/qidi/QIDI_Client/resource/model_config")
+        first = {"name": "qidi_filaments", "target": config.target + "/"}
+
+        # A failure after the link went rolls the run back with the operator's link in place.
+        with mock.patch.object(system_optimizations.filament_config, "create_link", side_effect=OSError("disk full")):
+            with self.assertRaises(SystemOptimizationApplyError):
+                apply_system_optimizations(
+                    paths=paths, spec=manifest.system_optimizations, ledger={},
+                    reporter=PlainReporter(io.StringIO()), input_stream=None, environ=env,
+                    source="install", block_qidi_updates=True, run=host_run, urlopen=moonraker_urlopen(),
+                )
+        self.assertEqual(os.readlink(operator_link), config.target + "/")
+        self.assertFalse(filament_link.is_symlink())
+        self.assertFalse(_journal_path(paths).exists())
+
+        report = io.StringIO()
+        run_install(
+            paths, manifest, PlainReporter(report), input_stream=io.StringIO("yes\nno\n"),
+            urlopen=moonraker_urlopen(saved_variables_path=paths.config_root / "saved_variables.cfg"), environ=env,
+            run=host_run,
+        )
+        self.assertFalse(operator_link.is_symlink())
+        self.assertEqual(os.readlink(filament_link), config.target)
+        self.assertEqual(os.readlink(unrelated), "/home/qidi/QIDI_Client/resource/model_config")
+        self.assertIn("Removed config/qidi_filaments, another link to the QIDI filament database.", report.getvalue())
+        state = load_installed_state(printer_root / manifest.state_file)
+        self.assertEqual(state.system_ledger["restore_preimages"][FILAMENT_CONFIG_OPERATION],
+                         {"path": config.link, "exists": False, "duplicates": [first]})
+
+        # One made after the install goes on the next update, and uninstall puts back both.
+        later = folder / "filaments"
+        later.symlink_to(config.target)
+        dry_run = io.StringIO()
+        system_optimizations.maybe_emit_system_dry_run(
+            paths=paths, manifest=manifest, reporter=PlainReporter(dry_run), prior_state=state,
+            cli_options=SystemOptimizationCliOptions(), environ=env, block_qidi_updates=None, run=host_run,
+        )
+        self.assertIn("would remove config/filaments, another link to the QIDI filament database", dry_run.getvalue())
+        self.assertTrue(later.is_symlink())
+        policy = {**state.system_ledger, "policy": {"system_optimizations": "disabled", "ai_detection": "unset"}}
+        reconciled = apply_system_optimizations(
+            paths=paths, spec=manifest.system_optimizations, ledger=policy,
+            reporter=PlainReporter(io.StringIO()), input_stream=None, environ=env,
+            source="auto_update_reconcile", block_qidi_updates=True, run=host_run, urlopen=moonraker_urlopen(),
+        )
+        self.assertFalse(later.is_symlink())
+        self.assertEqual(os.readlink(filament_link), config.target)
+        self.assertEqual(reconciled["restore_preimages"][FILAMENT_CONFIG_OPERATION],
+                         {"path": config.link, "exists": False,
+                          "duplicates": [first, {"name": "filaments", "target": config.target}]})
+        # Nothing left to remove: the next run changes nothing.
+        again = apply_system_optimizations(
+            paths=paths, spec=manifest.system_optimizations, ledger=copy.deepcopy(reconciled),
+            reporter=PlainReporter(io.StringIO()), input_stream=None, environ=env,
+            source="auto_update_reconcile", block_qidi_updates=True, run=host_run, urlopen=moonraker_urlopen(),
+        )
+        self.assertEqual(again["restore_preimages"][FILAMENT_CONFIG_OPERATION],
+                         reconciled["restore_preimages"][FILAMENT_CONFIG_OPERATION])
+        write_installed_state(printer_root / manifest.state_file, _replace_system_ledger(state, again))
+        run_uninstall(
+            paths, manifest, compatibility, PlainReporter(io.StringIO()), input_stream=io.StringIO("yes\nyes\nno\n"),
+            urlopen=moonraker_urlopen(), environ=env, run=host_run,
+        )
+        self.assertFalse(filament_link.is_symlink())
+        self.assertEqual(os.readlink(operator_link), config.target + "/")
+        self.assertEqual(os.readlink(later), config.target)
+        self.assertEqual(os.readlink(unrelated), "/home/qidi/QIDI_Client/resource/model_config")
+
     def test_install_sets_the_time_zone_once_and_uninstall_puts_it_back(self):
         printer_root = copy_base_runtime(homing_patched=True)
         system_root = fake_system_root()

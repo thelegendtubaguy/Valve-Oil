@@ -630,6 +630,11 @@ Normal install and update SHALL expose QIDI's touchscreen filament database dire
 - **WHEN** an install, update, uninstall, or restore backs up or restores `config/`
 - **THEN** the link is neither followed nor archived, and a restore keeps an existing link
 
+#### Scenario: Other links to the database are replaced
+- **WHEN** install or update creates or keeps the installer's link and another link in `config/` leads to the same database directory
+- **THEN** the installer removes that link and restarts Moonraker, so Moonraker no longer warns that its roots overlap
+- **AND** uninstall, rollback, and transaction recovery put the link back unless something else has taken its name
+
 #### Scenario: Restoration removes only the installer's link
 - **WHEN** uninstall or transaction recovery runs
 - **THEN** the link is removed only while it still points at the database directory; an operator-replaced entry is preserved

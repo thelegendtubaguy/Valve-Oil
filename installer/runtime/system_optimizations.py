@@ -1201,6 +1201,10 @@ def maybe_emit_system_dry_run(
                 filament_config.CONFLICT: f"  - would preserve existing {link}",
                 filament_config.TARGET_MISSING: f"  - {operation_id}: QIDI filament database missing",
             }[state])
+            owned = isinstance((prior_ledger or {}).get("restore_preimages"), dict) and operation_id in prior_ledger["restore_preimages"]
+            if state == filament_config.ABSENT or (state == filament_config.CURRENT and owned):
+                for duplicate in _filament_config_duplicates(paths, manifest.system_optimizations, _system_root(environ)):
+                    reporter.line(f"  - would remove config/{duplicate['name']}, another link to the QIDI filament database")
             continue
         if operation_id == "dns" and _system_root_allowed(paths=paths, environ=environ) and _qidi_dns_hook(
                 _system_root(environ)):
@@ -1278,9 +1282,35 @@ def _filament_config_state(paths: RuntimePaths, spec: SystemOptimizationsSpec, r
     )
 
 
-def _restore_filament_config_link(paths: RuntimePaths, spec: SystemOptimizationsSpec) -> None:
-    if not filament_config.remove_link(_filament_config_link(paths, spec), target=spec.fluidd_filament_config.target):
+def _restore_filament_config_link(paths: RuntimePaths, spec: SystemOptimizationsSpec, preimage: dict[str, Any]) -> None:
+    """Remove the installer's link unless it was there before, then put back the operator's links it replaced."""
+    link = _filament_config_link(paths, spec)
+    if not preimage.get("exists") and not filament_config.remove_link(link, target=spec.fluidd_filament_config.target):
         raise SystemOptimizationRecoveryError("QIDI filament config link changed during the transaction; preserving it for recovery.")
+    for duplicate in preimage.get("duplicates", []):
+        filament_config.restore_duplicate(link.parent / duplicate["name"], target=duplicate["target"])
+
+
+def _owned_filament_config_preimage(owned: dict[str, Any] | None, preimage: dict[str, Any]) -> dict[str, Any]:
+    """What uninstall restores for the link: its removal, and the operator links every run replaced."""
+    duplicates = [*(owned or {}).get("duplicates", [])]
+    duplicates += [item for item in preimage.get("duplicates", []) if item not in duplicates]
+    return {"path": preimage["path"], "exists": False, **({"duplicates": duplicates} if duplicates else {})}
+
+
+def _filament_config_duplicates(paths: RuntimePaths, spec: SystemOptimizationsSpec, root: Path) -> list[dict[str, str]]:
+    config = spec.fluidd_filament_config
+    return filament_config.duplicate_links(
+        _filament_config_link(paths, spec), target=config.target, mapped_target=_map_path(root, config.target))
+
+
+def _remove_filament_config_duplicates(paths: RuntimePaths, spec: SystemOptimizationsSpec,
+                                       duplicates: list[dict[str, str]], restarts: _ServiceRestarts) -> None:
+    """Moonraker raises its overlap notice once at start, so it restarts to clear it."""
+    folder = _filament_config_link(paths, spec).parent
+    for duplicate in duplicates:
+        filament_config.remove_duplicate(folder / duplicate["name"], target=duplicate["target"])
+    restarts.request(MOONRAKER_SERVICE)
 
 
 def _static_build_archive(operation_id: str, spec: SystemOptimizationsSpec) -> tuple[Path, str | None]:
@@ -1954,7 +1984,8 @@ def _restore_decision(operation_id: str, *, preimage: dict[str, Any], outcome: d
         ):
             return _PRESERVE, f"{guarded.label} was modified after install and was preserved."
     if operation_id == FILAMENT_CONFIG_OPERATION:
-        if _filament_config_state(paths, spec, root) != filament_config.CURRENT:
+        # A link that is gone needs no removal, but the operator links it replaced still go back.
+        if _filament_config_state(paths, spec, root) == filament_config.CONFLICT:
             return _PRESERVE, f"{spec.fluidd_filament_config.link} was modified after install and was preserved."
     elif operation_id in STATIC_BUILDS:
         build = STATIC_BUILDS[operation_id]
@@ -2450,7 +2481,7 @@ def restore_system_optimizations(
                 _restore_file_preimage(preimage, paths=paths, root=root, sudo_password=sudo_password, run=run)
                 restarts.request(MOONRAKER_SERVICE)
             elif operation_id == FILAMENT_CONFIG_OPERATION:
-                _restore_filament_config_link(paths, manifest.system_optimizations)
+                _restore_filament_config_link(paths, manifest.system_optimizations, preimage)
             elif operation_id in STATIC_BUILDS:
                 _restore_static_build(operation_id, preimage, root=root)
             elif operation_id == KLIPPER_TREE_OPERATION:
@@ -2790,6 +2821,38 @@ def apply_system_optimizations(
                 config = spec.fluidd_filament_config
                 state = _filament_config_state(paths, spec, root)
                 if state == filament_config.CURRENT and operation_id in restore_preimages:
+                    duplicates = _filament_config_duplicates(paths, spec, root)
+                    if not duplicates:
+                        continue
+                    preimage = {"path": config.link, "exists": True, "duplicates": duplicates}
+                    current_preimages[operation_id] = preimage
+                    _write_host_journal(
+                        paths,
+                        operation_id=operation_id,
+                        transaction_id=uuid.uuid4().hex,
+                        phase="apply",
+                        preimage=preimage,
+                        preimages=current_preimages,
+                    )
+                    _remove_filament_config_duplicates(paths, spec, duplicates, restarts)
+                    # Uninstall puts them back along with removing the link.
+                    restore_preimages[operation_id] = _owned_filament_config_preimage(restore_preimages[operation_id], preimage)
+                    for duplicate in duplicates:
+                        reporter.line(f"Removed config/{duplicate['name']}, another link to the QIDI filament database.")
+                    actions.append(
+                        _action_record(
+                            operation_id=operation_id,
+                            status="applied",
+                            started_at=started_at,
+                            preimage=preimage,
+                            desired=_desired(operation_id, spec),
+                            postflight={"path": config.link, "state": filament_config.CURRENT},
+                            source=source,
+                            reconciled=source in {"auto_update_child", "auto_update_reconcile"},
+                        )
+                    )
+                    _settle_host_journal(paths, rockchip_journal)
+                    applied_any = True
                     continue
                 if state != filament_config.ABSENT:
                     if state == filament_config.CONFLICT:
@@ -2808,7 +2871,8 @@ def apply_system_optimizations(
                     )
                     continue
                 _report_step(reporter, operation_id, spec)
-                preimage = {"path": config.link, "exists": False}
+                duplicates = _filament_config_duplicates(paths, spec, root)
+                preimage = {"path": config.link, "exists": False, **({"duplicates": duplicates} if duplicates else {})}
                 current_preimages[operation_id] = preimage
                 _write_host_journal(
                     paths,
@@ -2818,6 +2882,10 @@ def apply_system_optimizations(
                     preimage=preimage,
                     preimages=current_preimages,
                 )
+                if duplicates:
+                    _remove_filament_config_duplicates(paths, spec, duplicates, restarts)
+                    for duplicate in duplicates:
+                        reporter.line(f"Removed config/{duplicate['name']}, another link to the QIDI filament database.")
                 filament_config.create_link(_filament_config_link(paths, spec), target=config.target)
                 if _filament_config_state(paths, spec, root) != filament_config.CURRENT:
                     raise SystemOptimizationError(f"{config.link} failed postflight.")
@@ -2833,7 +2901,7 @@ def apply_system_optimizations(
                         reconciled=source in {"auto_update_child", "auto_update_reconcile"},
                     )
                 )
-                restore_preimages.setdefault(operation_id, preimage)
+                restore_preimages[operation_id] = _owned_filament_config_preimage(restore_preimages.get(operation_id), preimage)
                 _settle_host_journal(paths, rockchip_journal)
                 applied_any = True
                 continue
@@ -3464,6 +3532,10 @@ def apply_system_optimizations(
                         if GUARDED_FILE_PATCHES.get(operation_id) is not None
                         and GUARDED_FILE_PATCHES[operation_id].binary is not None and operation_id in restore_preimages
                     },
+                    # The link's restoration is always its removal, with every operator link it replaced put back.
+                    **({FILAMENT_CONFIG_OPERATION: _owned_filament_config_preimage(
+                        initial_restore_preimages.get(FILAMENT_CONFIG_OPERATION), current_preimages[FILAMENT_CONFIG_OPERATION])}
+                       if FILAMENT_CONFIG_OPERATION in current_preimages else {}),
                 },
             )
             raise SystemOptimizationRecoveryError(
@@ -3976,7 +4048,7 @@ def _restore_preimage_map(preimages: dict[str, Any], *, paths: RuntimePaths, spe
         elif operation_id in GUARDED_FILE_PATCHES:
             _restore_guarded_file_preimage(operation_id, preimage, paths=paths, root=root, sudo_password=sudo_password, run=run, restarts=restarts)
         elif operation_id == FILAMENT_CONFIG_OPERATION:
-            _restore_filament_config_link(paths, spec)
+            _restore_filament_config_link(paths, spec, preimage)
         elif operation_id in STATIC_BUILDS:
             _restore_static_build(operation_id, preimage, root=root)
         elif operation_id == KLIPPER_TREE_OPERATION:
@@ -4104,7 +4176,11 @@ def _operation_matches_preimage(
         return all(_file_matches_preimage(item, root=root) for item in preimage.get("files", []))
     if operation_id == FILAMENT_CONFIG_OPERATION:
         link = paths.printer_data_root / str(preimage.get("path", ""))
-        return not link.exists() and not link.is_symlink()
+        if (link.exists() or link.is_symlink()) != bool(preimage.get("exists")):
+            return False
+        # An operator's link counts as back once its name is taken, by it or by whatever was put there since.
+        return all((link.parent / item["name"]).is_symlink() or (link.parent / item["name"]).exists()
+                   for item in preimage.get("duplicates", []))
     if operation_id in STATIC_BUILDS:
         build = STATIC_BUILDS[operation_id]
         destination = _map_path(root, build.destination)
@@ -5768,8 +5844,22 @@ def _validate_host_preimage(
         _validate_host_file_preimage(preimage, expected_path=GUARDED_FILE_PATCHES[operation_id].file(spec), paths=paths)
         return
     if operation_id == FILAMENT_CONFIG_OPERATION:
-        # The link is only ever created where nothing existed, so restoration is removal.
-        if preimage != {"path": spec.fluidd_filament_config.link, "exists": False}:
+        # The link is only ever created where nothing existed, so restoration is removal. A run that finds it already
+        # there records it as existing. Either may also put back the operator's links to the same folder it removed.
+        duplicates = preimage.get("duplicates", [])
+        link_name = PurePosixPath(spec.fluidd_filament_config.link).name
+        if (
+            set(preimage) - {"duplicates"} != {"path", "exists"}
+            or preimage["path"] != spec.fluidd_filament_config.link
+            or not isinstance(preimage["exists"], bool)
+            or ("duplicates" in preimage and (not isinstance(duplicates, list) or not duplicates))
+            or not all(
+                isinstance(item, dict) and set(item) == {"name", "target"}
+                and isinstance(item["name"], str) and isinstance(item["target"], str) and item["target"]
+                and item["name"] not in {"", ".", "..", link_name} and "/" not in item["name"]
+                for item in duplicates
+            )
+        ):
             raise StateValidationError("QIDI filament config link restoration preimage is invalid.")
         return
     if operation_id == MOONRAKER_METADATA_OPERATION:
@@ -6254,7 +6344,7 @@ def _restore_preimage_for_operation(
         _restore_guarded_file_preimage(operation_id, preimage, paths=paths, root=root, sudo_password=sudo_password, run=run, restarts=restarts)
         return
     if operation_id == FILAMENT_CONFIG_OPERATION:
-        _restore_filament_config_link(paths, spec)
+        _restore_filament_config_link(paths, spec, preimage)
         return
     if operation_id in STATIC_BUILDS:
         _restore_static_build(operation_id, preimage, root=root)
