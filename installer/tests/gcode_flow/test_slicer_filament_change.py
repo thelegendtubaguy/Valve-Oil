@@ -10,6 +10,7 @@ from unittest import mock
 from installer.tests.gcode_flow import checks, hardware, slicer
 from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter
 from installer.tests.gcode_flow.qidi import BoxSetup
+from installer.tests.gcode_flow.test_box_flows import part_fan_at_wipes
 
 ONE_BOX = dict(boxes=1, current_tool=0)
 
@@ -294,6 +295,26 @@ class FailedFilamentChangeTests(checks.FlowTestCase):
                         self, printer, first, printer.moves_from_line(job.change_line + job.change_lines))
                     checks.assert_rear_moves_around_the_chute(self, printer)
                     self.assertEqual(printer.toolhead.moves[-1].end[:2], (job.resume_xy[0] + 5, job.resume_xy[1]))
+
+    def test_a_change_that_wipes_puts_the_prints_fan_back(self):
+        """QIDI's auto-reload purges the slot that ran out with the part fan at full and then off before each
+        DROP_TRASH, so the print's fan went back to off rather than the print's own speed after the tool change.
+        Every wipe in it runs with the fan at full, and the fan goes back to the print's speed from before the change."""
+        filaments = [slicer.Filament(temperature=220), slicer.Filament(temperature=230, range_high=250)]
+        for printer_id in FIRMWARE:
+            with self.subTest(printer=printer_id):
+                box = BoxSetup(boxes=1, enable_box=1, tools={0: "slot0", 1: "slot1"}, loaded_slot="slot0",
+                               current_tool=0, auto_reload_detect=1, inlets=frozenset({"slot1"}))
+                printer = FlowPrinter(printer_id, box=box)
+                job = slicer.print_with_change("orca", printer_id, filaments=filaments, current=0, following=1)
+                lines = job.text.split("\n")
+                change = lines.index("T1", job.change_line)
+                printer.start_print("\n".join(lines[:change] + ["M106 S128"] + lines[change:]))
+                self.assertEqual(printer.status("print_stats")["state"], "paused")
+                at_wipes, paused = part_fan_at_wipes(printer, 0.)
+                self.assertTrue(at_wipes)
+                self.assertEqual({speed for _, speed in at_wipes}, {1.})
+                self.assertAlmostEqual(paused, 128 / 255., places=2)
 
 
 # Where a part after the change sits so that a diagonal from each printer's chute would leave its rear limits.

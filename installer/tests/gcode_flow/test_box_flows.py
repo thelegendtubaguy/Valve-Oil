@@ -523,6 +523,71 @@ class BoxFlowTests(checks.FlowTestCase):
                     cool_nozzle(printer, below=50.)
                     self.assertAlmostEqual(part_fan(printer), speed, places=2)
 
+    def test_the_part_fan_goes_back_to_its_speed_from_before_the_flow(self):
+        """After a load of the external spool between prints the part fan stayed at full for hours, until the operator
+        turned it off (Smart 5, 2026-12-11): QIDI's external wipe turns the fan to full before its WIPE_NOZZLE_DROP,
+        and that full speed was what the fan went back to once the nozzle cooled. A Box slot's load turns the fan off
+        before its wipe, so a fan the operator had on went off. Every Box flow puts the fan back to the speed it had
+        when the flow started, whatever QIDI's own scripts set it to before the first wipe, keeping it at full until
+        the nozzle is below 170 °C."""
+        external = BoxSetup(boxes=1, enable_box=1, tools={0: "slot0"}, loaded_slot="slot0", hub=None,
+                            inlets=frozenset({"slot0"}))
+        empty = BoxSetup(boxes=1, enable_box=1, tools={0: "slot0", 1: "slot1"}, loaded_slot=EMPTY_SLOT, hub=None)
+        cases = {
+            # name: (Box, filament at the toolhead, command, the flow waits for the external spool's filament)
+            "external spool load": (external, False, "LOAD_FILAMENT_CONTROL SLOT=16", True),
+            "external spool load over a Box slot": (BoxSetup(**LOADED), True, "LOAD_FILAMENT_CONTROL SLOT=16", True),
+            "Box slot load": (empty, False, "LOAD_FILAMENT_CONTROL SLOT=1", False),
+            "Box slot load over another slot": (BoxSetup(**dict(LOADED, tools={0: "slot0", 1: "slot1"})), True,
+                                                "LOAD_FILAMENT_CONTROL SLOT=1", False),
+            "heated unload": (BoxSetup(**LOADED), True, "UNLOAD_FILAMENT_CONTROL SLOT=0 COLD=0", False),
+            "heated eject": (BoxSetup(**LOADED), True, "EJECT_FILAMENT_CONTROL SLOT=0 COLD=0", False),
+            "external spool unload": (BoxSetup(boxes=1, enable_box=1, tools={0: "slot0"}, loaded_slot=EMPTY_SLOT,
+                                               hub=None), True, "UNLOAD_FILAMENT_CONTROL SLOT=16", False),
+        }
+        for printer_id in PRINTERS:
+            for name, (box, toolhead, command, feed) in cases.items():
+                for before in (0., .4):
+                    with self.subTest(printer=printer_id, case=name, fan=before):
+                        printer = self.printer(printer_id, box)
+                        printer.set_filament_detected(toolhead)
+                        printer.command("SET_FAN_SPEED FAN=cooling_fan SPEED=%s" % (before,))
+                        printer.trace.clear()
+                        printer.command(command)
+                        if feed:
+                            printer.set_filament_detected(True)
+                            printer.reactor.advance(printer.reactor.monotonic() + 6.)
+                        checks.assert_no_errors(self, printer)
+                        self.assertIsNone(printer.status("multi_color_controller")["task"]["flow_id"])
+                        at_wipes, _ = part_fan_at_wipes(printer, before)
+                        self.assertTrue(at_wipes)
+                        self.assertEqual({speed for _, speed in at_wipes}, {1.})
+                        hot = printer.status("extruder")["temperature"] >= 170.
+                        self.assertAlmostEqual(part_fan(printer), 1. if hot else before, places=2)
+                        cool_nozzle(printer, below=50.)
+                        self.assertAlmostEqual(part_fan(printer), before, places=2)
+
+    def test_a_wipe_on_its_own_puts_the_fan_back(self):
+        """WIPE_NOZZLE_DROP or DROP_TRASH sent on their own between prints run with the part fan at full and put it back
+        to its speed from before the wipe, at once with the nozzle cool and once it's below 170 °C with it hot."""
+        for printer_id in PRINTERS:
+            for wipe in CHUTE_WIPES:
+                for nozzle in (100., 230.):
+                    with self.subTest(printer=printer_id, wipe=wipe, nozzle=nozzle):
+                        printer = self.printer(printer_id, BoxSetup(**LOADED))
+                        printer.command("SET_FAN_SPEED FAN=cooling_fan SPEED=0.4")
+                        printer.command("M109 S%g\nM104 S0" % (nozzle,))
+                        printer.trace.clear()
+                        printer.command(wipe)
+                        checks.assert_no_errors(self, printer)
+                        at_wipes, _ = part_fan_at_wipes(printer, .4)
+                        self.assertEqual(at_wipes, [(wipe, 1.)])
+                        hot = printer.status("extruder")["temperature"] >= 170.
+                        self.assertEqual(hot, nozzle > 170.)
+                        self.assertAlmostEqual(part_fan(printer), 1. if hot else .4, places=2)
+                        cool_nozzle(printer, below=50.)
+                        self.assertAlmostEqual(part_fan(printer), .4, places=2)
+
     def test_a_load_from_an_empty_slot_stops_and_flow_stop_turns_the_heater_off(self):
         """A load of a slot with nothing at its inlet stops with QDE_004_005 after the nozzle has heated, and nothing
         on the touchscreen or in Fluidd offered a way on (2026-10-31). FLOW_STOP has to end it with the heater off."""

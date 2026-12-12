@@ -816,17 +816,21 @@ Valve Oil's configuration SHALL run `UNLOAD_FILAMENT_CONTROL` and `EJECT_FILAMEN
 - **THEN** the command refuses without moving, and the console says why
 
 ### Requirement: QIDI Box chute wipes cool the nozzle
-Valve Oil's configuration SHALL run the part fan at full speed from the first of QIDI's Box chute wipes, `DROP_TRASH` and `WIPE_NOZZLE_DROP`, in a Box flow or tool change until that flow or tool change ends, and SHALL then put the part fan back to its speed from before the first wipe.
+Valve Oil's configuration SHALL run the part fan at full speed from the first of QIDI's Box chute wipes, `DROP_TRASH` and `WIPE_NOZZLE_DROP`, in a Box flow or tool change until that flow or tool change ends, and SHALL then put the part fan back to its speed from before the flow or tool change started, whatever QIDI's own scripts set it to before the first wipe.
 
 #### Scenario: Wipes after a load or unload
-- **WHEN** QIDI's Box code wipes the nozzle at the chute after a load's purge or at the end of an unload that heated
+- **WHEN** QIDI's Box code wipes the nozzle at the chute after a load's purge, including the external spool's, or at the end of an unload that heated
 - **THEN** the part fan runs at full speed from the first wipe through the dwells, chute moves, and later wipes until the flow ends
-- **AND** afterwards it returns to the speed it had before the first wipe, off outside a print
+- **AND** afterwards it returns to the speed it had before the flow started, off outside a print unless the operator had it on
 
 #### Scenario: Cooling the nozzle after a flow between prints
 - **WHEN** such a flow ends while no print is running or paused, with the nozzle heater off and the nozzle at 170 °C or hotter
-- **THEN** the part fan stays at full speed until the nozzle is below 170 °C and then returns to its earlier speed, without holding up later commands, prints, or Box flows
+- **THEN** the part fan stays at full speed until the nozzle is below 170 °C and then returns to its speed from before the flow, without holding up later commands, prints, or Box flows
 - **AND** heating the nozzle or starting a print returns it at once, and a part fan speed set by anything else is kept
+
+#### Scenario: A tool change during a print
+- **WHEN** a print's tool change runs a chute wipe, as QIDI's purge of a slot that ran out does
+- **THEN** the part fan runs at full speed from the wipe until the tool change ends and then returns to the print's speed from before the tool change
 
 #### Scenario: Purge and wipe reported apart
 - **WHEN** QIDI's Box wipe step runs
@@ -834,7 +838,7 @@ Valve Oil's configuration SHALL run the part fan at full speed from the first of
 
 #### Scenario: A wipe on its own
 - **WHEN** a chute wipe runs outside a Box flow or tool change
-- **THEN** the part fan runs at full speed during the wipe and returns to its earlier speed when it ends
+- **THEN** the part fan runs at full speed during the wipe and returns to its speed from before the wipe when it ends
 
 ### Requirement: QIDI Box flows never home Z
 Valve Oil's configuration SHALL let a `G28` that a vendor Box or external-spool flow runs home only X and Y, lazily when the vendor asked lazily, and SHALL leave `G28` outside those flows unchanged. Before a vendor flow with a cut or unload step starts with no print running or paused, and before anything else moves, it SHALL move a homed Z below 10 mm to 10 mm, or to the end of Z's travel if that's sooner, and SHALL drop the bed 10 mm with Z not homed and leave Z not homed.
