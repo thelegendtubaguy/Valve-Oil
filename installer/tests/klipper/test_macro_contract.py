@@ -358,9 +358,12 @@ class MacroContractTests(unittest.TestCase):
         self.assertEqual(float(re.search(r"^variable_move_to_z_travel_speed_xy: *([\d.]+)$", profile, re.M).group(1)),
                          float(re.search(r"\sF([\d.]+)$", to_point).group(1)))
 
-        # Both of QIDI's X/Y homes run _HOME_XY, which homes Y, X and Y again.
+        # Both of QIDI's X/Y homes run _HOME_XY, which homes Y, X and Y again; Valve Oil's adds a second X touch, as
+        # every printer's X/Y home touches Y, X, Y, X.
         self.assertEqual(stock_override.count("_HOME_XY"), 2)
         order = [line.replace("_HOME_", "_VO_HOME_") + "_AND_BACKOFF" for line in _commands(self._q2_stock("_HOME_XY"))]
+        self.assertEqual(order, ["_VO_HOME_Y_AND_BACKOFF", "_VO_HOME_X_AND_BACKOFF", "_VO_HOME_Y_AND_BACKOFF"])
+        order.append("_VO_HOME_X_AND_BACKOFF")
         override = self._section_gcode(path, "homing_override")
         for branch, after in (("{% if full_home or z_needs_full %}", "{% if xy_home %}"),
                               ("{% if xy_home %}", "{% if y_only %}")):
@@ -563,11 +566,13 @@ class MacroContractTests(unittest.TestCase):
             "_VO_PREP_XY_HOME SET_Z=1 MOVE_Z=5",
             "_VO_HOME_Y_AND_BACKOFF",
             "_VO_HOME_X_AND_BACKOFF",
+            "_VO_HOME_Y_AND_BACKOFF",
+            "_VO_HOME_X_AND_BACKOFF",
             "_VO_RESTORE_XY_HOMING_STATE",
             "_VO_HOME_Z_FROM_SAFE_POINT_RAW",
         )
-        # As on the Max 4, X and Y don't move before they home. Y homes once, or before and after X as QIDI's Q2 does.
-        self.assertEqual(full_home.count("_VO_HOME_Y_AND_BACKOFF"), 2 if printer == "q2" else 1)
+        # As on the Max 4, X and Y don't move before they home, and Y and X each touch twice, Y first.
+        self.assertEqual((full_home.count("_VO_HOME_Y_AND_BACKOFF"), full_home.count("_VO_HOME_X_AND_BACKOFF")), (2, 2))
         prep = "\n".join(line for _, line in macros["_VO_PREP_XY_HOME"].gcode_lines)
         self.assertNotRegex(prep, r"G[01] [^\n]*[XY]")
         self.assertGreater(
@@ -1063,9 +1068,12 @@ class ChuteExitTest(unittest.TestCase):
         self.assertLess(_leaves_absolute(z_raw), _commands(z_raw).index("_VO_MOVE_TO_Z_HOME_POINT"))
 
     def test_a_lone_x_home_leaves_the_chute_first(self):
-        homing = (REPO_ROOT / "installer/klipper/printers/q2/homing.cfg").read_text(encoding="utf-8")
-        x_only = homing.split("{% if x_only %}")[1].split("{% endif %}")[0]
-        self.assertLess(_leaves_absolute(x_only), _commands(x_only).index("_VO_HOME_X_AND_BACKOFF"))
+        # The Max 4 homes Y with X, Y first, since its X/Y prep makes Y's position up too.
+        for printer in ("plus5", "smart5", "q2"):
+            with self.subTest(printer=printer):
+                homing = (REPO_ROOT / f"installer/klipper/printers/{printer}/homing.cfg").read_text(encoding="utf-8")
+                x_only = homing.split("{% if x_only %}")[1].split("{% endif %}")[0]
+                self.assertLess(_leaves_absolute(x_only), _commands(x_only).index("_VO_HOME_X_AND_BACKOFF"))
 
 
 @unittest.skipIf(jinja2 is None, "Jinja2 is not installed")

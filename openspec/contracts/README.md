@@ -4,7 +4,7 @@ Machine-checked invariants. Generated views are outputs, not authority.
 
 ## G-code paths
 
-`gcode-paths/*.path.json` hold each path's branch-level invariants: start print (one per printer), end print and cancel on error, filament change (cut, chute, unload), filament runout and resume, homing (Max 4, Plus 5, and Q2), Z offset across a print, and fan commands. `scripts/check_gcode_paths.py` checks them against both slicers' packs, `config/box.cfg`, `config/klipper-macros-qd/*.cfg`, and `installer/klipper/macros/*.cfg`, for every printer, and writes the views in `gcode-paths/generated/`.
+`gcode-paths/*.path.json` hold each path's branch-level invariants: start print (one per printer), end print and cancel on error, filament change (cut, chute, unload), filament runout and resume, homing (one per printer), Z offset across a print, and fan commands. `scripts/check_gcode_paths.py` checks them against both slicers' packs, `config/box.cfg`, `config/klipper-macros-qd/*.cfg`, and `installer/klipper/macros/*.cfg`, for every printer, and writes the views in `gcode-paths/generated/`.
 
 - A branch names a `source_macro`, or a `source_section` for G-code outside a `gcode_macro` such as `homing_override`.
 - The order of commands inside a macro, and commands a macro must never issue, go in a contract. `installer/tests/klipper/test_macro_contract.py` holds only what takes computing: moves against a printer's travel, cuts compared with QIDI's, rules across every installed file.

@@ -11,15 +11,17 @@
   ],
   "branches": [
     {
-      "name": "full_home_y_then_x_then_z",
+      "name": "full_home_y_x_y_x_then_z",
       "source_section": "homing_override",
-      "condition": "X, Y, and Z are homed, or Z alone before X and Y are",
+      "condition": "X, Y, and Z are homed, or Z alone before X and Y are; Y first, straight forward from the chute",
       "slice": {
         "start": "{% if full_home or z_needs_full %}",
         "end": "{% if xy_home %}"
       },
       "must_include_order": [
         "_VO_PREP_XY_HOME SET_Z=1 MOVE_Z=5",
+        "_VO_HOME_Y_AND_BACKOFF",
+        "_VO_HOME_X_AND_BACKOFF",
         "_VO_HOME_Y_AND_BACKOFF",
         "_VO_HOME_X_AND_BACKOFF",
         "_VO_RESTORE_XY_HOMING_STATE",
@@ -33,15 +35,17 @@
       ]
     },
     {
-      "name": "xy_home_y_then_x",
+      "name": "xy_home_y_x_y_x",
       "source_section": "homing_override",
-      "condition": "X and Y are homed without Z",
+      "condition": "X and Y, or X alone, are homed without Z; Y first, straight forward from the chute",
       "slice": {
         "start": "{% if xy_home %}",
         "end": "{% if y_only %}"
       },
       "must_include_order": [
         "_VO_PREP_XY_HOME",
+        "_VO_HOME_Y_AND_BACKOFF",
+        "_VO_HOME_X_AND_BACKOFF",
         "_VO_HOME_Y_AND_BACKOFF",
         "_VO_HOME_X_AND_BACKOFF",
         "_VO_RESTORE_XY_HOMING_STATE"
@@ -54,12 +58,27 @@
       ]
     },
     {
+      "name": "lone_x_homes_y_first",
+      "source_section": "homing_override",
+      "condition": "X alone; _VO_PREP_XY_HOME makes Y's position up too, so it is an X/Y home, Y first",
+      "slice": {
+        "start": "{% set full_home =",
+        "end": "{% set y_only ="
+      },
+      "must_include_order": [
+        "{% set xy_home = has_x and not has_z %}"
+      ],
+      "must_not_include": [
+        "x_only"
+      ]
+    },
+    {
       "name": "z_alone_from_the_safe_point",
       "source_section": "homing_override",
       "condition": "Z alone with X and Y already homed",
       "slice": {
         "start": "{% if z_only and xy_homed %}",
-        "end": "{% if not (full_home or z_needs_full or xy_home or x_only or y_only or z_only) %}"
+        "end": "{% if not (full_home or z_needs_full or xy_home or y_only or z_only) %}"
       },
       "must_include_order": [
         "_VO_HOME_Z_FROM_SAFE_POINT_RAW"

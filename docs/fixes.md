@@ -131,6 +131,10 @@ The Q2's top speed is 500 mm/s instead of QIDI's 600. Its Z-tilt and bed mesh sp
 
 Install and update lower a `max_velocity` in `printer.cfg` above the printer's top speed, including one you set yourself, and a bed mesh or Z-tilt `speed` above it too. Lower values are kept, and uninstall puts back the values you had. On the Max 4, the [X/Y step-loss monitor](tools.md#xy-step-loss-monitor) can tell you if a motor skips anyway.
 
+## Homing into the rear window from the waste chute
+
+Behind the bed only the waste chute fits, so an X move there can hit the rear window or the frame. Every printer homes Y first, which brings the toolhead straight forward out of the chute, then X, then Y and X again. Homing X on its own, as `G28 X` or before a cut, first brings the toolhead straight forward to the bed's rear edge, or homes Y first if Y isn't homed. On the Max 4, homing X always homes Y too.
+
 ## X/Y homing grinding into the frame
 
 On the Max 4, each closed-loop X/Y driver decides when the toolhead has reached the frame, and QIDI's driver firmware sometimes misses it. Klipper then keeps driving the motor into the frame for the rest of the homing move, grinding loudly, and stops with `No trigger on x after full movement`. After one miss the next home usually misses too.

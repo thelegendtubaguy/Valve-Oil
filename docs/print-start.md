@@ -143,7 +143,7 @@ This works with files you've already sliced and survives Klipper restarts.
 
 ## Stopping a print
 
-When you stop or cancel a print from Fluidd, the touchscreen, or the console (`CANCEL_PRINT`), the nozzle heater turns off and the part fan runs at 100% straight away. The bed then drops 20 mm, or to the bottom of its travel if that's closer, and the toolhead moves into the waste chute. The part fan keeps running until the nozzle is below 170°C. If you change the part fan's speed meanwhile, or a new print starts, it's left as set.
+When you stop or cancel a print from Fluidd, the touchscreen, or the console (`CANCEL_PRINT`), the nozzle heater turns off and the part fan runs at 100% straight away. The bed then drops 20 mm, or to the bottom of its travel if that's closer, and the toolhead moves into the waste chute. On the Smart 5 it then comes straight forward to Y 169, clear of the rear window, as it does at the end of a print. The part fan keeps running until the nozzle is below 170°C. If you change the part fan's speed meanwhile, or a new print starts, it's left as set.
 
 A cancel never homes. It moves only the axes Klipper has homed. If X and Y aren't homed the toolhead stays where it is, and if Z isn't homed the toolhead goes to the chute at its current height, which can take the nozzle across the top of the print. A print resumed after a power loss counts as homed.
 

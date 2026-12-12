@@ -21,8 +21,8 @@ class Q2ChuteMoveTests(checks.FlowTestCase):
         if since:
             self.assertEqual(homes, [])
         else:
-            # The full home: homing_override's own G28.6245197 X Y Z, then QIDI's Y, X, Y.
-            self.assertEqual(sum(1 for line in homes if "X" in line[1:]), 2, homes)
+            # The full home: homing_override's own G28.6245197 X Y Z, then Y, X, Y, X.
+            self.assertEqual(sum(1 for line in homes if "X" in line[1:]), 3, homes)
 
     def test_chute_moves_with_x_and_y_homed_do_not_home(self):
         for command in ("OPTIMIZED_MOVE_TO_TRASH", "_VO_MOVE_TO_TRASH_MOTION", "G28 O X Y"):
@@ -64,13 +64,13 @@ class Q2ChuteMoveTests(checks.FlowTestCase):
         for i, position in enumerate(homes[-1][1]):
             self.assertLessEqual(abs(position - (km["print_min"][i] + km["print_max"][i]) / 2), radius, homes)
 
-    def test_a_full_home_finds_y_then_x_then_y_then_z_on_the_bed(self):
-        """QIDI's Q2 full home: Y, X, Y again, then Z on the bed."""
+    def test_a_full_home_finds_y_then_x_then_each_again_then_z_on_the_bed(self):
+        """QIDI's Q2 full home, Y, X, Y again, with a second X touch as on every printer, then Z on the bed."""
         printer = FlowPrinter("q2", box=BoxSetup())
         homes = self.homes(printer)
         printer.command("G28")
         checks.assert_no_errors(self, printer)
-        self.assertEqual([axes for axes, _ in homes], ["XYZ", "Y", "X", "Y", "Z"])
+        self.assertEqual([axes for axes, _ in homes], ["XYZ", "Y", "X", "Y", "X", "Z"])
         self.assert_z_homes_near_the_centre(printer, homes)
         self.assertEqual(printer.status("toolhead")["homed_axes"], "xyz")
 
@@ -104,15 +104,15 @@ class Q2ChuteMoveTests(checks.FlowTestCase):
         """A full home that stops after giving X, Y, and Z made-up positions leaves them homed in Klipper's eyes. X
         alone from the chute's pocket then left it from a Y that was never found, and Z alone moved to the Z-home
         point from made-up X and Y; each homes the made-up axes first."""
-        for command, unknown, expected in (("G28 X", "y", ["X", "Y", "X", "Y"]),
-                                           ("G28 Z", "xy", ["Z", "Y", "X", "Y", "Z"]),
-                                           ("G28 O X Y", "xy", ["XY", "Y", "X", "Y"]),
-                                           ("_VO_MOVE_TO_TRASH_MOTION", "xy", ["XY", "Y", "X", "Y"]),
-                                           ("MOVE_TO_TRASH", "xy", ["XY", "Y", "X", "Y"]),
-                                           ("CUT_FILAMENT_1", "xy", ["XY", "Y", "X", "Y"]),
-                                           ("_VO_CUT_FILAMENT_MOTION", "xy", ["XY", "Y", "X", "Y"]),
-                                           ("G28 O", "yz", ["XYZ", "Y", "X", "Y", "Z"]),
-                                           ("G28 O", "xz", ["XYZ", "Y", "X", "Y", "Z"])):
+        for command, unknown, expected in (("G28 X", "y", ["X", "Y", "X", "Y", "X"]),
+                                           ("G28 Z", "xy", ["Z", "Y", "X", "Y", "X", "Z"]),
+                                           ("G28 O X Y", "xy", ["XY", "Y", "X", "Y", "X"]),
+                                           ("_VO_MOVE_TO_TRASH_MOTION", "xy", ["XY", "Y", "X", "Y", "X"]),
+                                           ("MOVE_TO_TRASH", "xy", ["XY", "Y", "X", "Y", "X"]),
+                                           ("CUT_FILAMENT_1", "xy", ["XY", "Y", "X", "Y", "X"]),
+                                           ("_VO_CUT_FILAMENT_MOTION", "xy", ["XY", "Y", "X", "Y", "X"]),
+                                           ("G28 O", "yz", ["XYZ", "Y", "X", "Y", "X", "Z"]),
+                                           ("G28 O", "xz", ["XYZ", "Y", "X", "Y", "X", "Z"])):
             with self.subTest(command=command):
                 printer = FlowPrinter("q2", box=BoxSetup())
                 printer.toolhead.set_position([85., 287.5, 30., 0.], homing_axes=(0, 1, 2))
@@ -128,7 +128,7 @@ class Q2ChuteMoveTests(checks.FlowTestCase):
         """QIDI's pause lifts in relative moves and parks only with X and Y homed; with Z's position made up the
         lift is skipped, and the chute moves after it are absolute and stay inside the printer."""
         for unknown, before, homes_expected in (("z", "G90", []), ("z", "G91", []),
-                                                ("xyz", "G90", ["XY", "Y", "X", "Y"])):
+                                                ("xyz", "G90", ["XY", "Y", "X", "Y", "X"])):
             with self.subTest(unknown=unknown, before=before):
                 printer = FlowPrinter("q2", box=BoxSetup())
                 printer.toolhead.set_position([150., 20., 30., 0.], homing_axes=(0, 1, 2))
@@ -194,7 +194,7 @@ class Q2ChuteMoveTests(checks.FlowTestCase):
         them unhomed it's a full home."""
         for name, homed, start, expected in (
                 ("X and Y homed, in the chute", (0, 1), [85., 287.5, 30., 0.], ["Z", "Z"]),
-                ("nothing homed", (), [135., 135., 30., 0.], ["Z", "Y", "X", "Y", "Z"])):
+                ("nothing homed", (), [135., 135., 30., 0.], ["Z", "Y", "X", "Y", "X", "Z"])):
             with self.subTest(case=name):
                 printer = FlowPrinter("q2", box=BoxSetup())
                 printer.toolhead.set_position(start, homing_axes=homed)
@@ -222,14 +222,14 @@ class Q2ChuteMoveTests(checks.FlowTestCase):
 
     def test_home_shift_is_marked_before_positions_change_and_reported_after_each_back_off(self):
         """The home shift log keeps the position before anything homing sets it, and reads each X/Y home once that
-        axis has backed off; QIDI's second Y home is read too. A Z home alone has nothing to log."""
+        axis has backed off; the second Y and X homes are read too. A Z home alone has nothing to log."""
         names = {"_VO_HOME_SHIFT_MARK": "mark", "_VO_HOME_SHIFT_REPORT": "report", "SET_KINEMATIC_POSITION": "set",
                  "_VO_LEAVE_CHUTE": "leave chute", "G28.6245197": "home"}
         for command, homed, expected in (
                 ("G28", (), ["mark XY", "set", "home Y", "report Y", "home X", "report X", "home Y", "report Y",
-                             "leave chute", "home Z"]),
+                             "home X", "report X", "leave chute", "home Z"]),
                 ("G28 X Y", (0, 1, 2), ["mark XY", "home Y", "report Y", "home X", "report X", "home Y",
-                                        "report Y"]),
+                                        "report Y", "home X", "report X"]),
                 ("G28 Y", (0, 1, 2), ["mark Y", "home Y", "report Y"]),
                 ("G28 X", (1,), ["mark X", "leave chute", "home X", "report X"]),
                 ("G28 Z", (0, 1), ["leave chute", "home Z"])):

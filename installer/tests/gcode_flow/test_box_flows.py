@@ -78,8 +78,9 @@ class BoxFlowTests(checks.FlowTestCase):
         return printer
 
     def assert_parked_off(self, printer):
-        """A flow that ends leaves the toolhead at the chute, the heater off, and the extruder motor off."""
-        self.assertTrue(checks.at_chute(printer, printer.toolhead.commanded_pos[:2]))
+        """A flow that ends leaves the toolhead at the chute, on the Smart 5 straight forward of it, the heater off,
+        and the extruder motor off."""
+        self.assertTrue(checks.at_park(printer, printer.toolhead.commanded_pos[:2]), printer.toolhead.commanded_pos)
         self.assertEqual(printer.status("extruder")["target"], 0.)
         self.assertFalse(printer.status("stepper_enable")["steppers"]["extruder"])
         self.assertIsNone(printer.status("multi_color_controller")["task"]["flow_id"])
@@ -365,6 +366,37 @@ class BoxFlowTests(checks.FlowTestCase):
                 self.assertEqual(printer.variables()["last_load_slot"], "slot0")
                 self.assertEqual(printer.status("print_stats")["state"], "paused")
 
+    def test_a_finished_flow_leaves_the_smart5_straight_forward_of_its_chute(self):
+        """On the Smart 5 a home after an unload had left the toolhead in the chute moved X first and hit the rear
+        window around the chute (operator report). A load, unload, or eject that finishes between prints now ends
+        with the toolhead come straight forward along Y, keeping the chute's X, to Y169, which clears the window
+        (operator). The other printers stay at the chute, and a flow that pauses stays where it stopped."""
+        empty = dict(boxes=1, enable_box=1, tools={0: "slot0"}, loaded_slot=EMPTY_SLOT)
+        cases = {"cold unload": ("UNLOAD_FILAMENT_CONTROL SLOT=0", LOADED, True),
+                 "heated unload": ("UNLOAD_FILAMENT_CONTROL SLOT=0 COLD=0", LOADED, True),
+                 "eject": ("EJECT_FILAMENT_CONTROL SLOT=0", LOADED, True),
+                 "load": ("LOAD_FILAMENT_CONTROL SLOT=0", empty, False),
+                 "touchscreen unload": ("M603", LOADED, True)}
+        for printer_id in PRINTERS:
+            for case, (command, box, detected) in cases.items():
+                with self.subTest(printer=printer_id, case=case):
+                    printer = self.printer(printer_id, BoxSetup(**box))
+                    printer.set_filament_detected(detected)
+                    printer.command(command)
+                    checks.assert_no_errors(self, printer)
+                    x, y = checks.chute(printer)
+                    last = printer.toolhead.moves[-1]
+                    if printer_id == "smart5":
+                        self.assertEqual((last.start[:2], last.end[:2]), ((x, y), (x, 169.)))
+                    else:
+                        self.assertEqual(last.end[:2], (x, y))
+                    self.assert_parked_off(printer)
+                    checks.assert_rear_moves_around_the_chute(self, printer)
+        printer = self.printer("smart5", BoxSetup(caught=True, **LOADED))
+        with self.assertRaises(printer.command_error):
+            printer.command("UNLOAD_FILAMENT_CONTROL SLOT=0 COLD=0")
+        self.assertTrue(checks.at_chute(printer, printer.toolhead.commanded_pos[:2]))
+
     def test_a_flow_after_relative_positioning_still_parks(self):
         """QIDI's MOVE_TO_TRASH sets no G90, so relative positioning left over from a script that stopped before its
         G90 sent every Box flow's moves off the bed with "Move out of range" until Klipper restarted. Valve Oil
@@ -437,7 +469,7 @@ class BoxFlowTests(checks.FlowTestCase):
                 self.assertEqual([t for t in printer.toolhead.extruder.heater.targets if t > 0], [])
                 self.assertEqual(checks.cuts(printer), 0)
                 self.assertNotIn("slot1", printer.vendor.inlets)
-                self.assertTrue(checks.at_chute(printer, printer.toolhead.commanded_pos[:2]))
+                self.assertTrue(checks.at_park(printer, printer.toolhead.commanded_pos[:2]))
                 self.assertEqual(printer.status("extruder")["target"], 0.)
 
     def test_an_eject_of_the_loaded_slot_unloads_it_first(self):

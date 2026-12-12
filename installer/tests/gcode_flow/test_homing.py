@@ -4,6 +4,15 @@ from __future__ import annotations
 from installer.tests.gcode_flow import checks
 from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter
 from installer.tests.gcode_flow.qidi import BoxSetup
+from installer.tests.printer_geometry import REAR_LIMITS
+
+PRINTERS = (*FIRMWARE, "q2")
+# Each X/Y home's touches after the homing override's own G28.6245197: Y, then X, then each again. The Smart 5's
+# second touch of each is QIDI's checked second homing.
+XY_TOUCHES = ["Y", "X", "Y", "X"]
+# X alone with Y homed: the Max 4's X/Y prep makes Y's position up, so it homes Y too; the Smart 5 touches X twice,
+# its single touch and its checked second homing.
+LONE_X_TOUCHES = {"max4": XY_TOUCHES, "plus5": ["X"], "smart5": ["X", "X"], "q2": ["X"]}
 
 
 class HomingTests(checks.FlowTestCase):
@@ -11,7 +20,7 @@ class HomingTests(checks.FlowTestCase):
         """Homing X and Y on a paused print, as the step-loss monitor asks after a slip, cleared the print's mesh, and
         the resumed print ran flat over a bed that isn't (a Max 4 on 2026-11-28). The mesh is measured from Z's zero,
         so only a home that includes Z clears it."""
-        for printer_id in (*FIRMWARE, "q2"):
+        for printer_id in PRINTERS:
             for axes, kept in (("X Y", True), ("X", True), ("Y", True), ("Z", False), ("", False)):
                 with self.subTest(printer=printer_id, axes=axes or "all"):
                     printer = FlowPrinter(printer_id, box=BoxSetup())
@@ -25,9 +34,10 @@ class HomingTests(checks.FlowTestCase):
         """The Max 4's X/Y home sets X and Y to a made-up position with SET_KINEMATIC_POSITION before homing them,
         which counts Z as homed too. After the motors were off, an X/Y home left Z counted as homed where Klipper last
         had it, and an unload then took that as where the nozzle was. A home leaves an axis it didn't home homed
-        only if it was homed before."""
-        cases = (("X Y", "", "xy"), ("X", "", "x"), ("Y", "", "y"), ("X", "z", "xz"), ("X Y", "xyz", "xyz"),
-                 ("Z", "", "xyz"), ("", "", "xyz"))
+        only if it was homed before. X alone with Y not homed homes Y too, first, and on the Max 4, whose X/Y home
+        makes Y's position up, X alone always does."""
+        cases = (("X Y", "", "xy"), ("X", "", "xy"), ("Y", "", "y"), ("X", "z", "xyz"), ("X Y", "xyz", "xyz"),
+                 ("Z", "", "xyz"), ("", "", "xyz"), ("X", "y", "xy"), ("X", "yz", "xyz"))
         for printer_id in FIRMWARE:
             for axes, before, after in cases:
                 with self.subTest(printer=printer_id, axes=axes or "all", before=before):
@@ -37,6 +47,63 @@ class HomingTests(checks.FlowTestCase):
                     printer.command(("G28 " + axes).strip())
                     checks.assert_no_errors(self, printer)
                     self.assertEqual(printer.status("toolhead")["homed_axes"], after)
+
+    def start(self, printer_id, at, homed):
+        """A printer with the toolhead at `at`, the axes in `homed` homed, and homing traced from here."""
+        printer = FlowPrinter(printer_id, box=BoxSetup())
+        printer.toolhead.set_position([*at, 30., 0.], homing_axes=[i for i, a in enumerate("xyz") if a in homed])
+        printer.toolhead.homed.intersection_update(homed)
+        return printer, checks.trace_homes(printer), len(printer.toolhead.moves)
+
+    def test_an_xy_home_touches_y_first_and_comes_straight_forward_out_of_the_chute(self):
+        """A Smart 5 home after an unload left the toolhead in the waste chute homed X first, to the left, and the
+        toolhead hit the rear window it backs into (operator report). Every printer's X/Y home touches Y first, which
+        homes toward the front, so from the chute the toolhead comes straight forward, then X, then each again, with
+        no X move behind the rear limit, from the chute or the middle of the bed."""
+        for printer_id in PRINTERS:
+            for command, homed, then in (("G28", "", ["Z"]), ("G28 X Y", "", []), ("G28 X Y", "xyz", []),
+                                         ("G28 O X Y", "z", [])):
+                for where in ("chute", "bed"):
+                    with self.subTest(printer=printer_id, command=command, homed=homed, start=where):
+                        printer = FlowPrinter(printer_id, box=BoxSetup())
+                        km = printer.lookup_object("gcode_macro _km_globals").variables
+                        at = (km["park_x"], km["park_y"]) if where == "chute" else (
+                            (km["print_min"][0] + km["print_max"][0]) / 2, (km["print_min"][1] + km["print_max"][1]) / 2)
+                        printer, homes, since = self.start(printer_id, at, homed)
+                        printer.command(command)
+                        checks.assert_no_errors(self, printer)
+                        self.assertEqual([axes for axes, _, _ in homes[1:]], XY_TOUCHES + then)
+                        checks.assert_x_homes_clear_of_the_rear(self, printer, homes, since)
+                        self.assertEqual(printer.status("toolhead")["homed_axes"], "xyz" if then or "z" in homed
+                                         else "xy")
+
+    def test_x_alone_from_behind_the_rear_limit_comes_straight_forward_first(self):
+        """X homed alone, as G28 X or a lazy G28 O X Y with Y homed and X not, from the chute where an unload, cancel,
+        or pause left the toolhead, moved X behind the bed. The toolhead first comes straight forward along Y to the
+        bed's rear edge, then homes X; with Y not homed, Y homes first."""
+        for printer_id in PRINTERS:
+            for command, homed in (("G28 X", "yz"), ("G28 O X Y", "yz"), ("G28 X", "y"), ("G28 X", "z"),
+                                   ("G28 O X Y", "")):
+                with self.subTest(printer=printer_id, command=command, homed=homed):
+                    printer = FlowPrinter(printer_id, box=BoxSetup())
+                    km = printer.lookup_object("gcode_macro _km_globals").variables
+                    printer, homes, since = self.start(printer_id, (km["park_x"], km["park_y"]), homed)
+                    printer.command(command)
+                    checks.assert_no_errors(self, printer)
+                    touches = [axes for axes, _, _ in homes[1:]]
+                    if "y" in homed:
+                        self.assertEqual(touches, LONE_X_TOUCHES[printer_id])
+                    else:
+                        self.assertEqual(touches, XY_TOUCHES)
+                    checks.assert_x_homes_clear_of_the_rear(self, printer, homes, since)
+                    if touches[0] == "X":
+                        # Straight forward to the bed's rear edge, keeping Y's homed position, before X moves.
+                        leave = printer.toolhead.moves[since]
+                        self.assertEqual((leave.start[:2], leave.end[:2]),
+                                         ((km["park_x"], km["park_y"]), (km["park_x"], km["print_max"][1])))
+                        self.assertLessEqual(km["print_max"][1], min(limit[0] for limit in REAR_LIMITS[printer_id]))
+                    self.assertIn("x", printer.status("toolhead")["homed_axes"])
+                    self.assertIn("y", printer.status("toolhead")["homed_axes"])
 
     def test_motors_off_clears_qidis_homed_flag_and_says_nothing(self):
         """QIDI's M84 on the Plus 5 and Smart 5 printed "执行 M84：正在重置归零状态标志位..." at every motors-off,

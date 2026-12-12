@@ -254,7 +254,8 @@
         "SAVE_GCODE_STATE NAME=vo_end_staged_nozzle_wipe_state",
         "G91",
         "G1 Y-{pull_forward_y} F6000",
-        "RESTORE_GCODE_STATE NAME=vo_end_staged_nozzle_wipe_state"
+        "RESTORE_GCODE_STATE NAME=vo_end_staged_nozzle_wipe_state",
+        "_VO_PARK_CLEAR_OF_CHUTE"
       ],
       "must_not_include": [
         "PATTERN=MIXED",
@@ -337,6 +338,7 @@
         "{% endif %}",
         "{% if 'x' in th.homed_axes and 'y' in th.homed_axes %}",
         "_VO_CHUTE_APPROACH",
+        "_VO_PARK_CLEAR_OF_CHUTE",
         "{% endif %}",
         "RESTORE_GCODE_STATE NAME=vo_cancel_park_state"
       ],
