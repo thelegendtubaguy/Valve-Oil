@@ -340,7 +340,7 @@ Valve Oil's cut, purge, cooldown, cleaning, calibration, and cancel helpers MUST
 
 #### Scenario: Valve Oil's cut keeps the vendor reliability sequence
 - **WHEN** Valve Oil's filament cut or the stock-named cutter macro used by vendor flows runs
-- **THEN** the move off the cutter's side, the cutter approach point, how far the press goes, and the exit position are the newest supported stock cut's for that printer
+- **THEN** the move off the cutter's side, how far the press goes, and the exit position are the newest supported stock cut's for that printer, and so is the cutter approach point where it is clear of the stock cut's guard, and otherwise it is the stock cut's X off the cutter's side at the stock approach Y
 - **AND** the toolhead reaches the approach point in one diagonal move and presses once, and the stock cut's extruder release, its dwells and held presses, and its idle dwell after the toolhead leaves the cutter are omitted
 - **AND** the stock-named cutter macro homes only X and Y, and only when they need it, sets absolute positioning, and otherwise leaves the same modal state as stock for vendor callers
 
@@ -2790,6 +2790,7 @@ Valve Oil's slicer filament change, every cut, by hand, in a filament change, or
 - **THEN** the toolhead moves in one diagonal move at the printer's top speed to the printer's cutter approach point, presses the cutter once along X to the printer's cut position at 83 mm/s, pulls the filament back 4 mm at 30 mm/s, and backs out along X to the printer's exit position at 83 mm/s
 - **AND** the extruder is never released, and no dwell or wait runs from the start of the cut to the press, at the cutter, or between the pull-back and the move back out
 - **AND** from behind the bed the toolhead first leaves straight forward to the bed's rear edge, and from the cutter's side of the frame it first moves along X off it, both at the printer's top speed
+- **AND** the approach point is clear of the cutter's lever, so the diagonal to it never passes the printer's guard X, and the press reaches the lever only along X
 
 #### Scenario: Every move to the chute goes diagonally to its entrance
 - **WHEN** QIDI's or Valve Oil's move to the waste chute runs from the bed, on any supported printer
