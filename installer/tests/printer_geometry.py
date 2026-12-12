@@ -1,6 +1,8 @@
 """Where each printer's toolhead can go, for the tests that check moves against it."""
 
 # Toward the back, each printer's toolhead fits only between narrowing X limits: (behind Y, lowest X, highest X).
+# These were measured on the printers. A move that breaks one is a real finding even when no crash has been seen, and
+# a limit is relaxed or dropped only when the maintainer says so, not from a slicer's bed exclusions.
 REAR_LIMITS = {
     # Behind Y384 the Max 4's toolhead clears the left motor mount from X54 and the right one up to X337; behind Y399
     # its cable reaches the cable chain mount past X189 (operator measurement, 2026-11-23).

@@ -36,3 +36,4 @@ rules:
     - Add no task to measure or check something on a printer unless the maintainer asked for it.
     - A change operators see has tasks for its CHANGELOG.md line and its docs.
     - Tasks say what to do, with no notes on how the work went.
+    - Every task is done and checked when the PR opens. Sync the change's specs and archive it in the same branch before the PR. A printer check worth doing goes in the PR description, not in a task.
