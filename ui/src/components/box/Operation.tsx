@@ -1,6 +1,6 @@
 // A running Box flow, or its failed step with Retry and Stop, at the top of the Box card or the external spool's card.
 import { useState } from 'react'
-import { Box as BoxIcon, CircleAlert, LoaderCircle, RefreshCw, Square } from 'lucide-react'
+import { Box as BoxIcon, CircleAlert, Flame, LoaderCircle, RefreshCw, Square } from 'lucide-react'
 import { attempt } from '../toast'
 import { boxCommands, type BoxState } from '../../state/box'
 import { runGcode, usePrinter } from '../../state/printer'
@@ -59,9 +59,23 @@ export function Operation({ box }: { box: BoxState }) {
             {box.boxCount > 0 && <span className="section-label mr-2">{t('box.operation.working')}</span>}
             <span className="shimmer font-semibold">{box.taskText}</span>
           </span>
+          {box.heatingNozzle && <NozzleReading />}
           {box.boxCount > 0 && <BoxIcon size={16} className="flex-none text-ink-3" />}
         </div>
       )}
     </div>
+  )
+}
+
+/** The nozzle's live temperature and target while a Box step heats it. */
+function NozzleReading() {
+  const temp = usePrinter((s) => (typeof s.status.extruder?.temperature === 'number' ? Math.round(s.status.extruder.temperature) : null))
+  const target = usePrinter((s) => (typeof s.status.extruder?.target === 'number' ? Math.round(s.status.extruder.target) : 0))
+  if (temp == null) return null
+  return (
+    <span className="num flex flex-none items-center gap-1 font-bold text-ink">
+      <Flame size={15} className="text-accent-ink" />
+      {target > 0 ? t('box.operation.nozzle_reading', { temp, target }) : t('box.operation.nozzle_reading_no_target', { temp })}
+    </span>
   )
 }

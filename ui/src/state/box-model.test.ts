@@ -222,6 +222,20 @@ describe('deriveBox', () => {
     expect(on.toolButtons.map((t) => boxCommands.tool(t.tool))).toEqual(['T0', 'T1'])
     expect(box({ variables: { ...variables, enable_box: 0 } }).toolButtons).toEqual([])
   })
+
+  it('shows the nozzle’s reading beside a running heat step, which then leaves the target out of its text', () => {
+    const heating = (step: string, paused: boolean, extruder: Record<string, number>) =>
+      box({ status: { extruder, multi_color_controller: { task: { current_queue: [step], current_step: step, is_paused: paused }, operation: { active_slot: 'slot5' } } } })
+    const running = heating('BOX_HEAT', false, { temperature: 187.4, target: 240 })
+    expect([running.heatingNozzle, running.taskText]).toEqual([true, 'Heating nozzle for 2B'])
+    const external = heating('EXT_HEAT', false, { temperature: 187.4, target: 240 })
+    expect([external.heatingNozzle, external.taskText]).toEqual([true, 'Heating nozzle for the external spool'])
+    const failed = heating('BOX_HEAT', true, { temperature: 187.4, target: 240 })
+    expect([failed.heatingNozzle, failed.taskText]).toEqual([false, 'Heating nozzle to 240 °C for 2B failed'])
+    const loading = heating('BOX_LOAD', false, { temperature: 240, target: 240 })
+    expect([loading.heatingNozzle, loading.taskText]).toEqual([false, 'Loading 2B'])
+    expect(heating('BOX_HEAT', false, { target: 240 }).taskText).toBe('Heating nozzle to 240 °C for 2B')
+  })
 })
 
 describe('slotActions', () => {
