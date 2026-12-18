@@ -7,6 +7,7 @@ import struct
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from installer.tests.klipper.test_box_rfid import Tag
 from installer.tests.klipper_fakes import load_extra
@@ -66,7 +67,9 @@ class FakeCcid:
         self.gone = self.busy = False
         self.powered = self.crypto = self.halted = False
         self.key, self.apdus, self.lost_after, self.reply = None, [], None, None
-        self.opened = self.closed = 0
+        self.last_seq = {}  # slot -> the last bSeq the reader was sent; a repeat is ignored
+        self.opened = self.closed = self.writes = 0
+        self.sent_seq = None  # the bSeq of the last frame the reader was sent
 
     # usbfs
     def open(self):
@@ -82,17 +85,25 @@ class FakeCcid:
             raise usb_ccid.UsbError("claim interface %d: Device or resource busy" % (number,))
 
     def bulk_write(self, endpoint, data, timeout_ms=1000):
+        self.writes += 1
         if self.gone:
             raise usb_ccid.UsbError("endpoint 0x02: No such device", gone=True)
         kind, length, slot, seq = struct.unpack_from("<BIBB", data)
-        status, payload = self.answer(kind, bytes(data[10:10 + length]))
-        reply_kind = 0x81 if kind in (0x63, 0x65) else 0x80
-        self.reply = struct.pack("<BIBBBBB", reply_kind, len(payload), slot, seq, status, 0, 0) + payload
+        self.sent_seq = seq
+        if seq == self.last_seq.get(slot):
+            self.reply = None  # the reader ignores a repeat of the last sequence number it was sent
+        else:
+            self.last_seq[slot] = seq
+            status, payload = self.answer(kind, bytes(data[10:10 + length]))
+            reply_kind = 0x81 if kind in (0x63, 0x65) else 0x80
+            self.reply = struct.pack("<BIBBBBB", reply_kind, len(payload), slot, seq, status, 0, 0) + payload
         return len(data)
 
     def bulk_read(self, endpoint, size, timeout_ms=1000):
         if self.gone:
             raise usb_ccid.UsbError("endpoint 0x82: No such device", gone=True)
+        if self.reply is None:
+            raise usb_ccid.UsbError("endpoint 0x82: Connection timed out", timed_out=True)
         reply, self.reply = self.reply, None
         return reply
 
@@ -148,6 +159,21 @@ class FakeCcid:
         return fail
 
 
+class LateReplies(FakeCcid):
+    """A reader whose every reply is to some earlier request and takes its time arriving: an exchange that never
+    bounds its wait would sit in late replies far past the reader thread's stop join."""
+
+    def __init__(self):
+        super().__init__()
+        self.reads = 0
+        self.clock = [100.]
+
+    def bulk_read(self, endpoint, size, timeout_ms=1000):
+        self.reads += 1
+        self.clock[0] += 0.4  # each read takes time the exchange must count against
+        return struct.pack("<BIBBBBB", 0x80, 0, 0, (self.sent_seq + 1) & 0xFF, 0, 0, 0)
+
+
 class SysfsTest(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="usb-ccid-"))
@@ -197,6 +223,62 @@ class ReaderTest(unittest.TestCase):
         reader = self.reader(fake)
         reader.finish(reader.poll(), False)
         self.assertIsNotNone(reader.poll())
+
+    def test_a_reopened_reader_gets_a_new_sequence_number(self):
+        """The reader ignores a repeat of the last sequence number it was sent, so a driver that restarts the
+        sequence at every open would time out on an open after one that sent only its probe, and on every open
+        after that."""
+        fake = FakeCcid(Tag("ntag", bytes(range(64))))
+        for _ in range(3):
+            reader = usb_ccid.CcidReader(self.device, fake)
+            reader.open()
+            reader.close()
+        reader = usb_ccid.CcidReader(self.device, fake)
+        reader.open()
+        self.assertIsNotNone(reader.poll())
+        reader.close()
+
+    def test_a_fresh_process_landing_on_a_held_sequence_recovers_within_the_open(self):
+        """A restart of this driver can begin its sequence on a number the reader holds against, since the
+        reader's tracker survives closes and process restarts, and the open must not give up on the reader: the
+        count jumps past the held number and the handshake runs again within the same open."""
+        fake = FakeCcid(Tag("ntag", bytes(range(64))))
+        first = usb_ccid.CcidReader(self.device, fake)
+        first.open()
+        self.assertIsNotNone(first.poll())
+        first.close()
+        usb_ccid.CcidSlot._seq = (fake.last_seq[0] - 1) & 0xFF  # where a fresh process would land on it
+        reader = usb_ccid.CcidReader(self.device, fake)
+        reader.open()
+        self.assertIsNotNone(reader.poll())
+        self.assertEqual(fake.opened, 2)  # the retry stayed inside the open, with no close and no reopen
+        reader.close()
+
+    def test_a_gone_reader_is_not_retried_inside_the_open(self):
+        """A reader that answers nothing because it is gone fails the open at once, so the search sees the unplug
+        instead of grinding through handshake retries."""
+        fake = FakeCcid()
+        real_open = fake.open
+
+        def gone_after_open():
+            real_open()
+            fake.gone = True  # the reader vanishes between the open and the first frame
+        fake.open = gone_after_open
+        with self.assertRaises(usb_ccid.UsbError) as raised:
+            usb_ccid.CcidReader(self.device, fake).open()
+        self.assertTrue(raised.exception.gone)
+        self.assertEqual(fake.writes, 1)
+
+    def test_a_transact_stops_waiting_for_late_replies(self):
+        """One exchange must not wait on late replies past a bounded window: a thread stopping inside the exchange
+        can only be joined for so long."""
+        fake = LateReplies()
+        slot = usb_ccid.CcidSlot(fake, self.device.interfaces[0], 0)
+        with mock.patch("time.monotonic", lambda: fake.clock[0]):
+            with self.assertRaises(usb_ccid.UsbError) as raised:
+                slot.transact(usb_ccid.PC_TO_RDR_GET_SLOT_STATUS)
+        self.assertEqual(str(raised.exception), "no CCID reply")
+        self.assertLessEqual(fake.reads, 4)
 
     def test_mifare_logins_reselect_after_a_wrong_key(self):
         """A refused login halts a MIFARE Classic tag, so the next key is tried on a card powered on again."""
