@@ -187,8 +187,8 @@ Valve Oil SHALL stop the touchscreen app from writing `box.cfg` or `MCU_ID.cfg` 
 
 #### Scenario: A listed Box on QIDI's firmware
 - **WHEN** Klipper starts with `box.cfg` listing a Box that reports a firmware other than the Valve Oil Box firmware, as QIDI's `02.03.01.21` with the same USB product does
-- **THEN** Klipper starts with no config error and the Box is left out, and a printer warning names the Box and its firmware and says to run `box-firmware.sh install` for it
-- **AND** loads, tool changes, and tag reads of its slots are refused before anything moves, and it feeds no print
+- **THEN** Klipper starts with no config error and the Box is left out, and a printer warning names the Box and its firmware and says to run `box-firmware.sh install` for it, or, when a read found firmware this release can't update, points at the Box's own warning with the support issue instead
+- **AND** loads, tool changes, and tag reads of its slots are refused before anything moves, it feeds no print, and its slots aren't offered or picked after a runout or as backups
 - **AND** unloads and ejects of its slots run, so its filament can still come out
 
 #### Scenario: box.cfg in another layout

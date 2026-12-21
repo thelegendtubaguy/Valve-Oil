@@ -1,6 +1,6 @@
-"""Box unloads and ejects from the console, Fluidd, or the touchscreen between prints, and QIDI's flow pause, stop,
-and retry, through QIDI's flows (qidi.TaskQueueManager, qidi.BoxAdapterV1) with Valve Oil's flow recovery around
-them."""
+"""Box loads, unloads, and ejects from the console, Valve Oil UI, or the touchscreen between prints, and a flow's
+pause, stop, and retry, through Valve Oil's own flows (box_motion.FlowEngine, box_motion_load.LoadFlows) on the Box
+hardware model (box_hardware.py)."""
 from __future__ import annotations
 
 import unittest
@@ -9,7 +9,6 @@ from installer.tests.gcode_flow import checks, slicer
 from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter
 from installer.tests.gcode_flow.qidi import EMPTY_SLOT, BoxSetup
 
-# The Q2 has the Max 4 01.01.07.02 multi_color_controller.so, with its own box_extras.so and box_stepper.so.
 PRINTERS = (*FIRMWARE, "q2")
 LOADED = dict(boxes=1, enable_box=1, tools={0: "slot0"}, loaded_slot="slot0", current_tool=0)
 CHUTE_WIPES = ("DROP_TRASH", "WIPE_NOZZLE_DROP")
@@ -57,6 +56,11 @@ def part_fan_at_wipes(printer, before):
     return at_wipes, speed_before(len(trace))
 
 
+def task(printer):
+    """The running or paused Box flow, as clients read it."""
+    return printer.status("vo_box_motion")["task"]
+
+
 def part_fan(printer):
     return printer.status("fan_generic cooling_fan")["speed"]
 
@@ -83,7 +87,21 @@ class BoxFlowTests(checks.FlowTestCase):
         self.assertTrue(checks.at_park(printer, printer.toolhead.commanded_pos[:2]), printer.toolhead.commanded_pos)
         self.assertEqual(printer.status("extruder")["target"], 0.)
         self.assertFalse(printer.status("stepper_enable")["steppers"]["extruder"])
-        self.assertIsNone(printer.status("multi_color_controller")["task"]["flow_id"])
+        self.assertIsNone(task(printer)["flow_id"])
+
+    def assert_paused_at(self, printer, step):
+        flow = task(printer)
+        self.assertEqual((flow["current_step"], flow["is_paused"]), (step, True))
+
+    def assert_no_dwell_or_wipe(self, printer):
+        """A cold flow has nothing to ooze, so it never wipes and doesn't wait once it has cut. Homing X and Y first
+        lets their motors settle."""
+        trace = [c for c in printer.trace]
+        cuts = [i for i, c in enumerate(trace) if c.name == "CUT_FILAMENT_1"]
+        self.assertEqual([c.line for c in trace if c.name in CHUTE_WIPES], [])
+        homed = next((i for i, c in enumerate(trace) if i > cuts[-1] and c.name == "_VO_CUTTER_CUT"), 0) if cuts else 0
+        self.assertEqual([c.line for c in trace[homed:] if c.name == "G4"], [])
+        self.assertFalse(task(printer)["wipe_started"])
 
     def assert_bed_dropped_first(self, printer, at, drop):
         """The flow's first move drops the bed `drop` mm from `at`, and no later move goes back up."""
@@ -118,25 +136,28 @@ class BoxFlowTests(checks.FlowTestCase):
                     self.assertEqual("z" in printer.toolhead.homed, homed)
 
     def test_only_flows_that_cut_or_unload_drop_the_bed(self):
-        """With Z not homed, a load that cuts first, as QIDI's load does, drops the bed like an unload; a flow
-        without a cut or unload step, such as QIDI's plain load (flow 1), leaves it."""
+        """With Z not homed, a load that cuts and unloads another slot's filament first drops the bed like an unload. A
+        load into an empty toolhead leaves the bed where it is, and so does an eject of a parked slot."""
+        tools = {0: "slot0", 1: "slot1"}
+        empty = dict(boxes=1, enable_box=1, tools=tools, loaded_slot=EMPTY_SLOT, hub=None)
+        at = (150., 150., 20.)
         for printer_id in PRINTERS:
-            with self.subTest(printer=printer_id):
-                box = BoxSetup(boxes=1, enable_box=1, tools={0: "slot0"}, loaded_slot=EMPTY_SLOT)
-                printer = self.printer(printer_id, box, at=(150., 150., 20.), homed=False)
-                printer.command("LOAD_FILAMENT_CONTROL SLOT=0")
-                checks.assert_no_errors(self, printer)
-                self.assert_bed_dropped_first(printer, (150., 150., 20.), UNLOAD_DROP)
-
-                recovery = printer.lookup_object("vo_box_flow_recovery")
-                for flow_id, dropped in ((1, False), (4, False), (3, True), (7, True), (13, True)):
-                    printer.toolhead.homed.discard("z")
-                    before = printer.toolhead.get_position()[2]
-                    recovery._drop_bed_before_unload(flow_id)
-                    self.assertEqual(printer.toolhead.get_position()[2] > before, dropped, flow_id)
+            for command, box, toolhead in (("LOAD_FILAMENT_CONTROL SLOT=1", dict(LOADED, tools=tools), True),
+                                           ("LOAD_FILAMENT_CONTROL SLOT=1", empty, False),
+                                           ("EJECT_FILAMENT_CONTROL SLOT=1", empty, False)):
+                with self.subTest(printer=printer_id, command=command, loaded=toolhead):
+                    printer = self.printer(printer_id, BoxSetup(**box), at=at, homed=False)
+                    printer.set_filament_detected(toolhead)
+                    printer.command(command)
+                    checks.assert_no_errors(self, printer)
+                    if toolhead:
+                        self.assert_bed_dropped_first(printer, at, UNLOAD_DROP)
+                    else:
+                        self.assertEqual({move.end[2] for move in printer.toolhead.moves} - {at[2]}, set())
+                    self.assertNotIn("z", printer.toolhead.homed)
 
     def test_a_heated_unload_heats_cuts_pulls_back_and_parks_with_the_heater_off(self):
-        """With COLD=0, QIDI's unload (flow 3: BOX_HEAT, BOX_CUT, BOX_UNLOAD) heats to the top of the filament's
+        """With COLD=0 an unload (flow 3: BOX_HEAT, BOX_CUT, BOX_UNLOAD) heats to the top of the filament's
         range, cuts, pulls the filament back into the Box at the chute, and parks with the heater off, wiping first
         because it heated. Nothing may be pushed out of the nozzle anywhere. The wipe runs with the part fan at full
         so the hot nozzle's ooze sets on the wiper (Plus 5, 2026-11-25: with the fan off it oozed), and the fan stays
@@ -165,12 +186,11 @@ class BoxFlowTests(checks.FlowTestCase):
                 self.assertIn("// Flow completed successfully.", printer.responses.lines)
 
     def test_a_cold_unload_cuts_and_pulls_back_without_heating(self):
-        """Between prints a Box slot's unload runs QIDI's unload with the nozzle cold, whether it asks with COLD=1
-        (Valve Oil UI, Fluidd) or doesn't say, as QIDI's touchscreen never does (Plus 5, 2026-11-25: its unloads
-        heated to 280 °C). The cutter cuts cold filament above the hotend, QIDI's unload and eject steps never read
-        the nozzle temperature, and its pull-backs pass Klipper's cold-extrusion check only while Valve Oil allows
-        retracts. With no flow temperature QIDI's completion skips its wipe. Afterwards the printer has to be as
-        before: a cold retract refused again, and M109, which the flow skipped, heating again."""
+        """Between prints a Box slot's unload runs with the nozzle cold, whether it asks with COLD=1 (Valve Oil UI,
+        the VO screen) or doesn't say, as QIDI's touchscreen never does (Plus 5, 2026-11-25: its unloads heated to
+        280 °C). The cutter cuts cold filament above the hotend, and the pull-backs pass Klipper's cold-extrusion
+        check only while Valve Oil allows retracts. A cold flow doesn't dwell or wipe. Afterwards the printer has to
+        be as before: a cold retract refused again, and M109, which the flow skipped, heating again."""
         for printer_id in PRINTERS:
             for cold in (" COLD=1", ""):
                 with self.subTest(printer=printer_id, command="UNLOAD_FILAMENT_CONTROL SLOT=0" + cold):
@@ -183,7 +203,7 @@ class BoxFlowTests(checks.FlowTestCase):
         self.assert_parked_off(printer)
         self.assertEqual([t for t in printer.toolhead.extruder.heater.targets if t > 0], [])
         self.assertEqual(checks.cuts(printer), 1)
-        self.assertNotIn("WIPE_NOZZLE_DROP", [c.name for c in printer.trace])
+        self.assert_no_dwell_or_wipe(printer)
         self.assertEqual(printer.variables()["last_load_slot"], EMPTY_SLOT)
 
         moves = len(printer.toolhead.moves)
@@ -195,9 +215,9 @@ class BoxFlowTests(checks.FlowTestCase):
         self.assertGreaterEqual(printer.status("extruder")["temperature"], 239.)
 
     def test_a_retried_cold_unload_stays_cold(self):
-        """A cold unload that stops, on caught filament or on a Box motor error raised out of QIDI's unload, pauses
-        QIDI's flow. QIDI's FLOW_RETRY heats to the flow's temperature before rerunning the step, which would heat a
-        nozzle the operator chose to keep cold, so the retry has to stay cold. Cold retracts mustn't stay allowed
+        """A cold unload that stops, on caught filament or on a Box motor error raised out of the unload, pauses
+        the flow. FLOW_RETRY heats a heated flow's nozzle before it reruns the step, but the operator chose to keep
+        this one cold, so the retry has to stay cold. Cold retracts mustn't stay allowed
         through the pause."""
         faults = (("filament caught at the toolhead", dict(caught=True), "caught"),
                   ("a Box motor error in the unload",
@@ -209,8 +229,7 @@ class BoxFlowTests(checks.FlowTestCase):
                     printer = self.printer(printer_id, BoxSetup(**fault, **LOADED))
                     with self.assertRaises(printer.command_error):
                         printer.command("UNLOAD_FILAMENT_CONTROL SLOT=0 COLD=1")
-                    task = printer.status("multi_color_controller")["task"]
-                    self.assertEqual((task["current_step"], task["is_paused"]), ("BOX_UNLOAD", True))
+                    self.assert_paused_at(printer, "BOX_UNLOAD")
                     with self.assertRaisesRegex(printer.command_error, "Extrude below minimum temp"):
                         printer.command("M83\nG1 E-4 F1800")
 
@@ -220,6 +239,7 @@ class BoxFlowTests(checks.FlowTestCase):
                     checks.assert_no_errors(self, printer)
                     self.assert_parked_off(printer)
                     self.assertEqual([t for t in printer.toolhead.extruder.heater.targets if t > 0], [])
+                    self.assert_no_dwell_or_wipe(printer)
                     self.assertEqual(printer.variables()["last_load_slot"], EMPTY_SLOT)
 
     def test_an_external_spool_unload_after_a_print_stays_cold_and_off_the_part(self):
@@ -237,7 +257,11 @@ class BoxFlowTests(checks.FlowTestCase):
                     checks.assert_no_errors(self, printer)
                     self.assert_parked_off(printer)
                     heated = [t for t in printer.toolhead.extruder.heater.targets if t > 0]
-                    self.assertEqual(heated, [240., 240.] if cold == " COLD=0" else [])
+                    self.assertEqual(set(heated), {240.} if cold == " COLD=0" else set())
+                    if cold == " COLD=0":
+                        self.assertIn("WIPE_NOZZLE_DROP", [c.name for c in printer.trace])
+                    else:
+                        self.assert_no_dwell_or_wipe(printer)
                     self.assertEqual(checks.cuts(printer), 1)
                     self.assertEqual([c.line for c in printer.trace
                                       if c.name.upper().startswith("G28") and "Z" in c.line.upper().split()[1:]],
@@ -274,6 +298,7 @@ class BoxFlowTests(checks.FlowTestCase):
                                              runs["UNLOAD_FILAMENT_CONTROL SLOT=16 COLD=1"].toolhead.moves])
 
                     self.assertEqual([t for t in printer.toolhead.extruder.heater.targets if t > 0], [])
+                    self.assert_no_dwell_or_wipe(printer)
                     self.assertEqual([c.line for c in printer.trace
                                       if c.name.upper().startswith("G28") and "Z" in c.line.upper().split()[1:]], [])
                     self.assertNotIn("z", printer.toolhead.homed)
@@ -328,7 +353,9 @@ class BoxFlowTests(checks.FlowTestCase):
                         travel = [move for move in moves[1:] if move.start[:2] != move.end[:2]
                                   and not any(line.startswith("_VO_HOME_") for line in move.stack)]
                         first = " > ".join(travel[0].stack)
-                        if not cold:
+                        if cold:
+                            self.assert_no_dwell_or_wipe(printer)
+                        else:
                             self.assertIn("MOVE_TO_TRASH > _VO_CHUTE_MOVES", first)
                             self.assertNotIn("CUT_FILAMENT_1", first)
                             continue
@@ -362,7 +389,7 @@ class BoxFlowTests(checks.FlowTestCase):
                 self.assertEqual(len(printer.toolhead.moves), moves)
                 self.assertEqual(printer.toolhead.extruder.heater.targets, targets)
                 self.assertEqual([c.name for c in printer.trace], ["UNLOAD_FILAMENT_CONTROL"])
-                self.assertIsNone(printer.status("multi_color_controller")["task"]["flow_id"])
+                self.assertIsNone(task(printer)["flow_id"])
                 self.assertEqual(printer.variables()["last_load_slot"], "slot0")
                 self.assertEqual(printer.status("print_stats")["state"], "paused")
 
@@ -423,17 +450,16 @@ class BoxFlowTests(checks.FlowTestCase):
                 pulled = -sum(m.extrude for m in printer.toolhead.moves if m.extrude < 0 and "CUT_FILAMENT_1"
                               not in " ".join(m.stack))
                 self.assertLessEqual(pulled, 150. + 20.)
-                # Stopped before the Box pulled: QIDI's unload starts the Box's pull only once the toolhead sensor
-                # clears, so the filament is still at the hub.
+                # Stopped before the Box pulled, which starts only once the toolhead sensor clears, so the filament is
+                # still at the hub.
                 self.assertEqual(printer.vendor.hub_slot, "slot0")
-                task = printer.status("multi_color_controller")["task"]
-                self.assertEqual((task["current_step"], task["is_paused"]), ("BOX_UNLOAD", True))
+                self.assert_paused_at(printer, "BOX_UNLOAD")
                 stepper = printer.vendor.steppers["slot0"]
-                self.assertFalse(stepper.extruder_stepper.synced or stepper.enabled)
+                self.assertFalse(printer.lookup_object("vo_box_motion").motion.geared(0) or stepper.enabled)
                 self.assertEqual(printer.status("extruder")["target"], 240.)
 
                 printer.command("FLOW_STOP")
-                self.assertIsNone(printer.status("multi_color_controller")["task"]["flow_id"])
+                self.assertIsNone(task(printer)["flow_id"])
                 self.assertEqual(printer.status("extruder")["target"], 0.)
                 self.assertIn("// Box flow stopped. Nozzle heater off.", printer.responses.lines)
                 printer.command("M400")
@@ -454,40 +480,56 @@ class BoxFlowTests(checks.FlowTestCase):
                 self.assert_parked_off(printer)
                 self.assertEqual(printer.variables()["last_load_slot"], EMPTY_SLOT)
 
-    def test_an_eject_of_an_unloaded_slot_homes_and_heats_nothing(self):
-        """Ejecting a slot whose filament stops at the Box (flow 4) only pulls the slot back. With X and Y unhomed it
-        homed them through MOVE_TO_TRASH, retracted the slot, parked, and turned the heater off without heating or
-        cutting (runtime, 2026-10-28, two USB Boxes)."""
+    def test_an_eject_of_a_parked_slot_leaves_the_toolhead_alone(self):
+        """Ejecting a slot whose filament stops at the Box (flow 4) only pulls the slot back until its inlet clears.
+        QIDI's homed X and Y and parked at the chute for it (runtime, 2026-10-28, two USB Boxes)."""
         for printer_id in PRINTERS:
-            with self.subTest(printer=printer_id):
-                printer = self.printer(printer_id, BoxSetup(boxes=1, enable_box=1, tools={0: "slot0", 1: "slot1"},
-                                                            loaded_slot=EMPTY_SLOT, hub=None), homed=False)
-                printer.set_filament_detected(False)
-                printer.command("EJECT_FILAMENT_CONTROL SLOT=1")
-                checks.assert_no_errors(self, printer)
-                self.assertEqual(printer.status("toolhead")["homed_axes"][:2], "xy")
-                self.assertEqual([t for t in printer.toolhead.extruder.heater.targets if t > 0], [])
-                self.assertEqual(checks.cuts(printer), 0)
-                self.assertNotIn("slot1", printer.vendor.inlets)
-                self.assertTrue(checks.at_park(printer, printer.toolhead.commanded_pos[:2]))
-                self.assertEqual(printer.status("extruder")["target"], 0.)
+            for homed in (False, True):
+                with self.subTest(printer=printer_id, homed=homed):
+                    printer = self.printer(printer_id, BoxSetup(boxes=1, enable_box=1,
+                                                                tools={0: "slot0", 1: "slot1"},
+                                                                loaded_slot=EMPTY_SLOT, hub=None), homed=homed)
+                    printer.set_filament_detected(False)
+                    before = set(printer.toolhead.homed)
+                    printer.trace.clear()
+                    printer.command("EJECT_FILAMENT_CONTROL SLOT=1")
+                    checks.assert_no_errors(self, printer)
+                    self.assertEqual(printer.toolhead.moves, [])
+                    self.assertEqual(set(printer.toolhead.homed), before)
+                    self.assertEqual([t for t in printer.toolhead.extruder.heater.targets if t > 0], [])
+                    self.assertEqual(checks.cuts(printer), 0)
+                    self.assert_no_dwell_or_wipe(printer)
+                    self.assertNotIn("slot1", printer.vendor.inlets)
+                    self.assertIn("slot0", printer.vendor.inlets)
+                    self.assertEqual(printer.status("extruder")["target"], 0.)
+                    self.assertIsNone(task(printer)["flow_id"])
 
     def test_an_eject_of_the_loaded_slot_unloads_it_first(self):
-        """Ejecting the loaded slot with filament at the toolhead (flow 5) heats, cuts, unloads, and then pulls the
-        slot back out of the Box, parking with the heater off."""
+        """Ejecting the loaded slot with filament at the toolhead (flow 5) cuts, unloads, and then pulls the slot
+        back out of the Box, parking with the heater off. Between prints it runs cold, with no dwell or wipe, unless
+        it says COLD=0."""
         for printer_id in PRINTERS:
-            with self.subTest(printer=printer_id):
-                printer = self.printer(printer_id, BoxSetup(**LOADED))
-                printer.command("EJECT_FILAMENT_CONTROL SLOT=0")
-                checks.assert_no_errors(self, printer)
-                self.assert_parked_off(printer)
-                checks.assert_purges_only_at_the_chute(self, printer, 0, len(printer.toolhead.moves))
-                self.assertEqual(checks.cuts(printer), 1)
-                self.assertNotIn("slot0", printer.vendor.inlets)
-                self.assertEqual(printer.variables()["last_load_slot"], EMPTY_SLOT)
+            for cold in ("", " COLD=1", " COLD=0"):
+                with self.subTest(printer=printer_id, command="EJECT_FILAMENT_CONTROL SLOT=0" + cold):
+                    printer = self.printer(printer_id, BoxSetup(**LOADED))
+                    printer.trace.clear()
+                    printer.command("EJECT_FILAMENT_CONTROL SLOT=0" + cold)
+                    checks.assert_no_errors(self, printer)
+                    self.assert_parked_off(printer)
+                    heated = {t for t in printer.toolhead.extruder.heater.targets if t > 0}
+                    if cold == " COLD=0":
+                        self.assertEqual(heated, {240.})
+                        self.assertIn("WIPE_NOZZLE_DROP", [c.name for c in printer.trace])
+                    else:
+                        self.assertEqual(heated, set())
+                        self.assert_no_dwell_or_wipe(printer)
+                    checks.assert_purges_only_at_the_chute(self, printer, 0, len(printer.toolhead.moves))
+                    self.assertEqual(checks.cuts(printer), 1)
+                    self.assertNotIn("slot0", printer.vendor.inlets)
+                    self.assertEqual(printer.variables()["last_load_slot"], EMPTY_SLOT)
 
     def test_a_load_purges_and_wipes_at_the_chute_and_parks_with_the_heater_off(self):
-        """QIDI's Box load heats at the chute, pulls the slot's filament to the toolhead, extrudes until the load
+        """A Box load heats at the chute, pulls the slot's filament to the toolhead, extrudes until the load
         cell feels it, then its wipe (BOX_WIPE) pushes 100 mm through at the chute and drops the waste. Loading over
         another slot's filament (flow 2) cuts and unloads that first. Every gram has to go into the chute. From the
         wipe on the part fan runs at full, so the hot nozzle's ooze sets on the wiper (Plus 5, 2026-11-25: with the
@@ -574,8 +616,9 @@ class BoxFlowTests(checks.FlowTestCase):
                                                 "LOAD_FILAMENT_CONTROL SLOT=1", False),
             "heated unload": (BoxSetup(**LOADED), True, "UNLOAD_FILAMENT_CONTROL SLOT=0 COLD=0", False),
             "heated eject": (BoxSetup(**LOADED), True, "EJECT_FILAMENT_CONTROL SLOT=0 COLD=0", False),
-            "external spool unload": (BoxSetup(boxes=1, enable_box=1, tools={0: "slot0"}, loaded_slot=EMPTY_SLOT,
-                                               hub=None), True, "UNLOAD_FILAMENT_CONTROL SLOT=16", False),
+            "heated external spool unload": (BoxSetup(boxes=1, enable_box=1, tools={0: "slot0"}, loaded_slot=EMPTY_SLOT,
+                                                      hub=None),
+                                             True, "UNLOAD_FILAMENT_CONTROL SLOT=16 COLD=0", False),
         }
         for printer_id in PRINTERS:
             for name, (box, toolhead, command, feed) in cases.items():
@@ -590,7 +633,7 @@ class BoxFlowTests(checks.FlowTestCase):
                             printer.set_filament_detected(True)
                             printer.reactor.advance(printer.reactor.monotonic() + 6.)
                         checks.assert_no_errors(self, printer)
-                        self.assertIsNone(printer.status("multi_color_controller")["task"]["flow_id"])
+                        self.assertIsNone(task(printer)["flow_id"])
                         at_wipes, _ = part_fan_at_wipes(printer, before)
                         self.assertTrue(at_wipes)
                         self.assertEqual({speed for _, speed in at_wipes}, {1.})
@@ -630,13 +673,12 @@ class BoxFlowTests(checks.FlowTestCase):
                 printer = self.printer(printer_id, box)
                 printer.set_filament_detected(False)
                 printer.command("LOAD_FILAMENT_CONTROL SLOT=1")
-                task = printer.status("multi_color_controller")["task"]
-                self.assertEqual((task["current_step"], task["is_paused"]), ("BOX_LOAD", True))
+                self.assert_paused_at(printer, "BOX_LOAD")
                 self.assertEqual(printer.status("extruder")["target"], 240.)
                 printer.command("FLOW_STOP")
                 self.assertEqual(printer.status("extruder")["target"], 0.)
-                self.assertIsNone(printer.status("multi_color_controller")["task"]["flow_id"])
-                self.assertEqual(printer.vendor.codes, ["QDE_004_005"])
+                self.assertIsNone(task(printer)["flow_id"])
+                checks.assert_no_errors(self, printer, codes=("QDE_004_005",))
                 self.assertFalse(printer.is_shutdown())
 
     def test_use_qidi_box_off_refuses_a_box_load_and_still_unloads_and_ejects(self):
@@ -656,7 +698,7 @@ class BoxFlowTests(checks.FlowTestCase):
                     printer.command("LOAD_FILAMENT_CONTROL SLOT=1")
                 self.assertEqual(printer.toolhead.moves, [])
                 self.assertEqual(printer.toolhead.extruder.heater.targets, [])
-                self.assertIsNone(printer.status("multi_color_controller")["task"]["flow_id"])
+                self.assertIsNone(task(printer)["flow_id"])
                 self.assertNotEqual(printer.variables()["last_load_slot"], "slot1")
             with self.subTest(printer=printer_id, case="unload"):
                 printer = self.printer(printer_id, BoxSetup(**dict(LOADED, enable_box=0)))
@@ -672,11 +714,11 @@ class BoxFlowTests(checks.FlowTestCase):
                 printer.set_filament_detected(False)
                 printer.command("EJECT_FILAMENT_CONTROL SLOT=1")
                 checks.assert_no_errors(self, printer)
-                self.assertIsNone(printer.status("multi_color_controller")["task"]["flow_id"])
+                self.assertIsNone(task(printer)["flow_id"])
 
     def test_an_external_spool_load_on_a_box_printer_waits_for_the_filament_and_purges_at_the_chute(self):
         """The external spool's Load with a Box attached, as Valve Oil UI, the VO screen, and Fluidd offer it with the
-        toolhead empty and the hub clear. QIDI's decision runs its external load (flow 6) whatever last_load_slot
+        toolhead empty and the hub clear. It runs the external load (flow 6) whatever last_load_slot
         says, here a Box slot left from before the Box's tube came off. It heats, then checks for filament every
         5 s until it's pushed into the toolhead, pushes it through at the chute, wipes, and ends with the heater
         off and the external spool recorded as loaded. No Box slot moves, with Use QIDI Box on or off."""
@@ -689,13 +731,11 @@ class BoxFlowTests(checks.FlowTestCase):
                     printer.set_filament_detected(False)
                     printer.trace.clear()
                     printer.command("LOAD_FILAMENT_CONTROL SLOT=16")
-                    task = printer.status("multi_color_controller")["task"]
-                    waiting = "EXT_LOAD" if printer_id == "smart5" else "EXT_BITE"
-                    self.assertEqual((task["flow_id"], task["current_step"], task["is_paused"]), (6, waiting, True))
+                    self.assert_paused_at(printer, "EXT_BITE")
+                    self.assertEqual(task(printer)["flow_id"], 6)
                     self.assertEqual(printer.status("extruder")["target"], 240.)
                     printer.reactor.advance(printer.reactor.monotonic() + 12.)
-                    task = printer.status("multi_color_controller")["task"]
-                    self.assertEqual((task["current_step"], task["is_paused"]), (waiting, True))
+                    self.assert_paused_at(printer, "EXT_BITE")
                     asked = [line for line in printer.responses.lines
                              if "No filament detected. Please insert filament and try again." in line]
                     self.assertGreaterEqual(len(asked), 3)
@@ -711,8 +751,8 @@ class BoxFlowTests(checks.FlowTestCase):
                     self.assertEqual(printer.variables()["enable_box"], enabled)
 
     def test_an_external_spool_unload_on_a_box_printer_cuts_and_parks(self):
-        """With the external spool loaded (last_load_slot slot16) an unload runs QIDI's external flow 7: park at the
-        chute, cut and pull 60 mm back, wipe, and park with the heater off."""
+        """With the external spool loaded (last_load_slot slot16) an unload runs the external flow 7: cut and pull
+        60 mm back, and park at the chute with the heater off, cold and without a wipe."""
         for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):
                 box = BoxSetup(boxes=1, enable_box=0, tools={0: "slot0"}, loaded_slot=EMPTY_SLOT, hub=None)
@@ -720,6 +760,7 @@ class BoxFlowTests(checks.FlowTestCase):
                 printer.command("UNLOAD_FILAMENT_CONTROL SLOT=16")
                 checks.assert_no_errors(self, printer)
                 self.assert_parked_off(printer)
+                self.assert_no_dwell_or_wipe(printer)
                 checks.assert_purges_only_at_the_chute(self, printer, 0, len(printer.toolhead.moves))
                 self.assertEqual(checks.cuts(printer), 1)
                 self.assertFalse(printer.status("filament_switch_sensor filament_switch_sensor")["filament_detected"])
@@ -728,7 +769,7 @@ class BoxFlowTests(checks.FlowTestCase):
         """Filament at the toolhead with the Box hub clear while last_load_slot still names a Box slot, as after the
         external spool was fed by hand: QIDI's decision runs no flow and says `传感器状态错误，请先清理耗材。`
         (operator klippy.log, issue 380, 2026-11-30). The filament can't be the Box's, so the unload records the
-        external spool and runs QIDI's external flow 7."""
+        external spool and runs the external flow 7."""
         for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):
                 box = BoxSetup(boxes=1, enable_box=1, tools={0: "slot0"}, loaded_slot="slot0", hub=None,
@@ -752,15 +793,13 @@ class BoxFlowTests(checks.FlowTestCase):
             for slot in (16, 1):
                 with self.subTest(printer=printer_id, slot=slot):
                     printer = self.printer(printer_id, BoxSetup(**box), at=(150., 150., 100.), homed=False)
-                    unloaded = []
-                    for name, stepper in printer.vendor.steppers.items():
-                        def unload(name=name, original=stepper.extruder_unload_single_func):
-                            unloaded.append(name)
-                            return original()
-                        stepper.extruder_unload_single_func = unload
                     printer.command("UNLOAD_FILAMENT_CONTROL SLOT=%d" % slot)
                     checks.assert_no_errors(self, printer)
-                    self.assertEqual(unloaded, ["slot0"])
+                    turned = {name for name, stepper in printer.vendor.hardware.steppers.items()
+                              if any(move.moved for move in stepper.moves)}
+                    self.assertEqual(turned, {"slot0"})
+                    self.assertIsNone(printer.vendor.hub_slot)
+                    self.assertIn("slot1", printer.vendor.inlets)
                     self.assertIn("// Box: unloading 1A, whose filament is at the toolhead.", printer.responses.lines)
                     self.assertEqual([t for t in printer.toolhead.extruder.heater.targets if t > 0], [])
                     self.assertEqual(checks.cuts(printer), 1)

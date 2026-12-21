@@ -15,8 +15,8 @@
 #   (vo_box_motion_print's on_inlet_runout). No runout is counted.
 # - Filament put in a slot grabs 50 mm at once, through vo_box_spare_slots,
 #   which runs the timed grabs and ejects one at a time while printing and
-#   together, a moment apart, between prints. A grab waits while a print is
-#   paused or a Box flow or tool change runs.
+#   together, a moment apart, between prints and while a print is paused. A
+#   grab waits while a Box flow or tool change runs.
 # - The hub sensor while printing goes to the print part (on_hub), which
 #   holds the runout watch QIDI's callback armed.
 #

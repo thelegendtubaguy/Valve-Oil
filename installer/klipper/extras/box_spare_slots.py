@@ -683,7 +683,7 @@ class BoxSpareSlots:
             return
         self.grabs.remove(slot)
         self.last_start = start
-        mover.append(begin, GRAB_DISTANCE, GRAB_SPEED, GRAB_ACCEL)
+        mover.queue_move(begin, GRAB_DISTANCE, GRAB_SPEED, GRAB_ACCEL)
         self.active[slot] = "grab"
         if self._variables().get("slot%d" % slot) != AT_INLET:
             self._save("slot%d" % slot, AT_INLET)
@@ -762,7 +762,7 @@ class BoxSpareSlots:
     def _eject_piece(self, slot, mover, eventtime, distance):
         start = max(mover.held["end"],
                     mover.earliest_start(self.slots[slot], eventtime))
-        mover.append(start, -distance, EJECT_SPEED, EJECT_ACCEL)
+        mover.queue_move(start, -distance, EJECT_SPEED, EJECT_ACCEL)
         self.ejects[slot]["more"] = True
 
     def _start_eject(self, slot, eject, eventtime, together=False):
@@ -796,10 +796,10 @@ class BoxSpareSlots:
             self._save("slot%d" % slot, AT_INLET)
         if eject["clear"]:
             eject["free"] = True
-            mover.append(start, -EJECT_FREE, EJECT_SPEED, EJECT_ACCEL)
+            mover.queue_move(start, -EJECT_FREE, EJECT_SPEED, EJECT_ACCEL)
         else:
             length = min(EJECT_PIECE, EJECT_LIMIT - eject["moved"])
-            mover.append(start, -length, EJECT_SPEED, EJECT_ACCEL)
+            mover.queue_move(start, -length, EJECT_SPEED, EJECT_ACCEL)
             eject["moved"] += length
         eject["more"] = True
         self.active[slot] = "eject"

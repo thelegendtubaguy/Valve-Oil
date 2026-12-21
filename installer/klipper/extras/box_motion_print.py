@@ -41,12 +41,14 @@
 # Box can't pull it back. With QIDI's auto_reload_detect on, a change to
 # another slot, and a resume or print start that loads one, first purges the
 # rest at the chute until the toolhead sensor clears, as QIDI's tool change
-# does, with the part fan at full and the waste dropped after each purge,
-# then loads. The purge stops at the slot's longest load path, plus a
-# margin, and the print pauses with QDE_004_017 if the sensor hasn't cleared
-# by then. QIDI purged up to 5 m. The slot's tools then move to the slot its
-# backup order or the runout setting picks (vo_box_runout_continue's
-# move_tools), for when the print next needs them.
+# does, then loads. It purges 100 mm at a time with the part fan at full, and
+# after each the nozzle is wiped and the waste dropped, so it doesn't build
+# up. After 4 m the print pauses with QDE_004_017 if the sensor hasn't
+# cleared; QIDI's stopped at 5 m. The tail can be the whole tube from the
+# Box, 2 to 3 m. The operator then pulls it out and resumes. The slot's tools
+# move to the slot its backup order or the runout setting picks
+# (vo_box_runout_continue's move_tools), for when the print next needs them,
+# also on that resume.
 #
 # TOOL_CHANGE_START F=<from> T=<to> and TOOL_CHANGE_END wrap a print's
 # filament change. Between them vo_box_motion's tool_change is on, and Valve
@@ -92,18 +94,17 @@ CODE_NO_SLOT = "QDE_004_027"
 CODE_UNRECOGNIZED = "QDE_004_021"
 CODE_PURGE = "QDE_004_017"
 # One purge of a slot's rest at the chute: QIDI's flush_all_filament cycle,
-# with Valve Oil's own waste drop. And what QIDI pushes once the sensor
-# clears.
+# with Valve Oil's own wipe and waste drop, which end at the chute. And what
+# QIDI pushes once the sensor clears, wiped and dropped too, since the change
+# that follows neither cuts nor wipes.
 PURGE_LENGTH = 100.
+PURGES = 40
+PURGE_WIPE = ("M106 S255\nM400\nG4 P5000\nVO_WIPE_NOZZLE_DROP\n"
+              "RESTORE_GCODE_STATE NAME=vo_runout_purge")
 PURGE_SCRIPT = ("SAVE_GCODE_STATE NAME=vo_runout_purge\nM83\n"
-                "G1 E%g F300\nG1 E-2 F1800\nM106 S255\nM400\nG4 P5000\n"
-                "_VO_CHUTE_DROP\nRESTORE_GCODE_STATE NAME=vo_runout_purge"
-                % (PURGE_LENGTH,))
-PURGE_END = ("SAVE_GCODE_STATE NAME=vo_runout_purge\nM83\nG1 E25 F300\nM400\n"
-             "RESTORE_GCODE_STATE NAME=vo_runout_purge")
-# How much more than a slot's longest load path a purge may push, mm: the
-# tube between the slot's inlet and the hub.
-PURGE_MARGIN = 500.
+                "G1 E%g F300\nG1 E-2 F1800\n%s" % (PURGE_LENGTH, PURGE_WIPE))
+PURGE_END = ("SAVE_GCODE_STATE NAME=vo_runout_purge\nM83\nG1 E25 F300\n%s"
+             % (PURGE_WIPE,))
 # QIDI's resume heats to this without a temperature saved at the pause.
 RESUME_TEMPERATURE = 250.
 DESCS = {
@@ -168,6 +169,9 @@ class PrintFlows:
         self.gcode = box.gcode
         # While a change between two tools on one slot drops moves.
         self.same_slot = None
+        # The slot that ran out whose rest the purge didn't clear, until a
+        # later change moves its tools or the print ends.
+        self.unpurged = None
         for name in self.COMMANDS:
             box.takeover.command(name, getattr(self, "cmd_" + name),
                                  DESCS[name])
@@ -175,7 +179,7 @@ class PrintFlows:
             box.takeover.cut(trigger, getattr(self, method))
         # Klipper resets the print file at every print start and cancel.
         self.printer.register_event_handler("virtual_sdcard:reset_file",
-                                            self._end_change)
+                                            self._reset_file)
 
     # ------------------------------------------------------------- state
     def _variables(self):
@@ -233,12 +237,13 @@ class PrintFlows:
 
     def _ran_out(self, loaded, target):
         """Whether LOADED, a Box slot other than TARGET, ran out with its tail
-        still at the toolhead, and QIDI's auto_reload_detect is on."""
+        still at the toolhead, or pulled out there after a purge that didn't
+        clear it, and QIDI's auto_reload_detect is on."""
         return loaded != target and loaded in self._slots() \
             and str(self._variables().get("auto_reload_detect", 0)).strip() \
             == "1" \
             and self._inlet_filament(loaded) is False \
-            and self.engine.toolhead_filament()
+            and (self.engine.toolhead_filament() or self.unpurged == loaded)
 
     def _arm(self, slot):
         feed = self.box.feed
@@ -342,7 +347,8 @@ class PrintFlows:
                 "loaded, so %s can't load. Unload the filament at the hub, "
                 "then try again." % (self._label(target),), CODE_UNRECOGNIZED)
         if self._ran_out(loaded, target):
-            if not self._purge_rest(loaded):
+            self.unpurged = loaded
+            if engine.toolhead_filament() and not self._purge_rest(loaded):
                 return False
             moved = getattr(self.printer.lookup_object(
                 "vo_box_runout_continue", None), "move_tools", None)
@@ -352,6 +358,7 @@ class PrintFlows:
                     self.gcode.respond_info(
                         "%s's tools now use %s." % (self._label(loaded),
                                                     self._label(picked)))
+        self.unpurged = None
         unloading = None if loaded == engine.EXTERNAL_SLOT else loaded
         done = engine.run(engine.TOOL_CHANGE_FLOW, target,
                           unloading_slot=unloading, temperature=temperature,
@@ -377,8 +384,7 @@ class PrintFlows:
         """Purge the rest of SLOT's filament at the chute until the toolhead
         sensor clears; False, with QDE_004_017, if it never does."""
         label = self._label(slot)
-        limit = self.box.values(slot)["fast_length"] \
-            + self.box.approach_limit(slot) + PURGE_MARGIN
+        limit = PURGES * PURGE_LENGTH
         logging.info("vo_box_motion: %s ran out with its tail at the "
                      "toolhead; purging it, up to %.0f mm", label, limit)
         self.gcode.respond_info(
@@ -417,7 +423,9 @@ class PrintFlows:
     def _failed(self, what, error, then):
         """Say on the console why WHAT stopped: the step and ERROR, or the
         paused flow's error, then THEN. A step that raised is an error line;
-        one that failed said so itself with engine.fail, so this is info."""
+        one that failed said so itself with engine.fail, so this is info. The
+        status carries it too, for the screens."""
+        self.engine.hold_print(error)
         flow = self.engine.flow
         step = flow.current_step if flow is not None else None
         reason = error
@@ -482,6 +490,7 @@ class PrintFlows:
             engine.fail("T%d can't load: %s." % (
                 tool, why or "no Box slot is recorded as loaded"),
                 CODE_NO_SLOT)
+            engine.hold_print()
             self._pause_print()
             return
         logging.info("vo_box_motion: T%d: tool change to %s", tool,
@@ -532,6 +541,10 @@ class PrintFlows:
         self._end_change()
         self._hook("vo_box_flow_recovery", "_end_filament_change")
 
+    def _reset_file(self):
+        self.unpurged = None
+        self._end_change()
+
     def cmd_CLEAR_TOOLCHANGE_STATE(self, gcmd):
         self.engine.set_tool_change(False)
 
@@ -560,6 +573,7 @@ class PrintFlows:
         if why is not None:
             engine.fail("T%d can't load: it uses %s." % (tool, why),
                         CODE_NO_SLOT)
+            engine.hold_print()
             self._pause_print()
             return
         logging.info("vo_box_motion: print start loads %s for T%d",

@@ -773,7 +773,7 @@ class SlotMoverTests(unittest.TestCase):
         now = printer.reactor.now
         begin = mover.take(1, obj, mover.earliest_start(obj, now))
         self.assertIsNotNone(begin)
-        end = mover.append(begin, -25., 20., 50.)
+        end = mover.queue_move(begin, -25., 20., 50.)
         self.assertEqual(motion.motion.queue.slots(), [1])
         self.assertTrue(mover.owns())
         # Another move of the Box waits; a second timed move gets no turn and borrows nothing.
@@ -810,7 +810,8 @@ class MotionSettingsTests(unittest.TestCase):
                 self.assertEqual(status["problems"], [])
                 self.assertEqual(status["task"], {
                     "flow_id": None, "current_queue": [], "current_step": None, "is_paused": False,
-                    "active_slot": None, "unloading_slot": None, "wipe_started": False, "error": None})
+                    "active_slot": None, "unloading_slot": None, "wipe_started": False, "error": None,
+                    "pause_error": None})
                 self.assertEqual(motion.approach_limit(), approach)
 
     def test_each_setting_saves_for_all_slots_within_its_bounds(self):

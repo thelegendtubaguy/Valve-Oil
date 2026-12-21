@@ -236,6 +236,38 @@ class PrinterWarningsTest(unittest.TestCase):
         state.unlink()
         self.assertEqual(left_out(), [])
 
+    def test_a_box_klipper_leaves_out_isnt_told_to_update_when_it_cant(self) -> None:
+        # vo_box_motion's feed gets the Boxes whose read found firmware this release can't update.
+        root = temp_path("printer-warnings-unsupported-")
+        data, logs = root / "printer_data", root / "printer_data/logs"
+        logs.mkdir(parents=True)
+        (logs / "vo_box_firmware_box2.json").write_text("{}")
+        handlers, asked = {}, []
+
+        def left_out(unsupported):
+            asked.append(set(unsupported))
+            return []
+        motion = types.SimpleNamespace(feed=types.SimpleNamespace(printer_warnings=left_out))
+
+        class Printer:
+            def get_printer(self):
+                return self
+
+            def get_start_args(self):
+                return {"config_file": str(data / "config/printer.cfg"), "log_file": str(logs / "klippy.log")}
+
+            def register_event_handler(self, event, handler):
+                handlers[event] = handler
+
+            def lookup_object(self, name, default=None):
+                return motion if name == "vo_box_motion" else default
+
+        warnings = printer_warnings.PrinterWarnings(Printer())
+        handlers["klippy:ready"]()
+        ids = [w["id"] for w in warnings.get_status(100.)["warnings"]]
+        self.assertIn("box_firmware_unsupported_box2", ids)
+        self.assertEqual(asked[-1], {2})
+
     def test_a_slot_whose_filament_the_printer_cannot_resolve_is_named(self) -> None:
         # Guards the Plus 5 case of 2026-11-25: Polymaker ASA saved as QFL23, which QIDI's list lacks, so QIDI's
         # print-start flush on 01.01.02.02 / 01.01.07.02 purged it at 240 C.

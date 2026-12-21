@@ -387,7 +387,7 @@ class RunoutPurgeTests(PrintFlowsTest):
         self.assertEqual(self.moved, [0])
         self.assertEqual(self.ran, [("BOX_LOAD", 2, None)])
         purge = [script for script in self.scripts if "vo_runout_purge" in script]
-        self.assertIn("_VO_CHUTE_DROP", purge[0])
+        self.assertEqual([script.count("VO_WIPE_NOZZLE_DROP") for script in purge], [1] * 4)
         self.assertIn("G1 E25 F300", purge[-1])
         self.assertNotIn("PAUSE", self.scripts)
 
@@ -397,7 +397,66 @@ class RunoutPurgeTests(PrintFlowsTest):
         self.assertEqual(self.scripts[-1], "PAUSE")
         self.assertTrue(any("QDE_004_017" in line for line in self.printer.gcode.responses))
         self.assertEqual(self.ran, [])
-        self.assertLess(self.purges, 100)
+        self.assertEqual(self.purges, 40)
+        self.assertEqual(self.moved, [])
+
+    def task(self):
+        return self.box.engine.task
+
+    def pause_after_a_purge_that_never_clears(self):
+        self.purges_to_clear = 10 ** 6
+        self.send("T_MANAGER", T=1)
+        self.print_changed("printing", "paused")
+
+    def print_changed(self, old, new):
+        self.printer.objects["print_stats"].state = new
+        self.printer.send_event("print_stats:printer_stats_changed", old, new)
+
+    def test_the_status_says_why_the_purge_paused_the_print_until_it_goes_on_or_ends(self):
+        for new in ("printing", "cancelled", "complete", "error"):
+            with self.subTest(new=new):
+                self.setUp()
+                self.pause_after_a_purge_that_never_clears()
+                task = self.task()
+                # Nothing is paused for FLOW_RETRY.
+                self.assertEqual((task["flow_id"], task["is_paused"]), (None, False))
+                self.assertEqual(task["pause_error"]["code"], "QDE_004_017")
+                self.assertIn("1A's filament didn't clear the toolhead sensor after 4000 mm",
+                              task["pause_error"]["message"])
+                self.print_changed("paused", new)
+                self.assertIsNone(self.task()["pause_error"])
+
+    def test_a_flow_that_starts_clears_the_pauses_reason(self):
+        self.pause_after_a_purge_that_never_clears()
+        self.box.engine.run(4, 2, methods={"BOX_EJECT": lambda flow: True})
+        self.assertIsNone(self.task()["pause_error"])
+
+    def test_a_resume_after_the_tail_is_pulled_out_moves_the_slots_tools(self):
+        self.pause_after_a_purge_that_never_clears()
+        self.helper.filament_present = False
+        self.extras.b_endstop_state = 1
+        self.send("TRY_RESUME_PRINT")
+        self.assertEqual(self.purges, 40)
+        self.assertEqual(self.moved, [0])
+        self.assertEqual(self.ran, [("BOX_LOAD", 2, 250.)])
+        self.assertEqual(self.scripts[-1], "RESUME_PRINT")
+
+    def test_a_refilled_slot_keeps_its_tools(self):
+        self.pause_after_a_purge_that_never_clears()
+        self.helper.filament_present = False
+        self.extras.b_endstop_state = 1
+        self.box.motion.hardware.slots[0].r_endstop_state = 0
+        self.send("TRY_RESUME_PRINT")
+        self.assertEqual(self.moved, [])
+        self.assertEqual(self.ran, [("BOX_LOAD", 2, 250.)])
+
+    def test_a_new_print_forgets_the_slot_the_purge_didnt_clear(self):
+        self.pause_after_a_purge_that_never_clears()
+        self.printer.send_event("virtual_sdcard:reset_file")
+        self.helper.filament_present = False
+        self.extras.b_endstop_state = 1
+        self.send("TRY_RESUME_PRINT")
+        self.assertEqual(self.moved, [])
 
     def test_without_auto_reload_detect_it_unloads_as_usual(self):
         self.saved["auto_reload_detect"] = 0

@@ -4,6 +4,7 @@ insert during a print or with the hub occupied, a run that never reaches the hub
 shutting down with a grab or run to the hub still queued. The Q2C runs the Q2's profile."""
 from __future__ import annotations
 
+import dataclasses
 import shutil
 
 from installer.tests.gcode_flow import checks, printer as harness
@@ -31,14 +32,21 @@ def build(printer_id, variables=None, **overrides):
     return printer
 
 
-def uninstalled_printer(printer_id, setup, saved_variables):
+def uninstalled_printer(printer_id, setup, saved_variables, filament_detected=False):
     """The printer on QIDI's stock printer_data, as an uninstall leaves it, with SAVED_VARIABLES' file."""
     root = harness.stock_printer(printer_id)
     # The boards' serial numbers, which printer.cfg includes; this repository keeps none.
     (root / "config/MCU_ID.cfg").write_text("", encoding="utf-8")
     setup.write_config(root / "config")
     shutil.copyfile(saved_variables, root / "config/saved_variables.cfg")
-    return FlowPrinter(printer_id, box=setup, printer_data=root, filament_detected=False)
+    return FlowPrinter(printer_id, box=setup, printer_data=root, filament_detected=filament_detected)
+
+
+def assert_no_stock_errors(test, printer):
+    """No errors from QIDI's stock software, whose Max 4, Plus 5, and Smart 5 cut macros send _CG28, a home only the
+    Q2's stock macros define."""
+    printer.unknown_commands[:] = [line for line in printer.unknown_commands if line.split()[0] != "_CG28"]
+    checks.assert_no_errors(test, printer)
 
 
 def run_for(printer, seconds):
@@ -259,6 +267,61 @@ class InsertTests(checks.FlowTestCase):
                     # Both stay saved at the inlet, which is where a restart finds them.
                     self.assertEqual((printer.variables()["slot1"], printer.variables()["slot2"]), (3, 3))
                     self.assertEqual((inserts.hub_runs, inserts.idle_inserts, inserts.running), ([], set(), None))
+
+    def test_qidis_box_code_takes_the_slot_state_loads_unloads_and_ejects_leave(self):
+        """After an uninstall QIDI's Box code finds the state its own flow would have saved (design D9), starts with
+        it, and carries on. It unloads a slot Valve Oil loaded, loads one Valve Oil unloaded, and leaves one Valve Oil
+        ejected empty."""
+        saved_names = ("slot0", "slot1", "last_load_slot", "slot_sync", "value_t0", "extrude_state")
+        parked = dict(boxes=1, enable_box=1, tools={0: "slot0"}, loaded_slot=EMPTY_SLOT, hub=None,
+                      inlets=frozenset({"slot0", "slot1"}))
+        in_toolhead = dict(parked, loaded_slot="slot0", hub="loaded", current_tool=0)
+        ejected = dict(parked, inlets=frozenset({"slot1"}))
+        cases = {"LOAD_FILAMENT_CONTROL SLOT=0": (parked, in_toolhead),
+                 "UNLOAD_FILAMENT_CONTROL SLOT=0": (in_toolhead, parked),
+                 "EJECT_FILAMENT_CONTROL SLOT=0": (in_toolhead, ejected)}
+        for printer_id in PRINTERS:
+            for command, (before, after) in cases.items():
+                with self.subTest(printer=printer_id, command=command):
+                    def at_toolhead(setup):
+                        return setup["loaded_slot"] == "slot0"
+                    printer = FlowPrinter(printer_id, box=BoxSetup(**before), variables={"slot0": 1, "slot1": 1},
+                                          filament_detected=at_toolhead(before))
+                    printer.idle()
+                    start = printer.root / "before.cfg"
+                    saved = printer.config_root / "saved_variables.cfg"
+                    shutil.copyfile(saved, start)
+                    printer.command(command)
+                    checks.assert_no_errors(self, printer)
+                    left = {name: printer.variables().get(name) for name in saved_names}
+
+                    # QIDI's own flow from the same start saves the same.
+                    qidi = uninstalled_printer(printer_id, BoxSetup(**before), start, at_toolhead(before))
+                    qidi.idle()
+                    qidi.command(command)
+                    assert_no_stock_errors(self, qidi)
+                    self.assertEqual(left, {name: qidi.variables().get(name) for name in saved_names})
+
+                    # QIDI's code starts with what Valve Oil left, and the filament where it is.
+                    setup = dataclasses.replace(printer.box_setup, **after)
+                    stock = uninstalled_printer(printer_id, setup, saved, at_toolhead(after))
+                    self.assertFalse([name for name in stock.objects if name.startswith("vo_")])
+                    run_for(stock, 10.)
+                    stock.idle()
+                    self.assertEqual({name: stock.variables().get(name) for name in saved_names}, left)
+                    if command.startswith("LOAD"):
+                        stock.command("UNLOAD_FILAMENT_CONTROL SLOT=0")
+                        self.assertEqual(stock.variables()["last_load_slot"], EMPTY_SLOT)
+                        self.assertIsNone(stock.vendor.hub_slot)
+                    elif command.startswith("UNLOAD"):
+                        stock.command("LOAD_FILAMENT_CONTROL SLOT=0")
+                        self.assertEqual(stock.variables()["last_load_slot"], "slot0")
+                        self.assertEqual(stock.vendor.hub_slot, "slot0")
+                    else:
+                        stock.command("RELOAD_ALL")
+                        self.assertEqual(stock.vendor.slot_loads, [])
+                        self.assertEqual((stock.variables()["slot0"], stock.variables()["slot1"]), (0, 1))
+                    assert_no_stock_errors(self, stock)
 
     def test_qidis_box_code_takes_the_slot_state_inserts_leave(self):
         """Slots saved as QIDI saves them (design D9): 1 parked behind the hub, -1 failed, 3 at the inlet, 0 empty.

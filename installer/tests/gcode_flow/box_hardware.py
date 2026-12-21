@@ -25,9 +25,9 @@ What it stands for, and the evidence:
 - The path from a slot to the nozzle: the slot's drive gear, its inlet sensor, the hub sensor, the tube to the
   toolhead sensor, the extruder's gears, the cutter, and the nozzle (hardware-and-protocols.md, "Live feed path").
   The hub is 845 mm from the toolhead sensor, as measured on a Plus 5 (runtime, 2026-11-11), which QIDI's load
-  reaches on every printer. Nothing else is measured. The inlet sensor is 300 mm from the hub, the drive gear 30 mm
-  before the inlet sensor, and the gears, cutter, and nozzle 5, 40, and 100 mm past the toolhead sensor, as the
-  harness that ran QIDI's real Box modules modelled them. A test sets its own path where a length matters.
+  reaches on every printer. Nothing else is measured. Field logs put the inlet sensor 0.85 to 1.2 m from the hub, and
+  it's 1000 mm here. The drive gear is 30 mm before the inlet sensor, and the gears, cutter, and nozzle 5, 40, and
+  100 mm past the toolhead sensor, as the harness that ran QIDI's real Box modules modelled them. A test sets its own path where a length matters.
 
 How filament moves:
 - A slot's filament is one tip position along its path (Filament.tip), in mm from the inlet sensor toward the
@@ -93,7 +93,7 @@ CUTTER_STRIKE = "_VO_CUTTER_STRIKE_MOTION"
 class Path:
     """Where things are along one slot's path, in mm from its inlet sensor toward the toolhead."""
 
-    hub: float = 300.
+    hub: float = 1000.
     hub_to_toolhead: float = 845.
     drive: float = -30.
 

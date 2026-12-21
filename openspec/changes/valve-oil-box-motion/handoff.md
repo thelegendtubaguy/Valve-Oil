@@ -70,7 +70,7 @@ Failing:
 1. **A Box on QIDI's firmware:** unloads and ejects of its slots run. Only loads, tool changes, and tag reads are refused (spec and D7 updated). `box_motion_load.py` refuses all of them today, so change it and add a test.
 2. **`M106 S0` before the load-cell check:** keep it, as QIDI does. No change.
 3. **Cold unload or eject, Box or external spool, never wipes.** The spec already says so ("no dwell or wipe"), but the cold external-spool unload still wipes, so fix it and check the cold Box unload and eject too. The filament sensor left off between prints after `ext_heat`'s `DISABLE_ALL_SENSOR` stays as QIDI does it, since the runout sensor only acts during a print and print start and resume set it.
-4. **Runout purge cap:** undecided. The maintainer needs more information. Before asking again, gather what QIDI's 50 purge cycles extrude in all, how long a slot's leftover tail can be on each printer (inlet to toolhead path, from the profiles and `box_hardware.py`'s path), what field logs show for runout purges, and what happens to the print when the cap is hit (the pause, its `QDE_004_017` wording, and how the operator continues). Bring a recommendation.
+4. **Runout purge cap:** decided. It purges up to 40 cycles of 100 mm (4 m) on every printer, and wipes the nozzle and empties the chute in every cycle and after the last push. When the cap is hit the print pauses with `QDE_004_017`, `vo_box_motion.task.pause_error` says why, and a resume after the rest is pulled out moves the empty slot's tools to its backup (design D5, "Runout purge").
 5. **Resume with the tool's slot already loaded:** just resume, as the code does now.
 
 ## Working notes for the next orchestrator

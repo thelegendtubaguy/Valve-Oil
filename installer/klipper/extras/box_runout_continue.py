@@ -544,7 +544,8 @@ class BoxRunoutContinue:
         tangled = self.tangled()
         types = {}
         for n in range(self.box_count() * 4):
-            if n not in busy and n not in tangled and self.inlet_filament(n):
+            if n not in busy and n not in tangled and self.loadable(n) \
+                    and self.inlet_filament(n):
                 kind = self.filament(n, eventtime, resolved)[0]
                 if kind:
                     types[n] = kind
@@ -570,6 +571,7 @@ class BoxRunoutContinue:
         # also holds each Box's temperature, which changes every second, so
         # the key takes only the slots' filaments from it.
         key = (tuple(self.inlet_filament(n) for n in slots),
+               tuple(self.loadable(n) for n in slots),
                tuple(spare.get("moving", ())), tuple(spare.get("queued", ())),
                tuple(repr(variables.get(name % (n,))) for n in slots
                      for name in ("filament_slot%d", "vendor_slot%d",
@@ -688,6 +690,13 @@ class BoxRunoutContinue:
             return None
         button = get_status(self._now()).get("runout_button")
         return None if button is None else button == 0
+
+    def loadable(self, number):
+        """Whether vo_box_motion loads the slot: not one whose Box isn't on
+        the Valve Oil Box firmware."""
+        feed = getattr(self.printer.lookup_object("vo_box_motion", None),
+                       "feed", None)
+        return feed is None or feed.usable(number)
 
     def _toolhead_filament(self):
         sensor = self.printer.lookup_object(SENSOR, None)
@@ -815,7 +824,8 @@ class BoxRunoutContinue:
         tangled = self.tangled()
         offered = []
         for number in range(self.box_count() * 4):
-            if number in tangled or not self.inlet_filament(number):
+            if number in tangled or not self.loadable(number) \
+                    or not self.inlet_filament(number):
                 continue
             filament = self.filament(number, eventtime, resolved)
             if wanted and family(filament[0]) != wanted:
@@ -890,6 +900,10 @@ class BoxRunoutContinue:
         if number >= self.box_count() * 4:
             raise gcmd.error("VO_RUNOUT_CONTINUE: slot %d isn't on a"
                              " connected Box." % (number,))
+        if not self.loadable(number):
+            raise gcmd.error("VO_RUNOUT_CONTINUE: %s's Box isn't on the Valve"
+                             " Oil Box firmware, so its slots can't load."
+                             % (label,))
         if not self.inlet_filament(number):
             raise gcmd.error("VO_RUNOUT_CONTINUE: %s has no filament at its"
                              " inlet. Load a spool into it first." % (label,))

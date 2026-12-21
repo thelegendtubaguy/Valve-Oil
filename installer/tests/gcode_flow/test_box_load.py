@@ -8,7 +8,7 @@ import logging
 import math
 
 from installer.tests.gcode_flow import checks
-from installer.tests.gcode_flow.box_hardware import Path
+from installer.tests.gcode_flow.box_hardware import QIDI_FIRMWARE, Path
 from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter
 from installer.tests.gcode_flow.qidi import BoxSetup
 
@@ -39,9 +39,9 @@ def build(printer_id, variables=None, filament=(), **overrides):
     return printer
 
 
-def loaded(printer_id, slot="slot0", tip="nozzle", **place):
+def loaded(printer_id, slot="slot0", tip="nozzle", setup=None, **place):
     """A printer between prints with SLOT loaded, its tip at TIP."""
-    printer = build(printer_id)
+    printer = build(printer_id, **(setup or {}))
     printer.vendor.hardware.place(slot, tip, **place)
     printer.command("SAVE_VARIABLE VARIABLE=last_load_slot VALUE='\"%s\"'\nSAVE_VARIABLE VARIABLE=%s VALUE=2"
                     % (slot, slot))
@@ -320,3 +320,195 @@ class EjectTests(checks.FlowTestCase):
                 printer.start_print("EJECT_FILAMENT_CONTROL SLOT=0\nG1 X160 F3000\n")
                 self.assertAlmostEqual(tip(printer, "slot0"), Path().hub - 40.)
                 self.assertTrue(any(line.startswith("!! Code:QDE_004_004") for line in printer.responses.errors))
+
+
+class QidiFirmwareTests(checks.FlowTestCase):
+    """A Box still on QIDI's firmware can't load or feed, but its filament comes out."""
+
+    SETUP = dict(box_firmware=QIDI_FIRMWARE)
+
+    def test_a_load_is_refused(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = build(printer_id, filament=[("slot0", AT_INLET)], **self.SETUP)
+                self.assertIn("Box load of 1A not run: its Box isn't on the Valve Oil Box firmware.",
+                              flow(printer, "LOAD_FILAMENT_CONTROL SLOT=0"))
+                self.assertEqual(tip(printer, "slot0"), AT_INLET)
+                self.assertEqual(printer.toolhead.moves, [])
+                self.assertEqual([t for t in printer.toolhead.extruder.heater.targets if t > 0], [])
+
+    def test_unloads_and_ejects_run(self):
+        for printer_id in PRINTERS:
+            for command, state in (("UNLOAD_FILAMENT_CONTROL SLOT=0", 1), ("EJECT_FILAMENT_CONTROL SLOT=0", 0)):
+                with self.subTest(printer=printer_id, command=command):
+                    printer = loaded(printer_id, setup=self.SETUP)
+                    self.assertIsNone(flow(printer, command))
+                    variables = printer.variables()
+                    self.assertEqual((variables["slot0"], variables["last_load_slot"]), (state, EXTERNAL))
+                    self.assertLess(tip(printer, "slot0"), Path().hub)
+                    self.assertEqual("slot0" in printer.vendor.inlets, state == 1)
+                    checks.assert_no_errors(self, printer)
+            with self.subTest(printer=printer_id, command="eject of a parked slot"):
+                printer = build(printer_id, filament=[("slot0", Path().hub - 40.)], **self.SETUP)
+                self.assertIsNone(flow(printer, "EJECT_FILAMENT_CONTROL SLOT=0"))
+                self.assertNotIn("slot0", printer.vendor.inlets)
+                checks.assert_no_errors(self, printer)
+
+
+class NothingMovesTests(checks.FlowTestCase):
+    """Unloads that can't run say why, with nothing moved or heated."""
+
+    def assert_refused(self, printer, command, *said):
+        moves, tips = len(printer.toolhead.moves), {
+            name: filament.tip for name, filament in printer.vendor.hardware.filaments.items()}
+        target = printer.status("extruder")["target"]
+        printer.responses.lines.clear()
+        self.assertIsNone(flow(printer, command))
+        for text in said:
+            self.assertTrue(any(text in line for line in printer.responses.lines), printer.responses.lines)
+        self.assertEqual(len(printer.toolhead.moves), moves)
+        self.assertEqual({name: filament.tip for name, filament in printer.vendor.hardware.filaments.items()}, tips)
+        self.assertEqual(printer.status("extruder")["target"], target)
+        self.assertIsNone(task(printer)["flow_id"])
+
+    def test_the_reason_is_on_the_console(self):
+        stranded = Path().hub + 200.
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id, case="the hub's slot could be either"):
+                printer = build(printer_id, filament=[("slot1", AT_INLET), ("slot0", stranded)])
+                printer.command("SAVE_VARIABLE VARIABLE=vo_box_hub_slot VALUE='\"\"'")
+                self.assert_refused(printer, "UNLOAD_FILAMENT_CONTROL SLOT=0", "no slot is recorded as feeding",
+                                    "Slots with filament: 1A, 1B")
+            with self.subTest(printer=printer_id, case="nothing past the hub"):
+                printer = build(printer_id, filament=[("slot0", Path().hub - 40.)])
+                self.assert_refused(printer, "UNLOAD_FILAMENT_CONTROL SLOT=0", "It's already in the Box")
+            with self.subTest(printer=printer_id, case="stranded while a print is paused"):
+                printer = build(printer_id, filament=[("slot0", stranded)])
+                printer.start_print("G1 X150 Y150 F3000\nPAUSE\nG1 X150 F3000\n", nozzle=220)
+                self.assertEqual(printer.status("print_stats")["state"], "paused")
+                self.assert_refused(printer, "UNLOAD_FILAMENT_CONTROL SLOT=0", "a print is paused",
+                                    "or cancel the print and then unload")
+            with self.subTest(printer=printer_id, case="the loaded slot is on no connected Box"):
+                printer = loaded(printer_id)
+                printer.command("SAVE_VARIABLE VARIABLE=last_load_slot VALUE='\"slot9\"'")
+                self.assert_refused(printer, "UNLOAD_FILAMENT_CONTROL SLOT=16", "3B as loaded", "Unload it by hand")
+
+    def test_stranded_filament_the_slot_cant_pull_clear_is_left_as_saved(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = loaded(printer_id, tip=Path().hub + 200., held=Path().hub + 10.)
+                self.assertIn("remove the filament by hand", flow(printer, "UNLOAD_FILAMENT_CONTROL SLOT=0"))
+                self.assertEqual((printer.variables()["slot0"], printer.variables()["last_load_slot"]), (2, "slot0"))
+                self.assertEqual(printer.toolhead.moves, [])
+
+    def test_a_load_with_cold_says_why_it_heats(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = build(printer_id, filament=[("slot0", AT_INLET)])
+                self.assertIsNone(flow(printer, "LOAD_FILAMENT_CONTROL SLOT=0 COLD=1"))
+                self.assertIn("// Box load of 1A heats the nozzle: COLD=1 covers only unloads and ejects.",
+                              printer.responses.lines)
+                self.assertIn(240., printer.toolhead.extruder.heater.targets)
+
+
+class HotendTests(checks.FlowTestCase):
+    """The hotend between prints, after an eject and before a retry."""
+
+    def target(self, printer):
+        return printer.status("extruder")["target"]
+
+    def test_an_eject_that_only_moves_the_slot_leaves_the_hotend_as_it_was(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = build(printer_id, filament=[("slot0", Path().hub - 40.)])
+                printer.command("M104 S200")
+                self.assertIsNone(flow(printer, "EJECT_FILAMENT_CONTROL SLOT=0"))
+                self.assertEqual(self.target(printer), 200.)
+                checks.assert_no_errors(self, printer)
+
+    def test_an_eject_that_ends_a_paused_load_turns_its_heat_off(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = build(printer_id, filament=[("slot1", Path().hub - 40.)])
+                # 1A has no filament, so its load stops after it heated.
+                flow(printer, "LOAD_FILAMENT_CONTROL SLOT=0")
+                self.assertTrue(task(printer)["is_paused"])
+                self.assertGreater(self.target(printer), 0.)
+                self.assertIsNone(flow(printer, "EJECT_FILAMENT_CONTROL SLOT=1"))
+                self.assertEqual(self.target(printer), 0.)
+                self.assertNotIn("slot1", printer.vendor.inlets)
+                self.assertIsNone(task(printer)["flow_id"])
+
+    def test_a_retry_heats_again_when_the_hubs_slot_couldnt_be_told(self):
+        """Neither the hub's record nor last_load_slot names a slot, and two slots have filament. The unload turns the
+        hotend off and says how to name the slot. FLOW_RETRY heats again before it pulls anything back."""
+        for printer_id in PRINTERS:
+            for cold in (False, True):
+                with self.subTest(printer=printer_id, cold=cold):
+                    printer = build(printer_id, filament=[("slot1", AT_INLET), ("slot0", "nozzle")])
+                    printer.command("SAVE_VARIABLE VARIABLE=vo_box_hub_slot VALUE='\"\"'")
+                    self.assertIsNotNone(flow(printer, "UNLOAD_FILAMENT_CONTROL SLOT=16 COLD=%d" % cold))
+                    self.assertEqual((task(printer)["current_step"], task(printer)["is_paused"]), ("BOX_UNLOAD", True))
+                    self.assertEqual(self.target(printer), 0.)
+                    self.assertEqual(any("FLOW_RETRY heats it again" in line for line in printer.responses.lines),
+                                     not cold)
+                    printer.command("G4 P600000")
+                    printer.toolhead.extruder.heater.targets.clear()
+                    printer.command("SAVE_VARIABLE VARIABLE=last_load_slot VALUE='\"slot0\"'")
+                    printer.trace.clear()
+                    self.assertIsNone(flow(printer, "FLOW_RETRY"))
+                    heated = [t for t in printer.toolhead.extruder.heater.targets if t > 0]
+                    self.assertEqual(heated, [] if cold else [240.])
+                    self.assertEqual(sum(command.name == "M109" for command in printer.trace), 0 if cold else 1)
+                    self.assertEqual(self.target(printer), 0.)
+                    self.assertEqual((printer.variables()["slot0"], printer.variables()["last_load_slot"]),
+                                     (1, EXTERNAL))
+
+
+class OldCommandTests(checks.FlowTestCase):
+    """E_LOAD and E_UNLOAD, which the Max 4's 01.01.06.05 Box code had and stock M604 still sends."""
+
+    def assert_unloaded(self, printer):
+        self.assertEqual((printer.variables()["slot0"], printer.variables()["last_load_slot"]), (1, EXTERNAL))
+        self.assertFalse(printer.vendor.hardware.detects("hub") or printer.vendor.hardware.detects("toolhead"))
+        checks.assert_no_errors(self, printer)
+
+    def test_e_load_and_e_unload_of_a_slot_load_and_unload_it(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = build(printer_id, filament=[("slot0", AT_INLET)])
+                self.assertIsNone(flow(printer, "E_LOAD SLOT=0 S=240"))
+                self.assertEqual(printer.variables()["last_load_slot"], "slot0")
+                self.assertTrue(printer.vendor.hardware.detects("toolhead"))
+                self.assertIsNone(flow(printer, "E_UNLOAD SLOT=0"))
+                self.assert_unloaded(printer)
+
+    def test_e_load_of_the_external_spool_only_clears_the_boxs_filament(self):
+        for printer_id in PRINTERS:
+            for case, place in (("loaded", "nozzle"), ("stranded", Path().hub + 200.)):
+                with self.subTest(printer=printer_id, case=case):
+                    printer = loaded(printer_id, tip=place)
+                    self.assertIsNone(flow(printer, "E_LOAD SLOT=16 S=240"))
+                    self.assert_unloaded(printer)
+            with self.subTest(printer=printer_id, case="hub clear"):
+                printer = build(printer_id, filament=[("slot0", AT_INLET)])
+                self.assertIsNone(flow(printer, "E_LOAD SLOT=16 S=240"))
+                self.assertEqual(printer.toolhead.moves, [])
+                self.assertEqual(tip(printer, "slot0"), AT_INLET)
+
+    def test_e_load_of_the_external_spool_stops_when_the_hub_stays_blocked(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = loaded(printer_id, held=Path().hub + 10.)
+                self.assertIn("The external spool can't load", flow(printer, "E_LOAD SLOT=16 S=240"))
+                self.assertFalse(printer.is_shutdown())
+
+    def test_m604_unloads_the_box_slot_before_it_pushes(self):
+        """Stock M604 of T0 sends E_LOAD SLOT=16, which no current QIDI build registers. The Q2's M604 doesn't."""
+        for printer_id in FIRMWARE:
+            with self.subTest(printer=printer_id):
+                printer = loaded(printer_id)
+                printer.trace.clear()
+                self.assertIsNone(flow(printer, "M604 T0"))
+                self.assertTrue(any(command.name == "E_LOAD" for command in printer.trace))
+                self.assert_unloaded(printer)

@@ -442,7 +442,8 @@ class PrinterWarnings:
         motion = self.printer.lookup_object("vo_box_motion", None)
         warnings = getattr(getattr(motion, "feed", None), "printer_warnings",
                            None)
-        return warnings() if callable(warnings) else []
+        return warnings({number for number, _, _ in self.box_reports}) \
+            if callable(warnings) else []
 
     def _klipper(self, eventtime):
         status = self.printer.lookup_object("vo_klipper", None)

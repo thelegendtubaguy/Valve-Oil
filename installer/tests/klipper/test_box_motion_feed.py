@@ -407,6 +407,10 @@ class FirmwareTests(unittest.TestCase):
             "message": "It runs 02.03.01.21, so Valve Oil doesn't load its slots or feed them during a print. Run "
                        "./box-firmware.sh install --box 2 over SSH to update it."}])
         self.assertEqual(Printer().ready().feed.printer_warnings(), [])
+        # A read found firmware this release can't update, and the Box's own warning has the support issue.
+        warning, = printer.feed.printer_warnings({2})
+        self.assertNotIn("box-firmware.sh", warning["message"])
+        self.assertIn("Open the support issue that Box 2's firmware warning links.", warning["message"])
 
     def test_an_earlier_valve_oil_build_without_the_feed_fixes_is_left_out(self):
         printer = Printer(firmware="02.03.01.21-valve-oil.2").ready()

@@ -131,11 +131,11 @@ A Box slot's unload SHALL stop the feed, gear the slot to the extruder from Klip
 - **THEN** `klippy.log` records the toolhead and hub sensors before and after it, how far the extruder was asked to pull and moved, how far the slot moved, the feeds since the last unload, and where the toolhead sensor cleared
 
 ### Requirement: Box eject
-A Box slot's eject SHALL pull its filament back until the inlet sensor clears and save the slot empty. An eject with filament at the toolhead SHALL unload it first. An eject that only moves the slot SHALL leave the toolhead where it is.
+A Box slot's eject SHALL pull its filament back until the inlet sensor clears and save the slot empty. An eject with filament at the toolhead SHALL unload it first, and between prints SHALL end with the hotend off, as an unload does. An eject that only moves the slot SHALL leave the toolhead where it is and the hotend's target as it was, except that between prints it SHALL turn the hotend off when it ends a flow paused at a failed step.
 
 #### Scenario: Eject of a parked slot
 - **WHEN** a parked slot is ejected with the hub clear
-- **THEN** the slot pulls back until its inlet clears, the toolhead neither homes nor moves, and the slot is saved empty with no runout counted
+- **THEN** the slot pulls back until its inlet clears, the toolhead neither homes nor moves, the hotend's target doesn't change, and the slot is saved empty with no runout counted
 
 #### Scenario: The inlet never clears
 - **WHEN** the inlet sensor still detects filament after 3000 mm
@@ -230,7 +230,7 @@ Valve Oil SHALL publish the running Box flow: its steps, the current step, wheth
 - **THEN** both screens show the paused step, the error and its code, and offer Retry and Stop
 
 ### Requirement: Box flow retry and stop
-A failed Box flow step, or one that raises an error, SHALL pause the flow on that step with the hotend target unchanged. `FLOW_RETRY` SHALL rerun the step and `FLOW_STOP` SHALL end the flow and return without blocking later G-code, turning the hotend off only when no print is running or paused.
+A failed Box flow step, or one that raises an error, SHALL pause the flow on that step with the hotend target unchanged. `FLOW_RETRY` SHALL rerun the step, first heating again at the chute for a heated flow whose hotend target has fallen since, and `FLOW_STOP` SHALL end the flow and return without blocking later G-code, turning the hotend off only when no print is running or paused.
 
 #### Scenario: Stopping a paused flow while idle
 - **WHEN** `FLOW_STOP` runs while a flow is paused at a failed step and no print is running or paused
@@ -402,11 +402,20 @@ Valve Oil SHALL run a tool change, `T0`–`T15`, only while a print is running o
 - **THEN** the toolhead parks at the chute and no G1 move runs until `TOOL_CHANGE_END`, and a change left without its end is ended at the next print start or cancel
 
 ### Requirement: Box runout reload purges the rest at the chute
-When a tool change or a runout continue loads another slot after the loaded slot ran out, with QIDI's `auto_reload_detect` on, Valve Oil SHALL purge the filament left in the tube at the chute until the toolhead sensor clears before it loads the next slot, as QIDI's tool change after a runout does, and SHALL pause the print if the sensor never clears.
+When another slot loads after the loaded slot ran out, with QIDI's `auto_reload_detect` on, Valve Oil SHALL first purge the filament left in the tube at the chute, 100 mm at a time, until the toolhead sensor clears, and SHALL pause the print if it hasn't after 40 purges (4 m). After each purge, and after the last 25 mm once the sensor clears, it SHALL wipe the nozzle and drop the waste. The empty slot's tools SHALL move to the slot its backup order or the runout setting picks.
 
 #### Scenario: Continuing after a runout
 - **WHEN** the loaded slot ran out and the print continues from another slot
-- **THEN** the rest of the old filament is purged at the chute until the toolhead sensor clears, then the new slot loads and the print resumes
+- **THEN** the rest of the old filament is purged at the chute until the toolhead sensor clears, with the nozzle wiped and the waste dropped after each purge, then the new slot loads and the print resumes
+
+#### Scenario: The sensor never clears
+- **WHEN** the toolhead sensor still detects filament after 40 purges of 100 mm
+- **THEN** the print pauses with `QDE_004_017`, and nothing loads
+- **AND** `vo_box_motion.task` gives the code and message in `pause_error`, with no failed step to retry, until the print resumes, is cancelled, or a flow starts
+
+#### Scenario: Resuming with the filament pulled out
+- **WHEN** the operator pulls the rest out of the toolhead after that pause and resumes, with the slot that ran out still empty
+- **THEN** the print's new slot loads without another purge, the empty slot's tools move to its backup slot, and the print resumes
 
 ### Requirement: Manual QIDI Box slot jog
 Valve Oil SHALL provide a console command that moves one Box slot's filament a requested distance toward the toolhead or back toward the spool regardless of the sensors and saved Box state, and SHALL refuse it while a print is printing or a Box flow is moving. It SHALL run while a print is paused and while a flow is paused at a failed step.
@@ -428,10 +437,10 @@ Valve Oil SHALL provide a console command that moves one Box slot's filament a r
 - **THEN** the hub record updates as for a flow's motion
 
 ### Requirement: QIDI Box slot moves take turns
-Only one Valve Oil move SHALL drive a Box slot at a time. While a print is printing, grabs and ejects of unused slots SHALL move one slot at a time, in the order asked, without holding back the print, and SHALL wait while a print is paused, a flow runs or is paused, a tool change is under way, or the Box's button is in use. Between prints the grabs SHALL run together, a moment apart.
+Only one Valve Oil move SHALL drive a Box slot at a time. While a print is printing, grabs and ejects of unused slots SHALL move one slot at a time, in the order asked, without holding back the print. Both SHALL wait while a flow runs or is paused, a tool change is under way, or the Box's button is in use, and an eject SHALL also wait while a print is paused. Between prints and while a print is paused the grabs SHALL run together, a moment apart.
 
 #### Scenario: The Box is busy
-- **WHEN** a grab or eject is waiting while a flow runs or a print is paused
+- **WHEN** a grab or eject is waiting while a flow runs, or an eject while a print is paused
 - **THEN** it starts once that ends, and a grab whose slot's filament was pulled out by then is dropped
 
 #### Scenario: Several slots while printing

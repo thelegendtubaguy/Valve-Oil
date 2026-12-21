@@ -720,7 +720,7 @@ class SlotMover:
                      "was_enabled": was_enabled}
         return start
 
-    def append(self, start, distance, speed, accel):
+    def queue_move(self, start, distance, speed, accel):
         """Queue a move of DISTANCE mm at START; return when it ends."""
         held = self.held
         axis_r, accel_t, cruise_t, cruise_v = force_move.calc_move_time(
@@ -925,10 +925,16 @@ class FlowEngine:
         self.flow = None
         # The last error, kept until the next flow starts.
         self.error = None
+        # {code, message} of why the Box paused the print, or keeps it
+        # paused, with no paused flow to retry, until the print goes on or
+        # ends or a flow starts.
+        self.pause_error = None
         self.task = dict(IDLE_TASK)
         # Between TOOL_CHANGE_START and TOOL_CHANGE_END of a print.
         self.tool_change = False
         self.printer.register_event_handler("klippy:shutdown", self._shutdown)
+        self.printer.register_event_handler(
+            "print_stats:printer_stats_changed", self._clear_pause_error)
         box.takeover.command("FLOW_RETRY", self.cmd_FLOW_RETRY,
                              self.cmd_FLOW_RETRY_help)
         box.takeover.command("FLOW_STOP", self.cmd_FLOW_STOP,
@@ -954,7 +960,7 @@ class FlowEngine:
                 % (current.current_step,))
         flow = Flow(flow_id, slot, unloading_slot, cold, temperature,
                     methods, on_complete, scope)
-        self.flow, self.error = flow, None
+        self.flow, self.error, self.pause_error = flow, None, None
         logging.info("vo_box_motion: flow %d for %s started%s: %s",
                      flow_id, self._slot_name(slot),
                      " cold" if cold else "", ", ".join(flow.queue) or
@@ -1000,6 +1006,20 @@ class FlowEngine:
                                if code else "!! " + message)
         self._publish()
         return False
+
+    def hold_print(self, error=None):
+        """The print pauses, or stays paused, for ERROR, or else the last
+        failure. With a flow paused on it, the flow's error says so."""
+        if not self.printing() or self.flow is not None:
+            return
+        self.pause_error = self.error if error is None else {
+            "code": None, "message": str(error)}
+        self._publish()
+
+    def _clear_pause_error(self, old, new):
+        if new != "paused" and self.pause_error is not None:
+            self.pause_error = None
+            self._publish()
 
     def start_wipe(self):
         """The running flow's chute wipe has started: the purge is done."""
@@ -1209,7 +1229,8 @@ class FlowEngine:
         # A new dict each time, so Klipper's status updates see the change.
         flow = self.flow
         if flow is None:
-            self.task = dict(IDLE_TASK, error=self.error)
+            self.task = dict(IDLE_TASK, error=self.error,
+                             pause_error=self.pause_error)
             return
         self.task = {
             "flow_id": flow.flow_id,
@@ -1220,6 +1241,7 @@ class FlowEngine:
             "unloading_slot": flow.unloading_slot,
             "wipe_started": flow.wipe_started,
             "error": self.error,
+            "pause_error": self.pause_error,
         }
 
 
@@ -1430,7 +1452,7 @@ def _logged(name):
 IDLE_TASK = {
     "flow_id": None, "current_queue": [], "current_step": None,
     "is_paused": False, "active_slot": None, "unloading_slot": None,
-    "wipe_started": False, "error": None,
+    "wipe_started": False, "error": None, "pause_error": None,
 }
 
 

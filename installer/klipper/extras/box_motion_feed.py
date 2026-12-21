@@ -198,17 +198,23 @@ class BoxFeed:
             devices[mcu] = device
         return devices
 
-    def printer_warnings(self):
-        """vo_printer_warnings' warning for each Box left out."""
+    def printer_warnings(self, unsupported=()):
+        """vo_printer_warnings' warning for each Box left out. UNSUPPORTED
+        are the Boxes whose firmware it already warns this release can't
+        update, with the support issue."""
         return [{
             "id": "box_firmware_not_valve_oil_box%d" % number,
             "level": "warning",
             "title": "Box %d is left out until it has the Valve Oil Box "
                      "firmware." % number,
             "message": "It runs %s, so Valve Oil doesn't load its slots or "
-                       "feed them during a print. Run ./box-firmware.sh "
-                       "install --box %d over SSH to update it."
-                       % (version or "firmware without a version", number),
+                       "feed them during a print. %s"
+                       % (version or "firmware without a version",
+                          ("Valve Oil can't update it yet. Open the support "
+                           "issue that Box %d's firmware warning links."
+                           if number in unsupported else
+                           "Run ./box-firmware.sh install --box %d over SSH "
+                           "to update it.") % (number,)),
         } for number, version in sorted(self.left_out.items())]
 
     # ---------------------------------------------------------- the buffer
@@ -223,6 +229,9 @@ class BoxFeed:
     def _answer(self, device, params):
         # MCU replies arrive on Klipper's serial thread.
         params = dict(params)
+        # vo-actor: a push of the armed feed that ended; _cant_feed pauses the
+        # print only while printing, after eight in a row left the buffer
+        # asking with filament at the slot's inlet.
         self.reactor.register_async_callback(
             lambda eventtime: self._done(device, params))
 

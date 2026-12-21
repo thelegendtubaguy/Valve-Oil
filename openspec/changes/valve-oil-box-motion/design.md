@@ -68,7 +68,7 @@ Everything else in a Box flow runs in QIDI's compiled modules, with Valve Oil wr
 
 **D4. One flow engine with QIDI's step names.**
 - A flow is a list of steps: `BOX_HEAT`, `BOX_CUT`, `BOX_UNLOAD`, `BOX_LOAD`, `BOX_WIPE`, `BOX_EJECT`, and the `EXT_*` steps for the external spool. Each step is a Valve Oil method.
-- The engine publishes `vo_box_motion.task` with the fields Valve Oil UI and the VO screen read today: `flow_id`, `current_queue`, `current_step`, `is_paused`, `active_slot`, `unloading_slot` (the slot a `BOX_UNLOAD` pulls back), `wipe_started`, and `error` with its code. The screens switch from `multi_color_controller.task`, `vo_box_flow_recovery.wiping`, and the console to it without new wording.
+- The engine publishes `vo_box_motion.task` with the fields Valve Oil UI and the VO screen read today: `flow_id`, `current_queue`, `current_step`, `is_paused`, `active_slot`, `unloading_slot` (the slot a `BOX_UNLOAD` pulls back), `wipe_started`, and `error` with its code. When the Box pauses the print, or keeps it paused, with no paused flow, as when a runout purge never clears, `pause_error` gives that reason in the same shape. It is separate from `error` because `error` keeps the last failure of any flow until the next one starts, and it clears when the print goes on or ends. The screens switch from `multi_color_controller.task`, `vo_box_flow_recovery.wiping`, and the console to it without new wording.
 - Beside `task`, `busy` says a Valve Oil slot move runs outside a flow (an insert's grab or hub run, a tag read, a jog, a spool turn, or a spare-slot eject), and `tool_change` says a tool change is between `TOOL_CHANGE_START` and `TOOL_CHANGE_END`. They replace QIDI's `box_button_state` and `is_tool_change`, which QIDI's callbacks and commands set and which no longer run.
 - A failed step pauses the flow. `FLOW_RETRY` reruns it and `FLOW_STOP` ends it, with no G-code lock held across the stop (#174).
 - Flow selection follows the decision tables recorded in `installer/tests/gcode_flow/qidi.py`, except flow −1. Where QIDI's table gives −1 (filament at the toolhead, hub clear, a Box slot recorded), Valve Oil runs its stranded-filament pull-back first.
@@ -135,6 +135,11 @@ Everything else in a Box flow runs in QIDI's compiled modules, with Valve Oil wr
     - A check takes a baseline, the median of about 20 readings, and passes once five readings in a row, 0.2 s apart, each differ from it by more than `diff_mv`, either way. A lower `diff_mv` lets a load pass on a smaller force.
     - The check uses the saved `diff_mv`, 0.1 when none is saved. A load whose first check fails saves `max(diff_mv - 0.01, 0.07)` once, before the shake. A saved value below 0.07 is raised to 0.07. This holds on every printer, the Q2 included.
     - Saved values carry over on update, so a printer QIDI already lowered keeps its value. Support bundles show two reporters' Plus 5s at 0.09 and every other Box printer at the default, and the floor keeps any printer from drifting below 0.07.
+
+**Runout purge (maintainer, 2026-12-21).**
+- A slot's rest is purged for up to 40 cycles of 100 mm (4 m) on every printer. It replaces the slot's load path plus a margin. The rest can be the whole tube from the slot's inlet to the toolhead, about 2 m on the Max 4 and Plus 5 and perhaps 3.1 m, and a field Max 4 purge took about 20 cycles. QIDI stops after 50 cycles.
+- Each cycle, and the last 25 mm, ends with `VO_WIPE_NOZZLE_DROP`, so waste doesn't build up in the chute or on the nozzle. The tool change that follows doesn't cut or wipe.
+- When the cap is hit the print pauses. The operator pulls the rest out and resumes, and the empty slot's tools move to its backup then.
 
 **D6. One feed during printing, driven by Valve Oil on the Valve Oil Box firmware.**
 - Valve Oil's host code replaces `box_autofeed.so`'s role, as follows:

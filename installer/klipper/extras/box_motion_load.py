@@ -19,19 +19,19 @@
 #
 # The commands (design D1) keep QIDI's names: LOAD_, UNLOAD_, and
 # EJECT_FILAMENT_CONTROL SLOT=<n> (16 is the external spool), with COLD=0 or 1
-# for an unload or eject, and QIDI's older UNLOAD_FILAMENT, EXTRUDER_LOAD,
-# EXTRUDER_UNLOAD, SLOT_UNLOAD, and TIGHTEN_FILAMENT. M603 (vo-macros) runs
-# UNLOAD_FILAMENT_CONTROL SLOT=16. Each runs QIDI's flow for the sensors and
-# last_load_slot (FlowEngine.select_flow) with these steps:
+# for an unload or eject, and QIDI's older UNLOAD_FILAMENT, E_LOAD, E_UNLOAD,
+# EXTRUDER_LOAD, EXTRUDER_UNLOAD, SLOT_UNLOAD, and TIGHTEN_FILAMENT. M603
+# (vo-macros) runs UNLOAD_FILAMENT_CONTROL SLOT=16. Each runs QIDI's flow for
+# the sensors and last_load_slot (FlowEngine.select_flow) with these steps:
 # - BOX_HEAT moves to the chute and heats. A cold flow heats nothing, and
 #   before a cut it skips the move, so the toolhead goes straight to the
 #   cutter.
 # - BOX_CUT cuts at the cutter.
-# - BOX_UNLOAD gears the slot to the extruder from Klipper's step clock,
-#   pulls 30 mm and the extruder retract length, then 10 mm at a time until
-#   the toolhead sensor clears, at most 20 mm more. Then it pulls the slot
-#   back until the hub clears, within 1500 mm, and parks it the park length
-#   behind the hub.
+# - BOX_UNLOAD moves to the chute, gears the slot to the extruder from
+#   Klipper's step clock, pulls 30 mm and the extruder retract length, then
+#   10 mm at a time until the toolhead sensor clears, at most 20 mm more. Then
+#   it pulls the slot back until the hub clears, within 1500 mm, and parks it
+#   the park length behind the hub.
 # - BOX_LOAD runs the slot to the hub, pushes it the fast length and then
 #   approaches the toolhead sensor, gears it to the extruder, and extrudes
 #   until the load cell responds, within 140 mm (LOAD_CELL_CHECK), with QIDI's
@@ -120,6 +120,8 @@ READINGS_TO_PASS, READING_PERIOD = 5, .2
 MV_PER_COUNT = 2.5 / 128 / ((1 << 23) - 1) * 1000
 # A filament with no nozzle range: QIDI's top of an unknown ID's range, °C.
 UNKNOWN_TOP = 240
+# Steps a retry needs no heat for, or that heat the nozzle themselves.
+SELF_HEATED = ("BOX_HEAT", "EXT_HEAT", "EXT_BITE", "EXT_LOAD", "BOX_EJECT")
 # The external spool's load asks again this often for filament, s.
 EXTERNAL_RETRY = 5.
 # Saved slot states (design D9).
@@ -140,8 +142,9 @@ class LoadFlows:
     # QIDI's commands this part runs instead of QIDI's (design D1), taken at
     # klippy:ready.
     COMMANDS = ("LOAD_FILAMENT_CONTROL", "UNLOAD_FILAMENT_CONTROL",
-                "EJECT_FILAMENT_CONTROL", "UNLOAD_FILAMENT", "EXTRUDER_LOAD",
-                "EXTRUDER_UNLOAD", "SLOT_UNLOAD", "TIGHTEN_FILAMENT")
+                "EJECT_FILAMENT_CONTROL", "UNLOAD_FILAMENT", "E_LOAD",
+                "E_UNLOAD", "EXTRUDER_LOAD", "EXTRUDER_UNLOAD", "SLOT_UNLOAD",
+                "TIGHTEN_FILAMENT")
 
     def __init__(self, box):
         self.box = box
@@ -263,12 +266,27 @@ class LoadFlows:
                     recovery.drop_bed_before(flow.queue)
             if flow.cold:
                 stack.enter_context(self._cold_retracts())
+            elif not first:
+                self._reheat(flow)
             yield
+
+    def _reheat(self, flow):
+        """Heat again before a heated flow's failed step runs again, as
+        QIDI's retry did, when the hotend's target fell since: this part
+        turns it off when it can't tell the hub's slot, and so do Klipper's
+        idle timeout and the operator."""
+        if flow.current_step in SELF_HEATED:
+            return
+        temperature = flow.temperature or UNKNOWN_TOP
+        target = self.printer.lookup_object("extruder").get_status(
+            self.reactor.monotonic()).get("target", 0.)
+        if target < temperature:
+            self.engine.run_gcode("MOVE_TO_TRASH\nM109 S%d" % (temperature,))
 
     def _complete(self, flow):
         """QIDI's end of a flow: to the chute, the heater and extruder off,
         and a wipe after heating. An eject that only moved the slot leaves
-        the toolhead alone."""
+        the toolhead and the heater alone."""
         printing = self.engine.printing()
         if any(step != "BOX_EJECT" for step in flow.queue):
             script = ["MOVE_TO_TRASH"]
@@ -299,6 +317,7 @@ class LoadFlows:
         return True
 
     def box_unload(self, flow):
+        self.engine.run_gcode("MOVE_TO_TRASH")
         slot = flow.unloading_slot
         if slot is None or slot == self.engine.EXTERNAL_SLOT:
             slot = self._hub_record_slot()
@@ -342,8 +361,10 @@ class LoadFlows:
 
     def ext_unload(self, flow):
         script = [] if self.engine.printing() else ["M104 S0"]
-        self.engine.start_wipe()
-        script += ["WIPE_NOZZLE_DROP", "M400", "_KM_BEEP_IF_AVAILABLE BEEPS=8",
+        if not flow.cold:
+            self.engine.start_wipe()
+            script.append("WIPE_NOZZLE_DROP")
+        script += ["M400", "_KM_BEEP_IF_AVAILABLE BEEPS=8",
                    "M118 Unload finish"]
         self.engine.run_gcode("\n".join(script))
         return True
@@ -361,6 +382,8 @@ class LoadFlows:
             if current is flow and flow.paused \
                     and flow.current_step == "EXT_BITE":
                 self.gcode.run_script("FLOW_RETRY")
+        # vo-actor: checks again for the external spool's filament, only while
+        # the same load still waits at EXT_BITE.
         self.reactor.register_callback(
             retry, self.reactor.monotonic() + EXTERNAL_RETRY)
         self.gcode.respond_info("No filament detected. Please insert filament "
@@ -770,14 +793,17 @@ class LoadFlows:
         self.printer.lookup_object("stepper_enable").lookup_enable(
             stepper.get_name()).motor_disable(toolhead.get_last_move_time())
 
-    def _hub_slot_now(self):
-        """The slot whose filament is at the hub, by vo_box_flow_recovery's
-        rules, or None."""
+    def _named_hub_slot(self):
+        """(the slot whose filament is at the hub, by vo_box_flow_recovery's
+        rules, or None; and why)."""
         recovery = self._recovery()
         if recovery is None:
-            return None
-        named, _reason = recovery._hub_slot(self)
-        return _number(named) if named else None
+            return None, "vo_box_flow_recovery is missing"
+        named, reason = recovery._hub_slot(self)
+        return (_number(named) if named else None), reason
+
+    def _hub_slot_now(self):
+        return self._named_hub_slot()[0]
 
     def _hub_record_slot(self):
         """BOX_UNLOAD's slot with no Box slot recorded as loaded: the hub's
@@ -787,10 +813,7 @@ class LoadFlows:
         if not engine.hub_filament():
             return engine.fail("No Box slot is recorded as loaded, so there's "
                                "no slot to unload.", UNRECOGNIZED)
-        recovery = self._recovery()
-        named, reason = recovery._hub_slot(self) if recovery is not None \
-            else (None, None)
-        slot = _number(named) if named else None
+        slot, reason = self._named_hub_slot()
         if slot is not None:
             engine.save("last_load_slot", self._name(slot))
             self._respond("Box: no slot was recorded as loaded, but filament "
@@ -812,8 +835,9 @@ class LoadFlows:
                 engine.slot_label(number) for number in loaded))
         if not engine.printing():
             engine.run_gcode("M104 S0")
-            lines.append("The nozzle is off until then; FLOW_RETRY heats it "
-                         "again.")
+            if not engine.flow.cold:
+                lines.append("The nozzle is off until then; FLOW_RETRY heats "
+                             "it again.")
         self._respond("\n".join(lines))
         engine.fail("Filament is at the Box hub, but no slot is recorded as "
                     "loaded.", UNRECOGNIZED)
@@ -878,17 +902,15 @@ class LoadFlows:
                          "again, or cancel the print and then unload."
                          % (state,))
             return True
-        recovery = self._recovery()
-        named, reason = recovery._hub_slot(self) if recovery is not None \
-            else (None, "vo_box_flow_recovery is missing")
-        if named != self._name(slot):
+        named, reason = self._named_hub_slot()
+        if named != slot:
             if named is not None:
                 reason = ("the filament stopped between the Box hub and the "
                           "toolhead is %s's (%s). %s %s first." % (
-                              engine.slot_label(_number(named)), reason,
+                              engine.slot_label(named), reason,
                               "Unload" if action == engine.UNLOAD
                               else "Unload or eject",
-                              engine.slot_label(_number(named))))
+                              engine.slot_label(named)))
             self._refuse(action, slot, reason)
             if engine.flow is not None and engine.flow.paused:
                 engine.stop()
@@ -968,7 +990,8 @@ class LoadFlows:
             raise gcmd.error("A Box flow is running at %s. Wait for it to "
                              "finish." % (current.current_step,))
         recovery = self._recovery()
-        cold = recovery._cold_request(action, gcmd) \
+        cold = recovery._cold_request(
+            action, recovery._with_slot(gcmd, self._name(slot))) \
             if recovery is not None and action != engine.LOAD else None
         if action == engine.LOAD and slot != external \
                 and not self._box_enabled():
@@ -999,11 +1022,12 @@ class LoadFlows:
                 raise gcmd.error("Box %s of %s not run: it's on no connected "
                                  "QIDI Box." % (action.lower(),
                                                 self._label(slot)))
-            if not self._usable(slot):
+            # Its filament can still come out, so unloads and ejects run.
+            if action == engine.LOAD and not self._usable(slot):
                 raise gcmd.error(
-                    "Box %s of %s not run: its Box isn't on the Valve Oil Box "
-                    "firmware. Update the Box firmware to use it."
-                    % (action.lower(), self._label(slot)))
+                    "Box load of %s not run: its Box isn't on the Valve Oil "
+                    "Box firmware. Update the Box firmware to use it."
+                    % (self._label(slot),))
         if action == engine.EJECT and engine.print_state() == "printing":
             engine.fail("%s isn't ejected while a print is printing."
                         % (self._label(slot),), EJECT_PRINTING)
@@ -1030,6 +1054,13 @@ class LoadFlows:
             self._refuse(action, slot, self._why_nothing(action, slot,
                                                          unknown))
             return
+        if action == engine.LOAD and gcmd.get_int("COLD", 0):
+            self._respond("Box load of %s heats the nozzle: COLD=1 covers "
+                          "only unloads and ejects." % (self._label(slot),))
+        if flow_id == 4 and engine.flow is not None:
+            # An eject that only moves the slot replaces a paused flow, whose
+            # heat nothing else would turn off.
+            engine.stop()
         unloading = None if loaded == external else loaded
         if action == engine.UNLOAD and slot != external and not unknown:
             unloading = slot
@@ -1084,6 +1115,34 @@ class LoadFlows:
         # Stock end G-code's UNLOAD_FILAMENT T=<tool>: whatever is loaded.
         self._flow_command(self.engine.UNLOAD, self.engine.EXTERNAL_SLOT,
                            gcmd)
+
+    def cmd_E_LOAD(self, gcmd):
+        """A slot's load. SLOT=16, which stock M604 (the external spool's
+        load) sends before it heats and pushes, only unloads a Box slot whose
+        filament is at the hub, as QIDI's did, so M604 has the toolhead to
+        itself. QIDI's went on to M604's push when it couldn't; this stops it.
+        (Harness, 2026-12-21: box_extras.so of the Max 4 01.01.06.05. No
+        build Valve Oil updates a printer to registers either command.)"""
+        engine = self.engine
+        slot = self._slot_param(gcmd)
+        if slot != engine.EXTERNAL_SLOT:
+            self._flow_command(engine.LOAD, slot, gcmd)
+            return
+        if not engine.hub_filament():
+            return
+        if not engine.toolhead_filament():
+            slot, reason = self._named_hub_slot()
+            if slot is None:
+                raise gcmd.error("The external spool can't load: %s."
+                                 % (reason.rstrip("."),))
+        self._flow_command(engine.UNLOAD, slot, gcmd)
+        if engine.hub_filament():
+            raise gcmd.error(
+                "The external spool can't load: a Box slot's filament is "
+                "still at the Box hub. Unload it first.")
+
+    def cmd_E_UNLOAD(self, gcmd):
+        self._flow_command(self.engine.UNLOAD, self._slot_param(gcmd), gcmd)
 
     def cmd_EXTRUDER_LOAD(self, gcmd):
         self._flow_command(self.engine.LOAD, self._slot_param(gcmd), gcmd)

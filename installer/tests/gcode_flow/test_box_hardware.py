@@ -192,19 +192,20 @@ class HomingTests(checks.FlowTestCase):
         self.assertIsNone(printer.vendor.hub_slot)
         self.assertFalse(printer.status("filament_switch_sensor filament_switch_sensor")["filament_detected"])
         inlet = printer.vendor.steppers["slot0"].r_endstop
-        self.assertAlmostEqual(homer.home(toolhead, inlet, -1000., triggered=True), -path.hub,
+        self.assertAlmostEqual(homer.home(toolhead, inlet, -1500., triggered=True), -path.hub,
                                delta=box_hardware.STEP_DIST)
         self.assertNotIn("slot0", printer.vendor.inlets)
 
         # A snag 50 mm before the hub: the move runs its full length and Klipper reports the miss.
         box.place("slot0", 100., jam=path.hub - 50.)
-        homer.home(toolhead, box.hub, 400.)
+        reach = path.hub + 100.
+        homer.home(toolhead, box.hub, reach)
         self.assertEqual(homer.error, "No trigger on b_endstop after full movement")
         self.assertAlmostEqual(box.filaments["slot0"].tip, path.hub - 50.)
         self.assertIsNone(box.hub.homes[-1][2])
         last = stepper.moves[-1]
-        self.assertAlmostEqual(last.end - last.start, move_time(400., SPEED, ACCEL), places=6)
-        self.assertAlmostEqual(last.moved, 400., places=6)
+        self.assertAlmostEqual(last.end - last.start, move_time(reach, SPEED, ACCEL), places=6)
+        self.assertAlmostEqual(last.moved, reach, places=6)
         self.assertGreaterEqual(reactor.monotonic(), last.end)
         self.assertIsNone(printer.vendor.hub_slot)
 
@@ -340,7 +341,7 @@ class FilamentTests(checks.FlowTestCase):
         # The hub already reads filament, so a home to it ends at once.
         self.assertAlmostEqual(homer.home(toolhead, box.hub, 300.), 0., delta=box_hardware.STEP_DIST)
         # A push the inlet sensor can't end runs its length, and the filament stops short of the hub.
-        homer.home(toolhead, box.inlets["slot1"], 300., triggered=True)
+        homer.home(toolhead, box.inlets["slot1"], path.hub, triggered=True)
         self.assertEqual(homer.error, "No trigger on r_endstop after full movement")
         self.assertAlmostEqual(box.filaments["slot1"].tip, path.hub - box_hardware.MERGE_GAP)
         self.assertEqual(printer.vendor.hub_slot, "slot0")

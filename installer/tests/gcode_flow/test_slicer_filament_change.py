@@ -314,49 +314,98 @@ class RanOutInAChangeTests(checks.FlowTestCase):
     toolhead sensor clears, moves the slot's tools to its backup, loads the new tool's slot, and the print carries on
     with its own fan speed."""
 
-    def test_the_rest_is_purged_at_the_chute_and_the_change_carries_on(self):
+    CYCLE = "G1 E100 F300"
+
+    def change(self, printer_id, clears_after=None):
+        """A print whose T1 changes away from 1A, which ran out, its tail passing the toolhead sensor in the purge
+        numbered CLEARS_AFTER, or never. Returns the printer, the job, the part fan's speed at each waste drop, and
+        the speed after the change."""
         filaments = [slicer.Filament(temperature=220), slicer.Filament(temperature=230, range_high=250)]
+        box = BoxSetup(boxes=1, enable_box=1, tools={0: "slot0", 1: "slot1"}, loaded_slot="slot0",
+                       current_tool=0, auto_reload_detect=1, inlets=frozenset({"slot1", "slot2"}))
+        # PLA Matte and PLA Basic in QIDI's filament list.
+        variables = {"filament_slot0": 2, "color_slot0": 2, "filament_slot2": 7, "color_slot2": 1,
+                     "vo_box_runout": "pause", "vo_box_backups": {"0": [2]}}
+        printer = FlowPrinter(printer_id, box=box, variables=variables)
+        fan = printer.lookup_object("fan_generic cooling_fan")
+
+        def speed():
+            return fan.get_status(printer.reactor.monotonic())["speed"]
+        drops, after = [], []
+        drop = printer.gcode.register_command("_VO_CHUTE_DROP", None)
+
+        def chute_drop(gcmd):
+            drops.append(speed())
+            if len(drops) == clears_after:
+                self.tail_leaves(printer)
+            return drop(gcmd)
+
+        printer.gcode.register_command("_VO_CHUTE_DROP", chute_drop)
+        printer.gcode.register_command("TEST_FAN", lambda gcmd: after.append(speed()))
+        job = slicer.print_with_change("orca", printer_id, filaments=filaments, current=0, following=1)
+        lines = job.text.split("\n")
+        change = lines.index("T1", job.change_line)
+        printer.start_print("\n".join(lines[:change] + ["M106 S128", "T1", "TEST_FAN"] + lines[change + 1:]))
+        return printer, job, drops, after
+
+    @staticmethod
+    def tail_leaves(printer):
+        printer.set_filament_detected(False)
+        printer.vendor.hub_slot = None
+
+    def count(self, printer, line):
+        return sum(command.line == line for command in printer.trace)
+
+    def assert_changed(self, printer):
+        self.assertEqual(printer.status("print_stats")["state"], "complete")
+        variables = printer.variables()
+        self.assertEqual((variables["value_t0"], variables["value_t1"], variables["last_load_slot"]),
+                         ("slot2", "slot1", "slot1"))
+        self.assertTrue(any("1A's tools now use 1C." in line for line in printer.responses.lines))
+
+    def test_the_rest_is_purged_at_the_chute_and_the_change_carries_on(self):
+        """The nozzle is wiped and the waste dropped after each purge and after the last push."""
         for printer_id in (*FIRMWARE, "q2"):
             with self.subTest(printer=printer_id):
-                box = BoxSetup(boxes=1, enable_box=1, tools={0: "slot0", 1: "slot1"}, loaded_slot="slot0",
-                               current_tool=0, auto_reload_detect=1, inlets=frozenset({"slot1", "slot2"}))
-                # PLA Matte and PLA Basic in QIDI's filament list.
-                variables = {"filament_slot0": 2, "color_slot0": 2, "filament_slot2": 7, "color_slot2": 1,
-                             "vo_box_runout": "pause", "vo_box_backups": {"0": [2]}}
-                printer = FlowPrinter(printer_id, box=box, variables=variables)
-                fan = printer.lookup_object("fan_generic cooling_fan")
-
-                def speed():
-                    return fan.get_status(printer.reactor.monotonic())["speed"]
-                drops, after = [], []
-                drop = printer.gcode.register_command("_VO_CHUTE_DROP", None)
-
-                def chute_drop(gcmd):
-                    drops.append(speed())
-                    # The tail passes the toolhead sensor in the first purge.
-                    printer.set_filament_detected(False)
-                    printer.vendor.hub_slot = None
-                    return drop(gcmd)
-
-                printer.gcode.register_command("_VO_CHUTE_DROP", chute_drop)
-                printer.gcode.register_command("TEST_FAN", lambda gcmd: after.append(speed()))
-                job = slicer.print_with_change("orca", printer_id, filaments=filaments, current=0, following=1)
-                lines = job.text.split("\n")
-                change = lines.index("T1", job.change_line)
-                printer.start_print("\n".join(lines[:change] + ["M106 S128", "T1", "TEST_FAN"]
-                                              + lines[change + 1:]))
-
+                printer, job, drops, after = self.change(printer_id, clears_after=3)
                 checks.assert_no_errors(self, printer)
-                self.assertEqual(printer.status("print_stats")["state"], "complete")
-                self.assertEqual(drops, [1.])
+                self.assert_changed(printer)
+                self.assertEqual(self.count(printer, self.CYCLE), 3)
+                self.assertEqual(self.count(printer, "VO_WIPE_NOZZLE_DROP"), 4)
+                self.assertEqual(drops, [1.] * 4)
                 self.assertAlmostEqual(after[0], 128 / 255., places=2)
-                self.assertEqual(printer.variables()["value_t0"], "slot2")
-                self.assertEqual(printer.variables()["value_t1"], "slot1")
-                self.assertEqual(printer.variables()["last_load_slot"], "slot1")
-                self.assertTrue(any("1A's tools now use 1C." in line for line in printer.responses.lines))
                 first = printer.moves_from_line(job.change_line)
                 checks.assert_purges_only_at_the_chute(
                     self, printer, first, printer.moves_from_line(job.change_line + job.change_lines))
+                checks.assert_rear_moves_around_the_chute(self, printer)
+
+    def test_a_purge_that_never_clears_pauses_after_4_m_and_resumes_once_the_tail_is_out(self):
+        """The rest can be the whole tube from the Box, so the purge goes on for 40 cycles of 100 mm. Then the print
+        pauses, and the status says why with no flow to retry. With the tail pulled out the resume loads the new
+        tool's slot, and the empty slot's tools still move to its backup."""
+        for printer_id in (*FIRMWARE, "q2"):
+            for ending in ("resume", "cancel"):
+                with self.subTest(printer=printer_id, ending=ending):
+                    printer, job, drops, _after = self.change(printer_id)
+                    checks.assert_no_errors(self, printer, codes=("QDE_004_017",))
+                    self.assertEqual(printer.status("print_stats")["state"], "paused")
+                    self.assertEqual(self.count(printer, self.CYCLE), 40)
+                    self.assertEqual(drops[:40], [1.] * 40)
+                    checks.assert_purges_only_at_the_chute(
+                        self, printer, printer.moves_from_line(job.change_line), len(printer.toolhead.moves))
+                    task = printer.status("vo_box_motion")["task"]
+                    self.assertEqual((task["flow_id"], task["is_paused"]), (None, False))
+                    self.assertEqual(task["pause_error"]["code"], "QDE_004_017")
+                    self.assertIn("Pull it out of the toolhead, then resume.", task["pause_error"]["message"])
+                    self.assertEqual(printer.variables()["value_t0"], "slot0")
+
+                    self.tail_leaves(printer)
+                    printer.command("RESUME" if ending == "resume" else "CANCEL_PRINT")
+                    self.assertIsNone(printer.status("vo_box_motion")["task"]["pause_error"])
+                    checks.assert_no_errors(self, printer, codes=("QDE_004_017",))
+                    if ending == "resume":
+                        self.assert_changed(printer)
+                        self.assertEqual(self.count(printer, self.CYCLE), 40)
 
 
 # Where a part after the change sits so that a diagonal from each printer's chute would leave its rear limits.

@@ -188,7 +188,7 @@ class BoxSpoolRoll:
             # done.
             self.pending.insert(0, slot)
             return
-        self.mover.append(start, DISTANCE, SPEED, ACCEL)
+        self.mover.queue_move(start, DISTANCE, SPEED, ACCEL)
         logging.info("vo_box_spool_roll: turning %s's spool %.0f mm",
                      slot_label(slot), abs(DISTANCE))
 

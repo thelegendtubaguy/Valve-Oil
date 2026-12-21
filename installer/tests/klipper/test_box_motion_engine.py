@@ -90,7 +90,7 @@ class FlowTests(unittest.TestCase):
         heat = seen[0][1]
         self.assertEqual(heat, {"flow_id": 1, "current_queue": ["BOX_HEAT", "BOX_LOAD", "BOX_WIPE"],
                                 "current_step": "BOX_HEAT", "is_paused": False, "active_slot": 3,
-                                "unloading_slot": None, "wipe_started": False, "error": None})
+                                "unloading_slot": None, "wipe_started": False, "error": None, "pause_error": None})
         self.assertEqual(seen[2][1]["current_queue"], ["BOX_WIPE"])
         # Each change is a new task, so Klipper's status updates see it.
         self.assertIsNot(seen[0][1], seen[1][1])
@@ -435,15 +435,15 @@ class QidiParts:
 
 class TakeoverTests(unittest.TestCase):
     def test_only_commands_valve_oil_runs_are_taken(self):
-        printer, box = start(qidi_commands=("E_LOAD", "FLOW_RETRY", "FLOW_STOP"))
+        printer, box = start(qidi_commands=("CLEAR_FLUSH", "E_LOAD", "FLOW_RETRY", "FLOW_STOP"))
         self.assertIs(printer.gcode.commands["FLOW_STOP"].__self__, box.engine)
         self.assertIs(printer.gcode.commands["FLOW_RETRY"].__self__, box.engine)
-        printer.gcode.run("E_LOAD", SLOT=1)
-        self.assertEqual(len(printer.qidi["E_LOAD"]), 1)
-        # Exactly the commands vo_box_motion's parts gave a handler for.
-        self.assertEqual(sorted(box.takeover.qidi), sorted(box.takeover.commands))
-        self.assertTrue({"FLOW_RETRY", "FLOW_STOP", "INIT_BOX_STATE", "INIT_RFID_READ", "READ_RFID",
-                         "RELOAD_ALL"} <= set(box.takeover.qidi))
+        self.assertIs(printer.gcode.commands["E_LOAD"].__self__, box.loads)
+        printer.gcode.run("CLEAR_FLUSH")
+        self.assertEqual(len(printer.qidi["CLEAR_FLUSH"]), 1)
+        # Every command of QIDI's that Valve Oil runs has a handler from vo_box_motion's parts.
+        self.assertEqual(sorted(box.takeover.commands), sorted(MODULE.QIDI_COMMANDS))
+        self.assertEqual(sorted(box.takeover.qidi), sorted(MODULE.QIDI_COMMANDS))
 
     def test_a_command_valve_oil_doesnt_take_from_qidi_is_refused(self):
         printer, box = start()

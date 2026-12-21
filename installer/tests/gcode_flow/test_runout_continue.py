@@ -470,6 +470,23 @@ class RunoutContinueTests(checks.FlowTestCase):
                 self.continue_from(printer, 2)
             self.assertEqual(printer.variables()["value_t0"], "slot1")
 
+    def test_a_slot_whose_box_isnt_on_valve_oils_firmware_is_never_offered_or_picked(self):
+        """1C would continue the print with either setting, but its load would be refused."""
+        for printer_id in (*FIRMWARE, "q2"):
+            for mode in ("pause", "type"):
+                with self.subTest(printer=printer_id, mode=mode):
+                    printer, _ = self.runout(
+                        printer_id, box(box_firmware=box_hardware.QIDI_FIRMWARE),
+                        variables={**filaments(slot0=(PLA_MATTE, BLACK), slot2=(PLA_BASIC, WHITE)),
+                                   "vo_box_runout": mode})
+                    self.settle(printer)
+                    status = printer.status("vo_box_runout_continue")
+                    self.assertEqual((status["choices"], status["suggested"], status["continuing"]), ([16], -1, -1))
+                    self.assertTrue(printer.status("pause_resume")["is_paused"])
+                    with self.assertRaisesRegex(printer.command_error, "isn't on the Valve Oil Box firmware"):
+                        printer.command("VO_RUNOUT_CONTINUE SLOT=2")
+                    self.assertEqual(printer.variables()["value_t0"], "slot0")
+
     def test_a_request_while_one_runs_is_refused_and_the_status_names_the_slot(self):
         printer, _ = self.runout("max4")
         steps = printer.lookup_object("vo_box_motion").engine.methods
