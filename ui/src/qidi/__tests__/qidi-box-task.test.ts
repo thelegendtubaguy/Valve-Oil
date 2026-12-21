@@ -15,7 +15,8 @@ import {
 // A Max 4 with one Box, slot 1B at its inlet, during a Box flow.
 const printer = (overrides: {
   task?: Record<string, unknown>,
-  activeSlot?: string,
+  activeSlot?: number,
+  unloadingSlot?: number,
   lastLoadSlot?: string,
   hubSlot?: string,
   slotSync?: string,
@@ -33,9 +34,20 @@ const printer = (overrides: {
       slot_sync: overrides.slotSync ?? 'slot-1'
     }
   },
+  vo_box_motion: {
+    task: {
+      flow_id: null,
+      current_queue: [],
+      current_step: null,
+      is_paused: false,
+      active_slot: overrides.activeSlot ?? null,
+      unloading_slot: overrides.unloadingSlot ?? null,
+      wipe_started: false,
+      error: null,
+      ...overrides.task
+    }
+  },
   multi_color_controller: {
-    task: { flow_id: 3, current_queue: [], current_step: '', is_paused: false, ...overrides.task },
-    operation: { active_slot: overrides.activeSlot ?? 'slot16' },
     box: { b_endstop_state: overrides.hub ?? 1 }
   },
   extruder: { target: overrides.target ?? 0 },
@@ -50,8 +62,12 @@ const printer = (overrides: {
 const taskText = (state: ReturnType<typeof printer>) => qidiBoxTaskText(state)
 
 describe('qidiBoxTask', () => {
-  it('is idle once the flow resets its queue and step, though flow_id stays', () => {
+  it('is idle with no flow running or paused', () => {
     expect(qidiBoxTask(printer())).toBeNull()
+  })
+
+  it('is idle without Valve Oil\'s Box motion', () => {
+    expect(qidiBoxTask({ multi_color_controller: { task: { current_queue: ['BOX_LOAD'], current_step: 'BOX_LOAD' } } })).toBeNull()
   })
 
   it('reports the running step', () => {
@@ -70,24 +86,24 @@ describe('qidiBoxTaskText', () => {
     taskText(printer({ task: { current_queue: [step], current_step: step }, ...overrides }))
 
   it('names the slot and nozzle target while heating for a Box load', () => {
-    expect(running('BOX_HEAT', { activeSlot: 'slot1', target: 239.6 }))
+    expect(running('BOX_HEAT', { activeSlot: 1, target: 239.6 }))
       .toEqual({ key: 'heat_temp_slot', params: { temp: 240, slot: '1B' } })
   })
 
   it('leaves out a nozzle target that is off', () => {
-    expect(running('BOX_HEAT', { activeSlot: 'slot5' })).toEqual({ key: 'heat_slot', params: { slot: '2B' } })
+    expect(running('BOX_HEAT', { activeSlot: 5 })).toEqual({ key: 'heat_slot', params: { slot: '2B' } })
   })
 
   it('names the slot being loaded', () => {
-    expect(running('BOX_LOAD', { activeSlot: 'slot1', lastLoadSlot: 'slot2' })).toEqual({ key: 'load_slot', params: { slot: '1B' } })
+    expect(running('BOX_LOAD', { activeSlot: 1, unloadingSlot: 2 })).toEqual({ key: 'load_slot', params: { slot: '1B' } })
   })
 
-  it('names the last-loaded slot while unloading it for another slot', () => {
-    expect(running('BOX_UNLOAD', { activeSlot: 'slot1', lastLoadSlot: 'slot2' })).toEqual({ key: 'unload_slot', params: { slot: '1C' } })
+  it('names the loaded slot while unloading it for another slot', () => {
+    expect(running('BOX_UNLOAD', { activeSlot: 1, unloadingSlot: 2 })).toEqual({ key: 'unload_slot', params: { slot: '1C' } })
   })
 
   it('names the target slot while unloading when no Box slot was loaded', () => {
-    expect(running('BOX_UNLOAD', { activeSlot: 'slot1' })).toEqual({ key: 'unload_slot', params: { slot: '1B' } })
+    expect(running('BOX_UNLOAD', { activeSlot: 1 })).toEqual({ key: 'unload_slot', params: { slot: '1B' } })
   })
 
   it('names the external spool for its steps', () => {
@@ -96,24 +112,22 @@ describe('qidiBoxTaskText', () => {
     expect(running('EXT_BITE')).toEqual({ key: 'bite', params: {} })
   })
 
-  it.each([
-    ['BOX_CUT', 'cut'],
-    ['EXT_CUT', 'cut'],
-    ['BOX_WIPE', 'wipe'],
-    ['EXT_WIPE', 'wipe']
-  ])('describes %s without a slot', (step, key) => {
-    expect(running(step, { activeSlot: 'slot1' })).toEqual({ key, params: {} })
+  it.each(['BOX_CUT', 'EXT_CUT'])('describes %s without a slot', step => {
+    expect(running(step, { activeSlot: 1 })).toEqual({ key: 'cut', params: {} })
   })
 
-  it('shows the wipe step purging until Valve Oil reports the chute wipe started', () => {
-    const wipeStep = (wiping?: boolean, paused = false) => taskText({
-      ...printer({ task: { current_queue: ['BOX_WIPE'], current_step: 'BOX_WIPE', is_paused: paused } }),
-      ...(wiping == null ? {} : { vo_box_flow_recovery: { wiping } })
-    })
+  it('shows the wipe step purging until the chute wipe starts', () => {
+    const wipeStep = (wipeStarted: boolean, paused = false, step = 'BOX_WIPE') =>
+      taskText(printer({ task: { current_queue: [step], current_step: step, is_paused: paused, wipe_started: wipeStarted }, activeSlot: 1 }))
     expect(wipeStep(false)).toEqual({ key: 'purge', params: {} })
     expect(wipeStep(true)).toEqual({ key: 'wipe', params: {} })
-    expect(wipeStep()).toEqual({ key: 'wipe', params: {} })
     expect(wipeStep(false, true)).toEqual({ key: 'wipe', params: {} })
+    expect(wipeStep(false, false, 'EXT_WIPE')).toEqual({ key: 'purge', params: {} })
+    expect(wipeStep(true, false, 'EXT_WIPE')).toEqual({ key: 'wipe', params: {} })
+  })
+
+  it('names no slot for the external spool\'s number in a Box step', () => {
+    expect(running('BOX_LOAD', { activeSlot: 16 })).toEqual({ key: 'load', params: {} })
   })
 
   it('falls back to generic text without a target slot', () => {
@@ -122,11 +136,11 @@ describe('qidiBoxTaskText', () => {
   })
 
   it('falls back to working text for an unknown step', () => {
-    expect(running('BOX_FUTURE_STEP', { activeSlot: 'slot1' })).toEqual({ key: 'working', params: {} })
+    expect(running('BOX_FUTURE_STEP', { activeSlot: 1 })).toEqual({ key: 'working', params: {} })
   })
 
   it('describes a failed step the same way', () => {
-    expect(taskText(printer({ task: { current_queue: ['BOX_LOAD'], current_step: 'BOX_LOAD', is_paused: true }, activeSlot: 'slot1' })))
+    expect(taskText(printer({ task: { current_queue: ['BOX_LOAD'], current_step: 'BOX_LOAD', is_paused: true }, activeSlot: 1 })))
       .toEqual({ key: 'load_slot', params: { slot: '1B' } })
   })
 
@@ -136,46 +150,22 @@ describe('qidiBoxTaskText', () => {
 })
 
 describe('qidiBoxLastError', () => {
-  it('reads the latest Box error code and message', () => {
-    expect(qidiBoxLastError([
-      '!! Code:QDE_004_001; Message:Old failure.',
-      'Step BOX_LOAD failed. Pausing flow.',
-      '$ FLOW_STOP',
-      '$ LOAD_FILAMENT_CONTROL SLOT=1',
-      '!! Code:QDE_004_006; Message:Extruder loading failure.',
-      '// Step BOX_LOAD failed. Pausing flow.'
-    ])).toEqual({ code: 'QDE_004_006', message: 'Extruder loading failure.' })
+  const failed = (error: unknown) => printer({ task: { current_queue: ['BOX_LOAD'], current_step: 'BOX_LOAD', is_paused: true, error } })
+
+  it('reads the flow\'s error code and message', () => {
+    expect(qidiBoxLastError(failed({ code: 'QDE_004_006', message: 'Extruder loading failure.' })))
+      .toEqual({ code: 'QDE_004_006', message: 'Extruder loading failure.' })
   })
 
-  it('reads an error without a QIDI code reported right after the failure', () => {
-    expect(qidiBoxLastError([
-      '!! Code:QDE_004_001; Message:Old failure.',
-      'Step BOX_LOAD failed. Pausing flow.',
-      '$ LOAD_FILAMENT_CONTROL SLOT=1',
-      '// Step BOX_LOAD failed. Pausing flow.',
-      '!! Error during homing e_endstop: Communication timeout during homing'
-    ])).toEqual({ code: null, message: 'Error during homing e_endstop: Communication timeout during homing' })
+  it('reads an error a step raised, which has no code', () => {
+    expect(qidiBoxLastError(failed({ code: null, message: 'Error during homing e_endstop: Communication timeout during homing' })))
+      .toEqual({ code: null, message: 'Error during homing e_endstop: Communication timeout during homing' })
   })
 
-  it('prefers QIDI\'s coded error and ignores unrelated console errors', () => {
-    expect(qidiBoxLastError([
-      '!! Code:QDE_004_006; Message:Extruder loading failure.',
-      '// Step BOX_LOAD failed. Pausing flow.',
-      '!! Must home axis first'
-    ])).toEqual({ code: 'QDE_004_006', message: 'Extruder loading failure.' })
-    expect(qidiBoxLastError([
-      '!! Must home axis first',
-      '$ LOAD_FILAMENT_CONTROL SLOT=1',
-      '// Step BOX_LOAD failed. Pausing flow.'
-    ])).toBeNull()
-  })
-
-  it('ignores an earlier failure\'s error when the current one reported none', () => {
-    expect(qidiBoxLastError([
-      '!! Code:QDE_004_001; Message:Old failure.',
-      'Step BOX_LOAD failed. Pausing flow.',
-      'Step BOX_UNLOAD failed. Pausing flow.'
-    ])).toBeNull()
+  it('has none without an error or a message', () => {
+    expect(qidiBoxLastError(failed(null))).toBeNull()
+    expect(qidiBoxLastError(failed({ code: 'QDE_004_006', message: '' }))).toBeNull()
+    expect(qidiBoxLastError({})).toBeNull()
   })
 })
 
@@ -227,6 +217,10 @@ describe('qidiBoxStrandedRecovery', () => {
 
   it('blocks them while a flow runs, as during a normal load', () => {
     expect(qidiBoxStrandedRecovery(printer({ hub: 0, task: { current_queue: ['BOX_LOAD'], current_step: 'BOX_LOAD' } }))).toBe(false)
+  })
+
+  it('blocks them while Valve Oil moves a slot outside a flow', () => {
+    expect(qidiBoxStrandedRecovery({ ...printer({ hub: 0 }), vo_box_motion: { task: {}, busy: true } })).toBe(false)
   })
 
   it('blocks them during a paused print', () => {

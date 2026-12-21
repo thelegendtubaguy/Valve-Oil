@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { PrinterState } from './printer'
 import { QIDI_BOX_EXTERNAL_SLOT } from '../qidi/qidi-box'
 import { misreadGcodeNumber } from '../components/control/gcode'
-import { blankTagKey, blankTagQuestion, blankTagQuestions, boxCommands, boxHeaterMax, boxSwitch, deriveBox, externalIdle, heatLeft, runoutText, shownButtons, slotActions, slotByIndex, slotOverline, slotStatus, slotTagFormat, slotTagLabel, slotTagName, slotTags, tagFormat, tagSets, type BoxState, type Lists, type SlotActions } from './box-model'
+import { blankTagKey, blankTagQuestion, blankTagQuestions, boxCommands, boxHeaterMax, boxMotion, boxMotionCommand, boxMotionResetCommand, motionBlank, motionOwn, boxSwitch, deriveBox, externalIdle, heatLeft, runoutText, shownButtons, slotActions, slotByIndex, slotOverline, slotStatus, slotTagFormat, slotTagLabel, slotTagName, slotTags, tagFormat, tagSets, type BoxState, type Lists, type SlotActions } from './box-model'
 
 type Status = PrinterState['status']
 
@@ -292,7 +292,7 @@ describe('deriveBox', () => {
 
   it('shows the nozzle’s reading beside a running heat step, which then leaves the target out of its text', () => {
     const heating = (step: string, paused: boolean, extruder: Record<string, number>) =>
-      box({ status: { extruder, multi_color_controller: { task: { current_queue: [step], current_step: step, is_paused: paused }, operation: { active_slot: 'slot5' } } } })
+      box({ status: { extruder, vo_box_motion: { task: { current_queue: [step], current_step: step, is_paused: paused, active_slot: 5 } } } })
     const running = heating('BOX_HEAT', false, { temperature: 187.4, target: 240 })
     expect([running.heatingNozzle, running.taskText]).toEqual([true, 'Heating nozzle for 2B'])
     const external = heating('EXT_HEAT', false, { temperature: 187.4, target: 240 })
@@ -302,6 +302,14 @@ describe('deriveBox', () => {
     const loading = heating('BOX_LOAD', false, { temperature: 240, target: 240 })
     expect([loading.heatingNozzle, loading.taskText]).toEqual([false, 'Loading 2B'])
     expect(heating('BOX_HEAT', false, { target: 240 }).taskText).toBe('Heating nozzle to 240 °C for 2B')
+  })
+
+  it('lists a paused flow’s error with its code before QIDI’s Box warnings', () => {
+    const error = { code: 'QDE_004_006', message: 'Extruder loading failure.' }
+    const flow = (paused: boolean) =>
+      box({ status: { vo_box_motion: { task: { current_queue: ['BOX_LOAD'], current_step: 'BOX_LOAD', is_paused: paused, error } }, multi_color_controller: { box_warning_info: ['Humidity sensor'] } } })
+    expect(flow(true).problems).toEqual(['Extruder loading failure. (QDE_004_006)', 'Humidity sensor'])
+    expect(flow(false).problems).toEqual(['Humidity sensor'])
   })
 })
 
@@ -351,8 +359,8 @@ describe('slotActions', () => {
   it.each<[string, Parameters<typeof box>[0]]>([
     ['a print is running', { status: { ...inlets(SLOT_2B), print_stats: { state: 'printing' } } }],
     ['Klipper is not ready', { status: inlets(SLOT_2B), klippy: 'shutdown' }],
-    ['a Box flow is running', { status: { ...inlets(SLOT_2B), multi_color_controller: { task: { current_queue: ['BOX_LOAD'], current_step: 'BOX_LOAD', is_paused: false } } } }],
-    ['the Box’s button is busy', { status: { ...inlets(SLOT_2B), box_extras: { box_button_state: 1 } } }],
+    ['a Box flow is running', { status: { ...inlets(SLOT_2B), vo_box_motion: { task: { current_queue: ['BOX_LOAD'], current_step: 'BOX_LOAD', is_paused: false } } } }],
+    ['Valve Oil moves a slot outside a flow', { status: { ...inlets(SLOT_2B), vo_box_motion: { busy: true } } }],
   ])('offers nothing while %s', (_, options) => {
     expect(offered(box({ commands: VALVE_OIL_COMMANDS, lists: DATABASE, ...options }), SLOT_2B)).toEqual([])
   })
@@ -364,7 +372,7 @@ describe('slotActions', () => {
 
   it('jogs, and offers nothing else, while a failed Box step waits for Retry or Stop', () => {
     const failed = { task: { current_queue: ['BOX_UNLOAD'], current_step: 'BOX_UNLOAD', is_paused: true } }
-    const b = box({ commands: VALVE_OIL_COMMANDS, lists: DATABASE, status: { ...inlets(SLOT_2B), multi_color_controller: failed } })
+    const b = box({ commands: VALVE_OIL_COMMANDS, lists: DATABASE, status: { ...inlets(SLOT_2B), vo_box_motion: failed } })
     expect(offered(b, SLOT_2B)).toEqual(['jog'])
   })
 
@@ -374,7 +382,7 @@ describe('slotActions', () => {
       ...inlets(SLOT_2A, SLOT_2B),
       box_extras: { b_endstop_state: 0 },
       'filament_switch_sensor filament_switch_sensor': { filament_detected: false },
-      multi_color_controller: { task: { current_queue: ['BOX_LOAD'], current_step: 'BOX_LOAD', is_paused: true } },
+      vo_box_motion: { task: { current_queue: ['BOX_LOAD'], current_step: 'BOX_LOAD', is_paused: true } },
     }
 
     it('offers Unload and Eject for the slot at the hub and nothing for the others', () => {
@@ -508,7 +516,7 @@ describe('the external spool with no Box', () => {
   it.each<[string, Parameters<typeof box>[0]]>([
     ['a print is running', { status: { print_stats: { state: 'printing' } } }],
     ['Klipper is not ready', { klippy: 'shutdown' }],
-    ['a flow is running', { status: { multi_color_controller: { task: { current_queue: ['EXT_UNLOAD'], current_step: 'EXT_UNLOAD', is_paused: false } } } }],
+    ['a flow is running', { status: { vo_box_motion: { task: { current_queue: ['EXT_UNLOAD'], current_step: 'EXT_UNLOAD', is_paused: false } } } }],
   ])('offers neither while %s', (_, options) => {
     expect(offered(noBox(true, options), QIDI_BOX_EXTERNAL_SLOT)).not.toContain('unload')
     expect(offered(noBox(false, options), QIDI_BOX_EXTERNAL_SLOT)).not.toContain('load')
@@ -520,7 +528,7 @@ describe('the external spool with no Box', () => {
   })
 
   it('reads nothing into a hub sensor reading, which needs a Box', () => {
-    const b = noBox(false, { status: { box_extras: { b_endstop_state: 0 }, multi_color_controller: { task: { current_queue: ['EXT_UNLOAD'], current_step: 'EXT_UNLOAD', is_paused: true } } } })
+    const b = noBox(false, { status: { box_extras: { b_endstop_state: 0 }, vo_box_motion: { task: { current_queue: ['EXT_UNLOAD'], current_step: 'EXT_UNLOAD', is_paused: true } } } })
     expect(b.strandedRecovery).toBe(false)
     expect(slotActions(b, slotByIndex(b, QIDI_BOX_EXTERNAL_SLOT)!).hint).toBeNull()
   })
@@ -568,7 +576,7 @@ describe('the external spool with no Box', () => {
     it.each<[string, Parameters<typeof box>[0]]>([
       ['a print is running', { status: { print_stats: { state: 'printing' } } }],
       ['a print is paused', { status: { print_stats: { state: 'paused' } } }],
-      ['a flow is running', { status: { multi_color_controller: { task: { current_queue: ['BOX_LOAD'], current_step: 'BOX_LOAD', is_paused: false } } } }],
+      ['a flow is running', { status: { vo_box_motion: { task: { current_queue: ['BOX_LOAD'], current_step: 'BOX_LOAD', is_paused: false } } } }],
     ])('doesn’t unload or load it while %s', (_, options) => {
       expect(offered(withBox(true, 1, options), QIDI_BOX_EXTERNAL_SLOT)).not.toContain('unload')
       expect(offered(withBox(false, 1, options), QIDI_BOX_EXTERNAL_SLOT)).not.toContain('load')
@@ -591,7 +599,7 @@ describe('the external spool with no Box', () => {
 
   it('waits, rather than failing, while the load’s grip or load step has no filament at the toolhead', () => {
     const at = (step: string, detected: boolean) =>
-      noBox(detected, { status: { multi_color_controller: { task: { current_queue: [step, 'EXT_WIPE'], current_step: step, is_paused: true } } } })
+      noBox(detected, { status: { vo_box_motion: { task: { current_queue: [step, 'EXT_WIPE'], current_step: step, is_paused: true } } } })
     expect(at('EXT_BITE', false).waitingForFilament).toBe(true)
     expect(at('EXT_LOAD', false).waitingForFilament).toBe(true)
     expect(at('EXT_BITE', true).waitingForFilament).toBe(false)
@@ -728,9 +736,8 @@ describe('slots a printing print doesn’t use', () => {
 
   it.each<[string, Status]>([
     ['Valve Oil moves the slot', printing({ moving: [SLOT_2A] })],
-    ['a QIDI Box task runs', printing({}, { multi_color_controller: { task: { current_queue: ['BOX_LOAD'], current_step: 'BOX_LOAD', is_paused: false } } })],
-    ['box_extras reports a tool change', printing({}, { box_extras: { b_endstop_state: 0, is_tool_change: 1 } })],
-    ['multi_color_controller reports a tool change', printing({}, { multi_color_controller: { box: { is_tool_change: true } } })],
+    ['a Box flow runs', printing({}, { vo_box_motion: { task: { current_queue: ['BOX_LOAD'], current_step: 'BOX_LOAD', is_paused: false } } })],
+    ['a tool change runs', printing({}, { vo_box_motion: { tool_change: true } })],
   ])('edits but doesn’t eject while %s', (_, status) => {
     expect(offered(at(status), SLOT_2A)).toEqual(['edit'])
   })
@@ -868,5 +875,63 @@ describe('blank spool tag questions', () => {
     expect(blankTagQuestion(printer({ klippy: 'startup' }), [], FREE)).toBeNull()
     expect(blankTagQuestion(printer({ conn: 'connecting' }), [], FREE)).toBeNull()
     expect(blankTagQuestion(printer({ blankTags: [BLANK_TAGS[0]] }), [], FREE)).toBeNull()
+  })
+})
+
+describe('Box motion', () => {
+  // vo_box_motion as a Max 4 and a Q2 publish it: the same settings, with their own defaults. Two settings here.
+  const status = (fastLength: number, settings: Record<string, unknown> = {}, slots: Record<string, Record<string, unknown>> = {}) => ({
+    fields: ['fast_length', 'fast_speed'],
+    limits: { fast_length: { min: 100, max: 2000, unit: 'mm' }, fast_speed: { min: 10, max: 150, unit: 'mm/s' } },
+    defaults: { fast_length: fastLength, fast_speed: 85 },
+    settings: { fast_length: null, fast_speed: null, ...settings },
+    effective: { fast_length: fastLength, fast_speed: 85 },
+    slots: Object.fromEntries(Object.entries(slots).map(([k, v]) => [k, { settings: { fast_length: null, fast_speed: null, ...v }, effective: {} }])),
+    problems: [],
+    task: { current_queue: [] },
+  })
+  const motion = (...args: Parameters<typeof status>) => boxMotion(status(...args))!
+
+  it('reads the same table on a Max 4 and a Q2, apart from the defaults', () => {
+    const max4 = motion(930, {}, { slot0: {}, slot5: {} })
+    const q2 = motion(660, {}, { slot0: {}, slot5: {} })
+    expect(max4.fields).toEqual(q2.fields)
+    expect(Object.keys(max4.slots)).toEqual(['0', '5'])
+    expect([motionBlank(max4, 'all', 'fast_length'), motionBlank(q2, 'all', 'fast_length')]).toEqual([930, 660])
+    expect(boxMotion({ task: {} })).toBeNull()
+  })
+
+  it('sets the changed values for all slots, and unsets a cleared one back to the default', () => {
+    const m = motion(930, { fast_length: 950 })
+    expect(boxMotionCommand(m, 'all', { fast_length: '950', fast_speed: '70' })).toBe('VO_BOX_MOTION FAST_SPEED=70')
+    expect(boxMotionCommand(m, 'all', { fast_length: '' })).toBe('VO_BOX_MOTION FAST_LENGTH=default')
+    expect(boxMotionCommand(m, 'all', {})).toBe('')
+  })
+
+  it('sets one slot’s own value, and unsets it back to the value for all slots', () => {
+    const m = motion(930, {}, { slot5: { fast_speed: 70 } })
+    expect(boxMotionCommand(m, 5, { fast_length: '900' })).toBe('VO_BOX_MOTION SLOT=5 FAST_LENGTH=900')
+    expect(boxMotionCommand(m, 5, { fast_speed: '' })).toBe('VO_BOX_MOTION SLOT=5 FAST_SPEED=global')
+    expect(motionOwn(m, 5)).toEqual(['fast_speed'])
+  })
+
+  it('sends nothing while a typed value is outside its limits or not whole', () => {
+    const m = motion(930)
+    expect(boxMotionCommand(m, 'all', { fast_speed: '151' })).toBeNull()
+    expect(boxMotionCommand(m, 'all', { fast_speed: '70.5' })).toBeNull()
+  })
+
+  it('unsets a saved value the flows can’t use when anything is applied', () => {
+    const m = motion(930, { fast_speed: 'abc' }, { slot3: { fast_length: 5000 } })
+    expect(boxMotionCommand(m, 'all', {})).toBe('VO_BOX_MOTION FAST_SPEED=default')
+    expect(boxMotionCommand(m, 3, {})).toBe('VO_BOX_MOTION SLOT=3 FAST_LENGTH=global')
+  })
+
+  it('resets every saved value, and offers no reset with nothing saved', () => {
+    const m = motion(930, { fast_length: 950 }, { slot0: {}, slot5: { fast_speed: 70 }, slot3: { fast_length: 900, fast_speed: 60 } })
+    expect(boxMotionResetCommand(m, 'all')).toBe('VO_BOX_MOTION FAST_LENGTH=default\nVO_BOX_MOTION SLOT=3 FAST_LENGTH=global FAST_SPEED=global\nVO_BOX_MOTION SLOT=5 FAST_SPEED=global')
+    expect(boxMotionResetCommand(m, 5)).toBe('VO_BOX_MOTION SLOT=5 FAST_SPEED=global')
+    expect(boxMotionResetCommand(m, 0)).toBeNull()
+    expect(boxMotionResetCommand(motion(930), 'all')).toBeNull()
   })
 })

@@ -157,7 +157,7 @@ fn filament_page_saves_what_vo_ui_saves() {
     // Save waits while the Box is busy.
     act(&mut v, &mut s, BoxAction::Edit(1));
     act(&mut v, &mut s, BoxAction::Type("PETG".into()));
-    s.printer.merge(&serde_json::json!({"box_extras": {"box_button_state": 1}}));
+    s.printer.merge(&serde_json::json!({"vo_box_motion": {"busy": true}}));
     assert!(act(&mut v, &mut s, BoxAction::Save).is_empty());
 }
 

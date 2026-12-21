@@ -6,7 +6,7 @@ import { printerNow, usePrinter, type PrinterState } from './printer'
 import { useTicking } from '../lib/browser'
 import { ensureFilamentLists, filamentLists } from './filament-library'
 import { QIDI_BOX_EXTERNAL_SLOT, qidiBoxSlotLabel, type QidiBoxSlot } from '../qidi/qidi-box'
-import { qidiBoxTask } from '../qidi/qidi-box-task'
+import { qidiBoxSlotMoving, qidiBoxTask } from '../qidi/qidi-box-task'
 import { blankTagQuestion, blankTagQuestions, deriveBox, heatLeft, TAG_FORMAT_KEY, tagFormat, type BlankTagQuestion, type BoxClimate, type BoxState, type Lists } from './box-model'
 import { useCheckedItem } from './database'
 import { record } from '../lib/json'
@@ -49,7 +49,7 @@ export function useBoxBusy() {
   return usePrinter((s) => {
     if (s.klippy !== 'ready') return false
     const st = s.status
-    return !!st.box_extras?.box_button_state || qidiBoxTask(st) != null
+    return qidiBoxSlotMoving(st) || qidiBoxTask(st) != null
   })
 }
 

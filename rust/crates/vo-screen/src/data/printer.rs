@@ -154,8 +154,11 @@ const SUBSCRIBE_FIELDS: &[(&str, &[&str])] = &[
     ("exclude_object", &["objects", "excluded_objects"]),
     // The print start's question about the external spool, without the start's saved parameters.
     (crate::screens::print_flow::spool_choice::MACRO, &["pending"]),
-    // The Box's slots' filament (flattened in `box`), its task, and its warnings, not the controller's settings.
-    ("multi_color_controller", &["box", "task", "extra", "operation", "box_warning_info"]),
+    // The Box's slots' filament (flattened in `box`) and its warnings, not the controller's settings.
+    ("multi_color_controller", &["box", "extra", "box_warning_info"]),
+    // The running or paused Box flow (its steps, slot, purge or wipe, and last error), a slot move outside a flow, and
+    // a tool change, not the motion settings.
+    (crate::data::box_model::MOTION, &["task", "busy", "tool_change"]),
     // The tag write under way, the slots read from a tag, and the blank spool tags to ask about, not each reader's
     // last poll.
     ("vo_box_rfid", &["job", "slot_tags", "blank_tags"]),
@@ -165,8 +168,6 @@ const SUBSCRIBE_FIELDS: &[(&str, &[&str])] = &[
     // Valve Oil's setup warnings: Calibration's input shaper warning, and the Box tab's Boxes left out of box.cfg.
     // They change only when a warning comes or goes.
     ("vo_printer_warnings", &["warnings"]),
-    // Whether a Box step's flow recovery is wiping the nozzle ("Purging").
-    ("vo_box_flow_recovery", &["wiping"]),
     // The slots a print uses and the slots being moved, not the slots waiting their turn.
     ("vo_box_spare_slots", &["print_slots", "moving"]),
     // Each Box slot's Spoolman spool, the slots whose new tag needs one, and the loaded slot.
@@ -175,9 +176,10 @@ const SUBSCRIBE_FIELDS: &[(&str, &[&str])] = &[
     ("bed_screws", &["is_active", "state", "current_screw", "accepted_screws"]),
 ];
 const BOX_EXTRAS: &str = "box_extras";
-/// `box_extras` without its `boxes` list, which is resent whole whenever a Box's humidity or temperature moves. The
-/// slots' filament comes from `multi_color_controller.box`; without that object `box_extras` is subscribed in full.
-const BOX_EXTRAS_FIELDS: &[&str] = &["box_button_state", "b_endstop_state", "is_tool_change"];
+/// `box_extras`' hub sensor without its `boxes` list, which is resent whole whenever a Box's humidity or temperature
+/// moves. The slots' filament comes from `multi_color_controller.box`; without that object `box_extras` is subscribed in
+/// full.
+const BOX_EXTRAS_FIELDS: &[&str] = &["b_endstop_state"];
 /// What a heater the screen draws reads, and all a Box heater is read for (its power isn't shown).
 const HEATER_FIELDS: &[&str] = &["temperature", "target"];
 /// Objects subscribed while the screen sleeps, whatever it shows: what wakes it (a pause, the probe Z offset notice,
@@ -309,14 +311,14 @@ impl Printer {
         fields.map(|(_, f)| json!(f))
     }
 
-    /// What of `name` a sleeping screen reads: [`ASLEEP`], the heaters' readings, and with `status` the Box's busy
-    /// button.
+    /// What of `name` a sleeping screen reads: [`ASLEEP`], the heaters' readings, and with `status` whether a Box slot
+    /// moves.
     fn asleep_fields(&self, name: &str, status: bool) -> Option<Value> {
         if is_heater(name) {
             return Some(json!(HEATER_FIELDS));
         }
-        if status && name == BOX_EXTRAS {
-            return Some(json!(["box_button_state"]));
+        if status && name == crate::data::box_model::MOTION {
+            return Some(json!(["busy"]));
         }
         ASLEEP.iter().find(|(o, _)| *o == name).map(|(_, f)| f.map_or(Value::Null, |f| json!(f)))
     }
@@ -686,7 +688,7 @@ mod tests {
         let mut p = Printer::default();
         p.set_objects(&json!({"objects": ["box_extras", "multi_color_controller"]}));
         let sub = p.subscription();
-        assert_eq!(sub["objects"]["box_extras"], json!(["box_button_state", "b_endstop_state", "is_tool_change"]));
+        assert_eq!(sub["objects"]["box_extras"], json!(["b_endstop_state"]));
         assert!(sub["objects"]["multi_color_controller"].as_array().is_some_and(|f| f.contains(&json!("box"))));
         p.set_objects(&json!({"objects": ["box_extras"]}));
         assert_eq!(p.subscription()["objects"]["box_extras"], Value::Null);
@@ -741,12 +743,11 @@ mod tests {
     fn box_controller_updates_keep_the_nested_keys_they_leave_out() {
         // The Max 4 sends `box` with only the changed keys once a second (box0_aht20_temp and the like).
         let mut p = max4();
-        p.merge(&json!({"multi_color_controller": {"box": {"b_endstop_state": 0, "last_load_slot": "slot4", "box0_aht20_temp": 25.7}, "task": {"flow_id": null, "is_paused": false}}}));
+        p.merge(&json!({"multi_color_controller": {"box": {"b_endstop_state": 0, "last_load_slot": "slot4", "box0_aht20_temp": 25.7}}}));
         p.merge(&json!({"multi_color_controller": {"box": {"box0_aht20_temp": 25.76}}}));
         let b = p.get("multi_color_controller", "box");
         assert_eq!(b["b_endstop_state"], json!(0));
         assert_eq!(b["box0_aht20_temp"], json!(25.76));
-        assert_eq!(p.get("multi_color_controller", "task")["is_paused"], json!(false));
         // A level further down, as `extra.filament_info`.
         p.merge(
             &json!({"multi_color_controller": {"extra": {"filament_info": {"filament_id": "QFA00", "min_temp": 190}}}}),
@@ -792,15 +793,15 @@ mod tests {
     }
 
     #[test]
-    fn purging_and_the_boxs_fields_are_subscribed() {
+    fn the_box_flow_and_the_boxs_fields_are_subscribed() {
         let mut p = max4();
         p.set_objects(
-            &json!({"objects": ["vo_box_flow_recovery", "multi_color_controller", "box_extras", "fan", "vo_box_rfid"]}),
+            &json!({"objects": ["vo_box_motion", "multi_color_controller", "box_extras", "fan", "vo_box_rfid"]}),
         );
         let sub = p.subscription();
-        assert_eq!(sub["objects"]["vo_box_flow_recovery"], json!(["wiping"]));
-        assert!(sub["objects"]["multi_color_controller"].as_array().unwrap().contains(&json!("box")));
-        assert_eq!(sub["objects"]["box_extras"], json!(["box_button_state", "b_endstop_state", "is_tool_change"]));
+        assert_eq!(sub["objects"]["vo_box_motion"], json!(["task", "busy", "tool_change"]));
+        assert_eq!(sub["objects"]["multi_color_controller"], json!(["box", "extra", "box_warning_info"]));
+        assert_eq!(sub["objects"]["box_extras"], json!(["b_endstop_state"]));
         assert_eq!(sub["objects"]["fan"], json!(["speed"]));
         assert_eq!(sub["objects"]["vo_box_rfid"], json!(["job", "slot_tags", "blank_tags"]));
         p.set_objects(&json!({"objects": ["vo_box_spare_slots"]}));
@@ -811,7 +812,8 @@ mod tests {
     fn a_sleeping_screen_subscribes_what_its_screensaver_shows() {
         let mut p = max4();
         let mut objects = p.objects.clone();
-        objects.extend(["print_stats", "box_extras", "multi_color_controller", "fan"].map(String::from));
+        objects
+            .extend(["print_stats", "box_extras", "multi_color_controller", "vo_box_motion", "fan"].map(String::from));
         p.set_objects(&json!({ "objects": objects }));
         let awake = p.subscription();
         p.asleep = Some(Asleep::Readings);
@@ -835,7 +837,8 @@ mod tests {
         );
         assert_eq!(readings["objects"]["extruder"], json!(["temperature", "target"]));
         p.asleep = Some(Asleep::Status);
-        assert_eq!(p.subscription()["objects"]["box_extras"], json!(["box_button_state"]));
+        assert_eq!(p.subscription()["objects"]["vo_box_motion"], json!(["busy"]));
+        assert!(p.subscription()["objects"].get("box_extras").is_none());
         p.asleep = Some(Asleep::Boxes);
         let boxes = p.subscription();
         assert!(boxes["objects"].get("multi_color_controller").is_some() && boxes["objects"].get("toolhead").is_none());

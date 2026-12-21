@@ -24,7 +24,7 @@
 //!   a file change on the drive.
 //! - QDC_200_001_010_001, QDC_300_001_010_001, and QDC_300_001_010_002: added while print_stats_manager's sub_status is
 //!   ext_filament_exhausted, box_filament_exhausted, or auto_reloading_failed, removed otherwise.
-//! - QDC_200_001_005_001, 002, and 003: added while the Box task (multi_color_controller.task) is paused on EXT_BITE,
+//! - QDC_200_001_005_001, 002, and 003: added while the Box task (vo_box_motion.task) is paused on EXT_BITE,
 //!   EXT_WIPE, or EXT_CUT, removed otherwise.
 //! - QDC_300_002_005_001 to 012 and QDC_300_005_005_002: added while multi_color_controller.box_warning_info holds the
 //!   warning's exact text, removed while it doesn't.
@@ -74,6 +74,8 @@ const SUB_STATUS_CODES: [(&str, &str); 3] = [
     ("box_filament_exhausted", "QDC_300_001_010_001"),
     ("auto_reloading_failed", "QDC_300_001_010_002"),
 ];
+/// Valve Oil's Box flow engine, whose `task` is the running or paused flow.
+const MOTION: &str = "vo_box_motion";
 const BOX_TASK_CODES: [(&str, &str); 3] = [
     ("EXT_BITE", "QDC_200_001_005_001"),
     ("EXT_WIPE", "QDC_200_001_005_002"),
@@ -89,7 +91,8 @@ const KLIPPY_POLL_SECONDS: f64 = 5.0;
 pub const OBJECTS: &[(&str, &[&str])] = &[
     ("webhooks", &["state", "state_message"]),
     ("print_stats_manager", &["sub_status"]),
-    ("multi_color_controller", &["task", "box_warning_info"]),
+    (MOTION, &["task"]),
+    ("multi_color_controller", &["box_warning_info"]),
 ];
 pub const BOARD_OBJECTS: &[(&str, &[&str])] = &[("mcu", &["mcu_version"]), ("mcu THR", &["mcu_version"])];
 
@@ -388,9 +391,7 @@ impl Errors {
         self.set(agent, BOARD_FIRMWARE, outdated, "");
     }
 
-    /// `task` is the Box task as now known, when this update changed it: QIDI's Klipper sends only the task's fields
-    /// that changed, so a pause can arrive without `current_step`.
-    fn rules(&mut self, agent: &Agent, changes: &Map<String, Value>, task: Option<&Value>) {
+    fn rules(&mut self, agent: &Agent, changes: &Map<String, Value>) {
         if let Some(Value::Object(webhooks)) = changes.get("webhooks") {
             if webhooks.contains_key("state") || webhooks.contains_key("state_message") {
                 self.klippy(agent, webhooks);
@@ -405,16 +406,12 @@ impl Errors {
                 self.set(agent, code, sub_status.as_str() == Some(status), "");
             }
         }
+        for (code, listed) in box_task_codes(changes) {
+            self.set(agent, code, listed, "");
+        }
         let Some(Value::Object(controller)) = changes.get("multi_color_controller") else {
             return;
         };
-        if let Some(Value::Object(task)) = task {
-            let paused = task.get("is_paused") == Some(&Value::Bool(true));
-            for (step, code) in BOX_TASK_CODES {
-                let listed = paused && task.get("current_step").and_then(Value::as_str) == Some(step);
-                self.set(agent, code, listed, "");
-            }
-        }
         if let Some(Value::Array(warnings)) = controller.get("box_warning_info") {
             let texts: Vec<&str> = warnings.iter().filter_map(Value::as_str).collect();
             let codes = std::mem::take(&mut self.box_warnings);
@@ -426,14 +423,21 @@ impl Errors {
     }
 }
 
+/// Each Box task code and whether it's listed, when this update changed `vo_box_motion.task`, which Klipper sends whole.
+fn box_task_codes(changes: &Map<String, Value>) -> Vec<(&'static str, bool)> {
+    let Some(Value::Object(task)) = changes.get(MOTION).and_then(|motion| motion.get("task")) else {
+        return Vec::new();
+    };
+    let paused = task.get("is_paused") == Some(&Value::Bool(true));
+    let step = task.get("current_step").and_then(Value::as_str);
+    BOX_TASK_CODES
+        .iter()
+        .map(|(s, code)| (*code, paused && step == Some(*s)))
+        .collect()
+}
+
 pub fn status_update(agent: &Arc<Agent>, inner: &mut Inner, changes: &Map<String, Value>) {
-    let task = changes
-        .get("multi_color_controller")
-        .and_then(|controller| controller.get("task"))
-        .and(inner.status.get("multi_color_controller"))
-        .and_then(|controller| controller.get("task"))
-        .cloned();
-    inner.errors.rules(agent, changes, task.as_ref());
+    inner.errors.rules(agent, changes);
     inner.errors.boards(agent, changes);
 }
 
@@ -574,6 +578,26 @@ mod tests {
         assert_eq!(int(Some(&json!(true))), 1);
         assert_eq!(int(Some(&Value::Null)), 0);
         assert_eq!(int(None), 0);
+    }
+
+    #[test]
+    fn the_box_task_codes_follow_vo_box_motions_paused_step() {
+        let codes = |changes: Value| box_task_codes(changes.as_object().unwrap());
+        let task = |step: Value, paused: bool| json!({MOTION: {"task": {"current_step": step, "is_paused": paused}}});
+        assert_eq!(
+            codes(task(json!("EXT_WIPE"), true)),
+            [
+                ("QDC_200_001_005_001", false),
+                ("QDC_200_001_005_002", true),
+                ("QDC_200_001_005_003", false)
+            ]
+        );
+        assert!(codes(task(json!("EXT_BITE"), false)).iter().all(|(_, listed)| !listed));
+        assert!(codes(task(Value::Null, false)).iter().all(|(_, listed)| !listed));
+        // Only an update that changed the task decides; QIDI's controller's task is no longer read.
+        assert!(codes(json!({MOTION: {"busy": true}})).is_empty());
+        let qidi = json!({"multi_color_controller": {"task": {"current_step": "EXT_BITE", "is_paused": true}}});
+        assert!(codes(qidi).is_empty());
     }
 
     #[test]

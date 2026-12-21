@@ -187,7 +187,7 @@ const extraMatchers: ((name: string) => boolean)[] = []
 const FIELDS: Record<string, string[]> = { configfile: ['save_config_pending', 'save_config_pending_items', 'warnings'] }
 // box_extras' boxes list is resent whole whenever a Box's humidity or temperature moves. multi_color_controller.box
 // carries the same values and sends only the keys that change, so with it box_extras gives only what isn't there.
-const BOX_EXTRAS_FIELDS = ['box_button_state', 'b_endstop_state']
+const BOX_EXTRAS_FIELDS = ['b_endstop_state']
 let partial = new Set<string>()
 
 /** Whether this page subscribes to only some of an object's fields, so its status here lacks the others. */
@@ -654,8 +654,8 @@ export const HIDDEN_SUBSCRIPTION: Record<string, string[] | null> = {
   vo_box_runout_continue: null,
   vo_box_rfid: ['blank_tags'],
   [START_SPOOL_CHOICE_OBJECT]: null,
-  multi_color_controller: ['task', 'box_warning_info', 'box'],
-  box_extras: ['box_button_state'],
+  vo_box_motion: ['task', 'busy'],
+  multi_color_controller: ['box_warning_info', 'box'],
 }
 // The full subscription of the current Klipper session, as initKlippy built it.
 let fullSubscription: Record<string, string[] | null> = {}

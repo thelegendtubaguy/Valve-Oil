@@ -1,6 +1,6 @@
 // QIDI Box extras beyond the core fake's Box: Valve Oil's spool turning while a Box heats (vo_box_spool_roll), spool
-// tags the Box read (info_from_rfid), the active tool (extrude_state), per-slot load and unload motion
-// (VO_BOX_MOTION SLOT=), the slots a print uses and ejecting another slot's filament while it prints
+// tags the Box read (info_from_rfid), the active tool (extrude_state), load and unload motion for all slots and each
+// slot (vo_box_motion, VO_BOX_MOTION), the slots a print uses and ejecting another slot's filament while it prints
 // (vo_box_spare_slots, VO_BOX_SLOT_EJECT), and more filaments for the core's list, which filaments.mjs serves as Valve
 // Oil's filament library.
 
@@ -44,6 +44,63 @@ const EXTRA_FILAMENTS = {
   'Generic ABS': entry('QFC90', 'Generic', 'ABS', [240, 280], 65),
   'Generic PVA': entry('QFS90', 'Generic', 'PVA', [200, 230], 0, { filament_is_support: '1' }),
 }
+// vo_box_motion's settings, the same on every printer, with their limits. Feed values are made up.
+const MOTION_LIMITS = {
+  hub_speed: [10, 150, 'mm/s'],
+  hub_accel: [20, 400, 'mm/s²'],
+  fast_length: [100, 2000, 'mm'],
+  fast_speed: [10, 150, 'mm/s'],
+  approach_speed: [2, 40, 'mm/s'],
+  load_accel: [20, 400, 'mm/s²'],
+  unload_extruder_length: [20, 300, 'mm'],
+  unload_speed: [10, 150, 'mm/s'],
+  unload_accel: [20, 400, 'mm/s²'],
+  park_length: [260, 1000, 'mm'],
+  park_speed: [10, 150, 'mm/s'],
+  park_accel: [20, 400, 'mm/s²'],
+  feed_speed: [5, 100, 'mm/s'],
+  feed_length: [10, 200, 'mm'],
+}
+// Each printer's defaults (--box-motion max4|q2) differ only in the fast push, its path length. The Max 4 has its
+// release values saved for all slots; the Q2 has none.
+const QIDI_MOTION = { hub_speed: 85, hub_accel: 100, fast_speed: 85, approach_speed: 10, load_accel: 100, unload_extruder_length: 120, unload_speed: 85, unload_accel: 100, park_length: 260, park_speed: 80, park_accel: 50, feed_speed: 30, feed_length: 60 }
+const MOTION_PRINTERS = {
+  max4: { defaults: { ...QIDI_MOTION, fast_length: 930 }, settings: { fast_length: 950, approach_speed: 25, unload_extruder_length: 55 } },
+  q2: { defaults: { ...QIDI_MOTION, fast_length: 660 }, settings: {} },
+}
+const motionValid = (k, v) => Number.isInteger(v) && v >= MOTION_LIMITS[k][0] && v <= MOTION_LIMITS[k][1]
+const motionWhy = (k, v) => (typeof v === 'number' && Number.isInteger(v) ? `${v} is outside ${MOTION_LIMITS[k][0]}–${MOTION_LIMITS[k][1]} ${MOTION_LIMITS[k][2]}` : `${JSON.stringify(v)} is not a whole number`)
+
+// vo_box_motion's effective values and problems, from the saved settings for all slots and each slot's own.
+function motionStatus(defaults, settings, own) {
+  const fields = Object.keys(MOTION_LIMITS)
+  const problems = []
+  const pick = (k, v, fallback, where) => {
+    if (v == null) return fallback
+    if (motionValid(k, v)) return v
+    problems.push(`${k.toUpperCase()}${where}: ${motionWhy(k, v)}; using ${fallback}`)
+    return fallback
+  }
+  const all = Object.fromEntries(fields.map((k) => [k, settings[k] ?? null]))
+  const effective = Object.fromEntries(fields.map((k) => [k, pick(k, all[k], defaults[k], '')]))
+  const slots = Object.fromEntries(
+    Object.entries(own).map(([slot, values]) => {
+      const n = slot.replace('slot', '')
+      const mine = Object.fromEntries(fields.map((k) => [k, values[k] ?? null]))
+      return [slot, { settings: mine, effective: Object.fromEntries(fields.map((k) => [k, pick(k, mine[k], effective[k], ` (slot ${n})`)])) }]
+    }),
+  )
+  return {
+    fields,
+    limits: Object.fromEntries(fields.map((k) => [k, { min: MOTION_LIMITS[k][0], max: MOTION_LIMITS[k][1], unit: MOTION_LIMITS[k][2] }])),
+    defaults,
+    settings: all,
+    effective,
+    slots,
+    problems,
+  }
+}
+
 export function install(fake) {
   const { set, state, pushConsole, rpcError } = fake
   const st = () => state.status
@@ -74,70 +131,50 @@ export function install(fake) {
       const info = s.box_extras?.boxes?.[b]?.filament_info?.[i]
       if (info) info.info_from_rfid = 1
     }
-    const m = s.vo_box_feed_motion
-    if (m) {
-      m.vendor_keys = []
-      m.slots = Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`slot${i}`, { overrides: i === 5 ? { fast_speed_1: 120, approach_speed: 20 } : {} }]))
-      m.slots.slot3.overrides = { unload_accel: 'abc' }
-      refreshMotion(m)
-    }
+    // Eight slots, two Boxes. 2B has its own fast and approach speeds, and 1D a saved unload accel flows can't use.
+    const printer = MOTION_PRINTERS[fake.args['box-motion'] ?? 'max4'] ?? MOTION_PRINTERS.max4
+    const own = Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`slot${i}`, {}]))
+    own.slot5 = { fast_speed: 70, approach_speed: 20 }
+    own.slot3 = { unload_accel: 'abc' }
+    Object.assign(s.vo_box_motion, motionStatus(printer.defaults, printer.settings, own))
   })
 
-  // Each slot's effective motion, from its overrides, the global settings, and QIDI's values.
-  function refreshMotion(m) {
-    const eff = (o, k) => {
-      const ok = (x) => typeof x === 'number'
-      return ok(o[k]) ? o[k] : ok(m.settings[k]) ? m.settings[k] : m.vendor[k]
-    }
-    for (const [key, slot] of Object.entries(m.slots)) {
-      const o = slot.overrides ?? {}
-      const bad = Object.entries(o).find(([, x]) => typeof x !== 'number')
-      slot.load = { state: 'custom', error: null, fast_length: eff(o, 'fast_length'), fast_speed_1: eff(o, 'fast_speed_1'), fast_speed_2: eff(o, 'fast_speed_2'), approach_speed: eff(o, 'approach_speed'), approach_length: 240, accel: eff(o, 'load_accel') }
-      slot.unload = { state: bad ? 'error' : 'custom', error: bad ? `${bad[0]} override ${JSON.stringify(bad[1])} is not a whole number` : null, speed_1: eff(o, 'unload_speed_1'), speed_2: eff(o, 'unload_speed_2'), accel: eff(o, 'unload_accel'), length_1: 350, length_2: 1150 }
-      m.slots[key] = slot
-    }
-  }
-
-  function checkMotion(p, perSlot) {
-    const m = st().vo_box_feed_motion
-    for (const [K, raw] of Object.entries(p)) {
-      if (K === 'SLOT' || K === 'RESET') continue
-      const k = K.toLowerCase()
-      const lim = m.limits[k]
-      if (!lim) throw rpcError(`Unknown Box motion setting ${K}`)
-      if (perSlot && m.global_only.includes(k)) throw rpcError(`${K} applies to every slot; set it without SLOT`)
-      if (raw === 'vendor' || raw === 'global' || raw === 'default') continue
-      const n = Number(raw)
-      if (!/^\d+$/.test(raw) || n < lim.min || n > lim.max) throw rpcError(`${K} must be a whole number from ${lim.min} to ${lim.max} ${lim.unit ?? ''}`.trim())
-    }
-  }
-
-  // Lines handled here, before the core: per-slot motion, and checking motion values the core takes as given.
-  async function handle(line) {
+  // VO_BOX_MOTION [SLOT=<n>] <KEY>=<value>: a number within the setting's limits, `default` for all slots, or
+  // `global` for one slot. Nothing is saved unless every value is good.
+  function handle(line) {
     const [cmd, ...rest] = line.trim().split(/\s+/)
     const C = (cmd ?? '').toUpperCase()
-    const p = Object.fromEntries(rest.filter((r) => r.includes('=')).map((r) => r.split('=')).map(([k, ...v]) => [k.toUpperCase(), v.join('=').replace(/^"|"$/g, '')]))
     if (C !== 'VO_BOX_MOTION') return false
-    const m = st().vo_box_feed_motion
-    if (st().print_stats.state === 'printing' || st().print_stats.state === 'paused') throw rpcError('Box motion settings can be changed while the printer is not printing')
-    if (p.SLOT == null) {
-      checkMotion(p, false)
-      return false
-    }
-    const key = `slot${p.SLOT}`
-    if (!m.slots[key]) throw rpcError(`Slot ${p.SLOT} has no motion settings`)
-    checkMotion(p, true)
-    const overrides = p.RESET ? {} : { ...m.slots[key].overrides }
+    const p = Object.fromEntries(rest.filter((r) => r.includes('=')).map((r) => r.split('=')).map(([k, ...v]) => [k.toUpperCase(), v.join('=').replace(/^"|"$/g, '')]))
+    const m = st().vo_box_motion
+    if (['printing', 'paused'].includes(st().print_stats.state)) throw rpcError('Box motion settings can be changed while the printer is not printing')
+    const slot = p.SLOT != null ? `slot${p.SLOT}` : null
+    if (slot && !m.slots[slot]) throw rpcError(`Unknown Box slot '${p.SLOT}'`)
+    const clear = slot ? 'global' : 'default'
+    const changes = {}
     for (const [K, raw] of Object.entries(p)) {
-      if (K === 'SLOT' || K === 'RESET') continue
-      if (raw === 'global' || raw === 'default') delete overrides[K.toLowerCase()]
-      else overrides[K.toLowerCase()] = Number(raw)
+      if (K === 'SLOT') continue
+      const k = K.toLowerCase()
+      const lim = MOTION_LIMITS[k]
+      if (!lim) throw rpcError(`Unknown Box motion setting ${K}`)
+      if (raw.toLowerCase() === clear) {
+        changes[k] = null
+        continue
+      }
+      const n = Number(raw)
+      if (!/^\d+$/.test(raw) || n < lim[0] || n > lim[1]) throw rpcError(`${K} must be a whole number from ${lim[0]} to ${lim[1]} ${lim[2]}, or ${clear}`)
+      changes[k] = n
     }
-    const slots = { ...m.slots, [key]: { ...m.slots[key], overrides } }
-    const next = { ...m, slots }
-    refreshMotion(next)
-    set('vo_box_feed_motion', { slots: next.slots })
-    pushConsole(`// Box motion for slot ${p.SLOT} saved.`)
+    if (!Object.keys(changes).length) {
+      pushConsole(`// Box motion: ${m.fields.map((k) => `${k.toUpperCase()}=${m.effective[k]}`).join(' ')}`)
+      return true
+    }
+    const own = Object.fromEntries(Object.entries(m.slots).map(([key, v]) => [key, v.settings]))
+    const settings = slot ? m.settings : { ...m.settings, ...changes }
+    if (slot) own[slot] = { ...own[slot], ...changes }
+    const next = motionStatus(m.defaults, settings, own)
+    set('vo_box_motion', { settings: next.settings, effective: next.effective, slots: next.slots, problems: next.problems })
+    pushConsole(slot ? `// Box motion for slot ${p.SLOT} saved.` : '// Box motion saved for all slots.')
     return true
   }
   // VO_BOX_SLOT_EJECT SLOT=<n>: backs a slot the print doesn't use out of its inlet in 3 seconds, while printing.
@@ -149,9 +186,11 @@ export function install(fake) {
     if (spare.print_slots?.includes(slot)) throw rpcError(`Slot ${slot} is in the print`)
     if (st()[`box_stepper slot${slot}`]?.runout_button !== 0) throw rpcError(`Slot ${slot} has no filament`)
     set('vo_box_spare_slots', { moving: [...spare.moving, slot] })
+    set('vo_box_motion', { busy: true })
     setTimeout(() => {
       set(`box_stepper slot${slot}`, { runout_button: 1 })
       set('vo_box_spare_slots', { moving: st().vo_box_spare_slots.moving.filter((m) => m !== slot) })
+      if (!st().vo_box_spare_slots.moving.length) set('vo_box_motion', { busy: false })
       pushConsole(`// Ejected slot ${slot}.`)
     }, 3000)
     return true
@@ -163,7 +202,7 @@ export function install(fake) {
   })
 
   // Keep derived status in step with what the core changes: while a Box heater has a target, each of its empty slots
-  // turns its spool in turn; slot motion follows the global settings.
+  // turns its spool in turn.
   let tick = 0
   setInterval(() => {
     const s = st()
@@ -184,12 +223,5 @@ export function install(fake) {
     const spare = s.vo_box_spare_slots
     const printSlots = fake.printing() ? [1, 5] : null
     if (spare && JSON.stringify(spare.print_slots) !== JSON.stringify(printSlots)) set('vo_box_spare_slots', { print_slots: printSlots })
-    const m = s.vo_box_feed_motion
-    if (m?.slots) {
-      const before = JSON.stringify(m.slots)
-      const copy = { ...m, slots: JSON.parse(before) }
-      refreshMotion(copy)
-      if (JSON.stringify(copy.slots) !== before) set('vo_box_feed_motion', { slots: copy.slots })
-    }
   }, 1000)
 }

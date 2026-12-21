@@ -372,7 +372,7 @@ pub fn pause_reason(s: &State) -> Option<PauseReason> {
         ),
         "box_step" => {
             let step = box_model::failed_step_text(&s.printer, step, s.language());
-            let error = box_model::last_error_text(&s.console);
+            let error = box_model::error_text(&s.printer, &s.console);
             let body = match s.language() {
                 crate::data::i18n::Language::Hungarian => format!("{step}. Javítsd a Box kártyán, majd folytasd."),
                 crate::data::i18n::Language::English => format!("{step}. Fix it on the Box card, then resume."),

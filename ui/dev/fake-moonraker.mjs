@@ -5,6 +5,7 @@
 //                               [--updates none|release-off|firmware-printing|boards|running|failed|interrupted|refused|
 //                                          firmware-failed|firmware-rescue|closed-loop|thr-waiting|reinstall|dev|absent|
 //                                          uninstall-fails]
+//                               [--box-motion max4|q2]
 //
 // Serves the Moonraker websocket and file endpoints the UI uses, plus ui/dist at /valve-oil/ (same origin, like the
 // printer's nginx). Run `npm run build` first to use /valve-oil/, or point `npm run dev` at it with
@@ -170,38 +171,11 @@ function baseStatus() {
     box485: { box_count: 0, boxes: [] },
     multi_color_controller: {
       box: { b_endstop_state: 0, last_load_slot: 'slot1' },
-      task: { flow_id: 3, current_queue: [], current_step: '', is_paused: false },
-      operation: { active_slot: 'slot1' },
       extra: { filament_info: { ...fi(0, 'QIDI PLA Basic', 'F5D90A'), index: 16 } },
       box_warning_info: [],
     },
-    vo_box_feed_motion: {
-      active: true,
-      status: '',
-      firmware: '01.01.07.01',
-      layout: 'staged',
-      fields: ['hub_speed', 'fast_length', 'fast_speed_1', 'fast_speed_2', 'approach_speed', 'load_accel', 'unload_extruder_length', 'unload_speed_1', 'unload_speed_2', 'unload_accel', 'park_length', 'park_speed', 'park_accel'],
-      global_only: ['hub_speed', 'unload_extruder_length', 'park_length', 'park_speed', 'park_accel'],
-      limits: {
-        hub_speed: { min: 10, max: 150, unit: 'mm/s' },
-        park_length: { min: 260, max: 1000, unit: 'mm' },
-        park_speed: { min: 10, max: 150, unit: 'mm/s' },
-        park_accel: { min: 20, max: 400, unit: 'mm/s²' },
-        fast_length: { min: 100, max: 2000, unit: 'mm' },
-        fast_speed_1: { min: 10, max: 150, unit: 'mm/s' },
-        fast_speed_2: { min: 10, max: 150, unit: 'mm/s' },
-        approach_speed: { min: 2, max: 40, unit: 'mm/s' },
-        load_accel: { min: 20, max: 400, unit: 'mm/s²' },
-        unload_speed_1: { min: 10, max: 150, unit: 'mm/s' },
-        unload_speed_2: { min: 10, max: 150, unit: 'mm/s' },
-        unload_accel: { min: 20, max: 400, unit: 'mm/s²' },
-        unload_extruder_length: { min: 20, max: 300, unit: 'mm' },
-      },
-      vendor: { hub_speed: 85, fast_length: 930, fast_speed_1: 85, fast_speed_2: 65, approach_speed: 10, load_accel: 100, unload_speed_1: 65, unload_speed_2: 85, unload_accel: 100, unload_extruder_length: 120, park_length: 260, park_speed: 80, park_accel: 50 },
-      settings: { hub_speed: null, fast_length: 950, fast_speed_1: 85, fast_speed_2: 65, approach_speed: 15, load_accel: null, unload_speed_1: 65, unload_speed_2: 85, unload_accel: null, unload_extruder_length: 55, park_length: null, park_speed: null, park_accel: null },
-      problems: [],
-      slots: {},
-    },
+    // Valve Oil's Box flows, its slot moves outside a flow, and tool changes; dev/fake/box.mjs adds the motion settings.
+    vo_box_motion: { task: idleTask(), busy: false, tool_change: false },
     vo_printer_warnings: { warnings: [] },
     vo_pause_timeout: { resuming: false },
     vo_klipper_health: { timers: 61, removed_timers: 0, main_thread_load: 0.22, timer_delay: 0.001 },
@@ -261,15 +235,12 @@ function applyScenario(name) {
     st.display_status.progress = 1
   } else if (name === 'box-busy') {
     vars().slot_sync = 'slot-1'
-    st.multi_color_controller.task = { flow_id: 4, current_queue: ['BOX_HEAT', 'BOX_CUT', 'BOX_UNLOAD', 'BOX_LOAD', 'BOX_WIPE'], current_step: 'BOX_HEAT', is_paused: false }
-    st.multi_color_controller.operation.active_slot = 'slot5'
+    st.vo_box_motion.task = { ...idleTask(), flow_id: 4, current_queue: ['BOX_HEAT', 'BOX_CUT', 'BOX_UNLOAD', 'BOX_LOAD', 'BOX_WIPE'], current_step: 'BOX_HEAT', active_slot: 5, unloading_slot: 1 }
     Object.assign(st.extruder, { temperature: 180, target: 230 })
     state.flow = { steps: ['BOX_HEAT', 'BOX_CUT', 'BOX_UNLOAD', 'BOX_LOAD', 'BOX_WIPE'], i: 0, t: 0, slot: 5 }
   } else if (name === 'box-failed') {
     vars().slot_sync = 'slot-1'
-    st.multi_color_controller.task = { flow_id: 5, current_queue: ['BOX_UNLOAD', 'BOX_LOAD', 'BOX_WIPE'], current_step: 'BOX_UNLOAD', is_paused: true }
-    st.multi_color_controller.operation.active_slot = 'slot5'
-    st.multi_color_controller.box_warning_info = []
+    st.vo_box_motion.task = { ...idleTask(), flow_id: 5, current_queue: ['BOX_UNLOAD', 'BOX_LOAD', 'BOX_WIPE'], current_step: 'BOX_UNLOAD', is_paused: true, active_slot: 5, unloading_slot: 1, error: { code: 'QDE_004_008', message: 'Extruder unloading failure.' } }
     pushConsole('!! Code:QDE_004_008; Message:Extruder unloading failure.')
     pushConsole('// Step BOX_UNLOAD failed. Pausing flow.')
   } else if (name === 'stranded') {
@@ -432,27 +403,18 @@ async function gcode(script) {
     else if (C === 'UNLOAD_FILAMENT_CONTROL') startFlow(Number(p.SLOT), Number(p.SLOT) === EXTERNAL ? ['EXT_HEAT', 'EXT_CUT', 'EXT_UNLOAD'] : ['BOX_CUT', 'BOX_UNLOAD'], 'unload')
     else if (C === 'EJECT_FILAMENT_CONTROL') startFlow(Number(p.SLOT), ['BOX_CUT', 'BOX_UNLOAD', 'BOX_EJECT'], 'unload')
     else if (C === 'FLOW_RETRY') {
-      const t = state.status.multi_color_controller.task
-      set('multi_color_controller', { task: { ...t, is_paused: false } })
-      state.flow = { steps: t.current_queue, i: Math.max(0, t.current_queue.indexOf(t.current_step)), t: 0, slot: Number(String(state.status.multi_color_controller.operation.active_slot).replace('slot', '')) }
+      const t = task()
+      setTask({ is_paused: false })
+      state.flow = { steps: t.current_queue, i: Math.max(0, t.current_queue.indexOf(t.current_step)), t: 0, slot: t.active_slot }
     } else if (C === 'FLOW_STOP') {
       state.flow = null
-      set('multi_color_controller', { task: { current_queue: [], current_step: '', is_paused: false } })
+      setTask(idleTask(task().error))
     } else if (C === 'READ_RFID') {
       set(`box_stepper slot${p.SLOT}`, { rfid_state: 1 })
       setTimeout(() => set(`box_stepper slot${p.SLOT}`, { rfid_state: 0 }), 3000)
     } else if (C === 'VO_BOX_RFID_TEST') await rfidJob(p, false)
     else if (C === 'VO_BOX_RFID_WRITE') await rfidJob(p, true)
-    else if (C === 'VO_BOX_MOTION') {
-      const m = state.status.vo_box_feed_motion
-      if (p.RESET) set('vo_box_feed_motion', { settings: Object.fromEntries(Object.keys(m.settings).map((k) => [k, null])) })
-      else {
-        const s = { ...m.settings }
-        for (const [k, v] of Object.entries(p)) s[k.toLowerCase()] = v === 'vendor' || v === 'default' ? null : Number(v)
-        set('vo_box_feed_motion', { settings: s })
-      }
-      pushConsole('// Box motion settings saved.')
-    } else if (C === 'VO_CUT_FILAMENT') {
+    else if (C === 'VO_CUT_FILAMENT') {
       await new Promise((r) => setTimeout(r, 2000))
       pushConsole('// Filament cut.')
     } else if (C === 'VO_BOX_SLOT_JOG') pushConsole(`// Moved slot ${p.SLOT} ${p.DISTANCE} mm.`)
@@ -627,11 +589,21 @@ function refreshBoxInfo() {
 // QIDI's external spool, slot 16, which its controller loads and unloads with or without a Box.
 const EXTERNAL = 16
 
+// vo_box_motion.task with no flow running or paused. The last error stays until the next flow starts.
+function idleTask(error = null) {
+  return { flow_id: null, current_queue: [], current_step: null, is_paused: false, active_slot: null, unloading_slot: null, wipe_started: false, error }
+}
+const task = () => state.status.vo_box_motion.task
+const setTask = (fields) => set('vo_box_motion', { task: { ...task(), ...fields } })
+
 function startFlow(slot, steps, kind = 'load') {
   if (state.flow || state.status.print_stats.state === 'printing') throw rpcError('Box is busy')
   state.flow = { steps, i: 0, t: 0, slot, kind, waited: 0 }
+  // A load first unloads the Box slot loaded before it.
+  const loaded = Number(/^slot(\d+)$/.exec(String(vars().last_load_slot))?.[1] ?? EXTERNAL)
+  const unloading = !steps.includes('BOX_UNLOAD') ? null : kind === 'load' ? (loaded !== EXTERNAL ? loaded : slot) : slot
   if (slot !== EXTERNAL) set('save_variables', { variables: { ...vars(), slot_sync: 'slot-1' } })
-  set('multi_color_controller', { task: { flow_id: Date.now() % 1000, current_queue: steps, current_step: steps[0], is_paused: false }, operation: { active_slot: `slot${slot}` } })
+  set('vo_box_motion', { task: { ...idleTask(), flow_id: Date.now() % 1000, current_queue: steps, current_step: steps[0], active_slot: slot, unloading_slot: unloading } })
   if (steps[0] === 'BOX_HEAT' || steps[0] === 'EXT_HEAT') set('extruder', { target: 230 })
 }
 
@@ -802,16 +774,18 @@ setInterval(() => {
   const sensor = 'filament_switch_sensor filament_switch_sensor'
   // The external load's grip step fails and retries by itself until filament reaches the toolhead, here pushed in
   // after 8 seconds.
-  if (f && st.multi_color_controller.task.current_step === 'EXT_BITE' && !st[sensor].filament_detected) {
+  if (f && task().current_step === 'EXT_BITE' && !st[sensor].filament_detected) {
     if (++f.waited >= 8) set(sensor, { filament_detected: true })
     else if (f.waited % 4 === 1) {
       pushConsole('// No filament detected. Please insert filament and try again.')
-      const pause = (is_paused) => set('multi_color_controller', { task: { ...state.status.multi_color_controller.task, is_paused } })
+      const pause = (is_paused) => setTask({ is_paused })
       pause(true)
       setTimeout(() => state.flow === f && pause(false), 1500)
     }
-  } else if (f && !st.multi_color_controller.task.is_paused) {
+  } else if (f && !task().is_paused) {
     f.t++
+    // A wipe step purges at the chute, then wipes.
+    if (f.t === 2 && /_WIPE$/.test(f.steps[f.i])) setTask({ wipe_started: true })
     if (f.t >= 3) {
       f.t = 0
       f.i++
@@ -820,18 +794,19 @@ setInterval(() => {
         const loadedNow = f.kind === 'load'
         if (f.slot === EXTERNAL) {
           set('save_variables', { variables: { ...vars(), last_load_slot: 'slot16' } })
-          set('multi_color_controller', { task: { current_queue: [], current_step: '', is_paused: false } })
+          setTask(idleTask())
           set(sensor, { filament_detected: loadedNow })
           set('extruder', { target: 0 })
           pushConsole(loadedNow ? '// cleaning complete' : '// Unload finish')
           return
         }
         set('save_variables', { variables: { ...vars(), slot_sync: loadedNow ? `slot${f.slot}` : 'slot-1', last_load_slot: `slot${f.slot}`, vo_box_hub_slot: `slot${f.slot}` } })
-        set('multi_color_controller', { task: { current_queue: [], current_step: '', is_paused: false }, box: { last_load_slot: `slot${f.slot}`, b_endstop_state: loadedNow ? 0 : 1 } })
+        setTask(idleTask())
+        set('multi_color_controller', { box: { ...st.multi_color_controller.box, last_load_slot: `slot${f.slot}`, b_endstop_state: loadedNow ? 0 : 1 } })
         set('filament_switch_sensor filament_switch_sensor', { filament_detected: loadedNow })
         set('extruder', { target: 0 })
         pushConsole(`// ${loadedNow ? 'Loaded' : 'Unloaded'} slot${f.slot}`)
-      } else set('multi_color_controller', { task: { ...st.multi_color_controller.task, current_step: f.steps[f.i] } })
+      } else setTask({ current_step: f.steps[f.i] })
     }
   }
 }, 1000)

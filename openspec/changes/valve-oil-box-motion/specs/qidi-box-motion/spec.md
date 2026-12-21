@@ -1,0 +1,472 @@
+## Purpose
+
+Valve Oil's own QIDI Box filament motion and flows: the run to the hub after insertion, load, unload, eject, tool change, runout reload, and feeding during a print, run by Valve Oil the same way on every printer, with one set of motion settings.
+
+## ADDED Requirements
+
+### Requirement: Valve Oil runs every QIDI Box flow
+On every printer with USB Boxes, Valve Oil SHALL run every Box filament flow itself: the run to the hub after insertion, load, unload, eject, tool change, the Box part of print start and resume, runout reload, and feeding during a print. While Valve Oil is installed, QIDI's Box code SHALL NOT move a slot, save Box state, arm a feed, or send G-code. The commands clients and slicer G-code send SHALL keep their names.
+
+#### Scenario: A client loads, unloads, or ejects
+- **WHEN** Valve Oil UI, the VO screen, the console, or slicer G-code sends `LOAD_/UNLOAD_/EJECT_FILAMENT_CONTROL SLOT=<n>`, `T<n>`, `M603`, `RELOAD_ALL`, `FLOW_RETRY`, or `FLOW_STOP`
+- **THEN** Valve Oil's flow runs, and QIDI's flow code does not
+
+#### Scenario: QIDI's own triggers
+- **WHEN** a slot's inlet sensor or the hub sensor changes, the buffer switch changes, or Klipper starts
+- **THEN** no QIDI callback, timer, or start-up script moves a slot, saves Box state, arms a feed, or sends G-code
+
+#### Scenario: Klipper restarts during a flow
+- **WHEN** Klipper restarts or shuts down while a Box flow runs
+- **THEN** the flow is dropped, no feed is armed after the restart, and the slots' saved state is what the last finished step saved
+
+### Requirement: QIDI Box flows are the same on every printer
+Box flows SHALL run the same steps, sensor checks, retries, errors, and settings on the Max 4, Plus 5, Smart 5, Q2, and Q2C. Only the default fast push length, the approach limit after it, and the toolhead positions of a load's recovery SHALL differ by printer, set by its bed size.
+
+#### Scenario: The same load on two printers
+- **WHEN** a Box slot loads on a Q2 and on a Max 4 with the same saved settings
+- **THEN** both run the same moves in the same order, stopping on the same sensors, except for their default fast push and approach limit
+
+#### Scenario: The same recovery on two printers
+- **WHEN** a load's filament stalls on a Q2 and on a Max 4
+- **THEN** both retry from two toolhead positions and shake the toolhead in the same pattern, each scaled to its own bed
+
+### Requirement: Inserted filament runs to the hub and parks
+When filament is inserted at a slot's inlet, Valve Oil SHALL grab it 50 mm into the slot. Between prints, with tag reads on insertion on and the hub sensor clear, it SHALL then run each inserted slot to the hub at the hub speed and acceleration, re-approach the hub as QIDI did, park it the park length behind the hub at the park speed and acceleration, read its tag, and save it parked.
+
+#### Scenario: Filament inserted between prints
+- **WHEN** filament is inserted at one or more slots between prints, with tag reads on insertion on and the hub sensor clear
+- **THEN** every slot grabs at once, and once all have grabbed, each runs to the hub and parks, one at a time in slot order, reading its tag
+
+#### Scenario: The hub never triggers
+- **WHEN** a slot's run to the hub ends without the hub sensor detecting filament
+- **THEN** the slot is saved failed, the console reports `QDE_004_001`, and the slots after it stay grabbed
+
+#### Scenario: Filament inserted while printing or paused
+- **WHEN** filament is inserted at a slot while a print is printing or paused
+- **THEN** the print runs on without waiting, the slot grabs its filament and stays saved with filament at its inlet, and no runout is counted
+
+#### Scenario: Tag reads off or filament at the hub
+- **WHEN** filament is inserted between prints with tag reads on insertion off, or with filament at the hub
+- **THEN** the slot grabs its filament and stays saved with filament at its inlet
+
+#### Scenario: Klipper restarts before a grab or hub run
+- **WHEN** Klipper restarts or shuts down before a queued grab or hub run starts
+- **THEN** it is dropped, and the slot stays saved with filament at its inlet
+
+### Requirement: Box load to the toolhead
+A Box slot's load SHALL run its filament to the hub, then push it at the fast speed for the fast length and at the approach speed until the toolhead feed sensor trips within the approach limit. It SHALL then turn the extruder with the slot until the toolhead load cell responds, within 140 mm, save the slot loaded and `last_load_slot`, and arm the feed when a print is printing.
+
+#### Scenario: A load
+- **WHEN** a Box slot with filament at its inlet loads into an empty toolhead
+- **THEN** the filament reaches the toolhead feed sensor, the extruder takes it until the load cell responds, the slot is saved loaded, and `last_load_slot` names it from when its filament reached the hub
+
+#### Scenario: The toolhead sensor never trips
+- **WHEN** the approach limit runs out with the toolhead feed sensor clear
+- **THEN** the load's recovery runs, and the step fails with `QDE_004_006` only once it has
+
+#### Scenario: The load cell never responds
+- **WHEN** the extruder has turned 140 mm without the load cell responding
+- **THEN** the load's recovery runs, and the step fails with `QDE_004_024` only once it has
+
+#### Scenario: Empty inlet or another slot at the hub
+- **WHEN** the slot's inlet is empty, or another slot's filament is at the hub
+- **THEN** the step fails with `QDE_004_005` or `QDE_004_006` before the slot moves
+
+### Requirement: Box load recovery
+When a load's toolhead feed sensor doesn't trip, Valve Oil SHALL push the slot again from each of the printer's two retry positions, then shake the toolhead with the slot geared to the extruder, then push once more, before failing. When the sensor trips but the load cell doesn't respond, it SHALL shake the toolhead with small extrusions, then extrude 30 mm and 50 mm at the chute checking the load cell, before failing.
+
+#### Scenario: A snag the first retry clears
+- **WHEN** the filament stalls before the toolhead sensor and trips it while the slot pushes at the first retry position
+- **THEN** the load carries on to the load-cell check with no shake, and the console says the load recovered
+
+#### Scenario: Nothing clears it
+- **WHEN** the sensor still hasn't tripped after both positions, the shake, and the last push
+- **THEN** the toolhead ends at the chute, the slot is saved failed, and the step fails with `QDE_004_006`
+
+#### Scenario: The extruder doesn't grip
+- **WHEN** the sensor trips but the load cell doesn't respond, and it responds during the shake or the chute extrusions
+- **THEN** the load finishes, and the slot is saved loaded
+
+#### Scenario: Every recovery is logged
+- **WHEN** a load's recovery runs
+- **THEN** `klippy.log` records each step it ran, where the toolhead was, and which step cleared the stall, if any
+
+### Requirement: Load-cell threshold
+The load-cell check SHALL use the saved `diff_mv`, or 0.1 when none is saved, on every printer. Each time a load fails the check, Valve Oil SHALL lower `diff_mv` by 0.01 and save it, as QIDI's code does. An update SHALL keep a saved value.
+
+#### Scenario: A failed check lowers the threshold
+- **WHEN** a load fails the load-cell check on a printer with no saved `diff_mv`
+- **THEN** `diff_mv` is saved as 0.09, and the next load's check uses it
+
+#### Scenario: A printer QIDI already lowered
+- **WHEN** Valve Oil is installed on a printer whose saved `diff_mv` is 0.09
+- **THEN** its loads check against 0.09
+
+### Requirement: Box unload from the toolhead
+A Box slot's unload SHALL stop the feed, gear the slot to the extruder from Klipper's step clock, retract the extruder retract length, and pull until the toolhead sensor clears, at most 20 mm more. It SHALL then pull the slot back at the unload speed and acceleration until the hub sensor clears, park the filament the park length behind the hub at the park speed and acceleration, and save the slot parked and `last_load_slot` `slot16`.
+
+#### Scenario: An unload
+- **WHEN** a Box slot loaded at the toolhead unloads
+- **THEN** the toolhead sensor clears during the pulls, the hub sensor clears during the slot's pull-back, and the filament ends the park length behind the hub
+
+#### Scenario: Filament caught at the toolhead
+- **WHEN** the toolhead sensor still detects filament 20 mm past the retracts
+- **THEN** no further extruder or slot pull runs, the slot is untied from the extruder and its motor switched off, and the step fails with an error that names the slot, how far the extruder pulled, and why it stopped
+- **AND** when the extruder moved less than half of the pulls asked for, the error says Klipper didn't move the extruder, naming the cancelled part when the print is inside one
+
+#### Scenario: The hub never clears
+- **WHEN** the slot's pull-back runs 1500 mm with the hub sensor still detecting filament
+- **THEN** the step fails with `QDE_004_009`
+
+#### Scenario: Every unload is logged
+- **WHEN** an unload from the toolhead ends, however it ends
+- **THEN** `klippy.log` records the toolhead and hub sensors before and after it, how far the extruder was asked to pull and moved, how far the slot moved, the feeds since the last unload, and where the toolhead sensor cleared
+
+### Requirement: Box eject
+A Box slot's eject SHALL pull its filament back until the inlet sensor clears and save the slot empty. An eject with filament at the toolhead SHALL unload it first. An eject that only moves the slot SHALL leave the toolhead where it is.
+
+#### Scenario: Eject of a parked slot
+- **WHEN** a parked slot is ejected with the hub clear
+- **THEN** the slot pulls back until its inlet clears, the toolhead neither homes nor moves, and the slot is saved empty with no runout counted
+
+#### Scenario: The inlet never clears
+- **WHEN** the inlet sensor still detects filament after 3000 mm
+- **THEN** the step fails with `QDE_004_003` and the slot is saved failed
+
+#### Scenario: Eject during a print
+- **WHEN** a slot the print uses is ejected with `EJECT_FILAMENT_CONTROL` while a print is printing
+- **THEN** it's refused with `QDE_004_004`
+
+### Requirement: Feeding during a print
+While a print is printing from a Box slot, the slot's Box SHALL feed it whenever the buffer switch asks, at the feed speed for the feed length per push, on every printer. The feed SHALL stop before any other move of that slot, on pause, cancel, print end, unload, and Klipper start, and arm again on load, resume, and print start. No QIDI rotation-distance switching or gearing to the extruder SHALL feed a print.
+
+#### Scenario: The print takes filament
+- **WHEN** the buffer switch asks for filament during a print on any printer
+- **THEN** the Box pushes the loaded slot the feed length at the feed speed, and pushes again while the switch still asks
+
+#### Scenario: A pause or a cancel
+- **WHEN** a print pauses, is cancelled, or ends
+- **THEN** the feed stops and no push runs until the print resumes or the next print starts
+
+#### Scenario: A move of the fed slot
+- **WHEN** an unload, jog, spool turn, or pull-back moves the fed slot
+- **THEN** the feed has stopped and the slot's step clock is Klipper's before the move starts
+
+### Requirement: A Box that can't feed
+When eight pushes in a row end with the buffer switch still asking, Valve Oil SHALL stop the feed. With the slot's inlet detecting filament it SHALL pause the print as a tangled spool of the tool's slot with `QDE_004_013`. With the inlet clear, the tail has left the slot's drive, so it SHALL untie the slot without pausing and let the toolhead sensor take the runout.
+
+#### Scenario: A tangled spool
+- **WHEN** a spool tangles and the Box can't pull filament from it, with filament at the slot's inlet
+- **THEN** after eight pushes the feed stops and the print pauses as a tangled spool of the tool's slot
+
+#### Scenario: The tail leaves the slot's drive
+- **WHEN** the slot's inlet has cleared and eight pushes then leave the buffer asking
+- **THEN** the feed stops without a pause, and the print carries on with the tail in the tube until the toolhead sensor runs out
+
+### Requirement: Box motion settings
+Valve Oil SHALL let operators set, for all slots or one slot, the hub speed and acceleration, the fast length and speed, the approach speed, the load acceleration, the extruder retract length, the unload speed and acceleration, the park length, speed, and acceleration, and the feed speed and length, in Klipper saved variables. Each SHALL be bounded, and an unset or invalid setting SHALL use its default.
+
+#### Scenario: A setting for all slots
+- **WHEN** `VO_BOX_MOTION <SETTING>=<value>` saves a setting within its bounds
+- **THEN** every slot's next flow uses it, except a slot with its own value
+
+#### Scenario: A setting for one slot
+- **WHEN** `VO_BOX_MOTION SLOT=<n> <SETTING>=<value>` saves a setting
+- **THEN** that slot's next flow uses it, other slots are unaffected, and `<SETTING>=global` returns the slot to the value for all slots
+
+#### Scenario: An invalid saved value
+- **WHEN** a saved setting is out of its bounds or not a whole number
+- **THEN** flows use its default, and the console and the published status say which setting and why
+
+#### Scenario: The park length
+- **WHEN** a park length is saved
+- **THEN** the unload's park, the park after insertion, and Valve Oil's pull-back of stranded filament all leave the filament that far behind the hub
+
+#### Scenario: The same settings on every printer
+- **WHEN** `VO_BOX_MOTION` runs on any printer
+- **THEN** it shows and takes the same settings with the same bounds
+
+### Requirement: Published Box motion
+Valve Oil SHALL publish, as Klipper printer-object status, each motion setting's saved value, bounds, default, and effective value, every slot's own values, and any setting that falls back to its default and why. Valve Oil UI's Load/unload motion SHALL edit them for all slots and for each slot on every printer.
+
+#### Scenario: A client reads the motion
+- **WHEN** Valve Oil UI or a client queries the motion status
+- **THEN** it gets the same fields on every printer, and each slot's effective values
+
+### Requirement: Box motion release defaults
+The installer SHALL save the detected printer's release Box motion defaults only when no Box motion setting exists in Klipper saved variables. On update it SHALL carry each setting the operator saved under a name this release retires over to the setting that replaces it, keeping its slot overrides.
+
+#### Scenario: Printers without motion settings receive the release defaults
+- **WHEN** install, update, or idle automatic-update repair finds none of the Box motion settings
+- **THEN** it saves the detected printer's release defaults through Moonraker after Klipper is ready and verifies the live values
+- **AND** a Max 4 gets a 950 mm fast push, a 25 mm/s approach, and a 55 mm extruder retract, a Plus 5 gets an 850 mm fast push, and every other setting starts at the value QIDI used for that move
+
+#### Scenario: Operator motion settings are preserved
+- **WHEN** any Box motion setting exists, including one saved as `None` to use the default
+- **THEN** no motion setting is written except as carried over below
+- **AND** uninstall does not remove or reset the settings
+
+#### Scenario: The Max 4's two-stage speeds
+- **WHEN** an update finds the Max 4's `vo_box_load_fast_speed_1` or `_2`, or `vo_box_unload_speed_1` or `_2`, saved for all slots or one slot
+- **THEN** the fast speed takes `vo_box_load_fast_speed_1`'s value and the unload speed takes the faster of the two unload speeds, for all slots and each slot, and the retired names are removed
+
+### Requirement: Box flow status
+Valve Oil SHALL publish the running Box flow: its steps, the current step, whether it is paused at a failed step, the slot it acts on, whether a chute wipe has started, and the last error with its `QDE_004_*` code. Valve Oil UI and the VO screen SHALL show a flow's progress and errors from it, with the same wording on both.
+
+#### Scenario: A load runs
+- **WHEN** a Box load runs from any client
+- **THEN** both screens show its steps, the current one, and the slot, and show the purge before the wipe and the wipe after
+
+#### Scenario: A step fails
+- **WHEN** a step fails
+- **THEN** both screens show the paused step, the error and its code, and offer Retry and Stop
+
+### Requirement: Box flow retry and stop
+A failed Box flow step, or one that raises an error, SHALL pause the flow on that step with the hotend target unchanged. `FLOW_RETRY` SHALL rerun the step and `FLOW_STOP` SHALL end the flow and return without blocking later G-code, turning the hotend off only when no print is running or paused.
+
+#### Scenario: Stopping a paused flow while idle
+- **WHEN** `FLOW_STOP` runs while a flow is paused at a failed step and no print is running or paused
+- **THEN** the flow ends, the command returns, later commands run, and the hotend target is set to 0
+
+#### Scenario: Stopping a flow during a print
+- **WHEN** a flow is stopped while a print is running or paused
+- **THEN** the flow ends, the hotend target is unchanged, and the console says the nozzle stays hot for the print
+
+#### Scenario: Stopping with no flow
+- **WHEN** `FLOW_STOP` runs with no flow running or paused
+- **THEN** nothing changes and the console says there is nothing to stop
+
+#### Scenario: A step raises an error
+- **WHEN** a step raises an error, such as a communication timeout from a Box motor move
+- **THEN** the flow pauses on that step, the console says `Step <step> failed. Pausing flow.`, and `FLOW_RETRY` and `FLOW_STOP` apply
+
+### Requirement: Box unload and eject with the nozzle cold
+Valve Oil SHALL run `UNLOAD_FILAMENT_CONTROL` and `EJECT_FILAMENT_CONTROL` of a Box slot or the external spool without heating the hotend while no print is running or paused, with `COLD=1` or no `COLD`. `COLD=0` SHALL heat as before. Cold extruder retracts SHALL pass as during a cold cut, and extrusion below `min_extrude_temp` SHALL still be refused.
+
+#### Scenario: A cold unload or eject
+- **WHEN** a Box slot's unload or eject runs with `COLD=1` or no `COLD`, no print is running or paused, and the nozzle is below `min_extrude_temp`
+- **THEN** the flow cuts, retracts, and unloads or ejects without heating, and finishes at the chute with the hotend off, with no dwell or wipe
+- **AND** the toolhead goes from the bed drop and any X/Y home straight to the cutter
+
+#### Scenario: The touchscreen's unload
+- **WHEN** `M603` runs with no print running or paused
+- **THEN** it unloads the external spool or the loaded Box slot cold, drops the bed first, homes only X and Y, and ends at the chute
+
+#### Scenario: Retrying a cold flow
+- **WHEN** a cold flow pauses at a failed step and `FLOW_RETRY` runs
+- **THEN** the step reruns cold
+
+#### Scenario: A flow that loads, or a heated unload
+- **WHEN** a flow loads, or an unload or eject runs with `COLD=0` or during a print
+- **THEN** it heats, moving to the chute before it heats, and with `COLD=1` the console says why it heats
+
+#### Scenario: Cold during a print
+- **WHEN** `COLD=1` is given while a print is running or paused
+- **THEN** the command refuses without moving, and the console says why
+
+### Requirement: Box flows never home Z
+A `G28` in a Box or external-spool flow SHALL home only X and Y. Before a flow with a cut or unload starts with no print running or paused, and before anything else moves, Valve Oil SHALL move a homed Z below 10 mm to 10 mm, or to the end of Z's travel if that's sooner, and SHALL drop the bed 10 mm with Z not homed and leave Z not homed.
+
+#### Scenario: A flow after a print with the motors off
+- **WHEN** a flow homes with no axis homed, as after print end turns the motors off with a part on the bed
+- **THEN** X and Y home, Z doesn't, and the bed stays where the drop left it
+
+#### Scenario: Z not homed or homed low
+- **WHEN** an unload, eject, or load that cuts first starts between prints with Z not homed, or homed below 10 mm
+- **THEN** the bed drops 10 mm, or to Z 10 mm, before the toolhead moves
+
+#### Scenario: A flow that doesn't cut or unload, or one during a print
+- **WHEN** a flow without a cut or unload runs, or a flow runs while a print is running or paused
+- **THEN** the bed doesn't drop for it
+
+### Requirement: Box chute wipes cool the nozzle
+Valve Oil SHALL run the part fan at full speed from a Box flow's or tool change's first chute wipe until it ends, then put the part fan back to its speed from before the flow or tool change. After a flow between prints that leaves the nozzle at 170 °C or hotter with its heater off, the fan SHALL stay at full speed until the nozzle is below 170 °C, without holding up later commands.
+
+#### Scenario: Wipes after a load or unload
+- **WHEN** a flow wipes the nozzle at the chute
+- **THEN** the part fan runs at full speed from the first wipe until the flow ends, then returns to its earlier speed
+
+#### Scenario: Cooling after a flow between prints
+- **WHEN** such a flow ends with no print running or paused, the heater off, and the nozzle at 170 °C or hotter
+- **THEN** the fan stays at full speed until the nozzle is below 170 °C, and heating the nozzle or starting a print returns it at once
+
+#### Scenario: A wipe on its own
+- **WHEN** a chute wipe runs outside a flow or tool change
+- **THEN** the part fan runs at full speed during the wipe and returns to its earlier speed after
+
+### Requirement: Box filament stranded between the hub and the toolhead
+When the hub sensor detects filament, the toolhead sensor does not, and no print is running or paused, an unload or eject of the hub's slot SHALL pull its filament back until the hub sensor clears without heating, after stopping a paused flow. An unload SHALL then park it the park length behind the hub and an eject SHALL eject it. When nothing would move, the console SHALL say why.
+
+#### Scenario: Naming the hub's slot
+- **WHEN** an unload or eject runs in that state
+- **THEN** the hub's slot is the recorded hub slot or `last_load_slot`, or else the only slot holding filament, each only while that slot's inlet detects filament, never a guess among several
+
+#### Scenario: The slot cannot be told, or another slot is requested
+- **WHEN** the rules name no slot, two slots, or a slot other than the requested one
+- **THEN** nothing moves, the console gives the reason and how to proceed, and a paused flow is stopped
+
+#### Scenario: The hub filament is not the slot's
+- **WHEN** the slot's inlet clears before the hub sensor does, or the hub sensor still detects filament after 1500 mm
+- **THEN** the pull-back stops, saved slot state is unchanged, and the console says to remove the filament by hand
+
+#### Scenario: Unload with nothing past the hub
+- **WHEN** a slot is unloaded with the hub and toolhead sensors both clear
+- **THEN** nothing moves and the console says the filament is already in the Box
+
+#### Scenario: Stranded filament during a print
+- **WHEN** such an unload runs while a print is running or paused
+- **THEN** it doesn't run, and the console says to resume or cancel the print first
+
+### Requirement: Box hub record
+Valve Oil SHALL record which slot's motion brought filament to the hub sensor, across a Box disconnect or Klipper restart, and clear it when a slot's motion leaves the hub clear. When filament is at the hub and `last_load_slot` is `slot16` or missing, an unload SHALL take the hub's slot only from that record or from the only slot holding filament, never by guessing among several.
+
+#### Scenario: The recorded slot still has filament
+- **WHEN** an unload finds filament at the hub, no slot in `last_load_slot`, and the recorded slot's inlet detects filament
+- **THEN** that slot unloads and the console names it
+
+#### Scenario: The slot cannot be told
+- **WHEN** neither rule names a slot
+- **THEN** the step fails, the console lists the slots with filament and says how to save `last_load_slot` and retry, and with no print running or paused the hotend target is set to 0
+
+### Requirement: External spool with a QIDI Box attached
+With a USB Box attached, the external spool SHALL load and unload with Valve Oil's external-spool flow whenever the hub sensor is clear, even when `last_load_slot` names a Box slot, saving `last_load_slot` `slot16` first. Valve Oil UI and the VO screen SHALL offer the external spool's Load with the toolhead and hub clear, and its Unload with filament at the toolhead and the hub clear, while no print is running or paused.
+
+#### Scenario: Unloading the external spool
+- **WHEN** `UNLOAD_FILAMENT_CONTROL SLOT=16` runs with filament at the toolhead and the hub clear
+- **THEN** the external spool unloads, and the console says the filament is the external spool's when `last_load_slot` named a Box slot
+
+#### Scenario: Loading the external spool
+- **WHEN** `LOAD_FILAMENT_CONTROL SLOT=16` runs with the toolhead and hub clear
+- **THEN** no Box slot moves, and the load heats, waits for filament at the toolhead, and purges it at the chute
+- **AND** while it waits, both screens show that it's waiting with a Stop button
+
+#### Scenario: Print start with the external spool's filament at the toolhead
+- **WHEN** a print starts with Use QIDI Box on, filament at the toolhead, and the hub clear
+- **THEN** that filament is treated as the external spool's before any Box motion, a one-filament print prints from it, and a print of several filaments pauses and asks to print from the external spool or cancel
+
+### Requirement: Unload of the Box slot at the toolhead
+With the toolhead and hub sensors both detecting filament and `last_load_slot` naming a Box slot, `UNLOAD_FILAMENT_CONTROL` of any other slot, slot 16 included, SHALL unload the `last_load_slot` slot and say so on the console. `EJECT_FILAMENT_CONTROL SLOT=16` SHALL be refused. Neither SHALL shut Klipper down.
+
+#### Scenario: Unloading another slot while a Box slot is loaded
+- **WHEN** `UNLOAD_FILAMENT_CONTROL` of slot 16 or another slot runs in that state
+- **THEN** the loaded Box slot unloads, cold between prints, the console names it, and no other slot's motor turns
+
+#### Scenario: The loaded slot is on no connected Box
+- **WHEN** `last_load_slot` names a slot no connected Box has
+- **THEN** nothing moves and the console says to unload the filament by hand
+
+#### Scenario: Ejecting the external spool
+- **WHEN** `EJECT_FILAMENT_CONTROL SLOT=16` runs
+- **THEN** nothing moves, heats, or cuts, and the console says to unload it instead
+
+### Requirement: Box slots load only with Use QIDI Box on
+Valve Oil SHALL refuse `LOAD_FILAMENT_CONTROL` of a Box slot while Use QIDI Box is off, moving and heating nothing and saying in the console that Use QIDI Box is off and how to turn it on. The external spool's load, and every unload and eject, SHALL run as with it on.
+
+#### Scenario: A Box slot's load with Use QIDI Box off
+- **WHEN** `LOAD_FILAMENT_CONTROL SLOT=<n>` names a Box slot while saved `enable_box` is not 1
+- **THEN** the command fails with that message, no flow starts, nothing moves, and no heater target changes
+
+### Requirement: Box tool change only during a print
+Valve Oil SHALL run a tool change, `T0`–`T15`, only while a print is running or paused, and otherwise SHALL move nothing and say how to load a slot. During a print it SHALL refuse the operator's tool change to a tool on no connected Box, and a tool-change step that fails or raises SHALL pause the print with the flow paused on that step, unless Klipper has shut down. `RESUME` SHALL finish the tool change before printing continues.
+
+#### Scenario: Tool change outside a print
+- **WHEN** `T<n>` runs with no print running or paused
+- **THEN** no flow starts, no heater target changes, and the console says to use the Box card's Load or `LOAD_FILAMENT_CONTROL SLOT=<n>`
+
+#### Scenario: Tool change to the loaded slot
+- **WHEN** `T<n>` names the slot already loaded during a print
+- **THEN** nothing moves and the feed stays armed on that slot
+
+#### Scenario: Tool change to another slot
+- **WHEN** `T<n>` names another slot during a print
+- **THEN** the tool change cuts, unloads the loaded slot, and loads the new one, with no heat step or wipe, and the print continues
+
+#### Scenario: The operator's tool change to a slot on no Box
+- **WHEN** the operator sends `T<n>` during a print for a tool whose slot is on no connected Box
+- **THEN** it's refused with an error that names the tool and its slot, and the saved tool stays as it was
+
+#### Scenario: A tool-change step fails during a print
+- **WHEN** a tool-change step fails or raises during a print and Klipper has not shut down
+- **THEN** the print pauses, the flow is paused on that step, the console names the tool, the step, and the error, and `RESUME` retries the tool change
+
+#### Scenario: Two tools on one slot
+- **WHEN** slicer G-code's `TOOL_CHANGE_START` and `TOOL_CHANGE_END` wrap a change between two tools on one slot
+- **THEN** the toolhead parks at the chute and no G1 move runs until `TOOL_CHANGE_END`, and a change left without its end is ended at the next print start or cancel
+
+### Requirement: Box runout reload purges the rest at the chute
+When a tool change or a runout continue loads another slot after the loaded slot ran out, with QIDI's `auto_reload_detect` on, Valve Oil SHALL purge the filament left in the tube at the chute until the toolhead sensor clears before it loads the next slot, as QIDI's tool change after a runout does, and SHALL pause the print if the sensor never clears.
+
+#### Scenario: Continuing after a runout
+- **WHEN** the loaded slot ran out and the print continues from another slot
+- **THEN** the rest of the old filament is purged at the chute until the toolhead sensor clears, then the new slot loads and the print resumes
+
+### Requirement: Manual QIDI Box slot jog
+Valve Oil SHALL provide a console command that moves one Box slot's filament a requested distance toward the toolhead or back toward the spool regardless of the sensors and saved Box state, and SHALL refuse it while a print is printing or a Box flow is moving. It SHALL run while a print is paused and while a flow is paused at a failed step.
+
+#### Scenario: An idle jog
+- **WHEN** the printer is idle and the command names a configured slot, a distance, and optionally a speed
+- **THEN** that slot's motor moves the distance, positive toward the toolhead, with the extruder still, saved Box state unchanged, and no runout pause
+
+#### Scenario: A jog while the printer or Box is busy
+- **WHEN** a print is printing, or a flow is running and not paused
+- **THEN** the command refuses without moving the slot
+
+#### Scenario: A jog of the fed slot
+- **WHEN** a jog moves the slot the feed is armed on
+- **THEN** the feed is stopped before the move and armed again after it
+
+#### Scenario: A jog changes the hub sensor
+- **WHEN** a jog brings filament to the hub or leaves it clear
+- **THEN** the hub record updates as for a flow's motion
+
+### Requirement: QIDI Box slot moves take turns
+Only one Valve Oil move SHALL drive a Box slot at a time. While a print is printing, grabs and ejects of unused slots SHALL move one slot at a time, in the order asked, without holding back the print, and SHALL wait while a print is paused, a flow runs or is paused, a tool change is under way, or the Box's button is in use. Between prints the grabs SHALL run together, a moment apart.
+
+#### Scenario: The Box is busy
+- **WHEN** a grab or eject is waiting while a flow runs or a print is paused
+- **THEN** it starts once that ends, and a grab whose slot's filament was pulled out by then is dropped
+
+#### Scenario: Several slots while printing
+- **WHEN** several slots are inserted or ejected while a print is printing
+- **THEN** their moves run one after another in the order asked, and none runs while a spool is turned on its rollers
+
+### Requirement: Eject of a QIDI Box slot the print doesn't use
+While a print is printing, `VO_BOX_SLOT_EJECT SLOT=<n>` SHALL eject a slot with filament at its inlet that the print doesn't use and can't switch to, without holding back the print, by moving its filament back until the inlet sensor clears and then 50 mm further. It SHALL refuse with a console error, moving nothing, outside printing, for a slot the print uses or may switch to, for a slot moving or without filament at its inlet.
+
+#### Scenario: Ejecting an unused slot
+- **WHEN** `VO_BOX_SLOT_EJECT` names a slot the printing print doesn't use, with filament at its inlet
+- **THEN** the command returns at once, the print runs on, and the slot is saved empty with no runout counted
+
+#### Scenario: A slot the print uses, or no print printing
+- **WHEN** it names a slot the print uses or may switch to, or no print is printing
+- **THEN** it refuses with a console error and nothing moves
+
+#### Scenario: The inlet never clears
+- **WHEN** the inlet sensor still detects filament after 3000 mm
+- **THEN** the eject stops, the slot is saved failed, and the console reports an error
+
+#### Scenario: Klipper restarts during an eject
+- **WHEN** Klipper restarts or shuts down while an eject runs
+- **THEN** the eject is dropped and the slot stays saved with filament at its inlet
+
+### Requirement: Box tag reads
+A tag read of a Box slot, `READ_RFID` or the start-up `INIT_RFID_READ`, SHALL run the slot's filament to the hub and park it as after insertion, reading its tag on the way, only with the hub clear and between prints. The start-up read SHALL run once Klipper is ready, one slot at a time in slot order, for each slot with filament at its inlet that isn't left out.
+
+#### Scenario: A read from the slot
+- **WHEN** `READ_RFID` names a slot with filament at its inlet, the hub clear, and no print running or paused
+- **THEN** the slot runs to the hub and parks, its tag is read on the way, and the slot is saved parked
+
+#### Scenario: The start-up read
+- **WHEN** Klipper becomes ready with filament at several slots' inlets and the hub clear
+- **THEN** each of those slots runs to the hub, is read, and parks, one after another
+
+#### Scenario: Filament at the hub
+- **WHEN** a read is asked for with filament at the hub, or while a print is running or paused
+- **THEN** no slot moves, and the console says why
+
+### Requirement: Saved Box state keeps QIDI's meaning
+Valve Oil SHALL save each slot's state (`slot<n>`), `last_load_slot`, `slot_sync`, the tool mapping (`value_t<n>`), `extrude_state`, and `last_load_filament_id` with the values QIDI's Box code uses for them, so QIDI's Box code reads a consistent Box after Valve Oil is uninstalled.
+
+#### Scenario: Uninstall after a load
+- **WHEN** Valve Oil is uninstalled with a Box slot loaded
+- **THEN** QIDI's Box code finds that slot loaded at the toolhead and can unload it

@@ -14,6 +14,7 @@
   "fan_generic auxiliary_cooling_fan",
   "save_variables",
   "box_extras",
+  "vo_box_motion",
   "multi_color_controller",
   "aht20_f heater_box1",
   "heater_generic heater_box1",
@@ -228,12 +229,21 @@
     }
    ]
   },
-  "multi_color_controller": {
+  "vo_box_motion": {
    "task": {
+    "flow_id": null,
     "current_queue": [],
-    "current_step": "",
-    "is_paused": false
+    "current_step": null,
+    "is_paused": false,
+    "active_slot": null,
+    "unloading_slot": null,
+    "wipe_started": false,
+    "error": null
    },
+   "busy": false,
+   "tool_change": false
+  },
+  "multi_color_controller": {
    "extra": {
     "filament_info": {
      "filament_str": "",

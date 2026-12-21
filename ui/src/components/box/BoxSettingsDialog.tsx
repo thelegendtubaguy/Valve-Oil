@@ -17,7 +17,7 @@ const row = (key: BoxSetting, value: boolean) => ({ key, title: t(`box.settings.
 export function BoxSettingsDialog({ box, open, onClose }: { box: BoxState; open: boolean; onClose: () => void }) {
   const variables = usePrinter((s) => record(s.status.save_variables?.variables))
   const ready = useKlippyReady()
-  const hasMotion = usePrinter((s) => s.status.vo_box_feed_motion != null)
+  const hasMotion = usePrinter((s) => s.status.vo_box_motion != null)
   const rows = SETTINGS.map((key) => row(key, Number(variables[key] ?? 0) === 1))
   return (
     <Dialog open={open} onClose={onClose} title={t('box.screen.settings')} size="wide">

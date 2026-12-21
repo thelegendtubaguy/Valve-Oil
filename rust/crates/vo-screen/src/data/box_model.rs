@@ -11,7 +11,10 @@ use std::collections::HashMap;
 /// Recent console lines kept for a failed Box step's error.
 pub const CONSOLE_LINES: usize = 60;
 
-/// A running Box flow (`multi_color_controller.task`).
+/// Valve Oil's Box flow engine, whose `task` is the running or paused flow.
+pub const MOTION: &str = "vo_box_motion";
+
+/// A running Box flow (`vo_box_motion.task`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Task {
     pub step: Option<String>,
@@ -162,9 +165,9 @@ impl BoxModel {
     }
 }
 
-/// `qidiBoxTask`: a finished flow resets its queue and step but never its flow ID, so activity is judged by those.
+/// `qidiBoxTask`: a flow runs or is paused while it has a queue, a step, or a pause.
 pub fn task(p: &Printer) -> Option<Task> {
-    let t = p.get("multi_color_controller", "task");
+    let t = p.get(MOTION, "task");
     let queued = t.get("current_queue").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
     let step = t.get("current_step").and_then(Value::as_str).filter(|s| !s.is_empty()).map(String::from);
     let paused = t.get("is_paused").and_then(Value::as_bool) == Some(true);
@@ -229,18 +232,16 @@ fn step_info(step: &str) -> Option<(&'static str, Option<&'static str>)> {
     })
 }
 
-/// `qidiBoxStepSlot`.
+/// `qidiBoxStepSlot`: the Box slot a step names, from the flow's `active_slot` or, for an unload, `unloading_slot`.
 pub(crate) fn step_slot(p: &Printer, step: Option<&str>) -> Option<usize> {
-    let controller = p.status.get("multi_color_controller");
-    let field = |a: &str, b: &str| controller.and_then(|c| c.get(a)).and_then(|o| o.get(b)).unwrap_or(&Value::Null);
+    let slot = |field: &str| {
+        let n = p.get(MOTION, "task").get(field).and_then(Value::as_u64)?;
+        usize::try_from(n).ok().filter(|s| *s != EXTERNAL_SLOT)
+    };
     match step.and_then(step_info).and_then(|(_, s)| s) {
         Some("external") => Some(EXTERNAL_SLOT),
-        Some("unloading") => {
-            let last = field("box", "last_load_slot");
-            let last = if last.is_null() { p.variable("last_load_slot") } else { last };
-            box_slot(last).or_else(|| box_slot(field("operation", "active_slot")))
-        }
-        Some("active") => box_slot(field("operation", "active_slot")),
+        Some("unloading") => slot("unloading_slot"),
+        Some("active") => slot("active_slot"),
         _ => None,
     }
 }
@@ -267,7 +268,7 @@ fn step_text(p: &Printer, t: &Task, language: crate::data::i18n::Language, targe
     let slot = step_slot(p, t.step.as_deref()).map(slot_label);
     let action = t.step.as_deref().and_then(step_info).map(|(a, _)| a);
     let external = t.step.as_deref().is_some_and(|s| s.starts_with("EXT_"));
-    let wiping = p.get("vo_box_flow_recovery", "wiping").as_bool();
+    let wiping = p.get(MOTION, "task").get("wipe_started").and_then(Value::as_bool);
     let running = match action {
         None => {
             return match (language, t.paused) {
@@ -459,6 +460,18 @@ pub fn failed_step_text(p: &Printer, step: &str, language: crate::data::i18n::La
     }
 }
 
+/// The flow's last error as the Box card shows it, with its code after the message: `vo_box_motion.task.error`, else
+/// the latest Box error in the console.
+pub fn error_text(p: &Printer, messages: &[String]) -> Option<String> {
+    let error = p.get(MOTION, "task").get("error");
+    let message = error.and_then(|e| e.get("message")).and_then(Value::as_str).map(str::trim).filter(|m| !m.is_empty());
+    let Some(message) = message else { return last_error_text(messages) };
+    Some(match error.and_then(|e| e.get("code")).and_then(Value::as_str).filter(|c| !c.is_empty()) {
+        Some(code) => format!("{message} ({code})"),
+        None => message.to_string(),
+    })
+}
+
 /// [`last_error`] as the Box card shows it, with its code after the message.
 pub fn last_error_text(messages: &[String]) -> Option<String> {
     last_error(messages).map(|(code, message)| match code {
@@ -605,14 +618,9 @@ pub fn derive(s: &State) -> BoxModel {
         other => other.to_string(),
     };
     let t = task(p);
-    let button = p.get("box_extras", "box_button_state");
-    let button_busy = match button {
-        Value::Null | Value::Bool(false) => false,
-        Value::Number(n) => n.as_f64() != Some(0.0),
-        Value::String(s) => !s.is_empty(),
-        _ => true,
-    };
-    let busy = !ready || print_state == "printing" || button_busy || t.is_some();
+    // A slot move outside a flow: an insert, a tag read, a jog, a spool turn, or a spare-slot eject.
+    let motion_busy = p.get(MOTION, "busy").as_bool() == Some(true);
+    let busy = !ready || print_state == "printing" || motion_busy || t.is_some();
     let toolhead_filament = toolhead(p);
     let hub = hub_sensor(p);
     let pick = hub_pick(p, &base.slots);
@@ -628,12 +636,12 @@ pub fn derive(s: &State) -> BoxModel {
     let stranded_recovery = shown
         && has_controller
         && base.box_count > 0
-        && !button_busy
+        && !motion_busy
         && t.as_ref().is_none_or(|t| t.paused)
         && stranded;
     let external_at_toolhead = toolhead_filament == Some(true) && hub.is_some_and(|h| h != 0.0) && out_of_print(p);
     let flow_paused = t.as_ref().is_some_and(|t| t.paused);
-    let last = if flow_paused { last_error_text(&s.console) } else { None };
+    let last = if flow_paused { error_text(p, &s.console) } else { None };
     let warns = warnings(p.get("multi_color_controller", "box_warning_info"));
     let mut problems: Vec<String> = last.into_iter().collect();
     for w in &warns {
@@ -676,16 +684,7 @@ pub fn derive(s: &State) -> BoxModel {
         Some(used) => base.slots.iter().filter(spare).map(|sl| sl.index).filter(|i| !used.contains(i)).collect(),
         None => Vec::new(),
     };
-    let tool_change = match p.get("box_extras", "is_tool_change") {
-        Value::Null => p.get("multi_color_controller", "box").get("is_tool_change").unwrap_or(&Value::Null),
-        v => v,
-    };
-    let tool_change = match tool_change {
-        Value::Null | Value::Bool(false) => false,
-        Value::Number(n) => n.as_f64() != Some(0.0),
-        Value::String(s) => !s.is_empty(),
-        _ => true,
-    };
+    let tool_change = p.get(MOTION, "tool_change").as_bool() == Some(true);
     let moving = numbers("moving").unwrap_or_default();
     let spare_eject = if t.is_some() || tool_change {
         Vec::new()
@@ -1510,9 +1509,10 @@ mod tests {
         let mut v = json!({
             "webhooks": {"state": "ready"},
             "print_stats": {"state": "standby"},
-            "multi_color_controller": {"task": {"current_queue": [], "current_step": "", "is_paused": false}},
+            "multi_color_controller": {},
+            "vo_box_motion": {"task": idle_task(), "busy": false, "tool_change": false},
             "save_variables": {"variables": {"box_count": 1, "enable_box": 1, "slot_sync": "slot1", "last_load_slot": "slot1", "value_t0": "slot0", "value_t1": "slot1"}},
-            "box_extras": {"b_endstop_state": 0, "box_button_state": 0},
+            "box_extras": {"b_endstop_state": 0},
             "filament_switch_sensor filament_switch_sensor": {"filament_detected": true},
             "box_stepper slot0": {"runout_button": 0},
             "box_stepper slot1": {"runout_button": 0},
@@ -1525,6 +1525,23 @@ mod tests {
             v[k] = val.clone();
         }
         v
+    }
+
+    /// `vo_box_motion.task` with no flow running or paused.
+    fn idle_task() -> Value {
+        json!({
+            "flow_id": null, "current_queue": [], "current_step": null, "is_paused": false,
+            "active_slot": null, "unloading_slot": null, "wipe_started": false, "error": null
+        })
+    }
+
+    /// `vo_box_motion` with `fields` set over an idle task.
+    fn motion(fields: Value) -> Value {
+        let mut task = idle_task();
+        for (k, v) in fields.as_object().unwrap() {
+            task[k] = v.clone();
+        }
+        json!({ "task": task, "busy": false, "tool_change": false })
     }
 
     /// `multi_color_controller.box`'s keys for `box_extras.boxes`' filament, as QIDI's controller flattens them.
@@ -1662,15 +1679,11 @@ mod tests {
         assert!(!slot_actions(&moving, moving.slot(2).unwrap()).eject);
         assert!(slot_actions(&moving, moving.slot(2).unwrap()).edit, "setting its filament moves nothing");
         assert!(slot_actions(&moving, moving.slot(3).unwrap()).eject);
-        let task = json!({"task": {"current_queue": ["BOX_LOAD"], "current_step": "BOX_LOAD", "is_paused": false}});
-        let stepping = spare("printing", json!([0, 1]), json!([]), json!({"multi_color_controller": task}), SPARE);
+        let task = motion(json!({"flow_id": 1, "current_queue": ["BOX_LOAD"], "current_step": "BOX_LOAD"}));
+        let stepping = spare("printing", json!([0, 1]), json!([]), json!({"vo_box_motion": task}), SPARE);
         assert!(!slot_actions(&stepping, stepping.slot(2).unwrap()).eject);
-        let changing = json!({"box_extras": {"b_endstop_state": 0, "box_button_state": 0, "is_tool_change": true}});
+        let changing = json!({"vo_box_motion": {"task": idle_task(), "busy": false, "tool_change": true}});
         let changing = spare("printing", json!([0, 1]), json!([]), changing, SPARE);
-        assert!(!slot_actions(&changing, changing.slot(2).unwrap()).eject);
-        // The controller's copy, for a printer whose box_extras doesn't say.
-        let mcc = json!({"multi_color_controller": {"box": {"is_tool_change": 1}}});
-        let changing = spare("printing", json!([0, 1]), json!([]), mcc, SPARE);
         assert!(!slot_actions(&changing, changing.slot(2).unwrap()).eject);
     }
 
@@ -1737,7 +1750,7 @@ mod tests {
         for enable_box in [1, 0] {
             let mut v = one_box(json!({
                 "filament_switch_sensor filament_switch_sensor": {"filament_detected": false},
-                "box_extras": {"b_endstop_state": 1, "box_button_state": 0}
+                "box_extras": {"b_endstop_state": 1}
             }));
             v["save_variables"]["variables"]["enable_box"] = json!(enable_box);
             let b = derive(&state(v, &["VO_CUT_FILAMENT"]));
@@ -1748,10 +1761,10 @@ mod tests {
         }
         // Filament at the toolhead, through the hub, or a print: no Load.
         for extra in [
-            json!({"box_extras": {"b_endstop_state": 1, "box_button_state": 0}}),
+            json!({"box_extras": {"b_endstop_state": 1}}),
             json!({"filament_switch_sensor filament_switch_sensor": {"filament_detected": false}}),
             json!({"filament_switch_sensor filament_switch_sensor": {"filament_detected": false},
-                   "box_extras": {"b_endstop_state": 1, "box_button_state": 0}, "print_stats": {"state": "paused"}}),
+                   "box_extras": {"b_endstop_state": 1}, "print_stats": {"state": "paused"}}),
         ] {
             let b = derive(&state(one_box(extra), &[]));
             let ext = b.slot(EXTERNAL_SLOT).unwrap();
@@ -1806,12 +1819,11 @@ mod tests {
 
     #[test]
     fn failed_flow_shows_the_error() {
-        let mut s = state(
-            one_box(
-                json!({"multi_color_controller": {"task": {"current_queue": ["BOX_LOAD"], "current_step": "BOX_LOAD", "is_paused": true}, "operation": {"active_slot": "slot0"}}}),
-            ),
-            &[],
-        );
+        let failed = |error: Value| {
+            let task = json!({"current_queue": ["BOX_LOAD"], "current_step": "BOX_LOAD", "is_paused": true, "active_slot": 0, "error": error});
+            state(one_box(json!({"vo_box_motion": motion(task)})), &[])
+        };
+        let mut s = failed(Value::Null);
         s.console = vec![
             "!! Code:QDE_004_001; Message:Old failure.".into(),
             "// Step BOX_LOAD failed. Pausing flow.".into(),
@@ -1822,6 +1834,12 @@ mod tests {
         assert!(b.flow_paused && b.busy);
         assert_eq!(b.task_text.as_deref(), Some("Loading 1A failed"));
         assert_eq!(b.problems, vec!["Extruder loading failure. (QDE_004_006)".to_string()]);
+        // The flow's own error, with its code, comes before the console's.
+        let mut s = failed(json!({"code": "QDE_004_002", "message": "Hub not reached."}));
+        s.console = vec!["!! Code:QDE_004_006; Message:Extruder loading failure.".into()];
+        assert_eq!(derive(&s).problems, vec!["Hub not reached. (QDE_004_002)".to_string()]);
+        let s = failed(json!({"code": null, "message": "Communication timeout during homing"}));
+        assert_eq!(derive(&s).problems, vec!["Communication timeout during homing".to_string()]);
         let raised =
             vec!["// Step BOX_LOAD failed. Pausing flow.".to_string(), "!! Communication timeout during homing".into()];
         assert_eq!(last_error(&raised), Some((None, "Communication timeout during homing".into())));
@@ -1831,7 +1849,7 @@ mod tests {
     fn step_texts() {
         let p = state(
             one_box(
-                json!({"extruder": {"target": 250.4}, "multi_color_controller": {"task": {"current_step": "BOX_HEAT"}, "operation": {"active_slot": "slot2"}}}),
+                json!({"extruder": {"target": 250.4}, "vo_box_motion": motion(json!({"current_step": "BOX_HEAT", "active_slot": 2}))}),
             ),
             &[],
         );
@@ -1852,17 +1870,39 @@ mod tests {
     }
 
     #[test]
+    fn step_texts_name_the_flows_slots_and_the_purge_before_the_wipe() {
+        let text = |task: Value| {
+            let s = state(one_box(json!({"vo_box_motion": motion(task)})), &[]);
+            derive(&s).task_text
+        };
+        let unload = json!({"current_queue": ["BOX_UNLOAD", "BOX_LOAD"], "current_step": "BOX_UNLOAD", "active_slot": 2, "unloading_slot": 1});
+        assert_eq!(text(unload).as_deref(), Some("Unloading 1B"));
+        let load =
+            json!({"current_queue": ["BOX_LOAD"], "current_step": "BOX_LOAD", "active_slot": 2, "unloading_slot": 1});
+        assert_eq!(text(load).as_deref(), Some("Loading 1C"));
+        let external = json!({"current_queue": ["EXT_LOAD"], "current_step": "EXT_LOAD", "active_slot": 16});
+        assert_eq!(text(external).as_deref(), Some("Loading the external spool"));
+        let purge = json!({"current_queue": ["BOX_WIPE"], "current_step": "BOX_WIPE", "active_slot": 2});
+        assert_eq!(text(purge.clone()).as_deref(), Some("Purging"));
+        let mut wipe = purge;
+        wipe["wipe_started"] = json!(true);
+        assert_eq!(text(wipe).as_deref(), Some("Wiping nozzle"));
+        // A finished flow clears its queue and step.
+        assert_eq!(text(json!({})), None);
+    }
+
+    #[test]
     fn nozzle_reading_while_heating() {
         let heating = |extruder: Value, step: &str, paused: bool| {
             let task = json!({"current_step": step, "is_paused": paused});
-            let status = json!({"extruder": extruder, "multi_color_controller": {"task": task}});
+            let status = json!({"extruder": extruder, "vo_box_motion": motion(task)});
             derive(&state(one_box(status), &[])).nozzle_reading
         };
         let warm = json!({"temperature": 187.5, "target": 240.0});
         assert_eq!(heating(warm.clone(), "BOX_HEAT", false).as_deref(), Some("188 / 240 °C"));
         // The reading gives the target, so the step's text leaves it out.
-        let task = json!({"current_step": "BOX_HEAT"});
-        let status = json!({"extruder": warm.clone(), "multi_color_controller": {"task": task, "operation": {"active_slot": "slot2"}}});
+        let task = json!({"current_step": "BOX_HEAT", "active_slot": 2});
+        let status = json!({"extruder": warm.clone(), "vo_box_motion": motion(task)});
         assert_eq!(derive(&state(one_box(status), &[])).task_text.as_deref(), Some("Heating nozzle for 1C"));
         assert_eq!(heating(warm.clone(), "EXT_HEAT", false).as_deref(), Some("188 / 240 °C"));
         assert_eq!(heating(json!({"temperature": 41.2, "target": 0.0}), "BOX_HEAT", false).as_deref(), Some("41 °C"));

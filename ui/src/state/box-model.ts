@@ -1,7 +1,7 @@
 // QIDI Box state and the commands the Box card sends, derived with the logic ported from the Fluidd fork
 // (src/qidi/). Nothing here touches Moonraker or the browser, so tests import it directly; box.ts adds the stores and
 // hooks and re-exports what the screens use.
-import type { ConsoleLine, PrinterState } from './printer'
+import type { PrinterState } from './printer'
 import { hasCommand } from './klipper-commands'
 import { gcode } from '../components/control/gcode'
 import { locale, t, type MessageKey } from '../i18n'
@@ -10,7 +10,7 @@ import { QIDI_BOX_EXTERNAL_SLOT, qidiBoxSlotFilament, qidiBoxSlotLabel, qidiBoxS
 import type { LibraryFilament } from './filament-library-model'
 import { tangledSlots } from './runout'
 import { at, num, record } from '../lib/json'
-import { qidiBoxExternalAtToolhead, qidiBoxHubSensor, qidiBoxHubSlot, qidiBoxLastError, qidiBoxLoadedSlot, qidiBoxStrandedRecovery, qidiBoxTask, qidiBoxTaskText, qidiBoxWarnings, QIDI_BOX_STEP_UNKNOWN, type QidiBoxStepText, type QidiBoxTask } from '../qidi/qidi-box-task'
+import { qidiBoxExternalAtToolhead, qidiBoxHubSensor, qidiBoxHubSlot, qidiBoxLastError, qidiBoxLoadedSlot, qidiBoxSlotMoving, qidiBoxStrandedRecovery, qidiBoxTask, qidiBoxTaskText, qidiBoxToolChange, qidiBoxWarnings, QIDI_BOX_STEP_UNKNOWN, type QidiBoxStepText, type QidiBoxTask } from '../qidi/qidi-box-task'
 
 /** Valve Oil's filament library as the pickers read it (filament-library.ts's filamentLists store). */
 export type Lists = { database: LibraryFilament[] | null; databaseError: boolean }
@@ -92,7 +92,7 @@ export type BoxState = {
    * until the toolhead sensor detects filament and retry by themselves, so this isn't a failure.
    */
   waitingForFilament: boolean
-  /** The failed step's console error, then QIDI's Box warnings. */
+  /** The failed step's error, then QIDI's Box warnings. */
   problems: string[]
   spoolRoll: SpoolRoll | null
   /**
@@ -107,13 +107,6 @@ export type BoxState = {
 
 const slotList = (v: unknown): number[] | null => (Array.isArray(v) ? v.filter((n): n is number => Number.isInteger(n)) : null)
 
-// A failed Box step's console error, read once per console (300 lines, two patterns each).
-const lastErrors = new WeakMap<readonly ConsoleLine[], ReturnType<typeof qidiBoxLastError>>()
-function consoleLastError(console: readonly ConsoleLine[]) {
-  if (!lastErrors.has(console)) lastErrors.set(console, qidiBoxLastError(console.filter((l) => l.kind !== 'command').map((l) => l.text)))
-  return lastErrors.get(console)!
-}
-
 export function deriveBox(s: PrinterState, lists: Lists): BoxState {
   const st = s.status
   const variables = record(st.save_variables?.variables)
@@ -123,7 +116,7 @@ export function deriveBox(s: PrinterState, lists: Lists): BoxState {
   const printState = (st.print_stats?.state ?? 'standby') as string
   const task = qidiBoxTask(st)
   const ready = s.klippy === 'ready'
-  const busy = !ready || printState === 'printing' || !!st.box_extras?.box_button_state || task != null
+  const busy = !ready || printState === 'printing' || qidiBoxSlotMoving(st) || task != null
   const detected = st['filament_switch_sensor filament_switch_sensor']?.filament_detected
   const toolheadFilament = typeof detected === 'boolean' ? detected : null
   // With no Box, whatever is at the toolhead came from the external spool.
@@ -163,7 +156,7 @@ export function deriveBox(s: PrinterState, lists: Lists): BoxState {
   const heatingNozzle = !flowPaused && !!reported?.key.startsWith('heat') && num(st.extruder?.temperature) != null
   // The reading beside a heat step's text gives the target, so the text leaves it out.
   const text = heatingNozzle && reported ? withoutTarget(reported) : reported
-  const lastError = flowPaused ? consoleLastError(s.console) : null
+  const lastError = flowPaused ? qidiBoxLastError(st) : null
   const warnings = qidiBoxWarnings(st.multi_color_controller?.box_warning_info)
   const toolsBySlot: Record<number, string[]> = {}
   for (const [tool, slot] of Object.entries(toolMap)) (toolsBySlot[slot] ??= []).push(`T${tool}`)
@@ -180,8 +173,7 @@ export function deriveBox(s: PrinterState, lists: Lists): BoxState {
       ? slots.filter((sl) => sl.index !== QIDI_BOX_EXTERNAL_SLOT && sl.present && !printSlots.includes(sl.index) && sl.index !== loadedSlot && sl.index !== hubSlot).map((sl) => sl.index)
       : []
   const moving = slotList(spare?.moving) ?? []
-  // box_extras' own is_tool_change, or multi_color_controller's copy when only part of box_extras is subscribed.
-  const toolChange = !!(st.box_extras?.is_tool_change ?? record(st.multi_color_controller?.box).is_tool_change)
+  const toolChange = qidiBoxToolChange(st)
   const spareEject = task == null && !toolChange ? spareSlots.filter((i) => !moving.includes(i)) : []
   const fromTag: Record<number, boolean> = {}
   for (const slot of slots) {
@@ -223,7 +215,7 @@ export function deriveBox(s: PrinterState, lists: Lists): BoxState {
     canCold: hasCommand(commands, 'VO_CUT_FILAMENT'),
     canTimeHeat: s.objects.includes('vo_box_heat') && hasCommand(commands, 'BOX_START_DRYING'),
     canJog: hasCommand(commands, 'VO_BOX_SLOT_JOG'),
-    jogFree: ready && printState !== 'printing' && !st.box_extras?.box_button_state && (task == null || task.paused),
+    jogFree: ready && printState !== 'printing' && !qidiBoxSlotMoving(st) && (task == null || task.paused),
     canCut: hasCommand(commands, 'VO_CUT_FILAMENT'),
     canWriteTag: hasCommand(commands, 'VO_BOX_RFID_WRITE') && hasController && !!lists.database?.length,
     fromTag,
@@ -573,6 +565,114 @@ export const boxCommands = {
   heatFor: (boxNumber: number, temp: number, hours: number) => gcode`BOX_START_DRYING BOX=${boxNumber} TEMP=${temp} TIME=${hours}`,
   // Ending the timer turns the heater off, so the target goes straight back on in the same script, with nothing between.
   clearTime: (boxNumber: number, heater: string, target: number) => `${gcode`BOX_STOP_DRYING BOX=${boxNumber}`}\n${heaterCommand(heater, target)}`,
+}
+
+// ---- Box load and unload motion (vo_box_motion), the same settings on every printer, for all slots or one slot ----
+
+export type BoxMotionLimit = { min: number; max: number; unit: string }
+/** A slot's own saved settings, null or missing where it uses the setting for all slots, and what its flows use. */
+export type BoxMotionSlot = { settings: Record<string, unknown>; effective: Record<string, number> }
+/** `settings` are saved for all slots, null or missing where unset, and `defaults` are this printer's. */
+export type BoxMotion = {
+  fields: string[]
+  limits: Record<string, BoxMotionLimit>
+  defaults: Record<string, number>
+  settings: Record<string, unknown>
+  effective: Record<string, number>
+  /** Keyed by QIDI's slot number. */
+  slots: Record<number, BoxMotionSlot>
+  problems: string[]
+}
+/** All slots, or one slot by QIDI's number. */
+export type BoxMotionScope = 'all' | number
+
+const numbers = (v: unknown): Record<string, number> => Object.fromEntries(Object.entries(record(v)).filter((e): e is [string, number] => typeof e[1] === 'number'))
+
+export function boxMotion(value: unknown): BoxMotion | null {
+  const m = record(value)
+  if (!Array.isArray(m.fields)) return null
+  const limits: Record<string, BoxMotionLimit> = {}
+  for (const [f, l] of Object.entries(record(m.limits))) {
+    const { min, max, unit } = record(l)
+    if (typeof min === 'number' && typeof max === 'number') limits[f] = { min, max, unit: typeof unit === 'string' ? unit : '' }
+  }
+  const slots: Record<number, BoxMotionSlot> = {}
+  for (const [key, s] of Object.entries(record(m.slots))) {
+    const n = qidiBoxSlotNumber(key)
+    if (n != null && n !== QIDI_BOX_EXTERNAL_SLOT) slots[n] = { settings: record(record(s).settings), effective: numbers(record(s).effective) }
+  }
+  return {
+    fields: m.fields.filter((f): f is string => typeof f === 'string' && f in limits),
+    limits,
+    defaults: numbers(m.defaults),
+    settings: record(m.settings),
+    effective: numbers(m.effective),
+    slots,
+    problems: Array.isArray(m.problems) ? m.problems.filter((p): p is string => typeof p === 'string') : [],
+  }
+}
+
+const isSet = (v: unknown) => v != null
+
+/** A typed value Klipper refuses: not a whole number, or outside the setting's limits. Blank is fine. */
+export function motionDraftInvalid(m: BoxMotion, field: string, draft: string): boolean {
+  const v = draft.trim()
+  const l = m.limits[field]
+  if (v === '' || !l) return false
+  const n = Number(v)
+  return !/^\d+$/.test(v) || n < l.min || n > l.max
+}
+
+/** A saved value the flows can't use, so they use the default; Apply clears it. */
+export const motionSavedInvalid = (m: BoxMotion, field: string, v: unknown) => isSet(v) && (typeof v !== 'number' || motionDraftInvalid(m, field, String(v)))
+
+export const motionSaved = (m: BoxMotion, scope: BoxMotionScope): Record<string, unknown> => (scope === 'all' ? m.settings : (m.slots[scope]?.settings ?? {}))
+
+/** What a blank field uses: this printer's default for all slots, and the value for all slots for one slot. */
+export const motionBlank = (m: BoxMotion, scope: BoxMotionScope, field: string): number | undefined => (scope === 'all' ? m.defaults[field] : m.effective[field])
+
+/** The settings a slot has its own value for. */
+export const motionOwn = (m: BoxMotion, slot: number) => m.fields.filter((f) => isSet(m.slots[slot]?.settings[f]))
+
+// What unsets a value: for all slots back to the default, for one slot back to the setting for all slots.
+const clearWord = (scope: BoxMotionScope) => (scope === 'all' ? 'default' : 'global')
+const motionCommand = (scope: BoxMotionScope, params: string[]) => (scope === 'all' ? 'VO_BOX_MOTION ' : gcode`VO_BOX_MOTION SLOT=${scope} `) + params.join(' ')
+
+/**
+ * VO_BOX_MOTION with the scope's changed fields, '' when nothing changed, or null while a typed value is invalid. A
+ * cleared field, or an untouched saved value the flows can't use, is unset.
+ */
+export function boxMotionCommand(m: BoxMotion, scope: BoxMotionScope, drafts: Record<string, string>): string | null {
+  const saved = motionSaved(m, scope)
+  const params: string[] = []
+  for (const f of m.fields) {
+    const K = f.toUpperCase()
+    if (!(f in drafts)) {
+      if (motionSavedInvalid(m, f, saved[f])) params.push(`${K}=${clearWord(scope)}`)
+      continue
+    }
+    const v = drafts[f].trim()
+    if (motionDraftInvalid(m, f, v)) return null
+    if (v === '') {
+      if (isSet(saved[f])) params.push(`${K}=${clearWord(scope)}`)
+    } else if (Number(v) !== saved[f]) params.push(gcode`${K}=${Number(v)}`)
+  }
+  return params.length ? motionCommand(scope, params) : ''
+}
+
+/**
+ * Unsets every saved value of the scope; for all slots, every slot's own values too. Null when nothing is saved, so
+ * there is nothing to reset.
+ */
+export function boxMotionResetCommand(m: BoxMotion, scope: BoxMotionScope): string | null {
+  const unset = (s: BoxMotionScope) => {
+    const saved = motionSaved(m, s)
+    const params = m.fields.filter((f) => isSet(saved[f])).map((f) => `${f.toUpperCase()}=${clearWord(s)}`)
+    return params.length ? [motionCommand(s, params)] : []
+  }
+  const slots = scope === 'all' ? Object.keys(m.slots).map(Number).sort((a, b) => a - b) : [scope]
+  const lines = [...(scope === 'all' ? unset('all') : []), ...slots.flatMap(unset)]
+  return lines.length ? lines.join('\n') : null
 }
 
 /** Names as one list in the language shown: "1A, 1B, and 1C". */
