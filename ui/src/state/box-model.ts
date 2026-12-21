@@ -286,7 +286,7 @@ export const externalSpoolLoadsWithBox = (box: BoxState) =>
 /**
  * With a Box connected, the external spool has Unload, offered for filament at the toolhead while the Box hub is clear
  * (externalAtToolhead), which can't be the Box's. QIDI refuses that unload when it still records a Box slot as loaded;
- * Valve Oil's vo_box_flow_recovery records the external spool first.
+ * Valve Oil's vo_box_motion records the external spool first.
  */
 export const externalSpoolUnloadsWithBox = (box: BoxState) => box.boxCount > 0 && box.hasController
 
@@ -365,7 +365,7 @@ export function shownButtons(box: BoxState, slot: QidiBoxSlot): ShownButtons {
   if (!slot.present) return { load: false, unload: false, eject: false, cut: false }
   // At the toolhead: the hub sensor has it from this slot, stranded filament from it, or QIDI's loaded slot.
   const atToolhead = a.unload || (!a.load && box.loadedSlot === slot.index)
-  // With Use QIDI Box off the Box loads nothing (vo_box_flow_recovery refuses it), so Load is hidden. Unload and
+  // With Use QIDI Box off the Box loads nothing (vo_box_motion refuses it), so Load is hidden. Unload and
   // Eject stay, for a slot loaded before the switch was turned off.
   return { load: !atToolhead && box.enabled && !a.tangled && !a.leftOut, unload: atToolhead, eject: true, cut: box.canCut && atToolhead }
 }

@@ -2,7 +2,9 @@
 
 [← Back to the README](../README.md)
 
-The **QIDI Box** card in [this project's Fluidd](fluidd.md) shows every Box's slots, the filament path, and tool mapping, and controls loading, the Box heater, and Box settings. See [thelegendtubaguy/fluidd](https://github.com/thelegendtubaguy/fluidd) for how to use it.
+The **Box** card in [Valve Oil UI](valve-oil-ui.md) shows every Box's slots, the filament path, and tool mapping, and controls loading, the Box heater, and Box settings. At the printer, the [VO screen](vo-screen.md)'s **Box** tab loads, unloads, and ejects, sets each slot's filament, and controls the Box heater.
+
+The **QIDI Box** card in [this project's Fluidd](fluidd.md) also loads, unloads, and ejects. It doesn't show how far a load or unload has got, a failed step with its **Retry** and **Stop**, or the load and unload speeds. Use Valve Oil UI or the VO screen for progress and failed steps, and Valve Oil UI for the speeds. See [thelegendtubaguy/fluidd](https://github.com/thelegendtubaguy/fluidd) for the rest of that card.
 
 This page covers what Valve Oil changes for the Box.
 
@@ -16,7 +18,7 @@ A normal print end restores the default tool mapping, T0 → 1A, T1 → 1B, and 
 
 While **Use QIDI Box** is off, the Box loads nothing. A Box slot's Load is hidden in Valve Oil UI, on the VO screen, and on Fluidd's Box card, and a load from the touchscreen or the console says `Use QIDI Box is off` and doesn't move or heat anything. Turn **Use QIDI Box** on to load a slot. Unload and Eject still work, so a slot loaded before you turned it off can come out of the toolhead.
 
-To load the external spool with a Box attached, select the external spool on the Box card in Valve Oil UI, on the VO screen's Box tab, or on Fluidd's Box card and press **Load**. It's there while the toolhead is empty, the Box hub is clear, and no print is running, with **Use QIDI Box** on or off. The nozzle heats, then the printer waits for you to push the filament into the toolhead until the extruder grips it, and purges it at the chute. **Stop** ends the wait.
+To load the external spool with a Box attached, select the external spool on the Box card in Valve Oil UI, on the VO screen's Box tab, or on Fluidd's Box card and press **Load**. It's there while the toolhead is empty, the Box hub is clear, and no print is running, with **Use QIDI Box** on or off. The nozzle heats, then the printer waits for you to push the filament into the toolhead until the extruder grips it, and purges it at the chute. **Stop**, in Valve Oil UI or on the VO screen, ends the wait.
 
 ### Load alert
 
@@ -266,7 +268,7 @@ After a load's purge, and after an unload that heated the nozzle, the nozzle is 
 VO_BOX_SLOT_JOG SLOT=1 DISTANCE=-10
 ```
 
-The QIDI Box card in Fluidd has **In** and **Out** buttons that jog the selected slot 10 mm.
+The Box card in Valve Oil UI and in Fluidd has **In** and **Out** buttons that jog the selected slot 10 mm.
 
 `DISTANCE` is in mm, positive toward the toolhead, up to 1500 either way. `SPEED` is optional, 20 mm/s by default, up to 100. Slots are numbered from 0, so 1B is slot 1.
 
@@ -417,16 +419,18 @@ SAVE_VARIABLE VARIABLE=last_load_slot VALUE='"slot1"'
 FLOW_RETRY
 ```
 
-Slots are numbered from 0, so `slot0` is 1A, `slot1` is 1B, and `slot4` is 2A. Include the `vo_box_loaded_slot` lines from `klippy.log` when [reporting a problem](troubleshooting.md#reporting-a-problem).
+Slots are numbered from 0, so `slot0` is 1A, `slot1` is 1B, and `slot4` is 2A. Include the `vo_box_loaded_slot` and `vo_box_motion` lines from `klippy.log` when [reporting a problem](troubleshooting.md#reporting-a-problem).
 
 ## Failed Box loads and unloads
 
-When a step of a Box load, unload, or eject fails, it pauses with a line such as `Step BOX_LOAD failed. Pausing flow.`, usually after an error that says why, such as `Code:QDE_004_005; Message:1B has no filament at its inlet. Insert filament, then retry.` If the nozzle was heated, it stays hot. The touchscreen offers no way out, but the QIDI Box card in Fluidd does, and so does the console:
+When a step of a Box load, unload, or eject fails, it pauses with a line such as `Step BOX_LOAD failed. Pausing flow.`, usually after an error that says why, such as `Code:QDE_004_005; Message:1B has no filament at its inlet. Insert filament, then retry.` If the nozzle was heated, it stays hot. The Box card in Valve Oil UI and the VO screen's **Box** tab show the failed step with **Retry** and **Stop**. QIDI's touchscreen and Fluidd's Box card don't. The console works too:
 
-- **`FLOW_RETRY`** repeats the failed step. If the load, unload, or eject had heated the nozzle and it has been turned off since, it heats again first.
-- **`FLOW_STOP`** ends the paused flow. With no print running or paused, it also turns the nozzle off.
+- **Retry**, or `FLOW_RETRY`, repeats the failed step. If the load, unload, or eject had heated the nozzle and it has been turned off since, it heats again first.
+- **Stop**, or `FLOW_STOP`, ends the load, unload, or eject. With no print running or paused, it also turns the nozzle off.
 
 With QIDI's code, `FLOW_STOP` never finished and only a Klipper restart got the printer back. It now finishes straight away. A step that ends with an error, such as `Communication timeout during homing` from a Box motor, is now paused like a failed step, so Retry and Stop work. A load, unload, or eject outside a print also switches to absolute positioning first, which stops `Move out of range` failures after something left relative positioning on.
+
+When you [report](troubleshooting.md#reporting-a-problem) a load, unload, or eject that failed, include the `vo_box_motion` and `vo_box_flow_recovery` lines from `klippy.log`. They show the steps it ran, a load's retries at the toolhead, what the sensors read during an unload, and why it stopped.
 
 ### Failed load at print start
 
@@ -447,7 +451,7 @@ The unload now stops once the extruder has pulled 20 mm past the pull-back witho
 
 The slot can be [jogged](#moving-a-slot-by-hand) meanwhile, for example `VO_BOX_SLOT_JOG SLOT=2 DISTANCE=-20` to pull 1C back, or **Out** on the Box card.
 
-When Klipper didn't move the extruder at all, the message says so instead, and names the [cancelled part](#filament-changes-inside-a-cancelled-part) when that's why. Include the `vo_box_flow_recovery` lines from `klippy.log` when you report an unload that stopped.
+When Klipper didn't move the extruder at all, the message says so instead, and names the [cancelled part](#filament-changes-inside-a-cancelled-part) when that's why.
 
 ### Filament changes inside a cancelled part
 

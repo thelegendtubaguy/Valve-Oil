@@ -33,6 +33,7 @@ export function install(fake) {
   const findings = () => {
     const clock = [logTime(3 * 3600 + 120), logTime(3 * 3600 + 118), logTime(40 * 60)]
     const error = logTime(38 * 60)
+    const unreached = "1C's filament didn't reach the toolhead filament sensor, after its retries and shake."
     return [
       {
         id: 'box_step_clock_offset',
@@ -63,11 +64,12 @@ export function install(fake) {
         count: 1,
         first: error,
         last: error,
-        details: ['QDE_004_008: Extruder unloading failure.'],
+        details: [`QDE_004_006: ${unreached}`],
         evidence: [
-          `${logTime(38 * 60 + 25)} - Status changed: printing -> paused`,
-          `${logTime(38 * 60 + 2)} - box_flow_recovery: Box unload of slot2 stopped: the toolhead filament sensor still detects filament`,
-          `${error} - Code:QDE_004_008; Message:Extruder unloading failure.`,
+          `${logTime(38 * 60 + 110)} - vo_box_motion: flow 1 for 1C started: BOX_HEAT, BOX_LOAD, BOX_WIPE`,
+          `${logTime(38 * 60 + 40)} - vo_box_motion: 1C load: the toolhead sensor didn't trip; recovering`,
+          `${logTime(38 * 60 + 1)} - vo_box_motion: 1C load: nothing cleared the stall`,
+          `${error} - vo_box_motion: Code:QDE_004_006; Message:${unreached}`,
         ],
       },
     ]
