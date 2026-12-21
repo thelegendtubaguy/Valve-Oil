@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-import ast
 import hashlib
 import os
 import tempfile
 import unittest
 
-from installer.tests.klipper_fakes import CommandError, load_extra
+from installer.tests.klipper_fakes import load_extra
 
 
 MAX4_BUILD = "58ee8c61bffc3d4e18edc9e56a326495b6a218348bbfb13f7a012a946039b0a5"
@@ -15,58 +14,17 @@ SMART5_BUILD = "6adf93a01d6a8969e4bffa85d01d9130f503676aca65d77f130bb8e7e902df56
 Q2_BUILD = "a4605558372251f45408cffb9816ef1d597467cd7c2ec15c2e901d8ec16e2aed"
 
 
-class GCodeCommand:
-    def __init__(self, params, responses):
-        self.params = params
-        self.responses = responses
-
-    def get_command_parameters(self):
-        return self.params
-
-    def error(self, message):
-        return CommandError(message)
-
-    def get(self, name, default=None):
-        return self.params.get(name, default)
-
-    def get_int(self, name, default=None, minval=None, maxval=None):
-        if name not in self.params:
-            return default
-        value = int(self.params[name])
-        if (minval is not None and value < minval) or (maxval is not None and value > maxval):
-            raise CommandError("%s out of range" % name)
-        return value
-
-    def respond_info(self, message):
-        self.responses.append(message)
-
-
 class GCode:
     def __init__(self):
-        self.commands = {}
         self.responses = []
-
-    def register_command(self, name, handler, desc=None):
-        self.commands[name] = handler
-
-    def create_gcode_command(self, command, line, params):
-        return GCodeCommand(params, self.responses)
 
     def respond_info(self, message):
         self.responses.append(message)
-
-    def run(self, command, **params):
-        self.commands[command](GCodeCommand({k: str(v) for k, v in params.items()}, self.responses))
 
 
 class SaveVariables:
     def __init__(self):
         self.allVariables = {}
-
-    def cmd_SAVE_VARIABLE(self, gcmd):
-        variables = dict(self.allVariables)
-        variables[gcmd.get("VARIABLE")] = ast.literal_eval(gcmd.get("VALUE"))
-        self.allVariables = variables
 
 
 class BoxExtras:
@@ -149,6 +107,14 @@ class BoxFeedMotionTests(unittest.TestCase):
     def lookup(self, printer, key, default):
         return printer.box_extras.get_value_by_key(key, default)
 
+    @staticmethod
+    def save(module, printer, **settings):
+        """Save settings for all slots as VO_BOX_MOTION does, which vo_box_motion registers now; None unsets one."""
+        names = {key.upper(): name for key, name, *_rest in module.SETTINGS}
+        variables = dict(printer.save_variables.allVariables)
+        variables.update((names[key], value) for key, value in settings.items())
+        printer.save_variables.allVariables = variables
+
     def test_plus5_unset_settings_keep_qidi_values(self):
         _module, printer, motion = self.start(PLUS5_BUILD)
 
@@ -175,9 +141,9 @@ class BoxFeedMotionTests(unittest.TestCase):
         self.assertEqual(status["slots"], {})
 
     def test_plus5_settings_answer_qidis_lookups(self):
-        _module, printer, motion = self.start(PLUS5_BUILD)
+        module, printer, motion = self.start(PLUS5_BUILD)
 
-        printer.gcode.run("VO_BOX_MOTION", HUB_SPEED=120, PARK_SPEED=110, FAST_LENGTH=900, FAST_SPEED=130,
+        self.save(module, printer, HUB_SPEED=120, PARK_SPEED=110, FAST_LENGTH=900, FAST_SPEED=130,
                           APPROACH_SPEED=30, UNLOAD_SPEED=140)
         self.assertEqual(self.lookup(printer, "extruder_load_length_1_speed", 85), 120)
         self.assertEqual(self.lookup(printer, "extruder_unload_length_2_speed", 80), 110)
@@ -186,22 +152,18 @@ class BoxFeedMotionTests(unittest.TestCase):
         self.assertEqual(self.lookup(printer, "extruder_load_length_3_speed", 25), 30)
         self.assertEqual(self.lookup(printer, "extruder_unload_length_1_speed", 100), 140)
 
-        printer.gcode.run("VO_BOX_MOTION", FAST_LENGTH="vendor", HUB_SPEED="default")
+        self.save(module, printer, FAST_LENGTH=None, HUB_SPEED=None)
         self.assertEqual(self.lookup(printer, "extruder_load_length_2", 720), 720)
         self.assertEqual(self.lookup(printer, "extruder_load_length_1_speed", 85), 85)
 
-        for params in ({"SLOT": "0", "HUB_SPEED": 100}, {"FAST_SPEED_1": 90}):
-            with self.subTest(params=params), self.assertRaises(CommandError):
-                printer.gcode.run("VO_BOX_MOTION", **params)
-
     def test_max4_staged_load_takes_the_saved_approach_speed(self):
-        _module, printer, motion = self.start(MAX4_BUILD)
+        module, printer, motion = self.start(MAX4_BUILD)
         stepper = printer.steppers["box_stepper slot0"]
 
         stepper.do_home_three_steps(ENDSTOPS_E, 550, 380, 240, 85, 65, 10, 100, False)
         self.assertEqual(stepper.calls[-1][1][1:8], (550, 380, 240, 85, 65, 10, 100))
 
-        printer.gcode.run("VO_BOX_MOTION", APPROACH_SPEED=25)
+        self.save(module, printer, APPROACH_SPEED=25)
         stepper.do_home_three_steps(ENDSTOPS_E, 550, 380, 240, 85, 65, 10, 100, False)
         _kind, args = stepper.calls[-1]
         self.assertEqual(args[6], 25)
@@ -209,10 +171,10 @@ class BoxFeedMotionTests(unittest.TestCase):
         self.assertEqual(motion.get_status()["slots"]["slot0"]["load"]["approach_speed"], 25)
 
     def test_max4_hub_and_park_speeds_answer_qidis_lookups(self):
-        _module, printer, motion = self.start(MAX4_BUILD)
+        module, printer, motion = self.start(MAX4_BUILD)
 
         self.assertEqual(self.lookup(printer, "extruder_load_length_1_speed", 85), 85)
-        printer.gcode.run("VO_BOX_MOTION", HUB_SPEED=120, PARK_SPEED=100)
+        self.save(module, printer, HUB_SPEED=120, PARK_SPEED=100)
         self.assertEqual(self.lookup(printer, "extruder_load_length_1_speed", 85), 120)
         self.assertEqual(self.lookup(printer, "extruder_unload_length_2_speed", 80), 100)
         # The Max 4's load lengths stay with its three-stage home.
@@ -222,10 +184,6 @@ class BoxFeedMotionTests(unittest.TestCase):
         self.assertEqual(status["layout"], "staged")
         self.assertIn("park_speed", status["global_only"])
         self.assertNotIn("fast_speed_1", status["global_only"])
-        with self.assertRaises(CommandError):
-            printer.gcode.run("VO_BOX_MOTION", SLOT="0", PARK_SPEED=90)
-        with self.assertRaises(CommandError):
-            printer.gcode.run("VO_BOX_MOTION", FAST_SPEED=90)
 
     def test_park_settings_answer_both_of_qidis_parks(self):
         # QIDI parks behind the hub after an unload (extruder_unload_length_2) and after the slot load it runs at
@@ -233,13 +191,13 @@ class BoxFeedMotionTests(unittest.TestCase):
         parks = (("extruder_unload_length_2", -260, 80, 50), ("slot_load_length_3", -260, 80, 50))
         for build in (MAX4_BUILD, PLUS5_BUILD, SMART5_BUILD, Q2_BUILD):
             with self.subTest(build=build[:8]):
-                _module, printer, motion = self.start(build)
+                module, printer, motion = self.start(build)
                 for key, length, speed, accel in parks:
                     self.assertEqual(self.lookup(printer, key, length), length)
                     self.assertEqual(self.lookup(printer, key + "_speed", speed), speed)
                     self.assertEqual(self.lookup(printer, key + "_accel", accel), accel)
 
-                printer.gcode.run("VO_BOX_MOTION", PARK_LENGTH=500, PARK_SPEED=100, PARK_ACCEL=120)
+                self.save(module, printer, PARK_LENGTH=500, PARK_SPEED=100, PARK_ACCEL=120)
                 for key, length, speed, accel in parks:
                     self.assertEqual(self.lookup(printer, key, length), -500)
                     self.assertEqual(self.lookup(printer, key + "_speed", speed), 100)
@@ -248,17 +206,10 @@ class BoxFeedMotionTests(unittest.TestCase):
                 self.assertEqual(status["vendor"]["park_length"], 260)
                 self.assertEqual((status["effective"]["park_length"], status["effective"]["park_accel"]), (500, 120))
                 self.assertTrue({"park_length", "park_accel"} <= set(status["global_only"]))
-                self.assertIn("park 500 mm at 100 mm/s", printer.gcode.responses[-1])
 
-                printer.gcode.run("VO_BOX_MOTION", PARK_LENGTH="vendor", PARK_ACCEL="vendor")
+                self.save(module, printer, PARK_LENGTH=None, PARK_ACCEL=None)
                 self.assertEqual(self.lookup(printer, "slot_load_length_3", -260), -260)
                 self.assertEqual(self.lookup(printer, "extruder_unload_length_2_accel", 50), 50)
-
-                for params in ({"PARK_LENGTH": 259}, {"PARK_LENGTH": 1001}, {"PARK_ACCEL": 19}):
-                    with self.assertRaises(CommandError):
-                        printer.gcode.run("VO_BOX_MOTION", **params)
-                with self.assertRaises(CommandError):
-                    printer.gcode.run("VO_BOX_MOTION", SLOT="0", PARK_LENGTH=400)
 
     def test_smart5_and_q2_settings_answer_qidis_lookups(self):
         # The Smart 5, Q2, and Q2C run the Plus 5's single-move Box code with QIDI values of their own, and take the
@@ -266,7 +217,7 @@ class BoxFeedMotionTests(unittest.TestCase):
         for build, vendor in ((SMART5_BUILD, {"fast_length": 610, "approach_speed": 10, "unload_extruder_length": 120}),
                               (Q2_BUILD, {"hub_speed": 10, "fast_length": 660, "load_accel": 300})):
             with self.subTest(build=build[:8]):
-                _module, printer, motion = self.start(build)
+                module, printer, motion = self.start(build)
                 status = motion.get_status()
                 self.assertTrue(status["active"])
                 self.assertEqual(status["layout"], "single")
@@ -274,7 +225,7 @@ class BoxFeedMotionTests(unittest.TestCase):
                 self.assertEqual({key: status["vendor"][key] for key in vendor}, vendor)
                 self.assertEqual(self.lookup(printer, "extruder_load_length_2", 610), 610)
 
-                printer.gcode.run("VO_BOX_MOTION", HUB_SPEED=60, FAST_LENGTH=700, FAST_SPEED=90, APPROACH_SPEED=15,
+                self.save(module, printer, HUB_SPEED=60, FAST_LENGTH=700, FAST_SPEED=90, APPROACH_SPEED=15,
                                   LOAD_ACCEL=120, UNLOAD_SPEED=80, UNLOAD_ACCEL=60, UNLOAD_EXTRUDER_LENGTH=90)
                 for key, default, answer in (("load_hub_length_1_speed", 80, 60), ("extruder_load_length_1_speed", 10, 60),
                                              ("extruder_load_length_2", 660, 700), ("extruder_load_length_2_speed", 100, 90),

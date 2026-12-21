@@ -298,6 +298,7 @@ install:
       - "heater_limits.cfg"
       - "klipper_health.cfg"
       - "save_variables_fast.cfg"
+      - "box_motion.cfg"
       - "box_feed_motion.cfg"
       - "box_eject.cfg"
       - "filament_library.cfg"
@@ -375,6 +376,9 @@ install:
     - id: save_variables_fast
       source: "klipper/extras/save_variables_fast.py"
       destination: "klippy/extras/vo_save_variables_fast.py"
+    - id: box_motion
+      source: "klipper/extras/box_motion.py"
+      destination: "klippy/extras/vo_box_motion.py"
     - id: box_feed_motion
       source: "klipper/extras/box_feed_motion.py"
       destination: "klippy/extras/vo_box_feed_motion.py"

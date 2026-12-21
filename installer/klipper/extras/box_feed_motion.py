@@ -25,13 +25,14 @@
 #
 # Settings that are absent keep QIDI's values; the installer saves each
 # printer's package defaults. The effective motion is published as printer
-# object status for Moonraker and Fluidd.
+# object status for Moonraker and Fluidd. vo_box_motion owns the settings and
+# VO_BOX_MOTION; this module only answers QIDI's calls with them until Valve
+# Oil runs every Box flow itself.
 
 import hashlib
 import logging
 import math
 import os
-import re
 
 # box_stepper.so builds this module knows, with their layout. On staged builds
 # each wrapped call must still match the traced argument shape and look
@@ -154,8 +155,6 @@ VENDOR_KEY_PREFIXES = ("multi_extruder_load_", "multi_extruder_unload_",
                        "extruder_load_length_", "extruder_unload_length_",
                        "slot_load_length_3", "load_hub_length_1",
                        EXTRUDER_RETRACT_KEY)
-CLEAR_GLOBAL = ("vendor", "default", "none")
-CLEAR_OVERRIDE = ("global",)
 
 
 class ProfileError(Exception):
@@ -375,31 +374,6 @@ def plan_unload(variables, slot, vendor):
     return profile, "vendor" if profile == vendor else "custom", None
 
 
-def check_settings(variables, slot, vendor, layout="staged"):
-    """Raise ProfileError unless the settings a slot uses can run.
-
-    Without an active integration (vendor None) only the values themselves
-    are checked.
-    """
-    parse_fields(variables, FIELDS[layout])
-    if layout != "staged":
-        return
-    load = parse_settings(variables, "load", slot)
-    unload = parse_settings(variables, "unload", slot)
-    if not vendor:
-        return
-    load_profile(vendor["load"], load)
-    unload_profile(vendor["unload"], unload)
-
-
-def _runs(variables, slot, vendor):
-    try:
-        check_settings(variables, slot, vendor, "staged")
-    except ProfileError:
-        return False
-    return True
-
-
 def vendor_values(vendor, layout):
     values = dict(vendor["lookup"])
     if layout != "staged":
@@ -428,8 +402,6 @@ class BoxFeedMotion:
         self._status_cache = None
         self._set_status("waiting for Klipper to become ready")
         self.printer.register_event_handler("klippy:ready", self._handle_ready)
-        self.gcode.register_command("VO_BOX_MOTION", self.cmd_VO_BOX_MOTION,
-                                    desc=self.cmd_VO_BOX_MOTION_help)
 
     # ------------------------------------------------------------- variables
     def _raw_variables(self):
@@ -440,15 +412,6 @@ class BoxFeedMotion:
 
     def _variables(self):
         return self._raw_variables() or {}
-
-    def _save(self, name, value):
-        save_vars = self.printer.lookup_object("save_variables", None)
-        if save_vars is None:
-            raise ProfileError("[save_variables] is not configured")
-        gcmd = self.gcode.create_gcode_command(
-            "SAVE_VARIABLE", "SAVE_VARIABLE",
-            {"VARIABLE": name, "VALUE": repr(value)})
-        save_vars.cmd_SAVE_VARIABLE(gcmd)
 
     def _report(self, message):
         logging.info("vo_box_feed_motion: %s", message)
@@ -738,155 +701,6 @@ class BoxFeedMotion:
                                for slot in self._slot_names()}
         return status
 
-    # --------------------------------------------------------------- command
-    cmd_VO_BOX_MOTION_help = ("Show or set QIDI Box load and unload motion "
-                                "settings, globally or with SLOT= per slot")
-
-    def cmd_VO_BOX_MOTION(self, gcmd):
-        params = gcmd.get_command_parameters()
-        fields = self._fields()
-        global_only = self._global_only()
-        slot = self._slot_param(gcmd) if "SLOT" in params else None
-        variables = self._variables()
-        changes = {}
-        for key, *_rest in SETTINGS:
-            if key.upper() in params and key not in fields:
-                raise gcmd.error("%s isn't used by this printer's QIDI Box "
-                                 "code" % (key.upper(),))
-        if gcmd.get_int("RESET", 0, minval=0, maxval=1):
-            for key, name, _kind, _low, _high, _unit in SETTINGS:
-                if key not in fields:
-                    continue
-                if slot is not None:
-                    if key not in global_only:
-                        changes[override_name(name, slot)] = None
-                    continue
-                changes[name] = None
-                pattern = re.compile(re.escape(name) + r"_slot\d+$")
-                changes.update((other, None) for other in variables
-                               if pattern.match(other))
-        clear, other = ((CLEAR_GLOBAL, CLEAR_OVERRIDE) if slot is None
-                        else (CLEAR_OVERRIDE, CLEAR_GLOBAL))
-        for key, name, _kind, low, high, _unit in SETTINGS:
-            param = key.upper()
-            if param not in params:
-                continue
-            if slot is not None and key in global_only:
-                raise gcmd.error("%s applies to every slot; set it without "
-                                 "SLOT" % (param,))
-            target = name if slot is None else override_name(name, slot)
-            raw = gcmd.get(param).strip().lower()
-            if raw in clear:
-                changes[target] = None
-            elif slot is None and raw in other:
-                raise gcmd.error("%s=%s needs SLOT; use %s=vendor to unset "
-                                 "the global setting" % (param, raw, param))
-            elif raw in other:
-                raise gcmd.error("%s=%s is not available with SLOT; use "
-                                 "%s=global to follow the global setting"
-                                 % (param, raw, param))
-            else:
-                changes[target] = gcmd.get_int(param, minval=low, maxval=high)
-        if changes:
-            self._apply(gcmd, changes, slot)
-        gcmd.respond_info(self._describe())
-
-    def _slot_param(self, gcmd):
-        raw = gcmd.get("SLOT").strip().lower()
-        if self.layout == "single":
-            raise gcmd.error("This printer's QIDI Box code has no per-slot "
-                             "motion settings; set them without SLOT")
-        slot = raw if raw.startswith("slot") else "slot" + raw
-        if slot not in self.slots:
-            raise gcmd.error("Unknown Box slot '%s'" % (raw,))
-        return slot
-
-    def _apply(self, gcmd, changes, slot):
-        current = self._variables()
-        variables = dict(current)
-        variables.update(changes)
-        layout = self.layout or "staged"
-        # A global change must keep the global profile and every overridden
-        # slot that runs today runnable; a slot that already falls back
-        # doesn't block it. Clearing a slot's overrides only returns it to the
-        # global profile, which is checked when the globals change.
-        if slot is None:
-            targets = [None]
-            if layout == "staged":
-                targets += [s for s in self._slot_names()
-                            if slot_overrides(variables, s)
-                            and _runs(current, s, self.vendor)]
-        elif any(value is not None for value in changes.values()):
-            targets = [slot]
-        else:
-            targets = []
-        for target in targets:
-            try:
-                check_settings(variables, target, self.vendor, layout)
-            except ProfileError as e:
-                if target is None:
-                    raise gcmd.error("Box feed motion not changed: %s" % (e,))
-                raise gcmd.error("Box feed motion not changed: %s would use "
-                                 "vendor motion: %s" % (target, e))
-        for name, value in sorted(changes.items()):
-            if current.get(name) != value:
-                self._save(name, value)
-        self._reported.clear()
-
-    def _describe(self):
-        variables = self._variables()
-        fields = self._fields()
-        lines = ["Box feed motion: %s" % (self.status,)]
-        names = {key: name for key, name, *_rest in SETTINGS}
-        split = fields.index("unload_extruder_length")
-        for title, keys in (("Load", fields[:split]),
-                            ("Unload", fields[split:])):
-            lines.append("%s: %s" % (title, _describe_values(
-                {key: _published(variables.get(names[key])) for key in keys},
-                "vendor")))
-        lines.extend(self._problems(variables))
-        if self.layout == "single":
-            values = self._effective(variables)
-            lines.append(
-                "Load: hub push at %(hub_speed)s mm/s, fast push up to "
-                "%(fast_length)s mm at %(fast_speed)s mm/s (accel "
-                "%(load_accel)s), then %(approach_speed)s mm/s to the toolhead "
-                "sensor" % values)
-            lines.append(
-                "Unload: extruder pull-back %(unload_extruder_length)s mm, "
-                "Box pull to the hub at %(unload_speed)s mm/s (accel "
-                "%(unload_accel)s), park %(park_length)s mm at "
-                "%(park_speed)s mm/s (accel %(park_accel)s)" % values)
-        elif self.vendor:
-            values = self._effective(variables)
-            motion = self._motion(variables, None)
-            lines.append("Global load: hub push at %s mm/s, %s" % (
-                values["hub_speed"], _describe_load(motion["load"])))
-            lines.append("Global unload: %s, park %s mm at %s mm/s, accel %s"
-                         % (_describe_unload(motion["unload"]),
-                            values["park_length"], values["park_speed"],
-                            values["park_accel"]))
-            rest = []
-            for slot in self._slot_names():
-                motion = self._motion(variables, slot)
-                overrides = motion["overrides"]
-                if not overrides:
-                    rest.append(slot)
-                    continue
-                parts = [_describe_values(overrides),
-                         "load %s" % (_describe_load(motion["load"]),)]
-                if any(key.startswith("unload_") for key in overrides):
-                    parts.append("unload %s"
-                                 % (_describe_unload(motion["unload"]),))
-                lines.append("%s: %s" % (slot, "; ".join(parts)))
-            if rest:
-                lines.append("%s: global settings" % (_slot_ranges(rest),))
-        vendor_keys = _vendor_keys(variables)
-        if vendor_keys:
-            lines.append("Vendor motion keys are saved and change the vendor "
-                         "baseline: %s" % ", ".join(vendor_keys))
-        return "\n".join(lines)
-
 
 def _vendor_keys(variables):
     return sorted("%s=%r" % (name, value) for name, value in variables.items()
@@ -898,57 +712,11 @@ def _slot_key(slot):
     return (0, int(number), "") if number.isdigit() else (1, 0, slot)
 
 
-def _slot_ranges(slots):
-    """Name slots, folding runs of three or more consecutive numbers."""
-    names, run = [], []
-
-    def flush():
-        if len(run) >= 3:
-            names.append("%s\u2013%s" % (run[0][1], run[-1][1]))
-        else:
-            names.extend(slot for _number, slot in run)
-        del run[:]
-    for slot in sorted(slots, key=_slot_key):
-        order, number, _name = _slot_key(slot)
-        if order:
-            flush()
-            names.append(slot)
-            continue
-        if run and number != run[-1][0] + 1:
-            flush()
-        run.append((number, slot))
-    flush()
-    return ", ".join(names)
-
-
-def _describe_values(values, unset=None):
-    return " ".join("%s=%s" % (key.upper(), unset if value is None else value)
-                    for key, value in values.items())
-
-
-def _describe_load(load):
-    if load["state"] == "error":
-        return "vendor motion (%s)" % (load["error"],)
-    return ("fast %d mm at %d/%d mm/s, approach up to %d mm at %d mm/s, "
-            "accel %d" % (load["fast_length"], load["fast_speed_1"],
-                          load["fast_speed_2"], load["approach_length"],
-                          load["approach_speed"], load["accel"]))
-
-
-def _describe_unload(unload):
-    if unload["state"] == "error":
-        return "vendor motion (%s)" % (unload["error"],)
-    return ("%d mm at %d mm/s, %d mm at %d mm/s, accel %d"
-            % (unload["length_1"], unload["speed_1"], unload["length_2"],
-               unload["speed_2"], unload["accel"]))
-
-
 def _endstop_names(endstops):
     try:
         return [name for _endstop, name in endstops]
     except Exception:
         return None
-
 
 
 def load_config(config):
