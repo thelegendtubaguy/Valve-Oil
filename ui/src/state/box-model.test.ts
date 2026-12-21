@@ -86,6 +86,31 @@ describe('slots read from a tag', () => {
   })
 })
 
+describe('a Box in box.cfg left out until it has the Valve Oil Box firmware', () => {
+  const warn = (id: string) => ({ id, level: 'warning', title: 'x', message: '' })
+  const left = (status: Status = {}, extra: Parameters<typeof box>[0] = {}) =>
+    box({ commands: VALVE_OIL_COMMANDS, lists: DATABASE, ...extra, status: { ...inlets(0, SLOT_2A), vo_printer_warnings: { warnings: [warn('box_firmware_not_valve_oil_box2')] }, ...status } })
+
+  it('ejects and unloads its slots, but has no Load or tag actions for them', () => {
+    const b = left()
+    expect(b.needsFirmware).toEqual([2])
+    const a = slotActions(b, slotByIndex(b, SLOT_2A)!)
+    expect(a).toMatchObject({ load: false, rfid: false, rfidHint: null, writeTag: false, eject: true, leftOut: true })
+    expect(shownButtons(b, slotByIndex(b, SLOT_2A)!)).toEqual({ load: false, unload: false, eject: true, cut: false })
+    // Filament of its slot at the toolhead still unloads.
+    const loaded = left({ box_extras: { b_endstop_state: 0 }, 'filament_switch_sensor filament_switch_sensor': { filament_detected: true } }, { variables: { last_load_slot: 'slot4', slot_sync: 'slot4' } })
+    expect(slotActions(loaded, slotByIndex(loaded, SLOT_2A)!)).toMatchObject({ load: false, unload: true, eject: true, rfidHint: null })
+    expect(shownButtons(loaded, slotByIndex(loaded, SLOT_2A)!)).toMatchObject({ load: false, unload: true, eject: true })
+  })
+
+  it("leaves the other Boxes' slots alone, and comes only from that warning while Klipper is ready", () => {
+    const b = left()
+    expect(slotActions(b, slotByIndex(b, 0)!)).toMatchObject({ load: true, rfid: true, writeTag: true, leftOut: false })
+    expect(left({}, { klippy: 'startup' }).needsFirmware).toEqual([])
+    expect(left({ vo_printer_warnings: { warnings: [warn('box_left_out_box2'), warn('box_firmware_unsupported_box2')] } }).needsFirmware).toEqual([])
+  })
+})
+
 describe("the NFC tag a slot's spool was read from", () => {
   it("comes from vo_box_rfid's slot_tags for each slot with filament", () => {
     const b = box({ status: { ...inlets(0, 1, SLOT_2A, 7), vo_box_rfid: { slot_tags: { slot0: 'qidi', slot1: 'qidi+name', slot4: 'bambu', slot7: 'tigertag' } } } })

@@ -266,7 +266,7 @@ An unload pulled the filament back and the toolhead filament sensor still detect
 
 ### QIDI error codes
 
-Diagnostics lists every error code QIDI's Box code reported, `Code:QDE_004_008; Message:Extruder unloading failure.` for example, with the lines before it. The Box's codes:
+Diagnostics lists every error code a Box load, unload, or feed reported, `Code:QDE_004_005; Message:1B has no filament at its inlet. Insert filament, then retry.` for example, with the lines before it. The Box's codes:
 
 | Code | Means |
 |---|---|

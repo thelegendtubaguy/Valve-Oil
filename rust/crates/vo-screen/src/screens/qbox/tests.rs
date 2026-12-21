@@ -329,6 +329,78 @@ fn a_box_left_out_of_box_cfg_gets_a_tab_with_vo_uis_warning() {
 }
 
 #[test]
+fn a_box_without_valve_oils_firmware_keeps_its_slots_to_unload_and_eject() {
+    // `vo_box_motion` leaves out a Box in box.cfg that isn't on the Valve Oil Box firmware, and `vo_printer_warnings`
+    // names it, as VO UI shows it.
+    let warn = |ids: &[&str]| {
+        let list: Vec<_> =
+            ids.iter().map(|id| json!({"id": id, "level": "warning", "title": "", "message": ""})).collect();
+        json!({"vo_printer_warnings": {"warnings": list}})
+    };
+    let (mut s, mut v) = load("box.json");
+    s.commands.push("VO_BOX_RFID_WRITE".into());
+    set_vars(&mut s, &[("slot_sync", json!("slot-1")), ("last_load_slot", json!("slot16"))]);
+    s.printer.merge(&json!({"box_extras": {"b_endstop_state": 1},
+        "filament_switch_sensor filament_switch_sensor": {"filament_detected": false}}));
+    act(&mut v, &mut s, BoxAction::Unit(2));
+    let offered = targets(&s, &v);
+    assert!(offered.contains(&BoxAction::Load(4).into()) && offered.contains(&BoxAction::ReadTag(4).into()));
+
+    s.printer.merge(&warn(&["box_firmware_not_valve_oil_box2"]));
+    let b = model::derive(&s);
+    assert_eq!(b.needs_firmware, vec![model::NeedsFirmware { number: 2, support: false }]);
+    assert!(b.left_out.is_empty());
+    assert_eq!((unit(&b, &v.qbox), selected(&b, &v.qbox)), (2, Some(4)), "its slots stay");
+    let offered = targets(&s, &v);
+    assert!(offered.contains(&BoxAction::Eject(4).into()) && offered.contains(&BoxAction::Select(5).into()));
+    assert!(!offered.contains(&BoxAction::Load(4).into()) && !offered.contains(&BoxAction::ReadTag(4).into()));
+    assert!(
+        act(&mut v, &mut s, BoxAction::Load(4)).is_empty() && act(&mut v, &mut s, BoxAction::ReadTag(4)).is_empty()
+    );
+    assert_eq!(scripts(&act(&mut v, &mut s, BoxAction::Eject(4))), vec!["EJECT_FILAMENT_CONTROL SLOT=4 COLD=1"]);
+    let shown = texts(&s, &v).join(" ");
+    let text =
+        "Box 2 is left out until it has the Valve Oil Box firmware. Run ./box-firmware.sh install --box 2 over SSH.";
+    assert!(shown.contains(text), "{shown}");
+    // An empty slot's tag can't be written either.
+    act(&mut v, &mut s, BoxAction::Select(5));
+    assert!(!targets(&s, &v).contains(&BoxAction::OpenTagWrite(5).into()));
+    // Box 1 isn't changed.
+    let b = model::derive(&s);
+    let a = model::slot_actions(&b, b.slot(0).unwrap());
+    assert!(a.load && a.rfid && a.write_tag && !a.left_out);
+
+    // Every language shows all of its own text, in both forms, beside the slot's Spoolman button too.
+    let (mut s, mut v) = load("spoolman-box.json");
+    v.qbox.selected = Some(1);
+    assert!(targets(&s, &v).contains(&BoxAction::OpenSpool(1).into()));
+    let ends = [
+        ("en", "over SSH.", "issue to open."),
+        ("fr", "en SSH.", "ticket à ouvrir."),
+        ("hu", "--box 1", "hibajegyet."),
+        ("ru", "--box 1", "в Valve Oil UI."),
+        ("zh", "--box 1。", "支持问题。"),
+        ("ja", "実行してください。", "作成してください。"),
+    ];
+    for (language, run, support) in ends {
+        s.system.prefs.language = crate::data::i18n::Language::from_value(&json!(language));
+        s.printer.merge(&warn(&["box_firmware_not_valve_oil_box1"]));
+        let shown = texts(&s, &v).join(" ");
+        assert!(shown.contains("--box 1") && shown.contains(run), "{language}: {shown}");
+        assert_eq!(shown.contains("left out"), language == "en", "{language}: {shown}");
+        s.printer.merge(&warn(&["box_firmware_not_valve_oil_box1", "box_firmware_unsupported_box1"]));
+        let shown = texts(&s, &v).join(" ");
+        assert!(shown.contains(support) && !shown.contains("box-firmware.sh"), "{language}: {shown}");
+    }
+
+    // Its filament at the toolhead still unloads.
+    let (mut s, v) = load("box.json");
+    s.printer.merge(&warn(&["box_firmware_not_valve_oil_box1"]));
+    let offered = targets(&s, &v);
+    assert!(offered.contains(&BoxAction::Unload(1).into()) && offered.contains(&BoxAction::Eject(1).into()));
+}
+
+#[test]
 fn every_box_page_draws() {
     for name in [
         "box.json",

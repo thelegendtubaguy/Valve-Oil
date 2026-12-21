@@ -1,11 +1,15 @@
 //! The Box page (mockup `box`): the Box tabs with the Box's humidity and temperature and its heater, a tile per slot,
 //! and the selected slot's panel with its actions, or the running or failed Box flow. With no Box, the external
 //! spool's card on a printer with QIDI's controller. A Box left out of box.cfg because of its firmware gets a tab
-//! with a card that says why and what to do (VO UI's `box_left_out_box<N>` warning).
+//! with a card that says why and what to do (VO UI's `box_left_out_box<N>` warning). A Box in box.cfg left out until it
+//! has the Valve Oil Box firmware keeps its slots, marked on its tab and noted in the panel
+//! (`box_firmware_not_valve_oil_box<N>`).
 
 use super::parts::{idle_spool, pill, pill_width, slot_spool};
 use super::{backups, left_out, selected, unit, BoxAction, BoxView};
-use crate::data::box_model::{self as model, gnum, heat_left, humidity_level, BoxModel, Humidity, LeftOut, SlotStatus};
+use crate::data::box_model::{
+    self as model, gnum, heat_left, humidity_level, BoxModel, Humidity, LeftOut, NeedsFirmware, SlotStatus,
+};
 use crate::data::format;
 use crate::data::i18n::Language;
 use crate::data::qbox::{Slot, EXTERNAL_SLOT};
@@ -82,9 +86,10 @@ fn top_row(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxModel, unit: usize, s
             .zip(&numbers)
             .map(|(l, n)| {
                 let out = left_out(b, *n).is_some();
+                let marked = out || b.needs_firmware.iter().any(|w| w.number == *n);
                 let label = Label::new(l.as_str(), 15.0);
                 Segment {
-                    label: if out { label.icon(Icon::TriangleAlert, 16.0) } else { label },
+                    label: if marked { label.icon(Icon::TriangleAlert, 16.0) } else { label },
                     on: *n == unit && (!out || card_shown),
                     action: BoxAction::Unit(*n).into(),
                     enabled: true,
@@ -374,12 +379,12 @@ fn slot_buttons(s: &State, b: &BoxModel, slot: &Slot) -> Vec<(&'static str, Icon
     if shown.cut {
         out.push(("Cut", Icon::Scissors, BoxAction::Cut, a.cut));
     }
-    if is_box && slot.present && !a.rfid_needs_unload {
+    if is_box && slot.present && !a.left_out && !a.rfid_needs_unload {
         out.push(("Read tag", Icon::Nfc, BoxAction::ReadTag(slot.index), a.rfid));
     }
     if b.can_edit_filament && slot.present {
         out.push(("Filament", Icon::Pencil, BoxAction::Edit(slot.index), a.edit));
-    } else if is_box && !slot.present && b.can_write_tag {
+    } else if is_box && !slot.present && !a.left_out && b.can_write_tag {
         out.push(("Write tag", Icon::WriteTag, BoxAction::OpenTagWrite(slot.index), a.write_tag));
     }
     if backups::open(&s.printer, slot.index).is_some() {
@@ -388,8 +393,8 @@ fn slot_buttons(s: &State, b: &BoxModel, slot: &Slot) -> Vec<(&'static str, Icon
     out
 }
 
-/// Notes under a slot's details, most important first: Valve Oil's stranded filament, QIDI's Box warnings, and why
-/// loading isn't offered. (text, color, whether it's a warning).
+/// Notes under a slot's details, most important first: Valve Oil's stranded filament, a Box that waits for the Valve
+/// Oil Box firmware, QIDI's Box warnings, and why loading isn't offered. (text, color, whether it's a warning).
 fn hints(ui: &Ui<Action>, b: &BoxModel, slot: &Slot) -> Vec<(String, Color)> {
     let t = ui.theme;
     let a = model::slot_actions(b, slot);
@@ -401,6 +406,9 @@ fn hints(ui: &Ui<Action>, b: &BoxModel, slot: &Slot) -> Vec<(String, Color)> {
     }
     if a.hint.is_some() {
         out.push((model::stranded_hint(b, slot, ui.locale()), t.warn));
+    }
+    if let Some(wait) = b.slot_needs_firmware(slot.index) {
+        out.push((needs_firmware_text(ui.locale(), wait), t.warn));
     }
     if !b.flow_paused {
         out.extend(b.warnings.iter().map(|w| (w.clone(), t.warn)));
@@ -535,12 +543,12 @@ fn slot_text(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxModel, slot: &Slot)
     let line14 = lh(14.0);
     let mut lines: Vec<(String, TextStyle, Color, f32)> = Vec::new();
     match hints.first() {
-        // A warning that needs reading gets both lines.
+        // A warning that needs reading gets both lines, closer together than one alone.
         Some((h, c)) if *c != ink_3 => {
             let st = TextStyle::new(13.0, REGULAR);
-            for l in widgets::wrap(ui, h, &st, r.w, ((room / lh(13.0)).floor() as usize).max(1)) {
-                lines.push((l, st, *c, lh(13.0)));
-            }
+            let wrapped = widgets::wrap(ui, h, &st, r.w, ((room / WARNING_LINE).floor() as usize).max(1));
+            let height = if wrapped.len() > 1 { WARNING_LINE } else { lh(13.0) };
+            lines.extend(wrapped.into_iter().map(|l| (l, st, *c, height)));
         }
         other => {
             if !details.is_empty() {
@@ -768,6 +776,8 @@ enum SlotSpool<'a> {
 }
 
 const SPOOL_BUTTON_W: f32 = 208.0;
+/// A line of a slot's warning that wraps.
+const WARNING_LINE: f32 = 16.5;
 
 /// The slot's spool when Spoolman is on and Valve Oil's module reports the slots' spools, for a slot with filament or
 /// a new tag.
@@ -886,6 +896,54 @@ fn left_out_card(ui: &mut Ui<Action>, r: Rect, s: &State, l: &LeftOut) {
             widgets::text(ui, tx, y, lh(15.0), line, body, color);
             y += lh(15.0);
         }
+    }
+}
+
+/// VO UI's `box_firmware_not_valve_oil_box<N>` warning in the screen's language, short enough for the slot panel's two
+/// lines: a Box that keeps its slots but is left out until it's flashed, and what to do.
+fn needs_firmware_text(language: Language, wait: &NeedsFirmware) -> String {
+    let n = wait.number;
+    let run = format!("./box-firmware.sh install --box {n}");
+    match (language, wait.support) {
+        (Language::English, false) => {
+            format!("Box {n} is left out until it has the Valve Oil Box firmware. Run {run} over SSH.")
+        }
+        (Language::English, true) => format!(
+            "Box {n} is left out. Valve Oil can't update its firmware yet. Valve Oil UI links a support issue to open."
+        ),
+        (Language::Hungarian, false) => {
+            format!("A Box {n} kimarad, amíg nincs rajta a Valve Oil Box-firmware. Futtasd SSH-n: {run}")
+        }
+        (Language::Hungarian, true) => format!(
+            "A Box {n} kimarad. A Valve Oil még nem tudja frissíteni. A Valve Oil UI-ban találsz egy megnyitható \
+             hibajegyet."
+        ),
+        (Language::Russian, false) => {
+            format!("Box {n} исключён, пока на нём нет прошивки Box от Valve Oil. Выполните по SSH {run}")
+        }
+        (Language::Russian, true) => format!(
+            "Box {n} исключён. Valve Oil пока не может его обновить. Откройте обращение по ссылке в Valve Oil UI."
+        ),
+        (Language::Chinese, false) => {
+            format!("Box {n} 刷入 Valve Oil 的 Box 固件之前不会被使用。请通过 SSH 运行 {run}。")
+        }
+        (Language::Chinese, true) => {
+            format!("Box {n} 未被使用。Valve Oil 暂时无法更新它。请提交 Valve Oil UI 中链接的支持问题。")
+        }
+        (Language::Japanese, false) => {
+            format!("Box {n} は Valve Oil の Box ファームウェアを書き込むまで使われません。SSH で {run} を実行してください。")
+        }
+        (Language::Japanese, true) => format!(
+            "Box {n} は使われていません。Valve Oil はまだ更新できません。Valve Oil UI のリンクからサポート Issue を\
+             作成してください。"
+        ),
+        (Language::French, false) => {
+            format!("La Box {n} est mise de côté sans le firmware Box de Valve Oil. Lancez {run} en SSH.")
+        }
+        (Language::French, true) => format!(
+            "La Box {n} est mise de côté. Valve Oil ne peut pas encore la mettre à jour. Valve Oil UI renvoie vers un \
+             ticket à ouvrir."
+        ),
     }
 }
 

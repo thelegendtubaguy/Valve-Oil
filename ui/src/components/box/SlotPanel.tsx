@@ -1,6 +1,7 @@
 // The selected slot: what it holds, and its actions on one row, enabled as the fork's QIDI Box card enables them. A
 // slot a printing print doesn't use also ejects and edits while it prints (slotActions). A slot marked Tangled says so,
-// with Clear Tangled, and doesn't load until it's cleared.
+// with Clear Tangled, and doesn't load until it's cleared. A slot on a Box left out until it has the Valve Oil Box
+// firmware shows no Load or tag buttons; the printer warning above every screen says why.
 // The external spool shows what the USB spool tag reader last did while one is plugged in.
 import { lazy, Suspense, useState } from 'react'
 import { ArrowDown, ArrowUp, Flame, Nfc, Pencil, RefreshCw, Tag } from 'lucide-react'
@@ -29,12 +30,12 @@ function TagButtons({ box, slot, onWrite }: { box: BoxState; slot: QidiBoxSlot; 
   const isBox = slot.index !== QIDI_BOX_EXTERNAL_SLOT
   return (
     <span className="inline-flex gap-0.5 -mt-1 -mr-1.5">
-      {isBox && slot.present && !a.rfidHint && (
+      {isBox && slot.present && !a.leftOut && !a.rfidHint && (
         <button className="iconbtn" disabled={!a.rfid} title={t('box.slot.read_rfid')} aria-label={t('box.slot.read_rfid')} onClick={() => send(boxCommands.rfid(box, slot.index))}>
           <Nfc size={16} />
         </button>
       )}
-      {box.canWriteTag && isBox && (
+      {box.canWriteTag && isBox && !a.leftOut && (
         <button className="iconbtn" disabled={!a.writeTag} title={t('box.slot.write_tag')} aria-label={t('box.slot.write_tag')} onClick={onWrite}>
           <WriteTagIcon size={16} />
         </button>

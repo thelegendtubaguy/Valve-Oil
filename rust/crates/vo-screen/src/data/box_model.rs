@@ -120,6 +120,19 @@ pub struct BoxModel {
     /// The USB Boxes Valve Oil's Box monitor left out of `box.cfg` because Klipper can't use their firmware, in
     /// number order, as `vo_printer_warnings` names them while Klipper runs.
     pub left_out: Vec<LeftOut>,
+    /// The USB Boxes in `box.cfg` that Valve Oil leaves out until they have the Valve Oil Box firmware, as
+    /// `vo_printer_warnings` names them (`needsFirmware`). Klipper refuses to load their slots or read or write their
+    /// tags. Unload and Eject still run.
+    pub needs_firmware: Vec<NeedsFirmware>,
+}
+
+/// A USB Box in `box.cfg` without the Valve Oil Box firmware (`vo_printer_warnings`'
+/// `box_firmware_not_valve_oil_box<N>`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct NeedsFirmware {
+    pub number: usize,
+    /// As [`LeftOut::support`].
+    pub support: bool,
 }
 
 /// A USB Box left out of `box.cfg` because of its firmware (`vo_printer_warnings`' `box_left_out_box<N>`).
@@ -133,16 +146,38 @@ pub struct LeftOut {
     pub support: bool,
 }
 
+fn printer_warnings(p: &Printer) -> &[Value] {
+    p.get("vo_printer_warnings", "warnings").as_array().map(Vec::as_slice).unwrap_or_default()
+}
+
+fn warning_id(w: &Value) -> &str {
+    w.get("id").and_then(Value::as_str).unwrap_or_default()
+}
+
+/// Whether a read of Box `number` found firmware Valve Oil can't update yet.
+fn firmware_unsupported(p: &Printer, number: usize) -> bool {
+    let id = format!("box_firmware_unsupported_box{number}");
+    printer_warnings(p).iter().any(|w| warning_id(w) == id)
+}
+
+/// [`BoxModel::needs_firmware`]: each `box_firmware_not_valve_oil_box<N>` warning of a Box Klipper has.
+fn needs_firmware(p: &Printer, box_count: usize) -> Vec<NeedsFirmware> {
+    printer_warnings(p)
+        .iter()
+        .filter_map(|w| warning_id(w).strip_prefix("box_firmware_not_valve_oil_box")?.parse::<usize>().ok())
+        .filter(|n| (1..=box_count).contains(n))
+        .map(|number| NeedsFirmware { number, support: firmware_unsupported(p, number) })
+        .collect()
+}
+
 /// [`BoxModel::left_out`]: each `box_left_out_box<N>` warning numbered after the Boxes Klipper has.
 pub fn left_out(p: &Printer, box_count: usize) -> Vec<LeftOut> {
-    let warnings = p.get("vo_printer_warnings", "warnings").as_array().map(Vec::as_slice).unwrap_or_default();
-    let id = |w: &Value| w.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
-    let mut out: Vec<LeftOut> = warnings
+    let mut out: Vec<LeftOut> = printer_warnings(p)
         .iter()
         .filter_map(|w| {
-            let number = id(w).strip_prefix("box_left_out_box")?.parse::<usize>().ok()?;
+            let number = warning_id(w).strip_prefix("box_left_out_box")?.parse::<usize>().ok()?;
             let product = w.get("product").and_then(Value::as_str).filter(|p| !p.is_empty())?.to_string();
-            let support = warnings.iter().any(|o| id(o) == format!("box_firmware_unsupported_box{number}"));
+            let support = firmware_unsupported(p, number);
             (number > box_count).then_some(LeftOut { number, product, support })
         })
         .collect();
@@ -154,6 +189,11 @@ pub fn left_out(p: &Printer, box_count: usize) -> Vec<LeftOut> {
 impl BoxModel {
     pub fn slot(&self, index: usize) -> Option<&Slot> {
         self.base.slot(index)
+    }
+
+    /// The slot's Box while it waits for the Valve Oil Box firmware.
+    pub fn slot_needs_firmware(&self, index: usize) -> Option<&NeedsFirmware> {
+        self.needs_firmware.iter().find(|n| index != EXTERNAL_SLOT && index / 4 + 1 == n.number)
     }
 
     pub fn climate(&self, number: usize) -> Option<&Climate> {
@@ -759,6 +799,7 @@ pub fn derive(s: &State) -> BoxModel {
         spare_eject,
         print_state,
         left_out: if shown { left_out(p, base.box_count) } else { Vec::new() },
+        needs_firmware: if shown { needs_firmware(p, base.box_count) } else { Vec::new() },
         base,
     }
 }
@@ -927,6 +968,8 @@ pub struct SlotActions {
     pub cut: bool,
     /// The slot is marked Tangled, and `VO_BOX_TANGLE_CLEAR` clears the mark.
     pub clear_tangled: bool,
+    /// The slot's Box is left out until it has the Valve Oil Box firmware, so it only unloads and ejects.
+    pub left_out: bool,
     pub hint: Option<String>,
 }
 
@@ -940,9 +983,12 @@ pub fn slot_actions(b: &BoxModel, slot: &Slot) -> SlotActions {
     let is_box = slot.index != EXTERNAL_SLOT;
     let base = !b.busy && is_box && slot.present;
     let tangled = is_box && b.tangled.contains(&slot.index);
+    let left_out = b.slot_needs_firmware(slot.index).is_some();
     // READ_RFID needs a clear Box hub (QDE_004_011). The external spool bypasses it.
-    let rfid_needs_unload =
-        base && b.has_controller && (b.base.loaded.is_some_and(|i| i < EXTERNAL_SLOT) || b.hub_sensor == Some(0.0));
+    let rfid_needs_unload = base
+        && !left_out
+        && b.has_controller
+        && (b.base.loaded.is_some_and(|i| i < EXTERNAL_SLOT) || b.hub_sensor == Some(0.0));
     let at_hub_loaded = b.hub_sensor == Some(0.0) && b.last_load_slot == Some(slot.index);
     let external = !is_box && !b.busy && external_spool_loads(b);
     let external_with_box =
@@ -963,18 +1009,19 @@ pub fn slot_actions(b: &BoxModel, slot: &Slot) -> SlotActions {
     }
     SlotActions {
         // Klipper refuses to load a Tangled slot.
-        load: (base && b.enabled && !at_hub_loaded && !tangled)
+        load: (base && b.enabled && !at_hub_loaded && !tangled && !left_out)
             || (external && b.toolhead_filament == Some(false))
             || external_load_with_box,
         unload,
         eject,
-        rfid: base && !rfid_needs_unload,
+        rfid: base && !rfid_needs_unload && !left_out,
         rfid_needs_unload,
         edit: edit_free(b, slot) && slot.present && b.can_edit_filament,
         // A spool on an empty slot's rollers can be tagged before its filament is fed.
-        write_tag: b.can_write_tag && is_box && !b.busy,
+        write_tag: b.can_write_tag && is_box && !b.busy && !left_out,
         cut: b.can_cut && !b.mapping_locked,
         clear_tangled: tangled && b.ready,
+        left_out,
         hint: b.stranded_recovery.then(|| stranded_hint(b, slot, crate::data::i18n::Language::English)),
     }
 }
@@ -1077,10 +1124,11 @@ pub fn shown_buttons(b: &BoxModel, slot: &Slot) -> Shown {
     // At the toolhead: QIDI's hub sensor has it from this slot, stranded filament from it, or QIDI's loaded slot.
     let at_toolhead = a.unload || (!a.load && b.base.loaded == Some(slot.index));
     // With Use QIDI Box off the Box loads nothing, so Load is hidden. Unload and Eject stay, for a slot loaded before
-    // the switch was turned off. A Tangled slot doesn't load until its mark is cleared.
+    // the switch was turned off. A Tangled slot doesn't load until its mark is cleared,
+    // nor one on a Box left out until it's flashed.
     let tangled = b.tangled.contains(&slot.index);
     Shown {
-        load: !at_toolhead && b.enabled && !tangled,
+        load: !at_toolhead && b.enabled && !tangled && !a.left_out,
         unload: at_toolhead,
         eject: true,
         cut: b.can_cut && at_toolhead,

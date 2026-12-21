@@ -54,10 +54,10 @@ With no Box attached, USB or RS-485, print start turns **Use QIDI Box** off and 
 
 ## Tool changes outside a print
 
-`T0` through `T15`, also the tool buttons in Fluidd's Tool card, are QIDI's print-time tool change. They cut, unload, and load without heating the nozzle. They now run only while a print is running or paused. Otherwise nothing moves and the console says:
+`T0` through `T15`, also the tool buttons in Fluidd's Tool card, are the tool change a print uses. They cut, unload, and load without heating the nozzle, and run only while a print is running or paused. Otherwise nothing moves and the console says:
 
 ```text
-T4 not run: QIDI's tool change runs only during a print. To load a slot, use Load on the QIDI Box card or LOAD_FILAMENT_CONTROL SLOT=<n>.
+T4 not run: a Box tool change runs only during a print. To load a slot, use Load on the QIDI Box card or LOAD_FILAMENT_CONTROL SLOT=<n>.
 ```
 
 **Load** on the QIDI Box card heats the nozzle for the slot's filament and swaps out whatever is loaded.
@@ -207,14 +207,14 @@ Keep it shorter than the whole tube from the slot to the hub. A longer park pull
 Push filament into a slot's inlet and the slot grabs it at once, 50 mm in, during a print or between prints, and the print never waits for it.
 
 - Between prints, several slots inserted together grab together. With **Detection on insertion** on in the Box settings and no filament at the hub, each slot then runs its filament up to the hub and parks it, one slot at a time, reading its spool tag on the way. If one of them fails, the rest stay grabbed.
-- During a print, or with filament at the hub, the slot stays grabbed and its tag isn't read. If 1A is loaded and 1B has filament at its inlet, Valve Oil UI and the VO screen tell you to unload 1A before asking QIDI to read 1B. With just the external spool loaded and the hub clear, you can read 1B without unloading.
+- During a print, or with filament at the hub, the slot stays grabbed and its tag isn't read. If 1A is loaded and 1B has filament at its inlet, Valve Oil UI and the VO screen tell you to unload 1A before you read 1B. With just the external spool loaded and the hub clear, you can read 1B without unloading.
 - During a print, slots grab and eject one at a time, in the order you inserted or ejected them. Nobody has yet measured whether the Box's power supply holds up with several slot motors running at once, and a Box that resets stops the print.
-- While a print is paused, inserting filament works as on QIDI's firmware, so a slot you refill during a runout loads as QIDI's resume expects.
+- While a print is paused, the slot also stays grabbed and its tag isn't read. A slot you refill after a runout loads when the print resumes from it.
 - While the Box is loading, unloading, or changing tools, a grab waits until that's done.
 
 ## Eject
 
-QIDI's eject parks the toolhead over the waste chute, homing X and Y first if needed. When the eject only needs the Box to pull filament back, because nothing is fed past the hub or another slot's filament is loaded, the toolhead now stays where it is. Either way the eject turns the hotend and the extruder motor off afterward.
+An eject pulls the slot's filament back until its inlet sensor clears. If the slot's filament is at the toolhead, the eject cuts and unloads it first, homing X and Y if needed, and ends with the toolhead at the waste chute and, between prints, the hotend and the extruder motor off. When the eject only needs the Box to pull filament back, because nothing is fed past the hub or another slot's filament is loaded, the toolhead stays where it is.
 
 ### Ejecting during a print
 
@@ -223,7 +223,7 @@ While a print is printing, a slot the print doesn't use has **Eject** and its fi
 A slot is in use, and can't be ejected this way, when one of the print's tools maps to it, its filament is loaded or at the hub, or the print could switch to it after a runout, through [When a spool runs out](#when-a-spool-runs-out) or its [backups](#choosing-backups). Until the printer has read which tools the file uses, every mapped slot counts as in use.
 
 - A pause, or a Box load, unload, or tool change, holds the eject until it's done, and it then carries on.
-- While a print is paused, and between prints, **Eject** runs QIDI's eject as usual.
+- While a print is paused, and between prints, **Eject** runs the usual [eject](#eject).
 - If the inlet sensor still sees filament after 3000 mm, the eject stops with `Box slot 1B eject stopped after 3000 mm with filament still at its inlet sensor.` and the slot is marked as failed. Check the filament isn't caught on the spool, then eject it between prints.
 
 ## Cutting the filament
@@ -237,7 +237,7 @@ Every other cut, by hand, while paused, or in a filament change, also moves the 
 
 ### Unloading and ejecting cold
 
-QIDI's Box unload and eject, and its external spool unload, first heat the nozzle to the top of the filament's range, 280 °C for some ASA. Between prints, Valve Oil runs the same steps without heating, from the touchscreen, Valve Oil UI, Fluidd, or the console:
+QIDI's Box unload and eject, and its external spool unload, first heated the nozzle to the top of the filament's range, 280 °C for some ASA. Between prints, Valve Oil's run without heating, from the touchscreen, Valve Oil UI, Fluidd, or the console:
 
 ```gcode
 UNLOAD_FILAMENT_CONTROL SLOT=1
@@ -245,18 +245,18 @@ EJECT_FILAMENT_CONTROL SLOT=1
 UNLOAD_FILAMENT_CONTROL SLOT=16
 ```
 
-Slot 16 is the external spool. An unload always takes out the filament at the toolhead. When a Box slot's filament is there, unloading slot 16 or any other slot unloads that Box slot and says so in the console. On every printer the touchscreen's **Unload** runs `UNLOAD_FILAMENT_CONTROL SLOT=16`, so it unloads the external spool or the Box slot loaded, cold between prints, and leaves the toolhead at the waste chute. On the Smart 5, a load, unload, or eject that finishes at the chute between prints then brings the toolhead straight forward to Y 169, clear of the rear window. The external spool can't be ejected, since it isn't in the Box, so `EJECT_FILAMENT_CONTROL SLOT=16` is refused. On the Q2 the touchscreen's load homes only X and Y. You can unload while a finished print cools on the bed. QIDI's loads and unloads home only X and Y, never Z, so the nozzle doesn't come down onto the part.
+Slot 16 is the external spool. An unload always takes out the filament at the toolhead. When a Box slot's filament is there, unloading slot 16 or any other slot unloads that Box slot and says so in the console. On every printer the touchscreen's **Unload** runs `UNLOAD_FILAMENT_CONTROL SLOT=16`, so it unloads the external spool or the Box slot loaded, cold between prints, and leaves the toolhead at the waste chute. On the Smart 5, a load, unload, or eject that finishes at the chute between prints then brings the toolhead straight forward to Y 169, clear of the rear window. The external spool can't be ejected, since it isn't in the Box, so `EJECT_FILAMENT_CONTROL SLOT=16` is refused. On the Q2 the touchscreen's load homes only X and Y. You can unload while a finished print cools on the bed. Loads and unloads home only X and Y, never Z, so the nozzle doesn't come down onto the part.
 
 Between prints, an unload or eject, and a load that cuts first, lowers the bed before the toolhead moves, so a nozzle left down on the bed or a part doesn't drag across it. With Z homed and the nozzle less than 10 mm above the bed, the bed drops to 10 mm. If Z isn't homed, as after a failed print start, the bed moves 10 mm down from wherever it is, and Z stays unhomed.
 
-`COLD=1` asks for a cold unload and says why when it can't be one. `COLD=0` heats the nozzle as QIDI does. **Unload** and **Eject** on the QIDI Box card, and the external spool's **Unload**, send `COLD=1` unless a print is paused. With no heat there's no ooze, so QIDI's wait and nozzle wipe at the end of a Box unload are skipped. The toolhead also goes straight to the cutter instead of stopping at the waste chute first.
+`COLD=1` asks for a cold unload and says why when it can't be one. `COLD=0` heats the nozzle first, as QIDI's did. **Unload** and **Eject** on the QIDI Box card, and the external spool's **Unload**, send `COLD=1` unless a print is paused. With no heat there's no ooze, so a cold Box unload skips the nozzle wipe at its end. The toolhead also goes straight to the cutter instead of stopping at the waste chute first.
 
-- While a print is running or paused, unloads heat as QIDI's do.
+- While a print is running or paused, unloads heat the nozzle first.
 - If a cold unload keeps failing, for example because the cut didn't go all the way through, **Stop** it, then unload from the console with `COLD=0`.
 
 ## Nozzle wipes after loads and unloads
 
-After a load's purge, and after an unload that heated the nozzle, QIDI's Box code turns the nozzle off and wipes it at the waste chute. The part fan now runs at full speed from the first wipe until the load, unload, or tool change finishes, so the ooze cools and breaks off on the wiper. Between prints it keeps running until the nozzle is below 170 °C. Then it goes back to the speed it had before the load, unload, or tool change started, off unless you had it on, and during a print to the print's own speed. Nothing waits for it, and heating the nozzle or starting a print puts the fan back at once.
+After a load's purge, and after an unload that heated the nozzle, the nozzle is wiped at the waste chute. Between prints it's turned off first. The part fan runs at full speed from the first wipe until the load, unload, or tool change finishes, so the ooze cools and breaks off on the wiper. Between prints it keeps running until the nozzle is below 170 °C. Then it goes back to the speed it had before the load, unload, or tool change started, off unless you had it on, and during a print to the print's own speed. Nothing waits for it, and heating the nozzle or starting a print puts the fan back at once.
 
 ## Moving a slot by hand
 
@@ -408,7 +408,7 @@ Setting the external spool to a filament that isn't in QIDI's list is refused wi
 
 ## Stuck Box loads
 
-If a slot's filament sits at the Box hub but no slot is recorded as loaded, QIDI's load stops with `无法识别到已进料耗材` ("can't identify the loaded filament") and `Step BOX_UNLOAD failed. Pausing flow.` on every retry. This can happen when a Box disconnects while it feeds new filament to the hub.
+If a slot's filament sits at the Box hub but no slot is recorded as loaded, QIDI's load stopped with `无法识别到已进料耗材` ("can't identify the loaded filament") and `Step BOX_UNLOAD failed. Pausing flow.` on every retry. This can happen when a Box disconnects while it feeds new filament to the hub.
 
 The printer now remembers which slot fed the hub. When it can tell, the load unloads that slot and carries on. Otherwise the console lists the slots with filament. Follow the filament from the hub back to its slot, then save that slot and continue:
 
@@ -421,9 +421,9 @@ Slots are numbered from 0, so `slot0` is 1A, `slot1` is 1B, and `slot4` is 2A. I
 
 ## Failed Box loads and unloads
 
-When a step of a Box load, unload, or eject fails, QIDI pauses it with a line such as `Step BOX_LOAD failed. Pausing flow.`, usually after an error such as `Code:QDE_004_006; Message:Extruder loading failure.` The nozzle stays hot. The touchscreen offers no way out, but the QIDI Box card in Fluidd does, and so does the console:
+When a step of a Box load, unload, or eject fails, it pauses with a line such as `Step BOX_LOAD failed. Pausing flow.`, usually after an error that says why, such as `Code:QDE_004_005; Message:1B has no filament at its inlet. Insert filament, then retry.` If the nozzle was heated, it stays hot. The touchscreen offers no way out, but the QIDI Box card in Fluidd does, and so does the console:
 
-- **`FLOW_RETRY`** heats the nozzle again and repeats the failed step.
+- **`FLOW_RETRY`** repeats the failed step.
 - **`FLOW_STOP`** ends the paused flow. With no print running or paused, it also turns the nozzle off.
 
 With QIDI's code, `FLOW_STOP` never finished and only a Klipper restart got the printer back. It now finishes straight away. A step that ends with an error, such as `Communication timeout during homing` from a Box motor, is now paused like a failed step, so Retry and Stop work. A load, unload, or eject outside a print also switches to absolute positioning first, which stops `Move out of range` failures after something left relative positioning on.
@@ -478,7 +478,7 @@ When the external spool was fed by hand after a Box load, QIDI's unload did noth
 
 ## Resuming a paused print
 
-Pausing turns the nozzle off. With the Box, **Resume** now moves the toolhead to the waste chute and heats the nozzle back up before QIDI's resume reloads the filament. QIDI's resume cut first, so after a long pause it stopped with `Extrude below minimum temp`.
+Pausing turns the nozzle off. With the Box, **Resume** now moves the toolhead to the waste chute and heats the nozzle back up before it reloads the filament. QIDI's resume cut first, so after a long pause it stopped with `Extrude below minimum temp`.
 
 If you load another Box slot from the Box card while a print is paused, the tool prints from that slot for the rest of the print, and **Resume** carries on from it. QIDI's resume used to unload it and load the tool's old slot again.
 
@@ -494,7 +494,7 @@ The VO screen shows up to four Box slots per page. Use the arrows to see the res
 
 To carry on from the external spool, its tube and the Box's have to meet before the toolhead, as with a Y splitter. **Use QIDI Box** turns off for the rest of the print, the nozzle heats, and the printer waits, with the [load alert](#load-alert), for you to push the external spool's filament into the toolhead. Once it's in, the print resumes. **Use QIDI Box** is on again after the print ends.
 
-If the slot doesn't load, the print stays paused, the tool keeps the slot it had, and the card shows QIDI's reason, such as `QDE_004_006`. See [Failed Box loads and unloads](#failed-box-loads-and-unloads), then pick a slot again.
+If the slot doesn't load, the print stays paused, the tool keeps the slot it had, and the card shows why. See [Failed Box loads and unloads](#failed-box-loads-and-unloads), then pick a slot again.
 
 From the console, `VO_RUNOUT_CONTINUE SLOT=<n>` does the same, with slots counted from 0 (1A is 0, 1D is 3, 2A is 4) and the external spool as 16. It's refused unless the print is paused because a spool ran out and the slot is in the list.
 

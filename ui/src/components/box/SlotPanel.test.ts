@@ -45,6 +45,19 @@ function panel(index: number, status: Record<string, unknown> = {}) {
 
 const buttons = (el: Element) => [...el.querySelectorAll('button')].map((b) => b.textContent!.trim()).filter(Boolean)
 
+describe('a slot on a Box left out until it has the Valve Oil Box firmware', () => {
+  const warning = { id: 'box_firmware_not_valve_oil_box2', level: 'warning', title: 'Box 2 is left out until it has the Valve Oil Box firmware.', message: '' }
+  const labels = (el: Element) => [...el.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') ?? b.textContent!.trim())
+
+  it('offers Eject, and neither Load nor Read RFID', () => {
+    expect(labels(panel(5))).toEqual(expect.arrayContaining(['Load', 'Eject', 'Read RFID']))
+    const left = labels(panel(5, { vo_printer_warnings: { warnings: [warning] } }))
+    expect(left).toContain('Eject')
+    expect(left).not.toContain('Load')
+    expect(left).not.toContain('Read RFID')
+  })
+})
+
 describe('a Box slot marked Tangled', () => {
   it('says so and what to do, offers Clear Tangled and Eject, and hides Load', () => {
     const el = panel(4)
