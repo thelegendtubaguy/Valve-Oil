@@ -57,7 +57,7 @@ export function install(fake) {
         id: 'qidi_error',
         title: 'QIDI error codes',
         severity: 'info',
-        meaning: "QIDI's code reported these errors. The lines before each show what led up to it.",
+        meaning: "The printer reported these errors. The lines before each show what led up to it.",
         action: "Look up the code in the table of QIDI's error codes; report it with the support bundle if it recurs.",
         fixed_in: null,
         docs: `${DOCS}#qidi-error-codes`,

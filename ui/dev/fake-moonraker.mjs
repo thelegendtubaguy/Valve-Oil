@@ -240,8 +240,8 @@ function applyScenario(name) {
     state.flow = { steps: ['BOX_HEAT', 'BOX_CUT', 'BOX_UNLOAD', 'BOX_LOAD', 'BOX_WIPE'], i: 0, t: 0, slot: 5 }
   } else if (name === 'box-failed') {
     vars().slot_sync = 'slot-1'
-    st.vo_box_motion.task = { ...idleTask(), flow_id: 5, current_queue: ['BOX_UNLOAD', 'BOX_LOAD', 'BOX_WIPE'], current_step: 'BOX_UNLOAD', is_paused: true, active_slot: 5, unloading_slot: 1, error: { code: 'QDE_004_008', message: 'Extruder unloading failure.' } }
-    pushConsole('!! Code:QDE_004_008; Message:Extruder unloading failure.')
+    st.vo_box_motion.task = { ...idleTask(), flow_id: 5, current_queue: ['BOX_UNLOAD', 'BOX_LOAD', 'BOX_WIPE'], current_step: 'BOX_UNLOAD', is_paused: true, active_slot: 5, unloading_slot: 1, error: { code: 'QDE_004_009', message: "1B's filament still reaches the Box hub after pulling it back 1500 mm. Check the tube between the hub and the toolhead." } }
+    pushConsole("!! Code:QDE_004_009; Message:1B's filament still reaches the Box hub after pulling it back 1500 mm. Check the tube between the hub and the toolhead.")
     pushConsole('// Step BOX_UNLOAD failed. Pausing flow.')
   } else if (name === 'stranded') {
     vars().slot_sync = 'slot-1'

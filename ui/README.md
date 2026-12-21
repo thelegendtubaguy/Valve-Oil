@@ -22,7 +22,7 @@ The fake Moonraker (`dev/fake-moonraker.mjs`) models a Max 4 on firmware 01.01.0
 | `printing` | A two-color print at 62% using 1B and 2B, with Box 1 heating on a timer. `VO_BOX_SLOT_EJECT` ejects another slot's filament in 3 seconds |
 | `idle` | Ready, with print history and a printer warning |
 | `box-busy` | A Box load running |
-| `box-failed` | A Box unload paused on `QDE_004_008` |
+| `box-failed` | A Box unload paused on `QDE_004_009` |
 | `stranded` | Filament stuck between the hub and the toolhead |
 | `external-box` | Two Boxes, the hub clear, and the external spool's filament at the toolhead while QIDI still records 1B as loaded |
 | `external-start` | A two-color print paused at its start to ask whether to print every filament from the external spool, with the external spool's filament at the toolhead and the hub clear. Resume clears the question, turns Use QIDI Box off for the print, and prints after heating and purging. Cancel clears it and leaves the Box on. Use QIDI Box comes back on when the print ends |
