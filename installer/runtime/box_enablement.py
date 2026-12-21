@@ -171,57 +171,71 @@ def maybe_initialize_filament_retention(
     return True
 
 
-# Release defaults for vo_box_feed_motion, saved as a set only when no motion
-# setting exists. A setting saved as None (QIDI's value) counts as present.
-# The Max 4 approaches the toolhead sensor at the Plus 5's 25 mm/s.
+# Release defaults for vo_box_motion, saved as a set only when no Box motion setting exists. A setting saved as None
+# (the default) counts as present. Only path lengths someone has measured, and the Max 4's approach speed and extruder
+# pull-back, differ from QIDI's values; every other setting starts at the value QIDI used for that move.
 BOX_MOTION_DEFAULTS = {
     "vo_box_load_fast_length": "950",
-    "vo_box_load_fast_speed_1": "85",
-    "vo_box_load_fast_speed_2": "65",
     "vo_box_load_approach_speed": "25",
-    "vo_box_unload_speed_1": "65",
-    "vo_box_unload_speed_2": "85",
     "vo_box_unload_extruder_length": "55",
 }
-# The Plus 5's Box code loads with one fast move. QIDI's 720 mm stopped about
-# 125 mm short of the toolhead sensor, leaving the rest to its 25 mm/s fallback.
+# QIDI's 720 mm stopped about 125 mm short of the Plus 5's toolhead sensor, leaving the rest to its 25 mm/s approach.
 PLUS5_BOX_MOTION_DEFAULTS = {
     "vo_box_load_fast_length": "850",
 }
-# No Smart 5 Box load has been traced yet, so it keeps QIDI's values.
+# No Smart 5, Q2, or Q2C Box load has been measured yet, so they keep QIDI's values.
 BOX_MOTION_DEFAULTS_BY_PRINTER = {
     "max4": BOX_MOTION_DEFAULTS,
     "plus5": PLUS5_BOX_MOTION_DEFAULTS,
     "smart5": {},
-    # No Q2 or Q2C Box load has been traced yet, so they keep QIDI's values.
     "q2": {},
     "q2c": {},
 }
-# Settings earlier releases saved as defaults, in groups. Update moves a group
-# the operator left at those values to the current defaults; a group with any
-# setting changed is the operator's.
+# Settings earlier releases saved as defaults, in groups, each with what it became. Update moves a group the operator
+# left at those values; a group with any setting changed is the operator's. The Max 4's two-stage speeds are moved
+# before they are carried over to the single speeds.
 PREVIOUS_BOX_MOTION_DEFAULTS = {
     "max4": (
-        {"vo_box_load_fast_speed_1": "120", "vo_box_load_fast_speed_2": "100"},
-        {"vo_box_unload_speed_1": "115", "vo_box_unload_speed_2": "120"},
-        {"vo_box_unload_extruder_length": "50"},
-        {"vo_box_load_approach_speed": "15"},
+        ({"vo_box_load_fast_speed_1": "120", "vo_box_load_fast_speed_2": "100"},
+         {"vo_box_load_fast_speed_1": "85", "vo_box_load_fast_speed_2": "65"}),
+        ({"vo_box_unload_speed_1": "115", "vo_box_unload_speed_2": "120"},
+         {"vo_box_unload_speed_1": "65", "vo_box_unload_speed_2": "85"}),
+        ({"vo_box_unload_extruder_length": "50"}, {"vo_box_unload_extruder_length": "55"}),
+        ({"vo_box_load_approach_speed": "15"}, {"vo_box_load_approach_speed": "25"}),
     ),
     "plus5": (),
     "smart5": (),
     "q2": (),
     "q2c": (),
 }
-BOX_MOTION_SETTINGS = frozenset(BOX_MOTION_DEFAULTS) | {
-    "vo_box_load_accel",
-    "vo_box_unload_accel",
-    "vo_box_load_fast_speed",
-    "vo_box_unload_speed",
+# The settings vo_box_motion reads, for all slots, and each also as <name>_slot<N> for one slot.
+BOX_MOTION_SETTINGS = frozenset({
     "vo_box_hub_speed",
+    "vo_box_hub_accel",
+    "vo_box_load_fast_length",
+    "vo_box_load_fast_speed",
+    "vo_box_load_approach_speed",
+    "vo_box_load_accel",
+    "vo_box_unload_extruder_length",
+    "vo_box_unload_speed",
+    "vo_box_unload_accel",
     "vo_box_park_length",
     "vo_box_park_speed",
     "vo_box_park_accel",
+    "vo_box_feed_speed",
+    "vo_box_feed_length",
+})
+# The Max 4's two-stage speeds, which this release retires, by the single setting each pair is carried over to.
+RETIRED_BOX_MOTION_SETTINGS = {
+    "vo_box_load_fast_speed": ("vo_box_load_fast_speed_1", "vo_box_load_fast_speed_2"),
+    "vo_box_unload_speed": ("vo_box_unload_speed_1", "vo_box_unload_speed_2"),
 }
+RETIRED_BOX_MOTION_NAME_RE = re.compile(r"(?:vo|tltg)_box_(?:load_fast_speed|unload_speed)_[12](?:_slot\d+)?")
+SLOT_SUFFIX_RE = re.compile(r"_slot\d+$")
+
+
+def _is_box_motion_setting(name: str) -> bool:
+    return bool(RETIRED_BOX_MOTION_NAME_RE.fullmatch(name)) or SLOT_SUFFIX_RE.sub("", name) in BOX_MOTION_SETTINGS
 
 
 def _box_motion_printer(paths: RuntimePaths) -> str:
@@ -264,9 +278,10 @@ def maybe_initialize_box_motion(
     urlopen: UrlOpenFn = urllib.request.urlopen,
 ) -> bool:
     printer = _box_motion_printer(paths)
-    if with_earlier_names(read_live_saved_variable_names(paths, urlopen=urlopen)) & BOX_MOTION_SETTINGS:
-        return _update_previous_box_motion_defaults(
-            paths=paths, printer=printer, reporter=reporter, written=written, urlopen=urlopen
+    names = with_earlier_names(read_live_saved_variable_names(paths, urlopen=urlopen))
+    if any(_is_box_motion_setting(name) for name in names):
+        return _update_box_motion_settings(
+            paths=paths, printer=printer, names=names, reporter=reporter, written=written, urlopen=urlopen
         )
     defaults = BOX_MOTION_DEFAULTS_BY_PRINTER[printer]
     saved = save_live_variables(
@@ -285,22 +300,94 @@ def maybe_initialize_box_motion(
     return True
 
 
-def _update_previous_box_motion_defaults(*, paths, printer, reporter, written, urlopen) -> bool:
+def _update_box_motion_settings(*, paths, printer, names, reporter, written, urlopen) -> bool:
+    """Move groups left at earlier defaults to what they became, and carry the retired two-stage speeds over."""
     variables = with_earlier_names(read_live_saved_variables(paths, urlopen=urlopen))
-    defaults = BOX_MOTION_DEFAULTS_BY_PRINTER[printer]
     updated = {
-        name: defaults[name]
-        for group in PREVIOUS_BOX_MOTION_DEFAULTS[printer]
-        if all(variables.get(name) == value for name, value in group.items())
-        for name in group
+        name: value
+        for earlier, current in PREVIOUS_BOX_MOTION_DEFAULTS[printer]
+        if all(variables.get(name) == value for name, value in earlier.items())
+        for name, value in current.items()
     }
-    saved = save_live_variables(paths, updated, reporter=reporter, urlopen=urlopen)
+    carried = _carried_box_motion_settings({**variables, **updated}, names)
+    values = {name: value for name, value in updated.items() if not RETIRED_BOX_MOTION_NAME_RE.fullmatch(name)}
+    saved = save_live_variables(paths, {**values, **carried}, reporter=reporter, urlopen=urlopen)
     if written is not None:
         written.update(saved)
+    if saved.keys() & carried.keys():
+        reporter.line(messages.BOX_MOTION_SETTINGS_CARRIED_OVER)
+    if saved.keys() & values.keys():
+        reporter.line(messages.BOX_MOTION_PREVIOUS_DEFAULTS_UPDATED)
     if not saved:
         reporter.debug(event="box_motion_defaults.preserved")
+    return bool(saved)
+
+
+def _carried_box_motion_settings(variables: Mapping[str, str], names) -> dict[str, str]:
+    """The single speed each retired pair is carried over to, for all slots and for each slot that has either: the
+    fast speed takes the first stage's, and the unload speed the faster stage's, since the slower one only ramped up
+    to it. A setting already saved under its new name, as after an earlier carry-over, is the operator's. A pair saved
+    only as None, the default, or as values that weren't valid, which also ran QIDI's, carries nothing over."""
+    carried = {}
+    for target, stages in RETIRED_BOX_MOTION_SETTINGS.items():
+        slots = {name[len(stage):] for name in names for stage in stages
+                 if name.startswith(stage) and (name == stage or SLOT_SUFFIX_RE.fullmatch(name[len(stage):]))}
+        for slot in sorted(slots):
+            if target + slot in names:
+                continue
+            speeds = [_saved_whole_number(variables.get(stage + slot)) for stage in stages]
+            speed = speeds[0] if target == "vo_box_load_fast_speed" else max(
+                (speed for speed in speeds if speed is not None), default=None)
+            if speed is not None:
+                carried[target + slot] = str(speed)
+    return carried
+
+
+def _saved_whole_number(value: str | None) -> int | None:
+    """A saved setting's whole number, as SAVE_VARIABLE can save it again, or None."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return int(number) if number.is_integer() and 1 <= number <= 9999 else None
+
+
+def remove_retired_box_motion_settings(paths: RuntimePaths, *, reporter,
+                                       urlopen: UrlOpenFn = urllib.request.urlopen) -> bool:
+    """Remove the retired two-stage speeds, and their tltg_ names, from saved_variables.cfg once they are carried over,
+    after the run's last save. Klipper has no command that removes a saved variable and keeps them in memory, so the
+    file goes without them and Klipper loads it at the restart that ends the run. A save Klipper makes before then
+    writes them again, and the next run removes them, without carrying them over again. The file is left as it is while
+    it lacks a variable Klipper has, as while Klipper writes it, or while a power cut's lost variables wait to be put
+    back, and when anything fails, since the names do no harm."""
+    try:
+        return _remove_retired_box_motion_settings(paths, reporter=reporter, urlopen=urlopen)
+    except (InstallerError, OSError, UnicodeDecodeError, ValueError) as exc:
+        reporter.debug(event="box_motion.retired_kept", error=str(exc))
         return False
-    reporter.line(messages.BOX_MOTION_PREVIOUS_DEFAULTS_UPDATED)
+
+
+def _remove_retired_box_motion_settings(paths: RuntimePaths, *, reporter, urlopen: UrlOpenFn) -> bool:
+    names = read_live_saved_variable_names(paths, urlopen=urlopen)
+    retired = {name for name in names if RETIRED_BOX_MOTION_NAME_RE.fullmatch(name)}
+    if not retired or _before_save_path(paths).exists():
+        return False
+    variables = read_live_saved_variables(paths, urlopen=urlopen)
+    if _carried_box_motion_settings(with_earlier_names(variables), with_earlier_names(names)):
+        return False
+    path = paths.config_root / "saved_variables.cfg"
+    text = path.read_text(encoding="utf-8")
+    if not names <= _klipper_variables(text).keys():
+        return False
+    section = klipper_cfg.resolve_unique_section(text, "Variables")
+    lines = text.splitlines(keepends=True)
+    kept = lines[:section.header_index + 1] + [
+        line for line in lines[section.header_index + 1:section.end_index]
+        if (parsed := klipper_cfg.parse_option_line(line)) is None or parsed.key not in retired
+    ] + lines[section.end_index:]
+    atomic_write_text(path, "".join(kept))
+    _flush_saved_variables(paths)
+    reporter.debug(event="box_motion.retired_removed", names=sorted(retired))
     return True
 
 

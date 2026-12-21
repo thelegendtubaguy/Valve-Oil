@@ -738,11 +738,10 @@ class FirmwareUpdateTests(unittest.TestCase):
             "smart5": (("Automatic updates", "Off"), "Back up your configuration"),
         })
 
-    def test_box_cfg_is_written_for_the_boards_in_the_printers_layout(self):
-        # Valve Oil writes the layout the printer's own app writes, the Q2's with buffer_pin in [box_extras].
+    def test_box_cfg_is_written_for_the_boards_in_one_layout_on_every_printer(self):
+        # Valve Oil writes one layout on every printer, the Q2's with [box_autofeed] and no buffer_pin too.
         monitor = box_config.monitor()
-        for printer, soc_file, extras in (("Max 4", "QD_MAX4_SOC_01.01.07.01_Release_NA", monitor.EXTRAS_TEMPLATE),
-                                          ("Q2", "QD_Q2_SOC_01.01.03.04.deb", monitor.Q2_EXTRAS_TEMPLATE)):
+        for printer, soc_file in (("Max 4", "QD_MAX4_SOC_01.01.07.01_Release_NA"), ("Q2", "QD_Q2_SOC_01.01.03.04.deb")):
             with self.subTest(printer):
                 root = temp_path("box-cfg-root-")
                 config = root / "printer_data/config"
@@ -760,7 +759,7 @@ class FirmwareUpdateTests(unittest.TestCase):
                                       reporter=create_reporter(output, prefer_plain=True))
                 with patch.object(firmware_update, "SERIAL_BY_ID", by_id):
                     firmware_update._write_box_config(ctx)
-                self.assertEqual((config / "box.cfg").read_bytes(), monitor.generate([str(box)], extras).encode())
+                self.assertEqual((config / "box.cfg").read_bytes(), monitor.generate([str(box)]).encode())
                 self.assertIn("box.cfg lists the 1 USB Box connected.", output.getvalue())
 
     def test_the_app_on_the_screen_stops_for_the_update_and_comes_back_after_it(self):

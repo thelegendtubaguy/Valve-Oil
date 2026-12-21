@@ -1651,7 +1651,7 @@ def _write_box_config(ctx: _Run) -> None:
         ctx.reporter.line(f"  (box.cfg could not be written for the USB Boxes: {exc})")
         return
     if count is None:
-        ctx.reporter.line("  box.cfg isn't in the layout QIDI's touchscreen app writes, so it was left as it is.")
+        ctx.reporter.line("  box.cfg isn't in Valve Oil's layout or QIDI's, so it was left as it is.")
     elif count:
         ctx.reporter.line(f"  box.cfg lists the {count} USB Box{'' if count == 1 else 'es'} connected.")
 

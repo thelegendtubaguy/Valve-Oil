@@ -8,17 +8,19 @@ starts when a USB Box connects or disconnects, and which also runs once at boot.
 app stops the app from writing box.cfg (installer/runtime/qidiclient_firmware_popup.py).
 
 Once the Boxes found have stayed the same for SETTLE_SECONDS, which outlasts a Box board reset, the monitor writes
-box.cfg in the layout QIDI's app writes, only when the file would change, and restarts Klipper only while no print runs
-or is paused and no heater has a target. Each Box keeps its number from a record in printer_data, seeded from box.cfg,
-so moving a Box to another USB port doesn't renumber the Boxes. It waits while an installer run holds its lock, a QIDI
-firmware update runs, or a board operation awaits its rescue, and while the printer is busy it says so in a status file
-Klipper's printer warnings read.
+box.cfg in one layout on every printer, the one QIDI's app writes on every printer but the Q2, only when the file would
+change, and restarts Klipper only while no print runs or is paused and no heater has a target. A file in the layout the
+Q2's app writes, with buffer_pin in [box_extras] and no [box_autofeed], is written again in that one layout. Each Box
+keeps its number from a record in printer_data, seeded from box.cfg, so moving a Box to another USB port doesn't
+renumber the Boxes. It waits while an installer run holds its lock, a QIDI firmware update runs, or a board operation
+awaits its rescue, and while the printer is busy it says so in a status file Klipper's printer warnings read.
 
 A Box whose firmware lacks a command box.cfg has Klipper configure on it stops Klipper at its start, and with it every
-other Box and the printer. box.cfg lists only Boxes whose USB product names firmware Klipper can use in the printer's
-layout (CAN_USE). The monitor leaves any other Box out, numbered after the Boxes box.cfg lists, and names it in the
-same status file, so Klipper starts with the other Boxes and its printer warnings say which Box was left out and why.
-box-firmware.sh reads and flashes a Box left out as it does any other (installer/runtime/box_firmware.py).
+other Box and the printer, and Valve Oil's Box feed needs the Valve Oil Box firmware. box.cfg lists only Boxes whose USB
+product names that firmware (CAN_USE). The monitor leaves any other Box out, numbered after the Boxes box.cfg lists,
+and names it in the same status file, so Klipper starts with the other Boxes and its printer warnings say which Box was
+left out and why. box-firmware.sh reads and flashes a Box left out as it does any other
+(installer/runtime/box_firmware.py).
 
 The installer's firmware update loads this file to write box.cfg after QIDI's package resets it (box_config.py).
 """
@@ -48,21 +50,20 @@ WAIT_FOR = (".vo_firmware_update_pending.json", ".vo_recovery_required",
             ".vo_mainboard_firmware_pending.json")
 SCHEMA = 1
 MAX_BOXES = 5
-# The USB products of the Box firmware Klipper can use, for each layout. Firmware without a command box.cfg configures
-# stops Klipper at its start. In the other printers' layout QIDI's box_autofeed configures its auto-feed commands
-# (mcb_config, mcb_*, set_limit_a) on every Box and buttons_irq irq_button_query on the last, which QIDI's 02.03.01.21
-# added (openspec/observations/qidi-box/mcu-firmware.md). QIDI_BOX_V2_1.2.1 is QIDI's 02.03.01.21 and every Valve Oil
-# build, and QIDI_BOX_V2_1.1.3 QIDI's 02.03.01.13, which has only the commands the Q2's layout configures.
+# The USB products of the Box firmware box.cfg lists. Firmware without a command box.cfg configures stops Klipper at its
+# start. box_autofeed configures its auto-feed commands (mcb_config, mcb_*, set_limit_a) on every Box and buttons_irq
+# irq_button_query on the last, which QIDI's 02.03.01.21 added (openspec/observations/qidi-box/mcu-firmware.md), and
+# Valve Oil's feed needs the Valve Oil Box firmware's. QIDI_BOX_V2_1.2.1 is every Valve Oil build, and also QIDI's
+# 02.03.01.21, which the USB product doesn't tell apart. QIDI_BOX_V2_1.1.3 is QIDI's 02.03.01.13, the Q2's.
 CAN_USE = ("QIDI_BOX_V2_1.2.1",)
-CAN_USE_Q2 = CAN_USE + ("QIDI_BOX_V2_1.1.3",)
 SETTLE_SECONDS = 5.0
 POLL_SECONDS = 0.5
 WAIT_SECONDS = 10.0
 # USB devices are still appearing this soon after boot.
 BOOT_SECONDS = 30.0
 NO_BOXES = "# No Box Config\n"
-# QIDI's touchscreen app writes box.cfg from these, with {B} the Box's index from 0, {M} its number from 1, and
-# {SLOTS} its four slots.
+# QIDI's touchscreen app on every printer but the Q2 writes box.cfg from these, with {B} the Box's index from 0, {M}
+# its number from 1, and {SLOTS} its four slots.
 BOX_TEMPLATE = """\
 [box_config box{B}]
 runout_pin_0: mcu_box{M}:PA0
@@ -145,7 +146,8 @@ lmax: 120
 dir: 0
 
 """
-# The Q2's app writes the buffer's pin into [box_extras] and has no [box_autofeed].
+# The Q2's app writes the buffer's pin into [box_extras] and has no [box_autofeed]. A box.cfg in that layout is written
+# again in the one above.
 Q2_EXTRAS_TEMPLATE = """\
 [box_extras]
 b_button_pin : ^mcu_box{N}:PB1
@@ -155,79 +157,14 @@ e_endstop_pin : mcu_box{N}:PA10
 buffer_pin : ^mcu_box{N}:PB0
 """
 MCU_TEMPLATE = "[mcu mcu_box{M}]\nserial: {SERIAL}\nrestart_method : command\n\n"
-# QIDI's firmware manifest names the printer by its SOC file's prefix, and Valve Oil's install state by its firmware
-# key's (soc_file_prefix and firmware_key_prefix in installer/package.yaml). QIDI's Offline Update empties the folder
-# the manifest is in, and QIDI's firmware package deletes the config folder the state is in.
-FIRMWARE_MANIFEST = "/home/qidi/update/firmware_manifest.json"
-# The Q2C, a Q2 without the chamber heater, runs the Q2's app and Box layout.
-Q2_SOC_FILE_PREFIXES = ("QD_Q2_SOC_", "QD_Q2C_SOC_")
-OTHER_SOC_FILE_PREFIXES = ("QD_MAX4_SOC_", "QD_PLUS5_SOC_", "S5_SOC_")
-Q2_FIRMWARE_KEY_PREFIXES = ("q2-", "q2c-")
-# The install state's copy decides whether there is one, and holds the state or names its record
-# (installer/runtime/state_file.py).
-STATE_COPY = "config/vo_state.yaml"
-STATE_RECORD = "config/vo_state.json"
-
-
 def log(message):
     sys.stderr.write(message + "\n")
     sys.stderr.flush()
 
 
-def _load(path):
-    try:
-        with open(path, encoding="utf-8") as handle:
-            return json.load(handle)
-    except (OSError, ValueError):
-        return None
-
-
-def installed_firmware(printer_data):
-    """The firmware key Valve Oil's install state records, or None when there is no state it can read."""
-    state = _load(os.path.join(printer_data, STATE_COPY))
-    if isinstance(state, dict) and "runtime" not in state:
-        state = _load(os.path.join(printer_data, STATE_RECORD))
-    runtime = state.get("runtime") if isinstance(state, dict) else None
-    firmware = runtime.get("firmware") if isinstance(runtime, dict) else None
-    return firmware if isinstance(firmware, str) and firmware else None
-
-
-FRAMEBUFFER = "/dev/fb0"
-FBIOGET_VSCREENINFO = 0x4600
-Q2_SCREEN_SIZE = (480, 272)
-
-
-def screen_size(device=None):
-    """The touchscreen's visible (width, height), or None when its framebuffer can't be read."""
-    try:
-        with open(device or FRAMEBUFFER, "rb") as handle:
-            info = fcntl.ioctl(handle.fileno(), FBIOGET_VSCREENINFO, bytes(160))
-    except OSError:
-        return None
-    return (int.from_bytes(info[0:4], sys.byteorder), int.from_bytes(info[4:8], sys.byteorder))
-
-
-def extras_template(printer_data, manifest=FIRMWARE_MANIFEST):
-    """The [box_extras] block this printer's touchscreen app writes, the Q2's or the other printers', as QIDI's firmware
-    manifest names the printer, else as Valve Oil's install state does, else the Q2's only on the Q2's touchscreen
-    size."""
-    manifest = _load(manifest)
-    try:
-        soc_file = manifest["SOC"]["file"]
-    except (KeyError, TypeError):
-        soc_file = None
-    if isinstance(soc_file, str) and soc_file.startswith(Q2_SOC_FILE_PREFIXES):
-        return Q2_EXTRAS_TEMPLATE
-    if isinstance(soc_file, str) and soc_file.startswith(OTHER_SOC_FILE_PREFIXES):
-        return EXTRAS_TEMPLATE
-    firmware = installed_firmware(printer_data)
-    if firmware is None:
-        return Q2_EXTRAS_TEMPLATE if screen_size() == Q2_SCREEN_SIZE else EXTRAS_TEMPLATE
-    return Q2_EXTRAS_TEMPLATE if firmware.startswith(Q2_FIRMWARE_KEY_PREFIXES) else EXTRAS_TEMPLATE
-
-
 def generate(serials, extras=EXTRAS_TEMPLATE):
-    """box.cfg for the Boxes in order, each a /dev/serial/by-id path, as QIDI's touchscreen app writes it."""
+    """box.cfg for the Boxes in order, each a /dev/serial/by-id path, as QIDI's touchscreen app writes it. Valve Oil
+    writes it with EXTRAS_TEMPLATE only; Q2_EXTRAS_TEMPLATE gives the file the Q2's app writes."""
     serials = list(serials)[:MAX_BOXES]
     if not serials:
         return NO_BOXES
@@ -291,9 +228,9 @@ def usb_product(path):
     return product or None
 
 
-def klipper_can_use(path, extras=EXTRAS_TEMPLATE):
-    """Whether Klipper can start with this Box in box.cfg in the layout `extras` belongs to, as its USB product says."""
-    return usb_product(path) in (CAN_USE_Q2 if extras is Q2_EXTRAS_TEMPLATE else CAN_USE)
+def klipper_can_use(path):
+    """Whether box.cfg lists this Box, as its USB product names the Valve Oil Box firmware."""
+    return usb_product(path) in CAN_USE
 
 
 def connected(by_id=SERIAL_BY_ID):
@@ -401,37 +338,36 @@ def seed(printer_data):
     return record
 
 
-def owned(text, extras=EXTRAS_TEMPLATE):
-    """Whether box.cfg is in a layout Valve Oil writes, so the monitor keeps it. On a Q2, a file in the other printers'
-    layout, as written while nothing told the printer, is written again in the Q2's."""
-    return any(parse(text, layout) is not None for layout in (extras, EXTRAS_TEMPLATE))
+def owned(text):
+    """Whether box.cfg is in the layout Valve Oil writes, or the one the Q2's app writes, so the monitor keeps it."""
+    return any(parse(text, layout) is not None for layout in (EXTRAS_TEMPLATE, Q2_EXTRAS_TEMPLATE))
 
 
-def split(record, boxes, extras=EXTRAS_TEMPLATE):
+def split(record, boxes):
     """(the record with every Box box.cfg lists numbered, those Boxes in number order, and (number, Box) for each Box
-    left out because Klipper can't use its firmware, numbered after them). A Box left out takes no number in the
-    record: it keeps a recorded one as a disconnected Box does, and a new one gets the lowest free number once Klipper
-    can use it, the number it was told by while it was left out."""
-    numbers, listed = number_boxes(record, [box for box in boxes if klipper_can_use(box, extras)])
+    left out because it isn't on the Valve Oil Box firmware, numbered after them). A Box left out takes no number in the
+    record: it keeps a recorded one as a disconnected Box does, and a new one gets the lowest free number once it runs
+    the Valve Oil Box firmware, the number it was told by while it was left out."""
+    numbers, listed = number_boxes(record, [box for box in boxes if klipper_can_use(box)])
     first = min(len(listed), MAX_BOXES) + 1
-    left = sorted(box for box in boxes if not klipper_can_use(box, extras))
+    left = sorted(box for box in boxes if not klipper_can_use(box))
     return numbers, listed, [(first + index, box) for index, box in enumerate(left)]
 
 
-def plan(printer_data, boxes, extras=EXTRAS_TEMPLATE):
+def plan(printer_data, boxes):
     """(the record, box.cfg as it is, box.cfg for these Boxes, or None to leave a file in another layout, and the Boxes
     left out as split gives them; none for a file in another layout)."""
-    record, listed, left = split(seed(printer_data), boxes, extras)
+    record, listed, left = split(seed(printer_data), boxes)
     current = read_text(os.path.join(printer_data, BOX_CFG))
-    if not owned(current, extras):
+    if not owned(current):
         return record, current, None, []
-    return record, current, generate(listed, extras), left
+    return record, current, generate(listed), left
 
 
-def write_config(printer_data, boxes, extras=EXTRAS_TEMPLATE):
+def write_config(printer_data, boxes):
     """Write box.cfg for these Boxes when it would change, and name the Boxes left out in the status file. Returns
     whether box.cfg was written."""
-    record, current, wanted, left = plan(printer_data, boxes, extras)
+    record, current, wanted, left = plan(printer_data, boxes)
     save_record(printer_data, record)
     publish(printer_data, left_out=left)
     if wanted is None or wanted == current:
@@ -588,7 +524,7 @@ def settle(boxes_now, *, clock, sleep):
 
 
 def run(printer_data=PRINTER_DATA, *, boxes_now=connected, busy=printer_busy, restart=restart_klipper,
-        clock=time.monotonic, sleep=time.sleep, uptime=None, say=log, by_id=SERIAL_BY_ID, manifest=FIRMWARE_MANIFEST):
+        clock=time.monotonic, sleep=time.sleep, uptime=None, say=log, by_id=SERIAL_BY_ID):
     """Bring box.cfg to the Boxes connected; return what was done."""
     if uptime is not None:
         sleep(max(0.0, BOOT_SECONDS - uptime()))
@@ -604,17 +540,16 @@ def run(printer_data=PRINTER_DATA, *, boxes_now=connected, busy=printer_busy, re
             sleep(WAIT_SECONDS)
             continue
         boxes = settle(boxes_now, clock=clock, sleep=sleep)
-        extras = extras_template(printer_data, manifest)
-        record, current, wanted, left = plan(printer_data, boxes, extras)
+        record, current, wanted, left = plan(printer_data, boxes)
         for number, box in left:
             if (number, box) not in said:
-                say("Box %d is left out of box.cfg, since its firmware (%s) isn't one Klipper can use here." % (
+                say("Box %d is left out of box.cfg, since its firmware (%s) isn't the Valve Oil Box firmware." % (
                     number, usb_product(box) or os.path.basename(box)))
                 said.add((number, box))
         if wanted is None:
             save_record(printer_data, record)
             publish(printer_data)
-            return "box.cfg isn't in QIDI's layout, so it was left alone"
+            return "box.cfg isn't in Valve Oil's layout or QIDI's, so it was left alone"
         if wanted == current:
             save_record(printer_data, record)
             publish(printer_data, left_out=left)
@@ -633,7 +568,7 @@ def run(printer_data=PRINTER_DATA, *, boxes_now=connected, busy=printer_busy, re
         # An installer run or board operation may have started while the printer was checked.
         if board_work(printer_data) or boxes_now() != boxes:
             continue
-        write_config(printer_data, boxes, extras)
+        write_config(printer_data, boxes)
         while True:
             try:
                 restart()

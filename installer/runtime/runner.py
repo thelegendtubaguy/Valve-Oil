@@ -24,6 +24,7 @@ from .auto_update import (
 from .board_firmware import UNADMITTED_STATES, existing_installation
 from .box_enablement import (
     maybe_initialize_box_motion,
+    remove_retired_box_motion_settings,
     maybe_enable_box,
     maybe_initialize_filament_retention,
     maybe_write_required_tool_slot_variables,
@@ -788,6 +789,9 @@ def _execute_install(
             )
         journal.commit()
         clear_install_started(paths)
+        # Once the install is kept, and after its last save, so Klipper doesn't write them back before the restart
+        # that ends the run.
+        remove_retired_box_motion_settings(paths, reporter=reporter, urlopen=urlopen)
         migration_committed = True
         finalize_legacy_system_ledger_migration(paths)
         boot_logo.install(paths, reporter=reporter, environ=environ, input_stream=input_stream, run=run)

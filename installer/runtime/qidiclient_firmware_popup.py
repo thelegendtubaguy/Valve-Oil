@@ -58,7 +58,7 @@ RETURN_FALSE = bytes.fromhex("00008052c0035fd6")  # mov w0, #0; ret
 # last event, after saving box_count. Its last result tracks the moments a Box board reset drops the Boxes off USB, so
 # the Boxes coming back count as a change and restart Klipper for an unchanged file. Returning false leaves detection,
 # the Boxes' versions and notices, and MCU_ID.cfg to the app, and box.cfg to Valve Oil's Box monitor (box_config.py),
-# which writes each printer's own layout, the Q2's buffer_pin in [box_extras] included.
+# which writes one layout on every printer.
 DETECTOR_CHANGED = bytes.fromhex("34008052")  # mov w20, #1
 DETECTOR_UNCHANGED = bytes.fromhex("14008052")  # mov w20, #0
 # QIDI's phone app reaches the printer's camera and files through Peergine's P2P library, linked into the app. QIDI
