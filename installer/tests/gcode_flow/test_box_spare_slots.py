@@ -180,7 +180,7 @@ class SpareSlotTests(checks.FlowTestCase):
         run_for(printer, 5.)
         self.assertEqual(vo_moves(printer, "slot1"), [])
 
-    def test_qidi_slot_motion_waits_for_a_grab(self):
+    def test_an_eject_between_prints_waits_for_another_slots_grab(self):
         printer = FlowPrinter("max4", box=box(loaded_slot=EMPTY_SLOT, current_tool=-1,
                                                inlets=frozenset({"slot0", "slot2"})),
                               variables={"auto_read_rfid": 0})
@@ -193,10 +193,9 @@ class SpareSlotTests(checks.FlowTestCase):
         printer.command("EJECT_FILAMENT_CONTROL SLOT=2")
         run_for(printer, 10.)
 
-        # QIDI's eject of another slot homes only once the grab has run and its motor is off.
-        homes = printer.vendor.steppers["slot2"].homes
-        self.assertTrue(homes)
-        self.assertGreaterEqual(homes[0], grab_end)
+        ejected = vo_moves(printer, "slot2")
+        self.assertTrue(ejected)
+        self.assertGreaterEqual(ejected[0][0], grab_end)
         self.assertAlmostEqual(travel(printer, "slot1"), GRAB)
         self.assertEqual(printer.variables()["slot1"], 3)
 

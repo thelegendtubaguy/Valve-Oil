@@ -3,29 +3,21 @@
 # VO_BOX_SLOT_JOG SLOT=<n> DISTANCE=<mm> [SPEED=<mm/s>] moves one Box
 # slot's filament toward the toolhead (positive DISTANCE) or back toward the
 # spool (negative), whatever the slot, hub, and toolhead sensors read and
-# whatever QIDI's saved slot state says. It refuses only while a print is
-# printing or a QIDI Box task is moving, because those own the slot motors,
-# and while vo_box_spare_slots moves a slot. A paused print, or a Box flow paused on a failed step, moves nothing, so a
-# jog can work stuck filament free before Resume or FLOW_RETRY.
+# whatever the saved slot state says. It refuses only while a print is
+# printing or a Box flow is running, because those own the slot motors, and
+# while vo_box_spare_slots moves a slot. A paused print, or a Box flow paused
+# on a failed step, moves nothing, so a jog can work stuck filament free
+# before Resume or FLOW_RETRY.
 #
-# The move is vo_box_motion's. It waits for its slot's turn in the slot-move
-# queue, so it runs once any spool roll or other Valve Oil slot move is done,
-# and borrows the slot motor from QIDI's Box code onto vo_box_motion's motion
-# queue, handing it back afterwards. QIDI's saved slot state is left alone;
-# vo_box_loaded_slot's hub record is updated as it is for QIDI's own slot
-# motion.
-#
-# QIDI's Box auto-feed stays armed while a print is paused and steps the slot
-# it is set up on from the Box itself, saving and restoring the slot's step
-# clock around each feed. Before moving a slot auto-feed is set up on,
-# vo_box_flow_recovery stops auto-feed on that Box and resets the slot's step
-# clock, so the move runs when Klipper scheduled it and no feed steps the slot
-# during it. Afterwards auto-feed is armed again as QIDI last armed it, when
-# QIDI had it armed on that slot.
+# The move is vo_box_motion's (SlotMotion.borrow). It waits for its slot's
+# turn in the slot-move queue, so it runs once any spool roll or other Valve
+# Oil slot move is done, and it resets the slot's step clock first when the
+# Box fed the slot, which would otherwise run the move late. The saved slot
+# state is left alone, and vo_box_loaded_slot's hub record is updated.
 
 import logging
 
-from .vo_box_motion import SlotRail, slot_label
+from .vo_box_motion import slot_label
 
 ACCEL = 100.
 DEFAULT_SPEED = 20.
@@ -54,74 +46,27 @@ class BoxSlotJog:
             return {}
         return status if hasattr(status, "get") else {}
 
-    def _blocker(self):
+    def blocker(self):
+        """Why a slot can't move now, or None."""
         state = self._status("print_stats").get("state")
         if state == "printing":
             return "a print is printing"
         if self._status("vo_box_spare_slots").get("moving"):
             return "a Box slot is moving"
-        # Idle reports flow_id None with an empty queue and step; a flow
-        # paused on a failed step keeps them but moves nothing.
-        task = self._status("multi_color_controller").get("task")
-        if hasattr(task, "get") and task.get("is_paused"):
-            return None
-        if hasattr(task, "get") and (task.get("flow_id") not in (None, 0)
-                                     or task.get("current_queue")
-                                     or task.get("current_step")):
-            return "a QIDI Box task is running"
+        # A flow paused on a failed step moves nothing.
+        task = self._status("vo_box_motion").get("task") or {}
+        if task.get("flow_id") is not None and not task.get("is_paused"):
+            return "a Box flow is running"
         return None
 
-    def _move(self, stepper, distance, speed, until=None, piece=None):
-        """Move the slot motor up to DISTANCE mm, in PIECE mm moves when
-        given, stopping after the first move that leaves UNTIL() true.
-        Return (mm moved, whether UNTIL() ended it, and False if QIDI's Box
-        code took the motor during the move)."""
-        motion = self.printer.lookup_object("vo_box_motion").motion
-        slot = int(stepper.get_name()[4:])
-        moved = 0.
-        stopped = False
-        with motion.queue.turn(slot):
-            rail = SlotRail(motion, slot)
-            rail.take()
-            try:
-                step = abs(piece or distance)
-                while abs(distance - moved) >= 0.01 and rail.owns():
-                    length = min(step, abs(distance - moved))
-                    length = length if distance > 0 else -length
-                    try:
-                        rail.move(length, speed, ACCEL)
-                    except self.printer.command_error:
-                        if rail.owns():
-                            raise
-                        break
-                    moved += length
-                    if until is not None:
-                        self.reactor.pause(self.reactor.monotonic()
-                                           + HUB_SETTLE)
-                        if until():
-                            stopped = True
-                            break
-            finally:
-                owned = rail.release()
-        return moved, stopped, owned
-
-    def blocker(self):
-        """Why a slot can't move now, or None."""
-        return self._blocker()
-
     def move(self, slot, distance, speed=DEFAULT_SPEED, until=None,
-             piece=None, rearm=True):
-        """Move slot number SLOT as VO_BOX_SLOT_JOG does, optionally in
-        PIECE mm moves until UNTIL() is true, and update the hub record.
-        Auto-feed armed on the slot is armed again afterwards unless REARM is
-        false. Return (mm moved, whether UNTIL() ended it). Raises a command
-        error if the slot is missing or QIDI's Box code takes the motor."""
-        name = "slot%d" % slot
+             piece=None):
+        """Move slot number SLOT as VO_BOX_SLOT_JOG does, in PIECE mm moves
+        when given, stopping after the first that leaves UNTIL() true, and
+        update the hub record. Return (mm moved, whether UNTIL() ended it).
+        Raises a command error if the slot is missing or QIDI's Box code takes
+        the motor."""
         motion = self.printer.lookup_object("vo_box_motion").motion
-        if slot not in motion.hardware.slots:
-            raise self.printer.command_error("No QIDI Box slot %s"
-                                             % slot_label(slot))
-        stepper = motion.hardware.stepper(slot)
         tracker = self.printer.lookup_object("vo_box_loaded_slot", None)
         before = None
         if tracker is not None:
@@ -129,33 +74,21 @@ class BoxSlotJog:
                 before = tracker.hub_occupied()
             except Exception:
                 logging.exception("vo_box_slot_jog: hub check failed")
-        recovery = self.printer.lookup_object("vo_box_flow_recovery", None)
-        armed = False
-        if callable(getattr(recovery, "hold_auto_feed", None)):
-            try:
-                armed = recovery.hold_auto_feed(name, stepper)
-            except Exception:
-                logging.exception("vo_box_slot_jog: stopping auto-feed on %s "
-                                  "failed", name)
-        moved, stopped, owned = self._move(stepper, distance, speed, until,
-                                           piece)
-        if not owned:
-            logging.warning("vo_box_slot_jog: %s motor was taken during "
-                            "the move", name)
-            raise self.printer.command_error(
-                "QIDI's Box code took slot %s's motor during the move. Run "
-                "FIRMWARE_RESTART before using the Box." % slot_label(slot))
-        if armed and rearm:
-            try:
-                recovery.rearm_auto_feed(name)
-            except Exception:
-                logging.exception("vo_box_slot_jog: arming auto-feed on %s "
-                                  "again failed", name)
+        moved, stopped = 0., False
+        with motion.borrow(slot) as rail:
+            step = abs(piece or distance)
+            while abs(distance - moved) >= 0.01 and not stopped:
+                length = min(step, abs(distance - moved))
+                moved += rail.move(length if distance > 0 else -length,
+                                   speed, ACCEL)
+                if until is not None:
+                    self.reactor.pause(self.reactor.monotonic() + HUB_SETTLE)
+                    stopped = bool(until())
         if tracker is not None:
             if until is None:
                 self.reactor.pause(self.reactor.monotonic() + HUB_SETTLE)
             try:
-                tracker.record_motion(name, before)
+                tracker.record_motion("slot%d" % slot, before)
             except Exception:
                 logging.exception("vo_box_slot_jog: hub record failed")
         return moved, stopped
@@ -171,7 +104,7 @@ class BoxSlotJog:
         motion = self.printer.lookup_object("vo_box_motion").motion
         if slot not in motion.hardware.slots:
             raise gcmd.error("No QIDI Box slot %s" % slot_label(slot))
-        blocker = self._blocker()
+        blocker = self.blocker()
         if blocker is not None:
             raise gcmd.error("Box slot not moved: %s" % blocker)
         self.move(slot, distance, speed)

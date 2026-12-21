@@ -719,7 +719,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                 self.assertNotIn("_CG28", klipper_cfg.resolve_unique_section(text, section).text)
         self.assertLessEqual({"box_rfid.cfg", "box485_monitor.cfg", "macro_status.cfg", "spoolman.cfg",
                               "klipper_fixes.cfg", "klipper_health.cfg",
-                              "box_watch.cfg", "box_filament_guard.cfg", "box_eject.cfg", "box_heater_refresh.cfg",
+                              "box_watch.cfg", "box_filament_guard.cfg", "box_motion.cfg", "box_heater_refresh.cfg",
                               "save_variables_fast.cfg", "box_link_monitor.cfg", "box_mcu_temperature.cfg",
                               "box_circulation.cfg", "box_humidity.cfg", "box_runout_continue.cfg",
                               "box_heat.cfg", "shaketune.cfg", "resonance_sweep.cfg"}, installed)

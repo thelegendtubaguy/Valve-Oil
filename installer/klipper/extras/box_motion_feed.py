@@ -106,6 +106,9 @@ class FeedDevice:
         self.usable = False
         # The slot the feed was last bound to, which the Box keeps.
         self.bound = None
+        # When the feed was last stopped, or None while it's armed;
+        # vo_box_watch logs a feed the Box starts after a stop.
+        self.stopped = None
 
     def send(self, name, *args):
         self.commands[name].send([self.oid] + list(args))
@@ -270,8 +273,9 @@ class BoxFeed:
             logging.info("vo_box_motion: %d pushes left the buffer asking "
                          "with filament at %s's inlet; pausing as a tangled "
                          "spool", WRAP_PUSHES, label)
-            self.gcode.respond_raw("!! Code:%s; Message:%s"
-                                   % (WRAP_CODE, WRAP_MESSAGE))
+            line = "Code:%s; Message:%s" % (WRAP_CODE, WRAP_MESSAGE)
+            logging.info("vo_box_motion: %s", line)
+            self.gcode.respond_raw("!! " + line)
             pause_resume = self.printer.lookup_object("pause_resume")
             pause_resume.send_pause_command()
             self.gcode.run_script("PAUSE\n\nM400")
@@ -372,6 +376,7 @@ class BoxFeed:
                     int(round(values["feed_length"] / step_dist)),
                     FEED_FORWARD, ENABLE_PINS[slot % 4], 1)
         self.armed, device.bound, self.pushes = (device, slot), slot, 0
+        device.stopped = None
         logging.info("vo_box_motion: feeding %s, %s mm a push at %s mm/s",
                      label, values["feed_length"], values["feed_speed"])
         return True
@@ -396,6 +401,7 @@ class BoxFeed:
             return
         for device in devices:
             device.send("set_limit", 0)
+            device.stopped = self.reactor.monotonic()
         for _ in range(2):
             for device in devices:
                 device.send("abort")

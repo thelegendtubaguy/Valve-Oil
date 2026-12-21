@@ -269,22 +269,6 @@ class BoxHardware:
                 % (slot_label(slot), sensor))
         return endstops
 
-    def feed_device(self, stepper):
-        """The Box feed device on the Box that drives STEPPER, as QIDI's
-        box_autofeed keeps one per Box MCU: its oid and the mcb_auto_abort
-        and set_limit_a commands. None without one, as on the Q2."""
-        autofeed = self.printer.lookup_object("box_autofeed", None)
-        devices = getattr(autofeed, "_dev_by_mcu", None)
-        if not isinstance(devices, dict):
-            return None
-        device = devices.get(stepper.get_mcu())
-        if not isinstance(device, dict) \
-                or not isinstance(device.get("oid"), int) \
-                or not all(callable(getattr(device.get(name), "send", None))
-                           for name in ("cmd_mcb_abort", "cmd_set_limit_a")):
-            return None
-        return device
-
     def feed_slot(self, slot):
         """Whether QIDI's Box auto-feed is set up on SLOT."""
         autofeed = self.printer.lookup_object("box_autofeed", None)
@@ -742,26 +726,24 @@ class SlotMover:
             and held["stepper"].get_trapq() == self.trapq \
             and held["stepper"].get_stepper_kinematics() == self.sk
 
-    def release(self, eventtime, busy=False, switch_off=False, force=False):
+    def release(self, eventtime, switch_off=False):
         """Hand the motor back once its moves have run, switching it off if
         it was off before or SWITCH_OFF, and give up the slot's turn; True
-        once it's handed back. FORCE hands it back now, dropping the moves
-        not yet generated, and leaves it switched on for whoever takes it
-        next."""
+        once it's handed back."""
         held = self.held
         stepper = held["stepper"]
         est = stepper.get_mcu().estimated_print_time(eventtime)
-        if not force and est < held["end"] + RELEASE_MARGIN:
+        if est < held["end"] + RELEASE_MARGIN:
             return False
         owns_tq = stepper.get_trapq() == self.trapq
         owns_sk = stepper.get_stepper_kinematics() == self.sk
-        if owns_sk and not owns_tq and not force:
+        if owns_sk and not owns_tq:
             # QIDI's Box code took the motor on its own queue, which it drives
             # through whatever kinematics the motor has. Give its own back once
             # its moves have run.
             vendor_time = getattr(held["obj"], "next_cmd_time", 0.)
-            if busy or (isinstance(vendor_time, (int, float))
-                        and est < vendor_time + RELEASE_MARGIN):
+            if isinstance(vendor_time, (int, float)) \
+                    and est < vendor_time + RELEASE_MARGIN:
                 return False
             logging.info("vo_box: QIDI's Box code moved %s while Valve Oil "
                          "had its motor", slot_label(held["slot"]))
@@ -771,7 +753,7 @@ class SlotMover:
             stepper.set_stepper_kinematics(held["old_sk"])
         if owns_tq:
             stepper.set_trapq(held["old_tq"])
-            if not force and (switch_off or not held["was_enabled"]):
+            if switch_off or not held["was_enabled"]:
                 held["enable"].motor_disable(est + RELEASE_MARGIN)
         self.motion_queuing.wipe_trapq(self.trapq)
         self.held = None
@@ -822,7 +804,6 @@ NO_STEPS, STRANDED = 0, -1
 # A print's tool change.
 TOOL_CHANGE_FLOW = 13
 PRINTING = ("printing", "paused")
-HEATER_OFF = "M104 S0"
 
 
 def slot_number(value):
@@ -896,6 +877,9 @@ class Flow:
 
     def method(self, engine, step):
         return self.methods.get(step) or engine.methods.get(step)
+
+
+STOP_ENDPOINT = "multi_color_controller/flow_stop"
 
 
 class FlowEngine:
@@ -1000,10 +984,11 @@ class FlowEngine:
         return False for the step to return. CODE is QIDI's QDE_004_* code
         for the failure, when it has one."""
         self.error = {"code": code, "message": message}
-        logging.info("vo_box_motion: %s%s", "%s: " % (code,) if code else "",
-                     message)
-        self.gcode.respond_raw("!! Code:%s; Message:%s" % (code, message)
-                               if code else "!! " + message)
+        # klippy.log gets QIDI's `Code:...; Message:...`, which Diagnostics
+        # (installer/runtime/diagnostics.py) lists.
+        line = "Code:%s; Message:%s" % (code, message) if code else message
+        logging.info("vo_box_motion: %s", line)
+        self.gcode.respond_raw("!! " + line)
         self._publish()
         return False
 
@@ -1116,33 +1101,26 @@ class FlowEngine:
         self.gcode.respond_info(message)
         return True
 
-    # QIDI's flow code still runs the flows whose commands Valve Oil hasn't
-    # taken yet, so FLOW_RETRY and FLOW_STOP of a flow QIDI's code runs go to
-    # QIDI's command.
-    def _qidi_flow(self):
-        controller = self.printer.lookup_object("multi_color_controller",
-                                                None)
-        manager = getattr(controller, "task_queue_manager", None)
-        return getattr(manager, "current_task", None) is not None
-
     cmd_FLOW_RETRY_help = "Run the paused QIDI Box flow's failed step again"
 
     def cmd_FLOW_RETRY(self, gcmd):
-        if self.flow is None and self._qidi_flow():
-            return self.box.takeover.run_qidi("FLOW_RETRY", gcmd)
         if not self.retry():
             gcmd.respond_info("No failed step to retry.")
-        return None
 
     cmd_FLOW_STOP_help = "End the running or paused QIDI Box flow"
 
     def cmd_FLOW_STOP(self, gcmd):
-        if self.flow is None and self._qidi_flow():
-            return self.box.takeover.run_qidi("FLOW_STOP", gcmd)
         if not self.stop():
             gcmd.respond_info("No Box flow is running or paused, so there's "
                               "nothing to stop.")
-        return None
+
+    def take_stop_endpoint(self):
+        """QIDI's flow-stop endpoint, which its touchscreen's Moonraker call
+        reaches, ends Valve Oil's flow as FLOW_STOP does."""
+        endpoints = getattr(self.printer.lookup_object("webhooks", None),
+                            "_endpoints", {})
+        if STOP_ENDPOINT in endpoints:
+            endpoints[STOP_ENDPOINT] = lambda web_request: self.stop()
 
     # ------------------------------------------------------------ running
     def _run(self, flow):
@@ -1286,8 +1264,6 @@ class Takeover:
         self.gcode = box.gcode
         self.commands = {}
         self.cuts = {}
-        # Each command taken -> the handler it had, None if it had none.
-        self.qidi = {}
         # Each trigger cut -> where: slots, or the object's name.
         self.cut_at = {}
 
@@ -1308,30 +1284,22 @@ class Takeover:
 
     def take_over(self):
         for name, (handler, desc) in sorted(self.commands.items()):
-            self.qidi[name] = self.gcode.register_command(name, None)
+            self.gcode.register_command(name, None)
             self.gcode.register_command(name, handler, desc=desc)
         for trigger in TRIGGERS:
             if trigger in self.cuts:
                 self.cut_at[trigger] = getattr(self, "_cut_" + trigger)(
                     self.cuts[trigger])
         logging.info("vo_box_motion: took %s from QIDI; cut %s",
-                     ", ".join(sorted(self.qidi)) or "no commands",
+                     ", ".join(sorted(self.commands)) or "no commands",
                      ", ".join("%s (%s)" % (trigger, where)
                                for trigger, where in sorted(
                                    self.cut_at.items())) or "no triggers")
 
-    def run_qidi(self, name, gcmd):
-        """Run the handler NAME had before Valve Oil took it."""
-        handler = self.qidi.get(name)
-        if handler is None:
-            raise gcmd.error("QIDI has no %s" % (name,))
-        return handler(gcmd)
-
     # ------------------------------------------------------------- triggers
     def _swap_button(self, original, callback, holders=()):
         """Put CALLBACK where Klipper's buttons, or HOLDERS that keep their
-        callbacks as Klipper's buttons do, call ORIGINAL, or a wrapper of it
-        that holds it, as vo_box_spare_slots' does; how many found."""
+        callbacks as Klipper's buttons do, call ORIGINAL; how many found."""
         found = 0
         buttons = self.printer.lookup_object("buttons", None)
         for mcu_buttons in list(getattr(buttons, "mcu_buttons", {}).values()) \
@@ -1340,7 +1308,7 @@ class Takeover:
             if not isinstance(callbacks, list):
                 continue
             for index, entry in enumerate(callbacks):
-                if len(entry) == 3 and _calls(entry[2], original):
+                if len(entry) == 3 and entry[2] == original:
                     callbacks[index] = (entry[0], entry[1], callback)
                     found += 1
         return found
@@ -1421,19 +1389,6 @@ class Takeover:
         return ", ".join(cut) or "none found"
 
 
-def _calls(callback, original):
-    """Whether CALLBACK is ORIGINAL, or a wrapper holding it."""
-    if callback == original:
-        return True
-    for cell in getattr(callback, "__closure__", None) or ():
-        try:
-            if cell.cell_contents == original:
-                return True
-        except ValueError:
-            continue
-    return False
-
-
 def _keep(obj, name, state):
     try:
         setattr(obj, name, state)
@@ -1497,6 +1452,7 @@ class BoxMotion:
     def _ready(self):
         slots = self.motion.hardware.find()
         self.takeover.take_over()
+        self.engine.take_stop_endpoint()
         self._status_cache = None
         logging.info("vo_box_motion: %d QIDI Box slots", len(slots))
         if slots:

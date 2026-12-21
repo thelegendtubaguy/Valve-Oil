@@ -62,7 +62,6 @@ STEP_METHODS = {
 HUB, TOOLHEAD, INLET = "hub", "toolhead", "inlet"
 EXTERNAL = "slot16"
 PRINTING = ("printing", "paused")
-TOOLHEAD_SENSOR = "filament_switch_sensor filament_switch_sensor"
 PROFILE = "gcode_macro _vo_printer"
 # QIDI's error codes (installer/tests/gcode_flow/qidi.py CODES).
 EJECT_STUCK = "QDE_004_003"
@@ -118,7 +117,8 @@ READINGS_TO_PASS, READING_PERIOD = 5, .2
 # QIDI's conversion of the CS1237's signed 24-bit count to mV (box_extras'
 # get_probe_mv, harness 2026-12-21).
 MV_PER_COUNT = 2.5 / 128 / ((1 << 23) - 1) * 1000
-# A filament with no nozzle range: QIDI's top of an unknown ID's range, °C.
+# QIDI PLA Basic's ID, and QIDI's top of an unknown ID's nozzle range, °C.
+PLA_BASIC = "QFA00"
 UNKNOWN_TOP = 240
 # Steps a retry needs no heat for, or that heat the nozzle themselves.
 SELF_HEATED = ("BOX_HEAT", "EXT_HEAT", "EXT_BITE", "EXT_LOAD", "BOX_EJECT")
@@ -152,6 +152,8 @@ class LoadFlows:
         self.printer = box.printer
         self.gcode = box.gcode
         self.reactor = box.reactor
+        # Saved filament IDs already reported as not in the library.
+        self.unknown_ids = set()
         for step, method in STEP_METHODS.items():
             box.engine.step(step, getattr(self, method))
         for name in self.COMMANDS:
@@ -178,7 +180,7 @@ class LoadFlows:
 
     def inlets(self):
         """Each slot's inlet sensor by QIDI's name: True with filament, None
-        if unknown; vo_box_flow_recovery's hub rules read it."""
+        if unknown."""
         return dict((self._name(slot), self._inlet(slot))
                     for slot in self._slots())
 
@@ -212,27 +214,43 @@ class LoadFlows:
             "RESTORE_GCODE_STATE NAME=%s" % (STATE, script, STATE))
 
     def _top(self, slot):
-        """The top of SLOT's filament's nozzle range, °C."""
+        """The top of SLOT's filament's nozzle range, °C. A saved filament ID
+        the filament library lacks counts as QIDI PLA Basic, as QIDI's flows
+        took one that wasn't a string, and the console says so once."""
         if slot is None:
             return UNKNOWN_TOP
         filament_id = str(self.variables().get(
             "filament_slot%d" % (slot,), "") or "").strip()
+        top = self._nozzle_top(filament_id)
+        if top is not None:
+            return top
+        if filament_id and filament_id not in self.unknown_ids:
+            self.unknown_ids.add(filament_id)
+            self._respond("Box: %s's saved filament ID %r is not in the "
+                          "filament library, so QIDI PLA Basic temperatures "
+                          "are used. Set its filament to fix this."
+                          % (self._label(slot), filament_id))
+        return self._nozzle_top(PLA_BASIC) or UNKNOWN_TOP
+
+    def _nozzle_top(self, filament_id):
+        """The top of FILAMENT_ID's nozzle range, °C, from the filament
+        library, or from QIDI's list while the library can't be read; None
+        for an ID it lacks."""
         library = self.printer.lookup_object("vo_filament_library", None)
-        found = library.by_id(filament_id) \
-            if library is not None and filament_id else None
-        temperatures = (found or {}).get("entry", {}).get(
-            "nozzle_temperature") if isinstance(found, dict) else None
         try:
-            if temperatures:
-                return int(float(temperatures[1]))
-            database = getattr(self.printer.lookup_object(
-                "multi_color_controller", None), "fila_json", None)
-            if database is not None and filament_id:
-                return int(database.get_max_temp_by_single_id(filament_id))
+            if library is not None and library.entries() is not None:
+                entry = (library.by_id(filament_id) or {}).get("entry")
+            else:
+                database = getattr(self.printer.lookup_object(
+                    "multi_color_controller", None), "fila_json", None)
+                entry = database.get_filament_info_by_id(filament_id) \
+                    if database is not None else None
+            return int(float(entry["nozzle_temperature"][1])) \
+                if entry else None
         except Exception:
-            logging.exception("vo_box_motion: reading %s's nozzle range "
-                              "failed", self._label(slot))
-        return UNKNOWN_TOP
+            logging.exception("vo_box_motion: reading %r's nozzle range "
+                              "failed", filament_id)
+        return None
 
     def _cold_retracts(self):
         cold_cut = self.printer.lookup_object("vo_cold_cut", None)
@@ -799,7 +817,7 @@ class LoadFlows:
         recovery = self._recovery()
         if recovery is None:
             return None, "vo_box_flow_recovery is missing"
-        named, reason = recovery._hub_slot(self)
+        named, reason = recovery.hub_slot(self.variables(), self.inlets())
         return (_number(named) if named else None), reason
 
     def _hub_slot_now(self):
@@ -990,8 +1008,7 @@ class LoadFlows:
             raise gcmd.error("A Box flow is running at %s. Wait for it to "
                              "finish." % (current.current_step,))
         recovery = self._recovery()
-        cold = recovery._cold_request(
-            action, recovery._with_slot(gcmd, self._name(slot))) \
+        cold = recovery.cold_request(action, gcmd) \
             if recovery is not None and action != engine.LOAD else None
         if action == engine.LOAD and slot != external \
                 and not self._box_enabled():

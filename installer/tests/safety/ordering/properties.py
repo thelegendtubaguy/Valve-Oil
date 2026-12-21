@@ -204,9 +204,7 @@ def _owned_heat(printer) -> dict:
     if stats in ("printing", "paused"):
         for name in printer.lookup_object("heaters").heaters:
             owners[name] = "the print"
-    controller = printer.vendor.controller
-    task = getattr(getattr(controller, "task_queue_manager", None), "current_task", None)
-    if task is not None:
+    if observe.box_flow(printer) is not None:
         owners.setdefault("extruder", "a Box flow")
     box_heat = printer.lookup_object("vo_box_heat", None)
     if box_heat is not None:

@@ -16,10 +16,9 @@
 # Klipper's idle_timeout reports Ready half a second after the last move or
 # command and Printing again at the next one, which restarts the count. When
 # the time runs out it also waits while a G-code command runs, a manual Z
-# calibration (TESTZ) is open, QIDI's Box code runs a flow or a tool change,
-# or a Box slot motor is still moving, including vo_box_spool_roll's turns
-# and vo_box_spare_slots' grabs and ejects, which don't go through the
-# toolhead.
+# calibration (TESTZ) is open, a Box flow or a tool change runs, or a Box slot
+# motor is still moving, including vo_box_spool_roll's turns and
+# vo_box_spare_slots' grabs and ejects, which don't go through the toolhead.
 
 import logging
 
@@ -48,7 +47,7 @@ class MotorsOff:
     def _ready(self):
         # vo-actor: idle only; skips unless idle_timeout is Ready with no print
         # printing, paused, or active, and waits while the G-code lock, a
-        # manual probe, a QIDI Box task, a tool change, or a slot motor is
+        # manual probe, a Box flow, a tool change, or a slot motor is
         # busy.
         self.timer = self.reactor.register_timer(self._check)
 
@@ -104,13 +103,10 @@ class MotorsOff:
             return True
         if self._status("manual_probe", eventtime).get("is_active"):
             return True
-        task = self._status("multi_color_controller", eventtime).get("task")
-        if hasattr(task, "get") and (task.get("is_paused")
-                                     or task.get("flow_id") not in (None, 0)
-                                     or task.get("current_queue")
-                                     or task.get("current_step")):
-            return True
-        if self._status("box_extras", eventtime).get("is_tool_change"):
+        motion = self._status("vo_box_motion", eventtime)
+        task = motion.get("task")
+        if motion.get("busy") or motion.get("tool_change") \
+                or hasattr(task, "get") and task.get("flow_id") is not None:
             return True
         if self._status("vo_box_spool_roll", eventtime).get("rolling"):
             return True

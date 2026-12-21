@@ -285,13 +285,17 @@ class StopTests(unittest.TestCase):
         self.assertEqual(ran, [])
         self.assertIsNone(box.get_status()["task"]["flow_id"])
 
-    def test_qidis_own_flow_still_goes_to_qidis_retry_and_stop(self):
-        printer, box = start(qidi_commands=("FLOW_RETRY", "FLOW_STOP"))
-        printer.objects["multi_color_controller"] = types.SimpleNamespace(
-            task_queue_manager=types.SimpleNamespace(current_task=object()))
-        printer.gcode.run("FLOW_RETRY")
-        printer.gcode.run("FLOW_STOP")
-        self.assertEqual((len(printer.qidi["FLOW_RETRY"]), len(printer.qidi["FLOW_STOP"])), (1, 1))
+    def test_qidis_flow_stop_endpoint_stops_valve_oils_flow(self):
+        # QIDI's own handler stops the flow QIDI's code runs, which is never one.
+        path, qidi_calls = "multi_color_controller/flow_stop", []
+        webhooks = types.SimpleNamespace(_endpoints={path: qidi_calls.append})
+        printer, box = start(before_ready=lambda box: box.printer.objects.update(webhooks=webhooks))
+        steps(box.engine, BOX_HEAT=lambda flow: box.engine.fail("stuck", QDE_LOAD))
+        box.engine.run(1, 5)
+        webhooks._endpoints[path](None)
+        self.assertIsNone(box.get_status()["task"]["flow_id"])
+        self.assertEqual(printer.heaters.targets, [("extruder-heater", 0.)])
+        self.assertEqual(qidi_calls, [])
 
 
 class RestartTests(unittest.TestCase):
@@ -407,9 +411,6 @@ class QidiParts:
             box.runout_button_callback = self._recorder("inlet slot%d" % (slot,))
             box.slot_sync = self._recorder("slot_sync slot%d" % (slot,))
             buttons.add("mcu_box%d" % (slot // 4 + 1,), box.runout_button_callback)
-        original = printer.box[2].runout_button_callback
-        # vo_box_spare_slots' wrapper of an inlet callback, which holds QIDI's.
-        buttons.mcu_buttons["mcu_box1"].callbacks[2] = (4, 2, lambda eventtime, state: original(eventtime, state))
         self.extras = printer.objects["box_extras"] = types.SimpleNamespace(
             b_endstop_state=1, b_button_callback=self._recorder("hub"))
         buttons.add("mcu_box2", self.extras.b_button_callback)
@@ -443,7 +444,6 @@ class TakeoverTests(unittest.TestCase):
         self.assertEqual(len(printer.qidi["CLEAR_FLUSH"]), 1)
         # Every command of QIDI's that Valve Oil runs has a handler from vo_box_motion's parts.
         self.assertEqual(sorted(box.takeover.commands), sorted(MODULE.QIDI_COMMANDS))
-        self.assertEqual(sorted(box.takeover.qidi), sorted(MODULE.QIDI_COMMANDS))
 
     def test_a_command_valve_oil_doesnt_take_from_qidi_is_refused(self):
         printer, box = start()

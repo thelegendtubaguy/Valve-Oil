@@ -240,6 +240,10 @@ A failed Box flow step, or one that raises an error, SHALL pause the flow on tha
 - **WHEN** a flow is stopped while a print is running or paused
 - **THEN** the flow ends, the hotend target is unchanged, and the console says the nozzle stays hot for the print
 
+#### Scenario: Stopping from QIDI's touchscreen
+- **WHEN** QIDI's touchscreen app stops a flow through Klipper's `multi_color_controller/flow_stop` endpoint
+- **THEN** Valve Oil's flow ends as `FLOW_STOP` ends it
+
 #### Scenario: Stopping with no flow
 - **WHEN** `FLOW_STOP` runs with no flow running or paused
 - **THEN** nothing changes and the console says there is nothing to stop

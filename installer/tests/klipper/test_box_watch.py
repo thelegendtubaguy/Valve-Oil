@@ -63,6 +63,7 @@ class Stepper:
         self.newest = None  # the clock of Klipper's newest step in its step history
         self.homing_ends = 0
         self.markers = []
+        self.trapq = None
 
     def get_oid(self):
         return self.oid
@@ -72,6 +73,9 @@ class Stepper:
 
     def get_mcu(self):
         return self.mcu
+
+    def get_trapq(self):
+        return self.trapq
 
     def get_mcu_position(self):
         return self.position
@@ -88,15 +92,14 @@ class Stepper:
         self.markers.insert(0, int(self.mcu.estimated_print_time(0) * FREQ) + self.homing_ends)
 
 
-class SlotJog:
-    """vo_box_slot_jog: the test's `during` runs while the slot motor moves."""
+class BoxMotion:
+    """vo_box_motion: the trapq its moves borrow a slot motor onto, and its feed on the Box, last stopped at `stopped`
+    or armed since."""
 
-    def __init__(self) -> None:
-        self.during = lambda: None
-
-    def _move(self, stepper, distance, speed, until=None, piece=None):
-        self.during()
-        return distance, False, True
+    def __init__(self, mcu: Mcu) -> None:
+        self.motion = types.SimpleNamespace(trapq=object())
+        self.device = types.SimpleNamespace(stopped=None)
+        self.feed = types.SimpleNamespace(devices={mcu: self.device})
 
 
 class EnableTracking:
@@ -115,20 +118,6 @@ class EnableTracking:
         return self.is_enabled
 
 
-class AutoFeed:
-    """QIDI's box_autofeed: auto_abort aborts the Box of the bound slot; the test's `during` runs as it does."""
-
-    def __init__(self) -> None:
-        self.bind_stepper = "slot0"
-        self.during = lambda: None
-
-    def auto_abort(self):
-        self.during()
-
-    def auto_start(self, *args):
-        pass
-
-
 class Printer:
     def __init__(self) -> None:
         self.reactor = Reactor()
@@ -137,15 +126,13 @@ class Printer:
         self.serial.handlers["MCB_STATE", STATE_OID] = self.qidi_states.append
         mcu = Mcu(self.serial)
         self.steppers = {oid: Stepper(oid, mcu) for oid in (SLOT_1A, SLOT_1B)}
-        self.jog = SlotJog()
-        self.autofeed = AutoFeed()
+        self.motion = BoxMotion(mcu)
         self.enables = {f"slot{oid}": EnableTracking() for oid in self.steppers}
         self.print_state = "standby"
         self.objects = {
             "box_stepper slot0": types.SimpleNamespace(stepper=self.steppers[SLOT_1A]),
             "box_stepper slot1": types.SimpleNamespace(stepper=self.steppers[SLOT_1B]),
-            "vo_box_slot_jog": self.jog,
-            "box_autofeed": self.autofeed,
+            "vo_box_motion": self.motion,
             "stepper_enable": types.SimpleNamespace(lookup_enable=self.enables.__getitem__),
             "print_stats": types.SimpleNamespace(get_status=lambda eventtime: {"state": self.print_state}),
         }
@@ -262,15 +249,14 @@ class BoxWatchTest(unittest.TestCase):
         self.assertEqual(stepper.homing_ends, 2)
 
     def test_a_feed_of_the_slot_valve_oil_is_moving_is_logged(self) -> None:
-        def jog(oid):
-            def during():
-                self.saved(oid, LAST)
-                self.feed_starts()
-                self.put_back(LAST)
-            self.printer.jog.during = during
-            self.printer.jog._move(self.printer.steppers[SLOT_1A], 10., 20.)
-        self.assertEqual(self.watch_lines(lambda: jog(SLOT_1B)), [])
-        lines = self.watch_lines(lambda: jog(SLOT_1A))
+        def feed(oid):
+            self.saved(oid, LAST)
+            self.feed_starts()
+            self.put_back(LAST)
+        # vo_box_motion has 1A's motor.
+        self.printer.steppers[SLOT_1A].trapq = self.printer.motion.motion.trapq
+        self.assertEqual(self.watch_lines(lambda: feed(SLOT_1B)), [])
+        lines = self.watch_lines(lambda: feed(SLOT_1A))
         self.assertEqual(len(lines), 2, lines)
         self.assertTrue(all(line.startswith("vo_box_watch: Box feed during Valve Oil's slot move: slot 1A (Box 1)")
                             for line in lines))
@@ -292,9 +278,9 @@ class BoxWatchTest(unittest.TestCase):
         self.assertEqual(lines, ["vo_box_watch: Box 1 replies no host module handled since the last print end: "
                                  "MCB_QUERY 1"])
 
-    def test_feeds_into_klipper_moves_and_after_an_abort_are_logged(self) -> None:
+    def test_feeds_into_klipper_moves_and_after_a_stop_are_logged(self) -> None:
         reactor, stepper = self.printer.reactor, self.printer.steppers[SLOT_1A]
-        autofeed = self.printer.autofeed
+        device = self.printer.motion.device
 
         def klipper_queues(seconds):
             stepper.newest = int((reactor.now + seconds) * FREQ)
@@ -310,25 +296,20 @@ class BoxWatchTest(unittest.TestCase):
             klipper_queues(0.4)  # a feed while Klipper still has 0.4 s of moves for the slot
             feed()
             klipper_queues(-1.)
-            autofeed.auto_abort()  # QIDI's unload aborts auto-feed ...
+            device.stopped = reactor.now  # Valve Oil stops the feed ...
             reactor.now += 0.01
-            self.feed_starts(at=reactor.now - 0.02)  # ... a feed that started before the abort reached the Box
+            self.feed_starts(at=reactor.now - 0.02)  # ... a feed that started before the stop reached the Box
             reactor.now += 1.
-            feed()  # ... and one the Box started after it
-            autofeed.auto_abort()
-            autofeed.auto_start()  # re-armed, as print start does
+            feed()  # ... and two the Box started after it, logged once
+            feed()
+            device.stopped = reactor.now
+            device.stopped = None  # armed again, as a resume does
             reactor.now += 1.
             feed()
-            # An abort during a feed while Klipper still has moves queued for the slot.
-            self.saved(SLOT_1A, stepper.newest % 2**32)
-            self.feed_starts()
-            klipper_queues(0.3)
-            autofeed.auto_abort()
         lines = self.watch_lines(runs)
-        self.assertEqual(len(lines), 3, lines)
+        self.assertEqual(len(lines), 2, lines)
         self.assertRegex(lines[0], r"Box feed while Klipper moves the slot: slot 1A \(Box 1\): .* 0\.400 s of Klipper's")
         self.assertRegex(lines[1], r"Box feed after auto-feed was aborted: slot 1A \(Box 1\)")
-        self.assertRegex(lines[2], r"auto-feed aborted while Klipper moves the slot: slot 1A \(Box 1\): .* 0\.300 s")
 
         log = temp_path("vo-box-watch-") / "klippy.log"
         stamp = "2026-11-22 10:49:13 - "
@@ -339,8 +320,7 @@ class BoxWatchTest(unittest.TestCase):
             *(stamp + line for line in lines),
         ]) + "\n")
         findings = {f["id"]: f for f in diagnostics.check([log])["findings"]}
-        self.assertEqual(sorted(findings), ["autofeed_abort_dropped_moves", "box_feed_after_abort",
-                                            "box_feed_while_klipper_moves"])
+        self.assertEqual(sorted(findings), ["box_feed_after_abort", "box_feed_while_klipper_moves"])
 
     def test_motors_the_box_switches_off_under_klipper_and_clock_resets_during_feeds_are_logged(self) -> None:
         reactor, stepper = self.printer.reactor, self.printer.steppers[SLOT_1A]

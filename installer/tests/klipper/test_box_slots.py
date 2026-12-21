@@ -1,5 +1,4 @@
-"""Valve Oil's QIDI Box slot modules: the feeder test, the slot jog, loaded-slot recovery, and the filament ID
-guard, against one model of a Box whose slot motors move filament past its hub and toolhead sensors."""
+"""Valve Oil's QIDI Box slot modules: the feeder test, the slot jog, the hub's slot record, and the filament guard, against one model of a Box whose slot motors move filament past its hub and toolhead sensors."""
 from __future__ import annotations
 
 import ast
@@ -12,7 +11,7 @@ import types
 import unittest
 from pathlib import Path
 
-from installer.tests.klipper_fakes import EXTRAS_ROOT, NEVER, BoxAutoFeed, CommandError, Reactor, load_extra
+from installer.tests.klipper_fakes import EXTRAS_ROOT, NEVER, CommandError, Reactor, load_extra
 
 # Feed distance from a slot's parked filament to each sensor, in mm. Neither is a whole number of test moves.
 HUB_AT = 35.
@@ -173,27 +172,14 @@ BOX_MCU = BoxMcu()
 
 
 class Slot:
-    """QIDI's box_stepper slotN: the slot's motor and sensors, and the load and unload moves QIDI's flows call."""
+    """QIDI's box_stepper slotN: the slot's motor and inlet sensor."""
 
     def __init__(self, number):
-        self.stepper_name = "slot%d" % number
         self.stepper = Stepper(number)
-        self.r_endstop_state = 0    # inlet sensor: 0 with filament
-        self.runout_button = 0
-        self.fault = None
+        self.runout_button = 0    # 0 with filament
 
     def get_status(self, eventtime):
         return {"runout_button": self.runout_button}
-
-    def do_home_three_steps(self, distance):
-        self.stepper.feed(distance)
-        if self.fault is not None:
-            raise self.fault
-        return "fed"
-
-    def do_home_double_steps(self, distance):
-        self.stepper.feed(-distance)
-        return "retracted"
 
 
 class BoxExtras:
@@ -217,48 +203,6 @@ class RunoutHelper:
     @property
     def filament_present(self):
         return any(slot.stepper.filament >= self.box.toolhead_at for slot in self.box.slots)
-
-
-class BoxAdapterV1:
-    """QIDI's USB Box adapter. Its unload step retracts the slot saved as last_load_slot, and refuses while
-    filament is at the hub and that slot is slot16 or unsaved."""
-
-    def __init__(self, box):
-        self.box = box
-        self.unloads = 0
-        self.jammed = False
-
-    def unload_filament(self):
-        self.unloads += 1
-        if self.jammed:
-            return False
-        saved = self.box.variables.allVariables.get("last_load_slot", "slot16")
-        if saved == "slot16":
-            return self.box.extras.b_endstop_state != 0
-        slot = self.box.slot(int(saved[4:]))
-        slot.do_home_double_steps(slot.stepper.filament)
-        return True
-
-
-class FlowManager:
-    """QIDI's task_queue_manager: a flow runs each of its steps as method_map has it when the flow starts."""
-
-    def __init__(self):
-        self.method_map = {}
-
-    def start_flow(self, steps):
-        return [self.method_map[step]() for step in steps]
-
-
-class Controller:
-    """QIDI's multi_color_controller: its task status, and the flow manager whose steps QIDI's adapters register."""
-
-    def __init__(self):
-        self.task = {"flow_id": None, "current_queue": [], "current_step": "", "is_paused": False}
-        self.task_queue_manager = FlowManager()
-
-    def get_status(self, eventtime):
-        return {"task": self.task}
 
 
 class Status:
@@ -447,7 +391,7 @@ class Box:
     """One USB QIDI Box on an idle printer: four slots with filament parked at their inlets, nothing at the hub or
     the toolhead, and the named Valve Oil modules loaded."""
 
-    def __init__(self, modules, *, variables=None, log_dir=None, autofeed=False):
+    def __init__(self, modules, *, variables=None, log_dir=None):
         self.toolhead_at = TOOLHEAD_AT
         self.moves = []
         self.queued = 0    # moves put on a motion queue, whether or not a motor still follows it
@@ -459,8 +403,6 @@ class Box:
         self.extras = BoxExtras(self)
         self.variables = SaveVariables(variables or {})
         self.print_stats = Status({"state": "standby"})
-        self.controller = Controller()
-        self.adapter = BoxAdapterV1(self)
         self.gcode = GCode()
         objects = {
             "gcode": self.gcode,
@@ -470,26 +412,20 @@ class Box:
             "box_extras": self.extras,
             "save_variables": self.variables,
             "print_stats": self.print_stats,
-            "multi_color_controller": self.controller,
         }
         objects.update(("box_stepper slot%d" % number, slot) for number, slot in enumerate(self.slots))
         self.printer = Printer(objects, log_dir)
-        if autofeed:
-            self.autofeed = objects["box_autofeed"] = BoxAutoFeed(
-                self.printer.reactor, ((slot.stepper_name, slot) for slot in self.slots))
-            for slot in self.slots:
-                slot.stepper.on_homing_end = lambda name=slot.stepper_name: self.autofeed.reset_step_clock(name)
-        # vo_box_motion's slot moves and slot-move queue, which the jog runs on.
+        # vo_box_motion's slot moves and slot-move queue, which the jog runs on, and the flow it publishes.
         ffi = Ffi(self)
         self.motion = load_module("box_motion", ffi).SlotMotion(self.printer, MotionQueuing(ffi))
         self.motion.hardware.find()
-        objects["vo_box_motion"] = types.SimpleNamespace(motion=self.motion)
+        self.flow = {"flow_id": None, "is_paused": False}
+        objects["vo_box_motion"] = types.SimpleNamespace(
+            motion=self.motion, get_status=lambda eventtime: {"task": self.flow})
         for name in modules:
             objects["vo_" + name] = load_module(name, Ffi(self)).load_config(Config(self.printer))
         self.jog = objects.get("vo_box_slot_jog")
         self.printer.send_event("klippy:ready")
-        # QIDI's Box adapter registers its flow steps after Klipper is ready.
-        self.controller.task_queue_manager.method_map["BOX_UNLOAD"] = self.adapter.unload_filament
 
     def turn(self, trapq, start, distance):
         for number, slot in enumerate(self.slots):
@@ -531,19 +467,12 @@ class Box:
                 return
         raise AssertionError("timers never stopped")
 
-    def unload(self):
-        """A QIDI flow with a Box unload step. True if QIDI retracted the filament."""
-        (retracted,) = self.controller.task_queue_manager.start_flow(["BOX_UNLOAD"])
-        return retracted
-
 
 QIDIS_MOTOR_1 = ("qidi-tq-1", "qidi-sk-1", False)
 BUSY = {
     "printing": lambda box: box.print_stats.status.update(state="printing"),
     "print paused": lambda box: box.print_stats.status.update(state="paused"),
-    "QIDI Box flow running": lambda box: box.controller.task.update(flow_id=13),
-    # Only an idle Box reports an empty step queue, whatever its flow ID says.
-    "QIDI Box step queued": lambda box: box.controller.task.update(current_queue=["BOX_LOAD"]),
+    "Box flow running": lambda box: box.flow.update(flow_id=13),
 }
 
 
@@ -654,7 +583,7 @@ class BoxFeedTestTests(QuietTestCase):
             "another slot's motor moved": lambda box: setattr(box.slot(2).stepper, "travel", 5.),
             "another slot joined the extruder": lambda box: box.slot(2).stepper.set_trapq("extruder-tq"),
             "the slot's filament ran out": lambda box: setattr(box.slot(1), "runout_button", 1),
-            "QIDI Box flow started": BUSY["QIDI Box flow running"],
+            "Box flow started": BUSY["Box flow running"],
             "print started": BUSY["printing"],
             "Klipper error": lambda box: setattr(box.toolhead, "fault", CommandError("Klipper is shutting down")),
         }
@@ -717,8 +646,7 @@ class BoxSlotJogTests(QuietTestCase):
 
     def test_jog_works_stuck_filament_while_a_print_or_a_failed_box_step_is_paused(self):
         def flow_paused(box):
-            box.controller.task.update(flow_id=13, current_queue=["BOX_UNLOAD", "BOX_LOAD"],
-                                       current_step="BOX_UNLOAD", is_paused=True)
+            box.flow.update(flow_id=13, is_paused=True)
         cases = {
             "print paused": BUSY["print paused"],
             "Box flow paused on a failed step": flow_paused,
@@ -792,40 +720,6 @@ class BoxSlotJogTests(QuietTestCase):
         self.assertTrue(box.enable(1).enabled)
         self.assertTrue(box.runout.sensor_enabled)
 
-    def armed_box(self):
-        """A paused print with QIDI's auto-feed armed on slot 1 (1B) and feeding it."""
-        box = Box(("box_flow_recovery", "box_slot_jog"), autofeed=True)
-        BUSY["print paused"](box)
-        box.autofeed.auto_start(40, 40, 18, 1, box.slot(1))
-        box.autofeed.buffer(True)
-        return box, box.autofeed
-
-    def test_slot_auto_feed_is_armed_on_moves_with_no_feed_and_its_clock_reset_then_is_armed_again(self):
-        box, autofeed = self.armed_box()
-        during = []
-        box.during_move[1] = lambda: during.append((autofeed.device("slot1").state, autofeed.offset("slot1")))
-        box.run("VO_BOX_SLOT_JOG SLOT=1 DISTANCE=-20")
-        self.assertEqual(during, [(0, 0.)])
-        self.assertFalse(autofeed.box_shut_down)
-        # Armed again as QIDI armed it, with QIDI's saved slot state left alone.
-        self.assertEqual(autofeed.arms, [autofeed.arms[0]] * 2)
-        self.assertEqual((autofeed.bind_stepper, autofeed.device("slot1").state), ("slot1", 2))
-        self.assertEqual(box.variables.saved, [])
-
-    def test_pull_back_out_of_the_hub_leaves_auto_feed_off_as_qidis_unload_does(self):
-        box, autofeed = self.armed_box()
-        box.jog.move(1, -20., rearm=False)
-        self.assertEqual((len(autofeed.arms), autofeed.device("slot1").state), (1, 0))
-        self.assertEqual(autofeed.offset("slot1"), 0.)
-
-    def test_other_slots_move_with_auto_feed_left_alone(self):
-        box, autofeed = self.armed_box()
-        aborts = autofeed.aborts
-        box.run("VO_BOX_SLOT_JOG SLOT=2 DISTANCE=-20")
-        self.assertEqual((autofeed.aborts, len(autofeed.arms)), (aborts, 1))
-        self.assertEqual(autofeed.device("slot1").state, 2)
-        self.assertAlmostEqual(box.slot(2).stepper.filament, -20.)
-
     def test_klipper_error_mid_jog_still_hands_the_motor_and_runout_sensor_back(self):
         box = Box(("box_slot_jog",))
         box.during_move[1] = lambda: setattr(box.toolhead, "fault", CommandError("Klipper is shutting down"))
@@ -839,117 +733,35 @@ class BoxLoadedSlotTests(QuietTestCase):
     def hub_slot(self, box):
         return box.variables.allVariables.get("vo_box_hub_slot")
 
-    def test_slot_whose_motion_brings_filament_to_the_hub_is_recorded(self):
-        def qidi_load(box):
-            self.assertEqual(box.slot(2).do_home_three_steps(HUB_AT + 5.), "fed")
+    def test_a_slot_whose_move_brings_filament_to_the_hub_is_recorded_until_the_hub_is_clear(self):
+        box = Box(("box_slot_jog", "box_loaded_slot"))
 
-        def qidi_load_that_fails(box):
-            # A QIDI load that raises after its filament reached the hub leaves the filament there.
-            box.slot(2).fault = CommandError("load failed")
-            self.assertRaises(CommandError, box.slot(2).do_home_three_steps, HUB_AT + 5.)
-
-        def jog(box):
-            box.run("VO_BOX_SLOT_JOG SLOT=2 DISTANCE=%.1f" % (HUB_AT + 5.))
-
-        for move in (qidi_load, qidi_load_that_fails, jog):
-            with self.subTest(move.__name__):
-                box = Box(("box_slot_jog", "box_loaded_slot"))
-                move(box)
-                self.assertEqual(self.hub_slot(box), "slot2")
-
-    def test_record_stays_with_that_slot_until_the_hub_is_clear(self):
-        box = Box(("box_loaded_slot",))
-        box.slot(2).do_home_three_steps(HUB_AT + 5.)
-        # Another slot moving while the hub is occupied isn't what put filament there.
-        box.slot(0).do_home_three_steps(10.)
-        box.slot(0).do_home_double_steps(10.)
+        def jog(slot, distance):
+            box.run("VO_BOX_SLOT_JOG SLOT=%d DISTANCE=%.1f" % (slot, distance))
+        jog(2, HUB_AT + 5.)
         self.assertEqual(self.hub_slot(box), "slot2")
-        box.slot(2).do_home_double_steps(HUB_AT + 5.)
+        # Another slot moving while the hub is occupied isn't what put filament there.
+        jog(0, 10.)
+        jog(0, -10.)
+        self.assertEqual(self.hub_slot(box), "slot2")
+        jog(2, -HUB_AT - 5.)
         self.assertEqual(self.hub_slot(box), "")
 
-    def test_failed_save_never_stops_qidis_slot_motion_or_unload_step(self):
-        box = Box(("box_loaded_slot",), variables={"vo_box_hub_slot": "slot2"})
+    def test_a_record_that_cant_be_saved_never_fails_the_move(self):
+        box = Box(("box_slot_jog", "box_loaded_slot"))
         box.variables.fault = CommandError("Unable to save variable")
-        self.assertEqual(box.slot(2).do_home_double_steps(0.), "retracted")
-        box.slot(2).stepper.feed(HUB_AT + 5.)
-        self.assertFalse(box.unload())
-        self.assertEqual(box.adapter.unloads, 1)
-
-    def test_unload_names_the_hubs_slot_when_only_one_slot_can_be_it(self):
-        cases = {
-            "the slot recorded at the hub": dict(variables={"vo_box_hub_slot": "slot2"}, empty=()),
-            "recorded, with QIDI's saved slot the external spool": dict(
-                variables={"vo_box_hub_slot": "slot2", "last_load_slot": "slot16"}, empty=()),
-            # A Box that disconnects partway through a load leaves filament at the hub with no record.
-            "the only slot holding filament": dict(variables={}, empty=(0, 1, 3)),
-        }
-        for name, case in cases.items():
-            with self.subTest(name):
-                box = Box(("box_loaded_slot",), variables=case["variables"])
-                for number in case["empty"]:
-                    box.slot(number).r_endstop_state = 1
-                box.slot(2).stepper.feed(HUB_AT + 5.)
-                self.assertTrue(box.unload())
-                self.assertEqual(box.variables.allVariables["last_load_slot"], "slot2")
-                self.assertAlmostEqual(box.slot(2).stepper.filament, 0.)
-
-    def test_unload_never_guesses_between_slots_and_turns_off_only_an_idle_nozzle(self):
-        cases = {
-            "two slots hold filament, none recorded": dict(variables={}, inlets=(1, 0, 0, 1)),
-            "the recorded slot's inlet is empty": dict(variables={"vo_box_hub_slot": "slot2"}, inlets=(0, 0, 1, 0)),
-            "an inlet sensor has no reading": dict(variables={}, inlets=(1, None, 0, 1)),
-        }
-        for name, case in cases.items():
-            for print_state in ("standby", "printing", "paused"):
-                with self.subTest(name, print_state=print_state):
-                    box = Box(("box_loaded_slot",), variables=case["variables"])
-                    box.print_stats.status["state"] = print_state
-                    for slot, inlet in zip(box.slots, case["inlets"]):
-                        slot.r_endstop_state = inlet
-                    box.slot(1).stepper.feed(HUB_AT + 5.)
-                    self.assertFalse(box.unload())
-                    self.assertNotIn("last_load_slot", box.variables.allVariables)
-                    self.assertAlmostEqual(box.slot(1).stepper.filament, HUB_AT + 5.)
-                    self.assertTrue(box.gcode.responses)
-                    # An idle nozzle would stay hot until the operator names the slot; a print's heat is its own.
-                    self.assertEqual(box.gcode.scripts, ["M104 S0"] if print_state == "standby" else [])
-
-    def test_unload_with_a_slot_qidi_already_knows_or_a_clear_hub_is_left_to_qidi(self):
-        known = {"last_load_slot": "slot0", "vo_box_hub_slot": "slot2"}
-        cases = {
-            "QIDI saved the loaded slot": dict(variables=known, at_hub=0, jammed=False),
-            "nothing at the hub": dict(variables={"vo_box_hub_slot": "slot2"}, at_hub=None, jammed=False),
-            # QIDI's unload can fail for reasons of its own, which naming a slot wouldn't fix.
-            "QIDI's unload fails with its slot saved": dict(variables=known, at_hub=0, jammed=True),
-        }
-        for name, case in cases.items():
-            with self.subTest(name):
-                box = Box(("box_loaded_slot",), variables=case["variables"])
-                box.adapter.jammed = case["jammed"]
-                if case["at_hub"] is not None:
-                    box.slot(case["at_hub"]).stepper.feed(HUB_AT + 5.)
-                self.assertEqual(box.unload(), not case["jammed"])
-                self.assertEqual(box.adapter.unloads, 1)
-                self.assertEqual(box.variables.allVariables.get("last_load_slot"),
-                                 case["variables"].get("last_load_slot"))
-                self.assertEqual((box.gcode.responses, box.gcode.scripts), ([], []))
+        box.run("VO_BOX_SLOT_JOG SLOT=2 DISTANCE=%.1f" % (HUB_AT + 5.))
+        self.assertAlmostEqual(box.slot(2).stepper.filament, HUB_AT + 5.)
+        self.assertIsNone(self.hub_slot(box))
 
 
 class Filaments:
-    """QIDI's filament-0.4.json lookups. Comparing nozzle temperatures raises on an ID it doesn't list. QFA00 is
-    QIDI PLA Basic; the other IDs are made up."""
+    """QIDI's filament-0.4.json lookups."""
 
-    listed = {"QFA00": ("QIDI", "PLA Basic", 220), "QFG01": ("QIDI", "PETG Tough", 250),
-              "QFN05": ("QIDI", "PA12-CF", 300)}
-
-    def get_filament_info_by_id(self, filament_id):
-        return self.listed.get(filament_id)
+    listed = {"QFA00": ("QIDI", "PLA Basic"), "QFG01": ("QIDI", "PETG Tough")}
 
     def get_fila_id(self, filament, vendor):
-        return next((key for key, entry in self.listed.items() if entry[:2] == (vendor, filament)), None)
-
-    def get_max_temp_id(self, first, second):
-        return max(self.listed[first][2], self.listed[second][2])
+        return next((key for key, entry in self.listed.items() if entry == (vendor, filament)), None)
 
 
 class ExternalSpool:
@@ -966,32 +778,12 @@ class ExternalSpool:
 
 
 class BoxFilamentGuardTests(QuietTestCase):
-    def printer(self):
-        filaments = Filaments()
-        external = ExternalSpool(filaments)
+    def test_external_spool_keeps_its_filament_when_asked_for_one_qidi_doesnt_list(self):
+        external = ExternalSpool(Filaments())
         gcode = GCode()
-        printer = Printer({"gcode": gcode, "multi_color_controller": types.SimpleNamespace(
-            fila_json=filaments, extre=external)})
+        printer = Printer({"gcode": gcode, "multi_color_controller": types.SimpleNamespace(extre=external)})
         load_extra("box_filament_guard").load_config(Config(printer))
         printer.send_event("klippy:ready")
-        return filaments, external, gcode
-
-    def test_saved_ids_qidi_doesnt_list_are_compared_as_pla_basic_instead_of_raising(self):
-        cases = {
-            "both listed": (("QFG01", "QFN05"), ("QFG01", "QFN05")),
-            # What the external spool saved for a filament QIDI doesn't list.
-            "the string 'None'": (("None", "QFN05"), ("QFA00", "QFN05")),
-            "an ID missing from QIDI's list": (("QFG01", "QFZ99"), ("QFG01", "QFA00")),
-            "not strings": ((None, 7), ("QFA00", "QFA00")),
-        }
-        for name, (saved, compared) in cases.items():
-            with self.subTest(name):
-                filaments, _external, gcode = self.printer()
-                self.assertEqual(filaments.get_max_temp_id(*saved), Filaments().get_max_temp_id(*compared))
-                self.assertEqual(bool(gcode.responses), saved != compared)
-
-    def test_external_spool_keeps_its_filament_when_asked_for_one_qidi_doesnt_list(self):
-        _filaments, external, gcode = self.printer()
         external.set_filament_information("slot16", "#ffffff", "PETG Tough", "QIDI")
         self.assertEqual(external.saved, {"filament_slot16": "QFG01"})
         external.set_filament_information("slot16", "#ffffff", "Mystery PETG", "Somebody")

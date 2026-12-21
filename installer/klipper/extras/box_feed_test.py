@@ -10,9 +10,8 @@
 # with no vendor flow involved. It produced the cold feed measurements in
 # openspec/observations/qidi-box/hardware-and-protocols.md and is the tool to
 # reach for when re-measuring the feed path, for example after a PTFE change,
-# or when checking Box motion on new firmware before tuning
-# vo_box_feed_motion. It does not use or change vo_box_feed_motion
-# settings, and vendor loads measure from a later start point (after the
+# or when checking Box motion on new firmware before tuning vo_box_motion. It
+# does not use or change vo_box_motion's settings, and vendor loads measure from a later start point (after the
 # vendor's load pre-stage), so its distances are longer than vendor
 # three-stage-home travel.
 #
@@ -170,24 +169,12 @@ class BoxFeedTest:
         return status if hasattr(status, "get") else {}
 
     def _hub(self):
-        # 01.01.07.01 publishes the hub sensor under the controller's box
-        # section; older firmware published it on box_extras.
-        box = self._status("multi_color_controller").get("box")
-        if hasattr(box, "get") and "b_endstop_state" in box:
-            return box["b_endstop_state"]
-        return self._status("box_extras").get("b_endstop_state")
+        return getattr(self.printer.lookup_object("box_extras", None),
+                       "b_endstop_state", None)
 
     def _flow_id(self):
-        # Idle reports flow_id None with an empty queue and step.
-        task = self._status("multi_color_controller").get("task")
-        if not hasattr(task, "get"):
-            return None
-        flow = task.get("flow_id")
-        if flow in (None, 0) and (task.get("current_queue")
-                                  or task.get("current_step")):
-            return "%s (queue %s, step %s)" % (
-                flow, task.get("current_queue"), task.get("current_step"))
-        return flow
+        task = self._status("vo_box_motion").get("task") or {}
+        return task.get("flow_id")
 
     def _print_state(self):
         return self._status("print_stats").get("state")
@@ -252,8 +239,8 @@ class BoxFeedTest:
         if stepper.get_stepper_kinematics() == self.sk:
             blockers.append("slot%d is still held by this test" % slot)
         flow = self._flow_id()
-        if flow not in (None, 0):
-            blockers.append("vendor task flow %s is active" % flow)
+        if flow is not None:
+            blockers.append("Box flow %s is active" % flow)
         runout = self._status("box_stepper slot%d" % slot).get("runout_button")
         if runout != 0:
             blockers.append("slot%d runout_button=%s (0 means filament "
@@ -356,8 +343,8 @@ class BoxFeedTest:
                 raise Interference("%s runout_button changed %s -> %s"
                                    % (name, before[2], after[2]))
         flow = self._flow_id()
-        if flow not in (None, 0):
-            raise Interference("vendor task flow %s started" % flow)
+        if flow is not None:
+            raise Interference("Box flow %s started" % flow)
         state = self._print_state()
         if state in ("printing", "paused"):
             raise Interference("print_stats state became %s" % state)
@@ -576,12 +563,6 @@ class BoxFeedTest:
                self._filament_at_toolhead(), self._hub(), self._flow_id(),
                self._print_state(), self._mcu_drift(stepper)),
         ]
-        controller = self.printer.lookup_object("multi_color_controller",
-                                                None)
-        status = self._status("multi_color_controller")
-        lines.append("controller: object %s, status keys %s, task %r"
-                     % (type(controller).__name__,
-                        sorted(status.keys())[:12], status.get("task")))
         trip = self.trips.get(slot)
         lines.append("known trip: %s" % ("none" if trip is None
                                          else "%.2f mm" % trip))

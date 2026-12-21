@@ -743,7 +743,7 @@ class BoxStepper:
         aedb3ea8...): it refuses while printing. With filament at the hub it reports QDE_004_002 and saves the slot
         -1. Otherwise it homes on the hub (up to 3000 mm at 80 mm/s, 50 mm/s^2), backs off and feeds
         onto the hub up to 5 times, parks 260 mm back at 80 mm/s and 50 mm/s^2 (box_extras.get_value_by_key
-        slot_load_length_3, _speed, and _accel, which vo_box_feed_motion answers; harness 2026-12-21 on the Max 4,
+        slot_load_length_3, _speed, and _accel; harness 2026-12-21 on the Max 4,
         Plus 5, Smart 5, and Q2 builds, where no other box_stepper method reads them), saves the slot 1 and
         last_load_slot slot16, disables the motor, and waits for moves. A hub that never triggers reports QDE_004_001 and saves -1. Here the hub
         triggers and the filament parks behind it, leaving the hub clear."""
@@ -796,8 +796,7 @@ class BoxStepper:
         printers' builds). The slot is geared to the extruder for the pull-back, and every extruder move is G-code
         through its own gcode attribute, never forward: G1 E-30 F300, then G1 E-120 F600 (E-100 F800 on the Plus 5's
         first attempt), then while the toolhead sensor still detects filament up to seven G1 E-10 F300. The two
-        lengths come from box_extras.get_value_by_key (exl_1, exl_2), which Valve Oil's vo_box_feed_motion answers
-        only on the QIDI builds it checks, not here. An exception from the slot's gcode during the 10 mm pulls leaves
+        lengths come from box_extras.get_value_by_key (exl_1, exl_2). An exception from the slot's gcode during the 10 mm pulls leaves
         the function at once. With filament still at the toolhead QIDI tries twice more with toolhead moves recorded
         only for the Max 4, then reports QDE_004_008 (Extruder unloading failure); those attempts have no stand-in.
         These moves pass Klipper's extruder check, which refuses them below min_extrude_temp. With the toolhead empty

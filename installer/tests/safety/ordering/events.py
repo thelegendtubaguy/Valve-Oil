@@ -151,7 +151,7 @@ def coarse_state(run, deep=False):
     stats = printer.lookup_object("print_stats")
     manager = printer.lookup_object("print_stats_manager", None)
     vendor = printer.vendor
-    task = getattr(getattr(vendor.controller, "task_queue_manager", None), "current_task", None)
+    box_flow = observe.box_flow(printer)
     sensor = printer.lookup_object("filament_switch_sensor filament_switch_sensor", None)
     state = [
         (run.flow.name if run.flow else None, run.step_index, holder,
@@ -160,8 +160,8 @@ def coarse_state(run, deep=False):
         tuple((name, heater.target_temp) for name, heater in sorted(printer.lookup_object("heaters").heaters.items())),
         (stats.state, printer.lookup_object("pause_resume").is_paused,
          _coarse(manager.get_status(now), deep) if manager is not None else None),
-        (vendor.hub_slot, tuple(sorted(vendor.inlets)), task.status()["current_step"] if task else None,
-         task.is_paused if task else None, vendor.is_tool_change, vendor.exclude_tool, tuple(sorted(vendor.drying)),
+        (vendor.hub_slot, tuple(sorted(vendor.inlets)), box_flow.current_step if box_flow else None,
+         box_flow.paused if box_flow else None, vendor.is_tool_change, vendor.exclude_tool, tuple(sorted(vendor.drying)),
          sensor.get_status(now)["filament_detected"] if sensor is not None else None),
         _coarse(printer.variables(), deep),
         (run.observer.part_on_bed, run.observer.resume_pending is not None),
@@ -197,10 +197,10 @@ def event_context(run):
         stack = printer._stacks.get(owner) or []
         holder = stack[0].split()[0].upper() if stack else "?"
     vendor = printer.vendor
-    task = getattr(getattr(vendor.controller, "task_queue_manager", None), "current_task", None)
+    box_flow = observe.box_flow(printer)
     state = ("".join(sorted(printer.toolhead.homed)), holder,
              printer.lookup_object("print_stats").state, printer.lookup_object("pause_resume").is_paused,
-             printer.lookup_object("virtual_sdcard").is_active(), task.status()["current_step"] if task else None,
+             printer.lookup_object("virtual_sdcard").is_active(), box_flow.current_step if box_flow else None,
              vendor.hub_slot, tuple(name for name, heater in sorted(printer.lookup_object("heaters").heaters.items())
                                     if heater.target_temp > 0), run.observer.part_on_bed)
     return hashlib.sha1(repr(state).encode()).hexdigest()
@@ -708,7 +708,7 @@ PHASES = ("idle", "homed", "printing", "paused", "box_flow")
 def phase_of(printer) -> str:
     if printer.lookup_object("pause_resume").is_paused:
         return "paused"
-    if _box_task(printer) is not None and printer.lookup_object("print_stats").state != "printing":
+    if observe.box_flow(printer) is not None and printer.lookup_object("print_stats").state != "printing":
         return "box_flow"
     # Between a resume and the print loop's first line, print_stats still reads paused.
     if printer.lookup_object("print_stats").state in ("printing", "paused"):
@@ -826,10 +826,6 @@ def _try_commands(printer_id, phase, jobs):
         write, child_files, roots_before = _CARRYING
         _report_command(run, write, child_files, roots_before, console=False)
     return results
-
-
-def _box_task(printer):
-    return getattr(getattr(printer.vendor.controller, "task_queue_manager", None), "current_task", None)
 
 
 # In a child trying a command mid-print: (report pipe, its files, the temp roots before it).

@@ -79,7 +79,7 @@ class InstallerOwnershipRepairTests(unittest.TestCase):
             _write(self.paths.lock_path),
             _write(config / "vo_state.yaml"),
             _write(config / "vo-macros/cooling.cfg"),
-            _write(self.home / "klipper/klippy/extras/vo_box_eject.py"),
+            _write(self.home / "klipper/klippy/extras/vo_box_motion.py"),
             self.home / "valve-oil",
         }
         link = config / "vo-link.cfg"

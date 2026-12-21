@@ -46,24 +46,15 @@ def status(printer, name, eventtime):
 
 def box_busy(printer, eventtime, paused_print=True):
     """Whether a Box flow or the operator may be using the Box: a paused
-    print (unless not PAUSED_PRINT), a Box flow of QIDI's or vo_box_motion's
-    running or paused, or a tool change."""
+    print (unless not PAUSED_PRINT), a Box flow running or paused, or a tool
+    change."""
     if paused_print and status(printer, "print_stats",
                                eventtime).get("state") == "paused":
         return True
     motion = printer.lookup_object("vo_box_motion", None)
     engine = getattr(motion, "engine", None)
-    if engine is not None and (engine.flow is not None
-                               or engine.tool_change):
-        return True
-    task = status(printer, "multi_color_controller", eventtime).get("task")
-    if hasattr(task, "get") and (task.get("is_paused")
-                                 or task.get("flow_id") not in (None, 0)
-                                 or task.get("current_queue")
-                                 or task.get("current_step")):
-        return True
-    return bool(status(printer, "box_extras", eventtime).get(
-        "is_tool_change"))
+    return engine is not None and (engine.flow is not None
+                                   or engine.tool_change)
 
 
 class BoxSpoolRoll:
@@ -102,7 +93,7 @@ class BoxSpoolRoll:
         self.slots = slots
         self.toolhead = toolhead
         # vo-actor: a heated Box; rolls only empty slots, one at a time, and
-        # none while box_busy() (a paused print, a QIDI Box task, a tool
+        # none while box_busy() (a paused print, a Box flow, a tool
         # change) or vo_box_spare_slots moves a motor.
         self.timer = self.reactor.register_timer(self._tick, self.reactor.NOW)
         logging.info("vo_box_spool_roll: active, %d slots", len(slots))
@@ -135,8 +126,7 @@ class BoxSpoolRoll:
             return self.reactor.NEVER
         try:
             if self.mover.held is not None:
-                self.mover.release(eventtime,
-                                   box_busy(self.printer, eventtime))
+                self.mover.release(eventtime)
             if self.mover.held is None:
                 self._roll_next(eventtime)
         except Exception:
@@ -157,8 +147,7 @@ class BoxSpoolRoll:
                 self.pending.extend(
                     slot for slot in sorted(self.slots) if slot // 4 == box
                     and slot not in self.pending)
-        # vo_box_spare_slots' moves and the QIDI motions it holds back come
-        # first, one slot motor at a time.
+        # vo_box_spare_slots' moves come first, one slot motor at a time.
         spare = self.printer.lookup_object("vo_box_spare_slots", None)
         while self.pending:
             if box_busy(self.printer, eventtime) or (

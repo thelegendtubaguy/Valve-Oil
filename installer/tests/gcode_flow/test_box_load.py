@@ -264,7 +264,7 @@ class UnloadTests(checks.FlowTestCase):
                 printer = loaded(printer_id, tip=Path().hub + 200.)
                 self.assertIsNone(flow(printer, "UNLOAD_FILAMENT_CONTROL SLOT=1"))
                 self.assertIn("// Box unload of 1B not run: the filament stopped between the Box hub and the toolhead "
-                              "is 1A's (the slot QIDI last loaded). Unload 1A first.", printer.responses.lines)
+                              "is 1A's (the slot last loaded). Unload 1A first.", printer.responses.lines)
                 self.assertAlmostEqual(tip(printer, "slot0"), Path().hub + 200.)
                 self.assertIsNone(flow(printer, "UNLOAD_FILAMENT_CONTROL SLOT=0"))
                 self.assertIn("// Box: unloaded 1A. Its filament is parked in the Box.", printer.responses.lines)
@@ -426,6 +426,29 @@ class HotendTests(checks.FlowTestCase):
                 self.assertEqual(self.target(printer), 200.)
                 checks.assert_no_errors(self, printer)
 
+    def test_a_filament_id_no_list_has_heats_as_pla_and_says_so_once(self):
+        """A slot whose saved filament ID the filament library lacks stopped QIDI's load with a Klipper error."""
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = build(printer_id, filament=[("slot0", AT_INLET)], variables={"filament_slot0": "QFZ99"})
+                self.assertIsNone(flow(printer, "LOAD_FILAMENT_CONTROL SLOT=0"))
+                self.assertIsNone(flow(printer, "UNLOAD_FILAMENT_CONTROL SLOT=0 COLD=0"))
+                self.assertEqual(max(printer.toolhead.extruder.heater.targets), 240.)
+                told = [line for line in printer.responses.lines if "QFZ99" in line]
+                self.assertEqual(len(told), 1)
+                self.assertIn("1A's saved filament ID 'QFZ99' is not in the filament library", told[0])
+
+    def test_box_loads_leave_no_timers_behind(self):
+        """QIDI's load-cell check left a timer behind on every load, which slowed Klipper's main loop."""
+        printer = build("max4", filament=[("slot0", AT_INLET)])
+        timers = []
+        for _ in range(3):
+            self.assertIsNone(flow(printer, "LOAD_FILAMENT_CONTROL SLOT=0"))
+            self.assertIsNone(flow(printer, "UNLOAD_FILAMENT_CONTROL SLOT=0"))
+            timers.append(len(printer.reactor.timers))
+        self.assertGreater(printer.vendor.hardware.load_cell.queries, 0)
+        self.assertEqual(len(set(timers[-2:])), 1, timers)
+
     def test_an_eject_that_ends_a_paused_load_turns_its_heat_off(self):
         for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):
@@ -438,6 +461,15 @@ class HotendTests(checks.FlowTestCase):
                 self.assertEqual(self.target(printer), 0.)
                 self.assertNotIn("slot1", printer.vendor.inlets)
                 self.assertIsNone(task(printer)["flow_id"])
+
+    def test_a_resume_with_no_print_ends_a_paused_unload_with_its_heat_off(self):
+        printer = loaded("max4", held=Path().toolhead + 10., setup={"current_tool": 0})
+        flow(printer, "UNLOAD_FILAMENT_CONTROL SLOT=0 COLD=0")
+        self.assertTrue(task(printer)["is_paused"])
+        self.assertGreater(self.target(printer), 0.)
+        printer.command("TRY_RESUME_PRINT")
+        self.assertIsNone(task(printer)["flow_id"])
+        self.assertEqual(self.target(printer), 0.)
 
     def test_a_retry_heats_again_when_the_hubs_slot_couldnt_be_told(self):
         """Neither the hub's record nor last_load_slot names a slot, and two slots have filament. The unload turns the
@@ -504,8 +536,8 @@ class OldCommandTests(checks.FlowTestCase):
                 self.assertFalse(printer.is_shutdown())
 
     def test_m604_unloads_the_box_slot_before_it_pushes(self):
-        """Stock M604 of T0 sends E_LOAD SLOT=16, which no current QIDI build registers. The Q2's M604 doesn't."""
-        for printer_id in FIRMWARE:
+        """M604 of T0 sends E_LOAD SLOT=16, which no current QIDI build registers."""
+        for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):
                 printer = loaded(printer_id)
                 printer.trace.clear()

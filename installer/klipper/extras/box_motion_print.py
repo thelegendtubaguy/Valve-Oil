@@ -78,9 +78,8 @@
 # Q2's buffer monitoring (design D6).
 #
 # vo_box_flow_recovery lets moves through a cancelled part during a filament
-# change and a tool change, and vo_box_humidity checks the slot a print
-# start or tool change takes. Both hooked QIDI's commands, so this part calls
-# them itself.
+# change and a tool change, and vo_box_humidity checks the Box of the slot a
+# print start or tool change takes. This part calls them.
 
 import contextlib
 import logging
@@ -373,13 +372,6 @@ class PrintFlows:
         self._arm(target)
         return True
 
-    def reload_after_runout(self, slot):
-        """Load SLOT for the running tool after the loaded slot ran out or
-        tangled, purging the rest of one that ran out at the chute first.
-        TRY_RESUME_PRINT runs it, and vo_box_runout_continue continues a
-        runout through RESUME. True once SLOT's filament is at the toolhead."""
-        return self._change(slot, self._resume_temperature())
-
     def _purge_rest(self, slot):
         """Purge the rest of SLOT's filament at the chute until the toolhead
         sensor clears; False, with QDE_004_017, if it never does."""
@@ -468,7 +460,8 @@ class PrintFlows:
             return
         if not self._box_on() or not self._slots():
             return
-        self._hook("vo_box_humidity", "_take", gcmd.get("T", None), False)
+        self._hook("vo_box_humidity", "slot_taken", self._tool_slot(tool),
+                   False)
         if self.same_slot is not None:
             # Between two tools on one slot, as QIDI's exclude_tool.
             return
@@ -495,9 +488,11 @@ class PrintFlows:
             return
         logging.info("vo_box_motion: T%d: tool change to %s", tool,
                      self._label(target))
-        self._hook("vo_box_flow_recovery", "_start_moving", "_tool_change")
+        recovery = self.printer.lookup_object("vo_box_flow_recovery", None)
+        through_parts = contextlib.nullcontext() if recovery is None \
+            else recovery.tool_change()
         try:
-            with self._sensor_off(), self._part_fan_kept():
+            with through_parts, self._sensor_off(), self._part_fan_kept():
                 done = self._change(target)
         except self.printer.command_error as e:
             if self.printer.is_shutdown():
@@ -505,11 +500,6 @@ class PrintFlows:
             done, error = False, e
         else:
             error = None
-        finally:
-            recovery = self.printer.lookup_object("vo_box_flow_recovery",
-                                                  None)
-            if hasattr(recovery, "_tool_change"):
-                recovery._tool_change = False
         if done:
             return
         self._failed("T%d" % (tool,), error, ". The print is paused, and "
@@ -521,8 +511,7 @@ class PrintFlows:
             logging.info("vo_box_motion: TOOL_CHANGE_START with no print "
                          "running; ignored")
             return
-        self._hook("vo_box_flow_recovery", "_start_moving",
-                   "_filament_change")
+        self._hook("vo_box_flow_recovery", "start_filament_change")
         if not self._box_on():
             return
         self.engine.set_tool_change(True)
@@ -539,7 +528,7 @@ class PrintFlows:
 
     def cmd_TOOL_CHANGE_END(self, gcmd):
         self._end_change()
-        self._hook("vo_box_flow_recovery", "_end_filament_change")
+        self._hook("vo_box_flow_recovery", "end_filament_change")
 
     def _reset_file(self):
         self.unpurged = None
@@ -566,9 +555,8 @@ class PrintFlows:
         engine.save("extrude_state", tool)
         if not self._box_on():
             return
-        self._hook("vo_box_humidity", "_take", gcmd.get("EXTRUDER", None),
-                   True)
         target = self._tool_slot(tool)
+        self._hook("vo_box_humidity", "slot_taken", target, True)
         why = self._unusable(target)
         if why is not None:
             engine.fail("T%d can't load: it uses %s." % (tool, why),
@@ -616,8 +604,12 @@ class PrintFlows:
         if engine.loaded_slot() == target and engine.toolhead_filament():
             flow = engine.flow
             if flow is not None and flow.paused:
-                # A failed tool change the operator finished by hand.
-                engine._drop("the print resumed")
+                # A failed tool change the operator finished by hand. A flow
+                # of no print's also turns its heat off.
+                if engine.printing():
+                    engine._drop("the print resumed")
+                else:
+                    engine.stop()
             self._resume_print()
             return
         temperature = self._resume_temperature()
@@ -640,7 +632,7 @@ class PrintFlows:
         # exclude_object lets its first 5 extrusions through to learn where
         # the extruder is, also in a part cancelled during the pause, and a
         # resume of the loaded slot extrudes nothing before the part.
-        self._hook("vo_box_flow_recovery", "_learn_extruder_position")
+        self._hook("vo_box_flow_recovery", "learn_extruder_position")
         self.engine.run_gcode("RESUME_PRINT")
 
     def cmd_AUTO_RELOAD_FUNC(self, gcmd):

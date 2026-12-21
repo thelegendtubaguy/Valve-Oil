@@ -54,6 +54,7 @@ Issue #856 is the latest. A slot parks only 260 mm behind the hub, so on a Box w
   - The cut, lifecycle, and unknown filament ID rules name Valve Oil's flows instead of QIDI's.
 - `pause-cancel-and-resume`: the Box runout, tangle, and resume requirements name Valve Oil's feed, reload, and resume instead of QIDI's `AUTO_RELOAD_FUNC`, wrap check, and `TRY_RESUME_PRINT`.
 - `qidi-box-heat-and-spools`: the start-up tag read is Valve Oil's, spool turns no longer hand the motor back to QIDI, and the humidity warning names the Box print start and tool change.
+- `klipper`: Valve Oil's Box flows leave no timer behind, so nothing unregisters QIDI's load-cell timers.
 
 `board-firmware` already flashes every USB Box, the Q2's and Q2C's included, so it doesn't change.
 

@@ -1,6 +1,5 @@
 """vo_box_humidity: a print that takes a QIDI Box slot whose filament takes up moisture, while that Box is humid,
-gets a console line and a printer warning, and nothing else. The print's own commands run unchanged, and the module
-never heats a Box or starts QIDI's drying."""
+gets a console line and a printer warning, and nothing else. The module never heats a Box or starts QIDI's drying."""
 from __future__ import annotations
 
 import logging
@@ -96,17 +95,13 @@ def info(index, kind, name="Generic Filament"):
 
 class Box:
     """Two USB QIDI Boxes on QIDI firmware that resolves each slot's filament: Box 1 holds PETG in 1A, PLA in 1B,
-    PA12-CF in 1C and TPU in 1D; Box 2 holds PLA. T0-T7 map to 1A-2D."""
+    PA12-CF in 1C and TPU in 1D; Box 2 holds PLA."""
 
     def __init__(self, *, humidity=(52., 30.), variables=None, print_state="printing", drying=(False, False),
                  types_box1=("PETG", "PLA", "PA12-CF", "TPU"), filament_info=True, config_file=None,
-                 broken_status=False, controller=True, library=None):
+                 library=None):
         self.gcode = GCode()
-        self.ran = []
-        for name in ("BOX_PRINT_START", "T_MANAGER"):
-            self.gcode.register_command(name, lambda gcmd, name=name: self.ran.append((name, dict(gcmd.params))))
-        self.variables = {"box_count": 2, **{"value_t%d" % tool: "slot%d" % tool for tool in range(8)}}
-        self.variables.update(variables or {})
+        self.variables = {"box_count": 2, **(variables or {})}
         boxes = [{"dry_state": 0}, {"dry_state": 0}]
         if filament_info:
             boxes[0]["filament_info"] = [info(i, kind, "Generic " + kind) for i, kind in enumerate(types_box1)]
@@ -118,19 +113,14 @@ class Box:
             "gcode": self.gcode,
             "save_variables": types.SimpleNamespace(allVariables=self.variables),
             "print_stats": self.print_stats,
-            "box_extras": Status({"boxes": boxes}) if not broken_status else None,
+            "box_extras": Status({"boxes": boxes}),
             "vo_box_heat": Status({"end_times": [1796890000 if on else None for on in drying]}),
             "aht20_f heater_box1": self.sensors[0],
             "aht20_f heater_box2": self.sensors[1],
             "heater_generic heater_box1": Status({"target": 0.}),
         }
-        if controller:
-            # QIDI's multi-color controller, on the Max 4 from 01.01.07.01 and on the Plus 5 and Smart 5.
-            objects["multi_color_controller"] = Status({})
         if library is not None:
             objects["vo_filament_library"] = library
-        if broken_status:
-            objects["aht20_f heater_box1"] = types.SimpleNamespace(get_status=lambda eventtime: 1 / 0)
         self.printer = Printer(objects, config_file)
         self.module = humidity_module.load_config(Config(self.printer))
         for callback in self.printer.handlers["klippy:ready"]:
@@ -139,6 +129,13 @@ class Box:
 
     def run(self, script):
         self.gcode.run_script(script)
+
+    def print_start(self, slot):
+        """vo_box_motion's print start loads SLOT."""
+        self.module.slot_taken(slot, True)
+
+    def tool_change(self, slot):
+        self.module.slot_taken(slot, False)
 
     def tick(self, seconds=0.):
         self.printer.reactor.now += seconds
@@ -171,10 +168,9 @@ class QuietTestCase(unittest.TestCase):
 
 
 class BoxHumidityTests(QuietTestCase):
-    def test_print_start_on_a_humid_box_warns_for_moisture_sensitive_filament_and_runs_unchanged(self):
+    def test_print_start_on_a_humid_box_warns_for_moisture_sensitive_filament_(self):
         box = Box()
-        box.run("BOX_PRINT_START EXTRUDER=0 HOTENDTEMP=250")
-        self.assertEqual(box.ran, [("BOX_PRINT_START", {"EXTRUDER": "0", "HOTENDTEMP": "250"})])
+        box.print_start(0)
         (line,) = box.gcode.responses
         for part in ("Box 1", "52 %", "Generic PETG", "1A", "40 %", "The print goes on"):
             self.assertIn(part, line)
@@ -192,9 +188,8 @@ class BoxHumidityTests(QuietTestCase):
         for kind in sensitive + not_sensitive:
             with self.subTest(kind):
                 box = Box(types_box1=(kind, "PLA", "PLA", "PLA"))
-                box.run("BOX_PRINT_START EXTRUDER=0")
+                box.print_start(0)
                 self.assertEqual(bool(box.warnings()), kind in sensitive)
-                self.assertEqual(box.ran[0][0], "BOX_PRINT_START")
 
     def test_warning_level_is_inclusive_and_set_by_a_saved_variable(self):
         cases = {
@@ -209,64 +204,47 @@ class BoxHumidityTests(QuietTestCase):
         for name, (humidity, variables, warns) in cases.items():
             with self.subTest(name):
                 box = Box(humidity=(humidity, 30.), variables=variables)
-                box.run("BOX_PRINT_START EXTRUDER=0")
+                box.print_start(0)
                 self.assertEqual(bool(box.warnings()), warns)
 
     def test_switched_off_it_says_nothing(self):
         for value in (0, "0"):
             with self.subTest(value=value):
                 box = Box(variables={"vo_box_humidity_warning": value})
-                box.run("BOX_PRINT_START EXTRUDER=0")
-                box.run("T_MANAGER T=2")
+                box.print_start(0)
+                box.tool_change(2)
                 self.assertEqual((box.gcode.responses, box.warnings()), ([], []))
-                self.assertEqual([name for name, _ in box.ran], ["BOX_PRINT_START", "T_MANAGER"])
 
-    def test_tool_changes_check_the_slot_qidi_maps_the_tool_to_once_per_print(self):
-        box = Box(variables={"value_t3": "slot2"})
-        box.run("BOX_PRINT_START EXTRUDER=1")   # 1B, PLA
+    def test_tool_changes_check_each_box_slot_once_per_print(self):
+        box = Box()
+        box.print_start(1)      # 1B, PLA
         self.assertEqual(box.warnings(), [])
-        box.run("T_MANAGER T=3")                # mapped to 1C, PA12-CF
-        box.run("T_MANAGER T=1")
-        box.run("T_MANAGER T=3")
+        for slot in (2, 1, 2):  # 1C, PA12-CF
+            box.tool_change(slot)
         self.assertEqual(len(box.gcode.responses), 1)
         self.assertIn("1C (Generic PA12-CF)", box.warnings()[0]["message"])
-        # A tool on no connected Box prints from the external spool, which has no humidity sensor.
-        box.variables["value_t4"] = "slot16"
-        box.run("T_MANAGER T=4")
-        box.run("T_MANAGER T=9")
+        # The external spool, and a slot on no connected Box, have no humidity sensor.
+        box.tool_change(16)
+        box.tool_change(9)
         self.assertEqual(len(box.gcode.responses), 1)
-        self.assertEqual(len(box.ran), 6)
 
-    def test_a_tool_change_outside_a_print_says_nothing(self):
-        """QIDI's tool change doesn't run outside a print (box_flow_recovery refuses it), so T0-T15 there never warn."""
+    def test_outside_a_print_it_says_nothing(self):
         box = Box(print_state="standby")
-        box.run("T_MANAGER T=0")
+        box.tool_change(0)
         self.assertEqual((box.gcode.responses, box.warnings()), ([], []))
-        self.assertEqual([name for name, _ in box.ran], ["T_MANAGER"])
-
-    def test_a_tool_without_a_mapping_is_checked_only_where_qidi_loads_the_same_numbered_slot(self):
-        """QIDI's multi-color controller loads slot<tool> for a tool without a mapping. Earlier Max 4 firmware loads
-        the external spool, which has no humidity sensor."""
-        for controller in (True, False):
-            with self.subTest(controller=controller):
-                box = Box(controller=controller)
-                del box.variables["value_t2"]   # 1C, PA12-CF
-                box.run("T_MANAGER T=2")
-                self.assertEqual(bool(box.warnings()), controller)
-                self.assertEqual([name for name, _ in box.ran], ["T_MANAGER"])
 
     def test_warning_lasts_until_the_box_dries_or_the_next_print_starts(self):
         box = Box()
-        box.run("BOX_PRINT_START EXTRUDER=0")
+        box.print_start(0)
         box.print_stats.status["state"] = "complete"
         box.tick(5.)
         self.assertTrue(box.warnings())
         box.print_stats.status["state"] = "printing"
-        box.run("BOX_PRINT_START EXTRUDER=1")
+        box.print_start(1)
         self.assertEqual(box.warnings(), [])
 
         box = Box()
-        box.run("BOX_PRINT_START EXTRUDER=0")
+        box.print_start(0)
         box.sensors[0].status["humidity"] = 35.
         box.tick(5.)
         self.assertEqual(box.warnings(), [])
@@ -278,9 +256,9 @@ class BoxHumidityTests(QuietTestCase):
                 "[fila1]\nfilament = PLA Rapido\ntype = PLA\n\n[fila39]\nfilament = PETG Basic\ntype = PETG\n")
             box = Box(filament_info=False, config_file=str(config / "printer.cfg"),
                       variables={"filament_slot0": 1, "filament_slot1": 39})
-            box.run("BOX_PRINT_START EXTRUDER=0")
+            box.print_start(0)
             self.assertEqual(box.warnings(), [])
-            box.run("T_MANAGER T=1")
+            box.tool_change(1)
             self.assertIn("1B (PETG Basic)", box.warnings()[0]["message"])
 
     def test_the_filament_library_gives_the_slots_type(self):
@@ -291,18 +269,12 @@ class BoxHumidityTests(QuietTestCase):
         library = types.SimpleNamespace(by_id=lambda filament_id: {"id": "QFJ00", "name": "MyBrand PETG HT",
                                                                    "entry": own} if filament_id == "QFJ00" else None)
         box = Box(types_box1=("", "PLA", "PLA", "PLA"), variables={"filament_slot0": "QFJ00"}, library=library)
-        box.run("BOX_PRINT_START EXTRUDER=0")
+        box.print_start(0)
         self.assertIn("1A (MyBrand PETG HT)", box.warnings()[0]["message"])
         unreadable = types.SimpleNamespace(by_id=lambda filament_id: None)
         box = Box(types_box1=("", "PLA", "PLA", "PLA"), variables={"filament_slot0": "QFJ00"}, library=unreadable)
-        box.run("BOX_PRINT_START EXTRUDER=0")
+        box.print_start(0)
         self.assertEqual(box.warnings(), [])
-
-    def test_a_failing_check_never_stops_the_print_command(self):
-        box = Box(broken_status=True)
-        box.run("BOX_PRINT_START EXTRUDER=0")
-        box.run("T_MANAGER T=1")
-        self.assertEqual([name for name, _ in box.ran], ["BOX_PRINT_START", "T_MANAGER"])
 
     def test_humid_idle_box_is_reported_but_never_heated_or_dried(self):
         box = Box(print_state="standby")
@@ -319,7 +291,7 @@ class BoxHumidityTests(QuietTestCase):
 
     def test_status_command_lists_each_box_and_the_settings(self):
         box = Box(drying=(False, True), variables={"vo_box_humidity_threshold": 50})
-        box.run("BOX_PRINT_START EXTRUDER=0")
+        box.print_start(0)
         box.run("VO_BOX_HUMIDITY")
         report = box.gcode.responses[-1]
         for part in ("Box 1: 52 % humidity, 31.2 °C, at or above the warning level for 0 min",

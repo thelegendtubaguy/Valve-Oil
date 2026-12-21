@@ -299,8 +299,6 @@ install:
       - "klipper_health.cfg"
       - "save_variables_fast.cfg"
       - "box_motion.cfg"
-      - "box_feed_motion.cfg"
-      - "box_eject.cfg"
       - "filament_library.cfg"
       - "box_filament_guard.cfg"
       - "box_loaded_slot.cfg"
@@ -391,12 +389,6 @@ install:
     - id: box_motion_print
       source: "klipper/extras/box_motion_print.py"
       destination: "klippy/extras/vo_box_motion_print.py"
-    - id: box_feed_motion
-      source: "klipper/extras/box_feed_motion.py"
-      destination: "klippy/extras/vo_box_feed_motion.py"
-    - id: box_eject
-      source: "klipper/extras/box_eject.py"
-      destination: "klippy/extras/vo_box_eject.py"
     - id: filament_library
       source: "klipper/extras/filament_library.py"
       destination: "klippy/extras/vo_filament_library.py"

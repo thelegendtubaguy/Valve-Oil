@@ -166,9 +166,8 @@ Treat concurrent vendor detection mutation as possible where the app is not Valv
 
 ## Repository-controlled integration boundary
 
-- Valve Oil's fresh-load start delegates feeder movement to `BOX_PRINT_START`, then performs repository-owned purge/cleanup.
-- Retained-filament start bypasses vendor start only after physical continuity and metadata checks.
+- Valve Oil's print start sends `BOX_PRINT_START`, which `vo_box_motion` runs, then performs repository-owned purge/cleanup.
+- Retained-filament start skips the load only after physical continuity and metadata checks.
 - External-spool start avoids Box commands when the stack is absent or disabled.
-- Repository macros may wrap vendor behavior but do not replace RFID/autofeed/retry logic or redefine vendor names.
-- The only repository code that changes compiled feeder motion is `vo_box_feed_motion`. Wherever QIDI's Box code provides the traced methods and plausible arguments, it rewrites the arguments of each slot's three-stage load home and two-stage unload home from operator saved variables. It doesn't change the load pre-stage, plain `do_home`/`do_move`, or vendor motion keys.
+- `vo_box_motion` takes over QIDI's Box commands, sensor triggers, auto-feed, and slot moves once Klipper is ready, so QIDI's compiled flows don't run. QIDI's modules still own the Box hardware objects, the filament database, and the Box display.
 - `config/box.cfg` remains stock-mapped and sensitive; exact MCU serial identifiers are never tracked.

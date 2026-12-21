@@ -6,7 +6,7 @@ import itertools
 import shutil
 import unittest
 
-from installer.tests.gcode_flow import checks, slicer
+from installer.tests.gcode_flow import checks, hardware, slicer
 from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter, installed_printer_data, temp_path
 from installer.tests.gcode_flow.qidi import BoxSetup
 
@@ -481,6 +481,20 @@ class PrintStartTests(checks.FlowTestCase):
                     self.assert_primes_only_on_the_prime_line(printer, job)
                     self.assert_z_homes_after_leveling(printer)
                     checks.assert_rear_moves_around_the_chute(self, printer)
+
+    def test_a_start_on_moisture_sensitive_filament_in_a_humid_box_warns_and_prints(self):
+        for printer_id in FIRMWARE:
+            with self.subTest(printer=printer_id):
+                # QIDI's filament list has PETG Basic as ID 39.
+                printer = FlowPrinter(printer_id, box=BoxSetup(boxes=1, enable_box=1, tools={0: "slot0"},
+                                                               loaded_slot="slot0", current_tool=0),
+                                      variables={"filament_slot0": 39})
+                printer.objects["aht20_f heater_box1"] = hardware.StatusOnly({"humidity": 55., "temperature": 30.})
+                printer.print_file(slicer.print_from_start("orca", printer_id, filaments=[slicer.Filament()] * 2,
+                                                           tool=0).text)
+                self.assertEqual(printer.status("print_stats")["state"], "complete")
+                self.assertTrue(any("Box 1 is at 55 % humidity with PETG Basic (PETG) in 1A" in line
+                                    for line in printer.responses.lines))
 
     # QIDI's Box commands that move a slot motor or start its flow.
     BOX_COMMANDS = {"BOX_PRINT_START", "T_MANAGER", "TRY_RESUME_PRINT", "EXTRUDER_LOAD", "EXTRUDER_UNLOAD",

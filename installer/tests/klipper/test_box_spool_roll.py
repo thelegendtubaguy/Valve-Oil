@@ -228,7 +228,7 @@ class Config:
 class Box:
     """One USB QIDI Box: 1A and 1D empty, 1B loaded to the toolhead, 1C parked."""
 
-    def __init__(self, *, target=40., variables=None, print_state="printing", task=None,
+    def __init__(self, *, target=40., variables=None, print_state="printing", flow=None,
                  inlets=(True, False, False, True), saved=(0, 2, 1, 0)):
         self.ffi = Ffi()
         self.box_motion, self.module = load_modules(self.ffi)
@@ -246,15 +246,13 @@ class Box:
             "save_variables": types.SimpleNamespace(allVariables=self.variables),
             "heater_generic heater_box1": self.heater,
             "print_stats": Status({"state": print_state}),
-            "multi_color_controller": Status({"task": task or {
-                "flow_id": None, "current_queue": [], "current_step": "", "is_paused": False}}),
-            "box_extras": Status({"is_tool_change": 0}),
             "extruder": types.SimpleNamespace(get_trapq=lambda: "extruder-tq"),
         }
         self.printer = Printer(objects)
         self.motion_queuing = MotionQueuing(self.ffi)
         self.motion = self.box_motion.SlotMotion(self.printer, self.motion_queuing)
-        objects["vo_box_motion"] = types.SimpleNamespace(motion=self.motion)
+        objects["vo_box_motion"] = types.SimpleNamespace(
+            motion=self.motion, engine=types.SimpleNamespace(flow=flow, tool_change=False))
         for number, inlet_empty in enumerate(inlets):
             objects["box_stepper slot%d" % number] = Slot(self.printer, number, inlet_empty)
         self.roll = self.module.load_config(Config(self.printer))
@@ -306,12 +304,10 @@ class BoxSpoolRollTests(unittest.TestCase):
                 self.assertEqual(set(box.roll.get_status(0.)), {"rolling"})
 
     def test_nothing_rolls_while_unheated_paused_or_busy(self):
-        busy = {"flow_id": 13, "current_queue": ["BOX_LOAD"], "current_step": "BOX_LOAD",
-                "is_paused": False}
         cases = {
             "heater off": dict(target=0.),
             "print paused": dict(print_state="paused"),
-            "Box flow running": dict(task=busy),
+            "Box flow running": dict(flow=object()),
             "a spare slot moving": dict(),
         }
         for name, kwargs in cases.items():
@@ -351,12 +347,10 @@ class BoxSpoolRollTests(unittest.TestCase):
         slot = box.slot(0)
         slot.stepper.set_trapq("vendor-tq-0")
         slot.next_cmd_time = box.module.ROLL_INTERVAL + box.printer.clock_offset + 60.
-        box.printer.objects["box_extras"].status["is_tool_change"] = 1
         for second in range(int(box.module.ROLL_INTERVAL) + 1, int(box.module.ROLL_INTERVAL) + 90):
             box.printer.reactor.callback(float(second))
             if second == int(box.module.ROLL_INTERVAL) + 30:
                 self.assertEqual(slot.stepper.get_stepper_kinematics(), box.roll.mover.sk)
-                box.printer.objects["box_extras"].status["is_tool_change"] = 0
         self.assertEqual(slot.stepper.get_trapq(), "vendor-tq-0")
         self.assertEqual(slot.stepper.get_stepper_kinematics(), "vendor-sk")
         self.assertIsNone(box.stepper_enable.lookup_enable("slot0").disabled_at)

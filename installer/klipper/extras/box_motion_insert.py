@@ -86,7 +86,6 @@ HUB_MISSED = ("QDE_004_001", "Slot loading failure, please check the "
 # QIDI's tag read polls every 0.3 s for up to 30 s.
 READ_WAIT, READ_POLL = 32., .3
 WAIT_STEP = .25
-HUB_RUN = "_VO_BOX_HUB_RUN"
 PRINTING = ("printing", "paused")
 
 
@@ -120,7 +119,7 @@ class InsertMotion:
                                  getattr(self, "cmd_%s_help" % (name,)))
         for trigger, method in self.CUTS:
             box.takeover.cut(trigger, getattr(self, method))
-        self.gcode.register_command(HUB_RUN, self.cmd_HUB_RUN,
+        self.gcode.register_command("_VO_BOX_HUB_RUN", self.cmd_HUB_RUN,
                                     desc=self.cmd_HUB_RUN_help)
         self.timer = None
         self.printer.register_event_handler("klippy:shutdown", self._shutdown)
@@ -295,7 +294,8 @@ class InsertMotion:
         try:
             # Holds Klipper's G-code queue for the run, as QIDI's RELOAD_ALL
             # did.
-            self.gcode.run_script("%s SLOT=%d" % (HUB_RUN, self.hub_runs[0]))
+            self.gcode.run_script("_VO_BOX_HUB_RUN SLOT=%d"
+                                  % (self.hub_runs[0],))
         except self.printer.command_error as e:
             logging.info("vo_box_motion: a run to the hub stopped: %s", e)
             self.hub_runs = []
@@ -385,9 +385,9 @@ class InsertMotion:
         if not reached:
             self._save_slot(slot, SLOT_FAILED)
             code, message = HUB_MISSED
-            logging.info("vo_box_motion: %s didn't reach the hub", label)
-            self.gcode.respond_raw("!! Code:%s; Message:%s"
-                                   % (code, message % (label,)))
+            line = "Code:%s; Message:%s" % (code, message % (label,))
+            logging.info("vo_box_motion: %s", line)
+            self.gcode.respond_raw("!! " + line)
             return False
         self._save_slot(slot, PARKED)
         if not engine.toolhead_filament():

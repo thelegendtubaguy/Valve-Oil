@@ -46,6 +46,11 @@ def is_background(actor: str) -> bool:
     return actor not in (FLOW, PRINT) and not actor.startswith((OPERATOR, SENSOR))
 
 
+def box_flow(printer):
+    """vo_box_motion's running or paused Box flow, or None."""
+    return getattr(getattr(printer.objects.get("vo_box_motion"), "engine", None), "flow", None)
+
+
 def callback_actor(callback) -> str:
     """The actor a timer or event handler callback belongs to."""
     tagged = getattr(callback, "ordering_actor", None)
@@ -309,8 +314,8 @@ class Observer:
         """Whether a flow or the print uses the slot's motor: it's the loaded slot or the one at the hub, or a Box
         task is running, which drives the slot it works on and the hub."""
         vendor = self.printer.vendor
-        task = getattr(getattr(vendor.controller, "task_queue_manager", None), "current_task", None)
-        return task is not None or slot in (vendor.variables().get("last_load_slot"), vendor.hub_slot)
+        return box_flow(self.printer) is not None \
+            or slot in (vendor.variables().get("last_load_slot"), vendor.hub_slot)
 
     def _wrap_box_motors(self):
         vendor = self.printer.vendor
