@@ -11,7 +11,7 @@ import unittest
 
 from installer.tests.helpers import REPO_ROOT
 from installer.tests.klipper.test_macro_call_graph import MACRO_ALIAS_RE, stock_and_installed_files
-from installer.tests.printer_geometry import REAR_LIMITS, TRAVEL
+from installer.tests.printer_geometry import CUTTER_CORNERS, REAR_LIMITS, TRAVEL
 from scripts.build_installer_bundle import validate_printer_macro_trees
 from scripts.check_slicer_macros import iter_commands as iter_slicer_commands
 from scripts.check_slicer_macros import iter_slicer_files
@@ -77,8 +77,7 @@ def _moves(text):
 
 
 # The front-left corner QIDI's Q2 slicer profile keeps clear for the cutter; the stock config does not say it.
-Q2_CUTTER_CORNER_X = 11
-Q2_CUTTER_CORNER_Y = 16
+Q2_CUTTER_CORNER_X, Q2_CUTTER_CORNER_Y = CUTTER_CORNERS["q2"]
 
 
 class MacroContractTests(unittest.TestCase):

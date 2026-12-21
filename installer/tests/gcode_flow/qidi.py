@@ -19,7 +19,8 @@ and labels them; builds without them, the Plus 5's and Smart 5's 01.01.02.01, ke
 box_stepper.so's load and unload are unchanged. The Q2 01.01.03.04 multi_color_controller.so and box485_multicolor.so
 are the Max 4 01.01.07.02 builds; its box_extras.so and box_stepper.so are builds no stand-in has been recorded for,
 so they run on the recorded earlier behaviour, with the Q2 box_extras.so's BUFFER_MONITORING and
-INIT_SYNC_BUFFER_STATE, and TOOL_CHANGE_END's buffer reset, added. That build of
+INIT_SYNC_BUFFER_STATE, TOOL_CHANGE_END's buffer reset, and the load's recovery (BoxStepper.extruder_load_single_func)
+added. That build of
 box_stepper.so has no sync_unbind_extruder (static, from its function names), which the stand-in still has.
 """
 from __future__ import annotations
@@ -29,7 +30,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from installer.tests.gcode_flow import hardware
+from installer.tests.gcode_flow import box_hardware, hardware
 from installer.tests.gcode_flow.hardware import HarnessGap
 from installer.tests.helpers import REPO_ROOT
 from installer.tests.klipper_fakes import BoxAutoFeed
@@ -84,7 +85,8 @@ CODES = {
     # 01.01.07.02 sends it where 01.01.07.01 responded `can not recognize the loaded filament` (static-recovered).
     "QDE_004_021": "Unable to recognize loaded filament.",
     "QDE_004_022": "",
-    "QDE_004_024": "",
+    # The load-cell check's failure (harness, 2026-12-21).
+    "QDE_004_024": "The filament failed to enter the extruder.",
     "QDE_004_027": "",
     # From 01.01.07.02's RS-485 tool change with no Box attached (BoxAdapterV2.filament_printing_manager).
     "QDE_004_029": "Unable to recognize the loaded filament.",
@@ -126,7 +128,11 @@ class BoxSetup:
     caught: bool = False
     # An error a Box motor raises during an unload, such as a homing timeout.
     unload_error: str | None = None
+    # A load's stall: QDE_004_006, the toolhead sensor never tripping, or QDE_004_024, the load cell never
+    # responding. With load_recovers_at the stall clears at that step of QIDI's recovery instead: "first_retry",
+    # "second_retry", or "last_push" for QDE_004_006, and "second_check" for QDE_004_024.
     load_failure: str | None = None
+    load_recovers_at: str | None = None
     auto_reload_detect: int = 0
     # How far back each slot's filament moves on its own motor before its tip passes the inlet sensor, in mm; a slot
     # not listed never clears.
@@ -498,6 +504,58 @@ class BoxExtras:
         vendor.script("RESUME_PRINT")
 
 
+# QIDI's load recovery (BoxStepper.extruder_load_single_func), as each printer's box_stepper.so sends it (harness,
+# 2026-12-21: Max 4 01.01.07.02 aedb3ea8..., Plus 5 01.01.02.02 c622d664..., Smart 5 01.01.02.01 6adf93a0..., Q2
+# 01.01.03.04 a4605558...). The toolhead's move to each retry position; the Q2's build has one.
+LOAD_RETRY_MOVES = {
+    "max4": ("G1 Y380 F9000\nG1 X30 F9000\nG1 X30 Y30 F15000\nM400",
+             "G1 Y30 F9000\nG1 X390 F9000\nG1 X390 Y30 F15000\nM400"),
+    "plus5": ("G1 Y315 F9000\nG1 X30 F9000\nG1 X30 Y30 F15000\nM400",
+              "G1 Y30 F9000\nG1 X315 F9000\nG1 X315 Y30 F15000\nM400"),
+    "smart5": ("G1 Y180 F9000\nG1 X3 F9000\nG1 X3 Y3 F15000\nM400",
+               "G1 Y3 F9000\nG1 X150 F9000\nG1 X150 Y3 F15000\nM400"),
+    "q2": ("G1 Y270 F9000\nG1 X0 F9000\nG1 X0 Y17 F15000\nM400",),
+}
+# The shake after the retries, with the slot geared to the extruder: 6.5 mm on each fast stroke and 1 mm slowly
+# after it, along Y and then along X.
+LOAD_STALL_SHAKES = {
+    "max4": "M204 S10000\nG1 X30 Y30 F15000\nG1 X30 Y190 F15000\nM204 S10000\nM83\nG1 X30 Y255 F21000\nG1 P1000\n"
+            "G1 X30 Y125 E6.5 F30000\nG1 E1 F60\nG1 X30 Y255 E6.5 F30000\nG1 E1 F60\nG1 X30 Y380 F21000\n"
+            "G1 X255 F30000\nG1 X125 E6.5 F30000\nG1 E1 F60\nG1 X255 E6.5 F30000\nG1 E1 F60\nG1 X30 Y380 F21000\n"
+            "G1 X30 Y190 F21000\nM400\n",
+    "plus5": "M204 S10000\nG1 X30 Y30 F15000\nG1 X30 Y120 F15000\nM204 S10000\nM83\nG1 X30 Y225 F21000\nG1 P1000\n"
+             "G1 X30 Y95 E6.5 F30000\nG1 E1 F60\nG1 X30 Y225 E6.5 F30000\nG1 E1 F60\nG1 X30 Y315 F21000\n"
+             "G1 X225 F30000\nG1 X95 E6.5 F30000\nG1 E1 F60\nG1 X225 E6.5 F30000\nG1 E1 F60\nG1 X30 Y315 F21000\n"
+             "G1 X30 Y160 F21000\nM400\n",
+    "smart5": "M204 S10000\nG1 X3 Y3 F15000\nG1 X3 Y25 F15000\nM204 S10000\nM83\nG1 X3 Y155 F21000\nG1 P1000\n"
+              "G1 X3 Y25 E6.5 F30000\nG1 E1 F60\nG1 X3 Y155 E6.5 F30000\nG1 E1 F60\nG1 X3 Y180 F21000\n"
+              "G1 X155 F30000\nG1 X25 E6.5 F30000\nG1 E1 F60\nG1 X155 E6.5 F30000\nG1 E1 F60\nG1 X3 Y180 F21000\n"
+              "G1 X3 Y90 F21000\nM400\n",
+    "q2": "M204 S10000\nG1 X0 Y135 F15000\nM83\nM204 S10000\nM83\nG1 X0 Y200 F21000\nG1 P1000\n"
+          "G1 X0 Y70 E6.5 F30000\nG1 E1 F60\nG1 X0 Y200 E6.5 F30000\nG1 E1 F60\nG1 X0 Y270 F21000\n"
+          "G1 X200 F30000\nG1 X70 E6.5 F30000\nG1 E1 F60\nG1 X200 E6.5 F30000\nG1 E1 F60\nG1 X0 Y270 F21000\n"
+          "G1 X0 Y135 F21000\nM400",
+}
+# The shake after a failed load-cell check, still geared: 3 mm on each stroke, ending at the chute. The missing
+# newline in "M400M204" is QIDI's: Klipper runs M400 and drops the M204. The Q2's build has no load-cell check.
+LOAD_CELL_SHAKES = {
+    "max4": "G1 Y380 F9000\nG1 X30 F9000\nG1 X30 Y190 F15000\nM400M204 S10000\nM83\nG1 X30 Y255 F21000\nG1 P1000\n"
+            "G1 X30 Y125 E3 F30000\nG1 X30 Y255 E3 F30000\nG1 X30 Y380 F21000\nG1 X255 F30000\n"
+            "G1 X125 E3 F30000\nG1 X255 E3 F30000\nG1 X30 Y380 F21000\nG1 X30 Y190 F21000\nM400\nMOVE_TO_TRASH\n",
+    "plus5": "G1 Y315 F9000\nG1 X30 F9000\nG1 X30 Y120 F15000\nM400M204 S10000\nM83\nG1 X30 Y225 F21000\n"
+             "G1 P1000\nG1 X30 Y95 E3 F30000\nG1 X30 Y225 E3 F30000\nG1 X30 Y315 F21000\nG1 X225 F30000\n"
+             "G1 X95 E3 F30000\nG1 X225 E3 F30000\nG1 X30 Y315 F21000\nG1 X30 Y160 F21000\nM400\nMOVE_TO_TRASH\n",
+    "smart5": "G1 Y180 F9000\nG1 X3 F9000\nG1 X3 Y25 F15000\nM400M204 S10000\nM83\nG1 X3 Y155 F15000\nG1 P1000\n"
+              "G1 X3 Y25 E3 F15000\nG1 X3 Y155 E3 F15000\nG1 X3 Y180 F15000\nG1 X155 F15000\nG1 X25 E3 F15000\n"
+              "G1 X155 E3 F15000\nG1 X3 Y180 F15000\nG1 X3 Y90 F15000\nM400\nMOVE_TO_TRASH\n",
+}
+# One load-cell check's extrusions, sent one at a time until the load cell responds: 140 mm at most.
+LOAD_CELL_CHECK = ("G1 E25 F300\nM400", "G1 E5 F300\nM400", "G1 E10 F600\nM400") + (
+    "G1 E5 F300\nM400", "G1 E20 F900\nM400") * 4
+# The load-cell threshold, mV: QIDI's default, how much a failed check lowers it, and the lowest it goes.
+DIFF_MV, DIFF_MV_STEP, DIFF_MV_FLOOR = .1, .01, .07
+
+
 class BoxStepper:
     """box_stepper.so's BoxExtruderStepper for one slot: the unload, load, and slot_sync Valve Oil watches."""
 
@@ -506,8 +564,10 @@ class BoxStepper:
         self.slot = self.stepper_name = slot
         self.number = _slot_number(slot)
         self.gcode = vendor.gcode
-        self.extruder_stepper = _ExtruderStepper(vendor.printer, _SlotMotor(vendor.printer, slot, mcu))
+        self.extruder_stepper = _ExtruderStepper(vendor.printer, vendor.hardware.add_slot(slot, mcu))
         self.stepper = self.extruder_stepper.stepper
+        # The slot's inlet endstop (box_hardware.Endstop); box_stepper.so's name for it.
+        self.r_endstop = vendor.hardware.inlets[slot]
         self.enabled = False
         # Plain attributes on the instance (runtime, 2026-10-26: slot_not_unload; the rest static-recovered,
         # 2026-12-12, box_stepper.so aedb3ea8..., from the inlet callback's attribute reads). QIDI's own drying, the
@@ -751,20 +811,52 @@ class BoxStepper:
         return True
 
     def extruder_load_single_func(self):
-        """Load to the toolhead (box_stepper.so, harness 2026-10-31 and 2026-11-23): after waiting for moves, an empty
-        slot inlet ends it with QDE_004_005 and False. Otherwise it saves the slot state 3, homes the slot to the hub
-        (3000 mm at 85 mm/s), saves last_load_slot as the slot, homes to the toolhead sensor in three stages (550,
-        380, and 240 mm at 85, 65, and 10 mm/s), saves the slot state 2, aborts the auto-feed, gears the slot to the
-        extruder and saves slot_sync, then detect_filament_loaded turns the part fan off and extrudes M83, G1 E25
-        F300, E5 F300, E10 F600, E5 F300, E20 F900, and up to three more E5/E20 pairs (140 mm at most) where the
-        toolhead is, stopping once the load cell responds. Then it saves last_load_filament_id, unbinds the slot,
-        arms its auto-feed (auto_start(40, 40, 18, 1, slot)), and saves slot_sync as the slot. A hub that never
-        triggers, or another slot's filament at it, saves the slot state -2, disables the slot motor, and reports
-        QDE_004_006; a toolhead sensor that never triggers runs retries at X30 Y30 and X390 Y30 first. Here the
-        filament reaches the hub and the toolhead, and the load cell responds after the first 40 mm, unless
-        vendor.load_failure is QDE_004_006, the toolhead sensor never triggering, or QDE_004_024, the load cell never
-        responding with filament at the sensor; the retries and shakes before them aren't modelled. "silent" isn't seen
-        in QIDI's code: the load reports nothing and the toolhead stays empty."""
+        """Load to the toolhead (box_stepper.so, harness 2026-10-31 and 2026-11-23; the recovery and the load-cell
+        check harness 2026-12-21 on the Max 4, Plus 5, Smart 5, and Q2 builds LOAD_RETRY_MOVES names, with QIDI's
+        load-cell reading and its check timer driven). After waiting for moves, an empty slot inlet ends it with
+        QDE_004_005 and False. Otherwise it saves the slot state 3, homes the slot to the hub (3000 mm at 85 mm/s),
+        saves last_load_slot as the slot, homes to the toolhead sensor in three stages (550, 380, and 240 mm at 85,
+        65, and 10 mm/s), saves the slot state 2, aborts the auto-feed, gears the slot to the extruder and saves
+        slot_sync, then detect_filament_loaded turns the part fan off and extrudes M83, G1 E25 F300, E5 F300, E10
+        F600, E5 F300, E20 F900, and up to three more E5/E20 pairs (LOAD_CELL_CHECK, 140 mm at most) where the toolhead
+        is, stopping once the load cell responds. Then it saves last_load_filament_id, unbinds the slot, arms its
+        auto-feed (auto_start(40, 40, 18, 1, slot)), and saves slot_sync as the slot. A hub that never triggers, or
+        another slot's filament at it, saves the slot state -2, disables the slot motor, and reports QDE_004_006.
+
+        The load-cell check (box_extras' detect_filament_loaded and its _read_wei_timer): a baseline, the median of
+        about 20 readings, taken by init_probe_data before the check with 19 G4 P100 between them, or during the
+        slot's run to the toolhead when that run needed the retries below. While the extruder turns, the timer reads the load cell every
+        0.2 s and diff_mv through get_value_by_key, 0.1 when none is saved, and the check passes once five readings
+        in a row each differ from the baseline by more than diff_mv, up or down. A step of 0.11 mV either way passes
+        at 0.1 and one of 0.09 doesn't; four readings off fail and five pass; readings alternating 0.2 mV above and
+        below the baseline pass. So a lower diff_mv passes on a smaller force. The Q2's build has no load-cell check
+        and no diff_mv: its load extrudes G1 E25 F600 and carries on whatever the extruder does.
+
+        When the toolhead sensor doesn't trip, the recovery adds 1 to load_retry_num, then for each retry position
+        (LOAD_RETRY_MOVES: X30 Y30 and X390 Y30 on the Max 4, X30 Y30 and X315 Y30 on the Plus 5, X3 Y3 and X150 Y3
+        on the Smart 5, X0 Y17 alone on the Q2) moves there and pushes the slot up to 150 mm at 10 mm/s, 100 mm/s^2,
+        until the sensor trips. Then it gears the slot to the extruder, shakes (LOAD_STALL_SHAKES, 30 mm of
+        filament), ungears, saving slot_sync slot-1, and pushes once more where the shake ended. Each push that
+        trips the sensor sends MOVE_TO_TRASH and carries on with the load-cell check against the baseline from the
+        run. If none does it sends MOVE_TO_TRASH, saves the slot -2 (and retry_step EXTRUDER_LOAD2_1 on the Plus 5
+        and Smart 5), and reports QDE_004_006.
+
+        When the first check fails, it saves diff_mv 0.01 lower but not below 0.07 (0.1 to 0.09, 0.08, 0.075, and
+        0.05 all to 0.07) and adds 10000 to load_retry_num, then shakes, still geared (LOAD_CELL_SHAKES, 12 mm),
+        ending at the chute, and runs a second check, with a fresh baseline and the lowered diff_mv. If that fails
+        too it ungears the slot, saving slot_sync slot-1, extrudes MOVE_TO_TRASH, G1 E30 F300 and MOVE_TO_TRASH,
+        G1 E50 F300 with no load-cell check, saves the slot -2, and reports QDE_004_024. diff_mv is lowered once a
+        load, before the shake. A load that passes leaves it as it is, only the floor raises a value saved below 0.07,
+        and no stock config sets it. Of the USB Box modules only box_stepper.so and box_extras.so name it (static,
+        decoded string tables; box2base.so, the RS-485 Box's, has its own check, not recorded). load_retry_num
+        changes nothing here, a load with 1 or 10000 saved runs the same, and the stock print start's
+        _print_start_box_prepar saves it 0.
+
+        Here the filament reaches the hub and the toolhead, and the load cell responds after the first 40 mm, sent
+        as one script with no baseline taken, unless vendor.load_failure is QDE_004_006, the toolhead sensor never
+        tripping, or QDE_004_024, the load cell never responding; vendor.load_recovers_at names the step that clears
+        it. Each recovery push is recorded in vendor.load_pushes with where the toolhead was. "silent" isn't seen in
+        QIDI's code: the load reports nothing and the toolhead stays empty."""
         vendor = self.vendor
         self.gcode.run_script_from_command("M400")
         if self.slot not in vendor.inlets:
@@ -779,22 +871,86 @@ class BoxStepper:
         vendor.save("last_load_slot", self.slot)
         if vendor.load_failure == "silent":
             return True
-        if vendor.load_failure == "QDE_004_006":
-            vendor.report(vendor.load_failure)
+        if vendor.load_failure == "QDE_004_006" and not self._stall_recovery():
             return False
         vendor.printer.set_filament_detected(True)
-        if vendor.load_failure:
-            vendor.report(vendor.load_failure)
-            return False
         vendor.save(self.slot, 2)
         vendor.printer.lookup_object("box_autofeed").auto_abort()
         self.extruder_stepper.sync_to_extruder("extruder")
         vendor.save("slot_sync", self.slot)
-        self.gcode.run_script_from_command("M106 S0\nM83\nG1 E25 F300\nG1 E5 F300\nG1 E10 F600\nM400")
+        if vendor.load_failure == "QDE_004_024" and vendor.printer.printer_id in LOAD_CELL_SHAKES:
+            if not self._load_cell_recovery():
+                return False
+        else:
+            self.gcode.run_script_from_command("M106 S0\nM83\nG1 E25 F300\nG1 E5 F300\nG1 E10 F600\nM400")
         self.slot_sync(False)
         vendor.printer.lookup_object("box_autofeed").auto_start(40, 40, 18, 1, self)
         vendor.save("slot_sync", self.slot)
         return True
+
+    def _push(self, trips):
+        """A recovery push of the slot toward the toolhead sensor, do_home(150 mm, 10 mm/s, 100 mm/s^2)."""
+        position = self.vendor.printer.lookup_object("toolhead").get_position()
+        self.vendor.load_pushes.append((self.slot, tuple(position[:2]), trips))
+        self.do_home()
+        return trips
+
+    def _stall_recovery(self):
+        """extruder_load_single_func's recovery when the toolhead sensor doesn't trip; True once a push trips it."""
+        vendor = self.vendor
+        printer_id = vendor.printer.printer_id
+        clears = vendor.load_recovers_at
+        vendor.save("load_retry_num", vendor.variables().get("load_retry_num", 0) + 1)
+        for step, script in zip(("first_retry", "second_retry"), LOAD_RETRY_MOVES[printer_id]):
+            self.gcode.run_script_from_command(script)
+            if self._push(clears == step):
+                self.gcode.run_script_from_command("MOVE_TO_TRASH\n")
+                return True
+        self.sync_unbind_extruder()
+        self.extruder_stepper.sync_to_extruder("extruder")
+        vendor.save("slot_sync", self.slot)
+        self.gcode.run_script_from_command(LOAD_STALL_SHAKES[printer_id])
+        self.extruder_stepper.sync_to_extruder("")
+        vendor.save("slot_sync", "slot-1")
+        tripped = self._push(clears == "last_push")
+        self.gcode.run_script_from_command("MOVE_TO_TRASH\n")
+        if tripped:
+            return True
+        vendor.save(self.slot, -2)
+        if printer_id in ("plus5", "smart5"):
+            vendor.save("retry_step", "EXTRUDER_LOAD2_1")
+        vendor.report("QDE_004_006")
+        return False
+
+    def _load_cell_check(self, passes, baseline=True):
+        """detect_filament_loaded with its baseline: the whole 140 mm when the load cell never responds, the first
+        25 mm when it does."""
+        if baseline:
+            for _reading in range(19):
+                self.gcode.run_script_from_command("G4 P100")
+        self.gcode.run_script_from_command("M83")
+        for script in LOAD_CELL_CHECK[:1] if passes else LOAD_CELL_CHECK:
+            self.gcode.run_script_from_command(script)
+        return passes
+
+    def _load_cell_recovery(self):
+        """extruder_load_single_func's recovery when the load cell doesn't respond, from the first check on; True
+        once a check passes."""
+        vendor = self.vendor
+        self._load_cell_check(False)
+        variables = vendor.variables()
+        vendor.save("diff_mv", max(variables.get("diff_mv", DIFF_MV) - DIFF_MV_STEP, DIFF_MV_FLOOR))
+        vendor.save("load_retry_num", variables.get("load_retry_num", 0) + 10000)
+        self.gcode.run_script_from_command(LOAD_CELL_SHAKES[vendor.printer.printer_id])
+        if self._load_cell_check(vendor.load_recovers_at == "second_check"):
+            return True
+        self.extruder_stepper.sync_to_extruder("")
+        vendor.save("slot_sync", "slot-1")
+        self.gcode.run_script_from_command("MOVE_TO_TRASH\nG1 E30 F300\nM400")
+        self.gcode.run_script_from_command("MOVE_TO_TRASH\nG1 E50 F300\nM400")
+        vendor.save(self.slot, -2)
+        vendor.report("QDE_004_024")
+        return False
 
     def slot_unload_single_func(self):
         """The eject step's pull-back of the slot until its inlet clears (harness 2026-10-31; the rest
@@ -818,56 +974,6 @@ class BoxStepper:
         return True
 
 
-class _SlotMotor:
-    """Klipper's MCU_stepper of a slot motor: resetting its step clock, as a homing end does, goes to its Box. QIDI's
-    box_stepper gives it a motion queue of its own; a Valve Oil module may hand it another, and every queue it was
-    on is kept, so how far it moved can be read back."""
-
-    def __init__(self, printer, slot, mcu):
-        self.printer, self.name, self.mcu = printer, slot, mcu
-        self.trapq = hardware.Trapq("qidi-" + slot)
-        self.sk = "qidi-sk"
-        self.trapqs = [self.trapq]
-
-    def get_name(self):
-        return self.name
-
-    def get_trapq(self):
-        return self.trapq
-
-    def set_trapq(self, trapq):
-        old, self.trapq = self.trapq, trapq
-        if trapq is not None and trapq not in self.trapqs:
-            self.trapqs.append(trapq)
-        return old
-
-    def get_stepper_kinematics(self):
-        return self.sk
-
-    def set_stepper_kinematics(self, sk):
-        old, self.sk = self.sk, sk
-        return old
-
-    def set_position(self, pos):
-        pass
-
-    def travel(self, until):
-        """mm the motor moved on any queue by UNTIL, positive toward the toolhead."""
-        return sum(trapq.travel(until) for trapq in self.trapqs)
-
-    def get_mcu(self):
-        return self.mcu
-
-    def get_mcu_position(self):
-        return 0
-
-    def get_step_dist(self):
-        return 1.
-
-    def note_homing_end(self):
-        self.printer.lookup_object("box_autofeed").reset_step_clock(self.name)
-
-
 class _ExtruderStepper:
     """QIDI's slot extruder_stepper: gears the slot motor to the extruder, or with '' to nothing."""
 
@@ -877,18 +983,6 @@ class _ExtruderStepper:
 
     def sync_to_extruder(self, name):
         self.synced = name or None
-
-
-class _BoxMcu:
-    def __init__(self, name):
-        self.name = name
-
-    def get_name(self):
-        return self.name
-
-    def estimated_print_time(self, eventtime):
-        # The harness's print time is its clock.
-        return eventtime
 
 
 class _CardReader:
@@ -1526,6 +1620,9 @@ class Vendor:
         self.caught = self.setup.caught
         self.unload_error = self.setup.unload_error
         self.load_failure = self.setup.load_failure
+        self.load_recovers_at = self.setup.load_recovers_at
+        # Each push of QIDI's load recovery: (slot, the toolhead's X and Y, whether it tripped the toolhead sensor).
+        self.load_pushes: list[tuple] = []
         # Which of QIDI's modules are the builds with the 01.01.07.02 changes (see the module docstring).
         builds = printer.qidi_builds
         self.controller_0702 = builds.get("extras/multi_color_controller.so") == CONTROLLER_0702
@@ -1533,6 +1630,8 @@ class Vendor:
         self.box_extras_0702 = builds.get("extras/box_extras.so") == BOX_EXTRAS_0702
         self.box_extras_q2 = builds.get("extras/box_extras.so") == BOX_EXTRAS_Q2
         self.box485_0702 = builds.get("extras/box485_multicolor.so") == BOX485_0702
+        # The Box hardware these modules drive: slot motors, endstops, Box MCUs, the buffer switch, the load cell.
+        self.hardware = box_hardware.BoxHardware(printer, self)
 
     @property
     def hub_slot(self):
@@ -1676,6 +1775,8 @@ class Vendor:
             if "buttons" not in printer.objects:
                 printer.objects["buttons"] = hardware.Buttons(config)
             printer.lookup_object("buttons").register_buttons([HUB_PIN], self.box_extras.b_button_callback)
+            # The hub and toolhead endstops (box_hardware.Endstop), by box_extras.so's names for them.
+            self.box_extras.b_endstop, self.box_extras.e_endstop = self.hardware.add_shared_endstops()
             gcode.register_command("INIT_BOX_STATE", self.cmd_INIT_BOX_STATE)
             gcode.register_command("RELOAD_ALL", self.cmd_RELOAD_ALL)
             if self.box_extras_q2:
@@ -1684,7 +1785,7 @@ class Vendor:
             printer.get_reactor().listeners.append(self._clock_moved)
         elif module == "box_config":
             index = int(section.split()[-1][3:])
-            mcu = _BoxMcu("mcu_box%d" % (index + 1,))
+            mcu = self.hardware.add_box(index)
             if "buttons" not in printer.objects:
                 printer.objects["buttons"] = hardware.Buttons(config)
             buttons = printer.lookup_object("buttons")
@@ -1722,6 +1823,9 @@ class Vendor:
             self.autofeed.report = self.report
             printer.add_object(section, self.autofeed)
             gcode.register_command("SET_LIMIT_A", self.autofeed.cmd_SET_LIMIT_A)
+            if "buttons" not in printer.objects:
+                printer.objects["buttons"] = hardware.Buttons(config)
+            self.hardware.attach_autofeed(self.autofeed, printer.lookup_object("buttons"))
         elif module == "ai_func_manager":
             printer.add_object(section, _AiFuncManager())
         else:
