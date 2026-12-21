@@ -1,5 +1,7 @@
 # Tasks
 
+Progress and the context to pick this up are in `handoff.md`.
+
 ## 1. Rule and hardware fakes
 
 - [x] 1.1 Change `AGENTS.md`'s product rule so a printer differs only where its hardware forces it, not where QIDI's software does, and verify `check_docs` passes
@@ -15,13 +17,13 @@
 
 - [x] 3.1 Add the flow engine with QIDI's step names, `vo_box_motion.task`, failed-step pause, `FLOW_RETRY`, and `FLOW_STOP` without holding the G-code lock, and verify tests cover retry, stop while idle, stop during a print, stop with no flow, and a step that raises
 - [ ] 3.2 Take over the commands in D1 at `klippy:ready` and cut QIDI's button callbacks, buffer callback, `auto_start`/`auto_abort`, and `slot_sync` (D2), and verify a harness run beside QIDI's real modules on each build shows no QIDI callback moving a slot, saving a variable, or sending G-code during an insert, a runout, or a buffer change
-- [ ] 3.3 Implement the insert run to the hub and park, and the start-up and slot tag reads, calling `box_rfid` for the tag, and verify `gcode_flow` scenarios for an insert between prints, during a print, with the hub busy, a hub miss, and the start-up read with untagged slots left out
+- [x] 3.3 Implement the insert run to the hub and park, and the start-up and slot tag reads, calling `box_rfid` for the tag, and verify `gcode_flow` scenarios for an insert between prints, during a print, with the hub busy, a hub miss, and the start-up read with untagged slots left out
 - [x] 3.4 Record QIDI's load recovery (retry positions, shake scripts, how the load-cell check compares readings with `diff_mv`, which way a lower value cuts, and whether anything bounds or raises it) in the `extruder_load_single_func` stand-in in `installer/tests/gcode_flow/qidi.py` for all four builds, and verify a test replays each build's sequence
 - [x] 3.5 Add each printer's two retry positions and shake strokes to the printer profiles, and verify a test checks every position and shake stroke against the printer's X and Y travel and stays clear of its cutter guard (`installer/tests/printer_geometry.py`)
-- [ ] 3.6 Implement the load with the fast push, approach, load recovery, and load-cell check, and verify `gcode_flow` scenarios for a load, a stall cleared at each recovery step, a stall nothing clears, a load cell that responds during the recovery and one that never does, an empty inlet, and another slot at the hub on all five printers
-- [ ] 3.7 Implement the unload with the stranded, caught-filament, and hub-record rules from `box_flow_recovery`, and the park, and verify `gcode_flow` scenarios for an unload, caught filament, a hub that never clears, stranded filament, the unload log line, and the park length
+- [x] 3.6 Implement the load with the fast push, approach, load recovery, and load-cell check, and verify `gcode_flow` scenarios for a load, a stall cleared at each recovery step, a stall nothing clears, a load cell that responds during the recovery and one that never does, an empty inlet, and another slot at the hub on all five printers
+- [x] 3.7 Implement the unload with the stranded, caught-filament, and hub-record rules from `box_flow_recovery`, and the park, and verify `gcode_flow` scenarios for an unload, caught filament, a hub that never clears, stranded filament, the unload log line, and the park length
 - [ ] 3.8 Implement eject, the cold unload and eject, `M603`, the bed drop and X/Y-only homing, the chute wipe fan, and the external spool flows, and verify the scenarios the moved requirements name pass against `vo_box_motion`
-- [ ] 3.9 Implement tool changes, `TOOL_CHANGE_START/END`, `BOX_PRINT_START`, `TRY_RESUME_PRINT`, and the runout reload with the chute purge, with `box_runout_continue` calling the engine, and verify the runout, tangle, backup-order, and tool-change scenarios in `pause-cancel-and-resume` pass
+- [x] 3.9 Implement tool changes, `TOOL_CHANGE_START/END`, `BOX_PRINT_START`, `TRY_RESUME_PRINT`, and the runout reload with the chute purge, with `box_runout_continue` calling the engine, and verify the runout, tangle, backup-order, and tool-change scenarios in `pause-cancel-and-resume` pass
 - [ ] 3.10 Keep saved slot state in QIDI's meaning (D9), and verify an uninstall test runs QIDI's stand-ins on the state Valve Oil leaves after a load, an unload, and an eject
 
 ## 4. Feed during a print
