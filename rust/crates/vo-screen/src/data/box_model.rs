@@ -110,6 +110,8 @@ pub struct BoxModel {
     pub flow_paused: bool,
     pub waiting_for_filament: bool,
     pub problems: Vec<String>,
+    /// Why the Box paused the print, or keeps it paused, with no failed step to retry ([`pause_error`]).
+    pub pause_error: Option<String>,
     /// While printing, the Box slots with filament the print doesn't use or switch to (`vo_box_spare_slots`'
     /// `print_slots`), and that aren't loaded or at the hub (`spareSlots`). Their filament can be set, and Valve Oil's
     /// `VO_BOX_SLOT_EJECT` ejects them without holding the print. Empty without that module.
@@ -534,10 +536,23 @@ pub fn failed_step_text(p: &Printer, step: &str, language: crate::data::i18n::La
 /// The flow's last error as the Box card shows it, with its code after the message: `vo_box_motion.task.error`, else
 /// the latest Box error in the console.
 pub fn error_text(p: &Printer, messages: &[String]) -> Option<String> {
-    let error = p.get(MOTION, "task").get("error");
-    let message = error.and_then(|e| e.get("message")).and_then(Value::as_str).map(str::trim).filter(|m| !m.is_empty());
-    let Some(message) = message else { return last_error_text(messages) };
-    Some(match error.and_then(|e| e.get("code")).and_then(Value::as_str).filter(|c| !c.is_empty()) {
+    task_error(p, "error").or_else(|| last_error_text(messages))
+}
+
+/// `qidiBoxPauseError`: why the Box paused the print, or keeps it paused, with no failed step to retry, from
+/// `vo_box_motion.task.pause_error`. Resuming the print tries again.
+pub fn pause_error(p: &Printer) -> Option<String> {
+    if p.text("print_stats", "state") != "paused" || task(p).is_some() {
+        return None;
+    }
+    task_error(p, "pause_error")
+}
+
+/// `vo_box_motion.task`'s `field` error, with its code after the message.
+fn task_error(p: &Printer, field: &str) -> Option<String> {
+    let error = p.get(MOTION, "task").get(field)?;
+    let message = error.get("message").and_then(Value::as_str).map(str::trim).filter(|m| !m.is_empty())?;
+    Some(match error.get("code").and_then(Value::as_str).filter(|c| !c.is_empty()) {
         Some(code) => format!("{message} ({code})"),
         None => message.to_string(),
     })
@@ -795,6 +810,7 @@ pub fn derive(s: &State) -> BoxModel {
         flow_paused,
         waiting_for_filament: waiting,
         problems,
+        pause_error: pause_error(p),
         spare_slots,
         spare_eject,
         print_state,
@@ -1626,7 +1642,8 @@ mod tests {
     fn idle_task() -> Value {
         json!({
             "flow_id": null, "current_queue": [], "current_step": null, "is_paused": false,
-            "active_slot": null, "unloading_slot": null, "wipe_started": false, "error": null
+            "active_slot": null, "unloading_slot": null, "wipe_started": false, "error": null,
+            "pause_error": null
         })
     }
 
@@ -1938,6 +1955,30 @@ mod tests {
         let raised =
             vec!["// Step BOX_LOAD failed. Pausing flow.".to_string(), "!! Communication timeout during homing".into()];
         assert_eq!(last_error(&raised), Some((None, "Communication timeout during homing".into())));
+    }
+
+    #[test]
+    fn a_pause_error_shows_only_while_the_print_is_paused_with_no_flow() {
+        let why = |state_name: &str, fields: Value| {
+            let extra = json!({"print_stats": {"state": state_name}, "vo_box_motion": motion(fields)});
+            let b = derive(&state(one_box(extra), &[]));
+            assert_eq!((b.flow_paused, b.problems.is_empty()), (b.task.is_some(), b.task.is_none()));
+            b.pause_error
+        };
+        let error = json!({"code": "QDE_004_027", "message": "T3 can't load."});
+        let old = json!({"code": "QDE_004_006", "message": "Old failure."});
+        assert_eq!(
+            why("paused", json!({"error": old, "pause_error": error})).as_deref(),
+            Some("T3 can't load. (QDE_004_027)")
+        );
+        assert_eq!(
+            why("paused", json!({"pause_error": {"code": null, "message": "Timed out"}})).as_deref(),
+            Some("Timed out")
+        );
+        assert_eq!(why("paused", json!({"error": old})), None, "an old failure isn't why it's paused");
+        assert_eq!(why("printing", json!({"pause_error": error})), None);
+        let failed = json!({"current_step": "BOX_LOAD", "is_paused": true, "error": old, "pause_error": error});
+        assert_eq!(why("paused", failed), None, "a failed step has Retry and Stop");
     }
 
     #[test]

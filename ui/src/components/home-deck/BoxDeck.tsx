@@ -9,7 +9,7 @@ import { HeaterDialog } from '../box/HeaterDialog'
 import { SlotPanel } from '../box/SlotPanel'
 import { ToolMapDialog } from '../box/ToolMapDialog'
 import { FilamentRail } from '../box/FilamentRail'
-import { Operation } from '../box/Operation'
+import { Operation, PauseError } from '../box/Operation'
 import { Card, Notice, Toggle } from '../ui'
 import { boxCommands, slotByIndex, useBox, boxSwitch, QIDI_BOX_EXTERNAL_SLOT, type BoxState } from '../../state/box'
 import { useKlippyReady } from '../../state/printer'
@@ -58,6 +58,7 @@ export function BoxDeck() {
         {/* Where the filament is first, then the chosen slot's spool, then every slot to choose from. */}
         <div className="grid gap-3">
           {box.task && <Operation box={box} />}
+          {box.pauseError && <PauseError error={box.pauseError} />}
           <FilamentRail box={box} onSelect={setSelected} />
           {!box.flowPaused &&
             box.warnings.map((w) => (

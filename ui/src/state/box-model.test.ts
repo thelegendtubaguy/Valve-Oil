@@ -336,6 +336,18 @@ describe('deriveBox', () => {
     expect(flow(true).problems).toEqual(['Extruder loading failure. (QDE_004_006)', 'Humidity sensor'])
     expect(flow(false).problems).toEqual(['Humidity sensor'])
   })
+
+  it('says why the Box paused the print only while the print is paused with no flow to retry', () => {
+    const stopped = (task: Record<string, unknown>, state = 'paused') =>
+      box({ status: { print_stats: { state }, vo_box_motion: { task: { current_queue: [], current_step: null, is_paused: false, error: { code: null, message: 'Old failure.' }, ...task } } } })
+    const pause_error = { code: 'QDE_004_027', message: "T3 can't load." }
+    const b = stopped({ pause_error })
+    expect([b.pauseError, b.flowPaused, b.task, b.problems]).toEqual(["T3 can't load. (QDE_004_027)", false, null, []])
+    expect(stopped({ pause_error: null }).pauseError).toBeNull()
+    expect(stopped({}).pauseError).toBeNull()
+    expect(stopped({ pause_error, current_step: 'BOX_LOAD', is_paused: true }).pauseError).toBeNull()
+    expect(stopped({ pause_error }, 'printing').pauseError).toBeNull()
+  })
 })
 
 describe('slotActions', () => {

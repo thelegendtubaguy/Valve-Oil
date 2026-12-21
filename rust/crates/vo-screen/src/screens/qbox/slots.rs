@@ -445,6 +445,12 @@ fn slot_panel(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxModel, slot: &Slot
             fill: t.accent_tint.over(t.surface),
             ring: Some(Ring::inset(t.accent.with_alpha(0.5), 1.0)),
         }),
+        None if b.pause_error.is_some() => ui.push(Step::Box {
+            r,
+            radius: 14.0,
+            fill: t.bad_tint.over(t.surface),
+            ring: Some(Ring::inset(t.crimson, 1.0)),
+        }),
         None => widgets::card(ui, r),
     }
     let (text_area, buttons) = if model::slot_actions(b, slot).rfid_needs_unload {
@@ -456,6 +462,8 @@ fn slot_panel(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxModel, slot: &Slot
     };
     if b.task.is_some() {
         operation(ui, text_area, b, slot);
+    } else if let Some(error) = &b.pause_error {
+        pause_error(ui, text_area, error);
     } else {
         let text_area = match spool_of(s, slot) {
             Some(which) => {
@@ -695,6 +703,22 @@ fn operation(ui: &mut Ui<Action>, r: Rect, b: &BoxModel, slot: &Slot) {
         }
         widgets::text(ui, r.x, y, h, &text, st, c);
         y += h;
+    }
+}
+
+/// Why the Box paused the print with no failed step to retry, as VO UI's `PauseError`. The print's Resume carries on, so
+/// the slot keeps its own buttons.
+fn pause_error(ui: &mut Ui<Action>, r: Rect, error: &str) {
+    let t = ui.theme;
+    ui.push(Step::Icon { icon: Icon::CircleAlert, x: r.x, y: r.y + (lh(19.0) - 18.0) / 2.0, size: 18.0, color: t.bad });
+    let title = ui.tr("The QIDI Box stopped");
+    widgets::text_fit(ui, r.x + 26.0, r.y, lh(19.0), title, TextStyle::new(19.0, BOLD), t.ink, r.w - 26.0);
+    let mut y = r.y + lh(19.0);
+    let style = TextStyle::new(13.0, REGULAR);
+    let lines = ((r.bottom() - y) / WARNING_LINE).floor().max(1.0) as usize;
+    for line in widgets::wrap(ui, error, &style, r.w, lines) {
+        widgets::text(ui, r.x, y, WARNING_LINE, &line, style, t.ink_2);
+        y += WARNING_LINE;
     }
 }
 

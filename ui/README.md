@@ -90,6 +90,7 @@ The fake is split by feature: `dev/fake-moonraker.mjs` is the core (printer stat
 | `--ssh-lock-seconds <n>`, `--ssh-detach-seconds <n>` | Shortens the console's lock after no typing (1800) and how long a shell outlives its page (600) |
 | `VO_SSH_LOCK`, `VO_SSH_RESTART` | Locks every console shell now; ends every shell, as an update restarting the service does |
 | `VO_PAUSE_REASON REASON=<reason> [STEP=<step>]` | Pauses the print as one that paused on its own, with `vo_load_alert`'s reason for Home's pause card: `external_runout`, `reload_failed`, `box_step` (with QIDI's Box step, such as `EXT_CUT`), `step_loss`, or `paused_by_print`. Resume and cancel clear it |
+| `VO_BOX_PAUSE_ERROR` | Pauses the print as the Box does when it stops with no failed step to retry, with the reason in `vo_box_motion.task.pause_error`: a purge that never cleared the toolhead sensor (`QDE_004_017`). The Box card and Home's pause card show it. Resume and cancel clear it |
 | `VO_KLIPPY_SHUTDOWN [SECONDS=30]` | Shuts Klipper down for a while, for the stop screen |
 | `--install ssh\|usb\|automatic`, `VO_INSTALL ORIGIN=<origin>` | Runs an install's steps, as the installer publishes them, for the Updates screen's steps, the banner, and the installer logs |
 | `--install-fail <step>`, `--install-interrupt <step>`, `VO_INSTALL FAIL=<step>` or `INTERRUPT=<step>` | Stops that install at that step (1-based), failed or interrupted |

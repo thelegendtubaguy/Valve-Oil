@@ -589,9 +589,10 @@ function refreshBoxInfo() {
 // QIDI's external spool, slot 16, which its controller loads and unloads with or without a Box.
 const EXTERNAL = 16
 
-// vo_box_motion.task with no flow running or paused. The last error stays until the next flow starts.
+// vo_box_motion.task with no flow running or paused. The last error stays until the next flow starts. pause_error is why
+// the Box paused the print with no failed step to retry (VO_BOX_PAUSE_ERROR in fake/runout.mjs sets one).
 function idleTask(error = null) {
-  return { flow_id: null, current_queue: [], current_step: null, is_paused: false, active_slot: null, unloading_slot: null, wipe_started: false, error }
+  return { flow_id: null, current_queue: [], current_step: null, is_paused: false, active_slot: null, unloading_slot: null, wipe_started: false, error, pause_error: null }
 }
 const task = () => state.status.vo_box_motion.task
 const setTask = (fields) => set('vo_box_motion', { task: { ...task(), ...fields } })

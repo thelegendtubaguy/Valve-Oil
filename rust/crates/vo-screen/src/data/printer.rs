@@ -156,8 +156,8 @@ const SUBSCRIBE_FIELDS: &[(&str, &[&str])] = &[
     (crate::screens::print_flow::spool_choice::MACRO, &["pending"]),
     // The Box's slots' filament (flattened in `box`) and its warnings, not the controller's settings.
     ("multi_color_controller", &["box", "extra", "box_warning_info"]),
-    // The running or paused Box flow (its steps, slot, purge or wipe, and last error), a slot move outside a flow, and
-    // a tool change, not the motion settings.
+    // The running or paused Box flow (its steps, slot, purge or wipe, last error, and why it paused the print), a slot
+    // move outside a flow, and a tool change, not the motion settings.
     (crate::data::box_model::MOTION, &["task", "busy", "tool_change"]),
     // The tag write under way, the slots read from a tag, and the blank spool tags to ask about, not each reader's
     // last poll.

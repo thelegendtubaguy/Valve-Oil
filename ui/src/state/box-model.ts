@@ -11,7 +11,7 @@ import voPrinterWarnings from '../qidi/vo-printer-warnings'
 import type { LibraryFilament } from './filament-library-model'
 import { tangledSlots } from './runout'
 import { at, num, record } from '../lib/json'
-import { qidiBoxExternalAtToolhead, qidiBoxHubSensor, qidiBoxHubSlot, qidiBoxLastError, qidiBoxLoadedSlot, qidiBoxSlotMoving, qidiBoxStrandedRecovery, qidiBoxTask, qidiBoxTaskText, qidiBoxToolChange, qidiBoxWarnings, QIDI_BOX_STEP_UNKNOWN, type QidiBoxStepText, type QidiBoxTask } from '../qidi/qidi-box-task'
+import { qidiBoxExternalAtToolhead, qidiBoxHubSensor, qidiBoxHubSlot, qidiBoxErrorText, qidiBoxLastError, qidiBoxPauseError, qidiBoxLoadedSlot, qidiBoxSlotMoving, qidiBoxStrandedRecovery, qidiBoxTask, qidiBoxTaskText, qidiBoxToolChange, qidiBoxWarnings, QIDI_BOX_STEP_UNKNOWN, type QidiBoxStepText, type QidiBoxTask } from '../qidi/qidi-box-task'
 
 /** Valve Oil's filament library as the pickers read it (filament-library.ts's filamentLists store). */
 export type Lists = { database: LibraryFilament[] | null; databaseError: boolean }
@@ -95,6 +95,8 @@ export type BoxState = {
   waitingForFilament: boolean
   /** The failed step's error, then QIDI's Box warnings. */
   problems: string[]
+  /** Why the Box paused the print, or keeps it paused, with no failed step to retry. Only Resume applies. */
+  pauseError: string | null
   spoolRoll: SpoolRoll | null
   /**
    * Box slots with filament that a printing print doesn't use, which can be edited and ejected while it prints
@@ -166,6 +168,7 @@ export function deriveBox(s: PrinterState, lists: Lists): BoxState {
   // The reading beside a heat step's text gives the target, so the text leaves it out.
   const text = heatingNozzle && reported ? withoutTarget(reported) : reported
   const lastError = flowPaused ? qidiBoxLastError(st) : null
+  const pauseError = qidiBoxPauseError(st)
   const warnings = qidiBoxWarnings(st.multi_color_controller?.box_warning_info)
   const toolsBySlot: Record<number, string[]> = {}
   for (const [tool, slot] of Object.entries(toolMap)) (toolsBySlot[slot] ??= []).push(`T${tool}`)
@@ -237,7 +240,8 @@ export function deriveBox(s: PrinterState, lists: Lists): BoxState {
     filamentDatabaseInvalid: hasController && lists.databaseError,
     flowPaused,
     waitingForFilament: (task?.step === 'EXT_BITE' || task?.step === 'EXT_LOAD') && toolheadFilament === false,
-    problems: [...new Set([...(lastError ? [lastError.code ? `${lastError.message} (${lastError.code})` : lastError.message] : []), ...warnings])],
+    problems: [...new Set([...(lastError ? [qidiBoxErrorText(lastError)] : []), ...warnings])],
+    pauseError: pauseError && qidiBoxErrorText(pauseError),
     spoolRoll: roll ? { rolling: typeof roll.rolling === 'string' ? roll.rolling : null } : null,
     spareSlots,
     spareEject,

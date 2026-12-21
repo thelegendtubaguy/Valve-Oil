@@ -248,7 +248,10 @@ pub fn runout(p: &Printer) -> Option<Runout> {
         choices,
         suggested: slot_at("suggested"),
         continuing: slot_at("continuing"),
-        error: r.get("error").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        error: match r.get("error").and_then(|v| v.as_str()).unwrap_or("") {
+            "" => crate::data::box_model::pause_error(p).unwrap_or_default(),
+            error => error.to_string(),
+        },
         tangled: r.get("cause").and_then(|v| v.as_str()) == Some("tangled"),
         resume_slot,
     })

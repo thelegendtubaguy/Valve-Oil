@@ -148,11 +148,7 @@ const parseError = (line: string): QidiBoxError | null => {
   return match ? { code: match[1], message: match[2].trim() } : null
 }
 
-// The last flow error, kept until the next flow starts. code is QIDI's QDE_004_* code, or null for an error a step
-// raised, such as a Box motor's communication timeout.
-export const qidiBoxLastError = (printer: Status): QidiBoxError | null => {
-  const error = flowTask(printer).error
-
+const taskError = (error: unknown): QidiBoxError | null => {
   if (error == null || typeof error !== 'object') return null
 
   const { code, message } = error as Record<string, unknown>
@@ -160,6 +156,19 @@ export const qidiBoxLastError = (printer: Status): QidiBoxError | null => {
 
   return text ? { code: typeof code === 'string' && code !== '' ? code : null, message: text } : null
 }
+
+// The last flow error, kept until the next flow starts. code is QIDI's QDE_004_* code, or null for an error a step
+// raised, such as a Box motor's communication timeout.
+export const qidiBoxLastError = (printer: Status): QidiBoxError | null => taskError(flowTask(printer).error)
+
+// Why the Box paused the print, or keeps it paused, with no failed step to retry. Resuming the print tries again.
+export const qidiBoxPauseError = (printer: Status): QidiBoxError | null => {
+  if (printer.print_stats?.state !== 'paused' || qidiBoxTask(printer) != null) return null
+
+  return taskError(flowTask(printer).pause_error)
+}
+
+export const qidiBoxErrorText = (error: QidiBoxError): string => error.code ? `${error.message} (${error.code})` : error.message
 
 // multi_color_controller.box_warning_info lists QIDI's Box heater and sensor warnings.
 export const qidiBoxWarnings = (value: unknown): string[] => {

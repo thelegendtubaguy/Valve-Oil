@@ -19,6 +19,11 @@
 // `VO_PAUSE_REASON REASON=<reason> [STEP=<QIDI Box step>]` pauses the print as one that paused on its own, with
 // vo_load_alert's reason (external_runout, reload_failed, box_step, step_loss, paused_by_print), for Home's pause
 // card. Resume and cancel clear it.
+//
+// `VO_BOX_PAUSE_ERROR` pauses the print as the Box does with no failed step to retry: a tool change's purge of what 1C
+// left in the tube never cleared the toolhead sensor, so vo_box_motion's task.pause_error says why. Resume and cancel
+// clear it.
+const PAUSE_ERROR = { code: 'QDE_004_017', message: "The rest of 1C's filament didn't clear the toolhead sensor after 4000 mm of purging. Pull it out of the toolhead, then resume." }
 const RUNOUT = { runout: false, source: '', cause: '', tool: -1, runout_slot: -1, family: '', choices: [], suggested: -1, continuing: -1, error: '' }
 const TOOL = 2
 const SLOT = 2
@@ -65,6 +70,8 @@ export function install(fake) {
   for (const method of ['printer.print.resume', 'printer.print.cancel']) {
     fake.wrap(method, (p, ws, next) => {
       if (state.status.vo_load_alert?.pause) set('vo_load_alert', { pause: null })
+      const task = state.status.vo_box_motion?.task
+      if (task?.pause_error) set('vo_box_motion', { task: { ...task, pause_error: null } })
       return next(p, ws)
     })
   }
@@ -108,6 +115,14 @@ export function install(fake) {
         set('vo_box_runout_continue', { tangled: tangled.filter((n) => n !== slot) })
         pushConsole(`${label(slot)} is no longer marked Tangled.`)
       }
+      return true
+    }
+    if (C === 'VO_BOX_PAUSE_ERROR') {
+      if (state.status.print_stats.state === 'printing') await fake.handlers['printer.print.pause']({})
+      if (state.status.print_stats.state !== 'paused') throw rpcError('VO_BOX_PAUSE_ERROR: no print is running.')
+      set('vo_box_motion', { task: { ...state.status.vo_box_motion.task, error: PAUSE_ERROR, pause_error: PAUSE_ERROR } })
+      set('vo_load_alert', { pause: { reason: 'paused_by_print', step: '', since: Date.now() / 1000 } })
+      pushConsole(`!! Code:${PAUSE_ERROR.code}; Message:${PAUSE_ERROR.message}`)
       return true
     }
     if (C === 'VO_PAUSE_REASON') {

@@ -277,6 +277,7 @@ Diagnostics lists every error code a Box load, unload, or feed reported, `Code:Q
 | `QDE_004_008`, `QDE_004_009`, `QDE_004_025` | The extruder didn't unload; see [Box unload stopped with filament at the toolhead](#box-unload-stopped-with-filament-at-the-toolhead) |
 | `QDE_004_013` | The Box couldn't feed a spool that's tangled or stuck. See [When a spool is tangled](qidi-box.md#when-a-spool-is-tangled) |
 | `QDE_004_016` | A slot ran out |
+| `QDE_004_017` | The rest of an empty slot's filament didn't come out of the toolhead. See [A slot that runs out during a tool change](qidi-box.md#a-slot-that-runs-out-during-a-tool-change) |
 | `QDE_004_019` | Check that the PTFE tube isn't bent |
 | `QDE_004_023` | Automatic reload after a runout failed |
 

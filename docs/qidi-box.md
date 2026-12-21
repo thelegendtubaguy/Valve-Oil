@@ -423,7 +423,7 @@ Slots are numbered from 0, so `slot0` is 1A, `slot1` is 1B, and `slot4` is 2A. I
 
 When a step of a Box load, unload, or eject fails, it pauses with a line such as `Step BOX_LOAD failed. Pausing flow.`, usually after an error that says why, such as `Code:QDE_004_005; Message:1B has no filament at its inlet. Insert filament, then retry.` If the nozzle was heated, it stays hot. The touchscreen offers no way out, but the QIDI Box card in Fluidd does, and so does the console:
 
-- **`FLOW_RETRY`** repeats the failed step.
+- **`FLOW_RETRY`** repeats the failed step. If the load, unload, or eject had heated the nozzle and it has been turned off since, it heats again first.
 - **`FLOW_STOP`** ends the paused flow. With no print running or paused, it also turns the nozzle off.
 
 With QIDI's code, `FLOW_STOP` never finished and only a Klipper restart got the printer back. It now finishes straight away. A step that ends with an error, such as `Communication timeout during homing` from a Box motor, is now paused like a failed step, so Retry and Stop work. A load, unload, or eject outside a print also switches to absolute positioning first, which stops `Move out of range` failures after something left relative positioning on.
@@ -457,7 +457,11 @@ Moves now go through during a filament change and while the print is paused. The
 
 ### A slot that runs out during a tool change
 
-When the loaded slot runs out and the print then changes tool, the printer pushes the rest of the filament out at the waste chute, then a bug in QIDI's Box code stops the tool change with `'BoxExtruderStepper' object has no attribute 'loaded_stepper'`. The print is paused, and the console says which slot ran out, for example `T3 paused the print: 1C ran out of filament. ...`. The slot's tools move to the slot its [backups](#choosing-backups) or [When a spool runs out](#when-a-spool-runs-out) pick, and the console names it. **Resume** loads the new tool's slot and carries on. With nothing picked, put filament in the slot that ran out before the print needs it again.
+When a slot's spool runs out, the print uses up the filament left in the tube before it stops for the runout. If the print changes to another slot before then, the Box can't pull that filament back. The printer pushes it out at the waste chute instead, wiping the nozzle and dropping the waste after every 100 mm, then loads the next slot and carries on. The filament left can fill the whole tube, 2 to 3 m, so this can take a quarter of an hour.
+
+The empty slot's tools move to the slot its [backups](#choosing-backups) or [When a spool runs out](#when-a-spool-runs-out) pick, and the console names it. With nothing picked, put filament in the empty slot before the print needs it again.
+
+If the toolhead sensor still detects the filament after 4 m, the print pauses with `QDE_004_017`. Pull the filament out of the toolhead, then **Resume**.
 
 ### Filament stopped between the hub and the toolhead
 
@@ -563,7 +567,7 @@ This applies to the touchscreen apps of Max 4 firmware `01.01.07.01` and `01.01.
 
 Valve Oil uses a USB Box only with the [Valve Oil Box firmware](firmware.md#qidi-box-firmware), on every printer, the Q2 and Q2C included. The installer flashes every USB Box, so this is mostly for a Box you connected later or put back on QIDI's firmware. Until it's flashed, the printer starts and prints from your other Boxes or the external spool, and a printer warning names the Box:
 
-- **`Box N is left out until it has the Valve Oil Box firmware.`** Klipper can still reach this Box, such as one on QIDI's `02.03.01.21`. You can unload and eject its slots, so its filament can come out. They don't load, tool changes don't use them, their spool tags aren't read, and the Box doesn't feed a print.
+- **`Box N is left out until it has the Valve Oil Box firmware.`** Klipper can still reach this Box, such as one on QIDI's `02.03.01.21`. You can unload and eject its slots, so its filament can come out. They don't load, tool changes don't use them, they aren't offered after a runout, their spool tags aren't read, and the Box doesn't feed a print.
 - **`Box N is left out because of its firmware.`** Klipper can't use this Box's firmware, such as QIDI's `02.03.01.13`, which Q2 Boxes come with, or the board maker's own. Its slots aren't there at all, and it's numbered after your other Boxes. The VO screen's Box tab shows it on a tab of its own.
 
 Run `./box-firmware.sh install --box N` over SSH from `~/valve-oil`. It reads that Box and flashes it if this release supports what it runs, and the Box is then used like any other. If not, it gives you a prefilled support issue to open. With [automatic updates](install.md#automatic-updates) on, the update check does the same while the printer is idle, except for a Box you put back on QIDI's firmware yourself.

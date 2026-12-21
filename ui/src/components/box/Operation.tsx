@@ -66,6 +66,19 @@ export function Operation({ box }: { box: BoxState }) {
   )
 }
 
+/** Why the Box paused the print with no failed step to retry. The print's Resume carries on, so it has no buttons. */
+export function PauseError({ error }: { error: string }) {
+  return (
+    <div className="tone-bad flex items-start gap-2.5 rounded-[14px] px-4 py-3" style={{ boxShadow: 'inset 0 0 0 1px var(--crimson)' }}>
+      <CircleAlert size={18} className="mt-0.5 flex-none text-bad" />
+      <div className="min-w-0 flex-1">
+        <div className="font-bold text-ink">{t('home.pause_reason.box_step.title')}</div>
+        <div className="text-ink-2">{error}</div>
+      </div>
+    </div>
+  )
+}
+
 /** The nozzle's live temperature and target while a Box step heats it. */
 function NozzleReading() {
   const temp = usePrinter((s) => (typeof s.status.extruder?.temperature === 'number' ? Math.round(s.status.extruder.temperature) : null))

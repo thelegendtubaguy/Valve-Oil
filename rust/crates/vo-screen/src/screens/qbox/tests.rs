@@ -401,6 +401,27 @@ fn a_box_without_valve_oils_firmware_keeps_its_slots_to_unload_and_eject() {
 }
 
 #[test]
+fn the_box_says_why_it_paused_the_print_with_no_step_to_retry() {
+    let (mut s, v) = load("box.json");
+    let mut task = s.printer.get("vo_box_motion", "task").clone();
+    let message =
+        "The rest of 1C's filament didn't clear the toolhead sensor after 4000 mm of purging. Pull it out of \
+                   the toolhead, then resume.";
+    task["pause_error"] = json!({"code": "QDE_004_017", "message": message});
+    s.printer.merge(&json!({"print_stats": {"state": "paused"}, "vo_box_motion": {"task": task}}));
+    let why = format!("The QIDI Box stopped {message} (QDE_004_017)");
+    let offered = targets(&s, &v);
+    let shown = texts(&s, &v).join(" ");
+    assert!(shown.contains(&why), "all of it: {shown}");
+    assert!(!offered.contains(&BoxAction::Retry.into()) && !offered.contains(&BoxAction::StopFlow.into()));
+    assert!(offered.contains(&BoxAction::Eject(1).into()), "the slot keeps its own buttons");
+    // The paused print's card says the same, with Resume.
+    let home = View { tab: Tab::Home, ..View::default() };
+    let shown = texts(&s, &home).join(" ");
+    assert!(shown.contains(&why) && targets(&s, &home).contains(&Action::Resume), "{shown}");
+}
+
+#[test]
 fn every_box_page_draws() {
     for name in [
         "box.json",
