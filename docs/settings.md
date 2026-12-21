@@ -57,7 +57,7 @@ Valve Oil's earlier `TLTG_` command names, and the earlier `OPTIMIZED_` names of
 | [`VO_PROBE_OFFSET_ACKNOWLEDGE`](print-start.md#the-probes-z-offset) | Acknowledges that Valve Oil reset the probe's Z offset to QIDI's value, so prints can start again. |
 | [`VO_USER_MACROS_RELOAD`](valve-oil-ui.md#your-own-macros) | Loads your own macros from `vo-user-macros.cfg` again without restarting Klipper, and lists any it couldn't load with the reason. Valve Oil UI sends it when you save a macro. |
 | [`VO_KLIPPER`](klipper.md#if-it-doesnt-match-what-was-installed) | Says which release of Valve Oil's Klipper is running, and what changed since it was installed. |
-| [`VO_BOX_MOTION`](qidi-box.md#load-and-unload-speed) | Shows or sets QIDI Box load and unload speeds, for all slots or one. |
+| [`VO_BOX_MOTION`](qidi-box.md#load-and-unload-speed) | Shows or sets how fast and how far the QIDI Box moves filament when it loads, unloads, parks, and feeds a print, for all slots or one. `RESET=1` puts everything back to the defaults. |
 | [`VO_BOX_SLOT_JOG SLOT= DISTANCE=`](qidi-box.md#moving-a-slot-by-hand) | Moves a QIDI Box slot's filament in or out by a set distance. |
 | [`VO_BOX_SLOT_EJECT SLOT=`](qidi-box.md#ejecting-during-a-print) | Ejects a QIDI Box slot the running print doesn't use, while it prints. |
 | [`VO_BOX_HUMIDITY`](qidi-box.md#box-humidity) | Shows each QIDI Box's humidity and temperature, how long it has been at or above the warning level, and the humidity warning settings. |

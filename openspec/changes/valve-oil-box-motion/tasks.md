@@ -51,7 +51,7 @@ Progress and the context to pick this up are in `handoff.md`.
 
 ## 8. Docs and changelog
 
-- [ ] 8.1 Update `docs/qidi-box.md` with one settings table for every printer, the park length for slots that join before the hub, and the Q2 and Q2C needing the Valve Oil Box firmware, and `docs/firmware.md` and `docs/settings.md` where they name the Q2's buffer or staged settings, and verify `check_docs` passes
+- [x] 8.1 Update `docs/qidi-box.md` with one settings table for every printer, the park length for slots that join before the hub, and the Q2 and Q2C needing the Valve Oil Box firmware, and `docs/firmware.md` and `docs/settings.md` where they name the Q2's buffer or staged settings, and verify `check_docs` passes
 - [ ] 8.2 Add `CHANGELOG.md` lines for Valve Oil running every Box flow, the shared settings, the park settings from #856, the Max 4 setting migration, and the Q2 and Q2C feeding from the Box, and verify `check_changed` passes
 
 ## 9. Integration

@@ -224,7 +224,7 @@ A filament change ran inside a part you'd cancelled, and its moves were dropped,
 
 The Box's slot motor timing got out of step with Klipper's, so an unload pulled that slot back late or in bursts and the toolhead sensor never cleared. Diagnostics names the slot and how far off it was. It also shows **A slot's step clock was reset during a Box feed** when a load or unload homed another slot while the Box was feeding.
 
-The current release lines the timing back up before each unload, so this needs nothing from you. If Diagnostics says it needs attention, update Valve Oil. Until then, restarting Klipper clears it until the next print start. On the Q2, which has no QIDI Box auto-feed, nothing lines the timing up before an unload.
+The current release lines the timing back up before each unload, so this needs nothing from you. If Diagnostics says it needs attention, update Valve Oil. Until then, restarting Klipper clears it until the next print start.
 
 ### The Box switched off a slot motor Klipper had on
 
