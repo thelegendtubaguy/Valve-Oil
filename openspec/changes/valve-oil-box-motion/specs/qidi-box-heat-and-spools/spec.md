@@ -46,7 +46,7 @@ The start-up tag read SHALL leave out each slot whose last two reads found no ta
 
 #### Scenario: Box on QIDI's firmware
 - **WHEN** a slot's Box no longer runs the Valve Oil Box firmware
-- **THEN** the Box is left out of `box.cfg` until it's flashed, and the start-up read doesn't read its slots
+- **THEN** the Box is left out until it's flashed, and the start-up read doesn't read its slots
 
 #### Scenario: Tagged slot
 - **WHEN** a slot's last read named a tag

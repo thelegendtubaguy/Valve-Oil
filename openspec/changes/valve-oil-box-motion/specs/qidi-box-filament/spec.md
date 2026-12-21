@@ -153,7 +153,7 @@ Valve Oil's slicer filament change, every cut, by hand, in a filament change, or
 - **AND** from behind the bed outside the chute's window the toolhead first leaves straight forward at the printer's top speed, and inside the window it moves straight to the chute position at 58 mm/s
 
 ### Requirement: Valve Oil writes box.cfg for USB Boxes
-Valve Oil SHALL stop the touchscreen app from writing `box.cfg` or `MCU_ID.cfg` or restarting Klipper for the Boxes, and SHALL write `box.cfg` itself in one layout on every printer, with `[box_autofeed]`, for the USB Boxes connected on the Valve Oil Box firmware, and `MCU_ID.cfg` in the app's form for the mainboard connected. A USB Box on any other firmware MUST NOT stop Klipper from starting with the other Boxes.
+Valve Oil SHALL stop the touchscreen app from writing `box.cfg` or `MCU_ID.cfg` or restarting Klipper for the Boxes, and SHALL write `box.cfg` itself in one layout on every printer, with `[box_autofeed]`, for the USB Boxes connected whose USB product is the Valve Oil Box firmware's, and `MCU_ID.cfg` in the app's form for the mainboard connected. A USB Box on any other firmware MUST NOT stop Klipper from starting with the other Boxes, and SHALL be left out.
 
 #### Scenario: The touchscreen app starts or sees a Box
 - **WHEN** the patched app starts, or a USB Box connects or disconnects
@@ -178,12 +178,17 @@ Valve Oil SHALL stop the touchscreen app from writing `box.cfg` or `MCU_ID.cfg` 
 - **THEN** Valve Oil writes `box.cfg` in the same layout, since the layout no longer depends on the printer
 
 #### Scenario: A Box whose firmware Klipper can't use
-- **WHEN** a USB Box is connected whose USB product names any firmware but the Valve Oil Box firmware, QIDI's `02.03.01.21` and `02.03.01.13` included
+- **WHEN** a USB Box is connected whose USB product names firmware other than the Valve Oil Box firmware and QIDI's `02.03.01.21`, which share one, QIDI's `02.03.01.13` included
 - **THEN** `box.cfg` leaves it out, so Klipper starts with the other Boxes, and while Klipper runs a printer warning, which Valve Oil UI shows and the VO screen shows on its Box tab, names the Box, numbered after the Boxes `box.cfg` lists, with its USB product, and says to run `box-firmware.sh install` for it, or once a read found it unsupported, that its own firmware warning links the support issue
 - **AND** it takes no number in the Box record: a recorded Box keeps its number as a disconnected Box does, and a new one gets the lowest free number once it runs the Valve Oil Box firmware
 - **AND** a `box.cfg` that lists it, as written before this rule, is written without it and Klipper restarted as for any Box change, so only while no print runs or is paused, and at once when Klipper stopped on that Box and reports no print
 - **AND** while a print runs or is paused, connecting or disconnecting such a Box changes neither `box.cfg` nor Klipper, and its warning comes and goes without a Klipper restart
 - **AND** the monitor names it again at each run, so the warning survives a restart of the monitor, Moonraker, or Klipper, and goes once the Box is disconnected or listed
+
+#### Scenario: A listed Box on QIDI's firmware
+- **WHEN** Klipper starts with `box.cfg` listing a Box that reports a firmware other than the Valve Oil Box firmware, as QIDI's `02.03.01.21` with the same USB product does
+- **THEN** Klipper starts with no config error and the Box is left out, and a printer warning names the Box and its firmware and says to run `box-firmware.sh install` for it
+- **AND** loads, unloads, ejects, and tag reads of its slots are refused before anything moves, and it feeds no print
 
 #### Scenario: box.cfg in another layout
 - **WHEN** `box.cfg` is in neither Valve Oil's layout, nor the layout any printer's QIDI app writes, nor lists no Box, such as a file edited by hand

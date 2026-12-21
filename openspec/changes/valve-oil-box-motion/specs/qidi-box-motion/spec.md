@@ -28,7 +28,7 @@ Box flows SHALL run the same steps, sensor checks, retries, errors, and settings
 
 #### Scenario: The same recovery on two printers
 - **WHEN** a load's filament stalls on a Q2 and on a Max 4
-- **THEN** both retry from two toolhead positions and shake the toolhead in the same pattern, each scaled to its own bed
+- **THEN** both retry from two toolhead positions and shake the toolhead in the same pattern, extruding the same amounts at the same speed and acceleration, each scaled to its own bed
 
 ### Requirement: Inserted filament runs to the hub and parks
 When filament is inserted at a slot's inlet, Valve Oil SHALL grab it 50 mm into the slot. Between prints, with tag reads on insertion on and the hub sensor clear, it SHALL then run each inserted slot to the hub at the hub speed and acceleration, re-approach the hub as QIDI did, park it the park length behind the hub at the park speed and acceleration, read its tag, and save it parked.
@@ -73,7 +73,7 @@ A Box slot's load SHALL run its filament to the hub, then push it at the fast sp
 - **THEN** the step fails with `QDE_004_005` or `QDE_004_006` before the slot moves
 
 ### Requirement: Box load recovery
-When a load's toolhead feed sensor doesn't trip, Valve Oil SHALL push the slot again from each of the printer's two retry positions, then shake the toolhead with the slot geared to the extruder, then push once more, before failing. When the sensor trips but the load cell doesn't respond, it SHALL shake the toolhead with small extrusions, then extrude 30 mm and 50 mm at the chute checking the load cell, before failing.
+When a load's toolhead feed sensor doesn't trip, Valve Oil SHALL push the slot again from each of the printer's two retry positions, then shake the toolhead with the slot geared to the extruder, then push once more, before failing. When the sensor trips but the load cell doesn't respond, it SHALL shake the toolhead with the slot geared to the extruder, check the load cell again over up to 140 mm, then untie the slot and extrude 30 mm and 50 mm at the chute checking it, before failing.
 
 #### Scenario: A snag the first retry clears
 - **WHEN** the filament stalls before the toolhead sensor and trips it while the slot pushes at the first retry position
@@ -83,8 +83,12 @@ When a load's toolhead feed sensor doesn't trip, Valve Oil SHALL push the slot a
 - **WHEN** the sensor still hasn't tripped after both positions, the shake, and the last push
 - **THEN** the toolhead ends at the chute, the slot is saved failed, and the step fails with `QDE_004_006`
 
+#### Scenario: The shakes
+- **WHEN** a load's recovery shakes the toolhead
+- **THEN** it extrudes as QIDI's shake does at QIDI's positions for the printer, 30 mm in all on a stall and 12 mm when the load cell doesn't respond, at the same speed and acceleration on every printer
+
 #### Scenario: The extruder doesn't grip
-- **WHEN** the sensor trips but the load cell doesn't respond, and it responds during the shake or the chute extrusions
+- **WHEN** the sensor trips but the load cell doesn't respond, and it responds during the second check or the chute extrusions
 - **THEN** the load finishes, and the slot is saved loaded
 
 #### Scenario: Every recovery is logged
@@ -92,11 +96,15 @@ When a load's toolhead feed sensor doesn't trip, Valve Oil SHALL push the slot a
 - **THEN** `klippy.log` records each step it ran, where the toolhead was, and which step cleared the stall, if any
 
 ### Requirement: Load-cell threshold
-The load-cell check SHALL use the saved `diff_mv`, or 0.1 when none is saved, on every printer. Each time a load fails the check, Valve Oil SHALL lower `diff_mv` by 0.01 and save it, as QIDI's code does. An update SHALL keep a saved value.
+The load-cell check SHALL pass once five readings in a row, 0.2 s apart, each differ from the load cell's reading before the check by more than the saved `diff_mv`, either way, or by more than 0.1 when none is saved, on every printer. A load that fails the check SHALL save `diff_mv` 0.01 lower but not below 0.07, once for the load, as QIDI's code does. A saved value below 0.07 SHALL be raised to 0.07. An update SHALL keep a saved value.
 
 #### Scenario: A failed check lowers the threshold
 - **WHEN** a load fails the load-cell check on a printer with no saved `diff_mv`
-- **THEN** `diff_mv` is saved as 0.09, and the next load's check uses it
+- **THEN** `diff_mv` is saved as 0.09 once, even when the load's second check fails too, and the next load's check uses it
+
+#### Scenario: The threshold's floor
+- **WHEN** a load fails the load-cell check with `diff_mv` saved at 0.07 or lower
+- **THEN** `diff_mv` is saved as 0.07
 
 #### Scenario: A printer QIDI already lowered
 - **WHEN** Valve Oil is installed on a printer whose saved `diff_mv` is 0.09
@@ -184,7 +192,7 @@ Valve Oil SHALL let operators set, for all slots or one slot, the hub speed and 
 
 #### Scenario: The same settings on every printer
 - **WHEN** `VO_BOX_MOTION` runs on any printer
-- **THEN** it shows and takes the same settings with the same bounds
+- **THEN** it shows and takes the same settings with the same bounds, and the same defaults except the fast length
 
 ### Requirement: Published Box motion
 Valve Oil SHALL publish, as Klipper printer-object status, each motion setting's saved value, bounds, default, and effective value, every slot's own values, and any setting that falls back to its default and why. Valve Oil UI's Load/unload motion SHALL edit them for all slots and for each slot on every printer.
@@ -199,7 +207,7 @@ The installer SHALL save the detected printer's release Box motion defaults only
 #### Scenario: Printers without motion settings receive the release defaults
 - **WHEN** install, update, or idle automatic-update repair finds none of the Box motion settings
 - **THEN** it saves the detected printer's release defaults through Moonraker after Klipper is ready and verifies the live values
-- **AND** a Max 4 gets a 950 mm fast push, a 25 mm/s approach, and a 55 mm extruder retract, a Plus 5 gets an 850 mm fast push, and every other setting starts at the value QIDI used for that move
+- **AND** a Max 4 gets a 950 mm fast push, a 25 mm/s approach, and a 55 mm extruder retract, a Plus 5 gets an 850 mm fast push, and every other setting starts at its default, the same on every printer
 
 #### Scenario: Operator motion settings are preserved
 - **WHEN** any Box motion setting exists, including one saved as `None` to use the default
@@ -208,10 +216,10 @@ The installer SHALL save the detected printer's release Box motion defaults only
 
 #### Scenario: The Max 4's two-stage speeds
 - **WHEN** an update finds the Max 4's `vo_box_load_fast_speed_1` or `_2`, or `vo_box_unload_speed_1` or `_2`, saved for all slots or one slot
-- **THEN** the fast speed takes `vo_box_load_fast_speed_1`'s value and the unload speed takes the faster of the two unload speeds, for all slots and each slot, and the retired names are removed
+- **THEN** the fast speed takes `vo_box_load_fast_speed_1`'s value and the unload speed takes the faster of the two unload speeds, for all slots and each slot, and the retired names are removed from `saved_variables.cfg` once the install has committed
 
 ### Requirement: Box flow status
-Valve Oil SHALL publish the running Box flow: its steps, the current step, whether it is paused at a failed step, the slot it acts on, whether a chute wipe has started, and the last error with its `QDE_004_*` code. Valve Oil UI and the VO screen SHALL show a flow's progress and errors from it, with the same wording on both.
+Valve Oil SHALL publish the running Box flow: its steps, the current step, whether it is paused at a failed step, the slot it acts on, the slot an unload step pulls back, whether a chute wipe has started, and the last error with its `QDE_004_*` code. Beside it, Valve Oil SHALL publish whether a Valve Oil slot move runs outside a flow and whether a tool change is under way. Valve Oil UI and the VO screen SHALL show a flow's progress and errors from it, with the same wording on both.
 
 #### Scenario: A load runs
 - **WHEN** a Box load runs from any client
