@@ -65,13 +65,13 @@ Failing:
 - **9.1:** merge `origin/dev`, run `scripts/check_changed.py`, then the safety ordering check one printer at a time (`check_safety.py --only ordering --printer <p>`, `--jobs 2`, under a memory watchdog, `TMPDIR=/tmp/sct`). Cover T during a print with a failed or raised step, a same-slot change without `TOOL_CHANGE_END` then cancel or a new print, RESUME after a failed tool change, runout auto-continue, the Q2 tangle pause, the runout purge with no sensor clear, pause, cancel, resume, and print end with the feed armed, unload, eject, and tool change stopping the feed first, and Klipper restarting with a feed running. The install now edits `saved_variables.cfg` after commit (`installer/runtime/runner.py`), which may need an `openspec/contracts/safety/unreached.yaml` entry.
 - **9.2:** sync the specs and archive.
 
-## Open questions for the maintainer
+## Maintainer answers (2026-12-21) and what they need
 
-1. Should flows refuse unload and eject (not only load) for a slot on a Box with QIDI's firmware? Today they refuse all of them.
-2. Keep `M106 S0` before the load-cell check, as QIDI does?
-3. The cold external-spool unload still wipes, and between prints `ext_heat` leaves the filament sensor off after `DISABLE_ALL_SENSOR`, both as QIDI does. Keep?
-4. The runout purge stops at the slot's load path plus 500 mm and pauses with `QDE_004_017`. QIDI purged up to about 5 m. Is the cap right?
-5. Resume with the tool's slot already loaded now just resumes, where stock cut and reloaded. Keep?
+1. **A Box on QIDI's firmware:** unloads and ejects of its slots run. Only loads, tool changes, and tag reads are refused (spec and D7 updated). `box_motion_load.py` refuses all of them today, so change it and add a test.
+2. **`M106 S0` before the load-cell check:** keep it, as QIDI does. No change.
+3. **Cold unload or eject, Box or external spool, never wipes.** The spec already says so ("no dwell or wipe"), but the cold external-spool unload still wipes, so fix it and check the cold Box unload and eject too. The filament sensor left off between prints after `ext_heat`'s `DISABLE_ALL_SENSOR` stays as QIDI does it, since the runout sensor only acts during a print and print start and resume set it.
+4. **Runout purge cap:** undecided. The maintainer needs more information. Before asking again, gather what QIDI's 50 purge cycles extrude in all, how long a slot's leftover tail can be on each printer (inlet to toolhead path, from the profiles and `box_hardware.py`'s path), what field logs show for runout purges, and what happens to the print when the cap is hit (the pause, its `QDE_004_017` wording, and how the operator continues). Bring a recommendation.
+5. **Resume with the tool's slot already loaded:** just resume, as the code does now.
 
 ## Working notes for the next orchestrator
 

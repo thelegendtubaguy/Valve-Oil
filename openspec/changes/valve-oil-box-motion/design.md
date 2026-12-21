@@ -150,7 +150,7 @@ Everything else in a Box flow runs in QIDI's compiled modules, with Valve Oil wr
 
 **D7. A Box not on the Valve Oil Box firmware is left out.**
 - The feed in D6 needs the firmware's fixed feed and step-clock commands. The Box monitor that writes `box.cfg` already leaves out a Box by its USB product when Klipper can't use its firmware. QIDI's `02.03.01.21` has the same USB product as the Valve Oil Box firmware, so `box.cfg` may still list a Box on it.
-- At Klipper start, `vo_box_motion` reads the version each listed Box reports and leaves out one not on the Valve Oil Box firmware with the feed fixes. It raises a printer warning and no config error, gives the Box no feed, and flows refuse its slots.
+- At Klipper start, `vo_box_motion` reads the version each listed Box reports and leaves out one not on the Valve Oil Box firmware with the feed fixes. It raises a printer warning and no config error, gives the Box no feed, and loads, tool changes, and tag reads refuse its slots. Unloads and ejects still run, so its filament can come out.
 - The installer and the update check flash every Box, as they already offer to (`./box-firmware.sh install`).
 - The printer still starts and prints from the external spool with any Box left out.
 
