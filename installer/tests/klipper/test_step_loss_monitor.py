@@ -329,6 +329,20 @@ class StepLossMonitorTest(unittest.TestCase):
         self.assertEqual(printer.banner(), [])
         self.assert_only_position_error_queries(printer)
 
+    def test_a_box_slot_home_is_no_home(self) -> None:
+        # A QIDI Box slot homes during a print as a Klipper homing move on
+        # its own, which sends no home_rails events.
+        printer = Printer()
+        printer.reads({"x": 1024, "y": 3074}, 4)
+        printer.reads({"x": 1024 + 14 * 1024 + 9, "y": 3074}, 4)
+        self.assertEqual(printer.banner(), ["xy_step_loss"])
+        hmove = types.SimpleNamespace(get_mcu_endstops=lambda: [])
+        printer.send_event("homing:homing_move_begin", hmove)
+        self.assertFalse(printer.monitor.homing)
+        printer.send_event("homing:homing_move_end", hmove)
+        self.assertEqual(printer.banner(), ["xy_step_loss"])
+        self.assertEqual(printer.gcode.scripts, ["PAUSE"])
+
     def test_single_spike_and_homing_offsets_are_not_slips(self) -> None:
         printer = Printer()
         printer.reads({"x": 7, "y": 2078}, 4)

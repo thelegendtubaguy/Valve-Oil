@@ -379,6 +379,18 @@ install:
     - id: box_motion
       source: "klipper/extras/box_motion.py"
       destination: "klippy/extras/vo_box_motion.py"
+    - id: box_motion_feed
+      source: "klipper/extras/box_motion_feed.py"
+      destination: "klippy/extras/vo_box_motion_feed.py"
+    - id: box_motion_insert
+      source: "klipper/extras/box_motion_insert.py"
+      destination: "klippy/extras/vo_box_motion_insert.py"
+    - id: box_motion_load
+      source: "klipper/extras/box_motion_load.py"
+      destination: "klippy/extras/vo_box_motion_load.py"
+    - id: box_motion_print
+      source: "klipper/extras/box_motion_print.py"
+      destination: "klippy/extras/vo_box_motion_print.py"
     - id: box_feed_motion
       source: "klipper/extras/box_feed_motion.py"
       destination: "klippy/extras/vo_box_feed_motion.py"

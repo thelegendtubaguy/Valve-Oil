@@ -312,7 +312,11 @@ class MacroContractTests(unittest.TestCase):
         for index in guarded:
             mine[index] = mine[index].replace(guard, " %}")
         self.assertEqual(mine.pop(guarded[1] - 1), "G90")
-        self.assertEqual(mine, stock[:feeder] + stock[-1:])
+        # QIDI's buffer monitoring isn't turned off, since Valve Oil's Box feed stops on every pause.
+        monitoring = stock.index("BUFFER_MONITORING ENABLE=0")
+        self.assertEqual(stock[monitoring - 1].split()[:2], ["{%", "if"])
+        self.assertEqual(stock[monitoring + 1], "{% endif %}")
+        self.assertEqual(mine, stock[:monitoring - 1] + stock[monitoring + 2:feeder] + stock[-1:])
         # QIDI's Q2C PAUSE is the Q2's without saving the chamber target, as Valve Oil's is on a printer without one.
         q2c = _commands(self._section_gcode(Q2C_STOCK / "config/klipper-macros-qd/gcode_macro.cfg", "gcode_macro PAUSE"))
         self.assertEqual(q2c, [line for line in stock if line != saves_chamber])

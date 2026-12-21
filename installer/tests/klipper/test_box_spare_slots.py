@@ -11,7 +11,7 @@ import unittest
 import zipfile
 from unittest import mock
 
-from installer.tests.klipper_fakes import CommandError, load_extra
+from installer.tests.klipper_fakes import EXTRAS_ROOT, CommandError, load_extra
 
 NEVER = 9999999999999999.
 
@@ -77,6 +77,9 @@ class MotionQueuing:
     def allocate_trapq(self):
         return self.ffi.trapq_alloc()
 
+    def lookup_trapq_append(self):
+        return self.ffi.trapq_append
+
     def calc_step_gen_restart(self, est):
         return self.generated
 
@@ -87,20 +90,24 @@ class MotionQueuing:
         pass
 
 
-def load_modules(ffi, motion_queuing=False):
+def load_modules(ffi):
     extras = types.ModuleType("extras")
     extras.__path__ = []
     force_move = types.ModuleType("extras.force_move")
     force_move.calc_move_time = calc_move_time
     chelper = types.ModuleType("chelper")
     chelper.get_ffi = lambda: (ffi, ffi)
-    # Klipper 0.14's motion_queuing, or none as before 0.14, even after a flow test imported Klipper's.
     stand_ins = {"extras": extras, "extras.force_move": force_move, "chelper": chelper,
-                 "extras.motion_queuing": types.ModuleType("extras.motion_queuing") if motion_queuing else None}
+                 "extras.homing": types.ModuleType("extras.homing")}
+    # vo_box_motion's parts, which it imports from beside it as Klipper installs them.
+    for part in sorted(EXTRAS_ROOT.glob("box_motion_*.py")):
+        stand_ins["extras.vo_" + part.stem] = load_extra(part.stem, "extras.vo_" + part.stem)
+    motion = load_extra("box_motion", "extras.vo_box_motion", stand_ins=stand_ins)
+    stand_ins["extras.vo_box_motion"] = motion
     roll = load_extra("box_spool_roll", "extras.vo_box_spool_roll", stand_ins=stand_ins)
     loaded = load_extra("box_loaded_slot", "extras.vo_box_loaded_slot", stand_ins=stand_ins)
     stand_ins.update({"extras.vo_box_spool_roll": roll, "extras.vo_box_loaded_slot": loaded})
-    return load_extra("box_spare_slots", "extras.vo_box_spare_slots", stand_ins=stand_ins)
+    return motion, load_extra("box_spare_slots", "extras.vo_box_spare_slots", stand_ins=stand_ins)
 
 
 class Mcu:
@@ -368,19 +375,25 @@ class Reactor:
 
 
 class RollMover:
-    """vo_box_spool_roll's SlotMover turning a spool until `end` (print time)."""
+    """vo_box_spool_roll's SlotMover turning slot 0's spool until `end` (print time), holding its turn in
+    vo_box_motion's slot-move queue."""
 
     def __init__(self, printer, end):
         self.printer = printer
         self.held = {"end": end}
         self.trapq, self.sk = "roll-tq", "roll-sk"
         self.forced = False
+        assert printer.motion.queue.try_take(0)
+
+    def finish(self):
+        self.held = None
+        self.printer.motion.queue.release(0)
 
     def release(self, eventtime, busy=False, switch_off=False, force=False):
         if not force and eventtime + self.printer.clock_offset < self.held["end"]:
             return False
         self.forced = force
-        self.held = None
+        self.finish()
         return True
 
 
@@ -411,9 +424,9 @@ class Printer:
     read in the first half second."""
 
     def __init__(self, *, print_state="printing", inlets=(True, False, False, False), variables=None,
-                 motion_queuing=False, file_text=b"; used_extruders = 0\n", runout=None, plate_text=None):
+                 file_text=b"; used_extruders = 0\n", runout=None, plate_text=None):
         self.ffi = Ffi()
-        self.module = load_modules(self.ffi, motion_queuing)
+        self.box_motion, self.module = load_modules(self.ffi)
         self.reactor = Reactor()
         self.clock_offset = 10.
         self.print_state = print_state
@@ -464,14 +477,15 @@ class Printer:
         }
         if runout is not None:
             self.objects["vo_box_runout_continue"] = Runout(self, runout)
-        if motion_queuing:
-            self.motion_queuing = MotionQueuing(self.ffi)
-            self.objects["motion_queuing"] = self.motion_queuing
+        self.motion_queuing = MotionQueuing(self.ffi)
+        self.objects["motion_queuing"] = self.motion_queuing
+        self.handlers = {}
+        self.motion = self.box_motion.SlotMotion(self, self.motion_queuing)
+        self.objects["vo_box_motion"] = types.SimpleNamespace(motion=self.motion)
         self.slots = {n: Slot(self, n, inlet) for n, inlet in enumerate(inlets)}
         for number, slot in self.slots.items():
             self.objects["box_stepper slot%d" % number] = slot
         self.objects["buttons"] = Buttons(self.slots)
-        self.handlers = {}
         self.spare = self.module.load_config(types.SimpleNamespace(get_printer=lambda: self))
         self.objects["vo_box_spare_slots"] = self.spare
         for event in ("klippy:connect", "klippy:ready"):
@@ -572,6 +586,37 @@ class GrabTests(unittest.TestCase):
         printer.run(10.)
         self.assertEqual(printer.status()["moving"], [])
         self.assertEqual(printer.loads, [])
+
+    def test_grabs_take_their_turns_in_the_slot_move_queue(self):
+        # vo_box_motion's slot-move queue: while printing a grab waits for any other Valve Oil slot move and then
+        # holds the Box alone; between prints grabs hold their turns together.
+        printer = self.printer(inlets=(True, False, False, False))
+        queue = printer.motion.queue
+        self.assertTrue(queue.try_take(3))
+        printer.insert(1, 2)
+        printer.run(2.)
+        self.assertEqual((printer.moves(1), printer.moves(2)), ([], []))
+        queue.release(3)
+        printer.run(0.2)
+        self.assertEqual(queue.slots(), [1])
+        printer.run(10.)
+        self.assertEqual((len(printer.moves(1)), len(printer.moves(2))), (1, 1))
+        self.assertFalse(queue.busy())
+        idle = self.printer(print_state="standby", variables={"auto_read_rfid": 0})
+        idle.insert(1, 2)
+        idle.run(0.2)
+        self.assertEqual(idle.motion.queue.slots(), [1, 2])
+        idle.run(10.)
+        self.assertFalse(idle.motion.queue.busy())
+
+    def test_a_hub_run_holds_its_slots_turn(self):
+        printer = self.printer(print_state="standby")
+        held = []
+        printer.slots[1].on_load = lambda: held.append(printer.motion.queue.slots())
+        printer.insert(1)
+        printer.run(10.)
+        self.assertEqual((held, printer.loads), ([[1]], [(1, False)]))
+        self.assertFalse(printer.motion.queue.busy())
 
     def test_idle_inserts_run_to_the_hub_one_at_a_time_for_their_tags(self):
         printer = self.printer(print_state="standby")
@@ -714,7 +759,7 @@ class GrabTests(unittest.TestCase):
         printer.insert(2)
         printer.run(2.)
         self.assertEqual(printer.moves(2), [])
-        roll.held = None
+        roll.finish()
         printer.run(0.2)
         self.assertEqual(len(printer.moves(2)), 1)
 
@@ -761,8 +806,8 @@ class GrabTests(unittest.TestCase):
         self.assertEqual((printer.status()["queued"], printer.moves(2), printer.moves(3)), ([], [], []))
         self.assertEqual(printer.gcode.scripts, [])
 
-    def test_klipper_0_14_starts_after_generated_steps(self):
-        printer = self.printer(motion_queuing=True)
+    def test_a_grab_starts_after_generated_steps(self):
+        printer = self.printer()
         printer.motion_queuing.generated = 140.
         printer.insert(2)
         printer.run(0.2)

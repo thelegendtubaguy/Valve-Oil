@@ -12,7 +12,7 @@ import types
 import unittest
 from pathlib import Path
 
-from installer.tests.klipper_fakes import NEVER, BoxAutoFeed, CommandError, Reactor, load_extra
+from installer.tests.klipper_fakes import EXTRAS_ROOT, NEVER, BoxAutoFeed, CommandError, Reactor, load_extra
 
 # Feed distance from a slot's parked filament to each sensor, in mm. Neither is a whole number of test moves.
 HUB_AT = 35.
@@ -72,17 +72,43 @@ class Ffi:
 
 
 def load_module(name, ffi):
-    """Import a Valve Oil module from Klipper's extras package, where chelper and force_move are importable."""
+    """Import a Valve Oil module from Klipper's extras package, where chelper, force_move, and vo_box_motion are
+    importable. vo_box_motion itself is load_module("box_motion", ffi)."""
     extras = types.ModuleType("extras")
     extras.__path__ = []
     force_move = types.ModuleType("extras.force_move")
     force_move.calc_move_time = calc_move_time
     chelper = types.ModuleType("chelper")
     chelper.get_ffi = lambda: (ffi, ffi)
-    return load_extra(name, "extras.vo_" + name, stand_ins={
-        "extras": extras, "extras.force_move": force_move, "chelper": chelper,
-        # Klipper before 0.14, without motion_queuing, even after a flow test imported Klipper's.
-        "extras.motion_queuing": None, "greenlet": types.SimpleNamespace(getcurrent=lambda: None)})
+    stand_ins = {"extras": extras, "extras.force_move": force_move, "chelper": chelper,
+                 "extras.homing": types.ModuleType("extras.homing"),
+                 # Klipper before 0.14, without motion_queuing, even after a flow test imported Klipper's.
+                 "extras.motion_queuing": None, "greenlet": types.SimpleNamespace(getcurrent=lambda: None)}
+    # vo_box_motion's parts, which it imports from beside it as Klipper installs them.
+    for part in sorted(EXTRAS_ROOT.glob("box_motion_*.py")):
+        stand_ins["extras.vo_" + part.stem] = load_extra(part.stem, "extras.vo_" + part.stem)
+    if name != "box_motion":
+        stand_ins["extras.vo_box_motion"] = load_extra("box_motion", "extras.vo_box_motion", stand_ins=stand_ins)
+    return load_extra(name, "extras.vo_" + name, stand_ins=stand_ins)
+
+
+class MotionQueuing:
+    """Klipper 0.14's motion_queuing, as vo_box_motion's slot moves use it."""
+
+    def __init__(self, ffi):
+        self.ffi = ffi
+
+    def allocate_trapq(self):
+        return self.ffi.trapq_alloc()
+
+    def lookup_trapq_append(self):
+        return self.ffi.trapq_append
+
+    def note_mcu_movequeue_activity(self, mq_time, is_step_gen=True):
+        pass
+
+    def wipe_trapq(self, trapq):
+        pass
 
 
 class Stepper:
@@ -453,6 +479,11 @@ class Box:
                 self.printer.reactor, ((slot.stepper_name, slot) for slot in self.slots))
             for slot in self.slots:
                 slot.stepper.on_homing_end = lambda name=slot.stepper_name: self.autofeed.reset_step_clock(name)
+        # vo_box_motion's slot moves and slot-move queue, which the jog runs on.
+        ffi = Ffi(self)
+        self.motion = load_module("box_motion", ffi).SlotMotion(self.printer, MotionQueuing(ffi))
+        self.motion.hardware.find()
+        objects["vo_box_motion"] = types.SimpleNamespace(motion=self.motion)
         for name in modules:
             objects["vo_" + name] = load_module(name, Ffi(self)).load_config(Config(self.printer))
         self.jog = objects.get("vo_box_slot_jog")
@@ -725,6 +756,31 @@ class BoxSlotJogTests(QuietTestCase):
         self.assertFalse(stopped)
         self.assertAlmostEqual(moved, 25.)
         self.assertAlmostEqual(box.slot(2).stepper.filament, 25.)
+
+    def test_jog_waits_for_its_turn_in_the_slot_move_queue(self):
+        # A spool roll holds slot 0's turn; the jog runs once the roll hands its motor back, alone on the Box.
+        box = Box(("box_slot_jog",))
+        queue = box.motion.queue
+        self.assertTrue(queue.try_take(0, together=True))
+        order = []
+
+        class Completion:
+            def __init__(self):
+                self.result = None
+
+            def complete(self, result):
+                self.result = result
+
+            def wait(self):
+                order.append("roll done")
+                queue.release(0)
+                return self.result
+        box.printer.reactor.completion = Completion
+        box.during_move[1] = lambda: order.append(("jog", queue.slots()))
+        box.run("VO_BOX_SLOT_JOG SLOT=1 DISTANCE=20")
+        self.assertEqual(order, ["roll done", ("jog", [1])])
+        self.assertAlmostEqual(box.slot(1).stepper.filament, 20.)
+        self.assertFalse(queue.busy())
 
     def test_motor_qidi_takes_mid_jog_is_left_with_qidi_and_the_jog_fails(self):
         box = Box(("box_slot_jog",))

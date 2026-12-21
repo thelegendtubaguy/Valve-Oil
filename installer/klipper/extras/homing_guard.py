@@ -151,6 +151,21 @@ def _trsyncs(mcu_endstop):
     return list(trsyncs)
 
 
+def _box_slot_move(printer, hmove):
+    """Whether HMOVE, a Klipper homing move, drives only QIDI Box slot
+    motors, as a Box slot's home does. Valve Oil's Box homes run during
+    prints, even during an X or Y homing move's touch."""
+    get = getattr(hmove, "get_mcu_endstops", None)
+    if get is None:
+        return False
+    steppers = [s for es in get() for s in es.get_steppers()]
+    if not steppers:
+        return False
+    slots = [getattr(obj, "stepper", None)
+             for _name, obj in printer.lookup_objects("box_stepper")]
+    return all(any(s is slot for slot in slots) for s in steppers)
+
+
 class Touch:
     """One X or Y homing move and what its motor's driver reported."""
 
@@ -270,6 +285,10 @@ class HomingGuard:
 
     # --------------------------------------------------------------- events
     def _move_begin(self, hmove):
+        # A Box home leaves the touch running and the last stop for
+        # take_stop().
+        if _box_slot_move(self.printer, hmove):
+            return
         self._finish()
         self.last_stop = None
         if self.cl is None or not self._enabled():
@@ -298,6 +317,8 @@ class HomingGuard:
         self.reactor.update_timer(self.timer, self.reactor.NOW)
 
     def _move_end(self, hmove):
+        if _box_slot_move(self.printer, hmove):
+            return
         touch = self._finish()
         if touch is None:
             return

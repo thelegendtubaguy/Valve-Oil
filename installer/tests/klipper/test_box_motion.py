@@ -126,6 +126,9 @@ class Machine:
     def note_mcu_movequeue_activity(self, mq_time, is_step_gen=True):
         self.activity.append(mq_time)
 
+    def calc_step_gen_restart(self, est_print_time):
+        return self.min_time
+
     def wipe_trapq(self, trapq):
         if trapq.moves:
             last = max(s.gen_time for s in self.steppers if s.trapq is trapq) if any(
@@ -247,11 +250,25 @@ class Stepper:
 
 
 class BoxMcu:
-    def __init__(self, reactor):
-        self.reactor = reactor
+    """A Box MCU on the Valve Oil Box firmware: its feed commands go to LOG."""
+
+    def __init__(self, reactor, name, log):
+        self.reactor, self.name, self.log = reactor, name, log
+
+    def get_name(self):
+        return self.name
 
     def estimated_print_time(self, eventtime):
         return eventtime
+
+    def get_status(self, eventtime=None):
+        return {"mcu_version": "02.03.01.21-valve-oil.5"}
+
+    def try_lookup_command(self, msgformat):
+        return Command(self.log, msgformat.split()[0])
+
+    def register_response(self, callback, name, oid=None):
+        pass
 
 
 class McuEndstop:
@@ -353,6 +370,7 @@ class StepperEnable:
 class Toolhead:
     def __init__(self, printer):
         self.printer, self.print_time = printer, 0.
+        self.last_flush_time = self.min_restart_time = 0.
 
     def get_last_move_time(self):
         self.print_time = max(self.print_time, self.printer.machine.min_time, self.printer.reactor.now + .1)
@@ -458,7 +476,7 @@ class Printer:
         self.gcode = GCode()
         self.handlers, self.events = {}, []
         self.feed_log = []
-        mcus = [BoxMcu(self.reactor), BoxMcu(self.reactor)]
+        mcus = [BoxMcu(self.reactor, "mcu_box1", self.feed_log), BoxMcu(self.reactor, "mcu_box2", self.feed_log)]
         self.filament = {slot: Filament(tip) for slot, tip in filament.items()}
         self.box = {}
         hub = McuEndstop(self.machine, "b_endstop", lambda tips: any(tip >= HUB_AT for tip in tips.values()))
@@ -526,8 +544,11 @@ def load_module():
     extras.__path__ = []
     chelper = types.ModuleType("chelper")
     chelper.get_ffi = lambda: (Ffi(), Ffi())
+    # Its parts, which it imports from beside it as Klipper installs them.
+    parts = {f"extras.vo_{name}": load_extra(name, f"extras.vo_{name}")
+             for name in ("box_motion_feed", "box_motion_insert", "box_motion_load", "box_motion_print")}
     return load_extra("box_motion", "extras.vo_box_motion", stand_ins={
-        "extras": extras, "extras.force_move": FORCE_MOVE, "extras.homing": HOMING, "chelper": chelper})
+        "extras": extras, "extras.force_move": FORCE_MOVE, "extras.homing": HOMING, "chelper": chelper, **parts})
 
 
 MODULE = load_module()
@@ -646,6 +667,8 @@ class SlotMoveTests(unittest.TestCase):
         # The Box's feed saves and restores the slot's step clock; a move it overlapped ran late or all at once.
         printer, motion = start({1: 50., 2: 50.})
         printer.autofeed.bind_stepper = "slot1"
+        # Klipper's start stopped every Box's feed.
+        printer.feed_log.clear()
         motion.motion.move(2, 10., 80., 50.)
         self.assertEqual(printer.feed_log, [])
         self.assertEqual(printer.stepper(2).homing_ends, [])
@@ -656,6 +679,7 @@ class SlotMoveTests(unittest.TestCase):
 
     def test_gearing_resets_the_step_clock_then_ties_the_slot_to_the_extruder(self):
         printer, motion = start({5: 50.})
+        printer.feed_log.clear()
         motion.motion.gear(5)
         self.assertEqual(printer.box[5].extruder_stepper.calls, ["extruder"])
         self.assertEqual(len(printer.stepper(5).homing_ends), 1)
@@ -668,7 +692,8 @@ class SlotMoveTests(unittest.TestCase):
 
 
 class SlotQueueTests(unittest.TestCase):
-    """Only one Valve Oil move drives a Box slot at a time; the rest take their turn in the order they asked."""
+    """Only one Valve Oil move drives a Box slot at a time; the rest take their turn in the order they asked, and
+    between prints grabs share the Box (spec: QIDI Box slot moves take turns)."""
 
     def test_moves_take_turns_in_order(self):
         printer, motion = start()
@@ -678,16 +703,39 @@ class SlotQueueTests(unittest.TestCase):
         self.assertFalse(queue.try_take(3))
 
         def first_finishes():
-            order.append(("done", queue.slot))
-            queue.release()
+            order.append(("done", queue.slots()))
+            queue.release(0)
         printer.reactor.others.append(first_finishes)
         queue.take(1)
-        order.append(("moving", queue.slot))
-        self.assertEqual(order, [("done", 0), ("moving", 1)])
-        queue.release()
+        order.append(("moving", queue.slots()))
+        self.assertEqual(order, [("done", [0]), ("moving", [1])])
+        queue.release(1)
         self.assertFalse(queue.busy())
         self.assertTrue(queue.try_take(3))
-        queue.release()
+        queue.release(3)
+
+    def test_moves_that_ask_together_share_the_box_and_a_waiting_move_comes_first(self):
+        printer, motion = start()
+        queue = motion.motion.queue
+        self.assertTrue(queue.try_take(0, together=True))
+        self.assertTrue(queue.try_take(1, together=True))
+        # The same slot twice, or a move that runs alone, waits.
+        self.assertFalse(queue.try_take(1, together=True))
+        self.assertFalse(queue.try_take(2))
+        self.assertEqual(queue.slots(), [0, 1])
+
+        def grabs_finish():
+            # A move waiting for its turn goes before any timed move that asks after it.
+            self.assertFalse(queue.try_take(3, together=True))
+            queue.release(0)
+            queue.release(1)
+        printer.reactor.others.append(grabs_finish)
+        queue.take(2)
+        self.assertEqual(queue.slots(), [2])
+        self.assertFalse(queue.try_take(3, together=True))
+        queue.release(2)
+        self.assertTrue(queue.try_take(3))
+        self.assertFalse(queue.try_take(0, together=True))
 
     def test_a_shutdown_drops_moves_waiting_their_turn(self):
         printer, motion = start()
@@ -695,6 +743,43 @@ class SlotQueueTests(unittest.TestCase):
         printer.reactor.others.append(lambda: printer.send_event("klippy:shutdown"))
         with self.assertRaisesRegex(CommandError, "Klipper shut down"):
             motion.motion.queue.take(1)
+
+    def test_the_status_is_busy_while_a_move_outside_a_flow_holds_a_turn(self):
+        printer, motion = start()
+        status = motion.get_status()
+        self.assertEqual((status["busy"], status["tool_change"]), (False, False))
+        motion.motion.queue.try_take(2, together=True)
+        self.assertTrue(motion.get_status()["busy"])
+        # A flow's own moves are the flow's, not busy.
+        motion.engine.task = dict(MODULE.IDLE_TASK, flow_id=1)
+        self.assertFalse(motion.get_status()["busy"])
+        motion.engine.task = dict(MODULE.IDLE_TASK)
+        motion.motion.queue.release(2)
+        self.assertFalse(motion.get_status()["busy"])
+
+
+class SlotMoverTests(unittest.TestCase):
+    """A timed slot move holds its slot's turn from take() until its motor is handed back."""
+
+    def test_a_timed_move_holds_its_turn_until_the_motor_is_handed_back(self):
+        printer, motion = start()
+        mover = MODULE.SlotMover(motion.motion)
+        obj = printer.objects["box_stepper slot1"]
+        now = printer.reactor.now
+        begin = mover.take(1, obj, mover.earliest_start(obj, now))
+        self.assertIsNotNone(begin)
+        end = mover.append(begin, -25., 20., 50.)
+        self.assertEqual(motion.motion.queue.slots(), [1])
+        self.assertTrue(mover.owns())
+        # Another move of the Box waits; a second timed move gets no turn and borrows nothing.
+        other = MODULE.SlotMover(motion.motion)
+        self.assertIsNone(other.take(2, printer.objects["box_stepper slot2"], begin))
+        self.assertIsNone(other.held)
+        self.assertFalse(mover.release(now))
+        self.assertTrue(mover.release(end + 1.))
+        self.assertFalse(motion.motion.queue.busy())
+        self.assertEqual((obj.stepper.get_trapq(), obj.stepper.get_stepper_kinematics()),
+                         ("qidi-tq-slot1", "qidi-sk"))
 
 
 # ------------------------------------------------------------------ settings

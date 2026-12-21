@@ -531,16 +531,18 @@ class Trapq:
 
 class TrapqMove:
     """One trapezoidal move: accelerating from start_v to cruise_v, cruising, and decelerating back, along AXIS (+1
-    or -1)."""
+    or -1). distance is the move as queued; a move wiped from its queue part way (StepGeneration.wipe_trapq) runs
+    only until cut_at."""
 
     def __init__(self, start, accel_t, cruise_t, decel_t, axis, start_v, cruise_v, accel):
         self.start, self.end = start, start + accel_t + cruise_t + decel_t
         self.accel_t, self.cruise_t, self.decel_t = accel_t, cruise_t, decel_t
         self.axis, self.start_v, self.peak, self.accel = axis, start_v, cruise_v, accel
+        self.cut_at = NEVER
         self.distance = self.travel(self.end)
 
     def travel(self, until):
-        t = min(max(until - self.start, 0.), self.end - self.start)
+        t = min(max(until - self.start, 0.), max(min(self.end, self.cut_at) - self.start, 0.))
         accel_t = min(t, self.accel_t)
         mm = self.start_v * accel_t + .5 * self.accel * accel_t ** 2
         cruise_t = min(max(t - self.accel_t, 0.), self.cruise_t)
@@ -587,14 +589,30 @@ class StepGeneration:
     def allocate_trapq(self):
         return self.trapq_alloc()
 
+    def track_trapq(self, trapq, compat=False):
+        pass
+
+    def lookup_trapq_append(self):
+        return self.trapq_append
+
     def calc_step_gen_restart(self, est_print_time):
         return est_print_time
 
     def note_mcu_movequeue_activity(self, mq_time, is_step_gen=True):
         pass
 
+    def drip_update_time(self, start_time, end_time, drip_completion):
+        """Steps for a homing move are sent until END_TIME or until DRIP_COMPLETION completes, when an endstop
+        triggers, as Klipper's motion_queuing sends them."""
+        while not drip_completion.test() and self.reactor.monotonic() < end_time:
+            drip_completion.wait(end_time)
+
     def wipe_trapq(self, trapq):
-        pass
+        """Klipper's: what is left of the queue's moves is dropped, so they run only until now."""
+        now = self.reactor.monotonic()
+        for move in trapq.moves:
+            if move.end > now:
+                move.cut_at = min(move.cut_at, now)
 
 
 class WebRequest:
@@ -1169,6 +1187,32 @@ class Homing:
     def cmd_SET_SECOND_HOMING(self, gcmd):
         self.second_homing = bool(gcmd.get_int("ENABLE", 1))
 
+    @property
+    def module(self):
+        """The homing.py the printer's Klipper runs: the one Valve Oil installs over QIDI's, or Klipper's own."""
+        return homing_module(self.printer)
+
+    def manual_home(self, toolhead, endstops, pos, speed, *args, **kwargs):
+        """PrinterHoming.manual_home: a homing move of TOOLHEAD, which may be a motor's own toolhead, run by the
+        printer's homing.py HomingMove. Takes Klipper 0.14's (probe_pos, triggered, check_triggered) or QIDI's
+        (triggered, check_triggered), as Valve Oil's Klipper does, and returns the trigger position."""
+        if len(args) == 3:
+            probe_pos, triggered, check_triggered = args
+        elif len(args) == 2:
+            probe_pos, (triggered, check_triggered) = False, args
+        else:
+            probe_pos = kwargs.pop("probe_pos", False)
+            triggered = kwargs.pop("triggered", True)
+            check_triggered = kwargs.pop("check_triggered", True)
+        hmove = self.module.HomingMove(self.printer, endstops, toolhead)
+        try:
+            return hmove.homing_move(pos, speed, probe_pos=probe_pos, triggered=triggered,
+                                     check_triggered=check_triggered)
+        except self.printer.command_error:
+            if self.printer.is_shutdown():
+                raise self.printer.command_error("Homing failed due to printer shutdown")
+            raise
+
     def probing_move(self, mcu_probe, pos, speed, check_movement=True):
         """One probe touch, which every probe sample is on QIDI's Klipper and Valve Oil's; the bed is at Z 0."""
         self.probing_moves += 1
@@ -1186,6 +1230,26 @@ class Homing:
         toolhead.set_position(pos, homing_axes=axes)
         # gcode_move takes the homed axes' G92 offsets back to its homing position, as after Klipper's G28.
         self.printer.send_event("homing:home_axes", types.SimpleNamespace(get_axes=lambda: axes))
+
+
+_HOMING_MODULES: dict = {}
+
+
+def homing_module(printer):
+    """The printer's homing.py, as its Klipper imports it: the copy Valve Oil installed into its Klipper's extras, or
+    Klipper's own (klipper/klippy/extras/homing.py) where it installs none. Each file is loaded once."""
+    import importlib.util
+    from pathlib import Path
+
+    installed = Path(printer.extras) / "homing.py"
+    path = installed if installed.exists() else Path(__file__).resolve().parents[3] / "klipper/klippy/extras/homing.py"
+    text = path.read_bytes()
+    if text not in _HOMING_MODULES:
+        spec = importlib.util.spec_from_file_location("vo_harness_homing_%d" % (len(_HOMING_MODULES),), path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _HOMING_MODULES[text] = module
+    return _HOMING_MODULES[text]
 
 
 class StepperEnable:
@@ -1558,6 +1622,8 @@ class Probe:
         self.printer = printer
         self.lift_speed = config.getfloat("lift_speed", config.getfloat("speed", 5.))
         self.last_z_result = 0.
+        # The load cell's reading as filament is pushed into the nozzle: box_hardware.LoadCell, set at klippy:connect.
+        self.load_cell = None
         self.gcode = gcode = printer.lookup_object("gcode")
         for command in ("PROBE", "PROBE_ACCURACY", "QUERY_PROBE", "PROBE_CALIBRATE"):
             gcode.register_command(command, self.cmd_PROBE)

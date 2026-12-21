@@ -454,6 +454,10 @@ class Printer:
     def lookup_object(self, name, default=None):
         return self.objects.get(name, default)
 
+    def lookup_objects(self, module=None):
+        return [(name, obj) for name, obj in self.objects.items()
+                if module is None or name == module or name.startswith(module + " ")]
+
     def get_reactor(self):
         return self.reactor
 
@@ -1031,6 +1035,29 @@ class ChopperTuningTest(unittest.TestCase):
         tuned.send("homing:homing_move_begin", probe)
         tuned.send("homing:homing_move_end", probe)
         self.assertEqual([e for e in tuned.events[start:] if e[0] == "write"], [])
+
+    def test_a_box_slot_home_leaves_the_registers_alone(self) -> None:
+        # A QIDI Box slot homes on Klipper's homing events, during prints and maybe during an X or Y home. Its slot
+        # motor's endstop is no TMC virtual endstop.
+        printer = new_printer("plus5", registers={"stepper_x": TUNED, "stepper_y": OTHER})
+        slot = types.SimpleNamespace(get_name=lambda: "slot1")
+        printer.objects["box_stepper slot1"] = types.SimpleNamespace(stepper=slot)
+        box = types.SimpleNamespace(get_mcu_endstops=lambda: [Endstop([slot])])
+        start = len(printer.events)
+        printer.send("homing:homing_move_begin", box)
+        printer.send("homing:homing_move_end", box)
+        self.assertEqual([e for e in printer.events[start:] if e[0] == "write"], [])
+        # Inside an X home the motors stay on stock until the X home ends.
+        endstop = printer.endstops["x"]
+        home = types.SimpleNamespace(get_mcu_endstops=lambda: [endstop])
+        printer.send("homing:homing_move_begin", home)
+        self.assert_registers(printer, {"stepper_x": STOCK, "stepper_y": STOCK})
+        printer.send("homing:homing_move_begin", box)
+        printer.send("homing:homing_move_end", box)
+        self.assert_registers(printer, {"stepper_x": STOCK, "stepper_y": STOCK})
+        printer.send("homing:homing_move_end", home)
+        self.assert_registers(printer, {"stepper_x": TUNED, "stepper_y": OTHER})
+        self.assertEqual(printer.module.homing, {})
 
     def test_phase_correction_holds_its_setup_check_through_a_home_on_stock_registers(self) -> None:
         # Phase correction calibrated on the tuned registers; the home's stock registers mustn't switch it off.

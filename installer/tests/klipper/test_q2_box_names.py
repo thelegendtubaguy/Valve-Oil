@@ -106,7 +106,8 @@ HOOKS = {
     "box_spool_roll": {
         "status": TASK + ("box_extras.is_tool_change", "print_stats.state", "heater_generic heater_box1.target",
                           "save_variables.variables.slot_sync", "save_variables.variables.last_load_slot"),
-        "unproven": ("stepper", "next_cmd_time", "r_endstop_state"),
+        # vo_box_motion's SlotMover reads the slot's next_cmd_time.
+        "unproven": ("stepper", "r_endstop_state"),
     },
     "box_spare_slots": {
         "methods": ("box_stepper.BoxExtruderStepper.runout_button_callback",

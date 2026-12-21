@@ -10,7 +10,7 @@ import types
 from contextlib import closing
 from unittest.mock import patch
 
-from installer.tests.gcode_flow import checks, hardware, slicer
+from installer.tests.gcode_flow import box_hardware, checks, hardware, slicer
 from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter
 from installer.tests.gcode_flow.qidi import BoxSetup
 from installer.tests.helpers import REPO_ROOT
@@ -1019,22 +1019,27 @@ class TangledSpoolTests(checks.FlowTestCase):
     sticks."""
 
     def tangle(self, printer_id="max4", variables=None, setup=None, after=()):
-        """A print on T0 from 1A whose spool stops turning partway: eight feeds in a row end with the Box buffer
-        still asking for filament, and QIDI's wrap handling pauses the print with 1A's filament still in the
-        toolhead and the hub."""
+        """A print on T0 from 1A whose spool stops turning partway: eight of Valve Oil's Box feeds in a row end with
+        the buffer still asking for filament, and the feed pauses the print with 1A's filament still in the toolhead
+        and the hub."""
+        version = patch.object(box_hardware.BoxMcu, "get_status", create=True,
+                               new=lambda mcu, eventtime=None: {"mcu_version": "02.03.01.21-valve-oil.5"})
+        version.start()
+        self.addCleanup(version.stop)
         printer = FlowPrinter(printer_id, box=setup or box(), variables={**TANGLE_SLOTS, **(variables or {})})
-        vendor = printer.vendor
+        printer.set_filament_detected(True)
+        buffer_pin = printer.vendor.hardware.buffer_pin
 
-        def tangles(gcmd):
-            if vendor.autofeed.bind_stepper != "slot0":
-                vendor.autofeed.auto_start(40, 40, 18, 1, vendor.stepper("slot0"))
-            for _feed in range(8):
-                vendor.autofeed.feed_done(True)
+        def buffer(gcmd):
+            # The buffer switch reads 0 while it asks for filament.
+            asks = gcmd.get_int("ASK")
+            printer.lookup_object("buttons").press(buffer_pin, 0 if asks else 1, printer.reactor.monotonic())
 
-        printer.gcode.register_command("TEST_SPOOL_TANGLES", tangles)
+        printer.gcode.register_command("TEST_BUFFER", buffer)
         x, y = AT
-        body = [f"G1 X{x - 10:g} Y{y:g} F12000", "G1 Z2 F600", f"G1 X{x:g} Y{y:g} E0.5 F3000", "TEST_SPOOL_TANGLES", "M400",
-                f"G1 X{x + 5:g} Y{y:g} E0.25 F3000", *after, f"G1 X{x:g} Y{y:g} E0.25 F3000"]
+        body = [f"G1 X{x - 10:g} Y{y:g} F12000", "G1 Z2 F600", f"G1 X{x:g} Y{y:g} E0.5 F3000", "TEST_BUFFER ASK=1",
+                "G4 P12000", "TEST_BUFFER ASK=0", f"G1 X{x + 5:g} Y{y:g} E0.25 F3000", *after,
+                f"G1 X{x:g} Y{y:g} E0.25 F3000"]
         printer.start_print("\n".join(body), nozzle=PRINT_TEMPERATURE)
         return printer
 
@@ -1047,7 +1052,11 @@ class TangledSpoolTests(checks.FlowTestCase):
         for printer_id in FIRMWARE:
             with self.subTest(printer=printer_id):
                 printer = self.tangle(printer_id, {"vo_box_runout": "type"})
-                checks.assert_no_errors(self, printer, codes=["QDE_004_013"])
+                # Valve Oil's Box feed reports the tangle with the code QIDI's Box code used.
+                self.assertIn("!! Code:QDE_004_013; Message:Detected wrapping filament,please check the filament.",
+                              printer.responses.errors)
+                printer.responses.lines[:] = [line for line in printer.responses.lines if "QDE_004_013" not in line]
+                checks.assert_no_errors(self, printer)
                 self.assertEqual(printer.status("print_stats")["state"], "complete")
                 self.assertEqual(printer.variables()["value_t0"], "slot1")
                 self.assertEqual(printer.variables()["last_load_slot"], "slot1")

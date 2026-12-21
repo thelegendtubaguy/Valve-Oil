@@ -7,7 +7,7 @@ import unittest
 from dataclasses import dataclass
 from unittest import mock
 
-from installer.tests.gcode_flow import checks, hardware, slicer
+from installer.tests.gcode_flow import box_hardware, checks, hardware, slicer
 from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter
 from installer.tests.gcode_flow.qidi import BoxSetup
 from installer.tests.gcode_flow.test_box_flows import part_fan_at_wipes
@@ -62,6 +62,10 @@ CASES = (
 
 class SlicerFilamentChangeTests(checks.FlowTestCase):
     def test_filament_changes_purge_at_the_chute_cut_once_and_carry_on(self):
+        version = mock.patch.object(box_hardware.BoxMcu, "get_status", create=True,
+                                    new=lambda mcu, eventtime=None: {"mcu_version": "02.03.01.21-valve-oil.5"})
+        version.start()
+        self.addCleanup(version.stop)
         filaments = [slicer.Filament(temperature=220)] + [slicer.Filament(temperature=230, range_high=250)] * 5
         for printer_id in FIRMWARE:
             for slicer_name in slicer.PACKS:
@@ -77,9 +81,10 @@ class SlicerFilamentChangeTests(checks.FlowTestCase):
                         checks.assert_rear_moves_around_the_chute(self, printer)
                         self.assertEqual(checks.cuts(printer), case.cuts)
                         if case.armed:
-                            # T_MANAGER's return re-arms the slot's auto-feed and gears no slot to the extruder.
-                            autofeed = printer.vendor.autofeed
-                            self.assertEqual(autofeed.bind_stepper, case.armed)
+                            # Valve Oil's Box feed was armed on the slot and no slot is geared to the extruder.
+                            box = printer.vendor.hardware
+                            self.assertTrue(box.commands("mcb_auto_start"))
+                            self.assertEqual(box.mcus[0].feed.slot, case.armed)
                             self.assertFalse(any(s.extruder_stepper.synced for s in printer.vendor.steppers.values()))
                         if case.pauses:
                             self.assertTrue(printer.status("pause_resume")["is_paused"])

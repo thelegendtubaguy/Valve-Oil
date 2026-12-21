@@ -1,0 +1,393 @@
+# QIDI Box feed during a print, for Valve Oil's vo_box_motion.
+#
+# Valve Oil's host code drives the Box's own feed on the Valve Oil Box
+# firmware, in place of QIDI's box_autofeed (design D6):
+#
+# - Each Box MCU has one feed device, which QIDI's box_autofeed configures
+#   (mcb_config) and keeps in _dev_by_mcu with its oid. Valve Oil sends the
+#   feed commands to it on the Box MCU's own command queue:
+#   mcb_config_stepper binds the loaded slot, mcb_query sets the feed timer,
+#   set_limit_a relays the buffer switch, and mcb_auto_start arms it. The Box
+#   then pushes the bound slot one FEED_LENGTH at FEED_SPEED whenever the
+#   buffer asks, and again while it still asks. The arguments are QIDI's
+#   (harness, 2026-12-21, box_autofeed.so on the Max 4 01.01.07.01):
+#   mcb_query clock 0, 8400 ticks, no retransmits,
+#   not inverted; mcb_auto_start at 40 mm/s² forward, speed and acceleration
+#   and length in the slot's steps, with the slot's enable pin, inverted.
+# - The buffer switch (PB0 on the last Box) reaches QIDI's
+#   box_autofeed.limit_a_event through Klipper's buttons_irq. vo_box_motion's
+#   takeover cuts it and QIDI's auto_start and auto_abort (design D2), and
+#   this relays the switch to the armed Box. It asks for filament when its
+#   reading equals box_autofeed's limit_polarity (0 on every printer), as
+#   QIDI's relay does (harness, 2026-12-21: limit_a_event with 0 sends
+#   set_limit_a 1).
+# - A feed is stopped by telling the Box the buffer wants no feed, then
+#   aborting twice, each time waiting for the Box to put a stopped feed's step
+#   clock back. On QIDI's 02.03.01.21 an abort in the 10 ms after a feed's last
+#   step only switched the motor off, so the second abort catches it.
+# - The feed stops before any Valve Oil move of the slot it is set up on
+#   (vo_box_motion resets that slot's step clock after the stop), on pause,
+#   cancel, print end, and Klipper start. QIDI's pause and print end and
+#   Valve Oil's cancel set a main status as they start, while the print is
+#   still printing, and the feed stops then, so a cancel's moves don't count
+#   as pushes the buffer still asks after. It arms after a load, at resume, and
+#   at print start with a Box slot loaded. While a print is paused it doesn't
+#   arm, and the resume arms it.
+# - Wrap detection: the Box answers each feed with MCB_DONE and the buffer
+#   signal it ended on. Eight in a row that end with the buffer still asking
+#   stop the feed, as QIDI's box_autofeed counted them (harness, 2026-12-16).
+#   While printing, with filament at the slot's inlet, the spool is tangled:
+#   `!! Code:QDE_004_013` and a pause, which vo_box_runout_continue treats as a
+#   tangled spool of the tool's slot. With the inlet clear, the tail has left
+#   the slot's drive, so the feed stays stopped without a pause, and the
+#   toolhead sensor takes the runout (issue #799). Between prints nothing more
+#   happens.
+#
+# A Box not on the Valve Oil Box firmware gets no feed. QIDI's 02.03.01.21
+# has the same USB name, so the Box monitor can't keep it out of box.cfg. Its
+# reported version tells them apart, and firmware without the feed commands
+# has none to arm. Such a Box is listed in left_out, which
+# vo_printer_warnings turns into a warning, and Klipper still starts.
+
+import logging
+import re
+
+# The Valve Oil Box firmware's version, `<QIDI's version>-valve-oil.<n>`, and
+# the first revision with the auto-feed fixes the feed relies on
+# (firmware/BOX_FIRMWARE.md): a feed starts only once the slot motor has no
+# steps left, and re-arming or rebinding stops a running feed and puts its
+# slot's step clock back first.
+VALVE_OIL_VERSION = re.compile(r"-valve-oil\.(\d+)\b")
+MIN_REVISION = 3
+COMMANDS = {
+    "config_stepper": "mcb_config_stepper oid=%c stepper_oid=%c",
+    "query": "mcb_query oid=%c clock=%u rest_ticks=%u retransmit_count=%c"
+             " invert=%c",
+    "start": "mcb_auto_start oid=%c v=%u a=%u lmax=%u dir=%i enable=%i"
+             " invert=%i",
+    "abort": "mcb_auto_abort oid=%c",
+    "set_limit": "set_limit_a oid=%c state=%c",
+}
+# QIDI's arm (slot_sync's auto_start): 40 mm/s², forward, and its feed timer
+# period in Box clock ticks.
+FEED_ACCEL = 40.
+FEED_FORWARD = 1
+QUERY_TICKS = 8400
+# Each Box slot's enable pin, as the Box MCU numbers STM32 pins (PC15, PC0,
+# PD2, PC10 in config/box.cfg), all inverted.
+ENABLE_PINS = (47, 32, 50, 42)
+# The Box puts a stopped feed's saved step clock back 10 ms after an abort.
+FEED_ABORT_SETTLE = .1
+# Feeds in a row ending with the buffer still asking before a Box can't feed.
+WRAP_PUSHES = 8
+WRAP_CODE = "QDE_004_013"
+WRAP_MESSAGE = "Detected wrapping filament,please check the filament."
+TOOLHEAD_SENSOR = "filament_switch_sensor filament_switch_sensor"
+# QIDI's main statuses set as a pause, print end, or cancel starts.
+PRINT_STOPPING = ("pausing", "print_completing", "cancelling")
+# vo_box_motion's takeover triggers (box_motion.BUFFER, AUTO_FEED).
+BUFFER, AUTO_FEED = "buffer", "auto_feed"
+BOX_MCU = re.compile(r"^mcu_box(\d+)$")
+SLOT_NAME = re.compile(r"^slot(\d+)$")
+
+
+def slot_label(slot):
+    return "%d%s" % (slot // 4 + 1, "ABCD"[slot % 4])
+
+
+class FeedDevice:
+    """One Box MCU's feed device: its oid, the commands found, and whether its
+    firmware is the Valve Oil Box firmware."""
+
+    def __init__(self, mcu, oid, number):
+        self.mcu, self.oid, self.number = mcu, oid, number
+        self.commands = {}
+        self.version = None
+        self.usable = False
+        # The slot the feed was last bound to, which the Box keeps.
+        self.bound = None
+
+    def send(self, name, *args):
+        self.commands[name].send([self.oid] + list(args))
+
+
+class BoxFeed:
+    def __init__(self, owner):
+        self.owner = owner
+        self.printer = owner.printer
+        self.reactor = self.printer.get_reactor()
+        self.gcode = owner.gcode
+        self.devices = {}
+        # (device, slot) the feed is armed on, or None.
+        self.armed = None
+        self.pushes = 0
+        # Whether the buffer asks for filament, as last read.
+        self.wants = 0
+        self.polarity = 0
+        # {Box number: reported version} of each Box left out of feeds.
+        self.left_out = {}
+        owner.takeover.cut(BUFFER, self._buffer)
+        owner.takeover.cut(AUTO_FEED)
+        # After vo_box_motion's own, which finds the Box slots.
+        self.printer.register_event_handler("klippy:ready", self._ready)
+        self.printer.register_event_handler(
+            "print_stats:printer_stats_changed", self._print_changed)
+        self.printer.register_event_handler(
+            "print_stats_manager:main_stats_changed", self._main_status)
+
+    # ------------------------------------------------------------ start-up
+    def _ready(self):
+        # Klipper starts whatever the Boxes report.
+        try:
+            self._start()
+        except Exception:
+            logging.exception("vo_box_motion: setting up the Box feed failed")
+            self.devices = {}
+
+    def _start(self):
+        self.armed, self.pushes = None, 0
+        autofeed = self.printer.lookup_object("box_autofeed", None)
+        self.devices = self._find_devices(autofeed)
+        self.left_out = {device.number: device.version
+                         for device in self.devices.values()
+                         if not device.usable}
+        for number, version in sorted(self.left_out.items()):
+            logging.warning("vo_box_motion: Box %s reports firmware %s, which "
+                            "has no Valve Oil Box feed; it isn't fed or "
+                            "loaded", number, version)
+        for device in self.devices.values():
+            if device.usable:
+                device.mcu.register_response(
+                    lambda params, device=device: self._answer(device, params),
+                    "MCB_DONE", device.oid)
+        self.polarity = getattr(autofeed, "limit_polarity", 0)
+        # What QIDI's relay last read, until the switch next reports.
+        self.wants = int(getattr(autofeed, "limit_a_state", 0) or 0)
+        # Klipper start: whatever was armed before isn't fed, also on a Box
+        # left out, whose firmware has the same stop commands.
+        self._stop_devices(list(self.devices.values()))
+
+    def _find_devices(self, autofeed):
+        by_mcu = getattr(autofeed, "_dev_by_mcu", None)
+        if not isinstance(by_mcu, dict):
+            if self.owner.motion.hardware.slots:
+                logging.info("vo_box_motion: QIDI's box_autofeed has no Box "
+                             "feed devices; no Box feeds")
+            return {}
+        devices = {}
+        for box_stepper in self.owner.motion.hardware.slots.values():
+            mcu = box_stepper.stepper.get_mcu()
+            record = by_mcu.get(mcu)
+            if mcu in devices or not isinstance(record, dict) \
+                    or not isinstance(record.get("oid"), int):
+                continue
+            match = BOX_MCU.match(mcu.get_name())
+            device = FeedDevice(mcu, record["oid"],
+                                int(match.group(1)) if match else 0)
+            for name, msgformat in COMMANDS.items():
+                command = mcu.try_lookup_command(msgformat)
+                if command is not None:
+                    device.commands[name] = command
+            get_status = getattr(mcu, "get_status", None)
+            device.version = (get_status() if callable(get_status)
+                              else {}).get("mcu_version")
+            found = VALVE_OIL_VERSION.search(device.version or "")
+            device.usable = (found is not None
+                             and int(found.group(1)) >= MIN_REVISION
+                             and len(device.commands) == len(COMMANDS))
+            devices[mcu] = device
+        return devices
+
+    def printer_warnings(self):
+        """vo_printer_warnings' warning for each Box left out."""
+        return [{
+            "id": "box_firmware_not_valve_oil_box%d" % number,
+            "level": "warning",
+            "title": "Box %d is left out until it has the Valve Oil Box "
+                     "firmware." % number,
+            "message": "It runs %s, so Valve Oil doesn't load its slots or "
+                       "feed them during a print. Run ./box-firmware.sh "
+                       "install --box %d over SSH to update it."
+                       % (version or "firmware without a version", number),
+        } for number, version in sorted(self.left_out.items())]
+
+    # ---------------------------------------------------------- the buffer
+    def _buffer(self, eventtime, state):
+        self.wants = int(int(state) == self.polarity)
+        if self.armed is not None:
+            try:
+                self.armed[0].send("set_limit", self.wants)
+            except Exception:
+                logging.exception("vo_box_motion: relaying the buffer failed")
+
+    def _answer(self, device, params):
+        # MCU replies arrive on Klipper's serial thread.
+        params = dict(params)
+        self.reactor.register_async_callback(
+            lambda eventtime: self._done(device, params))
+
+    def _done(self, device, params):
+        """MCB_DONE: a push ended, with the buffer signal it ended on."""
+        if self.armed is None or self.armed[0] is not device:
+            return
+        if not params.get("limit_state"):
+            self.pushes = 0
+            return
+        self.pushes += 1
+        if self.pushes >= WRAP_PUSHES:
+            try:
+                self._cant_feed()
+            except Exception:
+                logging.exception("vo_box_motion: stopping a Box that can't "
+                                  "feed failed")
+
+    def _cant_feed(self):
+        slot = self.armed[1]
+        label = slot_label(slot)
+        self.stop(slot)
+        printing = self._state() == "printing"
+        runout = self.printer.lookup_object("vo_box_runout_continue", None)
+        inlet = runout.inlet_filament(slot) if runout is not None else None
+        if not printing:
+            logging.info("vo_box_motion: %d pushes left the buffer asking "
+                         "for %s between prints; its feed stopped",
+                         WRAP_PUSHES, label)
+        elif inlet is False:
+            logging.info("vo_box_motion: %d pushes left the buffer asking "
+                         "with %s's inlet clear; its feed stopped and the "
+                         "toolhead sensor takes the runout",
+                         WRAP_PUSHES, label)
+        else:
+            logging.info("vo_box_motion: %d pushes left the buffer asking "
+                         "with filament at %s's inlet; pausing as a tangled "
+                         "spool", WRAP_PUSHES, label)
+            self.gcode.respond_raw("!! Code:%s; Message:%s"
+                                   % (WRAP_CODE, WRAP_MESSAGE))
+            pause_resume = self.printer.lookup_object("pause_resume")
+            pause_resume.send_pause_command()
+            self.gcode.run_script("PAUSE\n\nM400")
+
+    # ------------------------------------------------------ print state
+    def _state(self):
+        print_stats = self.printer.lookup_object("print_stats", None)
+        if print_stats is None:
+            return None
+        return print_stats.get_status(self.reactor.monotonic()).get("state")
+
+    def _print_changed(self, old, new):
+        try:
+            if new == "printing":
+                # Print start or resume: feed the slot loaded to the toolhead.
+                slot = self._loaded_slot()
+                if slot is not None:
+                    self.arm(slot)
+            elif self.armed is not None:
+                # Pause, cancel, print end, or an error.
+                slot = self.armed[1]
+                logging.info("vo_box_motion: print %s; stopping %s's feed",
+                             new, slot_label(slot))
+                self.stop(slot)
+        except Exception:
+            logging.exception("vo_box_motion: the Box feed at print %s failed",
+                              new)
+
+    def _main_status(self, old, new):
+        if new in PRINT_STOPPING:
+            self._print_changed(old, new)
+
+    def _loaded_slot(self):
+        """The Box slot loaded to the toolhead, or None."""
+        variables = self.owner._variables()
+        match = SLOT_NAME.match(str(variables.get("last_load_slot", "")))
+        sensor = getattr(self.printer.lookup_object(TOOLHEAD_SENSOR, None),
+                         "runout_helper", None)
+        if variables.get("enable_box") != 1 or match is None \
+                or not getattr(sensor, "filament_present", False):
+            return None
+        slot = int(match.group(1))
+        return slot if slot in self.owner.motion.hardware.slots else None
+
+    # -------------------------------------------------------------- feeds
+    def _device(self, slot):
+        box_stepper = self.owner.motion.hardware.slots.get(slot)
+        if box_stepper is None:
+            return None
+        return self.devices.get(box_stepper.stepper.get_mcu())
+
+    def usable(self, slot):
+        """Whether SLOT's Box is on the Valve Oil Box firmware, so it can be
+        fed and loaded."""
+        device = self._device(slot)
+        return device is not None and device.usable
+
+    def fed(self, slot):
+        """Whether a feed is or was last set up on SLOT, by Valve Oil or by
+        QIDI's code before Valve Oil took over, so a move of SLOT stops it
+        and resets the slot's step clock first."""
+        device = self._device(slot)
+        return (device is not None and device.bound == slot) \
+            or self.owner.motion.hardware.feed_slot(slot)
+
+    def arm(self, slot):
+        """Feed SLOT from its Box whenever the buffer asks, at the slot's
+        FEED_SPEED for FEED_LENGTH a push. A feed armed on another Box stops
+        first; the Valve Oil Box firmware stops one running on this Box
+        itself. Returns whether it armed."""
+        label = slot_label(slot)
+        device = self._device(slot)
+        if device is None or not device.usable:
+            logging.info("vo_box_motion: %s not fed: its Box %s", label,
+                         "has no feed" if device is None else
+                         "isn't on the Valve Oil Box firmware")
+            return False
+        if self._state() == "paused":
+            logging.info("vo_box_motion: %s is fed once the print resumes",
+                         label)
+            return False
+        if self.owner.motion.geared(slot):
+            logging.info("vo_box_motion: %s not fed: it is geared to the "
+                         "extruder", label)
+            return False
+        if self.armed == (device, slot):
+            return True
+        if self.armed is not None and self.armed[0] is not device:
+            self.stop(self.armed[1])
+        values = self.owner.values(slot)
+        stepper = self.owner.motion.hardware.stepper(slot)
+        step_dist = stepper.get_step_dist()
+        device.send("config_stepper", stepper.get_oid())
+        device.send("query", 0, QUERY_TICKS, 0, 0)
+        device.send("set_limit", self.wants)
+        device.send("start", int(round(values["feed_speed"] / step_dist)),
+                    int(FEED_ACCEL / step_dist),
+                    int(round(values["feed_length"] / step_dist)),
+                    FEED_FORWARD, ENABLE_PINS[slot % 4], 1)
+        self.armed, device.bound, self.pushes = (device, slot), slot, 0
+        logging.info("vo_box_motion: feeding %s, %s mm a push at %s mm/s",
+                     label, values["feed_length"], values["feed_speed"])
+        return True
+
+    def stop(self, slot=None):
+        """Stop the feed on SLOT's Box, or on every Box, and wait until a
+        stopped feed has put its slot's step clock back."""
+        if slot is None:
+            devices = list(self.devices.values())
+        else:
+            device = self._device(slot)
+            devices = [] if device is None else [device]
+        if self.armed is not None and self.armed[0] in devices:
+            self.armed, self.pushes = None, 0
+        self._stop_devices(devices)
+
+    def _stop_devices(self, devices):
+        devices = [device for device in devices
+                   if "abort" in device.commands
+                   and "set_limit" in device.commands]
+        if not devices:
+            return
+        for device in devices:
+            device.send("set_limit", 0)
+        for _ in range(2):
+            for device in devices:
+                device.send("abort")
+            self.reactor.pause(self.reactor.monotonic() + FEED_ABORT_SETTLE)
