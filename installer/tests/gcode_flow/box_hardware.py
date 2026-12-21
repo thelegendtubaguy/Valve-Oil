@@ -18,6 +18,10 @@ What it stands for, and the evidence:
   (firmware/box-rfid/feed.c). The feed itself is installer/tests/klipper_fakes.py's model of the Box's auto-feed.
   QIDI's box_autofeed stand-in still drives that model directly, as it always has, without going through the
   command queue.
+- Each Box MCU reports its firmware version in Klipper's mcu status (mcu_version), the Valve Oil Box firmware's
+  unless BoxSetup.box_firmware names another (firmware/BOX_FIRMWARE.md).
+- The buffer switch reads 0 while the buffer asks for filament, and QIDI's limit_a_event relays a reading equal to
+  box_autofeed's limit_polarity, 0 on every printer, as asking (harness, 2026-12-21).
 - The path from a slot to the nozzle: the slot's drive gear, its inlet sensor, the hub sensor, the tube to the
   toolhead sensor, the extruder's gears, the cutter, and the nozzle (hardware-and-protocols.md, "Live feed path").
   The hub is 845 mm from the toolhead sensor, as measured on a Plus 5 (runtime, 2026-11-11), which QIDI's load
@@ -35,14 +39,22 @@ How filament moves:
   only take up slack.
 - A slot's tip stops 5 mm short of the hub while another slot's filament is at the hub.
 - A test can make the tip stop going forward at Filament.jam (a snag) or back at Filament.held (caught filament).
+  BoxSetup.caught holds whatever filament is past the toolhead sensor there until the test clears vendor.caught.
+- A spool that runs out leaves its tail behind the tip. Filament.gone names the sensors the tail has passed, which
+  no longer see that filament though its tip is past them.
 
-Only filament a test placed with BoxHardware.place or insert is moved. Once a test places filament, the hub and
-toolhead sensors see only placed filament, and QIDI's stand-ins' own changes to the hub record or the toolhead sensor
-aren't followed. Slots not placed keep QIDI's stand-in inlet state, and moving their motors moves nothing.
+The model is the only record of where filament is. BoxSetup places it as each slot's motor is configured. A slot
+with filament at its inlet gets its tip 20 mm past the inlet sensor, or BoxSetup.inlet_ends' length past it, or
+there for good with None. A slot saved 1 (parked) sits the park length behind the hub, and the
+slot at the hub sits at the hub until the toolhead sensor is set to detect filament, which takes it on to the nozzle.
+QIDI's stand-ins and the tests set vendor.inlets, vendor.hub_slot, and the toolhead sensor
+(printer.set_filament_detected), and each moves the filament to match (want_inlet, want_hub, want_toolhead), since
+QIDI's own Box moves are only timed. The sensors' callbacks follow the model's crossings.
 """
 from __future__ import annotations
 
 import math
+from collections.abc import MutableSet
 from dataclasses import dataclass, field
 
 from installer.tests.gcode_flow import hardware
@@ -58,11 +70,23 @@ POINTS = ("inlet", "hub", "toolhead", "gears")
 SENSORS = ("inlet", "hub", "toolhead")
 # How far short of the hub a slot's tip stops while another slot's filament is at the hub, mm.
 MERGE_GAP = 5.
+# How far behind a sensor a tip that has to clear it is put, mm.
+CLEAR = 1.
+# How far behind the hub an unload parks a slot's tip: QIDI's extruder_unload_length_2 and slot_load_length_3, and
+# Valve Oil's park_length (vo_box_park_length), mm.
+PARK_LENGTH = 260.
 # Where an inserted tip ends up, mm past the inlet sensor.
 INSERT_TIP = 20.
 # The longest a homing move waits between looks at the filament, in seconds of the clock.
 HOMING_LOOKAHEAD = 1.
+# The version the Valve Oil Box firmware reports (firmware/BOX_FIRMWARE.md), and QIDI's own Box firmware's.
+VALVE_OIL_FIRMWARE = "02.03.01.21-valve-oil.5"
+QIDI_FIRMWARE = "02.03.01.21"
+# What the buffer switch reads while the buffer asks for filament: box_autofeed's limit_polarity on every printer.
+BUFFER_ASKS = 0
 FILAMENT_SENSOR = "filament_switch_sensor filament_switch_sensor"
+# The macro every cut on every printer runs to press the cutter (installer/klipper/macros/cold_cut.cfg).
+CUTTER_STRIKE = "_VO_CUTTER_STRIKE_MOTION"
 
 
 @dataclass(frozen=True)
@@ -106,6 +130,11 @@ class Filament:
     jam: float | None = None
     held: float | None = None
     sensed: dict = field(default_factory=dict)
+    gone: set = field(default_factory=set)
+
+    def sees(self, point):
+        """Whether the sensor at POINT sees this filament: the tip has reached it and the tail hasn't passed it."""
+        return self.sensed[point] and point not in self.gone
 
 
 @dataclass
@@ -270,15 +299,15 @@ class SlotStepper:
             windows.append([since, NEVER])
         return windows
 
-    def travel_between(self, start, end):
-        """mm the motor moved from START to END, positive toward the toolhead."""
+    def travel_between(self, start, end, only=None):
+        """mm the motor moved from START to END, positive toward the toolhead; with ONLY, on that move alone."""
         total = 0.
         enabled = self._enabled()
         for trapq, since, until in self._queues:
             lo_q, hi_q = max(start, since), min(end, until)
             if hi_q <= lo_q:
                 continue
-            for move in trapq.moves:
+            for move in trapq.moves if only is None else [m for m in trapq.moves if m is only]:
                 lo, hi = max(lo_q, move.start), min(hi_q, move.end, move.cut_at)
                 if hi <= lo:
                     continue
@@ -309,7 +338,8 @@ class SlotStepper:
         for trapq, since, until in self._queues:
             for move in trapq.moves:
                 if since <= move.start < until:
-                    moved = self.travel_between(move.start, min(move.end, until)) if move.end > move.start else 0.
+                    moved = self.travel_between(move.start, min(move.end, until), move) \
+                        if move.end > move.start else 0.
                     found.append(SlotMove(trapq, move.start, move.end, move.distance, move.peak, move.accel,
                                           moved))
         return found
@@ -317,9 +347,11 @@ class SlotStepper:
 
 class Endstop:
     """Klipper's MCU_endstop for a Box sensor: `sensor` is inlet, hub, or toolhead, and for an inlet `slot` its slot.
-    It reads 1 with filament at the sensor. A homing move ends when it reads `triggered`, stopping every motor added
-    to it at that moment; home_wait resets each motor's step clock. homes records each home as
-    (start, triggered, trigger time or None)."""
+    It reads 0 with filament at the sensor, as every Box sensor does: QIDI's own homes toward filament wait for
+    Klipper's untriggered state (harness, 2026-12-21, box_stepper.so's do_home on all four builds). A homing move ends
+    when it reads `triggered`, stopping every motor added to it at that moment; home_wait resets each motor's step
+    clock. homes records each home as (start, triggered, trigger time or None). It is also QIDI's BoxEndstop, whose
+    get_endstops() gives Klipper's (MCU_endstop, name) pairs."""
 
     def __init__(self, box, mcu, name, sensor, slot=None):
         self.box, self.mcu, self.name, self.sensor, self.slot = box, mcu, name, sensor, slot
@@ -340,6 +372,9 @@ class Endstop:
     def get_steppers(self):
         return list(self.steppers)
 
+    def get_endstops(self):
+        return [(self, self.name)]
+
     def endstop_sync_reset(self):
         # Klipper sends it only to the main MCU's endstops.
         pass
@@ -349,7 +384,8 @@ class Endstop:
         completion = reactor.completion()
         self._homing = {"triggered": bool(triggered), "completion": completion, "start": print_time,
                         "trigger_time": None}
-        if self.box.detects(self.sensor, self.slot) == bool(triggered):
+        if self.query_endstop(print_time) == int(bool(triggered)) or self.box.homing_fault(self) is not None:
+            # A fault: the Box MCU stops answering, and Klipper ends the home with its motors stopped.
             self._trigger(max(print_time, reactor.monotonic()))
         reactor.update_timer(self.box.ticker, reactor.NOW)
         return completion
@@ -358,7 +394,10 @@ class Endstop:
         homing, reactor = self._homing, self.box.reactor
         if homing is None:
             raise HarnessGap("home_wait() on %s without home_start()" % (self.name,))
-        if homing["trigger_time"] is None and reactor.monotonic() < home_end_time:
+        fault = self.box.homing_fault(self)
+        if fault is not None:
+            homing["trigger_time"] = None
+        elif homing["trigger_time"] is None and reactor.monotonic() < home_end_time:
             homing["completion"].wait(home_end_time)
         if homing["trigger_time"] is None:
             homing["completion"].complete(False)
@@ -366,10 +405,12 @@ class Endstop:
         self.homes.append((homing["start"], homing["triggered"], homing["trigger_time"]))
         for stepper in self.steppers:
             stepper.note_homing_end()
+        if fault is not None:
+            raise self.box.printer.command_error(fault)
         return homing["trigger_time"] or 0.
 
     def query_endstop(self, print_time):
-        return int(self.box.detects(self.sensor, self.slot))
+        return int(not self.box.detects(self.sensor, self.slot))
 
     # The hardware
     @property
@@ -377,8 +418,8 @@ class Endstop:
         return self._homing is not None and self._homing["trigger_time"] is None
 
     def note(self, state, when):
-        """The sensor changes to STATE at WHEN."""
-        if self.homing and state == self._homing["triggered"]:
+        """The sensor changes to detecting filament (STATE true) or not at WHEN."""
+        if self.homing and int(not state) == int(self._homing["triggered"]):
             self._trigger(when)
 
     def _trigger(self, when):
@@ -409,8 +450,8 @@ class BoxMcu:
     when a feed starts, MCB_DONE (with limit_state, the buffer signal it ended on) when one ends, and MCB_ABORT when an
     aborted one has stopped, to whatever register_response registered for them."""
 
-    def __init__(self, box, name):
-        self.box, self.name = box, name
+    def __init__(self, box, name, version=VALVE_OIL_FIRMWARE):
+        self.box, self.name, self.version = box, name, version
         self.sent: list[McuCommand] = []
         self.config_cmds: list[str] = []
         self.feed = None
@@ -425,6 +466,9 @@ class BoxMcu:
 
     def get_printer(self):
         return self.box.printer
+
+    def get_status(self, eventtime=None):
+        return {"mcu_version": self.version}
 
     def create_oid(self):
         self._next_oid += 1
@@ -572,14 +616,30 @@ class BoxMcu:
 class LoadCell:
     """[probe_air]'s load cell. It responds while the extruder pushes filament whose tip is respond_after mm or more past
     the toolhead sensor, by default at the nozzle, or never with respond_after None. read_mv() is its reading:
-    the unloaded reading of hardware.Probe's WEIGHTING_DEBUG_QUERY, plus response_mv while it responds. How QIDI's
-    load check reads it and compares the readings (get_probe_mv, diff_mv) isn't recorded yet, so neither is the size
-    or sign of a real response."""
+    the unloaded reading of hardware.Probe's WEIGHTING_DEBUG_QUERY, plus response_mv while it responds. The size or
+    sign of a real response isn't recorded.
+
+    It is also the probe's CS1237 sensor helper (probe.mcu_probe._sensor_helper) as QIDI's get_probe_mv reads it:
+    query_cs1237_end_cmd.send([oid]) answers {"data": ...}, the reading's signed 24-bit count, little-endian, in the
+    first three of four bytes, at 2.5 / 128 / (2^23 - 1) V a count (harness, 2026-12-21, box_extras.so on the Max 4
+    build). queries counts the reads."""
+
+    MV_PER_COUNT = 2.5 / 128 / ((1 << 23) - 1) * 1000
 
     def __init__(self, box):
         self.box = box
         self.respond_after = Path().nozzle - Path().toolhead
         self.response_mv = 1.
+        self.oid = 0
+        self.query_cs1237_end_cmd = self
+        self.queries = 0
+
+    def send(self, data=(), minclock=0, reqclock=0):
+        if list(data) != [self.oid]:
+            raise HarnessGap("query_cs1237_end_cmd sent %r, not the sensor's oid" % (data,))
+        self.queries += 1
+        counts = int(round(self.read_mv() / self.MV_PER_COUNT))
+        return {"oid": self.oid, "data": (counts % (1 << 24)).to_bytes(3, "little") + bytes(1)}
 
     @property
     def baseline_mv(self):
@@ -590,10 +650,46 @@ class LoadCell:
         eventtime = box.reactor.monotonic() if eventtime is None else eventtime
         if self.respond_after is None or not box.extruding(eventtime):
             return False
-        return any(f.tip >= box.path(slot).toolhead + self.respond_after for slot, f in box.filaments.items())
+        return any(f.tip >= box.path(slot).toolhead + self.respond_after for slot, f in box.filaments.items()) \
+            or box.external is not None and box.external >= self.respond_after
 
     def read_mv(self, eventtime=None):
         return self.baseline_mv + (self.response_mv if self.responding(eventtime) else 0.)
+
+
+class Inlets(MutableSet):
+    """vendor.inlets, the slots whose inlet sensor sees filament, read from the model. add and discard put filament
+    into an inlet or take it out (BoxHardware.want_inlet). A slot no configured Box has is kept here instead."""
+
+    def __init__(self, box, slots=()):
+        self.box = box
+        self.unplaced = set(slots)
+
+    def __contains__(self, slot):
+        if slot in self.box.steppers:
+            return self.box.detects("inlet", slot)
+        return slot in self.unplaced
+
+    def __iter__(self):
+        return iter(sorted({slot for slot in self.box.steppers if self.box.detects("inlet", slot)} | self.unplaced))
+
+    def __len__(self):
+        return sum(1 for _ in self)
+
+    def add(self, slot):
+        if slot in self.box.steppers:
+            self.box.want_inlet(slot, True)
+        else:
+            self.unplaced.add(slot)
+
+    def discard(self, slot):
+        if slot in self.box.steppers:
+            self.box.want_inlet(slot, False)
+        else:
+            self.unplaced.discard(slot)
+
+    def __repr__(self):
+        return "Inlets(%r)" % (set(self),)
 
 
 class BoxHardware:
@@ -604,8 +700,11 @@ class BoxHardware:
       as "hub", or mm from the inlet sensor) without any sensor callback running; insert(slot) pushes filament into
       the inlet as an operator does and remove(slot) pulls it out, each pressing the inlet sensor's button.
     - paths[slot] = Path(...) sets one slot's path, and default_path every other slot's.
-    - set_buffer(True) has the buffer switch ask for filament, and set_buffer(False) stop asking.
+    - set_buffer(asking=True) has the buffer switch ask for filament, and set_buffer(asking=False) stop asking.
     - load_cell.respond_after sets how far past the toolhead sensor the load cell responds, or None for never.
+    - place_external(tip) puts the external spool's filament tip TIP mm past the toolhead sensor, or takes it away with
+      None. The extruder moves it while the toolhead sensor sees it, from 0 mm on. Slots'
+      filament and the external spool's share the toolhead sensor.
     - steppers[slot].moves, sent through commands(name), and each Endstop's homes read back what was done.
     """
 
@@ -619,8 +718,8 @@ class BoxHardware:
         self.default_path = Path()
         self.paths: dict[str, Path] = {}
         self.filaments: dict[str, Filament] = {}
+        self.external = None
         self.load_cell = LoadCell(self)
-        self.buffer = False
         self.buffer_pin = None
         # Keeps the clock from passing a homing move's trigger while something waits for the move to end.
         self.ticker = self.reactor.register_timer(self._tick)
@@ -628,8 +727,8 @@ class BoxHardware:
         printer.register_event_handler("klippy:connect", self._connect)
 
     # Built with QIDI's stand-ins
-    def add_box(self, index):
-        mcu = BoxMcu(self, "mcu_box%d" % (index + 1,))
+    def add_box(self, index, version=VALVE_OIL_FIRMWARE):
+        mcu = BoxMcu(self, "mcu_box%d" % (index + 1,), version)
         self.mcus.append(mcu)
         return mcu
 
@@ -640,6 +739,8 @@ class BoxHardware:
         for endstop in (self.hub, self.toolhead):
             if endstop is not None:
                 endstop.add_stepper(stepper)
+        self.vendor.inlets.unplaced.discard(slot)
+        self.place_setup(slot)
         return stepper
 
     def add_shared_endstops(self):
@@ -653,9 +754,9 @@ class BoxHardware:
 
     def attach_autofeed(self, autofeed, buttons):
         """QIDI's box_autofeed stand-in: the buffer switch is a button on the last Box whose callback, QIDI's
-        limit_a_event, relays it to the Box; and each Box's feed runs on its MCU."""
+        limit_a_event, relays it to the Box as asking when it reads BUFFER_ASKS; and each Box's feed runs on its MCU."""
         self.buffer_pin = "%s:PB0" % (self.mcus[-1].get_name(),)
-        autofeed.limit_a_event = lambda eventtime, state: autofeed.buffer(state)
+        autofeed.limit_a_event = lambda eventtime, state: autofeed.buffer(int(state) == BUFFER_ASKS)
         buttons.register_buttons([self.buffer_pin], autofeed.limit_a_event)
         for mcu, feed in autofeed._devices.items():
             mcu.attach_feed(feed)
@@ -664,8 +765,36 @@ class BoxHardware:
         probe = self.printer.lookup_object("probe_air", None)
         if probe is not None:
             probe.load_cell = self.load_cell
+            probe.mcu_probe = type("McuProbe", (), {"_sensor_helper": self.load_cell})()
         for mcu in self.mcus:
             mcu.connect()
+        self.place_parked()
+        handlers = self.printer.lookup_object("gcode").ready_gcode_handlers
+        strike = handlers.get(CUTTER_STRIKE)
+        if strike is not None:
+            def cutting(params):
+                toolhead = self.printer.lookup_object("toolhead")
+                queued = len(toolhead.moves)
+                strike(params)
+                self._schedule_cut(toolhead.moves[queued:])
+            dict.__setitem__(handlers, CUTTER_STRIKE, cutting)
+
+    def _schedule_cut(self, moves):
+        """The cutter cuts at the end of the strike's press, before its pull back: the first retraction it queued."""
+        if not moves:
+            return
+        when = next((move.print_time - move.duration for move in moves if move.extrude < 0), moves[-1].print_time)
+        self.reactor.register_callback(lambda eventtime: self.cut(), when)
+
+    def cut(self):
+        """The cutter cuts the filament through the toolhead: each tip past the cutter ends at it, the rest dropped."""
+        for slot, filament in self.filaments.items():
+            cutter = self.path(slot).cutter
+            if filament.tip > cutter:
+                self._set_tip(slot, cutter)
+        cutter = self.default_path.cutter - self.default_path.toolhead
+        if self.external is not None and self.external > cutter:
+            self.external = cutter
 
     # For a test
     def path(self, slot):
@@ -676,23 +805,177 @@ class BoxHardware:
         as the printer is found; no sensor callback runs."""
         if slot not in self.steppers:
             raise HarnessGap("no Box slot %s" % (slot,))
+        before = self._snapshot()
         if tip is None:
             self.filaments.pop(slot, None)
         else:
-            path = self.path(slot)
-            tip = path.at(tip) if isinstance(tip, str) else float(tip)
-            self.filaments[slot] = Filament(slot, tip, jam, held, {point: tip >= path.at(point) for point in POINTS})
-        filament = self.filaments.get(slot)
-        if filament is not None and filament.sensed["inlet"]:
-            self.vendor.inlets.add(slot)
-        else:
-            self.vendor.inlets.discard(slot)
-        self.vendor._hub_slot = next((s for s, f in self.filaments.items() if f.sensed["hub"]), None)
+            self.filaments[slot] = Filament(slot, 0., jam, held)
+            self._set_tip(slot, tip)
+        self._noted(before)
+        self.vendor._hub_pressed = self.detects("hub")
         sensor = self.printer.lookup_object(FILAMENT_SENSOR, None)
         if sensor is not None:
             sensor.runout_helper.filament_present = self.detects("toolhead")
-        return filament
+        return self.filaments.get(slot)
 
+    def place_external(self, tip):
+        """Put the external spool's filament tip TIP mm past the toolhead sensor, or take it away with None; no sensor
+        callback runs."""
+        self.external = None if tip is None else float(tip)
+        sensor = self.printer.lookup_object(FILAMENT_SENSOR, None)
+        if sensor is not None:
+            sensor.runout_helper.filament_present = self.detects("toolhead")
+
+    # Where QIDI's stand-ins and the tests' own state changes put the filament
+    def place_setup(self, slot):
+        """Place SLOT's filament as BoxSetup has the printer found, when its motor is configured."""
+        setup = self.vendor.setup
+        at_inlet, at_hub = slot in setup.inlet_slots(), setup.hub_slot() == slot
+        if at_hub:
+            filament = self.place(slot, "hub")
+            if not at_inlet:
+                filament.gone.add("inlet")
+        elif at_inlet:
+            length = setup.inlet_ends.get(slot, INSERT_TIP)
+            if length is None:
+                self.place(slot, INSERT_TIP, held=0.)
+            else:
+                if length >= self.default_path.hub - MERGE_GAP:
+                    base = self.default_path
+                    self.paths[slot] = Path(hub=length + base.hub, hub_to_toolhead=base.hub_to_toolhead,
+                                            drive=base.drive)
+                self.place(slot, float(length))
+
+    def place_parked(self):
+        """Slots saved 1 sit parked the park length behind the hub (klippy:connect, once saved variables are read)."""
+        variables = self.vendor.variables()
+        for slot, filament in list(self.filaments.items()):
+            if variables.get(slot) == 1 and not filament.sensed["hub"] and slot not in self.vendor.setup.inlet_ends:
+                self.park(slot)
+
+    def park(self, slot):
+        """SLOT's filament run to the hub and parked the park length behind it, as QIDI's slot_load leaves it."""
+        if slot in self.filaments:
+            before = self._snapshot()
+            self._set_tip(slot, self.path(slot).hub - self.park_length())
+            self._noted(before)
+
+    def homing_fault(self, endstop):
+        """BoxSetup.unload_error, Klipper's "Error during homing <endstop>: <error>", fails a home on that endstop
+        with the error until the test clears vendor.unload_error."""
+        error = self.vendor.unload_error
+        prefix = "Error during homing %s: " % (endstop.name,)
+        if error and error.startswith(prefix):
+            return error[len(prefix):]
+        return None
+
+    def park_length(self):
+        return float(self.vendor.variables().get("vo_box_park_length", PARK_LENGTH))
+
+    def occupant(self, point):
+        """The slot whose filament the sensor at POINT (hub or toolhead) sees, or None."""
+        return next((slot for slot, filament in self.filaments.items() if filament.sees(point)), None)
+
+    def want_inlet(self, slot, present):
+        """Filament is put into SLOT's inlet (at INSERT_TIP), or taken out. A spool that runs out with its filament
+        past the hub leaves its tail behind instead."""
+        filament = self.filaments.get(slot)
+        if present and filament is not None and filament.sees("inlet") \
+                or not present and (filament is None or not filament.sees("inlet")):
+            return
+        before = self._snapshot()
+        if present:
+            if filament is not None and "inlet" in filament.gone:
+                # A new spool behind filament that ran out: what is left of the old one stays in the toolhead.
+                if filament.sees("toolhead") and self.external is None:
+                    self.external = filament.tip - self.path(slot).toolhead
+                filament = None
+            if filament is None:
+                self.filaments[slot] = Filament(slot, 0.)
+                self._set_tip(slot, INSERT_TIP)
+            else:
+                self._set_tip(slot, max(filament.tip, INSERT_TIP))
+        elif filament.tip >= self.path(slot).hub:
+            filament.gone.add("inlet")
+        else:
+            self.filaments.pop(slot)
+        self._noted(before)
+
+    def want_hub(self, slot):
+        """SLOT's filament is at the hub, or with None no filament is. Filament leaving it is parked behind it, as an
+        unload leaves it, or its tail passes it if its spool ran out. The toolhead sensor keeps seeing what it saw."""
+        current = self.occupant("hub")
+        if slot == current:
+            return
+        before = self._snapshot()
+        if current is not None:
+            filament = self.filaments[current]
+            if "inlet" in filament.gone:
+                filament.gone.add("hub")
+            else:
+                self._set_tip(current, self.path(current).hub - self.park_length())
+        if slot is not None:
+            filament = self.filaments.get(slot)
+            if filament is None:
+                filament = self.filaments[slot] = Filament(slot, 0.)
+                filament.gone.add("inlet")
+            filament.gone.discard("hub")
+            self._set_tip(slot, max(filament.tip, self.path(slot).hub))
+        if before[("toolhead", None)] and not self.detects("toolhead"):
+            # The piece the toolhead sensor still sees, as QIDI's cut leaves it.
+            self.external = 0.
+        self._noted(before)
+
+    def want_toolhead(self, present):
+        """Filament is at the toolhead sensor, the hub's taken on to the nozzle (or a piece from no slot), or none is:
+        filament there is pulled back just behind it, or its tail passes it if its spool ran out."""
+        if not self.steppers or present == self.detects("toolhead"):
+            return
+        before = self._snapshot()
+        if present:
+            slot = self.occupant("hub")
+            if slot is None:
+                self.external = self.default_path.nozzle - self.default_path.toolhead
+            else:
+                filament = self.filaments[slot]
+                filament.gone.discard("toolhead")
+                self._set_tip(slot, max(filament.tip, self.path(slot).nozzle))
+        else:
+            self.external = None
+            ran_out = []
+            for slot, filament in self.filaments.items():
+                if filament.sees("toolhead"):
+                    if "inlet" in filament.gone:
+                        # Its tail passes the toolhead sensor: the piece left is purged out of the nozzle.
+                        ran_out.append(slot)
+                    else:
+                        self._set_tip(slot, self.path(slot).toolhead - CLEAR)
+            for slot in ran_out:
+                self.filaments.pop(slot)
+        self._noted(before)
+
+    def _set_tip(self, slot, tip):
+        filament, path = self.filaments[slot], self.path(slot)
+        filament.tip = path.at(tip) if isinstance(tip, str) else float(tip)
+        filament.sensed = {point: filament.tip >= path.at(point) for point in POINTS}
+        filament.gone = {point for point in filament.gone if filament.sensed[point]}
+
+    def _snapshot(self):
+        states = {(sensor, None): self.detects(sensor) for sensor in ("hub", "toolhead")}
+        states.update({("inlet", slot): self.detects("inlet", slot) for slot in self.inlets})
+        return states
+
+    def _noted(self, before):
+        """Endstops see what a placement changed."""
+        now = self.reactor.monotonic()
+        for (sensor, slot), state in before.items():
+            after = self.detects(sensor, slot)
+            if after != state:
+                endstop = self.inlets.get(slot) if sensor == "inlet" else getattr(self, sensor)
+                if endstop is not None:
+                    endstop.note(after, now)
+
+    # For a test
     def insert(self, slot, tip=INSERT_TIP):
         """An operator pushes filament into SLOT's inlet, its tip TIP mm past the inlet sensor."""
         self.place(slot, tip)
@@ -705,12 +988,12 @@ class BoxHardware:
         self.filaments.pop(slot, None)
         self._settle()
 
-    def set_buffer(self, wants_feed):
-        """The buffer switch asks for filament, or stops asking."""
-        self.buffer = bool(wants_feed)
+    def set_buffer(self, *, asking):
+        """The buffer switch asks for filament (reads BUFFER_ASKS), or stops asking."""
         if self.buffer_pin is None:
             raise HarnessGap("box.cfg lists no [box_autofeed], whose limit_pin is the buffer switch")
-        self.printer.lookup_object("buttons").press(self.buffer_pin, int(self.buffer), self.reactor.monotonic())
+        reading = BUFFER_ASKS if asking else 1 - BUFFER_ASKS
+        self.printer.lookup_object("buttons").press(self.buffer_pin, reading, self.reactor.monotonic())
         self._settle()
 
     def commands(self, name=None):
@@ -721,11 +1004,12 @@ class BoxHardware:
     def detects(self, sensor, slot=None):
         """Whether the sensor sees filament: inlet (of SLOT), hub, or toolhead."""
         if sensor == "inlet":
-            if slot in self.filaments:
-                return self.filaments[slot].sensed["inlet"]
+            if slot in self.steppers:
+                return slot in self.filaments and self.filaments[slot].sees("inlet")
             return slot in self.vendor.inlets
-        if self.filaments:
-            return any(f.sensed[sensor] for f in self.filaments.values())
+        if self.steppers or self.external is not None:
+            return any(f.sees(sensor) for f in self.filaments.values()) \
+                or sensor == "toolhead" and self.external is not None and self.external >= 0.
         if sensor == "hub":
             return self.vendor.hub_slot is not None
         return self.vendor.toolhead_detects()
@@ -747,6 +1031,21 @@ class BoxHardware:
     def _clock_moved(self, now, step_to):
         if self.filaments:
             self._run(now, step_to, commit=True)
+        if self.external is not None:
+            self._move_external(now, step_to)
+
+    def _move_external(self, now, step_to):
+        """The extruder moves the external spool's filament while the toolhead sensor sees it, a pull taking it out
+        past the sensor; the sensor sees it leave or come back as a slot's."""
+        if self.external < 0.:
+            return
+        before = self.detects("toolhead")
+        self.external += self._extruded(now, step_to)
+        after = self.detects("toolhead")
+        if after != before:
+            if self.toolhead is not None:
+                self.toolhead.note(after, step_to)
+            self.reactor.register_callback(lambda eventtime: self.printer.report_filament_detected(after), step_to)
 
     def _tick(self, eventtime):
         """While an endstop homes, wake when the filament next reaches a point, so the clock stops there."""
@@ -770,14 +1069,19 @@ class BoxHardware:
         return total
 
     def _geared(self, slot):
+        """Whether the extruder drives SLOT's motor: synced to it, and not handed another motion queue since, as a
+        Valve Oil move hands it one (in Klipper, syncing puts the motor on the extruder's queue and set_trapq takes
+        it off)."""
         extruder_stepper = getattr(self.vendor.steppers.get(slot), "extruder_stepper", None)
-        return getattr(extruder_stepper, "synced", None) == "extruder"
+        stepper = self.steppers[slot]
+        return getattr(extruder_stepper, "synced", None) == "extruder" and stepper.trapq is stepper.trapqs[0]
 
     def _driver(self, slot, tip, sensed):
         """What moves SLOT's tip now: a function of (start, end) giving mm, or None."""
         if self._geared(slot) or sensed["gears"]:
             return self._extruded
-        if tip > self.path(slot).drive:
+        # Filament whose spool ran out has its tail past the inlet, out of the slot motor's drive gear.
+        if tip > self.path(slot).drive and "inlet" not in self.filaments[slot].gone:
             return self.steppers[slot].travel_between
         return None
 
@@ -787,9 +1091,12 @@ class BoxHardware:
         hi = math.inf if self._geared(slot) or sensed[slot]["gears"] else path.gears
         if filament.held is not None:
             lo = max(lo, filament.held)
+        if self.vendor.caught and sensed[slot]["toolhead"] and "toolhead" not in filament.gone:
+            lo = max(lo, path.toolhead + CLEAR)
         if filament.jam is not None:
             hi = min(hi, filament.jam)
-        if not sensed[slot]["hub"] and any(s["hub"] for other, s in sensed.items() if other != slot):
+        if not sensed[slot]["hub"] and any(s["hub"] and "hub" not in self.filaments[other].gone
+                                           for other, s in sensed.items() if other != slot):
             hi = min(hi, path.hub - MERGE_GAP)
         return min(lo, tip), max(hi, tip)
 
@@ -840,8 +1147,10 @@ class BoxHardware:
                 moving[slot] = (driver, lo, hi)
                 for point in POINTS:
                     x = self.path(slot).at(point)
-                    if moved > 0 and not sensed[slot][point] and tip <= x <= reach \
-                            or moved < 0 and sensed[slot][point] and reach < x <= tip:
+                    # Against what the point last saw rather than where the tip was: a tip another slot's crossing
+                    # stopped a hair past a point still crosses it.
+                    if moved > 0 and not sensed[slot][point] and x <= reach \
+                            or moved < 0 and sensed[slot][point] and reach < x:
                         when = self._solve(driver, now, stop, x - tip)
                         if first is None or when < first[0]:
                             first = (when, slot, point, x)
@@ -854,11 +1163,13 @@ class BoxHardware:
             when, slot, point, x = first
             if not commit:
                 return when
-            before = any(s[point] for s in sensed.values()) if point in ("hub", "toolhead") else None
+            before = self.detects(point) if point in ("hub", "toolhead") else None
+            silent = point in self.filaments[slot].gone
             tips[slot] = x
             sensed[slot][point] = not sensed[slot][point]
             self._keep(tips, sensed)
-            self._crossed(slot, point, before, when)
+            if not silent:
+                self._crossed(slot, point, before, when)
         if commit:
             self._keep(tips, sensed)
         return None
@@ -867,6 +1178,8 @@ class BoxHardware:
         for slot, filament in self.filaments.items():
             if slot in tips:
                 filament.tip, filament.sensed = tips[slot], sensed[slot]
+                # Pulled back behind a sensor its tail had passed, the filament is behind it whole.
+                filament.gone = {point for point in filament.gone if filament.sensed[point]}
 
     def _crossed(self, slot, point, before, when):
         """SLOT's tip reached or left POINT at WHEN: endstops see it at once, and the sensors' callbacks run from the
@@ -875,13 +1188,7 @@ class BoxHardware:
         if point == "inlet":
             state = self.filaments[slot].sensed["inlet"]
             self.inlets[slot].note(state, when)
-
-            def inlet(eventtime):
-                if state and slot not in vendor.inlets:
-                    vendor.insert(slot)
-                elif not state:
-                    vendor.pull(slot)
-            reactor.register_callback(inlet, when)
+            reactor.register_callback(lambda eventtime: vendor.press_inlet(slot, state), when)
             return
         if point not in ("hub", "toolhead"):
             return
@@ -892,7 +1199,6 @@ class BoxHardware:
         if endstop is not None:
             endstop.note(state, when)
         if point == "hub":
-            at_hub = next((s for s, f in self.filaments.items() if f.sensed["hub"]), None)
-            reactor.register_callback(lambda eventtime: setattr(vendor, "hub_slot", at_hub), when)
+            reactor.register_callback(lambda eventtime: vendor.press_hub(), when)
         else:
-            reactor.register_callback(lambda eventtime: self.printer.set_filament_detected(state), when)
+            reactor.register_callback(lambda eventtime: self.printer.report_filament_detected(state), when)

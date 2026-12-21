@@ -1,0 +1,294 @@
+"""Filament put in a Box slot, through vo_box_motion's insert part (box_motion_insert.py) on the Box hardware
+stand-ins, on every printer: the grab, the run to the hub between prints in slot order with its park and tag read, an
+insert during a print or with the hub occupied, a run that never reaches the hub, the start-up tag read, and Klipper
+shutting down with a grab or run to the hub still queued. The Q2C runs the Q2's profile."""
+from __future__ import annotations
+
+import shutil
+
+from installer.tests.gcode_flow import checks, printer as harness
+from installer.tests.gcode_flow.box_hardware import INSERT_TIP, Path
+from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter
+from installer.tests.gcode_flow.qidi import EMPTY_SLOT, BoxSetup
+
+PRINTERS = (*FIRMWARE, "q2")
+# QIDI's grab: 50 mm into the slot.
+GRAB = 50.
+# QIDI's run to the hub (box_motion_insert.py): the first home's reach, each back-off, and each home after it, mm.
+HUB_REACH, BACK_OFF, REAPPROACH = 3000., 100., 300.
+# QIDI's tag read of a spool without a tag polls for 30 s.
+READ_TIME = 30.
+MISSED = "!! Code:QDE_004_001; Message:Slot loading failure, please check the trigger, please reload %s."
+
+
+def build(printer_id, variables=None, **overrides):
+    """A printer between prints with one Box, nothing loaded, the hub and toolhead clear, and no filament in a slot."""
+    setup = dict(boxes=1, enable_box=1, tools={0: "slot0"}, loaded_slot=EMPTY_SLOT, current_tool=-1,
+                 inlets=frozenset())
+    setup.update(overrides)
+    printer = FlowPrinter(printer_id, box=BoxSetup(**setup), variables=variables, filament_detected=False)
+    printer.idle()
+    return printer
+
+
+def uninstalled_printer(printer_id, setup, saved_variables):
+    """The printer on QIDI's stock printer_data, as an uninstall leaves it, with SAVED_VARIABLES' file."""
+    root = harness.stock_printer(printer_id)
+    # The boards' serial numbers, which printer.cfg includes; this repository keeps none.
+    (root / "config/MCU_ID.cfg").write_text("", encoding="utf-8")
+    setup.write_config(root / "config")
+    shutil.copyfile(saved_variables, root / "config/saved_variables.cfg")
+    return FlowPrinter(printer_id, box=setup, printer_data=root, filament_detected=False)
+
+
+def run_for(printer, seconds):
+    printer.reactor.advance(printer.reactor.monotonic() + seconds)
+
+
+def settings(printer, slot):
+    return printer.lookup_object("vo_box_motion").values(int(slot[4:]))
+
+
+def moves(printer, slot):
+    """Valve Oil's moves on SLOT's motor, off QIDI's own queue."""
+    stepper = printer.vendor.hardware.steppers[slot]
+    return [move for move in stepper.moves if move.trapq is not stepper.trapq]
+
+
+def hub_run(printer, slot, grabbed=True):
+    """The moves of SLOT's run to the hub, after its grab when GRABBED, as (mm queued, peak speed, acceleration)."""
+    return [(round(move.distance, 6), move.speed, move.accel) for move in moves(printer, slot)[int(grabbed):]]
+
+
+def expected_hub_run(printer, slot):
+    """QIDI's run to the hub with SLOT's settings, as (mm, speed, acceleration)."""
+    values = settings(printer, slot)
+    hub = (values["hub_speed"], values["hub_accel"])
+    return [(HUB_REACH, *hub), (-BACK_OFF, *hub), (REAPPROACH, *hub), (-BACK_OFF, *hub), (REAPPROACH, *hub),
+            (-values["park_length"], values["park_speed"], values["park_accel"])]
+
+
+def homes_reached(printer):
+    """Whether each home to the hub reached it."""
+    return [trigger_time is not None for _, _, trigger_time in printer.vendor.hardware.hub.homes]
+
+
+class InsertTests(checks.FlowTestCase):
+    def assert_hub_run(self, got, expected):
+        """GOT ran EXPECTED's moves: each distance and acceleration, a short move peaking below its speed."""
+        self.assertEqual([(mm, accel) for mm, _, accel in got], [(mm, accel) for mm, _, accel in expected])
+        for (_, peak, _), (_, speed, _) in zip(got, expected):
+            self.assertLessEqual(peak, speed + 1e-6)
+        self.assertAlmostEqual(got[0][1], expected[0][1])
+
+    def test_inserts_between_prints_run_to_the_hub_in_slot_order_and_park(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = build(printer_id, {"auto_read_rfid": 1})
+                hardware = printer.vendor.hardware
+                hardware.insert("slot3")
+                hardware.insert("slot1")
+                run_for(printer, 2 * (READ_TIME + 30.))
+
+                # Both grab 50 mm at once, then run to the hub one at a time in slot order: the home, two back-offs
+                # and homes again, and the park, each reaching the hub.
+                for slot in ("slot1", "slot3"):
+                    grab = moves(printer, slot)[0]
+                    self.assertAlmostEqual(grab.distance, GRAB)
+                    self.assert_hub_run(hub_run(printer, slot), expected_hub_run(printer, slot))
+                    park = settings(printer, slot)["park_length"]
+                    self.assertAlmostEqual(hardware.filaments[slot].tip, Path().hub - park, places=1)
+                self.assertEqual(homes_reached(printer), [True] * 6)
+                self.assertLess(moves(printer, "slot1")[-1].end, moves(printer, "slot3")[1].start)
+                # Each slot's tag read ran while it turned, and the next waited for it to end.
+                self.assertEqual(printer.vendor.rfid_reads, ["slot1", "slot3"])
+                self.assertGreaterEqual(moves(printer, "slot3")[1].start - moves(printer, "slot1")[1].start,
+                                        READ_TIME - 1.)
+                variables = printer.variables()
+                self.assertEqual((variables["slot1"], variables["slot3"]), (1, 1))
+                self.assertEqual(variables["last_load_slot"], "slot16")
+                self.assertEqual(variables.get("vo_box_hub_slot", ""), "")
+                self.assertFalse(hardware.detects("hub"))
+                self.assertFalse(printer.status("vo_box_motion")["busy"])
+                # Valve Oil's own run, with none of QIDI's.
+                self.assertNotIn("RELOAD_ALL", [command.name for command in printer.trace])
+                self.assertEqual(printer.vendor.slot_loads, [])
+                checks.assert_no_errors(self, printer)
+
+    def test_inserts_between_prints_only_grab_with_tag_reads_on_insertion_off(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = build(printer_id, {"auto_read_rfid": 0})
+                printer.vendor.hardware.insert("slot2")
+                run_for(printer, 20.)
+
+                self.assertEqual([move.distance for move in moves(printer, "slot2")], [GRAB])
+                self.assertEqual(printer.vendor.hardware.hub.homes, [])
+                self.assertEqual(printer.variables()["slot2"], 3)
+                self.assertEqual(printer.vendor.rfid_reads, [])
+                checks.assert_no_errors(self, printer)
+
+    def test_insert_with_filament_at_the_hub_only_grabs(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = build(printer_id, {"auto_read_rfid": 1}, loaded_slot="slot0", tools={0: "slot0"})
+                hardware = printer.vendor.hardware
+                hardware.place("slot0", "toolhead")
+                hardware.insert("slot1")
+                run_for(printer, 20.)
+
+                self.assertEqual([move.distance for move in moves(printer, "slot1")], [GRAB])
+                self.assertEqual(moves(printer, "slot0"), [])
+                self.assertEqual(hardware.hub.homes, [])
+                self.assertEqual(printer.variables()["slot1"], 3)
+                self.assertEqual(printer.vendor.rfid_reads, [])
+                checks.assert_no_errors(self, printer)
+
+    def test_insert_while_printing_only_grabs(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = build(printer_id, {"auto_read_rfid": 1}, loaded_slot="slot0", current_tool=0)
+                hardware = printer.vendor.hardware
+                hardware.place("slot0", "nozzle")
+                runs = printer.lookup_object("vo_box_motion").inserts
+                printer.gcode.register_command("TEST_INSERT", lambda gcmd: hardware.insert("slot2"))
+                x, y = 150., 150.
+                printer.start_print("\n".join([
+                    "; used_extruders = 0", f"G1 X{x - 10:g} Y{y:g} F12000", "G1 Z2 F600",
+                    f"G1 X{x:g} Y{y:g} E0.5 F3000", "TEST_INSERT", "G4 P3000",
+                    f"G1 X{x + 5:g} Y{y:g} E0.25 F3000", f"G1 X{x:g} Y{y:g} E0.25 F3000"]))
+                run_for(printer, 20.)
+
+                self.assertEqual(printer.status("print_stats")["state"], "complete")
+                self.assertEqual([move.distance for move in moves(printer, "slot2")], [GRAB])
+                self.assertEqual(hardware.hub.homes, [])
+                self.assertEqual(printer.variables()["slot2"], 3)
+                self.assertEqual(printer.variables().get("runout_2", 0), 0)
+                self.assertEqual(printer.vendor.rfid_reads, [])
+                # Grabbed during the print, it doesn't run to the hub once the print ends.
+                self.assertEqual((runs.hub_runs, runs.idle_inserts), ([], set()))
+                checks.assert_no_errors(self, printer)
+
+    def test_a_run_that_never_reaches_the_hub_saves_the_slot_failed_and_leaves_the_rest_grabbed(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = build(printer_id, {"auto_read_rfid": 1})
+                hardware = printer.vendor.hardware
+                # Slot 1B's filament snags 100 mm in, short of the hub.
+                hardware.place("slot1", INSERT_TIP, jam=100.)
+                printer.vendor.insert("slot1")
+                hardware.insert("slot2")
+                run_for(printer, 120.)
+
+                values = settings(printer, "slot1")
+                # As QIDI's: no back-off after a first home that misses, then the park.
+                self.assert_hub_run(hub_run(printer, "slot1"), [
+                    (HUB_REACH, values["hub_speed"], values["hub_accel"]),
+                    (-values["park_length"], values["park_speed"], values["park_accel"])])
+                self.assertEqual(homes_reached(printer), [False])
+                self.assertEqual(printer.variables()["slot1"], -1)
+                self.assertIn(MISSED % ("1B",), printer.responses.errors)
+                # The run stops there, and slot 1C stays grabbed at its inlet.
+                self.assertEqual([move.distance for move in moves(printer, "slot2")], [GRAB])
+                self.assertEqual(printer.variables()["slot2"], 3)
+                self.assertFalse(printer.status("vo_box_motion")["busy"])
+                self.assertFalse(printer.is_shutdown())
+
+    def test_start_up_tag_read_leaves_out_slots_whose_last_reads_found_no_tag(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = FlowPrinter(printer_id, box=BoxSetup(
+                    boxes=1, enable_box=1, tools={0: "slot0"}, loaded_slot=EMPTY_SLOT, current_tool=-1,
+                    inlets=frozenset()), variables={"auto_init_detect": 1, "vo_box_tagless_reads": {1: 2}},
+                    filament_detected=False)
+                # The stand-in tag reader isn't one vo_box_rfid follows, as a reader on the Valve Oil Box firmware is.
+                rfid = printer.lookup_object("vo_box_rfid")
+                rfid._followed = lambda slot: True
+                hardware = printer.vendor.hardware
+                for slot in ("slot0", "slot1", "slot3"):
+                    hardware.place(slot, INSERT_TIP)
+                # QIDI's INIT_GLOBALS sends INIT_RFID_READ 5 s after Klipper is ready, before a test can put
+                # filament in, so the test sends it as that macro does.
+                printer.command("INIT_RFID_READ")
+
+                self.assertEqual(printer.vendor.rfid_reads, ["slot0", "slot3"])
+                self.assertEqual(moves(printer, "slot1"), [])
+                for slot in ("slot0", "slot3"):
+                    # Nothing grabbed first: the filament was in the slot before Klipper started.
+                    self.assert_hub_run(hub_run(printer, slot, grabbed=False), expected_hub_run(printer, slot))
+                    self.assertEqual(printer.variables()[slot], 1)
+                lines = "\n".join(printer.responses.lines)
+                self.assertIn("The start-up Box tag read leaves out 1B.", lines)
+                self.assertIn("The start-up Box tag read finished", lines)
+                self.assertEqual(printer.lookup_object("multi_color_controller").rfid_reads, 0)
+                self.assertFalse(rfid.init_read)
+                checks.assert_no_errors(self, printer)
+
+    def test_shutdown_drops_a_queued_grab_or_run_to_the_hub(self):
+        for printer_id in PRINTERS:
+            for when in ("before the grabs", "during the first run to the hub"):
+                with self.subTest(printer=printer_id, when=when):
+                    printer = build(printer_id, {"auto_read_rfid": 1})
+                    hardware = printer.vendor.hardware
+                    inserts = printer.lookup_object("vo_box_motion").inserts
+                    reactor = printer.reactor
+                    waiting = []
+
+                    def shut_down(eventtime):
+                        # Once slot 1B runs to the hub with slot 1C waiting its turn.
+                        if inserts.running is None:
+                            return eventtime + .1
+                        waiting.extend(inserts.hub_runs)
+                        printer.invoke_shutdown("Lost communication with MCU 'mcu'")
+                        return reactor.NEVER
+                    hardware.insert("slot1")
+                    hardware.insert("slot2")
+                    if when == "before the grabs":
+                        printer.invoke_shutdown("Lost communication with MCU 'mcu'")
+                    else:
+                        reactor.register_timer(shut_down, reactor.NOW)
+                    run_for(printer, 120.)
+
+                    if when == "before the grabs":
+                        self.assertEqual((moves(printer, "slot1"), moves(printer, "slot2")), ([], []))
+                    else:
+                        self.assertEqual(waiting, [2])
+                        self.assertEqual([move.distance for move in moves(printer, "slot2")], [GRAB])
+                        self.assertEqual(hub_run(printer, "slot1")[0][0], HUB_REACH)
+                        self.assertEqual(len(hub_run(printer, "slot1")), 1)
+                    # Both stay saved at the inlet, which is where a restart finds them.
+                    self.assertEqual((printer.variables()["slot1"], printer.variables()["slot2"]), (3, 3))
+                    self.assertEqual((inserts.hub_runs, inserts.idle_inserts, inserts.running), ([], set(), None))
+
+    def test_qidis_box_code_takes_the_slot_state_inserts_leave(self):
+        """Slots saved as QIDI saves them (design D9): 1 parked behind the hub, -1 failed, 3 at the inlet, 0 empty.
+        After an uninstall QIDI's RELOAD_ALL runs the failed and grabbed slots to the hub and leaves the parked and
+        empty ones alone."""
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = build(printer_id, {"auto_read_rfid": 1})
+                hardware = printer.vendor.hardware
+                hardware.insert("slot0")
+                # Slot 1B's filament snags short of the hub, which stops the runs, so 1C stays grabbed.
+                hardware.place("slot1", INSERT_TIP, jam=100.)
+                printer.vendor.insert("slot1")
+                hardware.insert("slot2")
+                # Slot 1D's filament is pulled back out at once.
+                hardware.insert("slot3")
+                hardware.remove("slot3")
+                run_for(printer, 2 * (READ_TIME + 30.) + 60.)
+                states = {slot: printer.variables().get(slot) for slot in ("slot0", "slot1", "slot2", "slot3")}
+                self.assertEqual(states, {"slot0": 1, "slot1": -1, "slot2": 3, "slot3": 0})
+                setup = printer.box_setup
+                saved = printer.config_root / "saved_variables.cfg"
+
+                stock = uninstalled_printer(printer_id, setup, saved)
+                self.assertFalse([name for name in stock.objects if name.startswith("vo_")])
+                run_for(stock, 10.)
+                stock.idle()
+                stock.command("RELOAD_ALL")
+                self.assertEqual(stock.vendor.slot_loads, [("slot1", False), ("slot2", False)])
+                self.assertEqual((stock.variables()["slot0"], stock.variables()["slot3"]), (1, 0))
+                self.assertFalse(stock.is_shutdown(), stock.shutdown_message)
+                checks.assert_no_errors(self, stock)
+

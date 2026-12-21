@@ -872,10 +872,13 @@ class Flow:
     or EXTERNAL_SLOT), and the slot its BOX_UNLOAD pulls back. COLD runs it
     without heating, at TEMPERATURE otherwise; METHODS replaces the engine's
     method for a step in this flow only; ON_COMPLETE(flow) runs after its
-    last step. Its steps keep what they share in DATA."""
+    last step. SCOPE(flow), a context manager, holds each run of its steps,
+    the first and each retry, with ON_COMPLETE. Its steps keep what they
+    share in DATA."""
 
     def __init__(self, flow_id, slot, unloading_slot=None, cold=False,
-                 temperature=None, methods=None, on_complete=None):
+                 temperature=None, methods=None, on_complete=None,
+                 scope=None):
         self.flow_id = flow_id
         self.queue = list(FLOW_MAP[flow_id])
         self.index = 0
@@ -885,6 +888,7 @@ class Flow:
         self.temperature = temperature
         self.methods = dict(methods or {})
         self.on_complete = on_complete
+        self.scope = scope
         self.current_step = None
         self.paused = False
         self.wipe_started = False
@@ -938,7 +942,7 @@ class FlowEngine:
         self.methods[name] = method
 
     def run(self, flow_id, slot, unloading_slot=None, cold=False,
-            temperature=None, methods=None, on_complete=None):
+            temperature=None, methods=None, on_complete=None, scope=None):
         """Start flow FLOW_ID (see Flow) and run it; True once every step has
         run, False when it paused on a failed step or was stopped. A step that
         raises pauses the flow too, and the error goes on to the caller as a
@@ -949,7 +953,7 @@ class FlowEngine:
                 "A Box flow is running at %s. Wait for it to finish."
                 % (current.current_step,))
         flow = Flow(flow_id, slot, unloading_slot, cold, temperature,
-                    methods, on_complete)
+                    methods, on_complete, scope)
         self.flow, self.error = flow, None
         logging.info("vo_box_motion: flow %d for %s started%s: %s",
                      flow_id, self._slot_name(slot),
@@ -1122,6 +1126,12 @@ class FlowEngine:
 
     # ------------------------------------------------------------ running
     def _run(self, flow):
+        if flow.scope is None:
+            return self._steps(flow)
+        with flow.scope(flow):
+            return self._steps(flow)
+
+    def _steps(self, flow):
         while flow.index < len(flow.queue):
             step = flow.current_step = flow.queue[flow.index]
             self._publish()
@@ -1509,9 +1519,12 @@ class BoxMotion:
         if cache is None or cache[0] is not raw:
             status = self.settings.status(raw or {}, self._slots())
             cache = self._status_cache = (raw, status)
-        # Busy while a Valve Oil slot move runs outside a flow, such as a jog,
-        # a spool turn, an insert's grab or hub run, or a spare slot's eject.
-        busy = self.motion.queue.busy() and self.task.get("flow_id") is None
+        # Busy while a Valve Oil slot move runs outside a flow's steps, such
+        # as a jog, a spool turn, an insert's grab or run to the hub, a tag
+        # read, or a spare slot's eject, a paused flow's time included.
+        flow = self.engine.flow
+        busy = (flow is None or flow.paused) and (
+            self.motion.queue.busy() or self.inserts.busy())
         return dict(cache[1], task=self.task, busy=busy,
                     tool_change=self.engine.tool_change)
 

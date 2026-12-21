@@ -17,7 +17,8 @@ class StartupTests(checks.FlowTestCase):
         """QIDI's INIT_GLOBALS runs INIT_RFID_READ 5 s into Klipper's ready callbacks, and QIDI's Box controller
         takes its saved variables and adapter only in its own ready callback, one of the last. When an earlier
         callback waited past those 5 s the command raised and Klipper shut down until a firmware restart, with or
-        without a Box (issue 265). Valve Oil holds the read until the controller is ready."""
+        without a Box (issue 265). Valve Oil runs its own start-up read instead, which needs nothing QIDI's
+        controller sets."""
         for printer_id in FIRMWARE:
             for name, box in (("no Box", BoxSetup()), ("one Box", BoxSetup(boxes=1, enable_box=1))):
                 with self.subTest(printer=printer_id, box=name):
@@ -25,7 +26,8 @@ class StartupTests(checks.FlowTestCase):
                     printer.reactor.advance(printer.reactor.monotonic() + 10.)
                     self.assertFalse(printer.is_shutdown(), printer.shutdown_message)
                     self.assertEqual(printer.responses.errors, [])
-                    self.assertEqual(printer.lookup_object("multi_color_controller").rfid_reads, 1)
+                    self.assertEqual(printer.lookup_object("multi_color_controller").rfid_reads, 0)
+                    self.assertEqual([command.name for command in printer.trace].count("INIT_RFID_READ"), 1)
 
     def test_a_closed_printer_stops_its_threads_and_is_collected(self):
         """The harness disconnects a printer as Klipper does when it exits. The USB tag reader's thread, left running,

@@ -1,5 +1,5 @@
 """Filament inserted into a Box slot during a print and between prints, and a slot the print doesn't use ejected while
-it prints, through Valve Oil's vo_box_spare_slots with QIDI's inlet callback, slot_load, and tag reader stand-ins."""
+it prints, through Valve Oil's vo_box_spare_slots and vo_box_motion's inlet handler, with QIDI's stand-ins."""
 from __future__ import annotations
 
 from installer.tests.gcode_flow import checks, hardware
@@ -81,25 +81,23 @@ class SpareSlotTests(checks.FlowTestCase):
                 self.assertFalse(printer.vendor.steppers["slot1"].enabled)
                 checks.assert_no_errors(self, printer)
 
-    def test_inserts_between_prints_run_to_the_hub_in_slot_order(self):
+    def test_inserts_between_prints_grab_at_once_a_little_apart(self):
+        """The runs to the hub after them are vo_box_motion's (test_box_inserts.py)."""
         for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):
                 printer = FlowPrinter(printer_id, box=box(loaded_slot=EMPTY_SLOT, current_tool=-1),
-                                      variables={"auto_read_rfid": 1})
+                                      variables={"auto_read_rfid": 0})
                 printer.idle()
                 printer.vendor.insert("slot3")
                 printer.vendor.insert("slot1")
-                run_for(printer, 30.)
+                run_for(printer, 10.)
 
-                # Both grab at once, a little apart, then run to the hub one at a time.
                 starts = sorted(vo_moves(printer, slot)[0][0] for slot in ("slot1", "slot3"))
                 self.assertGreaterEqual(starts[1] - starts[0], 0.29)
                 self.assertLess(starts[1] - starts[0], GRAB_TIME)
-                self.assertEqual(printer.vendor.slot_loads, [("slot1", False), ("slot3", False)])
-                self.assertEqual(printer.vendor.rfid_reads, ["slot1", "slot3"])
-                self.assertEqual((printer.variables()["slot1"], printer.variables()["slot3"]), (1, 1))
-                self.assertTrue(printer.vendor.box_extras.can_load_slot)
+                self.assertEqual((printer.variables()["slot1"], printer.variables()["slot3"]), (3, 3))
                 self.assertNotIn("RELOAD_ALL", [command.name for command in printer.trace])
+                self.assertEqual(printer.vendor.slot_loads, [])
                 checks.assert_no_errors(self, printer)
 
     def test_inserts_between_prints_only_grab_without_tag_reads_or_with_the_hub_occupied(self):
@@ -163,7 +161,7 @@ class SpareSlotTests(checks.FlowTestCase):
                 self.assertFalse(printer.is_shutdown())
 
     def test_eject_that_never_clears_the_inlet_stops_and_saves_the_slot_failed(self):
-        setup = box(inlets=frozenset({"slot0", "slot1"}))
+        setup = box(inlets=frozenset({"slot0", "slot1"}), inlet_ends={"slot1": None})
         printer, refusals = self.eject_print("max4", setup, 100.)
 
         self.assertEqual(printer.status("print_stats")["state"], "complete")
@@ -202,10 +200,9 @@ class SpareSlotTests(checks.FlowTestCase):
         self.assertAlmostEqual(travel(printer, "slot1"), GRAB)
         self.assertEqual(printer.variables()["slot1"], 3)
 
-    def test_insert_while_paused_runs_qidis_reload_after_a_grab_in_flight(self):
-        """QIDI's callback and RELOAD_ALL check only for printing, so on stock a spool inserted while a print is paused,
-        as during a runout, is grabbed or loaded, and the resume relies on it. Paused runs QIDI's own, M400 and all,
-        once Valve Oil's grab from before the pause has run."""
+    def test_insert_while_paused_grabs_at_once(self):
+        """A spool inserted while a print is paused, as during a runout, is grabbed then, as on stock, once a grab
+        from before the pause has run. Valve Oil runs nothing of QIDI's, no run to the hub, and counts no runout."""
         for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):
                 printer = FlowPrinter(printer_id, box=box())
@@ -218,15 +215,18 @@ class SpareSlotTests(checks.FlowTestCase):
 
                 printer.trace.clear()
                 printer.vendor.insert("slot1")
-                names = [command.name for command in printer.trace]
-                self.assertEqual(names[:2], ["RELOAD_ALL", "M400"])
-                # QIDI's grab, with filament at the hub, waited for Valve Oil's to run.
-                (slot, started, distance), = printer.vendor.qidi_moves
-                self.assertEqual((slot, distance), ("slot1", 50))
-                motor = printer.vendor.steppers["slot2"].stepper
-                self.assertGreaterEqual(motor.mcu.estimated_print_time(started), grab_end)
-                self.assertEqual(printer.variables()["slot1"], 3)
                 run_for(printer, 5.)
-                self.assertEqual(vo_moves(printer, "slot1"), [])
+                self.assertEqual(printer.variables()["slot1"], 3)
+                (start, _, distance), = vo_moves(printer, "slot1")
+                self.assertGreaterEqual(start, grab_end)
+                self.assertAlmostEqual(distance, GRAB)
                 self.assertEqual(printer.status("vo_box_spare_slots")["queued"], [])
+                self.assertNotIn("RELOAD_ALL", [command.name for command in printer.trace])
+                self.assertEqual((printer.vendor.qidi_moves, printer.vendor.slot_loads), ([], []))
+                self.assertEqual(printer.variables().get("runout_1", 0), 0)
+
+                printer.command("RESUME")
+                run_for(printer, 5.)
+                self.assertEqual(printer.status("print_stats")["state"], "complete")
+                self.assertEqual(len(vo_moves(printer, "slot1")), 1)
                 checks.assert_no_errors(self, printer)

@@ -110,16 +110,20 @@ HOOKS = {
         "unproven": ("stepper", "r_endstop_state"),
     },
     "box_spare_slots": {
-        "methods": ("box_stepper.BoxExtruderStepper.runout_button_callback",
-                    "box_stepper.BoxExtruderStepper.slot_load", "box_stepper.BoxExtruderStepper.drip_move",
-                    "box_rfid.BoxRFID.start_rfid_read", "box_extras.BoxExtras.cmd_RELOAD_ALL"),
+        "methods": ("box_stepper.BoxExtruderStepper.drip_move",),
         "status": ("print_stats.state", "multi_color_controller.box.b_endstop_state",
-                   "multi_color_controller.operation.box_button_state",
-                   "save_variables.variables.auto_read_rfid", "save_variables.variables.slot_sync",
+                   "multi_color_controller.operation.box_button_state", "save_variables.variables.slot_sync",
                    "save_variables.variables.last_load_slot"),
         # It waits in each of box_loaded_slot's MOTION_METHODS the build has, listed there.
-        "unproven": ("can_load_slot", "slot_not_unload", "r_endstop_state", "is_drying", "next_cmd_time",
-                     "mcu_buttons", "callbacks", "bind_stepper"),
+        "unproven": ("slot_not_unload", "r_endstop_state", "is_drying", "next_cmd_time", "bind_stepper"),
+    },
+    "box_motion_insert": {
+        # vo_box_motion cuts the inlet callback and takes RELOAD_ALL for it.
+        "methods": ("box_stepper.BoxExtruderStepper.runout_button_callback", "box_rfid.BoxRFID.start_rfid_read",
+                    "box_extras.BoxExtras.cmd_RELOAD_ALL"),
+        "status": ("save_variables.variables.auto_read_rfid", "save_variables.variables.auto_init_detect",
+                   "save_variables.variables.slot_sync", "save_variables.variables.last_load_slot"),
+        "unproven": ("r_endstop_state", "read_rfid_timer"),
     },
     "box_humidity": {
         "status": ("aht20_f heater_box1.humidity", "aht20_f heater_box1.temperature",

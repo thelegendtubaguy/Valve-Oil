@@ -1561,17 +1561,25 @@ class BoxRfid:
             reads.pop(slot, None)
         self._save_tagless_reads(reads)
 
+    def start_up_left_out(self):
+        """The followed slots the start-up read leaves out: their last reads found no tag, and their filament hasn't
+        left the inlet since."""
+        return [slot for slot, count in sorted(self._tagless_reads().items())
+                if count >= LEFT_OUT_AFTER and self._followed(slot) and self._inlet(slot) == 0]
+
+    def start_up_read_skipped(self):
+        """True while a Valve Oil install runs, which leaves the start-up read out until the next Klipper start."""
+        return self._install_running()
+
     def _leave_out_untagged(self, gcmd):
         """Before QIDI's start-up read: hide the slot read of each followed slot whose last reads found no tag and
         that still has its filament, and say which. Returns what _restore_slot_reads puts back."""
         if not self._variables().get("auto_init_detect"):
             return []
         left_out = []
-        for slot, count in sorted(self._tagless_reads().items()):
-            if count < LEFT_OUT_AFTER or not self._followed(slot):
-                continue
+        for slot in self.start_up_left_out():
             stepper = self.printer.lookup_object("box_stepper slot%d" % (slot,), None)
-            if stepper is None or self._inlet(slot) != 0 or not hasattr(stepper, SLOT_READ):
+            if stepper is None or not hasattr(stepper, SLOT_READ):
                 continue
             own = vars(stepper).get(SLOT_READ) if hasattr(stepper, "__dict__") else None
 
@@ -2029,13 +2037,21 @@ class BoxRfid:
                                      blocker or "its answer is gone")
                         return self.reactor.NEVER
                     logging.info("vo_box_rfid: reading slot %s again for the tag just written", slot_label(slot))
-                    getattr(self.printer.lookup_object("box_stepper slot%d" % (slot,)), SLOT_READ)("")
+                    self._slot_read(slot)
             except Exception:
                 logging.exception("vo_box_rfid: slot %s's read for its written tag failed", slot_label(slot))
             return self.reactor.NEVER
         # vo-actor: once after a read that wrote a slot's blank tag without reading it back; refuses as
         # _read_now_blocker says, and takes the G-code lock.
         self.reactor.register_timer(reread, self.reactor.monotonic() + REREAD_DELAY)
+
+    def _slot_read(self, slot):
+        """Read SLOT's tag as a read from the slot does: vo_box_motion's, or QIDI's own without it."""
+        inserts = getattr(self.printer.lookup_object("vo_box_motion", None), "inserts", None)
+        if inserts is not None:
+            inserts.read_tag(slot)
+        else:
+            getattr(self.printer.lookup_object("box_stepper slot%d" % (slot,)), SLOT_READ)("")
 
     def _print_state(self):
         stats = self.printer.lookup_object("print_stats", None)
@@ -2095,7 +2111,7 @@ class BoxRfid:
             label, area.name, ", in a read of the slot QIDI starts now" if blocker is None else
             ", in the slot's next read (not now: %s)" % (blocker,)))
         if blocker is None:
-            getattr(self.printer.lookup_object("box_stepper slot%d" % (slot,)), SLOT_READ)("")
+            self._slot_read(slot)
     def cmd_VO_BOX_RFID_SCAN(self, gcmd):
         slot = gcmd.get_int("SLOT", minval=0, maxval=15)
         label = slot_label(slot)

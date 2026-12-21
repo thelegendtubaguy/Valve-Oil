@@ -5,16 +5,12 @@ buffer still asking mean the filament can't move, a tangled spool with filament 
 the inlet clear."""
 from __future__ import annotations
 
-from unittest import mock
-
 from installer.tests.gcode_flow import box_hardware, checks
 from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter
 from installer.tests.gcode_flow.qidi import BoxSetup
 
 PRINTERS = (*FIRMWARE, "q2")
 ONE_SLOT = dict(boxes=1, enable_box=1, tools={0: "slot0", 1: "slot1"}, loaded_slot="slot0", current_tool=0)
-VALVE_OIL_BOX = "02.03.01.21-valve-oil.5"
-QIDI_BOX = "02.03.01.21"
 WRAP = "QDE_004_013"
 PRINT = "\n".join(("G1 X140 Y150 F12000", "G1 X150 E0.5 F3000", "TEST_BUFFER ASK=1", "G4 P2000", "TEST_BUFFER ASK=0",
                    "G4 P1000", "G1 X160 E0.5 F3000"))
@@ -23,20 +19,14 @@ STUCK = "\n".join(("G1 X140 Y150 F12000", "G1 X150 E0.5 F3000", "TEST_BUFFER ASK
                    "G1 X160 E0.5 F3000"))
 
 
-def printer_with_box(test, printer_id, version=VALVE_OIL_BOX):
+def printer_with_box(printer_id, version=box_hardware.VALVE_OIL_FIRMWARE):
     """A printer with one Box running `version`, slot0 loaded to the toolhead for tool 0."""
-    patch = mock.patch.object(box_hardware.BoxMcu, "get_status", create=True,
-                              new=lambda self, eventtime=None: {"mcu_version": version})
-    patch.start()
-    test.addCleanup(patch.stop)
-    printer = FlowPrinter(printer_id, box=BoxSetup(**ONE_SLOT))
+    printer = FlowPrinter(printer_id, box=BoxSetup(**ONE_SLOT, box_firmware=version))
     printer.set_filament_detected(True)
     box = printer.vendor.hardware
 
     def buffer(gcmd):
-        # The buffer switch reads 0 while it asks for filament (QIDI's box_autofeed limit_a_event).
-        asks = gcmd.get_int("ASK")
-        printer.lookup_object("buttons").press(box.buffer_pin, 0 if asks else 1, printer.reactor.monotonic())
+        box.set_buffer(asking=bool(gcmd.get_int("ASK")))
 
     printer.gcode.register_command("TEST_BUFFER", buffer)
     return printer, box
@@ -60,7 +50,7 @@ class BoxFeedTests(checks.FlowTestCase):
     def test_a_print_feeds_the_loaded_slot_while_the_buffer_asks_and_stops_at_the_end(self):
         for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):
-                printer, box = printer_with_box(self, printer_id)
+                printer, box = printer_with_box(printer_id)
                 box.mcus[0].sent.clear()
                 printer.start_print(PRINT)
                 self.assertEqual(printer.status("print_stats")["state"], "complete")
@@ -80,7 +70,7 @@ class BoxFeedTests(checks.FlowTestCase):
     def test_pause_stops_the_feed_and_resume_arms_it_again(self):
         for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):
-                printer, box = printer_with_box(self, printer_id)
+                printer, box = printer_with_box(printer_id)
                 printer.start_print(PRINT.replace("G4 P1000", "G4 P1000\nPAUSE"))
                 self.assertEqual(printer.status("print_stats")["state"], "paused")
                 self.assertEqual(box.commands()[-1].name, "mcb_auto_abort")
@@ -95,7 +85,7 @@ class BoxFeedTests(checks.FlowTestCase):
     def test_cancel_stops_the_feed(self):
         for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):
-                printer, box = printer_with_box(self, printer_id)
+                printer, box = printer_with_box(printer_id)
                 # Cancelled from the file while the buffer still asks, with the feed running.
                 printer.start_print(PRINT.replace("TEST_BUFFER ASK=0", "CANCEL_PRINT"))
                 self.assertEqual(printer.status("print_stats")["state"], "cancelled")
@@ -107,7 +97,7 @@ class BoxFeedTests(checks.FlowTestCase):
     def test_a_tangled_spool_stops_the_feed_and_pauses_naming_the_slot(self):
         for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):
-                printer, box = printer_with_box(self, printer_id)
+                printer, box = printer_with_box(printer_id)
                 printer.start_print(STUCK)
                 self.assertEqual(printer.status("print_stats")["state"], "paused")
                 self.assertIn("!! Code:%s; Message:Detected wrapping filament,please check the filament." % (WRAP,),
@@ -128,7 +118,7 @@ class BoxFeedTests(checks.FlowTestCase):
     def test_the_spools_tail_stops_the_feed_and_leaves_the_runout_to_the_toolhead_sensor(self):
         for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):
-                printer, box = printer_with_box(self, printer_id)
+                printer, box = printer_with_box(printer_id)
                 printer.vendor.inlets.discard("slot0")
                 printer.vendor.steppers["slot0"].r_endstop_state = 1
                 printer.start_print(STUCK)
@@ -141,7 +131,7 @@ class BoxFeedTests(checks.FlowTestCase):
     def test_a_box_without_the_valve_oil_box_firmware_is_left_out_of_the_feed(self):
         for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):
-                printer, box = printer_with_box(self, printer_id, QIDI_BOX)
+                printer, box = printer_with_box(printer_id, box_hardware.QIDI_FIRMWARE)
                 printer.start_print(PRINT)
                 self.assertEqual(printer.status("print_stats")["state"], "complete")
                 self.assertEqual(sent(box, "mcb_auto_start"), [])

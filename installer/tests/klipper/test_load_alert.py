@@ -144,7 +144,7 @@ class Printer:
             alert.LOAD_RETRY: self.load_retry,
         }
         if controller:
-            self.objects["multi_color_controller"] = Status({"task": self.task})
+            self.objects["vo_box_motion"] = Status({"task": self.task})
         self.gcode.register_command("PAUSE", self.vendor_pause)
         # Klipper's M601 is its own PAUSE; a macro calling PAUSE is the same here.
         self.gcode.register_command("M601", lambda gcmd: self.gcode.command("PAUSE"))

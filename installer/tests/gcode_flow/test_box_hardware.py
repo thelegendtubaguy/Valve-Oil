@@ -28,7 +28,7 @@ def build(printer_id, **overrides):
     setup = dict(boxes=1, enable_box=1, tools={0: "slot0"}, loaded_slot="slot16", current_tool=-1,
                  inlets=frozenset())
     setup.update(overrides)
-    printer = FlowPrinter(printer_id, box=BoxSetup(**setup))
+    printer = FlowPrinter(printer_id, box=BoxSetup(**setup), filament_detected=False)
     printer.idle()
     return printer
 
@@ -88,6 +88,16 @@ class SlotToolhead:
     def dwell(self, delay):
         self.next_cmd_time += max(0., delay)
 
+    def move(self, distance, speed=SPEED):
+        """A plain move of the slot motor, DISTANCE mm, waited for."""
+        start = self.get_last_move_time()
+        axis_r, accel_t, cruise_t, cruise_v = self.calc_move_time(distance, speed, ACCEL)
+        self.trapq_append(self.trapq, start, accel_t, cruise_t, accel_t, self.position, 0., 0., axis_r, 0., 0., 0.,
+                          cruise_v, ACCEL)
+        self.next_cmd_time = end = start + 2. * accel_t + cruise_t
+        self.position += distance
+        self.printer.reactor.advance(end + .1)
+
     def drip_move(self, newpos, speed, drip_completion):
         start = self.get_last_move_time()
         distance = newpos[0] - self.position
@@ -117,7 +127,8 @@ class Homer:
         self.result = self.error = None
         printer.gcode.register_command("TEST_HOME", self.cmd_TEST_HOME)
 
-    def home(self, toolhead, endstop, distance, triggered=True):
+    def home(self, toolhead, endstop, distance, triggered=False):
+        # Every Box sensor reads 0 with filament: toward filament ends untriggered, back until clear triggered.
         self.toolhead, self.endstop, self.distance, self.triggered = toolhead, endstop, distance, triggered
         self.result = self.error = None
         self.printer.command("TEST_HOME")
@@ -161,7 +172,7 @@ class HomingTests(checks.FlowTestCase):
         trigger = box.hub.homes[-1][2]
         self.assertAlmostEqual(trigger - start, reach_time(path.hub - 100., SPEED, ACCEL), delta=.05)
         self.assertLess(reactor.monotonic() - trigger, .05)
-        self.assertEqual(box.hub.query_endstop(reactor.monotonic()), 1)
+        self.assertEqual(box.hub.query_endstop(reactor.monotonic()), 0)
         self.assertEqual(printer.vendor.hub_slot, "slot0")
         last = stepper.moves[-1]
         self.assertIs(last.trapq, toolhead.trapq)
@@ -176,12 +187,12 @@ class HomingTests(checks.FlowTestCase):
         self.assertTrue(printer.status("filament_switch_sensor filament_switch_sensor")["filament_detected"])
 
         # Back until the hub clears, and on back until the inlet clears.
-        self.assertAlmostEqual(homer.home(toolhead, box.hub, -1500., triggered=False), -path.hub_to_toolhead,
+        self.assertAlmostEqual(homer.home(toolhead, box.hub, -1500., triggered=True), -path.hub_to_toolhead,
                                delta=box_hardware.STEP_DIST)
         self.assertIsNone(printer.vendor.hub_slot)
         self.assertFalse(printer.status("filament_switch_sensor filament_switch_sensor")["filament_detected"])
         inlet = printer.vendor.steppers["slot0"].r_endstop
-        self.assertAlmostEqual(homer.home(toolhead, inlet, -1000., triggered=False), -path.hub,
+        self.assertAlmostEqual(homer.home(toolhead, inlet, -1000., triggered=True), -path.hub,
                                delta=box_hardware.STEP_DIST)
         self.assertNotIn("slot0", printer.vendor.inlets)
 
@@ -220,7 +231,7 @@ class FilamentTests(checks.FlowTestCase):
         box = printer.vendor.hardware
         box.insert("slot2")
         self.assertIn("slot2", printer.vendor.inlets)
-        self.assertEqual(box.inlets["slot2"].query_endstop(0.), 1)
+        self.assertEqual(box.inlets["slot2"].query_endstop(0.), 0)
         self.assertIn("slot2", printer.variables())
         box.remove("slot2")
         self.assertNotIn("slot2", printer.vendor.inlets)
@@ -273,6 +284,51 @@ class FilamentTests(checks.FlowTestCase):
         self.assertEqual(box.filaments["slot0"].tip, path.toolhead)
         self.assertTrue(box.detects("toolhead"))
 
+    def test_filament_the_extruder_pulls_out_of_its_gears_reads_where_its_tip_is(self):
+        # Two tips in the gears cross the same points at the same moment; neither may keep a reading from before.
+        printer = build("plus5")
+        box = printer.vendor.hardware
+        path = box.path("slot0")
+        printer.lookup_object("heaters").lookup_heater("extruder").set_smoothed_temp(220.)
+        box.place("slot0", "nozzle")
+        box.place("slot1", "nozzle")
+        printer.command("M83\nG1 E-120 F600\nM400")
+        printer.reactor.advance(printer.reactor.monotonic() + 1.)
+        for slot in ("slot0", "slot1"):
+            filament = box.filaments[slot]
+            # Just out of the gears, which no longer see it, and still at the toolhead sensor.
+            self.assertEqual(filament.tip, path.gears)
+            self.assertEqual(filament.sensed, {"inlet": True, "hub": True, "toolhead": True, "gears": False})
+        # Out of the gears, the slot motor pulls it on back past the toolhead sensor and the hub. Still synced to the
+        # extruder, the motor moves on the motion queue a Valve Oil move hands it.
+        box.place("slot1", None)
+        printer.vendor.steppers["slot0"].extruder_stepper.sync_to_extruder("extruder")
+        toolhead = SlotToolhead(printer, "slot0")
+        Homer(printer, printer.lookup_object("homing").module).home(toolhead, box.hub, -1500., triggered=True)
+        self.assertAlmostEqual(box.filaments["slot0"].tip, path.hub, delta=box_hardware.STEP_DIST)
+        self.assertFalse(box.filaments["slot0"].sensed["toolhead"])
+
+    def test_filament_whose_spool_ran_out_leaves_the_slot_motor_and_is_purged(self):
+        printer = build("max4", tools={0: "slot0", 1: "slot1"}, loaded_slot="slot0", inlets=frozenset({"slot0", "slot1"}),
+                        current_tool=0)
+        box, vendor = printer.vendor.hardware, printer.vendor
+        path = box.path("slot0")
+        printer.set_filament_detected(True)
+        vendor.inlets.discard("slot0")
+        # Its tail is past the inlet, so its slot motor no longer moves it.
+        toolhead = SlotToolhead(printer, "slot0")
+        toolhead.move(-200.)
+        self.assertEqual(box.filaments["slot0"].tip, path.nozzle)
+        self.assertNotIn("slot0", vendor.inlets)
+        # Its tail passes the hub and the toolhead sensor, and the piece left is purged.
+        vendor.hub_slot = None
+        printer.set_filament_detected(False)
+        self.assertNotIn("slot0", box.filaments)
+        # The next slot loads into an empty toolhead.
+        vendor.hub_slot = "slot1"
+        printer.set_filament_detected(True)
+        self.assertEqual(list(box.filaments), ["slot1"])
+
     def test_a_slot_stops_short_of_another_slots_filament_at_the_hub(self):
         printer = build("q2")
         box = printer.vendor.hardware
@@ -284,9 +340,79 @@ class FilamentTests(checks.FlowTestCase):
         # The hub already reads filament, so a home to it ends at once.
         self.assertAlmostEqual(homer.home(toolhead, box.hub, 300.), 0., delta=box_hardware.STEP_DIST)
         # A push the inlet sensor can't end runs its length, and the filament stops short of the hub.
-        homer.home(toolhead, box.inlets["slot1"], 300., triggered=False)
+        homer.home(toolhead, box.inlets["slot1"], 300., triggered=True)
         self.assertEqual(homer.error, "No trigger on r_endstop after full movement")
         self.assertAlmostEqual(box.filaments["slot1"].tip, path.hub - box_hardware.MERGE_GAP)
+        self.assertEqual(printer.vendor.hub_slot, "slot0")
+
+
+class SetupTests(checks.FlowTestCase):
+    def test_box_setup_places_the_filament(self):
+        for printer_id in PRINTERS:
+            for detected in (True, False):
+                with self.subTest(printer=printer_id, toolhead=detected):
+                    printer = FlowPrinter(printer_id, box=BoxSetup(
+                        boxes=1, enable_box=1, tools={0: "slot0", 1: "slot1", 2: "slot2"}, loaded_slot="slot0",
+                        current_tool=0, inlet_ends={"slot2": None}), variables={"slot1": 1},
+                        filament_detected=detected)
+                    box = printer.vendor.hardware
+                    path = box.default_path
+                    # The loaded slot at the nozzle with the toolhead sensor seeing it, else at the hub.
+                    self.assertEqual(box.filaments["slot0"].tip, path.nozzle if detected else path.hub)
+                    self.assertEqual(printer.vendor.hub_slot, "slot0")
+                    self.assertEqual(box.detects("toolhead"), detected)
+                    # Saved 1: parked behind the hub; otherwise just past the inlet sensor.
+                    self.assertEqual(box.filaments["slot1"].tip, path.hub - box_hardware.PARK_LENGTH)
+                    self.assertEqual(box.filaments["slot2"].tip, box_hardware.INSERT_TIP)
+                    self.assertEqual(box.filaments["slot2"].held, 0.)
+                    self.assertNotIn("slot3", box.filaments)
+                    self.assertEqual(set(printer.vendor.inlets), {"slot0", "slot1", "slot2"})
+                    self.assertEqual([box.inlets[slot].query_endstop(0.) for slot in ("slot0", "slot3")], [0, 1])
+
+    def test_qidis_changes_move_the_filament(self):
+        printer = FlowPrinter("plus5", box=BoxSetup(boxes=1, enable_box=1, tools={0: "slot0", 1: "slot1"},
+                                                    loaded_slot="slot0", current_tool=0))
+        box, vendor = printer.vendor.hardware, printer.vendor
+        path = box.default_path
+        # An unload: the toolhead sensor clears with the filament pulled back behind it, then it parks.
+        printer.set_filament_detected(False)
+        self.assertEqual(box.filaments["slot0"].tip, path.toolhead - box_hardware.CLEAR)
+        vendor.hub_slot = None
+        self.assertEqual(box.filaments["slot0"].tip, path.hub - box_hardware.PARK_LENGTH)
+        self.assertEqual(box.hub.query_endstop(0.), 1)
+        # A load: the slot to the hub and on to the nozzle.
+        vendor.hub_slot = "slot1"
+        printer.set_filament_detected(True)
+        self.assertEqual(box.filaments["slot1"].tip, path.nozzle)
+        # The spool runs out: its tail passes the inlet and the hub with the tip staying, then the toolhead sensor,
+        # and what is left is purged.
+        vendor.inlets.discard("slot1")
+        self.assertNotIn("slot1", vendor.inlets)
+        self.assertEqual(vendor.hub_slot, "slot1")
+        vendor.hub_slot = None
+        self.assertEqual(box.filaments["slot1"].tip, path.nozzle)
+        self.assertTrue(box.detects("toolhead"))
+        printer.set_filament_detected(False)
+        self.assertNotIn("slot1", box.filaments)
+        self.assertFalse(box.detects("hub") or box.detects("toolhead"))
+        # Taken out of an inlet short of the hub, filament is gone.
+        vendor.inlets.discard("slot0")
+        self.assertNotIn("slot0", box.filaments)
+        vendor.inlets.add("slot0")
+        self.assertEqual(box.filaments["slot0"].tip, box_hardware.INSERT_TIP)
+
+    def test_a_cut_ends_the_filament_at_the_cutter(self):
+        printer = FlowPrinter("max4", box=BoxSetup(boxes=1, enable_box=1, tools={0: "slot0"}, loaded_slot="slot0",
+                                                   current_tool=0))
+        box = printer.vendor.hardware
+        printer.toolhead.extruder.heater.set_temp(240.)
+        printer.reactor.advance(printer.reactor.monotonic() + 60.)
+        printer.vendor.steppers["slot0"].extruder_stepper.sync_to_extruder("extruder")
+        printer.command("CUT_FILAMENT_1\nM400")
+        # Cut at the cutter, then the strike's own 4 mm pull back.
+        self.assertAlmostEqual(box.filaments["slot0"].tip, box.default_path.cutter - 4., places=6)
+        printer.command("M83\nG1 E-50 F600\nM400")
+        self.assertFalse(printer.status("filament_switch_sensor filament_switch_sensor")["filament_detected"])
         self.assertEqual(printer.vendor.hub_slot, "slot0")
 
 
@@ -312,11 +438,15 @@ class FeedTests(checks.FlowTestCase):
         start = mcu.lookup_command("mcb_auto_start oid=%c v=%u a=%u lmax=%u dir=%i enable=%i invert=%i")
         abort = mcu.lookup_command("mcb_auto_abort oid=%c")
 
-        # The buffer switch is a button on the last Box, which QIDI's box_autofeed relays.
+        # The buffer switch is a button on the last Box, which reads 0 while it asks, and Valve Oil's feed reads it.
         self.assertEqual(box.buffer_pin, "mcu_box2:PB0")
-        box.set_buffer(True)
-        self.assertEqual(autofeed.limit_a_state, 1)
+        box.set_buffer(asking=True)
+        self.assertEqual(autofeed.limit_a_state, box_hardware.BUFFER_ASKS)
+        self.assertEqual(printer.lookup_object("vo_box_motion").feed.wants, 1)
 
+        # Valve Oil's feed stopped every Box at Klipper start; only this test's commands count from here.
+        for box_mcu in box.mcus:
+            box_mcu.sent.clear()
         config.send([oid, stepper.get_oid()])
         limit.send([oid, 1])
         start.send([oid, 9412, 9412, 4235, 1, 1, 1])

@@ -134,9 +134,11 @@ class BoxSetup:
     load_failure: str | None = None
     load_recovers_at: str | None = None
     auto_reload_detect: int = 0
-    # How far back each slot's filament moves on its own motor before its tip passes the inlet sensor, in mm; a slot
-    # not listed never clears.
+    # How far back each slot's filament moves on its own motor before its tip passes the inlet sensor, in mm: 20 for a
+    # slot not listed, and never with None.
     inlet_ends: dict = field(default_factory=dict)
+    # The firmware version each Box MCU reports.
+    box_firmware: str = box_hardware.VALVE_OIL_FIRMWARE
 
     def write_config(self, config_root: Path):
         # The touchscreen app writes "# No Box Config" with no Box, and otherwise a [box_config box<i>] per Box,
@@ -306,6 +308,12 @@ class BoxExtras:
     def b_endstop_state(self):
         # The hub sensor: 0 with filament, 1 clear (harness, 2026-10-30).
         return 1 if self.vendor.hub_slot is None else 0
+
+    @b_endstop_state.setter
+    def b_endstop_state(self, state):
+        # QIDI's b_button_callback keeps the sensor's state here, and so does Valve Oil's hub cut. The stand-in reads
+        # it from the filament at the hub instead, which the same sensor reports.
+        pass
 
     def get_status(self, eventtime=None):
         variables = self.vendor.variables()
@@ -579,6 +587,16 @@ class BoxStepper:
         self.homes: list[float] = []
 
     @property
+    def b_endstop(self):
+        """The hub endstop every slot shares (box_hardware.Endstop, also QIDI's BoxEndstop); box_stepper.so's name."""
+        return self.vendor.hardware.hub
+
+    @property
+    def e_endstop(self):
+        """The toolhead feed sensor's endstop every slot shares; box_stepper.so's name."""
+        return self.vendor.hardware.toolhead
+
+    @property
     def r_endstop_state(self):
         """The inlet sensor as QIDI keeps it: 0 with filament at the inlet, 1 clear (harness,
         openspec/observations/qidi-box/state-and-commands.md)."""
@@ -739,6 +757,7 @@ class BoxStepper:
             return False
         vendor.slot_loads.append((self.slot, vendor.box_extras.can_load_slot))
         self.do_home()
+        vendor.hardware.park(self.slot)
         vendor.save_direct(self.slot, 1)
         vendor.save_direct("last_load_slot", EMPTY_SLOT)
         self.disable_stepper()
@@ -987,14 +1006,29 @@ class _ExtruderStepper:
 
 class _CardReader:
     """box_rfid.so's BoxRFID for two slots: start_rfid_read(stepper) takes the slot's box_stepper and polls the
-    reader while the slot turns (harness, openspec/observations/qidi-box/material-metadata.md). Here the read is
-    recorded and finds no tag."""
+    reader while the slot turns (harness, openspec/observations/qidi-box/material-metadata.md). It sets read_rfid_timer
+    and had_get_value False, and polls every 0.3 s for up to 30 s, then clears read_rfid_timer. Here the read is
+    recorded and finds no tag, so it runs the whole 30 s."""
+
+    READ_TIME = 30.
 
     def __init__(self, vendor):
         self.vendor = vendor
+        self.read_rfid_timer = None
+        self.had_get_value = False
 
     def start_rfid_read(self, stepper):
         self.vendor.rfid_reads.append(stepper.slot)
+        reactor = self.vendor.printer.get_reactor()
+        if self.read_rfid_timer is not None:
+            reactor.unregister_timer(self.read_rfid_timer)
+        self.had_get_value = False
+        self.read_rfid_timer = reactor.register_timer(self._read_ran_out, reactor.monotonic() + self.READ_TIME)
+
+    def _read_ran_out(self, eventtime):
+        self.vendor.printer.get_reactor().unregister_timer(self.read_rfid_timer)
+        self.read_rfid_timer = None
+        return self.vendor.printer.get_reactor().NEVER
 
 
 class BoxAdapterV1:
@@ -1614,9 +1648,13 @@ class Vendor:
         self.autofeed = None
         # QIDI's drying timer for each Box that dries, by Box number.
         self.drying: dict[int, hardware.Timer] = {}
-        self._hub_slot = None
-        self.hub_slot = self.setup.hub_slot()
-        self.inlets = self.setup.inlet_slots()
+        # The Box hardware these modules drive: slot motors, endstops, Box MCUs, the buffer switch, the load cell, and
+        # where the filament is, which inlets, hub_slot, and the toolhead sensor read and move.
+        self.hardware = box_hardware.BoxHardware(printer, self)
+        # The hub of a slot on no configured Box, and whether the hub button last read filament.
+        self._hub_slot = self.setup.hub_slot()
+        self._hub_pressed = self._hub_slot is not None
+        self.inlets = box_hardware.Inlets(self.hardware, self.setup.inlet_slots())
         self.caught = self.setup.caught
         self.unload_error = self.setup.unload_error
         self.load_failure = self.setup.load_failure
@@ -1630,23 +1668,35 @@ class Vendor:
         self.box_extras_0702 = builds.get("extras/box_extras.so") == BOX_EXTRAS_0702
         self.box_extras_q2 = builds.get("extras/box_extras.so") == BOX_EXTRAS_Q2
         self.box485_0702 = builds.get("extras/box485_multicolor.so") == BOX485_0702
-        # The Box hardware these modules drive: slot motors, endstops, Box MCUs, the buffer switch, the load cell.
-        self.hardware = box_hardware.BoxHardware(printer, self)
 
     @property
     def hub_slot(self):
-        """The slot whose filament is at the hub, or None."""
+        """The slot whose filament is at the hub, or None (box_hardware's model)."""
+        at_hub = self.hardware.occupant("hub")
+        if at_hub is not None or self._hub_slot in self.hardware.steppers:
+            return at_hub
         return self._hub_slot
 
     @hub_slot.setter
     def hub_slot(self, slot):
-        """Filament reaching or leaving the hub presses its button, whose callback Klipper runs from the reactor."""
-        changed = (self._hub_slot is None) != (slot is None)
-        self._hub_slot = slot
-        if changed and self.box_extras is not None:
+        """Filament put at the hub, or taken from it, presses its button."""
+        if slot is None or slot in self.hardware.steppers:
+            self.hardware.want_hub(slot)
+            self._hub_slot = None
+        else:
+            self._hub_slot = slot
+        self.press_hub()
+
+    def press_hub(self):
+        """The hub button reads what the hub sensor sees, its callback run by Klipper from the reactor."""
+        detected = self.hub_slot is not None
+        if detected == self._hub_pressed:
+            return
+        self._hub_pressed = detected
+        if self.box_extras is not None:
             buttons = self.printer.lookup_object("buttons")
             self.printer.get_reactor().register_callback(
-                lambda eventtime: buttons.press(HUB_PIN, int(slot is None), eventtime))
+                lambda eventtime: buttons.press(HUB_PIN, int(not detected), eventtime))
 
     def variables(self):
         save_variables = self.printer.lookup_object("save_variables", None)
@@ -1721,12 +1771,9 @@ class Vendor:
             self.inlets.discard(slot)
             self._press(slot, 1)
 
-    def _clock_moved(self, now, step_to):
-        # A slot moved back far enough on Valve Oil's queue clears its inlet sensor.
-        for slot, length in self.setup.inlet_ends.items():
-            if slot in self.inlets and slot in self.steppers \
-                    and -self.steppers[slot].stepper.travel(step_to) >= length:
-                self.pull(slot)
+    def press_inlet(self, slot, detected):
+        """The inlet sensor's button reads what the model's filament reached or left."""
+        self._press(slot, 0 if detected else 1)
 
     def report(self, code):
         self.codes.append(code)
@@ -1782,10 +1829,9 @@ class Vendor:
             if self.box_extras_q2:
                 gcode.register_command("BUFFER_MONITORING", self.cmd_BUFFER_MONITORING)
                 gcode.register_command("INIT_SYNC_BUFFER_STATE", self.cmd_INIT_SYNC_BUFFER_STATE)
-            printer.get_reactor().listeners.append(self._clock_moved)
         elif module == "box_config":
             index = int(section.split()[-1][3:])
-            mcu = self.hardware.add_box(index)
+            mcu = self.hardware.add_box(index, self.setup.box_firmware)
             if "buttons" not in printer.objects:
                 printer.objects["buttons"] = hardware.Buttons(config)
             buttons = printer.lookup_object("buttons")

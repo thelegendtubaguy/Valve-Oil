@@ -162,6 +162,18 @@ def qidi_module_builds(firmware: str) -> dict:
     raise KeyError(f"installer/package.yaml pins no QIDI modules for {firmware}")
 
 
+def stock_printer(printer_id: str) -> Path:
+    """A new copy of the printer's newest stock printer_data, as QIDI ships it and an uninstall leaves it."""
+    from installer.runtime.manifest import load_manifest
+
+    homing = (homing_smart5_fixture_bytes() if printer_id == "smart5"
+              # The Q2 ships the Max 4 01.01.06.04 homing.py.
+              else homing_fixture_bytes("01.01.06.04") if printer_id == "q2"
+              else homing_sync_reset_fixture_bytes())
+    return stock_printer_data(load_manifest(REPO_ROOT / "installer/package.yaml"),
+                              {**FIRMWARE, "q2": Q2_FIRMWARE}[printer_id], homing=homing)
+
+
 @lru_cache(maxsize=None)
 def installed_printer_data(printer_id: str) -> Path:
     """printer_data after a real Valve Oil install into the printer's newest stock printer_data."""
@@ -171,12 +183,7 @@ def installed_printer_data(printer_id: str) -> Path:
     from installer.runtime.runner import run_install
 
     manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
-    firmware = {**FIRMWARE, "q2": Q2_FIRMWARE}[printer_id]
-    homing = (homing_smart5_fixture_bytes() if printer_id == "smart5"
-              # The Q2 ships the Max 4 01.01.06.04 homing.py.
-              else homing_fixture_bytes("01.01.06.04") if printer_id == "q2"
-              else homing_sync_reset_fixture_bytes())
-    root = stock_printer_data(manifest, firmware, homing=homing)
+    root = stock_printer(printer_id)
     paths = resolve_runtime_paths(bundle_root=REPO_ROOT, environ=build_env(
         root, moonraker_url="http://moonraker.invalid/printer/objects/query?print_stats"))
     run_install(paths, manifest, PlainReporter(io.StringIO()),
@@ -658,6 +665,13 @@ class FlowPrinter:
         self.reactor.advance(self.reactor.monotonic())
 
     def set_filament_detected(self, detected: bool):
+        """Filament put at the toolhead sensor or taken from it (box_hardware's model moves it there), and the
+        sensor's callback."""
+        self.vendor.hardware.want_toolhead(detected)
+        return self.report_filament_detected(detected)
+
+    def report_filament_detected(self, detected: bool):
+        """The toolhead sensor's callback, for filament that reached or left it."""
         sensor = self.lookup_object("filament_switch_sensor filament_switch_sensor")
         handler = self.lookup_object("buttons").handlers["filament_switch_sensor filament_switch_sensor"]
         hardware.handling(handler, self.reactor.monotonic(), detected)

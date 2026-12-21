@@ -383,6 +383,9 @@ UNLOAD_BED_DROP = 10.
 BED_DROP_SPEED = 8.
 # QIDI's chute wipes in its Box flows, run with the part fan at full speed.
 CHUTE_WIPES = ("DROP_TRASH", "WIPE_NOZZLE_DROP")
+# QIDI's flow commands vo_box_motion runs itself once it takes them.
+VO_BOX_MOTION_FLOWS = ("LOAD_FILAMENT_CONTROL", "UNLOAD_FILAMENT_CONTROL",
+                       "EJECT_FILAMENT_CONTROL")
 # The wipe that starts with a move to the chute when the toolhead isn't
 # there, how far from _km_globals' park position still counts as there, mm,
 # and the move.
@@ -871,6 +874,10 @@ class BoxFlowRecovery:
                 ("EJECT_FILAMENT_CONTROL", self.cmd_EJECT_FILAMENT_CONTROL),
                 ("T_MANAGER", self.cmd_T_MANAGER),
                 ("G28", self.cmd_G28)):
+            # vo_box_motion's own load, unload, and eject call the rules
+            # here themselves.
+            if name in VO_BOX_MOTION_FLOWS and self._taken(name):
+                continue
             self._wrap_command(name, handler)
         for name in CHUTE_WIPES:
             self._wrap_command(name, self._chute_wipe(name))
@@ -881,6 +888,12 @@ class BoxFlowRecovery:
         self.gcode.register_command("_VO_CHUTE_FAN_COOLDOWN_END",
                                     self.cmd_CHUTE_FAN_COOLDOWN_END)
         logging.info("vo_box_flow_recovery: active")
+
+    def _taken(self, name):
+        """Whether vo_box_motion runs QIDI's command NAME."""
+        motion = self.printer.lookup_object("vo_box_motion", None)
+        return name in (getattr(getattr(motion, "takeover", None), "qidi",
+                                None) or {})
 
     def _wrap_command(self, name, handler):
         original = self.gcode.register_command(name, None)
@@ -1021,7 +1034,12 @@ class BoxFlowRecovery:
     def _drop_bed_before_unload(self, flow_id):
         """Drops the bed before flow FLOW_ID when it cuts or unloads and no
         print is running or paused."""
-        steps = (getattr(self.manager, "FLOW_MAP", None) or {}).get(flow_id)
+        self.drop_bed_before(
+            (getattr(self.manager, "FLOW_MAP", None) or {}).get(flow_id))
+
+    def drop_bed_before(self, steps):
+        """Drops the bed before a flow of STEPS when it cuts or unloads and
+        no print is running or paused; vo_box_motion's flows call it too."""
         if not steps or not any(step in UNLOAD_STEPS for step in steps):
             return
         if self._print_state() in ("printing", "paused"):
@@ -1489,8 +1507,12 @@ class BoxFlowRecovery:
                 % (slot_label(slot), _mm(watch.pulled), _mm(watch.extra),
                    _mm(watch.pullback)))
         # A print's tool change says how to resume after the message.
-        if not self._tool_change:
-            if self._task() is not None:
+        engine = getattr(self.printer.lookup_object("vo_box_motion", None),
+                         "engine", None)
+        if not self._tool_change and not getattr(engine, "tool_change",
+                                                 False):
+            if self._task() is not None \
+                    or getattr(engine, "flow", None) is not None:
                 message += (", then FLOW_RETRY tries the unload again, or "
                             "FLOW_STOP ends it.")
             else:
@@ -2025,7 +2047,8 @@ class BoxFlowRecovery:
             self._locked.discard(current)
 
     def cmd_FLOW_STOP(self, gcmd):
-        if self._task() is None:
+        # vo_box_motion's FLOW_STOP says so itself.
+        if self._task() is None and not self._taken("FLOW_STOP"):
             gcmd.respond_info("No Box flow is running or paused, so there's "
                               "nothing to stop.")
         current = greenlet.getcurrent()
@@ -2083,6 +2106,46 @@ class BoxFlowRecovery:
                     "tool change can't load." % (tool,))
         return ("T%d not run: it uses %s, which is on no connected QIDI Box."
                 % (tool, slot_label(slot)))
+
+    # ------------------------------------------------- vo_box_motion's flows
+    @contextlib.contextmanager
+    def flow_scope(self):
+        """A vo_box_motion flow outside a print's tool change, as for QIDI's
+        flows: absolute moves, G28 homing only X and Y, and the part fan put
+        back after its wipes."""
+        self._absolute_positioning()
+        self._flows += 1
+        try:
+            with self._fan_scope():
+                yield
+        finally:
+            self._flows -= 1
+
+    @contextlib.contextmanager
+    def unload_watch(self, slot, box_stepper):
+        """vo_box_motion's unload of SLOT ("slotN") from the toolhead: yields
+        the G-code object its extruder pulls run through, which stops them
+        once filament is caught at the toolhead as QIDI's are stopped, and
+        logs the unload however it ends."""
+        watch = _UnloadWatch(
+            self.gcode, self._toolhead_filament, self._extruder_position,
+            lambda: self._slot_position(box_stepper),
+            lambda watch: self._toolhead_stuck(slot, watch))
+        before = (self._toolhead_filament(), self._hub_filament(),
+                  self._feeds())
+        outcome = "raised"
+        try:
+            yield watch
+            outcome = "finished"
+        except Exception as e:
+            outcome = "raised %s: %s" % (type(e).__name__, e)
+            raise
+        finally:
+            try:
+                self._log_unload(slot, before, watch, outcome)
+            except Exception:
+                logging.exception("vo_box_flow_recovery: logging the unload "
+                                  "failed")
 
     # ------------------------------------------------------------ chute wipes
     @contextlib.contextmanager

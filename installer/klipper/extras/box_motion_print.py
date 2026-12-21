@@ -5,85 +5,647 @@
 # it, and reaches everything through the BoxMotion object it is given:
 # - box.engine, the flow engine (FlowEngine): run() with TOOL_CHANGE_FLOW and
 #   this part's own step methods (methods=), fail(), set_tool_change(),
-#   save(), wait(), run_gcode(), printing(), and the slot constants;
-# - box.loads, the load, unload, and eject part (vo_box_motion_load);
-# - box.motion, the slot primitives;
+#   save(), run_gcode(), printing(), and the slot constants;
+# - box.motion.hardware, the Box slots;
 # - box.feed, the feed during a print (vo_box_motion_feed), or None;
-# - box.takeover, which takes QIDI's commands and cuts its triggers at
-#   klippy:ready.
+# - box.takeover, which takes QIDI's commands at klippy:ready.
 #
-# What it must provide:
-# - the tool change's steps, BOX_CUT, BOX_UNLOAD, and BOX_LOAD of flow 13,
-#   with no heat step or wipe, and the print paused on a failed one;
-# - on_hub(eventtime, state), for the cut of QIDI's hub callback (design D2):
-#   the runout watch while printing;
-# - reload_after_runout(slot), which vo_box_runout_continue calls, with the
-#   chute purge;
-# - the commands T_MANAGER, TOOL_CHANGE_START, TOOL_CHANGE_END,
-#   CLEAR_TOOLCHANGE_STATE, BOX_PRINT_START, TRY_RESUME_PRINT,
-#   AUTO_RELOAD_FUNC, and AUTO_RELOAD_FILAMENT.
+# The commands take QIDI's names (design D1), so slicer G-code, the T0-T15
+# macros, and Valve Oil's macros send what they always sent.
+#
+# A tool change (T_MANAGER T=<n>, which T0-T15 run) runs only while a print
+# is running or paused. Outside a print it moves nothing and says how to load
+# a slot. During a print, with Use QIDI Box on, it follows QIDI's tool change
+# (box_extras' filament_printing_manager_box1, installer/tests/gcode_flow/
+# qidi.py):
+# - Inside a change between two tools on one slot (TOOL_CHANGE_START), or
+#   to a tool on the slot the last tool used, it saves the tool and moves
+#   nothing, and the feed stays on the loaded slot.
+# - A tool on no connected Box, or on a Box left out until it has the Valve
+#   Oil Box firmware, or a change with no Box slot recorded as loaded, pauses
+#   the print with QDE_004_027. Sent by the operator, rather than the print
+#   file, it's refused before the tool is saved.
+# - The loaded slot's own tool with filament at the toolhead moves nothing.
+# - Anything else runs flow 13: BOX_CUT (the cut, only with filament at the
+#   toolhead, then the move to the chute), BOX_UNLOAD of the loaded slot, and
+#   BOX_LOAD of the new one, with no heat step or wipe. The unload and load
+#   are vo_box_motion_load's steps, run with no temperature, so the nozzle
+#   stays at the print's. A step that fails or raises pauses the print with
+#   the flow paused on that step, unless Klipper has shut down, and RESUME
+#   runs the change again from the sensors.
+# The toolhead sensor is off for the change, as QIDI's tool change turns it
+# off, so an unload's filament leaving it isn't a runout.
+#
+# The rest of a slot that ran out. When the loaded slot's inlet is clear and
+# the toolhead sensor still sees filament, its tail is in the tube and the
+# Box can't pull it back. With QIDI's auto_reload_detect on, a change to
+# another slot, and a resume or print start that loads one, first purges the
+# rest at the chute until the toolhead sensor clears, as QIDI's tool change
+# does, with the part fan at full and the waste dropped after each purge,
+# then loads. The purge stops at the slot's longest load path, plus a
+# margin, and the print pauses with QDE_004_017 if the sensor hasn't cleared
+# by then. QIDI purged up to 5 m. The slot's tools then move to the slot its
+# backup order or the runout setting picks (vo_box_runout_continue's
+# move_tools), for when the print next needs them.
+#
+# TOOL_CHANGE_START F=<from> T=<to> and TOOL_CHANGE_END wrap a print's
+# filament change. Between them vo_box_motion's tool_change is on, and Valve
+# Oil UI and the VO screen hide spare-slot ejects. For a change between two
+# tools on one slot, TOOL_CHANGE_START moves to the chute and every move is
+# dropped until TOOL_CHANGE_END, as QIDI's does. A change left without its
+# end is ended at the next print start or cancel.
+#
+# BOX_PRINT_START EXTRUDER=<tool> HOTENDTEMP=<temperature> is the Box part
+# of print start: with Use QIDI Box on, it moves to the chute, heats, and
+# loads the tool's slot as a tool change does, unloading another slot first,
+# and arms the feed. A failure pauses the print, which print start's load
+# retry then shows.
+#
+# TRY_RESUME_PRINT is the Box part of RESUME. It loads the running tool's
+# slot as a tool change does, heating first to the temperature the pause
+# saved, and calls RESUME_PRINT only once filament is at the toolhead.
+# vo_box_runout_continue continues a runout this way, by saving the slot for
+# the tool and running RESUME. With Use QIDI Box off, or no Box, it resumes
+# only with filament at the toolhead, as QIDI's does.
+#
+# QIDI's distance-based runout (AUTO_RELOAD_FUNC SLOT=<slot>) does nothing,
+# so the toolhead sensor takes the runout (openspec pause-cancel-and-resume).
+# AUTO_RELOAD_FILAMENT, from stock runout G-code, marks a Box runout for
+# vo_box_runout_continue. BUFFER_MONITORING and INIT_SYNC_BUFFER_STATE, which
+# QIDI's Q2 change G-code sends, do nothing, since the Box feed replaces the
+# Q2's buffer monitoring (design D6).
+#
+# vo_box_flow_recovery lets moves through a cancelled part during a filament
+# change and a tool change, and vo_box_humidity checks the slot a print
+# start or tool change takes. Both hooked QIDI's commands, so this part calls
+# them itself.
+
+import contextlib
+import logging
+
+TOOLHEAD_SENSOR = "filament_switch_sensor filament_switch_sensor"
+SENSOR_SCRIPT = "SET_FILAMENT_SENSOR SENSOR=filament_switch_sensor ENABLE=%d"
+PART_FAN = "fan_generic cooling_fan"
+# QIDI's codes: a tool with no Box slot, filament at the hub with no slot
+# recorded, and a purge that never cleared the toolhead sensor.
+CODE_NO_SLOT = "QDE_004_027"
+CODE_UNRECOGNIZED = "QDE_004_021"
+CODE_PURGE = "QDE_004_017"
+# One purge of a slot's rest at the chute: QIDI's flush_all_filament cycle,
+# with Valve Oil's own waste drop. And what QIDI pushes once the sensor
+# clears.
+PURGE_LENGTH = 100.
+PURGE_SCRIPT = ("SAVE_GCODE_STATE NAME=vo_runout_purge\nM83\n"
+                "G1 E%g F300\nG1 E-2 F1800\nM106 S255\nM400\nG4 P5000\n"
+                "_VO_CHUTE_DROP\nRESTORE_GCODE_STATE NAME=vo_runout_purge"
+                % (PURGE_LENGTH,))
+PURGE_END = ("SAVE_GCODE_STATE NAME=vo_runout_purge\nM83\nG1 E25 F300\nM400\n"
+             "RESTORE_GCODE_STATE NAME=vo_runout_purge")
+# How much more than a slot's longest load path a purge may push, mm: the
+# tube between the slot's inlet and the hub.
+PURGE_MARGIN = 500.
+# QIDI's resume heats to this without a temperature saved at the pause.
+RESUME_TEMPERATURE = 250.
+DESCS = {
+    "T_MANAGER": "Change a print's tool to the QIDI Box slot of T=<tool>",
+    "TOOL_CHANGE_START": "Start a print's filament change from tool F to T",
+    "TOOL_CHANGE_END": "End a print's filament change",
+    "CLEAR_TOOLCHANGE_STATE": "End a print's filament change",
+    "BOX_PRINT_START": "Load the QIDI Box slot of EXTRUDER=<tool> for print "
+                       "start",
+    "TRY_RESUME_PRINT": "Load the running tool's QIDI Box slot, then resume "
+                        "the print",
+    "AUTO_RELOAD_FUNC": "Does nothing; the toolhead sensor takes a Box "
+                        "runout",
+    "AUTO_RELOAD_FILAMENT": "Mark a Box runout for vo_box_runout_continue",
+    "BUFFER_MONITORING": "Does nothing; the Box feeds the print itself",
+    "INIT_SYNC_BUFFER_STATE": "Does nothing; the Box feeds the print itself",
+}
+
+
+class DropMoves:
+    """QIDI's ToolChange as the G-code move transform: every move is dropped
+    until remove()."""
+
+    def __init__(self, gcode_move):
+        self.gcode_move = gcode_move
+        self.next_transform = gcode_move.set_move_transform(self, force=True)
+
+    def move(self, newpos, speed):
+        pass
+
+    def get_position(self):
+        return self.next_transform.get_position()
+
+    def remove(self):
+        """Take this out of the transform chain, wherever another transform
+        has put itself since, then take Klipper's position as the G-code's."""
+        gcode_move = self.gcode_move
+        current = gcode_move.move_transform
+        if current is self:
+            gcode_move.set_move_transform(self.next_transform, force=True)
+        else:
+            while current is not None \
+                    and getattr(current, "next_transform", None) is not self:
+                current = getattr(current, "next_transform", None)
+            if current is not None:
+                current.next_transform = self.next_transform
+        gcode_move.reset_last_position()
 
 
 class PrintFlows:
     # QIDI's commands this part runs instead of QIDI's (design D1), taken at
-    # klippy:ready. List one only once its handler works; until then QIDI's
-    # runs.
-    COMMANDS = ()
+    # klippy:ready.
+    COMMANDS = tuple(DESCS)
     # QIDI's triggers this part handles (design D2), as (trigger, method).
-    # List one only once its handler works; until then QIDI's runs.
+    # vo_box_motion_insert dispatches the inlet and hub sensors here.
     CUTS = ()
 
     def __init__(self, box):
         self.box = box
         self.engine = box.engine
+        self.printer = box.printer
+        self.gcode = box.gcode
+        # While a change between two tools on one slot drops moves.
+        self.same_slot = None
         for name in self.COMMANDS:
-            box.takeover.command(name, getattr(self, "cmd_" + name))
+            box.takeover.command(name, getattr(self, "cmd_" + name),
+                                 DESCS[name])
         for trigger, method in self.CUTS:
             box.takeover.cut(trigger, getattr(self, method))
+        # Klipper resets the print file at every print start and cancel.
+        self.printer.register_event_handler("virtual_sdcard:reset_file",
+                                            self._end_change)
 
-    @staticmethod
-    def _todo(what):
-        raise NotImplementedError(
-            "vo_box_motion: %s is not implemented yet" % (what,))
+    # ------------------------------------------------------------- state
+    def _variables(self):
+        return self.engine.variables()
+
+    def _box_on(self):
+        return str(self._variables().get("enable_box", 0)).strip() == "1"
+
+    def _slots(self):
+        return self.box.motion.hardware.slots
+
+    def _tool(self):
+        """The tool QIDI's extrude_state names, or None."""
+        try:
+            tool = int(self._variables().get("extrude_state", -1))
+        except (TypeError, ValueError):
+            return None
+        return tool if 0 <= tool < 16 else None
+
+    def _tool_slot(self, tool):
+        number = self.engine.slot_number(
+            self._variables().get("value_t%d" % (tool,)))
+        return tool if number is None else number
+
+    def _label(self, slot):
+        if slot == self.engine.EXTERNAL_SLOT:
+            return "the external spool"
+        return self.engine.slot_label(slot)
+
+    def _unusable(self, slot):
+        """Why SLOT can't be loaded by a tool change, or None."""
+        if slot == self.engine.EXTERNAL_SLOT:
+            return "the external spool, which a Box tool change can't load"
+        if slot not in self._slots():
+            return "%s, which is on no connected QIDI Box" % (
+                self._label(slot),)
+        feed = self.box.feed
+        if feed is not None and not feed.usable(slot):
+            return ("%s, whose Box is left out until it has the Valve Oil "
+                    "Box firmware" % (self._label(slot),))
+        return None
+
+    def _inlet_filament(self, slot):
+        """SLOT's inlet sensor: True with filament, None if unknown."""
+        obj = self._slots().get(slot)
+        state = getattr(obj, "r_endstop_state", None)
+        if state is None and callable(getattr(obj, "get_status", None)):
+            state = obj.get_status(None).get("runout_button")
+        return None if state is None else not state
+
+    def _from_file(self):
+        sdcard = self.printer.lookup_object("virtual_sdcard", None)
+        from_file = getattr(sdcard, "is_cmd_from_sd", None)
+        return bool(callable(from_file) and from_file())
+
+    def _ran_out(self, loaded, target):
+        """Whether LOADED, a Box slot other than TARGET, ran out with its tail
+        still at the toolhead, and QIDI's auto_reload_detect is on."""
+        return loaded != target and loaded in self._slots() \
+            and str(self._variables().get("auto_reload_detect", 0)).strip() \
+            == "1" \
+            and self._inlet_filament(loaded) is False \
+            and self.engine.toolhead_filament()
+
+    def _arm(self, slot):
+        feed = self.box.feed
+        if feed is not None:
+            feed.arm(slot)
+
+    def _pause_print(self):
+        if self.engine.print_state() == "printing":
+            self.engine.run_gcode("PAUSE")
+
+    def _hook(self, name, method, *args):
+        """Run another Valve Oil module's hook, if it's there."""
+        call = getattr(self.printer.lookup_object(name, None), method, None)
+        if not callable(call):
+            return
+        try:
+            call(*args)
+        except Exception:
+            logging.exception("vo_box_motion: %s's %s failed", name, method)
+
+    @contextlib.contextmanager
+    def _part_fan_kept(self):
+        """The part fan back at its speed from before, after a purge at full
+        or a load that turned it off."""
+        fan = self.printer.lookup_object(PART_FAN, None)
+        speed = None if fan is None else fan.get_status(
+            self.printer.get_reactor().monotonic()).get("speed", 0.) or 0.
+        try:
+            yield
+        finally:
+            if speed is not None and not self.printer.is_shutdown() and abs(
+                    (fan.get_status(self.printer.get_reactor().monotonic())
+                     .get("speed", 0.) or 0.) - speed) > .005:
+                self.engine.run_gcode(
+                    "SET_FAN_SPEED FAN=cooling_fan SPEED=%.3f" % (speed,))
+
+    @contextlib.contextmanager
+    def _sensor_off(self):
+        """The toolhead sensor off while a Box change moves filament, and back
+        on after if it was on, as QIDI's tool change does."""
+        helper = getattr(self.printer.lookup_object(TOOLHEAD_SENSOR, None),
+                         "runout_helper", None)
+        enabled = bool(getattr(helper, "sensor_enabled", False))
+        if enabled:
+            self.engine.run_gcode(SENSOR_SCRIPT % (0,))
+        try:
+            yield
+        finally:
+            if enabled and not self.printer.is_shutdown():
+                self.engine.run_gcode(SENSOR_SCRIPT % (1,))
 
     # ----------------------------------------------------- tool change steps
     def tool_change_cut(self, flow):
-        self._todo("the tool change's BOX_CUT")
+        """BOX_CUT of flow 13: the cut, with filament at the toolhead, then
+        the move to the chute, as QIDI's tool change does."""
+        if self.engine.toolhead_filament():
+            self.engine.run_gcode("CUT_FILAMENT_1\nM400")
+        self.engine.run_gcode("MOVE_TO_TRASH")
+        return True
 
     def tool_change_unload(self, flow):
-        self._todo("the tool change's BOX_UNLOAD")
+        """BOX_UNLOAD of flow 13: vo_box_motion_load's unload of the loaded
+        slot, when it has filament at the hub or the toolhead."""
+        slot = flow.unloading_slot
+        toolhead = self.engine.toolhead_filament()
+        if slot is None or slot == self.engine.EXTERNAL_SLOT:
+            if toolhead:
+                return self.engine.fail(
+                    "The toolhead has filament that isn't from a Box slot. "
+                    "Unload it, then try again.")
+            return True
+        if not toolhead and not self.engine.hub_filament():
+            return True
+        return self._step("BOX_UNLOAD", flow)
 
     def tool_change_load(self, flow):
-        self._todo("the tool change's BOX_LOAD")
+        """BOX_LOAD of flow 13: vo_box_motion_load's load of the new slot."""
+        return self._step("BOX_LOAD", flow)
+
+    def _step(self, name, flow):
+        method = self.engine.methods.get(name)
+        if method is None:
+            raise self.printer.command_error(
+                "Valve Oil has no %s step" % (name,))
+        return method(flow)
+
+    # ---------------------------------------------------------- the change
+    def _change(self, target, temperature=None):
+        """Bring TARGET's filament to the toolhead: purge the rest of a slot
+        that ran out, then flow 13 unless TARGET is already loaded. True once
+        its filament is at the toolhead, with the feed armed on it. A failed
+        step leaves flow 13 paused on it; a step that raises raises."""
+        engine = self.engine
+        loaded = engine.loaded_slot()
+        if loaded == target and engine.toolhead_filament():
+            self._arm(target)
+            return True
+        if engine.hub_filament() and loaded == engine.EXTERNAL_SLOT:
+            return engine.fail(
+                "Filament is at the Box hub, but no Box slot is recorded as "
+                "loaded, so %s can't load. Unload the filament at the hub, "
+                "then try again." % (self._label(target),), CODE_UNRECOGNIZED)
+        if self._ran_out(loaded, target):
+            if not self._purge_rest(loaded):
+                return False
+            moved = getattr(self.printer.lookup_object(
+                "vo_box_runout_continue", None), "move_tools", None)
+            if callable(moved):
+                picked, _why = moved(loaded)
+                if picked is not None:
+                    self.gcode.respond_info(
+                        "%s's tools now use %s." % (self._label(loaded),
+                                                    self._label(picked)))
+        unloading = None if loaded == engine.EXTERNAL_SLOT else loaded
+        done = engine.run(engine.TOOL_CHANGE_FLOW, target,
+                          unloading_slot=unloading, temperature=temperature,
+                          methods={"BOX_CUT": self.tool_change_cut,
+                                   "BOX_UNLOAD": self.tool_change_unload,
+                                   "BOX_LOAD": self.tool_change_load})
+        if not done:
+            return False
+        if not engine.toolhead_filament():
+            return engine.fail("%s loaded, but the toolhead sensor sees no "
+                               "filament." % (self._label(target),))
+        self._arm(target)
+        return True
+
+    def reload_after_runout(self, slot):
+        """Load SLOT for the running tool after the loaded slot ran out or
+        tangled, purging the rest of one that ran out at the chute first.
+        TRY_RESUME_PRINT runs it, and vo_box_runout_continue continues a
+        runout through RESUME. True once SLOT's filament is at the toolhead."""
+        return self._change(slot, self._resume_temperature())
+
+    def _purge_rest(self, slot):
+        """Purge the rest of SLOT's filament at the chute until the toolhead
+        sensor clears; False, with QDE_004_017, if it never does."""
+        label = self._label(slot)
+        limit = self.box.values(slot)["fast_length"] \
+            + self.box.approach_limit(slot) + PURGE_MARGIN
+        logging.info("vo_box_motion: %s ran out with its tail at the "
+                     "toolhead; purging it, up to %.0f mm", label, limit)
+        self.gcode.respond_info(
+            "%s ran out. Purging the rest of its filament at the chute before "
+            "the next slot loads." % (label,))
+        purged = 0.
+        with self._part_fan_kept():
+            self.engine.run_gcode("MOVE_TO_TRASH")
+            while self.engine.toolhead_filament():
+                if purged >= limit:
+                    return self.engine.fail(
+                        "The rest of %s's filament didn't clear the toolhead "
+                        "sensor after %.0f mm of purging. Pull it out of the "
+                        "toolhead, then resume." % (label, purged), CODE_PURGE)
+                self.engine.run_gcode(PURGE_SCRIPT)
+                purged += PURGE_LENGTH
+            self.engine.run_gcode(PURGE_END)
+        logging.info("vo_box_motion: %s's rest purged, %.0f mm", label,
+                     purged)
+        return True
+
+    def _resume_temperature(self):
+        """The nozzle temperature the pause saved, as QIDI's resume reads it,
+        or QIDI's 250 °C without one."""
+        resume = self.printer.lookup_object("gcode_macro RESUME_PRINT", None)
+        variables = getattr(resume, "variables", None) or {}
+        for name in ("saved_extruder_temp", "etemp"):
+            try:
+                value = float(variables.get(name, 0.))
+            except (TypeError, ValueError):
+                continue
+            if value > 0.:
+                return value
+        return RESUME_TEMPERATURE
+
+    def _failed(self, what, error, then):
+        """Say on the console why WHAT stopped: the step and ERROR, or the
+        paused flow's error, then THEN. A step that raised is an error line;
+        one that failed said so itself with engine.fail, so this is info."""
+        flow = self.engine.flow
+        step = flow.current_step if flow is not None else None
+        reason = error
+        if reason is None:
+            reason = (self.engine.error or {}).get("message")
+        message = "%s stopped%s" % (what, " at %s" % (step,) if step else "")
+        if reason:
+            message += ": %s" % (str(reason).rstrip("."),)
+        message += then
+        if error is not None:
+            self.gcode.respond_raw("!! " + message)
+        else:
+            self.gcode.respond_info(message)
 
     # ------------------------------------------------------------- triggers
     def on_hub(self, eventtime, state):
-        self._todo("the hub sensor's handler")
+        """The hub sensor changed while printing (0 with filament). QIDI's
+        callback started its distance-based runout watch here; the toolhead
+        sensor takes the runout instead."""
+        if state:
+            logging.info("vo_box_motion: the hub cleared while printing; the "
+                         "toolhead sensor takes any runout")
 
-    def reload_after_runout(self, slot):
-        self._todo("the runout reload")
+    def on_inlet_runout(self, slot):
+        """The inlet of the slot printing cleared: its tail goes on through
+        the tube until the toolhead sensor runs out."""
+        logging.info("vo_box_motion: %s's inlet cleared while printing from "
+                     "it; the print uses the rest in the tube",
+                     self._label(slot))
 
     # ------------------------------------------------------------- commands
     def cmd_T_MANAGER(self, gcmd):
-        self._todo("T_MANAGER")
+        tool = gcmd.get_int("T", minval=0, maxval=15)
+        engine = self.engine
+        if not engine.printing():
+            gcmd.respond_info(
+                "T%d not run: a Box tool change runs only during a print. To "
+                "load a slot, use Load on the QIDI Box card or "
+                "LOAD_FILAMENT_CONTROL SLOT=<n>." % (tool,))
+            return
+        if not self._box_on() or not self._slots():
+            return
+        self._hook("vo_box_humidity", "_take", gcmd.get("T", None), False)
+        if self.same_slot is not None:
+            # Between two tools on one slot, as QIDI's exclude_tool.
+            return
+        target = self._tool_slot(tool)
+        why = self._unusable(target)
+        if why is not None and not self._from_file():
+            raise gcmd.error("T%d not run: it uses %s." % (tool, why))
+        previous = self._tool()
+        engine.save("extrude_state", tool)
+        loaded = engine.loaded_slot()
+        if previous is not None and self._tool_slot(previous) == target:
+            if loaded == target and engine.toolhead_filament():
+                self._arm(target)
+            return
+        if loaded == target and engine.toolhead_filament():
+            self._arm(target)
+            return
+        if why is not None or loaded == engine.EXTERNAL_SLOT:
+            engine.fail("T%d can't load: %s." % (
+                tool, why or "no Box slot is recorded as loaded"),
+                CODE_NO_SLOT)
+            self._pause_print()
+            return
+        logging.info("vo_box_motion: T%d: tool change to %s", tool,
+                     self._label(target))
+        self._hook("vo_box_flow_recovery", "_start_moving", "_tool_change")
+        try:
+            with self._sensor_off(), self._part_fan_kept():
+                done = self._change(target)
+        except self.printer.command_error as e:
+            if self.printer.is_shutdown():
+                raise
+            done, error = False, e
+        else:
+            error = None
+        finally:
+            recovery = self.printer.lookup_object("vo_box_flow_recovery",
+                                                  None)
+            if hasattr(recovery, "_tool_change"):
+                recovery._tool_change = False
+        if done:
+            return
+        self._failed("T%d" % (tool,), error, ". The print is paused, and "
+                     "RESUME tries the tool change again.")
+        self._pause_print()
 
     def cmd_TOOL_CHANGE_START(self, gcmd):
-        self._todo("TOOL_CHANGE_START")
+        if not self.engine.printing():
+            logging.info("vo_box_motion: TOOL_CHANGE_START with no print "
+                         "running; ignored")
+            return
+        self._hook("vo_box_flow_recovery", "_start_moving",
+                   "_filament_change")
+        if not self._box_on():
+            return
+        self.engine.set_tool_change(True)
+        start = gcmd.get_int("F", -1)
+        end = gcmd.get_int("T", -1)
+        if 0 <= start < 16 and 0 <= end < 16 and self.same_slot is None \
+                and self._tool_slot(start) == self._tool_slot(end):
+            logging.info("vo_box_motion: T%d and T%d use %s; the change's "
+                         "moves are dropped until TOOL_CHANGE_END", start, end,
+                         self._label(self._tool_slot(end)))
+            self.engine.run_gcode("MOVE_TO_TRASH")
+            self.same_slot = DropMoves(
+                self.printer.lookup_object("gcode_move"))
 
     def cmd_TOOL_CHANGE_END(self, gcmd):
-        self._todo("TOOL_CHANGE_END")
+        self._end_change()
+        self._hook("vo_box_flow_recovery", "_end_filament_change")
 
     def cmd_CLEAR_TOOLCHANGE_STATE(self, gcmd):
-        self._todo("CLEAR_TOOLCHANGE_STATE")
+        self.engine.set_tool_change(False)
+
+    def _end_change(self):
+        """End a filament change: its moves go through again."""
+        self.engine.set_tool_change(False)
+        same_slot, self.same_slot = self.same_slot, None
+        if same_slot is not None:
+            same_slot.remove()
+            logging.info("vo_box_motion: moves go through again")
 
     def cmd_BOX_PRINT_START(self, gcmd):
-        self._todo("BOX_PRINT_START")
+        tool = gcmd.get_int("EXTRUDER", 0, minval=0, maxval=15)
+        temperature = max(0., gcmd.get_float("HOTENDTEMP", 0.))
+        if not self._slots():
+            return
+        self._end_change()
+        engine = self.engine
+        engine.save("extrude_state", tool)
+        if not self._box_on():
+            return
+        self._hook("vo_box_humidity", "_take", gcmd.get("EXTRUDER", None),
+                   True)
+        target = self._tool_slot(tool)
+        why = self._unusable(target)
+        if why is not None:
+            engine.fail("T%d can't load: it uses %s." % (tool, why),
+                        CODE_NO_SLOT)
+            self._pause_print()
+            return
+        logging.info("vo_box_motion: print start loads %s for T%d",
+                     self._label(target), tool)
+        engine.run_gcode("MOVE_TO_TRASH\nM109 S%g" % (temperature,))
+        try:
+            with self._sensor_off():
+                done = self._change(target, temperature)
+        except self.printer.command_error as e:
+            if self.printer.is_shutdown():
+                raise
+            done, error = False, e
+        else:
+            error = None
+        if not done:
+            self._failed("Print start's load of %s" % (self._label(target),),
+                         error, ".")
+            self._pause_print()
 
     def cmd_TRY_RESUME_PRINT(self, gcmd):
-        self._todo("TRY_RESUME_PRINT")
+        engine = self.engine
+        if not self._box_on() or not self._slots():
+            # QIDI's resume without a Box: only with filament at the toolhead.
+            if engine.toolhead_filament():
+                self._resume_print()
+            else:
+                engine.run_gcode("M118 Please load filament")
+            return
+        tool = self._tool()
+        if tool is None:
+            engine.run_gcode("M118 Printer resume failed")
+            return
+        target = self._tool_slot(tool)
+        why = self._unusable(target)
+        if why is not None:
+            raise gcmd.error("The print stays paused: T%d uses %s. Map T%d to "
+                             "a connected slot, then resume." % (tool, why,
+                                                                 tool))
+        engine.run_gcode("MOVE_TO_TRASH")
+        if engine.loaded_slot() == target and engine.toolhead_filament():
+            flow = engine.flow
+            if flow is not None and flow.paused:
+                # A failed tool change the operator finished by hand.
+                engine._drop("the print resumed")
+            self._resume_print()
+            return
+        temperature = self._resume_temperature()
+        engine.run_gcode("M109 S%g" % (temperature,))
+        error = None
+        try:
+            with self._sensor_off():
+                done = self._change(target, temperature)
+        except self.printer.command_error as e:
+            if self.printer.is_shutdown():
+                raise
+            done, error = False, e
+        if done and engine.toolhead_filament():
+            self._resume_print()
+            return
+        self._failed("The load of %s" % (self._label(target),), error,
+                     ", so the print stays paused.")
+
+    def _resume_print(self):
+        # exclude_object lets its first 5 extrusions through to learn where
+        # the extruder is, also in a part cancelled during the pause, and a
+        # resume of the loaded slot extrudes nothing before the part.
+        self._hook("vo_box_flow_recovery", "_learn_extruder_position")
+        self.engine.run_gcode("RESUME_PRINT")
 
     def cmd_AUTO_RELOAD_FUNC(self, gcmd):
-        self._todo("AUTO_RELOAD_FUNC")
+        # QIDI's distance-based runout. The toolhead sensor takes it instead.
+        logging.info("vo_box_motion: ignored QIDI's AUTO_RELOAD_FUNC %s; the "
+                     "toolhead sensor takes the runout",
+                     gcmd.get_command_parameters())
 
     def cmd_AUTO_RELOAD_FILAMENT(self, gcmd):
-        self._todo("AUTO_RELOAD_FILAMENT")
+        # Stock runout G-code's, with auto_reload_detect on: a Box runout,
+        # which vo_box_runout_continue continues or leaves to the operator.
+        if self.engine.printing():
+            self.engine.run_gcode(
+                "SET_PRINT_SUB_STATUS SUB_STATUS=box_filament_exhausted")
+
+    def cmd_BUFFER_MONITORING(self, gcmd):
+        logging.info("vo_box_motion: BUFFER_MONITORING does nothing; the Box "
+                     "feeds the print")
+
+    def cmd_INIT_SYNC_BUFFER_STATE(self, gcmd):
+        logging.info("vo_box_motion: INIT_SYNC_BUFFER_STATE does nothing; the "
+                     "Box feeds the print")

@@ -91,7 +91,10 @@ def assert_no_errors(test, printer, codes=()):
     errors = [line for line in printer.responses.errors
               if not any(line.startswith("!! Code:%s" % (code,)) for code in codes)]
     test.assertEqual(errors, [])
-    test.assertEqual(sorted(set(printer.vendor.codes)), sorted(set(codes)))
+    # QIDI's stand-ins record the codes they report, and vo_box_motion reports QIDI's codes on the console.
+    reported = set(printer.vendor.codes) | {line[len("!! Code:"):].split(";")[0] for line in printer.responses.errors
+                                            if line.startswith("!! Code:")}
+    test.assertEqual(sorted(reported), sorted(set(codes)))
     test.assertFalse(printer.is_shutdown(), printer.shutdown_message)
     stats = printer.status("print_stats")
     test.assertNotEqual(stats["state"], "error", stats["message"])
@@ -109,10 +112,33 @@ def pushed_out(moves):
         debt = max(0., debt - move.extrude)
 
 
+# The most a Box load recovery's shake extrudes in one move, mm: 6.5 mm on a stroke after a stall (design D5).
+SHAKE_STROKE_MAX = 6.5
+
+
+def load_recovery_shake(printer, move) -> bool:
+    """Whether MOVE is one of a Box load recovery's shake strokes, or the slow extrusion after one, the only Box-flow
+    extrusion away from the chute (design D5): at most 6.5 mm, ending on the printer profile's stroke along Y at
+    box_shake_x or along X at box_shake_y."""
+    if not 0. < move.extrude <= SHAKE_STROKE_MAX + .001:
+        return False
+    profile = printer.lookup_object("gcode_macro _vo_printer").variables
+    try:
+        shake_x, front, back, shake_y, left, right = (float(profile["box_" + name]) for name in (
+            "shake_x", "shake_front_y", "shake_back_y", "shake_y", "shake_left_x", "shake_right_x"))
+    except KeyError:
+        return False
+    x, y = move.end[:2]
+    return (math.isclose(x, shake_x, abs_tol=.01) and front - .01 <= y <= back + .01) \
+        or (math.isclose(y, shake_y, abs_tol=.01) and left - .01 <= x <= right + .01)
+
+
 def assert_purges_only_at_the_chute(test, printer, first, last):
-    """Filament that leaves the nozzle in moves[first:last] leaves it at the chute."""
+    """Filament that leaves the nozzle in moves[first:last] leaves it at the chute, or in a Box load recovery's shake
+    (load_recovery_shake)."""
     for index, (move, out) in enumerate(pushed_out(printer.toolhead.moves)):
-        if first <= index < last and out > .01 and not at_chute(printer, move.end[:2]):
+        if first <= index < last and out > .01 and not at_chute(printer, move.end[:2]) \
+                and not load_recovery_shake(printer, move):
             x, y = chute(printer)
             test.fail(f"{out:.1f} mm left the nozzle at X{move.end[0]:g} Y{move.end[1]:g}, away from the chute at "
                       f"X{x:g} Y{y:g} ({' > '.join(move.stack)})")

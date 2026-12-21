@@ -44,10 +44,17 @@ def status(printer, name, eventtime):
     return result if hasattr(result, "get") else {}
 
 
-def box_busy(printer, eventtime):
-    """Whether QIDI's Box code or the operator may be using the Box: a
-    paused print, a QIDI Box task running or paused, or a tool change."""
-    if status(printer, "print_stats", eventtime).get("state") == "paused":
+def box_busy(printer, eventtime, paused_print=True):
+    """Whether a Box flow or the operator may be using the Box: a paused
+    print (unless not PAUSED_PRINT), a Box flow of QIDI's or vo_box_motion's
+    running or paused, or a tool change."""
+    if paused_print and status(printer, "print_stats",
+                               eventtime).get("state") == "paused":
+        return True
+    motion = printer.lookup_object("vo_box_motion", None)
+    engine = getattr(motion, "engine", None)
+    if engine is not None and (engine.flow is not None
+                               or engine.tool_change):
         return True
     task = status(printer, "multi_color_controller", eventtime).get("task")
     if hasattr(task, "get") and (task.get("is_paused")

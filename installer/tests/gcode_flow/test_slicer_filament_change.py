@@ -7,10 +7,9 @@ import unittest
 from dataclasses import dataclass
 from unittest import mock
 
-from installer.tests.gcode_flow import box_hardware, checks, hardware, slicer
+from installer.tests.gcode_flow import checks, hardware, slicer
 from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter
 from installer.tests.gcode_flow.qidi import BoxSetup
-from installer.tests.gcode_flow.test_box_flows import part_fan_at_wipes
 
 ONE_BOX = dict(boxes=1, current_tool=0)
 
@@ -62,10 +61,6 @@ CASES = (
 
 class SlicerFilamentChangeTests(checks.FlowTestCase):
     def test_filament_changes_purge_at_the_chute_cut_once_and_carry_on(self):
-        version = mock.patch.object(box_hardware.BoxMcu, "get_status", create=True,
-                                    new=lambda mcu, eventtime=None: {"mcu_version": "02.03.01.21-valve-oil.5"})
-        version.start()
-        self.addCleanup(version.stop)
         filaments = [slicer.Filament(temperature=220)] + [slicer.Filament(temperature=230, range_high=250)] * 5
         for printer_id in FIRMWARE:
             for slicer_name in slicer.PACKS:
@@ -262,14 +257,23 @@ FAILURES = (
      "printer klippy.log, 2026-11-03). Valve Oil pauses it instead, and RESUME redoes the change.",
      dict(unload_error="Error during homing b_endstop: Communication timeout during homing"),
      "Communication timeout during homing", "unload_error"),
-    ("the loaded slot ran out with auto-reload on",
-     "QIDI's auto-reload raises AttributeError before switching slots (harness, 2026-11-20; operator klippy.log the "
-     "same day). Valve Oil pauses the print naming the slot that ran out, and RESUME loads the new tool's slot.",
-     dict(auto_reload_detect=1, inlets=frozenset({"slot1"})), "1A ran out of filament", None),
 )
 
 
 class FailedFilamentChangeTests(checks.FlowTestCase):
+    @staticmethod
+    def unload_raises_as_vendor_says(printer):
+        """vo_box_motion's Box unload raises vendor.unload_error, as a Box motor's homing timeout does, until a test
+        clears it."""
+        steps = printer.lookup_object("vo_box_motion").engine.methods
+        unload = steps["BOX_UNLOAD"]
+
+        def box_unload(flow):
+            if printer.vendor.unload_error:
+                raise printer.command_error(printer.vendor.unload_error)
+            return unload(flow)
+        steps["BOX_UNLOAD"] = box_unload
+
     def test_a_change_that_fails_pauses_the_print_and_resume_finishes_it(self):
         filaments = [slicer.Filament(temperature=220), slicer.Filament(temperature=230, range_high=250)]
         for printer_id in FIRMWARE:
@@ -278,6 +282,7 @@ class FailedFilamentChangeTests(checks.FlowTestCase):
                     box = BoxSetup(boxes=1, enable_box=1, tools={0: "slot0", 1: "slot1"}, loaded_slot="slot0",
                                    current_tool=0, **fault)
                     printer = FlowPrinter(printer_id, box=box)
+                    self.unload_raises_as_vendor_says(printer)
                     job = slicer.print_with_change("orca", printer_id, filaments=filaments, current=0, following=1)
                     printer.start_print(job.text)
 
@@ -301,46 +306,57 @@ class FailedFilamentChangeTests(checks.FlowTestCase):
                     checks.assert_rear_moves_around_the_chute(self, printer)
                     self.assertEqual(printer.toolhead.moves[-1].end[:2], (job.resume_xy[0] + 5, job.resume_xy[1]))
 
-    def test_a_slot_that_ran_out_in_a_change_moves_its_tools_to_the_backup(self):
-        """QIDI's tool change purged 1A and stopped before its pick, so 1A's backup order picks 1C for T0 and the print
-        continues from it when it needs T0 again."""
-        filaments = [slicer.Filament(temperature=220), slicer.Filament(temperature=230, range_high=250)]
-        box = BoxSetup(boxes=1, enable_box=1, tools={0: "slot0", 1: "slot1"}, loaded_slot="slot0", current_tool=0,
-                       auto_reload_detect=1, inlets=frozenset({"slot1", "slot2"}))
-        # PLA Matte and PLA Basic in QIDI's filament list.
-        variables = {"filament_slot0": 2, "color_slot0": 2, "filament_slot2": 7, "color_slot2": 1,
-                     "vo_box_runout": "pause", "vo_box_backups": {"0": [2]}}
-        printer = FlowPrinter("max4", box=box, variables=variables)
-        job = slicer.print_with_change("orca", "max4", filaments=filaments, current=0, following=1)
-        printer.start_print(job.text)
-        self.assertEqual(printer.status("print_stats")["state"], "paused")
-        self.assertIn("Its tools now use 1C", printer.responses.errors[0])
-        self.assertEqual(printer.variables()["value_t0"], "slot2")
-        self.assertEqual(printer.variables()["value_t1"], "slot1")
-        printer.responses.lines.clear()
-        printer.command("RESUME")
-        checks.assert_no_errors(self, printer)
-        self.assertEqual(printer.status("print_stats")["state"], "complete")
 
-    def test_a_change_that_wipes_puts_the_prints_fan_back(self):
-        """QIDI's auto-reload purges the slot that ran out with the part fan at full and then off before each
-        DROP_TRASH, so the print's fan went back to off rather than the print's own speed after the tool change.
-        Every wipe in it runs with the fan at full, and the fan goes back to the print's speed from before the change."""
+class RanOutInAChangeTests(checks.FlowTestCase):
+    """A change away from a slot that ran out with its tail still at the toolhead, with QIDI's auto_reload_detect on.
+    QIDI's tool change purged the rest and then raised AttributeError before switching slots (harness, 2026-11-20;
+    operator klippy.log the same day). vo_box_motion purges the rest at the chute with the part fan at full until the
+    toolhead sensor clears, moves the slot's tools to its backup, loads the new tool's slot, and the print carries on
+    with its own fan speed."""
+
+    def test_the_rest_is_purged_at_the_chute_and_the_change_carries_on(self):
         filaments = [slicer.Filament(temperature=220), slicer.Filament(temperature=230, range_high=250)]
-        for printer_id in FIRMWARE:
+        for printer_id in (*FIRMWARE, "q2"):
             with self.subTest(printer=printer_id):
                 box = BoxSetup(boxes=1, enable_box=1, tools={0: "slot0", 1: "slot1"}, loaded_slot="slot0",
-                               current_tool=0, auto_reload_detect=1, inlets=frozenset({"slot1"}))
-                printer = FlowPrinter(printer_id, box=box)
+                               current_tool=0, auto_reload_detect=1, inlets=frozenset({"slot1", "slot2"}))
+                # PLA Matte and PLA Basic in QIDI's filament list.
+                variables = {"filament_slot0": 2, "color_slot0": 2, "filament_slot2": 7, "color_slot2": 1,
+                             "vo_box_runout": "pause", "vo_box_backups": {"0": [2]}}
+                printer = FlowPrinter(printer_id, box=box, variables=variables)
+                fan = printer.lookup_object("fan_generic cooling_fan")
+
+                def speed():
+                    return fan.get_status(printer.reactor.monotonic())["speed"]
+                drops, after = [], []
+                drop = printer.gcode.register_command("_VO_CHUTE_DROP", None)
+
+                def chute_drop(gcmd):
+                    drops.append(speed())
+                    # The tail passes the toolhead sensor in the first purge.
+                    printer.set_filament_detected(False)
+                    printer.vendor.hub_slot = None
+                    return drop(gcmd)
+
+                printer.gcode.register_command("_VO_CHUTE_DROP", chute_drop)
+                printer.gcode.register_command("TEST_FAN", lambda gcmd: after.append(speed()))
                 job = slicer.print_with_change("orca", printer_id, filaments=filaments, current=0, following=1)
                 lines = job.text.split("\n")
                 change = lines.index("T1", job.change_line)
-                printer.start_print("\n".join(lines[:change] + ["M106 S128"] + lines[change:]))
-                self.assertEqual(printer.status("print_stats")["state"], "paused")
-                at_wipes, paused = part_fan_at_wipes(printer, 0.)
-                self.assertTrue(at_wipes)
-                self.assertEqual({speed for _, speed in at_wipes}, {1.})
-                self.assertAlmostEqual(paused, 128 / 255., places=2)
+                printer.start_print("\n".join(lines[:change] + ["M106 S128", "T1", "TEST_FAN"]
+                                              + lines[change + 1:]))
+
+                checks.assert_no_errors(self, printer)
+                self.assertEqual(printer.status("print_stats")["state"], "complete")
+                self.assertEqual(drops, [1.])
+                self.assertAlmostEqual(after[0], 128 / 255., places=2)
+                self.assertEqual(printer.variables()["value_t0"], "slot2")
+                self.assertEqual(printer.variables()["value_t1"], "slot1")
+                self.assertEqual(printer.variables()["last_load_slot"], "slot1")
+                self.assertTrue(any("1A's tools now use 1C." in line for line in printer.responses.lines))
+                first = printer.moves_from_line(job.change_line)
+                checks.assert_purges_only_at_the_chute(
+                    self, printer, first, printer.moves_from_line(job.change_line + job.change_lines))
 
 
 # Where a part after the change sits so that a diagonal from each printer's chute would leave its rear limits.

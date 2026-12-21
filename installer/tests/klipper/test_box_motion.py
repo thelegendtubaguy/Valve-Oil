@@ -750,12 +750,17 @@ class SlotQueueTests(unittest.TestCase):
         self.assertEqual((status["busy"], status["tool_change"]), (False, False))
         motion.motion.queue.try_take(2, together=True)
         self.assertTrue(motion.get_status()["busy"])
-        # A flow's own moves are the flow's, not busy.
-        motion.engine.task = dict(MODULE.IDLE_TASK, flow_id=1)
+        # A running flow's own moves are the flow's, not busy, but a move while a flow is paused is.
+        flow = motion.engine.flow = MODULE.Flow(1, 0)
         self.assertFalse(motion.get_status()["busy"])
-        motion.engine.task = dict(MODULE.IDLE_TASK)
+        flow.paused = True
+        self.assertTrue(motion.get_status()["busy"])
+        motion.engine.flow = None
         motion.motion.queue.release(2)
         self.assertFalse(motion.get_status()["busy"])
+        # A run to the hub waiting its turn counts too.
+        motion.inserts.hub_runs = [1]
+        self.assertTrue(motion.get_status()["busy"])
 
 
 class SlotMoverTests(unittest.TestCase):

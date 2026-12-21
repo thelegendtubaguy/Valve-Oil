@@ -49,10 +49,10 @@ class PrintStartTests(checks.FlowTestCase):
 
     def assert_primes_only_on_the_prime_line(self, printer, job):
         """Before the first part's first move, filament leaves the nozzle only on the prime line, drawn on the first
-        layer in front of the print, or at the chute."""
+        layer in front of the print, or at the chute, or in a Box load recovery's shake."""
         last = printer.moves_from_line(job.change_lines)
         for move, out in checks.pushed_out(printer.toolhead.moves[:last]):
-            if out <= .01 or checks.at_chute(printer, move.end[:2]):
+            if out <= .01 or checks.at_chute(printer, move.end[:2]) or checks.load_recovery_shake(printer, move):
                 continue
             x, y, z = move.end[:3]
             self.assertTrue(z <= .3 and y <= FIRST_LAYER_MIN_Y - 5,
@@ -573,10 +573,31 @@ class PrintStartTests(checks.FlowTestCase):
                        load_failure=failure)
         printer = FlowPrinter(printer_id, box=box)
         printer.set_filament_detected(False)
+        self.load_fails_as_vendor_says(printer)
         job = slicer.print_from_start(slicer_name, printer_id, filaments=[slicer.Filament()] * 2, tool=0,
                                       toolchanges=0)
         printer.print_file(job.text)
         return printer, job
+
+    @staticmethod
+    def load_fails_as_vendor_says(printer):
+        """vo_box_motion's Box load fails as vendor.load_failure says, until a test clears it: QDE_004_006, the
+        slot's filament snags 100 mm in, short of the hub; QDE_004_024, the load cell never responds; silent, the
+        load says it loaded and moved nothing."""
+        model = printer.vendor.hardware
+        steps = printer.lookup_object("vo_box_motion").engine.methods
+        load, responds = steps["BOX_LOAD"], model.load_cell.respond_after
+
+        def box_load(flow):
+            failure = printer.vendor.load_failure
+            if failure == "silent":
+                return True
+            model.load_cell.respond_after = None if failure == "QDE_004_024" else responds
+            filament = model.filaments.get("slot%d" % (flow.slot,))
+            if filament is not None:
+                filament.jam = 100. if failure == "QDE_004_006" else None
+            return load(flow)
+        steps["BOX_LOAD"] = box_load
 
     def assert_stopped_at_the_load(self, printer, loads):
         self.assertEqual(printer.status("print_stats")["state"], "paused")

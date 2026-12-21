@@ -195,7 +195,8 @@ class FlowTests(unittest.TestCase):
 
     def test_a_step_not_implemented_yet_pauses_the_flow(self):
         printer, box = start()
-        with self.assertRaisesRegex(CommandError, "BOX_EJECT is not implemented yet"), self.assertLogs(level="ERROR"):
+        box.engine.methods.pop("BOX_EJECT", None)
+        with self.assertRaisesRegex(CommandError, "Valve Oil has no BOX_EJECT step"), self.assertLogs(level="ERROR"):
             box.engine.run(4, 0)
         self.assertTrue(box.get_status()["task"]["is_paused"])
 
@@ -434,12 +435,15 @@ class QidiParts:
 
 class TakeoverTests(unittest.TestCase):
     def test_only_commands_valve_oil_runs_are_taken(self):
-        printer, box = start(qidi_commands=("LOAD_FILAMENT_CONTROL", "FLOW_RETRY", "FLOW_STOP"))
+        printer, box = start(qidi_commands=("E_LOAD", "FLOW_RETRY", "FLOW_STOP"))
         self.assertIs(printer.gcode.commands["FLOW_STOP"].__self__, box.engine)
         self.assertIs(printer.gcode.commands["FLOW_RETRY"].__self__, box.engine)
-        printer.gcode.run("LOAD_FILAMENT_CONTROL", SLOT=1)
-        self.assertEqual(len(printer.qidi["LOAD_FILAMENT_CONTROL"]), 1)
-        self.assertEqual(sorted(box.takeover.qidi), ["FLOW_RETRY", "FLOW_STOP"])
+        printer.gcode.run("E_LOAD", SLOT=1)
+        self.assertEqual(len(printer.qidi["E_LOAD"]), 1)
+        # Exactly the commands vo_box_motion's parts gave a handler for.
+        self.assertEqual(sorted(box.takeover.qidi), sorted(box.takeover.commands))
+        self.assertTrue({"FLOW_RETRY", "FLOW_STOP", "INIT_BOX_STATE", "INIT_RFID_READ", "READ_RFID",
+                         "RELOAD_ALL"} <= set(box.takeover.qidi))
 
     def test_a_command_valve_oil_doesnt_take_from_qidi_is_refused(self):
         printer, box = start()
