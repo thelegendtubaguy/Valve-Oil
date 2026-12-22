@@ -1,5 +1,6 @@
 """Real Klipper command admission versus the installer's OS lock, without hardware."""
 import json
+import types
 import unittest
 from unittest import mock
 
@@ -332,6 +333,78 @@ class LostPositionTests(checks.FlowTestCase):
                 self.assertIn("PAUSE not run: the motors turned off during this print",
                               "\n".join(printer.responses.lines))
                 self.assert_ended(printer)
+
+    def fails_behind(self, printer, waits):
+        """A print whose line fails while WAITS waits for the G-code lock that line holds, so WAITS has the lock before
+        on_error_gcode."""
+        def fails(gcmd):
+            printer.reactor.register_callback(lambda eventtime: waits())
+            printer.reactor.pause(printer.reactor.monotonic() + 1.)
+            printer.failed_at = len(printer.toolhead.moves), len(printer.trace)
+            raise gcmd.error("a line that fails")
+        printer.gcode.register_command("TEST_FAILS", fails)
+        printer.start_print("SET_FILAMENT_SENSOR SENSOR=filament_switch_sensor ENABLE=1\nG1 X155 Y150 E0.5 F3000\n"
+                            "TEST_FAILS\n" + self.MOVES)
+        self.settle(printer)
+
+    def test_nothing_pauses_or_corrects_a_print_whose_line_failed(self):
+        """The failed print reads as printing until on_error_gcode has the G-code lock, and a pause that had waited for
+        the lock first parked its toolhead (ordering check, S2.1, 2026-12-21, max4/tangle/box/W.1.18/error:at G4).
+        Klipper's print loop doesn't hang on it, as PAUSE doesn't wait for a loop that is inside a line."""
+        def corrects(printer):
+            monitor = printer.lookup_object("vo_step_loss_monitor")
+            # The monitor looks the print up only on a printer with closed-loop drivers, which the harness lacks.
+            monitor.print_stats = printer.lookup_object("print_stats")
+            monitor._recover()
+            self.assertEqual(monitor.recoveries, 1)
+
+        waiting = {
+            "tangle": lambda printer: printer.lookup_object("vo_box_motion").feed._cant_feed(),
+            "runout": lambda printer: printer.set_filament_detected(False),
+            "operator": lambda printer: operator(printer, "PAUSE"),
+            "slip": lambda printer: printer.lookup_object("vo_step_loss_monitor")._pause(),
+            "correction": corrects,
+        }
+        for printer_id in self.PRINTERS:
+            for name, waits in waiting.items():
+                with self.subTest(printer=printer_id, waiting=name):
+                    printer = self.printer(printer_id)
+                    self.fails_behind(printer, lambda: waits(printer))
+                    self.assert_ended(printer)
+                    self.assertFalse(printer.status("virtual_sdcard")["is_active"])
+                    self.assertFalse(printer.gcode.get_mutex().test())
+                    moves, trace = printer.failed_at
+                    self.assertNotIn("_VO_STEP_LOSS_RECOVER", [c.name for c in printer.trace[trace:]])
+                    # Only the error cancel's bed drop moves anything.
+                    self.assertEqual([move.start[:2] for move in printer.toolhead.moves[moves:]],
+                                     [move.end[:2] for move in printer.toolhead.moves[moves:]])
+                    self.assertEqual(sum(move.extrude for move in printer.toolhead.moves[moves:]), 0.)
+                    # The next print pauses as usual.
+                    printer.start_print("G1 X155 Y150 E0.5 F3000\nPAUSE\n" + self.MOVES)
+                    self.assertTrue(printer.status("pause_resume")["is_paused"])
+
+    def test_a_slip_pauses_a_live_print_and_not_one_that_ended_first(self):
+        self.expect_errors("PAUSE not run: the motors turned off during this print",
+                           "the monitor logs a pause refused after PRINT_END")
+        for printer_id in self.PRINTERS:
+            for script in ("M400", "CANCEL_PRINT", "PRINT_END"):
+                with self.subTest(printer=printer_id, script=script):
+                    printer = self.printer(printer_id)
+                    self.race(printer, script, printer.lookup_object("vo_step_loss_monitor")._pause)
+                    if script == "M400":
+                        self.assertTrue(printer.status("pause_resume")["is_paused"])
+                        self.assertNotIn(2, printer.homed_axes)
+                    else:
+                        self.assert_ended(printer)
+
+    def test_a_pause_in_on_error_gcode_still_runs(self):
+        for printer_id in self.PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = self.printer(printer_id)
+                printer.lookup_object("virtual_sdcard").on_error_gcode.template = types.SimpleNamespace(
+                    render=lambda: "PAUSE")
+                self.fails_behind(printer, lambda: None)
+                self.assertTrue(printer.status("pause_resume")["is_paused"])
 
 
 if __name__ == "__main__":

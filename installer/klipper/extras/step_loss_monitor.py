@@ -690,12 +690,14 @@ class StepLossMonitor:
             self.action = None
 
     def _pause(self):
-        if not self._printing(self.reactor.monotonic()):
-            return
         try:
-            self.gcode.run_script("PAUSE")
+            self._run_in_print("PAUSE")
         except Exception:
             logging.exception("vo_step_loss_monitor: PAUSE failed")
+
+    def _run_in_print(self, script):
+        return self.printer.lookup_object("vo_print_guard").run_in_print(
+            script)
 
     def _cancel(self, cancellation):
         # As Fluidd's and the screen's cancel: QIDI's virtual_sdcard cancel
@@ -717,7 +719,14 @@ class StepLossMonitor:
         if not self._printing(self.reactor.monotonic()):
             return
         self.recoveries += 1
-        if not self._try_script(RECOVER_MACRO):
+        try:
+            if not self._run_in_print(RECOVER_MACRO):
+                return
+            corrected = True
+        except Exception:
+            logging.exception("vo_step_loss_monitor: %s failed", RECOVER_MACRO)
+            corrected = False
+        if not corrected:
             self.gcode.respond_raw(
                 "!! The toolhead position couldn't be corrected after the"
                 " slip. The print is paused.")

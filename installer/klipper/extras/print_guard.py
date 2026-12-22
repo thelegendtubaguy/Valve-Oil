@@ -88,6 +88,14 @@
 # a tangled spool, and a runout included, and vo_box_motion runs no tool change
 # then (position_lost).
 #
+# When a line of the print file fails, Klipper's print loop runs
+# on_error_gcode, which cancels the print, once it has the G-code lock. The
+# print still reads as printing while it waits, so a pause that had waited for
+# the lock first parked the toolhead of a print that had already failed. From
+# the failure to the next print start PAUSE says "Print not in progress", as it
+# does with no print, unless on_error_gcode itself sends it. run_in_print is
+# how a module's background callback runs a script on a running print.
+#
 # The operator's commands are the scripts Klipper's gcode/script endpoint gets
 # from Moonraker: Valve Oil UI, the VO screen, QIDI's touchscreen, and Fluidd's
 # console. A script with a refused line runs none of its lines, so a refused
@@ -101,6 +109,8 @@ import fcntl
 import logging
 import os
 import re
+
+import greenlet
 
 PRINT_COMMANDS = ("SDCARD_PRINT_FILE", "SDCARD_POWER_OFF_CONTINUES_PINT_FILE",
                   "M24")
@@ -153,6 +163,19 @@ NO_FILAMENT = ("Load filament before resuming the print. The toolhead's "
 ARGS = re.compile('([A-Z_]+|[A-Z*])')
 
 
+class OnErrorGcode:
+    """virtual_sdcard's on_error_gcode template. The print loop renders it as
+    soon as a line of the file fails, before it waits for the G-code lock."""
+
+    def __init__(self, template, failed):
+        self.template = template
+        self.failed = failed
+
+    def render(self, *args, **kwargs):
+        self.failed()
+        return self.template.render(*args, **kwargs)
+
+
 class PrintGuard:
     # Why a print whose position is lost can't pause or change tools.
     POSITION_LOST = ("the motors turned off during this print, so it can't "
@@ -167,6 +190,8 @@ class PrintGuard:
         self.record_path = os.path.join(data, FIRMWARE_UPDATE_RECORD)
         # Whether the motors went off since the print started.
         self.motors_went_off = False
+        # The print loop's greenlet, once a line of its file has failed.
+        self.failed_loop = None
         self.printer.register_event_handler("klippy:ready", self._ready)
         self.printer.register_event_handler("stepper_enable:motor_off",
                                             self._motor_off)
@@ -192,6 +217,10 @@ class PrintGuard:
             if original is not None:
                 self.gcode.register_command(name, self._leaving_chute(original),
                                             desc=self.gcode.gcode_help.get(name))
+        sdcard = self.printer.lookup_object("virtual_sdcard", None)
+        template = getattr(sdcard, "on_error_gcode", None)
+        if hasattr(template, "render"):
+            sdcard.on_error_gcode = OnErrorGcode(template, self._print_failed)
         pause = self.gcode.register_command("PAUSE", None)
         if pause is not None:
             self.gcode.register_command("PAUSE", self._pausing(pause),
@@ -223,6 +252,23 @@ class PrintGuard:
 
     def _reset_file(self):
         self.motors_went_off = False
+        self.failed_loop = None
+
+    def _print_failed(self):
+        self.failed_loop = greenlet.getcurrent()
+
+    def run_in_print(self, script):
+        """Run a background callback's script if the print still runs once the
+        G-code lock is free. A cancel, a PRINT_END, or a line that failed may
+        have ended it by then. Returns whether the script ran."""
+        with self.gcode.get_mutex():
+            print_stats = self.printer.lookup_object("print_stats")
+            if print_stats.state != "printing" or self.failed_loop is not None:
+                logging.info("vo_print_guard: the print stopped before %s ran",
+                             script.split("\n")[0])
+                return False
+            self.gcode.run_script_from_command(script)
+            return True
 
     def position_lost(self):
         """Whether the motors went off during the print, running or paused,
@@ -235,6 +281,9 @@ class PrintGuard:
 
     def _pausing(self, original):
         def handler(gcmd):
+            if self.failed_loop not in (None, greenlet.getcurrent()):
+                gcmd.respond_info("Print not in progress")
+                return
             if not self._paused() and self.position_lost():
                 logging.info("vo_print_guard: PAUSE refused: the motors went "
                              "off during the print")

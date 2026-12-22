@@ -4,7 +4,6 @@ slot, and Klipper start, arming on load, resume, and print start, wrap detection
 firmware (D7)."""
 from __future__ import annotations
 
-import contextlib
 import types
 import unittest
 
@@ -112,10 +111,8 @@ class Printer:
             "vo_box_runout_continue": types.SimpleNamespace(inlet_filament=lambda slot: self.inlet.get(slot, True)),
             "filament_switch_sensor filament_switch_sensor": self.sensor,
         }
-        # What another command does with the G-code lock before the feed has it.
-        self.ahead = contextlib.nullcontext()
-        self.gcode = types.SimpleNamespace(respond_raw=self.raw.append, get_mutex=lambda: self.ahead,
-                                           run_script_from_command=self.scripts.append)
+        self.objects["vo_print_guard"] = types.SimpleNamespace(run_in_print=self.scripts.append)
+        self.gcode = types.SimpleNamespace(respond_raw=self.raw.append)
         self.takeover = Takeover()
         hardware = Hardware(slots, self.autofeed)
         self.owner = types.SimpleNamespace(
@@ -356,19 +353,6 @@ class WrapTests(unittest.TestCase):
                                        "filament."])
         self.assertEqual(printer.scripts, ["PAUSE\n\nM400"])
         self.assertIsNone(printer.feed.armed)
-
-    def test_a_print_cancelled_ahead_of_the_pause_isnt_paused(self):
-        # A pause after the cancel would park and home Z onto the part.
-        printer = self.printing()
-
-        @contextlib.contextmanager
-        def cancel():
-            printer.print_stats.state = "cancelled"
-            yield
-        printer.ahead = cancel()
-        for _ in range(8):
-            printer.push(0, 1)
-        self.assertEqual((printer.sent(), printer.scripts), (STOP_BOX1, []))
 
     def test_a_push_that_fills_the_buffer_starts_the_count_again(self):
         printer = self.printing()

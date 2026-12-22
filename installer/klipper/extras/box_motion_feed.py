@@ -279,20 +279,13 @@ class BoxFeed:
             self._pause(label)
 
     def _pause(self, label):
-        # A cancel or PRINT_END that holds the G-code lock, or waits for it
-        # first, ends the print and turns the motors off, and a pause after it
-        # would park and home Z onto the part. So the print is looked at once
-        # the lock is this feed's, and the print stops at its next line.
-        with self.gcode.get_mutex():
-            if self._state() != "printing":
-                logging.info("vo_box_motion: the print stopped before %s's "
-                             "tangle paused it", label)
-                return
-            try:
-                self.gcode.run_script_from_command("PAUSE\n\nM400")
-            except self.printer.command_error as e:
-                logging.info("vo_box_motion: the pause for %s's tangle "
-                             "failed: %s", label, e)
+        # The print stops at its next line.
+        try:
+            self.printer.lookup_object("vo_print_guard").run_in_print(
+                "PAUSE\n\nM400")
+        except self.printer.command_error as e:
+            logging.info("vo_box_motion: the pause for %s's tangle failed: %s",
+                         label, e)
 
     # ------------------------------------------------------ print state
     def _state(self):
