@@ -28,7 +28,7 @@ FIX = ("Fix the code so the property holds. Don't weaken the property or add a k
 def parse(argv):
     parser = argparse.ArgumentParser(prog="python3 -m installer.tests.safety.ordering", description=__doc__)
     parser.add_argument("--deep", action="store_true", help="every event at every point, without pruning, as before a release")
-    parser.add_argument("--printer", action="append", choices=flows.PRINTERS + (flows.Q2,),
+    parser.add_argument("--printer", action="append", choices=flows.PRINTERS,
                         help="a printer to run (default: every printer)")
     parser.add_argument("--flow", action="append", help="a flow to run (default: every flow)")
     parser.add_argument("--start", action="append", help="a start state to run (default: each the flow names)")
@@ -91,7 +91,7 @@ def run(argv=None) -> int:
         # printer run together.
         print("--shard splits only the deep run")
         return 2
-    printers = options.printer or list(flows.PRINTERS) + [flows.Q2]
+    printers = options.printer or list(flows.PRINTERS)
     known = known_entries()
     runs = _flow_runs(printers, options)
     explorer = explore.Explorer(deep=options.deep, jobs=options.jobs)
@@ -132,8 +132,6 @@ def _flow_runs(printers, options):
                 if options.start and start_name not in options.start:
                     continue
                 if not flows.applies(flow, start, printer_id):
-                    continue
-                if start.needs_box and printer_id == flows.Q2:
                     continue
                 runs.append((printer_id, flow, start))
     if options.shard:

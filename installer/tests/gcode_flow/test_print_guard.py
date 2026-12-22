@@ -6,9 +6,10 @@ from unittest import mock
 from installer.runtime import safety
 from installer.runtime.errors import ActivePrintError, LockAcquisitionError, PrinterStateError
 from installer.runtime.locking import acquire, acquire_shared
-from installer.tests.gcode_flow import checks
+from installer.tests.gcode_flow import checks, hardware, slicer
 from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter
 from installer.tests.gcode_flow.qidi import BoxSetup
+from installer.tests.gcode_flow.test_operator_moves import operator
 from installer.tests.helpers import MOONRAKER_QUERY_URL, moonraker_urlopen
 from installer.tests.klipper_fakes import load_extra
 
@@ -82,9 +83,7 @@ class PrintGuardTests(checks.FlowTestCase):
                 self.assertNotIn("Load filament", str(refused.exception))
 
     def test_paused_print_resumes_while_the_installer_lock_is_held(self):
-        from installer.tests.gcode_flow import slicer
-
-        for printer_id in FIRMWARE:
+        for printer_id in (*FIRMWARE, "q2"):
             for command in ("RESUME", "M24"):
                 with self.subTest(printer=printer_id, command=command):
                     printer = self.printer(printer_id)
@@ -94,6 +93,35 @@ class PrintGuardTests(checks.FlowTestCase):
                         printer.run(command)
                         printer.reactor.advance(printer.reactor.monotonic())
                     self.assertEqual(printer.status("print_stats")["state"], "complete")
+
+    def test_m24_on_a_paused_print_goes_back_down_to_it(self):
+        """QIDI's Q2 firmware has no m24 macro, and Klipper's own M24 printed on from the pause's lift, 5 mm above the
+        part (ordering check, S2.8, 2026-12-21, q2/runout/box/L.1.1.79/command:M24)."""
+        for printer_id in (*FIRMWARE, "q2"):
+            with self.subTest(printer=printer_id):
+                printer = self.printer(printer_id)
+                printer.start_print("G1 X155 Y150 E0.5 F3000\nPAUSE\nG1 X160 Y150 E0.5 F3000")
+                self.assertGreater(printer.toolhead.commanded_pos[2], 2.)
+                self.assertIsNone(operator(printer, "M24"))
+                printer.reactor.advance(printer.reactor.monotonic())
+                self.assertEqual(printer.status("print_stats")["state"], "complete")
+                self.assertAlmostEqual(printer.toolhead.moves[-1].end[2], 2.)
+                checks.assert_no_errors(self, printer)
+
+    def test_pause_with_no_print_in_progress_changes_nothing(self):
+        """QIDI's Q2 PAUSE paused an idle printer and set its 72-hour idle timeout, so whatever heated next stayed hot
+        (ordering check, S2.4, 2026-12-21, q2/motors_off/no_box/C.0.1/command:M0)."""
+        for printer_id in (*FIRMWARE, "q2"):
+            with self.subTest(printer=printer_id):
+                printer = self.printer(printer_id)
+                printer.idle()
+                idle = printer.lookup_object("idle_timeout")
+                timeout = idle.idle_timeout
+                for command in ("PAUSE", "M0", "M25"):
+                    operator(printer, command)
+                    self.assertFalse(printer.lookup_object("pause_resume").is_paused, command)
+                    self.assertEqual(idle.idle_timeout, timeout, command)
+                    self.assertEqual(printer.toolhead.moves, [], command)
 
     def test_an_update_check_that_only_reads_lets_prints_start(self):
         printer = self.printer()
@@ -169,6 +197,141 @@ class PrintGuardTests(checks.FlowTestCase):
             payload = {"result": {"status": {"print_stats": {"state": "standby"}, "virtual_sdcard": sd}}}
             with self.subTest(sd=sd), self.assertRaises(PrinterStateError):
                 safety.ensure_printer_idle(MOONRAKER_QUERY_URL, urlopen=moonraker_urlopen(raw_payload=payload))
+
+
+class LostPositionTests(checks.FlowTestCase):
+    """The motors going off during a print, as the operator's PRINT_END or M84 turns them off, leave Z unhomed with the
+    part on the bed. QIDI's PAUSE parks, and its park homes Z, so nothing may pause the print from then on. A tool
+    change left in the file failed cold and paused, and so Z came down onto the part (ordering check, S2.9, 2026-12-21,
+    max4/tool_change/box/L.1.1.262/command:PRINT_END)."""
+
+    PRINTERS = (*FIRMWARE, "q2")
+    BOX = dict(boxes=1, enable_box=1, tools={0: "slot0", 1: "slot1"}, loaded_slot="slot0", current_tool=0)
+    MOVES = "G1 X160 Y150 E0.5 F3000\nG1 X150 Y150 E0.5 F3000"
+
+    def printer(self, printer_id, **box):
+        printer = FlowPrinter(printer_id, box=BoxSetup(**{**self.BOX, **box}))
+        printer.homed_axes = []
+        printer.register_event_handler("homing:home_axes",
+                                       lambda homing: printer.homed_axes.extend(homing.get_axes()))
+        return printer
+
+    def print_change(self, printer, first=""):
+        """Prints a change to T1, with FIRST on the line before the T1."""
+        filaments = [slicer.Filament(temperature=220), slicer.Filament(temperature=230, range_high=250)]
+        job = slicer.print_with_change("orca", printer.printer_id, filaments=filaments, current=0, following=1)
+        lines = job.text.split("\n")
+        lines.insert(lines.index("T1", job.change_line), first)
+        printer.start_print("\n".join(lines))
+
+    def settle(self, printer):
+        printer.reactor.advance(printer.reactor.monotonic() + 60.)
+
+    def assert_ended(self, printer):
+        self.settle(printer)
+        self.assertNotIn(2, printer.homed_axes, "Z homed onto the part")
+        self.assertFalse(printer.status("pause_resume")["is_paused"])
+        self.assertEqual(printer.status("print_stats")["state"], "cancelled")
+        for heater in ("extruder", "heater_bed"):
+            self.assertEqual(printer.status(heater)["target"], 0.)
+        self.assertFalse(printer.is_shutdown(), printer.shutdown_message)
+        self.assertIsNone(printer.lookup_object("vo_box_motion").engine.flow)
+        self.assertEqual(hardware.GAPS, [])
+
+    def test_a_tool_change_after_the_motors_went_off_moves_nothing_and_ends_the_print(self):
+        for printer_id in self.PRINTERS:
+            for script in ("PRINT_END", "M84"):
+                with self.subTest(printer=printer_id, script=script):
+                    printer = self.printer(printer_id)
+                    motors = printer.vendor.hardware.steppers
+
+                    def ends_the_print(gcmd):
+                        # The operator's command gets the lock once this line has run.
+                        def at_point(point):
+                            if point.kind == "line":
+                                printer.reactor.scheduler = None
+                                self.assertIsNone(operator(printer, script))
+                                printer.fed = [len(motor.moves) for motor in motors.values()]
+                        printer.reactor.scheduler = at_point
+                    printer.gcode.register_command("TEST_OPERATOR", ends_the_print)
+                    self.print_change(printer, "TEST_OPERATOR")
+                    self.assert_ended(printer)
+                    self.assertIn("T1 not run: the motors turned off during this print",
+                                  "\n".join(printer.responses.lines))
+                    self.assertEqual([len(motor.moves) for motor in motors.values()], printer.fed)
+                    self.assertEqual(printer.variables()["last_load_slot"], "slot0")
+
+    def test_a_tool_change_whose_own_step_loses_the_position_ends_the_print(self):
+        """Klipper turns the motors off when a home fails."""
+        for printer_id in self.PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = self.printer(printer_id)
+
+                def fails_to_home(flow):
+                    printer.lookup_object("stepper_enable").motor_off()
+                    raise printer.command_error("No trigger on x after full movement")
+                printer.lookup_object("vo_box_motion").engine.methods["BOX_UNLOAD"] = fails_to_home
+                self.print_change(printer)
+                self.assert_ended(printer)
+
+    def test_a_tool_change_that_fails_in_a_live_print_still_pauses_without_homing_z(self):
+        for printer_id in self.PRINTERS:
+            for ending in ("RESUME", "CANCEL_PRINT"):
+                with self.subTest(printer=printer_id, ending=ending):
+                    printer = self.printer(printer_id, caught=True)
+                    self.print_change(printer)
+                    self.assertTrue(printer.status("pause_resume")["is_paused"])
+                    self.assertNotIn(2, printer.homed_axes)
+                    self.assertTrue(printer.status("vo_box_motion")["task"]["is_paused"])
+                    if ending == "CANCEL_PRINT":
+                        # Nothing is left to retry.
+                        printer.command(ending)
+                        self.assert_ended(printer)
+                        continue
+                    printer.vendor.caught = False
+                    printer.command(ending)
+                    self.assertEqual(printer.status("print_stats")["state"], "complete")
+                    self.assertNotIn(2, printer.homed_axes)
+
+    def race(self, printer, script, then):
+        """A print during which the operator sends SCRIPT while a line holds the G-code lock, and THEN happens behind
+        it."""
+        def waiting(eventtime):
+            operator(printer, script)
+
+        def both_wait(gcmd):
+            printer.reactor.register_callback(waiting)
+            printer.reactor.register_callback(lambda eventtime: then())
+            printer.reactor.pause(printer.reactor.monotonic() + 1.)
+        printer.gcode.register_command("TEST_BOTH_WAIT", both_wait)
+        printer.start_print("SET_FILAMENT_SENSOR SENSOR=filament_switch_sensor ENABLE=1\nG1 X155 Y150 E0.5 F3000\n"
+                            "TEST_BOTH_WAIT\n" + self.MOVES)
+        self.settle(printer)
+
+    def test_a_tangled_spool_behind_the_operators_command_pauses_only_a_print_still_running(self):
+        for printer_id in self.PRINTERS:
+            for script in ("PRINT_END", "CANCEL_PRINT", "PAUSE"):
+                with self.subTest(printer=printer_id, script=script):
+                    printer = self.printer(printer_id)
+                    feed = printer.lookup_object("vo_box_motion").feed
+                    self.race(printer, script, feed._cant_feed)
+                    self.assertIn("QDE_004_013", "\n".join(printer.responses.lines))
+                    if script == "PAUSE":
+                        self.assertTrue(printer.status("pause_resume")["is_paused"])
+                        self.assertNotIn(2, printer.homed_axes)
+                    else:
+                        self.assert_ended(printer)
+
+    def test_a_runout_behind_the_operators_print_end_doesnt_pause(self):
+        self.expect_errors("Script running error: CommandError: PAUSE not run: the motors turned off during this print",
+                           "Klipper logs a refused runout script")
+        for printer_id in self.PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = self.printer(printer_id)
+                self.race(printer, "PRINT_END", lambda: printer.set_filament_detected(False))
+                self.assertIn("PAUSE not run: the motors turned off during this print",
+                              "\n".join(printer.responses.lines))
+                self.assert_ended(printer)
 
 
 if __name__ == "__main__":

@@ -290,6 +290,14 @@ class MacroContractTests(unittest.TestCase):
         self.assertIn("SET_STEPPER_ENABLE STEPPER='box_stepper '{slot_sync} enable=0", stock[feeder:])
         compat = PRINTER_MACRO_ROOT / "q2/stock_compat.cfg"
         mine = _commands(self._section_gcode(compat, "gcode_macro PAUSE"))
+        # With no print in progress it does nothing, as on the other printers; the rest is QIDI's own condition.
+        refused = mine.index('{action_respond_info("Print not in progress")}')
+        paused = "{% if printer['pause_resume'].is_paused|int == 0 %}"
+        self.assertEqual(mine[refused + 1], paused.replace("if", "elif", 1))
+        self.assertEqual(mine[refused - 2:refused], [
+            '{% if not printer.pause_resume.is_paused and printer.idle_timeout.state|string != "Printing" and',
+            "not (printer.virtual_sdcard|default({})).is_active|default(False) %}"])
+        mine[refused - 2:refused + 2] = [paused]
         # The chamber target is saved only where a chamber heater exists.
         chamber = mine.index('{% if printer["heater_generic chamber"] is defined %}')
         self.assertTrue(mine[chamber + 1].startswith("SET_GCODE_VARIABLE MACRO=RESUME_PRINT VARIABLE=echambertemp "))

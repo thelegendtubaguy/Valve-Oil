@@ -593,7 +593,8 @@ class StepGeneration:
         pass
 
     def lookup_trapq_append(self):
-        return self.trapq_append
+        # Looked up at each call, as the ordering check's observer replaces it after vo_box_motion has taken it.
+        return lambda *args: self.trapq_append(*args)
 
     def calc_step_gen_restart(self, est_print_time):
         return est_print_time
@@ -1263,10 +1264,14 @@ class StepperEnable:
         gcode.register_command("M18", self.cmd_M84)
 
     def cmd_M84(self, gcmd):
-        # Motors off: the toolhead loses its homed axes.
+        self.motor_off()
+
+    def motor_off(self):
+        # Klipper's: the toolhead loses its homed axes, then the event.
         toolhead = self.printer.lookup_object("toolhead")
         toolhead.homed.clear()
         self.enabled = {name: False for name in self.enabled}
+        self.printer.send_event("stepper_enable:motor_off")
 
     def cmd_SET_STEPPER_ENABLE(self, gcmd):
         self.enabled[gcmd.get("STEPPER")] = bool(gcmd.get_int("ENABLE", 1))

@@ -17,10 +17,9 @@ from typing import Callable
 from installer.tests.gcode_flow import slicer
 from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter
 from installer.tests.gcode_flow.qidi import EMPTY_SLOT, BoxSetup
+from installer.tests.safety.ordering import observe
 
-PRINTERS = tuple(FIRMWARE)
-# The Q2 runs the flows that name it, with no Box. Its Box runs the same flows as the other printers'.
-Q2 = "q2"
+PRINTERS = (*FIRMWARE, "q2")
 NOZZLE = 220.
 TOOLS = {0: "slot0", 1: "slot2"}
 # Slots 0 and 1 hold the same filament, so a runout on slot 0 can continue from slot 1.
@@ -40,8 +39,6 @@ class StartState:
     # Run on the built printer before the flow: placing the toolhead, or a print that ran before.
     prepare: Callable | None = None
     part_on_bed: bool = False
-    # Whether the start state needs a Box on the printer it runs on.
-    needs_box: bool = False
 
 
 def _box(**overrides):
@@ -74,6 +71,12 @@ def _fail(gcmd):
     raise gcmd.error("ordering check: an error the start state needs")
 
 
+def _slot_2_jams(printer):
+    """Slot 2's filament snags in the tube to the toolhead, so its load never reaches the toolhead sensor."""
+    printer.idle(at=(150., 150., 20.))
+    printer.vendor.hardware.filaments["slot2"].jam = printer.vendor.hardware.path("slot2").hub + 100.
+
+
 def _motors_off_part(printer):
     """After a print's end: a part on the bed, motors off, the head high."""
     printer.idle(at=(150., 150., 120.), homed=False)
@@ -81,26 +84,37 @@ def _motors_off_part(printer):
 
 START_STATES = {state.name: state for state in (
     StartState("no_box", BoxSetup, prepare=_idle()),
-    StartState("box", lambda: _box(), variables=SLOT_FILAMENTS, prepare=_idle(), needs_box=True),
-    StartState("box_off", lambda: _box(enable_box=0), variables=SLOT_FILAMENTS, prepare=_idle(), needs_box=True),
+    StartState("box", lambda: _box(), variables=SLOT_FILAMENTS, prepare=_idle()),
+    StartState("box_off", lambda: _box(enable_box=0), variables=SLOT_FILAMENTS, prepare=_idle()),
     StartState("enable_box_no_box", lambda: BoxSetup(enable_box=1), prepare=_idle()),
     StartState("external_with_box", lambda: _box(enable_box=0, loaded_slot="slot16", tools={0: "slot0"}, hub=None),
-               variables=SLOT_FILAMENTS, prepare=_idle(), needs_box=True),
+               variables=SLOT_FILAMENTS, prepare=_idle()),
     StartState("no_filament", BoxSetup, filament=False, prepare=_idle()),
     StartState("box_no_filament", lambda: _box(loaded_slot=EMPTY_SLOT, hub=None), filament=False,
-               variables=SLOT_FILAMENTS, prepare=_idle(), needs_box=True),
+               variables=SLOT_FILAMENTS, prepare=_idle()),
     StartState("at_chute", BoxSetup, prepare=_idle(at=_at_chute)),
     StartState("after_error_cancel", BoxSetup, prepare=_after_error_cancel),
     StartState("motors_off_part", BoxSetup, prepare=_motors_off_part, part_on_bed=True),
     StartState("box_motors_off_part", lambda: _box(), variables=SLOT_FILAMENTS, prepare=_motors_off_part,
-               part_on_bed=True, needs_box=True),
+               part_on_bed=True),
+    # The power went off mid-print, with the head where the power-loss resume's record has it.
+    StartState("power_lost", BoxSetup, prepare=_idle(at=(45., 80., 2.), homed=False), part_on_bed=True),
     # Filament the toolhead holds, so an unload stops paused (issue #348).
-    StartState("box_caught", lambda: _box(caught=True), variables=SLOT_FILAMENTS, prepare=_idle(), needs_box=True),
-    StartState("box_auto_reload", lambda: _box(auto_reload_detect=1), variables=SLOT_FILAMENTS, prepare=_idle(),
-               needs_box=True),
+    StartState("box_caught", lambda: _box(caught=True), variables=SLOT_FILAMENTS, prepare=_idle()),
+    StartState("box_load_jams", lambda: _box(), variables=SLOT_FILAMENTS, prepare=_slot_2_jams),
+    StartState("box_auto_reload", lambda: _box(auto_reload_detect=1), variables=SLOT_FILAMENTS, prepare=_idle()),
+    # Two tools on one slot, which QIDI's TOOL_CHANGE_START and TOOL_CHANGE_END drop the change's moves for.
+    StartState("box_same_slot", lambda: _box(tools={0: "slot0", 1: "slot0"}), variables=SLOT_FILAMENTS,
+               prepare=_idle()),
+    # A runout continues by itself from slot 1, which holds the same filament as slot 0.
+    StartState("box_auto_continue", lambda: _box(), variables={**SLOT_FILAMENTS, "vo_box_runout": "type"},
+               prepare=_idle()),
+    # Slot 0 ran out with its tail still at the toolhead, and slot 1 is its backup.
+    StartState("box_ran_out", lambda: _box(auto_reload_detect=1, inlets=frozenset({"slot1", "slot2"})),
+               variables={**SLOT_FILAMENTS, "vo_box_backups": {"0": [1]}}, prepare=_idle()),
     StartState("external_motors_off_part", lambda: _box(enable_box=0, loaded_slot="slot16", tools={0: "slot0"},
                                                        hub=None),
-               variables=SLOT_FILAMENTS, prepare=_motors_off_part, part_on_bed=True, needs_box=True),
+               variables=SLOT_FILAMENTS, prepare=_motors_off_part, part_on_bed=True),
 )}
 
 
@@ -127,7 +141,8 @@ def print_text(name, text):
     def step(run):
         printer = run.printer
         _print_start_frame(printer)
-        printer.print_file(text)
+        # Each print its own file, as the lines S2.7 reads are the file's.
+        printer.print_file(text, name="job%d.gcode" % (run.step_index,))
     return ("print %s" % (name,), step)
 
 
@@ -167,10 +182,100 @@ def _ended(printer_id, text):
 
 
 def _tool_change_steps(run):
-    filaments = [slicer.Filament(temperature=220), slicer.Filament(temperature=230, range_high=250)]
-    job = slicer.print_with_change("orca", run.printer_id, filaments=filaments, current=0, following=1)
     return [("start position", _ready_to_print),
-            print_text("print with a filament change", _ended(run.printer_id, job.text))]
+            print_text("print with a filament change", _ended(run.printer_id, _change_job(run).text))]
+
+
+def _change_job(run):
+    filaments = [slicer.Filament(temperature=220), slicer.Filament(temperature=230, range_high=250)]
+    return slicer.print_with_change("orca", run.printer_id, filaments=filaments, current=0, following=1)
+
+
+def _failed_tool_change_steps(run):
+    """A filament change whose unload or load fails and pauses the print, then the operator frees the filament and
+    resumes, which runs the change again."""
+    def free(r):
+        r.printer.vendor.caught = False
+        for filament in r.printer.vendor.hardware.filaments.values():
+            filament.jam = None
+    return [("start position", _ready_to_print),
+            print_text("print whose filament change fails", _ended(run.printer_id, _change_job(run).text)), wait(30.),
+            ("the filament comes free", free), command("RESUME")]
+
+
+def _same_slot_change_steps(run):
+    """Two prints that never send the TOOL_CHANGE_END of a change between two tools on one slot, so the moves it drops
+    are still dropped: one the operator cancels there, one that goes on to its end G-code. Then a whole print."""
+    def stop(gcmd):
+        run.printer.gcode.run_script_from_command("CANCEL_PRINT")
+    run.printer.gcode.register_command("_ORDERING_CANCEL", stop)
+    lines = _change_job(run).text.split("\n")
+    unfinished = "\n".join(lines[:lines.index("TOOL_CHANGE_END")])
+    return [("start position", _ready_to_print),
+            print_text("print cancelled in a change", _ended(run.printer_id, unfinished + "\n_ORDERING_CANCEL")),
+            ("start position", _ready_to_print),
+            print_text("print that ends in a change", _ended(run.printer_id, unfinished)),
+            print_text("whole print", whole_print(run.printer_id))]
+
+
+def _purge_steps(run):
+    """A change away from a slot that ran out, whose tail never leaves the toolhead, so the purge at the chute stops at
+    its cap and pauses. The operator pulls the tail out and resumes."""
+    def pull_out(r):
+        r.printer.set_filament_detected(False)
+        r.printer.vendor.hub_slot = None
+    return [("start position", _ready_to_print),
+            print_text("print whose old filament never clears", _ended(run.printer_id, _change_job(run).text)), wait(30.),
+            ("the tail pulled out", pull_out), command("RESUME")]
+
+
+def _buffer_command(run):
+    """_ORDERING_BUFFER ASK=<0|1>: the buffer asks for filament, so the armed Box feed runs, or stops asking. With
+    FILLS=1 a few feeds fill it each time before it asks again, as they do unless the spool is stuck."""
+    timer = []
+
+    def buffer(gcmd):
+        printer = run.printer
+        for old in timer:
+            printer.reactor.unregister_timer(old)
+        timer.clear()
+        asking = bool(gcmd.get_int("ASK"))
+        printer.vendor.hardware.set_buffer(asking=asking)
+        if not (asking and gcmd.get_int("FILLS", 0)):
+            return
+        state = [True]
+
+        def switch(eventtime):
+            state[0] = not state[0]
+            printer.vendor.hardware.set_buffer(asking=state[0])
+            return eventtime + (2. if state[0] else .6)
+        switch.ordering_actor = observe.SENSOR + "buffer"
+        timer.append(printer.reactor.register_timer(switch, printer.reactor.monotonic() + 2.))
+    run.printer.gcode.register_command("_ORDERING_BUFFER", buffer)
+
+
+def _tangle_steps(run):
+    """The spool in use won't turn, so eight feeds in a row leave the buffer asking and the feed pauses the print. The
+    operator frees it and resumes, unless Valve Oil has continued from another slot."""
+    _buffer_command(run)
+    text = "\n".join(["G1 X140 Y150 F12000", "G1 Z2 F600", "G1 X150 Y150 E0.5 F3000", "_ORDERING_BUFFER ASK=1",
+                      "G4 P12000", "_ORDERING_BUFFER ASK=0", "G1 X155 Y150 E0.25 F3000", "G1 X150 Y150 E0.25 F3000"])
+    return [("start position", _ready_to_print), print_text("print whose spool is tangled", _ended(run.printer_id, text)),
+            wait(30.), command("RESUME")]
+
+
+def _fed_print_steps(run):
+    """A print with the Box feeding as it pauses, resumes, changes tools, and unloads as QIDI's stock end G-code does,
+    then an eject of the slot it fed."""
+    _buffer_command(run)
+    asks, full = ["_ORDERING_BUFFER ASK=1 FILLS=1", "G4 P700"], "_ORDERING_BUFFER ASK=0"
+    lines = _change_job(run).text.split("\n")
+    change = lines.index("T1")
+    text = "\n".join(["G1 X140 Y150 F12000", "G1 X150 Y150 E0.5 F3000", *asks, "PAUSE", *asks, full, *lines[:change],
+                      *asks, lines[change], full, *lines[change + 1:], *asks, "DISABLE_ALL_SENSOR",
+                      "UNLOAD_FILAMENT T=1", full])
+    return [("start position", _ready_to_print), print_text("print the Box feeds", _ended(run.printer_id, text)),
+            wait(5.), command("RESUME"), command("EJECT_FILAMENT_CONTROL SLOT=2")]
 
 
 def _ready_to_print(run, at=(150., 150., 2.)):
@@ -208,18 +313,24 @@ def _cancel_printing_steps(run):
 
 def _runout_steps(run):
     """A print on T0 whose Box slot runs out partway, continued from slot 1, as test_runout_continue's."""
+    return _auto_continue_steps(run) + [command("VO_RUNOUT_CONTINUE SLOT=1")]
+
+
+def _auto_continue_steps(run):
+    """A print on T0 whose Box slot runs out partway, which Valve Oil continues by itself where it is set to."""
     printer = run.printer
     sensor = printer.lookup_object("filament_switch_sensor filament_switch_sensor").runout_helper
 
     def trip(gcmd):
         printer.vendor.inlets.discard("slot0")
         printer.vendor.hub_slot = None
+        printer.vendor.hardware.want_toolhead(False)
         sensor.filament_present = False
     printer.gcode.register_command("_ORDERING_SLOT_RUNS_OUT", trip)
     text = "\n".join(["G1 X140 Y150 F12000", "G1 Z2 F600", "G1 X150 Y150 E0.5 F3000", "_ORDERING_SLOT_RUNS_OUT",
                       "VO_FILAMENT_SENSOR_RUNOUT", "G1 X155 Y150 E0.25 F3000", "G1 X150 Y150 E0.25 F3000"])
     return [("start position", _ready_to_print), print_text("print that runs out", _ended(run.printer_id, text)),
-            wait(5.), command("VO_RUNOUT_CONTINUE SLOT=1")]
+            wait(5.)]
 
 
 def _hub_runout_steps(run):
@@ -350,13 +461,19 @@ FLOWS = {flow.name: flow for flow in (
     Flow("print", _print_steps, ("no_box", "box", "box_off", "enable_box_no_box", "external_with_box", "at_chute",
                                  "after_error_cancel", "motors_off_part", "no_filament")),
     Flow("tool_change", _tool_change_steps, ("box", "no_box")),
+    Flow("tool_change_failed", _failed_tool_change_steps, ("box_caught", "box_load_jams")),
+    Flow("same_slot_change_unfinished", _same_slot_change_steps, ("box_same_slot",)),
+    Flow("fed_print", _fed_print_steps, ("box",)),
+    Flow("tangle", _tangle_steps, ("box", "box_auto_continue")),
     Flow("runout", _runout_steps, ("box",)),
+    Flow("runout_auto_continue", _auto_continue_steps, ("box_auto_continue",)),
+    Flow("runout_purge", _purge_steps, ("box_ran_out",)),
     Flow("external_runout", _external_runout_steps, ("external_with_box",)),
     Flow("hub_runout", _hub_runout_steps, ("box_auto_reload",)),
     Flow("pause_resume", _pause_resume_steps, ("no_box", "box")),
     Flow("pause_cancel", _pause_cancel_steps, ("no_box", "box")),
     Flow("cancel", _cancel_printing_steps, ("no_box", "box")),
-    Flow("power_loss_resume", _power_loss_steps, ("no_box",)),
+    Flow("power_loss_resume", _power_loss_steps, ("power_lost",)),
     Flow("paused_restart", _paused_restart_steps, ("no_box",)),
     Flow("box_load", _box_command_steps("LOAD_FILAMENT_CONTROL SLOT=1"), ("box", "box_no_filament")),
     Flow("box_unload", _box_command_steps("UNLOAD_FILAMENT_CONTROL SLOT=0"), BOX_STARTS),
@@ -372,14 +489,13 @@ FLOWS = {flow.name: flow for flow in (
     Flow("box_heat_across_print_end", _box_heat_steps, ("box",)),
     Flow("motors_off", _motors_off_steps, ("no_box",)),
     # The load-cell check on an idle, cold printer, through QIDI's WEIGHTING_DEBUG_QUERY.
-    Flow("probe_test", _box_command_steps("VO_TEST_PROBE CONFIRM=1"), ("no_box",), printers=(*PRINTERS, Q2)),
+    Flow("probe_test", _box_command_steps("VO_TEST_PROBE CONFIRM=1"), ("no_box",)),
     # The bed soak test, which homes, wipes, levels, and meshes until the bed settles, about 18 minutes here.
-    Flow("bed_soak", lambda run: [command("VO_BED_SOAK BED=60"), wait(1200.)], ("no_box",),
-         printers=(*PRINTERS, Q2)),
+    Flow("bed_soak", lambda run: [command("VO_BED_SOAK BED=60"), wait(1200.)], ("no_box",)),
     # The Q2's own flows, as test_q2_cut_and_unload's: its cold cut, and the touchscreen's load after a print.
-    Flow("q2_cut", _box_command_steps("VO_CUT_FILAMENT"), ("no_box", "motors_off_part"), printers=(Q2,)),
+    Flow("q2_cut", _box_command_steps("VO_CUT_FILAMENT"), ("no_box", "motors_off_part"), printers=("q2",)),
     Flow("q2_load", _box_command_steps("M604 T0 S220\nM604 T1 S220\nM604 T2 S220"), ("motors_off_part",),
-         printers=(Q2,)),
+         printers=("q2",)),
 )}
 # Flows design.md lists that the stand-ins can't run, with why.
 NOT_RUN = {

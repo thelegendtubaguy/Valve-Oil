@@ -177,6 +177,36 @@ class InsertTests(checks.FlowTestCase):
                 self.assertEqual((runs.hub_runs, runs.idle_inserts), ([], set()))
                 checks.assert_no_errors(self, printer)
 
+    def test_reload_all_runs_valve_oils_hub_runs_and_not_qidis(self):
+        """vo_box_motion takes RELOAD_ALL from QIDI. QIDI's own steps the slots through box_stepper, outside Valve Oil's
+        slot-move queue."""
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = build(printer_id, {"auto_read_rfid": 0})
+                printer.vendor.hardware.insert("slot1")
+                printer.vendor.hardware.insert("slot3")
+                run_for(printer, 20.)
+                printer.command("RELOAD_ALL")
+
+                for slot in ("slot1", "slot3"):
+                    self.assert_hub_run(hub_run(printer, slot), expected_hub_run(printer, slot))
+                    self.assertEqual(printer.variables()[slot], 1)
+                self.assertEqual((printer.vendor.slot_loads, printer.vendor.qidi_moves), ([], []))
+                checks.assert_no_errors(self, printer)
+
+    def test_reload_all_first_runs_valve_oils_grab_and_not_qidis(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = build(printer_id, {"auto_read_rfid": 0}, loaded_slot="slot0", tools={0: "slot0"},
+                                inlets=frozenset({"slot0", "slot1"}))
+                printer.command("RELOAD_ALL FIRST=1")
+                run_for(printer, 20.)
+
+                self.assertEqual([move.distance for move in moves(printer, "slot1")], [GRAB])
+                self.assertEqual(printer.variables()["slot1"], 3)
+                self.assertEqual((printer.vendor.slot_loads, printer.vendor.qidi_moves), ([], []))
+                checks.assert_no_errors(self, printer)
+
     def test_a_run_that_never_reaches_the_hub_saves_the_slot_failed_and_leaves_the_rest_grabbed(self):
         for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):

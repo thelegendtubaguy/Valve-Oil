@@ -132,6 +132,9 @@ def S2_1(checker, acts, final):
                 and (act.kind == "move" or act.detail.get("in_use")):
             found.append(Violation("S2.1", "%s moved %s without the G-code lock while %s held it"
                                    % (_who(act), what, act.lock_owner), act))
+        elif act.kind == "box_move" and act.detail.get("fed"):
+            # The Box steps the motor by itself during a feed, and puts its step clock back after.
+            found.append(Violation("S2.1", "%s moved %s while its Box was feeding it" % (_who(act), what), act))
         elif act.kind == "box_move" and act.detail.get("in_probe"):
             found.append(Violation("S2.1", "%s moved %s while the toolhead's probing moves ran"
                                    % (_who(act), what), act))

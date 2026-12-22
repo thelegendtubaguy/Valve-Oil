@@ -51,6 +51,12 @@ def box_flow(printer):
     return getattr(getattr(printer.objects.get("vo_box_motion"), "engine", None), "flow", None)
 
 
+def fed_slots(printer) -> set:
+    """The slots whose motor a Box's own feed is stepping now, or whose step clock it hasn't put back yet."""
+    return {mcu.feed.slot for mcu in printer.vendor.hardware.mcus
+            if mcu.feed is not None and mcu.feed.state in (2, 3, 5)}
+
+
 def callback_actor(callback) -> str:
     """The actor a timer or event handler callback belongs to."""
     tagged = getattr(callback, "ordering_actor", None)
@@ -326,7 +332,7 @@ class Observer:
             def traced_do_move(distance, speed, accel, *args, _slot=slot, _do_move=do_move):
                 observer.record("box_move", slot=_slot, distance=distance, who="qidi",
                                 in_probe=observer.reactor.monotonic() < observer.probe_until,
-                                in_use=observer.slot_in_use(_slot))
+                                in_use=observer.slot_in_use(_slot), fed=_slot in fed_slots(observer.printer))
                 return _do_move(distance, speed, accel, *args)
             stepper.do_move = traced_do_move
         generation = self.printer.step_generation
@@ -337,7 +343,7 @@ class Observer:
             slot = slots.get(id(trapq), getattr(trapq, "name", "?"))
             observer.record("box_move", slot=slot, distance=None, who="vo", start=start,
                             end=start + accel_t + cruise_t + decel_t, in_probe=start < observer.probe_until,
-                            in_use=observer.slot_in_use(slot))
+                            in_use=observer.slot_in_use(slot), fed=slot in fed_slots(observer.printer))
             return trapq_append(trapq, start, accel_t, cruise_t, decel_t, *args)
         generation.trapq_append = traced_trapq_append
         for slot, stepper in vendor.steppers.items():

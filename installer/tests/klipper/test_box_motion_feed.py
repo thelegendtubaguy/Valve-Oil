@@ -4,6 +4,7 @@ slot, and Klipper start, arming on load, resume, and print start, wrap detection
 firmware (D7)."""
 from __future__ import annotations
 
+import contextlib
 import types
 import unittest
 
@@ -101,18 +102,20 @@ class Printer:
             _dev_by_mcu={mcu: {"oid": 22 + n} for n, mcu in enumerate(self.mcus)}, limit_polarity=0, limit_a_state=0,
             bind_stepper="slot-1", active_slot=None)
         self.print_stats = PrintStats()
-        self.paused, self.scripts, self.raw = [], [], []
+        self.scripts, self.raw = [], []
         self.inlet = {}
         self.sensor = types.SimpleNamespace(runout_helper=types.SimpleNamespace(filament_present=True))
         self.variables = {"enable_box": 1, "last_load_slot": "slot1", **(variables or {})}
         self.geared = set()
         self.objects = {
             "box_autofeed": self.autofeed, "print_stats": self.print_stats,
-            "pause_resume": types.SimpleNamespace(send_pause_command=lambda: self.paused.append(self.reactor.now)),
             "vo_box_runout_continue": types.SimpleNamespace(inlet_filament=lambda slot: self.inlet.get(slot, True)),
             "filament_switch_sensor filament_switch_sensor": self.sensor,
         }
-        self.gcode = types.SimpleNamespace(respond_raw=self.raw.append, run_script=self.scripts.append)
+        # What another command does with the G-code lock before the feed has it.
+        self.ahead = contextlib.nullcontext()
+        self.gcode = types.SimpleNamespace(respond_raw=self.raw.append, get_mutex=lambda: self.ahead,
+                                           run_script_from_command=self.scripts.append)
         self.takeover = Takeover()
         hardware = Hardware(slots, self.autofeed)
         self.owner = types.SimpleNamespace(
@@ -346,19 +349,32 @@ class WrapTests(unittest.TestCase):
         printer = self.printing()
         for _ in range(7):
             printer.push(0, 1)
-        self.assertEqual((printer.sent(), printer.paused), ([], []))
+        self.assertEqual((printer.sent(), printer.scripts), ([], []))
         printer.push(0, 1)
         self.assertEqual(printer.sent(), STOP_BOX1)
         self.assertEqual(printer.raw, ["!! Code:QDE_004_013; Message:Detected wrapping filament,please check the "
                                        "filament."])
-        self.assertEqual((len(printer.paused), printer.scripts), (1, ["PAUSE\n\nM400"]))
+        self.assertEqual(printer.scripts, ["PAUSE\n\nM400"])
         self.assertIsNone(printer.feed.armed)
+
+    def test_a_print_cancelled_ahead_of_the_pause_isnt_paused(self):
+        # A pause after the cancel would park and home Z onto the part.
+        printer = self.printing()
+
+        @contextlib.contextmanager
+        def cancel():
+            printer.print_stats.state = "cancelled"
+            yield
+        printer.ahead = cancel()
+        for _ in range(8):
+            printer.push(0, 1)
+        self.assertEqual((printer.sent(), printer.scripts), (STOP_BOX1, []))
 
     def test_a_push_that_fills_the_buffer_starts_the_count_again(self):
         printer = self.printing()
         for state in [1] * 7 + [0] + [1] * 7:
             printer.push(0, state)
-        self.assertEqual((printer.sent(), printer.paused), ([], []))
+        self.assertEqual((printer.sent(), printer.scripts), ([], []))
 
     def test_with_the_inlet_clear_the_feed_stops_without_a_pause(self):
         # The tail has left the slot's drive; the toolhead sensor takes the runout (issue #799).
@@ -366,13 +382,13 @@ class WrapTests(unittest.TestCase):
         for _ in range(8):
             printer.push(0, 1)
         self.assertEqual(printer.sent(), STOP_BOX1)
-        self.assertEqual((printer.raw, printer.paused, printer.scripts), ([], [], []))
+        self.assertEqual((printer.raw, printer.scripts), ([], []))
 
     def test_an_unknown_inlet_pauses(self):
         printer = self.printing(inlet=None)
         for _ in range(8):
             printer.push(0, 1)
-        self.assertEqual(len(printer.paused), 1)
+        self.assertEqual(len(printer.scripts), 1)
 
     def test_between_prints_the_feed_only_stops(self):
         printer = Printer().ready()
@@ -381,13 +397,13 @@ class WrapTests(unittest.TestCase):
         for _ in range(8):
             printer.push(0, 1)
         self.assertEqual(printer.sent(), STOP_BOX1)
-        self.assertEqual((printer.raw, printer.paused), ([], []))
+        self.assertEqual((printer.raw, printer.scripts), ([], []))
 
     def test_answers_from_a_box_not_fed_are_ignored(self):
         printer = self.printing()
         for _ in range(8):
             printer.push(1, 1)
-        self.assertEqual((printer.sent(), printer.paused), ([], []))
+        self.assertEqual((printer.sent(), printer.scripts), ([], []))
 
 
 class FirmwareTests(unittest.TestCase):

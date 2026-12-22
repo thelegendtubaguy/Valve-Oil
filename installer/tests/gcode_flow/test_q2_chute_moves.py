@@ -135,6 +135,8 @@ class Q2ChuteMoveTests(checks.FlowTestCase):
                 printer.lookup_object("gcode_macro _vo_printer").variables["homing_positions_unknown"] = unknown
                 homes = self.homes(printer)
                 since = len(printer.toolhead.moves)
+                # Something is running, as a pause does nothing on an idle printer.
+                printer.lookup_object("idle_timeout").state = "Printing"
                 printer.command(before)
                 printer.command("PAUSE W=1")
                 checks.assert_no_errors(self, printer)

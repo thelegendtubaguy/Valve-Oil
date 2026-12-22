@@ -80,6 +80,14 @@
 # forward to the bed's rear edge before the command runs. Unhomed, the command
 # runs as before and Klipper refuses its moves.
 #
+# QIDI's PAUSE parks, and its park homes every axis that isn't homed. Once
+# the motors have gone off during a print, as after the operator's PRINT_END or
+# M84 or a homing move that failed, that homes Z onto the part, and the print
+# has lost its height, so its next move stops it with an error anyway. So until
+# Z is homed again PAUSE is refused from anyone, a Box tool change that failed,
+# a tangled spool, and a runout included, and vo_box_motion runs no tool change
+# then (position_lost).
+#
 # The operator's commands are the scripts Klipper's gcode/script endpoint gets
 # from Moonraker: Valve Oil UI, the VO screen, QIDI's touchscreen, and Fluidd's
 # console. A script with a refused line runs none of its lines, so a refused
@@ -112,7 +120,8 @@ FIRMWARE_UPDATE_RECORD = ".vo_firmware_update_pending.json"
 # extrude where the toolhead is, and TRY_INTO_EXTRUDER sweeps it across the bed.
 # QIDI's TOOL_CHANGE_START marks the print file's filament change. For a change
 # between two tools on one Box slot it moves to the chute and drops every move
-# until the file's TOOL_CHANGE_END.
+# until the file's TOOL_CHANGE_END. QIDI's PRINT_START is the print file's
+# too, and homes Z.
 OPERATOR_MOVES = ("G28", "G29", "BED_MESH_CALIBRATE", "Z_TILT_ADJUST",
                   "M4029", "M4030", "M4031", "M4032", "M901", "PROBE",
                   "PROBE_ACCURACY", "OPTIMIZED_PRINT_START_HOME",
@@ -120,7 +129,7 @@ OPERATOR_MOVES = ("G28", "G29", "BED_MESH_CALIBRATE", "Z_TILT_ADJUST",
                   "SCREWS_TILT_CALCULATE", "VO_PROBE_ACCURACY_CENTER",
                   "VO_CORNER_BED_SCREW_CHECK", "VO_WIPE_AND_SCRAPE_NOZZLE",
                   "TRY_INTO_EXTRUDER", "FILAMENT_IN_OUT_HOTEND",
-                  "TOOL_CHANGE_START")
+                  "TOOL_CHANGE_START", "PRINT_START")
 OPERATOR_MOVE_PREFIXES = ("MOVE_SCREW",)
 # Refused only while the print runs: they move the toolhead the print is
 # using, or change where its next moves go. Paused, the operator may park,
@@ -145,6 +154,10 @@ ARGS = re.compile('([A-Z_]+|[A-Z*])')
 
 
 class PrintGuard:
+    # Why a print whose position is lost can't pause or change tools.
+    POSITION_LOST = ("the motors turned off during this print, so it can't "
+                     "go on. Cancel the print.")
+
     def __init__(self, config):
         self.printer = config.get_printer()
         self.gcode = self.printer.lookup_object("gcode")
@@ -152,7 +165,14 @@ class PrintGuard:
         data = os.path.dirname(os.path.dirname(os.path.abspath(config_file)))
         self.lock_path = os.path.join(data, INSTALLER_LOCK)
         self.record_path = os.path.join(data, FIRMWARE_UPDATE_RECORD)
+        # Whether the motors went off since the print started.
+        self.motors_went_off = False
         self.printer.register_event_handler("klippy:ready", self._ready)
+        self.printer.register_event_handler("stepper_enable:motor_off",
+                                            self._motor_off)
+        # Klipper resets the print file at every print start and cancel.
+        self.printer.register_event_handler("virtual_sdcard:reset_file",
+                                            self._reset_file)
 
     def _ready(self):
         for name in COMMANDS:
@@ -172,6 +192,10 @@ class PrintGuard:
             if original is not None:
                 self.gcode.register_command(name, self._leaving_chute(original),
                                             desc=self.gcode.gcode_help.get(name))
+        pause = self.gcode.register_command("PAUSE", None)
+        if pause is not None:
+            self.gcode.register_command("PAUSE", self._pausing(pause),
+                                        desc=self.gcode.gcode_help.get("PAUSE"))
         webhooks = self.printer.lookup_object("webhooks", None)
         endpoints = getattr(webhooks, "_endpoints", None)
         if not isinstance(endpoints, dict) or "gcode/script" not in endpoints:
@@ -193,6 +217,30 @@ class PrintGuard:
     def _paused(self):
         pause_resume = self.printer.lookup_object("pause_resume", None)
         return bool(getattr(pause_resume, "is_paused", False))
+
+    def _motor_off(self, *args):
+        self.motors_went_off = self.motors_went_off or self._print_active()
+
+    def _reset_file(self):
+        self.motors_went_off = False
+
+    def position_lost(self):
+        """Whether the motors went off during the print, running or paused,
+        and Z hasn't been homed since."""
+        if not self.motors_went_off or not self._print_active():
+            return False
+        homed = self.printer.lookup_object("toolhead").get_status(
+            self.printer.get_reactor().monotonic())["homed_axes"]
+        return "z" not in homed
+
+    def _pausing(self, original):
+        def handler(gcmd):
+            if not self._paused() and self.position_lost():
+                logging.info("vo_print_guard: PAUSE refused: the motors went "
+                             "off during the print")
+                raise gcmd.error("PAUSE not run: %s" % (self.POSITION_LOST,))
+            return original(gcmd)
+        return handler
 
     def _operator_script(self, handler):
         def handle(web_request):

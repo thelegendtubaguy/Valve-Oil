@@ -211,6 +211,22 @@ class ToolChangeTests(PrintFlowsTest):
         self.assertNotIn("PAUSE", self.scripts)
         self.assertNotIn(SENSOR_ON, self.scripts)
 
+    def test_a_print_cancelled_during_the_change_isnt_paused_and_leaves_no_flow(self):
+        def cancelled(flow):
+            self.printer.objects["print_stats"].state = "cancelled"
+            return False
+        steps(self.box.engine, BOX_UNLOAD=cancelled)
+        self.send("T_MANAGER", T=1)
+        self.assertNotIn("PAUSE", self.scripts)
+        self.assertIsNone(self.box.engine.flow)
+
+    def test_a_failed_change_ends_with_its_print(self):
+        self.load_result = False
+        self.send("T_MANAGER", T=1)
+        self.assertTrue(self.box.engine.flow.paused)
+        self.printer.send_event("virtual_sdcard:reset_file")
+        self.assertIsNone(self.box.engine.flow)
+
     def test_with_the_box_off_nothing_moves(self):
         self.saved["enable_box"] = 0
         self.send("T_MANAGER", T=1)

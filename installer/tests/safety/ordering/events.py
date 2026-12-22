@@ -166,6 +166,7 @@ def coarse_state(run, deep=False):
         _coarse(printer.variables(), deep),
         (run.observer.part_on_bed, run.observer.resume_pending is not None),
         _frame(printer.lookup_object("gcode_move")),
+        _feeds(printer),
     ]
     for name, obj in sorted(printer.objects.items()):
         if name.startswith("vo_") and hasattr(obj, "get_status"):
@@ -179,6 +180,12 @@ def coarse_state(run, deep=False):
     return hashlib.sha1(repr(state).encode()).hexdigest()
 
 
+def _feeds(printer):
+    """The slot Valve Oil's Box feed is armed on, and each slot a Box is feeding now."""
+    armed = printer.lookup_object("vo_box_motion").feed.armed
+    return (armed[1] if armed is not None else None, tuple(sorted(observe.fed_slots(printer))))
+
+
 def _frame(gcode_move):
     """The G-code coordinate frame, without the extruder's offset, which a print's G92 E0 sets line by line."""
     return (tuple(round(v, 2) for v in gcode_move.base_position[:3]),
@@ -188,8 +195,8 @@ def _frame(gcode_move):
 
 def event_context(run):
     """What an event's effect depends on, for pruning at PR depth: the print and pause state, homed axes, who holds
-    the G-code lock, the Box task's step, which heaters are on, and whether a part is on the bed. The rest of the
-    coarse state changes line by line in a print without changing what an event does."""
+    the G-code lock, the Box task's step, the Box feed, which heaters are on, and whether a part is on the bed. The
+    rest of the coarse state changes line by line in a print without changing what an event does."""
     printer = run.printer
     owner = printer.gcode.get_mutex().owner
     holder = None
@@ -201,8 +208,9 @@ def event_context(run):
     state = ("".join(sorted(printer.toolhead.homed)), holder,
              printer.lookup_object("print_stats").state, printer.lookup_object("pause_resume").is_paused,
              printer.lookup_object("virtual_sdcard").is_active(), box_flow.current_step if box_flow else None,
-             vendor.hub_slot, tuple(name for name, heater in sorted(printer.lookup_object("heaters").heaters.items())
-                                    if heater.target_temp > 0), run.observer.part_on_bed)
+             vendor.hub_slot, _feeds(printer),
+             tuple(name for name, heater in sorted(printer.lookup_object("heaters").heaters.items())
+                   if heater.target_temp > 0), run.observer.part_on_bed)
     return hashlib.sha1(repr(state).encode()).hexdigest()
 
 
@@ -246,6 +254,14 @@ def _timer_events(run, point):
     return found
 
 
+def _yield(run):
+    """Let the rest of the reactor run at a boundary. Klipper's print loop yields between lines, once it has cleared
+    cmd_from_sd, which the harness's line boundary comes just before. Left set, a pause didn't wait for the loop to
+    stop, and an operator's command passed for the file's."""
+    run.printer.lookup_object("virtual_sdcard").cmd_from_sd = False
+    run.printer.reactor.pause(run.printer.reactor.monotonic())
+
+
 def _fire_timer(timer):
     def apply(run, point):
         reactor = run.printer.reactor
@@ -263,7 +279,7 @@ def _fire_timer(timer):
         timer.callback = once
         timer.waketime = reactor.monotonic()
         if point.boundary:
-            reactor.pause(reactor.monotonic())
+            _yield(run)
     return apply
 
 
@@ -293,8 +309,6 @@ def _send_handler(callback, args):
 def _in_callback(actor, work):
     """An event's work, run as a reactor callback under its actor, now."""
     def apply(run, point):
-        reactor = run.printer.reactor
-
         def callback(eventtime):
             try:
                 work(run)
@@ -309,8 +323,8 @@ def _in_callback(actor, work):
             finally:
                 run.injected_done = True
         callback.ordering_actor = actor
-        reactor.register_callback(callback)
-        reactor.pause(reactor.monotonic())
+        run.printer.reactor.register_callback(callback)
+        _yield(run)
     return apply
 
 
@@ -373,11 +387,10 @@ def _sensor_events(run, point):
         if loaded in vendor.steppers and loaded in vendor.inlets and sensor is not None:
             found.append(Event("sensor", "%s runs out" % (loaded,), "the loaded slot's inlet, the hub, and the toolhead",
                                _in_callback(observe.SENSOR + "runout", _runs_out(loaded))))
-    if printer.printer_id != flows.Q2:
-        boxes = vendor.setup.boxes
-        name = "a Box disconnects" if boxes else "a Box connects"
-        found.append(Event("restart", name, "box.cfg rewritten and Klipper restarted",
-                           _restart_event(name, boxes=0 if boxes else 1)))
+    boxes = vendor.setup.boxes
+    name = "a Box disconnects" if boxes else "a Box connects"
+    found.append(Event("restart", name, "box.cfg rewritten and Klipper restarted",
+                       _restart_event(name, boxes=0 if boxes else 1)))
     return found
 
 
@@ -469,6 +482,10 @@ def _restart(run, *, slow_ready=0., boxes=None, label="a Klipper restart"):
                                          gcode_position=(*last_print[:3], 0), toolhead=(*physical[:3], 0),
                                          nozzle=nozzle or flows.NOZZLE, bed=bed, objects=exclude.objects))
     found = run.checker.found
+    # A Klipper restart doesn't stop a Box MCU, so its feed is still set up on its slot until Klipper stops it. A power
+    # cut does.
+    fed = {mcu.name: (mcu.feed.slot, mcu.feed.limit) for mcu in vendor.hardware.mcus
+           if mcu.feed is not None and mcu.feed.state} if boxes is None and not slow_ready else {}
 
     def started(printer):
         """From when every object exists: the run follows the new printer."""
@@ -481,6 +498,12 @@ def _restart(run, *, slow_ready=0., boxes=None, label="a Klipper restart"):
         run.checker.found = found
         run.errors_seen = len(hardware.ERRORS)
         run.observer.step = run.step_index
+        for mcu in printer.vendor.hardware.mcus:
+            if mcu.name in fed:
+                slot, limit = fed[mcu.name]
+                mcu.feed.configure(slot)
+                mcu.feed.arm()
+                mcu.feed.set_limit(limit)
 
     def resumes(printer, send):
         if resume is None:
@@ -729,9 +752,6 @@ def operator_commands(printer_id, jobs, log=print) -> dict:
     no_stand_in: set = set()
     effects: dict = {}
     for phase in PHASES:
-        if phase == "box_flow" and printer_id == flows.Q2:
-            # The Q2 runs with no Box here (flows.Q2).
-            continue
         with simulated_wall_clock():
             results = _try_commands(printer_id, phase, jobs)
         if None not in results:
@@ -778,9 +798,7 @@ def _try_commands(printer_id, phase, jobs):
     """{command or None: (full state hash after it, whether it hit a harness gap)} from one phase."""
     from installer.tests.safety.ordering.explore import Run
 
-    start = flows.START_STATES["box" if printer_id != flows.Q2 else "no_box"]
-    if phase == "box_flow":
-        start = flows.START_STATES["box_caught"]
+    start = flows.START_STATES["box_caught" if phase == "box_flow" else "box"]
     flow = flows.Flow("operator commands", lambda run: [], (start.name,))
     run = Run(printer_id, flow, start, None)
     printer = run.printer

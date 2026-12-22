@@ -33,6 +33,11 @@
 #   stays at the print's. A step that fails or raises pauses the print with
 #   the flow paused on that step, unless Klipper has shut down, and RESUME
 #   runs the change again from the sensors.
+#   Once the motors have gone off during the print, as after the operator's
+#   PRINT_END, a change that would move filament raises instead, which ends the
+#   print's leftover G-code, since a pause's park would home Z onto the part
+#   (vo_print_guard's position_lost). A step that turned the motors off, as a
+#   failed home does, raises too. BOX_PRINT_START does the same.
 # The toolhead sensor is off for the change, as QIDI's tool change turns it
 # off, so an unload's filament leaving it isn't a runout.
 #
@@ -253,6 +258,13 @@ class PrintFlows:
         if self.engine.print_state() == "printing":
             self.engine.run_gcode("PAUSE")
 
+    def _position_lost(self):
+        """Why the print can't go on or pause, or None."""
+        guard = self.printer.lookup_object("vo_print_guard", None)
+        if guard is None or not guard.position_lost():
+            return None
+        return guard.POSITION_LOST
+
     def _hook(self, name, method, *args):
         """Run another Valve Oil module's hook, if it's there."""
         call = getattr(self.printer.lookup_object(name, None), method, None)
@@ -470,15 +482,18 @@ class PrintFlows:
         if why is not None and not self._from_file():
             raise gcmd.error("T%d not run: it uses %s." % (tool, why))
         previous = self._tool()
-        engine.save("extrude_state", tool)
         loaded = engine.loaded_slot()
-        if previous is not None and self._tool_slot(previous) == target:
-            if loaded == target and engine.toolhead_filament():
+        at_toolhead = loaded == target and engine.toolhead_filament()
+        if at_toolhead or (previous is not None
+                           and self._tool_slot(previous) == target):
+            engine.save("extrude_state", tool)
+            if at_toolhead:
                 self._arm(target)
             return
-        if loaded == target and engine.toolhead_filament():
-            self._arm(target)
-            return
+        lost = self._position_lost()
+        if lost is not None:
+            raise gcmd.error("T%d not run: %s" % (tool, lost))
+        engine.save("extrude_state", tool)
         if why is not None or loaded == engine.EXTERNAL_SLOT:
             engine.fail("T%d can't load: %s." % (
                 tool, why or "no Box slot is recorded as loaded"),
@@ -495,12 +510,16 @@ class PrintFlows:
             with through_parts, self._sensor_off(), self._part_fan_kept():
                 done = self._change(target)
         except self.printer.command_error as e:
-            if self.printer.is_shutdown():
+            if self.printer.is_shutdown() or self._position_lost():
                 raise
             done, error = False, e
         else:
             error = None
         if done:
+            return
+        if not engine.printing():
+            # Cancelled while the change ran.
+            self._drop_change()
             return
         self._failed("T%d" % (tool,), error, ". The print is paused, and "
                      "RESUME tries the tool change again.")
@@ -533,6 +552,15 @@ class PrintFlows:
     def _reset_file(self):
         self.unpurged = None
         self._end_change()
+        self._drop_change()
+
+    def _drop_change(self):
+        """A failed tool change ends with its print, with nothing left to
+        retry."""
+        flow = self.engine.flow
+        if flow is not None and flow.paused \
+                and flow.flow_id == self.engine.TOOL_CHANGE_FLOW:
+            self.engine._drop("the print ended")
 
     def cmd_CLEAR_TOOLCHANGE_STATE(self, gcmd):
         self.engine.set_tool_change(False)
@@ -555,6 +583,9 @@ class PrintFlows:
         engine.save("extrude_state", tool)
         if not self._box_on():
             return
+        lost = self._position_lost()
+        if lost is not None:
+            raise gcmd.error("BOX_PRINT_START not run: %s" % (lost,))
         target = self._tool_slot(tool)
         self._hook("vo_box_humidity", "slot_taken", target, True)
         why = self._unusable(target)
@@ -571,7 +602,7 @@ class PrintFlows:
             with self._sensor_off():
                 done = self._change(target, temperature)
         except self.printer.command_error as e:
-            if self.printer.is_shutdown():
+            if self.printer.is_shutdown() or self._position_lost():
                 raise
             done, error = False, e
         else:
