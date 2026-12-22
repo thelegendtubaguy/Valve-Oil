@@ -295,7 +295,7 @@ class Q2ChuteMoveTests(checks.FlowTestCase):
         stayed = {}
 
         def change(gcmd):
-            # As QIDI's flow leaves it when its tool change returned without moving.
+            # As a tool change that returned without moving leaves it.
             x, y = printer.toolhead.get_position()[:2]
             when = printer.status("toolhead")["estimated_print_time"]
             printer.gcode.run_script_from_command(

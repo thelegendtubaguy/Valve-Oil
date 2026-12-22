@@ -1,4 +1,4 @@
-"""The printer survey's tracer (scripts/printer_survey/vo_survey_trace.py) on a printer running QIDI's Box flows: it
+"""The printer survey's tracer (scripts/printer_survey/vo_survey_trace.py) on a printer running a Box flow: it
 logs commands nested under what ran them, QIDI's calls, positions, and status changes, and changes nothing the
 printer does. The harness's QIDI stand-ins stand for QIDI's compiled modules."""
 from __future__ import annotations
@@ -8,7 +8,8 @@ from unittest.mock import patch
 
 from installer.tests.gcode_flow import checks
 from installer.tests.gcode_flow.printer import FlowPrinter
-from installer.tests.gcode_flow.qidi import BoxSetup
+from installer.tests.gcode_flow.qidi import BoxSetup, write_saved_variables
+from installer.tests.gcode_flow.test_box_inserts import assert_no_stock_errors, uninstalled_printer
 from installer.tests.helpers import temp_path
 from scripts.printer_survey import vo_survey_trace as tracer
 
@@ -23,8 +24,8 @@ class SurveyTraceTests(checks.FlowTestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def traced(self, *, max_bytes=tracer.MAX_BYTES, endpoints=None):
-        printer = FlowPrinter("max4", box=BoxSetup(**LOADED))
+    def traced(self, *, max_bytes=tracer.MAX_BYTES, endpoints=None, printer=None):
+        printer = printer or FlowPrinter("max4", box=BoxSetup(**LOADED))
         printer.idle()
         printer.toolhead.extruder.heater.targets.clear()
         if endpoints is not None:
@@ -39,17 +40,24 @@ class SurveyTraceTests(checks.FlowTestCase):
         trace.log.flush()
         return log.read_text(encoding="utf-8").splitlines()
 
+    def stock_printer(self):
+        """QIDI's own software, as on an owner's printer, where QIDI's code runs the Box flows."""
+        setup = BoxSetup(**LOADED)
+        saved = temp_path("vo-survey-saved-") / "saved_variables.cfg"
+        write_saved_variables(saved, setup, {})
+        return uninstalled_printer("max4", setup, saved, filament_detected=True)
+
     def test_a_box_unload_is_logged_nested_and_runs_as_without_the_tracer(self):
-        untraced = FlowPrinter("max4", box=BoxSetup(**LOADED))
+        untraced = self.stock_printer()
         untraced.idle()
         untraced.trace.clear()
         untraced.command("UNLOAD_FILAMENT_CONTROL SLOT=0 COLD=0")
 
-        printer, trace, log = self.traced()
+        printer, trace, log = self.traced(printer=self.stock_printer())
         printer.trace.clear()
         printer.command("UNLOAD_FILAMENT_CONTROL SLOT=0 COLD=0")
         printer.reactor.advance(printer.reactor.monotonic() + 2.)
-        checks.assert_no_errors(self, printer)
+        assert_no_stock_errors(self, printer)
         self.assertEqual([c.line for c in untraced.trace], [c.line for c in printer.trace])
         self.assertEqual(untraced.toolhead.moves, printer.toolhead.moves)
 

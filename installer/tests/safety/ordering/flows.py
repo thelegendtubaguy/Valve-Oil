@@ -19,7 +19,7 @@ from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter
 from installer.tests.gcode_flow.qidi import EMPTY_SLOT, BoxSetup
 
 PRINTERS = tuple(FIRMWARE)
-# The Q2 runs the flows that name it; its Box is RS-485, which only some stand-ins cover.
+# The Q2 runs the flows that name it, with no Box. Its Box runs the same flows as the other printers'.
 Q2 = "q2"
 NOZZLE = 220.
 TOOLS = {0: "slot0", 1: "slot2"}

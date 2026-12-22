@@ -990,8 +990,12 @@ class BoxRunoutTests(checks.FlowTestCase):
                 self.assertNotIn("G1 E150 F300", [c.line for c in printer.trace])
 
     def test_qidis_runout_command_does_nothing(self):
+        """Sent with the running slot's inlet empty, where QIDI's handler pauses the print."""
         printer = FlowPrinter("max4", box=box())
-        printer.start_print("\n".join([f"G1 X{AT[0]:g} Y{AT[1]:g} F12000", "AUTO_RELOAD_FUNC SLOT=slot0",
+        printer.gcode.register_command("TEST_TAIL_LEAVES_THE_INLET",
+                                       lambda gcmd: printer.vendor.inlets.discard("slot0"))
+        printer.start_print("\n".join([f"G1 X{AT[0]:g} Y{AT[1]:g} F12000", "TEST_TAIL_LEAVES_THE_INLET",
+                                       "AUTO_RELOAD_FUNC SLOT=slot0",
                                        f"G1 X{AT[0] + 5:g} Y{AT[1]:g} E0.25 F3000"]), nozzle=PRINT_TEMPERATURE)
         self.assertEqual(printer.status("print_stats")["state"], "complete")
         self.assertEqual(printer.vendor.auto_reloads, [])
@@ -1150,22 +1154,19 @@ class TangledSpoolTests(checks.FlowTestCase):
         printer.command("VO_BOX_TANGLE_CLEAR SLOT=0")
         self.assertEqual(printer.status("vo_box_runout_continue")["tangled"], [])
 
-    def test_qidis_report_between_prints_marks_nothing(self):
-        """Outside a print QIDI's Box code reports the tangle and doesn't pause, so nothing is marked."""
+    def test_a_buffer_that_asks_between_prints_marks_nothing(self):
+        """Outside a print nothing feeds, however long the buffer asks, so nothing is marked."""
         printer = FlowPrinter("max4", box=box(), variables=TANGLE_SLOTS)
-        autofeed = printer.vendor.autofeed
-        autofeed.auto_start(40, 40, 18, 1, printer.vendor.stepper("slot0"))
-        for _feed in range(8):
-            autofeed.feed_done(True)
-        self.settle(printer)
+        printer.vendor.hardware.set_buffer(asking=True)
+        self.settle(printer, 12.)
         self.assertEqual(printer.status("vo_box_runout_continue")["tangled"], [])
         self.assertFalse(printer.status("pause_resume")["is_paused"])
 
 
 class TailInTheTubeTests(checks.FlowTestCase):
     """A Box spool runs out and its tail leaves the slot's drive, so the Box's feeds no longer move it and eight in a
-    row leave the buffer asking for filament. QIDI's wrap check finds the inlet clear, unties the slot, and lets the
-    extruder pull the rest of the tail. Valve Oil paused there and then failed to unload a tail the slot could no
+    row leave the buffer asking for filament. With the inlet clear the feed stops and the extruder pulls the rest of the
+    tail, as QIDI's wrap check did. Valve Oil paused there and then failed to unload a tail the slot could no
     longer reach (issue #799, Max 4 field log, 2026-12-18). The print carries on until the toolhead sensor runs out,
     then continues from the backup."""
 
@@ -1178,14 +1179,13 @@ class TailInTheTubeTests(checks.FlowTestCase):
                 sensor = printer.lookup_object("filament_switch_sensor filament_switch_sensor").runout_helper
 
                 def runs_out(gcmd):
-                    if vendor.autofeed.bind_stepper != "slot0":
-                        vendor.autofeed.auto_start(40, 40, 18, 1, vendor.stepper("slot0"))
                     vendor.pull("slot0")
-                    for _feed in range(8):
-                        vendor.autofeed.feed_done(True)
+                    vendor.hardware.set_buffer(asking=True)
 
                 def tail_passes_the_toolhead(gcmd):
+                    self.assertGreaterEqual(vendor.autofeed.feeds, 8)
                     self.assertFalse(printer.status("pause_resume")["is_paused"])
+                    vendor.hardware.set_buffer(asking=False)
                     vendor.hub_slot = None
                     printer.vendor.hardware.want_toolhead(False)
                     sensor.filament_present = False
@@ -1194,7 +1194,7 @@ class TailInTheTubeTests(checks.FlowTestCase):
                 printer.gcode.register_command("TEST_TAIL_PASSES_THE_TOOLHEAD", tail_passes_the_toolhead)
                 x, y = AT
                 body = [f"G1 X{x - 10:g} Y{y:g} F12000", "G1 Z2 F600", f"G1 X{x:g} Y{y:g} E0.5 F3000",
-                        "TEST_SPOOL_RUNS_OUT", "M400", f"G1 X{x + 5:g} Y{y:g} E0.25 F3000", "M400",
+                        "TEST_SPOOL_RUNS_OUT", "G4 P12000", "M400", f"G1 X{x + 5:g} Y{y:g} E0.25 F3000", "M400",
                         "TEST_TAIL_PASSES_THE_TOOLHEAD", "VO_FILAMENT_SENSOR_RUNOUT",
                         f"G1 X{x:g} Y{y:g} E0.25 F3000"]
                 printer.start_print("\n".join(body), nozzle=PRINT_TEMPERATURE)

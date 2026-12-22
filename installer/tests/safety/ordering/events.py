@@ -161,7 +161,7 @@ def coarse_state(run, deep=False):
         (stats.state, printer.lookup_object("pause_resume").is_paused,
          _coarse(manager.get_status(now), deep) if manager is not None else None),
         (vendor.hub_slot, tuple(sorted(vendor.inlets)), box_flow.current_step if box_flow else None,
-         box_flow.paused if box_flow else None, vendor.is_tool_change, vendor.exclude_tool, tuple(sorted(vendor.drying)),
+         box_flow.paused if box_flow else None, tuple(sorted(vendor.drying)),
          sensor.get_status(now)["filament_detected"] if sensor is not None else None),
         _coarse(printer.variables(), deep),
         (run.observer.part_on_bed, run.observer.resume_pending is not None),
@@ -730,7 +730,7 @@ def operator_commands(printer_id, jobs, log=print) -> dict:
     effects: dict = {}
     for phase in PHASES:
         if phase == "box_flow" and printer_id == flows.Q2:
-            # The Q2's Box is RS-485, which the Box flow stand-ins don't cover.
+            # The Q2 runs with no Box here (flows.Q2).
             continue
         with simulated_wall_clock():
             results = _try_commands(printer_id, phase, jobs)

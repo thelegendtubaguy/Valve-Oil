@@ -375,7 +375,7 @@ class PrintStartTests(checks.FlowTestCase):
                 self.assertIn("It's in printer.cfg,", warnings[0]["message"])
 
     def test_a_print_on_a_tool_with_no_box_slot_prints_from_the_external_spool(self):
-        """QIDI's BOX_PRINT_START looks up the start tool's slot with no default, so a print starting on T4 with one
+        """QIDI's BOX_PRINT_START looked up the start tool's slot with no default, so a print starting on T4 with one
         Box shut Klipper down with "Unknown config object 'box_stepper slot4'" (three OrcaSlicer prints, operator
         klippy.log, 2026-11-17). Valve Oil turns Use QIDI Box off for that print, as the touchscreen does for the
         external spool, and says so."""
@@ -449,12 +449,12 @@ class PrintStartTests(checks.FlowTestCase):
                 self.assertEqual(printer.variables()["vo_box_on_for_runout"], 0)
 
     def test_a_box_print_start_loads_the_tools_slot_at_the_chute(self):
-        """QIDI's BOX_PRINT_START gets the start tool's slot to the toolhead: nothing to do but re-arm it when it's
+        """BOX_PRINT_START gets the start tool's slot to the toolhead: nothing to do but re-arm it when it's
         already there, a load when nothing is loaded, and a cut and unload first when another slot is. Everything it
-        and Valve Oil's print start push out has to go into the chute or onto the prime line."""
+        and the rest of print start push out has to go into the chute or onto the prime line."""
         one_slot = dict(boxes=1, enable_box=1, tools={0: "slot0"}, loaded_slot="slot0", current_tool=0)
         # Keep filament loaded between prints, with the last print's tool, slot, and filament still at the toolhead:
-        # the start reuses it without QIDI's BOX_PRINT_START.
+        # the start reuses it without BOX_PRINT_START.
         kept = {"vo_keep_loaded_between_prints": 1, "retained_tool_ready": 1, "retained_slot": "slot0",
                 "slot_sync": "slot0", "filament_slot0": "QFA94", "retained_filament_id": "QFA94",
                 "vendor_slot0": 1, "retained_vendor_id": 1}
@@ -555,7 +555,7 @@ class PrintStartTests(checks.FlowTestCase):
                     printer.command("RESUME")
                     checks.assert_no_errors(self, printer)
                     self.assertEqual(printer.status("print_stats")["state"], "complete")
-                    # The start G-code's T0 still reaches QIDI's tool change, which does nothing with the Box off.
+                    # The start G-code's T0 still reaches the tool change, which does nothing with the Box off.
                     self.assert_no_box_commands(printer, allowed=("T_MANAGER",))
                     self.assertEqual(printer.status("gcode_macro _VO_START_SPOOL_CHOICE")["pending"], 0)
                     self.assertEqual(printer.variables()["enable_box"], 0)

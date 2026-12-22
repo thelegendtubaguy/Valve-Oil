@@ -372,7 +372,10 @@ Velocity, acceleration, and max length are converted from visible millimeter uni
 
 Runtime fields included `limit_a_state`, `wrapping_num`, `bind_stepper`, `active_slot`, and selected stepper/MCU caches.
 
-Wrap detection (`QDE_004_013`) counts feeds that end with the buffer switch still asking for filament and pauses the print from the eighth in a row. The stand-in is `BoxAutoFeed.feed_done` and `wrapping_operate` in `installer/tests/klipper_fakes.py` (harness, 2026-12-16, the Max 4, Plus 5, and Smart 5 builds).
+Wrap detection (`QDE_004_013`):
+
+- **Harness-recovered (2026-12-16, the Max 4 `01.01.07.x`, Plus 5 `01.01.02.x`, and Smart 5 `box_autofeed.so`):** `_on_done`, run by the Box's `MCB_DONE` at the end of a feed, counts a feed that ends with the buffer switch still asking for filament (`limit_state` 1) and sets the count back to 0 for one that ends satisfied. From the eighth in a row, whatever the time between them, each schedules `wrapping_operate` in a reactor callback. `auto_start` sets the count back to 0, and `auto_abort` doesn't.
+- **Harness-recovered (same):** `wrapping_operate` does nothing with no slot bound. Otherwise it sets the count to 0, aborts the auto-feed, which unbinds the slot, and switches its motor off. While `print_stats` is printing or `pause_resume` is paused, with filament at the slot's inlet, it sends `!! Code:QDE_004_013; ...` through `respond_raw`, unties the slot from the extruder, and pauses with `pause_resume.send_pause_command()` and `run_script("PAUSE\n\nM400")`. Outside a print it sends the message and unties the slot without a pause. With the inlet clear during a print it only unties the slot. It saves nothing and sets no sub status.
 
 - **Runtime-confirmed (operator `klippy.log`, Plus 5 `01.01.02.02`, one USB Box, 2026-12-15):** a PETG spool held by a filament cutter caught in its side. The buffer switch asked for filament at 17:27:48 and stayed asking while the Box fed about once a second, and 8 s later `QDE_004_013` was logged and the print paused, with the filament still at the toolhead and the hub. The same slot paused again 57 s after a resume reloaded it. Its unload from the toolhead during each pause cleared the toolhead and the hub.
 - Whether the Box sends `MCB_DONE` after an abort is **unresolved**.

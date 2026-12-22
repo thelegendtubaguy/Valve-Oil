@@ -63,7 +63,7 @@ HUB, TOOLHEAD, INLET = "hub", "toolhead", "inlet"
 EXTERNAL = "slot16"
 PRINTING = ("printing", "paused")
 PROFILE = "gcode_macro _vo_printer"
-# QIDI's error codes (installer/tests/gcode_flow/qidi.py CODES).
+# QIDI's error codes (openspec/observations/qidi-box/state-and-commands.md).
 EJECT_STUCK = "QDE_004_003"
 EJECT_PRINTING = "QDE_004_004"
 EMPTY_INLET = "QDE_004_005"

@@ -15,9 +15,6 @@ UNKNOWN_ON_THE_PRINTER = {
     "UNLOAD_T": "the packs' UNLOAD_T[n]",
     # QIDI's homing calls it on the Plus 5, which has no closed-loop drivers.
     "SET_MOTOR_TEMP_PROTECT": "closed-loop driver setting on a printer without them",
-    # Stock PAUSE and RESUME_PRINT send it with the Box enabled; it isn't in the recorded 01.01.07.01 command list.
-    # The Q2's box_extras.so registers it (qidi.Vendor.cmd_BUFFER_MONITORING).
-    "BUFFER_MONITORING": "stock pause and resume with the Box",
     # QIDI's power-loss resume (virtual_sdcard.py) sends it; the Smart 5's 01.01.02.01 macros don't define it.
     "CLEAR_NOZZLE_PLR": "QIDI's power-loss resume on the Smart 5",
     # The Q2's stock [idle_timeout] gcode ends with it, and the Q2's 01.01.03.04 config defines no such macro.

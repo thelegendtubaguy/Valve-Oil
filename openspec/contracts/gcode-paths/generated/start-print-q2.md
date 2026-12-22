@@ -352,7 +352,7 @@ Forbidden patterns:
 
 Condition: `vo_keep_loaded_between_prints == 1 and retained physical state is proven`
 
-Source: `installer/klipper/macros/filament.cfg:356-407`
+Source: `installer/klipper/macros/filament.cfg:356-404`
 
 Direct visible macro calls in branch slice:
 
@@ -404,7 +404,7 @@ Forbidden patterns:
 
 Condition: `box_enabled and retention is disabled or retained physical state is not proven`
 
-Source: `installer/klipper/macros/filament.cfg:408-422`
+Source: `installer/klipper/macros/filament.cfg:405-415`
 
 Direct visible macro calls in branch slice:
 
@@ -429,7 +429,7 @@ Forbidden patterns:
 
 Condition: `the Box load failed: BOX_PRINT_START sent PAUSE, or the toolhead sensor detects no filament; print start stops there`
 
-Source: `installer/klipper/macros/filament.cfg:495-511`
+Source: `installer/klipper/macros/filament.cfg:488-504`
 
 Direct visible macro calls in branch slice:
 
@@ -454,7 +454,7 @@ Forbidden patterns:
 
 Condition: `the Box load worked: BOX_PRINT_START sent no PAUSE and the toolhead sensor detects filament`
 
-Source: `installer/klipper/macros/filament.cfg:512-572`
+Source: `installer/klipper/macros/filament.cfg:505-561`
 
 Direct visible macro calls in branch slice:
 
@@ -507,7 +507,7 @@ Forbidden patterns:
 
 Condition: `RESUME after a failed Box load: prep runs again from the load, and the print resumes only if it got through`
 
-Source: `installer/klipper/macros/filament.cfg:578-581`
+Source: `installer/klipper/macros/filament.cfg:567-570`
 
 Direct visible macro calls in branch slice:
 
@@ -528,7 +528,7 @@ Forbidden patterns:
 
 Condition: `neither another failed load nor the external spool question is pending`
 
-Source: `installer/klipper/macros/filament.cfg:585-595`
+Source: `installer/klipper/macros/filament.cfg:574-584`
 
 Direct visible macro calls in branch slice:
 
@@ -548,7 +548,7 @@ Forbidden patterns:
 
 Condition: `!box_available || !enable_box || start tool on no connected USB Box`
 
-Source: `installer/klipper/macros/filament.cfg:423-480`
+Source: `installer/klipper/macros/filament.cfg:416-473`
 
 Direct visible macro calls in branch slice:
 
@@ -888,7 +888,7 @@ Forbidden patterns:
 
 Condition: `PRE_SCRAPE=1 selects mixed-speed start wiping; omitted or zero retains fast non-start cleanup`
 
-Source: `installer/klipper/macros/filament.cfg:790-836`
+Source: `installer/klipper/macros/filament.cfg:779-825`
 
 Direct visible macro calls in branch slice:
 

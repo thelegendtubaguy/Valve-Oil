@@ -7,11 +7,11 @@
 diff --git a/installer/runtime/runner.py b/installer/runtime/runner.py
 --- a/installer/runtime/runner.py
 +++ b/installer/runtime/runner.py
-@@ -1004,14 +1004,6 @@ def _collect_install_patch_results(
-             patches.classify_install_section_delete(current_section, patch, detected_firmware),
-             prior_state,
-         )
--        if result.classification == patches.INSTALL_NOOP_DESIRED and patches.is_section_hash(result.expected):
+@@ -1028,14 +1028,6 @@ def _collect_install_patch_results(
+                 and patch.even_if_edited):
+             # Gone before Valve Oil deleted it: the operator removed it, and uninstall leaves it removed.
+             result = replace(result, expected=patches.SECTION_DELETED)
+-        elif result.classification == patches.INSTALL_NOOP_DESIRED and patches.is_section_hash(result.expected):
 -            # Already deleted with no record of what it held: record QIDI's text so uninstall can put it back.
 -            stock = patches.stock_section_text(
 -                paths.installer_root / manifest.printer_for_firmware(detected_firmware).stock_snapshot(detected_firmware),
@@ -25,7 +25,7 @@ diff --git a/installer/runtime/runner.py b/installer/runtime/runner.py
 diff --git a/installer/runtime/uninstall.py b/installer/runtime/uninstall.py
 --- a/installer/runtime/uninstall.py
 +++ b/installer/runtime/uninstall.py
-@@ -730,16 +730,7 @@ def _uninstall_patch_ledger(
+@@ -961,16 +961,7 @@ def _uninstall_patch_ledger(
      stock_root = paths.installer_root / printer.stock_snapshot(firmware) if printer is not None else None
      ledger = []
      for entry in state.patch_ledger:

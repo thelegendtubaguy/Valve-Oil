@@ -16,8 +16,8 @@
 # A tool change (T_MANAGER T=<n>, which T0-T15 run) runs only while a print
 # is running or paused. Outside a print it moves nothing and says how to load
 # a slot. During a print, with Use QIDI Box on, it follows QIDI's tool change
-# (box_extras' filament_printing_manager_box1, installer/tests/gcode_flow/
-# qidi.py):
+# (openspec/observations/qidi-box/state-and-commands.md, `.07.01` tool
+# change):
 # - Inside a change between two tools on one slot (TOOL_CHANGE_START), or
 #   to a tool on the slot the last tool used, it saves the tool and moves
 #   nothing, and the feed stays on the loaded slot.

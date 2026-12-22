@@ -1,5 +1,5 @@
 """A slicer filament change during a print (OrcaSlicer's change of filament at a layer, QIDI Studio's tool change),
-on every printer and from both slicer packs, through every branch of QIDI's T_MANAGER (qidi.Vendor.cmd_T_MANAGER):
+on every printer and from both slicer packs, through every branch of T_MANAGER (vo_box_motion_print):
 what the printer does from the change's first line until the print carries on or pauses."""
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ class Case:
 
 CASES = (
     Case("no Box",
-         "QIDI's T_MANAGER does nothing without the Box, so Valve Oil, which hands the cut and the chute move to it, "
+         "T_MANAGER does nothing without the Box, so the change, which hands the cut and the chute move to it, "
          "must still reach the chute before the purge. It didn't, and on the Max 4 the toolhead drove into the back "
          "of the printer and shifted the print (issue #397).",
          BoxSetup()),
@@ -37,7 +37,7 @@ CASES = (
          "With Use QIDI Box off, as for an external spool on a Box printer, T_MANAGER does nothing either (#397).",
          BoxSetup(enable_box=0, tools={0: "slot0", 1: "slot1"}, loaded_slot="slot0", **ONE_BOX)),
     Case("another Box slot",
-         "QIDI's flow cuts, unloads, and loads; Valve Oil must not cut a second time or purge before the flow is "
+         "T_MANAGER cuts, unloads, and loads; the macros must not cut a second time or purge before it is "
          "back at the chute.",
          BoxSetup(enable_box=1, tools={0: "slot0", 1: "slot1"}, loaded_slot="slot0", **ONE_BOX), cuts=1),
     Case("two tools on one slot",

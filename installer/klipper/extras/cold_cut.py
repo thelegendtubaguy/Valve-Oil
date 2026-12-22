@@ -14,7 +14,7 @@
 # and runs one command at a time, so holding it around one command's moves
 # lets nothing else retract cold.
 #
-# Every cut, by hand, in a filament change, or in QIDI's Box flows, presses
+# Every cut, by hand, in a filament change, or in a Box flow, presses
 # the cutter through _VO_CUTTER_STRIKE. It runs _VO_CUTTER_STRIKE_MOTION
 # (the diagonal move to the printer's cutter, one press, then the 4 mm
 # pull-back, the same on every printer) inside cold_retracts(), then backs

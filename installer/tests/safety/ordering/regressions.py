@@ -25,7 +25,7 @@ NOT_EXPRESSIBLE = {
     "deviation, which the harness doesn't model, so a cutter strike never looks like lost steps; and the monitor's "
     "pause or cancel is an S2.6 exception",
     "#228 (a runout from an unload handled after it)": "in every flow the stand-ins run, the toolhead sensor is off "
-    "while a Box unload clears it (QIDI's T_MANAGER and both slicer packs' filament change turn it off), so no trip "
+    "while a Box unload clears it (T_MANAGER and both slicer packs' filament change turn it off), so no trip "
     "queues the runout G-code behind an unload; with the fix taken out, tool_change, runout, box_unload, box_load, "
     "print, and pause_cancel still pass S2.6",
     "#687 (Box slots grabbed mid-print)": "QIDI's RELOAD_ALL it replaced moved only a slot the print doesn't use and "
