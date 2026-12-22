@@ -645,8 +645,9 @@ class LoadCell:
     sign of a real response isn't recorded.
 
     It is also the probe's CS1237 sensor helper (probe.mcu_probe._sensor_helper) as QIDI's get_probe_mv reads it:
-    query_cs1237_end_cmd.send([oid]) answers {"data": ...}, the reading's signed 24-bit count, little-endian, in the
-    first three of four bytes, at 2.5 / 128 / (2^23 - 1) V a count (harness, 2026-12-21, box_extras.so on the Max 4
+    query_cs1237_end_cmd.send([oid, 0, 0]), the command `query_cs1237_read oid=%c reg=%u read_len=%u` in cs1237.so,
+    answers {"data": ...}, the reading's signed 24-bit count, little-endian, in the
+    first three of four bytes, at 2.5 / 128 / (2^23 - 1) V a count (harness, 2026-12-22, box_extras.so on the Max 4
     build). queries counts the reads."""
 
     MV_PER_COUNT = 2.5 / 128 / ((1 << 23) - 1) * 1000
@@ -660,8 +661,9 @@ class LoadCell:
         self.queries = 0
 
     def send(self, data=(), minclock=0, reqclock=0):
-        if list(data) != [self.oid]:
-            raise HarnessGap("query_cs1237_end_cmd sent %r, not the sensor's oid" % (data,))
+        # Klipper raises IndexError for a command with a parameter missing (msgproto.py MessageFormat.encode).
+        if list(data) != [self.oid, 0, 0]:
+            raise HarnessGap("query_cs1237_end_cmd sent %r, not [oid, reg 0, read_len 0]" % (data,))
         self.queries += 1
         counts = int(round(self.read_mv() / self.MV_PER_COUNT))
         return {"oid": self.oid, "data": (counts % (1 << 24)).to_bytes(3, "little") + bytes(1)}

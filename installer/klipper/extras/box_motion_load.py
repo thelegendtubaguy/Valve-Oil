@@ -678,7 +678,8 @@ class LoadFlows:
             raise self.printer.command_error(
                 "The toolhead load cell can't be read, so the load can't "
                 "tell whether the extruder took the filament")
-        data = (query.send([helper.oid]) or {}).get("data")
+        # query_cs1237_read oid reg read_len, with QIDI's 0 for the last two.
+        data = (query.send([helper.oid, 0, 0]) or {}).get("data")
         if not isinstance(data, (bytes, bytearray)) or len(data) < 3:
             return None
         return int.from_bytes(bytes(data[:3]), "little", signed=True) \
