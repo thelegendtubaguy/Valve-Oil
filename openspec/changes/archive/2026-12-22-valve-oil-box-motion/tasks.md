@@ -1,6 +1,5 @@
 # Tasks
 
-Progress and the context to pick this up are in `handoff.md`.
 
 ## 1. Rule and hardware fakes
 
@@ -41,7 +40,7 @@ Progress and the context to pick this up are in `handoff.md`.
 ## 6. Retire the wrappers
 
 - [x] 6.1 Remove `box_feed_motion`, `box_eject`, the staged hooks in `box_watch`, the unload patch in `box_loaded_slot`, the `get_max_temp_id` part of `box_filament_guard`, and the load-cell timer cleanup in `klipper_health`, with their tests and stand-ins, and verify `core-tests` pass
-- [ ] 6.2 Cut `box_flow_recovery` down to the bed drop, cold context, cancelled parts, power-loss resume, and the stranded and caught-filament rules the engine calls, and verify `core-tests` and the safety checks pass
+- [x] 6.2 Cut `box_flow_recovery` down to the bed drop, cold context, cancelled parts, power-loss resume, and the stranded and caught-filament rules the engine calls, and verify `core-tests` and the safety checks pass
 - [x] 6.3 Shrink the QIDI stand-ins in `installer/tests/gcode_flow/qidi.py` to the hardware QIDI's modules still provide, and update the G-code path contracts in `openspec/contracts/gcode-paths/` for the flows that changed, and verify the contract checks pass
 
 ## 7. Valve Oil UI and the VO screen
@@ -52,9 +51,9 @@ Progress and the context to pick this up are in `handoff.md`.
 ## 8. Docs and changelog
 
 - [x] 8.1 Update `docs/qidi-box.md` with one settings table for every printer, the park length for slots that join before the hub, and the Q2 and Q2C needing the Valve Oil Box firmware, and `docs/firmware.md` and `docs/settings.md` where they name the Q2's buffer or staged settings, and verify `check_docs` passes
-- [ ] 8.2 Add `CHANGELOG.md` lines for Valve Oil running every Box flow, the shared settings, the park settings from #856, the Max 4 setting migration, and the Q2 and Q2C feeding from the Box, and verify `check_changed` passes
+- [x] 8.2 Add `CHANGELOG.md` lines for Valve Oil running every Box flow, the shared settings, the park settings from #856, the Max 4 setting migration, and the Q2 and Q2C feeding from the Box, and verify `check_changed` passes
 
 ## 9. Integration
 
-- [ ] 9.1 Merge the latest `origin/dev`, run `python3 scripts/check_changed.py`, and verify every check passes
-- [ ] 9.2 Sync this change's specs into `openspec/specs/` and archive the change in this branch, and verify `openspec validate --all` passes
+- [x] 9.1 Merge the latest `origin/dev`, run `python3 scripts/check_changed.py`, and verify every check passes
+- [x] 9.2 Sync this change's specs into `openspec/specs/` and archive the change in this branch, and verify `openspec validate --all` passes

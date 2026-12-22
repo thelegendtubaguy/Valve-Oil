@@ -266,7 +266,7 @@ Valve Oil's configuration SHALL make `SAVE_VARIABLE` and the vendor Box modules'
 - **THEN** only saves that change the file write it, and the file and saved values match what the vendor save produces, including a mixed-case name such as `BOX_DRYING_ROLL_ENABLE`
 
 ### Requirement: Klipper main-loop health
-Valve Oil's configuration SHALL unregister the vendor Box load-cell timers (`_read_wei_timer`, `_init_probe_data_advance`) once they are stopped and the vendor object no longer holds them, and SHALL leave every other timer registered. It SHALL warn when Klipper's timers pile up or its main loop stays saturated, SHALL report Klipper's recent load when an endstop sync fails, and SHALL log MCU commands that Klipper sends too late to take effect on time.
+Valve Oil's Box flows SHALL leave no timer registered once they end. Valve Oil's configuration SHALL warn when Klipper's timers pile up or its main loop stays saturated, SHALL report Klipper's recent load when an endstop sync fails, and SHALL log MCU commands that Klipper sends too late to take effect on time.
 
 #### Scenario: Timers pile up or the main loop stays busy
 - **WHEN** Klipper's timer count grows 50 or more past its count a minute after starting, or its main thread stays at least 45% busy for five minutes
@@ -277,8 +277,8 @@ Valve Oil's configuration SHALL unregister the vendor Box load-cell timers (`_re
 - **THEN** Klipper's timer count stays near its count after starting
 
 #### Scenario: Load-cell check still in use
-- **WHEN** a vendor load-cell timer is running or the vendor object still holds it
-- **THEN** it stays registered
+- **WHEN** a Box load's load-cell check runs
+- **THEN** its timer runs until the check ends, by the load cell feeling the filament or by its limits, and is then unregistered
 
 #### Scenario: Endstop sync timeout
 - **WHEN** a homing move fails with `Communication timeout during homing`, or a load-cell probe move fails with `WEIGHT sensor error`, QIDI's report of a failed endstop sync
@@ -632,7 +632,7 @@ A Valve Oil timer, delayed command, or event handler that moves, heats, sets a f
 
 #### Scenario: Background work comes due during a print
 - **WHEN** a background action comes due while a print is running, paused, or ending, or during a Box flow
-- **THEN** it doesn't start, pause, resume, or end the print, or move what the print or flow is using, except the step-loss monitor's stops, the pause timeout's cancel, Box flow safety stops, and `box_spool_roll` turning empty slots on their own queue
+- **THEN** it doesn't start, pause, resume, or end the print, or move what the print or flow is using, except the step-loss monitor's stops, the pause timeout's cancel, the Box feed's pause for a tangled spool, the continue from another slot after a tangle where the operator set it to, and `box_spool_roll` turning empty slots on their own queue
 
 #### Scenario: Between prints and after a restart
 - **WHEN** a background action comes due after a print ends with the part on the bed, or after Klipper restarts with a print paused
