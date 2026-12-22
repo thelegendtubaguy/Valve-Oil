@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import types
 import unittest
+from unittest import mock
 
 from installer.tests.klipper_fakes import Reactor, load_extra
 
@@ -37,6 +38,9 @@ class BoxMcu:
     def get_status(self, eventtime=None):
         return {"mcu_version": self.version}
 
+    def estimated_print_time(self, eventtime):
+        return eventtime
+
     def try_lookup_command(self, msgformat):
         name = msgformat.split()[0]
         if not any(FEED.COMMANDS[key].split()[0] == name for key in self.commands):
@@ -50,6 +54,9 @@ class BoxMcu:
 class Stepper:
     def __init__(self, mcu, oid):
         self.mcu, self.oid = mcu, oid
+
+    def get_name(self):
+        return "slot%d" % (self.oid - 10,)
 
     def get_mcu(self):
         return self.mcu
@@ -70,6 +77,20 @@ class Hardware:
 
     def feed_slot(self, slot):
         return "slot%d" % slot in (self.autofeed.bind_stepper, self.autofeed.active_slot)
+
+
+class Enable:
+    """Klipper's tracking of a slot motor's enable pin, and when it was switched off."""
+
+    def __init__(self):
+        self.enabled, self.offs = False, []
+
+    def is_motor_enabled(self):
+        return self.enabled
+
+    def motor_disable(self, print_time):
+        self.enabled = False
+        self.offs.append(print_time)
 
 
 class Takeover:
@@ -102,15 +123,18 @@ class Printer:
             bind_stepper="slot-1", active_slot=None)
         self.print_stats = PrintStats()
         self.scripts, self.raw = [], []
-        self.inlet = {}
+        self.inlet, self.tangled = {}, []
         self.sensor = types.SimpleNamespace(runout_helper=types.SimpleNamespace(filament_present=True))
         self.variables = {"enable_box": 1, "last_load_slot": "slot1", **(variables or {})}
         self.geared = set()
         self.objects = {
             "box_autofeed": self.autofeed, "print_stats": self.print_stats,
-            "vo_box_runout_continue": types.SimpleNamespace(inlet_filament=lambda slot: self.inlet.get(slot, True)),
+            "vo_box_runout_continue": types.SimpleNamespace(inlet_filament=lambda slot: self.inlet.get(slot, True),
+                                                            spool_tangled=self.tangled.append),
             "filament_switch_sensor filament_switch_sensor": self.sensor,
         }
+        self.enables = {"slot%d" % slot: Enable() for slot in slots}
+        self.objects["stepper_enable"] = types.SimpleNamespace(lookup_enable=self.enables.__getitem__)
         self.objects["vo_print_guard"] = types.SimpleNamespace(run_in_print=self.scripts.append)
         self.gcode = types.SimpleNamespace(respond_raw=self.raw.append)
         self.takeover = Takeover()
@@ -226,6 +250,51 @@ class ArmTests(unittest.TestCase):
         printer.print_stats.state = "paused"
         self.assertFalse(printer.feed.arm(1))
         self.assertEqual(printer.sent(), [])
+
+
+class MotorTests(unittest.TestCase):
+    """The Box switches the slot's motor off as it's armed and on every abort without telling Klipper, which switches
+    on only a motor it has as off."""
+
+    def test_arming_a_slot_klipper_has_on_switches_it_off_before_the_box_can_push(self):
+        printer = Printer().ready()
+        enable = printer.enables["slot1"]
+        enable.enabled = True
+        arming = []
+        send = Command.send
+        with mock.patch.object(Command, "send", lambda self, *args: (arming.append(printer.reactor.now),
+                                                                      send(self, *args))):
+            self.assertTrue(printer.feed.arm(1))
+        self.assertFalse(enable.enabled)
+        self.assertEqual(len(enable.offs), 1)
+        # Klipper's change has run before the Box hears of the slot, so it can't switch a push off.
+        self.assertLess(enable.offs[0], min(arming))
+        self.assertGreater(enable.offs[0], arming[0] - 1.)
+
+    def test_a_pause_while_arming_waits_leaves_the_feed_stopped(self):
+        printer = Printer().ready()
+        printer.enables["slot1"].enabled = True
+        wait = printer.reactor.on_pause
+
+        def paused(waketime):
+            wait(waketime)
+            printer.print_stats.state = "paused"
+        printer.reactor.on_pause = paused
+        self.assertFalse(printer.feed.arm(1))
+        self.assertEqual(printer.sent(), [])
+
+    def test_a_stop_switches_off_the_slot_and_the_one_the_box_is_bound_to(self):
+        printer = Printer().ready()
+        printer.feed.arm(1)
+        for slot in ("slot0", "slot1", "slot2"):
+            printer.enables[slot].enabled = True
+        start = printer.reactor.now
+        printer.feed.stop(2)
+        self.assertEqual({slot for slot, enable in printer.enables.items() if enable.offs}, {"slot1", "slot2"})
+        for slot in ("slot1", "slot2"):
+            # After now, so it reaches the Box in time, and before the stop returns and the slot can move.
+            self.assertGreater(printer.enables[slot].offs[0], start)
+            self.assertLess(printer.enables[slot].offs[0], printer.reactor.now)
 
 
 class BufferTests(unittest.TestCase):
@@ -352,6 +421,7 @@ class WrapTests(unittest.TestCase):
         self.assertEqual(printer.raw, ["!! Code:QDE_004_013; Message:Detected wrapping filament,please check the "
                                        "filament."])
         self.assertEqual(printer.scripts, ["PAUSE\n\nM400"])
+        self.assertEqual(printer.tangled, [1])
         self.assertIsNone(printer.feed.armed)
 
     def test_a_push_that_fills_the_buffer_starts_the_count_again(self):
@@ -366,7 +436,7 @@ class WrapTests(unittest.TestCase):
         for _ in range(8):
             printer.push(0, 1)
         self.assertEqual(printer.sent(), STOP_BOX1)
-        self.assertEqual((printer.raw, printer.scripts), ([], []))
+        self.assertEqual((printer.raw, printer.scripts, printer.tangled), ([], [], []))
 
     def test_an_unknown_inlet_pauses(self):
         printer = self.printing(inlet=None)

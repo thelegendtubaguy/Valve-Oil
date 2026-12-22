@@ -811,6 +811,7 @@ class Extruder:
         self.pressure_advance = config.getfloat("pressure_advance", 0.)
         self.pressure_advance_smooth_time = config.getfloat("pressure_advance_smooth_time", .04)
         self.last_position = 0.
+        self.trapq = Trapq("extruder")
         gcode = self.printer.lookup_object("gcode")
         gcode.register_command("M104", self.cmd_M104)
         gcode.register_command("M109", _waits_unreached)
@@ -824,6 +825,9 @@ class Extruder:
 
     def get_heater(self):
         return self.heater
+
+    def get_trapq(self):
+        return self.trapq
 
     def get_axis_gcode_id(self):
         return "E"
@@ -1070,6 +1074,8 @@ class Toolhead:
         self.kin.note_move(start, end)
         self.moves.append(Move(tuple(start), tuple(end), speed, self.print_time, duration, self.stack_source(),
                                check.axes_d))
+        if check.axes_d[3]:
+            self.printer.lookup_object("stepper_enable").extruding(self.print_time - duration)
         self.commanded_pos[:] = end
         self._check_pause()
 
@@ -1284,13 +1290,27 @@ class StepperEnable:
             return self.slot_lines[name]
         raise self.printer.config_error("Unknown stepper '%s'" % (name,))
 
-    def add_slot(self, name):
-        """A QIDI Box slot motor's enable line, which Valve Oil's slot moves switch."""
-        self.slot_lines[name] = _EnableLine()
+    def add_slot(self, name, geared):
+        """A QIDI Box slot motor's enable line, which Valve Oil's slot moves switch, and an extruder move while GEARED()
+        says the motor follows the extruder."""
+        self.slot_lines[name] = _EnableLine(self.printer.get_reactor(), geared)
+
+    def extruding(self, print_time):
+        """An extruder move starts at PRINT_TIME: Klipper switches on each motor that follows it with its first step."""
+        for line in self.slot_lines.values():
+            if line.geared():
+                line.motor_enable(print_time)
 
 
 class _EnableLine:
-    def __init__(self):
+    """Klipper's EnableTracking (klipper/klippy/extras/stepper_enable.py) of a motor on its own pin: switching to the state
+    Klipper has already sends nothing, and a motor goes on 0.3 s before its step, though no earlier than 0.02 s after
+    now and the pin's last change. events are the changes sent."""
+
+    DELAY, MARGIN = .3, .02
+
+    def __init__(self, reactor, geared):
+        self.reactor, self.geared = reactor, geared
         self.enabled = False
         self.events: list = []
 
@@ -1298,10 +1318,15 @@ class _EnableLine:
         return self.enabled
 
     def motor_enable(self, print_time):
+        if self.enabled:
+            return
         self.enabled = True
-        self.events.append(("on", print_time))
+        earliest = max(self.reactor.monotonic(), self.events[-1][1] if self.events else 0.) + self.MARGIN
+        self.events.append(("on", min(print_time, max(print_time - self.DELAY, earliest))))
 
     def motor_disable(self, print_time):
+        if not self.enabled:
+            return
         self.enabled = False
         self.events.append(("off", print_time))
 

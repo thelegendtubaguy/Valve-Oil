@@ -182,6 +182,9 @@ class PrintFlows:
         for trigger, method in self.CUTS:
             box.takeover.cut(trigger, getattr(self, method))
         # Klipper resets the print file at every print start and cancel.
+        # vo-actor: a print starting or ended; drops only a flow that waits,
+        # paused, and turns the hotend off only with no print running or
+        # paused.
         self.printer.register_event_handler("virtual_sdcard:reset_file",
                                             self._reset_file)
 
@@ -250,9 +253,17 @@ class PrintFlows:
             and (self.engine.toolhead_filament() or self.unpurged == loaded)
 
     def _arm(self, slot):
+        # A print cancelled while the slot loaded isn't fed.
         feed = self.box.feed
-        if feed is not None:
+        if feed is not None and self.engine.printing():
             feed.arm(slot)
+
+    def _stop_feed(self, target):
+        """Stop the feed of another slot than TARGET before the print's tool
+        changes to TARGET's, so nothing pushes the filament being cut."""
+        armed = getattr(self.box.feed, "armed", None)
+        if armed is not None and armed[1] != target:
+            self.box.feed.stop(armed[1])
 
     def _pause_print(self):
         if self.engine.print_state() == "printing":
@@ -493,6 +504,7 @@ class PrintFlows:
         lost = self._position_lost()
         if lost is not None:
             raise gcmd.error("T%d not run: %s" % (tool, lost))
+        self._stop_feed(target)
         engine.save("extrude_state", tool)
         if why is not None or loaded == engine.EXTERNAL_SLOT:
             engine.fail("T%d can't load: %s." % (
@@ -552,7 +564,15 @@ class PrintFlows:
     def _reset_file(self):
         self.unpurged = None
         self._end_change()
-        self._drop_change()
+        # A flow still waiting on a failed step, or for the external spool's
+        # filament, would go on over the print that starts, and a failed tool
+        # change ends with its print.
+        flow = self.engine.flow
+        if flow is not None and flow.paused:
+            self.engine._drop("a print started or ended")
+            # Nothing else would turn its heat off when only a file is
+            # chosen. A print that starts sets its own.
+            self.engine.cool_stopped()
 
     def _drop_change(self):
         """A failed tool change ends with its print, with nothing left to
@@ -580,6 +600,7 @@ class PrintFlows:
             return
         self._end_change()
         engine = self.engine
+        self._stop_feed(self._tool_slot(tool))
         engine.save("extrude_state", tool)
         if not self._box_on():
             return
@@ -631,7 +652,17 @@ class PrintFlows:
             raise gcmd.error("The print stays paused: T%d uses %s. Map T%d to "
                              "a connected slot, then resume." % (tool, why,
                                                                  tool))
+        printing = engine.printing()
+
+        def ended():
+            if not printing or engine.printing():
+                return False
+            logging.info("vo_box_motion: the print ended during its resume")
+            self._drop_change()
+            return True
         engine.run_gcode("MOVE_TO_TRASH")
+        if ended():
+            return
         if engine.loaded_slot() == target and engine.toolhead_filament():
             flow = engine.flow
             if flow is not None and flow.paused:
@@ -645,6 +676,8 @@ class PrintFlows:
             return
         temperature = self._resume_temperature()
         engine.run_gcode("M109 S%g" % (temperature,))
+        if ended():
+            return
         error = None
         try:
             with self._sensor_off():
@@ -653,6 +686,8 @@ class PrintFlows:
             if self.printer.is_shutdown():
                 raise
             done, error = False, e
+        if ended():
+            return
         if done and engine.toolhead_filament():
             self._resume_print()
             return

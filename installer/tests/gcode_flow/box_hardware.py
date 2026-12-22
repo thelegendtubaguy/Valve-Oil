@@ -32,11 +32,12 @@ What it stands for, and the evidence:
 How filament moves:
 - A slot's filament is one tip position along its path (Filament.tip), in mm from the inlet sensor toward the
   toolhead. Each sensor sees filament once the tip reaches it.
-- The slot's motor moves the tip while the tip is past the drive gear, and only while Klipper has the motor switched
-  on and the motor isn't stopped by an endstop trigger. Pulled back past the drive gear, the filament drops out of it.
+- The slot's motor moves the tip while the tip is past the drive gear, and only while its enable pin is on and the
+  motor isn't stopped by an endstop trigger. Klipper switches the pin, and so does the Box's auto-feed without telling
+  Klipper (BoxMcu.pins, hardware-and-protocols.md "Slot motor enable pins"); the last change wins. Pulled back past the drive gear, the filament drops out of it.
 - The motor can't push the tip into the extruder's gears. Once the tip is in the gears, or while the slot is geared
   to the extruder (box_stepper's extruder_stepper synced to it), the extruder moves the tip and the motor's own moves
-  only take up slack.
+  only take up slack. Out of the extruder's gears, a geared slot's filament moves only while its motor is on.
 - A slot's tip stops 5 mm short of the hub while another slot's filament is at the hub.
 - A test can make the tip stop going forward at Filament.jam (a snag) or back at Filament.held (caught filament).
   BoxSetup.caught holds whatever filament is past the toolhead sensor there until the test clears vendor.caught.
@@ -190,9 +191,8 @@ def _windows(lo, hi, on, off):
 
 class SlotStepper:
     """Klipper's MCU_stepper of a slot motor. QIDI's box_stepper gives it a motion queue of its own; a Valve Oil module
-    may hand it another, and every queue it was on is kept in trapqs. It moves only on the queue it's on, while
-    Klipper has its enable line on (stepper_enable's slot line), and not from an endstop trigger until Klipper's
-    note_homing_end, which also resets its step clock on its Box (QIDI's box_autofeed stand-in)."""
+    may hand it another, and every queue it was on is kept in trapqs. It moves only on the queue it's on, while its
+    enable pin is on, and not from an endstop trigger until Klipper's note_homing_end, which also resets its step clock on its Box (QIDI's box_autofeed stand-in)."""
 
     def __init__(self, box, slot, mcu):
         self.box, self.printer = box, box.printer
@@ -285,11 +285,12 @@ class SlotStepper:
             self._halts.append([when, NEVER])
 
     def _enabled(self):
-        """[from, until] for each time Klipper had the motor switched on."""
-        lines = self.printer.lookup_object("stepper_enable").slot_lines
-        line = lines.get(self.name)
+        """[from, until] for each time the motor's enable pin was on, the last of Klipper's and the Box's changes to it
+        winning."""
+        line = self.printer.lookup_object("stepper_enable").slot_lines.get(self.name)
+        changes = (line.events if line is not None else []) + self.mcu.pins.get(self.name, [])
         windows, since = [], None
-        for state, when in (line.events if line is not None else ()):
+        for state, when in sorted(changes, key=lambda change: change[1]):
             if state == "on" and since is None:
                 since = when
             elif state == "off" and since is not None:
@@ -448,13 +449,19 @@ class BoxMcu:
     klipper_fakes' model of the Box's feed device, which QIDI's box_autofeed stand-in holds for it. The commands in
     FEED_COMMANDS run as on the Valve Oil Box firmware; any other raises a HarnessGap. The Box answers with MCB_STATE
     when a feed starts, MCB_DONE (with limit_state, the buffer signal it ended on) when one ends, and MCB_ABORT when an
-    aborted one has stopped, to whatever register_response registered for them."""
+    aborted one has stopped, to whatever register_response registered for them.
+
+    pins has the changes auto-feed itself makes to each slot's enable pin, as _EnableLine.events: on when a feed starts,
+    and off when auto-feed is armed, when a feed ends or an aborted one has stopped, and on every abort. It switches the
+    slot it was last armed on, and doesn't tell Klipper."""
 
     def __init__(self, box, name, version=VALVE_OIL_FIRMWARE):
         self.box, self.name, self.version = box, name, version
         self.sent: list[McuCommand] = []
         self.config_cmds: list[str] = []
         self.feed = None
+        self.pins: dict[str, list] = {}
+        self._armed_slot = None
         self._next_oid = 0
         self._config_callbacks: list = []
         self._responses: dict = {}
@@ -555,18 +562,26 @@ class BoxMcu:
         if feed.state in (2, 3, 5):
             feed.autofeed.offsets[feed.slot] = feed.saved
             feed.state, feed.due = 0, None
+            self._switch("off")
+
+    def _switch(self, state, when=None):
+        """Auto-feed switches the enable pin of the slot it was last armed on."""
+        if self._armed_slot is not None:
+            self.pins.setdefault(self._armed_slot, []).append(
+                (state, self.box.reactor.monotonic() if when is None else when))
 
     def attach_feed(self, feed):
         """Run FEED, klipper_fakes' feed device, on its own time, and answer as it changes."""
         self.feed = feed
         reactor = self.box.reactor
         self._timer = reactor.register_timer(self._firmware)
-        start_feed, abort, configure = feed._feed, feed.abort, feed.configure
+        start_feed, arm, abort, configure = feed._feed, feed.arm, feed.abort, feed.configure
 
         def run_feed(when):
             before = feed.state
             start_feed(when)
             if feed.state == 2 and before != 2:
+                self._switch("on", when)
                 self._respond("MCB_STATE", {"oid": feed.oid, "state": 2}, when)
             self._schedule()
 
@@ -579,6 +594,7 @@ class BoxMcu:
                     feed.state, feed.due = 3, when + FEED_RESTORE
                 elif feed.state in (3, 5):
                     feed.autofeed.offsets[feed.slot] = feed.saved
+                    self._switch("off", when)
                     if feed.state == 3:
                         feed.state = 1
                         self._respond("MCB_DONE", {"oid": feed.oid, "limit_state": feed.limit}, when)
@@ -588,14 +604,23 @@ class BoxMcu:
                     feed._feed(when)
             self._schedule()
 
-        def wrap(method):
-            def run(*args):
-                result = method(*args)
-                self._schedule()
-                return result
-            return run
+        def run_arm():
+            advance()
+            self._armed_slot = feed.slot
+            self._switch("off")
+            arm()
+            self._schedule()
+
+        def run_abort():
+            abort()
+            self._switch("off")
+            self._schedule()
+
+        def run_configure(slot):
+            configure(slot)
+            self._schedule()
         feed._feed, feed.advance = run_feed, advance
-        feed.abort, feed.configure = wrap(abort), wrap(configure)
+        feed.arm, feed.abort, feed.configure = run_arm, run_abort, run_configure
 
     def _firmware(self, eventtime):
         self.feed.advance()
@@ -1014,6 +1039,14 @@ class BoxHardware:
             return self.vendor.hub_slot is not None
         return self.vendor.toolhead_detects()
 
+    def unpowered(self):
+        """The slots Klipper has switched on whose motor the Box has switched off, which Klipper wouldn't switch on for
+        their next move."""
+        now = self.reactor.monotonic()
+        lines = self.printer.lookup_object("stepper_enable").slot_lines
+        return [slot for slot, stepper in self.steppers.items() if lines[slot].enabled
+                and not any(start <= now + lines[slot].DELAY and now < end for start, end in stepper._enabled())]
+
     def extruding(self, eventtime):
         """Whether the extruder is pushing filament forward at EVENTTIME."""
         for move in reversed(self.printer.lookup_object("toolhead").moves):
@@ -1068,18 +1101,18 @@ class BoxHardware:
                 total += move.extrude * (hi - lo) / move.duration
         return total
 
-    def _geared(self, slot):
-        """Whether the extruder drives SLOT's motor: synced to it, and not handed another motion queue since, as a
-        Valve Oil move hands it one (in Klipper, syncing puts the motor on the extruder's queue and set_trapq takes
-        it off)."""
-        extruder_stepper = getattr(self.vendor.steppers.get(slot), "extruder_stepper", None)
-        stepper = self.steppers[slot]
-        return getattr(extruder_stepper, "synced", None) == "extruder" and stepper.trapq is stepper.trapqs[0]
+    def geared(self, slot):
+        """Whether the extruder drives SLOT's motor, which is on its motion queue."""
+        extruder = self.printer.lookup_object("extruder")
+        return self.steppers[slot].trapq is extruder.get_trapq()
 
     def _driver(self, slot, tip, sensed):
         """What moves SLOT's tip now: a function of (start, end) giving mm, or None."""
-        if self._geared(slot) or sensed["gears"]:
+        if sensed["gears"]:
             return self._extruded
+        if self.geared(slot):
+            enabled = self.steppers[slot]._enabled()
+            return lambda start, end: sum(self._extruded(a, b) for a, b in _windows(start, end, enabled, ()))
         # Filament whose spool ran out has its tail past the inlet, out of the slot motor's drive gear.
         if tip > self.path(slot).drive and "inlet" not in self.filaments[slot].gone:
             return self.steppers[slot].travel_between
@@ -1088,7 +1121,7 @@ class BoxHardware:
     def _bounds(self, slot, tip, sensed):
         path, filament = self.path(slot), self.filaments[slot]
         lo = -math.inf if sensed[slot]["gears"] else path.drive
-        hi = math.inf if self._geared(slot) or sensed[slot]["gears"] else path.gears
+        hi = math.inf if self.geared(slot) or sensed[slot]["gears"] else path.gears
         if filament.held is not None:
             lo = max(lo, filament.held)
         if self.vendor.caught and sensed[slot]["toolhead"] and "toolhead" not in filament.gone:

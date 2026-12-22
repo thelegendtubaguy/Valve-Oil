@@ -6,6 +6,7 @@ against QIDI's decision table as installer/tests/gcode_flow/qidi.py records it, 
 triggers Valve Oil takes."""
 from __future__ import annotations
 
+import contextlib
 import itertools
 import types
 import unittest
@@ -284,6 +285,46 @@ class StopTests(unittest.TestCase):
         self.assertFalse(box.engine.run(1, 0))
         self.assertEqual(ran, [])
         self.assertIsNone(box.get_status()["task"]["flow_id"])
+
+    def test_a_flow_stopped_before_its_step_heats_ends_with_the_heater_off(self):
+        # The endpoint stops a flow without the G-code lock, so BOX_HEAT's M109 can come after the stop.
+        for raises in (False, True):
+            for state, last in (("standby", 0.), ("paused", 240.)):
+                with self.subTest(state=state, raises=raises):
+                    printer, box = start(state)
+
+                    def heat(flow):
+                        box.engine.stop()
+                        printer.heaters.set_temperature("extruder-heater", 240.)
+                        if raises:
+                            raise CommandError("Heater extruder not heating at expected rate")
+                        return True
+                    steps(box.engine, BOX_HEAT=heat)
+                    with self.assertRaises(CommandError) if raises else contextlib.nullcontext():
+                        box.engine.run(1, 0)
+                    self.assertEqual(printer.heaters.targets[-1], ("extruder-heater", last))
+
+    def test_a_retry_whose_reheat_fails_leaves_the_flow_paused(self):
+        printer, box = start()
+        fail = []
+
+        @contextlib.contextmanager
+        def scope(flow):
+            if fail:
+                raise CommandError("Must home axis first")
+            yield
+        steps(box.engine, BOX_HEAT=lambda flow: True, BOX_LOAD=lambda flow: False)
+        box.engine.run(1, 0, scope=scope)
+        fail.append(True)
+        with self.assertRaisesRegex(CommandError, "Must home axis first"):
+            box.engine.retry()
+        task = box.get_status()["task"]
+        self.assertEqual((task["is_paused"], task["current_step"]), (True, "BOX_LOAD"))
+        self.assertEqual(task["error"]["message"], "Must home axis first")
+        fail.clear()
+        steps(box.engine, BOX_LOAD=lambda flow: True, BOX_WIPE=lambda flow: True)
+        self.assertTrue(box.engine.retry())
+        self.assertIsNone(box.engine.flow)
 
     def test_qidis_flow_stop_endpoint_stops_valve_oils_flow(self):
         # QIDI's own handler stops the flow QIDI's code runs, which is never one.

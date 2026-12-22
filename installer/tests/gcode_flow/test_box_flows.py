@@ -750,6 +750,74 @@ class BoxFlowTests(checks.FlowTestCase):
                     self.assertEqual(printer.variables()["last_load_slot"], EMPTY_SLOT)
                     self.assertEqual(printer.variables()["enable_box"], enabled)
 
+    def waiting_for_the_external_spool(self, printer_id):
+        printer = self.printer(printer_id, BoxSetup(boxes=1, enable_box=1, tools={0: "slot0"}, loaded_slot="slot0",
+                                                    hub=None, inlets=frozenset({"slot0"})))
+        printer.set_filament_detected(False)
+        printer.command("LOAD_FILAMENT_CONTROL SLOT=16")
+        self.assert_paused_at(printer, "EXT_BITE")
+        return printer
+
+    def test_an_external_spool_load_heats_again_only_once_its_filament_is_there(self):
+        """A hotend turned off while the load waits, as by Klipper's idle timeout, stays off through the wait, and heats
+        again before the load extrudes."""
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = self.waiting_for_the_external_spool(printer_id)
+                printer.command("M104 S0")
+                cool_nozzle(printer, below=100.)
+                self.assert_paused_at(printer, "EXT_BITE")
+                self.assertEqual(printer.status("extruder")["target"], 0.)
+                printer.set_filament_detected(True)
+                printer.reactor.advance(printer.reactor.monotonic() + 6.)
+                checks.assert_no_errors(self, printer)
+                cool_nozzle(printer)
+                self.assert_parked_off(printer)
+
+    def test_an_external_spool_load_that_fails_once_its_filament_is_there_pauses(self):
+        """The load goes on from a timer, where an error that escaped shut Klipper down."""
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = self.waiting_for_the_external_spool(printer_id)
+                engine = printer.lookup_object("vo_box_motion").engine
+                load = engine.methods["EXT_LOAD"]
+
+                def fails(flow):
+                    raise printer.command_error("Extrude below minimum temp")
+                engine.step("EXT_LOAD", fails)
+                printer.set_filament_detected(True)
+                printer.reactor.advance(printer.reactor.monotonic() + 6.)
+                self.assertFalse(printer.is_shutdown())
+                self.assert_paused_at(printer, "EXT_LOAD")
+                self.assertEqual(task(printer)["error"]["message"], "Extrude below minimum temp")
+                self.assertIn("!! Extrude below minimum temp", printer.responses.errors)
+                self.assertIn("Step EXT_LOAD failed. Pausing flow.", "\n".join(printer.responses.lines))
+                # The retry of a step that extrudes heats a hotend turned off since.
+                printer.command("M104 S0")
+                cool_nozzle(printer, below=100.)
+                engine.step("EXT_LOAD", load)
+                printer.command("FLOW_RETRY")
+                cool_nozzle(printer)
+                self.assert_parked_off(printer)
+
+    def test_a_load_that_cant_save_its_slot_unties_it_from_the_extruder(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = self.printer(printer_id, BoxSetup(boxes=1, enable_box=1, tools={0: "slot0"},
+                                                            loaded_slot=EMPTY_SLOT, inlets=frozenset({"slot0"})))
+                engine = printer.lookup_object("vo_box_motion").engine
+                save = engine.save
+
+                def full(name, value):
+                    if name == "slot_sync":
+                        raise printer.command_error("Unable to save variable")
+                    save(name, value)
+                engine.save = full
+                with self.assertRaisesRegex(printer.command_error, "Unable to save variable"):
+                    printer.command("LOAD_FILAMENT_CONTROL SLOT=0")
+                self.assert_paused_at(printer, "BOX_LOAD")
+                self.assertFalse(printer.vendor.hardware.geared("slot0"))
+
     def test_an_external_spool_unload_on_a_box_printer_cuts_and_parks(self):
         """With the external spool loaded (last_load_slot slot16) an unload runs the external flow 7: cut and pull
         60 mm back, and park at the chute with the heater off, cold and without a wipe."""

@@ -740,7 +740,8 @@ class BoxStepper:
 
 
 class _ExtruderStepper:
-    """QIDI's slot extruder_stepper: gears the slot motor to the extruder, or with '' to nothing."""
+    """QIDI's slot extruder_stepper: gears the slot motor to the extruder, on its motion queue, or with '' to nothing, on
+    no queue (klipper/klippy/kinematics/extruder.py)."""
 
     def __init__(self, printer, stepper):
         self.printer, self.stepper = printer, stepper
@@ -748,6 +749,7 @@ class _ExtruderStepper:
 
     def sync_to_extruder(self, name):
         self.synced = name or None
+        self.stepper.set_trapq(self.printer.lookup_object(name).get_trapq() if name else None)
 
 
 class _CardReader:
@@ -1361,7 +1363,7 @@ class Vendor:
                 slot = "slot%d" % (number,)
                 self.steppers[slot] = BoxStepper(self, slot, mcu)
                 printer.add_object("box_stepper %s" % (slot,), self.steppers[slot])
-                printer.lookup_object("stepper_enable").add_slot(slot)
+                printer.lookup_object("stepper_enable").add_slot(slot, lambda slot=slot: self.hardware.geared(slot))
                 # Each slot's inlet sensor is a button on its Box's MCU (static-recovered, 2026-12-12: box_stepper.so
                 # registers runout_button_callback through Klipper's buttons.register_buttons).
                 buttons.register_buttons(["%s:inlet_%s" % (mcu.get_name(), slot)],

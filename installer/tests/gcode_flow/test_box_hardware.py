@@ -496,6 +496,53 @@ class FeedTests(checks.FlowTestCase):
         self.assertEqual(autofeed.offsets["slot0"], 0.)
         self.assertEqual(autofeed._devices[mcu].state, 0)
 
+    def test_auto_feed_switches_the_slots_motor_without_telling_klipper(self):
+        # hardware-and-protocols.md, "Slot motor enable pins": off when armed, on for each push, off after it, and off
+        # on every abort, for the slot last armed.
+        printer = build("max4", boxes=1)
+        box, reactor = printer.vendor.hardware, printer.reactor
+        stepper = box.steppers["slot0"]
+        mcu = stepper.get_mcu()
+        oid = printer.lookup_object("box_autofeed")._dev_by_mcu[mcu]["oid"]
+        line = printer.lookup_object("stepper_enable").lookup_enable("slot0")
+        config = mcu.lookup_command("mcb_config_stepper oid=%c stepper_oid=%c")
+        limit = mcu.lookup_command("set_limit_a oid=%c state=%c")
+        abort = mcu.lookup_command("mcb_auto_abort oid=%c")
+
+        def powered():
+            now = reactor.monotonic()
+            return any(start <= now < end for start, end in stepper._enabled())
+
+        def switch_on():
+            line.motor_disable(reactor.monotonic())
+            line.motor_enable(reactor.monotonic() + .1)
+            reactor.advance(reactor.monotonic() + .2)
+            self.assertTrue(powered())
+
+        switch_on()
+        config.send([oid, stepper.get_oid()])
+        limit.send([oid, 0])
+        self.assertTrue(powered())
+        mcu.lookup_command("mcb_auto_start oid=%c v=%u a=%u lmax=%u dir=%i enable=%i invert=%i").send(
+            [oid, 1, 1, 1, 1, 47, 1])
+        self.assertFalse(powered())
+        self.assertTrue(line.is_motor_enabled())
+        self.assertEqual(box.unpowered(), ["slot0"])
+        limit.send([oid, 1])
+        self.assertTrue(powered())
+        limit.send([oid, 0])
+        reactor.advance(reactor.monotonic() + 2. * FEED_TIME)
+        self.assertFalse(powered())
+        abort.send([oid])
+        # Idle and bound to another slot, an abort still switches off the slot last armed.
+        config.send([oid, box.steppers["slot1"].get_oid()])
+        switch_on()
+        abort.send([oid])
+        self.assertFalse(powered())
+        # Klipper's own later change wins.
+        switch_on()
+        self.assertEqual(box.unpowered(), [])
+
     def test_an_unknown_box_command_has_no_stand_in(self):
         printer = build("max4")
         mcu = printer.vendor.hardware.mcus[0]

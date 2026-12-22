@@ -19,9 +19,9 @@ STUCK = "\n".join(("G1 X140 Y150 F12000", "G1 X150 E0.5 F3000", "TEST_BUFFER ASK
                    "G1 X160 E0.5 F3000"))
 
 
-def printer_with_box(printer_id, version=box_hardware.VALVE_OIL_FIRMWARE):
+def printer_with_box(printer_id, version=box_hardware.VALVE_OIL_FIRMWARE, **setup):
     """A printer with one Box running `version`, slot0 loaded to the toolhead for tool 0."""
-    printer = FlowPrinter(printer_id, box=BoxSetup(**ONE_SLOT, box_firmware=version))
+    printer = FlowPrinter(printer_id, box=BoxSetup(**ONE_SLOT, box_firmware=version, **setup))
     printer.set_filament_detected(True)
     box = printer.vendor.hardware
 
@@ -65,6 +65,23 @@ class BoxFeedTests(checks.FlowTestCase):
                 names = [command.name for command in box.commands()]
                 self.assertEqual(names[-1], "mcb_auto_abort")
                 self.assertIsNone(feed(printer).armed)
+                checks.assert_no_errors(self, printer)
+
+    def test_a_slot_moves_after_its_feed_and_after_an_abort(self):
+        # The Box switches the slot's motor off as it's armed, after each push, and on every abort, and Klipper isn't
+        # told. The tool change's unload and the load after it, and the reload while paused, still move the slots.
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer, box = printer_with_box(printer_id, inlets=frozenset(("slot0", "slot1")))
+                states = []
+                printer.gcode.register_command("TEST_MOTORS", lambda gcmd: states.append(box.unpowered()))
+                printer.start_print("\n".join(("G28", "M104 S220", "M109 S220", PRINT, "TEST_MOTORS", "T1", "TEST_MOTORS",
+                                               PRINT, "TEST_MOTORS", "T0", "TEST_MOTORS", PRINT, "TEST_MOTORS", "")))
+                self.assertEqual(printer.status("print_stats")["state"], "complete")
+                self.assertEqual(states, [[]] * 5)
+                self.assertEqual(box.unpowered(), [])
+                self.assertTrue(box.filaments["slot0"].sees("toolhead"))
+                self.assertFalse(box.filaments["slot1"].sees("hub"))
                 checks.assert_no_errors(self, printer)
 
     def test_pause_stops_the_feed_and_resume_arms_it_again(self):

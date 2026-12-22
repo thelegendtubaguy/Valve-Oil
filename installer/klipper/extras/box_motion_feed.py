@@ -25,6 +25,12 @@
 #   aborting twice, each time waiting for the Box to put a stopped feed's step
 #   clock back. On QIDI's 02.03.01.21 an abort in the 10 ms after a feed's last
 #   step only switched the motor off, so the second abort catches it.
+# - The Box switches the slot motor itself without telling Klipper: on for each
+#   push, and off as it's armed, after each push, and on every abort, armed or
+#   not (openspec/observations/qidi-box/hardware-and-protocols.md, "Slot motor
+#   enable pins"). Klipper switches on only a motor it has as off, so arming
+#   and stopping switch the slot off in Klipper too, and its next move
+#   switches it on.
 # - The feed stops before any Valve Oil move of the slot it is set up on
 #   (vo_box_motion resets that slot's step clock after the stop), on pause,
 #   cancel, print end, and Klipper start. QIDI's pause and print end and
@@ -38,7 +44,7 @@
 #   stop the feed, as QIDI's box_autofeed counted them (harness, 2026-12-16).
 #   While printing, with filament at the slot's inlet, the spool is tangled:
 #   `!! Code:QDE_004_013` and a pause, which vo_box_runout_continue treats as a
-#   tangled spool of the tool's slot. With the inlet clear, the tail has left
+#   tangled spool of the slot fed. With the inlet clear, the tail has left
 #   the slot's drive, so the feed stays stopped without a pause, and the
 #   toolhead sensor takes the runout (issue #799). Between prints nothing more
 #   happens.
@@ -132,9 +138,16 @@ class BoxFeed:
         owner.takeover.cut(BUFFER, self._buffer)
         owner.takeover.cut(AUTO_FEED)
         # After vo_box_motion's own, which finds the Box slots.
+        # vo-actor: Klipper start; stops every Box's feed, and no slot moves
+        # or is bound to a feed yet, so it switches no motor off.
         self.printer.register_event_handler("klippy:ready", self._ready)
+        # vo-actor: a print's start, resume, pause, or end; arms the loaded
+        # slot, never one geared to the extruder, or stops the armed one,
+        # which no move holds, and switches off only that slot's motor.
         self.printer.register_event_handler(
             "print_stats:printer_stats_changed", self._print_changed)
+        # vo-actor: a pause, print end, or cancel starting; stops the armed
+        # slot's feed and switches off only that slot's motor.
         self.printer.register_event_handler(
             "print_stats_manager:main_stats_changed", self._main_status)
 
@@ -164,7 +177,11 @@ class BoxFeed:
                     lambda params, device=device: self._answer(device, params),
                     "MCB_DONE", device.oid)
         self.polarity = getattr(autofeed, "limit_polarity", 0)
-        # What QIDI's relay last read, until the switch next reports.
+        # What QIDI's relay last read. QIDI's box_autofeed asks the switch for
+        # its state five times in the first second after klippy:ready, and
+        # each answer reaches _buffer (harness, 2026-12-21, box_autofeed.so
+        # on the Max 4, Plus 5, and Smart 5), so a switch that asked before
+        # Klipper started is read then.
         self.wants = int(getattr(autofeed, "limit_a_state", 0) or 0)
         # Klipper start: whatever was armed before isn't fed, also on a Box
         # left out, whose firmware has the same stop commands.
@@ -276,6 +293,8 @@ class BoxFeed:
             line = "Code:%s; Message:%s" % (WRAP_CODE, WRAP_MESSAGE)
             logging.info("vo_box_motion: %s", line)
             self.gcode.respond_raw("!! " + line)
+            if runout is not None:
+                runout.spool_tangled(slot)
             self._pause(label)
 
     def _pause(self, label):
@@ -360,18 +379,22 @@ class BoxFeed:
                          "has no feed" if device is None else
                          "isn't on the Valve Oil Box firmware")
             return False
-        if self._state() == "paused":
-            logging.info("vo_box_motion: %s is fed once the print resumes",
-                         label)
-            return False
         if self.owner.motion.geared(slot):
             logging.info("vo_box_motion: %s not fed: it is geared to the "
                          "extruder", label)
             return False
         if self.armed == (device, slot):
             return True
-        if self.armed is not None and self.armed[0] is not device:
+        if self._switch_off([slot]):
+            self.reactor.pause(self.reactor.monotonic()
+                               + 2. * FEED_ABORT_SETTLE)
+        while self.armed is not None and self.armed[0] is not device:
             self.stop(self.armed[1])
+        # The print may have paused during the waits above.
+        if self._state() == "paused":
+            logging.info("vo_box_motion: %s is fed once the print resumes",
+                         label)
+            return False
         values = self.owner.values(slot)
         stepper = self.owner.motion.hardware.stepper(slot)
         step_dist = stepper.get_step_dist()
@@ -398,9 +421,25 @@ class BoxFeed:
             devices = [] if device is None else [device]
         if self.armed is not None and self.armed[0] in devices:
             self.armed, self.pushes = None, 0
-        self._stop_devices(devices)
+        self._stop_devices(devices, slot)
 
-    def _stop_devices(self, devices):
+    def _switch_off(self, slots):
+        """Switch off in Klipper the motors of SLOTS it has on,
+        FEED_ABORT_SETTLE from now; whether there were any. The caller waits
+        until that has passed, so it comes before a push or a move switches
+        the motor on."""
+        stepper_enable = self.printer.lookup_object("stepper_enable")
+        found = False
+        for slot in slots:
+            stepper = self.owner.motion.hardware.stepper(slot)
+            enable = stepper_enable.lookup_enable(stepper.get_name())
+            if enable.is_motor_enabled():
+                enable.motor_disable(stepper.get_mcu().estimated_print_time(
+                    self.reactor.monotonic()) + FEED_ABORT_SETTLE)
+                found = True
+        return found
+
+    def _stop_devices(self, devices, slot=None):
         devices = [device for device in devices
                    if "abort" in device.commands
                    and "set_limit" in device.commands]
@@ -409,6 +448,10 @@ class BoxFeed:
         for device in devices:
             device.send("set_limit", 0)
             device.stopped = self.reactor.monotonic()
+        # The aborts switch off the slot each Box was last armed on, which
+        # may be from before Klipper started, so SLOT too.
+        self._switch_off({s for s in [slot, *(d.bound for d in devices)]
+                          if s is not None})
         for _ in range(2):
             for device in devices:
                 device.send("abort")

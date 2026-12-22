@@ -161,11 +161,11 @@ While a print is printing from a Box slot, the slot's Box SHALL feed it whenever
 - **THEN** the feed has stopped and the slot's step clock is Klipper's before the move starts
 
 ### Requirement: A Box that can't feed
-When eight pushes in a row end with the buffer switch still asking, Valve Oil SHALL stop the feed. With the slot's inlet detecting filament it SHALL pause the print as a tangled spool of the tool's slot with `QDE_004_013`. With the inlet clear, the tail has left the slot's drive, so it SHALL untie the slot without pausing and let the toolhead sensor take the runout.
+When eight pushes in a row end with the buffer switch still asking, Valve Oil SHALL stop the feed. With the slot's inlet detecting filament it SHALL pause the print as a tangled spool of the slot it fed with `QDE_004_013`. With the inlet clear, the tail has left the slot's drive, so it SHALL untie the slot without pausing and let the toolhead sensor take the runout.
 
 #### Scenario: A tangled spool
 - **WHEN** a spool tangles and the Box can't pull filament from it, with filament at the slot's inlet
-- **THEN** after eight pushes the feed stops and the print pauses as a tangled spool of the tool's slot
+- **THEN** after eight pushes the feed stops and the print pauses as a tangled spool of the slot it fed
 
 #### Scenario: The tail leaves the slot's drive
 - **WHEN** the slot's inlet has cleared and eight pushes then leave the buffer asking

@@ -95,8 +95,9 @@
 # `!! Code:QDE_004_013`, QIDI's code, when the Box can't fill the buffer, as
 # when a spool is wrapped or snagged and won't turn. Its filament is still at
 # the toolhead, so no sub status says why. The pause counts whether it shows
-# in the main status or only in print_stats, as on the Q2. That pause counts as a runout of the tool's slot
-# here, with `cause` "tangled": the backup order or the runout setting
+# in the main status or only in print_stats, as on the Q2. That pause counts as
+# a runout of the slot the feed pushed, which it names (spool_tangled), here,
+# with `cause` "tangled": the backup order or the runout setting
 # continues the print by itself, and the operator can pick a slot, as after a
 # runout, but not the external spool. Continuing first unloads the tangled
 # slot and goes on only when the toolhead and hub sensors then read clear;
@@ -134,9 +135,6 @@ MODE = "vo_box_runout"
 MODES = ("pause", "type", "type_color")
 BACKUPS = "vo_box_backups"
 TANGLED = "vo_box_tangled"
-# The Box feed reports a spool the Box can't feed with QIDI's code, then
-# pauses the print.
-WRAP_CODE = "QDE_004_013"
 # How soon after a reported tangle a pause counts as the tangle's.
 TANGLE_PAUSE_WITHIN = 60.
 # The sub status of a plain Box runout, the one an automatic continue follows.
@@ -398,17 +396,11 @@ class BoxRunoutContinue:
                 lambda eventtime: self._run(
                     "_VO_BOX_TANGLE_PAUSE PAUSE_ID=%d" % pause))
 
-    def _wrap_reported(self):
-        """The Box found the slot it feeds tangled. During a print it pauses
-        next, also when it found it during a resume's load; between prints
-        it reports it and does nothing more."""
-        state = self._status("print_stats", self._now()).get("state")
+    def spool_tangled(self, slot):
+        """vo_box_motion's feed found SLOT, which it feeds, tangled while
+        printing, and pauses next."""
         tool = self.tool()
-        if state not in ("printing", "paused") or tool is None \
-                or self.box_count() == 0:
-            return
-        slot = self.tool_slot(tool)
-        if slot >= self.box_count() * 4:
+        if tool is None:
             return
         self.tangle_seen = (tool, slot, self._now())
         logging.info("vo_box_runout_continue: the Box reported %s tangled",
@@ -425,12 +417,8 @@ class BoxRunoutContinue:
                               " continue failed")
 
     def _output(self, msg):
-        if not msg.startswith("!!"):
-            return
-        if self.continuing is not None:
+        if msg.startswith("!!") and self.continuing is not None:
             self.qidi_errors.append(msg[2:].strip())
-        if WRAP_CODE in msg:
-            self._wrap_reported()
 
     # -------------------------------------------------------------- state
     def variables(self):

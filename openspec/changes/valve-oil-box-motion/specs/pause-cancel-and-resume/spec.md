@@ -130,7 +130,7 @@ A continue without the operator SHALL be tried once per runout. The print SHALL 
 - **THEN** the print stays paused on the slot it had, with the load's reason, and no other slot is tried until the operator picks one
 
 ### Requirement: Continue after a tangled Box spool
-When Valve Oil's Box feed pauses a print because the Box can't feed the printing slot (`QDE_004_013`), Valve Oil SHALL treat the pause as a runout of the tool's slot, reported as tangled, with the same automatic continue and choices except the external spool. Continuing SHALL first unload the tangled slot and SHALL load the chosen slot only when the toolhead and hub sensors then read clear.
+When Valve Oil's Box feed pauses a print because the Box can't feed the printing slot (`QDE_004_013`), Valve Oil SHALL treat the pause as a runout of the slot it fed, reported as tangled, with the same automatic continue and choices except the external spool. Continuing SHALL first unload the tangled slot and SHALL load the chosen slot only when the toolhead and hub sensors then read clear.
 
 #### Scenario: Same type takes over
 - **WHEN** 1A's PETG spool stops turning with `type`, the Box feed pauses the print, and 1B holds PETG

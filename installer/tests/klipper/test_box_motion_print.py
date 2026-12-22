@@ -6,8 +6,10 @@ The load and unload steps here are the tests' own, so what is tested is this par
 G-code it sends, and when the print pauses."""
 from __future__ import annotations
 
+import contextlib
 import types
 import unittest
+from unittest import mock
 
 from installer.tests.klipper.test_box_motion_engine import start, steps
 from installer.tests.klipper_fakes import CommandError
@@ -49,14 +51,21 @@ class Cmd:
 
 class Feed:
     def __init__(self, unusable=()):
-        self.armed, self.unusable = [], set(unusable)
+        self.arms, self.stops, self.unusable = [], [], set(unusable)
+        # (device, slot), as BoxFeed.armed.
+        self.armed = None
 
     def usable(self, slot):
         return slot not in self.unusable
 
     def arm(self, slot):
-        self.armed.append(slot)
+        self.arms.append(slot)
+        self.armed = (None, slot)
         return True
+
+    def stop(self, slot):
+        self.stops.append(slot)
+        self.armed = None
 
 
 class GCodeMove:
@@ -140,20 +149,20 @@ class ToolChangeTests(PrintFlowsTest):
         self.assertEqual(self.scripts, [SENSOR_OFF, "CUT_FILAMENT_1\nM400", "MOVE_TO_TRASH", SENSOR_ON])
         self.assertEqual(self.printer.heaters.targets, [])
         self.assertEqual((self.saved["extrude_state"], self.saved["last_load_slot"]), (1, "slot2"))
-        self.assertEqual(self.feed.armed, [2])
+        self.assertEqual(self.feed.arms, [2])
         self.assertIsNone(self.box.engine.flow)
 
     def test_to_a_tool_on_the_loaded_slot_nothing_moves_and_the_feed_stays(self):
         self.send("T_MANAGER", T=2)
         self.assertEqual((self.ran, self.scripts), ([], []))
         self.assertEqual(self.saved["extrude_state"], 2)
-        self.assertEqual(self.feed.armed, [0])
+        self.assertEqual(self.feed.arms, [0])
 
     def test_the_loaded_slots_tool_after_another_slot_moves_nothing_with_filament_there(self):
         self.saved["extrude_state"] = 1
         self.send("T_MANAGER", T=0)
         self.assertEqual((self.ran, self.scripts), ([], []))
-        self.assertEqual(self.feed.armed, [0])
+        self.assertEqual(self.feed.arms, [0])
 
     def test_the_operators_tool_on_no_box_is_refused_and_the_tool_kept(self):
         with self.assertRaisesRegex(CommandError, "T3 not run: it uses 4A, which is on no connected QIDI Box"):
@@ -190,7 +199,7 @@ class ToolChangeTests(PrintFlowsTest):
         self.assertEqual((task["flow_id"], task["current_step"], task["is_paused"]), (13, "BOX_LOAD", True))
         self.assertIn("T1 stopped at BOX_LOAD: Step BOX_LOAD failed. The print is paused, and RESUME tries the "
                       "tool change again.", self.printer.gcode.responses)
-        self.assertEqual(self.feed.armed, [])
+        self.assertEqual(self.feed.arms, [])
 
     def test_a_step_that_raises_pauses_the_print_too(self):
         self.from_file()
@@ -219,6 +228,43 @@ class ToolChangeTests(PrintFlowsTest):
         self.send("T_MANAGER", T=1)
         self.assertNotIn("PAUSE", self.scripts)
         self.assertIsNone(self.box.engine.flow)
+
+    def test_the_loaded_slots_feed_stops_before_the_tool_changes(self):
+        # A tangle the Box found until then is the loaded slot's.
+        stopped_at = []
+        stop = self.feed.stop
+        self.feed.stop = lambda slot: (stopped_at.append((self.saved["extrude_state"], list(self.scripts))), stop(slot))
+        self.feed.armed = (None, 0)
+        self.send("T_MANAGER", T=1)
+        self.assertEqual(self.feed.stops, [0])
+        self.assertEqual(stopped_at, [(0, [])])
+        self.assertEqual(self.feed.armed, (None, 2))
+        # Another tool on the slot loaded keeps its feed.
+        self.saved["value_t2"] = "slot2"
+        self.send("T_MANAGER", T=2)
+        self.assertEqual(self.feed.stops, [0])
+
+    def test_a_print_cancelled_during_the_load_isnt_fed(self):
+        def cancelled(flow):
+            self.printer.objects["print_stats"].state = "cancelled"
+            return self.load(flow)
+        steps(self.box.engine, BOX_LOAD=cancelled)
+        self.send("T_MANAGER", T=1)
+        self.assertEqual(self.feed.arms, [])
+
+    def test_a_flow_still_waiting_ends_as_a_print_starts(self):
+        # The external spool's load asks for its filament again until it's there, and would extrude over the print.
+        for flow_id, step in ((6, "EXT_BITE"), (4, "BOX_EJECT")):
+            with self.subTest(step=step):
+                steps(self.box.engine, EXT_HEAT=lambda flow: True, **{step: lambda flow: False})
+                self.box.engine.run(flow_id, 0)
+                self.assertTrue(self.box.engine.flow.paused)
+                # Klipper resets print_stats first. Choosing a file (M23) starts no print that would set the heat.
+                self.printer.objects["print_stats"].state = "standby"
+                self.printer.heaters.targets.clear()
+                self.printer.send_event("virtual_sdcard:reset_file")
+                self.assertIsNone(self.box.engine.flow)
+                self.assertEqual(self.printer.heaters.targets, [("extruder-heater", 0.)])
 
     def test_a_failed_change_ends_with_its_print(self):
         self.load_result = False
@@ -301,7 +347,7 @@ class PrintStartTests(PrintFlowsTest):
     def test_print_start_on_the_loaded_slot_moves_no_filament(self):
         self.send("BOX_PRINT_START", EXTRUDER=0, HOTENDTEMP=230)
         self.assertEqual(self.ran, [])
-        self.assertEqual(self.feed.armed, [0])
+        self.assertEqual(self.feed.arms, [0])
 
     def test_a_failed_load_pauses(self):
         self.load_result = False
@@ -312,6 +358,14 @@ class PrintStartTests(PrintFlowsTest):
         self.saved["enable_box"] = 0
         self.send("BOX_PRINT_START", EXTRUDER=1, HOTENDTEMP=230)
         self.assertEqual((self.ran, self.scripts, self.saved["extrude_state"]), ([], [], 1))
+
+
+    def test_print_start_stops_another_slots_feed_before_the_tool_changes(self):
+        self.feed.armed = (None, 0)
+        self.send("BOX_PRINT_START", EXTRUDER=1, HOTENDTEMP=230)
+        self.assertEqual(self.feed.stops, [0])
+        self.send("BOX_PRINT_START", EXTRUDER=1, HOTENDTEMP=230)
+        self.assertEqual(self.feed.stops, [0])
 
 
 class ResumeTests(PrintFlowsTest):
@@ -338,6 +392,35 @@ class ResumeTests(PrintFlowsTest):
         self.send("TRY_RESUME_PRINT")
         self.assertEqual(self.ran, [("BOX_LOAD", 0, 215.)])
         self.assertEqual(self.scripts[-1], "RESUME_PRINT")
+
+    def test_a_print_cancelled_during_the_resume_stays_cancelled(self):
+        # QIDI's cancel ends the print without waiting for the command that runs.
+        def cancel():
+            self.printer.objects["print_stats"].state = "cancelled"
+
+        def cancelled(flow):
+            cancel()
+            return self.load(flow)
+
+        def at(script):
+            run = self.printer.gcode.run_script_from_command
+            return mock.patch.object(self.printer.gcode, "run_script_from_command",
+                                     lambda line: (run(line), cancel() if line.startswith(script) else None))
+        for name, tool, during, ran in (("the load", 1, None, 2), ("the heating", 1, "M109", 0),
+                                        ("the move to the chute", 0, "MOVE_TO_TRASH", 0)):
+            for result in (True, False) if during is None else (True,):
+                with self.subTest(during=name, load=result):
+                    self.setUp()
+                    self.saved["extrude_state"], self.load_result = tool, result
+                    if during is None:
+                        steps(self.box.engine, BOX_LOAD=cancelled)
+                    with at(during) if during else contextlib.nullcontext():
+                        self.send("TRY_RESUME_PRINT")
+                    self.assertEqual(len(self.ran), ran)
+                    self.assertNotIn("RESUME_PRINT", self.scripts)
+                    self.assertEqual(self.feed.arms, [])
+                    self.assertIsNone(self.box.engine.flow)
+                    self.assertNotIn("stays paused", "\n".join(self.printer.gcode.responses))
 
     def test_a_failed_load_stays_paused_and_says_why(self):
         self.saved["extrude_state"] = 1

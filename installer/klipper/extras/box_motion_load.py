@@ -121,7 +121,7 @@ MV_PER_COUNT = 2.5 / 128 / ((1 << 23) - 1) * 1000
 PLA_BASIC = "QFA00"
 UNKNOWN_TOP = 240
 # Steps a retry needs no heat for, or that heat the nozzle themselves.
-SELF_HEATED = ("BOX_HEAT", "EXT_HEAT", "EXT_BITE", "EXT_LOAD", "BOX_EJECT")
+SELF_HEATED = ("BOX_HEAT", "EXT_HEAT", "EXT_BITE", "BOX_EJECT")
 # The external spool's load asks again this often for filament, s.
 EXTERNAL_RETRY = 5.
 # Saved slot states (design D9).
@@ -293,8 +293,10 @@ class LoadFlows:
         QIDI's retry did, when the hotend's target fell since: this part
         turns it off when it can't tell the hub's slot, and so do Klipper's
         idle timeout and the operator."""
-        if flow.current_step in SELF_HEATED:
-            return
+        if flow.current_step not in SELF_HEATED:
+            self._heat_again(flow)
+
+    def _heat_again(self, flow):
         temperature = flow.temperature or UNKNOWN_TOP
         target = self.printer.lookup_object("extruder").get_status(
             self.reactor.monotonic()).get("target", 0.)
@@ -389,17 +391,27 @@ class LoadFlows:
 
     def ext_bite(self, flow):
         """Records the external spool as loaded and waits for its filament at
-        the toolhead, asking again every EXTERNAL_RETRY s, as QIDI's does."""
+        the toolhead, asking again every EXTERNAL_RETRY s, as QIDI's does.
+        A hotend Klipper's idle timeout or the operator turned off during the
+        wait stays off until the filament is there."""
         engine = self.engine
         engine.save("last_load_slot", EXTERNAL)
         if engine.toolhead_filament():
+            self._heat_again(flow)
             return True
 
         def retry(eventtime):
             current = engine.flow
             if current is flow and flow.paused \
                     and flow.current_step == "EXT_BITE":
-                self.gcode.run_script("FLOW_RETRY")
+                try:
+                    self.gcode.run_script("FLOW_RETRY")
+                except self.printer.command_error as e:
+                    # The flow is paused on the step that raised and the
+                    # console has the error. Raised from here, it would shut
+                    # Klipper down.
+                    logging.info("vo_box_motion: the external spool's load "
+                                 "stopped: %s", e)
         # vo-actor: checks again for the external spool's filament, only while
         # the same load still waits at EXT_BITE.
         self.reactor.register_callback(
@@ -606,8 +618,8 @@ class LoadFlows:
         engine, label = self.engine, self.engine.slot_label(slot)
         motion = self.box.motion
         motion.gear(slot)
-        engine.save("slot_sync", self._name(slot))
         try:
+            engine.save("slot_sync", self._name(slot))
             engine.run_gcode("M106 S0")
             diff_mv = self._diff_mv()
             passed = self._check(LOAD_CELL_CHECK, diff_mv, "first check")

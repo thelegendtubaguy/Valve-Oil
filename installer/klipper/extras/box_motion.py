@@ -1091,15 +1091,18 @@ class FlowEngine:
             message = ("Box flow stopped. The nozzle stays hot because a "
                        "print is %s." % (state,))
         else:
-            extruder = self.printer.lookup_object("extruder", None)
-            heaters = self.printer.lookup_object("heaters", None)
-            if extruder is not None and heaters is not None:
-                heaters.set_temperature(extruder.get_heater(), 0.)
+            self._heater_off()
             message = "Box flow stopped. Nozzle heater off."
         logging.info("vo_box_motion: flow %d stopped at %s. %s",
                      flow.flow_id, flow.current_step, message)
         self.gcode.respond_info(message)
         return True
+
+    def _heater_off(self):
+        extruder = self.printer.lookup_object("extruder", None)
+        heaters = self.printer.lookup_object("heaters", None)
+        if extruder is not None and heaters is not None:
+            heaters.set_temperature(extruder.get_heater(), 0.)
 
     cmd_FLOW_RETRY_help = "Run the paused QIDI Box flow's failed step again"
 
@@ -1126,8 +1129,17 @@ class FlowEngine:
     def _run(self, flow):
         if flow.scope is None:
             return self._steps(flow)
-        with flow.scope(flow):
-            return self._steps(flow)
+        try:
+            with flow.scope(flow):
+                return self._steps(flow)
+        except Exception as e:
+            if self.flow is not flow or flow.paused:
+                raise
+            # The scope raised before the step ran, as when a retry's reheat
+            # fails. The flow pauses on the step as if it had raised.
+            step = flow.current_step or flow.queue[flow.index]
+            flow.current_step = step
+            raise self._raised(flow, step, e)
 
     def _steps(self, flow):
         while flow.index < len(flow.queue):
@@ -1141,9 +1153,11 @@ class FlowEngine:
                         "Valve Oil has no %s step" % (step,))
                 done = method(flow)
             except Exception as e:
+                self.cool_stopped()
                 raise self._raised(flow, step, e)
             if self.flow is not flow:
                 # Stopped, replaced, or dropped while the step ran.
+                self.cool_stopped()
                 return False
             if not done:
                 if self.error is error:
@@ -1161,6 +1175,13 @@ class FlowEngine:
                 self._publish()
         logging.info("vo_box_motion: flow %d finished", flow.flow_id)
         return True
+
+    def cool_stopped(self):
+        """Outside a print, turn the hotend off for a flow that ended early: a
+        step a flow was stopped in may set its target after the stop."""
+        if self.flow is None and not self.printing() \
+                and not self.printer.is_shutdown():
+            self._heater_off()
 
     def _raised(self, flow, step, error):
         """The command error a step's ERROR becomes, once the flow is paused
@@ -1442,6 +1463,9 @@ class BoxMotion:
         self.prints = PrintFlows(self)
         self._reported = set()
         self._status_cache = None
+        # vo-actor: Klipper start; takes QIDI's commands, triggers, and
+        # flow-stop endpoint, and moves nothing. The endpoint then ends a
+        # flow for the operator, with the hotend off only outside a print.
         self.printer.register_event_handler("klippy:ready", self._ready)
         self.gcode.register_command("VO_BOX_MOTION", self.cmd_VO_BOX_MOTION,
                                     desc=self.cmd_VO_BOX_MOTION_help)

@@ -1048,7 +1048,7 @@ class TangledSpoolTests(checks.FlowTestCase):
     continues like a runout once the tangled slot unloads, the slot is marked Tangled, and a Box load during a pause
     sticks."""
 
-    def tangle(self, printer_id="max4", variables=None, setup=None, after=()):
+    def tangle(self, printer_id="max4", variables=None, setup=None, asking=(), after=()):
         """A print on T0 from 1A whose spool stops turning partway: eight of Valve Oil's Box feeds in a row end with
         the buffer still asking for filament, and the feed pauses the print with 1A's filament still in the toolhead
         and the hub."""
@@ -1061,7 +1061,7 @@ class TangledSpoolTests(checks.FlowTestCase):
         printer.gcode.register_command("TEST_BUFFER", buffer)
         x, y = AT
         body = [f"G1 X{x - 10:g} Y{y:g} F12000", "G1 Z2 F600", f"G1 X{x:g} Y{y:g} E0.5 F3000", "TEST_BUFFER ASK=1",
-                "G4 P12000", "TEST_BUFFER ASK=0", f"G1 X{x + 5:g} Y{y:g} E0.25 F3000", *after,
+                *asking, "G4 P12000", "TEST_BUFFER ASK=0", f"G1 X{x + 5:g} Y{y:g} E0.25 F3000", *after,
                 f"G1 X{x:g} Y{y:g} E0.25 F3000"]
         printer.start_print("\n".join(body), nozzle=PRINT_TEMPERATURE)
         return printer
@@ -1089,6 +1089,16 @@ class TangledSpoolTests(checks.FlowTestCase):
                 self.assertLess(lines.index("UNLOAD_FILAMENT_CONTROL SLOT=0"), lines.index("RESUME"))
                 self.assertIn("1A is tangled. Continuing from 1B automatically.", "\n".join(printer.responses.lines))
                 self.assertIsNone(printer.status("vo_load_alert")["pause"])
+
+    def test_a_tangle_found_as_the_tool_changes_is_the_fed_slots(self):
+        """The Box finds 1A tangled once T1 is saved as the print's tool: 1A is marked Tangled, not T1's 1B."""
+        for printer_id in (*FIRMWARE, "q2"):
+            with self.subTest(printer=printer_id):
+                printer = self.tangle(printer_id, {"vo_box_runout": "type"},
+                                      asking=("SAVE_VARIABLE VARIABLE=extrude_state VALUE=1",))
+                self.assertTrue(printer.status("pause_resume")["is_paused"])
+                self.assertEqual(printer.status("vo_box_runout_continue")["cause"], "tangled")
+                self.assertEqual(printer.variables()["vo_box_tangled"], [0])
 
     def test_a_backup_order_takes_the_tangle(self):
         for printer_id in (*FIRMWARE, "q2"):
