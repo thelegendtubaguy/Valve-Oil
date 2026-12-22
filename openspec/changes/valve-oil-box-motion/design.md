@@ -149,6 +149,7 @@ Everything else in a Box flow runs in QIDI's compiled modules, with Valve Oil wr
   - It arms with `mcb_auto_start` at `FEED_SPEED`/`FEED_LENGTH`.
   - It always stops a running feed before re-arming or moving the slot. The firmware already restores the step clock on a stop.
 - Wrap detection becomes Valve Oil's own. Eight feeds in a row ending with the buffer still asking count as a wrap, as QIDI counted them.
+- A wrap pauses the print from the feed, which runs in the background, and `box_runout_continue` may then carry on from another slot where the operator set it to. Both are exceptions to safety property S2.6 (maintainer, 2026-12-21), in place of the one for `box_flow_recovery`'s stops, which are gone.
 - The feed stops on pause, cancel, end, unload, and Klipper start, and arms on load, resume, and print start. That closes the "armed through pauses" fault.
 - The Q2 and Q2C use the same feed. Their `box.cfg` gets the same feed section as the other printers, in place of `[box_extras] buffer_pin`. The Q2's two rotation distances, `BUFFER_MONITORING`, and the slot geared to the extruder during a print go away.
 - The alternative was to gear the slot to the extruder on every printer, as the Q2 does. It was rejected because it needs the slot geared through every print move, which is where the step-clock faults came from, and the USB Box printers' buffers were built for Box-side pushes.

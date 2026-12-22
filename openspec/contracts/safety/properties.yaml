@@ -22,7 +22,8 @@ exceptions:
   - {property: S2.1, actor: vo_box_spool_roll, reason: "Turns empty slots during a print on its own motion queue, which no print move uses."}
   - {property: S2.6, actor: vo_step_loss_monitor, reason: "Pauses, cancels, or recovers a print that lost steps, which would fail anyway."}
   - {property: S2.6, actor: vo_pause_timeout, reason: "Cancels a print paused past the operator's timeout so the heaters don't stay on."}
-  - {property: S2.6, actor: box flow safety stops, reason: "A Box flow that can't finish stops the print rather than print without filament."}
+  - {property: S2.6, actor: vo_box_motion_feed, reason: "The Box can't feed a tangled spool, so the print pauses rather than run without filament (maintainer decision)."}
+  - {property: S2.6, actor: vo_box_runout_continue, reason: "Continues from another slot after a tangle, only where the operator set it to (maintainer decision)."}
   - {property: S2.1, actor: vo_cancel_probing, reason: "Ends a probe the operator cancelled."}
   - {property: S2.1, actor: vo_motors_off, reason: "Turns motors off only while the printer is idle."}
   - {property: S2.9, actor: operator commands after a print has ended, reason: "after a print has ended, removing the part before homing is the operator's job (maintainer decision)."}

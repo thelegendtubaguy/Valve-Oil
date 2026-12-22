@@ -22,8 +22,6 @@ from installer.tests.printer_geometry import REAR_LIMITS, TRAVEL
 from installer.tests.safety.ordering import observe
 
 CONTRACT = REPO_ROOT / "openspec/contracts/safety"
-# The actors behind each exception the contract names in words.
-EXCEPTION_ACTORS = {"box flow safety stops": ("vo_box_flow_recovery",)}
 # The S2.9 exception, in the contract's words: the operator's commands that home or probe Z after the last print has
 # ended. A flow's or a background actor's are still judged.
 AFTER_PRINT_END = "operator commands after a print has ended"
@@ -56,8 +54,7 @@ def exceptions() -> dict:
     """{property: {actor, ...}} from the contract."""
     found: dict = {}
     for entry in contract()["exceptions"]:
-        actors = EXCEPTION_ACTORS.get(entry["actor"], (entry["actor"],))
-        found.setdefault(entry["property"], set()).update(actors)
+        found.setdefault(entry["property"], set()).add(entry["actor"])
     return found
 
 
