@@ -10,9 +10,9 @@
 - When the motors turn off during a print, such as when `PRINT_END` is sent from the console in the middle of a filament change, a pause or a QIDI Box filament change is now refused, and the console says to cancel the print. Before, the pause that followed homed Z, which could bring the nozzle down onto the part. `PRINT_START` sent from the console, the touchscreen, or Fluidd while a print runs or is paused is refused too, since it also homes Z.
 - When a print stops on an error, a tangled spool, a runout, or a motor slip found at the same moment no longer parks the toolhead before the print is cancelled.
 - On the QIDI Q2 and Q2C, `M24` on a paused print now resumes it as **Resume** does. Before, the print carried on from where the pause had raised the nozzle, 5 mm too high. A pause sent with no print running now does nothing, as on the other printers. Before, it left the idle timeout at 72 hours, so the heaters could stay on for days.
+- Uninstalling now puts back QIDI's `BED_MESH_CALIBRATE` macro, or your own edited copy, after a power cut during an earlier install or update. On 26.12.21.1 and 26.12.22.1, if the power went out just after the installer replaced the macro, the next install took it for one you had removed, and uninstalling left the printer without it.
 
 ## 26.12.22.1
-- Uninstalling now puts back QIDI's `BED_MESH_CALIBRATE` macro, or your own edited copy, after a power cut during an earlier install or update. On 26.12.21.1, if the power went out just after the installer replaced the macro, the next install took it for one you had removed, and uninstalling left the printer without it.
 - An update no longer starts during a calibration. The installer only checked for a print and for heaters, so an automatic update could restart Klipper partway through phase correction, chopper tuning, or an input shaper calibration, which run with the heaters off. An install, update, or uninstall now doesn't start while Klipper is running any command, and a calibration doesn't start while one of them runs. An automatic update tries again at the next check. See [Automatic updates](docs/install.md#automatic-updates).
 
 ## 26.12.21.1
