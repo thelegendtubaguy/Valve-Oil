@@ -40,9 +40,9 @@ Progress and the context to pick this up are in `handoff.md`.
 
 ## 6. Retire the wrappers
 
-- [ ] 6.1 Remove `box_feed_motion`, `box_eject`, the staged hooks in `box_watch`, the unload patch in `box_loaded_slot`, the `get_max_temp_id` part of `box_filament_guard`, and the load-cell timer cleanup in `klipper_health`, with their tests and stand-ins, and verify `core-tests` pass
+- [x] 6.1 Remove `box_feed_motion`, `box_eject`, the staged hooks in `box_watch`, the unload patch in `box_loaded_slot`, the `get_max_temp_id` part of `box_filament_guard`, and the load-cell timer cleanup in `klipper_health`, with their tests and stand-ins, and verify `core-tests` pass
 - [ ] 6.2 Cut `box_flow_recovery` down to the bed drop, cold context, cancelled parts, power-loss resume, and the stranded and caught-filament rules the engine calls, and verify `core-tests` and the safety checks pass
-- [ ] 6.3 Shrink the QIDI stand-ins in `installer/tests/gcode_flow/qidi.py` to the hardware QIDI's modules still provide, and update the G-code path contracts in `openspec/contracts/gcode-paths/` for the flows that changed, and verify the contract checks pass
+- [x] 6.3 Shrink the QIDI stand-ins in `installer/tests/gcode_flow/qidi.py` to the hardware QIDI's modules still provide, and update the G-code path contracts in `openspec/contracts/gcode-paths/` for the flows that changed, and verify the contract checks pass
 
 ## 7. Valve Oil UI and the VO screen
 
