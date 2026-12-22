@@ -10,7 +10,7 @@ Valve Oil's own QIDI Box filament motion and flows: the run to the hub after ins
 On every printer with USB Boxes, Valve Oil SHALL run every Box filament flow itself: the run to the hub after insertion, load, unload, eject, tool change, the Box part of print start and resume, runout reload, and feeding during a print. While Valve Oil is installed, QIDI's Box code SHALL NOT move a slot, save Box state, arm a feed, or send G-code. The commands clients and slicer G-code send SHALL keep their names.
 
 #### Scenario: A client loads, unloads, or ejects
-- **WHEN** Valve Oil UI, the VO screen, the console, or slicer G-code sends `LOAD_/UNLOAD_/EJECT_FILAMENT_CONTROL SLOT=<n>`, `T<n>`, `M603`, `RELOAD_ALL`, `FLOW_RETRY`, or `FLOW_STOP`
+- **WHEN** Valve Oil UI, the VO screen, the console, or slicer G-code sends `LOAD_/UNLOAD_/EJECT_FILAMENT_CONTROL SLOT=<n>`, `T<n>`, `M603`, `M604`, `RELOAD_ALL`, `FLOW_RETRY`, or `FLOW_STOP`
 - **THEN** Valve Oil's flow runs, and QIDI's flow code does not
 
 #### Scenario: QIDI's own triggers
@@ -242,8 +242,8 @@ A failed Box flow step, or one that raises an error, SHALL pause the flow on tha
 - **WHEN** a flow is stopped while a print is running or paused
 - **THEN** the flow ends, the hotend target is unchanged, and the console says the nozzle stays hot for the print
 
-#### Scenario: Stopping from QIDI's touchscreen
-- **WHEN** QIDI's touchscreen app stops a flow through Klipper's `multi_color_controller/flow_stop` endpoint
+#### Scenario: Stopping through Klipper's endpoint
+- **WHEN** a client stops a flow through Klipper's `multi_color_controller/flow_stop` endpoint
 - **THEN** Valve Oil's flow ends as `FLOW_STOP` ends it
 
 #### Scenario: Stopping with no flow
@@ -262,9 +262,9 @@ Valve Oil SHALL run `UNLOAD_FILAMENT_CONTROL` and `EJECT_FILAMENT_CONTROL` of a 
 - **THEN** the flow cuts, retracts, and unloads or ejects without heating, and finishes at the chute with the hotend off, with no dwell or wipe
 - **AND** the toolhead goes from the bed drop and any X/Y home straight to the cutter
 
-#### Scenario: The touchscreen's unload
+#### Scenario: M603 is the external spool's unload
 - **WHEN** `M603` runs with no print running or paused
-- **THEN** it unloads the external spool or the loaded Box slot cold, drops the bed first, homes only X and Y, and ends at the chute
+- **THEN** it runs `UNLOAD_FILAMENT_CONTROL SLOT=16`, which unloads the external spool or the loaded Box slot cold, drops the bed first, homes only X and Y, and ends at the chute
 
 #### Scenario: Retrying a cold flow
 - **WHEN** a cold flow pauses at a failed step and `FLOW_RETRY` runs
@@ -353,6 +353,11 @@ With a USB Box attached, the external spool SHALL load and unload with Valve Oil
 - **WHEN** `LOAD_FILAMENT_CONTROL SLOT=16` runs with the toolhead and hub clear
 - **THEN** no Box slot moves, and the load heats, waits for filament at the toolhead, and purges it at the chute
 - **AND** while it waits, both screens show that it's waiting with a Stop button
+
+#### Scenario: M604 is the external spool's load
+- **WHEN** `M604`, with `T0` or no `T`, runs on any printer
+- **THEN** it runs `LOAD_FILAMENT_CONTROL SLOT=16`, as Valve Oil UI and the VO screen do, which homes only X and Y if they aren't homed and never Z, heats to the external spool's filament whatever `S` says, waits for filament at the toolhead, purges it at the chute, and turns the hotend off
+- **AND** QIDI's later steps, `M604 T1` and `M604 T2`, move and heat nothing, while that load waits and after it ends
 
 #### Scenario: Print start with the external spool's filament at the toolhead
 - **WHEN** a print starts with Use QIDI Box on, filament at the toolhead, and the hub clear

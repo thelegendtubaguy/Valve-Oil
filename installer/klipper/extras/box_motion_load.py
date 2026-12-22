@@ -21,8 +21,9 @@
 # EJECT_FILAMENT_CONTROL SLOT=<n> (16 is the external spool), with COLD=0 or 1
 # for an unload or eject, and QIDI's older UNLOAD_FILAMENT, E_LOAD, E_UNLOAD,
 # EXTRUDER_LOAD, EXTRUDER_UNLOAD, SLOT_UNLOAD, and TIGHTEN_FILAMENT. M603
-# (vo-macros) runs UNLOAD_FILAMENT_CONTROL SLOT=16. Each runs QIDI's flow for
-# the sensors and last_load_slot (FlowEngine.select_flow) with these steps:
+# and M604 (vo-macros) run UNLOAD_ and LOAD_FILAMENT_CONTROL SLOT=16. Each
+# runs QIDI's flow for the sensors and last_load_slot (FlowEngine.select_flow)
+# with these steps:
 # - BOX_HEAT moves to the chute and heats. A cold flow heats nothing, and
 #   before a cut it skips the move, so the toolhead goes straight to the
 #   cutter.
@@ -1146,29 +1147,7 @@ class LoadFlows:
                            gcmd)
 
     def cmd_E_LOAD(self, gcmd):
-        """A slot's load. SLOT=16, which stock M604 (the external spool's
-        load) sends before it heats and pushes, only unloads a Box slot whose
-        filament is at the hub, as QIDI's did, so M604 has the toolhead to
-        itself. QIDI's went on to M604's push when it couldn't; this stops it.
-        (Harness, 2026-12-21: box_extras.so of the Max 4 01.01.06.05. No
-        build Valve Oil updates a printer to registers either command.)"""
-        engine = self.engine
-        slot = self._slot_param(gcmd)
-        if slot != engine.EXTERNAL_SLOT:
-            self._flow_command(engine.LOAD, slot, gcmd)
-            return
-        if not engine.hub_filament():
-            return
-        if not engine.toolhead_filament():
-            slot, reason = self._named_hub_slot()
-            if slot is None:
-                raise gcmd.error("The external spool can't load: %s."
-                                 % (reason.rstrip("."),))
-        self._flow_command(engine.UNLOAD, slot, gcmd)
-        if engine.hub_filament():
-            raise gcmd.error(
-                "The external spool can't load: a Box slot's filament is "
-                "still at the Box hub. Unload it first.")
+        self._flow_command(self.engine.LOAD, self._slot_param(gcmd), gcmd)
 
     def cmd_E_UNLOAD(self, gcmd):
         self._flow_command(self.engine.UNLOAD, self._slot_param(gcmd), gcmd)

@@ -498,7 +498,7 @@ class HotendTests(checks.FlowTestCase):
 
 
 class OldCommandTests(checks.FlowTestCase):
-    """E_LOAD and E_UNLOAD, which the Max 4's 01.01.06.05 Box code had and stock M604 still sends."""
+    """E_LOAD and E_UNLOAD, which the Max 4's 01.01.06.05 Box code had."""
 
     def assert_unloaded(self, printer):
         self.assertEqual((printer.variables()["slot0"], printer.variables()["last_load_slot"]), (1, EXTERNAL))
@@ -513,34 +513,4 @@ class OldCommandTests(checks.FlowTestCase):
                 self.assertEqual(printer.variables()["last_load_slot"], "slot0")
                 self.assertTrue(printer.vendor.hardware.detects("toolhead"))
                 self.assertIsNone(flow(printer, "E_UNLOAD SLOT=0"))
-                self.assert_unloaded(printer)
-
-    def test_e_load_of_the_external_spool_only_clears_the_boxs_filament(self):
-        for printer_id in PRINTERS:
-            for case, place in (("loaded", "nozzle"), ("stranded", Path().hub + 200.)):
-                with self.subTest(printer=printer_id, case=case):
-                    printer = loaded(printer_id, tip=place)
-                    self.assertIsNone(flow(printer, "E_LOAD SLOT=16 S=240"))
-                    self.assert_unloaded(printer)
-            with self.subTest(printer=printer_id, case="hub clear"):
-                printer = build(printer_id, filament=[("slot0", AT_INLET)])
-                self.assertIsNone(flow(printer, "E_LOAD SLOT=16 S=240"))
-                self.assertEqual(printer.toolhead.moves, [])
-                self.assertEqual(tip(printer, "slot0"), AT_INLET)
-
-    def test_e_load_of_the_external_spool_stops_when_the_hub_stays_blocked(self):
-        for printer_id in PRINTERS:
-            with self.subTest(printer=printer_id):
-                printer = loaded(printer_id, held=Path().hub + 10.)
-                self.assertIn("The external spool can't load", flow(printer, "E_LOAD SLOT=16 S=240"))
-                self.assertFalse(printer.is_shutdown())
-
-    def test_m604_unloads_the_box_slot_before_it_pushes(self):
-        """M604 of T0 sends E_LOAD SLOT=16, which no current QIDI build registers."""
-        for printer_id in PRINTERS:
-            with self.subTest(printer=printer_id):
-                printer = loaded(printer_id)
-                printer.trace.clear()
-                self.assertIsNone(flow(printer, "M604 T0"))
-                self.assertTrue(any(command.name == "E_LOAD" for command in printer.trace))
                 self.assert_unloaded(printer)

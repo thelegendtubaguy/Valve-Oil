@@ -50,7 +50,7 @@ If filament from a Box slot is still at the hub, for example after a load that f
 
 ### Printing from the external spool by tool number
 
-A print that starts on a tool with no slot on your connected USB Boxes prints from the external spool. With one Box that's T4 and up, and a tool mapped to the external spool counts too. Print start turns **Use QIDI Box** off for that print, as QIDI's touchscreen does when you choose the external spool. A normal print end turns it back on. After a cancelled or failed print, the next print that starts on a Box slot turns it back on, unless you set **Use QIDI Box** yourself in between. A tool change during a print to a tool with no Box slot still fails and pauses the print.
+A print that starts on a tool with no slot on your connected USB Boxes prints from the external spool. With one Box that's T4 and up, and a tool mapped to the external spool counts too. Print start turns **Use QIDI Box** off for that print. A normal print end turns it back on. After a cancelled or failed print, the next print that starts on a Box slot turns it back on, unless you set **Use QIDI Box** yourself in between. A tool change during a print to a tool with no Box slot still fails and pauses the print.
 
 With no Box attached, USB or RS-485, print start turns **Use QIDI Box** off and prints from the external spool. Without this, QIDI's code paused the print with `QDE_004_029`, `Unable to recognize the loaded filament`. It stays off after the print. When you attach a Box, turn **Use QIDI Box** on again on the touchscreen, in Fluidd, or in Valve Oil UI.
 
@@ -290,7 +290,7 @@ Select a slot on the Box card in [Valve Oil UI](valve-oil-ui.md) and use the pen
 
 ## The filament library
 
-Valve Oil keeps its own filament library on the printer. Every filament list you pick from uses it: the Box and external spool pickers in Valve Oil UI and on the VO screen, QIDI's touchscreen, Fluidd's QIDI Box card, and spool tags. QIDI firmware updates don't change it.
+Valve Oil keeps its own filament library on the printer. Every filament list you pick from uses it: the Box and external spool pickers in Valve Oil UI and on the VO screen, Fluidd's QIDI Box card, and spool tags. QIDI firmware updates don't change it.
 
 Edit it on Valve Oil UI's **Filaments** page, with or without a Box. Each filament has its brand, name, type, nozzle temperatures, Box heating limit, Box drying temperature and time, bed drying temperature and time, chamber temperature, and whether it's a support material.
 
@@ -300,7 +300,7 @@ Edit it on Valve Oil UI's **Filaments** page, with or without a Box. Each filame
 - A filament Valve Oil no longer ships stays while a Box slot or the external spool uses it.
 - The page won't delete a filament a Box slot or the external spool uses, and names the slot.
 
-QIDI's touchscreen restarts to show a change once no print is running. Klipper and the VO screen pick it up straight away.
+Klipper and the VO screen pick up a change straight away.
 
 ### Moving to the library
 
@@ -343,7 +343,7 @@ Slots are numbered from 0, so 2C is slot 6. The Box turns the spool backward, up
 
 ### Anycubic, Elegoo, Bambu Lab, and Creality filaments
 
-The [filament library](#the-filament-library) has 30 Anycubic, 32 Elegoo, 49 Bambu Lab, and 34 Creality filaments, so you can pick them with or without tags. Their names and nozzle temperatures come from the vendors' slicer profiles, and their Box and drying settings from QIDI's filament of the same type. The touchscreen offers them for a print by their type, so an Anycubic PLA+ slot can print a PLA file (see [Touchscreen greying out filament of the right type](fixes.md#touchscreen-greying-out-filament-of-the-right-type)).
+The [filament library](#the-filament-library) has 30 Anycubic, 32 Elegoo, 49 Bambu Lab, and 34 Creality filaments, so you can pick them with or without tags. Their names and nozzle temperatures come from the vendors' slicer profiles, and their Box and drying settings from QIDI's filament of the same type. The touchscreen offers them for a print by their type, so an Anycubic PLA+ slot can print a PLA file.
 
 Bambu Lab's are listed under QIDI's **Bambu** vendor. Their IDs start with `QFX` (Anycubic), `QFY` (Elegoo), `QFZ` (Bambu Lab), and `QFW` (Creality).
 
@@ -423,7 +423,7 @@ Slots are numbered from 0, so `slot0` is 1A, `slot1` is 1B, and `slot4` is 2A. I
 
 ## Failed Box loads and unloads
 
-When a step of a Box load, unload, or eject fails, it pauses with a line such as `Step BOX_LOAD failed. Pausing flow.`, usually after an error that says why, such as `Code:QDE_004_005; Message:1B has no filament at its inlet. Insert filament, then retry.` If the nozzle was heated, it stays hot. The Box card in Valve Oil UI and the VO screen's **Box** tab show the failed step with **Retry** and **Stop**. QIDI's touchscreen and Fluidd's Box card don't. The console works too:
+When a step of a Box load, unload, or eject fails, it pauses with a line such as `Step BOX_LOAD failed. Pausing flow.`, usually after an error that says why, such as `Code:QDE_004_005; Message:1B has no filament at its inlet. Insert filament, then retry.` If the nozzle was heated, it stays hot. The Box card in Valve Oil UI and the VO screen's **Box** tab show the failed step with **Retry** and **Stop**. Fluidd's Box card doesn't. The console works too:
 
 - **Retry**, or `FLOW_RETRY`, repeats the failed step. If the load, unload, or eject had heated the nozzle and it has been turned off since, it heats again first.
 - **Stop**, or `FLOW_STOP`, ends the load, unload, or eject. With no print running or paused, it also turns the nozzle off.
@@ -565,7 +565,7 @@ With Valve Oil:
 - **Klipper restarts only while the printer is idle,** and the heaters are never turned off for it. Otherwise a printer warning says `A USB Box was connected or disconnected.`, and Klipper restarts once the printer is idle.
 - **A Box is [left out](#a-box-thats-left-out)** until it has the Valve Oil Box firmware, and Klipper still starts with your other Boxes.
 
-This applies to the touchscreen apps of Max 4 firmware `01.01.07.01` and `01.01.07.02`, Plus 5 firmware `01.01.02.01` and `01.01.02.02`, Smart 5 firmware `01.01.02.01`, and Q2 firmware `01.01.03.04`, with QIDI's app or the VO screen on the touchscreen. A `box.cfg` you've edited out of QIDI's layout is left as it is. RS-485 Boxes aren't affected.
+This applies to Max 4 firmware `01.01.07.01` and `01.01.07.02`, Plus 5 firmware `01.01.02.01` and `01.01.02.02`, Smart 5 firmware `01.01.02.01`, and Q2 firmware `01.01.03.04`. A `box.cfg` you've edited out of QIDI's layout is left as it is. RS-485 Boxes aren't affected.
 
 ### A Box that's left out
 

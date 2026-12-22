@@ -1118,8 +1118,8 @@ class FlowEngine:
                               "nothing to stop.")
 
     def take_stop_endpoint(self):
-        """QIDI's flow-stop endpoint, which its touchscreen's Moonraker call
-        reaches, ends Valve Oil's flow as FLOW_STOP does."""
+        """QIDI's flow-stop endpoint ends Valve Oil's flow as FLOW_STOP
+        does."""
         endpoints = getattr(self.printer.lookup_object("webhooks", None),
                             "_endpoints", {})
         if STOP_ENDPOINT in endpoints:
