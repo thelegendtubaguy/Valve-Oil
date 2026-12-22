@@ -550,7 +550,11 @@ pub fn pause_error(p: &Printer) -> Option<String> {
 
 /// `vo_box_motion.task`'s `field` error, with its code after the message.
 fn task_error(p: &Printer, field: &str) -> Option<String> {
-    let error = p.get(MOTION, "task").get(field)?;
+    task_error_text(p.get(MOTION, "task").get(field)?)
+}
+
+/// One of `vo_box_motion.task`'s errors as the operator reads it, with its code after the message.
+pub fn task_error_text(error: &Value) -> Option<String> {
     let message = error.get("message").and_then(Value::as_str).map(str::trim).filter(|m| !m.is_empty())?;
     Some(match error.get("code").and_then(Value::as_str).filter(|c| !c.is_empty()) {
         Some(code) => format!("{message} ({code})"),
