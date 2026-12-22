@@ -17,15 +17,14 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from installer.runtime import (board_firmware, box_config, box_firmware, firmware_update, host_reboot, mainboard_firmware, runner, sudo,
-                               touchscreen, update_check, valve_oil_status)
+                               thr_firmware, touchscreen, update_check, valve_oil_status)
 from installer.runtime.board_images import BOARD_MANIFESTS as BOARD_MANIFEST_PATHS
 from installer.runtime.auto_update import LOCK_HELD_ENV
-from installer.runtime.board_images import managed_boards, pinned_board_image
+from installer.runtime.board_images import managed_boards, pinned_board_image, pinned_for_installed_printer
 from installer.runtime.cli import main, parse_args, resolve_runtime_paths
 from installer.runtime.errors import InstallerError
 from installer.runtime.manifest import load_manifest
 from installer.runtime.models import InstalledState, ManagedTreeState
-from installer.runtime.runner import block_qidi_package_updates
 from installer.runtime.state_file import write_installed_state
 from installer.runtime.safety import BOX_RECOVERY_MARKER, MAINBOARD_RECOVERY_MARKER, ensure_no_recovery_sentinel
 from installer.tests.firmware import harness
@@ -1119,9 +1118,8 @@ class BoardAdmissionTests(unittest.TestCase):
                                                  "box1": ("admitted", "stock")}, existing=True)
         board_printer, admission = self.preflight(paths, printer, reporter)
         self.assertEqual(admission.board("thr").state, board_firmware.UNRECOGNIZED_BOOTLOADER)
-        # No firmware for the THR or the mainboard, and QIDI's updates stay blocked while the issue is open.
+        # No firmware for the THR or the mainboard.
         self.assertFalse(admission.delivery_admitted)
-        self.assertTrue(block_qidi_package_updates(admission))
         calls, delivery = self.deliver(paths, printer, reporter, board_printer, admission)
         # No THR or mainboard firmware; the Box keeps getting Valve Oil's Box firmware as before.
         self.assertEqual(calls, [("box", (1,), None)])
@@ -1143,7 +1141,7 @@ class BoardAdmissionTests(unittest.TestCase):
         # An install the operator runs reads it again and delivers firmware.
         reads = len(printer.snapshots)
         board_printer, admission = self.preflight(paths, printer, reporter)
-        self.assertTrue(admission.delivery_admitted and block_qidi_package_updates(admission))
+        self.assertTrue(admission.delivery_admitted)
         self.assertEqual(sorted(printer.snapshots[reads:]), ["mcu", "thr"])
         calls, _ = self.deliver(paths, printer, reporter, board_printer, admission)
         self.assertEqual([call[0] for call in calls], ["thr", "mcu"])
@@ -1154,15 +1152,12 @@ class BoardAdmissionTests(unittest.TestCase):
         paths, printer, reporter = self.fixture({"thr": ("admitted", "stock"), "mcu": ("inert", "stock"),
                                                  "box1": ("admitted", "patched"), "box2": ("admitted", "stock")})
         board_printer, admission = self.preflight(paths, printer, reporter)
-        self.assertTrue(admission.admitted and block_qidi_package_updates(admission))
+        self.assertTrue(admission.admitted)
         calls, delivery = self.deliver(paths, printer, reporter, board_printer, admission)
         pinned_thr = pinned_board_image(REPO_ROOT, board_printer, "thr")
         self.assertEqual(calls, [("thr", None, pinned_thr.sha256), ("mcu", True, "patched"), ("box", (2,), None)])
         self.assertEqual({status.state for status in delivery.admission.boards}, {board_firmware.CURRENT})
         self.assertEqual(board_firmware.load_board_admission(paths), delivery.admission)
-        # The input shaper calibration saved before the THR flash is recorded for the printer warning.
-        marker = json.loads((paths.printer_data_root / "logs" / board_firmware.THR_SHAPER_MARKER).read_text())
-        self.assertEqual(marker, {"shaper_freq_x": "54.4", "shaper_freq_y": "36.2"})
         # Boards that report their pinned image are neither read nor flashed again.
         printer.boards = {name: (boot, "patched") for name, (boot, _) in printer.boards.items()}
         reads, stops = len(printer.snapshots), printer.stops
@@ -1185,7 +1180,7 @@ class BoardAdmissionTests(unittest.TestCase):
 
     def test_smart5_gets_its_own_thr_image_and_its_mainboard_is_left_alone(self):
         # The Smart 5's THR runs 02.02.01.09 under its own manifest; its i.MX RT mainboard isn't read or flashed.
-        smart5_thr = json.loads((REPO_ROOT / "firmware/smart5-thr-valve-oil-v2.json").read_text())
+        smart5_thr = json.loads((REPO_ROOT / "firmware/thr-02.02.01.09.json").read_text())
         paths, printer, reporter = self.fixture({"thr": ("admitted", "stock"), "box1": ("admitted", "stock")},
                                                 firmware="01.01.02.01", soc_prefix="S5_SOC_",
                                                 specs={"thr": smart5_thr["thr"]})
@@ -1193,10 +1188,10 @@ class BoardAdmissionTests(unittest.TestCase):
         board_printer, admission = self.preflight(paths, printer, reporter)
         self.assertEqual(board_printer.id, "smart5")
         self.assertEqual([status.board for status in admission.boards], ["thr", "box1"])
-        self.assertTrue(admission.admitted and block_qidi_package_updates(admission))
+        self.assertTrue(admission.admitted)
         self.assertEqual(sorted(printer.snapshots), ["box1", "thr"])
         thr_read = printer.commands["thr"]
-        self.assertEqual(thr_read[thr_read.index("--manifest") + 1], "smart5-thr-valve-oil-v2.json")
+        self.assertEqual(thr_read[thr_read.index("--manifest") + 1], "thr-02.02.01.09.json")
         calls, delivery = self.deliver(paths, printer, reporter, board_printer, admission)
         self.assertEqual(calls, [("thr", None, smart5_thr["thr"]["patched_sha256"]), ("box", (1,), None)])
         self.assertEqual({status.state for status in delivery.admission.boards}, {board_firmware.CURRENT})
@@ -1216,7 +1211,7 @@ class BoardAdmissionTests(unittest.TestCase):
                          (board_firmware.NEEDS_IMAGE, board_firmware.QIDI_APPLICATION, "KLP_MCU_MKS_V2_1.1.3"))
         self.assertIsNone(board_firmware.box_note(box, board_printer))
         thr_read = printer.commands["thr"]
-        self.assertEqual(thr_read[thr_read.index("--manifest") + 1], "max4-thr-valve-oil-v2.json")
+        self.assertEqual(thr_read[thr_read.index("--manifest") + 1], "thr-02.02.01.08.json")
         calls, delivery = self.deliver(paths, printer, reporter, board_printer, admission)
         self.assertEqual(calls, [("thr", None, max4_thr["thr"]["patched_sha256"]), ("box", (1,), None)])
         self.assertEqual([result.board for result in delivery.results], ["thr", "box1"])
@@ -1371,7 +1366,7 @@ class BoardAdmissionTests(unittest.TestCase):
         self.deliver(paths, printer, reporter, board_printer, admission, dry_run=True)
         self.assertIn("Box 1 would be read, then flashed if it needs its pinned image", reporter.stream.getvalue())
 
-    def test_install_reads_boards_before_it_changes_anything_and_decides_on_qidi_updates_from_them(self):
+    def test_install_reads_boards_before_it_changes_anything(self):
         self.assertTrue(parse_args(["install", "--yes", "--flash-thr-fifo"]).flash_thr_fifo)  # accepted, ignored
         paths, printer, reporter = self.fixture({"thr": ("unknown", "stock"), "mcu": ("admitted", "stock")})
         env = build_env(paths.printer_data_root, moonraker_url=paths.moonraker_url)
@@ -1387,16 +1382,15 @@ class BoardAdmissionTests(unittest.TestCase):
                     patch("installer.runtime.cli.repair_installer_ownership"), \
                     patch("installer.runtime.cli.maybe_schedule_recommended_reboot"):
                 code = main(["install", "--yes", "--plain", *flags], bundle_root=REPO_ROOT, environ=env, stream=output)
-            block = run_install.call_args.kwargs["block_qidi_updates"] if run_install.called else "not installed"
-            return code, block, deliver, output.getvalue()
+            return code, run_install.called, deliver, output.getvalue()
 
         # A new install with a board this release doesn't admit changes nothing.
-        code, block, _, _ = install("--flash-thr-fifo")
-        self.assertEqual((code, block), (1, "not installed"))
-        # Its dry run reads nothing, so it leaves QIDI's updates as they are.
-        code, block, _, _ = install("--dry-run")
-        self.assertEqual((code, block), (0, None))
-        # Every board admitted: blocked. The install settles what the last check listed for this release, such as
+        code, installed, _, _ = install("--flash-thr-fifo")
+        self.assertEqual((code, installed), (1, False))
+        # Its dry run reads nothing, so it goes on.
+        code, installed, _, _ = install("--dry-run")
+        self.assertEqual((code, installed), (0, True))
+        # Every board admitted. The install settles what the last check listed for this release, such as
         # installing it again, or for an older one it went past, records this release as installed, and leaves a
         # newer release waiting.
         printer.boards["thr"] = ("admitted", "stock")
@@ -1408,8 +1402,8 @@ class BoardAdmissionTests(unittest.TestCase):
         # An Update now that failed before this install is past: the install's result replaces it.
         failed = valve_oil_status.begin_run(paths, kind="update_now", step="install", job="job-1")
         valve_oil_status.finish_run(paths, failed.id, state=valve_oil_status.FAILED, message="older release refused")
-        code, block, deliver, _ = install()
-        self.assertEqual((code, block), (0, True))
+        code, installed, deliver, _ = install()
+        self.assertEqual((code, installed), (0, True))
         settled = valve_oil_status.load_status(paths)
         self.assertEqual([item.version for item in settled.pending], ["99.1.1.1"])
         self.assertEqual(settled.installed_release, MANIFEST.package.version)
@@ -1437,15 +1431,15 @@ class BoardAdmissionTests(unittest.TestCase):
         self.assertEqual(valve_oil_status.load_status(paths).run.id, running.id)
         self.assertTrue(deliver.call_args.kwargs["admission"].admitted)
         self.assertFalse(deliver.call_args.kwargs["dry_run"])
-        # An existing install whose THR this release doesn't admit: installed, with QIDI's updates still blocked.
+        # An existing install whose THR this release doesn't admit is installed.
         (paths.config_root / "vo_state.yaml").write_text("")
         printer.boards["thr"] = ("unknown", "stock")
-        code, block, _, _ = install()
-        self.assertEqual((code, block), (0, True))
-        # A board that can't be read, with no earlier record of it, never switches QIDI's updater back on.
+        code, installed, _, _ = install()
+        self.assertEqual((code, installed), (0, True))
+        # So is one with a board that can't be read and no earlier record of it.
         printer.print_state = "printing"
-        code, block, _, _ = install()
-        self.assertEqual((code, block), (0, None))
+        code, installed, _, _ = install()
+        self.assertEqual((code, installed), (0, True))
         # An install that leaves Klipper still to restart onto its files doesn't reboot; the reboot stays pending.
         printer.print_state = "standby"
         boot_id = paths.printer_data_root / "boot-id"
@@ -1615,6 +1609,27 @@ class BoardAdmissionTests(unittest.TestCase):
         self.update_check(paths, printer, reporter, enrolled=False)
         self.assertNotIn("box3", {board.id for board in valve_oil_status.load_status(paths).boards})
         self.assertFalse((paths.printer_data_root / "logs/vo_box_firmware_box3.json").exists())
+
+    def test_a_thr_back_on_qidis_image_waits_for_its_firmware_and_says_when_it_didnt_answer(self):
+        # After a power cut or an image that didn't answer, the power-on put QIDI's image back.
+        paths, printer, reporter = self.fixture({"thr": ("admitted", "patched"), "mcu": ("admitted", "patched"),
+                                                 "box1": ("admitted", "patched")}, existing=True)
+        self.deliver(paths, printer, reporter, *self.preflight(paths, printer, reporter))
+        printer.boards["thr"] = ("admitted", "stock")
+        _, pending = self.update_check(paths, printer, reporter, enrolled=False)
+        self.assertEqual({board: item.blocked_by for board, item in pending.items()}, {"thr": ()})
+        pinned = pinned_for_installed_printer(paths, "thr")
+        note = paths.printer_data_root / thr_firmware.BACKUP_DIRECTORY / thr_firmware.UNANSWERED_FILE
+        note.parent.mkdir(exist_ok=True)
+        note.write_text(json.dumps({"sha256": pinned.sha256}))
+        for _ in range(2):
+            _, pending = self.update_check(paths, printer, reporter, enrolled=True)
+            stops = printer.stops
+            self.assertEqual(printer.states, printer.original)
+        blocker, = pending["thr"].blocked_by
+        self.assertEqual((blocker.code, printer.stops), ("last_run_failed", stops))
+        self.assertIn("didn't answer on this board before", blocker.message)
+        self.assertIn("./thr-firmware.sh install", blocker.message)
 
     def test_update_check_flashes_a_q2_box_on_qidis_firmware_and_holds_one_restored_under_its_old_usb_name(self):
         # A Q2 Box on QIDI's 02.03.01.13 reports KLP_MCU_MKS_V2_1.1.3, which isn't its pinned version: an enrolled

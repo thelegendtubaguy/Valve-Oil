@@ -71,7 +71,7 @@ While an install or update has Klipper stopped, the touchscreen shows Valve Oil'
 
 An install restarts Klipper once the printer is idle, without asking. If a print or a heater has started by then, it leaves Klipper alone and says so.
 
-At the end, without asking, it flashes [Valve Oil's board firmware](firmware.md) to each board that doesn't have it yet: the THR, the Max 4's mainboard, and each USB Box. Klipper and the touchscreen stop for a minute or two while it does. Keep the printer and every Box powered on until the installer finishes. **After the THR is flashed, open [Tune → Full calibration](valve-oil-ui.md) in Valve Oil UI or [Settings → Calibration](vo-screen.md#full-calibration) on the VO screen. Run its steps in order, from input shaper to the print Z offset.**
+At the end, without asking, it flashes [Valve Oil's board firmware](firmware.md) to each board that doesn't have it yet: the THR, the Max 4's mainboard, and each USB Box. Klipper and the touchscreen stop for a minute or two while it does. Keep the printer and every Box powered on until the installer finishes. **After a new install, or whenever the installer says to calibrate, open [Tune → Full calibration](valve-oil-ui.md) in Valve Oil UI or [Settings → Calibration](vo-screen.md#full-calibration) on the VO screen. Run its steps in order, from input shaper to the print Z offset.**
 
 While Valve Oil is installed, the touchscreen doesn't offer QIDI's firmware updates. Valve Oil delivers them instead. See [QIDI's own firmware updates](#qidis-own-firmware-updates).
 
@@ -109,7 +109,6 @@ Every install and update applies these. Each release is tested with them on. Uni
 - A fix for a broken QIDI boot service that left the printer's storage in slow synchronous mode.
 - Compressed swap in memory ([zram](#zram-swap)), so the printer doesn't run out of memory.
 - The CPU at full speed, so Klipper's short bursts of work don't start slowed down.
-- Still images instead of animations on the touchscreen.
 
 When an install turns on zram, the CPU setting, the service priorities, or the storage fix, the printer reboots by itself a few seconds after the install finishes, to confirm they start at boot. It never reboots while a print is running or paused or a heater is on. If the install left Klipper not ready, it says `The printer was not restarted:` and why, and the reboot waits for the next install. An automatic update reboots only once the printer has been idle for 10 minutes.
 
@@ -176,7 +175,7 @@ Valve Oil:
 
 Nothing pauses a print for QIDI's AI detection, since Valve Oil [keeps it off](settings.md#qidis-ai-detection).
 
-Uninstall puts QIDI's app back, which takes all of it back. Valve Oil's side logs to `journalctl -u vo-qidi-agent`.
+Uninstall gives the touchscreen back to QIDI's app, which does all of it again. Valve Oil's side logs to `journalctl -u vo-qidi-agent`.
 
 ## Slicer start G-code
 

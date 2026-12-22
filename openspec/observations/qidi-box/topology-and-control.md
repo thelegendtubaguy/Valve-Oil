@@ -162,7 +162,7 @@ Recovered functions and strings indicate Box config/include updates, `box_count`
 
 **Config-confirmed:** the Max 4 `01.01.07.01` SOC package installs a `box.cfg` of four commented `# [include box<n>.cfg]` lines with CRLF line ends and no final newline, which the app replaces at its next start. The Max 4 `01.01.06.05` app's `box.cfg` has the same Box sections followed by `[gcode_macro T<n>]` and `[gcode_macro UNLOAD_T<n>]` tool macros.
 
-Treat concurrent vendor detection mutation as possible where the app is not Valve Oil's patched build. Installer changes involving Box config or saved mappings require idle-state and current-topology validation.
+Treat concurrent vendor detection mutation as possible where QIDI's app runs, which it doesn't while Valve Oil is installed. Installer changes involving Box config or saved mappings require idle-state and current-topology validation.
 
 ## Repository-controlled integration boundary
 

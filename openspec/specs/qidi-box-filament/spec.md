@@ -182,12 +182,7 @@ Valve Oil's slicer filament change, every cut, by hand, in a filament change, or
 - **AND** from behind the bed outside the chute's window the toolhead first leaves straight forward at the printer's top speed, and inside the window it moves straight to the chute position at 58 mm/s
 
 ### Requirement: Valve Oil writes box.cfg for USB Boxes
-Valve Oil SHALL stop the touchscreen app from writing `box.cfg` or `MCU_ID.cfg` or restarting Klipper for the Boxes, and SHALL write `box.cfg` itself in one layout on every printer, with `[box_autofeed]`, for the USB Boxes connected whose USB product is the Valve Oil Box firmware's, and `MCU_ID.cfg` in the app's form for the mainboard connected. A USB Box on any other firmware MUST NOT stop Klipper from starting with the other Boxes, and SHALL be left out.
-
-#### Scenario: The touchscreen app starts or sees a Box
-- **WHEN** the patched app starts, or a USB Box connects or disconnects
-- **THEN** the app writes no `box.cfg` or `MCU_ID.cfg`, saves no `box_count`, and restarts no Klipper for the Boxes
-- **AND** it still shows the Boxes' firmware versions and notices
+Valve Oil SHALL write `box.cfg` in one layout on every printer, with `[box_autofeed]`, for the USB Boxes connected whose USB product is the Valve Oil Box firmware's, and `MCU_ID.cfg` in the app's form for the mainboard connected. A USB Box on any other firmware MUST NOT stop Klipper from starting with the other Boxes, and SHALL be left out.
 
 #### Scenario: Mainboard name changes
 - **WHEN** the mainboard's `/dev/serial/by-id` name differs from `MCU_ID.cfg`, as after a mainboard flash
@@ -223,10 +218,6 @@ Valve Oil SHALL stop the touchscreen app from writing `box.cfg` or `MCU_ID.cfg` 
 #### Scenario: box.cfg in another layout
 - **WHEN** `box.cfg` is in neither Valve Oil's layout, nor the layout any printer's QIDI app writes, nor lists no Box, such as a file edited by hand
 - **THEN** Valve Oil leaves it as it is, leaves no Box out of it, and restarts nothing
-
-#### Scenario: Unreviewed touchscreen app
-- **WHEN** Valve Oil is installed and the touchscreen app on disk isn't a reviewed build, or isn't running, as with the VO screen on the touchscreen
-- **THEN** Valve Oil's monitor still writes `box.cfg` and `MCU_ID.cfg`
 
 #### Scenario: A Q2's box.cfg in QIDI's Q2 layout
 - **WHEN** a Q2 or Q2C's `box.cfg` is in the layout QIDI's Q2 app writes, with `[box_extras] buffer_pin` and no `[box_autofeed]`
@@ -270,11 +261,11 @@ Valve Oil SHALL restart Klipper for a Box change only while no print runs or is 
 - **THEN** the monitor changes nothing, and it runs once after the operation ends
 
 ### Requirement: Uninstall gives box.cfg back to QIDI
-Uninstall SHALL remove the monitor and its record and restore the touchscreen app's original bytes.
+Uninstall SHALL remove the monitor and its record and let QIDI's touchscreen app run again.
 
 #### Scenario: Uninstall
 - **WHEN** Valve Oil is uninstalled
-- **THEN** the app is QIDI's original build again, the monitor's rule and service are gone, and the app rebuilds `box.cfg` at its next start
+- **THEN** QIDI's app runs again, the monitor's rule and service are gone, and the app rebuilds `box.cfg` at its next start
 
 ### Requirement: The QIDI Box slots a print uses are published
 While a print is printing or paused, Valve Oil's configuration SHALL publish the Box slots it uses or may switch to: the slots its file's tools map to, or every tool's slot until those are read or when the file names none, the slots at the hub, toolhead, or auto-feed, and any slot `vo_box_runout` could switch to, including the remaining backups in a saved order. It SHALL also publish the slots it is moving and has queued.

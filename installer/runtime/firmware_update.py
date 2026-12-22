@@ -19,13 +19,12 @@ Steps, each safe to repeat; a resumed run starts at the first one the record doe
   update_folder  make the staged package QIDI's update folder
   boards         flash the boards that need it, with the services still stopped
   install        start Klipper and Moonraker and run this release's installer, the touchscreen still stopped until
-                 the installer has patched QIDI's new touchscreen app and starts it again. Klipper starts as Valve Oil's
+                 the installer starts the VO screen. Klipper starts as Valve Oil's
                  Klipper for the earlier firmware, which the install replaces with the new firmware's, repairing it
                  first when it doesn't become ready (runner._restart_halted_klipper)
   finish         start everything, clear the record, drop the cached package
 Before stop_services nothing has changed, and any failure ends the run with the record removed. From there, the
-touchscreen stays stopped until the installer has patched QIDI's new touchscreen app, except where a failure needs it to
-recover. A failure is recorded (state "failed") and continued only by ./install.sh or Update now: the unit started at
+touchscreen stays stopped until the installer starts the VO screen, except where a failure needs it to recover. A failure is recorded (state "failed") and continued only by ./install.sh or Update now: the unit started at
 boot leaves it, and the update check starts no firmware update while a record exists. A resume that one of those asks
 for first checks that nothing prints. Every exit of the unit writes a result.
 """
@@ -46,7 +45,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import (box_config, config_carry, filament_library, install_screen, messages, qidi_package, safety,
-               saved_calibration, touchscreen, update_screen, valve_oil_status)
+               saved_calibration, thr_firmware, touchscreen, update_screen, valve_oil_status)
 from .auto_update import KIND_ENV, LOCK_HELD_ENV, STATE_POINTER_READER_ENV, SYSTEM_ROOT_ENV, TIMER_NAME
 from .backup import build_install_backup_label, create_config_backup, utc_now
 from .board_firmware import NEEDS_IMAGE, UNREAD, load_board_admission, record_board_admission
@@ -1167,15 +1166,19 @@ def _failure_at(ctx, step: str, message: str) -> _Failed:
 
 def _board_failure(ctx, message: str) -> _Failed:
     root = ctx.paths.printer_data_root
-    rescue = {safety.THR_RECOVERY_MARKER: "recover and verify the THR as its recovery record describes",
-              safety.MAINBOARD_RECOVERY_MARKER: "run ./mainboard-firmware.sh rescue",
+    rescue = {safety.MAINBOARD_RECOVERY_MARKER: "run ./mainboard-firmware.sh rescue",
               safety.BOX_RECOVERY_MARKER: "run ./box-firmware.sh rescue"}
     pending = [text for marker, text in rescue.items() if (root / marker).exists()]
+    thr = thr_firmware.pending_step(ctx.paths)
+    if thr is not None and not pending:
+        return _Failed(f"The THR firmware could not be verified ({message}). {thr} Then run ./install.sh to finish the "
+                       "update.", keep=True, start=("moonraker.service",), screen=True)
     if pending:
         # The board may hold a partial image: the services that use it stay stopped (the board scripts' rule);
         # Moonraker serves Fluidd, which shows this.
         return _Failed(f"A board firmware write could not be verified ({message}). Don't turn the printer off; "
-                       f"{'; '.join(pending)}, then run ./install.sh to finish the update.", keep=True,
+                       f"{'; '.join(pending)}, then run ./install.sh to finish the update."
+                       + ("" if thr is None else f" The THR comes after that. {thr}"), keep=True,
                        start=("moonraker.service",), screen=True)
     stranded = _stranded_mainboard(ctx, message)
     if stranded is not None:
