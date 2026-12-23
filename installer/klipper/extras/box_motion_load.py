@@ -353,11 +353,14 @@ class LoadFlows:
 
     def box_wipe(self, flow):
         self.engine.run_gcode("MOVE_TO_TRASH")
-        self._extrude("G1 E100 F600\nG1 E-0.8 F1800")
-        if not self.engine.printing():
-            self.engine.run_gcode("M104 S0")
-        self.engine.start_wipe()
-        self.engine.run_gcode("DROP_TRASH\nMOVE_TO_TRASH\nM400")
+        feed = self.box.feed
+        with feed.feeding(flow.slot) if feed is not None \
+                else contextlib.nullcontext():
+            self._extrude("G1 E100 F600\nG1 E-0.8 F1800")
+            if not self.engine.printing():
+                self.engine.run_gcode("M104 S0")
+            self.engine.start_wipe()
+            self.engine.run_gcode("DROP_TRASH\nMOVE_TO_TRASH\nM400")
         return True
 
     def box_eject(self, flow):

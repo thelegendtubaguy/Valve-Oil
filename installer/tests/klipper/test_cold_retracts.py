@@ -367,9 +367,9 @@ class ToolheadUnloadTest(unittest.TestCase):
         logging.disable(logging.NOTSET)
         # vo_box_watch counts the feeds each Box starts.
         boxes = {"mcu_box1": types.SimpleNamespace(feeds=0), "mcu_box2": types.SimpleNamespace(feeds=0)}
-        autofeed = types.SimpleNamespace(limit_a_state=0)
+        feed = types.SimpleNamespace(wants=0)
         printer, module = self.setup(
-            40., objects={"vo_box_watch": types.SimpleNamespace(boxes=boxes), "box_autofeed": autofeed})
+            40., objects={"vo_box_watch": types.SimpleNamespace(boxes=boxes), "vo_box_motion": types.SimpleNamespace(feed=feed)})
         boxes["mcu_box1"].feeds += 2
         boxes["mcu_box2"].feeds += 1
         move = printer.move
@@ -377,7 +377,7 @@ class ToolheadUnloadTest(unittest.TestCase):
         def pull(e):
             if len(printer.moves) == self.start:
                 boxes["mcu_box1"].feeds += 1
-                autofeed.limit_a_state = 1
+                feed.wants = 1
             move(e)
         printer.move = pull
         stepper = types.SimpleNamespace(get_mcu_position=lambda: sum(printer.moves) * 100, get_step_dist=lambda: .01)
@@ -387,7 +387,7 @@ class ToolheadUnloadTest(unittest.TestCase):
         first, second = [line for line in logs.output if "1C unload from the toolhead" in line]
         self.assertIn("slot motor moved -85 mm during the pulls", first)
         self.assertIn("Box auto-feed 3 feeds before it since the last unload from the toolhead, 1 during it, "
-                      "buffer switch pressed", first)
+                      "buffer switch asking for filament", first)
         self.assertIn("Box auto-feed 0 feeds before it since the last unload from the toolhead, 1 during it", second)
 
     def test_unload_log_has_the_slot_motor_when_the_first_pull_clears_the_toolhead(self) -> None:

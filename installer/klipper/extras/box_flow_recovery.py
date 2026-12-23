@@ -631,11 +631,11 @@ class BoxFlowRecovery:
             return None
 
     def _buffer_switch(self):
-        """The Box buffer switch as box_autofeed last had it: 1 asks for a
-        feed."""
-        autofeed = self.printer.lookup_object("box_autofeed", None)
-        return {1: "pressed", 0: "released"}.get(
-            getattr(autofeed, "limit_a_state", None), "unknown")
+        """What the Box buffer switch last told vo_box_motion's feed."""
+        feed = getattr(self.printer.lookup_object("vo_box_motion", None),
+                       "feed", None)
+        return {1: "asking for filament", 0: "full"}.get(
+            getattr(feed, "wants", None), "unknown")
 
     def _toolhead_filament(self):
         """The toolhead sensor: True with filament, None if unknown."""

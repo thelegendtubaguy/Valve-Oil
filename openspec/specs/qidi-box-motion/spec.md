@@ -56,11 +56,15 @@ When filament is inserted at a slot's inlet, Valve Oil SHALL grab it 50 mm into 
 - **THEN** it is dropped, and the slot stays saved with filament at its inlet
 
 ### Requirement: Box load to the toolhead
-A Box slot's load SHALL run its filament to the hub, then push it at the fast speed for the fast length and at the approach speed until the toolhead feed sensor trips within the approach limit. It SHALL then turn the extruder with the slot until the toolhead load cell responds, within 140 mm, save the slot loaded and `last_load_slot`, and arm the feed when a print is printing.
+A Box slot's load SHALL run its filament to the hub, then push it at the fast speed for the fast length and at the approach speed until the toolhead feed sensor trips within the approach limit. It SHALL then turn the extruder with the slot until the toolhead load cell responds, within 140 mm, save the slot loaded and `last_load_slot`, and arm the feed when a print is printing. The Box SHALL feed the load's purge in any print state.
 
 #### Scenario: A load
 - **WHEN** a Box slot with filament at its inlet loads into an empty toolhead
 - **THEN** the filament reaches the toolhead feed sensor, the extruder takes it until the load cell responds, the slot is saved loaded, and `last_load_slot` names it from when its filament reached the hub
+
+#### Scenario: The purge after a load between prints or while paused
+- **WHEN** a load between prints or while a print is paused purges at the chute and the buffer switch asks for filament
+- **THEN** the Box pushes the slot until the buffer stops asking, and the feed has stopped when the load ends
 
 #### Scenario: The toolhead sensor never trips
 - **WHEN** the approach limit runs out with the toolhead feed sensor clear
@@ -148,7 +152,7 @@ A Box slot's eject SHALL pull its filament back until the inlet sensor clears an
 - **THEN** it's refused with `QDE_004_004`
 
 ### Requirement: Feeding during a print
-While a print is printing from a Box slot, the slot's Box SHALL feed it whenever the buffer switch asks, at the feed speed for the feed length per push, on every printer. The feed SHALL stop before any other move of that slot, on pause, cancel, print end, unload, and Klipper start, and arm again on load, resume, and print start. No QIDI rotation-distance switching or gearing to the extruder SHALL feed a print.
+While a print is printing from a Box slot, the slot's Box SHALL feed it whenever the buffer switch asks, at the feed speed for the feed length per push, on every printer. The feed SHALL stop before any other move of that slot, on pause, cancel, print end, unload, and Klipper start, and arm again on load, resume, and print start. Without a running print it SHALL run only for a load's purge. No QIDI rotation-distance switching or gearing to the extruder SHALL feed a print.
 
 #### Scenario: The print takes filament
 - **WHEN** the buffer switch asks for filament during a print on any printer

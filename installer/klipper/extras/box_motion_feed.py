@@ -39,6 +39,9 @@
 #   as pushes the buffer still asks after. It arms after a load, at resume, and
 #   at print start with a Box slot loaded. While a print is paused it doesn't
 #   arm, and the resume arms it.
+# - A load's purge pulls more filament than the buffer holds, so the feed runs
+#   for it between prints and while a print is paused too, fills the buffer,
+#   and stops (feeding).
 # - Wrap detection: the Box answers each feed with MCB_DONE and the buffer
 #   signal it ended on. Eight in a row that end with the buffer still asking
 #   stop the feed, as QIDI's box_autofeed counted them (harness, 2026-12-16).
@@ -55,6 +58,7 @@
 # has none to arm. Such a Box is listed in left_out, which
 # vo_printer_warnings turns into a warning, and Klipper still starts.
 
+import contextlib
 import logging
 import re
 
@@ -84,6 +88,9 @@ QUERY_TICKS = 8400
 ENABLE_PINS = (47, 32, 50, 42)
 # The Box puts a stopped feed's saved step clock back 10 ms after an abort.
 FEED_ABORT_SETTLE = .1
+# How long the feed may take to fill the buffer after a load's purge, s: eight
+# pushes at the default speed, after which it stops as it can't feed.
+FILL_LIMIT, FILL_POLL = 12., .1
 # Feeds in a row ending with the buffer still asking before a Box can't feed.
 WRAP_PUSHES = 8
 WRAP_CODE = "QDE_004_013"
@@ -367,11 +374,33 @@ class BoxFeed:
         return (device is not None and device.bound == slot) \
             or self.owner.motion.hardware.feed_slot(slot)
 
-    def arm(self, slot):
+    @contextlib.contextmanager
+    def feeding(self, slot):
+        """Feed SLOT inside the block whatever the print is doing, for a
+        load's purge. Without a running print the feed then fills the buffer
+        and stops."""
+        self.arm(slot, paused=True)
+        try:
+            yield
+            limit = self.reactor.monotonic() + FILL_LIMIT
+            while self._state() != "printing" and self.wants \
+                    and self.armed is not None and self.armed[1] == slot \
+                    and self.reactor.monotonic() < limit:
+                self.reactor.pause(self.reactor.monotonic() + FILL_POLL)
+        finally:
+            if self._state() != "printing" and self.armed is not None \
+                    and self.armed[1] == slot:
+                logging.info("vo_box_motion: %s's purge is done; stopping its "
+                             "feed with the buffer %s", slot_label(slot),
+                             "still asking" if self.wants else "full")
+                self.stop(slot)
+
+    def arm(self, slot, paused=False):
         """Feed SLOT from its Box whenever the buffer asks, at the slot's
         FEED_SPEED for FEED_LENGTH a push. A feed armed on another Box stops
         first; the Valve Oil Box firmware stops one running on this Box
-        itself. Returns whether it armed."""
+        itself. A paused print's slot is only fed with PAUSED. Returns
+        whether it armed."""
         label = slot_label(slot)
         device = self._device(slot)
         if device is None or not device.usable:
@@ -391,7 +420,7 @@ class BoxFeed:
         while self.armed is not None and self.armed[0] is not device:
             self.stop(self.armed[1])
         # The print may have paused during the waits above.
-        if self._state() == "paused":
+        if self._state() == "paused" and not paused:
             logging.info("vo_box_motion: %s is fed once the print resumes",
                          label)
             return False

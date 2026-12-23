@@ -1,6 +1,6 @@
 """Valve Oil's Box feed during a print (vo_box_motion_feed). With the Valve Oil Box firmware the Box feeds the loaded
 slot while the buffer asks for filament, as QIDI's box_autofeed did. Valve Oil arms the feed at print start and resume,
-relays the buffer switch to it, and stops it on pause, cancel, and print end. Eight pushes in a row that leave the
+relays the buffer switch to it, and stops it on pause, cancel, and print end. A load's purge is fed in any state. Eight pushes in a row that leave the
 buffer still asking mean the filament can't move, a tangled spool with filament at the inlet or the spool's tail with
 the inlet clear."""
 from __future__ import annotations
@@ -66,6 +66,42 @@ class BoxFeedTests(checks.FlowTestCase):
                 self.assertEqual(names[-1], "mcb_auto_abort")
                 self.assertIsNone(feed(printer).armed)
                 checks.assert_no_errors(self, printer)
+
+    def test_a_loads_purge_is_fed_between_prints_and_while_paused_until_the_buffer_is_full(self):
+        """The Plus 5, 2026-12-23: a load between prints purged 100 mm with no feed armed, which emptied the buffer."""
+        for printer_id in PRINTERS:
+            for paused in (False, True):
+                for fills in (True, False):
+                    with self.subTest(printer=printer_id, paused=paused, fills=fills):
+                        printer, box = printer_with_box(printer_id, inlets=frozenset(("slot0", "slot1")))
+                        if paused:
+                            printer.start_print("\n".join(("G28", "M104 S220", "M109 S220", "PAUSE", "")))
+                        state = printer.status("print_stats")["state"]
+                        self.assertEqual(state == "paused", paused)
+                        autofeed = printer.vendor.autofeed
+                        before = autofeed.feeds
+                        box.mcus[0].sent.clear()
+                        box.set_buffer(asking=True)
+
+                        def full(eventtime):
+                            # The buffer fills with the third push.
+                            if fills and autofeed.feeds - before >= 3:
+                                box.set_buffer(asking=False)
+                                return printer.reactor.NEVER
+                            return eventtime + .1
+                        printer.reactor.register_timer(full, printer.reactor.monotonic())
+                        printer.command("LOAD_FILAMENT_CONTROL SLOT=1")
+                        self.assertEqual(printer.variables()["last_load_slot"], "slot1")
+                        starts = box.commands("mcb_auto_start")
+                        self.assertEqual([start.params["enable"] for start in starts], [32])
+                        # A buffer that never fills stops the feed after eight pushes, in the ninth, with no error.
+                        self.assertEqual(autofeed.feeds - before, 3 if fills else 9)
+                        self.assertEqual(len([command for command in printer.trace if command.name == "PAUSE"]),
+                                         int(paused))
+                        self.assertEqual(box.commands()[-1].name, "mcb_auto_abort")
+                        self.assertIsNone(feed(printer).armed)
+                        self.assertEqual(printer.status("print_stats")["state"], state)
+                        checks.assert_no_errors(self, printer)
 
     def test_a_slot_moves_after_its_feed_and_after_an_abort(self):
         # The Box switches the slot's motor off as it's armed, after each push, and on every abort, and Klipper isn't
