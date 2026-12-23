@@ -75,6 +75,20 @@ class ExternalLoadTests(checks.FlowTestCase):
                 printer.command("RESUME")
                 self.assertEqual(printer.status("print_stats")["state"], "complete")
 
+    def test_filament_leaves_at_the_chute_when_the_toolhead_was_moved_during_the_wait(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = FlowPrinter(printer_id, box=no_box(), filament_detected=False)
+                printer.idle()
+                printer.command("M604")
+                self.assert_waiting(printer)
+                printer.command("G1 X100 Y100 F6000")
+                printer.set_filament_detected(True)
+                moves = len(printer.toolhead.moves)
+                self.settle(printer, 120.)
+                self.assertGreater(self.pushed(printer, moves), 100)
+                checks.assert_purges_only_at_the_chute(self, printer, moves, len(printer.toolhead.moves))
+
     def test_a_stopped_or_failed_load_doesnt_hold_the_resume(self):
         for printer_id in PRINTERS:
             with self.subTest("stopped", printer=printer_id):

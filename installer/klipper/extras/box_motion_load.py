@@ -429,6 +429,8 @@ class LoadFlows:
         return False
 
     def ext_load(self, flow):
+        # The toolhead can have been moved while the load waited.
+        self.engine.run_gcode("MOVE_TO_TRASH")
         self._extrude("G1 E80 F400")
         return True
 

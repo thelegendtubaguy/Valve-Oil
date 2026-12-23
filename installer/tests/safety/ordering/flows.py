@@ -305,6 +305,16 @@ def _pause_resume_steps(run):
             command("RESUME")]
 
 
+def _external_load_resume_steps(run):
+    """A paused print whose external spool the operator loads, resuming once before the load is done, which is refused,
+    and again after."""
+    job = slicer.print_with_pause("orca", run.printer_id)
+    return [("start position", _ready_to_print), print_text("print with a pause", _ended(run.printer_id, job.text)),
+            ("the spool runs out", lambda r: r.printer.set_filament_detected(False)), command("M604"), wait(3.),
+            ("filament pushed in", lambda r: r.printer.set_filament_detected(True)), command("RESUME"), wait(60.),
+            command("RESUME")]
+
+
 def _pause_cancel_steps(run):
     job = slicer.print_with_pause("orca", run.printer_id)
     return [("start position", _ready_to_print), print_text("print with a pause", _ended(run.printer_id, job.text)), wait(30.),
@@ -481,6 +491,7 @@ FLOWS = {flow.name: flow for flow in (
     Flow("external_runout", _external_runout_steps, ("external_with_box",)),
     Flow("hub_runout", _hub_runout_steps, ("box_auto_reload",)),
     Flow("pause_resume", _pause_resume_steps, ("no_box", "box")),
+    Flow("external_load_resume", _external_load_resume_steps, ("no_box",)),
     Flow("pause_cancel", _pause_cancel_steps, ("no_box", "box")),
     Flow("cancel", _cancel_printing_steps, ("no_box", "box")),
     Flow("power_loss_resume", _power_loss_steps, ("power_lost",)),
