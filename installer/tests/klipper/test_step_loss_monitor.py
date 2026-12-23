@@ -224,7 +224,8 @@ class Printer:
 
     def run_in_print(self, script):
         """vo_print_guard's, with the G-code lock free."""
-        if self.print_stats.status["state"] != "printing":
+        pauses = self.objects.get("vo_pause_timeout")
+        if self.print_stats.status["state"] != "printing" and not (pauses and pauses.print_goes_on()):
             return False
         self.gcode.run_script(script)
         return True

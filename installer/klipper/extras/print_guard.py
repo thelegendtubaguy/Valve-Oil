@@ -86,9 +86,9 @@
 # runs as before and Klipper refuses its moves.
 #
 # QIDI's PAUSE parks, and its park homes every axis that isn't homed. Once
-# the motors have gone off during a print, as after the operator's PRINT_END or
-# M84 or a homing move that failed, that homes Z onto the part, and the print
-# has lost its height, so its next move stops it with an error anyway. So until
+# the motors have gone off during a print, as after a homing move that failed,
+# that homes Z onto the part, and the print has lost its height, so its next
+# move stops it with an error anyway. So until
 # Z is homed again PAUSE is refused from anyone, a Box tool change that failed,
 # a tangled spool, and a runout included, and vo_box_motion runs no tool change
 # then (position_lost).
@@ -273,6 +273,11 @@ class PrintGuard:
         pause_resume = self.printer.lookup_object("pause_resume", None)
         return bool(getattr(pause_resume, "is_paused", False))
 
+    def _goes_on(self):
+        """Whether the print is paused only for its timelapse."""
+        pauses = self.printer.lookup_object("vo_pause_timeout", None)
+        return pauses is not None and pauses.print_goes_on()
+
     def _motor_off(self, *args):
         self.motors_went_off = self.motors_went_off or self._print_active()
 
@@ -285,11 +290,13 @@ class PrintGuard:
 
     def run_in_print(self, script):
         """Run a background callback's script if the print still runs once the
-        G-code lock is free. A cancel, a PRINT_END, or a line that failed may
-        have ended it by then. Returns whether the script ran."""
+        G-code lock is free, or is paused only for its timelapse. A cancel,
+        a PRINT_END, or a line that failed may have ended it by then. Returns
+        whether the script ran."""
         with self.gcode.get_mutex():
             print_stats = self.printer.lookup_object("print_stats")
-            if print_stats.state != "printing" or self.failed_loop is not None:
+            running = print_stats.state == "printing" or self._goes_on()
+            if not running or self.failed_loop is not None:
                 logging.info("vo_print_guard: the print stopped before %s ran",
                              script.split("\n")[0])
                 return False
@@ -310,7 +317,8 @@ class PrintGuard:
             if self.failed_loop not in (None, greenlet.getcurrent()):
                 gcmd.respond_info("Print not in progress")
                 return
-            if not self._paused() and self.position_lost():
+            if (not self._paused() or self._goes_on()) \
+                    and self.position_lost():
                 logging.info("vo_print_guard: PAUSE refused: the motors went "
                              "off during the print")
                 raise gcmd.error("PAUSE not run: %s" % (self.POSITION_LOST,))

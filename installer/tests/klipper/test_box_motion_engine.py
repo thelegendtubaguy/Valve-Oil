@@ -478,9 +478,10 @@ class QidiParts:
 class TakeoverTests(unittest.TestCase):
     def test_only_commands_valve_oil_runs_are_taken(self):
         printer, box = start(qidi_commands=("CLEAR_FLUSH", "E_LOAD", "FLOW_RETRY", "FLOW_STOP"))
-        self.assertIs(printer.gcode.commands["FLOW_STOP"].__self__, box.engine)
-        self.assertIs(printer.gcode.commands["FLOW_RETRY"].__self__, box.engine)
-        self.assertIs(printer.gcode.commands["E_LOAD"].__self__, box.loads)
+        taken = {name: handler for name, (handler, _) in box.takeover.commands.items()}
+        self.assertIs(taken["FLOW_STOP"].__self__, box.engine)
+        self.assertIs(taken["FLOW_RETRY"].__self__, box.engine)
+        self.assertIs(taken["E_LOAD"].__self__, box.loads)
         printer.gcode.run("CLEAR_FLUSH")
         self.assertEqual(len(printer.qidi["CLEAR_FLUSH"]), 1)
         # Every command of QIDI's that Valve Oil runs has a handler from vo_box_motion's parts.

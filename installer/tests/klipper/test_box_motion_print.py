@@ -175,13 +175,12 @@ class ToolChangeTests(PrintFlowsTest):
             self.send("T_MANAGER", T=1)
         self.assertEqual(self.ran, [])
 
-    def test_the_print_files_tool_on_no_box_pauses_with_qidis_code(self):
+    def test_the_print_files_tool_on_no_box_asks_for_a_slot_and_pauses(self):
         self.from_file()
         self.send("T_MANAGER", T=3)
-        self.assertEqual((self.ran, self.scripts), ([], ["PAUSE"]))
+        self.assertEqual((self.ran, self.scripts),
+                         ([], ["_VO_MOVE_TO_TRASH_MOTION", "_VO_ASK_TOOL_SLOT", "PAUSE"]))
         self.assertEqual(self.saved["extrude_state"], 3)
-        self.assertIn("!! Code:QDE_004_027; Message:T3 can't load: 4A, which is on no connected QIDI Box.",
-                      self.printer.gcode.responses)
 
     def test_a_change_with_no_slot_recorded_as_loaded_pauses(self):
         self.from_file()
@@ -479,7 +478,7 @@ class RunoutPurgeTests(PrintFlowsTest):
                     self.extras.b_endstop_state = 1
         gcode.run_script_from_command = run_script_from_command
         self.printer.objects["vo_box_runout_continue"] = types.SimpleNamespace(
-            move_tools=lambda ran: self.moved.append(ran) or (1, ""))
+            move_tools=lambda ran: self.moved.append(ran) or (1, ""), tool_without_slot=lambda: None)
 
     def test_a_change_purges_the_rest_at_the_chute_then_loads(self):
         self.send("T_MANAGER", T=1)
@@ -580,7 +579,8 @@ class IgnoredCommandsTests(PrintFlowsTest):
         for name in ("T_MANAGER", "TOOL_CHANGE_START", "TOOL_CHANGE_END", "CLEAR_TOOLCHANGE_STATE",
                      "BOX_PRINT_START", "TRY_RESUME_PRINT", "AUTO_RELOAD_FUNC", "AUTO_RELOAD_FILAMENT",
                      "BUFFER_MONITORING", "INIT_SYNC_BUFFER_STATE"):
-            self.assertIs(self.printer.gcode.commands[name].__self__, self.box.prints)
+            self.assertIs(self.box.takeover.commands[name][0].__self__, self.box.prints)
+            self.assertIn(name, self.printer.gcode.commands)
 
 
 if __name__ == "__main__":

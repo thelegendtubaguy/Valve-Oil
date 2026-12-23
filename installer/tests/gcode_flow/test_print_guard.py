@@ -222,10 +222,10 @@ class PrintGuardTests(checks.FlowTestCase):
 
 
 class LostPositionTests(checks.FlowTestCase):
-    """The motors going off during a print, as the operator's PRINT_END or M84 turns them off, leave Z unhomed with the
-    part on the bed. QIDI's PAUSE parks, and its park homes Z, so nothing may pause the print from then on. A tool
+    """The motors going off during a print, as a homing move that fails turns them off, leave Z unhomed with the part
+    on the bed. QIDI's PAUSE parks, and its park homes Z, so nothing may pause the print from then on. A tool
     change left in the file failed cold and paused, and so Z came down onto the part (ordering check, S2.9, 2026-12-21,
-    max4/tool_change/box/L.1.1.262/command:PRINT_END)."""
+    max4/tool_change/box/L.1.1.262/command:PRINT_END). The operator's PRINT_END and M84 are refused during a print."""
 
     PRINTERS = (*FIRMWARE, "q2")
     BOX = dict(boxes=1, enable_box=1, tools={0: "slot0", 1: "slot1"}, loaded_slot="slot0", current_tool=0)
@@ -246,6 +246,9 @@ class LostPositionTests(checks.FlowTestCase):
         lines.insert(lines.index("T1", job.change_line), first)
         printer.start_print("\n".join(lines))
 
+    def motors_off(self, printer):
+        printer.lookup_object("stepper_enable").motor_off()
+
     def settle(self, printer):
         printer.reactor.advance(printer.reactor.monotonic() + 60.)
 
@@ -262,26 +265,20 @@ class LostPositionTests(checks.FlowTestCase):
 
     def test_a_tool_change_after_the_motors_went_off_moves_nothing_and_ends_the_print(self):
         for printer_id in self.PRINTERS:
-            for script in ("PRINT_END", "M84"):
-                with self.subTest(printer=printer_id, script=script):
-                    printer = self.printer(printer_id)
-                    motors = printer.vendor.hardware.steppers
+            with self.subTest(printer=printer_id):
+                printer = self.printer(printer_id)
+                motors = printer.vendor.hardware.steppers
 
-                    def ends_the_print(gcmd):
-                        # The operator's command gets the lock once this line has run.
-                        def at_point(point):
-                            if point.kind == "line":
-                                printer.reactor.scheduler = None
-                                self.assertIsNone(operator(printer, script))
-                                printer.fed = [len(motor.moves) for motor in motors.values()]
-                        printer.reactor.scheduler = at_point
-                    printer.gcode.register_command("TEST_OPERATOR", ends_the_print)
-                    self.print_change(printer, "TEST_OPERATOR")
-                    self.assert_ended(printer)
-                    self.assertIn("T1 not run: the motors turned off during this print",
-                                  "\n".join(printer.responses.lines))
-                    self.assertEqual([len(motor.moves) for motor in motors.values()], printer.fed)
-                    self.assertEqual(printer.variables()["last_load_slot"], "slot0")
+                def goes_off(gcmd):
+                    self.motors_off(printer)
+                    printer.fed = [len(motor.moves) for motor in motors.values()]
+                printer.gcode.register_command("TEST_MOTORS_OFF", goes_off)
+                self.print_change(printer, "TEST_MOTORS_OFF")
+                self.assert_ended(printer)
+                self.assertIn("T1 not run: the motors turned off during this print",
+                              "\n".join(printer.responses.lines))
+                self.assertEqual([len(motor.moves) for motor in motors.values()], printer.fed)
+                self.assertEqual(printer.variables()["last_load_slot"], "slot0")
 
     def test_a_tool_change_whose_own_step_loses_the_position_ends_the_print(self):
         """Klipper turns the motors off when a home fails."""
@@ -290,7 +287,7 @@ class LostPositionTests(checks.FlowTestCase):
                 printer = self.printer(printer_id)
 
                 def fails_to_home(flow):
-                    printer.lookup_object("stepper_enable").motor_off()
+                    self.motors_off(printer)
                     raise printer.command_error("No trigger on x after full movement")
                 printer.lookup_object("vo_box_motion").engine.methods["BOX_UNLOAD"] = fails_to_home
                 self.print_change(printer)
@@ -316,10 +313,13 @@ class LostPositionTests(checks.FlowTestCase):
                     self.assertNotIn(2, printer.homed_axes)
 
     def race(self, printer, script, then):
-        """A print during which the operator sends SCRIPT while a line holds the G-code lock, and THEN happens behind
-        it."""
+        """A print during which the operator sends SCRIPT, or with no SCRIPT the motors go off, while a line holds the
+        G-code lock, and THEN happens behind it."""
         def waiting(eventtime):
-            operator(printer, script)
+            if script is None:
+                self.motors_off(printer)
+            else:
+                self.assertIsNone(operator(printer, script))
 
         def both_wait(gcmd):
             printer.reactor.register_callback(waiting)
@@ -332,7 +332,7 @@ class LostPositionTests(checks.FlowTestCase):
 
     def test_a_tangled_spool_behind_the_operators_command_pauses_only_a_print_still_running(self):
         for printer_id in self.PRINTERS:
-            for script in ("PRINT_END", "CANCEL_PRINT", "PAUSE"):
+            for script in (None, "CANCEL_PRINT", "PAUSE"):
                 with self.subTest(printer=printer_id, script=script):
                     printer = self.printer(printer_id)
                     feed = printer.lookup_object("vo_box_motion").feed
@@ -344,13 +344,13 @@ class LostPositionTests(checks.FlowTestCase):
                     else:
                         self.assert_ended(printer)
 
-    def test_a_runout_behind_the_operators_print_end_doesnt_pause(self):
+    def test_a_runout_after_the_motors_went_off_doesnt_pause(self):
         self.expect_errors("Script running error: CommandError: PAUSE not run: the motors turned off during this print",
                            "Klipper logs a refused runout script")
         for printer_id in self.PRINTERS:
             with self.subTest(printer=printer_id):
                 printer = self.printer(printer_id)
-                self.race(printer, "PRINT_END", lambda: printer.set_filament_detected(False))
+                self.race(printer, None, lambda: printer.set_filament_detected(False))
                 self.assertIn("PAUSE not run: the motors turned off during this print",
                               "\n".join(printer.responses.lines))
                 self.assert_ended(printer)
@@ -406,9 +406,9 @@ class LostPositionTests(checks.FlowTestCase):
 
     def test_a_slip_pauses_a_live_print_and_not_one_that_ended_first(self):
         self.expect_errors("PAUSE not run: the motors turned off during this print",
-                           "the monitor logs a pause refused after PRINT_END")
+                           "the monitor logs a pause refused once the motors went off")
         for printer_id in self.PRINTERS:
-            for script in ("M400", "CANCEL_PRINT", "PRINT_END"):
+            for script in ("M400", "CANCEL_PRINT", None):
                 with self.subTest(printer=printer_id, script=script):
                     printer = self.printer(printer_id)
                     self.race(printer, script, printer.lookup_object("vo_step_loss_monitor")._pause)
