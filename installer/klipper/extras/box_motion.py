@@ -92,10 +92,10 @@ FIELDS = tuple(key for key, *_rest in SETTINGS)
 # extruder's retract, which only limits how far an unload's pull may go
 # (vo_box_motion_load's PULL_PAST).
 DEFAULTS = {
-    "hub_speed": 150, "hub_accel": 100, "fast_speed": 100,
+    "hub_speed": 150, "hub_accel": 300, "fast_speed": 100,
     "approach_speed": 25, "load_accel": 100, "unload_extruder_length": 55,
     "unload_speed": 100, "unload_accel": 50, "park_length": 260,
-    "park_speed": 150, "park_accel": 100, "feed_speed": 40, "feed_length": 18,
+    "park_speed": 150, "park_accel": 300, "feed_speed": 40, "feed_length": 18,
 }
 # The Plus 5's QIDI fast push and approach limit, for a profile without them.
 PROFILE_FALLBACK = {"box_fast_length": 720, "box_approach_length": 250}

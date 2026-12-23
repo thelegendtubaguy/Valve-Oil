@@ -161,7 +161,7 @@ Every printer has the same settings.
 | Parameter | What it sets | Default | Allowed |
 |---|---|---|---|
 | `HUB_SPEED` | Speed from the spool to the Box hub, in mm/s | 150 | 10–150 |
-| `HUB_ACCEL` | Acceleration from the spool to the hub, in mm/s² | 100 | 20–400 |
+| `HUB_ACCEL` | Acceleration from the spool to the hub, in mm/s² | 300 | 20–400 |
 | `FAST_LENGTH` | How far the fast push toward the toolhead goes, in mm | By printer, below | 100–2000 |
 | `FAST_SPEED` | Speed of the fast push, in mm/s | 100 | 10–150 |
 | `APPROACH_SPEED` | Speed for the rest of the way to the toolhead sensor, in mm/s | 25 | 2–40 |
@@ -171,7 +171,7 @@ Every printer has the same settings.
 | `UNLOAD_ACCEL` | Acceleration out of the toolhead and back to the hub, in mm/s² | 50 | 20–400 |
 | `PARK_LENGTH` | How far behind the hub the filament parks after an unload, or after it's inserted, in mm | 260 | 260–1000 |
 | `PARK_SPEED` | Speed from the hub back to the parked position, in mm/s | 150 | 10–150 |
-| `PARK_ACCEL` | Acceleration from the hub back to the parked position, in mm/s² | 100 | 20–400 |
+| `PARK_ACCEL` | Acceleration from the hub back to the parked position, in mm/s² | 300 | 20–400 |
 | `FEED_SPEED` | Speed of each push when the Box feeds the loaded slot, in mm/s | 40 | 10–150 |
 | `FEED_LENGTH` | How far each of those pushes goes, in mm | 18 | 5–120 |
 
