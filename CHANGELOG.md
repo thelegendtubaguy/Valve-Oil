@@ -1,5 +1,8 @@
 # Changelog
 
+## 26.12.23.2
+- The QIDI Box load and unload speeds can now be set on the Smart 5, Q2, and Q2C too, as on the Plus 5. They start at QIDI's values and stay there until you change one, in **Load/unload motion** in Valve Oil UI's QIDI Box settings or with `VO_BOX_MOTION`. Before, that section said only `inactive: box_stepper.so … is not a QIDI Box build this module knows`. On the Q2 and Q2C, `HUB_SPEED` sets the whole run from the spool to the hub, which QIDI makes at 80 mm/s for the first 200 mm and 10 mm/s after that. See [Load and unload speed](docs/qidi-box.md#load-and-unload-speed).
+
 ## 26.12.23.1
 - The printer can now measure the Z offset itself before each print. It prints a short test line in front of the prime line, measures its height with the nozzle's load cell, and prints with the offset that puts the nozzle at the height the slicer asks for. When a measurement fails, the print pauses before the prime line and says why, and **Resume** prints with your saved Z offset. You can turn that pause off. Turn on **Measure Z offset before each print** in Settings → Printer in Valve Oil UI or on the VO screen. It's off by default, and works with Valve Oil's start G-code you already have in your slicer, including in files you've already sliced. See [Measure the Z offset before each print](docs/print-start.md#measure-the-z-offset-before-each-print).
 - The printer can send you notifications when a print finishes, fails, or pauses and needs you, and why. Pick ntfy, Discord, Telegram, Pushover, email, Home Assistant, or any other service Apprise knows in Valve Oil UI under **Settings → Notifications**, choose the events for each, and add a camera photo if you like. See [Notifications](docs/notifications.md).

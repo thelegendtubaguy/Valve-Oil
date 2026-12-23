@@ -1,5 +1,5 @@
 // Valve Oil's Box load and unload motion: reads vo_box_feed_motion and edits only through VO_BOX_MOTION, as the
-// fork's QidiBoxMotion does. Each printer publishes its own settings (the Plus 5 has no per-slot overrides).
+// fork's QidiBoxMotion does. Each printer publishes its own settings (only the Max 4 has per-slot overrides).
 import { useState } from 'react'
 import { confirm, SectionLabel, Notice } from '../ui'
 import { qidiBoxSlotLabel, qidiBoxSlotNumber } from '../../qidi/qidi-box'
@@ -23,7 +23,6 @@ type Limit = { min: number; max: number; unit?: string }
 type Part = Record<string, unknown> & { state?: string; error?: string | null }
 type Motion = {
   active?: boolean
-  status?: string
   fields?: string[]
   global_only?: string[]
   limits: Record<string, Limit>
@@ -46,14 +45,13 @@ export function BoxMotion() {
   const [pending, setPending] = useState(false)
 
   const motion = raw != null && typeof raw === 'object' ? (raw as Motion) : null
-  const active = !!(motion?.active && motion.settings && motion.vendor && motion.limits)
   const locked = pending || printing || !ready
 
-  if (!motion) return null
+  if (!motion?.active) return null
 
   const notes = [...(motion.problems ?? []), ...(motion.vendor_keys?.length ? [t('box.motion.vendor_keys', { keys: motion.vendor_keys.join(', ') })] : [])]
   const slots = motion.slots ?? {}
-  // A printer whose settings all apply to every slot, such as the Plus 5, publishes no slots.
+  // A printer whose settings all apply to every slot, as on every printer but the Max 4, publishes no slots.
   const slotKeys = Object.keys(slots)
     .filter((k) => qidiBoxSlotNumber(k) != null && slots[k])
     .sort((a, b) => (qidiBoxSlotNumber(a) ?? 0) - (qidiBoxSlotNumber(b) ?? 0))
@@ -210,41 +208,35 @@ export function BoxMotion() {
   return (
     <div className="grid gap-2.5">
       <SectionLabel>{t('box.motion.title')}</SectionLabel>
-      {!active ? (
-        <div className="text-ink-3">{motion.status || t('box.motion.unavailable')}</div>
-      ) : (
-        <>
-          {notes.map((n) => (
-            <div key={n} className="text-[12.5px] text-warn">
-              {n}
-            </div>
-          ))}
-          {locked && !pending && <div className="text-[12.5px] text-ink-3">{t('box.motion.locked')}</div>}
-          {editor('global', t('box.motion.global_hint'), t('common.reset'), 'VO_BOX_MOTION RESET=1', t('box.motion.reset_all_confirm'))}
-          {slotKeys.length > 0 && (
-            <div className="grid">
-              {slotKeys.map((key) => (
-                <div key={key} className="border-t border-line py-2.5">
-                  <div className="flex items-center gap-2">
-                    <b>{qidiBoxSlotLabel(qidiBoxSlotNumber(key) ?? 0)}</b>
-                    <span className="min-w-0 flex-1 text-[12.5px] text-ink-2">{summary(key)}</span>
-                    <button className="btn btn-sm btn-ghost" onClick={() => toggle(key)}>
-                      {open === key ? t('common.close') : t('common.edit')}
-                    </button>
-                  </div>
-                  {slotErrors(key).map((e) => (
-                    <div key={e} className="text-[12px] text-bad">
-                      {e}
-                    </div>
-                  ))}
-                  {open === key && (
-                    <div className="mt-2.5 grid gap-2.5">{editor(key, t('box.motion.slot_hint'), t('box.motion.reset_slot'), `VO_BOX_MOTION SLOT=${qidiBoxSlotNumber(key)} RESET=1`, t('box.motion.reset_slot_confirm', { slot: qidiBoxSlotLabel(qidiBoxSlotNumber(key) ?? 0) }))}</div>
-                  )}
+      {notes.map((n) => (
+        <div key={n} className="text-[12.5px] text-warn">
+          {n}
+        </div>
+      ))}
+      {locked && !pending && <div className="text-[12.5px] text-ink-3">{t('box.motion.locked')}</div>}
+      {editor('global', t('box.motion.global_hint'), t('common.reset'), 'VO_BOX_MOTION RESET=1', t('box.motion.reset_all_confirm'))}
+      {slotKeys.length > 0 && (
+        <div className="grid">
+          {slotKeys.map((key) => (
+            <div key={key} className="border-t border-line py-2.5">
+              <div className="flex items-center gap-2">
+                <b>{qidiBoxSlotLabel(qidiBoxSlotNumber(key) ?? 0)}</b>
+                <span className="min-w-0 flex-1 text-[12.5px] text-ink-2">{summary(key)}</span>
+                <button className="btn btn-sm btn-ghost" onClick={() => toggle(key)}>
+                  {open === key ? t('common.close') : t('common.edit')}
+                </button>
+              </div>
+              {slotErrors(key).map((e) => (
+                <div key={e} className="text-[12px] text-bad">
+                  {e}
                 </div>
               ))}
+              {open === key && (
+                <div className="mt-2.5 grid gap-2.5">{editor(key, t('box.motion.slot_hint'), t('box.motion.reset_slot'), `VO_BOX_MOTION SLOT=${qidiBoxSlotNumber(key)} RESET=1`, t('box.motion.reset_slot_confirm', { slot: qidiBoxSlotLabel(qidiBoxSlotNumber(key) ?? 0) }))}</div>
+              )}
             </div>
-          )}
-        </>
+          ))}
+        </div>
       )}
     </div>
   )

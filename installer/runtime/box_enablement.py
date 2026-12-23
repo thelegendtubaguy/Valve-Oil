@@ -188,12 +188,11 @@ BOX_MOTION_DEFAULTS = {
 PLUS5_BOX_MOTION_DEFAULTS = {
     "vo_box_load_fast_length": "850",
 }
-# No Smart 5 Box load has been traced yet, so it keeps QIDI's values.
+# The Smart 5, Q2, and Q2C keep QIDI's values until the operator sets one.
 BOX_MOTION_DEFAULTS_BY_PRINTER = {
     "max4": BOX_MOTION_DEFAULTS,
     "plus5": PLUS5_BOX_MOTION_DEFAULTS,
     "smart5": {},
-    # No Q2 or Q2C Box load has been traced yet, so they keep QIDI's values.
     "q2": {},
     "q2c": {},
 }

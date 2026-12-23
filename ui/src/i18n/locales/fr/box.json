@@ -126,7 +126,6 @@
     "summary": "Chargement {{fast_length}} mm @ {{fast_speed_1}}/{{fast_speed_2}} → {{approach_speed}} mm/s, accél. {{load_accel}} ; Déchargement {{unload_speed_1}}/{{unload_speed_2}} mm/s, accél. {{unload_accel}}",
     "load_error": "Chargement : {{error}}",
     "unload_error": "Déchargement : {{error}}",
-    "unavailable": "Réglages de mouvement de la Box indisponibles",
     "locked": "Modification impossible pendant une impression.",
     "global_hint": "Tous les emplacements. Les champs vides prennent la valeur du fabricant.",
     "slot_hint": "Les champs vides suivent le réglage général."

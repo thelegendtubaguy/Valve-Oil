@@ -184,10 +184,11 @@ Valve Oil's configuration SHALL let operators set the QIDI Box hub push and park
 - **THEN** every slot's load pushes filament from the spool to the Box hub at that hub push speed, and every slot's unload moves it from the hub back to its parked position at that park speed
 - **AND** neither can be overridden per slot
 
-#### Scenario: Plus 5 single-move loads and unloads use the configured values
-- **WHEN** QIDI's Plus 5 Box code (`01.01.02.01`) loads or unloads
+#### Scenario: Single-move loads and unloads use the configured values
+- **WHEN** QIDI's single-move Box code, on the Plus 5, Smart 5, Q2, and Q2C, loads or unloads
 - **THEN** its fast push to the toolhead sensor uses the configured fast distance, speed, and acceleration, its approach after that uses the configured approach speed, and its pull back to the hub uses the configured unload speed and acceleration, with QIDI's values for anything unset
-- **AND** no setting can be overridden per slot, and a setting the Plus 5's Box code does not use is refused
+- **AND** on the Q2 and Q2C, the push the Box makes before its run to the hub also uses the hub push speed
+- **AND** no setting can be overridden per slot, and a setting that Box code does not use is refused
 
 #### Scenario: Unexpected vendor calls keep vendor motion
 - **WHEN** QIDI's staged Box code lacks the load and unload methods, or a call's arguments don't match the traced shape or plausible values
@@ -196,6 +197,7 @@ Valve Oil's configuration SHALL let operators set the QIDI Box hub push and park
 #### Scenario: Unrecognized Box code keeps vendor motion
 - **WHEN** QIDI's `box_stepper.so` is not a build the integration lists
 - **THEN** the integration wraps nothing, including the extruder retract length, and reports itself inactive with the build's hash
+- **AND** Valve Oil UI leaves the load and unload motion settings out of the Box settings
 
 ### Requirement: Published QIDI Box feed motion
 The feed-motion integration SHALL publish its effective per-slot motion as Klipper printer-object status.

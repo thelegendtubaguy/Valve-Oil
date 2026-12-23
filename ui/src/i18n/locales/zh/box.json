@@ -126,7 +126,6 @@
     "summary": "加载 {{fast_length}} mm @ {{fast_speed_1}}/{{fast_speed_2}} → {{approach_speed}} mm/s，加速度 {{load_accel}}；卸载 {{unload_speed_1}}/{{unload_speed_2}} mm/s，加速度 {{unload_accel}}",
     "load_error": "加载：{{error}}",
     "unload_error": "卸载：{{error}}",
-    "unavailable": "Box 运动设置不可用",
     "locked": "打印期间无法编辑。",
     "global_hint": "适用于所有槽位。留空的字段使用厂商值。",
     "slot_hint": "留空的字段跟随全局设置。"

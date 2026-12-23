@@ -126,7 +126,6 @@
     "summary": "Загрузка {{fast_length}} mm @ {{fast_speed_1}}/{{fast_speed_2}} → {{approach_speed}} mm/s, ускор. {{load_accel}}; выгрузка {{unload_speed_1}}/{{unload_speed_2}} mm/s, ускор. {{unload_accel}}",
     "load_error": "Загрузка: {{error}}",
     "unload_error": "Выгрузка: {{error}}",
-    "unavailable": "Настройки движения Box недоступны",
     "locked": "Во время печати редактирование недоступно.",
     "global_hint": "Все слоты. Пустые поля используют значение производителя.",
     "slot_hint": "Пустые поля берут общую настройку."

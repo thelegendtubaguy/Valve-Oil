@@ -9,8 +9,10 @@
 #   set through saved variables, globally or per slot. Plain do_home/do_move
 #   are not wrapped: they also run the load pre-stage, slot auto-load, and
 #   recovery.
-# - single (Plus 5): the load and unload are single do_home moves whose
-#   lengths, speeds, and accelerations QIDI reads at the time of the move.
+# - single (Plus 5, Smart 5, Q2, Q2C): the load and unload are single do_home
+#   moves whose lengths, speeds, and accelerations QIDI reads at the time of
+#   the move. The Q2's load first pushes 200 mm (`load_hub_length_1`) before
+#   its run to the hub.
 #
 # Both read some values through box_extras.get_value_by_key(name, default):
 # the push from the spool to the hub, the move from the hub back to the park
@@ -45,6 +47,10 @@ KNOWN_BUILDS = {
         ("Plus 5 01.01.02.01", "single"),
     "c622d664d8e2cdecf01d4347b7fbf5c96ba3ba25ff83adabb4c1b3c760f65401":
         ("Plus 5 01.01.02.02", "single"),
+    "6adf93a01d6a8969e4bffa85d01d9130f503676aca65d77f130bb8e7e902df56":
+        ("Smart 5 01.01.02.01", "single"),
+    "a4605558372251f45408cffb9816ef1d597467cd7c2ec15c2e901d8ec16e2aed":
+        ("Q2 and Q2C 01.01.03.04", "single"),
 }
 # Vendor arguments traced live on 01.01.07.01 (01.01.07.02 passes the same
 # ones: its load and unload methods are 01.01.07.01's). They stand in for the vendor
@@ -64,6 +70,16 @@ LOOKUP_BASELINE = {
                "load_accel": 100, "approach_speed": 25,
                "unload_extruder_length": 100, "unload_speed": 100,
                "unload_accel": 50, "park_speed": 80},
+}
+# Where a build's QIDI values differ from its layout's, traced with QIDI's
+# modules on each build.
+BUILD_BASELINE = {
+    "6adf93a01d6a8969e4bffa85d01d9130f503676aca65d77f130bb8e7e902df56":
+        {"fast_length": 610, "approach_speed": 10, "unload_speed": 65,
+         "unload_extruder_length": 120},
+    "a4605558372251f45408cffb9816ef1d597467cd7c2ec15c2e901d8ec16e2aed":
+        {"hub_speed": 10, "fast_length": 660, "load_accel": 300,
+         "approach_speed": 10, "unload_extruder_length": 120},
 }
 
 # (key, saved variable, direction, minimum, maximum, unit). The command
@@ -107,7 +123,8 @@ LOOKUPS = {
     "staged": {"extruder_load_length_1_speed": "hub_speed",
                "extruder_unload_length_2_speed": "park_speed",
                "exl_2": "unload_extruder_length"},
-    "single": {"extruder_load_length_1_speed": "hub_speed",
+    "single": {"load_hub_length_1_speed": "hub_speed",
+               "extruder_load_length_1_speed": "hub_speed",
                "extruder_load_length_2": "fast_length",
                "extruder_load_length_2_speed": "fast_speed",
                "extruder_load_length_2_accel": "load_accel",
@@ -120,7 +137,7 @@ LOOKUPS = {
 EXTRUDER_RETRACT_KEY = "exl_2"
 VENDOR_KEY_PREFIXES = ("multi_extruder_load_", "multi_extruder_unload_",
                        "extruder_load_length_", "extruder_unload_length_",
-                       EXTRUDER_RETRACT_KEY)
+                       "load_hub_length_1", EXTRUDER_RETRACT_KEY)
 CLEAR_GLOBAL = ("vendor", "default", "none")
 CLEAR_OVERRIDE = ("global",)
 
@@ -478,7 +495,8 @@ class BoxFeedMotion:
                 obj.do_home_double_steps = self._wrap_unload(slot, unload)
         self.build = build
         self.layout = layout
-        self.vendor = {"lookup": dict(LOOKUP_BASELINE[layout])}
+        self.vendor = {"lookup": dict(LOOKUP_BASELINE[layout],
+                                      **BUILD_BASELINE.get(digest, {}))}
         if staged:
             self.vendor.update(VENDOR_BASELINE)
         if callable(lookup):

@@ -126,7 +126,6 @@
     "summary": "ロード {{fast_length}} mm @ {{fast_speed_1}}/{{fast_speed_2}} → {{approach_speed}} mm/s、加速度 {{load_accel}}。アンロード {{unload_speed_1}}/{{unload_speed_2}} mm/s、加速度 {{unload_accel}}",
     "load_error": "ロード: {{error}}",
     "unload_error": "アンロード: {{error}}",
-    "unavailable": "Box の動作設定は利用できません",
     "locked": "印刷中は編集できません。",
     "global_hint": "すべてのスロットに適用。空欄の項目はメーカーの値を使います。",
     "slot_hint": "空欄の項目は全体設定に従います。"

@@ -11,6 +11,8 @@ from installer.tests.klipper_fakes import CommandError, load_extra
 
 MAX4_BUILD = "58ee8c61bffc3d4e18edc9e56a326495b6a218348bbfb13f7a012a946039b0a5"
 PLUS5_BUILD = "fc20d82a58b740c0d5e23a4043c23f3d2b9dcb386e72cda4e4619292331f6589"
+SMART5_BUILD = "6adf93a01d6a8969e4bffa85d01d9130f503676aca65d77f130bb8e7e902df56"
+Q2_BUILD = "a4605558372251f45408cffb9816ef1d597467cd7c2ec15c2e901d8ec16e2aed"
 
 
 class GCodeCommand:
@@ -191,6 +193,34 @@ class BoxFeedMotionTests(unittest.TestCase):
         for params in ({"SLOT": "0", "HUB_SPEED": 100}, {"FAST_SPEED_1": 90}):
             with self.subTest(params=params), self.assertRaises(CommandError):
                 printer.gcode.run("VO_BOX_MOTION", **params)
+
+    def test_smart5_and_q2_settings_answer_qidis_lookups(self):
+        # The Smart 5, Q2, and Q2C run the Plus 5's single-move Box code with QIDI values of their own. The Q2's load
+        # pushes 200 mm before its run to the hub, at the hub speed too.
+        for build, vendor in ((SMART5_BUILD, {"hub_speed": 85, "fast_length": 610, "approach_speed": 10,
+                                              "unload_speed": 65, "unload_extruder_length": 120}),
+                              (Q2_BUILD, {"hub_speed": 10, "fast_length": 660, "load_accel": 300,
+                                          "approach_speed": 10, "unload_extruder_length": 120})):
+            with self.subTest(build=build[:8]):
+                _module, printer, motion = self.start(build)
+                status = motion.get_status()
+                self.assertTrue(status["active"])
+                self.assertEqual(status["layout"], "single")
+                self.assertEqual(status["fields"], status["global_only"])
+                self.assertEqual({key: status["vendor"][key] for key in vendor}, vendor)
+                self.assertEqual(self.lookup(printer, "extruder_load_length_2", 610), 610)
+
+                printer.gcode.run("VO_BOX_MOTION", HUB_SPEED=60, FAST_LENGTH=700, FAST_SPEED=90, APPROACH_SPEED=15,
+                                  LOAD_ACCEL=120, UNLOAD_SPEED=80, UNLOAD_ACCEL=70, UNLOAD_EXTRUDER_LENGTH=90,
+                                  PARK_SPEED=65)
+                for key, default, answer in (("load_hub_length_1_speed", 80, 60), ("extruder_load_length_1_speed", 10, 60),
+                                             ("extruder_load_length_2", 660, 700), ("extruder_load_length_2_speed", 100, 90),
+                                             ("extruder_load_length_2_accel", 300, 120),
+                                             ("extruder_load_length_3_speed", 10, 15),
+                                             ("extruder_unload_length_1_speed", 65, 80),
+                                             ("extruder_unload_length_1_accel", 50, 70),
+                                             ("extruder_unload_length_2_speed", 80, 65), ("exl_2", 120, 90)):
+                    self.assertEqual(self.lookup(printer, key, default), answer)
 
     def test_max4_staged_load_takes_the_saved_approach_speed(self):
         _module, printer, motion = self.start(MAX4_BUILD)

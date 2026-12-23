@@ -126,7 +126,6 @@
     "summary": "Carga {{fast_length}} mm @ {{fast_speed_1}}/{{fast_speed_2}} → {{approach_speed}} mm/s, acel. {{load_accel}}; descarga {{unload_speed_1}}/{{unload_speed_2}} mm/s, acel. {{unload_accel}}",
     "load_error": "Carga: {{error}}",
     "unload_error": "Descarga: {{error}}",
-    "unavailable": "Ajustes de movimiento del Box no disponibles",
     "locked": "No se puede editar durante la impresión.",
     "global_hint": "Todas las ranuras. Los campos vacíos usan el valor del fabricante.",
     "slot_hint": "Los campos vacíos siguen el ajuste general."

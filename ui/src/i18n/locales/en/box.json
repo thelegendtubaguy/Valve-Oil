@@ -126,7 +126,6 @@
     "summary": "Load {{fast_length}} mm @ {{fast_speed_1}}/{{fast_speed_2}} → {{approach_speed}} mm/s, accel {{load_accel}}; Unload {{unload_speed_1}}/{{unload_speed_2}} mm/s, accel {{unload_accel}}",
     "load_error": "Load: {{error}}",
     "unload_error": "Unload: {{error}}",
-    "unavailable": "Box motion settings unavailable",
     "locked": "Editing is unavailable while printing.",
     "global_hint": "All slots. Blank fields use the vendor value.",
     "slot_hint": "Blank fields follow the global setting."

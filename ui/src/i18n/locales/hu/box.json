@@ -126,7 +126,6 @@
     "summary": "Betöltés {{fast_length}} mm, {{fast_speed_1}}/{{fast_speed_2}} → {{approach_speed}} mm/s, gyorsulás {{load_accel}}. Visszahúzás {{unload_speed_1}}/{{unload_speed_2}} mm/s, gyorsulás {{unload_accel}}",
     "load_error": "Betöltés · {{error}}",
     "unload_error": "Visszahúzás · {{error}}",
-    "unavailable": "A Box mozgásbeállításai nem elérhetők",
     "locked": "Nyomtatás közben nem szerkeszthető.",
     "global_hint": "Minden rekeszre érvényes. Az üres mezők a gyári értéket használják.",
     "slot_hint": "Az üres mezők az általános beállítást követik."

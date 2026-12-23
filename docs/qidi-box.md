@@ -169,23 +169,19 @@ The installer saves this project's defaults unless you've already saved any of t
 | `UNLOAD_ACCEL` | Unload acceleration | QIDI's | 100 | 20–400 |
 | `PARK_SPEED` | Speed from the hub back to the parked position, in mm/s. All slots only. | QIDI's | 80 | 10–150 |
 
-**Plus 5.** The fast push and the pull back to the hub are each one move, and every setting applies to all slots. QIDI's 720 mm fast push stopped about 125 mm short of the toolhead sensor, so this project pushes 850 mm.
+**Plus 5, Smart 5, Q2, and Q2C.** The fast push and the pull back to the hub are each one move, and every setting applies to all slots. On the Plus 5, QIDI's 720 mm fast push stopped about 125 mm short of the toolhead sensor, so this project pushes 850 mm there. The Smart 5, Q2, and Q2C start with QIDI's values for every setting.
 
-| Parameter | What it sets | This project | QIDI | Allowed |
-|---|---|---|---|---|
-| `HUB_SPEED` | Speed from the spool to the Box hub, in mm/s | QIDI's | 85 | 10–150 |
-| `FAST_LENGTH` | How far the fast push goes before the approach, in mm | 850 | 720 | 100–2000 |
-| `FAST_SPEED` | Speed of the fast push, in mm/s | QIDI's | 100 | 10–150 |
-| `APPROACH_SPEED` | Speed for the rest of the way to the toolhead sensor, in mm/s | QIDI's | 25 | 2–40 |
-| `LOAD_ACCEL` | Acceleration of the fast push | QIDI's | 100 | 20–400 |
-| `UNLOAD_EXTRUDER_LENGTH` | How far the extruder pulls filament back before the Box takes over, in mm | QIDI's | 100 | 20–300 |
-| `UNLOAD_SPEED` | Speed back to the hub, in mm/s | QIDI's | 100 | 10–150 |
-| `UNLOAD_ACCEL` | Acceleration back to the hub | QIDI's | 50 | 20–400 |
-| `PARK_SPEED` | Speed from the hub back to the parked position, in mm/s | QIDI's | 80 | 10–150 |
-
-**Smart 5.** The settings are off, and the Box loads and unloads at QIDI's values until a Smart 5 Box load has been measured.
-
-**Q2.** No defaults are saved on the Q2, whose Box loads and unloads at QIDI's values.
+| Parameter | What it sets | This project | QIDI on the Plus 5 | QIDI on the Smart 5 | QIDI on the Q2 and Q2C | Allowed |
+|---|---|---|---|---|---|---|
+| `HUB_SPEED` | Speed from the spool to the Box hub, in mm/s | QIDI's | 85 | 85 | 80 for 200 mm, then 10 | 10–150 |
+| `FAST_LENGTH` | How far the fast push goes before the approach, in mm | 850 on the Plus 5 | 720 | 610 | 660 | 100–2000 |
+| `FAST_SPEED` | Speed of the fast push, in mm/s | QIDI's | 100 | 100 | 100 | 10–150 |
+| `APPROACH_SPEED` | Speed for the rest of the way to the toolhead sensor, in mm/s | QIDI's | 25 | 10 | 10 | 2–40 |
+| `LOAD_ACCEL` | Acceleration of the fast push | QIDI's | 100 | 100 | 300 | 20–400 |
+| `UNLOAD_EXTRUDER_LENGTH` | How far the extruder pulls filament back before the Box takes over, in mm | QIDI's | 100 | 120 | 120 | 20–300 |
+| `UNLOAD_SPEED` | Speed back to the hub, in mm/s | QIDI's | 100 | 65 | 100 | 10–150 |
+| `UNLOAD_ACCEL` | Acceleration back to the hub | QIDI's | 50 | 50 | 50 | 20–400 |
+| `PARK_SPEED` | Speed from the hub back to the parked position, in mm/s | QIDI's | 80 | 80 | 80 | 10–150 |
 
 ```gcode
 VO_BOX_MOTION HUB_SPEED=120 PARK_SPEED=120

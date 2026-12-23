@@ -17,7 +17,8 @@ const row = (key: BoxSetting, value: boolean) => ({ key, title: t(`box.settings.
 export function BoxSettingsDialog({ box, open, onClose }: { box: BoxState; open: boolean; onClose: () => void }) {
   const variables = usePrinter((s) => record(s.status.save_variables?.variables))
   const ready = useKlippyReady()
-  const hasMotion = usePrinter((s) => s.status.vo_box_feed_motion != null)
+  // Inactive on a QIDI Box build Valve Oil doesn't know, where no setting can apply.
+  const hasMotion = usePrinter((s) => record(s.status.vo_box_feed_motion).active === true)
   const rows = SETTINGS.map((key) => row(key, Number(variables[key] ?? 0) === 1))
   return (
     <Dialog open={open} onClose={onClose} title={t('box.screen.settings')} size="wide">
