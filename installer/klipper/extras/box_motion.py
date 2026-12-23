@@ -83,7 +83,7 @@ FIELDS = tuple(key for key, *_rest in SETTINGS)
 # of 120 mm (the Plus 5's 100 mm), the pull back to the hub at 100 mm/s and
 # 50 mm/s² (the Max 4 at 65 then 85 mm/s and 100 mm/s², the Smart 5 at
 # 65 mm/s), the park 260 mm behind the hub at 80 mm/s and 50 mm/s², and the
-# feed during a print of 18 mm at 40 mm/s (slot_sync's auto_start). fast_length
+# feed of 18 mm a push at 40 mm/s (slot_sync's auto_start). fast_length
 # comes from the printer profile. Valve Oil's defaults, the same on every
 # printer, differ for the run to the hub, the park, the approach, and the
 # extruder's second retract.
@@ -611,6 +611,9 @@ class SlotMotion:
                     % (slot_label(slot),))
             if self.feed is not None and self.feed.fed(slot):
                 self.reset_step_clock(slot)
+            elif self.feed is not None and self.feed.on_box(slot):
+                # The Box's slots share one saved step clock.
+                self.feed.stop(slot)
             rail = SlotRail(self, slot)
             rail.take()
             try:
@@ -1192,6 +1195,11 @@ class FlowEngine:
                 if method is None:
                     raise self.printer.command_error(
                         "Valve Oil has no %s step" % (step,))
+                feed = self.box.feed
+                if step == "BOX_CUT" and feed is not None \
+                        and feed.armed is not None:
+                    # Nothing pushes the filament being cut.
+                    feed.stop(feed.armed[1])
                 done = method(flow)
             except Exception as e:
                 self.cool_stopped()
@@ -1510,7 +1518,7 @@ class BoxMotion:
         self.printer.register_event_handler("klippy:ready", self._ready)
         self.gcode.register_command("VO_BOX_MOTION", self.cmd_VO_BOX_MOTION,
                                     desc=self.cmd_VO_BOX_MOTION_help)
-        # The feed during a print (vo_box_motion_feed), which starts up once
+        # The loaded slot's feed (vo_box_motion_feed), which starts up once
         # _ready has found the Box slots.
         self.feed = self.motion.feed = BoxFeed(self)
 

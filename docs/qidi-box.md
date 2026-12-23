@@ -158,7 +158,7 @@ Every printer has the same settings.
 | `PARK_LENGTH` | How far behind the hub the filament parks after an unload, or after it's inserted, in mm | 260 | 260–1000 |
 | `PARK_SPEED` | Speed from the hub back to the parked position, in mm/s | 150 | 10–150 |
 | `PARK_ACCEL` | Acceleration from the hub back to the parked position, in mm/s² | 100 | 20–400 |
-| `FEED_SPEED` | Speed of each push when the Box feeds a print, in mm/s | 40 | 10–150 |
+| `FEED_SPEED` | Speed of each push when the Box feeds the loaded slot, in mm/s | 40 | 10–150 |
 | `FEED_LENGTH` | How far each of those pushes goes, in mm | 18 | 5–120 |
 
 The `FAST_LENGTH` default follows the length of the tube, and the installer saves different values where a printer has been measured:
@@ -174,7 +174,7 @@ The `FAST_LENGTH` default follows the length of the tube, and the installer save
 VO_BOX_MOTION HUB_SPEED=85 PARK_SPEED=80
 ```
 
-Settings take effect the next time the Box moves filament that way. `FEED_SPEED` and `FEED_LENGTH` take effect at the next load, print start, or resume. A value outside the allowed range is refused. If a saved setting isn't valid, the Box uses its default and the console says which setting and why.
+Settings take effect the next time the Box moves filament that way. A value outside the allowed range is refused. If a saved setting isn't valid, the Box uses its default and the console says which setting and why.
 
 - **One setting back to its default:** `PARAM=default`, for example `HUB_SPEED=default`.
 - **Everything back to the defaults,** including slot settings and the values the installer saved: `VO_BOX_MOTION RESET=1`. Updates don't save the installer's values again after that.

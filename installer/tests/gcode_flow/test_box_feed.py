@@ -1,8 +1,8 @@
-"""Valve Oil's Box feed during a print (vo_box_motion_feed). With the Valve Oil Box firmware the Box feeds the loaded
-slot while the buffer asks for filament, as QIDI's box_autofeed did. Valve Oil arms the feed at print start and resume,
-relays the buffer switch to it, and stops it on pause, cancel, and print end. A load's purge is fed in any state. Eight pushes in a row that leave the
-buffer still asking mean the filament can't move, a tangled spool with filament at the inlet or the spool's tail with
-the inlet clear."""
+"""Valve Oil's Box feed (vo_box_motion_feed). With the Valve Oil Box firmware the Box feeds the slot loaded to the
+toolhead while the buffer asks for filament, as QIDI's box_autofeed did during a print. Valve Oil keeps the feed on in
+every print state, relays the buffer switch to it, and holds it off while a load or unload moves the filament. Eight
+pushes in a row that leave the buffer still asking mean the filament can't move, a tangled spool with filament at the
+inlet or the spool's tail with the inlet clear."""
 from __future__ import annotations
 
 from installer.tests.gcode_flow import box_hardware, checks
@@ -41,20 +41,27 @@ def feed(printer):
 
 
 def stopped_after(box):
-    """Seconds from the feed's start to its first stop, for a buffer that asks from then on."""
-    start = box.commands("mcb_auto_start")[0].time
-    return min(command.time for command in box.commands("mcb_auto_abort") if command.time >= start) - start
+    """Seconds from the buffer's first ask to the feed's first stop after it."""
+    asked = next(command.time for command in box.commands("set_limit_a") if command.params["state"])
+    return min(command.time for command in box.commands("mcb_auto_abort") if command.time >= asked) - asked
+
+
+def settle(printer, seconds=3.):
+    """Let the feed's check of the loaded slot run, and a push or two."""
+    printer.reactor.advance(printer.reactor.monotonic() + seconds)
 
 
 class BoxFeedTests(checks.FlowTestCase):
-    def test_a_print_feeds_the_loaded_slot_while_the_buffer_asks_and_stops_at_the_end(self):
+    def test_a_print_feeds_the_loaded_slot_while_the_buffer_asks_and_leaves_the_feed_on(self):
         for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):
                 printer, box = printer_with_box(printer_id)
+                settle(printer)
+                starts = sent(box, "mcb_auto_start")
                 box.mcus[0].sent.clear()
                 printer.start_print(PRINT)
                 self.assertEqual(printer.status("print_stats")["state"], "complete")
-                starts = sent(box, "mcb_auto_start")
+                self.assertEqual(sent(box, "mcb_auto_start"), [])
                 self.assertEqual(len(starts), 1)
                 # FEED_SPEED 40 mm/s and FEED_LENGTH 18 mm on a 0.00425 mm step, toward the toolhead, with slot0's
                 # enable pin PC15.
@@ -62,12 +69,35 @@ class BoxFeedTests(checks.FlowTestCase):
                                  {"v": 9412, "lmax": 4235, "dir": 1, "enable": 47})
                 self.assertIn(1, [params["state"] for params in sent(box, "set_limit_a")])
                 self.assertGreater(printer.vendor.autofeed.feeds, 0)
-                names = [command.name for command in box.commands()]
-                self.assertEqual(names[-1], "mcb_auto_abort")
-                self.assertIsNone(feed(printer).armed)
+                self.assertEqual(sent(box, "mcb_auto_abort"), [])
+                self.assertEqual(feed(printer).armed[1], 0)
                 checks.assert_no_errors(self, printer)
 
-    def test_a_loads_purge_is_fed_between_prints_and_while_paused_until_the_buffer_is_full(self):
+    def test_the_loaded_slot_is_fed_between_prints_while_paused_and_after_a_cancel(self):
+        """The Plus 5, 2026-12-23: extruding by hand between prints emptied the buffer, with no feed armed."""
+        scripts = {"idle": None, "paused": "PAUSE", "cancelled": "CANCEL_PRINT", "complete": "M400"}
+        for printer_id in PRINTERS:
+            for state, script in scripts.items():
+                with self.subTest(printer=printer_id, state=state):
+                    printer, box = printer_with_box(printer_id)
+                    if script is not None:
+                        printer.start_print("\n".join(("G28", "M104 S220", "M109 S220", script, "")))
+                        self.assertEqual(printer.status("print_stats")["state"], state)
+                    settle(printer)
+                    self.assertEqual(feed(printer).armed[1], 0)
+                    before = printer.vendor.autofeed.feeds
+                    box.set_buffer(asking=True)
+                    settle(printer, 1.)
+                    box.set_buffer(asking=False)
+                    settle(printer)
+                    fed = printer.vendor.autofeed.feeds - before
+                    self.assertIn(fed, (2, 3))
+                    settle(printer, 10.)
+                    self.assertEqual(printer.vendor.autofeed.feeds - before, fed)
+                    self.assertEqual(printer.status("print_stats")["state"], state if script else "standby")
+                    checks.assert_no_errors(self, printer)
+
+    def test_a_loads_purge_is_fed_and_the_feed_is_off_while_the_box_moves_the_filament(self):
         """The Plus 5, 2026-12-23: a load between prints purged 100 mm with no feed armed, which emptied the buffer."""
         for printer_id in PRINTERS:
             for paused in (False, True):
@@ -78,30 +108,70 @@ class BoxFeedTests(checks.FlowTestCase):
                             printer.start_print("\n".join(("G28", "M104 S220", "M109 S220", "PAUSE", "")))
                         state = printer.status("print_stats")["state"]
                         self.assertEqual(state == "paused", paused)
+                        settle(printer)
+                        self.assertEqual(feed(printer).armed[1], 0)
                         autofeed = printer.vendor.autofeed
                         before = autofeed.feeds
                         box.mcus[0].sent.clear()
-                        box.set_buffer(asking=True)
+                        steps, armed = [], []
 
-                        def full(eventtime):
-                            # The buffer fills with the third push.
-                            if fills and autofeed.feeds - before >= 3:
-                                box.set_buffer(asking=False)
-                                return printer.reactor.NEVER
+                        def watch(eventtime):
+                            armed_on = feed(printer).armed
+                            step = printer.lookup_object("vo_box_motion").task["current_step"]
+                            if step in ("BOX_UNLOAD", "BOX_LOAD") and armed_on is not None:
+                                steps.append((step, armed_on[1]))
+                            if armed_on is not None and armed_on[1] == 1:
+                                # The purge draws from the buffer, which fills with the third push.
+                                asking = not (fills and autofeed.feeds - before >= 3)
+                                if asking != bool(armed):
+                                    armed[:] = [True] if asking else []
+                                    box.set_buffer(asking=asking)
+                                if not asking:
+                                    return printer.reactor.NEVER
                             return eventtime + .1
-                        printer.reactor.register_timer(full, printer.reactor.monotonic())
+                        printer.reactor.register_timer(watch, printer.reactor.monotonic())
                         printer.command("LOAD_FILAMENT_CONTROL SLOT=1")
                         self.assertEqual(printer.variables()["last_load_slot"], "slot1")
+                        # Off from the cut until the load has the filament in the extruder.
+                        self.assertLessEqual(set(steps), {("BOX_LOAD", 1)})
+                        settle(printer, 10.)
                         starts = box.commands("mcb_auto_start")
                         self.assertEqual([start.params["enable"] for start in starts], [32])
                         # A buffer that never fills stops the feed after eight pushes, in the ninth, with no error.
                         self.assertEqual(autofeed.feeds - before, 3 if fills else 9)
+                        self.assertEqual(feed(printer).armed is not None, fills)
                         self.assertEqual(len([command for command in printer.trace if command.name == "PAUSE"]),
                                          int(paused))
-                        self.assertEqual(box.commands()[-1].name, "mcb_auto_abort")
-                        self.assertIsNone(feed(printer).armed)
                         self.assertEqual(printer.status("print_stats")["state"], state)
                         checks.assert_no_errors(self, printer)
+
+    def test_an_unload_leaves_the_feed_off(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer, box = printer_with_box(printer_id)
+                settle(printer)
+                self.assertEqual(feed(printer).armed[1], 0)
+                box.mcus[0].sent.clear()
+                printer.command("UNLOAD_FILAMENT_CONTROL SLOT=0")
+                settle(printer)
+                self.assertEqual(printer.variables()["last_load_slot"], "slot16")
+                self.assertEqual(sent(box, "mcb_auto_start"), [])
+                self.assertIsNone(feed(printer).armed)
+                checks.assert_no_errors(self, printer)
+
+    def test_a_jog_of_the_fed_slot_is_followed_by_its_feed(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer, box = printer_with_box(printer_id)
+                settle(printer)
+                box.mcus[0].sent.clear()
+                printer.command("VO_BOX_SLOT_JOG SLOT=0 DISTANCE=5")
+                names = [command.name for command in box.commands()]
+                self.assertIn("mcb_auto_abort", names)
+                settle(printer)
+                self.assertEqual(box.commands()[-1].name, "mcb_auto_start")
+                self.assertEqual(feed(printer).armed[1], 0)
+                checks.assert_no_errors(self, printer)
 
     def test_a_slot_moves_after_its_feed_and_after_an_abort(self):
         # The Box switches the slot's motor off as it's armed, after each push, and on every abort, and Klipper isn't
@@ -120,30 +190,15 @@ class BoxFeedTests(checks.FlowTestCase):
                 self.assertFalse(box.filaments["slot1"].sees("hub"))
                 checks.assert_no_errors(self, printer)
 
-    def test_pause_stops_the_feed_and_resume_arms_it_again(self):
-        for printer_id in PRINTERS:
-            with self.subTest(printer=printer_id):
-                printer, box = printer_with_box(printer_id)
-                printer.start_print(PRINT.replace("G4 P1000", "G4 P1000\nPAUSE"))
-                self.assertEqual(printer.status("print_stats")["state"], "paused")
-                self.assertEqual(box.commands()[-1].name, "mcb_auto_abort")
-                self.assertIsNone(feed(printer).armed)
-                box.mcus[0].sent.clear()
-                printer.command("RESUME")
-                self.assertEqual(printer.status("print_stats")["state"], "complete")
-                self.assertEqual(len(sent(box, "mcb_auto_start")), 1)
-                self.assertEqual(box.commands()[-1].name, "mcb_auto_abort")
-                checks.assert_no_errors(self, printer)
-
-    def test_cancel_stops_the_feed(self):
+    def test_a_cancel_while_the_buffer_asks_isnt_a_tangle(self):
         for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):
                 printer, box = printer_with_box(printer_id)
                 # Cancelled from the file while the buffer still asks, with the feed running.
                 printer.start_print(PRINT.replace("TEST_BUFFER ASK=0", "CANCEL_PRINT"))
                 self.assertEqual(printer.status("print_stats")["state"], "cancelled")
-                self.assertEqual(len(sent(box, "mcb_auto_start")), 1)
-                self.assertEqual(box.commands()[-1].name, "mcb_auto_abort")
+                settle(printer, 10.)
+                self.assertNotIn(WRAP, " ".join(printer.responses.errors))
                 self.assertIsNone(feed(printer).armed)
                 checks.assert_no_errors(self, printer)
 

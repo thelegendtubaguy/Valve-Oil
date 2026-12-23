@@ -108,6 +108,9 @@ class Reactor:
     def completion(self):
         return Completion(self)
 
+    def register_timer(self, callback, waketime=NEVER):
+        """The loaded slot's feed check (test_box_motion_feed), which these tests don't run."""
+
     def update_timer(self, timer, waketime):
         timer.running = waketime < NEVER
         timer.started += timer.running
@@ -700,6 +703,18 @@ class SlotMoveTests(unittest.TestCase):
         self.assertEqual(printer.feed_log, [("set_limit_a", [22, 0]), ("mcb_auto_abort", [22]),
                                             ("mcb_auto_abort", [22])])
         self.assertEqual(len(printer.stepper(1).homing_ends), 1)
+
+    def test_a_move_of_another_slot_on_the_fed_slots_box_stops_the_feed_first(self):
+        # The Box saves one step clock for all its slots.
+        printer, motion = start({1: 50., 2: 50., 5: 50.})
+        motion.feed.armed = (motion.feed._device(1), 1)
+        printer.feed_log.clear()
+        motion.motion.move(5, 10., 80., 50.)
+        self.assertEqual(printer.feed_log, [])
+        motion.motion.move(2, 10., 80., 50.)
+        self.assertEqual(printer.feed_log, [("set_limit_a", [22, 0]), ("mcb_auto_abort", [22]),
+                                            ("mcb_auto_abort", [22])])
+        self.assertIsNone(motion.feed.armed)
 
     def test_gearing_resets_the_step_clock_then_ties_the_slot_to_the_extruder(self):
         printer, motion = start({5: 50.})

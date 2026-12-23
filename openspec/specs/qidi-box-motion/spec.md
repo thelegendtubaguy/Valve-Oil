@@ -2,12 +2,12 @@
 
 ## Purpose
 
-Valve Oil's own QIDI Box filament motion and flows: the run to the hub after insertion, load, unload, eject, tool change, runout reload, and feeding during a print, run by Valve Oil the same way on every printer, with one set of motion settings.
+Valve Oil's own QIDI Box filament motion and flows: the run to the hub after insertion, load, unload, eject, tool change, runout reload, and feeding the loaded slot, run by Valve Oil the same way on every printer, with one set of motion settings.
 
 ## Requirements
 
 ### Requirement: Valve Oil runs every QIDI Box flow
-On every printer with USB Boxes, Valve Oil SHALL run every Box filament flow itself: the run to the hub after insertion, load, unload, eject, tool change, the Box part of print start and resume, runout reload, and feeding during a print. While Valve Oil is installed, QIDI's Box code SHALL NOT move a slot, save Box state, arm a feed, or send G-code. The commands clients and slicer G-code send SHALL keep their names.
+On every printer with USB Boxes, Valve Oil SHALL run every Box filament flow itself: the run to the hub after insertion, load, unload, eject, tool change, the Box part of print start and resume, runout reload, and feeding the loaded slot. While Valve Oil is installed, QIDI's Box code SHALL NOT move a slot, save Box state, arm a feed, or send G-code. The commands clients and slicer G-code send SHALL keep their names.
 
 #### Scenario: A client loads, unloads, or ejects
 - **WHEN** Valve Oil UI, the VO screen, the console, or slicer G-code sends `LOAD_/UNLOAD_/EJECT_FILAMENT_CONTROL SLOT=<n>`, `T<n>`, `M603`, `M604`, `RELOAD_ALL`, `FLOW_RETRY`, or `FLOW_STOP`
@@ -56,15 +56,15 @@ When filament is inserted at a slot's inlet, Valve Oil SHALL grab it 50 mm into 
 - **THEN** it is dropped, and the slot stays saved with filament at its inlet
 
 ### Requirement: Box load to the toolhead
-A Box slot's load SHALL run its filament to the hub, then push it at the fast speed for the fast length and at the approach speed until the toolhead feed sensor trips within the approach limit. It SHALL then turn the extruder with the slot until the toolhead load cell responds, within 140 mm, save the slot loaded and `last_load_slot`, and arm the feed when a print is printing. The Box SHALL feed the load's purge in any print state.
+A Box slot's load SHALL run its filament to the hub, then push it at the fast speed for the fast length and at the approach speed until the toolhead feed sensor trips within the approach limit. It SHALL then turn the extruder with the slot until the toolhead load cell responds, within 140 mm, save the slot loaded and `last_load_slot`, and arm the feed before the purge.
 
 #### Scenario: A load
 - **WHEN** a Box slot with filament at its inlet loads into an empty toolhead
 - **THEN** the filament reaches the toolhead feed sensor, the extruder takes it until the load cell responds, the slot is saved loaded, and `last_load_slot` names it from when its filament reached the hub
 
-#### Scenario: The purge after a load between prints or while paused
-- **WHEN** a load between prints or while a print is paused purges at the chute and the buffer switch asks for filament
-- **THEN** the Box pushes the slot until the buffer stops asking, and the feed has stopped when the load ends
+#### Scenario: The purge after a load
+- **WHEN** a load purges at the chute, during a print, between prints, or while paused, and the buffer switch asks for filament
+- **THEN** the Box pushes the slot until the buffer stops asking
 
 #### Scenario: The toolhead sensor never trips
 - **WHEN** the approach limit runs out with the toolhead feed sensor clear
@@ -151,23 +151,31 @@ A Box slot's eject SHALL pull its filament back until the inlet sensor clears an
 - **WHEN** a slot the print uses is ejected with `EJECT_FILAMENT_CONTROL` while a print is printing
 - **THEN** it's refused with `QDE_004_004`
 
-### Requirement: Feeding during a print
-While a print is printing from a Box slot, the slot's Box SHALL feed it whenever the buffer switch asks, at the feed speed for the feed length per push, on every printer. The feed SHALL stop before any other move of that slot, on pause, cancel, print end, unload, and Klipper start, and arm again on load, resume, and print start. Without a running print it SHALL run only for a load's purge. No QIDI rotation-distance switching or gearing to the extruder SHALL feed a print.
+### Requirement: Feeding the loaded slot
+While a Box slot's filament is at the toolhead, its Box SHALL feed it whenever the buffer switch asks, at the feed speed for the feed length per push, on every printer and in every print state. Only a load, an unload, or another Box move SHALL hold the feed off, from before the filament is cut or the slot moves until it is at the toolhead again. A Klipper start SHALL stop the feed first. No QIDI rotation-distance switching or gearing to the extruder SHALL feed it.
 
 #### Scenario: The print takes filament
 - **WHEN** the buffer switch asks for filament during a print on any printer
 - **THEN** the Box pushes the loaded slot the feed length at the feed speed, and pushes again while the switch still asks
 
-#### Scenario: A pause or a cancel
-- **WHEN** a print pauses, is cancelled, or ends
-- **THEN** the feed stops and no push runs until the print resumes or the next print starts
+#### Scenario: Extruding with no print running
+- **WHEN** the extruder pulls filament from a loaded slot between prints, while a print is paused, or after a print ended or was cancelled, and the buffer switch asks
+- **THEN** the Box pushes the slot until the buffer stops asking
+
+#### Scenario: Filament from another source at the toolhead
+- **WHEN** the external spool's filament is at the toolhead, or the toolhead sensor clears with no print running
+- **THEN** no Box slot is fed
+
+#### Scenario: A restart
+- **WHEN** Klipper is told to restart with a Box slot loaded
+- **THEN** the feed stops before the restart, and is on again once Klipper is ready
 
 #### Scenario: A move of the fed slot
 - **WHEN** an unload, jog, spool turn, or pull-back moves the fed slot
 - **THEN** the feed has stopped and the slot's step clock is Klipper's before the move starts
 
 ### Requirement: A Box that can't feed
-When eight pushes in a row end with the buffer switch still asking, Valve Oil SHALL stop the feed. With the slot's inlet detecting filament it SHALL pause the print as a tangled spool of the slot it fed with `QDE_004_013`. With the inlet clear, the tail has left the slot's drive, so it SHALL untie the slot without pausing and let the toolhead sensor take the runout.
+When eight pushes in a row end with the buffer switch still asking, Valve Oil SHALL stop the feed until the buffer is full, a print starts or resumes, or a load. While printing with filament at the slot's inlet it SHALL pause the print as a tangled spool of the slot it fed with `QDE_004_013`. With the inlet clear, the tail has left the slot's drive, so it SHALL not pause and SHALL let the toolhead sensor take the runout. With no print running it SHALL only stop.
 
 #### Scenario: A tangled spool
 - **WHEN** a spool tangles and the Box can't pull filament from it, with filament at the slot's inlet

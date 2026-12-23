@@ -229,7 +229,7 @@ class ToolChangeTests(PrintFlowsTest):
         self.assertNotIn("PAUSE", self.scripts)
         self.assertIsNone(self.box.engine.flow)
 
-    def test_the_loaded_slots_feed_stops_before_the_tool_changes(self):
+    def test_the_loaded_slots_feed_stops_before_the_cut(self):
         # A tangle the Box found until then is the loaded slot's.
         stopped_at = []
         stop = self.feed.stop
@@ -237,20 +237,20 @@ class ToolChangeTests(PrintFlowsTest):
         self.feed.armed = (None, 0)
         self.send("T_MANAGER", T=1)
         self.assertEqual(self.feed.stops, [0])
-        self.assertEqual(stopped_at, [(0, [])])
+        self.assertEqual(stopped_at, [(1, ["SET_FILAMENT_SENSOR SENSOR=filament_switch_sensor ENABLE=0"])])
         self.assertEqual(self.feed.armed, (None, 2))
         # Another tool on the slot loaded keeps its feed.
         self.saved["value_t2"] = "slot2"
         self.send("T_MANAGER", T=2)
         self.assertEqual(self.feed.stops, [0])
 
-    def test_a_print_cancelled_during_the_load_isnt_fed(self):
+    def test_a_slot_loaded_as_its_print_is_cancelled_is_fed(self):
         def cancelled(flow):
             self.printer.objects["print_stats"].state = "cancelled"
             return self.load(flow)
         steps(self.box.engine, BOX_LOAD=cancelled)
         self.send("T_MANAGER", T=1)
-        self.assertEqual(self.feed.arms, [])
+        self.assertEqual(self.feed.arms, [2])
 
     def test_a_flow_still_waiting_ends_as_a_print_starts(self):
         # The external spool's load asks for its filament again until it's there, and would extrude over the print.
@@ -418,7 +418,8 @@ class ResumeTests(PrintFlowsTest):
                         self.send("TRY_RESUME_PRINT")
                     self.assertEqual(len(self.ran), ran)
                     self.assertNotIn("RESUME_PRINT", self.scripts)
-                    self.assertEqual(self.feed.arms, [])
+                    # Filament the load brought to the toolhead is fed.
+                    self.assertEqual(self.feed.arms, [2] if during is None and result else [])
                     self.assertIsNone(self.box.engine.flow)
                     self.assertNotIn("stays paused", "\n".join(self.printer.gcode.responses))
 

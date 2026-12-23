@@ -7,7 +7,7 @@
 #   this part's own step methods (methods=), fail(), set_tool_change(),
 #   save(), run_gcode(), printing(), and the slot constants;
 # - box.motion.hardware, the Box slots;
-# - box.feed, the feed during a print (vo_box_motion_feed), or None;
+# - box.feed, the loaded slot's feed (vo_box_motion_feed), or None;
 # - box.takeover, which takes QIDI's commands at klippy:ready.
 #
 # The commands take QIDI's names (design D1), so slicer G-code, the T0-T15
@@ -253,17 +253,8 @@ class PrintFlows:
             and (self.engine.toolhead_filament() or self.unpurged == loaded)
 
     def _arm(self, slot):
-        # A print cancelled while the slot loaded isn't fed.
-        feed = self.box.feed
-        if feed is not None and self.engine.printing():
-            feed.arm(slot)
-
-    def _stop_feed(self, target):
-        """Stop the feed of another slot than TARGET before the print's tool
-        changes to TARGET's, so nothing pushes the filament being cut."""
-        armed = getattr(self.box.feed, "armed", None)
-        if armed is not None and armed[1] != target:
-            self.box.feed.stop(armed[1])
+        if self.box.feed is not None:
+            self.box.feed.arm(slot)
 
     def _pause_print(self):
         if self.engine.print_state() == "printing":
@@ -504,7 +495,6 @@ class PrintFlows:
         lost = self._position_lost()
         if lost is not None:
             raise gcmd.error("T%d not run: %s" % (tool, lost))
-        self._stop_feed(target)
         engine.save("extrude_state", tool)
         if why is not None or loaded == engine.EXTERNAL_SLOT:
             engine.fail("T%d can't load: %s." % (
@@ -600,7 +590,6 @@ class PrintFlows:
             return
         self._end_change()
         engine = self.engine
-        self._stop_feed(self._tool_slot(tool))
         engine.save("extrude_state", tool)
         if not self._box_on():
             return

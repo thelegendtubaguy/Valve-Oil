@@ -10,7 +10,7 @@
 # - box.motion, the slot primitives (SlotMotion: borrow, move, home, gear,
 #   ungear, reset_step_clock);
 # - box.values(slot) and box.approach_limit(slot), the motion settings;
-# - box.feed, the feed during a print (vo_box_motion_feed), or None;
+# - box.feed, the loaded slot's feed (vo_box_motion_feed), or None;
 # - box.takeover, which takes QIDI's commands at klippy:ready.
 # The rules that stay with vo_box_flow_recovery (design D10) are called
 # there: the bed drop and X/Y-only homing, the part fan after chute wipes,
@@ -37,7 +37,7 @@
 #   approaches the toolhead sensor, gears it to the extruder, and extrudes
 #   until the load cell responds, within 140 mm (LOAD_CELL_CHECK), with QIDI's
 #   recovery (design D5 and the printer profile's box_retry_* and box_shake_*
-#   positions). It arms the feed during a print.
+#   positions). It arms the slot's feed, which then feeds the purge.
 # - BOX_WIPE purges 100 mm at the chute and wipes.
 # - BOX_EJECT pulls the slot back until its inlet clears, within 3000 mm,
 #   leaving the toolhead where it is.
@@ -353,14 +353,11 @@ class LoadFlows:
 
     def box_wipe(self, flow):
         self.engine.run_gcode("MOVE_TO_TRASH")
-        feed = self.box.feed
-        with feed.feeding(flow.slot) if feed is not None \
-                else contextlib.nullcontext():
-            self._extrude("G1 E100 F600\nG1 E-0.8 F1800")
-            if not self.engine.printing():
-                self.engine.run_gcode("M104 S0")
-            self.engine.start_wipe()
-            self.engine.run_gcode("DROP_TRASH\nMOVE_TO_TRASH\nM400")
+        self._extrude("G1 E100 F600\nG1 E-0.8 F1800")
+        if not self.engine.printing():
+            self.engine.run_gcode("M104 S0")
+        self.engine.start_wipe()
+        self.engine.run_gcode("DROP_TRASH\nMOVE_TO_TRASH\nM400")
         return True
 
     def box_eject(self, flow):
@@ -450,7 +447,7 @@ class LoadFlows:
         """BOX_LOAD's load of SLOT, with the toolhead at the chute: to the
         hub, to the toolhead sensor, and into the extruder until the load
         cell responds, with QIDI's recovery. True once loaded, with the feed
-        armed during a print; else False after engine.fail()."""
+        armed; else False after engine.fail()."""
         engine, label = self.engine, self.engine.slot_label(slot)
         if slot not in self._slots():
             return engine.fail("%s is on no connected QIDI Box." % (label,),
@@ -657,7 +654,7 @@ class LoadFlows:
         engine.save("slot_sync", self._name(slot))
         engine.save("last_load_filament_id",
                     variables.get("filament_slot%d" % (slot,), ""))
-        if engine.printing() and self.box.feed is not None:
+        if self.box.feed is not None:
             self.box.feed.arm(slot)
         logging.info("vo_box_motion: %s loaded", label)
         return True
@@ -1170,9 +1167,8 @@ class LoadFlows:
 
     def cmd_TIGHTEN_FILAMENT(self, gcmd):
         # QIDI's took up slack and armed its auto-feed. The feed takes up
-        # slack whenever the buffer asks, so this arms it on the loaded slot
-        # during a print.
+        # slack whenever the buffer asks, so this arms it on the loaded slot.
         slot = self.engine.loaded_slot()
-        if self.engine.printing() and slot in self._slots() \
+        if slot in self._slots() and self.engine.toolhead_filament() \
                 and self.box.feed is not None:
             self.box.feed.arm(slot)

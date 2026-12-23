@@ -55,8 +55,8 @@
 #   auto_read_rfid 1.
 #
 # INIT_BOX_STATE puts saved slot_sync right at start-up as QIDI's did
-# (harness, 2026-11-23), without arming the feed, which arms at print start,
-# and without the error that shut Klipper down on a slot_sync that isn't a
+# (harness, 2026-11-23), without arming the feed, which arms itself, and
+# without the error that shut Klipper down on a slot_sync that isn't a
 # slot name.
 #
 # RELOAD_ALL FIRST=<n> grabs the slot as an insert does. RELOAD_ALL alone,
@@ -492,7 +492,7 @@ class InsertMotion:
                 or number >= int(variables.get("box_count") or 0) * 4:
             why = "last_load_slot %r isn't a Box slot" % (loaded,)
         else:
-            # QIDI's re-armed the feed here; Valve Oil's arms at print start.
+            # QIDI's re-armed the feed here; Valve Oil's arms itself.
             return
         logging.info("vo_box_motion: slot_sync cleared at start-up: %s", why)
         engine.save("slot_sync", "slot-1")
