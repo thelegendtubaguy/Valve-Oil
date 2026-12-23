@@ -369,7 +369,7 @@ class _UnloadWatch:
         self._gcode.run_script_from_command(script)
         if retract:
             self.moved = _add(self.moved, start, self._extruder_position())
-        if self.moves and self.cleared_at is None:
+        if (retract or self.moves) and self.cleared_at is None:
             self._slot_end = self._slot_position()
         self._after(script)
 

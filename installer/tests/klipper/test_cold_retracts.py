@@ -390,6 +390,15 @@ class ToolheadUnloadTest(unittest.TestCase):
                       "buffer switch pressed", first)
         self.assertIn("Box auto-feed 0 feeds before it since the last unload from the toolhead, 1 during it", second)
 
+    def test_unload_log_has_the_slot_motor_when_the_first_pull_clears_the_toolhead(self) -> None:
+        logging.disable(logging.NOTSET)
+        printer, module = self.setup(20.)
+        stepper = types.SimpleNamespace(get_mcu_position=lambda: sum(printer.moves) * 100, get_step_dist=lambda: .01)
+        with self.assertLogs(level="INFO") as logs:
+            self.unload(module, stepper)
+        self.assertIn("cleared after 30 mm", "".join(logs.output))
+        self.assertIn("slot motor moved -30 mm during the pulls", "".join(logs.output))
+
 
 if __name__ == "__main__":
     unittest.main()
