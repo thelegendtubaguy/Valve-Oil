@@ -23,7 +23,6 @@ class Case:
     toolhead_filament: bool = True
     cuts: int = 0
     pauses: bool = False
-    codes: tuple = ()
     armed: str | None = None
 
 
@@ -52,10 +51,9 @@ CASES = (
          BoxSetup(enable_box=1, tools={0: "slot0", 1: "slot1"}, loaded_slot="slot1", **ONE_BOX),
          toolhead_filament=False),
     Case("a tool with no Box slot",
-         "A change to a tool beyond the connected Boxes' slots pauses the print with QDE_004_027 (docs/qidi-box.md); "
-         "the pause has to park at the chute, not over the print.",
-         BoxSetup(enable_box=1, tools={0: "slot0"}, loaded_slot="slot0", **ONE_BOX), following=5, pauses=True,
-         codes=("QDE_004_027",)),
+         "A change to a tool beyond the connected Boxes' slots pauses the print to ask for one (issue #903, "
+         "test_tool_without_slot.py); the pause has to park at the chute, not over the print.",
+         BoxSetup(enable_box=1, tools={0: "slot0"}, loaded_slot="slot0", **ONE_BOX), following=5, pauses=True),
 )
 
 
@@ -71,7 +69,7 @@ class SlicerFilamentChangeTests(checks.FlowTestCase):
                                                        following=case.following)
                         printer.start_print(job.text)
 
-                        checks.assert_no_errors(self, printer, case.codes)
+                        checks.assert_no_errors(self, printer)
                         first = printer.moves_from_line(job.change_line)
                         checks.assert_rear_moves_around_the_chute(self, printer)
                         self.assertEqual(checks.cuts(printer), case.cuts)

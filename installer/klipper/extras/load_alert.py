@@ -459,7 +459,10 @@ class LoadAlert:
     # ----------------------------------------------------------------- pause
     def cmd_PAUSE(self, gcmd):
         self.pauses += 1
-        was_paused = self._paused()
+        # PAUSE pauses a print that is paused only for its timelapse.
+        pauses = self.printer.lookup_object("vo_pause_timeout", None)
+        was_paused = self._paused() and not (
+            pauses is not None and pauses.print_goes_on())
         operator = self.operator > 0
         step_loss = getattr(self.printer.lookup_object(STEP_LOSS, None),
                             "action", None) in STEP_LOSS_ACTIONS
@@ -537,8 +540,8 @@ class LoadAlert:
         if self._pending(UNMEASURED):
             return "z_offset", ""
         runout = self._status("vo_box_runout_continue", eventtime)
-        if runout.get("cause") == "tangled":
-            return "tangled", ""
+        if runout.get("cause") in ("no_slot", "tangled"):
+            return runout["cause"], ""
         if self._pending(LOAD_RETRY):
             return "box_step", "BOX_LOAD"
         sub = self._status("print_stats_manager", eventtime).get("sub_status")

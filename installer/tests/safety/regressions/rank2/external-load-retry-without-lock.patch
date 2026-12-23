@@ -1,0 +1,44 @@
+# M604 or LOAD_FILAMENT_CONTROL SLOT=16 in a paused print: QIDI's external spool load sent FLOW_RETRY from a timer
+# that didn't take the G-code lock, so a resume before the filament was in had the load move and purge in the middle
+# of it. The fix runs the retry under the lock and refuses the resume until the load ends. The bug is put back in
+# vo_box_motion, which runs the load now.
+# Property: S2.1
+# Run: --printer max4 --flow pause_resume --start box
+diff --git a/installer/klipper/extras/box_motion.py b/installer/klipper/extras/box_motion.py
+--- a/installer/klipper/extras/box_motion.py
++++ b/installer/klipper/extras/box_motion.py
+@@ -1216,8 +1216,7 @@
+         """Fail GCMD, which would resume a paused print, while the external
+         spool's load waits for filament."""
+         flow = self.flow
+-        if self.print_paused() and flow is not None and flow.paused \
+-                and flow.waiting:
++        if False:
+             logging.info("vo_box_motion: %s refused: the external spool is "
+                          "still loading", gcmd.get_command())
+             raise gcmd.error(STILL_LOADING)
+@@ -1302,7 +1301,7 @@
+     cmd_FLOW_RETRY_help = "Run the paused QIDI Box flow's failed step again"
+ 
+     def cmd_FLOW_RETRY(self, gcmd):
+-        if self.flow is not None and self.flow.paused:
++        if False:
+             # Such as a load that failed before the print was resumed.
+             self.refuse_in_running_print(gcmd)
+         if not self.retry():
+diff --git a/installer/klipper/extras/box_motion_load.py b/installer/klipper/extras/box_motion_load.py
+--- a/installer/klipper/extras/box_motion_load.py
++++ b/installer/klipper/extras/box_motion_load.py
+@@ -408,11 +408,8 @@
+             current = engine.flow
+             if current is flow and flow.paused \
+                     and flow.current_step == "EXT_BITE":
+-                if engine.print_running():
+-                    engine.stop()
+-                    return
+                 try:
+-                    self.gcode.run_script("FLOW_RETRY")
++                    self.gcode.run_script_from_command("FLOW_RETRY")
+                 except self.printer.command_error as e:
+                     # The flow is paused on the step that raised and the
+                     # console has the error. Raised from here, it would shut

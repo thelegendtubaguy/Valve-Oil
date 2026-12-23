@@ -933,10 +933,10 @@ class PauseTimeoutTest(unittest.TestCase):
     def test_resuming_is_reported_while_resume_runs(self) -> None:
         sim = self.printer()
         sim.pause()
-        self.assertEqual(sim.status(), {"resuming": False})
+        self.assertFalse(sim.status()["resuming"])
         sim.resume()
         self.assertEqual(sim.resuming_seen, [True])
-        self.assertEqual(sim.status(), {"resuming": False})
+        self.assertFalse(sim.status()["resuming"])
         self.assertFalse(sim.pause_resume.is_paused)
 
     def test_a_resume_that_fails_is_no_longer_reported_as_resuming(self) -> None:
@@ -946,7 +946,7 @@ class PauseTimeoutTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             sim.resume()
         self.assertEqual(sim.resuming_seen, [True])
-        self.assertEqual(sim.status(), {"resuming": False})
+        self.assertFalse(sim.status()["resuming"])
         self.assertTrue(sim.pause_resume.is_paused)
 
     def test_idle_timeout_without_a_paused_print_cancels_nothing(self) -> None:

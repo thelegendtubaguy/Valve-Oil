@@ -93,9 +93,16 @@ Valve Oil's macros SHALL keep external-spool runout policy independent from Box 
 #### Scenario: A start tool on no connected USB Box prints from the external spool
 - **WHEN** a print starts with the USB Box stack loaded and the Box enabled
 - **AND** the start tool's slot is on no connected USB Box, such as T4 with one Box or a tool mapped to the external spool
+- **AND** the print uses only that tool, every tool it uses is mapped to the external spool, or the file doesn't say which tools it uses
 - **THEN** print start turns the Box off, records that print start turned it off, and prepares the external spool without `BOX_PRINT_START`
 - **AND** the start tool change and the rest of the print take their external-spool paths
 - **AND** a tool mapped to a connected Box slot, or any tool on a printer without the USB Box stack, keeps the Box start
+
+#### Scenario: A print that uses several tools asks for the missing slots
+- **WHEN** a print starts with the Box enabled, its start G-code doesn't rule out tool changes, and its file uses several tools, at least one of them on no connected USB Box
+- **THEN** the print pauses before anything loads or leaves the nozzle, with every such tool to be given a slot through `VO_RUNOUT_CONTINUE`
+- **AND** the start goes on once each has one
+- **AND** filament at the toolhead with the hub clear asks about the external spool first
 
 #### Scenario: Use QIDI Box on with no Box attached prints from the external spool
 - **WHEN** a print starts with the Box enabled and no Box attached, by the Box-availability definition

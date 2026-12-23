@@ -368,6 +368,7 @@ With a USB Box attached, the external spool SHALL load and unload with Valve Oil
 - **WHEN** `LOAD_FILAMENT_CONTROL SLOT=16` runs with the toolhead and hub clear
 - **THEN** no Box slot moves, and the load heats, waits for filament at the toolhead, and purges it at the chute
 - **AND** while it waits, both screens show that it's waiting with a Stop button
+- **AND** in a paused print the nozzle is off again once the load is done, until the resume
 
 #### Scenario: M604 is the external spool's load
 - **WHEN** `M604`, with `T0` or no `T`, runs on any printer
@@ -401,7 +402,7 @@ Valve Oil SHALL refuse `LOAD_FILAMENT_CONTROL` of a Box slot while Use QIDI Box 
 - **THEN** the command fails with that message, no flow starts, nothing moves, and no heater target changes
 
 ### Requirement: Box tool change only during a print
-Valve Oil SHALL run a tool change, `T0`–`T15`, only while a print is running or paused, and otherwise SHALL move nothing and say how to load a slot. During a print it SHALL refuse the operator's tool change to a tool on no connected Box, and a tool-change step that fails or raises SHALL pause the print with the flow paused on that step, unless Klipper has shut down. `RESUME` SHALL finish the tool change before printing continues.
+Valve Oil SHALL run a tool change, `T0`–`T15`, only while a print is running or paused, and otherwise SHALL move nothing and say how to load a slot. During a print, a change to a tool on no connected Box SHALL be refused from the operator, and SHALL pause to ask for a slot from the print file. A step that fails or raises SHALL pause the print and the flow, unless Klipper has shut down, and `RESUME` SHALL finish the change first.
 
 #### Scenario: Tool change outside a print
 - **WHEN** `T<n>` runs with no print running or paused
@@ -418,6 +419,10 @@ Valve Oil SHALL run a tool change, `T0`–`T15`, only while a print is running o
 #### Scenario: The operator's tool change to a slot on no Box
 - **WHEN** the operator sends `T<n>` during a print for a tool whose slot is on no connected Box
 - **THEN** it's refused with an error that names the tool and its slot, and the saved tool stays as it was
+
+#### Scenario: The print file's tool change to a slot on no Box
+- **WHEN** the print file sends `T<n>` with Use QIDI Box on and the tool's slot is on no connected Box
+- **THEN** the tool is saved as the print's, no flow starts, and the print pauses at the chute with the nozzle off to ask for a slot
 
 #### Scenario: A tool-change step fails during a print
 - **WHEN** a tool-change step fails or raises during a print and Klipper has not shut down

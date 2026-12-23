@@ -1022,6 +1022,8 @@ class Flow:
         self.scope = scope
         self.current_step = None
         self.paused = False
+        # Paused until the external spool's filament comes, not on a failure.
+        self.waiting = False
         self.wipe_started = False
         self.data = {}
 
@@ -1030,6 +1032,9 @@ class Flow:
 
 
 STOP_ENDPOINT = "multi_color_controller/flow_stop"
+STILL_LOADING = ("The external spool is still loading. Push its filament into "
+                 "the toolhead and let the load finish, or stop the load with "
+                 "FLOW_STOP or Stop on the QIDI Box card.")
 
 
 class FlowEngine:
@@ -1184,6 +1189,39 @@ class FlowEngine:
         """Whether a print is running or paused."""
         return self.print_state() in PRINTING
 
+    def print_paused(self):
+        # print_stats says "printing" until a pause's last move ends.
+        return bool(getattr(self.printer.lookup_object("pause_resume", None),
+                            "is_paused", False))
+
+    def print_running(self):
+        return self.print_state() == "printing" and not self.print_paused()
+
+    def from_print_file(self):
+        """Whether the print file sent the running command."""
+        from_file = getattr(self.printer.lookup_object("virtual_sdcard", None),
+                            "is_cmd_from_sd", None)
+        return bool(callable(from_file) and from_file())
+
+    def refuse_in_running_print(self, gcmd):
+        """Fail GCMD, a load the print file didn't send, while a print
+        runs."""
+        if self.print_running() and not self.from_print_file():
+            logging.info("vo_box_motion: %s refused: a print is running",
+                         gcmd.get_command())
+            raise gcmd.error("Filament can't be loaded while a print is "
+                             "running. Pause the print first.")
+
+    def refuse_while_loading(self, gcmd):
+        """Fail GCMD, which would resume a paused print, while the external
+        spool's load waits for filament."""
+        flow = self.flow
+        if self.print_paused() and flow is not None and flow.paused \
+                and flow.waiting:
+            logging.info("vo_box_motion: %s refused: the external spool is "
+                         "still loading", gcmd.get_command())
+            raise gcmd.error(STILL_LOADING)
+
     def run_gcode(self, script):
         """Run SCRIPT from inside the flow's command."""
         self.gcode.run_script_from_command(script)
@@ -1228,7 +1266,7 @@ class FlowEngine:
         flow = self.flow
         if flow is None or not flow.paused:
             return False
-        flow.paused = False
+        flow.paused = flow.waiting = False
         logging.info("vo_box_motion: flow %d retries %s", flow.flow_id,
                      flow.current_step)
         self._run(flow)
@@ -1264,6 +1302,9 @@ class FlowEngine:
     cmd_FLOW_RETRY_help = "Run the paused QIDI Box flow's failed step again"
 
     def cmd_FLOW_RETRY(self, gcmd):
+        if self.flow is not None and self.flow.paused:
+            # Such as a load that failed before the print was resumed.
+            self.refuse_in_running_print(gcmd)
         if not self.retry():
             gcmd.respond_info("No failed step to retry.")
 
@@ -1419,6 +1460,11 @@ QIDI_COMMANDS = (
     "BUFFER_MONITORING", "INIT_SYNC_BUFFER_STATE", "TOOL_CHANGE_START",
     "TOOL_CHANGE_END", "CLEAR_TOOLCHANGE_STATE",
 )
+# QIDI's own command that slicer G-code still sends during a print.
+GUARDED_QIDI_COMMANDS = ("EXTRUSION_AND_FLUSH",)
+# The print file's commands whose unexpected error pauses the print, since any
+# other failed command of the file ends it.
+PAUSE_ON_ERROR = ("BOX_PRINT_START", "T_MANAGER")
 # Design D2: QIDI's own triggers, cut at the source.
 # - INLET: each slot's inlet sensor (box_stepper's runout_button_callback);
 #   handlers take (slot, eventtime, state).
@@ -1440,9 +1486,16 @@ class Takeover:
     """Designs D1 and D2 at klippy:ready: Valve Oil's handlers take QIDI's
     Box commands and triggers. A part of vo_box_motion gives a command's
     handler with command() and a trigger's with cut(), once its own works,
-    and only those are taken, so QIDI's code runs the rest until then."""
+    and only those are taken, so QIDI's code runs the rest until then.
+
+    Klipper shuts down, and the print is lost, on any error but its own
+    command error. During a print, and for any resume, the commands end such
+    an error as a failed command instead. A paused print stays paused with the
+    nozzle off, so the operator can try again or cancel, and a running print's
+    load pauses it (issue #903)."""
 
     def __init__(self, box):
+        self.box = box
         self.printer = box.printer
         self.gcode = box.gcode
         self.commands = {}
@@ -1468,7 +1521,14 @@ class Takeover:
     def take_over(self):
         for name, (handler, desc) in sorted(self.commands.items()):
             self.gcode.register_command(name, None)
-            self.gcode.register_command(name, handler, desc=desc)
+            self.gcode.register_command(name, self._guarded(name, handler),
+                                        desc=desc)
+        for name in GUARDED_QIDI_COMMANDS:
+            original = self.gcode.register_command(name, None)
+            if original is not None:
+                self.gcode.register_command(
+                    name, self._guarded(name, original),
+                    desc=self.gcode.gcode_help.get(name))
         for trigger in TRIGGERS:
             if trigger in self.cuts:
                 self.cut_at[trigger] = getattr(self, "_cut_" + trigger)(
@@ -1480,6 +1540,42 @@ class Takeover:
                                    self.cut_at.items())) or "no triggers")
 
     # ------------------------------------------------------------- triggers
+    def _guarded(self, name, handler):
+        """HANDLER of command NAME, whose unexpected errors during a print end
+        as a failed command."""
+        def guarded(gcmd):
+            try:
+                return handler(gcmd)
+            except self.printer.command_error:
+                raise
+            except Exception as e:
+                # A resume sent just as the print ends runs after it.
+                if self.printer.is_shutdown() or (
+                        name != "TRY_RESUME_PRINT"
+                        and not self.box.engine.printing()):
+                    raise
+                self._after_internal_error(gcmd, name, e)
+        return guarded
+
+    def _after_internal_error(self, gcmd, name, error):
+        engine = self.box.engine
+        logging.exception("vo_box_motion: %s raised an error", name)
+        cause = "%s failed on an error in the Box code: %s." % (
+            name, str(error).rstrip("."))
+        if engine.print_paused():
+            engine._heater_off()
+            raise gcmd.error(cause + " The print is still paused. Resume to "
+                             "try again, or cancel the print.")
+        if name in PAUSE_ON_ERROR and engine.printing() \
+                and not self.box.prints.position_lost():
+            self.gcode.respond_raw("!! " + cause)
+            engine.run_gcode("PAUSE")
+            return
+        if engine.print_state() != "printing":
+            # A resume with no print may have heated the nozzle for its load.
+            engine._heater_off()
+        raise gcmd.error(cause)
+
     def _swap_button(self, original, callback, holders=()):
         """Put CALLBACK where Klipper's buttons, or HOLDERS that keep their
         callbacks as Klipper's buttons do, call ORIGINAL; how many found."""
@@ -1639,11 +1735,21 @@ class BoxMotion:
         slots = self.motion.hardware.find()
         self.takeover.take_over()
         self.engine.take_stop_endpoint()
+        self.resume = self.gcode.register_command("RESUME", None)
+        if self.resume is not None:
+            self.gcode.register_command(
+                "RESUME", self.cmd_RESUME,
+                desc=self.gcode.gcode_help.get("RESUME"))
         self._status_cache = None
         logging.info("vo_box_motion: %d QIDI Box slots", len(slots))
         if slots:
             self._report(self.settings.status(self._variables(),
                                               sorted(slots))["problems"])
+
+    def cmd_RESUME(self, gcmd):
+        # The resume would run beside the load (vo_box_motion_load).
+        self.engine.refuse_while_loading(gcmd)
+        return self.resume(gcmd)
 
     # ------------------------------------------------------------- settings
     def _raw_variables(self):

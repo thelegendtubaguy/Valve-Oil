@@ -21,10 +21,15 @@
 # - Inside a change between two tools on one slot (TOOL_CHANGE_START), or
 #   to a tool on the slot the last tool used, it saves the tool and moves
 #   nothing, and the feed stays on the loaded slot.
-# - A tool on no connected Box, or on a Box left out until it has the Valve
-#   Oil Box firmware, or a change with no Box slot recorded as loaded, pauses
-#   the print with QDE_004_027. Sent by the operator, rather than the print
-#   file, it's refused before the tool is saved.
+# - A tool on no connected Box, such as T4 with one Box, or on the external
+#   spool, moves to the chute, pauses the print, and vo_box_runout_continue
+#   asks which slot to print it from (issue #903). A resume before that asks
+#   again and leaves the print paused.
+# - A tool on a Box left out until it has the Valve Oil Box firmware, or a
+#   change with no Box slot recorded as loaded, pauses the print with
+#   QDE_004_027.
+# - Sent by the operator, rather than the print file, a tool that can't load is
+#   refused before the tool is saved.
 # - The loaded slot's own tool with filament at the toolhead moves nothing.
 # - Anything else runs flow 13: BOX_CUT (the cut, only with filament at the
 #   toolhead, then the move to the chute), BOX_UNLOAD of the loaded slot, and
@@ -237,10 +242,14 @@ class PrintFlows:
             state = obj.get_status(None).get("runout_button")
         return None if state is None else not state
 
-    def _from_file(self):
-        sdcard = self.printer.lookup_object("virtual_sdcard", None)
-        from_file = getattr(sdcard, "is_cmd_from_sd", None)
-        return bool(callable(from_file) and from_file())
+    def tool_off_box(self, tool):
+        """The slot TOOL is mapped to when Use QIDI Box is on and the slot is
+        on no connected Box, such as T4's with one Box, or the external spool;
+        else None."""
+        if not self._box_on() or not self._slots():
+            return None
+        slot = self._tool_slot(tool)
+        return None if slot in self._slots() else slot
 
     def _ran_out(self, loaded, target):
         """Whether LOADED, a Box slot other than TARGET, ran out with its tail
@@ -260,7 +269,7 @@ class PrintFlows:
         if self.engine.print_state() == "printing":
             self.engine.run_gcode("PAUSE")
 
-    def _position_lost(self):
+    def position_lost(self):
         """Why the print can't go on or pause, or None."""
         guard = self.printer.lookup_object("vo_print_guard", None)
         if guard is None or not guard.position_lost():
@@ -481,7 +490,10 @@ class PrintFlows:
             return
         target = self._tool_slot(tool)
         why = self._unusable(target)
-        if why is not None and not self._from_file():
+        if self.tool_off_box(tool) is not None and engine.from_print_file():
+            self._pause_for_a_slot(gcmd, tool)
+            return
+        if why is not None and not engine.from_print_file():
             raise gcmd.error("T%d not run: it uses %s." % (tool, why))
         previous = self._tool()
         loaded = engine.loaded_slot()
@@ -492,7 +504,7 @@ class PrintFlows:
             if at_toolhead:
                 self._arm(target)
             return
-        lost = self._position_lost()
+        lost = self.position_lost()
         if lost is not None:
             raise gcmd.error("T%d not run: %s" % (tool, lost))
         engine.save("extrude_state", tool)
@@ -512,7 +524,7 @@ class PrintFlows:
             with through_parts, self._sensor_off(), self._part_fan_kept():
                 done = self._change(target)
         except self.printer.command_error as e:
-            if self.printer.is_shutdown() or self._position_lost():
+            if self.printer.is_shutdown() or self.position_lost():
                 raise
             done, error = False, e
         else:
@@ -525,6 +537,22 @@ class PrintFlows:
             return
         self._failed("T%d" % (tool,), error, ". The print is paused, and "
                      "RESUME tries the tool change again.")
+        self._pause_print()
+
+    def _pause_for_a_slot(self, gcmd, tool):
+        """The print file's change to a tool with no Box slot: go to the
+        chute, save the tool for the resume, ask which slot to print it from,
+        and pause. The resume goes back to where the pause was, and the file
+        purges from there."""
+        lost = self.position_lost()
+        if lost is not None:
+            raise gcmd.error("T%d not run: %s" % (tool, lost))
+        recovery = self.printer.lookup_object("vo_box_flow_recovery", None)
+        with contextlib.nullcontext() if recovery is None \
+                else recovery.tool_change():
+            self.engine.run_gcode("_VO_MOVE_TO_TRASH_MOTION")
+        self.engine.save("extrude_state", tool)
+        self.engine.run_gcode("_VO_ASK_TOOL_SLOT")
         self._pause_print()
 
     def cmd_TOOL_CHANGE_START(self, gcmd):
@@ -593,7 +621,7 @@ class PrintFlows:
         engine.save("extrude_state", tool)
         if not self._box_on():
             return
-        lost = self._position_lost()
+        lost = self.position_lost()
         if lost is not None:
             raise gcmd.error("BOX_PRINT_START not run: %s" % (lost,))
         target = self._tool_slot(tool)
@@ -612,7 +640,7 @@ class PrintFlows:
             with self._sensor_off():
                 done = self._change(target, temperature)
         except self.printer.command_error as e:
-            if self.printer.is_shutdown() or self._position_lost():
+            if self.printer.is_shutdown() or self.position_lost():
                 raise
             done, error = False, e
         else:
@@ -624,6 +652,11 @@ class PrintFlows:
 
     def cmd_TRY_RESUME_PRINT(self, gcmd):
         engine = self.engine
+        engine.refuse_while_loading(gcmd)
+        runout = self.printer.lookup_object("vo_box_runout_continue", None)
+        if runout is not None and runout.tool_without_slot() is not None:
+            engine.run_gcode("_VO_ASK_TOOL_SLOT")
+            return
         if not self._box_on() or not self._slots():
             # QIDI's resume without a Box: only with filament at the toolhead.
             if engine.toolhead_filament():
@@ -638,6 +671,8 @@ class PrintFlows:
         target = self._tool_slot(tool)
         why = self._unusable(target)
         if why is not None:
+            # A resume sent just as the print ends finds no print to pause.
+            engine.cool_stopped()
             raise gcmd.error("The print stays paused: T%d uses %s. Map T%d to "
                              "a connected slot, then resume." % (tool, why,
                                                                  tool))

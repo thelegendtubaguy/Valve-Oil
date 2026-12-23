@@ -118,6 +118,10 @@ MV_PER_COUNT = 2.5 / 128 / ((1 << 23) - 1) * 1000
 # QIDI PLA Basic's ID, and QIDI's top of an unknown ID's nozzle range, °C.
 PLA_BASIC = "QFA00"
 UNKNOWN_TOP = 240
+BOX_ON_IN_PRINT = ("The external spool can't be loaded during a print while "
+                   "Use QIDI Box is on, because resuming would load a Box slot "
+                   "too. After a Box slot runs out, continue the print from the "
+                   "external spool instead.")
 # Steps a retry needs no heat for, or that heat the nozzle themselves.
 SELF_HEATED = ("BOX_HEAT", "EXT_HEAT", "EXT_BITE", "BOX_EJECT")
 # The external spool's load asks again this often for filament, s.
@@ -304,13 +308,15 @@ class LoadFlows:
     def _complete(self, flow):
         """QIDI's end of a flow: to the chute, the heater and extruder off,
         and a wipe after heating. An eject that only moved the slot leaves
-        the toolhead and the heater alone."""
+        the toolhead and the heater alone. The pause of a paused print turned
+        the nozzle off, and the resume heats it again."""
         printing = self.engine.printing()
         if any(step != "BOX_EJECT" for step in flow.queue):
             script = ["MOVE_TO_TRASH"]
+            if not self.engine.print_running():
+                script.append("M104 S0")
             if not printing:
-                script += ["M104 S0",
-                           "SET_STEPPER_ENABLE STEPPER=extruder ENABLE=0"]
+                script.append("SET_STEPPER_ENABLE STEPPER=extruder ENABLE=0")
             if flow.temperature and not flow.cold:
                 script.append("WIPE_NOZZLE_DROP")
             script.append("M400")
@@ -351,7 +357,7 @@ class LoadFlows:
     def box_wipe(self, flow):
         self.engine.run_gcode("MOVE_TO_TRASH")
         self._extrude("G1 E100 F600\nG1 E-0.8 F1800")
-        if not self.engine.printing():
+        if not self.engine.print_running():
             self.engine.run_gcode("M104 S0")
         self.engine.start_wipe()
         self.engine.run_gcode("DROP_TRASH\nMOVE_TO_TRASH\nM400")
@@ -402,6 +408,9 @@ class LoadFlows:
             current = engine.flow
             if current is flow and flow.paused \
                     and flow.current_step == "EXT_BITE":
+                if engine.print_running():
+                    engine.stop()
+                    return
                 try:
                     self.gcode.run_script("FLOW_RETRY")
                 except self.printer.command_error as e:
@@ -416,6 +425,7 @@ class LoadFlows:
             retry, self.reactor.monotonic() + EXTERNAL_RETRY)
         self.gcode.respond_info("No filament detected. Please insert filament "
                                 "and try again.")
+        flow.waiting = True
         return False
 
     def ext_load(self, flow):
@@ -433,7 +443,7 @@ class LoadFlows:
                   "TEMPERATURE_WAIT SENSOR=extruder MAXIMUM=%d"
                   % (temperature - 30,),
                   "WIPE_NOZZLE_DROP", "M400"]
-        if not self.engine.printing():
+        if not self.engine.print_running():
             script.append("M104 S0")
         script.append("M118 cleaning complete")
         self.engine.run_gcode("\n".join(script))
@@ -1002,6 +1012,12 @@ class LoadFlows:
         if current is not None and not current.paused:
             raise gcmd.error("A Box flow is running at %s. Wait for it to "
                              "finish." % (current.current_step,))
+        if action == engine.LOAD:
+            engine.refuse_in_running_print(gcmd)
+            if slot == external and engine.print_paused() \
+                    and self._box_enabled() and self._slots():
+                logging.info("vo_box_motion: %s", BOX_ON_IN_PRINT)
+                raise gcmd.error(BOX_ON_IN_PRINT)
         recovery = self._recovery()
         cold = recovery.cold_request(action, gcmd) \
             if recovery is not None and action != engine.LOAD else None

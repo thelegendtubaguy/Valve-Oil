@@ -1,0 +1,39 @@
+# Issue #903: a print file changed to T4 with one Box. QIDI's tool change saved the tool and paused, and its resume
+# looked up slot4, which no Box has, so Klipper shut down and the print was lost. The fix asks for a slot instead of
+# running either, and ends an unexpected error in the Box commands during a print as a command error. The bug is put
+# back in vo_box_motion, which runs the tool change and the resume now.
+# Property: S2.5
+# Run: --printer max4 --flow tool_without_slot --start box
+diff --git a/installer/klipper/extras/box_motion.py b/installer/klipper/extras/box_motion.py
+--- a/installer/klipper/extras/box_motion.py
++++ b/installer/klipper/extras/box_motion.py
+@@ -1543,6 +1543,8 @@
+     def _guarded(self, name, handler):
+         """HANDLER of command NAME, whose unexpected errors during a print end
+         as a failed command."""
++        return handler
++
+         def guarded(gcmd):
+             try:
+                 return handler(gcmd)
+diff --git a/installer/klipper/extras/box_motion_print.py b/installer/klipper/extras/box_motion_print.py
+--- a/installer/klipper/extras/box_motion_print.py
++++ b/installer/klipper/extras/box_motion_print.py
+@@ -248,8 +248,7 @@
+         else None."""
+         if not self._box_on() or not self._slots():
+             return None
+-        slot = self._tool_slot(tool)
+-        return None if slot in self._slots() else slot
++        return None
+ 
+     def _ran_out(self, loaded, target):
+         """Whether LOADED, a Box slot other than TARGET, ran out with its tail
+@@ -669,6 +668,7 @@
+             engine.run_gcode("M118 Printer resume failed")
+             return
+         target = self._tool_slot(tool)
++        self._slots()[target]
+         why = self._unusable(target)
+         if why is not None:
+             # A resume sent just as the print ends finds no print to pause.
