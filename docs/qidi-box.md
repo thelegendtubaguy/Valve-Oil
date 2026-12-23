@@ -146,7 +146,7 @@ Every printer has the same settings.
 
 | Parameter | What it sets | Default | Allowed |
 |---|---|---|---|
-| `HUB_SPEED` | Speed from the spool to the Box hub, in mm/s | 85 | 10–150 |
+| `HUB_SPEED` | Speed from the spool to the Box hub, in mm/s | 150 | 10–150 |
 | `HUB_ACCEL` | Acceleration from the spool to the hub, in mm/s² | 50 | 20–400 |
 | `FAST_LENGTH` | How far the fast push toward the toolhead goes, in mm | By printer, below | 100–2000 |
 | `FAST_SPEED` | Speed of the fast push, in mm/s | 100 | 10–150 |

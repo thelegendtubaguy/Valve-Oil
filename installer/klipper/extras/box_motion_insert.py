@@ -30,10 +30,11 @@
 # times, until two homes in a row reach the hub. Then, reached or not, it
 # parks 260 mm back. It saves the slot 1 and last_load_slot slot16 when the
 # first home and two in a row after it reached the hub, and otherwise saves
-# the slot -1 and reports QDE_004_001. Valve Oil makes the same moves with
-# Klipper's homing on the Box's hub endstop: the homes and back-offs at
-# HUB_SPEED and HUB_ACCEL, and the park PARK_LENGTH back at PARK_SPEED and
-# PARK_ACCEL. After a failed run the slots after it stay grabbed.
+# the slot -1 and reports QDE_004_001. Valve Oil homes to the hub once, at
+# HUB_SPEED and HUB_ACCEL, and parks PARK_LENGTH back at PARK_SPEED and
+# PARK_ACCEL: a load homes to the hub again, so nothing uses the repeats. It
+# saves and reports as QIDI's did, on that one home. After a failed run the
+# slots after it stay grabbed.
 # last_load_slot is left alone while the toolhead sensor sees filament, which
 # the stranded-filament rule reads.
 # vo_box_hub_slot names the slot while its filament is at the hub.
@@ -72,14 +73,8 @@ EMPTY, PARKED, AT_INLET, SLOT_FAILED = 0, 1, 3, -1
 FILAMENT = 0
 EXTERNAL = "slot16"
 HUB = "hub"
-# QIDI's run to the hub: the first home's reach, each back-off and each home
-# after it in mm, how many of those at most, and how many in a row must reach
-# the hub.
+# How far a run to the hub goes at most, mm, as QIDI's does.
 HUB_REACH = 3000.
-BACK_OFF = 100.
-REAPPROACH = 300.
-REAPPROACHES = 5
-REACHED_IN_A_ROW = 2
 HUB_RECORD = "vo_box_hub_slot"
 HUB_MISSED = ("QDE_004_001", "Slot loading failure, please check the "
               "trigger, please reload %s.")
@@ -340,16 +335,15 @@ class InsertMotion:
             raise self.printer.command_error("Klipper shut down")
 
     def hub_run(self, slot, read=False):
-        """Run SLOT's filament to the hub, re-approach it as QIDI did, and
-        park it PARK_LENGTH back, reading its tag on the way with READ. True
-        once parked and saved 1; False when the hub didn't detect it as
-        QIDI's run required, with the slot parked, saved -1, and QDE_004_001
-        reported. Run from a G-code command, with _refusal() None."""
+        """Run SLOT's filament to the hub and park it PARK_LENGTH back,
+        reading its tag on the way with READ. True once parked and saved 1;
+        False when the hub didn't detect it, with the slot parked, saved -1,
+        and QDE_004_001 reported. Run from a G-code command, with _refusal()
+        None."""
         engine = self.engine
         label = engine.slot_label(slot)
         obj = self.box.motion.hardware.box_stepper(slot)
         values = self.box.values(slot)
-        hub_speed, hub_accel = values["hub_speed"], values["hub_accel"]
         reader = self._reader(slot) if read else None
         started = self.reactor.monotonic()
         if reader is not None:
@@ -359,20 +353,10 @@ class InsertMotion:
         self.running = slot
         try:
             with self.box.motion.borrow(slot) as rail:
-                reached = rail.home(HUB, HUB_REACH, hub_speed,
-                                    hub_accel).triggered
+                reached = rail.home(HUB, HUB_REACH, values["hub_speed"],
+                                    values["hub_accel"]).triggered
                 if reached:
                     engine.save(HUB_RECORD, "slot%d" % (slot,))
-                    in_a_row = 0
-                    for _attempt in range(REAPPROACHES):
-                        self._check_up()
-                        rail.move(-BACK_OFF, hub_speed, hub_accel)
-                        home = rail.home(HUB, REAPPROACH, hub_speed,
-                                         hub_accel)
-                        in_a_row = in_a_row + 1 if home.triggered else 0
-                        if in_a_row == REACHED_IN_A_ROW:
-                            break
-                    reached = in_a_row == REACHED_IN_A_ROW
                 self._check_up()
                 rail.move(-values["park_length"], values["park_speed"],
                           values["park_accel"])

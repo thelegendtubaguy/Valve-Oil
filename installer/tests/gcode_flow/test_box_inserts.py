@@ -16,7 +16,7 @@ PRINTERS = (*FIRMWARE, "q2")
 # QIDI's grab: 50 mm into the slot.
 GRAB = 50.
 # QIDI's run to the hub (box_motion_insert.py): the first home's reach, each back-off, and each home after it, mm.
-HUB_REACH, BACK_OFF, REAPPROACH = 3000., 100., 300.
+HUB_REACH = 3000.
 # QIDI's tag read of a spool without a tag polls for 30 s.
 READ_TIME = 30.
 MISSED = "!! Code:QDE_004_001; Message:Slot loading failure, please check the trigger, please reload %s."
@@ -69,10 +69,9 @@ def hub_run(printer, slot, grabbed=True):
 
 
 def expected_hub_run(printer, slot):
-    """QIDI's run to the hub with SLOT's settings, as (mm, speed, acceleration)."""
+    """The run to the hub and the park with SLOT's settings, as (mm, speed, acceleration)."""
     values = settings(printer, slot)
-    hub = (values["hub_speed"], values["hub_accel"])
-    return [(HUB_REACH, *hub), (-BACK_OFF, *hub), (REAPPROACH, *hub), (-BACK_OFF, *hub), (REAPPROACH, *hub),
+    return [(HUB_REACH, values["hub_speed"], values["hub_accel"]),
             (-values["park_length"], values["park_speed"], values["park_accel"])]
 
 
@@ -98,15 +97,14 @@ class InsertTests(checks.FlowTestCase):
                 hardware.insert("slot1")
                 run_for(printer, 2 * (READ_TIME + 30.))
 
-                # Both grab 50 mm at once, then run to the hub one at a time in slot order: the home, two back-offs
-                # and homes again, and the park, each reaching the hub.
+                # Both grab 50 mm at once, then run to the hub one at a time in slot order: one home, and the park.
                 for slot in ("slot1", "slot3"):
                     grab = moves(printer, slot)[0]
                     self.assertAlmostEqual(grab.distance, GRAB)
                     self.assert_hub_run(hub_run(printer, slot), expected_hub_run(printer, slot))
                     park = settings(printer, slot)["park_length"]
                     self.assertAlmostEqual(hardware.filaments[slot].tip, Path().hub - park, places=1)
-                self.assertEqual(homes_reached(printer), [True] * 6)
+                self.assertEqual(homes_reached(printer), [True] * 2)
                 self.assertLess(moves(printer, "slot1")[-1].end, moves(printer, "slot3")[1].start)
                 # Each slot's tag read ran while it turned, and the next waited for it to end.
                 self.assertEqual(printer.vendor.rfid_reads, ["slot1", "slot3"])
@@ -239,7 +237,7 @@ class InsertTests(checks.FlowTestCase):
                 run_for(printer, 120.)
 
                 values = settings(printer, "slot1")
-                # As QIDI's: no back-off after a first home that misses, then the park.
+                # The slot still parks after a home that misses.
                 self.assert_hub_run(hub_run(printer, "slot1"), [
                     (HUB_REACH, values["hub_speed"], values["hub_accel"]),
                     (-values["park_length"], values["park_speed"], values["park_accel"])])

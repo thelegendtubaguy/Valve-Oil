@@ -84,9 +84,10 @@ FIELDS = tuple(key for key, *_rest in SETTINGS)
 # 50 mm/s² (the Max 4 at 65 then 85 mm/s and 100 mm/s², the Smart 5 at
 # 65 mm/s), the park 260 mm behind the hub at 80 mm/s and 50 mm/s², and the
 # feed during a print of 18 mm at 40 mm/s (slot_sync's auto_start). fast_length
-# comes from the printer profile.
-QIDI_DEFAULTS = {
-    "hub_speed": 85, "hub_accel": 50, "fast_speed": 100,
+# comes from the printer profile. These are the defaults except the run to
+# the hub, which Valve Oil runs at 150 mm/s on every printer.
+DEFAULTS = {
+    "hub_speed": 150, "hub_accel": 50, "fast_speed": 100,
     "approach_speed": 10, "load_accel": 100, "unload_extruder_length": 120,
     "unload_speed": 100, "unload_accel": 50, "park_length": 260,
     "park_speed": 80, "park_accel": 50, "feed_speed": 40, "feed_length": 18,
@@ -153,7 +154,7 @@ class MotionSettings:
     for each slot, the defaults, and what each slot's moves use."""
 
     def __init__(self, fast_length, approach_length):
-        self.defaults = dict(QIDI_DEFAULTS, fast_length=fast_length)
+        self.defaults = dict(DEFAULTS, fast_length=fast_length)
         self.approach_length = approach_length
         self.limits = {key: {"min": low, "max": high, "unit": unit}
                        for key, _name, low, high, unit in SETTINGS}

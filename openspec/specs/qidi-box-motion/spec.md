@@ -33,7 +33,7 @@ Box flows SHALL run the same steps, sensor checks, retries, errors, and settings
 - **THEN** both retry from two toolhead positions and shake the toolhead in the same pattern, extruding the same amounts at the same speed and acceleration, each scaled to its own bed
 
 ### Requirement: Inserted filament runs to the hub and parks
-When filament is inserted at a slot's inlet, Valve Oil SHALL grab it 50 mm into the slot. Between prints, with tag reads on insertion on and the hub sensor clear, it SHALL then run each inserted slot to the hub at the hub speed and acceleration, re-approach the hub as QIDI did, park it the park length behind the hub at the park speed and acceleration, read its tag, and save it parked.
+When filament is inserted at a slot's inlet, Valve Oil SHALL grab it 50 mm into the slot. Between prints, with tag reads on insertion on and the hub sensor clear, it SHALL then run each inserted slot to the hub at the hub speed and acceleration until the hub sensor detects it once, park it the park length behind the hub at the park speed and acceleration, read its tag, and save it parked.
 
 #### Scenario: Filament inserted between prints
 - **WHEN** filament is inserted at one or more slots between prints, with tag reads on insertion on and the hub sensor clear

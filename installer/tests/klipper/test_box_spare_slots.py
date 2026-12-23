@@ -437,7 +437,7 @@ class Printer:
             takeover=Takeover(self.gcode),
             feed=types.SimpleNamespace(usable=lambda slot: True, armed=("mcu_box1", 0)),
             _variables=lambda: self.variables, _save=self.variables.__setitem__,
-            values=lambda slot: dict(self.box_motion.QIDI_DEFAULTS))
+            values=lambda slot: dict(self.box_motion.DEFAULTS))
         box.engine = self.box_motion.FlowEngine(box)
         self.inserts = box.inserts = self.box_motion.InsertMotion(box)
         self.inserts.hub_run = self.hub_run
@@ -755,13 +755,8 @@ class GrabTests(unittest.TestCase):
 
 
 class HubRunTests(unittest.TestCase):
-    """vo_box_motion's run to the hub against QIDI's slot_load on every build (harness, 2026-12-21,
-    spare-harness scripts/vo856_insert_probe.py): once the first home reaches the hub, up to 5 back-offs and homes
-    again until two in a row reach it, then the park, reached or not."""
-
-    # Each home's outcome, QIDI's homes (R reached, M missed), and whether the run succeeded.
-    CASES = (("RRR", True), ("M", False), ("RMRR", True), ("RMMMMM", False), ("RMMRR", True), ("RRMRR", True),
-             ("RMMMRR", True), ("RMMMMR", False), ("RRMRMR", False))
+    """vo_box_motion's run to the hub: one home, then the park, reached or not. QIDI's slot_load homed to the hub at
+    least twice more before it parked."""
 
     class Rail:
         def __init__(self, outcomes):
@@ -776,20 +771,17 @@ class HubRunTests(unittest.TestCase):
             self.moves.append(("move", distance))
             return distance
 
-    def test_re_homes_as_qidi_did(self):
-        for homes, succeeds in self.CASES:
-            with self.subTest(homes):
+    def test_touches_the_hub_once_then_parks(self):
+        for outcome, succeeds in (("R", True), ("M", False)):
+            with self.subTest(outcome):
                 printer = Printer(print_state="standby", inlets=(False, True, False, False), variables={"slot1": 3})
                 self.addCleanup(printer.close)
-                rail = self.Rail(homes + "R" * 8)
+                rail = self.Rail(outcome)
                 park = printer.inserts.box.values(1)["park_length"]
                 with mock.patch.object(printer.motion, "borrow", lambda slot: contextlib.nullcontext(rail)):
                     result = type(printer.inserts).hub_run(printer.inserts, 1)
                 self.assertEqual(result, succeeds)
-                expected = [("home", 3000., homes[0])]
-                for outcome in homes[1:]:
-                    expected += [("move", -100.), ("home", 300., outcome)]
-                self.assertEqual(rail.moves, expected + [("move", -park)])
+                self.assertEqual(rail.moves, [("home", 3000., outcome), ("move", -park)])
                 self.assertEqual(printer.variables["slot1"], 1 if succeeds else -1)
                 missed = [r for r in printer.gcode.responses if "QDE_004_001" in r]
                 self.assertEqual(len(missed), 0 if succeeds else 1)

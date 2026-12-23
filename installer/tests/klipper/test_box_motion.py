@@ -826,7 +826,7 @@ class MotionSettingsTests(unittest.TestCase):
                     "hub_speed", "hub_accel", "fast_length", "fast_speed", "approach_speed", "load_accel",
                     "unload_extruder_length", "unload_speed", "unload_accel", "park_length", "park_speed",
                     "park_accel", "feed_speed", "feed_length"])
-                self.assertEqual(status["defaults"], dict(MODULE.QIDI_DEFAULTS, fast_length=fast))
+                self.assertEqual(status["defaults"], dict(MODULE.DEFAULTS, fast_length=fast))
                 self.assertEqual(status["effective"], status["defaults"])
                 self.assertEqual(set(status["settings"].values()), {None})
                 self.assertEqual(sorted(status["slots"]), ["slot%d" % slot for slot in range(8)])
@@ -899,14 +899,14 @@ class MotionSettingsTests(unittest.TestCase):
                                            "vo_box_load_fast_speed": 90, "vo_box_load_fast_speed_slot1": "fast"})
         status = motion.get_status()
         self.assertEqual(status["effective"]["park_length"], 260)
-        self.assertEqual(status["effective"]["hub_speed"], 85)
+        self.assertEqual(status["effective"]["hub_speed"], 150)
         # A slot's invalid value falls back to the value for all slots.
         self.assertEqual(status["slots"]["slot1"]["effective"]["fast_speed"], 90)
         self.assertEqual(status["settings"]["park_length"], 5000)
         self.assertIsNone(status["slots"]["slot1"]["settings"]["fast_speed"])
         self.assertEqual(sorted(status["problems"]), [
             "FAST_SPEED (slot 1): saved 'fast' is not a whole number from 10 to 150 mm/s; using 90",
-            "HUB_SPEED: saved 85.5 is not a whole number from 10 to 150 mm/s; using 85",
+            "HUB_SPEED: saved 85.5 is not a whole number from 10 to 150 mm/s; using 150",
             "PARK_LENGTH: saved 5000 is not a whole number from 260 to 1000 mm; using 260"])
         # The console says so when Klipper starts, once.
         reported = [line for line in printer.gcode.responses if line.startswith("Box motion: ")]
