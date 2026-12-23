@@ -7,7 +7,7 @@ package:
   # moves to this id (earlier_names).
   id: valve-oil
   display_name: Valve Oil
-  version: "26.12.23.1"
+  version: "26.12.23.2"
 # Each firmware version belongs to exactly one printer; patch variants are keyed by firmware version.
 # target_firmware is the QIDI firmware this release brings the printer to: its newest listed firmware, downloaded only
 # from this project's mirror release and checked against the archive's size and SHA-256. Every other listed firmware
@@ -298,8 +298,7 @@ install:
       - "heater_limits.cfg"
       - "klipper_health.cfg"
       - "save_variables_fast.cfg"
-      - "box_feed_motion.cfg"
-      - "box_eject.cfg"
+      - "box_motion.cfg"
       - "filament_library.cfg"
       - "box_filament_guard.cfg"
       - "box_loaded_slot.cfg"
@@ -375,12 +374,21 @@ install:
     - id: save_variables_fast
       source: "klipper/extras/save_variables_fast.py"
       destination: "klippy/extras/vo_save_variables_fast.py"
-    - id: box_feed_motion
-      source: "klipper/extras/box_feed_motion.py"
-      destination: "klippy/extras/vo_box_feed_motion.py"
-    - id: box_eject
-      source: "klipper/extras/box_eject.py"
-      destination: "klippy/extras/vo_box_eject.py"
+    - id: box_motion
+      source: "klipper/extras/box_motion.py"
+      destination: "klippy/extras/vo_box_motion.py"
+    - id: box_motion_feed
+      source: "klipper/extras/box_motion_feed.py"
+      destination: "klippy/extras/vo_box_motion_feed.py"
+    - id: box_motion_insert
+      source: "klipper/extras/box_motion_insert.py"
+      destination: "klippy/extras/vo_box_motion_insert.py"
+    - id: box_motion_load
+      source: "klipper/extras/box_motion_load.py"
+      destination: "klippy/extras/vo_box_motion_load.py"
+    - id: box_motion_print
+      source: "klipper/extras/box_motion_print.py"
+      destination: "klippy/extras/vo_box_motion_print.py"
     - id: filament_library
       source: "klipper/extras/filament_library.py"
       destination: "klippy/extras/vo_filament_library.py"

@@ -1,8 +1,10 @@
-"""vo_box_spare_slots: inserted Box filament grabs at once without holding the print, idle grabs run to the hub for
-their tags one at a time, and a slot the print doesn't use can be ejected mid-print. Issue #662."""
+"""vo_box_spare_slots with vo_box_motion's insert part: inserted Box filament grabs at once without holding the
+print, idle grabs run to the hub for their tags one at a time, and a slot the print doesn't use can be ejected
+mid-print. Issue #662. The run to the hub itself is in installer/tests/gcode_flow/test_box_inserts.py."""
 from __future__ import annotations
 
 import ast
+import contextlib
 import math
 import os
 import tempfile
@@ -11,7 +13,7 @@ import unittest
 import zipfile
 from unittest import mock
 
-from installer.tests.klipper_fakes import CommandError, load_extra
+from installer.tests.klipper_fakes import EXTRAS_ROOT, CommandError, load_extra
 
 NEVER = 9999999999999999.
 
@@ -77,6 +79,9 @@ class MotionQueuing:
     def allocate_trapq(self):
         return self.ffi.trapq_alloc()
 
+    def lookup_trapq_append(self):
+        return self.ffi.trapq_append
+
     def calc_step_gen_restart(self, est):
         return self.generated
 
@@ -87,20 +92,23 @@ class MotionQueuing:
         pass
 
 
-def load_modules(ffi, motion_queuing=False):
+def load_modules(ffi):
     extras = types.ModuleType("extras")
     extras.__path__ = []
     force_move = types.ModuleType("extras.force_move")
     force_move.calc_move_time = calc_move_time
     chelper = types.ModuleType("chelper")
     chelper.get_ffi = lambda: (ffi, ffi)
-    # Klipper 0.14's motion_queuing, or none as before 0.14, even after a flow test imported Klipper's.
     stand_ins = {"extras": extras, "extras.force_move": force_move, "chelper": chelper,
-                 "extras.motion_queuing": types.ModuleType("extras.motion_queuing") if motion_queuing else None}
+                 "extras.homing": types.ModuleType("extras.homing")}
+    # vo_box_motion's parts, which it imports from beside it as Klipper installs them.
+    for part in sorted(EXTRAS_ROOT.glob("box_motion_*.py")):
+        stand_ins["extras.vo_" + part.stem] = load_extra(part.stem, "extras.vo_" + part.stem)
+    motion = load_extra("box_motion", "extras.vo_box_motion", stand_ins=stand_ins)
+    stand_ins["extras.vo_box_motion"] = motion
     roll = load_extra("box_spool_roll", "extras.vo_box_spool_roll", stand_ins=stand_ins)
-    loaded = load_extra("box_loaded_slot", "extras.vo_box_loaded_slot", stand_ins=stand_ins)
-    stand_ins.update({"extras.vo_box_spool_roll": roll, "extras.vo_box_loaded_slot": loaded})
-    return load_extra("box_spare_slots", "extras.vo_box_spare_slots", stand_ins=stand_ins)
+    stand_ins["extras.vo_box_spool_roll"] = roll
+    return motion, load_extra("box_spare_slots", "extras.vo_box_spare_slots", stand_ins=stand_ins)
 
 
 class Mcu:
@@ -144,8 +152,8 @@ class Stepper:
 
 
 class Slot:
-    """box_stepper.so's BoxExtruderStepper for one slot, as far as the module touches it (Max 4 01.01.07.02,
-    box_stepper.so aedb3ea8..., static-recovered: the inlet callback, slot_load)."""
+    """box_stepper.so's BoxExtruderStepper for one slot, as far as the modules touch it (Max 4 01.01.07.02,
+    box_stepper.so aedb3ea8..., static-recovered)."""
 
     def __init__(self, printer, number, inlet):
         self.printer = printer
@@ -156,37 +164,6 @@ class Slot:
         self.slot_not_unload = True
         self.is_drying = False
         self.next_cmd_time = 0.
-        self.homes = []
-        self.load_fails = False
-        # Runs inside slot_load, as other reactor work can while it waits.
-        self.on_load = None
-
-    def runout_button_callback(self, eventtime, state):
-        printer = self.printer
-        if self.is_drying:
-            return
-        self.r_endstop_state = state
-        if printer.print_state == "printing" and state == 1:
-            name = "runout_%d" % self.number
-            printer.variables[name] = printer.variables.get(name, 0) + 1
-        printer.variables[self.stepper_name] = 0 if state else 3
-        if printer.box_extras.can_load_slot and self.slot_not_unload:
-            printer.gcode.run_script("RELOAD_ALL RFID=1 FIRST=%d\nM400\n" % self.number)
-
-    def do_home(self, *args):
-        self.homes.append(self.printer.reactor.now)
-
-    def slot_load(self):
-        printer = self.printer
-        self.do_home()
-        if self.on_load is not None:
-            self.on_load()
-        if self.load_fails or not printer.box_extras.b_endstop_state:
-            printer.variables[self.stepper_name] = -1
-            return
-        printer.loads.append((self.number, printer.box_extras.can_load_slot))
-        printer.variables[self.stepper_name] = 1
-        printer.variables["last_load_slot"] = "slot16"
 
 
 class Enable:
@@ -235,24 +212,6 @@ class Status:
 
     def get_status(self, eventtime):
         return self.status
-
-
-class BoxExtras:
-    def __init__(self):
-        self.can_load_slot = True
-        self.b_endstop_state = 1
-        self.status = {"is_tool_change": 0, "box_button_state": 0}
-
-    def get_status(self, eventtime):
-        return self.status
-
-
-class Reader:
-    def __init__(self, printer):
-        self.printer = printer
-
-    def start_rfid_read(self, stepper):
-        self.printer.reads.append(stepper.number)
 
 
 class Gcode:
@@ -316,17 +275,20 @@ class SaveVariables:
         self.allVariables[gcmd.get("VARIABLE")] = ast.literal_eval(gcmd.get("VALUE"))
 
 
-class McuButtons:
-    def __init__(self):
-        self.callbacks = []
+class Takeover:
+    """vo_box_motion's takeover at klippy:ready: the parts' commands replace QIDI's, and their inlet handler
+    replaces QIDI's inlet callback (Printer.press)."""
 
+    def __init__(self, gcode):
+        self.gcode = gcode
+        self.cuts = {}
 
-class Buttons:
-    def __init__(self, slots):
-        self.mcu_buttons = {}
-        for number, slot in slots.items():
-            mcu = self.mcu_buttons.setdefault("mcu_box%d" % (number // 4 + 1), McuButtons())
-            mcu.callbacks.append((1 << len(mcu.callbacks), len(mcu.callbacks), slot.runout_button_callback))
+    def command(self, name, handler, desc=None):
+        self.gcode.register_command(name, None)
+        self.gcode.register_command(name, handler)
+
+    def cut(self, trigger, handler=None):
+        self.cuts.setdefault(trigger, []).append(handler)
 
 
 class Reactor:
@@ -368,20 +330,18 @@ class Reactor:
 
 
 class RollMover:
-    """vo_box_spool_roll's SlotMover turning a spool until `end` (print time)."""
+    """vo_box_spool_roll's SlotMover turning slot 0's spool until `end` (print time), holding its turn in
+    vo_box_motion's slot-move queue."""
 
     def __init__(self, printer, end):
         self.printer = printer
         self.held = {"end": end}
         self.trapq, self.sk = "roll-tq", "roll-sk"
-        self.forced = False
+        assert printer.motion.queue.try_take(0)
 
-    def release(self, eventtime, busy=False, switch_off=False, force=False):
-        if not force and eventtime + self.printer.clock_offset < self.held["end"]:
-            return False
-        self.forced = force
+    def finish(self):
         self.held = None
-        return True
+        self.printer.motion.queue.release(0)
 
 
 class Runout:
@@ -411,25 +371,27 @@ class Printer:
     read in the first half second."""
 
     def __init__(self, *, print_state="printing", inlets=(True, False, False, False), variables=None,
-                 motion_queuing=False, file_text=b"; used_extruders = 0\n", runout=None, plate_text=None):
+                 file_text=b"; used_extruders = 0\n", runout=None, plate_text=None):
         self.ffi = Ffi()
-        self.module = load_modules(self.ffi, motion_queuing)
+        self.box_motion, self.module = load_modules(self.ffi)
         self.reactor = Reactor()
         self.clock_offset = 10.
         self.print_state = print_state
         self.variables = {"slot0": 2, "slot1": 0, "slot2": 0, "slot3": 0, "slot_sync": "slot0",
                           "last_load_slot": "slot0", "value_t0": "slot0", "box_count": 1, "auto_read_rfid": 1}
         self.variables.update(variables or {})
-        self.loads, self.reads = [], []
+        # Each run to the hub: (slot, whether it read the tag, when it started).
+        self.loads = []
+        # Slots whose run to the hub never reaches the hub.
+        self.hub_fails = set()
+        # Runs inside a run to the hub, as other reactor work can while it waits.
+        self.on_load = None
         self.gcode = Gcode(self)
-        self.gcode.register_command("RELOAD_ALL", lambda gcmd: self.qidi_reloads.append(gcmd.params))
         self.gcode.register_command("M400", lambda gcmd: self.toolhead.dwell(0.))
-        self.qidi_reloads = []
         self.toolhead = Toolhead()
         self.stepper_enable = StepperEnable()
-        self.box_extras = BoxExtras()
-        self.box_extras.b_endstop_state = 0 if print_state in ("printing", "paused") else 1
-        self.task = {"flow_id": None, "current_queue": [], "current_step": "", "is_paused": False}
+        self.box_extras = types.SimpleNamespace(
+            b_endstop_state=0 if print_state in ("printing", "paused") else 1)
         self.file = None
         self.extracted = None
         current_file = None
@@ -454,24 +416,32 @@ class Printer:
             "stepper_enable": self.stepper_enable,
             "save_variables": SaveVariables(self.variables),
             "print_stats": types.SimpleNamespace(get_status=lambda e: {"state": self.print_state}),
-            "multi_color_controller": types.SimpleNamespace(get_status=lambda e: {"task": self.task}),
+            "multi_color_controller": types.SimpleNamespace(),
             "box_extras": self.box_extras,
             "extruder": types.SimpleNamespace(get_trapq=lambda: "extruder-tq"),
             "virtual_sdcard": types.SimpleNamespace(file_path=lambda: self.file, current_file=current_file),
-            "box_autofeed": types.SimpleNamespace(bind_stepper="slot0"),
-            "box_rfid card_reader_1": Reader(self),
-            "box_rfid card_reader_2": Reader(self),
         }
         if runout is not None:
             self.objects["vo_box_runout_continue"] = Runout(self, runout)
-        if motion_queuing:
-            self.motion_queuing = MotionQueuing(self.ffi)
-            self.objects["motion_queuing"] = self.motion_queuing
+        self.motion_queuing = MotionQueuing(self.ffi)
+        self.objects["motion_queuing"] = self.motion_queuing
+        self.handlers = {}
+        self.motion = self.box_motion.SlotMotion(self, self.motion_queuing)
         self.slots = {n: Slot(self, n, inlet) for n, inlet in enumerate(inlets)}
         for number, slot in self.slots.items():
             self.objects["box_stepper slot%d" % number] = slot
-        self.objects["buttons"] = Buttons(self.slots)
-        self.handlers = {}
+        self.motion.hardware.find()
+        # vo_box_motion with its flow engine and insert part, whose run to the hub is recorded here.
+        box = types.SimpleNamespace(
+            printer=self, reactor=self.reactor, gcode=self.gcode, motion=self.motion,
+            takeover=Takeover(self.gcode),
+            feed=types.SimpleNamespace(usable=lambda slot: True, armed=("mcu_box1", 0)),
+            _variables=lambda: self.variables, _save=self.variables.__setitem__,
+            values=lambda slot: dict(self.box_motion.DEFAULTS))
+        box.engine = self.box_motion.FlowEngine(box)
+        self.inserts = box.inserts = self.box_motion.InsertMotion(box)
+        self.inserts.hub_run = self.hub_run
+        self.objects["vo_box_motion"] = box
         self.spare = self.module.load_config(types.SimpleNamespace(get_printer=lambda: self))
         self.objects["vo_box_spare_slots"] = self.spare
         for event in ("klippy:connect", "klippy:ready"):
@@ -503,11 +473,23 @@ class Printer:
     def is_shutdown(self):
         return False
 
+    def hub_run(self, slot, read=False):
+        self.loads.append((slot, read, self.reactor.now))
+        if self.on_load is not None:
+            self.on_load()
+        if slot in self.hub_fails:
+            self.variables["slot%d" % slot] = -1
+            return False
+        self.variables["slot%d" % slot] = 1
+        return True
+
     # What the test does
     def press(self, number, state):
-        """The slot's inlet sensor changes; Klipper's buttons call whatever callback is registered for it."""
-        mcu = self.objects["buttons"].mcu_buttons["mcu_box%d" % (number // 4 + 1)]
-        mcu.callbacks[number % 4][2](self.reactor.now, state)
+        """The slot's inlet sensor changes, which vo_box_motion's cut of QIDI's inlet callback hands to the insert
+        part."""
+        self.slots[number].r_endstop_state = state
+        for handler in self.objects["vo_box_motion"].takeover.cuts["inlet"]:
+            handler(number, self.reactor.now, state)
 
     def insert(self, *numbers):
         for number in numbers:
@@ -515,6 +497,9 @@ class Printer:
 
     def run(self, seconds):
         self.reactor.advance(self.reactor.now + seconds)
+
+    def box_flow(self, running):
+        self.inserts.engine.flow = self.box_motion.Flow(13, 0) if running else None
 
     def moves(self, number):
         """The slot's moves on Valve Oil's queues."""
@@ -539,7 +524,6 @@ class GrabTests(unittest.TestCase):
         self.assertEqual(printer.gcode.scripts, [])
         self.assertEqual(printer.toolhead.dwells, [])
         self.assertEqual(printer.variables["slot2"], 3)
-        self.assertTrue(printer.box_extras.can_load_slot)
         self.assertEqual(printer.status()["queued"], [2])
         printer.run(0.2)
         self.assertEqual(printer.status()["moving"], [2])
@@ -558,7 +542,8 @@ class GrabTests(unittest.TestCase):
         printer.print_state = "complete"
         printer.box_extras.b_endstop_state = 1
         printer.run(5.)
-        self.assertEqual((printer.loads, printer.reads, printer.gcode.scripts), ([], [], []))
+        self.assertEqual((printer.loads, printer.gcode.scripts), ([], []))
+        self.assertNotIn("runout_2", printer.variables)
 
     def test_several_inserts_grab_together_staggered(self):
         printer = self.printer(print_state="standby", variables={"auto_read_rfid": 0})
@@ -573,21 +558,42 @@ class GrabTests(unittest.TestCase):
         self.assertEqual(printer.status()["moving"], [])
         self.assertEqual(printer.loads, [])
 
+    def test_grabs_take_their_turns_in_the_slot_move_queue(self):
+        # vo_box_motion's slot-move queue: while printing a grab waits for any other Valve Oil slot move and then
+        # holds the Box alone; between prints grabs hold their turns together.
+        printer = self.printer(inlets=(True, False, False, False))
+        queue = printer.motion.queue
+        self.assertTrue(queue.try_take(3))
+        printer.insert(1, 2)
+        printer.run(2.)
+        self.assertEqual((printer.moves(1), printer.moves(2)), ([], []))
+        queue.release(3)
+        printer.run(0.2)
+        self.assertEqual(queue.slots(), [1])
+        printer.run(10.)
+        self.assertEqual((len(printer.moves(1)), len(printer.moves(2))), (1, 1))
+        self.assertFalse(queue.busy())
+        idle = self.printer(print_state="standby", variables={"auto_read_rfid": 0})
+        idle.insert(1, 2)
+        idle.run(0.2)
+        self.assertEqual(idle.motion.queue.slots(), [1, 2])
+        idle.run(10.)
+        self.assertFalse(idle.motion.queue.busy())
+
     def test_idle_inserts_run_to_the_hub_one_at_a_time_for_their_tags(self):
         printer = self.printer(print_state="standby")
         printer.insert(3, 1)
         printer.run(0.2)
         self.assertEqual(printer.loads, [])
         printer.run(10.)
-        # Slot order, each through Valve Oil's command, with QIDI's insert gate off while it runs.
-        self.assertEqual(printer.reads, [1, 3])
-        self.assertEqual(printer.loads, [(1, False), (3, False)])
-        self.assertEqual(printer.gcode.scripts, ["_VO_BOX_SPARE_SLOT_HUB SLOT=1", "_VO_BOX_SPARE_SLOT_HUB SLOT=3"])
-        self.assertTrue(printer.box_extras.can_load_slot)
+        # Slot order, each through Valve Oil's command, reading its tag.
+        self.assertEqual([(slot, read) for slot, read, _ in printer.loads], [(1, True), (3, True)])
+        self.assertEqual(printer.gcode.scripts, ["_VO_BOX_HUB_RUN SLOT=1", "_VO_BOX_HUB_RUN SLOT=3"])
         self.assertEqual((printer.variables["slot1"], printer.variables["slot3"]), (1, 1))
         # Every grab had run and handed its motor back before the first hub run.
         last_grab_end = max(printer.moves(n)[0].end for n in (1, 3))
-        self.assertGreater(printer.slots[1].homes[0] + printer.clock_offset, last_grab_end)
+        self.assertGreater(printer.loads[0][2] + printer.clock_offset, last_grab_end)
+        self.assertEqual(printer.inserts.hub_runs, [])
 
     def test_idle_insert_is_the_grab_only_without_tag_reads_or_with_filament_at_the_hub(self):
         for name, kwargs, hub in (("RFID read off", {"variables": {"auto_read_rfid": 0}}, 1),
@@ -598,7 +604,7 @@ class GrabTests(unittest.TestCase):
                 printer.insert(2)
                 printer.run(10.)
                 self.assertEqual(len(printer.moves(2)), 1)
-                self.assertEqual((printer.loads, printer.reads, printer.gcode.scripts), ([], [], []))
+                self.assertEqual((printer.loads, printer.gcode.scripts), ([], []))
                 self.assertEqual(printer.variables["slot2"], 3)
 
     def test_a_hub_run_is_sent_once_when_the_timer_runs_again_during_it(self):
@@ -606,32 +612,30 @@ class GrabTests(unittest.TestCase):
         printer = self.printer(print_state="standby")
 
         def again():
-            printer.spare._tick(printer.reactor.now)
-            printer.gcode.run_script("_VO_BOX_SPARE_SLOT_HUB SLOT=1")
-        printer.slots[1].on_load = again
+            printer.on_load = None
+            printer.inserts._tick(printer.reactor.now)
+            printer.gcode.run_script("_VO_BOX_HUB_RUN SLOT=1")
+        printer.on_load = again
         printer.insert(1, 2)
         printer.run(10.)
-        hub_runs = [script for script in printer.gcode.scripts if script.startswith("_VO_BOX_SPARE_SLOT_HUB")]
-        self.assertEqual(hub_runs, ["_VO_BOX_SPARE_SLOT_HUB SLOT=1", "_VO_BOX_SPARE_SLOT_HUB SLOT=1",
-                                    "_VO_BOX_SPARE_SLOT_HUB SLOT=2"])
-        self.assertEqual(printer.loads, [(1, False), (2, False)])
-        self.assertEqual(len(printer.slots[1].homes), 1)
+        hub_runs = [script for script in printer.gcode.scripts if script.startswith("_VO_BOX_HUB_RUN")]
+        self.assertEqual(hub_runs, ["_VO_BOX_HUB_RUN SLOT=1", "_VO_BOX_HUB_RUN SLOT=1", "_VO_BOX_HUB_RUN SLOT=2"])
+        self.assertEqual([slot for slot, _, _ in printer.loads], [1, 2])
 
     def test_a_failed_hub_run_stops_the_rest(self):
         printer = self.printer(print_state="standby")
-        printer.slots[1].load_fails = True
+        printer.hub_fails.add(1)
         printer.insert(1, 2)
         printer.run(10.)
         self.assertEqual(printer.variables["slot1"], -1)
-        self.assertEqual(printer.gcode.scripts, ["_VO_BOX_SPARE_SLOT_HUB SLOT=1"])
-        self.assertEqual(printer.status()["queued"], [])
+        self.assertEqual(printer.variables["slot2"], 3)
+        self.assertEqual(printer.gcode.scripts, ["_VO_BOX_HUB_RUN SLOT=1"])
+        self.assertEqual((printer.status()["queued"], printer.inserts.hub_runs), ([], []))
 
     def test_grabs_wait_while_the_box_is_busy_and_drop_a_cleared_inlet(self):
         cases = {
-            "QIDI task": lambda p, on: p.task.update(flow_id=13 if on else None),
-            "paused QIDI task": lambda p, on: p.task.update(is_paused=on),
-            "tool change": lambda p, on: p.box_extras.status.update(is_tool_change=int(on)),
-            "Box button": lambda p, on: p.box_extras.status.update(box_button_state=int(on)),
+            "Box flow": lambda p, on: p.box_flow(on),
+            "tool change": lambda p, on: p.inserts.engine.set_tool_change(on),
         }
         for name, busy in cases.items():
             with self.subTest(name):
@@ -648,49 +652,29 @@ class GrabTests(unittest.TestCase):
                 self.assertEqual(printer.moves(3), [])
                 self.assertEqual(printer.status()["queued"], [])
 
-    def test_the_timer_reads_qidis_box_status_only_while_it_holds_a_motor(self):
-        # Reading QIDI's whole Box status every second with nothing moving took about 1% of Klipper's main thread on
-        # the Max 4. Handing back a motor QIDI's Box code took still waits while the Box is busy.
-        printer = self.printer(print_state="standby", variables={"auto_read_rfid": 0})
-        reads = []
-        printer.objects["multi_color_controller"] = types.SimpleNamespace(
-            get_status=lambda e: reads.append("multi_color_controller") or {"task": printer.task})
-        box_status = printer.box_extras.get_status
-        printer.box_extras.get_status = lambda e: reads.append("box_extras") or box_status(e)
-        printer.run(10.)
-        self.assertEqual(reads, [])
-        printer.insert(2)
-        printer.run(0.2)
-        self.assertEqual(printer.status()["moving"], [2])
-        mover = printer.spare.movers[2]
-        printer.task.update(flow_id=13)
-        with mock.patch.object(mover, "release", wraps=mover.release) as release:
-            printer.run(0.2)
-        self.assertTrue(release.call_args_list)
-        self.assertTrue(all(call.args[1] is True for call in release.call_args_list))
-        printer.task.update(flow_id=None)
-        printer.run(10.)
-        self.assertEqual(printer.status()["moving"], [])
-        reads.clear()
-        printer.run(10.)
-        self.assertEqual(reads, [])
-
-    def test_insert_while_paused_runs_qidis_reload_as_on_stock(self):
-        # QIDI's callback and RELOAD_ALL check only for printing; a resume after a runout relies on them.
+    def test_insert_while_paused_grabs_at_once_and_runs_nothing_on(self):
+        # As QIDI's own grab did while paused, as during a runout, without its run to the hub or a runout counted.
         printer = self.printer(print_state="paused", inlets=(True, False, True, True))
-        printer.task.update(flow_id=13)
-        printer.print_state = "printing"
-        printer.insert(3)
-        self.assertEqual(printer.status()["queued"], [3])
-        printer.print_state = "paused"
-        printer.task.update(flow_id=None)
         printer.insert(2)
         printer.gcode.run_script("RELOAD_ALL FIRST=3")
-        self.assertEqual(printer.gcode.scripts[0], "RELOAD_ALL RFID=1 FIRST=2\nM400\n")
-        self.assertEqual(printer.qidi_reloads, [{"RFID": "1", "FIRST": "2"}, {"FIRST": "3"}])
-        self.assertEqual(printer.toolhead.dwells, [0.])
         printer.run(5.)
-        self.assertEqual((printer.status()["queued"], printer.moves(2), printer.moves(3)), ([], [], []))
+        self.assertEqual((len(printer.moves(2)), len(printer.moves(3))), (1, 1))
+        self.assertEqual((printer.variables["slot2"], printer.variables.get("runout_2")), (3, None))
+        self.assertEqual((printer.loads, printer.gcode.scripts, printer.status()["queued"]),
+                         ([], ["RELOAD_ALL FIRST=3"], []))
+        self.assertEqual(printer.inserts.hub_runs, [])
+
+    def test_an_eject_waits_while_the_print_is_paused_and_a_grab_doesnt(self):
+        printer = self.printer(inlets=(True, False, True, False), variables={"slot2": 3})
+        printer.gcode.handlers["VO_BOX_SLOT_EJECT"](GCmd("VO_BOX_SLOT_EJECT", {"SLOT": "2"}))
+        printer.print_state = "paused"
+        printer.insert(3)
+        printer.run(5.)
+        self.assertEqual((printer.moves(2), len(printer.moves(3))), ([], 1))
+        self.assertEqual(printer.status()["queued"], [2])
+        printer.print_state = "printing"
+        printer.run(0.2)
+        self.assertEqual(printer.status()["moving"], [2])
 
     def test_while_printing_one_slot_moves_at_a_time_in_queue_order(self):
         printer = self.printer(inlets=(True, False, True, False), variables={"slot2": 3})
@@ -714,7 +698,7 @@ class GrabTests(unittest.TestCase):
         printer.insert(2)
         printer.run(2.)
         self.assertEqual(printer.moves(2), [])
-        roll.held = None
+        roll.finish()
         printer.run(0.2)
         self.assertEqual(len(printer.moves(2)), 1)
 
@@ -727,19 +711,18 @@ class GrabTests(unittest.TestCase):
         self.assertIsNone(printer.slots[2].stepper.trapq)
         self.assertEqual(printer.status()["moving"], [])
 
-    def test_slots_qidi_or_another_module_holds_never_grab(self):
+    def test_the_loaded_fed_and_geared_slots_never_grab(self):
         printer = self.printer(inlets=(True, True, True, True),
                                variables={"slot1": 1, "slot_sync": "slot0", "last_load_slot": "slot0"})
         printer.slots[2].stepper.trapq = "extruder-tq"
-        printer.objects["box_autofeed"].bind_stepper = "slot3"
-        printer.spare.cmd_RELOAD_ALL(GCmd("RELOAD_ALL", {"FIRST": "0"}))
-        printer.spare.cmd_RELOAD_ALL(GCmd("RELOAD_ALL", {"FIRST": "1"}))
-        printer.spare.cmd_RELOAD_ALL(GCmd("RELOAD_ALL", {"FIRST": "3"}))
+        printer.objects["vo_box_motion"].feed.armed = ("mcu_box1", 3)
+        for slot in (0, 1, 3):
+            printer.gcode.run_script("RELOAD_ALL FIRST=%d" % slot)
         printer.run(5.)
         self.assertEqual([n for n in range(4) if printer.moves(n)], [])
         # A slot geared to the extruder waits rather than moving.
         printer.variables.update(slot2=3)
-        printer.spare.cmd_RELOAD_ALL(GCmd("RELOAD_ALL", {"FIRST": "2"}))
+        printer.gcode.run_script("RELOAD_ALL FIRST=2")
         printer.run(5.)
         self.assertEqual(printer.moves(2), [])
 
@@ -748,21 +731,21 @@ class GrabTests(unittest.TestCase):
         printer.gcode.run_script("RELOAD_ALL FIRST=2")
         for bad in ("RELOAD_ALL FIRST=x", "RELOAD_ALL FIRST=9"):
             printer.gcode.run_script(bad)
-        self.assertEqual(printer.qidi_reloads, [])
         self.assertEqual(printer.status()["queued"], [2])
 
-    def test_insert_during_drying_or_an_eject_sends_nothing(self):
-        printer = self.printer(print_state="standby")
-        printer.slots[2].is_drying = True
+    def test_filament_put_back_in_a_slot_being_ejected_isnt_grabbed(self):
+        printer = self.printer(inlets=(True, False, True, False), variables={"slot2": 3})
+        printer.gcode.handlers["VO_BOX_SLOT_EJECT"](GCmd("VO_BOX_SLOT_EJECT", {"SLOT": "2"}))
+        printer.run(3.)
+        printer.press(2, 1)
         printer.insert(2)
-        printer.slots[3].slot_not_unload = False
-        printer.insert(3)
-        printer.run(5.)
-        self.assertEqual((printer.status()["queued"], printer.moves(2), printer.moves(3)), ([], [], []))
+        printer.run(10.)
+        self.assertTrue(all(move.distance < 0 for move in printer.moves(2)))
+        self.assertEqual(printer.status()["queued"], [])
         self.assertEqual(printer.gcode.scripts, [])
 
-    def test_klipper_0_14_starts_after_generated_steps(self):
-        printer = self.printer(motion_queuing=True)
+    def test_a_grab_starts_after_generated_steps(self):
+        printer = self.printer()
         printer.motion_queuing.generated = 140.
         printer.insert(2)
         printer.run(0.2)
@@ -771,60 +754,41 @@ class GrabTests(unittest.TestCase):
         self.assertIn(move.end, printer.motion_queuing.activity)
 
 
+class HubRunTests(unittest.TestCase):
+    """vo_box_motion's run to the hub: one home, then the park, reached or not. QIDI's slot_load homed to the hub at
+    least twice more before it parked."""
+
+    class Rail:
+        def __init__(self, outcomes):
+            self.outcomes, self.moves = list(outcomes), []
+
+        def home(self, sensor, distance, speed, accel):
+            reached = self.outcomes.pop(0) == "R"
+            self.moves.append(("home", distance, "R" if reached else "M"))
+            return types.SimpleNamespace(triggered=reached, moved=distance)
+
+        def move(self, distance, speed, accel):
+            self.moves.append(("move", distance))
+            return distance
+
+    def test_touches_the_hub_once_then_parks(self):
+        for outcome, succeeds in (("R", True), ("M", False)):
+            with self.subTest(outcome):
+                printer = Printer(print_state="standby", inlets=(False, True, False, False), variables={"slot1": 3})
+                self.addCleanup(printer.close)
+                rail = self.Rail(outcome)
+                park = printer.inserts.box.values(1)["park_length"]
+                with mock.patch.object(printer.motion, "borrow", lambda slot: contextlib.nullcontext(rail)):
+                    result = type(printer.inserts).hub_run(printer.inserts, 1)
+                self.assertEqual(result, succeeds)
+                self.assertEqual(rail.moves, [("home", 3000., outcome), ("move", -park)])
+                self.assertEqual(printer.variables["slot1"], 1 if succeeds else -1)
+                missed = [r for r in printer.gcode.responses if "QDE_004_001" in r]
+                self.assertEqual(len(missed), 0 if succeeds else 1)
+
+
 def self_stagger(printer):
     return printer.module.STAGGER
-
-
-class QidiMotionTests(unittest.TestCase):
-    def test_qidi_slot_motion_waits_for_a_grab_to_finish(self):
-        printer = Printer(print_state="standby", variables={"auto_read_rfid": 0})
-        printer.insert(2)
-        printer.run(0.2)
-        (grab,) = printer.moves(2)
-        printer.slots[3].do_home()
-        # The slot's motor is handed back before QIDI moves another slot, since a hub trigger stops them all.
-        self.assertGreater(printer.slots[3].homes[0] + printer.clock_offset, grab.end)
-        self.assertEqual(printer.status()["moving"], [])
-
-    def test_qidi_slot_motion_waits_for_a_spool_roll(self):
-        printer = Printer(print_state="standby")
-        end = printer.reactor.now + printer.clock_offset + 1.5
-        roll = RollMover(printer, end)
-        printer.objects["vo_box_spool_roll"] = types.SimpleNamespace(mover=roll, trapq=roll.trapq, sk=roll.sk)
-        printer.slots[3].do_home()
-        self.assertGreaterEqual(printer.slots[3].homes[0] + printer.clock_offset, end)
-        self.assertIsNone(roll.held)
-        self.assertFalse(roll.forced)
-
-    def test_qidi_takes_the_motors_back_when_its_wait_runs_out(self):
-        printer = Printer(print_state="standby", variables={"auto_read_rfid": 0})
-        printer.insert(2)
-        printer.run(0.2)
-        with mock.patch.object(printer.module, "QIDI_WAIT_LIMIT", 0.5):
-            printer.slots[3].do_home()
-        (grab,) = printer.moves(2)
-        self.assertLess(printer.slots[3].homes[0] + printer.clock_offset, grab.end)
-        stepper = printer.slots[2].stepper
-        self.assertEqual((stepper.get_trapq(), stepper.get_stepper_kinematics()), (stepper.vendor_tq, "vendor-sk"))
-        self.assertEqual(printer.status()["moving"], [])
-
-    def test_eject_stops_for_qidi_and_carries_on_after(self):
-        printer = Printer(inlets=(True, False, True, False), variables={"slot2": 3})
-        printer.gcode.handlers["VO_BOX_SLOT_EJECT"](GCmd("VO_BOX_SLOT_EJECT", {"SLOT": "2"}))
-        printer.run(0.2)
-        printer.task.update(flow_id=13)
-        printer.slots[0].do_home()
-        pieces = len(printer.moves(2))
-        self.assertGreater(printer.slots[0].homes[0] + printer.clock_offset, printer.moves(2)[-1].end)
-        self.assertFalse(printer.spare.movers[2].owns())
-        self.assertTrue(printer.slots[2].slot_not_unload)
-        printer.run(10.)
-        self.assertEqual(len(printer.moves(2)), pieces)
-        self.assertEqual(printer.status()["queued"], [2])
-        printer.task.update(flow_id=None)
-        printer.run(1.)
-        self.assertGreater(len(printer.moves(2)), pieces)
-        self.assertFalse(printer.slots[2].slot_not_unload)
 
 
 class EjectTests(unittest.TestCase):
@@ -879,22 +843,31 @@ class EjectTests(unittest.TestCase):
         self.assertTrue(any(line.startswith("!! Box slot 1C eject stopped") for line in printer.gcode.responses))
         self.assertEqual(printer.status()["queued"], [])
 
-    def test_qidi_motion_during_the_last_piece_frees_the_filament_after(self):
-        printer = self.printer()
-        self.eject(printer, 2)
-        printer.run(3.)
-        printer.press(2, 1)
-        printer.task.update(flow_id=13)
-        printer.slots[0].do_home()
-        self.assertNotEqual(printer.moves(2)[-1].distance, -printer.module.EJECT_FREE)
-        self.assertEqual(printer.status()["queued"], [2])
-        printer.task.update(flow_id=None)
-        printer.run(10.)
-        self.assertAlmostEqual(printer.moves(2)[-1].distance, -printer.module.EJECT_FREE)
-        self.assertGreater(printer.moves(2)[-1].start, printer.slots[0].homes[0] + printer.clock_offset)
-        self.assertEqual(printer.variables["slot2"], 0)
-        self.assertIn("Box slot 1C ejected.", printer.gcode.responses)
-        self.assertEqual(printer.status()["queued"], [])
+    def test_an_eject_hands_its_motor_back_for_a_box_flow_and_carries_on_after(self):
+        # A flow's moves wait for the eject's turn, and a hub trigger stops every slot motor on the Box.
+        for name, clears in (("the inlet still has filament", False), ("the inlet clears during the flow", True)):
+            with self.subTest(name):
+                printer = self.printer()
+                self.eject(printer, 2)
+                printer.run(0.2)
+                printer.box_flow(True)
+                pieces = len(printer.moves(2))
+                printer.run(10.)
+                self.assertEqual(len(printer.moves(2)), pieces)
+                self.assertFalse(printer.motion.queue.busy())
+                self.assertTrue(printer.slots[2].slot_not_unload)
+                self.assertEqual(printer.status()["queued"], [2])
+                if clears:
+                    printer.press(2, 1)
+                    printer.run(5.)
+                    self.assertEqual(len(printer.moves(2)), pieces)
+                printer.box_flow(False)
+                printer.run(1.)
+                self.assertGreater(len(printer.moves(2)), pieces)
+                if clears:
+                    printer.run(10.)
+                    self.assertAlmostEqual(printer.moves(2)[-1].distance, -printer.module.EJECT_FREE)
+                    self.assertIn("Box slot 1C ejected.", printer.gcode.responses)
 
     def test_an_inlet_that_clears_during_the_last_piece_is_ejected_not_failed(self):
         printer = self.printer()
@@ -936,7 +909,7 @@ class EjectTests(unittest.TestCase):
             with self.subTest(name):
                 printer = self.printer(**kwargs)
                 if name == "a tool change":
-                    printer.box_extras.status["is_tool_change"] = 1
+                    printer.inserts.engine.set_tool_change(True)
                 with self.assertRaises(CommandError):
                     self.eject(printer, slot)
                 printer.run(5.)

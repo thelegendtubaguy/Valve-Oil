@@ -4,8 +4,8 @@ import { QIDI_BOX_EXTERNAL_SLOT, qidiBoxSlotLabel, qidiBoxSlotNumber, type QidiB
 import { num, record } from '../lib/json'
 import type { Status } from '../state/printer'
 
-// QIDI's Box flows (multi_color_controller.task) run a queue of steps. A failed step leaves the task paused on it
-// until FLOW_RETRY reruns it or FLOW_STOP ends the flow.
+// Valve Oil's Box flows (vo_box_motion.task) run a queue of steps with QIDI's step names. A failed step leaves the
+// task paused on it until FLOW_RETRY reruns it or FLOW_STOP ends the flow.
 
 export interface QidiBoxTask {
   step: string | null;
@@ -47,16 +47,30 @@ const STEPS: Record<string, { action: string, slot: 'active' | 'unloading' | 'ex
 // Steps whose text can name their slot, and the heat step, which can also give the nozzle target.
 const SLOT_ACTIONS = ['heat', 'unload', 'load', 'eject']
 
+// A saved Box slot ('slotN'), leaving out the external spool.
 const boxSlot = (value: unknown): number | null => {
   const slot = qidiBoxSlotNumber(value)
 
   return slot != null && slot !== QIDI_BOX_EXTERNAL_SLOT ? slot : null
 }
 
-// A finished flow resets current_queue and current_step but never publishes flow_id going back to null, so judge
-// activity from the fields that do reset.
+// The task's slots are QIDI's slot numbers, 16 for the external spool, which a Box step's text doesn't name.
+const taskBoxSlot = (value: unknown): number | null => {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < QIDI_BOX_EXTERNAL_SLOT ? value : null
+}
+
+const flowTask = (printer: Status): Record<string, unknown> => record(printer.vo_box_motion?.task)
+
+// Valve Oil moves a slot outside a flow: the insert grab, a hub run and park, a tag read, a jog, a spool turn, or a
+// spare-slot eject.
+export const qidiBoxSlotMoving = (printer: Status): boolean => printer.vo_box_motion?.busy === true
+
+// Between TOOL_CHANGE_START and TOOL_CHANGE_END.
+export const qidiBoxToolChange = (printer: Status): boolean => printer.vo_box_motion?.tool_change === true
+
+// With no flow running or paused, current_queue is empty, current_step null, and is_paused false.
 export const qidiBoxTask = (printer: Status): QidiBoxTask | null => {
-  const task = record(printer.multi_color_controller?.task)
+  const task = flowTask(printer)
   const queued = Array.isArray(task.current_queue) && task.current_queue.length > 0
 
   if (!(queued || task.current_step || task.is_paused)) return null
@@ -67,21 +81,19 @@ export const qidiBoxTask = (printer: Status): QidiBoxTask | null => {
   }
 }
 
-// operation.active_slot is the flow's target slot. A load with another slot's filament at the hub first unloads
-// that slot, last_load_slot.
+// active_slot is the flow's target slot. A load with another slot's filament at the hub first unloads that slot,
+// unloading_slot.
 export const qidiBoxStepSlot = (printer: Status, step: string | null): number | null => {
   const kind = step != null ? STEPS[step]?.slot : null
-  const controller = record(printer.multi_color_controller)
-  const activeSlot = record(controller.operation).active_slot
+  const task = flowTask(printer)
 
   switch (kind) {
     case 'external':
       return QIDI_BOX_EXTERNAL_SLOT
     case 'unloading':
-      return boxSlot(record(controller.box).last_load_slot ?? record(printer.save_variables?.variables).last_load_slot) ??
-        boxSlot(activeSlot)
+      return taskBoxSlot(task.unloading_slot) ?? taskBoxSlot(task.active_slot)
     case 'active':
-      return boxSlot(activeSlot)
+      return taskBoxSlot(task.active_slot)
     default:
       return null
   }
@@ -122,15 +134,13 @@ export const qidiBoxTaskText = (printer: Status): QidiBoxStepText | null => {
   const target = Number(printer.extruder?.target)
   const text = qidiBoxStepText(task.step, label, Number.isFinite(target) && target > 0 ? Math.round(target) : null)
 
-  // QIDI's wipe step purges at the chute before it wipes. Valve Oil reports when the first chute wipe starts;
-  // without that report the step stays "wipe".
-  if (text.key === 'wipe' && !task.paused && printer.vo_box_flow_recovery?.wiping === false) return { key: 'purge', params: {} }
+  // The wipe step purges at the chute before it wipes, and wipe_started says when the first chute wipe starts.
+  if (text.key === 'wipe' && !task.paused && flowTask(printer).wipe_started === false) return { key: 'purge', params: {} }
 
   return text
 }
 
 const ERROR = /Code:\s*(QDE_\d+_\d+)\s*;\s*Message:(.*)$/
-const FAILED_STEP = /\bStep \S+ failed\. Pausing flow\b/
 
 const parseError = (line: string): QidiBoxError | null => {
   const match = ERROR.exec(line.replace(/<br \/>/g, ' ').trim())
@@ -138,41 +148,27 @@ const parseError = (line: string): QidiBoxError | null => {
   return match ? { code: match[1], message: match[2].trim() } : null
 }
 
-// A step that raises an error instead of failing is paused by Valve Oil with QIDI's
-// `Step BOX_LOAD failed. Pausing flow.`, and Klipper then reports the error, such as
-// `!! Error during homing e_endstop: Communication timeout during homing`.
-const parseRaised = (line: string | undefined): QidiBoxError | null => {
-  if (line == null || !line.startsWith('!!')) return null
+const taskError = (error: unknown): QidiBoxError | null => {
+  if (error == null || typeof error !== 'object') return null
 
-  const message = line.replace(/^!!\s*/, '').replace(/<br \/>/g, ' ').trim()
+  const { code, message } = error as Record<string, unknown>
+  const text = typeof message === 'string' ? message.trim() : ''
 
-  return message && !ERROR.test(message) ? { code: null, message } : null
+  return text ? { code: typeof code === 'string' && code !== '' ? code : null, message: text } : null
 }
 
-// QIDI reports a Box error as `!! Code:QDE_004_006; Message:Extruder loading failure.`, then the flow's
-// `Step BOX_LOAD failed. Pausing flow.` The current failure's error is the latest one since the flow before it
-// failed, so an earlier failure's error is not shown for a step that failed without one. Without a QIDI error,
-// the error Klipper reported right after the failure is used.
-export const qidiBoxLastError = (messages: readonly string[]): QidiBoxError | null => {
-  let failures = 0
-  let raised: QidiBoxError | null = null
+// The last flow error, kept until the next flow starts. code is QIDI's QDE_004_* code, or null for an error a step
+// raised, such as a Box motor's communication timeout.
+export const qidiBoxLastError = (printer: Status): QidiBoxError | null => taskError(flowTask(printer).error)
 
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const line = messages[i].replace(/^(?:!!|\/\/)\s*/, '')
+// Why the Box paused the print, or keeps it paused, with no failed step to retry. Resuming the print tries again.
+export const qidiBoxPauseError = (printer: Status): QidiBoxError | null => {
+  if (printer.print_stats?.state !== 'paused' || qidiBoxTask(printer) != null) return null
 
-    if (FAILED_STEP.test(line)) {
-      if (++failures > 1) return raised
-
-      raised = parseRaised(messages[i + 1])
-    }
-
-    const error = parseError(line)
-
-    if (error) return error
-  }
-
-  return raised
+  return taskError(flowTask(printer).pause_error)
 }
+
+export const qidiBoxErrorText = (error: QidiBoxError): string => error.code ? `${error.message} (${error.code})` : error.message
 
 // multi_color_controller.box_warning_info lists QIDI's Box heater and sensor warnings.
 export const qidiBoxWarnings = (value: unknown): string[] => {
@@ -226,12 +222,12 @@ export const qidiBoxExternalAtToolhead = (printer: Status): boolean => {
     !printActive(printer)
 }
 
-// Stranded filament can be unloaded or ejected while no flow runs or a failed flow is paused, unless the Box's
-// button is busy.
+// Stranded filament can be unloaded or ejected while no flow runs or a failed flow is paused, unless Valve Oil is
+// moving a slot outside a flow.
 export const qidiBoxStrandedRecovery = (printer: Status): boolean => {
   const task = qidiBoxTask(printer)
 
-  return !printer.box_extras?.box_button_state && (task == null || task.paused) && qidiBoxStranded(printer)
+  return !qidiBoxSlotMoving(printer) && (task == null || task.paused) && qidiBoxStranded(printer)
 }
 
 // The slot whose filament is at the hub, picked like Valve Oil's Unload and Eject: the slot it recorded

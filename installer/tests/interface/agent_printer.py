@@ -42,7 +42,8 @@ SUBSCRIBED = {
     "webhooks": ["state", "state_message"],
     "save_variables": ["variables"],
     "print_stats_manager": ["sub_status"],
-    "multi_color_controller": ["box_warning_info", "task"],
+    "vo_box_motion": ["task"],
+    "multi_color_controller": ["box_warning_info"],
     "mcu": ["mcu_version"],
     "mcu THR": ["mcu_version"],
 }

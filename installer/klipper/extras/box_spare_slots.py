@@ -1,20 +1,11 @@
-# QIDI Box spare slots for Valve Oil: inserts that grab at once, and eject of
-# the slots a print doesn't use, during prints too.
+# QIDI Box spare slots for Valve Oil: the grabs of inserted filament, and
+# eject of the slots a print doesn't use, during prints too.
 #
-# Inserting filament into a slot runs QIDI's inlet callback
-# (runout_button_callback on the slot's box_stepper), which saves the slot as
-# 3 (filament at the inlet) and sends `RELOAD_ALL RFID=1 FIRST=<n>` and `M400`
-# through the G-code queue. RELOAD_ALL does nothing while printing, but the
-# M400 still waits for every queued toolhead move. Otherwise it runs the slot
-# to the hub inside the command, one slot at a time, or with the hub occupied
-# grabs it 50 mm. This module takes over both while printing and between
-# prints:
+# vo_box_motion's insert part (vo_box_motion_insert) takes each slot's inlet
+# sensor from QIDI's Box code, saves the slot, and asks this module to grab
+# filament put in a slot (queue_grab). It hands each inlet change here first
+# (inlet_changed), so an eject's inlet clearing is this module's.
 #
-# - Each slot's inlet callback runs QIDI's own with box_extras.can_load_slot
-#   off, so QIDI does its own bookkeeping and sends nothing. Where QIDI would
-#   have sent RELOAD_ALL for an insert, the slot is queued here instead.
-#   RELOAD_ALL from the console queues its FIRST slot the same way, or
-#   without FIRST runs every slot QIDI's would to the hub between prints.
 # - Queued slots grab: 50 mm forward with QIDI's do_move(50, 80, 50) profile,
 #   the motor off afterwards, saved state 3. Between prints every queued slot
 #   grabs at once, starts STAGGER apart. While printing only one of this
@@ -23,45 +14,34 @@
 #   two slot motors together, and the Box's supply and CPU with several on
 #   are unmeasured, while a Box that resets mid-print fails the print.
 #   Measurements of two to four motors at once would let this be raised.
-#   Nothing starts while a QIDI Box task runs or is paused, a tool change is
-#   under way, the Box's own button is in use, or QIDI's Box code moves a
-#   slot. Queued slots wait for those to clear, and a slot whose inlet clears
-#   is dropped.
-# - Between prints with saved auto_read_rfid 1 and the hub clear, once every
-#   grab has run, each slot inserted between prints runs to the hub and
-#   parks, one at a time in slot order, through _VO_BOX_SPARE_SLOT_HUB, which
-#   reads its tag on the way as RELOAD_ALL does. A failed run stops the rest.
-#   A slot inserted during a print, or with filament at the hub, stays
-#   grabbed.
-#
-# While a print is paused, QIDI's callback and RELOAD_ALL run as on stock, so
-# an insert during a runout recovery grabs or loads as QIDI's resume expects.
+#   Nothing starts while a Box flow runs or is paused or a tool change is
+#   under way, and no eject starts while a print is paused. Grabs run while a
+#   print is paused, as QIDI's did. Queued slots wait for those to clear, and
+#   a slot whose inlet clears is dropped.
+# - Once a grab has run, vo_box_motion's insert part is told (grabbed), and
+#   runs a slot inserted between prints on to the hub.
 #
 # VO_BOX_SLOT_EJECT SLOT=<n> ejects a slot the running print doesn't use,
 # while printing. It queues and returns at once. The slot moves back in
 # EJECT_PIECE moves at QIDI's eject speed and acceleration, and the inlet
 # sensor is read before each next one is queued. Once it clears, the slot
-# moves EJECT_FREE further so the filament is free; if QIDI's Box code needs
-# the Box first, that move runs once it's done. When the inlet still reads
-# filament once EJECT_LIMIT mm have run, as QIDI's eject limit, the slot is
-# saved -1. It saves the slot and slot_not_unload as QIDI's eject does. The
-# inlet clearing is recorded here, since QIDI's callback would count it as a
-# runout of that slot, and on the Q2 would also stop the Box buffer's feed
-# control for the filament printing.
+# moves EJECT_FREE further so the filament is free. When the inlet still
+# reads filament once EJECT_LIMIT mm have run, as QIDI's eject limit, the
+# slot is saved -1. It saves the slot and slot_not_unload as QIDI's eject
+# does. The inlet clearing is recorded here, and isn't a runout of that slot.
 #
-# Slots never moved: the slot auto-feed is bound to, slot_sync,
+# Slots never moved: the slot the Box feeds, slot_sync,
 # last_load_slot, the slot at the hub, a slot with filament past its slot
 # (saved 1, 2, or -2), a slot geared to the extruder, and a slot another Valve
-# Oil module has the motor of. Every slot shares the hub and toolhead endstops,
-# whose trigger stops every slot motor, so each of QIDI's slot motions first
-# waits for this module's and vo_box_spool_roll's moves to run and hands their
-# motors back, taking them back at once after QIDI_WAIT_LIMIT. Eject stops
-# queueing pieces while QIDI's Box code needs the Box and carries on once
-# it's done. Grabs can't be cut short, so the wait is about 2 s.
+# Oil module has the motor of. Eject stops queueing pieces while a Box flow
+# or tool change runs and carries on once it's done, so a flow waits about
+# 2 s at most for this module's moves.
 #
-# Moves run on SlotMover (vo_box_spool_roll), from this module's timer, and
-# never touch the toolhead's queue. QIDI's next_cmd_time is left alone, since
-# QIDI's do_move dwells the toolhead until it.
+# Moves are vo_box_motion's timed slot moves (SlotMover), run from this
+# module's timer, and never touch the toolhead's queue. Each takes its slot's
+# turn in vo_box_motion's slot-move queue, alone while printing and together
+# with the other grabs between prints. vo_box_motion's run to the hub takes
+# its slot's turn too.
 #
 # print_slots names every slot the running print uses or may switch to: the
 # tools the file names, read once per print from its first and last MiB in
@@ -69,9 +49,9 @@
 # referenced_tools =`, or the filaments `; filament used [mm] =` gives a
 # length; for a 3MF, from the plate's G-code the virtual SD card extracted,
 # since its file_path() names the 3MF), each mapped through value_t<tool> (an unmapped tool is slot<tool>
-# with QIDI's Box controller), then the slots at the hub, toolhead, and
-# auto-feed, then every slot QIDI's automatic reload or Valve Oil's automatic
-# runout continue could switch to. Until the file is read, or when it names
+# with QIDI's Box controller), then the slots at the hub and toolhead and the
+# one the Box feeds, then every slot QIDI's automatic reload or Valve Oil's
+# automatic runout continue could switch to. Until the file is read, or when it names
 # no tools, every tool T0 to T15 counts. Outside a print it's None. Eject
 # refuses those slots.
 #
@@ -84,9 +64,8 @@
 import logging
 import re
 
-from .vo_box_loaded_slot import MOTION_METHODS
-from .vo_box_spool_roll import (SlotMover, box_busy, load_motion_queuing,
-                                slot_label, status, toolhead_timing)
+from .vo_box_motion import SlotMover, slot_label, toolhead_timing
+from .vo_box_spool_roll import box_busy, status
 
 GRAB_DISTANCE = 50.
 GRAB_SPEED = 80.
@@ -108,9 +87,6 @@ APPEND_AHEAD = 1.0
 ACTIVE_TIME = 0.1
 IDLE_TIME = 1.0
 PRINT_SLOTS_REFRESH = 5.
-# How long one of QIDI's slot motions waits for this module's moves.
-QIDI_WAIT_LIMIT = 30.
-QIDI_WAIT_STEP = 0.05
 READ_CHUNK = 65536
 READ_SPAN = 1 << 20
 READ_PAUSE = 0.001
@@ -125,7 +101,6 @@ TOOL_LINES = (
     ("filament_type", re.compile(rb"^;\s*filament_type\s*=\s*(.*)$")),
     ("filament_colour", re.compile(rb"^;\s*filament_colour\s*=\s*(.*)$")),
 )
-MISSING = object()
 
 
 def _slot_number(value):
@@ -253,16 +228,13 @@ class BoxSpareSlots:
         self.printer = config.get_printer()
         self.reactor = self.printer.get_reactor()
         self.gcode = self.printer.lookup_object("gcode")
-        self.motion_queuing = load_motion_queuing(config)
+        self.motion = None
         self.slots = {}
         self.movers = {}
         self.extras = None
         self.timer = None
-        # Slots waiting to grab, and to run to the hub, in queue order.
+        # Slots waiting to grab, in queue order.
         self.grabs = []
-        self.hub_runs = []
-        # Slots inserted between prints, whose grab may run to the hub.
-        self.idle_inserts = set()
         # Slot -> what this module is doing with its motor: "grab" or
         # "eject".
         self.active = {}
@@ -271,10 +243,6 @@ class BoxSpareSlots:
         self.ejects = {}
         # Slots with a grab or eject waiting or running, in queue order.
         self.order = []
-        self.hub_running = None
-        self.ticking = False
-        self.qidi_reload_all = None
-        self.qidi_motion = 0
         self.last_start = 0.
         self.print_state = None
         self.print_file = None
@@ -288,9 +256,6 @@ class BoxSpareSlots:
         self.gcode.register_command(
             "VO_BOX_SLOT_EJECT", self.cmd_VO_BOX_SLOT_EJECT,
             desc="Eject a QIDI Box slot the running print doesn't use")
-        self.gcode.register_command(
-            "_VO_BOX_SPARE_SLOT_HUB", self.cmd_HUB,
-            desc="Run a grabbed QIDI Box slot to the hub and read its tag")
         self.gcode.register_command(
             "_VO_READ_PRINT_TOOLS", self.cmd_READ_PRINT_TOOLS,
             desc="Read which tools the print's file uses")
@@ -309,156 +274,55 @@ class BoxSpareSlots:
                 continue
             slots[number] = obj
         extras = self.printer.lookup_object("box_extras", None)
-        if not slots or extras is None or not toolhead_timing(
-                self.printer.lookup_object("toolhead")):
-            logging.info("vo_box_spare_slots: inactive: QIDI Box slots or "
-                         "toolhead timing not found")
+        motion = self.printer.lookup_object("vo_box_motion", None)
+        if not slots or extras is None or motion is None \
+                or not toolhead_timing(self.printer.lookup_object("toolhead")):
+            logging.info("vo_box_spare_slots: inactive: QIDI Box slots, "
+                         "vo_box_motion, or toolhead timing not found")
             return
+        self.motion = motion.motion
         self.slots = slots
         self.extras = extras
-        wrapped = self._wrap_inlets()
-        for obj in slots.values():
-            for attr in MOTION_METHODS + ("drip_move",):
-                method = getattr(obj, attr, None)
-                if callable(method):
-                    setattr(obj, attr, self._wrap_motion(method))
-        original = self.gcode.register_command("RELOAD_ALL", None)
-        self.qidi_reload_all = original
-        if original is not None:
-            self.gcode.register_command(
-                "RELOAD_ALL", self.cmd_RELOAD_ALL,
-                desc="Grab a QIDI Box slot's filament (FIRST=<n>)")
-        logging.info("vo_box_spare_slots: active, %d slots, inlets of %s, "
-                     "%s", len(slots), ", ".join(
-                         slot_label(n) for n in wrapped) or "none",
-                     "RELOAD_ALL taken" if original else "no RELOAD_ALL")
+        logging.info("vo_box_spare_slots: active, %d slots", len(slots))
 
     def _ready(self):
         if self.slots:
-            # vo-actor: queued grabs, ejects, and hub runs; none while
-            # box_busy() or the Box's button is in use or QIDI moves a slot;
-            # while printing one slot at a time and none while a spool rolls;
-            # hub runs only between prints.
+            # vo-actor: queued grabs and ejects; none while box_busy(); while
+            # printing one slot at a time and none while a spool rolls.
             self.timer = self.reactor.register_timer(self._tick,
                                                      self.reactor.NOW)
 
     def _shutdown(self):
-        self.grabs, self.hub_runs, self.ejects, self.order = [], [], {}, []
+        self.grabs, self.ejects, self.order = [], {}, []
 
-    def _wrap_inlets(self):
-        """Put a wrapper in place of each slot's inlet callback where
-        Klipper's buttons call it; the slots found."""
-        found = []
-        buttons = self.printer.lookup_object("buttons", None)
-        for slot, obj in sorted(self.slots.items()):
-            original = getattr(obj, "runout_button_callback", None)
-            if original is None:
-                continue
-            for mcu_buttons in list(getattr(buttons, "mcu_buttons",
-                                            {}).values()):
-                callbacks = getattr(mcu_buttons, "callbacks", None)
-                if not isinstance(callbacks, list):
-                    continue
-                for index, entry in enumerate(callbacks):
-                    if len(entry) == 3 and entry[2] == original:
-                        callbacks[index] = (entry[0], entry[1],
-                                            self._wrap_inlet(slot, obj,
-                                                             entry[2]))
-                        found.append(slot)
-        return found
+    # --------------------------------------------- vo_box_motion's inserts
+    def inlet_changed(self, slot, state):
+        """vo_box_motion's insert part saw SLOT's inlet change: True when an
+        eject here takes it, so it isn't an insert or a runout."""
+        if slot not in self.slots:
+            return False
+        if self._eject_clear(slot, self.slots[slot], state):
+            return True
+        if state != FILAMENT:
+            self._drop_grab(slot)
+        return False
 
-    # ------------------------------------------------------------- QIDI hooks
-    def _wrap_inlet(self, slot, obj, original):
-        def callback(eventtime, state):
-            try:
-                if self._eject_clear(slot, obj, state):
-                    return
-            except Exception:
-                logging.exception("vo_box_spare_slots: %s inlet check "
-                                  "failed", slot_label(slot))
-            if self._state(eventtime) == "paused":
-                # As on stock: QIDI's callback and RELOAD_ALL check only for
-                # printing, and a resume after a runout relies on the slot
-                # it grabbed or loaded.
-                self._drop_grab(slot)
-                original(eventtime, state)
-                return
-            extras = self.extras
-            saved = getattr(extras, "can_load_slot", MISSING)
-            gate = False
-            if saved is not MISSING:
-                # QIDI's callback sends RELOAD_ALL only with both set; this
-                # module's own hub run turns the first off as RELOAD_ALL does.
-                gate = bool(saved or self.hub_running is not None) \
-                    and bool(getattr(obj, "slot_not_unload", False)) \
-                    and not getattr(obj, "is_drying", False)
-                extras.can_load_slot = False
-            try:
-                original(eventtime, state)
-            except Exception:
-                logging.exception("vo_box_spare_slots: QIDI's %s inlet "
-                                  "callback failed", slot_label(slot))
-            finally:
-                if saved is not MISSING:
-                    extras.can_load_slot = saved
-            if gate and state == FILAMENT:
-                self._queue_grab(slot)
-        return callback
+    def queue_grab(self, slot):
+        """Grab SLOT's filament once a move may start; True if queued or
+        already moving."""
+        if slot not in self.slots:
+            return False
+        if not self.holds(slot):
+            self.grabs.append(slot)
+            self.order.append(slot)
+            logging.info("vo_box_spare_slots: %s queued to grab",
+                         slot_label(slot))
+            self._wake()
+        return slot in self.grabs or self.active.get(slot) == "grab"
 
-    def _wrap_motion(self, original):
-        def motion(*args, **kwargs):
-            self.qidi_motion += 1
-            try:
-                try:
-                    self._wait_for_moves()
-                except Exception:
-                    logging.exception("vo_box_spare_slots: waiting for slot "
-                                      "moves failed")
-                return original(*args, **kwargs)
-            finally:
-                self.qidi_motion -= 1
-        return motion
-
-    def _roll_mover(self):
-        roll = self.printer.lookup_object("vo_box_spool_roll", None)
-        mover = getattr(roll, "mover", None)
-        return mover if getattr(mover, "held", None) is not None else None
-
-    def _wait_for_moves(self):
-        """Hold one of QIDI's slot motions until every move of this module
-        and vo_box_spool_roll has run and its motor is handed back, or after
-        QIDI_WAIT_LIMIT take the motors back at once."""
-        if not self.active and self._roll_mover() is None:
-            return
-        # No further eject piece is queued while QIDI's motion waits.
-        for eject in self.ejects.values():
-            eject["more"] = False
-        now = self.reactor.monotonic()
-        deadline = now + QIDI_WAIT_LIMIT
-        logging.info("vo_box_spare_slots: QIDI's Box code waits for %s",
-                     ", ".join(slot_label(n) for n in sorted(self.active))
-                     or "a spool roll")
-        while True:
-            self._release_done(now, busy=False)
-            roll = self._roll_mover()
-            if roll is not None:
-                roll.release(now)
-                roll = self._roll_mover()
-            if not self.active and roll is None:
-                return
-            if now >= deadline:
-                logging.warning("vo_box_spare_slots: %s still moving after "
-                                "%.0f s; taking the motors back for QIDI's "
-                                "Box code", ", ".join(
-                                    slot_label(n) for n in sorted(
-                                        self.active)) or "a spool roll",
-                                QIDI_WAIT_LIMIT)
-                # QIDI's move must land on the motor's own queue.
-                self._release_done(now, busy=False, force=True)
-                if roll is not None:
-                    roll.release(now, force=True)
-                return
-            now = self.reactor.pause(now + QIDI_WAIT_STEP)
+    def grabbing(self):
+        """Whether a grab is waiting or running."""
+        return bool(self.grabs) or "grab" in self.active.values()
 
     def _eject_clear(self, slot, obj, state):
         """Record an ejected slot's inlet clearing; True when it's recorded
@@ -502,68 +366,46 @@ class BoxSpareSlots:
         return bool(getattr(self.extras, "b_endstop_state", 0))
 
     def _held_slots(self):
-        """Slots whose filament QIDI's Box code holds: slot_sync,
-        last_load_slot, the hub's, and the one auto-feed is bound to."""
+        """Slots whose filament is loaded or at the hub: slot_sync,
+        last_load_slot, the hub's, and the one the Box feeds."""
         variables = self._variables()
         held = set()
         for name in ("slot_sync", "last_load_slot"):
             held.add(_slot_number(variables.get(name)))
         if not self._hub_clear():
             held.add(_slot_number(variables.get("vo_box_hub_slot")))
-        autofeed = self.printer.lookup_object("box_autofeed", None)
-        held.add(_slot_number(getattr(autofeed, "bind_stepper", None)))
+        held.add(self._fed_slot())
         held.discard(None)
         return held
 
+    def _fed_slot(self):
+        """The slot vo_box_motion's feed is armed on, or None."""
+        armed = self.printer.lookup_object("vo_box_motion").feed.armed
+        return None if armed is None else armed[1]
+
     def _motor_free(self, slot):
         """Whether nothing else drives the slot's motor: not the extruder,
-        and not another Valve Oil module's motion queue."""
-        stepper = self.slots[slot].stepper
-        trapq, sk = stepper.get_trapq(), stepper.get_stepper_kinematics()
-        foreign_tq, foreign_sk = set(), set()
+        and no Valve Oil move holding its turn in the slot-move queue."""
         extruder = self.printer.lookup_object("extruder", None)
-        if hasattr(extruder, "get_trapq"):
-            foreign_tq.add(extruder.get_trapq())
-        for name in ("vo_box_spool_roll", "vo_box_slot_jog"):
-            other = self.printer.lookup_object(name, None)
-            if other is not None:
-                foreign_tq.add(getattr(other, "trapq", None))
-                foreign_sk.add(getattr(other, "sk", None))
-        for mover in self.movers.values():
-            foreign_tq.add(mover.trapq)
-            foreign_sk.add(mover.sk)
-        # A motor on no queue, as QIDI leaves one between its own moves, is
-        # free; take() and release() hand it back that way.
-        foreign_tq.discard(None)
-        foreign_sk.discard(None)
-        return trapq not in foreign_tq and sk not in foreign_sk
+        if hasattr(extruder, "get_trapq") and \
+                self.slots[slot].stepper.get_trapq() == extruder.get_trapq():
+            return False
+        return slot not in self.motion.queue.slots()
 
-    def _blocked(self, eventtime):
-        """Why no slot move may start now, or None."""
-        if box_busy(self.printer, eventtime):
-            return "the Box is busy"
-        # box_extras publishes it on earlier firmware, the controller's
-        # operation on the Q2's.
-        operation = status(self.printer, "multi_color_controller",
-                           eventtime).get("operation")
-        if status(self.printer, "box_extras", eventtime).get(
-                "box_button_state") or (hasattr(operation, "get") and
-                                        operation.get("box_button_state")):
-            return "the Box's button is in use"
-        if self.qidi_motion or self.hub_running is not None:
-            return "a slot is moving to the hub"
-        return None
+    def _blocked(self, eventtime, grab=False):
+        """Whether no slot move, or with GRAB no grab, may start now. A grab
+        runs while a print is paused, as QIDI's did, unless a Box flow or tool
+        change runs."""
+        return box_busy(self.printer, eventtime, paused_print=not grab)
 
     def holds(self, slot):
         """Whether this module is moving SLOT or about to."""
         return slot in self.active or slot in self.grabs \
-            or slot in self.ejects or slot == self.hub_running
+            or slot in self.ejects
 
     def motors_busy(self):
-        """Whether a slot motor is moving for this module, or one of QIDI's
-        slot motions waits for or runs after one."""
-        return bool(self.active) or self.hub_running is not None \
-            or bool(self.qidi_motion)
+        """Whether a slot motor is moving for this module."""
+        return bool(self.active)
 
     # ---------------------------------------------------------- print slots
     def _tool_slot(self, tool, variables):
@@ -637,7 +479,6 @@ class BoxSpareSlots:
 
     def _print_slots_key(self):
         variables = self._variables()
-        autofeed = self.printer.lookup_object("box_autofeed", None)
         names = [name for name in variables if name.startswith((
             "value_t", "filament_slot", "color_slot", "vendor_slot"))]
         runout = self.printer.lookup_object("vo_box_runout_continue", None)
@@ -653,7 +494,7 @@ class BoxSpareSlots:
                     "vo_box_runout",
                     "box_count", "vo_box_backups")),
                 tuple(self._inlet(slot) for slot in sorted(self.slots)),
-                self._hub_clear(), getattr(autofeed, "bind_stepper", None))
+                self._hub_clear(), self._fed_slot())
 
     def _update_print(self, eventtime):
         state = self._state(eventtime)
@@ -712,69 +553,37 @@ class BoxSpareSlots:
     def _tick(self, eventtime):
         if self.printer.is_shutdown():
             return self.reactor.NEVER
-        if self.ticking:
-            # Klipper may run this timer again while a hub run below waits in
-            # run_script. The run under way finishes first.
-            return eventtime + ACTIVE_TIME
-        self.ticking = True
         try:
-            return self._tick_once(eventtime)
-        finally:
-            self.ticking = False
-
-    def _tick_once(self, eventtime):
-        hub = None
-        try:
-            if self.active:
-                # box_busy() reads QIDI's whole Box status, which only the
-                # motors this module holds need.
-                self._release_done(eventtime,
-                                   box_busy(self.printer, eventtime))
+            self._release_done(eventtime)
             self._update_print(eventtime)
             self._run_ejects(eventtime)
             self._start_moves(eventtime)
-            hub = self._next_hub_run(eventtime)
         except Exception:
             logging.exception("vo_box_spare_slots: slot moves failed")
-            self.grabs, self.hub_runs = [], []
-        if hub is not None:
-            # Holds Klipper's G-code queue for the run, as QIDI's RELOAD_ALL
-            # does between prints.
-            try:
-                self.gcode.run_script("_VO_BOX_SPARE_SLOT_HUB SLOT=%d"
-                                      % (hub,))
-            except Exception:
-                logging.exception("vo_box_spare_slots: hub run of %s failed",
-                                  slot_label(hub))
-                self.hub_runs = []
-        busy = self.active or self.grabs or self.ejects or self.hub_runs \
+            self.grabs = []
+        busy = self.active or self.grabs or self.ejects \
             or self.reader is not None
         return eventtime + (ACTIVE_TIME if busy else IDLE_TIME)
 
-    def _release_done(self, eventtime, busy, force=False):
-        """Hand back the motors whose moves have run, or with FORCE every
-        motor now."""
+    def _release_done(self, eventtime):
+        """Hand back the motors whose moves have run."""
         for slot in sorted(self.active):
             mover = self.movers[slot]
             entry = self.active[slot]
-            if not force and entry == "eject" and self.ejects.get(
-                    slot, {}).get("more"):
+            if entry == "eject" and self.ejects.get(slot, {}).get("more"):
                 continue
-            if not mover.release(eventtime, busy, switch_off=True,
-                                 force=force):
+            if not mover.release(eventtime, switch_off=True):
                 continue
             del self.active[slot]
             if entry == "grab":
                 logging.info("vo_box_spare_slots: %s grabbed",
                              slot_label(slot))
-                read = _text(self._variables().get("auto_read_rfid")) == "1"
-                idle = slot in self.idle_inserts
-                self.idle_inserts.discard(slot)
-                if idle and read and self._hub_clear() \
-                        and slot not in self.hub_runs:
-                    self.hub_runs = sorted(self.hub_runs + [slot])
+                inserts = getattr(self.printer.lookup_object(
+                    "vo_box_motion", None), "inserts", None)
+                if inserts is not None:
+                    inserts.grabbed(slot)
             else:
-                self._eject_released(slot, force)
+                self._eject_released(slot)
 
     def _start_moves(self, eventtime):
         """Start the queued grabs and ejects that may start: between prints
@@ -787,57 +596,50 @@ class BoxSpareSlots:
                              slot_label(slot), reason)
         self.order = [slot for slot in self.order
                       if slot in self.grabs or slot in self.ejects]
-        if not self.order or self._blocked(eventtime):
+        if not self.order or self._blocked(eventtime, grab=True):
             return
-        printing = self._state(eventtime) == "printing"
-        if printing and self._roll_mover() is not None:
-            return
+        ejects = not self._blocked(eventtime)
+        # While printing each move takes its turn alone, so none starts
+        # while another, a spool roll included, holds one.
+        together = self._state(eventtime) != "printing"
         for slot in list(self.order):
             if slot in self.active:
                 continue
-            if printing and self.active:
+            if not together and self.active:
                 return
             if slot in self.ejects:
-                self._start_eject(slot, self.ejects[slot], eventtime)
+                if ejects:
+                    self._start_eject(slot, self.ejects[slot], eventtime,
+                                      together)
             elif self._motor_free(slot):
-                self._start_grab(slot, eventtime)
+                self._start_grab(slot, eventtime, together)
 
     # ----------------------------------------------------------------- grabs
-    def _queue_grab(self, slot):
-        if slot not in self.slots or self.holds(slot):
-            return
-        self.grabs.append(slot)
-        self.order.append(slot)
-        if self._state(self.reactor.monotonic()) not in PRINT_STATES:
-            self.idle_inserts.add(slot)
-        logging.info("vo_box_spare_slots: %s queued to grab",
-                     slot_label(slot))
-        self._wake()
-
     def _drop_grab(self, slot):
         if slot in self.grabs:
             self.grabs.remove(slot)
-        self.idle_inserts.discard(slot)
 
     def _grab_refusal(self, slot):
         if not self._inlet(slot):
             return "its inlet is clear"
         if slot in self._held_slots():
-            return "QIDI's Box code holds its filament"
+            return "its filament is loaded or at the hub"
         state = self._variables().get("slot%d" % slot)
         if state in (PARKED, LOADED, LOAD_FAILED):
             return "its filament is past the slot"
         return None
 
-    def _start_grab(self, slot, eventtime):
-        self.grabs.remove(slot)
+    def _start_grab(self, slot, eventtime, together):
         obj = self.slots[slot]
         mover = self._mover(slot)
         start = max(mover.earliest_start(obj, eventtime),
                     self.last_start + STAGGER)
+        begin = mover.take(slot, obj, start, together)
+        if begin is None:
+            return
+        self.grabs.remove(slot)
         self.last_start = start
-        mover.append(mover.take(slot, obj, start), GRAB_DISTANCE,
-                     GRAB_SPEED, GRAB_ACCEL)
+        mover.queue_move(begin, GRAB_DISTANCE, GRAB_SPEED, GRAB_ACCEL)
         self.active[slot] = "grab"
         if self._variables().get("slot%d" % slot) != AT_INLET:
             self._save("slot%d" % slot, AT_INLET)
@@ -845,113 +647,8 @@ class BoxSpareSlots:
 
     def _mover(self, slot):
         if slot not in self.movers:
-            self.movers[slot] = SlotMover(self.printer, self.motion_queuing)
+            self.movers[slot] = SlotMover(self.motion)
         return self.movers[slot]
-
-    # -------------------------------------------------------------- hub runs
-    def _hub_refusal(self, slot, eventtime):
-        if self._state(eventtime) in PRINT_STATES:
-            return "a print is running"
-        if box_busy(self.printer, eventtime):
-            return "the Box is busy"
-        if not self._hub_clear():
-            return "filament is at the hub"
-        if not self._inlet(slot):
-            return "its inlet is clear"
-        if self._variables().get("slot%d" % slot) not in (AT_INLET,
-                                                          SLOT_FAILED):
-            return "its saved state changed"
-        return None
-
-    def _next_hub_run(self, eventtime):
-        if not self.hub_runs or self.grabs or self.active \
-                or self._blocked(eventtime):
-            return None
-        reason = self._hub_refusal(self.hub_runs[0], eventtime)
-        if reason is not None:
-            logging.info("vo_box_spare_slots: %s not run to the hub: %s",
-                         ", ".join(slot_label(n) for n in self.hub_runs),
-                         reason)
-            self.hub_runs = []
-            return None
-        return self.hub_runs[0]
-
-    def cmd_HUB(self, gcmd):
-        try:
-            slot = int(gcmd.get("SLOT", "-1"))
-        except ValueError:
-            return
-        # Only a run still waiting, once: the timer may have sent it twice.
-        if slot not in self.hub_runs:
-            return
-        self.hub_runs.remove(slot)
-        if slot not in self.slots or self.active or self.hub_running \
-                is not None:
-            return
-        eventtime = self.reactor.monotonic()
-        reason = self._hub_refusal(slot, eventtime)
-        if reason is not None:
-            logging.info("vo_box_spare_slots: %s not run to the hub: %s",
-                         slot_label(slot), reason)
-            return
-        obj = self.slots[slot]
-        self.hub_running = slot
-        failed = False
-        self.extras.can_load_slot = False
-        try:
-            if _text(self._variables().get("auto_read_rfid")) == "1":
-                reader = self.printer.lookup_object(
-                    "box_rfid card_reader_%d" % (slot // 2 + 1), None)
-                if reader is not None:
-                    reader.start_rfid_read(obj)
-            logging.info("vo_box_spare_slots: running %s to the hub",
-                         slot_label(slot))
-            obj.slot_load()
-        except Exception:
-            logging.exception("vo_box_spare_slots: %s's run to the hub "
-                              "failed", slot_label(slot))
-            failed = True
-        finally:
-            self.extras.can_load_slot = True
-            self.hub_running = None
-        if failed or self._variables().get("slot%d" % slot) != PARKED:
-            if self.hub_runs:
-                logging.info("vo_box_spare_slots: %s not run to the hub "
-                             "after %s's run failed", ", ".join(
-                                 slot_label(n) for n in self.hub_runs),
-                             slot_label(slot))
-            self.hub_runs = []
-
-    def cmd_RELOAD_ALL(self, gcmd):
-        if self.qidi_reload_all is not None and self._state(
-                self.reactor.monotonic()) == "paused":
-            # As on stock while paused, M400 and all.
-            first = gcmd.get("FIRST", None)
-            if first is not None and first.strip().isdigit():
-                self._drop_grab(int(first))
-            self.qidi_reload_all(gcmd)
-            return
-        # QIDI's inlet callback reaches this through run_script() in a
-        # reactor callback, where an error would stop Klipper, so it never
-        # raises.
-        try:
-            first = gcmd.get("FIRST", None)
-            if first is not None:
-                slot = int(first) if first.strip().isdigit() else None
-                if slot in self.slots and self._inlet(slot):
-                    self._queue_grab(slot)
-                return
-            eventtime = self.reactor.monotonic()
-            if self._state(eventtime) == "printing":
-                return
-            variables = self._variables()
-            for slot in sorted(self.slots):
-                if variables.get("slot%d" % slot) in (AT_INLET, SLOT_FAILED) \
-                        and self._inlet(slot) and not self.holds(slot):
-                    self.hub_runs.append(slot)
-            self._wake()
-        except Exception:
-            logging.exception("vo_box_spare_slots: RELOAD_ALL failed")
 
     # ---------------------------------------------------------------- ejects
     def cmd_VO_BOX_SLOT_EJECT(self, gcmd):
@@ -1007,9 +704,7 @@ class BoxSpareSlots:
                                               None) == CLEAR:
                 eject["clear"] = True
             if eject["clear"]:
-                # While QIDI's slot motion waits, the free move runs once it's
-                # done (_start_eject).
-                if not eject["free"] and not self.qidi_motion:
+                if not eject["free"]:
                     eject["free"] = True
                     self._eject_piece(slot, mover, eventtime, EJECT_FREE)
             elif eject["moved"] < EJECT_LIMIT \
@@ -1021,12 +716,12 @@ class BoxSpareSlots:
     def _eject_piece(self, slot, mover, eventtime, distance):
         start = max(mover.held["end"],
                     mover.earliest_start(self.slots[slot], eventtime))
-        mover.append(start, -distance, EJECT_SPEED, EJECT_ACCEL)
+        mover.queue_move(start, -distance, EJECT_SPEED, EJECT_ACCEL)
         self.ejects[slot]["more"] = True
 
-    def _start_eject(self, slot, eject, eventtime):
+    def _start_eject(self, slot, eject, eventtime, together=False):
         """Take the slot's motor for its eject's first piece, or to carry on
-        after a pause or QIDI's Box code."""
+        after a pause or a Box flow."""
         obj = self.slots[slot]
         if not eject["clear"] and not self._inlet(slot):
             # Cleared while it waited, by hand or before an interruption.
@@ -1040,31 +735,33 @@ class BoxSpareSlots:
             return
         if slot in self._held_slots():
             del self.ejects[slot]
-            logging.info("vo_box_spare_slots: %s eject dropped: QIDI's Box "
-                         "code took its filament", slot_label(slot))
+            logging.info("vo_box_spare_slots: %s eject dropped: its filament "
+                         "was loaded", slot_label(slot))
             return
+        mover = self._mover(slot)
+        start = max(mover.earliest_start(obj, eventtime),
+                    self.last_start + STAGGER)
+        begin = mover.take(slot, obj, start, together)
+        if begin is None:
+            return
+        start = self.last_start = begin
         obj.slot_not_unload = False
         if not eject["clear"]:
             self._save("slot%d" % slot, AT_INLET)
-        mover = self._mover(slot)
-        start = mover.take(slot, obj, max(mover.earliest_start(obj,
-                                                               eventtime),
-                                          self.last_start + STAGGER))
-        self.last_start = start
         if eject["clear"]:
             eject["free"] = True
-            mover.append(start, -EJECT_FREE, EJECT_SPEED, EJECT_ACCEL)
+            mover.queue_move(start, -EJECT_FREE, EJECT_SPEED, EJECT_ACCEL)
         else:
             length = min(EJECT_PIECE, EJECT_LIMIT - eject["moved"])
-            mover.append(start, -length, EJECT_SPEED, EJECT_ACCEL)
+            mover.queue_move(start, -length, EJECT_SPEED, EJECT_ACCEL)
             eject["moved"] += length
         eject["more"] = True
         self.active[slot] = "eject"
         logging.info("vo_box_spare_slots: ejecting %s", slot_label(slot))
 
-    def _eject_released(self, slot, force=False):
-        """The eject's motor is handed back, its queued moves run, or with
-        FORCE dropped: finish it, or leave it to carry on."""
+    def _eject_released(self, slot):
+        """The eject's motor is handed back, its queued moves run: finish it,
+        or leave it to carry on."""
         eject = self.ejects.get(slot)
         obj = self.slots[slot]
         obj.slot_not_unload = True
@@ -1073,13 +770,10 @@ class BoxSpareSlots:
         if not eject["clear"] and getattr(obj, "r_endstop_state",
                                           None) == CLEAR:
             eject["clear"] = True
-        if force:
-            # The moves dropped may include the free move.
-            eject["free"] = False
-        elif eject["clear"] and eject["free"]:
+        if eject["clear"] and eject["free"]:
             self._finish_eject(slot, eject)
             return
-        elif not eject["clear"] and eject["moved"] >= EJECT_LIMIT:
+        if not eject["clear"] and eject["moved"] >= EJECT_LIMIT:
             # Every piece up to the limit has run with the inlet still
             # reading filament.
             eject["failed"] = True
@@ -1107,10 +801,7 @@ class BoxSpareSlots:
 
     def get_status(self, eventtime):
         moving = set(self.active)
-        if self.hub_running is not None:
-            moving.add(self.hub_running)
-        queued = (set(self.grabs) | set(self.hub_runs) | set(self.ejects)) \
-            - moving
+        queued = (set(self.grabs) | set(self.ejects)) - moving
         return {"print_slots": self.print_slots,
                 "print_tools": None if self.file_tools is None
                 else sorted(self.file_tools),

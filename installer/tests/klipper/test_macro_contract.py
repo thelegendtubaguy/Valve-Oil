@@ -11,7 +11,7 @@ import unittest
 
 from installer.tests.helpers import REPO_ROOT
 from installer.tests.klipper.test_macro_call_graph import MACRO_ALIAS_RE, stock_and_installed_files
-from installer.tests.printer_geometry import REAR_LIMITS, TRAVEL
+from installer.tests.printer_geometry import CUTTER_CORNERS, REAR_LIMITS, TRAVEL
 from scripts.build_installer_bundle import validate_printer_macro_trees
 from scripts.check_slicer_macros import iter_commands as iter_slicer_commands
 from scripts.check_slicer_macros import iter_slicer_files
@@ -77,8 +77,7 @@ def _moves(text):
 
 
 # The front-left corner QIDI's Q2 slicer profile keeps clear for the cutter; the stock config does not say it.
-Q2_CUTTER_CORNER_X = 11
-Q2_CUTTER_CORNER_Y = 16
+Q2_CUTTER_CORNER_X, Q2_CUTTER_CORNER_Y = CUTTER_CORNERS["q2"]
 
 
 class MacroContractTests(unittest.TestCase):
@@ -272,6 +271,14 @@ class MacroContractTests(unittest.TestCase):
         self.assertIn("SET_STEPPER_ENABLE STEPPER='box_stepper '{slot_sync} enable=0", stock[feeder:])
         compat = PRINTER_MACRO_ROOT / "q2/stock_compat.cfg"
         mine = _commands(self._section_gcode(compat, "gcode_macro PAUSE"))
+        # With no print in progress it does nothing, as on the other printers; the rest is QIDI's own condition.
+        refused = mine.index('{action_respond_info("Print not in progress")}')
+        paused = "{% if printer['pause_resume'].is_paused|int == 0 %}"
+        self.assertEqual(mine[refused + 1], paused.replace("if", "elif", 1))
+        self.assertEqual(mine[refused - 2:refused], [
+            '{% if not printer.pause_resume.is_paused and printer.idle_timeout.state|string != "Printing" and',
+            "not (printer.virtual_sdcard|default({})).is_active|default(False) %}"])
+        mine[refused - 2:refused + 2] = [paused]
         # The chamber target is saved only where a chamber heater exists.
         chamber = mine.index('{% if printer["heater_generic chamber"] is defined %}')
         self.assertTrue(mine[chamber + 1].startswith("SET_GCODE_VARIABLE MACRO=RESUME_PRINT VARIABLE=echambertemp "))
@@ -286,7 +293,11 @@ class MacroContractTests(unittest.TestCase):
         for index in guarded:
             mine[index] = mine[index].replace(guard, " %}")
         self.assertEqual(mine.pop(guarded[1] - 1), "G90")
-        self.assertEqual(mine, stock[:feeder] + stock[-1:])
+        # QIDI's buffer monitoring isn't turned off, since Valve Oil's Box feed stops on every pause.
+        monitoring = stock.index("BUFFER_MONITORING ENABLE=0")
+        self.assertEqual(stock[monitoring - 1].split()[:2], ["{%", "if"])
+        self.assertEqual(stock[monitoring + 1], "{% endif %}")
+        self.assertEqual(mine, stock[:monitoring - 1] + stock[monitoring + 2:feeder] + stock[-1:])
         # QIDI's Q2C PAUSE is the Q2's without saving the chamber target, as Valve Oil's is on a printer without one.
         q2c = _commands(self._section_gcode(Q2C_STOCK / "config/klipper-macros-qd/gcode_macro.cfg", "gcode_macro PAUSE"))
         self.assertEqual(q2c, [line for line in stock if line != saves_chamber])

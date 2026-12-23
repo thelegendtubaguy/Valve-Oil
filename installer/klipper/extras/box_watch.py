@@ -1,6 +1,6 @@
 # QIDI Box fault watcher for Valve Oil.
 #
-# QIDI's Box code changes a slot motor's state behind Klipper's back, and
+# A Box's feed changes a slot motor's state behind Klipper's back, and
 # nothing noticed until a print failed. This module watches for the faults
 # known to come of it and writes one `vo_box_watch:` line to klippy.log the
 # moment one happens, with the numbers needed to judge it. Valve Oil UI's
@@ -11,7 +11,7 @@
 #
 # What it watches, on each USB Box MCU:
 #
-# - The slot step clocks. QIDI's auto-feed steps the bound slot on the Box
+# - The slot step clocks. The Box's feed steps the bound slot on the Box
 #   itself: when a feed starts, the Box saves the slot's step clock and sends
 #   `last_step_clk`, and when it ends it puts the clock back and sends
 #   `STEP-set_last_step`. No host module handles either reply. Unless Klipper
@@ -23,27 +23,21 @@
 #   and a Klipper start), the Box's next clock for it should be 0, or the
 #   clock of Klipper's last step when Klipper has moved the slot since: a
 #   feed running across the reset puts back a clock from before it.
-# - Auto-feed re-armed during a feed. QIDI's `mcb_config_stepper`, sent by
-#   print start, MCB_AUTO_START, and MCB_CONFIG, drops a running feed without
+# - The feed armed again during a feed. On QIDI's Box firmware
+#   `mcb_config_stepper`, which arming sends, drops a running feed without
 #   putting the slot's clock back. The Box answers it with an
 #   `MCB_CONFIG_STEPPER` reply, which no host module handles; one that comes
 #   while a feed runs (from the `MCB_STATE` 2 that starts it to the
 #   `STEP-set_last_step` that ends it) is logged with the slot.
-# - The Box feeding a slot while Valve Oil moves it: a feed of that slot
-#   during Valve Oil's slot moves (vo_box_slot_jog: jogs, spool rolls, RFID
-#   reads, and stranded-filament retracts) or during a Box load or unload
-#   move run with Valve Oil's feed motion.
+# - The Box feeding a slot while Valve Oil moves it, in a load, an unload, a
+#   jog, or any other move of vo_box_motion that has the slot's motor.
 # - The Box feeding a slot Klipper still has moves queued for. A feed's steps
 #   go into the same step queue as Klipper's, and the feed starts without
 #   looking at it: it saves a clock from inside Klipper's moves, and its
 #   direction applies to Klipper's moves queued during it. The line gives how
 #   many seconds of Klipper's moves were still queued.
-# - The Box feeding a slot after QIDI's code aborted auto-feed (an unload
-#   does, before its pull-back): an abort that lands in the 10 ms after a
-#   feed's steps end is ignored and auto-feed stays armed.
-# - Auto-feed aborted during a feed while Klipper still has moves queued for
-#   the slot: the Box's abort empties the slot's whole step queue, Klipper's
-#   moves with the feed's.
+# - The Box feeding a slot after Valve Oil stopped its feed
+#   (vo_box_motion_feed), as every move of the slot does first.
 # - A slot's step clock reset during a Box feed. Every slot shares the Box's
 #   hub and toolhead endstops, so every Box home resets every slot's clock,
 #   and a feed running on another slot then puts back a clock from before
@@ -78,9 +72,6 @@ BOX_CLOCK_FREQ = 84000000.
 STEP_CHECK = 5.
 PRINT_CHECK = 5.
 PRINTING = ("printing", "paused")
-# Box moves run with Valve Oil's feed motion (vo_box_feed_motion).
-FEED_MOTION = (("do_home_three_steps", "Box load move"),
-               ("do_home_double_steps", "Box unload move"))
 # Clock differences under this many ticks are rounding in the Box's
 # arithmetic, not a changed clock.
 CLOCK_SLACK = 2
@@ -91,8 +82,7 @@ QUEUED_SLACK = 0.050
 # a reset and its position query each leave one with none.
 HISTORY_LOOKBACK = 4
 # How long after the Box switches a slot motor off Klipper may still have it
-# on before that counts: QIDI's own flows switch it off in Klipper too, a
-# second ahead.
+# on before that counts.
 MOTOR_OFF_GRACE = 2.
 
 
@@ -124,8 +114,6 @@ class _Slot:
         self.logged = None
         # Klipper reset the slot's clock since the Box last reported it.
         self.reset = False
-        # The Valve Oil move running on this slot, if any.
-        self.moving = None
         # Klipper's tracking of the slot's enable pin, when Klipper last
         # switched it on, and when the Box last switched it off.
         self.enable = None
@@ -186,9 +174,9 @@ class _Box:
         self.feeding = False
         # The slot the Box last saved a clock for: the one auto-feed drives.
         self.active = None
-        # When QIDI's code last aborted auto-feed on this Box, if it hasn't
-        # armed it since.
-        self.aborted = None
+        # When Valve Oil stopped this Box's feed before a feed that was
+        # logged, so each stop is logged once.
+        self.logged_stop = None
         self.unhandled = {}
         # Feeds the Box started since Klipper started.
         self.feeds = 0
@@ -238,14 +226,11 @@ class BoxWatch:
             box.slots[stepper.get_oid()] = slot
             self._watch_enable(slot)
             self._watch_resets(box, slot, box_stepper)
-            self._watch_feed_motion(slot, box_stepper)
         if not self.boxes:
             logging.info("vo_box_watch: inactive: no QIDI Box slots found")
             return
         for box in self.boxes.values():
             self._watch_replies(box)
-        self._watch_slot_jog()
-        self._watch_autofeed()
         self._step_timer = self.reactor.register_timer(
             self._check_steps, self.reactor.monotonic() + STEP_CHECK)
         self.reactor.register_timer(
@@ -343,70 +328,19 @@ class BoxWatch:
                 return result
             stepper.note_homing_end = note_homing_end
 
-    def _watch_feed_motion(self, slot, box_stepper):
-        for method, move in FEED_MOTION:
-            original = getattr(box_stepper, method, None)
-            if callable(original):
-                setattr(box_stepper, method,
-                        self._during(slot, move, original))
+    def _moving(self, slot):
+        """Whether one of vo_box_motion's moves has SLOT's motor now."""
+        motion = getattr(self.printer.lookup_object("vo_box_motion", None),
+                         "motion", None)
+        trapq = getattr(slot.stepper, "get_trapq", lambda: None)()
+        return trapq is not None and trapq == getattr(motion, "trapq", None)
 
-    def _watch_slot_jog(self):
-        jog = self.printer.lookup_object("vo_box_slot_jog", None)
-        original = getattr(jog, "_move", None)
-        if not callable(original):
-            return
-
-        def move(stepper, *args, **kwargs):
-            slot = self._slot_of(stepper)
-            if slot is None:
-                return original(stepper, *args, **kwargs)
-            return self._during(slot, "slot move", original)(
-                stepper, *args, **kwargs)
-        jog._move = move
-
-    def _watch_autofeed(self):
-        """QIDI's box_autofeed aborts auto-feed on the Box of its bound slot
-        (`bind_stepper`) and arms it with auto_start."""
-        autofeed = self.printer.lookup_object("box_autofeed", None)
-        abort = getattr(autofeed, "auto_abort", None)
-        start = getattr(autofeed, "auto_start", None)
-        if not callable(abort) or not callable(start):
-            return
-
-        def auto_abort(*args, **kwargs):
-            try:
-                self._aborting(getattr(autofeed, "bind_stepper", None))
-            except Exception:
-                logging.exception("vo_box_watch: reading an auto-feed abort "
-                                  "failed")
-            return abort(*args, **kwargs)
-
-        def auto_start(*args, **kwargs):
-            for box in self.boxes.values():
-                box.aborted = None
-            return start(*args, **kwargs)
-        try:
-            autofeed.auto_abort = auto_abort
-            autofeed.auto_start = auto_start
-        except Exception:
-            logging.info("vo_box_watch: QIDI's auto-feed calls can't be "
-                         "watched")
-
-    def _aborting(self, bound):
-        now = self.reactor.monotonic()
-        for box in self.boxes.values():
-            slot = next((s for s in box.slots.values() if s.name == bound),
-                        None)
-            if slot is None:
-                continue
-            box.aborted = now
-            queued = self._queued(box, slot, now)
-            if box.feeding and queued is not None:
-                logging.info(
-                    "vo_box_watch: auto-feed aborted while Klipper moves the "
-                    "slot: slot %s (Box %s): the abort empties the slot's "
-                    "step queue, dropping %.3f s of Klipper's moves with the "
-                    "feed", slot.label, box.number, queued)
+    def _stopped(self, box):
+        """When Valve Oil last stopped BOX's feed, or None while it's armed."""
+        feed = getattr(self.printer.lookup_object("vo_box_motion", None),
+                       "feed", None)
+        device = getattr(feed, "devices", {}).get(box.mcu)
+        return getattr(device, "stopped", None)
 
     def _queued(self, box, slot, eventtime):
         """Seconds of steps Klipper has queued for SLOT past EVENTTIME, or
@@ -422,24 +356,6 @@ class BoxWatch:
             return None
         queued = (newest - clock) / box.freq
         return queued if queued > QUEUED_SLACK else None
-
-    def _slot_of(self, stepper):
-        try:
-            box = self.boxes.get(stepper.get_mcu().get_name())
-            return None if box is None else box.slots.get(stepper.get_oid())
-        except Exception:
-            return None
-
-    def _during(self, slot, move, original):
-        def run(*args, **kwargs):
-            if slot.moving is not None:
-                return original(*args, **kwargs)
-            slot.moving = move
-            try:
-                return original(*args, **kwargs)
-            finally:
-                slot.moving = None
-        return run
 
     # ------------------------------------------------------------- the Box
     def _state(self, box, state, received=None):
@@ -463,16 +379,16 @@ class BoxWatch:
                 "clock from inside them, and Klipper's moves queued during "
                 "the feed run in the feed's direction", slot.label,
                 box.number, queued)
-        # A feed whose reply was already on its way when the abort was sent
+        # A feed whose reply was already on its way when the stop was sent
         # started before it.
-        if box.aborted is not None and received is not None \
-                and received - box.aborted > QUEUED_SLACK:
-            box.aborted = None
+        stopped = self._stopped(box)
+        if stopped not in (None, box.logged_stop) and received is not None \
+                and received - stopped > QUEUED_SLACK:
+            box.logged_stop = stopped
             logging.info(
                 "vo_box_watch: Box feed after auto-feed was aborted: slot %s "
-                "(Box %s): QIDI's code aborted auto-feed and the Box started "
-                "another feed; an abort in the 10 ms after a feed's steps end "
-                "leaves auto-feed armed", slot.label, box.number)
+                "(Box %s): Valve Oil stopped the Box's feed and the Box "
+                "started another", slot.label, box.number)
 
     def _reply(self, box, params):
         name = params.get("#name")
@@ -499,7 +415,6 @@ class BoxWatch:
                     feeding.label if feeding else "unknown", box.number,
                     target.label if target else "unknown")
             box.feeding = False
-            box.aborted = None
 
     def _motor_off(self, slot):
         if slot is not None and slot.enable is not None:
@@ -527,11 +442,11 @@ class BoxWatch:
 
     def _feed_during_move(self, box, what):
         slot = box.slots.get(box.active)
-        if slot is None or slot.moving is None:
+        if slot is None or not self._moving(slot):
             return
-        logging.info("vo_box_watch: Box feed during Valve Oil's %s: slot %s "
-                     "(Box %s): the Box %s while Valve Oil was moving the "
-                     "slot", slot.moving, slot.label, box.number, what)
+        logging.info("vo_box_watch: Box feed during Valve Oil's slot move: "
+                     "slot %s (Box %s): the Box %s while Valve Oil was moving "
+                     "the slot", slot.label, box.number, what)
 
     def _clock(self, box, slot, clock, how, received=None):
         if slot is None or not isinstance(clock, int):
@@ -558,7 +473,7 @@ class BoxWatch:
         logging.info(
             "vo_box_watch: step clock: slot %s (Box %s) is %.3f s %s Klipper's"
             ": the Box %s clock %d where Klipper's is %d; Valve Oil resets it "
-            "before the slot's next unload", slot.label, box.number,
+            "before its next move of the slot", slot.label, box.number,
             abs(offset) / box.freq, "behind" if offset < 0 else "ahead of",
             how, clock, slot.expected)
 

@@ -7,7 +7,7 @@ describe('klipperHealthChartValues', () => {
   })
 
   it('lays the changed fields over the stored state', () => {
-    const stored = { timers: 63, removed_timers: 0, main_thread_load: 0.1, timer_delay: 0 }
+    const stored = { timers: 63, main_thread_load: 0.1, timer_delay: 0 }
     expect(klipperHealthChartValues(stored, { main_thread_load: 0.4234 })).toEqual({ timers: 63, main_thread: 42.34 })
   })
 

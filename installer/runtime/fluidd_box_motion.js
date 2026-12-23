@@ -2,24 +2,25 @@
 // Fluidd v1.30.5 (/home/qidi/fluidd/assets/index-DlFvHGAh.js). fluidd_box_filaments.py inserts this file
 // verbatim into the bundle's module scope, so it may use that bundle's minified Vuetify components:
 // F VDivider, xe VCardText, Oe VBtn, ce VTextField, Y VRow, k VCol. Do not declare local names
-// that shadow them. The section reads printer.vo_box_feed_motion and edits only through VO_BOX_MOTION.
+// that shadow them. The section reads printer.vo_box_motion and edits only through VO_BOX_MOTION.
 const VoBoxMotion = (() => {
-  const FIELDS = [
-    ["fast_length", "Fast length", v => v.fast_length],
-    ["fast_speed_1", "Fast speed 1", v => v.fast_speed_1],
-    ["fast_speed_2", "Fast speed 2", v => v.fast_speed_2],
-    ["approach_speed", "Approach speed", v => v.approach_speed],
-    ["load_accel", "Load accel", v => v.load_accel],
-    ["unload_speed_1", "Unload speed 1", v => v.unload_speed_1],
-    ["unload_speed_2", "Unload speed 2", v => v.unload_speed_2],
-    ["unload_accel", "Unload accel", v => v.unload_accel],
-    ["unload_extruder_length", "Extruder retract", v => v.unload_extruder_length]
-  ];
-  // Settings that apply to every slot and have no per-slot override, when status doesn't list them.
-  const GLOBAL_ONLY = ["unload_extruder_length"];
-  // Only the settings this printer's Box code publishes limits for; the Plus 5's take no per-slot overrides.
-  const fieldsFor = (scope, motion) => FIELDS.filter(([key]) =>
-    motion.limits[key] && (scope === "global" || !(motion.global_only || GLOBAL_ONLY).includes(key)));
+  // The settings' names; any other setting the module publishes shows its own name.
+  const LABELS = {
+    hub_speed: "Hub push speed",
+    hub_accel: "Hub push accel",
+    fast_length: "Fast length",
+    fast_speed: "Fast speed",
+    approach_speed: "Approach speed",
+    load_accel: "Load accel",
+    unload_extruder_length: "Extruder retract",
+    unload_speed: "Unload speed",
+    unload_accel: "Unload accel",
+    park_length: "Park length",
+    park_speed: "Park speed",
+    park_accel: "Park accel",
+    feed_speed: "Feed speed",
+    feed_length: "Feed length"
+  };
   const UNAVAILABLE = "Box motion settings unavailable";
   const isSet = value => value !== null && value !== undefined;
   const slotNumber = key => {
@@ -34,12 +35,12 @@ const VoBoxMotion = (() => {
     data: () => ({ open: null, drafts: {}, errors: {}, pending: false, failed: false }),
     computed: {
       motion() {
-        const value = this.$store.state.printer.printer.vo_box_feed_motion;
+        const value = this.$store.state.printer.printer.vo_box_motion;
         return value && typeof value === "object" ? value : null;
       },
       active() {
         const s = this.motion;
-        return !!(s && s.active && s.settings && s.vendor && s.limits);
+        return !!(s && s.fields && s.settings && s.effective && s.defaults && s.limits);
       },
       slotKeys() {
         const slots = (this.motion && this.motion.slots) || {};
@@ -85,11 +86,11 @@ const VoBoxMotion = (() => {
       // Changed parameters only; a cleared field, or an untouched unusable saved value, is unset with the scope's clear word.
       changes(scope) {
         const drafts = this.drafts[scope] || {};
-        const current = scope === "global" ? this.motion.settings : (this.motion.slots[scope] || {}).overrides || {};
-        const clear = scope === "global" ? "vendor" : "global";
+        const current = scope === "global" ? this.motion.settings : (this.motion.slots[scope] || {}).settings || {};
+        const clear = scope === "global" ? "default" : "global";
         const params = [];
         let invalid = false;
-        for (const [key] of fieldsFor(scope, this.motion)) {
+        for (const key of this.motion.fields) {
           if (!(key in drafts)) {
             this.badSaved(key, current[key]) && params.push(key.toUpperCase() + "=" + clear);
             continue;
@@ -143,7 +144,7 @@ const VoBoxMotion = (() => {
 
       renderFields(h, scope, values, placeholder) {
         const drafts = this.drafts[scope] || {};
-        return h(Y, { props: { dense: true } }, fieldsFor(scope, this.motion).map(([key, label]) => {
+        return h(Y, { props: { dense: true } }, this.motion.fields.map(key => {
           const saved = values[key];
           const bad = !(key in drafts) && this.badSaved(key, saved);
           const value = key in drafts ? drafts[key] : isSet(saved) && !bad ? String(saved) : "";
@@ -151,7 +152,7 @@ const VoBoxMotion = (() => {
             h(ce, {
               props: {
                 value,
-                label,
+                label: LABELS[key] || key,
                 placeholder: String(placeholder(key)),
                 persistentPlaceholder: true,
                 hint: this.limitText(key),
@@ -194,15 +195,11 @@ const VoBoxMotion = (() => {
       },
       renderSlot(h, key) {
         const slot = this.motion.slots[key];
-        const overrides = slot.overrides || {};
-        const load = slot.load || {};
-        const unload = slot.unload || {};
+        const overrides = slot.settings || {};
+        const values = slot.effective || {};
         const n = slotNumber(key);
-        const v = (value, setting) => this.renderValue(h, isSet(value) ? String(value) : "?", isSet(overrides[setting]));
-        const errors = [["Load", load], ["Unload", unload]].filter(([, p]) => p.state === "error" && p.error);
+        const v = setting => this.renderValue(h, isSet(values[setting]) ? String(values[setting]) : "?", isSet(overrides[setting]));
         const isOpen = this.open === key;
-        const globals = this.motion.settings;
-        const vendor = this.motion.vendor;
         return h("div", { key, staticClass: "py-2" }, [
           h("div", { staticClass: "d-flex align-center flex-wrap" }, [
             h("span", { staticClass: "font-weight-bold mr-1", style: { minWidth: "2em" } }, [slotLabel(n)]),
@@ -210,20 +207,13 @@ const VoBoxMotion = (() => {
             h(Oe, { props: { xSmall: true, text: true }, on: { click: () => this.toggle(key) } }, [isOpen ? "Close" : "Edit"])
           ]),
           h("div", { staticClass: "text-body-2" }, [
-            "Load ", v(load.fast_length, "fast_length"), " mm @ ", v(load.fast_speed_1, "fast_speed_1"), "/",
-            v(load.fast_speed_2, "fast_speed_2"), " → ", v(load.approach_speed, "approach_speed"),
-            " mm/s, accel ", v(load.accel, "load_accel"), "; unload ", v(unload.speed_1, "unload_speed_1"), "/",
-            v(unload.speed_2, "unload_speed_2"), " mm/s, accel ", v(unload.accel, "unload_accel")
+            "Load ", v("fast_length"), " mm @ ", v("fast_speed"), " → ", v("approach_speed"), " mm/s, accel ",
+            v("load_accel"), "; unload ", v("unload_speed"), " mm/s, accel ", v("unload_accel")
           ]),
-          ...errors.map(([label, p]) => h("div", { staticClass: "error--text text-caption" }, [label + ": " + p.error])),
           isOpen
             ? h("div", { staticClass: "mt-2" }, [
                 h("div", { staticClass: "text-caption text--secondary mb-2" }, ["Blank fields follow the global setting."]),
-                this.renderFields(h, key, overrides, setting => {
-                  if (isSet(globals[setting]) && !this.badSaved(setting, globals[setting])) return globals[setting];
-                  const field = FIELDS.find(([name]) => name === setting);
-                  return field[2](vendor);
-                }),
+                this.renderFields(h, key, overrides, setting => this.motion.effective[setting]),
                 ...this.renderActions(h, key, [
                   this.renderButton(h, "Reset slot", () =>
                     this.run(key, "VO_BOX_MOTION SLOT=" + n + " RESET=1", "Clear every override for slot " + slotLabel(n) + "?"))
@@ -236,22 +226,19 @@ const VoBoxMotion = (() => {
         const s = this.motion;
         const title = h("div", { staticClass: "text-subtitle-1" }, ["Load/unload motion"]);
         if (this.failed || !this.active) {
-          const text = this.failed ? UNAVAILABLE : (s && s.status) || UNAVAILABLE;
-          return [title, h("div", { staticClass: "text-body-2 text--secondary" }, [text])];
+          return [title, h("div", { staticClass: "text-body-2 text--secondary" }, [UNAVAILABLE])];
         }
-        const notes = [...(s.problems || [])];
-        if (s.vendor_keys && s.vendor_keys.length) notes.push("Vendor motion keys change the baseline: " + s.vendor_keys.join(", "));
         return [
           title,
-          ...notes.map(note => h("div", { staticClass: "warning--text text-caption" }, [note])),
+          ...(s.problems || []).map(note => h("div", { staticClass: "warning--text text-caption" }, [note])),
           this.locked && !this.pending
             ? h("div", { staticClass: "text-caption text--secondary" }, ["Editing is unavailable while printing."])
             : null,
-          h("div", { staticClass: "text-caption text--secondary mt-2 mb-2" }, ["All slots. Blank fields use the vendor value."]),
-          this.renderFields(h, "global", s.settings, key => FIELDS.find(([name]) => name === key)[2](s.vendor)),
+          h("div", { staticClass: "text-caption text--secondary mt-2 mb-2" }, ["All slots. Blank fields use the default."]),
+          this.renderFields(h, "global", s.settings, key => s.defaults[key]),
           ...this.renderActions(h, "global", [
             this.renderButton(h, "Reset", () =>
-              this.run("global", "VO_BOX_MOTION RESET=1", "Reset all Box motion settings and every slot override to vendor values?"))
+              this.run("global", "VO_BOX_MOTION RESET=1", "Reset all Box motion settings and every slot override to the defaults?"))
           ]),
           h(F, { staticClass: "mt-2" }),
           ...this.slotKeys.map((key, i) => [i ? h(F) : null, this.renderSlot(h, key)]).flat()

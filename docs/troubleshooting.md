@@ -225,7 +225,7 @@ A filament change ran inside a part you'd cancelled, and its moves were dropped,
 
 The Box's slot motor timing got out of step with Klipper's, so an unload pulled that slot back late or in bursts and the toolhead sensor never cleared. Diagnostics names the slot and how far off it was. It also shows **A slot's step clock was reset during a Box feed** when a load or unload homed another slot while the Box was feeding.
 
-The current release lines the timing back up before each unload, so this needs nothing from you. If Diagnostics says it needs attention, update Valve Oil. Until then, restarting Klipper clears it until the next print start. On the Q2, which has no QIDI Box auto-feed, nothing lines the timing up before an unload.
+The current release lines the timing back up before each unload, so this needs nothing from you. If Diagnostics says it needs attention, update Valve Oil. Until then, restarting Klipper clears it until the next print start.
 
 ### The Box switched off a slot motor Klipper had on
 
@@ -275,7 +275,7 @@ An unload pulled the filament back and the toolhead filament sensor still detect
 
 ### QIDI error codes
 
-Diagnostics lists every error code QIDI's Box code reported, `Code:QDE_004_008; Message:Extruder unloading failure.` for example, with the lines before it. The Box's codes:
+Diagnostics lists every error code a Box load, unload, or feed reported, `Code:QDE_004_005; Message:1B has no filament at its inlet. Insert filament, then retry.` for example, with the lines before it. The Box's codes:
 
 | Code | Means |
 |---|---|
@@ -286,6 +286,7 @@ Diagnostics lists every error code QIDI's Box code reported, `Code:QDE_004_008; 
 | `QDE_004_008`, `QDE_004_009`, `QDE_004_025` | The extruder didn't unload; see [Box unload stopped with filament at the toolhead](#box-unload-stopped-with-filament-at-the-toolhead) |
 | `QDE_004_013` | The Box couldn't feed a spool that's tangled or stuck. See [When a spool is tangled](qidi-box.md#when-a-spool-is-tangled) |
 | `QDE_004_016` | A slot ran out |
+| `QDE_004_017` | The rest of an empty slot's filament didn't come out of the toolhead. See [A slot that runs out during a tool change](qidi-box.md#a-slot-that-runs-out-during-a-tool-change) |
 | `QDE_004_019` | Check that the PTFE tube isn't bent |
 | `QDE_004_023` | Automatic reload after a runout failed |
 

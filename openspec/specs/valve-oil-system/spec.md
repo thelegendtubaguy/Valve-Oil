@@ -402,7 +402,7 @@ Valve Oil UI's Settings SHALL let an operator add, edit, remove, and test up to 
 - **THEN** the form names the field still needed, and the service can't be added
 
 ### Requirement: The printer sends notifications
-The printer SHALL tell every service that picked it about a print that started, finished, was cancelled, or failed with Klipper's reason, a print that paused without the operator asking with why, its resume, and Klipper stopping. The operator's own pause and resume SHALL send nothing. Messages SHALL carry the printer's name and be in the VO screen's language. Sending SHALL NOT take memory or CPU a print needs.
+The printer SHALL tell every service that picked it about a print that started, finished, was cancelled, or failed with Klipper's reason, a print that paused without the operator asking with why, in the Box's own words when the Box paused it with no failed step to retry, its resume, and Klipper stopping. The operator's own pause and resume SHALL send nothing. Messages SHALL carry the printer's name and be in the VO screen's language. Sending SHALL NOT take memory or CPU a print needs.
 
 #### Scenario: A tangled spool
 - **WHEN** a print pauses because a Box slot's spool is tangled

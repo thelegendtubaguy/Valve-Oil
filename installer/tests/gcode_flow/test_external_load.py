@@ -1,6 +1,6 @@
-"""The external spool's load, LOAD_FILAMENT_CONTROL SLOT=16 or M604. While it waits for filament, QIDI's step sends
-FLOW_RETRY from a timer that doesn't take Klipper's G-code lock. It ran in the middle of a resumed print's moves, and
-any error in it shut Klipper down. Nothing sent while it waits may do either."""
+"""The external spool's load, LOAD_FILAMENT_CONTROL SLOT=16 or M604. While it waits for filament, a timer sends
+FLOW_RETRY. QIDI's didn't take Klipper's G-code lock, so it ran in the middle of a resumed print's moves, and any error
+in it shut Klipper down. Nothing sent while it waits may do either."""
 from __future__ import annotations
 
 import itertools
@@ -44,7 +44,7 @@ class ExternalLoadTests(checks.FlowTestCase):
         self.assertFalse(printer.is_shutdown(), printer.shutdown_message)
 
     def task(self, printer):
-        return printer.status("multi_color_controller")["task"]
+        return printer.status("vo_box_motion")["task"]
 
     def assert_waiting(self, printer):
         self.assertFalse(printer.is_shutdown(), printer.shutdown_message)
@@ -75,6 +75,20 @@ class ExternalLoadTests(checks.FlowTestCase):
                 printer.command("RESUME")
                 self.assertEqual(printer.status("print_stats")["state"], "complete")
 
+    def test_filament_leaves_at_the_chute_when_the_toolhead_was_moved_during_the_wait(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = FlowPrinter(printer_id, box=no_box(), filament_detected=False)
+                printer.idle()
+                printer.command("M604")
+                self.assert_waiting(printer)
+                printer.command("G1 X100 Y100 F6000")
+                printer.set_filament_detected(True)
+                moves = len(printer.toolhead.moves)
+                self.settle(printer, 120.)
+                self.assertGreater(self.pushed(printer, moves), 100)
+                checks.assert_purges_only_at_the_chute(self, printer, moves, len(printer.toolhead.moves))
+
     def test_a_stopped_or_failed_load_doesnt_hold_the_resume(self):
         for printer_id in PRINTERS:
             with self.subTest("stopped", printer=printer_id):
@@ -93,8 +107,7 @@ class ExternalLoadTests(checks.FlowTestCase):
                 self.assertEqual(printer.status("print_stats")["state"], "complete")
 
     def fail_the_wipe(self, printer):
-        """The load's own G-code fails in QIDI's timer, which shut Klipper down."""
-        self.expect_errors("vo_box_flow_recovery: ", "the load's failure is logged")
+        """The load's own G-code fails in the timer."""
         failures = []
 
         def fail(gcmd):
@@ -112,9 +125,9 @@ class ExternalLoadTests(checks.FlowTestCase):
         return [move for move in printer.toolhead.moves[first:] if "FLOW_RETRY" in move.stack]
 
     def fail_unexpectedly(self, printer):
-        """QIDI's step raises an error of its own, not a command error, in the timer."""
-        self.expect_errors("vo_box_flow_recovery: ", "the load's failure is logged")
-        steps = printer.vendor.controller.task_queue_manager.method_map
+        """The step raises an unexpected error, not a command error, in the timer."""
+        self.expect_errors("vo_box_motion: ", "the load's failure is logged")
+        steps = printer.lookup_object("vo_box_motion").engine.methods
         step = self.task(printer)["current_step"]
         load = steps[step]
 
@@ -148,7 +161,7 @@ class ExternalLoadTests(checks.FlowTestCase):
                 self.assertEqual(printer.status("print_stats")["state"], "complete")
 
     def test_a_timer_left_from_a_stopped_load_runs_nothing_by_itself(self):
-        """Stop, then Load again within the 5 s, leaves two of QIDI's timers, and the second finds the load failed."""
+        """Stop, then Load again within the 5 s, leaves two timers, and the second finds the load failed."""
         for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):
                 printer = self.paused(printer_id)
@@ -162,7 +175,7 @@ class ExternalLoadTests(checks.FlowTestCase):
                 self.assertEqual(self.retried(printer, moves), [])
                 self.assertEqual(printer.status("print_stats")["state"], "complete")
 
-    def test_qidis_retry_waits_for_the_command_that_is_running(self):
+    def test_the_retry_waits_for_the_command_that_is_running(self):
         """The Q2's M109 is a macro, and the retry's M109 inside another one shut Klipper down."""
         for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):

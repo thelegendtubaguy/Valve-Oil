@@ -111,13 +111,15 @@ class EarlierNamesTests(unittest.TestCase):
         self.assertFalse((self.root / earlier_names.MACROS).exists())
         self.assertNotIn("vo-macros", (self.root / "config/printer.cfg").read_text(encoding="utf-8"))
 
-    def test_install_and_uninstall_remove_the_box_drying_guard_under_either_name(self) -> None:
+    def test_install_and_uninstall_remove_retired_modules_under_either_name(self) -> None:
         extras = self.paths.managed_klipper_root / "klippy/extras"
         for run in ("install", "uninstall"):
             with self.subTest(run):
                 self.install()
-                for name in ("vo_box_dry_guard.py", "tltg_box_dry_guard.py"):
-                    (extras / name).write_text("# an earlier release's drying guard\n", encoding="utf-8")
+                retired = [name for module in earlier_names.RETIRED_KLIPPER_MODULES
+                           for name in (module, f"tltg_{module[len('vo_'):]}")]
+                for name in retired:
+                    (extras / name).write_text("# an earlier release's module\n", encoding="utf-8")
                 if run == "install":
                     self.install()
                 else:
@@ -125,7 +127,7 @@ class EarlierNamesTests(unittest.TestCase):
                     run_uninstall(self.paths, self.manifest, compatibility, PlainReporter(io.StringIO()),
                                   input_stream=io.StringIO("Y\n"),
                                   urlopen=moonraker_urlopen(saved_variables_path=self.paths.config_root / "saved_variables.cfg"))
-                self.assertEqual(sorted(path.name for path in extras.glob("*box_dry_guard*")), [])
+                self.assertEqual([name for name in retired if (extras / name).exists()], [])
 
     def test_an_earlier_release_update_check_keeps_the_files_it_writes_after_the_install(self) -> None:
         # The earlier update check holds only the earlier lock and started its run under the earlier names.

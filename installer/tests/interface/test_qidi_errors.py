@@ -54,6 +54,14 @@ QIDI_DEFINITIONS = {
 EVENT = "ui_assistant_message_update"
 
 
+def box_task(step: str | None, *, paused: bool = False) -> dict:
+    """vo_box_motion's task as Klipper publishes it: an external spool load at STEP, or idle with None."""
+    error = {"code": None, "message": f"{step} didn't finish."} if paused else None
+    return {"flow_id": 6 if step else None, "current_queue": [step] if step else [], "current_step": step,
+            "is_paused": paused, "active_slot": 16 if step else None, "unloading_slot": None, "wipe_started": False,
+            "error": error, "pause_error": None}
+
+
 class ErrorList(AgentCase):
     def setUp(self) -> None:
         super().setUp()
@@ -153,8 +161,8 @@ class ErrorList(AgentCase):
         })
         self.moonraker.status_update({
             "print_stats_manager": {"sub_status": "box_filament_exhausted"},
-            "multi_color_controller": {"task": {"current_step": "EXT_BITE", "is_paused": True},
-                                       "box_warning_info": [warning]},
+            "vo_box_motion": {"task": box_task("EXT_BITE", paused=True)},
+            "multi_color_controller": {"box_warning_info": [warning]},
         })
         self.assertEqual([(event, entry["error_code"]) for event, entry in self.events(3)], [
             ("add", "QDC_300_001_010_001"), ("add", "QDC_200_001_005_001"), ("add", "QDC_300_002_005_005")])
@@ -163,21 +171,26 @@ class ErrorList(AgentCase):
 
         self.moonraker.status_update({
             "print_stats_manager": {"sub_status": ""},
-            "multi_color_controller": {"task": {"current_step": "EXT_BITE", "is_paused": False},
-                                       "box_warning_info": [warning + " "]},
+            "vo_box_motion": {"task": box_task("EXT_BITE")},
+            "multi_color_controller": {"box_warning_info": [warning + " "]},
         })
         self.assertEqual([(event, entry["error_code"]) for event, entry in self.events(6)[3:]], [
             ("remove", "QDC_300_001_010_001"), ("remove", "QDC_200_001_005_001"), ("remove", "QDC_300_002_005_005")])
         self.assertEqual(self.listed(), [])
 
-    def test_a_box_step_pause_sent_without_its_step_is_listed(self) -> None:
-        # QIDI's Klipper sends only the task fields that changed, so the pause comes without current_step.
+    def test_a_box_step_pause_is_listed_until_the_task_changes(self) -> None:
+        # Klipper sends vo_box_motion's task whole when any of it changes, and leaves it out of the object's other
+        # updates. QIDI's own task, which stays idle, isn't followed.
         self.start()
-        self.moonraker.status_update({"multi_color_controller": {"task": {"current_step": "EXT_BITE", "is_paused": False}}})
-        self.moonraker.status_update({"multi_color_controller": {"task": {"is_paused": True}}})
+        self.moonraker.status_update({"vo_box_motion": {"task": box_task("EXT_BITE")}})
+        self.moonraker.status_update({"vo_box_motion": {"task": box_task("EXT_BITE", paused=True)}})
         self.assertEqual([(event, entry["error_code"]) for event, entry in self.events(1)],
                          [("add", "QDC_200_001_005_001")])
-        self.moonraker.status_update({"multi_color_controller": {"task": {"is_paused": False}}})
+        self.moonraker.status_update({"vo_box_motion": {"busy": True}})
+        self.moonraker.status_update({"multi_color_controller": {"task": {"current_step": None, "is_paused": False}}})
+        self.assertEqual([entry["error_code"] for entry in self.listed()], ["QDC_200_001_005_001"])
+        # FLOW_STOP ends the flow, which leaves the task idle.
+        self.moonraker.status_update({"vo_box_motion": {"task": box_task(None)}})
         self.assertEqual([(event, entry["error_code"]) for event, entry in self.events(2)[1:]],
                          [("remove", "QDC_200_001_005_001")])
 

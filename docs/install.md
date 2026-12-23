@@ -83,7 +83,7 @@ Valve Oil only flashes board bootloader and firmware builds it recognizes. When 
 
 - **On a new install**, nothing is installed and no board is changed. The installer names the board, such as `THR: its bootloader is not supported yet (bootloader SHA-256 …). Nothing was installed and the board was not changed.`, and prints a link to a prefilled support issue. Open it and submit it. A new install is also refused when a Box listed in the touchscreen's Box setup isn't connected (connect it, or remove it in the Box setup), or when the boards can't be read because Klipper isn't ready.
 - **On an update**, an unsupported THR or mainboard keeps its firmware, and so does the other one of the two. Everything else updates, except the QIDI firmware. A printer warning, such as `The THR can't get Valve Oil's firmware yet.`, links to the prefilled issue. Once a release supports the board, the next install or automatic update flashes it.
-- **An unsupported USB Box** keeps its firmware, with the warning `Box N can't get the Valve Oil Box firmware yet.`, and the rest of the install goes ahead. See [QIDI Box firmware](firmware.md#qidi-box-firmware).
+- **An unsupported USB Box** keeps its firmware, with the warning `Box N can't get the Valve Oil Box firmware yet.`, and the rest of the install goes ahead. The Box is [left out](qidi-box.md#a-box-thats-left-out) until a release supports it. See [QIDI Box firmware](firmware.md#qidi-box-firmware).
 
 An install after an uninstall counts as new.
 

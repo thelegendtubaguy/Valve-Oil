@@ -535,16 +535,18 @@ class Trapq:
 
 class TrapqMove:
     """One trapezoidal move: accelerating from start_v to cruise_v, cruising, and decelerating back, along AXIS (+1
-    or -1)."""
+    or -1). distance is the move as queued; a move wiped from its queue part way (StepGeneration.wipe_trapq) runs
+    only until cut_at."""
 
     def __init__(self, start, accel_t, cruise_t, decel_t, axis, start_v, cruise_v, accel):
         self.start, self.end = start, start + accel_t + cruise_t + decel_t
         self.accel_t, self.cruise_t, self.decel_t = accel_t, cruise_t, decel_t
         self.axis, self.start_v, self.peak, self.accel = axis, start_v, cruise_v, accel
+        self.cut_at = NEVER
         self.distance = self.travel(self.end)
 
     def travel(self, until):
-        t = min(max(until - self.start, 0.), self.end - self.start)
+        t = min(max(until - self.start, 0.), max(min(self.end, self.cut_at) - self.start, 0.))
         accel_t = min(t, self.accel_t)
         mm = self.start_v * accel_t + .5 * self.accel * accel_t ** 2
         cruise_t = min(max(t - self.accel_t, 0.), self.cruise_t)
@@ -556,10 +558,14 @@ class TrapqMove:
 
 class StepGeneration:
     """Klipper's C helper (chelper's ffi) and v0.14's motion_queuing for motion queues a Valve Oil module appends
-    to: each queue keeps its moves. Steps are taken as generated up to the reactor's clock."""
+    to: each queue keeps its moves. Steps are taken as generated up to the reactor's clock, and by a drip that ends
+    early up to `sent`, DRIP_TIME past it: a motor no endstop stops runs those on."""
+
+    DRIP_TIME = .1
 
     def __init__(self, reactor):
         self.reactor = reactor
+        self.sent = 0.
         self.count = 0
         self.trapq_append_calls = 0
 
@@ -591,14 +597,33 @@ class StepGeneration:
     def allocate_trapq(self):
         return self.trapq_alloc()
 
+    def track_trapq(self, trapq, compat=False):
+        pass
+
+    def lookup_trapq_append(self):
+        # Looked up at each call, as the ordering check's observer replaces it after vo_box_motion has taken it.
+        return lambda *args: self.trapq_append(*args)
+
     def calc_step_gen_restart(self, est_print_time):
-        return est_print_time
+        return max(est_print_time, self.sent)
 
     def note_mcu_movequeue_activity(self, mq_time, is_step_gen=True):
         pass
 
+    def drip_update_time(self, start_time, end_time, drip_completion):
+        """Steps for a move are sent until END_TIME or until DRIP_COMPLETION completes, when an endstop triggers or an
+        unload's pull is over, as Klipper's motion_queuing sends them."""
+        while not drip_completion.test() and self.reactor.monotonic() < end_time:
+            drip_completion.wait(end_time)
+        self.sent = min(end_time, self.reactor.monotonic() + self.DRIP_TIME)
+
     def wipe_trapq(self, trapq):
-        pass
+        """Klipper's: what is left of the queue's moves is dropped, so they run only as far as their steps were
+        sent."""
+        sent = max(self.sent, self.reactor.monotonic())
+        for move in trapq.moves:
+            if move.end > sent:
+                move.cut_at = min(move.cut_at, sent)
 
 
 class WebRequest:
@@ -805,7 +830,10 @@ class Extruder:
         self.max_e_dist = config.getfloat("max_extrude_only_distance", 50.)
         self.pressure_advance = config.getfloat("pressure_advance", 0.)
         self.pressure_advance_smooth_time = config.getfloat("pressure_advance_smooth_time", .04)
+        # Klipper's ExtruderStepper, given its motor by the Box hardware (box_hardware.ExtruderMotor).
+        self.extruder_stepper = None
         self.last_position = 0.
+        self.trapq = Trapq("extruder")
         gcode = self.printer.lookup_object("gcode")
         gcode.register_command("M104", self.cmd_M104)
         gcode.register_command("M109", _waits_unreached)
@@ -819,6 +847,9 @@ class Extruder:
 
     def get_heater(self):
         return self.heater
+
+    def get_trapq(self):
+        return self.trapq
 
     def get_axis_gcode_id(self):
         return "E"
@@ -1036,8 +1067,9 @@ class Toolhead:
         """Klipper's _calc_print_time when moves start again with the queue drained: the print time catches up with
         the clock, and idle_timeout goes to Printing."""
         now = self.reactor.monotonic()
-        if self.print_time <= now:
-            self.print_time = now
+        start = self.printer.step_generation.calc_step_gen_restart(now)
+        if self.print_time <= start:
+            self.print_time = start
             self.printer.send_event("toolhead:sync_print_time", now, now, self.print_time)
 
     def check_busy(self, eventtime):
@@ -1066,6 +1098,9 @@ class Toolhead:
         self.kin.note_move(start, end)
         self.moves.append(Move(tuple(start), tuple(end), speed, self.print_time, duration, self.stack_source(),
                                check.axes_d))
+        if check.axes_d[3]:
+            self.printer.lookup_object("stepper_enable").extruding(self.print_time - duration)
+            self.extruder.last_position = end[3]
         self.commanded_pos[:] = end
         self._check_pause()
 
@@ -1184,6 +1219,32 @@ class Homing:
     def cmd_SET_SECOND_HOMING(self, gcmd):
         self.second_homing = bool(gcmd.get_int("ENABLE", 1))
 
+    @property
+    def module(self):
+        """The homing.py the printer's Klipper runs: the one Valve Oil installs over QIDI's, or Klipper's own."""
+        return homing_module(self.printer)
+
+    def manual_home(self, toolhead, endstops, pos, speed, *args, **kwargs):
+        """PrinterHoming.manual_home: a homing move of TOOLHEAD, which may be a motor's own toolhead, run by the
+        printer's homing.py HomingMove. Takes Klipper 0.14's (probe_pos, triggered, check_triggered) or QIDI's
+        (triggered, check_triggered), as Valve Oil's Klipper does, and returns the trigger position."""
+        if len(args) == 3:
+            probe_pos, triggered, check_triggered = args
+        elif len(args) == 2:
+            probe_pos, (triggered, check_triggered) = False, args
+        else:
+            probe_pos = kwargs.pop("probe_pos", False)
+            triggered = kwargs.pop("triggered", True)
+            check_triggered = kwargs.pop("check_triggered", True)
+        hmove = self.module.HomingMove(self.printer, endstops, toolhead)
+        try:
+            return hmove.homing_move(pos, speed, probe_pos=probe_pos, triggered=triggered,
+                                     check_triggered=check_triggered)
+        except self.printer.command_error:
+            if self.printer.is_shutdown():
+                raise self.printer.command_error("Homing failed due to printer shutdown")
+            raise
+
     def probing_move(self, mcu_probe, pos, speed, check_movement=True):
         """One probe touch, which every probe sample is on QIDI's Klipper and Valve Oil's; the bed is at Z 0."""
         self.probing_moves += 1
@@ -1209,6 +1270,26 @@ class Homing:
         self.printer.send_event("homing:home_axes", types.SimpleNamespace(get_axes=lambda: axes))
 
 
+_HOMING_MODULES: dict = {}
+
+
+def homing_module(printer):
+    """The printer's homing.py, as its Klipper imports it: the copy Valve Oil installed into its Klipper's extras, or
+    Klipper's own (klipper/klippy/extras/homing.py) where it installs none. Each file is loaded once."""
+    import importlib.util
+    from pathlib import Path
+
+    installed = Path(printer.extras) / "homing.py"
+    path = installed if installed.exists() else Path(__file__).resolve().parents[3] / "klipper/klippy/extras/homing.py"
+    text = path.read_bytes()
+    if text not in _HOMING_MODULES:
+        spec = importlib.util.spec_from_file_location("vo_harness_homing_%d" % (len(_HOMING_MODULES),), path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _HOMING_MODULES[text] = module
+    return _HOMING_MODULES[text]
+
+
 class StepperEnable:
     def __init__(self, printer):
         self.printer = printer
@@ -1220,10 +1301,14 @@ class StepperEnable:
         gcode.register_command("M18", self.cmd_M84)
 
     def cmd_M84(self, gcmd):
-        # Motors off: the toolhead loses its homed axes.
+        self.motor_off()
+
+    def motor_off(self):
+        # Klipper's: the toolhead loses its homed axes, then the event.
         toolhead = self.printer.lookup_object("toolhead")
         toolhead.homed.clear()
         self.enabled = {name: False for name in self.enabled}
+        self.printer.send_event("stepper_enable:motor_off")
 
     def cmd_SET_STEPPER_ENABLE(self, gcmd):
         self.enabled[gcmd.get("STEPPER")] = bool(gcmd.get_int("ENABLE", 1))
@@ -1234,15 +1319,31 @@ class StepperEnable:
     def lookup_enable(self, name):
         if name in self.slot_lines:
             return self.slot_lines[name]
+        if name == "extruder":
+            return _ExtruderLine(self.enabled)
         raise self.printer.config_error("Unknown stepper '%s'" % (name,))
 
-    def add_slot(self, name):
-        """A QIDI Box slot motor's enable line, which Valve Oil's slot moves switch."""
-        self.slot_lines[name] = _EnableLine()
+    def add_slot(self, name, geared):
+        """A QIDI Box slot motor's enable line, which Valve Oil's slot moves switch, and an extruder move while GEARED()
+        says the motor follows the extruder."""
+        self.slot_lines[name] = _EnableLine(self.printer.get_reactor(), geared)
+
+    def extruding(self, print_time):
+        """An extruder move starts at PRINT_TIME: Klipper switches on each motor that follows it with its first step."""
+        for line in self.slot_lines.values():
+            if line.geared():
+                line.motor_enable(print_time)
 
 
 class _EnableLine:
-    def __init__(self):
+    """Klipper's EnableTracking (klipper/klippy/extras/stepper_enable.py) of a motor on its own pin: switching to the state
+    Klipper has already sends nothing, and a motor goes on 0.3 s before its step, though no earlier than 0.02 s after
+    now and the pin's last change. events are the changes sent."""
+
+    DELAY, MARGIN = .3, .02
+
+    def __init__(self, reactor, geared):
+        self.reactor, self.geared = reactor, geared
         self.enabled = False
         self.events: list = []
 
@@ -1250,12 +1351,30 @@ class _EnableLine:
         return self.enabled
 
     def motor_enable(self, print_time):
+        if self.enabled:
+            return
         self.enabled = True
-        self.events.append(("on", print_time))
+        earliest = max(self.reactor.monotonic(), self.events[-1][1] if self.events else 0.) + self.MARGIN
+        self.events.append(("on", min(print_time, max(print_time - self.DELAY, earliest))))
 
     def motor_disable(self, print_time):
+        if not self.enabled:
+            return
         self.enabled = False
         self.events.append(("off", print_time))
+
+
+class _ExtruderLine:
+    """EnableTracking of the extruder's motor, on StepperEnable's enabled."""
+
+    def __init__(self, enabled):
+        self.enabled = enabled
+
+    def is_motor_enabled(self):
+        return self.enabled["extruder"]
+
+    def motor_enable(self, print_time):
+        self.enabled["extruder"] = True
 
 
 class ForceMove:
@@ -1584,6 +1703,8 @@ class Probe:
         self.surface = lambda x, y: 0.
         self.lift_speed = config.getfloat("lift_speed", config.getfloat("speed", 5.))
         self.last_z_result = 0.
+        # The load cell's reading as filament is pushed into the nozzle: box_hardware.LoadCell, set at klippy:connect.
+        self.load_cell = None
         self.gcode = gcode = printer.lookup_object("gcode")
         for command in ("PROBE", "PROBE_ACCURACY", "QUERY_PROBE", "PROBE_CALIBRATE"):
             gcode.register_command(command, self.cmd_PROBE)

@@ -48,6 +48,10 @@
 # USB Box it leaves out of box.cfg because Klipper can't start with its
 # firmware, by its number and USB product, and each gets a warning.
 #
+# Also says when a Box in box.cfg isn't on the Valve Oil Box firmware, so
+# Valve Oil leaves it out of loads and feeding, from vo_box_motion
+# (installer/klipper/extras/box_motion_feed.py).
+#
 # Also says when Valve Oil reset the probe's Z offset to QIDI's value and the
 # operator hasn't acknowledged it yet, from vo_probe_offset_notice
 # (installer/klipper/extras/probe_offset_notice.py).
@@ -434,6 +438,13 @@ class PrinterWarnings:
         warnings = getattr(refresh, "printer_warnings", None)
         return warnings() if callable(warnings) else []
 
+    def _box_feed(self):
+        motion = self.printer.lookup_object("vo_box_motion", None)
+        warnings = getattr(getattr(motion, "feed", None), "printer_warnings",
+                           None)
+        return warnings({number for number, _, _ in self.box_reports}) \
+            if callable(warnings) else []
+
     def _klipper(self, eventtime):
         status = self.printer.lookup_object("vo_klipper", None)
         problem = status.problem(eventtime) if status is not None else None
@@ -774,6 +785,7 @@ class PrinterWarnings:
                         + self._unknown_filament(eventtime)
                         + self._box_humidity()
                         + self._box_heater_held()
+                        + self._box_feed()
                         + self._pending_work(eventtime))
         except Exception:
             if not self.failed:

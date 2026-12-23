@@ -1,7 +1,7 @@
 # The external spool load alert for Valve Oil.
 #
-# QIDI's external spool load heats the nozzle, then waits in its EXT_BITE or
-# EXT_LOAD step, retrying every few seconds, until someone pushes filament
+# The external spool load (vo_box_motion's flow) heats the nozzle, then waits
+# in its EXT_BITE or EXT_LOAD step, retrying every few seconds, until someone pushes filament
 # into the toolhead. Nothing told them it was ready.
 #
 # While that step runs and the toolhead sensor sees no filament, this module
@@ -223,10 +223,10 @@ class LoadAlert:
         handlers = getattr(self.gcode, "ready_gcode_handlers", None) or \
             getattr(self.gcode, "base_gcode_handlers", {})
         self.has_light = all(cmd in handlers for cmd in LIGHT_COMMANDS)
-        if self.printer.lookup_object("multi_color_controller", None) is None \
+        if self.printer.lookup_object("vo_box_motion", None) is None \
                 or self.printer.lookup_object(SENSOR, None) is None:
-            logging.info("vo_load_alert: inactive: no QIDI multi-color "
-                         "controller or toolhead filament sensor")
+            logging.info("vo_load_alert: inactive: no vo_box_motion or "
+                         "toolhead filament sensor")
         else:
             self.watching = True
             self._wake()
@@ -351,7 +351,7 @@ class LoadAlert:
         return self._status("print_stats", eventtime).get("state")
 
     def _waiting_step(self, eventtime):
-        task = self._status("multi_color_controller", eventtime).get("task")
+        task = self._status("vo_box_motion", eventtime).get("task")
         return hasattr(task, "get") and task.get("current_step") in WAIT_STEPS
 
     # ----------------------------------------------------------------- timer
@@ -382,7 +382,7 @@ class LoadAlert:
 
     def _wake(self):
         if self.timer is None:
-            # vo-actor: QIDI's external spool load wait or a pause nobody asked
+            # vo-actor: the external spool load wait or a pause nobody asked
             # for; plays notes on the beeper only.
             self.timer = self.reactor.register_timer(self._tick,
                                                      self.reactor.NOW)
@@ -547,7 +547,7 @@ class LoadAlert:
         sub = self._status("print_stats_manager", eventtime).get("sub_status")
         if sub in SUB_STATUS_REASONS:
             return SUB_STATUS_REASONS[sub], ""
-        task = self._status("multi_color_controller", eventtime).get("task")
+        task = self._status("vo_box_motion", eventtime).get("task")
         if hasattr(task, "get") and task.get("is_paused"):
             return "box_step", str(task.get("current_step") or "")
         if wait["step_loss"]:
@@ -616,7 +616,7 @@ class LoadAlert:
                 self.gcode.run_script(script)
             except Exception:
                 logging.exception("vo_load_alert: light command failed")
-        # vo-actor: QIDI's external spool load wait or a pause nobody asked
+        # vo-actor: the external spool load wait or a pause nobody asked
         # for; changes only the RGB light.
         self.reactor.register_callback(run)
 

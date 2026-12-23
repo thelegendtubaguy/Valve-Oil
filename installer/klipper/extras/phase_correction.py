@@ -227,6 +227,21 @@ def fingerprint_diff(saved, now):
     return diffs
 
 
+def _box_slot_move(printer, hmove):
+    """Whether HMOVE, a Klipper homing move, drives only QIDI Box slot
+    motors, as a Box slot's home does. Valve Oil's Box homes run during
+    prints and leave the X/Y motors alone."""
+    get = getattr(hmove, "get_mcu_endstops", None)
+    if get is None:
+        return False
+    steppers = [s for es in get() for s in es.get_steppers()]
+    if not steppers:
+        return False
+    slots = [getattr(obj, "stepper", None)
+             for _name, obj in printer.lookup_objects("box_stepper")]
+    return all(any(s is slot for slot in slots) for s in steppers)
+
+
 def _wrap(counts):
     """Microstep counter counts wrapped to -512..512."""
     return (counts + 512.) % 1024. - 512.
@@ -1454,6 +1469,8 @@ class PhaseCorrection:
             self._read(motor, home=False)
 
     def _homing_move_begin(self, hmove):
+        if _box_slot_move(self.printer, hmove):
+            return
         if not self.homing_moves:
             self._confirm_home_reads()
             self.setup_held = True
@@ -1469,6 +1486,8 @@ class PhaseCorrection:
     def _homing_move_end(self, hmove):
         # Sent after homing.py's closing flush and set_position, so here the
         # filters take the angles the move's sync read, unmuted.
+        if _box_slot_move(self.printer, hmove):
+            return
         self.homing_moves = max(0, self.homing_moves - 1)
         if not self.homing_moves:
             self._unmute()

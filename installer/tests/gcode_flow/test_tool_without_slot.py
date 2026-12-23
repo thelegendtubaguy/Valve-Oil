@@ -5,10 +5,11 @@ asks, and no resume or QIDI Box command run during a print may shut Klipper down
 from __future__ import annotations
 
 import configparser
+import contextlib
 import itertools
 from unittest.mock import patch
 
-from installer.tests.gcode_flow import checks, qidi, slicer
+from installer.tests.gcode_flow import checks, slicer
 from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter
 from installer.tests.gcode_flow.qidi import BoxSetup
 
@@ -270,9 +271,28 @@ class NoResumeShutsKlipperDownTests(ToolWithoutSlotCase):
         self.sweep("q2")
 
 
-class QidiErrorsDuringAPrintTests(ToolWithoutSlotCase):
-    """Klipper shuts down on any error but its own command error, and QIDI's compiled Box code raises others when
-    something it looks up is missing (issue #903). During a print each command ends as a failed command instead."""
+@contextlib.contextmanager
+def before_take_over(change):
+    """Every printer built inside runs CHANGE(takeover) just before vo_box_motion takes the Box commands."""
+    load = FlowPrinter._load_valve_oil
+
+    def loaded(printer, config, section):
+        load(printer, config, section)
+        takeover = getattr(printer.objects[section], "takeover", None)
+        if takeover is not None:
+            take_over = takeover.take_over
+
+            def changed():
+                change(takeover)
+                take_over()
+            takeover.take_over = changed
+    with patch.object(FlowPrinter, "_load_valve_oil", loaded):
+        yield
+
+
+class BoxErrorsDuringAPrintTests(ToolWithoutSlotCase):
+    """Klipper shuts down on any error but its own command error, which QIDI's compiled Box code raised when something
+    it looked up was missing (issue #903). During a print each command ends as a failed command instead."""
 
     ERRORS = (configparser.Error("Unknown config object 'box_stepper slot4'"), KeyError("slot4"),
               AttributeError("'NoneType' object has no attribute 'do_move'"), TypeError("bad operand"),
@@ -282,10 +302,17 @@ class QidiErrorsDuringAPrintTests(ToolWithoutSlotCase):
               "CLEAR_TOOLCHANGE_STATE", "T_MANAGER T=1")
 
     def failing(self, name, error):
-        """QIDI's own command `name` raises `error`, however often it runs."""
-        def fail(controller, gcmd):
+        """The Box command `name` raises `error`, however often it runs."""
+        def fail(gcmd):
             raise error
-        return patch.object(qidi.MultiColorController, "cmd_" + name, fail)
+
+        def fail_command(takeover):
+            if name in takeover.commands:
+                takeover.commands[name] = (fail, None)
+            else:
+                takeover.gcode.register_command(name, None)
+                takeover.gcode.register_command(name, fail)
+        return before_take_over(fail_command)
 
     def test_an_error_while_paused_leaves_the_print_paused(self):
         for command, error in zip(self.PAUSED, itertools.cycle(self.ERRORS)):
@@ -313,7 +340,7 @@ class QidiErrorsDuringAPrintTests(ToolWithoutSlotCase):
                     self.assertEqual(printer.status("extruder")["target"], 0)
 
     def test_an_error_in_a_tool_change_or_a_print_starts_load_pauses_the_print(self):
-        self.expect_errors("vo_box_flow_recovery: ", "each error is logged where the print's command caught it")
+        self.expect_errors("vo_box_motion: ", "each error is logged where the print's command caught it")
         for error in self.ERRORS:
             with self.subTest("tool change", error=type(error).__name__), self.failing("T_MANAGER", error):
                 printer = self.changed(following=1)

@@ -188,16 +188,6 @@ FEED_TIME = .5
 FEED_RESTORE = .01
 
 
-class _Command:
-    """A command box_autofeed keeps for a Box MCU: send() runs it on the Box."""
-
-    def __init__(self, run):
-        self.run = run
-
-    def send(self, data=(), minclock=0, reqclock=0):
-        self.run(list(data))
-
-
 class _FeedDevice:
     """One USB Box's auto-feed as Box firmware 02.03.01.21 runs it (states 0 idle, 1 armed, 2 feeding, 3 the 10 ms
     after a feed, 5 aborted), stepping whichever slot it is set up on, on the Box's own clock."""
@@ -206,8 +196,8 @@ class _FeedDevice:
         self.autofeed, self.oid = autofeed, oid
         self.state, self.slot, self.limit = 0, None, 0
         self.saved, self.due = None, None
-        self.record = {"oid": oid, "cmd_mcb_abort": _Command(lambda data: self.abort()),
-                       "cmd_set_limit_a": _Command(lambda data: self.set_limit(data[1]))}
+        # What box_autofeed keeps for the Box MCU, which Valve Oil's feed takes the oid from.
+        self.record = {"oid": oid}
 
     def advance(self):
         now = self.autofeed.reactor.monotonic()
@@ -245,33 +235,23 @@ class _FeedDevice:
 
     def abort(self):
         self.advance()
-        self.autofeed.aborts += 1
         if self.state == 2:
             self.state, self.due = 5, self.autofeed.reactor.monotonic() + FEED_RESTORE
         elif self.state == 1:
             self.state, self.due = 0, None
 
 
-# Feeds in a row ending with the buffer still asking for filament before QIDI's Box code calls the spool tangled.
-WRAP_FEEDS = 8
-
-
 class BoxAutoFeed:
     """QIDI's box_autofeed with one Box auto-feed per Box MCU, as the harness ran box_autofeed.so on the Max 4
     01.01.07.01 and the Plus 5 and Smart 5 01.01.02.01: auto_start sets a slot up and arms it with the buffer signal
     QIDI last read, auto_abort aborts only while it names an armed slot, and the buffer switch is relayed to the Box
-    last set up. offsets has how far each slot's step clock on its Box is ahead of Klipper's, in seconds."""
+    last set up. Valve Oil's feed drives each Box itself, and QIDI's auto_start and auto_abort run after an uninstall.
+    offsets has how far each slot's step clock on its Box is ahead of Klipper's, in seconds."""
 
     def __init__(self, reactor, box_steppers):
         self.reactor, self.box_steppers = reactor, dict(box_steppers)
-        self.offsets, self.feeds, self.aborts, self.arms = {}, 0, 0, []
-        self.box_shut_down = False
+        self.offsets, self.feeds = {}, 0
         self.bind_stepper, self.active_slot, self.stepper_dev, self.limit_a_state = "slot-1", None, None, 0
-        # Feeds in a row that ended with the buffer still asking for filament, and the printer, which wrap detection
-        # reads and pauses.
-        self.wrapping_num, self.printer = 0, None
-        # Sends a QIDI error code to the console as `!! Code:<code>; Message:<message>`.
-        self.report = None
         self._dev_by_mcu, self._devices = {}, {}
         for box_stepper in self.box_steppers.values():
             mcu = box_stepper.stepper.get_mcu()
@@ -292,58 +272,17 @@ class BoxAutoFeed:
     def auto_start(self, v, a, lmax, direction, sync_stepper):
         slot = sync_stepper.stepper_name
         device = self.device(slot)
-        self.arms.append((slot, v, a, lmax, direction))
         device.configure(slot)
         device.set_limit(self.limit_a_state)
         device.arm()
         self.bind_stepper = self.active_slot = slot
         self.stepper_dev = device
-        self.wrapping_num = 0
 
     def auto_abort(self):
         if self.bind_stepper in self.box_steppers:
             self.stepper_dev.abort()
-            disable = getattr(self.box_steppers[self.bind_stepper], "disable_stepper", None)
-            if disable is not None:
-                disable()
+            self.box_steppers[self.bind_stepper].disable_stepper()
         self.bind_stepper = "slot-1"
-
-    def feed_done(self, wants_feed):
-        """MCB_DONE from the Box at the end of a feed (harness, 2026-12-16, box_autofeed.so of the Max 4 01.01.07.x,
-        the Plus 5 01.01.02.x and the Smart 5): _on_done counts a feed that ends with the buffer switch still asking for
-        filament (limit_state 1) and sets the count back to 0 for one that ends satisfied. From the WRAP_FEEDS-th in a
-        row, whatever the time between them, each schedules wrapping_operate in a reactor callback. auto_start sets the
-        count back to 0; auto_abort doesn't."""
-        if not wants_feed:
-            self.wrapping_num = 0
-            return
-        self.wrapping_num += 1
-        if self.wrapping_num >= WRAP_FEEDS:
-            self.reactor.register_callback(lambda eventtime: self.wrapping_operate())
-
-    def wrapping_operate(self):
-        """QIDI's wrap handling (harness, 2026-12-16, as feed_done): with no slot bound, nothing. Otherwise the count
-        goes back to 0, auto_abort unbinds the slot, and its motor is switched off. Then, while print_stats is printing
-        or pause_resume is paused, with filament at the slot's inlet, `!! Code:QDE_004_013; ...` through respond_raw,
-        the slot untied from the extruder, pause_resume.send_pause_command(), and run_script("PAUSE\\n\\nM400"). Outside a
-        print the message and the untie, with no pause; with the inlet clear, only the untie. Nothing is saved and no
-        sub status is set."""
-        slot = self.bind_stepper
-        if slot not in self.box_steppers:
-            return
-        box_stepper = self.box_steppers[slot]
-        self.wrapping_num = 0
-        self.auto_abort()
-        printer = self.printer
-        state = printer.lookup_object("print_stats").get_status(self.reactor.monotonic())["state"]
-        pause_resume = printer.lookup_object("pause_resume")
-        active = state == "printing" or pause_resume.is_paused
-        if box_stepper.r_endstop_state == 0 or not active:
-            self.report("QDE_004_013")
-        box_stepper.sync_unbind_extruder()
-        if active and box_stepper.r_endstop_state == 0:
-            pause_resume.send_pause_command()
-            printer.lookup_object("gcode").run_script("PAUSE\n\nM400")
 
     def buffer(self, wants_feed):
         """The Box buffer switch changes; QIDI keeps what it read and relays it to the Box last set up."""
@@ -351,14 +290,7 @@ class BoxAutoFeed:
         if self.stepper_dev is not None:
             self.stepper_dev.set_limit(self.limit_a_state)
 
-    def cmd_SET_LIMIT_A(self, gcmd):
-        """SET_LIMIT_A STATE=: overwrites what QIDI read from the buffer switch, and relays it the same way."""
-        self.buffer(int(gcmd.get("STATE")))
-
     def reset_step_clock(self, slot):
-        """Klipper's note_homing_end for a slot's stepper; the Box shuts down if the slot is stepping."""
-        device = self.device(slot)
-        if device.slot == slot and device.state == 2:
-            self.box_shut_down = True
-        else:
-            self.offsets[slot] = 0.
+        """Klipper's note_homing_end for a slot's stepper."""
+        self.device(slot)
+        self.offsets[slot] = 0.

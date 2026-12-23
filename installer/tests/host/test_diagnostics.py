@@ -8,7 +8,7 @@ from installer.tests.helpers import FIXTURES_ROOT, temp_path
 
 LOGS = FIXTURES_ROOT / "diagnostics"
 # Lines box_flow_recovery writes for an unload from the toolhead (26.11.22.2 and later): one whose pull-backs Klipper
-# dropped inside a cancelled part, and one that cleared the toolhead sensor.
+# dropped inside a cancelled part, and ones that cleared the toolhead sensor, before and since 26.12.23.2.
 STAMP = "2026-11-22 12:22:34 - "
 DROPPED_UNLOAD = [
     STAMP + "vo_box_flow_recovery: Box unload of 1A stopped: Klipper didn't move the extruder for the 105 mm of "
@@ -25,6 +25,10 @@ CLEARED_UNLOAD = [
             "hub sensor filament -> clear; extruder pulled back 85 mm, 0 of them after its pull-back, and moved 85 mm; "
             "slot motor moved 85 mm during the pulls; Box buffer 3 feeds before it since the last unload from the "
             "toolhead, 0 during it, switch released; returned True",
+    STAMP + "vo_box_flow_recovery: 1C unload from the toolhead: toolhead sensor filament -> clear, cleared after 36.1 mm; "
+            "hub sensor filament -> clear; extruder pulled back 40.2 mm; slot motor moved -40.2 mm during the pull; Box "
+            "auto-feed 3 feeds before it since the last unload from the toolhead, 0 during it, buffer switch released; "
+            "finished",
 ]
 
 # Lines vo_klipper_health writes when the THR stops taking Klipper's commands while probing, as in issue #412: when the
@@ -50,7 +54,7 @@ THR_LOSS = [
     "minutes, and 124 times since Klipper started. A healthy board needs no resends.",
 ]
 HEALTH_ONLY = [
-    "2026-11-22 12:30:00 - vo_klipper_health: timers=53 removed=0 main_thread_load=0.17 peak=0.26 max_delay=0.017",
+    "2026-11-22 12:30:00 - vo_klipper_health: timers=53 main_thread_load=0.17 peak=0.26 max_delay=0.017",
     "2026-11-22 12:30:06 - vo_klipper_health: 33 endstop syncs from 12:29:01 passed; THR spare 26.7 ms from mcu, "
     "delay 6.4 ms, no link errors; mcu spare 28.6 ms from THR, delay 6.2 ms, no link errors",
 ]
@@ -138,15 +142,25 @@ class SignatureTest(unittest.TestCase):
         offset = LOGS / "step-clock-offset.log"
         self.assertEqual(_found(offset)["box_step_clock_offset"]["severity"], "fault")
         self.assertEqual(_found(offset, installed="26.11.22.2")["box_step_clock_offset"]["severity"], "fixed")
-        # A session whose unloads reset the slot clock repaired it, whatever release its config named.
+        # A session that reset the slot clock repaired it, whatever release its config named.
         lines = offset.read_text().splitlines()
-        repaired = _log([*lines, "2026-11-22 13:00:28 - vo_box_flow_recovery: 1A step clock reset before the unload's "
-                                 "pull-back"], version="26.11.22.1")
-        found = _found(repaired)
-        self.assertEqual((found["box_step_clock_offset"]["severity"], found["box_step_clock_offset"]["repaired"]),
-                         ("repaired", 1))
+        for reset in ("vo_box_flow_recovery: 1A step clock reset before the unload's pull-back",
+                      "vo_box_motion: 1A step clock reset"):
+            repaired = _log([*lines, "2026-11-22 13:00:28 - " + reset], version="26.11.22.1")
+            found = _found(repaired)
+            self.assertEqual((found["box_step_clock_offset"]["severity"], found["box_step_clock_offset"]["repaired"]),
+                             ("repaired", 1), reset)
         # QIDI's error codes are for reference only.
         self.assertEqual(found["qidi_error"]["severity"], "info")
+
+    def test_a_valve_oil_flows_error_code_is_listed_with_the_lines_before_it(self) -> None:
+        finding = _found(_log([
+            "2026-11-22 12:30:00 - vo_box_motion: flow 1 for 1B started: BOX_HEAT, BOX_LOAD, BOX_WIPE",
+            "2026-11-22 12:31:00 - vo_box_motion: Code:QDE_004_005; Message:1B has no filament at its inlet. Insert "
+            "filament, then retry."]))["qidi_error"]
+        self.assertEqual(finding["details"], ["QDE_004_005: 1B has no filament at its inlet. Insert filament, then "
+                                              "retry."])
+        self.assertIn("flow 1 for 1B started", finding["evidence"][-2])
 
 
 class BudgetTest(unittest.TestCase):

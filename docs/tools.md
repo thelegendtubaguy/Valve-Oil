@@ -13,7 +13,7 @@ Run these from Fluidd's console or macro controls after installing and restartin
 | [`BED_SCREWS_ADJUST`](#bed-screws) | Klipper's by-hand bed screw helper, with a sheet of paper at each screw. |
 | `VO_RESET_TOOL_MAPPINGS` | Restores QIDI Box tool-to-slot mappings to T0 → 1A, T1 → 1B, and so on. Idle only. |
 | [`VO_FILAMENT_SENSOR ENABLE=0`](#external-spool-runout-sensor) | Stops the external spool's runout sensor from pausing prints. |
-| [`VO_BOX_MOTION`](qidi-box.md#load-and-unload-speed) | Shows or sets QIDI Box load and unload speeds. |
+| [`VO_BOX_MOTION`](qidi-box.md#load-and-unload-speed) | Shows or sets how fast and how far the QIDI Box moves filament. |
 | [`VO_BED_SOAK BED=100 CHAMBER=60`](#bed-soak-test) | Measures how long the bed and chamber take to reach temperature and the bed to stop moving. |
 | [`VO_BED_DRY TEMP=50 HOURS=12`](#drying-filament-on-the-bed) | Dries filament on the bed between prints. `VO_BED_DRY_STOP` stops it. |
 | [`SHAPER_CALIBRATE SWEEPING_PERIOD=0`](#input-shaper-calibration) | Input shaper calibration with QIDI's resonance test instead of the newer sweeping one, for one run. |

@@ -599,7 +599,10 @@ class ChopperTuning:
                      ", ".join(m.name for m in motors))
 
     def _homing_move_end(self, hmove):
-        self._restore_after_home()
+        # Only the end of a sensorless move. A QIDI Box slot's home can end
+        # in the middle of an X or Y home.
+        if self._sensorless(hmove):
+            self._restore_after_home()
 
     def _command_error(self, *args):
         if self.homing:

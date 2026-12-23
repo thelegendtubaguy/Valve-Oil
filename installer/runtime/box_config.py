@@ -3,8 +3,8 @@
 QIDI's touchscreen app, which doesn't run while Valve Oil is installed, writes box.cfg and restarts Klipper whenever the
 Boxes it finds change. installer/system/vo_box_monitor.py takes that over:
 a udev rule starts vo-box-monitor.service when a USB Box connects or disconnects, and the monitor writes box.cfg in
-the layout the printer's own app writes, the Q2's or the other printers', numbering each Box from a record so it keeps
-its slots on another port, and restarts Klipper only while the printer is idle. A QIDI firmware update resets
+one layout on every printer, numbering each Box from a record so it keeps its slots on another port, and restarts
+Klipper only while the printer is idle. A QIDI firmware update resets
 box.cfg; the update writes it again before its board step, so the Boxes are flashed in the same run.
 """
 from __future__ import annotations
@@ -104,35 +104,32 @@ def seed_record(paths) -> None:
 
 
 def write_for_connected(paths, *, by_id: str | None = None) -> int | None:
-    """Write box.cfg for the USB Boxes connected, numbered from the record, in the printer's layout, and return how
-    many it lists, or None when box.cfg is in another layout and was left alone. A Box whose firmware Klipper can't
-    use is left out, as the monitor leaves it. Klipper is not restarted."""
+    """Write box.cfg for the USB Boxes connected, numbered from the record, in Valve Oil's layout, and return how many
+    it lists, or None when box.cfg is in another layout and was left alone. A Box not on the Valve Oil Box firmware is
+    left out, as the monitor leaves it. Klipper is not restarted."""
     module = monitor()
     boxes = module.connected(by_id or module.SERIAL_BY_ID)
     root = str(paths.printer_data_root)
-    extras = module.extras_template(root, str(paths.firmware_manifest_path))
-    _, _, wanted, left = module.plan(root, boxes, extras)
+    _, _, wanted, left = module.plan(root, boxes)
     if wanted is None:
         return None
-    module.write_config(root, boxes, extras)
+    module.write_config(root, boxes)
     return min(len(boxes) - len(left), module.MAX_BOXES)
 
 
 def left_out(paths, configured, *, by_id: str | None = None) -> list[tuple[int, str]]:
-    """(number, /dev/serial/by-id path) of each USB Box connected that box.cfg leaves out because Klipper can't use its
-    firmware, as the monitor leaves it out, numbered after `configured`, the Boxes' numbers in box.cfg. None while
-    box.cfg is in a layout Valve Oil doesn't keep, or lists the Box. Changes no file."""
+    """(number, /dev/serial/by-id path) of each USB Box connected that box.cfg leaves out because it isn't on the Valve
+    Oil Box firmware, as the monitor leaves it out, numbered after `configured`, the Boxes' numbers in box.cfg. None
+    while box.cfg is in a layout Valve Oil doesn't keep, or lists the Box. Changes no file."""
     module = monitor()
     root = str(paths.printer_data_root)
-    manifest = getattr(paths, "firmware_manifest_path", None)
-    extras = module.extras_template(root, str(manifest) if manifest else module.FIRMWARE_MANIFEST)
     current = module.read_text(str(Path(root) / module.BOX_CFG))
-    if not module.owned(current, extras):
+    if not module.owned(current):
         return []
     listed = module.listed(current)
     record = module.load_record(root)
     boxes = module.connected(by_id or module.SERIAL_BY_ID)
-    _, _, left = module.split(listed if record is None else record, boxes, extras)
+    _, _, left = module.split(listed if record is None else record, boxes)
     first = max(configured, default=0) + 1
     return [(first + index, box) for index, (_, box) in enumerate(entry for entry in left if entry[1] not in listed)]
 

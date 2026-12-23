@@ -10,7 +10,7 @@ import types
 from contextlib import closing
 from unittest.mock import patch
 
-from installer.tests.gcode_flow import checks, hardware, slicer
+from installer.tests.gcode_flow import box_hardware, checks, hardware, slicer
 from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter
 from installer.tests.gcode_flow.qidi import BoxSetup
 from installer.tests.helpers import REPO_ROOT
@@ -73,6 +73,7 @@ class RunoutContinueTests(checks.FlowTestCase):
         def trip(gcmd):
             printer.vendor.inlets.discard("slot0")
             printer.vendor.hub_slot = None
+            printer.vendor.hardware.want_toolhead(False)
             sensor.filament_present = False
 
         printer.gcode.register_command("TEST_SLOT_RUNS_OUT", trip)
@@ -100,6 +101,7 @@ class RunoutContinueTests(checks.FlowTestCase):
         sensor = printer.lookup_object("filament_switch_sensor filament_switch_sensor").runout_helper
 
         def trip(gcmd):
+            printer.vendor.hardware.want_toolhead(False)
             sensor.filament_present = False
 
         printer.gcode.register_command("TEST_EXTERNAL_RUNS_OUT", trip)
@@ -425,9 +427,8 @@ class RunoutContinueTests(checks.FlowTestCase):
         checks.assert_no_errors(self, printer)
         self.assertEqual(printer.status("print_stats")["state"], "complete")
         self.assertEqual([c.line for c in printer.trace if c.name == "T_MANAGER"], ["T_MANAGER T=1", "T_MANAGER T=0"])
-        loaded = [c.line.split("VALUE=")[1] for c in printer.trace
-                  if c.line.startswith("SAVE_VARIABLE VARIABLE=last_load_slot")]
-        self.assertEqual(loaded, ["'\"slot1\"'", "'\"slot16\"'", "'\"slot2\"'", "'\"slot16\"'", "'\"slot1\"'"])
+        self.assertEqual(printer.variables()["value_t0"], "slot1")
+        self.assertEqual(printer.variables()["last_load_slot"], "slot1")
 
     def test_continue_from_the_refilled_slot_resumes_from_it(self):
         """A new spool in the slot that ran out: QIDI feeds it to the hub, and the resume pulls it back and loads it."""
@@ -494,21 +495,38 @@ class RunoutContinueTests(checks.FlowTestCase):
                 self.continue_from(printer, 2)
             self.assertEqual(printer.variables()["value_t0"], "slot1")
 
+    def test_a_slot_whose_box_isnt_on_valve_oils_firmware_is_never_offered_or_picked(self):
+        """1C would continue the print with either setting, but its load would be refused."""
+        for printer_id in (*FIRMWARE, "q2"):
+            for mode in ("pause", "type"):
+                with self.subTest(printer=printer_id, mode=mode):
+                    printer, _ = self.runout(
+                        printer_id, box(box_firmware=box_hardware.QIDI_FIRMWARE),
+                        variables={**filaments(slot0=(PLA_MATTE, BLACK), slot2=(PLA_BASIC, WHITE)),
+                                   "vo_box_runout": mode})
+                    self.settle(printer)
+                    status = printer.status("vo_box_runout_continue")
+                    self.assertEqual((status["choices"], status["suggested"], status["continuing"]), ([16], -1, -1))
+                    self.assertTrue(printer.status("pause_resume")["is_paused"])
+                    with self.assertRaisesRegex(printer.command_error, "isn't on the Valve Oil Box firmware"):
+                        printer.command("VO_RUNOUT_CONTINUE SLOT=2")
+                    self.assertEqual(printer.variables()["value_t0"], "slot0")
+
     def test_a_request_while_one_runs_is_refused_and_the_status_names_the_slot(self):
         printer, _ = self.runout("max4")
-        stepper = printer.vendor.stepper("slot1")
-        load = stepper.extruder_load_single_func
+        steps = printer.lookup_object("vo_box_motion").engine.methods
+        load = steps["BOX_LOAD"]
         seen = {}
 
-        def loading():
+        def loading(flow):
             seen["status"] = printer.status("vo_box_runout_continue")
             try:
                 printer.gcode.run_script_from_command("VO_RUNOUT_CONTINUE SLOT=2")
             except printer.command_error as e:
                 seen["refused"] = str(e)
-            return load()
+            return load(flow)
 
-        stepper.extruder_load_single_func = loading
+        steps["BOX_LOAD"] = loading
         self.continue_from(printer, 1)
         self.assertEqual(seen["status"]["continuing"], 1)
         self.assertIn("already continuing from 1B", seen["refused"])
@@ -517,18 +535,20 @@ class RunoutContinueTests(checks.FlowTestCase):
 
     def test_a_failed_load_stays_paused_keeps_the_tools_slot_and_says_why(self):
         """The resume stops before printing. The tool keeps the slot it had, so the next try starts from what the
-        printer holds, and the status and the error give QIDI's reason."""
+        printer holds, and the status and the error give the load's reason."""
         cases = {
-            # The old tail still at the hub, and its unload's motor homing times out.
-            "the unload raises": (dict(hub="slot0", unload_error="Communication timeout during homing"),
-                                  "Communication timeout during homing"),
-            # Filament at the hub that QIDI has no record of: its resume refuses without loading.
-            "QIDI's resume refuses": (dict(hub="slot1", loaded_slot="slot16"), None),
+            # 1B's filament snags 100 mm in, short of the hub.
+            "the load jams": (dict(hub=None), "QDE_004_006"),
+            # Filament at the hub that nothing records as loaded: the resume refuses without loading.
+            "the resume refuses": (dict(hub="slot1", loaded_slot="slot16"), "QDE_004_021"),
         }
         for case, (overrides, reason) in cases.items():
-            for printer_id in FIRMWARE:
+            for printer_id in (*FIRMWARE, "q2"):
                 with self.subTest(case, printer=printer_id):
                     printer, _ = self.runout(printer_id, box(**overrides))
+                    model = printer.vendor.hardware
+                    if overrides["hub"] is None:
+                        model.place("slot1", box_hardware.INSERT_TIP, jam=100.)
                     printer.vendor.hub_slot = overrides["hub"]
                     with self.assertRaisesRegex(printer.command_error, "1B didn't load, so the print is still paused"):
                         self.continue_from(printer, 1)
@@ -540,13 +560,10 @@ class RunoutContinueTests(checks.FlowTestCase):
                     self.assertTrue(status["runout"])
                     self.assertEqual(status["continuing"], -1)
                     self.assertIn("1B didn't load", status["error"])
-                    if reason:
-                        self.assertIn(reason, status["error"])
-                    elif printer.vendor.box_extras_0702:
-                        self.assertIn("QDE_004_021", status["error"])
+                    self.assertIn(reason, status["error"])
                     # A second try is still a runout continue, though QIDI cleared its sub status on the error.
-                    printer.vendor.unload_error = None
                     printer.vendor.hub_slot = None
+                    model.place("slot1", model.filaments["slot1"].tip)
                     self.continue_from(printer, 1)
                     self.assertEqual(printer.status("print_stats")["state"], "complete")
                     self.assertEqual(printer.variables()["value_t0"], "slot1")
@@ -569,6 +586,7 @@ class RunoutAutoContinueTests(checks.FlowTestCase):
         def trip(gcmd):
             printer.vendor.inlets.discard(gcmd.get("SLOT"))
             printer.vendor.hub_slot = None
+            printer.vendor.hardware.want_toolhead(False)
             sensor.filament_present = False
 
         printer.gcode.register_command("TEST_SLOT_RUNS_OUT", trip)
@@ -718,17 +736,18 @@ class RunoutAutoContinueTests(checks.FlowTestCase):
                           slot3=(PLA_BASIC, WHITE))
         printer = FlowPrinter("max4", box=box(inlets=frozenset(inlets)),
                               variables={**AUTO, **slots, "auto_reload_detect": 1, "vo_box_backups": {"0": order}})
-        printer.vendor.unload_error = "Communication timeout during homing"
+        # 1B's filament snags 100 mm in, short of the hub.
+        printer.vendor.hardware.place("slot1", box_hardware.INSERT_TIP, jam=100.)
         # The automatic continue's callback logs the failed load it reports.
         self.expect_errors("the automatic continue failed: CommandError: VO_RUNOUT_CONTINUE: 1B didn't load",
                            "1B's load fails on purpose")
         sensor = printer.lookup_object("filament_switch_sensor filament_switch_sensor").runout_helper
 
         def trip(gcmd):
-            # The first time the old tail stays at the hub, and its unload's motor homing times out.
             slot = gcmd.get("SLOT")
             printer.vendor.inlets.discard(slot)
-            printer.vendor.hub_slot = slot if slot == "slot0" else None
+            printer.vendor.hub_slot = None
+            printer.vendor.hardware.want_toolhead(False)
             sensor.filament_present = False
 
         printer.gcode.register_command("TEST_SLOT_RUNS_OUT", trip)
@@ -738,8 +757,6 @@ class RunoutAutoContinueTests(checks.FlowTestCase):
             f"G1 X{x + 5:g} Y{y:g} E0.25 F3000", f"TEST_SLOT_RUNS_OUT SLOT={pick}", "VO_FILAMENT_SENSOR_RUNOUT",
             f"G1 X{x:g} Y{y:g} E0.25 F3000"]), nozzle=PRINT_TEMPERATURE)
         self.assert_paused_with(printer, "1B didn't load, so the print is still paused")
-        printer.vendor.unload_error = None
-        printer.vendor.hub_slot = None
         printer.command(f"VO_RUNOUT_CONTINUE SLOT={pick.removeprefix('slot')}")
         return printer
 
@@ -782,6 +799,7 @@ class RunoutAutoContinueTests(checks.FlowTestCase):
         def trip(gcmd):
             printer.vendor.inlets.discard(gcmd.get("SLOT"))
             printer.vendor.hub_slot = None
+            printer.vendor.hardware.want_toolhead(False)
             sensor.filament_present = False
 
         printer.gcode.register_command("TEST_SLOT_RUNS_OUT", trip)
@@ -902,19 +920,20 @@ class RunoutAutoContinueTests(checks.FlowTestCase):
         self.check_failed_load({"vo_box_backups": {"0": [1, 2]}})
 
     def check_failed_load(self, settings):
-        """1B doesn't load. The print stays paused on 1A with QIDI's reason, the next slot isn't tried by itself, and
-        the operator can still pick one."""
+        """1B doesn't load. The print stays paused on 1A with the load's reason, the next slot isn't tried by itself,
+        and the operator can still pick one."""
         slots = filaments(slot0=(PLA_MATTE, BLACK), slot1=(PLA_SILK, WHITE), slot2=(PLA_BASIC, WHITE))
         printer = FlowPrinter("max4", box=box(), variables={**slots, **settings})
-        printer.vendor.unload_error = "Communication timeout during homing"
+        # 1B's filament snags 100 mm in, short of the hub.
+        printer.vendor.hardware.place("slot1", box_hardware.INSERT_TIP, jam=100.)
         self.expect_errors("the automatic continue failed: CommandError: VO_RUNOUT_CONTINUE: 1B didn't load",
                            "1B's load fails on purpose")
         sensor = printer.lookup_object("filament_switch_sensor filament_switch_sensor").runout_helper
 
         def trip(gcmd):
-            # The old tail stays at the hub, and its unload's motor homing times out.
             printer.vendor.inlets.discard("slot0")
-            printer.vendor.hub_slot = "slot0"
+            printer.vendor.hub_slot = None
+            printer.vendor.hardware.want_toolhead(False)
             sensor.filament_present = False
 
         printer.gcode.register_command("TEST_SLOT_RUNS_OUT", trip)
@@ -923,11 +942,9 @@ class RunoutAutoContinueTests(checks.FlowTestCase):
                                        "VO_FILAMENT_SENSOR_RUNOUT", f"G1 X{x + 5:g} Y{y:g} E0.25 F3000"]),
                             nozzle=PRINT_TEMPERATURE)
         self.assert_paused_with(printer, "1B didn't load, so the print is still paused")
-        self.assertIn("Communication timeout during homing", printer.status("vo_box_runout_continue")["error"])
+        self.assertIn("QDE_004_006", printer.status("vo_box_runout_continue")["error"])
         loads = [c.line for c in printer.trace if c.name == "RESUME"]
         self.assertEqual(len(loads), 1, "one try")
-        printer.vendor.unload_error = None
-        printer.vendor.hub_slot = None
         printer.responses.lines.clear()
         printer.command("VO_RUNOUT_CONTINUE SLOT=2")
         self.assertEqual(printer.status("print_stats")["state"], "complete")
@@ -945,13 +962,13 @@ class RunoutAutoContinueTests(checks.FlowTestCase):
 
 
 class BoxRunoutTests(checks.FlowTestCase):
-    """QIDI's USB Box sends AUTO_RELOAD_FUNC SLOT=<slot> a while after the running slot's tail passes the hub, and its
-    handler would pause and purge the rest. Valve Oil ignores it, so the print uses the rest of the filament and the
-    toolhead sensor takes the runout."""
+    """QIDI's USB Box sent AUTO_RELOAD_FUNC SLOT=<slot> a while after the running slot's tail passed the hub, and its
+    handler paused and purged the rest. vo_box_motion takes the hub sensor and the command, so the print uses the rest
+    of the filament and the toolhead sensor takes the runout."""
 
     def runout(self, printer_id="max4", variables=None, sensor_on=True):
-        """A print on T0 during which 1A's tail passes the hub and QIDI's Box sends AUTO_RELOAD_FUNC, then the tail
-        passes the toolhead sensor."""
+        """A print on T0 during which 1A's tail passes the hub, where QIDI's Box would have sent AUTO_RELOAD_FUNC
+        650 mm later, then the tail passes the toolhead sensor."""
         slots = filaments(slot0=(PLA_MATTE, BLACK), slot1=(PETG_BASIC, BLACK), slot2=(PLA_BASIC, WHITE))
         printer = FlowPrinter(printer_id, box=box(), variables={**slots, **(variables or {})})
         sensor = printer.lookup_object("filament_switch_sensor filament_switch_sensor").runout_helper
@@ -963,6 +980,7 @@ class BoxRunoutTests(checks.FlowTestCase):
 
         def tail_passes_the_toolhead(gcmd):
             seen.update(paused=printer.status("pause_resume")["is_paused"], qidi=list(printer.vendor.auto_reloads))
+            printer.vendor.hardware.want_toolhead(False)
             sensor.filament_present = False
 
         printer.gcode.register_command("TEST_TAIL_PASSES_THE_HUB", tail_passes_the_hub)
@@ -986,15 +1004,27 @@ class BoxRunoutTests(checks.FlowTestCase):
         """The field case in PR #722: 1C is 1A's backup with a different PLA profile, and QIDI's Box paused and
         refused it with QDE_004_022. Now the print carries on with no purge and continues from 1C once the toolhead
         runs out."""
-        for printer_id in FIRMWARE:
+        for printer_id in (*FIRMWARE, "q2"):
             with self.subTest(printer=printer_id):
                 printer, seen = self.runout(printer_id, {"vo_box_runout": "pause", "vo_box_backups": {"0": [2]}})
                 self.assertEqual(seen, {"paused": False, "qidi": []})
-                self.assertIn("AUTO_RELOAD_FUNC SLOT=slot0", [c.line for c in printer.trace])
+                self.assertNotIn("AUTO_RELOAD_FUNC SLOT=slot0", [c.line for c in printer.trace])
                 checks.assert_no_errors(self, printer)
                 self.assertEqual(printer.status("print_stats")["state"], "complete")
                 self.assertEqual(printer.variables()["value_t0"], "slot2")
                 self.assertNotIn("G1 E150 F300", [c.line for c in printer.trace])
+
+    def test_qidis_runout_command_does_nothing(self):
+        """Sent with the running slot's inlet empty, where QIDI's handler pauses the print."""
+        printer = FlowPrinter("max4", box=box())
+        printer.gcode.register_command("TEST_TAIL_LEAVES_THE_INLET",
+                                       lambda gcmd: printer.vendor.inlets.discard("slot0"))
+        printer.start_print("\n".join([f"G1 X{AT[0]:g} Y{AT[1]:g} F12000", "TEST_TAIL_LEAVES_THE_INLET",
+                                       "AUTO_RELOAD_FUNC SLOT=slot0",
+                                       f"G1 X{AT[0] + 5:g} Y{AT[1]:g} E0.25 F3000"]), nozzle=PRINT_TEMPERATURE)
+        self.assertEqual(printer.status("print_stats")["state"], "complete")
+        self.assertEqual(printer.vendor.auto_reloads, [])
+        checks.assert_no_errors(self, printer)
 
     def test_pause_waits_for_the_toolhead(self):
         printer, seen = self.runout(variables={"vo_box_runout": "pause"})
@@ -1043,23 +1073,21 @@ class TangledSpoolTests(checks.FlowTestCase):
     continues like a runout once the tangled slot unloads, the slot is marked Tangled, and a Box load during a pause
     sticks."""
 
-    def tangle(self, printer_id="max4", variables=None, setup=None, after=()):
-        """A print on T0 from 1A whose spool stops turning partway: eight feeds in a row end with the Box buffer
-        still asking for filament, and QIDI's wrap handling pauses the print with 1A's filament still in the
-        toolhead and the hub."""
+    def tangle(self, printer_id="max4", variables=None, setup=None, asking=(), after=()):
+        """A print on T0 from 1A whose spool stops turning partway: eight of Valve Oil's Box feeds in a row end with
+        the buffer still asking for filament, and the feed pauses the print with 1A's filament still in the toolhead
+        and the hub."""
         printer = FlowPrinter(printer_id, box=setup or box(), variables={**TANGLE_SLOTS, **(variables or {})})
-        vendor = printer.vendor
+        printer.set_filament_detected(True)
 
-        def tangles(gcmd):
-            if vendor.autofeed.bind_stepper != "slot0":
-                vendor.autofeed.auto_start(40, 40, 18, 1, vendor.stepper("slot0"))
-            for _feed in range(8):
-                vendor.autofeed.feed_done(True)
+        def buffer(gcmd):
+            printer.vendor.hardware.set_buffer(asking=bool(gcmd.get_int("ASK")))
 
-        printer.gcode.register_command("TEST_SPOOL_TANGLES", tangles)
+        printer.gcode.register_command("TEST_BUFFER", buffer)
         x, y = AT
-        body = [f"G1 X{x - 10:g} Y{y:g} F12000", "G1 Z2 F600", f"G1 X{x:g} Y{y:g} E0.5 F3000", "TEST_SPOOL_TANGLES", "M400",
-                f"G1 X{x + 5:g} Y{y:g} E0.25 F3000", *after, f"G1 X{x:g} Y{y:g} E0.25 F3000"]
+        body = [f"G1 X{x - 10:g} Y{y:g} F12000", "G1 Z2 F600", f"G1 X{x:g} Y{y:g} E0.5 F3000", "TEST_BUFFER ASK=1",
+                *asking, "G4 P12000", "TEST_BUFFER ASK=0", f"G1 X{x + 5:g} Y{y:g} E0.25 F3000", *after,
+                f"G1 X{x:g} Y{y:g} E0.25 F3000"]
         printer.start_print("\n".join(body), nozzle=PRINT_TEMPERATURE)
         return printer
 
@@ -1069,10 +1097,14 @@ class TangledSpoolTests(checks.FlowTestCase):
     def test_a_tangled_spool_continues_from_a_slot_of_the_same_type(self):
         """The operator's setting is Same type: the print unloads 1A, loads 1B's PETG, and carries on, with 1A
         marked Tangled and no pause alert."""
-        for printer_id in FIRMWARE:
+        for printer_id in (*FIRMWARE, "q2"):
             with self.subTest(printer=printer_id):
                 printer = self.tangle(printer_id, {"vo_box_runout": "type"})
-                checks.assert_no_errors(self, printer, codes=["QDE_004_013"])
+                # Valve Oil's Box feed reports the tangle with the code QIDI's Box code used.
+                self.assertIn("!! Code:QDE_004_013; Message:Detected wrapping filament,please check the filament.",
+                              printer.responses.errors)
+                printer.responses.lines[:] = [line for line in printer.responses.lines if "QDE_004_013" not in line]
+                checks.assert_no_errors(self, printer)
                 self.assertEqual(printer.status("print_stats")["state"], "complete")
                 self.assertEqual(printer.variables()["value_t0"], "slot1")
                 self.assertEqual(printer.variables()["last_load_slot"], "slot1")
@@ -1083,15 +1115,33 @@ class TangledSpoolTests(checks.FlowTestCase):
                 self.assertIn("1A is tangled. Continuing from 1B automatically.", "\n".join(printer.responses.lines))
                 self.assertIsNone(printer.status("vo_load_alert")["pause"])
 
+    def test_a_tangle_found_as_the_tool_changes_is_the_fed_slots(self):
+        """The Box finds 1A tangled once T1 is saved as the print's tool: 1A is marked Tangled, not T1's 1B."""
+        for printer_id in (*FIRMWARE, "q2"):
+            with self.subTest(printer=printer_id):
+                printer = self.tangle(printer_id, {"vo_box_runout": "type"},
+                                      asking=("SAVE_VARIABLE VARIABLE=extrude_state VALUE=1",))
+                self.assertTrue(printer.status("pause_resume")["is_paused"])
+                self.assertEqual(printer.status("vo_box_runout_continue")["cause"], "tangled")
+                self.assertEqual(printer.variables()["vo_box_tangled"], [0])
+
     def test_a_backup_order_takes_the_tangle(self):
-        printer = self.tangle(variables={"vo_box_runout": "pause", "vo_box_backups": {"0": [1]}})
-        self.assertEqual(printer.status("print_stats")["state"], "complete")
-        self.assertEqual(printer.variables()["value_t0"], "slot1")
+        for printer_id in (*FIRMWARE, "q2"):
+            with self.subTest(printer=printer_id):
+                printer = self.tangle(printer_id, {"vo_box_runout": "pause", "vo_box_backups": {"0": [1]}})
+                self.assertEqual(printer.status("print_stats")["state"], "complete")
+                self.assertEqual(printer.variables()["value_t0"], "slot1")
 
     def test_with_pause_the_operator_gets_the_tangle_and_its_choices(self):
         """The runout card names the tangled slot and offers the other PETG slot, not the tangled one or the
-        external spool, whose load needs the toolhead clear, and the pause alert says why."""
-        printer = self.tangle(variables={"vo_box_runout": "pause"})
+        external spool, whose load needs the toolhead clear, and the pause alert says why. The Q2's pause doesn't
+        set the main status, and counts too (decision 7)."""
+        for printer_id in ("max4", "q2"):
+            with self.subTest(printer=printer_id):
+                self.operator_gets_the_tangle(printer_id)
+
+    def operator_gets_the_tangle(self, printer_id):
+        printer = self.tangle(printer_id, variables={"vo_box_runout": "pause"})
         self.assertTrue(printer.status("pause_resume")["is_paused"])
         status = printer.status("vo_box_runout_continue")
         self.assertEqual((status["runout"], status["cause"], status["runout_slot"], status["choices"],
@@ -1139,22 +1189,19 @@ class TangledSpoolTests(checks.FlowTestCase):
         printer.command("VO_BOX_TANGLE_CLEAR SLOT=0")
         self.assertEqual(printer.status("vo_box_runout_continue")["tangled"], [])
 
-    def test_qidis_report_between_prints_marks_nothing(self):
-        """Outside a print QIDI's Box code reports the tangle and doesn't pause, so nothing is marked."""
+    def test_a_buffer_that_asks_between_prints_marks_nothing(self):
+        """Outside a print nothing feeds, however long the buffer asks, so nothing is marked."""
         printer = FlowPrinter("max4", box=box(), variables=TANGLE_SLOTS)
-        autofeed = printer.vendor.autofeed
-        autofeed.auto_start(40, 40, 18, 1, printer.vendor.stepper("slot0"))
-        for _feed in range(8):
-            autofeed.feed_done(True)
-        self.settle(printer)
+        printer.vendor.hardware.set_buffer(asking=True)
+        self.settle(printer, 12.)
         self.assertEqual(printer.status("vo_box_runout_continue")["tangled"], [])
         self.assertFalse(printer.status("pause_resume")["is_paused"])
 
 
 class TailInTheTubeTests(checks.FlowTestCase):
     """A Box spool runs out and its tail leaves the slot's drive, so the Box's feeds no longer move it and eight in a
-    row leave the buffer asking for filament. QIDI's wrap check finds the inlet clear, unties the slot, and lets the
-    extruder pull the rest of the tail. Valve Oil paused there and then failed to unload a tail the slot could no
+    row leave the buffer asking for filament. With the inlet clear the feed stops and the extruder pulls the rest of the
+    tail, as QIDI's wrap check did. Valve Oil paused there and then failed to unload a tail the slot could no
     longer reach (issue #799, Max 4 field log, 2026-12-18). The print carries on until the toolhead sensor runs out,
     then continues from the backup."""
 
@@ -1167,22 +1214,22 @@ class TailInTheTubeTests(checks.FlowTestCase):
                 sensor = printer.lookup_object("filament_switch_sensor filament_switch_sensor").runout_helper
 
                 def runs_out(gcmd):
-                    if vendor.autofeed.bind_stepper != "slot0":
-                        vendor.autofeed.auto_start(40, 40, 18, 1, vendor.stepper("slot0"))
                     vendor.pull("slot0")
-                    for _feed in range(8):
-                        vendor.autofeed.feed_done(True)
+                    vendor.hardware.set_buffer(asking=True)
 
                 def tail_passes_the_toolhead(gcmd):
+                    self.assertGreaterEqual(vendor.autofeed.feeds, 8)
                     self.assertFalse(printer.status("pause_resume")["is_paused"])
+                    vendor.hardware.set_buffer(asking=False)
                     vendor.hub_slot = None
+                    printer.vendor.hardware.want_toolhead(False)
                     sensor.filament_present = False
 
                 printer.gcode.register_command("TEST_SPOOL_RUNS_OUT", runs_out)
                 printer.gcode.register_command("TEST_TAIL_PASSES_THE_TOOLHEAD", tail_passes_the_toolhead)
                 x, y = AT
                 body = [f"G1 X{x - 10:g} Y{y:g} F12000", "G1 Z2 F600", f"G1 X{x:g} Y{y:g} E0.5 F3000",
-                        "TEST_SPOOL_RUNS_OUT", "M400", f"G1 X{x + 5:g} Y{y:g} E0.25 F3000", "M400",
+                        "TEST_SPOOL_RUNS_OUT", "G4 P12000", "M400", f"G1 X{x + 5:g} Y{y:g} E0.25 F3000", "M400",
                         "TEST_TAIL_PASSES_THE_TOOLHEAD", "VO_FILAMENT_SENSOR_RUNOUT",
                         f"G1 X{x:g} Y{y:g} E0.25 F3000"]
                 printer.start_print("\n".join(body), nozzle=PRINT_TEMPERATURE)

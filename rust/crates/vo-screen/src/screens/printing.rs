@@ -350,8 +350,13 @@ pub struct PauseReason {
 }
 
 /// `vo_load_alert`'s reason for a pause the operator didn't ask for, unless a screen of its own shows it (a Box slot
-/// runout, the start's spool question). None for the operator's own pause.
+/// runout, the start's spool question). None for the operator's own pause. A Box that paused the print with no failed
+/// step to retry says why itself, which goes first.
 pub fn pause_reason(s: &State) -> Option<PauseReason> {
+    if let Some(error) = box_model::pause_error(&s.printer) {
+        let title = crate::data::i18n::text(s.language(), "The QIDI Box stopped");
+        return Some(PauseReason { title, body: error, error: None });
+    }
     let pause = s.printer.get("vo_load_alert", "pause");
     let step = pause.get("step").and_then(Value::as_str).unwrap_or("");
     let (title, body) = match pause.get("reason").and_then(Value::as_str)? {
@@ -373,7 +378,7 @@ pub fn pause_reason(s: &State) -> Option<PauseReason> {
         ),
         "box_step" => {
             let step = box_model::failed_step_text(&s.printer, step, s.language());
-            let error = box_model::last_error_text(&s.console);
+            let error = box_model::error_text(&s.printer, &s.console);
             let body = match s.language() {
                 crate::data::i18n::Language::Hungarian => format!("{step}. Javítsd a Box kártyán, majd folytasd."),
                 crate::data::i18n::Language::English => format!("{step}. Fix it on the Box card, then resume."),
@@ -617,5 +622,15 @@ mod tests {
         assert_eq!(r.error.as_deref(), Some("Extruder loading failure. (QDE_004_006)"));
         s.printer.merge(&json!({"vo_load_alert": {"pause": {"reason": "box_step", "step": "BOX_NEW", "since": 1.0}}}));
         assert_eq!(pause_reason(&s).unwrap().body, "Step BOX_NEW. Fix it on the Box card, then resume.");
+        // The Box stopped with no step to retry: its own reason, in place of the print pausing itself.
+        let why = json!({"code": "QDE_004_017", "message": "Pull it out of the toolhead, then resume."});
+        s.printer.merge(&json!({"print_stats": {"state": "paused"},
+            "vo_load_alert": {"pause": {"reason": "paused_by_print", "step": "", "since": 1.0}},
+            "vo_box_motion": {"task": {"is_paused": false, "error": null, "pause_error": why}}}));
+        let r = pause_reason(&s).unwrap();
+        assert_eq!(r.title, "The QIDI Box stopped");
+        assert_eq!((r.body.as_str(), r.error), ("Pull it out of the toolhead, then resume. (QDE_004_017)", None));
+        s.printer.merge(&json!({"vo_box_motion": {"task": {"is_paused": false, "error": why, "pause_error": null}}}));
+        assert_eq!(pause_reason(&s).unwrap().title, "The print paused itself", "an old error isn't why");
     }
 }

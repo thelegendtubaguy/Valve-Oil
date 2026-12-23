@@ -1459,114 +1459,6 @@
    "signals": [],
    "port_conflict": null
   },
-  "vo_box_feed_motion": {
-   "active": null,
-   "status": null,
-   "firmware": null,
-   "layout": null,
-   "fields": [],
-   "global_only": [],
-   "limits": {
-    "hub_speed": {
-     "min": null,
-     "max": null,
-     "unit": null,
-     "direction": null
-    },
-    "fast_length": {
-     "min": null,
-     "max": null,
-     "unit": null,
-     "direction": null
-    },
-    "fast_speed": {
-     "min": null,
-     "max": null,
-     "unit": null,
-     "direction": null
-    },
-    "fast_speed_1": {
-     "min": null,
-     "max": null,
-     "unit": null,
-     "direction": null
-    },
-    "fast_speed_2": {
-     "min": null,
-     "max": null,
-     "unit": null,
-     "direction": null
-    },
-    "approach_speed": {
-     "min": null,
-     "max": null,
-     "unit": null,
-     "direction": null
-    },
-    "load_accel": {
-     "min": null,
-     "max": null,
-     "unit": null,
-     "direction": null
-    },
-    "unload_speed_1": {
-     "min": null,
-     "max": null,
-     "unit": null,
-     "direction": null
-    },
-    "unload_speed_2": {
-     "min": null,
-     "max": null,
-     "unit": null,
-     "direction": null
-    },
-    "unload_accel": {
-     "min": null,
-     "max": null,
-     "unit": null,
-     "direction": null
-    },
-    "unload_speed": {
-     "min": null,
-     "max": null,
-     "unit": null,
-     "direction": null
-    },
-    "park_speed": {
-     "min": null,
-     "max": null,
-     "unit": null,
-     "direction": null
-    },
-    "unload_extruder_length": {
-     "min": null,
-     "max": null,
-     "unit": null,
-     "direction": null
-    }
-   },
-   "vendor": null,
-   "effective": null,
-   "settings": {
-    "hub_speed": null,
-    "fast_length": null,
-    "fast_speed": null,
-    "fast_speed_1": null,
-    "fast_speed_2": null,
-    "approach_speed": null,
-    "load_accel": null,
-    "unload_speed_1": null,
-    "unload_speed_2": null,
-    "unload_accel": null,
-    "unload_speed": null,
-    "park_speed": null,
-    "unload_extruder_length": null
-   },
-   "problems": [],
-   "vendor_keys": [],
-   "slots": {}
-  },
   "vo_box_rfid": {
    "readers": {},
    "last_tag": {},
@@ -1588,7 +1480,6 @@
   },
   "vo_klipper_health": {
    "timers": null,
-   "removed_timers": null,
    "main_thread_load": null,
    "timer_delay": null
   },
@@ -2520,7 +2411,6 @@
   "vo_probe_report",
   "vo_bed_soak",
   "vo_box485_monitor",
-  "vo_box_feed_motion",
   "vo_box_rfid",
   "vo_chamber_exhaust_guard",
   "vo_probe_test",

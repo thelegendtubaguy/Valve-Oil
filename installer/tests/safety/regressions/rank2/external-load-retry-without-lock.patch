@@ -1,28 +1,44 @@
-# M604 or LOAD_FILAMENT_CONTROL SLOT=16 in a paused print: QIDI's external spool load sends FLOW_RETRY from a timer
-# that doesn't take the G-code lock, so a resume before the filament was in had the load move and purge in the middle
-# of it. The fix runs the retry under the lock and refuses the resume until the load ends.
-# Property: S2.1
-# Run: --printer max4 --flow pause_resume --start box
-diff --git a/installer/klipper/extras/box_flow_recovery.py b/installer/klipper/extras/box_flow_recovery.py
-index 18ccfef7..a44b18b7 100644
---- a/installer/klipper/extras/box_flow_recovery.py
-+++ b/installer/klipper/extras/box_flow_recovery.py
-@@ -919,9 +919,7 @@ class BoxFlowRecovery:
-         for name in GUARDED_COMMANDS:
-             self._guard_command(name)
-         for name, handler in (
--                ("RESUME", self.cmd_RESUME),
-                 ("TRY_RESUME_PRINT", self.cmd_TRY_RESUME_PRINT),
--                ("FLOW_RETRY", self.cmd_FLOW_RETRY),
-                 ("FLOW_STOP", self.cmd_FLOW_STOP),
-                 ("LOAD_FILAMENT_CONTROL", self.cmd_LOAD_FILAMENT_CONTROL),
-                 ("UNLOAD_FILAMENT_CONTROL", self.cmd_UNLOAD_FILAMENT_CONTROL),
-@@ -2217,7 +2215,7 @@ class BoxFlowRecovery:
-     def refuse_while_loading(self, gcmd):
+# M604 or LOAD_FILAMENT_CONTROL SLOT=16 in a paused print: QIDI's external spool load sent FLOW_RETRY from a timer
+# that didn't take the G-code lock, so a resume before the filament was in had the load move and purge in the middle
+# of it. The fix runs the retry under the lock and refuses the resume until the load ends. The bug is put back in
+# vo_box_motion, which runs the load now.
+# Property: S2.3
+# Run: --printer max4 --flow external_load_resume --start no_box
+diff --git a/installer/klipper/extras/box_motion.py b/installer/klipper/extras/box_motion.py
+--- a/installer/klipper/extras/box_motion.py
++++ b/installer/klipper/extras/box_motion.py
+@@ -1216,8 +1216,7 @@
          """Fail GCMD, which would resume a paused print, while the external
          spool's load waits for filament."""
--        if self._print_paused() and self._waiting_for_filament():
+         flow = self.flow
+-        if self.print_paused() and flow is not None and flow.paused \
+-                and flow.waiting:
 +        if False:
-             logging.info("vo_box_flow_recovery: %s refused: the external "
-                          "spool is still loading", gcmd.get_command())
+             logging.info("vo_box_motion: %s refused: the external spool is "
+                          "still loading", gcmd.get_command())
              raise gcmd.error(STILL_LOADING)
+@@ -1302,7 +1301,7 @@
+     cmd_FLOW_RETRY_help = "Run the paused QIDI Box flow's failed step again"
+ 
+     def cmd_FLOW_RETRY(self, gcmd):
+-        if self.flow is not None and self.flow.paused:
++        if False:
+             # Such as a load that failed before the print was resumed.
+             self.refuse_in_running_print(gcmd)
+         if not self.retry():
+diff --git a/installer/klipper/extras/box_motion_load.py b/installer/klipper/extras/box_motion_load.py
+--- a/installer/klipper/extras/box_motion_load.py
++++ b/installer/klipper/extras/box_motion_load.py
+@@ -408,11 +408,8 @@
+             current = engine.flow
+             if current is flow and flow.paused \
+                     and flow.current_step == "EXT_BITE":
+-                if engine.print_running():
+-                    engine.stop()
+-                    return
+                 try:
+-                    self.gcode.run_script("FLOW_RETRY")
++                    self.gcode.run_script_from_command("FLOW_RETRY")
+                 except self.printer.command_error as e:
+                     # The flow is paused on the step that raised and the
+                     # console has the error. Raised from here, it would shut

@@ -190,7 +190,7 @@ An eject that only needs the Box to pull filament back no longer homes and parks
 
 ## `Invalid stepper "box_stepper slot0"` on pause
 
-On the Q2, QIDI's `PAUSE` ends by switching the Box feeder off under a name Klipper doesn't know, so every pause while a Box slot fed the extruder ended in this error. Valve Oil's Q2 `PAUSE` is QIDI's without that step. The feeder stays powered while the print is paused, as it did when the step failed.
+On the Q2, QIDI's `PAUSE` ends by switching the Box feeder off under a name Klipper doesn't know, so every pause while a Box slot fed the extruder ended in this error. Valve Oil's Q2 `PAUSE` is QIDI's without that step.
 
 ## `'s' is undefined` from `M204`
 

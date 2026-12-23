@@ -69,11 +69,11 @@ fn resume_waits_for_the_external_spools_load() {
     let offers = |a: &App, action: Action| frame(a).hits.iter().any(|(_, act)| *act == action);
     for step in ["EXT_BITE", "EXT_LOAD"] {
         let task = json!({"flow_id":6,"current_queue":[step,"EXT_WIPE"],"current_step":step,"is_paused":true});
-        a.state.printer.merge(&json!({"multi_color_controller":{"task":task}}));
+        a.state.printer.merge(&json!({"vo_box_motion":{"task":task}}));
         assert!(!offers(&a, Action::Resume) && offers(&a, Action::Tune) && offers(&a, Action::Cancel), "{step}");
     }
     let idle = json!({"flow_id":null,"current_queue":[],"current_step":"","is_paused":false});
-    a.state.printer.merge(&json!({"multi_color_controller":{"task":idle}}));
+    a.state.printer.merge(&json!({"vo_box_motion":{"task":idle}}));
     assert!(offers(&a, Action::Resume));
 }
 
@@ -220,13 +220,19 @@ fn runout_only_shows_the_reported_step_for_the_selected_slot() {
     status(
         &mut a,
         json!({"vo_box_runout_continue":{"continuing":3},"vo_pause_timeout":{"resuming":true},
-        "multi_color_controller":{"operation":{"active_slot":"slot0"},"task":{"current_step":"BOX_HEAT"}},"extruder":{"temperature":116,"target":245}}),
+        "vo_box_motion":{"task":{"current_queue":["BOX_HEAT","BOX_LOAD"],"current_step":"BOX_HEAT","active_slot":0}},"extruder":{"temperature":116,"target":245}}),
     );
     assert!(!labels(&a).contains("Нагрев сопла"));
-    status(&mut a, json!({"multi_color_controller":{"operation":{"active_slot":"slot3"}}}));
+    status(
+        &mut a,
+        json!({"vo_box_motion":{"task":{"current_queue":["BOX_HEAT","BOX_LOAD"],"current_step":"BOX_HEAT","active_slot":3}}}),
+    );
     let hot = labels(&a);
     assert!(hot.contains("116 / 245 °C") && hot.contains("Нагрев сопла") && !hot.contains("Вставьте"), "{hot}");
-    status(&mut a, json!({"multi_color_controller":{"task":{"current_step":"BOX_LOAD"}}}));
+    status(
+        &mut a,
+        json!({"vo_box_motion":{"task":{"current_queue":["BOX_HEAT","BOX_LOAD"],"current_step":"BOX_LOAD","active_slot":3}}}),
+    );
     assert!(labels(&a).contains("Загрузка"));
     status(
         &mut a,

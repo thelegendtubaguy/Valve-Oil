@@ -25,7 +25,7 @@ The checks hold the project's rules, and a failing check says what to fix. Branc
 The maintainer's standing decisions. A change that breaks one says why, and the maintainer decides.
 
 - Safety comes first. Never leave a printer unable to start or recover, and never fail a print. UI problems rank below both, and a choice that trades one for another takes the higher. The properties are in `openspec/contracts/safety/README.md`. When a safety check fails, fix the code. Never weaken a property or add an exception or a known counterexample to make it pass, and bring the counterexample to the maintainer instead.
-- Every printer runs the same flows and macros. A printer differs only where its hardware or QIDI's firmware forces it.
+- Every printer runs the same flows and macros. A printer differs only where its hardware forces it, not where QIDI's software does.
 - Valve Oil UI and the VO screen do the same thing for the same action, with the same states and wording, unless a difference makes sense for where each runs, such as a small touchscreen at the printer against a browser with a keyboard. A change to one changes the other, or says why it doesn't.
 - Show only the actions that apply now. Hide one that can't apply rather than showing it disabled.
 - Settings rows, dialogs, and forms get a bare label. A line under one is there only when it changes what the operator does.

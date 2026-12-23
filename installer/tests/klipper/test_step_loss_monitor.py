@@ -199,6 +199,8 @@ class Printer:
             "print_stats": self.print_stats,
             "print_stats_manager": self.status_manager,
             "virtual_sdcard": self.sdcard,
+            "vo_print_guard": types.SimpleNamespace(
+                run_in_print=self.run_in_print),
             "save_variables": SaveVariables(variables={
                 "vo_step_loss_recovery": 1 if recovery else 0}),
         }
@@ -219,6 +221,14 @@ class Printer:
         self.objects["vo_step_loss_monitor"] = self.monitor
         self.warnings = printer_warnings.PrinterWarnings(self)
         self.send_event("klippy:ready")
+
+    def run_in_print(self, script):
+        """vo_print_guard's, with the G-code lock free."""
+        pauses = self.objects.get("vo_pause_timeout")
+        if self.print_stats.status["state"] != "printing" and not (pauses and pauses.print_goes_on()):
+            return False
+        self.gcode.run_script(script)
+        return True
 
     # Config and printer interface used by the modules.
     def get_printer(self):
@@ -328,6 +338,20 @@ class StepLossMonitorTest(unittest.TestCase):
         printer.home(axes=(0,))
         self.assertEqual(printer.banner(), [])
         self.assert_only_position_error_queries(printer)
+
+    def test_a_box_slot_home_is_no_home(self) -> None:
+        # A QIDI Box slot homes during a print as a Klipper homing move on
+        # its own, which sends no home_rails events.
+        printer = Printer()
+        printer.reads({"x": 1024, "y": 3074}, 4)
+        printer.reads({"x": 1024 + 14 * 1024 + 9, "y": 3074}, 4)
+        self.assertEqual(printer.banner(), ["xy_step_loss"])
+        hmove = types.SimpleNamespace(get_mcu_endstops=lambda: [])
+        printer.send_event("homing:homing_move_begin", hmove)
+        self.assertFalse(printer.monitor.homing)
+        printer.send_event("homing:homing_move_end", hmove)
+        self.assertEqual(printer.banner(), ["xy_step_loss"])
+        self.assertEqual(printer.gcode.scripts, ["PAUSE"])
 
     def test_single_spike_and_homing_offsets_are_not_slips(self) -> None:
         printer = Printer()
@@ -458,6 +482,17 @@ class StepLossMonitorTest(unittest.TestCase):
             "RESTORE_GCODE_STATE NAME=_vo_step_loss_recover", "PAUSE"])
         self.assertEqual(printer.toolhead.position, [100., 100., 5., 0.])
         self.assertEqual(printer.banner(), ["xy_step_loss"])
+
+    def test_a_print_that_stopped_first_is_neither_corrected_nor_paused(
+            self) -> None:
+        for recovery in (False, True):
+            printer = Printer(recovery=recovery)
+            printer.objects["vo_print_guard"].run_in_print = lambda script: False
+            printer.reads({"x": 0, "y": 0}, 4)
+            printer.reads({"x": 7 * 1024, "y": 0}, 4)
+            self.assertEqual(printer.gcode.scripts, [])
+            # The slip's own warning, and no claim that the print paused.
+            self.assertEqual(len(printer.gcode.console), 1)
 
     def test_slip_during_print_start_cancels_at_once(self) -> None:
         for recovery in (False, True):

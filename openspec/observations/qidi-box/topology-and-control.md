@@ -162,13 +162,12 @@ Recovered functions and strings indicate Box config/include updates, `box_count`
 
 **Config-confirmed:** the Max 4 `01.01.07.01` SOC package installs a `box.cfg` of four commented `# [include box<n>.cfg]` lines with CRLF line ends and no final newline, which the app replaces at its next start. The Max 4 `01.01.06.05` app's `box.cfg` has the same Box sections followed by `[gcode_macro T<n>]` and `[gcode_macro UNLOAD_T<n>]` tool macros.
 
-Treat concurrent vendor detection mutation as possible where the app is not Valve Oil's patched build. Installer changes involving Box config or saved mappings require idle-state and current-topology validation.
+Treat concurrent vendor detection mutation as possible where QIDI's app runs, which it doesn't while Valve Oil is installed. Installer changes involving Box config or saved mappings require idle-state and current-topology validation.
 
 ## Repository-controlled integration boundary
 
-- Valve Oil's fresh-load start delegates feeder movement to `BOX_PRINT_START`, then performs repository-owned purge/cleanup.
-- Retained-filament start bypasses vendor start only after physical continuity and metadata checks.
+- Valve Oil's print start sends `BOX_PRINT_START`, which `vo_box_motion` runs, then performs repository-owned purge/cleanup.
+- Retained-filament start skips the load only after physical continuity and metadata checks.
 - External-spool start avoids Box commands when the stack is absent or disabled.
-- Repository macros may wrap vendor behavior but do not replace RFID/autofeed/retry logic or redefine vendor names.
-- The only repository code that changes compiled feeder motion is `vo_box_feed_motion`. Wherever QIDI's Box code provides the traced methods and plausible arguments, it rewrites the arguments of each slot's three-stage load home and two-stage unload home from operator saved variables. It doesn't change the load pre-stage, plain `do_home`/`do_move`, or vendor motion keys.
+- `vo_box_motion` takes over QIDI's Box commands, sensor triggers, auto-feed, and slot moves once Klipper is ready, so QIDI's compiled flows don't run. QIDI's modules still own the Box hardware objects, the filament database, and the Box display.
 - `config/box.cfg` remains stock-mapped and sensitive; exact MCU serial identifiers are never tracked.

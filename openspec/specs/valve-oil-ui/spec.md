@@ -190,6 +190,25 @@ VO UI's Box card SHALL show a Box slot's Unload and Eject while its filament is 
 - **THEN** the card shows Tangled, Eject, and Clear Tangled, and no Load
 - **AND** Clear Tangled clears the mark, and Load shows again
 
+### Requirement: A pressed Box button waits for the printer
+From the press of Load, Unload, Eject, Cut, Retry, or Stop, VO UI's Box and External spool cards and the VO screen SHALL mark the button and say they're waiting for the printer, and SHALL send no other Box command except Stop. The wait SHALL last until the printer runs the command, finishes it, or refuses it, however long that takes, and SHALL end when Moonraker or Klipper is lost.
+
+#### Scenario: Load pressed twice while Klipper is busy
+- **WHEN** an operator presses Load while Klipper is reading another spool's tag, and presses it again
+- **THEN** one load is sent, the card or tab says it's waiting for the printer, also after the operator leaves it and comes back, and the load's progress takes over once it runs
+
+#### Scenario: Klipper refuses the command
+- **WHEN** Klipper answers the command with an error
+- **THEN** the error shows and the slot's buttons work again
+
+#### Scenario: Connection or Klipper lost while waiting
+- **WHEN** the connection to Moonraker drops, or Klipper stops or restarts, before the command runs
+- **THEN** the wait ends, and the buttons work again once Klipper is ready
+
+#### Scenario: A failed step
+- **WHEN** an operator presses Retry on a failed step and the printer hasn't run it yet
+- **THEN** Stop still works
+
 ### Requirement: The external spool shows as not loaded away from the toolhead
 VO UI's Box card and External spool card, and the VO screen's Box tab, SHALL show the external spool as not loaded, with an empty spool and its saved filament dimmed, while the printer reports that the external spool's filament isn't at the toolhead. They SHALL show it as before while it is loaded, and while the toolhead's filament sensor reads nothing.
 

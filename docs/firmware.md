@@ -77,9 +77,11 @@ It also keeps the Box's own filament feeding from filling the Box's move queue. 
 
 It also lets the Box [read Anycubic, Elegoo, Bambu Lab, Creality, TigerTag, OpenTag3D, OpenSpool, and Snapmaker spool tags](qidi-box.md#spool-tags) and [write spool tags](qidi-box.md#writing-spool-tags). QIDI's own spool tags read as before.
 
+Valve Oil needs this firmware to load from a Box and feed a print from it, on every printer. A Box on any other firmware is [left out](qidi-box.md#a-box-thats-left-out) until it's flashed.
+
 **When it's flashed:** after the rest of each install and update. A USB Box connected later is picked up by the next update check. With [automatic updates](install.md#automatic-updates) on, the check flashes it while the printer is idle. With them off, a printer warning says to run the installer. RS-485 Boxes have no firmware to flash.
 
-A Box whose bootloader or firmware isn't supported yet is left as it is. Fluidd and Valve Oil UI show the warning `Box N can't get the Valve Oil Box firmware yet.` with a link to a prefilled [support issue](https://github.com/thelegendtubaguy/valve-oil/issues/new?template=printer-support.yml). Open it, so a release can support that Box. Attach `vo_box_firmware_box<N>.json` from **Logs** if the form says the report was too long for the link. A Box can ship with its board maker's firmware, such as `KLP_MCU_MKS_V1_1.1.1`, which QIDI's touchscreen firmware page would replace. That page is part of QIDI's touchscreen app, which doesn't run while Valve Oil is installed, so the Box keeps its firmware until a release supports it. A Box whose firmware Klipper can't use is also [left out of Klipper](qidi-box.md#connecting-disconnecting-and-moving-boxes) until then, so the printer still starts with your other Boxes.
+A Box whose bootloader or firmware isn't supported yet is left as it is. Fluidd and Valve Oil UI show the warning `Box N can't get the Valve Oil Box firmware yet.` with a link to a prefilled [support issue](https://github.com/thelegendtubaguy/valve-oil/issues/new?template=printer-support.yml). Open it, so a release can support that Box. Attach `vo_box_firmware_box<N>.json` from **Logs** if the form says the report was too long for the link. A Box can ship with its board maker's firmware, such as `KLP_MCU_MKS_V1_1.1.1`, which QIDI's touchscreen firmware page would replace. That page is part of QIDI's touchscreen app, which doesn't run while Valve Oil is installed, so the Box keeps its firmware until a release supports it. The Box is [left out](qidi-box.md#a-box-thats-left-out) until then, and the printer still starts and prints with your other Boxes or the external spool.
 
 To check or change a Box's firmware yourself, run these over SSH from the installer folder:
 
@@ -90,7 +92,7 @@ cd ~/valve-oil
 ./box-firmware.sh restore   # put QIDI's stock Box firmware back
 ```
 
-`install` and `restore` ask you to type `FLASH`. A Box you put back on QIDI's firmware with `restore` stays on it through installs and update checks until you install the next Valve Oil release, or until you run `./box-firmware.sh install` for it.
+`install` and `restore` ask you to type `FLASH`. A Box you put back on QIDI's firmware with `restore` stays on it through installs and update checks until you install the next Valve Oil release, or until you run `./box-firmware.sh install` for it. Until then, Valve Oil leaves it out.
 
 **On the Q2,** whose QIDI firmware `01.01.03.04` carries QIDI's older Box firmware `02.03.01.13`, the Boxes get the same Valve Oil Box firmware as on the other printers, built from QIDI's newer `02.03.01.21`, which the installer brings along. `./box-firmware.sh restore` puts `02.03.01.13` back. Each Box keeps its number and slots, although its USB name changes with its firmware.
 

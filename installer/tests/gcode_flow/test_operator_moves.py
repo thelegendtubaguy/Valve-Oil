@@ -15,7 +15,8 @@ PRINTERS = (*FIRMWARE, "q2")
 MOVES = ("G28", "G28 X Y", "g28 z", "G29", "BED_MESH_CALIBRATE", "Z_TILT_ADJUST", "MOVE_SCREW1", "move_screw4",
          "M4029", "M4030", "M4031", "M4032", "N12 G28", "M901", "OPTIMIZED_PRINT_START_HOME", "PREPARE_FILAMENT_DRY",
          "RESTORE_FACTORY_SETTINGS", "VO_PROBE_ACCURACY_CENTER", "VO_WIPE_AND_SCRAPE_NOZZLE", "TRY_INTO_EXTRUDER",
-         "FILAMENT_IN_OUT_HOTEND T=1", "TOOL_CHANGE_START F=0 T=1", "M18", "M84", "PRINT_END", "TIMELAPSE_RENDER")
+         "FILAMENT_IN_OUT_HOTEND T=1", "TOOL_CHANGE_START F=0 T=1",
+         "PRINT_START BED=60 HOTEND=220", "M18", "M84", "PRINT_END", "TIMELAPSE_RENDER")
 # Refused while a print runs, and not while it is paused, where RESUME goes back to the print and puts its frame back.
 FRAME = ("G91", "G92", "G92 X0 Y0", "G92 Z5", "G91\nG1 X10 F6000\nG90", "PARK", "G27", "CLEAR_NOZZLE",
          "CUT_FILAMENT_1")
@@ -292,7 +293,7 @@ class OperatorMoveTests(checks.FlowTestCase):
                         self.assertIn(checks.chute(printer), [tuple(move.end[:2]) for move in printer.toolhead.moves])
 
     def test_qidis_wipe_sent_at_the_chute_wipes_where_it_is(self):
-        """QIDI's Box flows send WIPE_NOZZLE_DROP at the chute, where it runs as QIDI's, with no move first."""
+        """The Box flows send WIPE_NOZZLE_DROP at the chute, where it runs as QIDI's, with no move first."""
         for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):
                 printer = FlowPrinter(printer_id, box=BoxSetup(**LOADED))
@@ -342,7 +343,7 @@ class OperatorMoveTests(checks.FlowTestCase):
                 self.assertLessEqual(float(profile["chute_leave_y"]), float(profile["rear_window_y"]))
 
     def test_a_tool_change_left_without_its_end_drops_none_of_the_next_prints_moves(self):
-        """QIDI's TOOL_CHANGE_START for two tools on one Box slot drops every move until TOOL_CHANGE_END. Sent by the
+        """TOOL_CHANGE_START for two tools on one Box slot drops every move until TOOL_CHANGE_END. Sent by the
         operator between prints, or left by a print that ended or was cancelled inside the change, it dropped the next
         print's moves, so its levelling probed from the chute. A new print ends the change first."""
         tools = dict(LOADED, tools={0: "slot0", 1: "slot0"})

@@ -1,29 +1,30 @@
 # Continue a print paused by a runout from another spool.
 #
-# When a Box slot runs out and QIDI's automatic reload doesn't take over,
-# the print pauses with the sub status box_filament_exhausted (or
-# auto_reloading_failed after a reload that failed). When the external spool
-# runs out, it pauses with ext_filament_exhausted. QIDI's resume with the Box
-# enabled reads the running tool (extrude_state) and loads the slot saved as
-# its value_t<tool>, unloading last_load_slot first when filament is still
-# at the hub. So the operator could only refill what ran out or cancel.
+# When a Box slot runs out, the print pauses with the sub status
+# box_filament_exhausted (or auto_reloading_failed after a reload that
+# failed). When the external spool runs out, it pauses with
+# ext_filament_exhausted. The resume with the Box enabled (vo_box_motion's
+# TRY_RESUME_PRINT) reads the running tool (extrude_state) and loads the slot
+# saved as its value_t<tool>, unloading last_load_slot first when filament is
+# still at the hub. So the operator could only refill what ran out or cancel.
 #
 # VO_RUNOUT_CONTINUE SLOT=<n> continues from Box slot n, or from the
 # external spool with SLOT=16:
 #
 # - A Box slot: it saves slot n as the running tool's value_t<tool> and runs
-#   RESUME, so the slot loads through QIDI's resume and the rest of the print
-#   uses it for that tool. After an external spool runout it first turns Use
+#   RESUME, so the slot loads through vo_box_motion's resume
+#   (TRY_RESUME_PRINT, which unloads the slot that ran out first) and the rest
+#   of the print uses it for that tool. After an external spool runout it first turns Use
 #   QIDI Box on for the rest of the print. If the slot doesn't load, the
 #   tool's slot and Use QIDI Box go back to what they were, the print stays
-#   paused, and `error` says why, with QIDI's error codes.
+#   paused, and `error` says why, with the load's error codes.
 # - The external spool, after a Box slot runout: it records the external
 #   spool as loaded, turns Use QIDI Box off for the rest of the print, as the
-#   print start's external spool choice does, and starts QIDI's external
-#   spool load, which waits for the operator to push filament into the
-#   toolhead. Once it's loaded, the print resumes. QIDI's own record of the
-#   external spool fails on several builds during a print (see
-#   vo_box_flow_recovery), so it's saved here first.
+#   print start's external spool choice does, and starts the external spool
+#   load, which waits for the operator to push filament into the toolhead.
+#   Once it's loaded, the print resumes. The external spool is recorded as
+#   loaded here first, as QIDI's own record of it failed on several builds
+#   during a print.
 #
 # Which slots are offered: those with filament at the inlet whose material
 # family matches the filament that ran out, in any color. A family is the
@@ -76,27 +77,23 @@
 #
 # A Box slot runout is the toolhead sensor's. The print uses the filament
 # left in the tube and pauses when the toolhead sensor clears. QIDI's USB Box
-# code instead starts watching when the hub sensor clears mid-print, with
+# code instead started watching when the hub sensor cleared mid-print, with
 # auto_reload_detect on, and after another 650 mm of extrusion (550 mm on the
-# Plus 5 and Smart 5) sends AUTO_RELOAD_FUNC SLOT=<slot>, whose handler
-# pauses and purges the rest at the chute (harness, 2026-12-14, all four
-# printers). Valve Oil takes that command and does nothing, so the print
+# Plus 5 and Smart 5) sent AUTO_RELOAD_FUNC SLOT=<slot>, whose handler
+# paused and purged the rest at the chute (harness, 2026-12-14, all four
+# printers). vo_box_motion takes that command and does nothing, so the print
 # carries on until the toolhead runs out. With the toolhead sensor off nothing
 # pauses, as the operator chose.
 #
-# Once the tail leaves the slot's drive, the Box's feeds no longer move it, so
-# eight in a row leave the buffer asking and QIDI's wrap check runs. With the
-# inlet clear it only unties the slot and stops auto-feed, so the extruder
-# pulls the rest (harness, 2026-12-16, box_autofeed.so on the Max 4
-# 01.01.07.02). That is every runout, not a held tail. Pausing there stopped
-# runouts at the Box, and the slot's unload couldn't reach the tail (issue
-# #799, Max 4 field log, 2026-12-18).
+# Once the tail leaves the slot's drive, the Box's feed no longer moves it,
+# and the extruder pulls the rest. Pausing there stopped runouts at the Box,
+# and the slot's unload couldn't reach the tail (issue #799, Max 4 field log,
+# 2026-12-18).
 #
 # auto_reload_detect stays on, which Klipper's start saves with a USB Box,
-# because with it QIDI's tool change purges a slot that ran out before the
-# toolhead did, which nothing can pull back to the Box. QIDI's code then
-# stops on its loaded_stepper bug and vo_box_flow_recovery pauses the print
-# and moves the slot's tools with move_tools().
+# because with it vo_box_motion's tool change purges a slot that ran out
+# before the toolhead did, which nothing can pull back to the Box, and moves
+# the slot's tools with move_tools().
 #
 # When the toolhead sensor runs out, VO_FILAMENT_SENSOR_RUNOUT pauses with
 # box_filament_exhausted and the backup order or the setting continues the print by
@@ -115,11 +112,13 @@
 # carries on after the picked slot, and when that slot isn't listed its next
 # runout pauses. A new print starts from the saved orders again.
 #
-# A tangled spool: QIDI's USB Box code pauses the print with
-# `!! Code:QDE_004_013` when the Box can't fill the buffer, as when a spool is
-# wrapped or snagged and won't turn. Its filament is still at the toolhead, so
-# no sub status says why. That pause counts as a runout of the tool's slot
-# here, with `cause` "tangled": the backup order or the runout setting
+# A tangled spool: vo_box_motion's Box feed pauses the print with
+# `!! Code:QDE_004_013`, QIDI's code, when the Box can't fill the buffer, as
+# when a spool is wrapped or snagged and won't turn. Its filament is still at
+# the toolhead, so no sub status says why. The pause counts whether it shows
+# in the main status or only in print_stats, as on the Q2. That pause counts as
+# a runout of the slot the feed pushed, which it names (spool_tangled), here,
+# with `cause` "tangled": the backup order or the runout setting
 # continues the print by itself, and the operator can pick a slot, as after a
 # runout, but not the external spool. Continuing first unloads the tangled
 # slot and goes on only when the toolhead and hub sensors then read clear;
@@ -132,7 +131,7 @@
 #
 # A Box load during any paused print (LOAD_FILAMENT_CONTROL of a Box slot,
 # from the Box card) moves the running tool to the slot it loaded, as picking
-# it after a runout does. QIDI's resume would otherwise unload it and load the
+# it after a runout does. The resume would otherwise unload it and load the
 # tool's old slot again.
 
 import logging
@@ -157,10 +156,7 @@ MODE = "vo_box_runout"
 MODES = ("pause", "type", "type_color")
 BACKUPS = "vo_box_backups"
 TANGLED = "vo_box_tangled"
-# QIDI's USB Box code reports a spool the Box can't feed with this, then
-# pauses the print.
-WRAP_CODE = "QDE_004_013"
-# How soon after QIDI reports a tangle its pause counts as the tangle's.
+# How soon after a reported tangle a pause counts as the tangle's.
 TANGLE_PAUSE_WITHIN = 60.
 # The sub status of a plain Box runout, the one an automatic continue follows.
 BOX_RUNOUT = "box_filament_exhausted"
@@ -244,9 +240,9 @@ class BoxRunoutContinue:
         self.runout_seen = None
         # "tangled" while the print is paused by a tangled spool, else None.
         self.cause = None
-        # (tool, slot, eventtime) QIDI reported tangled, until the pause it
-        # causes. QIDI pauses once Klipper's G-code lock is free, which can be
-        # after a resume that was loading when it found the tangle.
+        # (tool, slot, eventtime) reported tangled, until the pause it causes,
+        # which comes once Klipper's G-code lock is free and can be after a
+        # resume that was loading when the tangle was found.
         self.tangle_seen = None
         # The slot that ran out or is tangled, from when the print paused, as
         # a load during the pause moves the tool to another slot.
@@ -277,6 +273,10 @@ class BoxRunoutContinue:
             "print_stats_manager:sub_stats_changed", self._sub_status)
         self.printer.register_event_handler(
             "print_stats_manager:main_stats_changed", self._main_status)
+        # The Q2's PAUSE doesn't set the main status, so its pause shows only
+        # in print_stats.
+        self.printer.register_event_handler(
+            "print_stats:printer_stats_changed", self._print_state)
         # Klipper resets the print file before every print, however the last
         # one ended, which a main status doesn't always show.
         self.printer.register_event_handler(
@@ -297,7 +297,7 @@ class BoxRunoutContinue:
                  " its backup order or vo_box_runout picks")
         self.gcode.register_command(
             "_VO_BOX_TANGLE_PAUSE", self.cmd__VO_BOX_TANGLE_PAUSE,
-            desc="Mark the slot QIDI found tangled and continue the print"
+            desc="Mark the slot the Box found tangled and continue the print"
                  " from the slot its backup order or vo_box_runout picks")
         self.gcode.register_command(
             "VO_BOX_TANGLE_CLEAR", self.cmd_VO_BOX_TANGLE_CLEAR,
@@ -322,23 +322,14 @@ class BoxRunoutContinue:
             self.gcode.register_command(
                 "LOAD_FILAMENT_CONTROL", self.cmd_LOAD_FILAMENT_CONTROL,
                 desc=self.gcode.gcode_help.get("LOAD_FILAMENT_CONTROL"))
-        if self.gcode.register_command("AUTO_RELOAD_FUNC", None) is not None:
-            self.gcode.register_command(
-                "AUTO_RELOAD_FUNC", self.cmd_AUTO_RELOAD_FUNC,
-                desc=self.gcode.gcode_help.get("AUTO_RELOAD_FUNC"))
         if self.printer.lookup_object("box_extras", None) is not None:
             # vo-actor: Klipper start with a QIDI Box; only saves the runout
             # setting.
             self.reactor.register_callback(self._adopt_setting)
 
-    def cmd_AUTO_RELOAD_FUNC(self, gcmd):
-        # QIDI's distance-based runout. The toolhead sensor takes it instead.
-        logging.info("vo_box_runout_continue: ignored QIDI's %s; the toolhead"
-                     " sensor takes the runout", gcmd.get_commandline())
-
     def _adopt_setting(self, eventtime):
         """Save the runout setting the first time, from the settings it
-        replaced, and keep QIDI's auto reload on, so its tool change purges a
+        replaced, and keep QIDI's auto reload on, so a tool change purges a
         slot that ran out."""
         variables = self.variables()
         script = []
@@ -412,38 +403,42 @@ class BoxRunoutContinue:
             self.tangle_seen = None
         if new in PAUSE_ENDS:
             self._end_pause()
-        elif new == "pausing" and self.tangle_seen is not None:
+        elif new == "pausing":
+            self._tangle_pause()
+
+    def _print_state(self, old, new):
+        if new == "paused":
+            self._tangle_pause()
+
+    def _tangle_pause(self):
+        """The print paused: a pause soon after a tangled spool was reported
+        is that tangle's."""
+        if self.tangle_seen is not None:
             seen, self.tangle_seen = self.tangle_seen, None
             if self._now() - seen[2] > TANGLE_PAUSE_WITHIN \
                     or self.runout_seen is not None \
                     or self.continuing is not None:
                 return
-            # QIDI's pause after it reported a tangled spool.
+            # The pause after the Box reported a tangled spool.
             self.runout_seen = "box"
             self.cause = "tangled"
             self.tangled_tool, self.ran_slot = seen[:2]
             pause = self.pause_id
-            # vo-actor: QIDI's pause for a tangled Box slot; marks the slot
+            # vo-actor: the pause for a tangled Box slot; marks the slot
             # and continues only for that same pause, while still paused,
             # with the tool still on that slot and no continue running.
             self.reactor.register_callback(
                 lambda eventtime: self._run(
                     "_VO_BOX_TANGLE_PAUSE PAUSE_ID=%d" % pause))
 
-    def _wrap_reported(self):
-        """QIDI found the slot it feeds tangled. During a print it pauses
-        next, also when it found it during a resume's load; between prints
-        it reports it and does nothing more."""
-        state = self._status("print_stats", self._now()).get("state")
+    def spool_tangled(self, slot):
+        """vo_box_motion's feed found SLOT, which it feeds, tangled while
+        printing, and pauses next."""
         tool = self.tool()
-        if state not in ("printing", "paused") or tool is None \
-                or self.box_count() == 0:
-            return
-        slot = self.tool_slot(tool)
-        if slot >= self.box_count() * 4:
+        if tool is None:
             return
         self.tangle_seen = (tool, slot, self._now())
-        logging.info("vo_box_runout_continue: QIDI reported %s tangled",
+        logging.info("vo_box_runout_continue: the Box reported %s tangled",
                      slot_label(slot))
 
     def _auto_continue(self, pause):
@@ -457,12 +452,8 @@ class BoxRunoutContinue:
                               " continue failed")
 
     def _output(self, msg):
-        if not msg.startswith("!!"):
-            return
-        if self.continuing is not None:
+        if msg.startswith("!!") and self.continuing is not None:
             self.qidi_errors.append(msg[2:].strip())
-        if WRAP_CODE in msg:
-            self._wrap_reported()
 
     # -------------------------------------------------------------- state
     def variables(self):
@@ -576,7 +567,8 @@ class BoxRunoutContinue:
         tangled = self.tangled()
         types = {}
         for n in range(self.box_count() * 4):
-            if n not in busy and n not in tangled and self.inlet_filament(n):
+            if n not in busy and n not in tangled and self.loadable(n) \
+                    and self.inlet_filament(n):
                 kind = self.filament(n, eventtime, resolved)[0]
                 if kind:
                     types[n] = kind
@@ -602,6 +594,7 @@ class BoxRunoutContinue:
         # also holds each Box's temperature, which changes every second, so
         # the key takes only the slots' filaments from it.
         key = (tuple(self.inlet_filament(n) for n in slots),
+               tuple(self.loadable(n) for n in slots),
                tuple(spare.get("moving", ())), tuple(spare.get("queued", ())),
                tuple(repr(variables.get(name % (n,))) for n in slots
                      for name in ("filament_slot%d", "vendor_slot%d",
@@ -707,9 +700,9 @@ class BoxRunoutContinue:
     def _off_box(self, tool):
         """The slot TOOL is mapped to when it's on no connected Box and Use
         QIDI Box is on, else None."""
-        recovery = self.printer.lookup_object("vo_box_flow_recovery", None)
-        check = getattr(recovery, "tool_off_box", None)
-        return check(tool) if callable(check) else None
+        prints = getattr(self.printer.lookup_object("vo_box_motion", None),
+                         "prints", None)
+        return None if prints is None else prints.tool_off_box(tool)
 
     def _pending(self, macro):
         return _truthy(getattr(self.printer.lookup_object(macro, None),
@@ -768,6 +761,13 @@ class BoxRunoutContinue:
             return None
         button = get_status(self._now()).get("runout_button")
         return None if button is None else button == 0
+
+    def loadable(self, number):
+        """Whether vo_box_motion loads the slot: not one whose Box isn't on
+        the Valve Oil Box firmware."""
+        feed = getattr(self.printer.lookup_object("vo_box_motion", None),
+                       "feed", None)
+        return feed is None or feed.usable(number)
 
     def _toolhead_filament(self):
         sensor = self.printer.lookup_object(SENSOR, None)
@@ -897,7 +897,8 @@ class BoxRunoutContinue:
         tangled = self.tangled()
         offered, unset = [], []
         for number in range(self.box_count() * 4):
-            if number in tangled or not self.inlet_filament(number):
+            if number in tangled or not self.loadable(number) \
+                    or not self.inlet_filament(number):
                 continue
             filament = self.filament(number, eventtime, resolved)
             if no_slot is not None and not family(filament[0]):
@@ -989,6 +990,10 @@ class BoxRunoutContinue:
         if number >= self.box_count() * 4:
             raise gcmd.error("VO_RUNOUT_CONTINUE: slot %d isn't on a"
                              " connected Box." % (number,))
+        if not self.loadable(number):
+            raise gcmd.error("VO_RUNOUT_CONTINUE: %s's Box isn't on the Valve"
+                             " Oil Box firmware, so its slots can't load."
+                             % (label,))
         if not self.inlet_filament(number):
             raise gcmd.error("VO_RUNOUT_CONTINUE: %s has no filament at its"
                              " inlet. Load a spool into it first." % (label,))
@@ -1102,9 +1107,10 @@ class BoxRunoutContinue:
         gcmd.respond_info(self.error)
 
     def _refuse_while_loading(self, gcmd):
-        flows = self.printer.lookup_object("vo_box_flow_recovery", None)
-        if hasattr(flows, "refuse_while_loading"):
-            flows.refuse_while_loading(gcmd)
+        engine = getattr(self.printer.lookup_object("vo_box_motion", None),
+                         "engine", None)
+        if engine is not None:
+            engine.refuse_while_loading(gcmd)
 
     def cmd_RESUME_PRINT(self, gcmd):
         self._refuse_while_loading(gcmd)
@@ -1127,7 +1133,7 @@ class BoxRunoutContinue:
         # the part. Checking after RESUME returns would be too late.
         number = self.continuing
         if number is not None and number != EXTERNAL_SLOT:
-            loaded = self._status("box_extras", self._now()).get("loaded_slot")
+            loaded = self.variables().get("last_load_slot")
             present = self._toolhead_filament()
             logging.info("vo_box_runout_continue: expected slot%d, loaded %s,"
                          " toolhead filament %s", number, loaded, present)
@@ -1186,9 +1192,8 @@ class BoxRunoutContinue:
 
     def _follow_load(self, gcmd, tool, number):
         """After a Box load during a paused print, the running tool prints
-        from the slot it loaded, so QIDI's resume doesn't swap it back."""
-        loaded = _slot_number(self._status(
-            "box_extras", self._now()).get("loaded_slot"))
+        from the slot it loaded, so the resume doesn't swap it back."""
+        loaded = _slot_number(self.variables().get("last_load_slot"))
         old = self.tool_slot(tool)
         if (loaded != number or old == number or not self._toolhead_filament()
                 or not self._paused() or self.tool() != tool):
@@ -1250,8 +1255,7 @@ class BoxRunoutContinue:
             if failure is not None:
                 raise gcmd.error(failure)
             return
-        # QIDI's resume says only "Printer resume failed" when a load fails;
-        # its error codes say why.
+        # The resume's message names only the load; its error codes say why.
         reasons = [failure] if failure else []
         reasons += [m for m in self.qidi_errors if m not in reasons]
         if not self.printer.is_shutdown():
@@ -1347,7 +1351,7 @@ class BoxRunoutContinue:
             # Resumed some other way.
             self._load_done()
             return self.reactor.NEVER
-        task = self._status("multi_color_controller", eventtime).get("task")
+        task = self._status("vo_box_motion", eventtime).get("task")
         running = hasattr(task, "get") and bool(
             task.get("current_step") or task.get("current_queue")
             or task.get("is_paused"))
@@ -1355,7 +1359,7 @@ class BoxRunoutContinue:
             return eventtime + WATCH_TIME
         if self._toolhead_filament():
             # vo-actor: the external spool's load; resumes only while still
-            # paused, with QIDI's load task done and filament at the toolhead.
+            # paused, with its Box load task done and filament at the toolhead.
             self.reactor.register_callback(self._resume)
             return self.reactor.NEVER
         self._load_done()

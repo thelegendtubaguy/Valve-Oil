@@ -74,8 +74,7 @@ class Printer:
         self.pause_resume = types.SimpleNamespace(is_paused=False)
         self.sdcard = Sdcard()
         self.manual_probe = Status(is_active=False)
-        self.task = {"flow_id": 0, "is_paused": False, "current_queue": [], "current_step": None}
-        self.box_extras = Status(is_tool_change=False)
+        self.box_motion = Status(task={"flow_id": None}, busy=False, tool_change=False)
         self.spool_roll = Status(rolling=None)
         self.spare_slots = Status(moving=[])
         self.box_stepper = BoxStepper(self.reactor)
@@ -89,8 +88,7 @@ class Printer:
             "pause_resume": self.pause_resume,
             "virtual_sdcard": self.sdcard,
             "manual_probe": self.manual_probe,
-            "multi_color_controller": Status(task=self.task),
-            "box_extras": self.box_extras,
+            "vo_box_motion": self.box_motion,
             "vo_box_spool_roll": self.spool_roll,
             "vo_box_spare_slots": self.spare_slots,
             "stepper_enable": types.SimpleNamespace(get_status=lambda eventtime: {"steppers": dict(self.steppers)}),
@@ -192,10 +190,12 @@ class MotorsOffTest(unittest.TestCase):
                                   lambda p: setattr(p.gcode.mutex, "locked", False)),
             "manual Z calibration": (lambda p: p.manual_probe.status.update(is_active=True),
                                      lambda p: p.manual_probe.status.update(is_active=False)),
-            "a Box flow": (lambda p: p.task.update(flow_id=6), lambda p: p.task.update(flow_id=0)),
-            "a paused Box flow": (lambda p: p.task.update(is_paused=True), lambda p: p.task.update(is_paused=False)),
-            "a tool change": (lambda p: p.box_extras.status.update(is_tool_change=True),
-                              lambda p: p.box_extras.status.update(is_tool_change=False)),
+            "a Box flow, running or paused": (lambda p: p.box_motion.status.update(task={"flow_id": 6}),
+                                              lambda p: p.box_motion.status.update(task={"flow_id": None})),
+            "a Box motor busy": (lambda p: p.box_motion.status.update(busy=True),
+                                 lambda p: p.box_motion.status.update(busy=False)),
+            "a tool change": (lambda p: p.box_motion.status.update(tool_change=True),
+                              lambda p: p.box_motion.status.update(tool_change=False)),
             "a spool roll": (lambda p: p.spool_roll.status.update(rolling="1A"),
                              lambda p: p.spool_roll.status.update(rolling=None)),
             "a spare slot grab or eject": (lambda p: p.spare_slots.status.update(moving=[2]),

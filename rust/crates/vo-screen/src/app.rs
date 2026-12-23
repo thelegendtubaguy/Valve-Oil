@@ -24,7 +24,7 @@ use crate::data::format;
 use crate::data::job::{FileMeta, PastJob};
 use crate::data::moonraker::{self, Incoming, Moonraker};
 use crate::data::printer::{self as data_printer, Asleep, Klippy};
-use crate::data::state::{Spool, SpoolList, State, Thumb};
+use crate::data::state::{BoxSent, Spool, SpoolList, State, Thumb};
 use crate::data::thumbs::{self, Decoded};
 use crate::gfx::geom::Rect;
 use crate::panel::fb::Framebuffer;
@@ -1076,6 +1076,11 @@ impl App {
         for e in effects {
             match e {
                 Effect::Send(call) => self.send(call),
+                Effect::Box(action, call) => {
+                    let id = self.mr.request(call.method, call.params);
+                    self.pending.insert(id, Req::Action);
+                    self.state.box_sent = Some(BoxSent { action, id });
+                }
                 Effect::TagWrite(call) => {
                     let run = match &self.view.qbox.page {
                         qbox::Page::Edit(e) => e
@@ -1245,6 +1250,10 @@ impl App {
             }
             Incoming::Notify { method, params } => self.notify(&method, params),
             Incoming::Reply { id, result } => {
+                if self.state.box_sent.as_ref().is_some_and(|sent| sent.id == id) {
+                    self.state.box_sent = None;
+                    self.dirty = true;
+                }
                 if let Some(why) = self.pending.remove(&id) {
                     match result {
                         Ok(v) => self.reply(why, v),
@@ -1259,6 +1268,7 @@ impl App {
     fn forget_requests(&mut self) {
         self.loading.retain(|k| !k.starts_with("meta:") && !k.starts_with("spool:") && k != "box-settings");
         self.state.power_loss.sending = false;
+        self.state.box_sent = None;
         self.saver_requests_lost();
     }
 
@@ -1740,6 +1750,7 @@ impl App {
                 self.state.printer.klippy =
                     if method == "notify_klippy_shutdown" { Klippy::Shutdown } else { Klippy::Disconnected };
                 self.klippy_lost();
+                self.state.box_sent = None;
                 calibration::interrupted(&mut self.view.settings.calibration);
                 crate::screens::bed_screws::interrupted(&mut self.view.settings.bed_screws);
                 self.lights_klippy_lost();
@@ -1812,6 +1823,10 @@ impl App {
     fn after_status(&mut self) {
         self.dry_status();
         self.bed_screws_status();
+        let printer = &self.state.printer;
+        if self.state.box_sent.as_ref().is_some_and(|sent| crate::data::box_model::sent_runs(printer, &sent.action)) {
+            self.state.box_sent = None;
+        }
         let now = Instant::now();
         if self.state.spoolman {
             let ids: std::collections::BTreeSet<u64> = crate::data::spoolman::slot_spools(&self.state.printer)
@@ -2051,6 +2066,69 @@ mod tests {
         assert_eq!(klippy_asked(&app), 1);
         app.system_tick(start + Duration::from_secs(32));
         assert_eq!(klippy_asked(&app), 2);
+    }
+
+    /// The app on the Box tab with a Load of 1C tapped twice, the commands sent, and the first one's request.
+    fn load_tapped() -> (App, u64) {
+        let mut app = app();
+        let (state, view) = crate::fixture::load(Path::new("tests/fixtures/box-slot-at-box.json")).unwrap();
+        app.state = state;
+        app.view = view;
+        app.act(Action::Box(BoxAction::Load(2)));
+        app.act(Action::Box(BoxAction::Load(2)));
+        app.act(Action::Slot(BoxAction::Eject(2)));
+        assert_eq!(asked(&app, |r| matches!(r, Req::Action)), 1, "only the first tap sends");
+        let id = app.state.box_sent.as_ref().expect("the Load waits").id;
+        (app, id)
+    }
+
+    fn box_flow(app: &mut App, task: Value) {
+        app.notify("notify_status_update", json!([{"vo_box_motion": {"task": task}}]));
+    }
+
+    #[test]
+    fn a_box_load_waits_until_its_own_flow_runs() {
+        let (mut app, id) = load_tapped();
+        // It shows from the tap, and still after leaving the page, a status, and another slot's flow.
+        app.act(Action::Tab(Tab::Home));
+        app.act(Action::Tab(Tab::Box));
+        let idle = json!({"current_queue": [], "current_step": null, "is_paused": false, "active_slot": null});
+        box_flow(&mut app, json!({"current_queue": ["BOX_LOAD"], "current_step": "BOX_LOAD", "active_slot": 0}));
+        box_flow(&mut app, idle.clone());
+        app.system_tick(Instant::now() + Duration::from_secs(3600));
+        assert!(app.state.box_sent.is_some());
+        app.act(Action::Box(BoxAction::Load(2)));
+        assert_eq!(asked(&app, |r| matches!(r, Req::Action)), 1);
+        box_flow(&mut app, json!({"current_queue": ["BOX_HEAT"], "current_step": "BOX_HEAT", "active_slot": 2}));
+        assert!(app.state.box_sent.is_none(), "the flow's progress takes over");
+        box_flow(&mut app, idle);
+        assert!(app.state.box_sent.is_none());
+        // The load's own answer, at its end, leaves a later command waiting.
+        app.act(Action::Box(BoxAction::Eject(2)));
+        app.moonraker(Incoming::Reply { id, result: Ok(json!("ok")) });
+        assert_eq!(app.state.box_sent.as_ref().map(|s| &s.action), Some(&BoxAction::Eject(2)));
+    }
+
+    #[test]
+    fn a_box_load_stops_waiting_once_its_answered_or_the_printer_is_lost() {
+        let (mut app, id) = load_tapped();
+        app.moonraker(Incoming::Reply { id, result: Err((400, "1C is Tangled".into())) });
+        assert!(app.state.box_sent.is_none());
+        assert_eq!(app.view.toast.as_ref().map(|t| t.text.as_str()), Some("1C is Tangled"));
+        let (mut app, id) = load_tapped();
+        app.dirty = false;
+        app.moonraker(Incoming::Reply { id, result: Ok(json!("ok")) });
+        assert!(app.state.box_sent.is_none() && app.dirty, "finished with no flow");
+        for lost in ["notify_klippy_shutdown", "notify_klippy_disconnected"] {
+            let (mut app, _) = load_tapped();
+            app.notify(lost, json!([]));
+            assert!(app.state.box_sent.is_none(), "{lost}");
+        }
+        for lost in [Incoming::Disconnected, Incoming::Connected] {
+            let (mut app, _) = load_tapped();
+            app.moonraker(lost);
+            assert!(app.state.box_sent.is_none());
+        }
     }
 
     fn asked(app: &App, which: fn(&Req) -> bool) -> usize {

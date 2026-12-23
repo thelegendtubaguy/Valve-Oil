@@ -1,30 +1,19 @@
 # Klipper main-loop health for Valve Oil.
 #
-# QIDI's box_extras checks each Box load with the toolhead load cell.
-# auto_detect_filament_advance registers _init_probe_data_advance, which
-# samples the load cell every 0.2 s for a resting baseline and then stops;
-# detect_filament_loaded registers _read_wei_timer, which watches for the
-# force jump of filament reaching the nozzle while the extruder pushes, and
-# stops it once the load is done or the next check starts. QIDI then drops
-# its reference to the stopped timer but never unregisters it, so every load
-# leaves its timers in Klipper's list, three per load on the test printer.
-# Klipper walks that whole list on every pass of its main loop: after 405
-# loads it held 1278 timers, its main thread was busy most of the time even
-# while idle, and a Box motor move missed the 50 ms window its endstop sync
-# allows ("Communication timeout during homing"), ending a print.
-#
-# This module unregisters those timers once they can never run again: their
-# callback is one of QIDI's two load-cell callbacks, they are stopped, and
-# the QIDI object no longer holds them. It also measures how busy Klipper's
-# main thread is and how late its timers run, warns when timers keep piling
-# up or the main loop stays saturated, and logs that context when an
-# endstop sync times out, so the next such failure explains itself. QIDI's
+# This module measures how busy Klipper's main thread is and how late its
+# timers run, warns when timers pile up or the main loop stays saturated, and
+# logs that context when an endstop sync times out, so the next such failure
+# explains itself. Timers a module never unregisters slow Klipper down, since
+# it walks the whole list on every pass of its main loop. After 405 of QIDI's
+# Box loads, which left three each, its main thread was busy most of the time
+# even while idle, and a Box motor move missed the 50 ms window its endstop
+# sync allows ("Communication timeout during homing"), ending a print. QIDI's
 # load-cell probe (probe_air, extras/air) reports a failed endstop sync as
 # "WEIGHT sensor error", the timeout included, so that error gets the context
 # too. Valve Oil's THR firmware also ends a probe with the probe's own
 # sensor-error reason when the load cell stops giving usable readings, which
 # QIDI's never does, and the report then says so instead. Its status feeds the
-# timer count and main-thread load to Fluidd's System Utilization charts.
+# timer count and main-thread load to Valve Oil UI's and Fluidd's load charts.
 #
 # Endstop syncs: a homing move across boards stays armed only while each
 # board's status reports, sent every 30% of the sync timeout (15 ms for
@@ -145,9 +134,6 @@ import time
 import traceback
 import types
 
-# QIDI box_extras / box2base load-cell callbacks whose stopped timers leak.
-FINISHED_CALLBACKS = ("_read_wei_timer", "_init_probe_data_advance")
-CLEANUP_INTERVAL = 5.
 SAMPLE_INTERVAL = 1.
 REPORT_INTERVAL = 60.
 # Samples kept: enough for the busy window.
@@ -316,45 +302,6 @@ def _and_list(items):
     if len(items) < 2:
         return "".join(items)
     return "%s and %s" % (", ".join(items[:-1]), items[-1])
-
-
-def _held_ids(owner):
-    """Ids of the objects an owner holds in its attributes, one level into
-    containers."""
-    held = set()
-    try:
-        values = list(vars(owner).values())
-    except TypeError:
-        return held
-    for value in values:
-        held.add(id(value))
-        if isinstance(value, dict):
-            held.update(id(v) for v in value.values())
-        elif isinstance(value, (list, tuple, set)):
-            held.update(id(v) for v in value)
-    return held
-
-
-def finished_timers(reactor):
-    """QIDI load-cell timers that can never run again."""
-    timers = getattr(reactor, "_timers", None)
-    if not isinstance(timers, list):
-        return []
-    found = []
-    held = {}
-    for timer in timers:
-        callback = getattr(timer, "callback", None)
-        if getattr(callback, "__name__", None) not in FINISHED_CALLBACKS \
-                or getattr(timer, "waketime", None) != reactor.NEVER:
-            continue
-        owner = getattr(callback, "__self__", None)
-        if owner is None:
-            continue
-        if id(owner) not in held:
-            held[id(owner)] = _held_ids(owner)
-        if id(timer) not in held[id(owner)]:
-            found.append(timer)
-    return found
 
 
 def _wrap_trsync(cls):
@@ -1359,14 +1306,12 @@ class KlipperHealth:
         self.printer = config.get_printer()
         self.reactor = self.printer.get_reactor()
         self.gcode = self.printer.lookup_object("gcode")
-        self.removed = 0
         self.timer_baseline = None
         self.samples = collections.deque(maxlen=HISTORY)
         self.last_warning = {}
         self.late_commands = {}
         self.sync_summary = None
         self.command_stalls = []
-        self._next_cleanup = 0.
         self._next_report = None
         self._waketime = None
         self.underruns = collections.deque(maxlen=EVENT_HISTORY_COUNT)
@@ -1415,7 +1360,6 @@ class KlipperHealth:
 
     def _ready(self):
         now = self.reactor.monotonic()
-        self._next_cleanup = now + CLEANUP_INTERVAL
         self._next_report = now + REPORT_INTERVAL
         self._waketime = now + SAMPLE_INTERVAL
         self.command_stalls = []
@@ -1560,22 +1504,6 @@ class KlipperHealth:
     def timer_count(self):
         return len(getattr(self.reactor, "_timers", None) or ())
 
-    def cleanup(self):
-        """Unregister finished QIDI load-cell timers; returns how many."""
-        removed = 0
-        for timer in finished_timers(self.reactor):
-            try:
-                self.reactor.unregister_timer(timer)
-            except ValueError:
-                continue
-            removed += 1
-        if removed:
-            self.removed += removed
-            logging.info("vo_klipper_health: removed %d finished QIDI "
-                         "load-cell timers (%d since Klipper started)",
-                         removed, self.removed)
-        return removed
-
     # -------------------------------------------------------------- sampling
     def _sample(self, eventtime):
         delay = max(0., eventtime - self._waketime)
@@ -1589,9 +1517,6 @@ class KlipperHealth:
                 continue
             for message in messages:
                 self._say(message)
-        if eventtime >= self._next_cleanup:
-            self._next_cleanup = eventtime + CLEANUP_INTERVAL
-            self.cleanup()
         if eventtime >= self._next_report:
             self._next_report = eventtime + REPORT_INTERVAL
             self._report(eventtime)
@@ -1620,9 +1545,9 @@ class KlipperHealth:
             self.timer_baseline = timers
         load, peak, delay = self._window(eventtime, REPORT_INTERVAL)
         if load is not None:
-            logging.info("vo_klipper_health: timers=%d removed=%d "
-                         "main_thread_load=%.2f peak=%.2f max_delay=%.3f",
-                         timers, self.removed, load, peak, delay)
+            logging.info("vo_klipper_health: timers=%d main_thread_load=%.2f "
+                         "peak=%.2f max_delay=%.3f", timers, load, peak,
+                         delay)
         if timers >= self.timer_baseline + TIMER_GROWTH_WARNING:
             self._warn(eventtime, "timers",
                        "Klipper has %d timers, %d more than after it started, "
@@ -1795,7 +1720,6 @@ class KlipperHealth:
             delay = round(delay, 3)
         return {
             "timers": self.timer_count(),
-            "removed_timers": self.removed,
             "main_thread_load": load,
             "timer_delay": delay,
         }

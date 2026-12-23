@@ -393,7 +393,7 @@ Forbidden patterns:
 
 Condition: `RESUME while print start waits on the external spool question: prep runs again from the external spool, then the print resumes unless prep stopped again`
 
-Source: `installer/klipper/macros/filament.cfg:691-695`
+Source: `installer/klipper/macros/filament.cfg:676-680`
 
 Direct visible macro calls in branch slice:
 
@@ -416,7 +416,7 @@ Forbidden patterns:
 
 Condition: `vo_keep_loaded_between_prints == 1 and retained physical state is proven`
 
-Source: `installer/klipper/macros/filament.cfg:398-450`
+Source: `installer/klipper/macros/filament.cfg:398-447`
 
 Direct visible macro calls in branch slice:
 
@@ -477,7 +477,7 @@ Forbidden patterns:
 
 Condition: `box_enabled and retention is disabled or retained physical state is not proven`
 
-Source: `installer/klipper/macros/filament.cfg:451-465`
+Source: `installer/klipper/macros/filament.cfg:448-458`
 
 Direct visible macro calls in branch slice:
 
@@ -503,7 +503,7 @@ Forbidden patterns:
 
 Condition: `the Box load failed: BOX_PRINT_START sent PAUSE, or the toolhead sensor detects no filament; print start stops there`
 
-Source: `installer/klipper/macros/filament.cfg:541-557`
+Source: `installer/klipper/macros/filament.cfg:534-550`
 
 Direct visible macro calls in branch slice:
 
@@ -529,7 +529,7 @@ Forbidden patterns:
 
 Condition: `the Box load worked: BOX_PRINT_START sent no PAUSE and the toolhead sensor detects filament`
 
-Source: `installer/klipper/macros/filament.cfg:558-620`
+Source: `installer/klipper/macros/filament.cfg:551-609`
 
 Direct visible macro calls in branch slice:
 
@@ -590,7 +590,7 @@ Forbidden patterns:
 
 Condition: `RESUME after a failed Box load or once each tool with no Box slot has one: prep runs again from the load, and the print resumes only if it got through`
 
-Source: `installer/klipper/macros/filament.cfg:626-629`
+Source: `installer/klipper/macros/filament.cfg:615-618`
 
 Direct visible macro calls in branch slice:
 
@@ -611,7 +611,7 @@ Forbidden patterns:
 
 Condition: `no failed load, external spool question, or unmeasured Z offset is pending`
 
-Source: `installer/klipper/macros/filament.cfg:633-646`
+Source: `installer/klipper/macros/filament.cfg:622-635`
 
 Direct visible macro calls in branch slice:
 
@@ -631,7 +631,7 @@ Forbidden patterns:
 
 Condition: `the Z offset measurement failed with vo_measure_z_offset_pause on; the prep is done, and the print file stops after its line`
 
-Source: `installer/klipper/macros/filament.cfg:650-657`
+Source: `installer/klipper/macros/filament.cfg:639-646`
 
 Direct visible macro calls in branch slice:
 
@@ -653,7 +653,7 @@ Forbidden patterns:
 
 Condition: `RESUME after a failed Z offset measurement: the print goes on to the prime line with the saved offset`
 
-Source: `installer/klipper/macros/filament.cfg:669-685`
+Source: `installer/klipper/macros/filament.cfg:657-670`
 
 Direct visible macro calls in branch slice:
 
@@ -679,7 +679,7 @@ Forbidden patterns:
 
 Condition: `!box_available || !enable_box || start tool on no connected USB Box; Use QIDI Box on with no Box attached reaches it with the Box turned off and left off`
 
-Source: `installer/klipper/macros/filament.cfg:466-526`
+Source: `installer/klipper/macros/filament.cfg:459-519`
 
 Direct visible macro calls in branch slice:
 
@@ -1047,7 +1047,7 @@ Forbidden patterns:
 
 Condition: `PRE_SCRAPE=1 selects mixed-speed start wiping; omitted or zero retains fast non-start cleanup`
 
-Source: `installer/klipper/macros/filament.cfg:881-927`
+Source: `installer/klipper/macros/filament.cfg:866-912`
 
 Direct visible macro calls in branch slice:
 

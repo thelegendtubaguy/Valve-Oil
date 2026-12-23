@@ -23,7 +23,7 @@ export function ExternalSpoolDeck() {
       aside={<FilamentLibraryLink />}
     >
       <div className="grid gap-3">
-        {box.task && <Operation box={box} />}
+        {(box.task || box.sent) && <Operation box={box} />}
         <SlotPanel box={box} slot={slot} />
       </div>
     </Card>

@@ -237,6 +237,38 @@ class PrinterWarningsTest(unittest.TestCase):
         state.unlink()
         self.assertEqual(left_out(), [])
 
+    def test_a_box_klipper_leaves_out_isnt_told_to_update_when_it_cant(self) -> None:
+        # vo_box_motion's feed gets the Boxes whose read found firmware this release can't update.
+        root = temp_path("printer-warnings-unsupported-")
+        data, logs = root / "printer_data", root / "printer_data/logs"
+        logs.mkdir(parents=True)
+        (logs / "vo_box_firmware_box2.json").write_text("{}")
+        handlers, asked = {}, []
+
+        def left_out(unsupported):
+            asked.append(set(unsupported))
+            return []
+        motion = types.SimpleNamespace(feed=types.SimpleNamespace(printer_warnings=left_out))
+
+        class Printer:
+            def get_printer(self):
+                return self
+
+            def get_start_args(self):
+                return {"config_file": str(data / "config/printer.cfg"), "log_file": str(logs / "klippy.log")}
+
+            def register_event_handler(self, event, handler):
+                handlers[event] = handler
+
+            def lookup_object(self, name, default=None):
+                return motion if name == "vo_box_motion" else default
+
+        warnings = printer_warnings.PrinterWarnings(Printer())
+        handlers["klippy:ready"]()
+        ids = [w["id"] for w in warnings.get_status(100.)["warnings"]]
+        self.assertIn("box_firmware_unsupported_box2", ids)
+        self.assertEqual(asked[-1], {2})
+
     def test_a_slot_whose_filament_the_printer_cannot_resolve_is_named(self) -> None:
         # Guards the Plus 5 case of 2026-11-25: Polymaker ASA saved as QFL23, which QIDI's list lacks, so QIDI's
         # print-start flush on 01.01.02.02 / 01.01.07.02 purged it at 240 C.
@@ -1612,54 +1644,3 @@ class KlipperStatusTest(unittest.TestCase):
         self.assertIsNone(sim.status.problem())
         self.assertEqual(self.command(sim), ["QIDI's Klipper is running, because Klipper didn't start through Valve "
                                              f"Oil's launcher. {klipper_switch.REPAIR}"])
-
-
-box_eject = load_extra("box_eject")
-
-
-class BoxEjectTest(unittest.TestCase):
-    """QIDI parks the toolhead over the chute for every Box flow, homing an unhomed printer first. An eject that only
-    pulls a slot back into the Box (flow 4) needs no park; a flow that heats or unloads at the chute must keep it."""
-
-    def start(self, steps):
-        class Gcode:
-            def __init__(self):
-                self.scripts = []
-
-            def run_script_from_command(self, script):
-                self.scripts.append(script)
-
-        manager = types.SimpleNamespace(current_task=None, operation_adapter=types.SimpleNamespace(gcode=Gcode()))
-        manager.start_flow = lambda flow_id: setattr(manager, "current_task", types.SimpleNamespace(queue=steps))
-        controller = types.SimpleNamespace(task_queue_manager=manager, gcode=Gcode(),
-                                           box_adapter=types.SimpleNamespace(gcode=Gcode()))
-        handlers = {}
-        printer = types.SimpleNamespace(
-            register_event_handler=handlers.__setitem__,
-            lookup_object=lambda name, default=None: controller if name == "multi_color_controller" else default)
-        box_eject.load_config(types.SimpleNamespace(get_printer=lambda: printer))
-        handlers["klippy:ready"]()
-        manager.start_flow(4)
-        return controller
-
-    def sent(self, controller, script):
-        owners = (controller, controller.box_adapter, controller.task_queue_manager.operation_adapter)
-        for owner in owners:
-            owner.gcode.run_script_from_command(script)
-        return [owner.gcode._gcode.scripts for owner in owners]
-
-    def test_an_eject_only_flow_drops_the_park_and_sends_the_rest(self):
-        controller = self.start(["BOX_EJECT"])
-        self.assertEqual(self.sent(controller, "MOVE_TO_TRASH\n"), [[], [], []])
-        self.assertEqual(self.sent(controller, "MOVE_TO_TRASH\nM104 S0\n"), [["M104 S0\n"]] * 3)
-
-    def test_a_flow_that_unloads_before_ejecting_keeps_the_park(self):
-        controller = self.start(["BOX_HEAT", "BOX_CUT", "BOX_UNLOAD", "BOX_EJECT"])
-        self.assertEqual(self.sent(controller, "MOVE_TO_TRASH\n"), [["MOVE_TO_TRASH\n"]] * 3)
-
-    def test_without_qidis_box_controller_it_stays_out_of_the_way(self):
-        handlers = {}
-        printer = types.SimpleNamespace(register_event_handler=handlers.__setitem__,
-                                        lookup_object=lambda name, default=None: default)
-        box_eject.load_config(types.SimpleNamespace(get_printer=lambda: printer))
-        handlers["klippy:ready"]()

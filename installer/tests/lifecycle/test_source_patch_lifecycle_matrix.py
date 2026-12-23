@@ -748,7 +748,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                 self.assertNotIn("_CG28", klipper_cfg.resolve_unique_section(text, section).text)
         self.assertLessEqual({"box_rfid.cfg", "box485_monitor.cfg", "macro_status.cfg", "spoolman.cfg",
                               "klipper_fixes.cfg", "klipper_health.cfg",
-                              "box_watch.cfg", "box_filament_guard.cfg", "box_eject.cfg", "box_heater_refresh.cfg",
+                              "box_watch.cfg", "box_filament_guard.cfg", "box_motion.cfg", "box_heater_refresh.cfg",
                               "save_variables_fast.cfg", "box_link_monitor.cfg", "box_mcu_temperature.cfg",
                               "box_circulation.cfg", "box_humidity.cfg", "box_runout_continue.cfg",
                               "box_heat.cfg", "shaketune.cfg", "resonance_sweep.cfg"}, installed)
@@ -1179,40 +1179,99 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                             klipper_cfg.resolve_unique_option(saved_variables, "Variables", name).value,
                             value,
                         )
-                    elif not (prefix == "vo" and name == "vo_box_load_approach_speed"):
+                    else:
                         self.assertNotIn(f"{name} =", saved_variables)
                 if prefix == "tltg":
                     self.assertNotIn("vo_keep_loaded_between_prints =", saved_variables)
 
-    def test_install_updates_box_motion_left_at_earlier_defaults(self):
-        # The load pair, the extruder pull-back, and the approach speed are still at earlier defaults; the
-        # operator changed one unload speed.
+    def test_install_saves_only_measured_box_motion_defaults_when_no_setting_exists(self):
+        # A fresh Max 4 gets its measured fast push, and every other setting stays at its default, the same on every
+        # printer. One slot's setting saved as None, the default, is a setting too.
+        for existing in ("", "vo_box_park_length_slot2 = None\n"):
+            with self.subTest(existing=existing):
+                printer_root, paths, _ = self._fixture("01.01.06.03")
+                saved_variables_path = printer_root / "config/saved_variables.cfg"
+                saved_variables_path.write_text(saved_variables_path.read_text(encoding="utf-8") + existing,
+                                                encoding="utf-8")
+
+                self._run_install(paths)
+
+                saved_variables = saved_variables_path.read_text(encoding="utf-8")
+                saved = sorted(re.findall(r"(?m)^(vo_box_\w+) = (.*)$", saved_variables))
+                self.assertEqual(saved, [("vo_box_park_length_slot2", "None")] if existing else [
+                    ("vo_box_load_fast_length", "950")])
+
+    def test_install_carries_the_max4_two_stage_speeds_over_to_the_single_speeds(self):
+        cases = (
+            # The fast speed takes the first stage's value, and the unload speed the faster stage's.
+            ("vo_box_load_fast_speed_1 = 90\nvo_box_load_fast_speed_2 = 70\n"
+             "vo_box_unload_speed_1 = 60\nvo_box_unload_speed_2 = 95\n",
+             {"vo_box_load_fast_speed": "90", "vo_box_unload_speed": "95"}),
+            # Pairs still at an earlier release's defaults move to the later ones first, and the extruder pull-back
+            # and approach speed left at earlier defaults move to the current ones.
+            ("vo_box_load_fast_speed_1 = 120\nvo_box_load_fast_speed_2 = 100\n"
+             "vo_box_unload_speed_1 = 115\nvo_box_unload_speed_2 = 120\n"
+             "vo_box_unload_extruder_length = 50\nvo_box_load_approach_speed = 15\n",
+             {"vo_box_load_fast_speed": "85", "vo_box_unload_speed": "85", "vo_box_unload_extruder_length": "55",
+              "vo_box_load_approach_speed": "25"}),
+            # One changed speed makes a pair the operator's.
+            ("vo_box_unload_speed_1 = 115\nvo_box_unload_speed_2 = 90\n", {"vo_box_unload_speed": "115"}),
+            # Each slot's own speeds, from either stage, are carried over to that slot.
+            ("vo_box_load_fast_speed_1_slot3 = 100\nvo_box_load_fast_speed_2_slot3 = 60\n"
+             "vo_box_unload_speed_2_slot5 = 110\nvo_box_unload_speed_1_slot12 = 70\n",
+             {"vo_box_load_fast_speed_slot3": "100", "vo_box_unload_speed_slot5": "110",
+              "vo_box_unload_speed_slot12": "70"}),
+            # A stage saved as None used QIDI's value, as the single speed's default does, so it carries nothing.
+            ("vo_box_load_fast_speed_1 = None\nvo_box_load_fast_speed_2 = 70\n"
+             "vo_box_unload_speed_1 = None\nvo_box_unload_speed_2 = 80\nvo_box_load_fast_length = 950\n",
+             {"vo_box_unload_speed": "80", "vo_box_load_fast_length": "950"}),
+            # A single speed already saved, as after an earlier carry-over, is the operator's.
+            ("vo_box_load_fast_speed = 77\nvo_box_load_fast_speed_1 = 90\nvo_box_unload_speed = None\n"
+             "vo_box_unload_speed_2 = 95\n",
+             {"vo_box_load_fast_speed": "77", "vo_box_unload_speed": "None"}),
+            # Saved under its tltg_ name only, by a release before 26.11.18.2, which Klipper copies at its next start.
+            ("tltg_box_load_fast_speed_1 = 95\n", {"vo_box_load_fast_speed": "95"}),
+        )
+        for existing, expected in cases:
+            with self.subTest(existing=existing):
+                printer_root, paths, _ = self._fixture("01.01.06.03")
+                saved_variables_path = printer_root / "config/saved_variables.cfg"
+                saved_variables_path.write_text(saved_variables_path.read_text(encoding="utf-8") + existing,
+                                                encoding="utf-8")
+
+                self._run_install(paths)
+
+                # The retired names go, and no release default is saved beside the operator's settings.
+                saved_variables = saved_variables_path.read_text(encoding="utf-8")
+                self.assertEqual(dict(re.findall(r"(?m)^((?:vo|tltg)_box_\w+) = (.*)$", saved_variables)), expected)
+                # A later install finds nothing more to carry over.
+                self._run_install(paths)
+                self.assertEqual(saved_variables_path.read_text(encoding="utf-8"), saved_variables)
+
+    def test_retired_box_motion_settings_klipper_writes_back_are_removed_without_carrying_them_twice(self):
+        # Klipper keeps saved variables in memory, so a save before its restart writes the retired names back.
         printer_root, paths, _ = self._fixture("01.01.06.03")
         saved_variables_path = printer_root / "config/saved_variables.cfg"
-        saved_variables_path.write_text(
-            saved_variables_path.read_text(encoding="utf-8")
-            + "vo_box_load_fast_speed_1 = 120\n"
-            + "vo_box_load_fast_speed_2 = 100\n"
-            + "vo_box_unload_speed_1 = 115\n"
-            + "vo_box_unload_speed_2 = 90\n"
-            + "vo_box_unload_extruder_length = 50\n"
-            + "vo_box_load_approach_speed = 15\n",
-            encoding="utf-8",
-        )
-
-        self._run_install(paths)
-
+        saved_variables_path.write_text(saved_variables_path.read_text(encoding="utf-8")
+                                        + "vo_box_load_fast_speed = 70\nvo_box_load_fast_speed_1 = 90\n",
+                                        encoding="utf-8")
+        urlopen = self._fixture_urlopen(printer_root)
+        reporter = PlainReporter(io.StringIO())
+        # While a power cut's lost variables wait to be put back, the file is left alone.
+        before_save = printer_root / box_enablement.SAVED_VARIABLES_BEFORE_SAVE
+        before_save.write_text("{}", encoding="utf-8")
+        self.assertFalse(box_enablement.remove_retired_box_motion_settings(paths, reporter=reporter, urlopen=urlopen))
+        before_save.unlink()
+        self.assertTrue(box_enablement.remove_retired_box_motion_settings(paths, reporter=reporter, urlopen=urlopen))
         saved_variables = saved_variables_path.read_text(encoding="utf-8")
-        for name, value in (
-            ("vo_box_load_fast_speed_1", "85"),
-            ("vo_box_load_fast_speed_2", "65"),
-            ("vo_box_unload_speed_1", "115"),
-            ("vo_box_unload_speed_2", "90"),
-            ("vo_box_unload_extruder_length", "55"),
-            ("vo_box_load_approach_speed", "25"),
-        ):
-            self.assertEqual(klipper_cfg.resolve_unique_option(saved_variables, "Variables", name).value, value)
-        self.assertNotIn("vo_box_load_fast_length =", saved_variables)
+        self.assertIn("vo_box_load_fast_speed = 70\n", saved_variables)
+        self.assertNotIn("vo_box_load_fast_speed_1", saved_variables)
+        self.assertFalse(box_enablement.remove_retired_box_motion_settings(paths, reporter=reporter, urlopen=urlopen))
+
+        # A retired speed not yet carried over stays until it is.
+        saved_variables_path.write_text(saved_variables + "vo_box_unload_speed_1 = 60\n", encoding="utf-8")
+        self.assertFalse(box_enablement.remove_retired_box_motion_settings(paths, reporter=reporter, urlopen=urlopen))
+        self.assertIn("vo_box_unload_speed_1 = 60\n", saved_variables_path.read_text(encoding="utf-8"))
 
     def test_saved_variable_repair_on_unlisted_firmware_leaves_a_q2_box_at_qidis_motion(self):
         # The hourly repair also runs after a firmware update to a version this release doesn't list. The Q2, whose

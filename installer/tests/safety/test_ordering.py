@@ -8,10 +8,11 @@ import io
 import logging
 import random
 import time
+import types
 import unittest
 from contextlib import redirect_stdout
 
-from installer.tests.safety.ordering import cli, events, explore, flows, observe
+from installer.tests.safety.ordering import cli, events, explore, flows, observe, properties
 
 PRINTER = "max4"
 
@@ -195,6 +196,33 @@ class OrderingCheckTests(unittest.TestCase):
             explore.Run(PRINTER, None, flows.START_STATES["no_box"])
             draws.append(random.random())
         self.assertEqual(draws[0], draws[1])
+
+    def test_an_unloads_pull_by_the_extruders_own_motor_counts_as_pulled_in(self):
+        chute = types.SimpleNamespace(variables={"park_x": 200., "park_y": 390.})
+        printer = types.SimpleNamespace(lookup_object=lambda name: chute)
+        checker = properties.Checker(types.SimpleNamespace(printer=printer, observer=None))
+
+        def moved(extrude):
+            act = types.SimpleNamespace(kind="extruder_move", actor=observe.FLOW, stack=(),
+                                        detail={"extrude": extrude, "end_physical": [10., 10., 5.]})
+            return properties.S2_3(checker, [act], False)
+        self.assertEqual(moved(-40.) + moved(30.), [])
+        out, = moved(15.)
+        self.assertIn("pushed 5.0 mm out at X10.0 Y10.0, away from the chute", out.message)
+
+    def test_an_extruder_turning_in_an_empty_toolhead_pushes_nothing_out(self):
+        chute = types.SimpleNamespace(variables={"park_x": 200., "park_y": 390.})
+        printer = types.SimpleNamespace(lookup_object=lambda name: chute)
+        checker = properties.Checker(types.SimpleNamespace(printer=printer, observer=None))
+
+        def moved(extrude, empty):
+            act = types.SimpleNamespace(kind="extruder_move", actor=observe.FLOW, stack=(), detail={
+                "extrude": extrude, "end_physical": [10., 10., 5.], "toolhead_empty": empty})
+            return properties.S2_3(checker, [act], False)
+        # Turning back pulls nothing in either, so it makes no room for a later push.
+        self.assertEqual(moved(-40., True) + moved(30., True), [])
+        out, = moved(15., False)
+        self.assertIn("pushed 15.0 mm out", out.message)
 
     def test_background_actor_names(self):
         self.assertTrue(observe.is_background("vo_box_rfid"))

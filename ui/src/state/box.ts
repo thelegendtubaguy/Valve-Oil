@@ -1,13 +1,13 @@
 // QIDI Box state for the UI, derived with the logic ported from the Fluidd fork (src/qidi/). The derivation and the
 // commands are in box-model.ts, which has no import-time side effects; this file adds the stores and hooks.
-import { useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
 import { createStore, deepEqual, useStore } from '../lib/store'
-import { printerNow, usePrinter, type PrinterState } from './printer'
+import { printer, printerNow, usePrinter, type PrinterState } from './printer'
 import { useTicking } from '../lib/browser'
 import { ensureFilamentLists, filamentLists } from './filament-library'
 import { QIDI_BOX_EXTERNAL_SLOT, qidiBoxSlotLabel, type QidiBoxSlot } from '../qidi/qidi-box'
-import { qidiBoxTask } from '../qidi/qidi-box-task'
-import { blankTagQuestion, blankTagQuestions, deriveBox, heatLeft, TAG_FORMAT_KEY, tagFormat, type BlankTagQuestion, type BoxClimate, type BoxState, type Lists } from './box-model'
+import { qidiBoxSlotMoving, qidiBoxTask } from '../qidi/qidi-box-task'
+import { blankTagQuestion, blankTagQuestions, deriveBox, heatLeft, sentRuns, TAG_FORMAT_KEY, tagFormat, type BlankTagQuestion, type BoxClimate, type BoxSent, type BoxState, type Lists } from './box-model'
 import { useCheckedItem } from './database'
 import { record } from '../lib/json'
 
@@ -15,8 +15,8 @@ export { QIDI_BOX_EXTERNAL_SLOT, qidiBoxSlotLabel }
 export type { QidiBoxSlot }
 export { slotTagLabel, tagSets } from './box-model'
 export type { SlotTagFormat, TagFormat } from './box-model'
-export { blankTagKey, boxCommands, boxHeaterMax, boxHeatLimiters, boxSwitch, deriveBox, externalIdle, externalSpoolLoads, runoutText, shownButtons, slotActions, slotByIndex, slotOverline, slotStatus } from './box-model'
-export type { BlankTagQuestion, BoxSetting, BoxState } from './box-model'
+export { blankTagKey, boxCommands, boxHeaterMax, boxHeatLimiters, boxSwitch, boxWaiting, deriveBox, externalIdle, externalSpoolLoads, runoutText, shownButtons, slotActions, slotByIndex, slotOverline, slotStatus } from './box-model'
+export type { BlankTagQuestion, BoxSent, BoxSetting, BoxState } from './box-model'
 
 // ---- the filaments slots are set from, which the Box pickers offer (filament-library.ts) ----
 export { ensureFilamentLists, filamentLists } from './filament-library'
@@ -32,13 +32,40 @@ export function sharedBox(state: PrinterState, lists: Lists): BoxState {
   return derived.box
 }
 
+// The Box button's command sent from this page that the printer hasn't run yet, kept here so it outlives the card.
+export const boxSent = createStore<BoxSent | null>(null)
+
+/**
+ * Sends a Box button's command with `run`, and has the Box wait for it until Klipper's status shows its flow, Klipper
+ * finishes or refuses it, or the connection or Klipper is lost. However long that takes, as it can wait behind another
+ * command such as a tag read, no other goes meanwhile but Stop.
+ */
+export async function sendBox(sent: BoxSent, run: () => Promise<unknown>) {
+  const waiting = boxSent.get()
+  if (waiting && (sent.action !== 'stop' || waiting.action === 'stop')) return
+  boxSent.set(sent)
+  const end = () => boxSent.set((s) => (s === sent ? null : s))
+  const unsubscribe = printer.subscribe(() => {
+    const s = printer.get()
+    if (s.conn !== 'open' || s.klippy !== 'ready' || sentRuns(s.status, sent)) end()
+  })
+  try {
+    await run()
+  } finally {
+    unsubscribe()
+    end()
+  }
+}
+
 export function useBox(): BoxState {
   const lists = useStore(filamentLists, (l) => l, Object.is)
   const wanted = usePrinter((s) => s.klippy === 'ready' && (Number(record(s.status.save_variables?.variables).box_count ?? 0) > 0 || s.status.multi_color_controller != null))
   useEffect(() => {
     if (wanted) ensureFilamentLists()
   }, [wanted])
-  return usePrinter((s) => sharedBox(s, lists))
+  const box = usePrinter((s) => sharedBox(s, lists))
+  const sent = useStore(boxSent, (s) => s, Object.is)
+  return useMemo(() => (sent ? { ...box, sent } : box), [box, sent])
 }
 
 export function useBoxPresent() {
@@ -49,7 +76,7 @@ export function useBoxBusy() {
   return usePrinter((s) => {
     if (s.klippy !== 'ready') return false
     const st = s.status
-    return !!st.box_extras?.box_button_state || qidiBoxTask(st) != null
+    return qidiBoxSlotMoving(st) || qidiBoxTask(st) != null
   })
 }
 

@@ -727,6 +727,10 @@ class Printer:
     def lookup_object(self, name, default=None):
         return self.objects.get(name, default)
 
+    def lookup_objects(self, module=None):
+        return [(name, obj) for name, obj in self.objects.items()
+                if module is None or name == module or name.startswith(module + " ")]
+
     def get_reactor(self):
         return self.reactor
 
@@ -761,6 +765,12 @@ class Printer:
 
     def why(self):
         return {name: motor["why"] for name, motor in self.status()["motors"].items()}
+
+
+def homing_move(*steppers):
+    """Klipper's HomingMove on one endstop that stops STEPPERS, as the homing events see it."""
+    endstop = types.SimpleNamespace(get_steppers=lambda: list(steppers))
+    return types.SimpleNamespace(get_mcu_endstops=lambda: [endstop])
 
 
 def calibrated(printer):
@@ -1179,6 +1189,42 @@ class PhaseCorrectionTest(unittest.TestCase):
         del plain.events[:]
         plain.home()
         self.assertNotIn(("flush",), plain.events)
+
+    def test_box_slot_homes_leave_the_x_y_motors_alone(self) -> None:
+        # QIDI Box slots home on Klipper's homing events, during prints too. Such a home neither flushes nor mutes the
+        # X/Y motors, nor ends an X/Y home's mute.
+        printer = Printer(profile_for=calibrated, saved={"vo_phase_correction": 1})
+        printer.home()
+        printer.print_state = "printing"
+        slots = [types.SimpleNamespace(name="slot%d" % n) for n in (1, 2)]
+        for n, slot in enumerate(slots, 1):
+            printer.objects["box_stepper slot%d" % n] = types.SimpleNamespace(stepper=slot)
+        box = homing_move(slots[0])
+        held = printer.module.setup_held
+        del printer.events[:]
+        printer.handlers["homing:homing_move_begin"](box)
+        self.assertEqual(printer.module.homing_moves, 0)
+        printer.handlers["homing:homing_move_end"](box)
+        self.assertEqual(printer.events, [])
+        self.assertEqual((printer.x.filter.mute, printer.y.filter.mute), (0, 0))
+        self.assertEqual(printer.module.setup_held, held)
+        # An X/Y home still mutes, and a Box home inside it leaves the mute on.
+        xy = homing_move(printer.x, printer.y)
+        printer.handlers["homing:homing_move_begin"](xy)
+        self.assertEqual(printer.events[:3], [("flush",), ("mute", 1), ("mute", 1)])
+        printer.handlers["homing:homing_move_begin"](homing_move(slots[1]))
+        printer.handlers["homing:homing_move_end"](homing_move(slots[1]))
+        self.assertEqual((printer.x.filter.mute, printer.y.filter.mute), (1, 1))
+        self.assertEqual(printer.module.homing_moves, 1)
+        printer.handlers["homing:homing_move_end"](xy)
+        self.assertEqual((printer.x.filter.mute, printer.y.filter.mute), (0, 0))
+        self.assertEqual(printer.module.homing_moves, 0)
+        # A move on a Box slot and the X motor is no Box home.
+        mixed = homing_move(slots[0], printer.x)
+        printer.handlers["homing:homing_move_begin"](mixed)
+        self.assertEqual((printer.x.filter.mute, printer.y.filter.mute), (1, 1))
+        printer.handlers["homing:homing_move_end"](mixed)
+        self.assertEqual((printer.x.filter.mute, printer.y.filter.mute), (0, 0))
 
     def test_another_tools_hold_mutes_the_filters_and_keeps_the_setup_check(self) -> None:
         # Chopper tuning writes candidate chopper registers, which are in the fingerprint, while it measures. Phase
