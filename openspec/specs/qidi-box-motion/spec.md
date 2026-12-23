@@ -234,6 +234,7 @@ The installer SHALL save the detected printer's release Box motion defaults only
 #### Scenario: The Max 4's two-stage speeds
 - **WHEN** an update finds the Max 4's `vo_box_load_fast_speed_1` or `_2`, or `vo_box_unload_speed_1` or `_2`, saved for all slots or one slot
 - **THEN** the fast speed takes `vo_box_load_fast_speed_1`'s value and the unload speed takes the faster of the two unload speeds, for all slots and each slot, and the retired names are removed from `saved_variables.cfg` once the install has committed
+- **AND** a pair for all slots still at the values an earlier release saved isn't carried over, so it takes the default every printer has
 
 ### Requirement: Box flow status
 Valve Oil SHALL publish the running Box flow: its steps, the current step, whether it is paused at a failed step, the slot it acts on, the slot an unload step pulls back, whether a chute wipe has started, and the last error with its `QDE_004_*` code. Beside it, Valve Oil SHALL publish whether a Valve Oil slot move runs outside a flow and whether a tool change is under way. Valve Oil UI and the VO screen SHALL show a flow's progress and errors from it, with the same wording on both.

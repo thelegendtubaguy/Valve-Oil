@@ -1207,13 +1207,21 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
             ("vo_box_load_fast_speed_1 = 90\nvo_box_load_fast_speed_2 = 70\n"
              "vo_box_unload_speed_1 = 60\nvo_box_unload_speed_2 = 95\n",
              {"vo_box_load_fast_speed": "90", "vo_box_unload_speed": "95"}),
-            # Pairs still at an earlier release's defaults move to the later ones first, and the extruder pull-back
+            # Pairs still at the values a release saved take the default every printer has, and the extruder pull-back
             # and approach speed left at earlier defaults move to the current ones.
             ("vo_box_load_fast_speed_1 = 120\nvo_box_load_fast_speed_2 = 100\n"
              "vo_box_unload_speed_1 = 115\nvo_box_unload_speed_2 = 120\n"
              "vo_box_unload_extruder_length = 50\nvo_box_load_approach_speed = 15\n",
-             {"vo_box_load_fast_speed": "85", "vo_box_unload_speed": "85", "vo_box_unload_extruder_length": "55",
-              "vo_box_load_approach_speed": "25"}),
+             {"vo_box_unload_extruder_length": "55", "vo_box_load_approach_speed": "25"}),
+            # As 26.12.23.1 left every Max 4.
+            ("vo_box_load_fast_length = 950\nvo_box_load_fast_speed_1 = 85\nvo_box_load_fast_speed_2 = 65\n"
+             "vo_box_load_approach_speed = 25\nvo_box_unload_speed_1 = 65\nvo_box_unload_speed_2 = 85\n"
+             "vo_box_unload_extruder_length = 55\n",
+             {"vo_box_load_fast_length": "950", "vo_box_load_approach_speed": "25",
+              "vo_box_unload_extruder_length": "55"}),
+            # The same values saved for one slot are the operator's.
+            ("vo_box_unload_speed_1_slot2 = 65\nvo_box_unload_speed_2_slot2 = 85\n",
+             {"vo_box_unload_speed_slot2": "85"}),
             # One changed speed makes a pair the operator's.
             ("vo_box_unload_speed_1 = 115\nvo_box_unload_speed_2 = 90\n", {"vo_box_unload_speed": "115"}),
             # Each slot's own speeds, from either stage, are carried over to that slot.

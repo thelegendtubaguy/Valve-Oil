@@ -190,14 +190,9 @@ BOX_MOTION_DEFAULTS_BY_PRINTER = {
     "q2c": {},
 }
 # Settings earlier releases saved as defaults, in groups, each with what it became. Update moves a group the operator
-# left at those values; a group with any setting changed is the operator's. The Max 4's two-stage speeds are moved
-# before they are carried over to the single speeds.
+# left at those values; a group with any setting changed is the operator's.
 PREVIOUS_BOX_MOTION_DEFAULTS = {
     "max4": (
-        ({"vo_box_load_fast_speed_1": "120", "vo_box_load_fast_speed_2": "100"},
-         {"vo_box_load_fast_speed_1": "85", "vo_box_load_fast_speed_2": "65"}),
-        ({"vo_box_unload_speed_1": "115", "vo_box_unload_speed_2": "120"},
-         {"vo_box_unload_speed_1": "65", "vo_box_unload_speed_2": "85"}),
         ({"vo_box_unload_extruder_length": "50"}, {"vo_box_unload_extruder_length": "55"}),
         ({"vo_box_load_approach_speed": "15"}, {"vo_box_load_approach_speed": "25"}),
     ),
@@ -227,6 +222,12 @@ BOX_MOTION_SETTINGS = frozenset({
 RETIRED_BOX_MOTION_SETTINGS = {
     "vo_box_load_fast_speed": ("vo_box_load_fast_speed_1", "vo_box_load_fast_speed_2"),
     "vo_box_unload_speed": ("vo_box_unload_speed_1", "vo_box_unload_speed_2"),
+}
+# The values earlier releases saved for each pair on every Max 4. A pair still at them isn't the operator's, so it isn't
+# carried over and the Max 4 gets the default every printer has.
+RELEASE_BOX_MOTION_STAGES = {
+    "vo_box_load_fast_speed": ([120, 100], [85, 65]),
+    "vo_box_unload_speed": ([115, 120], [65, 85]),
 }
 RETIRED_BOX_MOTION_NAME_RE = re.compile(r"(?:vo|tltg)_box_(?:load_fast_speed|unload_speed)_[12](?:_slot\d+)?")
 SLOT_SUFFIX_RE = re.compile(r"_slot\d+$")
@@ -307,14 +308,13 @@ def _update_box_motion_settings(*, paths, printer, names, reporter, written, url
         if all(variables.get(name) == value for name, value in earlier.items())
         for name, value in current.items()
     }
-    carried = _carried_box_motion_settings({**variables, **updated}, names)
-    values = {name: value for name, value in updated.items() if not RETIRED_BOX_MOTION_NAME_RE.fullmatch(name)}
-    saved = save_live_variables(paths, {**values, **carried}, reporter=reporter, urlopen=urlopen)
+    carried = _carried_box_motion_settings(variables, names)
+    saved = save_live_variables(paths, {**updated, **carried}, reporter=reporter, urlopen=urlopen)
     if written is not None:
         written.update(saved)
     if saved.keys() & carried.keys():
         reporter.line(messages.BOX_MOTION_SETTINGS_CARRIED_OVER)
-    if saved.keys() & values.keys():
+    if saved.keys() & updated.keys():
         reporter.line(messages.BOX_MOTION_PREVIOUS_DEFAULTS_UPDATED)
     if not saved:
         reporter.debug(event="box_motion_defaults.preserved")
@@ -325,7 +325,8 @@ def _carried_box_motion_settings(variables: Mapping[str, str], names) -> dict[st
     """The single speed each retired pair is carried over to, for all slots and for each slot that has either: the
     fast speed takes the first stage's, and the unload speed the faster stage's, since the slower one only ramped up
     to it. A setting already saved under its new name, as after an earlier carry-over, is the operator's. A pair saved
-    only as None, the default, or as values that weren't valid, which also ran QIDI's, carries nothing over."""
+    only as None, the default, or as values that weren't valid, which also ran QIDI's, carries nothing over, and nor
+    does one still at the values a release saved."""
     carried = {}
     for target, stages in RETIRED_BOX_MOTION_SETTINGS.items():
         slots = {name[len(stage):] for name in names for stage in stages
@@ -334,6 +335,8 @@ def _carried_box_motion_settings(variables: Mapping[str, str], names) -> dict[st
             if target + slot in names:
                 continue
             speeds = [_saved_whole_number(variables.get(stage + slot)) for stage in stages]
+            if not slot and speeds in RELEASE_BOX_MOTION_STAGES[target]:
+                continue
             speed = speeds[0] if target == "vo_box_load_fast_speed" else max(
                 (speed for speed in speeds if speed is not None), default=None)
             if speed is not None:
