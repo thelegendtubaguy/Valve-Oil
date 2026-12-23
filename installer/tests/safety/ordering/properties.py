@@ -182,11 +182,14 @@ def S2_3(checker, acts, final):
     """Filament leaves only in the print or at the chute."""
     found = []
     for act in acts:
-        if act.kind != "move":
+        if act.kind == "move":
+            extrude = act.detail["move"].extrude
+        elif act.kind == "extruder_move":
+            extrude = act.detail["extrude"]
+        else:
             continue
-        move = act.detail["move"]
-        out = max(0., move.extrude - checker.debt)
-        checker.debt = max(0., checker.debt - move.extrude)
+        out = max(0., extrude - checker.debt)
+        checker.debt = max(0., checker.debt - extrude)
         if out <= .01 or _in_print(act):
             continue
         end = act.detail["end_physical"]

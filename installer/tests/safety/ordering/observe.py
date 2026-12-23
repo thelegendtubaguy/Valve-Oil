@@ -355,6 +355,24 @@ class Observer:
                     slots[id(trapq)] = _slot
                 return _set(trapq)
             motor.set_trapq = traced_set_trapq
+        extruder = vendor.hardware.extruder
+        if extruder is None:
+            return
+        extruder_trapq, extruder_set = extruder.get_trapq(), extruder.set_trapq
+        pulled = extruder.travel(hardware.NEVER)
+
+        def traced_extruder(trapq):
+            """What the extruder's own motor moved on a Valve Oil queue, as an unload's pull, once Klipper has it
+            back."""
+            nonlocal pulled
+            old = extruder_set(trapq)
+            if trapq is extruder_trapq:
+                moved, pulled = extruder.travel(hardware.NEVER) - pulled, extruder.travel(hardware.NEVER)
+                if abs(moved) > 1e-6:
+                    observer.record("extruder_move", extrude=moved, end_physical=observer.physical(
+                        observer.printer.toolhead.commanded_pos))
+            return old
+        extruder.set_trapq = traced_extruder
 
     def _wrap_homing(self):
         printer = self.printer
