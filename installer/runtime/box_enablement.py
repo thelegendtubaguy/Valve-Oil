@@ -172,18 +172,16 @@ def maybe_initialize_filament_retention(
 
 
 # Release defaults for vo_box_motion, saved as a set only when no Box motion setting exists. A setting saved as None
-# (the default) counts as present. Only path lengths someone has measured, and the Max 4's approach speed and extruder
-# pull-back, differ from QIDI's values; every other setting starts at the value QIDI used for that move.
+# (the default) counts as present. Only fast pushes someone has measured are saved, as they follow the tube's length;
+# every other setting starts at vo_box_motion's default, the same on every printer.
 BOX_MOTION_DEFAULTS = {
     "vo_box_load_fast_length": "950",
-    "vo_box_load_approach_speed": "25",
-    "vo_box_unload_extruder_length": "55",
 }
 # QIDI's 720 mm stopped about 125 mm short of the Plus 5's toolhead sensor, leaving the rest to its 25 mm/s approach.
 PLUS5_BOX_MOTION_DEFAULTS = {
     "vo_box_load_fast_length": "850",
 }
-# No Smart 5, Q2, or Q2C Box load has been measured yet, so they keep QIDI's values.
+# No Smart 5, Q2, or Q2C Box load has been measured yet, so they keep the default fast push.
 BOX_MOTION_DEFAULTS_BY_PRINTER = {
     "max4": BOX_MOTION_DEFAULTS,
     "plus5": PLUS5_BOX_MOTION_DEFAULTS,

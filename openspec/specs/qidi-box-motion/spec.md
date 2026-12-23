@@ -209,7 +209,7 @@ The installer SHALL save the detected printer's release Box motion defaults only
 #### Scenario: Printers without motion settings receive the release defaults
 - **WHEN** install, update, or idle automatic-update repair finds none of the Box motion settings
 - **THEN** it saves the detected printer's release defaults through Moonraker after Klipper is ready and verifies the live values
-- **AND** a Max 4 gets a 950 mm fast push, a 25 mm/s approach, and a 55 mm extruder retract, a Plus 5 gets an 850 mm fast push, and every other setting starts at its default, the same on every printer
+- **AND** a Max 4 gets a 950 mm fast push, a Plus 5 gets an 850 mm fast push, and every other setting starts at its default, the same on every printer
 
 #### Scenario: Operator motion settings are preserved
 - **WHEN** any Box motion setting exists, including one saved as `None` to use the default

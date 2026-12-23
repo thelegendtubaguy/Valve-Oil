@@ -1179,14 +1179,14 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                             klipper_cfg.resolve_unique_option(saved_variables, "Variables", name).value,
                             value,
                         )
-                    elif not (prefix == "vo" and name == "vo_box_load_approach_speed"):
+                    else:
                         self.assertNotIn(f"{name} =", saved_variables)
                 if prefix == "tltg":
                     self.assertNotIn("vo_keep_loaded_between_prints =", saved_variables)
 
     def test_install_saves_only_measured_box_motion_defaults_when_no_setting_exists(self):
-        # A fresh Max 4 gets its measured fast push, the approach speed, and the extruder pull-back, and every speed
-        # and acceleration stays at QIDI's value. One slot's setting saved as None, the default, is a setting too.
+        # A fresh Max 4 gets its measured fast push, and every other setting stays at its default, the same on every
+        # printer. One slot's setting saved as None, the default, is a setting too.
         for existing in ("", "vo_box_park_length_slot2 = None\n"):
             with self.subTest(existing=existing):
                 printer_root, paths, _ = self._fixture("01.01.06.03")
@@ -1199,8 +1199,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                 saved_variables = saved_variables_path.read_text(encoding="utf-8")
                 saved = sorted(re.findall(r"(?m)^(vo_box_\w+) = (.*)$", saved_variables))
                 self.assertEqual(saved, [("vo_box_park_length_slot2", "None")] if existing else [
-                    ("vo_box_load_approach_speed", "25"), ("vo_box_load_fast_length", "950"),
-                    ("vo_box_unload_extruder_length", "55")])
+                    ("vo_box_load_fast_length", "950")])
 
     def test_install_carries_the_max4_two_stage_speeds_over_to_the_single_speeds(self):
         cases = (

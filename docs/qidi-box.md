@@ -147,17 +147,17 @@ Every printer has the same settings.
 | Parameter | What it sets | Default | Allowed |
 |---|---|---|---|
 | `HUB_SPEED` | Speed from the spool to the Box hub, in mm/s | 150 | 10–150 |
-| `HUB_ACCEL` | Acceleration from the spool to the hub, in mm/s² | 50 | 20–400 |
+| `HUB_ACCEL` | Acceleration from the spool to the hub, in mm/s² | 100 | 20–400 |
 | `FAST_LENGTH` | How far the fast push toward the toolhead goes, in mm | By printer, below | 100–2000 |
 | `FAST_SPEED` | Speed of the fast push, in mm/s | 100 | 10–150 |
-| `APPROACH_SPEED` | Speed for the rest of the way to the toolhead sensor, in mm/s | 10 | 2–40 |
+| `APPROACH_SPEED` | Speed for the rest of the way to the toolhead sensor, in mm/s | 25 | 2–40 |
 | `LOAD_ACCEL` | Acceleration of the fast push and the approach, in mm/s² | 100 | 20–400 |
-| `UNLOAD_EXTRUDER_LENGTH` | How far the extruder pulls filament back before the Box takes over, in mm | 120 | 20–300 |
+| `UNLOAD_EXTRUDER_LENGTH` | How far the extruder pulls filament back before the Box takes over, in mm | 55 | 20–300 |
 | `UNLOAD_SPEED` | Speed back to the hub, in mm/s | 100 | 10–150 |
 | `UNLOAD_ACCEL` | Acceleration back to the hub, in mm/s² | 50 | 20–400 |
 | `PARK_LENGTH` | How far behind the hub the filament parks after an unload, or after it's inserted, in mm | 260 | 260–1000 |
-| `PARK_SPEED` | Speed from the hub back to the parked position, in mm/s | 80 | 10–150 |
-| `PARK_ACCEL` | Acceleration from the hub back to the parked position, in mm/s² | 50 | 20–400 |
+| `PARK_SPEED` | Speed from the hub back to the parked position, in mm/s | 150 | 10–150 |
+| `PARK_ACCEL` | Acceleration from the hub back to the parked position, in mm/s² | 100 | 20–400 |
 | `FEED_SPEED` | Speed of each push when the Box feeds a print, in mm/s | 40 | 10–150 |
 | `FEED_LENGTH` | How far each of those pushes goes, in mm | 18 | 5–120 |
 
@@ -165,13 +165,13 @@ The `FAST_LENGTH` default follows the length of the tube, and the installer save
 
 | Printer | `FAST_LENGTH` default | What the installer saves |
 |---|---|---|
-| Max 4 | 930 | `FAST_LENGTH=950`, `APPROACH_SPEED=25`, `UNLOAD_EXTRUDER_LENGTH=55` |
+| Max 4 | 930 | `FAST_LENGTH=950` |
 | Plus 5 | 720 | `FAST_LENGTH=850` |
 | Smart 5 | 610 | Nothing |
 | Q2 and Q2C | 660 | Nothing |
 
 ```gcode
-VO_BOX_MOTION HUB_SPEED=120 PARK_SPEED=120
+VO_BOX_MOTION HUB_SPEED=85 PARK_SPEED=80
 ```
 
 Settings take effect the next time the Box moves filament that way. `FEED_SPEED` and `FEED_LENGTH` take effect at the next load, print start, or resume. A value outside the allowed range is refused. If a saved setting isn't valid, the Box uses its default and the console says which setting and why.
@@ -202,7 +202,7 @@ Keep it shorter than the whole tube from the slot to the hub. A longer park pull
 ### Choosing values
 
 - **`FAST_LENGTH`** is used exactly as set. The fast push stops at the toolhead sensor, so setting it past the sensor brings filament to the toolhead at full speed. On a Max 4, filament reached the sensor 1001–1016 mm into the push, and on a Plus 5 about 845 mm.
-- **`UNLOAD_EXTRUDER_LENGTH`** is how far the extruder pulls after its first 30 mm, before the Box takes over. How far the filament needs to clear the sensor varies between printers. If the sensor hasn't cleared by then, the extruder pulls up to 20 mm more before the unload [stops](#filament-caught-at-the-toolhead). If unloads stop that way and the filament comes out freely by hand, raise this setting, or set it back to 120 mm with `VO_BOX_MOTION UNLOAD_EXTRUDER_LENGTH=default`.
+- **`UNLOAD_EXTRUDER_LENGTH`** is how far the extruder pulls after its first 30 mm, before the Box takes over. How far the filament needs to clear the sensor varies between printers. If the sensor hasn't cleared by then, the extruder pulls up to 20 mm more before the unload [stops](#filament-caught-at-the-toolhead). If unloads stop that way and the filament comes out freely by hand, raise this setting, for example to 120 mm with `VO_BOX_MOTION UNLOAD_EXTRUDER_LENGTH=120`.
 
 ## Inserting filament
 
