@@ -20,7 +20,7 @@ from .auto_update import (
 )
 from . import printer_clock, printer_time_zone, update_check, update_folder, update_window
 from .box_enablement import recover_saved_variables, saved_variable_verify_marker_path
-from . import firmware_update, notify_service, thr_firmware
+from . import firmware_update, notify_service, shares_service, thr_firmware
 from .board_firmware import ADMISSION_FILE
 from .board_restore import restore_board_firmware
 from .box_firmware import HOLD_FILE
@@ -839,6 +839,7 @@ def _finish_uninstall(*, paths: RuntimePaths, reporter, input_stream, environ, r
     _remove_update_check(paths=paths, reporter=reporter, input_stream=input_stream, environ=environ, run=run)
     _remove_firmware_delivery_state(paths=paths, reporter=reporter, input_stream=input_stream, environ=environ, run=run)
     notify_service.remove_cache(paths)
+    shares_service.remove_cache(paths)
     _give_touchscreen_to_qidi(paths=paths, reporter=reporter, input_stream=input_stream, environ=environ, run=run,
                               root=screen_root, was_running=screen_was_running)
 
@@ -1026,11 +1027,11 @@ def _build_uninstall_file_changes(
         if new_text != text:
             file_plan.replace_text(path, new_text)
     # Chopper tuning's X/Y registers leave printer.cfg's SAVE_CONFIG block with its module, which homed X/Y on the
-    # stock registers.
+    # stock registers. The nozzle goes back to PID, since QIDI's Klipper has no MPC.
     path = paths.printer_data_root / "config/printer.cfg"
     if path.exists():
         text = file_plan.text(path)
-        new_text = saved_calibration.without_chopper_registers(text)
+        new_text = saved_calibration.without_mpc(saved_calibration.without_chopper_registers(text))
         if new_text != text:
             file_plan.replace_text(path, new_text)
     return file_plan.changes()

@@ -15,6 +15,7 @@ mod print_flow;
 mod probe;
 mod probe_notice;
 mod saver;
+pub(crate) mod shares;
 mod system;
 
 use crate::data::box_model::TagFormat;
@@ -81,6 +82,8 @@ pub enum Event {
     Status(system::Reply),
     /// A screensaver's picture or G-code, read.
     Saver(saver::Loaded),
+    /// The network share's service answered.
+    Share(shares::Reply),
 }
 
 /// What a request was for, so its reply goes to the right place.
@@ -306,6 +309,7 @@ pub struct App {
     trimmed_at: Option<Instant>,
     log: Option<std::fs::File>,
     files: files::Work,
+    shares: shares::Work,
     /// Settings', Klipper stopped's, and standby's timers and requests.
     sys: system::Local,
     /// The spools `vo_spoolman` last said the slots have, to notice when that changes.
@@ -366,6 +370,7 @@ impl App {
             trimmed_at: None,
             log,
             files: files::Work::default(),
+            shares: shares::Work::default(),
             sys: system::Local::new(),
             slot_spool_ids: Default::default(),
         }
@@ -412,6 +417,7 @@ impl App {
                 self.gesture(g);
             }
             self.print_tick(now);
+            self.uninstall_tick(now);
             self.probe_notice_tick(now);
             self.blank_tag_tick();
             if self.trim_at.is_some_and(|at| now >= at) {
@@ -439,6 +445,7 @@ impl App {
             }
             self.timers(now);
             self.system_tick(now);
+            self.share_tick(now);
             self.clock_tick(now);
             self.subscription_tick(now);
             self.library_tick(now);
@@ -531,6 +538,7 @@ impl App {
             self.view.settings.motion.due(),
             self.gestures.hold_due(),
             self.view.print.due(),
+            self.view.settings.uninstall_hold.map(|h| h.due()),
             self.view.control.due(),
             self.view.toast.as_ref().map(|t| t.until),
             self.trim_at,
@@ -540,6 +548,7 @@ impl App {
             self.drag.and(self.drag_at),
             self.clock_frame_at,
             self.probe_notice_due(),
+            self.share_due(),
             (self.warm.is_some() && !self.first_ready).then(Instant::now),
         ]
         .into_iter()
@@ -728,6 +737,7 @@ impl App {
             }
             Event::Status(reply) => self.status_reply(reply),
             Event::Saver(loaded) => self.saver_loaded(loaded),
+            Event::Share(reply) => self.share_reply(reply),
             Event::Control(line) => {
                 let words: Vec<&str> = line.split_whitespace().collect();
                 if words[..] == ["standby"] {
@@ -787,6 +797,10 @@ impl App {
     }
 
     fn gestured(&mut self, g: Gesture) {
+        // Letting go of Yes, Uninstall or sliding off it before the hold is done does nothing.
+        if !matches!(g, Gesture::Hold(..)) {
+            self.view.settings.uninstall_hold = None;
+        }
         if self.probe_notice_shown() {
             return self.probe_notice_gesture(g);
         }
@@ -799,6 +813,7 @@ impl App {
         match g {
             Gesture::Press(x, y) => {
                 self.pressed = hit(&self.hits, x, y);
+                self.uninstall_press((x, y));
                 self.print_press();
                 self.time_zone_press();
                 self.timelapse_press();

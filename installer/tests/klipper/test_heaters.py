@@ -15,7 +15,7 @@ import unittest
 
 from installer.tests.helpers import REPO_ROOT, load_source
 from installer.tests.klipper.test_step_underrun import toolhead
-from installer.tests.klipper_fakes import NEVER, Reactor, load_extra
+from installer.tests.klipper_fakes import NEVER, Reactor, load_extra, load_heaters
 
 KLIPPY = REPO_ROOT / "klipper/klippy"
 STOCK = REPO_ROOT / "installer/stock"
@@ -27,7 +27,7 @@ INFINITE_TEXT = ("inf", "-inf", "infinity", "1e999", "9" * 400)
 
 gcode = load_source("vo_test_heaters_gcode", KLIPPY / "gcode.py")
 configfile = load_source("vo_test_heaters_configfile", KLIPPY / "configfile.py")
-heaters = load_source("vo_test_heaters_heaters", KLIPPY / "extras/heaters.py")
+heaters, control_mpc = load_heaters("vo_test_heaters_heaters")
 verify_heater = load_source("vo_test_heaters_verify", KLIPPY / "extras/verify_heater.py")
 gcode_move = load_source("vo_test_heaters_gcode_move", KLIPPY / "extras/gcode_move.py")
 extruder = load_source("vo_test_heaters_extruder", KLIPPY / "kinematics/extruder.py",
@@ -88,7 +88,8 @@ class Printer:
     command_error = gcode.CommandError
     config_error = configparser.Error
 
-    def __init__(self, section="extruder", stock="qidi-max4-defaults/firmwares/01.01.07.01", check=None):
+    def __init__(self, section="extruder", stock="qidi-max4-defaults/firmwares/01.01.07.01", check=None,
+                 options=None):
         self.reactor, self.mcu = Reactor(), Mcu()
         self.shutdowns, self.console, self.events = [], [], []
         self.objects = {
@@ -98,10 +99,14 @@ class Printer:
             "pins": types.SimpleNamespace(setup_pin=lambda kind, pin: self.mcu),
             "gcode": types.SimpleNamespace(register_mux_command=lambda *args, **kwargs: None,
                                            respond_info=self.console.append),
+            "configfile": types.SimpleNamespace(runtime_warning=self.console.append),
         }
         stock_config = configparser.RawConfigParser(strict=False, inline_comment_prefixes=(";", "#"))
         stock_config.read(STOCK / stock / "config/printer.cfg", encoding="utf-8")
-        self.heater = heaters.Heater(configfile.ConfigWrapper(self, stock_config, {}, section), Sensor())
+        self.stepper_z = configfile.ConfigWrapper(self, stock_config, {}, "stepper_z")
+        stock_config.read_dict({section: options or {}})
+        self.config = configfile.ConfigWrapper(self, stock_config, {}, section)
+        self.heater = heaters.Heater(self.config, Sensor())
         self.name = self.heater.short_name
         self.pheaters = self.objects["heaters"] = types.SimpleNamespace(
             heaters={self.name: self.heater}, lookup_heater=lambda name: self.pheaters.heaters[name],
@@ -441,6 +446,33 @@ class SoftStartTest(unittest.TestCase):
                 printer = Printer(section, stock)
                 printer.heater.set_temp(70.)
                 self.assertEqual(printer.outputs([25.] * 3), [printer.heater.max_power] * 3)
+
+
+class ChamberZLimitTest(unittest.TestCase):
+    """The Q2's bed blocks the chamber heater's outlet below Z 230 (z_max_limit), so its chamber heater turns off
+    there. A Z home starts from a position Klipper makes up, 1.5 times the axis away from the bed, which read as a low
+    bed and turned the chamber off at each Z home of a print start (issue #898)."""
+    Q2 = "qidi-q2-defaults/firmwares/01.01.03.04"
+
+    def chamber_target(self, z, stock=Q2):
+        printer = Printer("heater_generic chamber", stock)
+        z_max = printer.stepper_z.getfloat("position_max")
+        printer.objects["toolhead"] = types.SimpleNamespace(
+            get_position=lambda: [130., 130., z(z_max), 0.],
+            get_kinematics=lambda: types.SimpleNamespace(axes_max=gcode.Coord((275., 295., z_max))))
+        printer.heater.set_temp(55.)
+        printer.read(40.)
+        return printer.heater.target_temp
+
+    def test_a_low_bed_turns_the_q2s_chamber_off(self) -> None:
+        for z, target in ((0., 55.), (217., 55.), (230., 55.), (230.1, 0.), (265., 0.)):
+            with self.subTest(z=z):
+                self.assertEqual(self.chamber_target(lambda z_max: z), target)
+
+    def test_a_z_homes_made_up_start_leaves_the_chamber_on(self) -> None:
+        for stock in (self.Q2, "qidi-max4-defaults/firmwares/01.01.07.01", "qidi-plus5-defaults/firmwares/01.01.02.01"):
+            with self.subTest(stock=stock):
+                self.assertEqual(self.chamber_target(lambda z_max: 1.5 * z_max, stock), 55.)
 
 
 if __name__ == "__main__":

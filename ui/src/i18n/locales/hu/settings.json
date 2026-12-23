@@ -71,6 +71,10 @@
       "label": "Fájlok és szerkesztő",
       "sub": "Rendezés, húzás, szerkesztő"
     },
+    "share": {
+      "label": "Hálózati megosztás",
+      "sub": "Nyomtatási fájlok egy szerveren"
+    },
     "gcode_preview": {
       "label": "G-kód előnézet",
       "sub": "Vonalszélesség, tükrözés, betöltés"
@@ -678,6 +682,9 @@
     "vo_bed_mesh_min": "Asztaltérkép minimuma",
     "vo_bed_mesh_max": "Asztaltérkép maximuma",
     "vo_bed_mesh_probe_count": "Asztaltérkép mérési pontjai",
+    "vo_measure_z_offset": "Z-eltolás mérése minden nyomtatás előtt",
+    "vo_measure_z_offset_sub": "A Valve Oil indító G-code-ja kell hozzá a szeletelőben.",
+    "vo_measure_z_offset_pause": "Szünet, ha a Z-eltolás nem mérhető",
     "vo_keep_loaded_between_prints": "A Box szála nyomtatás után maradjon betöltve",
     "vo_motors_off_minutes": "Motorok kikapcsolása tétlenül",
     "vo_motors_off_minutes_sub": "Kivéve, ha nyomtatás fut vagy szünetel.",
@@ -737,5 +744,16 @@
     "more_named": "Mire való a(z) {{name}}?",
     "unit_s": "mp",
     "unit_h": "ó"
+  },
+  "share": {
+    "title": "Hálózati megosztás",
+    "kind": "Típus",
+    "server": "Szerver",
+    "folder": "Mappa",
+    "user": "Felhasználónév",
+    "password": "Jelszó",
+    "saved": "A hálózati megosztás beállítva",
+    "remove_title": "Eltávolítod a hálózati megosztást?",
+    "remove_body": "A róla másolt fájlok a nyomtatón maradnak."
   }
 }

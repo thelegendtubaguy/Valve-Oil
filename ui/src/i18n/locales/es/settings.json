@@ -71,6 +71,10 @@
       "label": "Archivos y editor",
       "sub": "Orden, arrastrar y soltar, editor"
     },
+    "share": {
+      "label": "Carpeta de red",
+      "sub": "Archivos de impresión en un servidor"
+    },
     "gcode_preview": {
       "label": "Vista previa del G-code",
       "sub": "Grosor de líneas, volteo, carga automática"
@@ -681,6 +685,9 @@
     "vo_bed_mesh_min": "Mínimo de la malla de la cama",
     "vo_bed_mesh_max": "Máximo de la malla de la cama",
     "vo_bed_mesh_probe_count": "Puntos de la malla de la cama",
+    "vo_measure_z_offset": "Medir el offset Z antes de cada impresión",
+    "vo_measure_z_offset_sub": "Requiere el G-code de inicio de Valve Oil en tu laminador.",
+    "vo_measure_z_offset_pause": "Pausar si no se puede medir el offset Z",
     "vo_keep_loaded_between_prints": "Dejar cargado el filamento del Box al terminar",
     "vo_motors_off_minutes": "Apagar los motores en reposo",
     "vo_motors_off_minutes_sub": "Salvo con una impresión en curso o en pausa.",
@@ -737,5 +744,16 @@
     "vo_resonance_sweep_sub": "La calibración del input shaper usa la prueba de barrido más reciente. Apagado usa la prueba de QIDI.",
     "vo_box_link_monitor": "Monitor de conexión del Box",
     "vo_box_link_monitor_sub": "Registra en vo_box_link.log por qué se desconecta un Box, para un informe de error."
+  },
+  "share": {
+    "title": "Carpeta de red",
+    "kind": "Tipo",
+    "server": "Servidor",
+    "folder": "Carpeta",
+    "user": "Nombre de usuario",
+    "password": "Contraseña",
+    "saved": "La carpeta de red está configurada",
+    "remove_title": "¿Quitar la carpeta de red?",
+    "remove_body": "Los archivos copiados de ella se quedan en la impresora."
   }
 }

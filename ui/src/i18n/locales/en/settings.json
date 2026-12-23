@@ -71,6 +71,10 @@
       "label": "Files and editor",
       "sub": "Sorting, drag-and-drop, editor"
     },
+    "share": {
+      "label": "Network share",
+      "sub": "Print files on a server"
+    },
     "gcode_preview": {
       "label": "G-code preview",
       "sub": "Line widths, flip, auto load"
@@ -678,6 +682,9 @@
     "vo_bed_mesh_min": "Bed mesh minimum",
     "vo_bed_mesh_max": "Bed mesh maximum",
     "vo_bed_mesh_probe_count": "Bed mesh probe points",
+    "vo_measure_z_offset": "Measure Z offset before each print",
+    "vo_measure_z_offset_sub": "Needs Valve Oil's start G-code in your slicer.",
+    "vo_measure_z_offset_pause": "Pause if the Z offset can't be measured",
     "vo_keep_loaded_between_prints": "Keep Box filament loaded after a print",
     "vo_motors_off_minutes": "Motors off when idle",
     "vo_motors_off_minutes_sub": "Unless a print is running or paused.",
@@ -737,5 +744,16 @@
     "more_named": "What {{name}} does",
     "unit_s": "s",
     "unit_h": "h"
+  },
+  "share": {
+    "title": "Network share",
+    "kind": "Type",
+    "server": "Server",
+    "folder": "Folder",
+    "user": "User name",
+    "password": "Password",
+    "saved": "The network share is set up",
+    "remove_title": "Remove the network share?",
+    "remove_body": "The files copied from it stay on the printer."
   }
 }
