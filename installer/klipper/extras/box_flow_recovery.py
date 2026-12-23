@@ -39,15 +39,12 @@
 # already lifted the nozzle, and a print's own tool changes don't drop it.
 #
 # Filament caught at the toolhead: an unload pulls the cut filament back with
-# the extruder, the slot's motor turning with it, and only starts the Box's
-# pull once the toolhead sensor is clear. The first two pulls are its
-# pull-back. Once pulls after them add up to EXTRA_PULL_MM with the sensor
-# still detecting filament, the next pull is refused and the unload stops with
-# an error that says what's wrong: either something holds the filament, at the
-# toolhead or in the Box, or Klipper didn't move the extruder for the pulls,
-# as inside a cancelled part. Every unload from the toolhead logs both sensors
-# before and after, how far the extruder was asked to pull and how far it
-# moved, and where the toolhead sensor cleared.
+# the extruder and the slot's motor together, and only starts the Box's pull
+# to the hub once the toolhead sensor is clear. With the sensor still
+# detecting filament at the pull's full length, the unload stops with an
+# error: something holds the filament, at the toolhead or in the Box. Every
+# unload from the toolhead logs both sensors before and after, how far the
+# extruder and the slot's motor moved, and where the toolhead sensor cleared.
 #
 # Cancelled parts: Klipper's exclude_object drops every move while the print
 # is inside a cancelled part, extruder-only moves included. OrcaSlicer closes
@@ -163,15 +160,7 @@ PART_FAN = "cooling_fan"
 # is below this, °C; the cancel cooldown's fan_off_below in cancel.cfg.
 FAN_OFF_BELOW = 170.
 COOLDOWN_CHECK = 1.
-# The pull-back of an unload from the toolhead is its first two extruder
-# pulls. Pulls after them may add up to EXTRA_PULL_MM while the toolhead sensor
-# detects filament.
-PULLBACK_MOVES = 2
-EXTRA_PULL_MM = 20.
 TOOLHEAD_SENSOR = "filament_switch_sensor filament_switch_sensor"
-RETRACT_LINE = re.compile(r"G1 E-(\d+(?:\.\d+)?) F\d+(?:\.\d+)?$")
-# Below this share of the pulls asked for, the extruder counts as not moved.
-MOVED_SHARE = .5
 # Raising the nozzle out of a cancelled part: a relative move just above the
 # G-code's height, which exclude_object makes straight up, then back down.
 LIFT_STATE = "_vo_cancelled_part_lift"
@@ -310,93 +299,7 @@ def slot_label(slot):
 
 
 def _mm(value):
-    return "%d" % value if value == int(value) else "%.1f" % value
-
-
-def _add(total, start, end):
-    """TOTAL plus START - END, or None once any of them is unknown."""
-    if total is None or start is None or end is None:
-        return None
-    return total + start - end
-
-
-class _UnloadWatch:
-    """What one unload's extruder pulls from the toolhead run through: it adds
-    up the pulls, notes where the toolhead sensor cleared, and raises
-    stop(watch) instead of a pull once the pulls after the pull-back reach
-    EXTRA_PULL_MM with the sensor still detecting filament."""
-
-    def __init__(self, gcode, toolhead_filament, extruder_position,
-                 slot_position, stop):
-        self._gcode = gcode
-        self._toolhead_filament = toolhead_filament
-        self._extruder_position = extruder_position
-        self._slot_position = slot_position
-        self._stop = stop
-        self.moves = 0
-        self.pullback = 0.
-        self.extra = 0.
-        # How far the extruder moved back for the pulls; None if unknown.
-        self.moved = 0.
-        # Where Klipper had the slot's motor at the first pull and after the
-        # last script before the toolhead sensor cleared.
-        self._slot_start = None
-        self._slot_end = None
-        self.cleared_at = None
-
-    @property
-    def pulled(self):
-        return self.pullback + self.extra
-
-    @staticmethod
-    def _lines(script):
-        return [line.strip() for line in script.split("\n")]
-
-    def _before(self, script):
-        if self.moves < PULLBACK_MOVES or self.extra < EXTRA_PULL_MM:
-            return
-        if any(RETRACT_LINE.match(line) for line in self._lines(script)) \
-                and self._toolhead_filament() is True:
-            raise self._stop(self)
-
-    def run_script_from_command(self, script):
-        self._before(script)
-        retract = any(RETRACT_LINE.match(line)
-                      for line in self._lines(script))
-        start = self._extruder_position()
-        if retract and self.moves == 0:
-            self._slot_start = self._slot_position()
-        self._gcode.run_script_from_command(script)
-        if retract:
-            self.moved = _add(self.moved, start, self._extruder_position())
-        if (retract or self.moves) and self.cleared_at is None:
-            self._slot_end = self._slot_position()
-        self._after(script)
-
-    @property
-    def slot_moved(self):
-        """How far Klipper moved the slot's motor during the pulls, in mm
-        as the slot counts them; None if unknown."""
-        return _add(0., self._slot_end, self._slot_start)
-
-    @property
-    def skipped(self):
-        """Whether Klipper didn't move the extruder for the pulls."""
-        return self.moved is not None and self.pulled > 0. \
-            and self.moved < self.pulled * MOVED_SHARE
-
-    def _after(self, script):
-        for line in self._lines(script):
-            retract = RETRACT_LINE.match(line)
-            if retract:
-                if self.moves < PULLBACK_MOVES:
-                    self.pullback += float(retract.group(1))
-                else:
-                    self.extra += float(retract.group(1))
-                self.moves += 1
-            elif line == "M400" and self.cleared_at is None \
-                    and self._toolhead_filament() is False:
-                self.cleared_at = self.pulled
+    return "%g" % round(value, 1)
 
 
 class _ChuteExit:
@@ -599,25 +502,6 @@ class BoxFlowRecovery:
         return original(self.gcode.create_gcode_command("G28", line, params))
 
     # ------------------------------------------- unload from the toolhead
-    def _extruder_position(self):
-        """The toolhead's extruder position, which moves only with the
-        extruder; None if unknown."""
-        toolhead = self.printer.lookup_object("toolhead", None)
-        get_position = getattr(toolhead, "get_position", None)
-        if not callable(get_position):
-            return None
-        position = get_position()
-        return position[3] if len(position) > 3 else None
-
-    def _slot_position(self, box_stepper):
-        """Where Klipper has moved the slot's motor to, in mm; None if
-        unknown."""
-        stepper = getattr(box_stepper, "stepper", None)
-        try:
-            return stepper.get_mcu_position() * stepper.get_step_dist()
-        except Exception:
-            return None
-
     def _feeds(self):
         """How many feeds the Boxes have started, as vo_box_watch counts
         their `MCB_STATE` 2; None without it."""
@@ -652,15 +536,15 @@ class BoxFlowRecovery:
         state = getattr(extras, "b_endstop_state", None)
         return None if state is None else not state
 
-    def _log_unload(self, slot, before, watch, outcome):
+    def _log_unload(self, slot, before, pull, outcome):
         def state(value):
             return {True: "filament", False: "clear"}.get(value, "unknown")
         after = (self._toolhead_filament(), self._hub_filament())
-        cleared = "" if watch.cleared_at is None else \
-            ", cleared after %s mm" % (_mm(watch.cleared_at),)
-        def mm(value):
-            return "unknown" if value is None \
-                else "%s mm" % (_mm(round(value, 1)),)
+        cleared = "" if pull is None or pull.cleared_at is None else \
+            ", cleared after %s mm" % (_mm(pull.cleared_at),)
+        pulled = "no finished extruder pull" if pull is None else \
+            "extruder pulled back %s mm; slot motor moved %s mm during the " \
+            "pull" % (_mm(pull.pulled), _mm(pull.slot_moved))
         feeds = self._feeds()
         if feeds is None or before[2] is None:
             buffer = "unknown"
@@ -672,37 +556,22 @@ class BoxFlowRecovery:
             self._feeds_at_unload = feeds
         logging.info(
             "vo_box_flow_recovery: %s unload from the toolhead: toolhead "
-            "sensor %s -> %s%s; hub sensor %s -> %s; extruder pulled back %s "
-            "mm, %s of them after its pull-back, and moved %s; slot motor "
-            "moved %s during the pulls; Box auto-feed %s, buffer switch %s; %s",
+            "sensor %s -> %s%s; hub sensor %s -> %s; %s; Box auto-feed %s, "
+            "buffer switch %s; %s",
             slot_label(slot), state(before[0]), state(after[0]), cleared,
-            state(before[1]), state(after[1]), _mm(watch.pulled), _mm(watch.extra),
-            mm(watch.moved), mm(watch.slot_moved), buffer,
+            state(before[1]), state(after[1]), pulled, buffer,
             self._buffer_switch(), outcome)
 
-    def _toolhead_stuck(self, slot, watch):
-        if watch.skipped:
-            part = self._cancelled_part()
-            message = (
-                "Box unload of %s stopped: Klipper didn't move the extruder "
-                "for the %s mm of pull-back the unload asked for%s, so the "
-                "toolhead filament sensor still detects filament and the Box "
-                "hasn't pulled it. Check that the extruder turns"
-                % (slot_label(slot), _mm(watch.pulled),
-                   "" if part is None else
-                   " because the print is inside %s, a cancelled part, where "
-                   "Klipper drops every move" % (part,)))
-        else:
-            message = (
-                "Box unload of %s stopped: the toolhead filament sensor still "
-                "detects filament after the extruder pulled it back %s mm, %s "
-                "mm more than its %s mm pull-back. Something is holding the "
-                "filament, at the toolhead, such as a cutter blade that hasn't "
-                "sprung back or a swollen cut end, or in the Box, such as a "
-                "slot feeder that won't turn, so the Box hasn't pulled it, and "
-                "further pulls would only grind it. Free the filament"
-                % (slot_label(slot), _mm(watch.pulled), _mm(watch.extra),
-                   _mm(watch.pullback)))
+    def _toolhead_stuck(self, slot, pull):
+        message = (
+            "Box unload of %s stopped: the toolhead filament sensor still "
+            "detects filament after the extruder pulled it back %s mm, as "
+            "far as an unload pulls. Something is holding the "
+            "filament, at the toolhead, such as a cutter blade that hasn't "
+            "sprung back or a swollen cut end, or in the Box, such as a "
+            "slot feeder that won't turn, so the Box hasn't pulled it, and "
+            "further pulls would only grind it. Free the filament"
+            % (slot_label(slot), _mm(pull.pulled)))
         # A print's tool change says how to resume after the message.
         engine = getattr(self.printer.lookup_object("vo_box_motion", None),
                          "engine", None)
@@ -1055,26 +924,29 @@ class BoxFlowRecovery:
             self._flows -= 1
 
     @contextlib.contextmanager
-    def unload_watch(self, slot, box_stepper):
-        """The unload of SLOT ("slotN") from the toolhead: yields what its
-        extruder pulls run through, which stops them once filament is caught
-        at the toolhead, and logs the unload however it ends."""
-        watch = _UnloadWatch(
-            self.gcode, self._toolhead_filament, self._extruder_position,
-            lambda: self._slot_position(box_stepper),
-            lambda watch: self._toolhead_stuck(slot, watch))
+    def unload_watch(self, slot):
+        """The unload of SLOT ("slotN") from the toolhead: yields what takes
+        its pull's PullResult, which raises when filament is caught at the
+        toolhead, and logs the unload however it ends."""
+        pulls = []
+
+        def pulled(pull):
+            pulls.append(pull)
+            if not pull.cleared:
+                raise self._toolhead_stuck(slot, pull)
         before = (self._toolhead_filament(), self._hub_filament(),
                   self._feeds())
         outcome = "raised"
         try:
-            yield watch
+            yield pulled
             outcome = "finished"
         except Exception as e:
             outcome = "raised %s: %s" % (type(e).__name__, e)
             raise
         finally:
             try:
-                self._log_unload(slot, before, watch, outcome)
+                self._log_unload(slot, before, pulls[0] if pulls else None,
+                                 outcome)
             except Exception:
                 logging.exception("vo_box_flow_recovery: logging the unload "
                                   "failed")

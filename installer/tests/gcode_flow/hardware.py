@@ -558,10 +558,14 @@ class TrapqMove:
 
 class StepGeneration:
     """Klipper's C helper (chelper's ffi) and v0.14's motion_queuing for motion queues a Valve Oil module appends
-    to: each queue keeps its moves. Steps are taken as generated up to the reactor's clock."""
+    to: each queue keeps its moves. Steps are taken as generated up to the reactor's clock, and by a drip that ends
+    early up to `sent`, DRIP_TIME past it: a motor no endstop stops runs those on."""
+
+    DRIP_TIME = .1
 
     def __init__(self, reactor):
         self.reactor = reactor
+        self.sent = 0.
         self.count = 0
         self.trapq_append_calls = 0
 
@@ -601,23 +605,25 @@ class StepGeneration:
         return lambda *args: self.trapq_append(*args)
 
     def calc_step_gen_restart(self, est_print_time):
-        return est_print_time
+        return max(est_print_time, self.sent)
 
     def note_mcu_movequeue_activity(self, mq_time, is_step_gen=True):
         pass
 
     def drip_update_time(self, start_time, end_time, drip_completion):
-        """Steps for a homing move are sent until END_TIME or until DRIP_COMPLETION completes, when an endstop
-        triggers, as Klipper's motion_queuing sends them."""
+        """Steps for a move are sent until END_TIME or until DRIP_COMPLETION completes, when an endstop triggers or an
+        unload's pull is over, as Klipper's motion_queuing sends them."""
         while not drip_completion.test() and self.reactor.monotonic() < end_time:
             drip_completion.wait(end_time)
+        self.sent = min(end_time, self.reactor.monotonic() + self.DRIP_TIME)
 
     def wipe_trapq(self, trapq):
-        """Klipper's: what is left of the queue's moves is dropped, so they run only until now."""
-        now = self.reactor.monotonic()
+        """Klipper's: what is left of the queue's moves is dropped, so they run only as far as their steps were
+        sent."""
+        sent = max(self.sent, self.reactor.monotonic())
         for move in trapq.moves:
-            if move.end > now:
-                move.cut_at = min(move.cut_at, now)
+            if move.end > sent:
+                move.cut_at = min(move.cut_at, sent)
 
 
 class WebRequest:
@@ -824,6 +830,8 @@ class Extruder:
         self.max_e_dist = config.getfloat("max_extrude_only_distance", 50.)
         self.pressure_advance = config.getfloat("pressure_advance", 0.)
         self.pressure_advance_smooth_time = config.getfloat("pressure_advance_smooth_time", .04)
+        # Klipper's ExtruderStepper, given its motor by the Box hardware (box_hardware.ExtruderMotor).
+        self.extruder_stepper = None
         self.last_position = 0.
         self.trapq = Trapq("extruder")
         gcode = self.printer.lookup_object("gcode")
@@ -1059,8 +1067,9 @@ class Toolhead:
         """Klipper's _calc_print_time when moves start again with the queue drained: the print time catches up with
         the clock, and idle_timeout goes to Printing."""
         now = self.reactor.monotonic()
-        if self.print_time <= now:
-            self.print_time = now
+        start = self.printer.step_generation.calc_step_gen_restart(now)
+        if self.print_time <= start:
+            self.print_time = start
             self.printer.send_event("toolhead:sync_print_time", now, now, self.print_time)
 
     def check_busy(self, eventtime):
@@ -1091,6 +1100,7 @@ class Toolhead:
                                check.axes_d))
         if check.axes_d[3]:
             self.printer.lookup_object("stepper_enable").extruding(self.print_time - duration)
+            self.extruder.last_position = end[3]
         self.commanded_pos[:] = end
         self._check_pause()
 
@@ -1309,6 +1319,8 @@ class StepperEnable:
     def lookup_enable(self, name):
         if name in self.slot_lines:
             return self.slot_lines[name]
+        if name == "extruder":
+            return _ExtruderLine(self.enabled)
         raise self.printer.config_error("Unknown stepper '%s'" % (name,))
 
     def add_slot(self, name, geared):
@@ -1350,6 +1362,19 @@ class _EnableLine:
             return
         self.enabled = False
         self.events.append(("off", print_time))
+
+
+class _ExtruderLine:
+    """EnableTracking of the extruder's motor, on StepperEnable's enabled."""
+
+    def __init__(self, enabled):
+        self.enabled = enabled
+
+    def is_motor_enabled(self):
+        return self.enabled["extruder"]
+
+    def motor_enable(self, print_time):
+        self.enabled["extruder"] = True
 
 
 class ForceMove:

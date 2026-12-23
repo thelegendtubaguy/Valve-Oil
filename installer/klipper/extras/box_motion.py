@@ -23,11 +23,14 @@
 #   every 10 ms and write a change to its pin. A home without its timer runs
 #   its full length, or stops at once, on whatever the pin was left at. Each
 #   inlet endstop reads its own sensor (harness and a Plus 5, 2026-12-22).
+# - An unload's pull out of the toolhead (SlotRail.pull) borrows the
+#   extruder's own motor too, on the same trapq, so both motors pull at one
+#   rate. The host stops sending steps once the toolhead sensor clears; no
+#   endstop is armed, so the steps already sent, about 0.1 s, still run.
 # - Gearing ties the slot motor to the extruder through QIDI's
 #   extruder_stepper, after the slot's step clock is reset. The Box's feed is
 #   stopped and the slot's step clock put back to Klipper's, as a homing
-#   move's end does (openspec/specs/qidi-box-filament, the step clock before
-#   an unload's pull-back).
+#   move's end does (openspec/specs/qidi-box-filament).
 # - With one slot-move queue, only one Valve Oil move drives a Box slot at a
 #   time, and moves that ask while one runs take their turn in the order they
 #   asked.
@@ -86,7 +89,8 @@ FIELDS = tuple(key for key, *_rest in SETTINGS)
 # feed of 18 mm a push at 40 mm/s (slot_sync's auto_start). fast_length
 # comes from the printer profile. Valve Oil's defaults, the same on every
 # printer, differ for the run to the hub, the park, the approach, and the
-# extruder's second retract.
+# extruder's retract, which only limits how far an unload's pull may go
+# (vo_box_motion_load's PULL_PAST).
 DEFAULTS = {
     "hub_speed": 150, "hub_accel": 100, "fast_speed": 100,
     "approach_speed": 25, "load_accel": 100, "unload_extruder_length": 55,
@@ -123,6 +127,10 @@ TIMED_LEAD = 0.8
 TIMED_MARGIN = 0.1
 STEPCOMPRESS_FLUSH_TIME = 0.050
 RELEASE_MARGIN = 0.25
+# How often a pull with the extruder asks whether the filament is out, and how
+# long after its full length the sensor may still say so, s.
+PULL_POLL = 0.010
+PULL_SETTLE = 0.100
 
 
 def slot_label(slot):
@@ -392,10 +400,23 @@ class HomeResult:
                                                          self.moved)
 
 
+class PullResult:
+    """A pull with the extruder's outcome, in mm: whether the filament
+    cleared, how far the extruder pulled and where in that it cleared, and how
+    far the slot moved, positive toward the toolhead."""
+
+    def __init__(self, cleared, pulled, cleared_at, slot_moved):
+        self.cleared = cleared
+        self.pulled = pulled
+        self.cleared_at = cleared_at
+        self.slot_moved = slot_moved
+
+
 class SlotRail:
     """One slot motor borrowed from QIDI's Box code onto Valve Oil's trapq:
-    fixed moves, and homes. It is also the toolhead Klipper's HomingMove
-    drives for a home, as Klipper's manual_stepper is."""
+    fixed moves, homes, and a pull with the extruder's motor. It is also the
+    toolhead Klipper's HomingMove drives for a home, as Klipper's
+    manual_stepper is."""
 
     def __init__(self, motion, slot):
         self.motion = motion
@@ -429,10 +450,18 @@ class SlotRail:
         # pause.
         if sensor is not None:
             sensor.sensor_enabled = False
-        toolhead.dwell(ENABLE_LEAD)
-        start = toolhead.get_last_move_time()
+        self._switch_on(enable)
+
+    def _switch_on(self, enable):
+        self.toolhead.dwell(ENABLE_LEAD)
+        start = self.toolhead.get_last_move_time()
         enable.motor_enable(start)
         self.next_time = start + ENABLE_SETTLE
+
+    def switch_off(self):
+        """Have the motor switched off when it's handed back, even if it was
+        on before."""
+        self.held["was_enabled"] = False
 
     def owns(self):
         return self.stepper.get_stepper_kinematics() == self.motion.sk \
@@ -536,6 +565,86 @@ class SlotRail:
                      abs(distance), speed, result)
         return result
 
+    @contextlib.contextmanager
+    def _borrow_extruder(self):
+        """The extruder's own motor on the rail's trapq, meanwhile: yields its
+        stepper. Klipper has it back afterwards at the position its G-code
+        left it, as ExtruderStepper.sync_to_extruder does."""
+        motion = self.motion
+        extruder = self.printer.lookup_object("extruder")
+        stepper = extruder.extruder_stepper.stepper
+        enable = self.printer.lookup_object("stepper_enable").lookup_enable(
+            stepper.get_name())
+        if not enable.is_motor_enabled():
+            self._switch_on(enable)
+        self.toolhead.flush_step_generation()
+        old_tq = stepper.get_trapq()
+        old_sk = stepper.get_stepper_kinematics()
+        try:
+            stepper.set_trapq(None)
+            stepper.set_stepper_kinematics(motion.extruder_sk)
+            stepper.set_position([self.pos, 0., 0.])
+            stepper.set_trapq(motion.trapq)
+            yield stepper
+        finally:
+            stepper.set_trapq(None)
+            stepper.set_stepper_kinematics(old_sk)
+            stepper.set_position([extruder.last_position, 0., 0.])
+            stepper.set_trapq(old_tq)
+
+    def pull(self, distance, speed, accel, clear):
+        """Pull back up to DISTANCE mm with the slot's and the extruder's
+        motors together, until CLEAR() says the filament is out. Returns a
+        PullResult, with the steps already sent when it cleared still running;
+        a move after it waits for them."""
+        self._check_owned()
+        reactor = self.printer.get_reactor()
+        cleared = reactor.completion()
+
+        def poll(eventtime):
+            if clear():
+                cleared.complete(eventtime)
+                return reactor.NEVER
+            return eventtime + PULL_POLL
+
+        with self._borrow_extruder() as extruder:
+            mcu = extruder.get_mcu()
+            motors = (extruder, self.stepper)
+            starts = [stepper.get_mcu_position() for stepper in motors]
+            self.accel = accel
+            timer = reactor.register_timer(poll, reactor.NOW)
+            try:
+                end = self.drip_move([self.pos - distance], speed, cleared)
+                if not cleared.test():
+                    # The last steps still run, and the sensor may clear then.
+                    now = reactor.monotonic()
+                    cleared.wait(now + PULL_SETTLE + max(
+                        0., end - mcu.estimated_print_time(now)))
+            finally:
+                reactor.unregister_timer(timer)
+                self.motion.motion_queuing.wipe_trapq(self.motion.trapq)
+            self.toolhead.flush_step_generation()
+            if self.printer.is_shutdown():
+                raise self.printer.command_error("Klipper shut down")
+            moved = [(stepper.get_mcu_position() - start)
+                     * stepper.get_step_dist()
+                     for stepper, start in zip(motors, starts)]
+            cleared_at = None
+            if cleared.test():
+                position = extruder.get_past_mcu_position(
+                    mcu.estimated_print_time(cleared.wait()))
+                cleared_at = (starts[0] - position) * extruder.get_step_dist()
+        # The next move starts from the last step sent.
+        self.pos = self.stepper.get_commanded_position()
+        self._check_owned()
+        result = PullResult(cleared.test(), -moved[0], cleared_at, moved[1])
+        logging.info("vo_box_motion: %s pulled back with the extruder %.1f of "
+                     "%.0f mm at %s mm/s: %s", slot_label(self.slot),
+                     result.pulled, distance, speed,
+                     "still detected" if cleared_at is None
+                     else "clear after %.1f mm" % (cleared_at,))
+        return result
+
     # ------------------------------------- the toolhead HomingMove drives
     def flush_step_generation(self):
         self.toolhead.flush_step_generation()
@@ -565,6 +674,7 @@ class SlotRail:
         # generation has stopped where the drip did, so the next move starts
         # after that, not after the whole move.
         self.motion.motion_queuing.wipe_trapq(self.motion.trapq)
+        return end
 
     def get_kinematics(self):
         return self
@@ -592,6 +702,9 @@ class SlotMotion:
         self.trapq_append = motion_queuing.lookup_trapq_append()
         self.sk = ffi_main.gc(ffi_lib.cartesian_stepper_alloc(b"x"),
                               ffi_lib.free)
+        # The extruder's motor in a pull; one kinematics steps one motor.
+        self.extruder_sk = ffi_main.gc(ffi_lib.cartesian_stepper_alloc(b"x"),
+                                       ffi_lib.free)
         # vo_box_motion's BoxFeed (vo_box_motion_feed), which owns stopping
         # the Box's feed; set by BoxMotion.
         self.feed = None

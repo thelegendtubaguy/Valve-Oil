@@ -138,7 +138,7 @@ Fluidd and Valve Oil UI show **Box 1 is too humid for its filament.** until that
 
 ## Load and unload speed
 
-A load pushes filament from the spool to the Box hub, then fast toward the toolhead, then slowly until the toolhead filament sensor trips. An unload has the extruder pull the filament back, then the Box pulls it back to the hub and its parked position.
+A load pushes filament from the spool to the Box hub, then fast toward the toolhead, then slowly until the toolhead filament sensor trips. An unload has the extruder and the Box pull the filament back together until the toolhead filament sensor clears, then the Box pulls it back fast to the hub and its parked position.
 
 The installer saves its values for your printer unless you've already saved any of these settings, in which case yours are kept. Change them under **Load/unload motion** in Valve Oil UI's Box settings, or with `VO_BOX_MOTION` in the console. `VO_BOX_MOTION` with no parameters shows the current settings.
 
@@ -152,9 +152,9 @@ Every printer has the same settings.
 | `FAST_SPEED` | Speed of the fast push, in mm/s | 100 | 10–150 |
 | `APPROACH_SPEED` | Speed for the rest of the way to the toolhead sensor, in mm/s | 25 | 2–40 |
 | `LOAD_ACCEL` | Acceleration of the fast push and the approach, in mm/s² | 100 | 20–400 |
-| `UNLOAD_EXTRUDER_LENGTH` | How far the extruder pulls filament back before the Box takes over, in mm | 55 | 20–300 |
+| `UNLOAD_EXTRUDER_LENGTH` | How far the extruder may pull filament back, on top of 50 mm, for the toolhead sensor to clear, in mm | 55 | 20–300 |
 | `UNLOAD_SPEED` | Speed back to the hub, in mm/s | 100 | 10–150 |
-| `UNLOAD_ACCEL` | Acceleration back to the hub, in mm/s² | 50 | 20–400 |
+| `UNLOAD_ACCEL` | Acceleration out of the toolhead and back to the hub, in mm/s² | 50 | 20–400 |
 | `PARK_LENGTH` | How far behind the hub the filament parks after an unload, or after it's inserted, in mm | 260 | 260–1000 |
 | `PARK_SPEED` | Speed from the hub back to the parked position, in mm/s | 150 | 10–150 |
 | `PARK_ACCEL` | Acceleration from the hub back to the parked position, in mm/s² | 100 | 20–400 |
@@ -202,7 +202,7 @@ Keep it shorter than the whole tube from the slot to the hub. A longer park pull
 ### Choosing values
 
 - **`FAST_LENGTH`** is used exactly as set. The fast push stops at the toolhead sensor, so setting it past the sensor brings filament to the toolhead at full speed. On a Max 4, filament reached the sensor 1001–1016 mm into the push, and on a Plus 5 about 845 mm.
-- **`UNLOAD_EXTRUDER_LENGTH`** is how far the extruder pulls after its first 30 mm, before the Box takes over. How far the filament needs to clear the sensor varies between printers. If the sensor hasn't cleared by then, the extruder pulls up to 20 mm more before the unload [stops](#filament-caught-at-the-toolhead). If unloads stop that way and the filament comes out freely by hand, raise this setting, for example to 120 mm with `VO_BOX_MOTION UNLOAD_EXTRUDER_LENGTH=120`.
+- **`UNLOAD_EXTRUDER_LENGTH`** plus 50 mm is the farthest the extruder pulls, 105 mm by default. The pull ends as soon as the toolhead sensor clears, so a longer setting doesn't slow an unload down. How far the filament needs to clear the sensor varies between printers. If the sensor hasn't cleared by the end, the unload [stops](#filament-caught-at-the-toolhead). If unloads stop that way and the filament comes out freely by hand, raise this setting, for example to 120 mm with `VO_BOX_MOTION UNLOAD_EXTRUDER_LENGTH=120`.
 
 ## Inserting filament
 
@@ -444,14 +444,12 @@ When a step of a filament change during a print fails, the print pauses, and **R
 
 An unload pulls the filament back with the extruder until the toolhead filament sensor clears. While the sensor still detected filament, QIDI kept pulling, shaking, and retrying for more than 400 mm and about a minute and a half, grinding the filament, before `Code:QDE_004_008; Message:Extruder unloading failure.`
 
-The unload now stops once the extruder has pulled 20 mm past the pull-back without the sensor clearing, and the console says so, for example `Box unload of 1D stopped: the toolhead filament sensor still detects filament after the extruder pulled it back 105 mm, ...`. Something is holding the filament, at the toolhead (a cutter blade that hasn't sprung back, a swollen cut end) or in the Box (a slot feeder that won't turn). Free it, then:
+The unload now stops once the extruder has pulled 50 mm more than [`UNLOAD_EXTRUDER_LENGTH`](#load-and-unload-speed) without the sensor clearing, and the console says so, for example `Box unload of 1D stopped: the toolhead filament sensor still detects filament after the extruder pulled it back 105 mm, ...`. Something is holding the filament, at the toolhead (a cutter blade that hasn't sprung back, a swollen cut end) or in the Box (a slot feeder that won't turn). Free it, then:
 
 - During a print, **Resume** tries the tool change again.
 - Otherwise, **Retry** (`FLOW_RETRY`) repeats the unload, or **Stop** (`FLOW_STOP`) ends it.
 
 The slot can be [jogged](#moving-a-slot-by-hand) meanwhile, for example `VO_BOX_SLOT_JOG SLOT=2 DISTANCE=-20` to pull 1C back, or **Out** on the Box card.
-
-When Klipper didn't move the extruder at all, the message says so instead, and names the [cancelled part](#filament-changes-inside-a-cancelled-part) when that's why.
 
 ### Filament changes inside a cancelled part
 

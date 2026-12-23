@@ -182,8 +182,8 @@ class BoxFlowTests(checks.FlowTestCase):
     def test_a_cold_unload_cuts_and_pulls_back_without_heating(self):
         """Between prints a Box slot's unload runs with the nozzle cold, whether it asks with COLD=1 (Valve Oil UI,
         the VO screen) or doesn't say, as QIDI's touchscreen never does (Plus 5, 2026-11-25: its unloads heated to
-        280 °C). The cutter cuts cold filament above the hotend, and the pull-backs pass Klipper's cold-extrusion
-        check only while Valve Oil allows retracts. A cold flow doesn't dwell or wipe. Afterwards the printer has to
+        280 °C). The cutter cuts cold filament above the hotend, and its pull-back passes Klipper's
+        cold-extrusion check only while Valve Oil allows retracts. A cold flow doesn't dwell or wipe. Afterwards the printer has to
         be as before: a cold retract refused again, and M109, which the flow skipped, heating again."""
         for printer_id in PRINTERS:
             for cold in (" COLD=1", ""):
@@ -427,8 +427,8 @@ class BoxFlowTests(checks.FlowTestCase):
 
     def test_filament_caught_at_the_toolhead_stops_the_unload_and_flow_stop_turns_the_heater_off(self):
         """Issue #348: QIDI's unload keeps pulling filament the toolhead holds, about 450 mm over a minute and a half,
-        before QDE_004_008. Valve Oil stops it 20 mm past the pull-back, lets the slot go from the extruder, and
-        pauses the flow saying what's wrong. FLOW_STOP from the console then has to clear the flow and turn the
+        before QDE_004_008. Valve Oil stops it at the end of its pull, frees the slot's motor, and pauses the flow
+        saying what's wrong. FLOW_STOP from the console then has to clear the flow and turn the
         heater off: QIDI's stop takes the G-code lock the console command already holds, which hung Klipper
         (2026-10-31)."""
         for printer_id in PRINTERS:
@@ -436,9 +436,9 @@ class BoxFlowTests(checks.FlowTestCase):
                 printer = self.printer(printer_id, BoxSetup(caught=True, **LOADED))
                 with self.assertRaisesRegex(printer.command_error, "Something is holding the filament"):
                     printer.command("UNLOAD_FILAMENT_CONTROL SLOT=0 COLD=0")
-                pulled = -sum(m.extrude for m in printer.toolhead.moves if m.extrude < 0 and "CUT_FILAMENT_1"
-                              not in " ".join(m.stack))
-                self.assertLessEqual(pulled, 150. + 20.)
+                extruder = printer.vendor.hardware.extruder
+                limit = printer.lookup_object("vo_box_motion").values(0)["unload_extruder_length"] + 50.
+                self.assertAlmostEqual(extruder.travel(printer.reactor.monotonic()), -limit, delta=.01)
                 # Stopped before the Box pulled, which starts only once the toolhead sensor clears, so the filament is
                 # still at the hub.
                 self.assertEqual(printer.vendor.hub_slot, "slot0")

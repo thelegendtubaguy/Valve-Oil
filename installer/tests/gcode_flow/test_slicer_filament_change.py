@@ -265,8 +265,8 @@ class HumidBoxFilamentChangeTests(checks.FlowTestCase):
 
 FAILURES = (
     ("filament caught at the toolhead",
-     "Issue #348: QIDI's unload pulled on filament the toolhead held for a minute and a half. Valve Oil stops 20 mm "
-     "past the pull-back and pauses the print saying so; once the filament is free, RESUME finishes the change.",
+     "Issue #348: QIDI's unload pulled on filament the toolhead held for a minute and a half. Valve Oil stops at "
+     "the end of its pull and pauses the print saying so; once the filament is free, RESUME finishes the change.",
      dict(caught=True), "Something is holding the filament", "caught"),
     ("a Box motor error in the unload",
      "A Box homing timeout raised out of QIDI's unload and the print was cancelled through on_error_gcode (test "

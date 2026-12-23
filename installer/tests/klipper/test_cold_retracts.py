@@ -1,15 +1,15 @@
 from __future__ import annotations
 
-import logging
 import threading
 import types
 import unittest
 
+from installer.tests.klipper.test_box_motion import load_module
 from installer.tests.klipper_fakes import CommandError, load_extra
 
 cold_cut = load_extra("cold_cut")
 box_flow_recovery = load_extra("box_flow_recovery")
-box_motion_load = load_extra("box_motion_load")
+PullResult = load_module().PullResult
 
 MIN_EXTRUDE_TEMP = 135.
 
@@ -305,99 +305,65 @@ class ColdRequestTest(unittest.TestCase):
 
 
 class ToolheadUnloadTest(unittest.TestCase):
-    """Filament caught at the toolhead stops a Box unload 20 mm past its pull-back, instead of grinding it. The
-    caught-filament flows themselves are gcode_flow's."""
+    """What an unload's pull out of the toolhead is stopped with and logs. The pull itself is gcode_flow's and
+    test_box_pull_steps's."""
 
     def setUp(self) -> None:
-        logging.disable(logging.CRITICAL)
-        self.addCleanup(logging.disable, logging.NOTSET)
-
-    def setup(self, clears_after, objects=None):
-        """A printer whose toolhead sensor clears once the extruder has pulled CLEARS_AFTER mm, None for never."""
         printer = Printer(260.)
-        self.start = 0
-
-        class Sensor:
-            @property
-            def filament_present(sensor):
-                pulled = -sum(printer.moves[self.start:])
-                return int(clears_after is None or pulled < clears_after)
-
-        def run(script):
-            for line in script.split("\n"):
-                if line.startswith("G1 E"):
-                    printer.move(float(line[4:].split()[0]))
-        printer.objects["gcode"].run_script_from_command = run
-        printer.objects[box_flow_recovery.TOOLHEAD_SENSOR] = types.SimpleNamespace(runout_helper=Sensor())
+        # vo_box_watch counts the feeds each Box starts.
+        self.boxes = {"mcu_box1": types.SimpleNamespace(feeds=0), "mcu_box2": types.SimpleNamespace(feeds=0)}
+        self.feed = types.SimpleNamespace(wants=0)
+        self.sensor = types.SimpleNamespace(filament_present=1)
+        printer.objects[box_flow_recovery.TOOLHEAD_SENSOR] = types.SimpleNamespace(runout_helper=self.sensor)
         printer.objects["box_extras"] = types.SimpleNamespace(b_endstop_state=0)
-        printer.objects.update(objects or {})
-        return printer, recovery(printer)
+        printer.objects["vo_box_watch"] = types.SimpleNamespace(boxes=self.boxes)
+        printer.objects["vo_box_motion"] = types.SimpleNamespace(feed=self.feed)
+        self.module = recovery(printer)
 
-    def unload(self, module, stepper=None):
-        """vo_box_motion_load's extruder pulls of slot2, with a 55 mm extruder retract."""
-        self.start = len(module.printer.moves)
-        flows = types.SimpleNamespace(printer=module.printer, engine=types.SimpleNamespace(
-            toolhead_filament=lambda: bool(module._toolhead_filament())))
-        with module.unload_watch("slot2", types.SimpleNamespace(stepper=stepper)) as watch:
-            box_motion_load.LoadFlows._pulls(flows, watch, {"unload_extruder_length": 55.})
+    def unload(self, pull=None):
+        """slot2's unload with PULL as its pull's result, None for one that raised. Keeps its log line."""
+        self.sensor.filament_present = 1
+        try:
+            with self.assertLogs(level="INFO") as logs, self.module.unload_watch("slot2") as pulled:
+                if pull is None:
+                    raise CommandError("lost")
+                # The Box starts a feed meanwhile.
+                self.boxes["mcu_box1"].feeds += 1
+                self.feed.wants = 1
+                self.sensor.filament_present = int(not pull.cleared)
+                pulled(pull)
+        finally:
+            line, = [line for line in logs.output if "1C unload from the toolhead" in line]
+            self.line = line.split("toolhead: ", 1)[1]
 
-    def test_filament_that_clears_within_two_pulls_unloads(self) -> None:
-        for clears_after, pulls in ((40., []), (95., [-10.]), (105., [-10., -10.])):
-            with self.subTest(clears_after=clears_after):
-                printer, module = self.setup(clears_after)
-                self.unload(module)
-                self.assertEqual(printer.moves, [-30., -55.] + pulls)
+    def test_a_pull_the_toolhead_cleared_in_is_logged(self) -> None:
+        self.unload(PullResult(True, 41.23, 36.04, -41.2))
+        self.assertTrue(self.line.startswith(
+            "toolhead sensor filament -> clear, cleared after 36 mm; hub sensor filament -> filament; extruder pulled "
+            "back 41.2 mm; slot motor moved -41.2 mm during the pull; Box auto-feed "), self.line)
+        self.assertTrue(self.line.endswith("; finished"), self.line)
 
-    def test_filament_that_never_clears_stops_20_mm_past_the_pull_back(self) -> None:
-        printer, module = self.setup(None)
-        with self.assertRaisesRegex(CommandError, "Something is holding the filament"):
-            self.unload(module)
-        self.assertEqual(printer.moves, [-30., -55., -10., -10.])
+    def test_filament_that_never_clears_stops_the_unload(self) -> None:
+        with self.assertRaisesRegex(CommandError, "1C stopped: .* pulled it back 105 mm, as far as an unload pulls. "
+                                                  "Something is holding the filament"):
+            self.unload(PullResult(False, 105., None, -105.))
+        self.assertIn("sensor filament -> filament; hub", self.line)
+        self.assertIn("; raised CommandError: ", self.line)
 
-    def test_pulls_klipper_did_not_move_say_so(self) -> None:
-        printer, module = self.setup(40.)
-        printer.move = lambda e: None
-        with self.assertRaises(CommandError) as caught:
-            self.unload(module)
-        message = str(caught.exception)
-        self.assertIn("didn't move the extruder for the 105 mm", message)
-        self.assertNotIn("Something is holding", message)
+    def test_a_pull_that_raised_is_logged(self) -> None:
+        with self.assertRaisesRegex(CommandError, "lost"):
+            self.unload()
+        self.assertIn("; no finished extruder pull; Box auto-feed ", self.line)
 
     def test_unload_log_counts_the_box_feeds_before_and_during_it(self) -> None:
-        logging.disable(logging.NOTSET)
-        # vo_box_watch counts the feeds each Box starts.
-        boxes = {"mcu_box1": types.SimpleNamespace(feeds=0), "mcu_box2": types.SimpleNamespace(feeds=0)}
-        feed = types.SimpleNamespace(wants=0)
-        printer, module = self.setup(
-            40., objects={"vo_box_watch": types.SimpleNamespace(boxes=boxes), "vo_box_motion": types.SimpleNamespace(feed=feed)})
-        boxes["mcu_box1"].feeds += 2
-        boxes["mcu_box2"].feeds += 1
-        move = printer.move
-
-        def pull(e):
-            if len(printer.moves) == self.start:
-                boxes["mcu_box1"].feeds += 1
-                feed.wants = 1
-            move(e)
-        printer.move = pull
-        stepper = types.SimpleNamespace(get_mcu_position=lambda: sum(printer.moves) * 100, get_step_dist=lambda: .01)
-        with self.assertLogs(level="INFO") as logs:
-            self.unload(module, stepper)
-            self.unload(module, stepper)
-        first, second = [line for line in logs.output if "1C unload from the toolhead" in line]
-        self.assertIn("slot motor moved -85 mm during the pulls", first)
+        self.boxes["mcu_box1"].feeds += 2
+        self.boxes["mcu_box2"].feeds += 1
+        self.unload(PullResult(True, 41., 36., -41.))
         self.assertIn("Box auto-feed 3 feeds before it since the last unload from the toolhead, 1 during it, "
-                      "buffer switch asking for filament", first)
-        self.assertIn("Box auto-feed 0 feeds before it since the last unload from the toolhead, 1 during it", second)
-
-    def test_unload_log_has_the_slot_motor_when_the_first_pull_clears_the_toolhead(self) -> None:
-        logging.disable(logging.NOTSET)
-        printer, module = self.setup(20.)
-        stepper = types.SimpleNamespace(get_mcu_position=lambda: sum(printer.moves) * 100, get_step_dist=lambda: .01)
-        with self.assertLogs(level="INFO") as logs:
-            self.unload(module, stepper)
-        self.assertIn("cleared after 30 mm", "".join(logs.output))
-        self.assertIn("slot motor moved -30 mm during the pulls", "".join(logs.output))
+                      "buffer switch asking for filament", self.line)
+        self.unload(PullResult(True, 41., 36., -41.))
+        self.assertIn("Box auto-feed 0 feeds before it since the last unload from the toolhead, 1 during it",
+                      self.line)
 
 
 if __name__ == "__main__":

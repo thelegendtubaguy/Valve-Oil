@@ -6,9 +6,12 @@ from __future__ import annotations
 
 import logging
 import math
+import sys
+from unittest import mock
 
 from installer.tests.gcode_flow import checks
 from installer.tests.gcode_flow.box_hardware import QIDI_FIRMWARE, Path
+from installer.tests.gcode_flow.hardware import NEVER
 from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter
 from installer.tests.gcode_flow.qidi import BoxSetup
 
@@ -235,11 +238,76 @@ class UnloadTests(checks.FlowTestCase):
                     self.assertIn("finished", unloads[0])
                     checks.assert_no_errors(self, printer)
 
+    def runout(self, printer):
+        return printer.lookup_object("filament_switch_sensor filament_switch_sensor").runout_helper
+
+    def assert_motors_handed_back(self, printer):
+        """The extruder's motor is Klipper's again, where its G-code left it, the slot's is QIDI's, and the runout
+        sensor pauses prints again."""
+        extruder, motor = printer.lookup_object("extruder"), printer.vendor.hardware.extruder
+        self.assertEqual((motor.get_trapq(), motor.get_stepper_kinematics()), (extruder.get_trapq(), "extruder-sk"))
+        self.assertAlmostEqual(motor.get_commanded_position(), extruder.last_position)
+        self.assertEqual(printer.toolhead.get_position()[3], extruder.last_position)
+        slot = printer.vendor.steppers["slot0"].stepper
+        self.assertEqual((slot.get_trapq().name, slot.get_stepper_kinematics()), ("qidi-slot0", "qidi-sk"))
+        self.assertTrue(self.runout(printer).sensor_enabled)
+
+    def test_the_pull_stops_as_the_toolhead_clears_and_the_hub_pull_back_follows(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = loaded(printer_id)
+                self.runout(printer).sensor_enabled = True
+                rail = sys.modules[type(box(printer)).__module__].SlotRail
+                results, pull = [], rail.pull
+
+                def pulled(self, *args):
+                    results.append(pull(self, *args))
+                    return results[-1]
+                with mock.patch.object(rail, "pull", pulled):
+                    self.assertIsNone(flow(printer, "UNLOAD_FILAMENT_CONTROL SLOT=0"))
+                result, = results
+                self.assertTrue(result.cleared)
+                self.assertLess(result.cleared_at, 60.)
+                self.assertTrue(0. < result.pulled - result.cleared_at < 4., vars(result))
+                self.assertAlmostEqual(result.slot_moved, -result.pulled, places=1)
+                out, back, park = box(printer).motion.trapq.moves
+                self.assertEqual((out.peak, back.peak), (30., values(printer, "slot0")["unload_speed"]))
+                self.assertLess(back.start - out.cut_at, .5)
+                self.assertAlmostEqual(-out.travel(NEVER), result.pulled, places=1)
+                self.assert_motors_handed_back(printer)
+                checks.assert_no_errors(self, printer)
+
+    def test_a_pull_that_fails_partway_gives_both_motors_back(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = loaded(printer_id)
+                self.runout(printer).sensor_enabled = True
+                steps = printer.step_generation
+                drip = steps.drip_update_time
+
+                def fails(start, end, completion):
+                    drip(start, start + 1., completion)
+                    raise printer.command_error("lost the Box")
+                with mock.patch.object(steps, "drip_update_time", fails):
+                    self.assertIn("lost the Box", flow(printer, "UNLOAD_FILAMENT_CONTROL SLOT=0"))
+                self.expect_errors("lost the Box", "the pull fails partway")
+                self.assert_motors_handed_back(printer)
+                self.assertFalse(printer.vendor.steppers["slot0"].enabled)
+                self.assertEqual(box(printer).motion.moving(), [])
+                self.assertLess(printer.vendor.hardware.extruder.travel(NEVER), -1.)
+                self.assertEqual(printer.variables()["last_load_slot"], "slot0")
+                self.assertFalse(printer.is_shutdown())
+
     def test_filament_caught_at_the_toolhead_stops_the_unload_and_frees_the_slot_motor(self):
         for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):
                 printer = loaded(printer_id, held=Path().toolhead + 20.)
+                self.runout(printer).sensor_enabled = True
                 error = flow(printer, "UNLOAD_FILAMENT_CONTROL SLOT=0")
+                pull, = box(printer).motion.trapq.moves
+                self.assertAlmostEqual(-pull.travel(NEVER), values(printer, "slot0")["unload_extruder_length"] + 50.)
+                self.assert_motors_handed_back(printer)
+                self.assertFalse(printer.vendor.steppers["slot0"].enabled)
                 self.assertIn("Something is holding the filament", error)
                 self.assertEqual((task(printer)["current_step"], task(printer)["is_paused"]), ("BOX_UNLOAD", True))
                 self.assertFalse(box(printer).motion.geared(0))

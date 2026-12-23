@@ -117,16 +117,19 @@ The load-cell check SHALL pass once five readings in a row, 0.2 s apart, each di
 - **THEN** its loads check against 0.09
 
 ### Requirement: Box unload from the toolhead
-A Box slot's unload SHALL stop the feed, gear the slot to the extruder from Klipper's step clock, retract the extruder retract length, and pull until the toolhead sensor clears, at most 20 mm more. It SHALL then pull the slot back at the unload speed and acceleration until the hub sensor clears, park the filament the park length behind the hub at the park speed and acceleration, and save the slot parked and `last_load_slot` `slot16`.
+A Box slot's unload SHALL stop the feed and pull back with the extruder's and the slot's motors together, in one move, until the toolhead sensor clears, at most 50 mm more than the extruder retract length. It SHALL then at once pull the slot back at the unload speed and acceleration until the hub sensor clears, park the filament the park length behind the hub at the park speed and acceleration, and save the slot parked and `last_load_slot` `slot16`.
 
 #### Scenario: An unload
 - **WHEN** a Box slot loaded at the toolhead unloads
-- **THEN** the toolhead sensor clears during the pulls, the hub sensor clears during the slot's pull-back, and the filament ends the park length behind the hub
+- **THEN** the pull ends within a few mm of the toolhead sensor clearing, the hub sensor clears during the slot's pull-back, and the filament ends the park length behind the hub
 
 #### Scenario: Filament caught at the toolhead
-- **WHEN** the toolhead sensor still detects filament 20 mm past the retracts
-- **THEN** no further extruder or slot pull runs, the slot is untied from the extruder and its motor switched off, and the step fails with an error that names the slot, how far the extruder pulled, and why it stopped
-- **AND** when the extruder moved less than half of the pulls asked for, the error says Klipper didn't move the extruder, naming the cancelled part when the print is inside one
+- **WHEN** the toolhead sensor still detects filament at the end of the pull
+- **THEN** no further extruder or slot pull runs, the slot's motor is switched off, and the step fails with an error that names the slot, how far the extruder pulled, and why it stopped
+
+#### Scenario: The pull stops partway
+- **WHEN** the pull ends on an error or a Klipper shutdown
+- **THEN** the extruder's motor follows its G-code moves again from the same position, and the slot's motor is off
 
 #### Scenario: The hub never clears
 - **WHEN** the slot's pull-back runs 1500 mm with the hub sensor still detecting filament
@@ -134,7 +137,7 @@ A Box slot's unload SHALL stop the feed, gear the slot to the extruder from Klip
 
 #### Scenario: Every unload is logged
 - **WHEN** an unload from the toolhead ends, however it ends
-- **THEN** `klippy.log` records the toolhead and hub sensors before and after it, how far the extruder was asked to pull and moved, how far the slot moved, the feeds since the last unload, and where the toolhead sensor cleared
+- **THEN** `klippy.log` records the toolhead and hub sensors before and after it, how far the extruder and the slot moved in the pull, the feeds since the last unload, and where the toolhead sensor cleared
 
 ### Requirement: Box eject
 A Box slot's eject SHALL pull its filament back until the inlet sensor clears and save the slot empty. An eject with filament at the toolhead SHALL unload it first, and between prints SHALL end with the hotend off, as an unload does. An eject that only moves the slot SHALL leave the toolhead where it is and the hotend's target as it was, except that between prints it SHALL turn the hotend off when it ends a flow paused at a failed step.

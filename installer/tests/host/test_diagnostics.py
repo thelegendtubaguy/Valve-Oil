@@ -8,7 +8,7 @@ from installer.tests.helpers import FIXTURES_ROOT, temp_path
 
 LOGS = FIXTURES_ROOT / "diagnostics"
 # Lines box_flow_recovery writes for an unload from the toolhead (26.11.22.2 and later): one whose pull-backs Klipper
-# dropped inside a cancelled part, and one that cleared the toolhead sensor.
+# dropped inside a cancelled part, and ones that cleared the toolhead sensor, before and since 26.12.23.1.
 STAMP = "2026-11-22 12:22:34 - "
 DROPPED_UNLOAD = [
     STAMP + "vo_box_flow_recovery: Box unload of 1A stopped: Klipper didn't move the extruder for the 105 mm of "
@@ -25,6 +25,10 @@ CLEARED_UNLOAD = [
             "hub sensor filament -> clear; extruder pulled back 85 mm, 0 of them after its pull-back, and moved 85 mm; "
             "slot motor moved 85 mm during the pulls; Box buffer 3 feeds before it since the last unload from the "
             "toolhead, 0 during it, switch released; returned True",
+    STAMP + "vo_box_flow_recovery: 1C unload from the toolhead: toolhead sensor filament -> clear, cleared after 36.1 mm; "
+            "hub sensor filament -> clear; extruder pulled back 40.2 mm; slot motor moved -40.2 mm during the pull; Box "
+            "auto-feed 3 feeds before it since the last unload from the toolhead, 0 during it, buffer switch released; "
+            "finished",
 ]
 
 # Lines vo_klipper_health writes when the THR stops taking Klipper's commands while probing, as in issue #412: when the

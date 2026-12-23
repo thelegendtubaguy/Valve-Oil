@@ -28,11 +28,10 @@
 #   before a cut it skips the move, so the toolhead goes straight to the
 #   cutter.
 # - BOX_CUT cuts at the cutter.
-# - BOX_UNLOAD moves to the chute, gears the slot to the extruder from
-#   Klipper's step clock, pulls 30 mm and the extruder retract length, then
-#   10 mm at a time until the toolhead sensor clears, at most 20 mm more. Then
-#   it pulls the slot back until the hub clears, within 1500 mm, and parks it
-#   the park length behind the hub.
+# - BOX_UNLOAD moves to the chute and pulls back with the extruder's and the
+#   slot's motors together until the toolhead sensor clears, at most 50 mm
+#   past the extruder retract length. Then it pulls the slot back until the
+#   hub clears, within 1500 mm, and parks it the park length behind the hub.
 # - BOX_LOAD runs the slot to the hub, pushes it the fast length and then
 #   approaches the toolhead sensor, gears it to the extruder, and extrudes
 #   until the load cell responds, within 140 mm (LOAD_CELL_CHECK), with QIDI's
@@ -81,13 +80,11 @@ EJECT_SPEED, EJECT_ACCEL = 100., 50.
 # pull-back's pieces, between which it checks the slot's inlet.
 HUB_CLEAR_LIMIT = 1500.
 STRANDED_PIECE = 40.
-# The unload's extruder pulls: QIDI's first, its second at the extruder
-# retract length, then 10 mm pulls until the toolhead sensor clears, which
-# vo_box_flow_recovery stops 20 mm past the first two.
-FIRST_PULL = "G1 E-30 F300"
-SECOND_PULL = "G1 E-%g F600"
-EXTRA_PULL = "G1 E-10 F300"
-EXTRA_PULLS = 3
+# The unload's pull out of the toolhead: how far past the extruder retract
+# length it may go, mm, its speed, which QIDI's own retracts use, mm/s, and
+# its acceleration, mm/s^2, unless the unload's is lower.
+PULL_PAST = 50.
+PULL_SPEED, PULL_ACCEL = 30., 300.
 # The load recovery's push of the slot toward the toolhead sensor from each
 # retry position and after the shake, mm, mm/s, and mm/s^2.
 PUSH_LENGTH, PUSH_SPEED, PUSH_ACCEL = 150., 10., 100.
@@ -741,7 +738,7 @@ class LoadFlows:
 
     # --------------------------------------------------------------- unload
     def unload(self, slot):
-        """BOX_UNLOAD's unload of SLOT: out of the toolhead geared to the
+        """BOX_UNLOAD's unload of SLOT: out of the toolhead with the
         extruder, back until the hub clears, and parked behind it. True once
         parked; else False after engine.fail(), or it raises with filament
         caught at the toolhead."""
@@ -753,80 +750,61 @@ class LoadFlows:
                 "Unload it by hand." % (label,), UNRECOGNIZED)
         values = self.box.values(slot)
         recovery = self._recovery()
-        watching = recovery.unload_watch(
-            self._name(slot), motion.hardware.box_stepper(slot)) \
-            if recovery is not None else contextlib.nullcontext(engine.gcode)
+        watching = recovery.unload_watch(self._name(slot)) \
+            if recovery is not None else contextlib.nullcontext()
         if not engine.toolhead_filament() and not engine.hub_filament():
             logging.info("vo_box_motion: %s unload: no filament at the "
                          "toolhead or the hub", label)
             engine.save_none_loaded()
             return True
-        with watching as watch:
+        with watching as pulled, motion.borrow(slot) as rail:
             if engine.toolhead_filament():
-                motion.gear(slot)
-                try:
-                    self._pulls(watch, values)
-                except Exception:
-                    if motion.geared(slot):
-                        self._release(slot)
-                    raise
-                motion.ungear(slot)
+                self._pull_out(rail, pulled, values)
             engine.save("slot_sync", "slot-1")
             if not engine.hub_filament():
                 # The rest of a slot that ran out. Nothing of it is left
                 # between the hub and the toolhead to pull back.
                 logging.info("vo_box_motion: %s unload: the hub is clear "
-                             "after the extruder's pulls", label)
+                             "after the extruder's pull", label)
                 engine.save_none_loaded()
                 return True
-            with motion.borrow(slot) as rail:
-                cleared = rail.home(HUB, -HUB_CLEAR_LIMIT,
-                                    values["unload_speed"],
-                                    values["unload_accel"]).triggered
-                self._record_hub(slot, True)
-                if not cleared:
-                    return engine.fail(
-                        "%s's motor ran back %.0f mm to unload, but the "
-                        "Box hub's sensor still detects filament. The motor "
-                        "may be slipping, or a piece broke off in the hub. "
-                        "Check that %s's filament moved back, and clear the "
-                        "hub." % (label, HUB_CLEAR_LIMIT, label),
-                        HUB_STUCK)
-                engine.save_none_loaded()
-                rail.move(-values["park_length"], values["park_speed"],
-                          values["park_accel"])
+            cleared = rail.home(HUB, -HUB_CLEAR_LIMIT, values["unload_speed"],
+                                values["unload_accel"]).triggered
+            self._record_hub(slot, True)
+            if not cleared:
+                return engine.fail(
+                    "%s's motor ran back %.0f mm to unload, but the "
+                    "Box hub's sensor still detects filament. The motor "
+                    "may be slipping, or a piece broke off in the hub. "
+                    "Check that %s's filament moved back, and clear the "
+                    "hub." % (label, HUB_CLEAR_LIMIT, label),
+                    HUB_STUCK)
+            engine.save_none_loaded()
+            rail.move(-values["park_length"], values["park_speed"],
+                      values["park_accel"])
         engine.save(self._name(slot), SLOT_PARKED)
         logging.info("vo_box_motion: %s unloaded and parked %s mm behind "
                      "the hub", label, values["park_length"])
         return True
 
-    def _pulls(self, watch, values):
-        """The extruder's pulls through WATCH until the toolhead sensor
-        clears; WATCH raises once filament is caught."""
-        def pull(move):
-            watch.run_script_from_command(
-                "SAVE_GCODE_STATE NAME=%s\nM83\n%s\nM400\n"
-                "RESTORE_GCODE_STATE NAME=%s" % (STATE, move, STATE))
-        pull(FIRST_PULL)
-        pull(SECOND_PULL % (values["unload_extruder_length"],))
-        for _pull in range(EXTRA_PULLS):
-            if not self.engine.toolhead_filament():
-                break
-            pull(EXTRA_PULL)
-        if self.engine.toolhead_filament():
-            raise self.printer.command_error(
-                "Box unload stopped: the toolhead filament sensor still "
-                "detects filament after the extruder's pulls")
-
-    def _release(self, slot):
-        """Untie SLOT from the extruder and switch its motor off, after its
-        unload stopped with filament caught."""
-        motion = self.box.motion
-        motion.ungear(slot)
-        stepper = motion.hardware.stepper(slot)
-        toolhead = self.printer.lookup_object("toolhead")
-        self.printer.lookup_object("stepper_enable").lookup_enable(
-            stepper.get_name()).motor_disable(toolhead.get_last_move_time())
+    def _pull_out(self, rail, pulled, values):
+        """RAIL's pull with the extruder until the toolhead sensor clears.
+        PULLED(result) raises when it doesn't; the slot's motor is switched
+        off after any error, so the filament can be freed."""
+        try:
+            result = rail.pull(
+                values["unload_extruder_length"] + PULL_PAST, PULL_SPEED,
+                min(PULL_ACCEL, values["unload_accel"]),
+                lambda: not self.engine.toolhead_filament())
+            if pulled is not None:
+                pulled(result)
+            if not result.cleared:
+                raise self.printer.command_error(
+                    "Box unload stopped: the toolhead filament sensor still "
+                    "detects filament after the extruder's pull")
+        except Exception:
+            rail.switch_off()
+            raise
 
     def _named_hub_slot(self):
         """(the slot whose filament is at the hub, by vo_box_flow_recovery's

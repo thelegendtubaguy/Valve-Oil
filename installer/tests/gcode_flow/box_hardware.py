@@ -38,6 +38,8 @@ How filament moves:
 - The motor can't push the tip into the extruder's gears. Once the tip is in the gears, or while the slot is geared
   to the extruder (box_stepper's extruder_stepper synced to it), the extruder moves the tip and the motor's own moves
   only take up slack. Out of the extruder's gears, a geared slot's filament moves only while its motor is on.
+- The extruder moves filament with the toolhead's moves, and with its motor's own on a motion queue a Valve Oil module
+  hands it (ExtruderMotor), as an unload's pull does.
 - A slot's tip stops 5 mm short of the hub while another slot's filament is at the hub.
 - A test can make the tip stop going forward at Filament.jam (a snag) or back at Filament.held (caught filament).
   BoxSetup.caught holds whatever filament is past the toolhead sensor there until the test clears vendor.caught.
@@ -57,6 +59,7 @@ from __future__ import annotations
 import math
 from collections.abc import MutableSet
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 
 from installer.tests.gcode_flow import hardware
 from installer.tests.gcode_flow.hardware import NEVER, HarnessGap
@@ -198,8 +201,12 @@ class SlotStepper:
         self.box, self.printer = box, box.printer
         self.name, self.mcu = slot, mcu
         self.oid = mcu.create_oid()
-        self.trapq = hardware.Trapq("qidi-" + slot)
+        self.step_dist = STEP_DIST
         self.sk = "qidi-sk"
+        self._start_on(hardware.Trapq("qidi-" + slot))
+
+    def _start_on(self, trapq):
+        self.trapq = trapq
         self.trapqs = [self.trapq]
         # [queue, from, until] for each queue it was on.
         self._queues = [[self.trapq, -NEVER, NEVER]]
@@ -220,7 +227,7 @@ class SlotStepper:
         return self.mcu
 
     def get_step_dist(self):
-        return STEP_DIST
+        return self.step_dist
 
     def get_rotation_distance(self):
         return 13.6, 200 * 16
@@ -231,8 +238,12 @@ class SlotStepper:
     def get_trapq(self):
         return self.trapq
 
+    def _sent(self):
+        """The time the steps already sent run until."""
+        return self.printer.step_generation.calc_step_gen_restart(self.box.reactor.monotonic())
+
     def set_trapq(self, trapq):
-        now = self.box.reactor.monotonic()
+        now = self._sent()
         old = self.trapq
         if self._queues and self._queues[-1][2] >= NEVER:
             self._queues[-1][2] = now
@@ -251,28 +262,31 @@ class SlotStepper:
         return old
 
     def set_position(self, coord):
-        self._cmd_offset = coord[0] - self.travel(self.box.reactor.monotonic())
+        self._cmd_offset = coord[0] - self.travel(self._sent())
 
     def get_commanded_position(self):
-        return self.travel(self.box.reactor.monotonic()) + self._cmd_offset
+        return self.travel(self._sent()) + self._cmd_offset
 
     def calc_position_from_coord(self, coord):
         return coord[0]
 
     def get_mcu_position(self, cmd_pos=None):
-        moved = self.travel(self.box.reactor.monotonic()) if cmd_pos is None else cmd_pos - self._cmd_offset
-        return _round(moved / STEP_DIST)
+        moved = self.travel(self._sent()) if cmd_pos is None else cmd_pos - self._cmd_offset
+        return _round(moved / self.step_dist)
 
     def mcu_to_commanded_position(self, mcu_pos):
-        return mcu_pos * STEP_DIST + self._cmd_offset
+        return mcu_pos * self.step_dist + self._cmd_offset
 
     def get_past_mcu_position(self, print_time):
-        return _round(self.travel(print_time) / STEP_DIST)
+        return _round(self.travel(print_time) / self.step_dist)
 
     def note_homing_end(self):
         now = self.box.reactor.monotonic()
         if self._halts and self._halts[-1][1] >= NEVER:
             self._halts[-1][1] = now
+            # The steps the trigger stopped never run.
+            for move in self.trapq.moves if self.trapq is not None else ():
+                move.cut_at = min(move.cut_at, max(now, move.start))
         self.resets.append(now)
         autofeed = self.printer.lookup_object("box_autofeed", None)
         if autofeed is not None:
@@ -344,6 +358,20 @@ class SlotStepper:
                     found.append(SlotMove(trapq, move.start, move.end, move.distance, move.peak, move.accel,
                                           moved))
         return found
+
+
+class ExtruderMotor(SlotStepper):
+    """Klipper's MCU_stepper of the extruder, on the extruder's motion queue, whose moves are the toolhead's
+    (BoxHardware._extruded), until a Valve Oil module hands it another. It counts as on throughout."""
+
+    def __init__(self, box, extruder):
+        self.box, self.printer = box, box.printer
+        self.name, self.mcu = extruder.get_name(), box.mcus[-1]
+        self.step_dist, self.sk = .0025, "extruder-sk"
+        self._start_on(extruder.get_trapq())
+
+    def _enabled(self):
+        return [[-NEVER, NEVER]]
 
 
 class Endstop:
@@ -762,6 +790,7 @@ class BoxHardware:
         self.paths: dict[str, Path] = {}
         self.filaments: dict[str, Filament] = {}
         self.external = None
+        self.extruder = None
         self.load_cell = LoadCell(self)
         self.buffer_pin = None
         # Keeps the clock from passing a homing move's trigger while something waits for the move to end.
@@ -811,6 +840,10 @@ class BoxHardware:
             probe.mcu_probe = type("McuProbe", (), {"_sensor_helper": self.load_cell})()
         for mcu in self.mcus:
             mcu.connect()
+        if self.mcus:
+            extruder = self.printer.lookup_object("extruder")
+            self.extruder = ExtruderMotor(self, extruder)
+            extruder.extruder_stepper = SimpleNamespace(stepper=self.extruder)
         self.place_parked()
         handlers = self.printer.lookup_object("gcode").ready_gcode_handlers
         strike = handlers.get(CUTTER_STRIKE)
@@ -1117,6 +1150,8 @@ class BoxHardware:
             lo, hi = max(start, move.print_time - move.duration), min(end, move.print_time)
             if hi > lo:
                 total += move.extrude * (hi - lo) / move.duration
+        if self.extruder is not None:
+            total += self.extruder.travel_between(start, end)
         return total
 
     def geared(self, slot):
@@ -1155,6 +1190,8 @@ class BoxHardware:
         times = [end]
         for slot in self.filaments:
             times.extend(self.steppers[slot].boundaries(start, end))
+        if self.extruder is not None:
+            times.extend(self.extruder.boundaries(start, end))
         for move in reversed(self.printer.lookup_object("toolhead").moves):
             if move.print_time <= start:
                 break
