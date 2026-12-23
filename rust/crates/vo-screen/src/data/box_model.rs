@@ -5,6 +5,7 @@
 use super::printer::{Klippy, Printer};
 use super::qbox::{self, slot_label, slot_number, BoxState, Climate, Slot, EXTERNAL_SLOT};
 use super::state::State;
+use crate::screens::qbox::BoxAction;
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -126,6 +127,8 @@ pub struct BoxModel {
     /// `vo_printer_warnings` names them (`needsFirmware`). Klipper refuses to load their slots or read or write their
     /// tags. Unload and Eject still run.
     pub needs_firmware: Vec<NeedsFirmware>,
+    /// The Box command sent here that the printer hasn't run yet ([`State::box_sent`]).
+    pub sent: Option<BoxAction>,
 }
 
 /// A USB Box in `box.cfg` without the Valve Oil Box firmware (`vo_printer_warnings`'
@@ -202,6 +205,14 @@ impl BoxModel {
         self.base.climates.iter().find(|c| c.number == number)
     }
 
+    /// The Box waits for the printer: a command was sent, and no running flow has progress to show instead
+    /// (`boxWaiting`).
+    pub fn waiting(&self) -> bool {
+        self.sent
+            .as_ref()
+            .is_some_and(|a| *a == BoxAction::StopFlow || self.task.as_ref().is_none_or(|task| task.paused))
+    }
+
     pub fn in_print(&self) -> bool {
         matches!(self.print_state.as_str(), "printing" | "paused")
     }
@@ -220,6 +231,21 @@ pub fn task(p: &Printer) -> Option<Task> {
         _ => true,
     });
     (queued || truthy_step || paused).then_some(Task { step, paused })
+}
+
+/// Whether Klipper's status shows the flow `sent` asked for: its slot's, the failed step running again, or none left
+/// (`sentRuns`). A cut runs no flow, so only its answer ends it.
+pub fn sent_runs(p: &Printer, sent: &BoxAction) -> bool {
+    let task = task(p);
+    match sent {
+        BoxAction::StopFlow => task.is_none(),
+        BoxAction::Retry => task.is_none_or(|t| !t.paused),
+        BoxAction::Load(slot) | BoxAction::Unload(slot) | BoxAction::Eject(slot) => {
+            let active = p.get(MOTION, "task").get("active_slot").and_then(Value::as_u64);
+            task.is_some_and(|t| !t.paused) && active == Some(*slot as u64)
+        }
+        _ => false,
+    }
 }
 
 /// `qidiBoxHubSensor`.
@@ -820,6 +846,7 @@ pub fn derive(s: &State) -> BoxModel {
         print_state,
         left_out: if shown { left_out(p, base.box_count) } else { Vec::new() },
         needs_firmware: if shown { needs_firmware(p, base.box_count) } else { Vec::new() },
+        sent: s.box_sent.as_ref().map(|sent| sent.action.clone()),
         base,
     }
 }
@@ -999,7 +1026,27 @@ pub fn edit_free(b: &BoxModel, slot: &Slot) -> bool {
     !b.busy || b.spare_slots.contains(&slot.index)
 }
 
+/// The actions the slot allows now: none that moves filament or reads or writes a tag while a command sent here waits
+/// for the printer.
 pub fn slot_actions(b: &BoxModel, slot: &Slot) -> SlotActions {
+    let a = fitting_actions(b, slot);
+    if b.sent.is_none() {
+        return a;
+    }
+    SlotActions {
+        load: false,
+        unload: false,
+        eject: false,
+        rfid: false,
+        edit: false,
+        write_tag: false,
+        cut: false,
+        ..a
+    }
+}
+
+/// The actions that fit where the slot's filament is, whatever was sent, so a pressed button stays in its place.
+pub fn fitting_actions(b: &BoxModel, slot: &Slot) -> SlotActions {
     let is_box = slot.index != EXTERNAL_SLOT;
     let base = !b.busy && is_box && slot.present;
     let tangled = is_box && b.tangled.contains(&slot.index);
@@ -1120,7 +1167,7 @@ pub struct Shown {
 /// none of them. With no Box, the external spool shows Load or Unload as the toolhead sensor says, and both when it
 /// says nothing.
 pub fn shown_buttons(b: &BoxModel, slot: &Slot) -> Shown {
-    let a = slot_actions(b, slot);
+    let a = fitting_actions(b, slot);
     if slot.index == EXTERNAL_SLOT {
         let loaded = b.base.loaded == Some(slot.index);
         if external_spool_loads(b) {

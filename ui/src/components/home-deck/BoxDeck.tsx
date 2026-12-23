@@ -57,7 +57,7 @@ export function BoxDeck() {
       >
         {/* Where the filament is first, then the chosen slot's spool, then every slot to choose from. */}
         <div className="grid gap-3">
-          {box.task && <Operation box={box} />}
+          {(box.task || box.sent) && <Operation box={box} />}
           {box.pauseError && <PauseError error={box.pauseError} />}
           <FilamentRail box={box} onSelect={setSelected} />
           {!box.flowPaused &&

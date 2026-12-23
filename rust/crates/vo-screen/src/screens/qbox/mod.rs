@@ -156,6 +156,8 @@ impl From<BoxAction> for Action {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
     Send(Call),
+    /// A Box button's command, which the Box waits for until the printer runs it.
+    Box(BoxAction, Call),
     /// Read the Box heaters' configured limits (`configfile.settings`).
     HeaterSettings,
     /// The tag write's command, whose reply ends the write.
@@ -178,6 +180,10 @@ pub enum Effect {
 
 fn gcode(script: String) -> Effect {
     Effect::Send(Call::gcode(script))
+}
+
+fn boxed(action: BoxAction, script: String) -> Effect {
+    Effect::Box(action, Call::gcode(script))
 }
 
 /// The slot shown in the panel: the one picked when it's on the Box shown, else Valve Oil's stranded slot, the loaded
@@ -440,17 +446,17 @@ pub fn act(view: &mut View, s: &mut State, a: BoxAction) -> Vec<Effect> {
         }
         BoxAction::Load(i) => {
             if slot_of(i).is_some_and(|sl| model::slot_actions(&b, &sl).load) {
-                return vec![gcode(cmd::load(&b, i))];
+                return vec![boxed(a, cmd::load(&b, i))];
             }
         }
         BoxAction::Unload(i) => {
             if slot_of(i).is_some_and(|sl| model::slot_actions(&b, &sl).unload) {
-                return vec![gcode(cmd::unload(&b, i))];
+                return vec![boxed(a, cmd::unload(&b, i))];
             }
         }
         BoxAction::Eject(i) => {
             if slot_of(i).is_some_and(|sl| model::slot_actions(&b, &sl).eject) {
-                return vec![gcode(cmd::eject(&b, i))];
+                return vec![boxed(a, cmd::eject(&b, i))];
             }
         }
         BoxAction::ClearTangled(i) => {
@@ -459,8 +465,8 @@ pub fn act(view: &mut View, s: &mut State, a: BoxAction) -> Vec<Effect> {
             }
         }
         BoxAction::Cut => {
-            if b.can_cut && !b.mapping_locked {
-                return vec![gcode(cmd::cut())];
+            if b.can_cut && !b.mapping_locked && b.sent.is_none() {
+                return vec![boxed(a, cmd::cut())];
             }
         }
         BoxAction::ReadTag(i) => {
@@ -470,8 +476,9 @@ pub fn act(view: &mut View, s: &mut State, a: BoxAction) -> Vec<Effect> {
                 return vec![gcode(cmd::rfid(&b, i))];
             }
         }
-        BoxAction::Retry if b.ready => return vec![gcode(cmd::retry())],
-        BoxAction::StopFlow if b.ready => return vec![gcode(cmd::stop())],
+        BoxAction::Retry if b.ready && b.sent.is_none() => return vec![boxed(a, cmd::retry())],
+        // Stop goes even while another command waits, so a flow can always be ended.
+        BoxAction::StopFlow if b.ready && b.sent != Some(BoxAction::StopFlow) => return vec![boxed(a, cmd::stop())],
         BoxAction::Retry | BoxAction::StopFlow => {}
         BoxAction::Edit(i) => {
             if let Some(sl) = slot_of(i).filter(|sl| model::slot_actions(&b, sl).edit) {

@@ -22,6 +22,7 @@
     "stop": "Leállítás",
     "working": "A Box dolgozik",
     "retry_hint_no_box": "Az Újra megismétli a lépést, a Leállítás befejezi a műveletet.",
+    "waiting_printer": "Várakozás a nyomtatóra",
     "waiting_filament": "Várakozás a szálra a fejben",
     "waiting_filament_hint": "Told a külső tekercs szálát a fejbe, amíg az extruder megfogja. Ha a fej érzékeli a szálat, a betöltés magától folytatódik.",
     "nozzle_reading": "{{temp}} / {{target}} °C",

@@ -14,6 +14,7 @@ import { boxCommands, externalIdle, externalSpoolLoads, qidiBoxSlotLabel, runout
 import { usePrinter } from '../../state/printer'
 import { backupSource } from '../../state/runout'
 import { BackupButton } from './BackupDialog'
+import { BoxButton } from './Operation'
 import { FilamentDialog } from './FilamentDialog'
 import { TagChip } from './TagChip'
 import { t } from '../../i18n'
@@ -93,41 +94,35 @@ function TagReaderRow() {
 function SlotActions({ box, slot }: { box: BoxState; slot: QidiBoxSlot }) {
   const a = slotActions(box, slot)
   const ready = usePrinter((s) => s.conn === 'open' && s.klippy === 'ready')
-  const [cutting, setCutting] = useState(false)
   const isBox = slot.index !== QIDI_BOX_EXTERNAL_SLOT
   const shown = shownButtons(box, slot)
   const loads = shown.load || shown.unload
   const jogs = box.canJog && isBox
   const row = loads || shown.eject || shown.cut || jogs
-  const cut = async () => {
-    setCutting(true)
-    await send(boxCommands.cut())
-    setCutting(false)
-  }
   return (
     <div className={a.rfidHint ? 'mt-1' : row ? 'mt-3.5' : ''}>
       {a.rfidHint && <div role="status" className="mb-1.5 text-[12.5px] text-ink-2">{a.rfidHint}</div>}
       {row && (
         <div className="flex flex-wrap items-center gap-1.5">
           {shown.load && (
-            <button className={`btn btn-sm ${a.load ? 'btn-primary' : ''}`} disabled={!a.load} onClick={() => send(boxCommands.load(box, slot.index))}>
+            <BoxButton box={box} sent={{ action: 'load', slot: slot.index }} gcode={boxCommands.load(box, slot.index)} on={a.load} primary>
               {t('box.slot.load')}
-            </button>
+            </BoxButton>
           )}
           {shown.unload && (
-            <button className="btn btn-sm" disabled={!a.unload} onClick={() => send(boxCommands.unload(box, slot.index))}>
+            <BoxButton box={box} sent={{ action: 'unload', slot: slot.index }} gcode={boxCommands.unload(box, slot.index)} on={a.unload}>
               {t('box.slot.unload')}
-            </button>
+            </BoxButton>
           )}
           {shown.eject && (
-            <button className="btn btn-sm" disabled={!a.eject} onClick={() => send(boxCommands.eject(box, slot.index))}>
+            <BoxButton box={box} sent={{ action: 'eject', slot: slot.index }} gcode={boxCommands.eject(box, slot.index)} on={a.eject}>
               {t('box.slot.eject')}
-            </button>
+            </BoxButton>
           )}
           {shown.cut && (
-            <button className="btn btn-sm" disabled={!a.cut || cutting} onClick={cut} title={t('box.slot.cut_title')}>
+            <BoxButton box={box} sent={{ action: 'cut' }} gcode={boxCommands.cut()} on={a.cut} title={t('box.slot.cut_title')}>
               {t('box.slot.cut')}
-            </button>
+            </BoxButton>
           )}
           {jogs && (
             <span className="inline-flex">

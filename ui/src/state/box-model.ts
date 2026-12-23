@@ -26,6 +26,9 @@ export type BoxClimate = { box: number; humidity: number | null; temperature: nu
 /** Valve Oil's spool turning while a Box heats (vo_box_spool_roll): the slot it's turning now. */
 export type SpoolRoll = { rolling: string | null }
 
+/** A Box button's command from the press until the printer runs it (box.ts's sendBox). Retry and Stop name no slot. */
+export type BoxSent = { action: 'load' | 'unload' | 'eject' | 'cut' | 'retry' | 'stop'; slot?: number }
+
 export type BoxState = {
   boxCount: number
   hasController: boolean
@@ -111,6 +114,8 @@ export type BoxState = {
    * names them. Klipper refuses to load their slots or read or write their tags. Unload and Eject still run.
    */
   needsFirmware: number[]
+  /** The command sent from this page that the printer hasn't run yet, which holds the other Box actions back. */
+  sent: BoxSent | null
 }
 
 /** The printer warning for a Box in box.cfg without the Valve Oil Box firmware (box_motion_feed.py), with its number. */
@@ -245,6 +250,7 @@ export function deriveBox(s: PrinterState, lists: Lists): BoxState {
     spoolRoll: roll ? { rolling: typeof roll.rolling === 'string' ? roll.rolling : null } : null,
     spareSlots,
     spareEject,
+    sent: null,
     needsFirmware: ready ? voPrinterWarnings(st.vo_printer_warnings).flatMap((w) => NEEDS_FIRMWARE.exec(w.id)?.[1] ?? []).map(Number) : [],
   }
 }
@@ -297,8 +303,17 @@ export const externalSpoolUnloadsWithBox = (box: BoxState) => box.boxCount > 0 &
 export const externalIdle = (box: BoxState, slot: QidiBoxSlot) =>
   slot.index === QIDI_BOX_EXTERNAL_SLOT && box.loadedSlot !== slot.index && box.toolheadFilament != null
 
-/** Which actions the selected slot allows right now, matching the Fluidd fork's QIDI Box card. */
+/**
+ * Which actions the selected slot allows right now, matching the Fluidd fork's QIDI Box card. None that moves filament
+ * or reads or writes a tag while a command sent here waits for the printer.
+ */
 export function slotActions(box: BoxState, slot: QidiBoxSlot): SlotActions {
+  const a = fittingActions(box, slot)
+  return box.sent ? { ...a, load: false, unload: false, eject: false, rfid: false, edit: false, writeTag: false, jog: false, cut: false } : a
+}
+
+/** The actions that fit where the slot's filament is, whatever was sent, so a pressed button stays in its place. */
+function fittingActions(box: BoxState, slot: QidiBoxSlot): SlotActions {
   const isBox = slot.index !== QIDI_BOX_EXTERNAL_SLOT
   const base = !box.busy && isBox && slot.present
   // Klipper refuses to load a Tangled slot until it's cleared. It unloads and ejects as usual.
@@ -356,7 +371,7 @@ export type ShownButtons = { load: boolean; unload: boolean; eject: boolean; cut
  * when it says nothing. A Tangled slot, and one on a Box left out until it's flashed, don't show Load. The VO screen's `shown_buttons` is the same.
  */
 export function shownButtons(box: BoxState, slot: QidiBoxSlot): ShownButtons {
-  const a = slotActions(box, slot)
+  const a = fittingActions(box, slot)
   if (slot.index === QIDI_BOX_EXTERNAL_SLOT) {
     const cut = box.canCut && box.loadedSlot === slot.index
     if (externalSpoolLoads(box)) return { load: box.toolheadFilament !== true, unload: box.toolheadFilament !== false, eject: false, cut }
@@ -369,6 +384,19 @@ export function shownButtons(box: BoxState, slot: QidiBoxSlot): ShownButtons {
   // Eject stay, for a slot loaded before the switch was turned off.
   return { load: !atToolhead && box.enabled && !a.tangled && !a.leftOut, unload: atToolhead, eject: true, cut: box.canCut && atToolhead }
 }
+
+/** Whether Klipper's status shows the flow `sent` asked for: its slot's, the failed step running again, or none left. */
+export function sentRuns(status: PrinterState['status'], sent: BoxSent): boolean {
+  const task = qidiBoxTask(status)
+  if (sent.action === 'stop') return task == null
+  if (sent.action === 'retry') return !task?.paused
+  // A cut runs no flow, so only its answer ends it.
+  if (sent.action === 'cut') return false
+  return task != null && !task.paused && record(status.vo_box_motion?.task).active_slot === sent.slot
+}
+
+/** The card says it's waiting for the printer: a command was sent, and no running flow has progress to show instead. */
+export const boxWaiting = (box: BoxState) => box.sent != null && (box.task == null || box.task.paused || box.sent.action === 'stop')
 
 /** Loaded Box slots the print continues between when one runs out, lettered in slot order. */
 export type RunoutGroup = { letter: string; members: number[] }

@@ -605,6 +605,7 @@ fn loaded_card(ui: &mut Ui<Action>, r: Rect, s: &State, model: &crate::data::box
     for ((label, icon, action, on), needed) in buttons.into_iter().zip(widths) {
         let w = available * needed / total;
         let r = Rect::new(x, row.y, w, row.h);
+        let icon = if model.sent.as_ref() == Some(&action) { Icon::LoaderCircle } else { icon };
         let label =
             if compact { Label::new(ui.tr(label), 15.0) } else { Label::new(ui.tr(label), 15.0).icon(icon, 17.0) };
         widgets::button(ui, r, ButtonKind::Plain, label, Action::Slot(action), on);

@@ -428,30 +428,55 @@ fn hints(ui: &Ui<Action>, b: &BoxModel, slot: &Slot) -> Vec<(String, Color)> {
     out
 }
 
+/// A panel's buttons in `r`: the one tapped has a spinner until the printer runs its command, as VO UI's `BoxButton`.
+fn action_row(ui: &mut Ui<Action>, r: Rect, b: &BoxModel, list: Vec<(&'static str, Icon, BoxAction, bool)>) {
+    let actions: Vec<_> = list
+        .into_iter()
+        .map(|(label, icon, action, on)| {
+            let sent = b.sent.as_ref() == Some(&action);
+            // Load and Retry are primary while they can run, as VO UI's `btn-primary`.
+            let primary = matches!(action, BoxAction::Load(_) if on || sent) || action == BoxAction::Retry;
+            let kind = if primary { ButtonKind::Primary } else { ButtonKind::Plain };
+            let icon = if sent { Icon::LoaderCircle } else { icon };
+            (kind, Label::new(ui.tr(label), 15.0).icon(icon, 18.0), action.into(), on)
+        })
+        .collect();
+    widgets::button_row(ui, r, 8.0, &actions);
+}
+
+/// Retry and Stop for a failed flow. Stop goes even while another command waits.
+fn flow_buttons(b: &BoxModel) -> Vec<(&'static str, Icon, BoxAction, bool)> {
+    let stop = ("Stop", Icon::Square, BoxAction::StopFlow, b.ready && b.sent != Some(BoxAction::StopFlow));
+    if b.waiting_for_filament {
+        return vec![stop];
+    }
+    vec![("Retry", Icon::RefreshCw, BoxAction::Retry, b.ready && b.sent.is_none()), stop]
+}
+
 /// The selected slot (mockup panel; VO UI's `SlotPanel` and `Operation`).
 fn slot_panel(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxModel, slot: &Slot) {
     let t = ui.theme;
     let failed = b.flow_paused && !b.waiting_for_filament;
     match &b.task {
-        Some(_) if failed => ui.push(Step::Box {
+        Some(_) if failed && !b.waiting() => ui.push(Step::Box {
             r,
             radius: 14.0,
             fill: t.bad_tint.over(t.surface),
             ring: Some(Ring::inset(t.crimson, 1.0)),
         }),
-        Some(_) => ui.push(Step::Box {
+        task if task.is_some() || b.waiting() => ui.push(Step::Box {
             r,
             radius: 14.0,
             fill: t.accent_tint.over(t.surface),
             ring: Some(Ring::inset(t.accent.with_alpha(0.5), 1.0)),
         }),
-        None if b.pause_error.is_some() => ui.push(Step::Box {
+        _ if b.pause_error.is_some() => ui.push(Step::Box {
             r,
             radius: 14.0,
             fill: t.bad_tint.over(t.surface),
             ring: Some(Ring::inset(t.crimson, 1.0)),
         }),
-        None => widgets::card(ui, r),
+        _ => widgets::card(ui, r),
     }
     let (text_area, buttons) = if model::slot_actions(b, slot).rfid_needs_unload {
         let (area, row) = r.inset_xy(GAP, 8.0).split_bottom(52.0, lh(13.0) + 8.0);
@@ -460,7 +485,7 @@ fn slot_panel(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxModel, slot: &Slot
     } else {
         r.inset(12.0).split_bottom(52.0, 8.0)
     };
-    if b.task.is_some() {
+    if b.task.is_some() || b.waiting() {
         operation(ui, text_area, b, slot);
     } else if let Some(error) = &b.pause_error {
         pause_error(ui, text_area, error);
@@ -475,36 +500,24 @@ fn slot_panel(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxModel, slot: &Slot
         };
         slot_text(ui, text_area, s, b, slot);
     }
-    let list: Vec<(&str, Icon, Action, bool)> = if b.waiting_for_filament {
-        vec![("Stop", Icon::Square, BoxAction::StopFlow.into(), b.ready)]
+    let list = if b.waiting_for_filament {
+        flow_buttons(b)
     } else if failed {
-        let mut v = vec![
-            ("Retry", Icon::RefreshCw, BoxAction::Retry.into(), b.ready),
-            ("Stop", Icon::Square, BoxAction::StopFlow.into(), b.ready),
-        ];
+        let mut v = flow_buttons(b);
         // Stranded filament unloads or ejects even while a failed flow waits.
+        let fits = model::fitting_actions(b, slot);
         let a = model::slot_actions(b, slot);
-        if a.unload {
-            v.push(("Unload", Icon::ArrowUpFromLine, BoxAction::Unload(slot.index).into(), true));
+        if fits.unload {
+            v.push(("Unload", Icon::ArrowUpFromLine, BoxAction::Unload(slot.index), a.unload));
         }
-        if a.eject && slot.index != EXTERNAL_SLOT {
-            v.push(("Eject", Icon::Eject, BoxAction::Eject(slot.index).into(), true));
+        if fits.eject && slot.index != EXTERNAL_SLOT {
+            v.push(("Eject", Icon::Eject, BoxAction::Eject(slot.index), a.eject));
         }
         v
     } else {
-        slot_buttons(s, b, slot).into_iter().map(|(l, i, a, on)| (l, i, a.into(), on)).collect()
+        slot_buttons(s, b, slot)
     };
-    let actions: Vec<_> = list
-        .into_iter()
-        .enumerate()
-        .map(|(k, (label, icon, action, on))| {
-            // Load is the primary button while it can run, as VO UI's `btn-primary`.
-            let kind =
-                if (failed && k == 0) || (label == "Load" && on) { ButtonKind::Primary } else { ButtonKind::Plain };
-            (kind, Label::new(ui.tr(label), 15.0).icon(icon, 18.0), action, on)
-        })
-        .collect();
-    widgets::button_row(ui, buttons, 8.0, &actions);
+    action_row(ui, buttons, b, list);
 }
 
 /// The slot's overline, its name (the edit button when the filament can be set), and its details or a note.
@@ -627,12 +640,17 @@ fn reader_row(ui: &mut Ui<Action>, s: &State, r: Rect, overline: &str) -> f32 {
     w + mark_w + GAP
 }
 
-/// A running Box flow, the external spool waiting for filament, or the failed step with its problems.
+/// A running Box flow, a command waiting for the printer, the external spool waiting for filament, or the failed step
+/// with its problems.
 fn operation(ui: &mut Ui<Action>, r: Rect, b: &BoxModel, slot: &Slot) {
     let t = ui.theme;
     let (ink, ink_2, ink_3) = (t.ink, t.ink_2, t.ink_3);
-    let failed = b.flow_paused && !b.waiting_for_filament;
-    let (title, icon, icon_color) = if b.waiting_for_filament {
+    let waiting = b.waiting();
+    let filament = b.waiting_for_filament && !waiting;
+    let failed = b.flow_paused && !b.waiting_for_filament && !waiting;
+    let (title, icon, icon_color) = if waiting {
+        (ui.tr("Waiting for the printer").to_string(), Icon::LoaderCircle, t.accent_ink)
+    } else if filament {
         (ui.tr("Waiting for filament at the toolhead").to_string(), Icon::LoaderCircle, t.accent_ink)
     } else if failed {
         (b.task_text.clone().unwrap_or_default(), Icon::CircleAlert, t.bad)
@@ -641,14 +659,14 @@ fn operation(ui: &mut Ui<Action>, r: Rect, b: &BoxModel, slot: &Slot) {
     };
     let mut y = r.y;
     // Only a running flow has the label over it, as in VO UI's Operation.
-    if !failed && !b.waiting_for_filament && b.base.box_count > 0 {
+    if !failed && !filament && !waiting && b.base.box_count > 0 {
         widgets::text(ui, r.x, y, lh(11.0), ui.tr("BOX IS WORKING"), widgets::SECTION_LABEL, ink_3);
         y += lh(11.0);
     }
     ui.push(Step::Icon { icon, x: r.x, y: y + (lh(19.0) - 18.0) / 2.0, size: 18.0, color: icon_color });
     // A heat step's live nozzle temperature at the right, as Control's Extruder shows it.
     let mut title_w = r.w - 26.0;
-    if let Some(reading) = b.nozzle_reading.as_deref().filter(|_| !failed && !b.waiting_for_filament) {
+    if let Some(reading) = b.nozzle_reading.as_deref().filter(|_| !failed && !filament && !waiting) {
         let style = TextStyle::new(17.0, BOLD);
         let left = widgets::text_right(ui, r.right(), y + (lh(19.0) - lh(17.0)) / 2.0, lh(17.0), reading, style, ink);
         let icon_x = left - 4.0 - 16.0;
@@ -664,7 +682,7 @@ fn operation(ui: &mut Ui<Action>, r: Rect, b: &BoxModel, slot: &Slot) {
     widgets::text_fit(ui, r.x + 26.0, y, lh(19.0), &title, TextStyle::new(19.0, BOLD), ink, title_w);
     y += lh(19.0);
     let mut lines: Vec<(String, TextStyle, Color)> = Vec::new();
-    if b.waiting_for_filament {
+    if filament {
         let st = TextStyle::new(13.0, REGULAR);
         let hint = ui.tr("Push the external spool's filament into the toolhead until the extruder grips it. Loading carries on by itself once the toolhead sensor detects it.");
         for l in widgets::wrap(ui, hint, &st, r.w, 2) {
@@ -687,7 +705,13 @@ fn operation(ui: &mut Ui<Action>, r: Rect, b: &BoxModel, slot: &Slot) {
             lines.push((ui.fit(hint, &st, r.w), st, ink_3));
         }
     } else {
-        // What the panel was showing, so the operator sees which slot.
+        // What the panel was showing, or the slot the command waiting is for, so the operator sees which slot.
+        let slot = match &b.sent {
+            Some(BoxAction::Load(i) | BoxAction::Unload(i) | BoxAction::Eject(i)) if waiting => {
+                b.slot(*i).unwrap_or(slot)
+            }
+            _ => slot,
+        };
         let st = TextStyle::new(14.0, REGULAR);
         let what = [Some(model::overline(b, slot, ui.locale())), model::filament_name(slot, ui.locale())]
             .into_iter()
@@ -744,9 +768,10 @@ fn external_card(ui: &mut Ui<Action>, s: &State, b: &BoxModel) {
         slot_spool(ui, body.x + 34.0, body.y + 34.0, 62.0, slot, loaded, false);
     }
     let text = Rect::new(body.x + 68.0 + 16.0, body.y, body.w - 84.0, 68.0 + 21.0 + 19.5 * 2.0);
-    if b.task.is_some() {
+    let operating = b.task.is_some() || b.waiting();
+    if operating {
         // The flow's own tone around its text, as VO UI's Operation sits above the slot.
-        let failed = b.flow_paused && !b.waiting_for_filament;
+        let failed = b.flow_paused && !b.waiting_for_filament && !b.waiting();
         let (fill, ring) = if failed {
             (t.bad_tint, Ring::inset(t.crimson, 1.0))
         } else {
@@ -756,7 +781,7 @@ fn external_card(ui: &mut Ui<Action>, s: &State, b: &BoxModel) {
         ui.push(Step::Box { r: box_r, radius: 14.0, fill, ring: Some(ring) });
         operation(ui, box_r.inset_xy(16.0, 12.0), b, slot);
     }
-    let text = match spool_of(s, slot).filter(|_| b.task.is_none()) {
+    let text = match spool_of(s, slot).filter(|_| !operating) {
         Some(which) => {
             let button = Rect::new(text.right() - SPOOL_BUTTON_W, body.y, SPOOL_BUTTON_W, 56.0);
             spool_button(ui, s, button, slot.index, &which);
@@ -766,28 +791,8 @@ fn external_card(ui: &mut Ui<Action>, s: &State, b: &BoxModel) {
     };
     slot_text(ui, text, s, b, slot);
     let buttons = Rect::new(body.x, body.bottom() - 52.0, body.w, 52.0);
-    let failed = b.flow_paused && !b.waiting_for_filament;
-    let list: Vec<(&str, Icon, Action, bool)> = if b.waiting_for_filament {
-        vec![("Stop", Icon::Square, BoxAction::StopFlow.into(), b.ready)]
-    } else if failed {
-        vec![
-            ("Retry", Icon::RefreshCw, BoxAction::Retry.into(), b.ready),
-            ("Stop", Icon::Square, BoxAction::StopFlow.into(), b.ready),
-        ]
-    } else {
-        slot_buttons(s, b, slot).into_iter().map(|(l, i, a, on)| (l, i, a.into(), on)).collect()
-    };
-    let actions: Vec<_> = list
-        .into_iter()
-        .enumerate()
-        .map(|(k, (label, icon, action, on))| {
-            // Load is the primary button while it can run, as VO UI's `btn-primary`.
-            let kind =
-                if (failed && k == 0) || (label == "Load" && on) { ButtonKind::Primary } else { ButtonKind::Plain };
-            (kind, Label::new(ui.tr(label), 15.0).icon(icon, 18.0), action, on)
-        })
-        .collect();
-    widgets::button_row(ui, buttons, 8.0, &actions);
+    let list = if b.waiting_for_filament || b.flow_paused { flow_buttons(b) } else { slot_buttons(s, b, slot) };
+    action_row(ui, buttons, b, list);
 }
 
 /// What the slot's spool button shows.

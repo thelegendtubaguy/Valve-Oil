@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { PrinterState } from './printer'
 import { QIDI_BOX_EXTERNAL_SLOT } from '../qidi/qidi-box'
 import { misreadGcodeNumber } from '../components/control/gcode'
-import { blankTagKey, blankTagQuestion, blankTagQuestions, boxCommands, boxHeaterMax, boxMotion, boxMotionCommand, boxMotionResetCommand, motionBlank, motionOwn, boxSwitch, deriveBox, externalIdle, heatLeft, runoutText, shownButtons, slotActions, slotByIndex, slotOverline, slotStatus, slotTagFormat, slotTagLabel, slotTagName, slotTags, tagFormat, tagSets, type BoxState, type Lists, type SlotActions } from './box-model'
+import { blankTagKey, blankTagQuestion, blankTagQuestions, boxCommands, boxHeaterMax, boxMotion, boxMotionCommand, boxMotionResetCommand, motionBlank, motionOwn, boxSwitch, boxWaiting, deriveBox, externalIdle, heatLeft, runoutText, shownButtons, slotActions, slotByIndex, slotOverline, slotStatus, slotTagFormat, slotTagLabel, slotTagName, slotTags, tagFormat, tagSets, type BoxState, type Lists, type SlotActions } from './box-model'
 
 type Status = PrinterState['status']
 
@@ -970,5 +970,30 @@ describe('Box motion', () => {
     expect(boxMotionResetCommand(m, 5)).toBe('VO_BOX_MOTION SLOT=5 FAST_SPEED=global')
     expect(boxMotionResetCommand(m, 0)).toBeNull()
     expect(boxMotionResetCommand(motion(930), 'all')).toBeNull()
+  })
+})
+
+describe('a command waiting for the printer', () => {
+  // 2B is at the toolhead, and 2A at its slot.
+  const idle = box({ commands: VALVE_OIL_COMMANDS, lists: DATABASE, variables: { last_load_slot: 'slot5' }, status: { ...inlets(SLOT_2A, SLOT_2B), box_extras: { b_endstop_state: 0 } } })
+
+  it('keeps the buttons in place and lets none of them send', () => {
+    expect(boxWaiting(idle)).toBe(false)
+    expect(offered(idle, SLOT_2B)).toContain('unload')
+    expect(offered(idle, SLOT_2A)).toContain('load')
+    const sent: BoxState = { ...idle, sent: { action: 'unload', slot: SLOT_2B } }
+    expect(boxWaiting(sent)).toBe(true)
+    for (const index of [SLOT_2A, SLOT_2B]) {
+      const here = slotByIndex(sent, index)!
+      expect(shownButtons(sent, here)).toEqual(shownButtons(idle, here))
+      expect(offered(sent, index)).toEqual([])
+    }
+  })
+
+  it('leaves the progress to a running flow', () => {
+    const running: BoxState = { ...idle, task: { step: 'BOX_LOAD', paused: false }, sent: { action: 'load', slot: SLOT_2A } }
+    expect(boxWaiting(running)).toBe(false)
+    expect(boxWaiting({ ...running, sent: { action: 'stop' } })).toBe(true)
+    expect(boxWaiting({ ...running, task: { step: 'BOX_LOAD', paused: true }, sent: { action: 'retry' } })).toBe(true)
   })
 })

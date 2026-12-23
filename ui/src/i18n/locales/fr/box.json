@@ -22,6 +22,7 @@
     "stop": "Arrêter",
     "working": "La Box travaille",
     "retry_hint_no_box": "Réessayer relance l’étape ; Arrêter met fin à l’opération.",
+    "waiting_printer": "En attente de l’imprimante",
     "waiting_filament": "En attente du filament dans la tête",
     "waiting_filament_hint": "Poussez le filament de la bobine externe dans la tête jusqu’à ce que l’extrudeur l’attrape. Le chargement continue tout seul dès que le capteur de la tête le détecte.",
     "nozzle_reading": "{{temp}} / {{target}} °C",

@@ -22,6 +22,7 @@
     "stop": "停止",
     "working": "Box が動作中です",
     "retry_hint_no_box": "「再試行」でこの手順をもう一度実行し、「停止」で操作を終了します。",
+    "waiting_printer": "プリンターを待っています",
     "waiting_filament": "ツールヘッドでフィラメントを待っています",
     "waiting_filament_hint": "外部スプールのフィラメントを、エクストルーダーがつかむまでツールヘッドに押し込んでください。ツールヘッドのセンサーが検出すると、ロードが自動的に続行されます。",
     "nozzle_reading": "{{temp}} / {{target}} °C",

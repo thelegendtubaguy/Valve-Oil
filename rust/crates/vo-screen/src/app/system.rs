@@ -1884,6 +1884,7 @@ impl App {
                     self.klippy_said_ready();
                 } else {
                     self.state.printer.klippy = k;
+                    self.state.box_sent = None;
                 }
             }
             MrReq::PrinterInfo => {

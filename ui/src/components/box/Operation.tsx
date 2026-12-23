@@ -1,29 +1,54 @@
-// A running Box flow, or its failed step with Retry and Stop, at the top of the Box card or the external spool's card.
-import { useState } from 'react'
+// A running Box flow, its failed step with Retry and Stop, or a command waiting for the printer, at the top of the Box
+// card or the external spool's card, and the button that sends a Box command.
+import type { ReactNode } from 'react'
 import { Box as BoxIcon, CircleAlert, Flame, LoaderCircle, RefreshCw, Square } from 'lucide-react'
-import { boxCommands, type BoxState } from '../../state/box'
+import { boxCommands, boxWaiting, sendBox, type BoxSent, type BoxState } from '../../state/box'
 import { usePrinter, useKlippyReady } from '../../state/printer'
 import { t } from '../../i18n'
 import { send } from '../control/common'
 
+/** A button that sends a Box command, with a spinner from the click until the printer runs it. */
+export function BoxButton({ box, sent, gcode, on, primary = false, icon, title, children }: { box: BoxState; sent: BoxSent; gcode: string; on: boolean; primary?: boolean; icon?: ReactNode; title?: string; children: ReactNode }) {
+  const waiting = box.sent?.action === sent.action && box.sent.slot === sent.slot
+  return (
+    <button className={`btn btn-sm ${primary && (on || waiting) ? 'btn-primary' : ''}`} disabled={!on} title={title} onClick={() => sendBox(sent, () => send(gcode))}>
+      {waiting ? <LoaderCircle size={13} className="spin" /> : icon} {children}
+    </button>
+  )
+}
+
 /** A running Box flow, or the failed step with Retry and Stop, as the fork's QIDI Box card shows them. */
 export function Operation({ box }: { box: BoxState }) {
-  const [pending, setPending] = useState(false)
   const ready = useKlippyReady()
-  const run = async (g: string) => {
-    setPending(true)
-    await send(g)
-    setPending(false)
-  }
-  const bad = box.flowPaused && !box.waitingForFilament
+  const waiting = boxWaiting(box)
+  const bad = box.flowPaused && !box.waitingForFilament && !waiting
+  // Stop goes even while another command waits, so a flow can always be ended.
   const stop = (
-    <button className="btn btn-sm" disabled={!ready || pending} onClick={() => run(boxCommands.stop())}>
-      <Square size={12} /> {t('box.operation.stop')}
-    </button>
+    <BoxButton box={box} sent={{ action: 'stop' }} gcode={boxCommands.stop()} on={ready && box.sent?.action !== 'stop'} icon={<Square size={12} />}>
+      {t('box.operation.stop')}
+    </BoxButton>
+  )
+  const retry = (
+    <BoxButton box={box} sent={{ action: 'retry' }} gcode={boxCommands.retry()} on={ready && !box.sent} primary icon={<RefreshCw size={13} />}>
+      {t('common.retry')}
+    </BoxButton>
   )
   return (
     <div className={`rounded-[14px] px-4 py-3 ${bad ? 'tone-bad' : 'tone-accent'}`} style={{ boxShadow: `inset 0 0 0 1px ${bad ? 'var(--crimson)' : 'color-mix(in srgb, var(--accent) 50%, transparent)'}` }}>
-      {box.waitingForFilament ? (
+      {waiting ? (
+        <div className="flex items-start gap-2.5">
+          <LoaderCircle size={17} className="spin mt-0.5 flex-none text-accent-ink" />
+          <div className="min-w-0 flex-1">
+            <div className="font-bold text-ink">{t('box.operation.waiting_printer')}</div>
+            {box.task && (
+              <div className="mt-2.5 flex flex-wrap gap-2">
+                {box.flowPaused && !box.waitingForFilament && retry}
+                {stop}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : box.waitingForFilament ? (
         <div className="flex items-start gap-2.5">
           <LoaderCircle size={17} className="spin mt-0.5 flex-none text-accent-ink" />
           <div className="min-w-0 flex-1">
@@ -44,9 +69,7 @@ export function Operation({ box }: { box: BoxState }) {
             ))}
             <div className="mt-1 text-[12.5px] text-ink-3">{box.boxCount > 0 ? t('box.operation.retry_hint') : t('box.operation.retry_hint_no_box')}</div>
             <div className="mt-2.5 flex flex-wrap gap-2">
-              <button className="btn btn-sm btn-primary" disabled={!ready || pending} onClick={() => run(boxCommands.retry())}>
-                <RefreshCw size={13} /> {t('common.retry')}
-              </button>
+              {retry}
               {stop}
             </div>
           </div>

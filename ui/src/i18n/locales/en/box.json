@@ -22,6 +22,7 @@
     "stop": "Stop",
     "working": "Box is working",
     "retry_hint_no_box": "Retry runs the step again; Stop ends the operation.",
+    "waiting_printer": "Waiting for the printer",
     "waiting_filament": "Waiting for filament at the toolhead",
     "waiting_filament_hint": "Push the external spool's filament into the toolhead until the extruder grips it. Loading carries on by itself once the toolhead sensor detects it.",
     "nozzle_reading": "{{temp}} / {{target}} °C",

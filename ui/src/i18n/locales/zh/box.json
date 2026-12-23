@@ -22,6 +22,7 @@
     "stop": "停止",
     "working": "Box 正在工作",
     "retry_hint_no_box": "重试会再次执行该步骤；停止会结束该操作。",
+    "waiting_printer": "正在等待打印机",
     "waiting_filament": "正在等待耗材到达工具头",
     "waiting_filament_hint": "将外部料盘的耗材推入工具头，直到挤出机夹住它。工具头传感器检测到后，加载会自动继续。",
     "nozzle_reading": "{{temp}} / {{target}} °C",

@@ -15,7 +15,9 @@ fn scripts(effects: &[Effect]) -> Vec<String> {
     effects
         .iter()
         .filter_map(|e| match e {
-            Effect::Send(c) if c.method == "printer.gcode.script" => c.params["script"].as_str().map(String::from),
+            Effect::Send(c) | Effect::Box(_, c) if c.method == "printer.gcode.script" => {
+                c.params["script"].as_str().map(String::from)
+            }
             _ => None,
         })
         .collect()
@@ -1643,4 +1645,41 @@ fn a_slot_read_from_a_tag_gets_the_gold_chip_in_its_tiles_corner_and_beside_its_
     // 1B, set from QIDI's tag read without a format Valve Oil names, keeps the tag mark beside its material.
     let marks = frame.items.iter().filter(|i| matches!(i.step, Draw::Icon { icon: crate::gfx::icons::Icon::Nfc, .. }));
     assert_eq!(marks.count(), 1);
+}
+
+#[test]
+fn a_command_waiting_for_the_printer_holds_the_other_box_buttons_back() {
+    let (mut s, mut v) = load("box-load-sent.json");
+    assert!(texts(&s, &v).contains(&"Waiting for the printer".into()));
+    let actions =
+        [BoxAction::Load(2), BoxAction::Eject(2), BoxAction::Unload(1), BoxAction::Cut, BoxAction::ReadTag(2)];
+    let offered = targets(&s, &v);
+    for a in actions.clone() {
+        assert!(!offered.contains(&a.clone().into()), "{a:?}");
+        assert!(act(&mut v, &mut s, a.clone()).is_empty(), "{a:?}");
+    }
+    // The buttons keep their places, so the one tapped shows its spinner where it was.
+    let sent = model::derive(&s);
+    let shown = model::shown_buttons(&sent, sent.slot(2).unwrap());
+    s.box_sent = None;
+    let free = model::derive(&s);
+    assert_eq!(shown, model::shown_buttons(&free, free.slot(2).unwrap()));
+    assert!(!texts(&s, &v).contains(&"Waiting for the printer".into()));
+    let effects = act(&mut v, &mut s, BoxAction::Load(2));
+    assert!(matches!(&effects[..], [Effect::Box(BoxAction::Load(2), _)]));
+}
+
+#[test]
+fn stop_goes_while_a_retry_waits() {
+    let (mut s, mut v) = load("box-failed.json");
+    let sent = |action| Some(crate::data::state::BoxSent { action, id: 1 });
+    s.box_sent = sent(BoxAction::Retry);
+    assert!(texts(&s, &v).contains(&"Waiting for the printer".into()));
+    let offered = targets(&s, &v);
+    assert!(!offered.contains(&BoxAction::Retry.into()) && offered.contains(&BoxAction::StopFlow.into()));
+    assert!(act(&mut v, &mut s, BoxAction::Retry).is_empty());
+    assert_eq!(scripts(&act(&mut v, &mut s, BoxAction::StopFlow)), vec!["FLOW_STOP"]);
+    s.box_sent = sent(BoxAction::StopFlow);
+    assert!(!targets(&s, &v).contains(&BoxAction::StopFlow.into()));
+    assert!(act(&mut v, &mut s, BoxAction::StopFlow).is_empty());
 }

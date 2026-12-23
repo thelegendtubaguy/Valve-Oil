@@ -2,8 +2,9 @@
 // can load, each in its slot's color, with the tool feeding the extruder marked. QIDI defines T0–T15 whatever Boxes
 // are connected; T_MANAGER pauses with QDE_004_027 for a tool mapped to the external spool or past the connected
 // Boxes, so those aren't offered.
+import { LoaderCircle } from 'lucide-react'
 import { Card } from '../ui'
-import { boxCommands, useBox, type BoxState, type QidiBoxSlot } from '../../state/box'
+import { boxCommands, sendBox, useBox, type BoxState, type QidiBoxSlot } from '../../state/box'
 import { usePrinter, useKlippyReady } from '../../state/printer'
 import { t } from '../../i18n'
 import { send } from '../control/common'
@@ -25,7 +26,7 @@ function BoxToolButtons({ box }: { box: BoxState }) {
   const ready = useKlippyReady()
   const buttons = useToolButtons(box)
   if (buttons.length === 0) return null
-  const disabled = !ready || box.printState === 'printing' || box.busy
+  const disabled = !ready || box.printState === 'printing' || box.busy || box.sent != null
   // Up to six to a row, in even rows.
   const cols = Math.ceil(buttons.length / Math.ceil(buttons.length / 6))
   return (
@@ -37,10 +38,10 @@ function BoxToolButtons({ box }: { box: BoxState }) {
           disabled={disabled}
           aria-pressed={active}
           title={slotText(slot)}
-          onClick={() => send(boxCommands.tool(tool))}
+          onClick={() => sendBox({ action: 'load', slot: slot.index }, () => send(boxCommands.tool(tool)))}
           className={`btn px-1.5! ${active ? 'tool-on disabled:opacity-100!' : ''}`}
         >
-          {slot.present && slot.color && <span className="h-3.5 w-3.5 flex-none rounded-full" style={{ background: slot.color, boxShadow: 'inset 0 0 0 1px rgb(128 128 128 / 0.6)' }} />}
+          {box.sent?.action === 'load' && box.sent.slot === slot.index ? <LoaderCircle size={14} className="spin flex-none" /> : slot.present && slot.color && <span className="h-3.5 w-3.5 flex-none rounded-full" style={{ background: slot.color, boxShadow: 'inset 0 0 0 1px rgb(128 128 128 / 0.6)' }} />}
           T{tool}
         </button>
       ))}
