@@ -127,11 +127,17 @@ class Homer:
         self.result = self.error = None
         printer.gcode.register_command("TEST_HOME", self.cmd_TEST_HOME)
 
-    def home(self, toolhead, endstop, distance, triggered=False):
+    def home(self, toolhead, endstop, distance, triggered=False, relayed=True):
         # Every Box sensor reads 0 with filament: toward filament ends untriggered, back until clear triggered.
         self.toolhead, self.endstop, self.distance, self.triggered = toolhead, endstop, distance, triggered
         self.result = self.error = None
+        reactor, relay = self.printer.reactor, endstop.relay if relayed else None
+        if relay is not None:
+            reactor.update_timer(relay, reactor.NOW)
+            reactor.advance(reactor.monotonic())
         self.printer.command("TEST_HOME")
+        if relay is not None:
+            reactor.update_timer(relay, reactor.NEVER)
         return self.result
 
     def cmd_TEST_HOME(self, gcmd):
@@ -213,6 +219,18 @@ class HomingTests(checks.FlowTestCase):
         box.place("slot0", None)
         homer.home(toolhead, box.hub, 100.)
         self.assertEqual(homer.error, "No trigger on b_endstop after full movement")
+
+    def test_a_hub_home_stops_only_while_the_sensor_is_relayed(self):
+        """As on a Plus 5: with nothing copying the hub sensor to its pin, a pull back runs on past the clear hub."""
+        for relayed in (True, False):
+            with self.subTest(relayed=relayed):
+                printer = build("plus5")
+                box = printer.vendor.hardware
+                box.place("slot0", box.path("slot0").hub + 200.)
+                homer = Homer(printer, printer.lookup_object("homing").module)
+                homer.home(SlotToolhead(printer, "slot0"), box.hub, -600., triggered=True, relayed=relayed)
+                self.assertFalse(box.detects("hub"))
+                self.assertEqual(homer.error, None if relayed else "No trigger on b_endstop after full movement")
 
     def test_a_disabled_motor_moves_nothing(self):
         printer = build("plus5")
@@ -380,7 +398,7 @@ class SetupTests(checks.FlowTestCase):
         self.assertEqual(box.filaments["slot0"].tip, path.toolhead - box_hardware.CLEAR)
         vendor.hub_slot = None
         self.assertEqual(box.filaments["slot0"].tip, path.hub - box_hardware.PARK_LENGTH)
-        self.assertEqual(box.hub.query_endstop(0.), 1)
+        self.assertFalse(box.detects("hub"))
         # A load: the slot to the hub and on to the nozzle.
         vendor.hub_slot = "slot1"
         printer.set_filament_detected(True)

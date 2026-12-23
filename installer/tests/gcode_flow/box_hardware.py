@@ -352,10 +352,17 @@ class Endstop:
     Klipper's untriggered state (harness, 2026-12-21, box_stepper.so's do_home on all four builds). A homing move ends
     when it reads `triggered`, stopping every motor added to it at that moment; home_wait resets each motor's step
     clock. homes records each home as (start, triggered, trigger time or None). It is also QIDI's BoxEndstop, whose
-    get_endstops() gives Klipper's (MCU_endstop, name) pairs."""
+    get_endstops() gives Klipper's (MCU_endstop, name) pairs.
+
+    The hub's and the toolhead's aren't wired to their sensors. They read a pin the host drives, 0 from Klipper's start,
+    and box_extras' b_endstop_timer and e_endstop_timer copy the sensor to it while they run, which QIDI's flows start
+    before a home and stop after it (harness, 2026-12-22, all four builds, and a Plus 5's unload that never stopped).
+    `relay` is that timer. QIDI's copies every 10 ms, and here the pin follows the sensor at once while it runs."""
 
     def __init__(self, box, mcu, name, sensor, slot=None):
         self.box, self.mcu, self.name, self.sensor, self.slot = box, mcu, name, sensor, slot
+        self.pin = 0
+        self.relay = None if sensor == "inlet" else box.reactor.register_timer(self._copy)
         self.steppers: list = []
         self.homes: list[tuple] = []
         self._homing = None
@@ -411,7 +418,16 @@ class Endstop:
         return homing["trigger_time"] or 0.
 
     def query_endstop(self, print_time):
-        return int(not self.box.detects(self.sensor, self.slot))
+        return int(not self.box.detects(self.sensor, self.slot)) if self.relay is None else self.pin
+
+    def _copy(self, eventtime):
+        self._write(int(not self.box.detects(self.sensor, self.slot)), eventtime)
+        return eventtime + 3600.
+
+    def _write(self, value, when):
+        self.pin = value
+        if self.homing and value == int(self._homing["triggered"]):
+            self._trigger(when)
 
     # The hardware
     @property
@@ -420,8 +436,8 @@ class Endstop:
 
     def note(self, state, when):
         """The sensor changes to detecting filament (STATE true) or not at WHEN."""
-        if self.homing and int(not state) == int(self._homing["triggered"]):
-            self._trigger(when)
+        if self.relay is None or self.relay.waketime < NEVER:
+            self._write(int(not state), when)
 
     def _trigger(self, when):
         self._homing["trigger_time"] = when

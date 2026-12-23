@@ -785,9 +785,11 @@ class LoadFlows:
                 self._record_hub(slot, True)
                 if not cleared:
                     return engine.fail(
-                        "%s's filament still reaches the Box hub after "
-                        "pulling it back %.0f mm. Check the tube between the "
-                        "hub and the toolhead." % (label, HUB_CLEAR_LIMIT),
+                        "%s's motor ran back %.0f mm to unload, but the "
+                        "Box hub's sensor still detects filament. The motor "
+                        "may be slipping, or a piece broke off in the hub. "
+                        "Check that %s's filament moved back, and clear the "
+                        "hub." % (label, HUB_CLEAR_LIMIT, label),
                         HUB_STUCK)
                 engine.save("last_load_slot", EXTERNAL)
                 rail.move(-values["park_length"], values["park_speed"],

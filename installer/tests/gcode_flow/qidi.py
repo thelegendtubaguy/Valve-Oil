@@ -1348,6 +1348,8 @@ class Vendor:
             printer.lookup_object("buttons").register_buttons([HUB_PIN], self.box_extras.b_button_callback)
             # The hub and toolhead endstops (box_hardware.Endstop), by box_extras.so's names for them.
             self.box_extras.b_endstop, self.box_extras.e_endstop = self.hardware.add_shared_endstops()
+            self.box_extras.b_endstop_timer = self.box_extras.b_endstop.relay
+            self.box_extras.e_endstop_timer = self.box_extras.e_endstop.relay
             gcode.register_command("INIT_BOX_STATE", self.cmd_INIT_BOX_STATE)
             gcode.register_command("RELOAD_ALL", self.cmd_RELOAD_ALL)
             if self.box_extras_q2:

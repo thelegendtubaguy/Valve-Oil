@@ -9,15 +9,20 @@
 #   vo_box_slot_jog does.
 # - A move that ends on a sensor (the hub, the toolhead feed sensor, or the
 #   slot's inlet) is a Klipper homing move (homing.HomingMove) on the same
-#   trapq, with the Box MCU's own MCU_endstop. The Box stops the slot within
-#   a step of the sensor changing. QIDI's box_stepper keeps each slot's
-#   endstops as BoxEndstop objects, b_endstop (hub), e_endstop (toolhead), and
-#   r_endstop (inlet), whose get_endstops() gives Klipper's (MCU_endstop,
-#   name) pairs; every slot motor of the Box is on the hub and toolhead
-#   endstops, and each on its own inlet (harness, 2026-12-21, Max 4 and Q2
-#   builds). Every Box sensor reads 0 with filament, so a home toward a sensor
+#   trapq, with the Box MCU's own MCU_endstop. QIDI's box_stepper keeps each
+#   slot's endstops as BoxEndstop objects, b_endstop (hub), e_endstop
+#   (toolhead), and r_endstop (inlet), whose get_endstops() gives Klipper's
+#   (MCU_endstop, name) pairs; every slot motor of the Box is on the hub and
+#   toolhead endstops, and each on its own inlet (harness, 2026-12-21, Max 4
+#   and Q2 builds). Every Box sensor reads 0 with filament, so a home toward a sensor
 #   detecting filament waits for Klipper's untriggered state and a home until
 #   it clears waits for the triggered state, as QIDI's own homes do.
+# - The hub and toolhead endstops aren't wired to their sensors. The host
+#   drives their pins (PA9 and PA10 on the last Box): two box_extras timers,
+#   which QIDI's flows start before a home and stop after it, read the sensor
+#   every 10 ms and write a change to its pin. A home without its timer runs
+#   its full length, or stops at once, on whatever the pin was left at. Each
+#   inlet endstop reads its own sensor (harness and a Plus 5, 2026-12-22).
 # - Gearing ties the slot motor to the extruder through QIDI's
 #   extruder_stepper, after the slot's step clock is reset. The Box's feed is
 #   stopped and the slot's step clock put back to Klipper's, as a homing
@@ -94,6 +99,10 @@ USE_DEFAULT = "default"
 # Box sensors a home can end on, and QIDI's box_stepper attribute for each.
 HUB, TOOLHEAD, INLET = "hub", "toolhead", "inlet"
 SENSOR_ENDSTOPS = {HUB: "b_endstop", TOOLHEAD: "e_endstop", INLET: "r_endstop"}
+# The box_extras timer that copies each sensor to the pin its homes stop on.
+SENSOR_RELAYS = {HUB: "b_endstop_timer", TOOLHEAD: "e_endstop_timer"}
+# How long a relay runs before a home on it starts, for its first write, s.
+RELAY_LEAD = 0.05
 # Klipper's `triggered` for a home toward a sensor detecting filament, and for
 # one back until it clears. Every Box sensor reads 0 with filament.
 TOWARD_FILAMENT, UNTIL_CLEAR = False, True
@@ -268,6 +277,27 @@ class BoxHardware:
                 "QIDI Box slot %s has no %s sensor that stops its motor"
                 % (slot_label(slot), sensor))
         return endstops
+
+    @contextlib.contextmanager
+    def relayed(self, slot, sensor):
+        """Copy SENSOR's reading to the pin its homes stop on, meanwhile."""
+        if sensor not in SENSOR_RELAYS:
+            yield
+            return
+        timer = getattr(self.printer.lookup_object("box_extras", None),
+                        SENSOR_RELAYS[sensor], None)
+        if timer is None:
+            raise self.printer.command_error(
+                "QIDI Box slot %s can't stop at the %s sensor: QIDI's Box "
+                "code has no %s" % (slot_label(slot), sensor,
+                                    SENSOR_RELAYS[sensor]))
+        reactor = self.printer.get_reactor()
+        reactor.update_timer(timer, reactor.NOW)
+        try:
+            reactor.pause(reactor.monotonic() + RELAY_LEAD)
+            yield
+        finally:
+            reactor.update_timer(timer, reactor.NEVER)
 
     def feed_slot(self, slot):
         """Whether QIDI's Box auto-feed is set up on SLOT."""
@@ -486,9 +516,11 @@ class SlotRail:
         try:
             # As a probe, so the slot's position afterwards is where its motor
             # stopped, counted in steps from where it started.
-            hmove.homing_move(
-                [start + distance, 0., 0., 0.], speed, probe_pos=True,
-                triggered=UNTIL_CLEAR if distance < 0 else TOWARD_FILAMENT)
+            with self.motion.hardware.relayed(self.slot, sensor):
+                hmove.homing_move(
+                    [start + distance, 0., 0., 0.], speed, probe_pos=True,
+                    triggered=UNTIL_CLEAR if distance < 0
+                    else TOWARD_FILAMENT)
         except self.printer.command_error as e:
             if not str(e).startswith(MISSED):
                 raise

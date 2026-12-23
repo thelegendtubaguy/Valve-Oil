@@ -92,6 +92,8 @@ class Completion:
 
 
 class Reactor:
+    NOW, NEVER = 0., NEVER
+
     def __init__(self):
         self.now = 100.
         self.others = []
@@ -105,6 +107,10 @@ class Reactor:
 
     def completion(self):
         return Completion(self)
+
+    def update_timer(self, timer, waketime):
+        timer.running = waketime < NEVER
+        timer.started += timer.running
 
 
 class Machine:
@@ -272,10 +278,12 @@ class BoxMcu:
 
 
 class McuEndstop:
-    """The Box MCU's MCU_endstop for one sensor: it reads 0 with filament at the sensor."""
+    """The Box MCU's MCU_endstop for one sensor: it reads 0 with filament at the sensor. The hub's and the toolhead's read
+    a pin, 0 from Klipper's start, which follows the sensor only while box_extras' timer for it, `relay`, runs."""
 
-    def __init__(self, machine, name, detects):
+    def __init__(self, machine, name, detects, relayed=False):
         self.machine, self.name, self.detects = machine, name, detects
+        self.relay = types.SimpleNamespace(running=False, started=0) if relayed else None
         self.steppers, self.starts, self.timeout = [], [], False
         self.trigger_time = 0.
 
@@ -292,6 +300,8 @@ class McuEndstop:
         tips = {s.name: s.filament.tip for s in self.machine.steppers if s.filament is not None}
         if moving.filament is not None and moving.filament.grip:
             tips[moving.name] = moving.filament.tip + coord - moving.coord
+        if self.relay is not None and not self.relay.running:
+            return 0
         return 0 if self.detects(tips) else 1
 
     def home_start(self, print_time, sample_time, sample_count, rest_time, triggered=True):
@@ -479,9 +489,10 @@ class Printer:
         mcus = [BoxMcu(self.reactor, "mcu_box1", self.feed_log), BoxMcu(self.reactor, "mcu_box2", self.feed_log)]
         self.filament = {slot: Filament(tip) for slot, tip in filament.items()}
         self.box = {}
-        hub = McuEndstop(self.machine, "b_endstop", lambda tips: any(tip >= HUB_AT for tip in tips.values()))
+        hub = McuEndstop(self.machine, "b_endstop", lambda tips: any(tip >= HUB_AT for tip in tips.values()),
+                         relayed=True)
         toolhead = McuEndstop(self.machine, "e_endstop",
-                              lambda tips: any(tip >= TOOLHEAD_AT for tip in tips.values()))
+                              lambda tips: any(tip >= TOOLHEAD_AT for tip in tips.values()), relayed=True)
         self.endstops = {"hub": hub, "toolhead": toolhead}
         for slot in range(8):
             stepper = Stepper(self.machine, "slot%d" % slot, mcus[slot // 4], self.filament.get(slot))
@@ -500,6 +511,7 @@ class Printer:
         self.objects = {
             "gcode": self.gcode, "toolhead": Toolhead(self), "stepper_enable": StepperEnable(),
             "save_variables": SaveVariables(variables), "motion_queuing": self.machine,
+            "box_extras": types.SimpleNamespace(b_endstop_timer=hub.relay, e_endstop_timer=toolhead.relay),
             "box_autofeed": self.autofeed, "extruder": types.SimpleNamespace(get_trapq=lambda: "extruder-tq"),
             "filament_switch_sensor filament_switch_sensor": self.sensor,
             **{"box_stepper slot%d" % slot: box for slot, box in self.box.items()},
@@ -593,6 +605,17 @@ class SlotHomeTests(unittest.TestCase):
                 # Klipper's homing end resets the step clock of every slot motor on the endstop, as QIDI's homes do.
                 self.assertTrue(all(stepper.homing_ends for stepper in endstop.steppers))
                 self.assert_handed_back(printer, 1)
+                relays = {name: (e.relay.started, e.relay.running) for name, e in printer.endstops.items() if e.relay}
+                self.assertEqual(relays, {name: (int(name == sensor), False) for name in ("hub", "toolhead")})
+
+    def test_a_home_whose_sensor_cant_be_relayed_moves_nothing(self):
+        # A home on a pin nothing copies the sensor to ran its full length on a Plus 5, 1500 mm of an unload.
+        printer, motion = start({1: 50.})
+        del printer.objects["box_extras"].b_endstop_timer
+        with self.assertRaisesRegex(CommandError, "can't stop at the hub sensor"):
+            motion.motion.home(1, "hub", 3000., 85., 50.)
+        self.assertEqual(printer.filament[1].tip, 50.)
+        self.assert_handed_back(printer, 1)
 
     def test_a_home_that_never_reaches_its_sensor_runs_its_full_length(self):
         printer, motion = start({2: 50.})
@@ -617,6 +640,7 @@ class SlotHomeTests(unittest.TestCase):
             motion.motion.home(1, "hub", 3000., 85., 50.)
         self.assert_handed_back(printer, 1)
         self.assertFalse(motion.motion.queue.busy())
+        self.assertFalse(printer.endstops["hub"].relay.running)
 
     def test_a_sensor_that_does_not_stop_the_slot_is_refused(self):
         printer, motion = start()
