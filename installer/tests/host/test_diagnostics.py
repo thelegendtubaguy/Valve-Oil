@@ -8,7 +8,7 @@ from installer.tests.helpers import FIXTURES_ROOT, temp_path
 
 LOGS = FIXTURES_ROOT / "diagnostics"
 # Lines box_flow_recovery writes for an unload from the toolhead (26.11.22.2 and later): one whose pull-backs Klipper
-# dropped inside a cancelled part, and ones that cleared the toolhead sensor, before and since 26.12.23.1.
+# dropped inside a cancelled part, and ones that cleared the toolhead sensor, before and since 26.12.23.2.
 STAMP = "2026-11-22 12:22:34 - "
 DROPPED_UNLOAD = [
     STAMP + "vo_box_flow_recovery: Box unload of 1A stopped: Klipper didn't move the extruder for the 105 mm of "

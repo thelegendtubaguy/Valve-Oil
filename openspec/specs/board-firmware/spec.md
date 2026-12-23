@@ -197,7 +197,7 @@ The Max 4 mainboard image SHALL be generated only from the pinned stock `02.01.0
 - **THEN** the patched mainboard forwards exactly what stock forwards, at the same time
 
 ### Requirement: THR transfer is admitted and byte-verified
-The THR transfer SHALL require supported firmware, idle ready state with zero heater targets (or, for `thr-firmware.sh restore`, a Klipper stopped in error or shutdown), exclusive service ownership, and exact known THR application/bootloader identities with validated recovery timing. It MUST preserve stock recovery files before erase, run in recovery mode with a journal, and verify the complete resulting application and unchanged bootloader before success. It MUST NOT change `printer.cfg`.
+The THR transfer SHALL require supported firmware, idle ready state with zero heater targets (or, for `thr-firmware.sh restore`, a Klipper stopped in error or shutdown), exclusive service ownership, and exact known THR application/bootloader identities with validated recovery timing. It MUST preserve stock recovery files before erase, keep a journal, and verify the complete resulting application and unchanged bootloader before success. It MUST NOT change `printer.cfg`.
 
 #### Scenario: Known stock or patched application is detected
 - **WHEN** safe preconditions hold and readback matches an admitted image
@@ -220,7 +220,7 @@ The THR transfer SHALL require supported firmware, idle ready state with zero he
 - **AND** the configuration installation result is unaffected
 
 #### Scenario: Interrupted transfer falls back to stock firmware
-- **WHEN** a recovery-mode transfer reports that the stock fallback image was programmed
+- **WHEN** a transfer reports that the stock fallback image was programmed
 - **THEN** the installer verifies complete readback against the stock application, restores previous service states without a firmware blocker, and reports that this project's THR firmware was not applied
 
 #### Scenario: Admission fails or firmware work is interrupted
@@ -238,11 +238,16 @@ The THR transfer SHALL require supported firmware, idle ready state with zero he
 - **WHEN** the record remains because the installer was stopped, the printer restarted or lost power, or a rescue couldn't finish
 - **THEN** a unit the installer enabled before the first erase runs the rescue at boot, before Klipper and the touchscreen start, and settles the record when the rescue verifies the THR
 - **AND** the next install, update, or enrolled automatic update runs the rescue first, after any running rescue unit ends, and otherwise stops at the record
+- **AND** the services the record names as running before the flash run again once the THR is verified
 - **AND** a record without the rescue's inputs, from an earlier release, is left for manual recovery
 
-#### Scenario: Bootloader without validated recovery timing
-- **WHEN** an admitted bootloader has no validated recovery timing
-- **THEN** no erase or transfer occurs and previous service states are restored
+#### Scenario: A record is left while Klipper runs
+- **WHEN** a run finds a record, and Klipper is ready and runs a command or a print
+- **THEN** no service is stopped, and a later run settles the record
+
+#### Scenario: A QIDI firmware update is flashing the THR
+- **WHEN** another installer command runs while that update is running
+- **THEN** it leaves the update's record alone, and at boot the rescue ends before the update resumes
 
 #### Scenario: Dry run
 - **WHEN** the installer runs with `--dry-run`
@@ -354,14 +359,18 @@ The tool SHALL distinguish non-erasing probes, completed transfers, and verified
 - **THEN** verification fails regardless of the vendor version string or transfer acknowledgements
 
 ### Requirement: Transfer recovery is limited to validated bootloader timing
-For a bootloader whose session, exit, and startup timing, and what it does when a data session goes quiet, have been validated, a transfer MAY run in recovery mode with the backup's stock application as the fallback. Recovery mode and rescue MUST be refused before serial access for any other bootloader. The outcome SHALL distinguish the requested image, the fallback image, data acknowledged without an end acknowledgement, and failure; none of them is installation evidence.
+A bootloader SHALL be admitted only when its session, exit, and startup timing, and what it does when a data session goes quiet, have been validated. Transfer and rescue MUST refuse any other before serial access. Every transfer SHALL recover from a failed exchange with the backup's stock application as the fallback. The outcome SHALL distinguish the requested image, the fallback, data acknowledged without an end acknowledgement, and failure; none is installation evidence.
 
-#### Scenario: Recovery mode on an unvalidated bootloader
-- **WHEN** recovery mode is requested and the backup's bootloader has no validated timing
+#### Scenario: Backup of a bootloader that isn't admitted
+- **WHEN** a transfer or rescue is given a backup whose bootloader has no validated timing
 - **THEN** the tool fails before opening the UART
 
+#### Scenario: The bootloader doesn't answer after the reset
+- **WHEN** no identity reply arrives early in the startup window
+- **THEN** nothing is erased, and the rescue reads the THR and leaves its firmware as it is
+
 ### Requirement: Transfer recovery never programs into an uncertain session
-In recovery mode the tool SHALL resume the requested image when the failed exchange is idempotent, and SHALL otherwise let the bootloader's session expire and program the fallback in a new session, unless the bootloader halts when a session goes quiet. It MUST NOT send start into a session that may already hold programmed data, MUST NOT repeat an unacknowledged first data packet, and while the session state is uncertain MUST send only identity requests and idempotent data packets.
+The tool SHALL resume the requested image when the failed exchange is idempotent, and SHALL otherwise let the bootloader's session expire and program the fallback in a new session, unless the bootloader halts when a session goes quiet. It MUST NOT send start into a session that may already hold programmed data, MUST NOT repeat an unacknowledged first data packet, and while the session state is uncertain MUST send only identity requests and idempotent data packets.
 
 #### Scenario: Later data packet is interrupted
 - **WHEN** a data packet after the first goes unacknowledged and the bootloader answers again within its session
@@ -390,7 +399,11 @@ For a bootloader that halts when a data session goes quiet, a transfer or rescue
 - **THEN** the tool keeps the session open with identity requests while it waits for a late acknowledgement, and without one reports failure with the THR state unknown, sending no start or data packet
 
 ### Requirement: Interrupted transfers are resumable by another process
-A recovery-mode transfer SHALL keep a journal of the image being written, the data packet about to be sent, and, by boot, when the board last heard from it. A rescue SHALL finish an interrupted transfer from whatever state the board is in, then read the board back and report whether it holds the requested image, another admitted image, or an unknown state. A rescue MUST NOT resend the first data packet.
+A transfer SHALL keep a journal of the image being written, the data packet about to be sent, and, by boot, when the board last heard from it. A rescue SHALL finish an interrupted transfer from whatever state the board is in, then read the board back and report whether it holds the requested image, another admitted image, or an unknown state. A rescue MUST NOT resend the first data packet.
+
+#### Scenario: The journal can't be written
+- **WHEN** the printer's storage takes no journal
+- **THEN** a transfer that hasn't erased anything stops, and one that has goes on to a whole image
 
 #### Scenario: The transferring process died moments ago
 - **WHEN** a rescue in the same boot finds the journal's session still open and the journal's next packet is not the first
@@ -471,11 +484,19 @@ The open THR firmware SHALL leave a spike that reaches only one conversion of an
 - **THEN** Klipper shuts down with `ADC out of range` as soon as it would with QIDI's image
 
 ### Requirement: Z homing stops when the load cell stops measuring
-While the load cell is armed for homing, the open THR firmware SHALL stop the move with the host's error reason when it has had no usable reading for 10 ms, when a reading is at the chip's limit, when the chip didn't keep the configuration it was sent, or when no zero was taken. A reading that was not taken cleanly SHALL be dropped rather than compared.
+While the load cell is armed for homing, the open THR firmware SHALL stop the move with the host's error reason when it has had no usable reading for 10 ms, when a reading is at the chip's limit, when the chip didn't keep the configuration it was sent, or when no zero was taken. A reading that was not taken cleanly SHALL be dropped rather than compared. This and the stop on contact SHALL hold however long the move takes.
 
 #### Scenario: Load cell dies during homing
 - **WHEN** the load cell stops answering while the nozzle moves toward the bed
 - **THEN** the move stops within 15 ms and Klipper reports a load cell error instead of a homed axis
+
+#### Scenario: Contact late in a long move
+- **WHEN** the nozzle touches the bed, or the load cell stops answering, after a homing move has run for more than 29.8 s
+- **THEN** the move stops as it does early in a move
+
+#### Scenario: Contact before the move's trigger has started
+- **WHEN** the nozzle touches the bed after the load cell is armed and before the trigger that stops the move has reached the THR
+- **THEN** the move stops when that trigger starts
 
 #### Scenario: One spoiled reading
 - **WHEN** one reading is garbled while the nozzle is clear of the bed
@@ -493,7 +514,15 @@ The open THR firmware SHALL use a load cell reading, for a single reading, the z
 - **THEN** no spoiled reading ends it
 
 ### Requirement: Open THR firmware waits for the load cell have a limit
-The open THR firmware SHALL shut down with `CS1237 timeout` when a load cell command has waited 150 ms without a usable reply from the chip, and SHALL go on answering Klipper and feeding its watchdog meanwhile.
+The open THR firmware SHALL shut down with `CS1237 timeout` when a load cell command has waited 150 ms without a usable reply from the chip, and SHALL go on answering Klipper and feeding its watchdog meanwhile. A query that the chip answers within 12 ms SHALL be answered before it is acknowledged, because Klipper otherwise sends it again.
+
+#### Scenario: A zero before homing
+- **WHEN** Klipper asks for a zero, a configuration, or a reading from a load cell that works
+- **THEN** it gets one reply and sends the query once
+
+#### Scenario: A load cell at its limit
+- **WHEN** Klipper asks for one reading while the load cell reads the chip's limit
+- **THEN** the reply is the limit
 
 #### Scenario: No load cell
 - **WHEN** Klipper configures a load cell that never answers

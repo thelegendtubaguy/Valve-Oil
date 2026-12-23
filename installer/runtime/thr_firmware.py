@@ -10,6 +10,7 @@ import tempfile
 import time
 import urllib.parse
 import urllib.request
+from contextlib import suppress
 from pathlib import Path
 
 from . import messages
@@ -279,14 +280,6 @@ def flash_thr_firmware(
             reporter.line("Reading and admitting THR application and bootloader...")
             snapshot = command("snapshot", "--output-dir", before, allow=(protocol.UNSUPPORTED_BOOTLOADER,))
             if snapshot.returncode == protocol.UNSUPPORTED_BOOTLOADER:
-                boot = (before / "bootloader.bin").read_bytes()
-                region = (before / "application-region.bin").read_bytes()
-                summary = json.loads((before / "report.json").read_text())
-                if (len(boot) != 0x8000 or len(region) != 0x18000
-                        or protocol.digest(boot) in protocol.thr_bootloaders.ADMITTED_BOOTLOADERS
-                        or summary.get("bootloader_sha256") != protocol.digest(boot)
-                        or summary.get("application_region_sha256") != protocol.digest(region)):
-                    raise ThrFirmwareError("Incomplete unsupported-bootloader capture")
                 fsync_directory(before)
                 fsync_directory(directory)
                 unsupported_summary = before / "report.json"
@@ -325,8 +318,6 @@ def flash_thr_firmware(
                 image = (thr_image(paths.bundle_root, manifest) if pinned.is_project_build and not restore else app)
                 if protocol.digest(image) != wanted:
                     raise ThrFirmwareError("The THR image does not match the image pinned for QIDI firmware " + pinned.firmware)
-                if not protocol.identify_bootloader(boot).recoverable:
-                    raise ThrFirmwareError("This THR bootloader has no validated recovery; THR firmware was not changed.")
                 image_path = directory / "patched-thr.bin"
                 atomic_write_bytes(image_path, image, mode=0o600)
                 progress = directory / "progress.json"
@@ -341,11 +332,12 @@ def flash_thr_firmware(
                               "power on...")
                 try:
                     transfer = command("transfer", "--image", image_path, "--backup-dir", stock_backup, "--reset",
-                                       "--confirm-write", "--firmware", pinned.firmware, "--recover-to-stock",
-                                       "--progress", progress, allow=(protocol.FELL_BACK, protocol.END_UNCONFIRMED))
+                                       "--confirm-write", "--firmware", pinned.firmware, "--progress", progress,
+                                       allow=(protocol.FELL_BACK, protocol.END_UNCONFIRMED))
                     # A restore that fell back still wrote QIDI's image, which is what it was asked for.
                     fell_back = transfer.returncode == protocol.FELL_BACK and not restore
-                    sleep(12)
+                    # The THR starts its application a second after it acknowledges the end.
+                    sleep(12 if transfer.returncode else 2)
                     after = directory / "after"
                     reporter.line("Reading back the complete THR application and bootloader...")
                     command("snapshot", "--output-dir", after)
@@ -358,11 +350,11 @@ def flash_thr_firmware(
                         _note_unanswered(paths, record, manifest)
                         raise
                     fell_back = outcome == FELL_BACK
+                calibrate = _note_outcome(paths, record, manifest, evidence, installed=existing_installation(paths, release))
                 # From here a power-on reads the THR and doesn't write to it.
                 _set_phase(marker, record, protocol.VERIFIED)
-                calibrate = _note_outcome(paths, record, manifest, evidence, installed=existing_installation(paths, release))
-            atomic_write_text(directory / "verification.json", json.dumps(evidence, indent=2) + "\n", mode=0o600)
             verified = True
+            atomic_write_text(directory / "verification.json", json.dumps(evidence, indent=2) + "\n", mode=0o600)
         except Exception as exc:
             unchanged = " THR firmware was not changed." if stopped is not None and not firmware_may_have_changed else ""
             raise ThrFirmwareError("THR firmware operation failed; configuration installation is retained. Recovery files: " + str(directory) + ". " + str(exc) + unchanged) from exc
@@ -477,12 +469,10 @@ def _wait_for_klipper(paths, marker, record, version, *, stopped_ok, urlopen, sl
     try:
         return wait_for_thr_printer_ready(paths, urlopen=urlopen, sleep=sleep, clock=clock, stopped_ok=stopped_ok)
     except ThrFirmwareError:
-        if version is None:
-            raise
-        stopped = _klipper_stopped(paths, urlopen)
-        if _thr_version(paths, urlopen) == version:
-            return stopped or "not ready yet"
-        if stopped is None or "'THR'" not in stopped:
+        stopped, reported = _klipper_stopped(paths, urlopen), _thr_version(paths, urlopen)
+        if reported is not None and version in (None, reported):
+            return stopped
+        if version is None or stopped is None or "'THR'" not in stopped:
             raise
         manifest = _manifest(paths, record)
         _unverified(paths, marker, record, manifest)
@@ -545,6 +535,7 @@ def _note_outcome(paths, record, manifest, evidence, *, installed=True) -> bool:
         atomic_delete(paths.printer_data_root / BACKUP_DIRECTORY / UNANSWERED_FILE)
     # A record from an earlier release doesn't say what the THR held, so it counts as QIDI's image.
     held = record["rescue"].get("held", manifest["thr"]["stock_sha256"])
+    record["rescue"]["held"] = now  # a record that stays asks for no second calibration
     return installed and mark_thr_changed(paths, manifest["thr"], held, now)
 
 
@@ -584,9 +575,9 @@ def _manifest(paths, record):
         raise ThrFirmwareError("The unfinished THR flash's files can't be read: " + str(exc)) from exc
 
 
-def _unit_active(run) -> bool:
+def _unit_active(run, unit=RESCUE_UNIT) -> bool:
     try:
-        result = run(["systemctl", "is-active", RESCUE_UNIT], capture_output=True, text=True, timeout=10)
+        result = run(["systemctl", "is-active", unit], capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
         return False
     return (result.stdout or "").strip() in ("active", "activating", "deactivating", "reloading")
@@ -629,12 +620,16 @@ def finish_pending(*, paths, reporter, environ=None, input_stream=None, run=None
     try:
         check_thr_printer_ready(paths, urlopen=urlopen)
     except ThrPrinterNotReady:
-        pass  # Klipper can't be ready without a working THR, and with it neither prints nor heats.
+        # Klipper is never ready without a working THR. One that is ready runs a command, which a stop would break off.
+        with suppress(PrinterStateError):
+            if klipper_state(paths.moonraker_url, urlopen=urlopen, klipper_fallback=True)[0] == "ready":
+                raise
     password = authenticate_sudo(run=run, environ=env, reporter=reporter, input_stream=input_stream)
     states = {}
     for service in SERVICES:
         result = run(["systemctl", "is-active", service], capture_output=True, text=True, timeout=5)
-        states[service] = "active" if (result.stdout or "").strip() in RUNNING_STATES else "inactive"
+        states[service] = "active" if ((result.stdout or "").strip() in RUNNING_STATES
+                                       or (record.get("services") or {}).get(service) == "active") else "inactive"
     session = detached(run)
     directory = Path(record["backup_directory"])
     python = paths.printer_data_root.parent / "klippy-env/bin/python"
@@ -652,8 +647,8 @@ def finish_pending(*, paths, reporter, environ=None, input_stream=None, run=None
             _unverified(paths, marker, record, manifest)
             reporter.line("The THR firmware could not be finished: " + exc.message + " " + next_step(record, manifest))
             raise
-        _set_phase(marker, record, protocol.VERIFIED)
         calibrate = _note_outcome(paths, record, manifest, evidence)
+        _set_phase(marker, record, protocol.VERIFIED)
         for service in SERVICES:
             if states[service] == "active" or service == "klipper.service":
                 run_sudo(["systemctl", "start", service], run=session, password=password, timeout=60)
@@ -676,6 +671,8 @@ def finish_pending(*, paths, reporter, environ=None, input_stream=None, run=None
 def _unverified(paths, marker, record, manifest) -> None:
     """The THR doesn't answer. One that was read back before may be written to again at the next power-on."""
     from scripts import flash_thr_firmware as protocol
+    # The boot unit's second step must not settle on an earlier rescue's result.
+    (Path(record["backup_directory"]) / protocol.RESCUE_RESULT).unlink(missing_ok=True)
     if record["phase"] == protocol.VERIFIED:
         _set_phase(marker, record, "programming")
     _note_unanswered(paths, record, manifest)
@@ -723,7 +720,7 @@ def rescue_unit_text(paths, bundle: Path) -> str:
             "Description=Valve Oil THR firmware rescue\n"
             "DefaultDependencies=no\n"
             "After=local-fs.target\n"
-            "Before=klipper.service vo-screen.service qidi-client.service vo-auto-update.service\n"
+            "Before=klipper.service vo-screen.service qidi-client.service vo-auto-update.service vo-firmware-update.service\n"
             f"ConditionPathExists={record}\n\n"
             "[Service]\n"
             "Type=oneshot\n"
@@ -799,77 +796,39 @@ def install_catch_binary(paths, bundle, *, run, password) -> bool:
     return False
 
 
-def install_rescue_unit(paths, *, run, password) -> None:
-    from .firmware_update import _settled_bundle
-    target = SYSTEMD_DIR / RESCUE_UNIT
-    bundle = _settled_bundle(paths)
-    catch = bundle / "installer/system/vo_thr_catch.py"
-    try:
-        current_catch = CATCH_SCRIPT.read_bytes()
-    except OSError:
-        current_catch = None
-    if current_catch != catch.read_bytes():
-        if run_sudo(["install", "-m", "0644", str(catch), str(CATCH_SCRIPT)], run=run, password=password,
-                    timeout=60).returncode:
-            raise ThrFirmwareError(f"Could not install {CATCH_SCRIPT}; THR firmware was not changed.")
-    install_catch_binary(paths, bundle, run=run, password=password)
-    try:
-        current_generator = GENERATOR.read_text(encoding="utf-8")
-    except OSError:
-        current_generator = None
-    if current_generator is not None and not current_generator.startswith("#!/bin/sh\n" + GENERATOR_MARKER):
-        raise ThrFirmwareError(f"Existing {GENERATOR} is unrecognized and was preserved; THR firmware was not changed.")
-    if current_generator != generator_text(paths):
-        staged = paths.printer_data_root / BACKUP_DIRECTORY / GENERATOR.name
-        atomic_write_text(staged, generator_text(paths), mode=0o644)
-        try:
-            for step in (["mkdir", "-p", str(GENERATOR.parent)], ["install", "-m", "0755", str(staged), str(GENERATOR)]):
-                if run_sudo(step, run=run, password=password, timeout=60).returncode:
-                    raise ThrFirmwareError(f"Could not install {GENERATOR}; THR firmware was not changed.")
-        finally:
-            staged.unlink(missing_ok=True)
-    text = rescue_unit_text(paths, bundle)
+def _install_file(paths, target, text, mode, *, run, password, marker="") -> None:
+    """Put text at target as root, unless it is there. A file that doesn't start with marker isn't Valve Oil's."""
     try:
         current = target.read_text(encoding="utf-8")
     except OSError:
         current = None
-    if current is not None and not current.startswith(RESCUE_UNIT_MARKER):
+    if current is not None and not current.startswith(marker):
         raise ThrFirmwareError(f"Existing {target} is unrecognized and was preserved; THR firmware was not changed.")
-    if current != text:
-        staged = paths.printer_data_root / BACKUP_DIRECTORY / RESCUE_UNIT
-        atomic_write_text(staged, text, mode=0o644)
-        try:
-            for step in (["install", "-m", "0644", str(staged), str(target)], ["systemctl", "daemon-reload"]):
-                if run_sudo(step, run=run, password=password, timeout=60).returncode:
-                    raise ThrFirmwareError(f"Could not install {target}; THR firmware was not changed.")
-        finally:
-            staged.unlink(missing_ok=True)
-    if run_sudo(["systemctl", "enable", RESCUE_UNIT], run=run, password=password, timeout=60).returncode:
-        raise ThrFirmwareError(f"Could not enable {RESCUE_UNIT}; THR firmware was not changed.")
+    if current == text:
+        return
+    staged = paths.printer_data_root / BACKUP_DIRECTORY / target.name
+    atomic_write_text(staged, text, mode=0o644)
+    try:
+        for step in (["mkdir", "-p", str(target.parent)], ["install", "-m", mode, str(staged), str(target)]):
+            if run_sudo(step, run=run, password=password, timeout=60).returncode:
+                raise ThrFirmwareError(f"Could not install {target}; THR firmware was not changed.")
+    finally:
+        staged.unlink(missing_ok=True)
+
+
+def install_rescue_unit(paths, *, run, password) -> None:
+    from .firmware_update import _settled_bundle
+    bundle = _settled_bundle(paths)
+    root = {"run": run, "password": password}
+    _install_file(paths, CATCH_SCRIPT, (bundle / "installer/system/vo_thr_catch.py").read_text(encoding="utf-8"), "0644", **root)
+    install_catch_binary(paths, bundle, **root)
+    _install_file(paths, GENERATOR, generator_text(paths), "0755", marker="#!/bin/sh\n" + GENERATOR_MARKER, **root)
+    _install_file(paths, SYSTEMD_DIR / RESCUE_UNIT, rescue_unit_text(paths, bundle), "0644", marker=RESCUE_UNIT_MARKER, **root)
+    for step in (["systemctl", "daemon-reload"], ["systemctl", "enable", RESCUE_UNIT]):
+        if run_sudo(step, timeout=60, **root).returncode:
+            raise ThrFirmwareError(f"Could not enable {RESCUE_UNIT}; THR firmware was not changed.")
     # Neither install nor systemctl writes through to storage; a power cut after the first erase must find the unit.
     os.sync()
-
-
-def refresh_rescue_unit(paths, *, run, password) -> bool:
-    """Rewrite an installed rescue unit, its generator, and the catch where they still name what releases before
-    26.11.22.3 called tltg. Nothing is installed where there is no rescue unit, or while a flash is unfinished."""
-    try:
-        current = (SYSTEMD_DIR / RESCUE_UNIT).read_text(encoding="utf-8")
-    except OSError:
-        return False
-    if not current.startswith(RESCUE_UNIT_MARKER) or (paths.printer_data_root / THR_RECOVERY_MARKER).exists():
-        return False
-    texts = [current]
-    for path in (GENERATOR, CATCH_SCRIPT):
-        try:
-            texts.append(path.read_text(encoding="utf-8", errors="replace"))
-        except OSError:
-            pass
-    if not any("tltg" in text for text in texts):
-        return False
-    (paths.printer_data_root / BACKUP_DIRECTORY).mkdir(mode=0o700, exist_ok=True)
-    install_rescue_unit(paths, run=run, password=password)
-    return True
 
 
 def remove_rescue_unit(*, run, password) -> None:

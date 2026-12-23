@@ -284,6 +284,7 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
             return thr_firmware.run_thr_firmware(paths=paths, reporter=reporter, action="status", environ=env)
 
         if (not args.dry_run and not checking_only and not in_firmware_update
+                and safety.firmware_update_allows_rescue(paths.printer_data_root)
                 and (paths.printer_data_root / safety.THR_RECOVERY_MARKER).exists()):
             # A THR flash an earlier run left unfinished is finished first, as vo-thr-firmware.service does at boot.
             with acquire(paths.lock_path):

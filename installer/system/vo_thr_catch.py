@@ -62,8 +62,9 @@ def frames(buffer):
         if len(buffer) < size + 6:
             return
         raw = bytes(buffer[:size + 6])
-        del buffer[:size + 6]
-        if int.from_bytes(raw[-2:], "big") == crc16(raw[1:-2]):
+        valid = int.from_bytes(raw[-2:], "big") == crc16(raw[1:-2])
+        del buffer[:len(raw) if valid else 1]
+        if valid:
             yield raw[1], raw[4:-2]
 
 
@@ -133,7 +134,7 @@ def catch(hold):
 
 
 def join():
-    """Stop an early catch that is holding, once it has written its record. True if an early catch ran this boot."""
+    """Stop an early catch that is holding, once it has written its record. True if it caught a bootloader."""
     try:
         with open(PID) as handle:
             pid = int(handle.read().strip())
@@ -147,7 +148,11 @@ def join():
             if not os.path.exists(f"/proc/{pid}"):
                 break
             time.sleep(0.05)
-    return os.path.exists(CATCH)
+    try:
+        with open(CATCH) as handle:
+            return "reply" in json.load(handle)
+    except (OSError, ValueError):
+        return False
 
 
 def main():

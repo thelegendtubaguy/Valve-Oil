@@ -292,7 +292,7 @@ REPLY_NAME = re.compile(r"'#name': '([^']+)'")
 REPLY_FIELD = re.compile(r"'(oid|clk|next_s|now|stepper_oid|state)': (-?\d+)")
 MCB_STATE = re.compile(r"\[MCB\] STATE \{.*'state': (\d+)")
 QIDI_ERROR = re.compile(r"Code:(QDE_\d+_\d+); Message:(.*)")
-# Releases before 26.12.23.1, whose unloads pulled with G-code Klipper could drop.
+# Releases before 26.12.23.2, whose unloads pulled with G-code Klipper could drop.
 UNLOAD = re.compile(
     FLOW_RECOVERY + r"(\S+) unload from the toolhead: .*extruder pulled back ([\d.]+) mm, [\d.]+ of them after its "
     r"pull-back(?:, and moved (unknown|[\d.]+ mm))?"

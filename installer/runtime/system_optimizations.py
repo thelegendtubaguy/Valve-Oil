@@ -42,7 +42,6 @@ from . import moonraker_speedups
 from . import moonraker_spoolman
 from . import moonraker_used_extruders
 from . import earlier_names
-from . import thr_firmware
 from . import addons_service
 from . import filaments_service
 from . import notify_service
@@ -3550,9 +3549,6 @@ def apply_system_optimizations(
             restore_preimages, actions, paths=paths, root=root, sudo_password=sudo_password, run=run, reporter=reporter,
             source=source,
         ) or applied_any
-        with suppress(InstallerError, OSError):
-            if thr_firmware.refresh_rescue_unit(paths, run=run, password=sudo_password or ""):
-                reporter.debug(event="system_optimizations.thr_rescue_unit_refreshed")
         _remove_staged_leftovers(selected_ids, spec=spec, root=root, sudo_password=sudo_password, run=run)
         result = _compact_host_ledger(ledger, actions=actions, restore_preimages=restore_preimages)
         if current_preimages:

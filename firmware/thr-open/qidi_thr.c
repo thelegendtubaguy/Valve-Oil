@@ -5,6 +5,7 @@
 //
 // This file may be distributed under the terms of the GNU GPLv3 license.
 
+#include <stdlib.h> // abs
 #include "autoconf.h" // CONFIG_CLOCK_FREQ
 #include "basecmd.h" // oid_alloc
 #include "board/gpio.h" // gpio_out_write
@@ -17,7 +18,7 @@
 
 // The chip needs 455ns for each SCLK level
 #define PULSE_TICKS (CONFIG_CLOCK_FREQ / 2000000)
-// How often to look for a reading when the host didn't say
+// How often to look for a reading
 #define POLL_TICKS (CONFIG_CLOCK_FREQ / 20000)
 // The chip has a new reading every 781us. For the last 26us before it, DOUT is
 // high and clocks do nothing, and then the new reading starts at its first bit.
@@ -30,6 +31,9 @@
 #define HOMING_LIMIT_TICKS (CONFIG_CLOCK_FREQ / 1000 * 10)
 // Any other wait for the chip ends after this long
 #define WAIT_LIMIT_TICKS (CONFIG_CLOCK_FREQ / 1000 * 150)
+// How long a command waits for the chip before its reply comes later. The first
+// zero after a configuration change takes 13 readings.
+#define ANSWER_TICKS (CONFIG_CLOCK_FREQ / 1000 * 12)
 
 #define CMD_WRITE_CONFIG 0x65
 #define CMD_READ_CONFIG 0x56
@@ -40,15 +44,16 @@
 
 struct cs1237_adc {
     struct timer timer;
-    uint32_t rest_ticks, ready_clock, progress_clock, high_clock, retry_clock;
-    uint32_t sample, zero, zero_samples[ZERO_READINGS];
-    uint32_t homing_clock, trigger_clock, threshold;
+    uint32_t ready_clock, progress_clock, high_clock, retry_clock;
+    int32_t sample, zero, zero_samples[ZERO_READINGS]; // 0 before the first
+    uint32_t homing_clock, trigger_clock;
+    int32_t threshold;
     struct trsync *ts;
     struct gpio_in dout;
     struct gpio_out sclk;
     uint8_t dout_pin, config, config_tries, configured, jobs;
-    uint8_t streaming, homing, polling, ready, seen_high;
-    uint8_t has_sample, has_zero, settle_count, zero_count;
+    uint8_t homing, polling, ready, seen_high;
+    uint8_t settle_count, zero_count;
     uint8_t trigger_reason, error_reason;
 };
 
@@ -61,6 +66,7 @@ enum {
 static struct task_wake cs1237_wake;
 
 void command_config_cs1237(uint32_t *args);
+void cs1237_task(void);
 
 
 /****************************************************************
@@ -143,7 +149,7 @@ static uint_fast8_t
 cs1237_event(struct timer *timer)
 {
     struct cs1237_adc *cs = container_of(timer, struct cs1237_adc, timer);
-    if (!cs->jobs && !cs->homing && !cs->streaming) {
+    if (!cs->jobs && !cs->homing) {
         cs->polling = 0;
         return SF_DONE;
     }
@@ -160,7 +166,7 @@ cs1237_event(struct timer *timer)
     if ((int32_t)(now - cs->progress_clock) > HOMING_LIMIT_TICKS) {
         sched_wake_task(&cs1237_wake);
     }
-    cs->timer.waketime = now + cs->rest_ticks;
+    cs->timer.waketime = now + POLL_TICKS;
     return SF_RESCHEDULE;
 }
 
@@ -172,7 +178,7 @@ start_polling(struct cs1237_adc *cs)
         cs->polling = 1;
         cs->ready = cs->seen_high = 0;
         cs->retry_clock = timer_read_time();
-        cs->timer.waketime = cs->retry_clock + cs->rest_ticks;
+        cs->timer.waketime = cs->retry_clock + POLL_TICKS;
         sched_add_timer(&cs->timer);
     }
     irq_enable();
@@ -201,6 +207,10 @@ start_job(struct cs1237_adc *cs, uint8_t job)
         cs->progress_clock = timer_read_time();
     cs->jobs |= job;
     start_polling(cs);
+    // Klipper repeats a query that isn't answered before it is acknowledged
+    uint32_t start = timer_read_time();
+    while (cs->jobs && timer_read_time() - start < ANSWER_TICKS)
+        cs1237_task();
 }
 
 
@@ -209,7 +219,7 @@ start_job(struct cs1237_adc *cs, uint8_t job)
  ****************************************************************/
 
 static void
-send_reading(uint8_t oid, uint32_t reading, uint8_t job)
+send_reading(uint8_t oid, int32_t reading, uint8_t job)
 {
     uint8_t data[4] = { reading, reading >> 8, reading >> 16, 0 };
     if (job == JOB_ZERO)
@@ -220,26 +230,21 @@ send_reading(uint8_t oid, uint32_t reading, uint8_t job)
         sendf("query_cs1237_zero_read_o oid=%c data=%*s", oid, 4, data);
 }
 
+// Homing stays armed until its trsync has started, which can be later, because
+// the host sends the two commands through different queues.
 static void
 end_homing(struct cs1237_adc *cs, uint8_t reason)
 {
-    cs->homing = 0;
     irq_disable();
-    trsync_do_trigger(cs->ts, reason);
+    cs->homing = !trsync_do_trigger(cs->ts, reason);
     irq_enable();
-}
-
-static int32_t
-sign_extend(uint32_t reading)
-{
-    return (int32_t)(reading << 8) >> 8;
 }
 
 // Readings mean contact only at the right gain, and next to a zero
 static uint_fast8_t
 can_measure(struct cs1237_adc *cs)
 {
-    return cs->configured && cs->has_zero;
+    return cs->configured && cs->zero;
 }
 
 static void
@@ -248,8 +253,9 @@ check_homing(struct cs1237_adc *cs)
     if (!cs->homing || !can_measure(cs)
         || timer_is_before(cs->ready_clock, cs->homing_clock))
         return;
-    int32_t change = sign_extend(cs->sample) - sign_extend(cs->zero);
-    if ((uint32_t)(change < 0 ? -change : change) < cs->threshold)
+    // Clocks compare right only within 29.8s, and a long move takes more
+    cs->homing_clock = cs->ready_clock;
+    if (abs(cs->sample - cs->zero) < cs->threshold)
         return;
     cs->trigger_clock = cs->ready_clock;
     end_homing(cs, cs->trigger_reason);
@@ -260,14 +266,12 @@ static void
 add_zero_reading(struct cs1237_adc *cs, uint8_t oid)
 {
     uint_fast8_t pos = cs->zero_count++;
-    int32_t value = sign_extend(cs->sample);
-    for (; pos && sign_extend(cs->zero_samples[pos-1]) > value; pos--)
+    for (; pos && cs->zero_samples[pos-1] > cs->sample; pos--)
         cs->zero_samples[pos] = cs->zero_samples[pos-1];
     cs->zero_samples[pos] = cs->sample;
     if (cs->zero_count < ZERO_READINGS)
         return;
     cs->zero = cs->zero_samples[ZERO_READINGS / 2];
-    cs->has_zero = 1;
     cs->jobs &= ~JOB_ZERO;
     send_reading(oid, cs->zero, JOB_ZERO);
 }
@@ -282,9 +286,9 @@ take_reading(struct cs1237_adc *cs, uint8_t oid)
     uint32_t raw = read_bits(cs, 27);
     uint32_t took = timer_read_time() - cs->high_clock;
     uint_fast8_t whole = resume_polling(cs);
-    uint32_t reading = raw >> 3;
+    int32_t reading = (int32_t)(raw << 5) >> 8;
     if (!fresh || !whole || took > READ_LIMIT_TICKS || raw & 0x02 || !reading
-        || reading == 0xffffff)
+        || reading == -1)
         return;
     if (cs->settle_count) {
         // The first readings after a configuration change are not settled
@@ -292,23 +296,22 @@ take_reading(struct cs1237_adc *cs, uint8_t oid)
         cs->progress_clock = cs->ready_clock;
         return;
     }
-    if (reading == 0x800000 || reading == 0x7fffff) {
+    if (cs->jobs & JOB_SAMPLE) {
+        cs->jobs &= ~JOB_SAMPLE;
+        send_reading(oid, reading, JOB_SAMPLE);
+    }
+    if (reading == -0x800000 || reading == 0x7fffff) {
         // Out of range, so contact can't be measured
         if (cs->homing && !timer_is_before(cs->ready_clock, cs->homing_clock))
             end_homing(cs, cs->error_reason);
         return;
     }
     cs->sample = reading;
-    cs->has_sample = 1;
     cs->progress_clock = cs->ready_clock;
     if (cs->jobs & JOB_ZERO)
         add_zero_reading(cs, oid);
     else
         check_homing(cs);
-    if (cs->jobs & JOB_SAMPLE) {
-        cs->jobs &= ~JOB_SAMPLE;
-        send_reading(oid, reading, JOB_SAMPLE);
-    }
 }
 
 static void
@@ -352,7 +355,7 @@ check_overdue(struct cs1237_adc *cs, uint8_t oid)
         return;
     uint8_t jobs = cs->jobs;
     cs->jobs = 0;
-    if (jobs != JOB_SAMPLE || !cs->has_sample)
+    if (jobs != JOB_SAMPLE || !cs->sample)
         shutdown("CS1237 timeout");
     send_reading(oid, cs->sample, JOB_SAMPLE);
 }
@@ -389,7 +392,6 @@ command_config_cs1237(uint32_t *args)
     struct cs1237_adc *cs = oid_alloc(args[0], command_config_cs1237
                                       , sizeof(*cs));
     cs->timer.func = cs1237_event;
-    cs->rest_ticks = POLL_TICKS;
     cs->dout_pin = args[1];
     // A chip that is missing or unpowered leaves DOUT high, which is not ready
     cs->dout = gpio_in_setup(args[1], 1);
@@ -449,17 +451,11 @@ command_query_cs1237_read(uint32_t *args)
 DECL_COMMAND(command_query_cs1237_read,
              "query_cs1237_read oid=%c reg=%u read_len=%u");
 
-// Start (rest_ticks sets the polling interval) or stop taking readings
+// The host sends this before and after homing, which starts and stops the
+// polling by itself.
 void
 command_query_cs1237(uint32_t *args)
 {
-    struct cs1237_adc *cs = cs1237_lookup(args[0]);
-    cs->streaming = !!args[1];
-    if (!args[1])
-        return;
-    cs->rest_ticks = args[1] < POLL_TICKS / 5 ? POLL_TICKS / 5
-        : args[1] > POLL_TICKS * 2 ? POLL_TICKS * 2 : args[1];
-    start_polling(cs);
 }
 DECL_COMMAND(command_query_cs1237, "query_cs1237 oid=%c rest_ticks=%u");
 
@@ -570,15 +566,8 @@ DECL_INIT(boot_reason_init);
 void
 command_get_boot_reason(uint32_t *args)
 {
-    static const uint32_t causes[] = {
-        RCC_CSR_LPWRRSTF, RCC_CSR_WWDGRSTF, RCC_CSR_IWDGRSTF, RCC_CSR_SFTRSTF,
-        RCC_CSR_PORRSTF, RCC_CSR_PINRSTF,
-    };
-    uint_fast8_t i;
-    for (i = 0; i < ARRAY_SIZE(causes); i++)
-        if (reset_flags & causes[i])
-            break;
-    sendf("send_boot_reason flag=%u reg=%u"
-          , i < ARRAY_SIZE(causes) ? i + 1 : 0, reset_flags);
+    // Bits 31 (low power) to 26 (pin) are causes 1 to 6
+    uint32_t cause = reset_flags >> 26 ? __builtin_clz(reset_flags) + 1 : 0;
+    sendf("send_boot_reason flag=%u reg=%u", cause, reset_flags);
 }
 DECL_COMMAND_FLAGS(command_get_boot_reason, HF_IN_SHUTDOWN, "get_boot_reason");

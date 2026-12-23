@@ -145,11 +145,13 @@ class Board:
         import unicorn
         from unicorn import arm_const
 
-        self.u, self.a, self.image, self.chip = unicorn, arm_const, image, chip
+        self.a, self.image, self.chip = arm_const, image, chip
         self.clock, self.tx, self.rx = 0, bytearray(), []
         self.systick_at, self.pending, self.sleeping, self.nested = None, False, False, None
         self.watchdog_fed, self.watchdog_gap, self.watchdog_on = 0, 0, False
-        self.messages, self.parser, self.seq, self.idle_clock = [], msgproto.MessageParser(), 0, 0
+        self.messages, self.parser, self.seq = [], msgproto.MessageParser(), 0
+        self.blocks: list[tuple[int, list[str]]] = []  # The sequence number and messages of each block sent
+        self.byte_ticks, self.sent_at = 0, 0  # How long the serial port takes for a byte, at once unless a check sets it
         self.reset_request = None
         self.writes: list[tuple[int, int]] = []  # Peripheral registers
         self.voltage = lambda channel, conversion: 0  # What the converter finds, by channel and conversion number
@@ -205,7 +207,7 @@ class Board:
             self.clock += 8
             self.write(CYCCNT, self.clock)
         elif address == USART1:
-            self.write(USART1, 0xC0 | (0x20 if self.rx else 0))
+            self.write(USART1, 0x40 | (0x80 if self.can_send() else 0) | (0x20 if self.rx else 0))
         elif address == USART1 + 4:
             self.write(USART1 + 4, self.rx.pop(0) if self.rx else 0)
         elif address == RCC:
@@ -233,6 +235,7 @@ class Board:
             self.clock = value
         elif address == USART1 + 4:
             self.tx.append(value & 0xFF)
+            self.sent_at = self.clock
         elif address == ADC1 + 8 and value & (1 << 22):
             self.write(ADC1 + 0x4C, self.voltage(self.read(ADC1 + 0x34) & 0x1F, self.conversions))
             self.conversions += 1
@@ -263,12 +266,15 @@ class Board:
                     self.chip.problems.append(f"The board drove DOUT after clock {self.chip.edges}")
                 self.chip.sclk(self.clock, bool(after >> SCLK & 1), driven)
 
+    def can_send(self) -> bool:
+        return self.clock - self.sent_at >= self.byte_ticks
+
     def interrupt(self) -> int | None:
         """The vector to take now, serial first as both images prioritise it."""
         if self.uc.reg_read(self.a.UC_ARM_REG_PRIMASK) & 1 or self.nested:
             return None
         control = self.read(USART1 + 0x0C)
-        if (self.rx and control & 0x20) or control & 0x80:
+        if (self.rx and control & 0x20) or (control & 0x80 and self.can_send()):
             return 16 + 37
         if self.systick_at is not None and self.clock >= self.systick_at:
             load = self.read(SYSTICK + 4) & 0xFFFFFF
@@ -287,7 +293,8 @@ class Board:
         until, a = self.clock + cycles, self.a
         while self.clock < until:
             if self.sleeping and not self.interrupt_due():
-                step = min(until, self.systick_at if self.systick_at is not None else until)
+                step = min(until, self.systick_at if self.systick_at is not None else until,
+                           self.sent_at + self.byte_ticks if self.read(USART1 + 0x0C) & 0x80 else until)
                 self.clock = max(self.clock, step)
                 if self.clock >= until:
                     break
@@ -312,7 +319,7 @@ class Board:
 
     def interrupt_due(self) -> bool:
         control = self.read(USART1 + 0x0C)
-        return bool((self.rx and control & 0x20) or control & 0x80 or self.pending
+        return bool((self.rx and control & 0x20) or (control & 0x80 and self.can_send()) or self.pending
                     or (self.systick_at is not None and self.clock >= self.systick_at))
 
     # The host's side of the serial port
@@ -328,6 +335,8 @@ class Board:
                 break
             block = bytes(self.tx[:length])
             del self.tx[:length]
+            names: list[str] = []
+            self.blocks.append((block[msgproto.MESSAGE_POS_SEQ] & msgproto.MESSAGE_SEQ_MASK, names))
             if length > msgproto.MESSAGE_MIN:
                 pos = msgproto.MESSAGE_HEADER_SIZE
                 while pos < length - msgproto.MESSAGE_TRAILER_SIZE:
@@ -336,6 +345,7 @@ class Board:
                     params, pos = message.parse(block, pos)
                     params["#name"], params["#clock"] = message.name, self.clock
                     found.append(params)
+                    names.append(message.name)
         self.messages += found
         return found
 
@@ -397,13 +407,14 @@ class Board:
         return struct.unpack("<i", self.ask("query_cs1237_zero oid=0", "query_cs1237_zero_read")["data"])[0]
 
     def home(self, threshold: int = 80, lead: int = 20 * MS, expire: int = 2000 * MS, gap: int = MS,
-             report_ticks: int = 10 * MS) -> int:
-        """Start homing as QIDI's host module does, and return the clock it counts from."""
+             report_ticks: int = 10 * MS, age: int = 0) -> int:
+        """Start homing as QIDI's host module does, and return the clock it counts from. The board gets that clock `age`
+        ticks older."""
         start = self.clock + lead
         self.send(f"trsync_start oid=1 report_clock={start & 0xFFFFFFFF} report_ticks={report_ticks}"
                   f" expire_reason={REASON_TIMEOUT}",
                   f"trsync_set_timeout oid=1 clock={(start + expire) & 0xFFFFFFFF}", "query_cs1237 oid=0 rest_ticks=3600",
-                  f"cs1237_setup_home oid=0 clock={start & 0xFFFFFFFF} threshold={threshold} trsync_oid=1"
+                  f"cs1237_setup_home oid=0 clock={(start - age) & 0xFFFFFFFF} threshold={threshold} trsync_oid=1"
                   f" trigger_reason={REASON_HIT} error_reason={REASON_ERROR} filter=90", gap=gap)
         return start
 
@@ -637,6 +648,51 @@ class Checks:
         require(ours == 4, f"The reply holds {ours} bytes")
         return f"{ours} bytes, and {stock} from QIDI's image"
 
+    def check_7_answers_first(self) -> str:
+        """Klipper sends a query again unless the reply comes no later than its acknowledgement, which is the first
+        block with the next sequence number."""
+        def phases(image):
+            board, late = ready_board(image, Chip()), 0
+            for command, reply in ((f"query_cs1237_begin oid=0 config={QIDI_CONFIG}", "query_cs1237_begin_read"),
+                                   ("query_cs1237_zero oid=0", "query_cs1237_zero_read"),
+                                   ("query_cs1237_config_r oid=0", "query_cs1237_zero_config_read"),
+                                   ("query_cs1237_read oid=0 reg=0 read_len=0", "query_cs1237_data")):
+                for phase in range(8):
+                    board.run(2 * MS + phase * Chip.PERIODS[3] // 8)
+                    board.collect()
+                    board.blocks.clear()
+                    board.ask(command, reply)
+                    late += reply not in next(names for seq, names in board.blocks if seq == board.seq)
+            finish(board, image is self.image)
+            return late
+        stock, ours = self.both(phases)
+        require(stock == ours == 0, f"{ours} of 32 replies came after the acknowledgement, and {stock} from QIDI's image")
+        return "all four load cell queries are answered before they are acknowledged, as on QIDI's image"
+
+    def check_7_reading_at_limit(self) -> str:
+        """A single reading of a load cell at the chip's limit says so."""
+        chip = Chip()
+        board = ready_board(self.image, chip)
+        chip.counts = lambda now: 0x7FFFFF
+        board.run(2 * MS)
+        data = bytes(board.ask("query_cs1237_read oid=0 reg=0 read_len=0", "query_cs1237_data")["data"])
+        require(data == b"\xff\xff\x7f\x00", f"The reply was {data.hex()}")
+        finish(board)
+        return "a load cell at the chip's limit gives the limit"
+
+    def check_7_waiting_replies(self) -> str:
+        """Replies that wait for the serial port at its real speed all go out."""
+        board, count = ready_board(self.image, Chip()), 7
+        board.byte_ticks = 10 * CLOCK // 500_000
+        board.run(5 * MS)
+        board.messages.clear()
+        board.send(*["query_cs1237_zero_read_only oid=0"] * count, gap=0)
+        board.run(20 * MS)
+        replies = sum(message["#name"] == "query_cs1237_zero_read_o" for message in board.collect())
+        require(replies == count, f"{replies} of {count} replies came")
+        finish(board)
+        return f"{count} replies asked for at once all come"
+
     def check_8_homing_hit(self) -> str:
         notes = []
         for name, counts in (("pushed up", HIT_COUNTS), ("pushed down", ZERO_COUNTS - 40_000)):
@@ -665,6 +721,50 @@ class Checks:
         board.end_homing()
         finish(board)
         return "readings before the start clock and 0.8 microvolts under the threshold don't trigger"
+
+    def check_9_late_trsync(self) -> str:
+        """The load cell is armed through another queue of the host's than the trsync, which can start after it. Contact
+        before then stops the move when it has started."""
+        chip = Chip()
+        board = ready_board(self.image, chip)
+        chip.counts = lambda now: HIT_COUNTS
+        start = board.clock + 5 * MS
+        board.send(f"cs1237_setup_home oid=0 clock={start & 0xFFFFFFFF} threshold=80 trsync_oid=1"
+                   f" trigger_reason={REASON_HIT} error_reason={REASON_ERROR} filter=90")
+        board.run(30 * MS)
+        started = board.clock
+        board.send(f"trsync_start oid=1 report_clock={started & 0xFFFFFFFF} report_ticks={10 * MS}"
+                   f" expire_reason={REASON_TIMEOUT}",
+                   f"trsync_set_timeout oid=1 clock={(started + 2000 * MS) & 0xFFFFFFFF}")
+        result = board.homing_result(100 * MS)
+        require(result is not None and result[0] == REASON_HIT, f"The trsync got {result}")
+        took = (result[1] - started) / MS
+        require(took < 5, f"It took {took:.1f} ms")
+        board.end_homing()
+        finish(board)
+        return f"contact from before the trsync started stops the move {took:.1f} ms after it starts"
+
+    def check_9_long_homing(self) -> str:
+        """A first touch from a low bed moves for longer than the 29.8 s that two 32-bit clocks compare right for. A
+        homing clock sent 29.6 s old is what the board has that far into the move."""
+        age, notes = 29_600 * MS, []
+        for name, image, reason in (("contact", self.stock, REASON_HIT), ("contact", self.image, REASON_HIT),
+                                    ("a dead chip", self.image, REASON_ERROR)):
+            chip = Chip()
+            board = ready_board(image, chip)
+            at = board.home(age=age) + 500 * MS
+            if reason == REASON_HIT:
+                chip.counts = step_at(at)
+            else:
+                chip.dies_at = at
+            result = board.homing_result(800 * MS)
+            require(result is not None and result[0] == reason, f"{name} 30.1 s into a move: the trsync got {result}")
+            took = (result[1] - at) / MS
+            require(took < 15, f"{name} 30.1 s into a move stopped it after {took:.0f} ms")
+            board.end_homing()
+            finish(board, image is self.image)
+            notes.append(f"{name} {took:.0f} ms" + " on QIDI's image" * (image is self.stock))
+        return "30.1 s into a move, it stops on " + ", ".join(notes)
 
     def failure(self, chip: Chip, fail, image: bytes) -> float | None:
         """Milliseconds from a failure 100 ms into homing until the trsync triggers with the error reason."""
@@ -699,14 +799,14 @@ class Checks:
         return ", ".join(notes) + "; QIDI's image goes on homing when the chip stops answering"
 
     def check_b_misread(self) -> str:
-        """One reading that goes away under the read isn't contact."""
+        """One reading that goes away under the read isn't contact, though it is far from the zero."""
         chip = Chip()
         board = ready_board(self.image, chip)
         at, spoiled = board.home() + 100 * MS, []
         plain = chip.sclk
 
         def sclk(clock, high, driven):
-            if high and clock > at and chip.edges == 9 and len(spoiled) < 3:
+            if high and clock > at and chip.edges == 5 and len(spoiled) < 3:
                 spoiled.append(clock)
                 chip.word = 0xFFFFFFFF
             plain(clock, high, driven)
@@ -852,14 +952,14 @@ class Checks:
                 f"One event 20 ms late was reported as {ours}")
 
         def steps(board):
-            # Steps that arrive 100 ms late in 60 lots for 3 seconds
+            # Steps that arrive 100 ms late in 60 lots for 3 seconds, the second move of a lot before the first is over
             for _ in range(60):
                 start = board.clock - 100 * MS
                 board.send("set_next_step_dir oid=3 dir=0", f"reset_step_clock oid=3 clock={start & 0xFFFFFFFF}",
-                           f"queue_step oid=3 interval={MS} count=20 add=0")
+                           *["queue_step oid=3 interval=72 count=500 add=0"] * 2, gap=0)
                 board.run(47 * MS)
             board.run(1200 * MS)
-            require(board.ask("stepper_get_position oid=3", "stepper_position")["pos"] in (1200, -1200), "Steps were lost")
+            require(board.ask("stepper_get_position oid=3", "stepper_position")["pos"] in (60_000, -60_000), "Steps were lost")
         burst = late(self.image, steps)
         reports = burst.outputs()
         seconds = burst.clock / CLOCK - 1.1

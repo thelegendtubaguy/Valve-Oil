@@ -83,6 +83,15 @@ BAMBU_BLOCKS = {
     5: bytes.fromhex("ec008cfffa0000000000e03f00000000"), 6: bytes.fromhex("3700080001002d00dc00dc0000000000"),
     9: bytes.fromhex("d7ac3b89a16b47c4b061728044e1f2d5"), 16: bytes.fromhex("02000200ff0a4dff0000000000000000"),
 }
+# Snapmaker PLA SnapSpeed data blocks (layout from DnG-Crafts/U1-RFID, "U1 Tag Protocol"): block 1 the vendor, block 4
+# the protocol version 1, PLA, SnapSpeed, tray 0, one color, and its alpha, block 5 the colors, three bytes each.
+SNAPMAKER_BLOCKS = {
+    1: b"Snapmaker".ljust(16, b"\0"), 4: bytes.fromhex("01000100030000000100").ljust(16, b"\0"),
+    5: bytes.fromhex("1a2b3c").ljust(16, b"\0"),
+    9: bytes.fromhex("37000600e600be000100410041004100"),  # drying, nozzle, and bed temperatures
+}
+# Snapmaker's key A for sectors 0, 1, and 15 of UID c0ffee42, as OpenSSL's HMAC computes the two HKDF steps.
+SNAPMAKER_KEYS = ("267c6ee8eb5d", "ef4949fdfa0b", "f6a8b07e5e33")
 
 
 def openspool(**fields):
@@ -111,12 +120,18 @@ def ntag215(user=bytes.fromhex("0300fe00")):
 
 
 class Tag:
-    def __init__(self, kind, memory=b"", key=b"\xff" * 6, block4=bytes(16), blocks=None, bambu=False, uid=None):
+    def __init__(self, kind, memory=b"", key=b"\xff" * 6, block4=bytes(16), blocks=None, bambu=False, snapmaker=False,
+                 uid=None):
         self.kind, self.key = kind, key
         self.uid = uid or (bytes.fromhex("04a1b2c3d4e5f6") if kind == "ntag" else bytes.fromhex("c0ffee42"))
         self.memory = bytearray(memory.ljust(180, b"\0"))  # an NTAG213's 45 pages, or an NTAG215's 135
         self.blocks = {4: bytearray(block4), **(blocks or {})}
-        self.sector_keys = box_rfid.bambu_keys(self.uid) if bambu else [key] * 16
+        if bambu:
+            self.sector_keys = box_rfid.bambu_keys(self.uid)
+        elif snapmaker:
+            self.sector_keys = box_rfid.snapmaker_keys(self.uid)
+        else:
+            self.sector_keys = [key] * 16
 
 
 class Reader:
@@ -139,7 +154,9 @@ class Reader:
             return {"status": 1, "data": b"\x04\x00" + part + bytes(10) + b"\x08\x00\x00"}
         one, two = b"\x88" + tag.uid[:3], tag.uid[3:]
         bcc = lambda p: bytes([p[0] ^ p[1] ^ p[2] ^ p[3]])
-        return {"status": 1, "data": b"\x44\x00" + one + bcc(one) + two + bcc(two) + bytes(5) + b"\x04\x00\x00"}
+        # Each cascade level's SAK follows: 0x04 says another level comes, and the last is the tag's own.
+        sak = b"\x08" if tag.kind == "classic" else b"\x00"
+        return {"status": 1, "data": b"\x44\x00" + one + bcc(one) + two + bcc(two) + bytes(5) + b"\x04" + sak + b"\x00"}
 
     def transceive(self, args):
         command, frame = args[1][0], bytes(args[1][2:])
@@ -154,9 +171,10 @@ class Reader:
         if self.halted or self.lost_after is not None and len(self.log) > self.lost_after:
             return reply(ok=False)
         if command == 0x0E:
-            # A refused login leaves the tag silent until it is selected again.
+            # A refused login leaves the tag silent until it is selected again. The frame names the last cascade
+            # level's four UID bytes, which is all of a four-byte UID.
             self.crypto = (tag.kind == "classic" and frame[2:8] == tag.sector_keys[frame[1] // 4]
-                           and frame[8:12] == tag.uid)
+                           and frame[8:12] == tag.uid[-4:])
             self.halted = not self.crypto
             return reply(ok=self.crypto)
         ack = {"status": 1, "data": bytes([0, 0x08 if self.crypto else 0, 4, 0, 0x0A])}
@@ -477,7 +495,8 @@ class BoxRfidTests(unittest.TestCase):
         # The filament library: QIDI's list and the vendors' filaments Valve Oil ships.
         self.library = Library({**self.existing, "Anycubic PLA High Speed": entry("QFX16", "Anycubic"),
                                 "Bambu PLA Silk": entry("QFZ27", "Bambu"),
-                                "Creality Hyper PLA": entry("QFW27", "Creality")})
+                                "Creality Hyper PLA": entry("QFW27", "Creality"),
+                                "Snapmaker PLA SnapSpeed": entry("QFV00", "Snapmaker")})
 
     def add_to_library(self, **entries):
         self.library.data = {**self.library.data, **entries}
@@ -588,6 +607,88 @@ class BoxRfidTests(unittest.TestCase):
         self.module(Tag("classic", blocks=newer, bambu=True))
         self.assertEqual(self.qidi_read()["data"][:3], b"L" + bytes([30, 0x12]))
         self.assertEqual(self.reports(), [])
+
+    def test_snapmaker_tags_set_their_filaments_and_are_never_written(self):
+        """Snapmaker U1 spools carry MIFARE Classic tags whose sectors open with keys HKDF-SHA256 derives from the UID
+        (DnG-Crafts/U1-RFID, "U1 Tag Protocol"). Blocks 1, 4, and 5 name the vendor, the filament's type and subtype,
+        and its colors."""
+        self.add_to_library(**{"Polymaker PLA": entry("QFL24", "Polymaker")})
+
+        def tag(replaced=None):
+            """A Snapmaker tag: SNAPMAKER_BLOCKS with REPLACED blocks."""
+            return Tag("classic", snapmaker=True, blocks={**SNAPMAKER_BLOCKS, **(replaced or {})})
+
+        def header(main, subtype, colors=1):
+            """Block 4: protocol version 1, the MAIN type, the SUBTYPE, tray 0, and COLORS colors."""
+            return bytes.fromhex("0100%02x00%02x000000%02x00" % (main, subtype, colors)).ljust(16, b"\0")
+
+        keys = box_rfid.snapmaker_keys(bytes.fromhex("c0ffee42"))
+        self.assertEqual((keys[0], keys[1], keys[15]), tuple(bytes.fromhex(k) for k in SNAPMAKER_KEYS))
+        self.assertEqual(len(set(keys)), 16)
+        # SnapSpeed PLA sets the Snapmaker filament, with the tag's color.
+        snapSpeed = tag()
+        module = self.module(snapSpeed)
+        self.assertEqual(self.qidi_read()["data"][:6], b"V" + bytes([0, 0x11]) + bytes.fromhex("1a2b3c"))
+        self.read_slot()
+        self.assertEqual(self.tags(module), {"slot7": "snapmaker"})
+        # A multicolor spool sets as many of its colors as a QIDI block holds.
+        colors = bytes.fromhex("1a2b3c4d5e6f" "102030405060" "708090")
+        self.module(tag({4: header(1, 3, 5), 5: colors.ljust(16, b"\0")}))
+        self.assertEqual(self.qidi_read()["data"][:15], b"V" + bytes([0, 0x14]) + colors[:12])
+        # The tag's vendor names the brand. A filament the library lacks gives the brand's plain one, then Generic's.
+        self.module(tag({1: b"Polymaker".ljust(16, b"\0")}))
+        self.assertEqual(self.qidi_read()["data"][:3], b"L" + bytes([24, 0x11]))
+        self.module(tag({4: header(1, 2)}))  # PLA Matte
+        self.assertEqual(self.qidi_read()["data"][:6], b"A" + bytes([90, 0x11]) + bytes.fromhex("1a2b3c"))
+        # A type the protocol doesn't define isn't a Snapmaker spool.
+        self.module(tag({4: header(9, 3)}))
+        self.assertEqual(self.qidi_read()["data"], bytes(16))
+        self.assertIn("unknown", [json.loads(path.read_text())["reason"] for path in self.reports()])
+        # A tag that leaves mid-read answers no tag, so QIDI keeps polling.
+        self.module(snapSpeed)
+        self.reader.lost_after = len(self.reader.log) + 9  # past every refused login, on the second sector's
+        self.assertEqual(self.qidi_read(), {"oid": 21, "status": 0, "data": b""})
+        # Never written: the test tool and a report name it. The write dialog shows the reason after "The tag", as for
+        # the other brands' tags.
+        before = {block: bytes(data) for block, data in snapSpeed.blocks.items()}
+        module = self.module(snapSpeed)
+        self.printer.commands["VO_BOX_RFID_TEST"](Gcmd(SLOT=7, ACTION="SCAN", SECONDS=1))
+        seen, = module.get_status(0)["job"]["tags"]
+        self.assertEqual((seen["layout"], seen["writable"], seen["reason"]),
+                         ("snapmaker", False, "holds Snapmaker data"))
+        self.assertEqual({block: bytes(data) for block, data in snapSpeed.blocks.items()}, before)
+        self.printer.commands["VO_BOX_RFID_REPORT"](Gcmd(SLOT=7))
+        report = json.loads(max(self.reports(), key=lambda p: p.stat().st_mtime_ns).read_text())
+        self.assertEqual(report["read"]["decoded"], {"format": "snapmaker", "brand": "Snapmaker",
+                                                     "material": "PLA SnapSpeed", "colors": ["1A2B3C"]})
+        sectors = report["read"]["readable_sectors"]
+        self.assertEqual([sector["key_a"] for sector in sectors.values()], ["snapmaker"] * 16)
+        self.assertEqual(sectors["2"]["blocks"][1], SNAPMAKER_BLOCKS[9].hex())  # Bambu's serial number block only
+        self.assertNotIn("c0ffee42", json.dumps(report))
+
+    def test_snapmaker_keys_come_from_the_first_four_uid_bytes(self):
+        """The U1's firmware derives them from the first four UID bytes, whatever the UID's length, while the login
+        names the last cascade level's four, which are other bytes on a seven-byte UID."""
+        uid = bytes.fromhex("04a1b2c3d4e5f6")
+        self.assertEqual(box_rfid.snapmaker_keys(uid), box_rfid.snapmaker_keys(uid[:4]))
+        self.assertEqual(len(set(box_rfid.snapmaker_keys(uid))), 16)
+        self.assertNotEqual(box_rfid.snapmaker_keys(uid)[1], box_rfid.snapmaker_keys(uid[3:])[1])
+
+    def test_a_snapmaker_tag_with_a_seven_byte_uid_reads_too(self):
+        """The Box reads a Classic tag with a seven-byte UID by its SAK, the login names the last cascade level's four
+        UID bytes, and the keys come from the first four, so each step has to take its own four."""
+        tag = Tag("classic", blocks=SNAPMAKER_BLOCKS, snapmaker=True, uid=bytes.fromhex("04a1b2c3d4e5f6"))
+        module = self.module(tag)
+        self.assertEqual(self.qidi_read()["data"][:6], b"V" + bytes([0, 0x11]) + bytes.fromhex("1a2b3c"))
+        self.read_slot()
+        self.assertEqual(self.tags(module), {"slot7": "snapmaker"})
+        self.printer.commands["VO_BOX_RFID_TEST"](Gcmd(SLOT=7, ACTION="SCAN", SECONDS=1))
+        seen, = module.get_status(0)["job"]["tags"]
+        self.assertEqual((seen["layout"], seen["writable"]), ("snapmaker", False))
+        self.printer.commands["VO_BOX_RFID_REPORT"](Gcmd(SLOT=7))
+        report = json.loads(max(self.reports(), key=lambda p: p.stat().st_mtime_ns).read_text())
+        self.assertEqual(report["read"]["decoded"]["material"], "PLA SnapSpeed")
+        self.assertEqual([sector["key_a"] for sector in report["read"]["readable_sectors"].values()], ["snapmaker"] * 16)
 
     def test_qidi_tags_read_as_stock_and_unusable_tags_never_return_old_data(self):
         self.module(Tag("classic", block4=QIDI_BLOCK))
@@ -1533,6 +1634,28 @@ class BoxRfidTests(unittest.TestCase):
             area = box_rfid.openspool_area(name, value, ["FFFFFF"] * 4)
             self.assertLessEqual(len(area), 0x3E * 8, name)
             self.assertEqual(database.match(box_rfid.decode_openspool(area))[1], value["filament_id"], name)
+
+    def test_every_snapmaker_type_and_subtype_sets_a_snapmaker_filament(self):
+        """A Snapmaker tag names its filament by type and subtype, and a lookup that missed would fall back to
+        another brand's, so each pair the protocol defines finds a Snapmaker filament Valve Oil ships: the one of
+        that name, or the brand's plain one of the type."""
+        library = json.loads((Path(__file__).parents[3] / "installer/filaments/library.json").read_text())
+        entries = {f["name"]: f["entry"] for f in library["filaments"]}
+        database = box_rfid.FilamentDatabase(types.SimpleNamespace(
+            lookup_object=lambda name, default=None: Library(entries)), str(self.database), box_rfid.CATALOG)
+        snapmaker = {name: value["filament_id"] for name, value in entries.items()
+                     if value["filament_vendor"] == "Snapmaker"}
+        for main, kind in box_rfid.SNAPMAKER_TYPES.items():
+            for code, subtype in sorted(box_rfid.SNAPMAKER_SUBTYPES.items()) + [(0, None)]:
+                # Block 4: protocol version 1, the MAIN type, the subtype, tray 0, and one color.
+                header = bytes.fromhex("0100%02x00%02x0000000100" % (main, code)).ljust(16, b"\0")
+                decoded = box_rfid.decode_snapmaker({**SNAPMAKER_BLOCKS, 4: header})
+                name, filament_id = database.match(decoded)
+                named = "Snapmaker %s" % decoded.material
+                expected = named if named in snapmaker else "Snapmaker %s" % kind
+                with self.subTest("%s %s" % (kind, subtype)):
+                    self.assertEqual(decoded.kind, kind)
+                    self.assertEqual((name, filament_id), (expected, snapmaker[expected]))
 
 
 def fips197_aes128_ecb(key, data, decrypt=False):

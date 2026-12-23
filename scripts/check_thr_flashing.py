@@ -21,7 +21,7 @@ from thr_bootloaders import FIRST, HALTS, PROFILES, RESTARTS, identify_bootloade
 
 class NativeBoard:
     def __init__(self, boot: bytes, application: bytes):
-        self.profile = identify_bootloader(boot, admitted=False)
+        self.profile = identify_bootloader(boot)
         from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_MODE_MCLASS, UC_HOOK_CODE
         from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC
         self.r0, self.r1, self.r2 = UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2
@@ -38,9 +38,8 @@ class NativeBoard:
         self.uc.hook_add(UC_HOOK_CODE, self.hook)
         for address in self.profile.initialize:
             self.call(address)
-        if self.profile.startup_ticks is not None:
-            # main() loads this counter after peripheral initialization.
-            self.uc.mem_write(self.profile.session_timer, struct.pack("<I", self.profile.startup_ticks))
+        # main() loads this counter after peripheral initialization.
+        self.uc.mem_write(self.profile.session_timer, struct.pack("<I", self.profile.startup_ticks))
 
     def call(self, address, *args):
         self.uc.reg_write(self.sp, 0x2000f000)
@@ -110,7 +109,6 @@ class NativeBoard:
         self.call(self.profile.dispatch)
 
     def advance(self, ticks):
-        assert self.profile.tick is not None
         for _ in range(ticks):
             self.call(self.profile.tick)
             self.call(self.profile.dispatch)
@@ -131,11 +129,15 @@ class Peer:
     def clock(self):
         return self.now
 
+    def sleep(self, seconds):
+        self.now += seconds
+
     def flush(self):
         pass
 
     def read(self, count):
-        self.now += 0.05
+        if not self.queue:
+            self.now += 0.05
         chunk_size = self.fragments[0]
         self.fragments.rotate(-1)
         count = min(count, chunk_size)
@@ -148,7 +150,10 @@ class Peer:
         assert int.from_bytes(raw[2:4], "big") + 6 == len(raw)
         assert int.from_bytes(raw[-2:], "big") == tool.crc16(raw[1:-2])
         kind, payload = raw[1], raw[4:-2]
+        ended = any(sent == 1 and len(data) == 2 for sent, data in self.sent)
         self.sent.append((kind, payload))
+        if ended:
+            return len(raw)  # the application runs, and doesn't answer the bootloader's protocol
         if kind == 1 and len(payload) == 6:
             self.erased = True
         if self.mode == "silent":
@@ -161,7 +166,9 @@ class Peer:
         if self.board:
             replies = self.board.receive(transmitted)
         elif kind == 0:
-            replies = [tool.encode(0, self.profile.identity_reply)]
+            # As the bootloaders do: once held, no more identity replies.
+            held = any(sent == 0 for sent, _ in self.sent[:-1])
+            replies = [] if held else [tool.encode(0, self.profile.identity_reply)]
         elif kind == 1:
             replies = [tool.encode(1, b"\x01\x01" if len(payload) == 6 else b"\x02\x01")]
         else:
@@ -201,8 +208,11 @@ def run_tool(manifest, arguments):
 
 
 def packets(image):
-    """Identity, start, the data packets, and end."""
-    return (len(image) + 1023) // 1024 + 3
+    return (len(image) + 1023) // 1024
+
+
+def data_packets(peer):
+    return sum(kind == 2 for kind, _ in peer.sent)
 
 
 def check_admission(stock, patched, boot, manifest, profile):
@@ -225,52 +235,51 @@ def check_admission(stock, patched, boot, manifest, profile):
             ["snapshot", "--output-dir", str(backup)],
             ["snapshot", "--output-dir", str(root / "new")],
         ]
-        if profile.sha256 in tool.thr_bootloaders.ADMITTED_BOOTLOADERS:
-            for args in cases:
-                with patch.object(tool.subprocess, "run", side_effect=AssertionError("Admission opened service access")):
-                    with contextlib.redirect_stderr(io.StringIO()):
-                        assert run_tool(manifest, args) == 1
-            # A transfer for a target firmware programs only the image pinned for it or QIDI's stock image.
-            pinned = [firmware for firmware, build in manifest.get("targets", {}).items() if build == "patched"][:1]
-            for firmware, image_path, reaches in (("09.09.09.09", patched_path, False), ("09.09.09.09", stock_path, False),
-                                                   *((firmware, path, True) for firmware in pinned
-                                                     for path in (patched_path, stock_path))):
-                with patch.object(tool, "require_ownership", side_effect=ValueError("stop before UART")) as ownership:
-                    with contextlib.redirect_stderr(io.StringIO()):
-                        assert run_tool(manifest, ["transfer", "--image", str(image_path), "--confirm-write", "--backup-dir",
-                                          str(backup), "--printer-idle-confirmed", "--firmware", firmware]) == 1
-                assert ownership.called == reaches, (firmware, image_path.name)
-            result = tool.verify_readback(stock, backup, manifest)
-            assert result["verified"]
+        for args in cases:
+            with patch.object(tool.subprocess, "run", side_effect=AssertionError("Admission opened service access")):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    assert run_tool(manifest, args) == 1
+        # A transfer for a target firmware programs only the image pinned for it or QIDI's stock image.
+        pinned = [firmware for firmware, build in manifest.get("targets", {}).items() if build == "patched"][:1]
+        for firmware, image_path, reaches in (("09.09.09.09", patched_path, False), ("09.09.09.09", stock_path, False),
+                                               *((firmware, path, True) for firmware in pinned
+                                                 for path in (patched_path, stock_path))):
+            with patch.object(tool, "require_ownership", side_effect=ValueError("stop before UART")) as ownership:
+                with contextlib.redirect_stderr(io.StringIO()):
+                    assert run_tool(manifest, ["transfer", "--image", str(image_path), "--confirm-write", "--backup-dir",
+                                      str(backup), "--printer-idle-confirmed", "--firmware", firmware]) == 1
+            assert ownership.called == reaches, (firmware, image_path.name)
+        result = tool.verify_readback(stock, backup, manifest)
+        assert result["verified"]
+        try:
+            tool.verify_readback(patched, backup, manifest)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Mismatched readback was accepted")
+        for filename, damaged in (("bootloader.bin", boot[:-1]), ("application.bin", stock[:-1])):
+            target = backup / filename
+            original = target.read_bytes()
+            target.write_bytes(damaged)
             try:
-                tool.verify_readback(patched, backup, manifest)
-            except ValueError:
-                pass
-            else:
-                raise AssertionError("Mismatched readback was accepted")
-            for filename, damaged in (("bootloader.bin", boot[:-1]), ("application.bin", stock[:-1])):
-                target = backup / filename
-                original = target.read_bytes()
-                target.write_bytes(damaged)
-                try:
-                    with patch.object(tool.subprocess, "run", side_effect=AssertionError("Invalid backup opened service access")):
-                        with contextlib.redirect_stderr(io.StringIO()):
-                            assert run_tool(manifest, ["transfer", "--image", str(patched_path), "--confirm-write",
-                                              "--backup-dir", str(backup), "--printer-idle-confirmed"]) == 1
-                finally:
-                    target.write_bytes(original)
-            for state in ("active", "activating", "deactivating", "failed", ""):
-                with patch.object(tool.subprocess, "run", return_value=type("Result", (), {"stdout": state, "returncode": 0})()):
+                with patch.object(tool.subprocess, "run", side_effect=AssertionError("Invalid backup opened service access")):
                     with contextlib.redirect_stderr(io.StringIO()):
                         assert run_tool(manifest, ["transfer", "--image", str(patched_path), "--confirm-write",
                                           "--backup-dir", str(backup), "--printer-idle-confirmed"]) == 1
+            finally:
+                target.write_bytes(original)
+        for state in ("active", "activating", "deactivating", "failed", ""):
+            with patch.object(tool.subprocess, "run", return_value=type("Result", (), {"stdout": state, "returncode": 0})()):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    assert run_tool(manifest, ["transfer", "--image", str(patched_path), "--confirm-write",
+                                      "--backup-dir", str(backup), "--printer-idle-confirmed"]) == 1
 
-            def absent_timer(command, **kwargs):
-                missing = command[2].endswith(".timer")
-                output = "not-found" if "--property=LoadState" in command else "inactive"
-                return type("Result", (), {"stdout": output, "returncode": 1 if missing else 0})()
-            with patch.object(tool.subprocess, "run", side_effect=absent_timer):
-                tool.require_ownership(True)
+        def absent_timer(command, **kwargs):
+            missing = command[2].endswith(".timer")
+            output = "not-found" if "--property=LoadState" in command else "inactive"
+            return type("Result", (), {"stdout": output, "returncode": 1 if missing else 0})()
+        with patch.object(tool.subprocess, "run", side_effect=absent_timer):
+            tool.require_ownership(True)
         with patch.object(tool.thr_bootloaders, "ADMITTED_BOOTLOADERS", frozenset()):
             for operation in ("probe", "transfer"):
                 arguments = [operation, "--backup-dir", str(backup), "--printer-idle-confirmed", "--reset"]
@@ -383,53 +392,52 @@ def check_capture(stock, boot, manifest):
             assert (capture / "application-region.bin").read_bytes() == flash[0x8000:]
 
 
+def client(peer, profile):
+    return tool.Bootloader(peer, profile, peer.clock, peer.sleep)
+
+
 def check_transfer(stock, patched, boot, manifest, profile):
     results = []
     for image in (stock, patched):
         for mode in ("normal", "bad-data", "bad-reply", "lost-ack", "stale-ack"):
             board = NativeBoard(boot, stock) if boot else None
             peer = Peer(mode, board, profile)
-            result = tool.Bootloader(peer, profile, peer.clock).transfer(image, manifest)
-            assert result["transfer_acknowledged"] and not result["verified"]
+            result = client(peer, profile).transfer_recovering(image, stock, manifest)
+            assert result["transfer_acknowledged"] and not result["verified"] and not result["fell_back"]
             actual = board.application(len(image)) if board else b"".join(peer.pages[index] for index in sorted(peer.pages))
             assert actual == image
-            assert len(peer.sent) == packets(image) + (mode != "normal")
+            assert data_packets(peer) == packets(image) + (mode != "normal")
             if board:
                 assert board.erases == list(range(*profile.erase_range))
                 padded_end = (len(image) + 1023) // 1024 * 1024
                 assert board.application(padded_end)[len(image):] == profile.final_padding * (padded_end - len(image))
                 assert board.application(0x18000)[padded_end:] == b"\xff" * (0x18000 - padded_end)
-            results.append({"image_sha256": tool.digest(image), "mode": mode, "packets": len(peer.sent)})
-    for mode in ("first-lost-ack", "first-bad-reply"):
+            results.append({"image_sha256": tool.digest(image), "mode": mode, "packets": data_packets(peer)})
+    for mode in ("first-lost-ack", "first-bad-reply") if profile.after_session != HALTS else ():
         board = NativeBoard(boot, stock) if boot else None
         peer = Peer(mode, board, profile)
         try:
-            tool.Bootloader(peer, profile, peer.clock).transfer(patched, manifest)
-        except TimeoutError:
-            assert len(peer.sent) == 3
+            with patch.object(tool.Bootloader, "_await_reset", return_value=False):
+                client(peer, profile).transfer_recovering(patched, stock, manifest)
+        except tool.RecoveryFailed:
+            assert data_packets(peer) == 1
             if board:
                 assert len(board.writes) == 256
         else:
             raise AssertionError("Ambiguous packet-zero acknowledgement was retried")
-    for mode, expected_packets in (("lost-start-ack", 2), ("lost-end-ack", packets(patched))):
-        board = NativeBoard(boot, stock) if boot else None
-        peer = Peer(mode, board, profile)
-        try:
-            tool.Bootloader(peer, profile, peer.clock).transfer(patched, manifest)
-        except TimeoutError:
-            assert len(peer.sent) == expected_packets
-        else:
-            raise AssertionError("Incomplete transfer was reported as acknowledged")
-    for mode, error in (("wrong-board", ValueError), ("silent", TimeoutError)):
+    peer = Peer("lost-end-ack", NativeBoard(boot, stock) if boot else None, profile)
+    result = client(peer, profile).transfer_recovering(patched, stock, manifest)
+    assert not result["transfer_acknowledged"], "Incomplete transfer was reported as acknowledged"
+    for mode in ("wrong-board", "silent"):
         peer = Peer(mode, profile=profile)
         try:
-            tool.Bootloader(peer, profile, peer.clock).transfer(patched, manifest)
-        except error:
+            client(peer, profile).transfer_recovering(patched, stock, manifest)
+        except TimeoutError:
             assert not peer.erased
         else:
             raise AssertionError("Unsafe bootloader handshake was accepted")
     peer = Peer(board=NativeBoard(boot, stock) if boot else None, profile=profile)
-    tool.Bootloader(peer, profile, peer.clock).probe()
+    assert client(peer, profile)._identity_probe(1.5)
     assert not peer.erased and not peer.pages
     if peer.board:
         peer.board.timeout()
@@ -457,7 +465,7 @@ def check_interruption(stock, patched, boot, manifest, profile):
         else:
             assert not (board.resets or board.jumps or board.halts)
         peer = Peer(board=board)
-        tool.Bootloader(peer, profile, peer.clock).transfer(stock, manifest)
+        client(peer, profile).transfer_recovering(stock, stock, manifest)
         assert board.application(len(stock)) == stock
     cold = NativeBoard(boot, partial)
     cold.timeout()
@@ -482,25 +490,24 @@ def check_native_protocol(stock, patched, boot, profile):
             assert len(board.writes) - before == 256
         else:
             assert len(board.writes) == before
-    if profile.tick is not None:
-        startup = NativeBoard(boot, stock)
-        startup.advance(profile.startup_ticks + 999)
-        assert not startup.jumps
-        startup.advance(1)
-        assert startup.jumps and not startup.erases and startup.application(len(stock)) == stock
-        probe = NativeBoard(boot, stock)
-        assert probe.receive(tool.encode(0, b"\x01\x00")) == identity
-        probe.advance(10999)
-        assert not probe.jumps
-        probe.advance(1)
-        assert probe.jumps and not probe.erases and probe.application(len(stock)) == stock
-        board.advance(10999)
-        assert not (board.resets or board.halts)
-        board.advance(1)
-        expected = {RESTARTS: board.resets, HALTS: board.halts}.get(profile.after_session, True)
-        assert expected and not board.jumps and board.application(2048) == b"\xff" * 2048
+    startup = NativeBoard(boot, stock)
+    startup.advance(profile.startup_ticks + 999)
+    assert not startup.jumps
+    startup.advance(1)
+    assert startup.jumps and not startup.erases and startup.application(len(stock)) == stock
+    probe = NativeBoard(boot, stock)
+    assert probe.receive(tool.encode(0, b"\x01\x00")) == identity
+    probe.advance(10999)
+    assert not probe.jumps
+    probe.advance(1)
+    assert probe.jumps and not probe.erases and probe.application(len(stock)) == stock
+    board.advance(10999)
+    assert not (board.resets or board.halts)
+    board.advance(1)
+    expected = {RESTARTS: board.resets, HALTS: board.halts}.get(profile.after_session, True)
+    assert expected and not board.jumps and board.application(2048) == b"\xff" * 2048
     return {"identity_reply": profile.identity_reply.hex(), "duplicate_zero_programs_again": True,
-            "later_duplicate_does_not_program": True, "startup_and_session_ticks_checked": profile.tick is not None}
+            "later_duplicate_does_not_program": True}
 
 
 def main():
@@ -519,7 +526,7 @@ def main():
     reports = []
     captures = [(path.read_bytes(), None) for path in args.bootloader_backup]
     for boot, profile in captures or [(None, profile) for profile in PROFILES.values()]:
-        profile = identify_bootloader(boot, admitted=False) if boot else profile
+        profile = identify_bootloader(boot) if boot else profile
         if boot:
             check_admission(stock, patched, boot, manifest, profile)
             check_capture(stock, boot, manifest)
@@ -529,15 +536,14 @@ def main():
         else:
             fixture = b"\x00" * 0x8000
             fixture_profile = replace(profile, sha256=tool.digest(fixture))
-            admitted = frozenset((fixture_profile.sha256,)) if profile.sha256 in tool.thr_bootloaders.ADMITTED_BOOTLOADERS else frozenset()
-            with patch.dict(PROFILES, {fixture_profile.sha256: fixture_profile}), patch.object(tool.thr_bootloaders, "ADMITTED_BOOTLOADERS", admitted):
+            with (patch.dict(PROFILES, {fixture_profile.sha256: fixture_profile}),
+                  patch.object(tool.thr_bootloaders, "ADMITTED_BOOTLOADERS", frozenset((fixture_profile.sha256,)))):
                 check_admission(stock, patched, fixture, manifest, fixture_profile)
                 check_capture(stock, fixture, manifest)
                 check_capture(patched, fixture, manifest)
                 with patch.object(tool.thr_bootloaders, "ADMITTED_BOOTLOADERS", frozenset()):
                     check_capture(stock, fixture, manifest)
         reports.append({"bootloader_sha256": profile.sha256, "native_bootloader": bool(boot),
-                        "admitted": profile.sha256 in tool.thr_bootloaders.ADMITTED_BOOTLOADERS,
                         "transfers": check_transfer(stock, patched, boot, manifest, profile)})
         if boot:
             reports[-1]["interruption"] = check_interruption(stock, patched, boot, manifest, profile)

@@ -189,7 +189,8 @@ class TimedLink:
         pass
 
     def read(self, count):
-        self.advance(0.002)
+        if not self.queue:
+            self.advance(0.002)
         due = [entry for entry in self.pending if entry[0] <= self.now]
         self.pending = [entry for entry in self.pending if entry[0] > self.now]
         for _, data in due:
@@ -257,26 +258,23 @@ def power_on(link, profile, stock, patched, manifest, journal, delays):
     rescue(link, profile, stock, patched, manifest, journal, powered=powered, caught=caught)
 
 
-def run(recovering, boot, stock, patched, manifest, fault, rate=1.0, rescue_delay=None):
+def run(boot, stock, patched, manifest, fault, rate=1.0, rescue_delay=None):
     """The state the board ends in, or "bricked-unavoidable" where the build makes recovery impossible."""
-    profile = identify_bootloader(boot, admitted=False)
+    profile = identify_bootloader(boot)
     link = TimedLink(boot, stock, patched, fault, rate)
     journal = Journal(link)
     client = tool.Bootloader(link, profile, link.clock, link.sleep, journal=journal)
-    killed = False
+    killed = acknowledged = False
     try:
-        if recovering:
-            client.transfer_recovering(patched, stock, manifest)
-        else:
-            client.transfer(patched, manifest)
+        acknowledged = client.transfer_recovering(patched, stock, manifest)["transfer_acknowledged"]
     except (TimeoutError, tool.RecoveryFailed):
         pass
     except Killed:
         killed = True
     unavoidable = False
-    if recovering and not killed:
-        # The installer reads the board back twelve seconds after the transfer, and rescues it when that fails.
-        link.advance(12)
+    if not killed:
+        # The installer reads the board back this long after the transfer, and rescues it when that fails.
+        link.advance(2 if acknowledged else 12)
         if link.state not in ("stock", "patched"):
             rescue(link, profile, stock, patched, manifest, journal)
     if killed:
@@ -356,7 +354,7 @@ def application_errors():
 
 def check_silent(boot, stock, patched, manifest, broken, *, quick):
     """Counts of what ended how; raises on a power-on that didn't end as it must."""
-    profile = identify_bootloader(boot, admitted=False)
+    profile = identify_bootloader(boot)
     startup = profile.startup_ticks / 1000
     # The measured catches, and one in the last second before the application, when every build answers but doesn't stay.
     delays = (*BOOT_DELAYS, (startup + 0.5, startup + 6.0))
@@ -438,7 +436,7 @@ def main():
     parser.add_argument("--stock-image", required=True, type=Path)
     parser.add_argument("--patched-image", required=True, type=Path)
     parser.add_argument("--bootloader-backup", required=True, type=Path, action="append",
-                        help="captured image of a recoverable build; repeat for several")
+                        help="captured image; repeat for several builds")
     parser.add_argument("--manifest", default=tool.MANIFEST.name, choices=tool.MANIFESTS)
     parser.add_argument("--quick", action="store_true", help="3 s and 12 s faults only")
     parser.add_argument("--silent-only", action="store_true", help="only images that never answer")
@@ -451,8 +449,7 @@ def main():
     reports, avoidable = [], []
     for path in args.bootloader_backup:
         boot = path.read_bytes()
-        profile = identify_bootloader(boot, admitted=False)
-        assert profile.recoverable, "Bootloader has no validated recovery profile"
+        profile = identify_bootloader(boot)
         silent = check_silent(boot, stock, patched, manifest, broken, quick=args.quick)
         if args.silent_only:
             reports.append({"bootloader_sha256": tool.digest(boot), "silent": silent})
@@ -461,30 +458,26 @@ def main():
         def link_faults(durations):
             return [None] + [(mode, trigger, duration) for mode in ("dead", "lost-reply")
                              for trigger in triggers(patched) for duration in durations]
-        plans = [(1.0, link_faults(QUICK_DURATIONS if args.quick else DURATIONS), True)]
-        plans += [(rate, link_faults(QUICK_DURATIONS), False) for rate in SKEWED_RATES]
+        plans = [(1.0, link_faults(QUICK_DURATIONS if args.quick else DURATIONS))]
+        plans += [(rate, link_faults(QUICK_DURATIONS)) for rate in SKEWED_RATES]
         report = {"bootloader_sha256": tool.digest(boot), "after_session": profile.after_session, "silent": silent,
                   "clock_rates": {}}
-        for rate, rate_faults, compare in plans:
-            outcomes = {"transfer_recovering": collections.Counter()}
-            if compare:
-                outcomes["transfer"] = collections.Counter()
+        for rate, rate_faults in plans:
+            outcomes = collections.Counter()
             for fault in rate_faults:
-                if compare:
-                    outcomes["transfer"][run(False, boot, stock, patched, manifest, fault, rate)] += 1
-                outcome = run(True, boot, stock, patched, manifest, fault, rate)
-                outcomes["transfer_recovering"][outcome] += 1
+                outcome = run(boot, stock, patched, manifest, fault, rate)
+                outcomes[outcome] += 1
                 if fault is None:
                     assert outcome == "patched", "Uninterrupted recovering transfer did not install the patched image"
                 if outcome == "bricked-avoidable":
                     avoidable.append((path.name, rate, fault))
             report["clock_rates"][str(rate)] = {"faults": len(rate_faults),
-                                                "outcomes": {name: dict(counter) for name, counter in outcomes.items()}}
+                                                "outcomes": dict(outcomes)}
         for mode, delays in (("killed", RESCUE_DELAYS), ("power", BOOT_DELAYS), ("power-after", BOOT_DELAYS)):
             counter = collections.Counter()
             for trigger in triggers(patched):
                 for delay in delays:
-                    outcome = run(True, boot, stock, patched, manifest, (mode, trigger, 0), rescue_delay=delay)
+                    outcome = run(boot, stock, patched, manifest, (mode, trigger, 0), rescue_delay=delay)
                     counter[outcome] += 1
                     if outcome == "bricked-avoidable":
                         avoidable.append((path.name, mode, trigger, delay))

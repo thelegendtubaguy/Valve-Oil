@@ -912,6 +912,7 @@ pub enum SlotTag {
     Elegoo,
     TigerTag,
     OpenTag3d,
+    Snapmaker,
     Nfc,
 }
 
@@ -927,6 +928,7 @@ impl SlotTag {
             "elegoo" => SlotTag::Elegoo,
             "tigertag" => SlotTag::TigerTag,
             "opentag3d" => SlotTag::OpenTag3d,
+            "snapmaker" => SlotTag::Snapmaker,
             _ => SlotTag::Nfc,
         })
     }
@@ -942,6 +944,7 @@ impl SlotTag {
             SlotTag::Elegoo => "Elegoo",
             SlotTag::TigerTag => "TigerTag",
             SlotTag::OpenTag3d => "OpenTag3D",
+            SlotTag::Snapmaker => "Snapmaker",
             SlotTag::Nfc => return None,
         })
     }
@@ -2273,6 +2276,7 @@ mod tests {
             ("anycubic", SlotTag::Anycubic),
             ("elegoo", SlotTag::Elegoo),
             ("opentag3d", SlotTag::OpenTag3d),
+            ("snapmaker", SlotTag::Snapmaker),
             ("QIDI", SlotTag::Nfc),
         ] {
             assert_eq!(SlotTag::parse(&json!(layout)), Some(tag), "{layout}");

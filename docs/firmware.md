@@ -6,7 +6,7 @@ Valve Oil puts its own firmware on the printer's boards, with fixes for QIDI's: 
 
 | Board | QIDI Max 4 | QIDI Plus 5 | QIDI Smart 5 | QIDI Q2 |
 |---|---|---|---|---|
-| Toolhead board (THR) | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.4` | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.4` | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.4` | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.4` |
+| Toolhead board (THR) | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.6` | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.6` | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.6` | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.6` |
 | Mainboard | [Valve Oil's](#mainboard-closed-loop-reply-fix), `02.01.01.12-valve-oil.1` | QIDI's, `02.01.01.12` | QIDI's, `02.01.01.110`, [left alone](#mainboard-closed-loop-reply-fix) | QIDI's, `02.01.01.09`, [left alone](#mainboard-closed-loop-reply-fix) |
 | USB QIDI Box | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.5` | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.5` | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.5` | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.5` |
 | Closed-loop X/Y motor drivers | [QIDI's, updated with a QIDI firmware update](#closed-loop-motor-drivers) | none | none | none |
@@ -75,7 +75,7 @@ It also keeps a Box running when one of its spool tag readers stops answering pa
 
 It also keeps the Box's own filament feeding from filling the Box's move queue. QIDI's firmware could keep starting feeds while a slot motor was still busy with an earlier move, until the Box reported `Move queue overflow` and dropped Klipper's moves and its heater updates. Valve Oil's starts a feed only once the slot motor is free.
 
-It also lets the Box [read Anycubic, Elegoo, Bambu Lab, Creality, TigerTag, OpenTag3D, and OpenSpool spool tags](qidi-box.md#spool-tags) and [write spool tags](qidi-box.md#writing-spool-tags). QIDI's own spool tags read as before.
+It also lets the Box [read Anycubic, Elegoo, Bambu Lab, Creality, TigerTag, OpenTag3D, OpenSpool, and Snapmaker spool tags](qidi-box.md#spool-tags) and [write spool tags](qidi-box.md#writing-spool-tags). QIDI's own spool tags read as before.
 
 Valve Oil needs this firmware to load from a Box and feed a print from it, on every printer. A Box on any other firmware is [left out](qidi-box.md#a-box-thats-left-out) until it's flashed.
 

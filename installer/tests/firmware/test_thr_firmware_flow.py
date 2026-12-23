@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import io
 import itertools
 import json
@@ -11,11 +12,12 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from installer.runtime import thr_firmware
+from installer.runtime import safety, thr_firmware
 from installer.runtime.auto_update import LOCK_HELD_ENV
 from installer.runtime.cli import main
 from installer.runtime.safety import THR_RECOVERY_MARKER, ensure_no_recovery_sentinel
 from installer.runtime.errors import InstallerError
+from installer.system import vo_thr_catch
 from installer.tests.firmware import harness
 from installer.tests.helpers import REPO_ROOT, build_env
 from scripts import flash_thr_firmware as protocol
@@ -51,7 +53,6 @@ class Printer(harness.Host):
         self.rescues = []
         self.rescue = rescue
         self.on_transfer = None
-        self.recovery_requested = None
         self.snapshots = 0
         self.state = 'standby'
         self.idle_state = 'Ready'
@@ -112,7 +113,6 @@ class Printer(harness.Host):
             self.transfers += 1
             if self.on_transfer:
                 self.on_transfer(kwargs)
-            self.recovery_requested = '--recover-to-stock' in command
             backup = Path(command[command.index('--backup-dir') + 1])
             self.transfer_backups.append(protocol.digest((backup / 'application.bin').read_bytes()))
             if self.failure == 'interrupt':
@@ -249,7 +249,7 @@ class ThrFirmwareFlowTests(unittest.TestCase):
         finish, overwrite, keep = protocol.FINISH, protocol.OVERWRITE, protocol.KEEP
         earlier = manifest['thr']['superseded'][-3]['sha256']
         cases = {
-            'nothing erased': ({}, {}, (finish, 'open'), (finish, 'open')),
+            'nothing erased': ({}, {}, (finish, 'open'), (keep, 'open')),
             'start not acknowledged': ({'image': 'patched_sha256', 'next_packet': None}, {}, (overwrite, 'qidi'), (finish, 'open')),
             'partly written': ({'image': 'patched_sha256', 'next_packet': whole - 1}, {}, (finish, 'open'), (finish, 'open')),
             'written whole': ({'image': 'patched_sha256', 'next_packet': whole}, {}, (overwrite, 'qidi'), (finish, 'open')),
@@ -497,7 +497,7 @@ class ThrFirmwareFlowTests(unittest.TestCase):
         seen = []
 
         def reset(*args, **kwargs):
-            seen.append((signal.getsignal(signal.SIGHUP), signal.getsignal(signal.SIGINT)))
+            seen.append([signal.getsignal(number) for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)])
             raise ValueError('stop before the bootloader')
 
         profiles = protocol.thr_bootloaders
@@ -508,17 +508,8 @@ class ThrFirmwareFlowTests(unittest.TestCase):
                 contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(protocol.main(['transfer', '--image', str(image), '--backup-dir', str(backup), '--reset',
                                             '--confirm-write', '--printer-idle-confirmed']), 1)
-        self.assertEqual(seen, [(signal.SIG_IGN, signal.SIG_IGN)])
+        self.assertEqual(seen, [[signal.SIG_IGN] * 3])
         self.assertIsNot(signal.getsignal(signal.SIGINT), signal.SIG_IGN)
-
-    def install_asks_klipper(self, paths):
-        """Whether ./install.sh on this printer gets as far as asking Klipper for its state, which a new install does
-        before it stops a service, reads a board, or installs anything. The run is stopped there."""
-        env = build_env(paths.printer_data_root, moonraker_url='http://printer.invalid')
-        with patch('installer.runtime.cli.ensure_klipper_ready_for_new_install',
-                   side_effect=InstallerError('stopped at the Klipper check')) as asked:
-            self.assertEqual(main(['install', '--yes', '--plain'], bundle_root=REPO_ROOT, environ=env, stream=io.StringIO()), 1)
-        return asked.called
 
     def test_unfinished_writes_are_finished_by_the_rescue(self):
         for failure, rescue in itertools.product(('transfer', 'readback', 'end-unconfirmed-stock'), ('patched', 'stock')):
@@ -657,16 +648,7 @@ class ThrFirmwareFlowTests(unittest.TestCase):
                                  thr_firmware.RESCUE_UNIT in printer.enabled))
                 printer.on_transfer = before_erase
                 self.execute(paths, printer, reporter)
-                self.assertTrue(printer.recovery_requested)
                 self.assertEqual(seen, [(True, True, True)])
-
-    def test_bootloaders_without_validated_recovery_are_never_erased(self):
-        paths, printer, reporter = self.fixture(profile=replace(protocol.thr_bootloaders.FIRST, tick=None))
-        with self.assertRaises(thr_firmware.ThrFirmwareError):
-            self.execute(paths, printer, reporter)
-        self.assertEqual(printer.transfers, 0)
-        self.assertEqual(printer.states, printer.original)
-        self.assertFalse((paths.printer_data_root / THR_RECOVERY_MARKER).exists())
 
     def test_fallen_back_transfer_restores_services_without_blocker_or_calibration_loss(self):
         paths, printer, reporter = self.fixture(profile=protocol.thr_bootloaders.SECOND, failure='fell-back')
@@ -685,6 +667,137 @@ class ThrFirmwareFlowTests(unittest.TestCase):
         self.assertEqual(self.execute(paths, printer, reporter), thr_firmware.FLASHED)
         self.assertEqual(printer.rescues, [])
         self.assertFalse((paths.printer_data_root / THR_RECOVERY_MARKER).exists())
+
+    def finish(self, paths, printer, reporter):
+        with self.patched_profiles(printer):
+            return thr_firmware.finish_pending(paths=paths, reporter=reporter, **harness.seams(printer))
+
+    def phase(self, paths):
+        return json.loads((paths.printer_data_root / THR_RECOVERY_MARKER).read_text())['phase']
+
+    def leftover(self):
+        """A flash that was read back, on a printer whose Klipper then didn't start for a reason of its own, so its
+        record stayed. Klipper runs again now."""
+        paths, printer, reporter = self.fixture()
+
+        def stop(kwargs):
+            printer.klipper, printer.stopped_message = 'error', 'Option speed in section printer must be specified'
+        printer.on_transfer = stop
+        with self.assertRaises(thr_firmware.ThrFirmwareError):
+            self.execute(paths, printer, reporter)
+        self.assertEqual((self.phase(paths), printer.states), (protocol.VERIFIED, printer.original))
+        printer.klipper = 'ready'
+        return paths, printer, reporter
+
+    def test_services_come_back_after_a_later_run_finishes_the_flash(self):
+        paths, printer, reporter = self.fixture(failure='transfer', rescue='fail')
+        with self.assertRaises(thr_firmware.ThrFirmwareError):
+            self.execute(paths, printer, reporter)
+        printer.failure, printer.rescue = None, 'patched'
+        self.finish(paths, printer, reporter)
+        self.assertEqual(printer.states, printer.original)
+
+    def test_a_leftover_record_never_stops_a_klipper_that_runs(self):
+        for name, state in (('a command', {'idle_state': 'Printing'}), ('Moonraker stalled', {'restarting_queries': 10 ** 6})):
+            with self.subTest(name), patch.object(safety, '_klipper_api', return_value={'state': 'ready'}):
+                paths, printer, reporter = self.leftover()
+                for key, value in state.items():
+                    setattr(printer, key, value)
+                printer.targets['extruder'] = 250
+                stops = printer.stops
+                with self.assertRaises(InstallerError):
+                    self.finish(paths, printer, reporter)
+                self.assertEqual((printer.stops, printer.states), (stops, printer.original))
+
+    def test_a_boot_never_settles_on_an_earlier_rescues_result(self):
+        paths, printer, reporter = self.fixture(failure='transfer', rescue='patched')
+        tool = printer.tool
+
+        def run(command, **kwargs):
+            result = tool(command, **kwargs)
+            if command[2] == 'rescue':  # it reads the image back, and then Klipper can't connect to it
+                printer.klipper = 'error'
+            return result
+        with patch.object(printer, 'tool', side_effect=run), self.assertRaises(thr_firmware.ThrFirmwareError):
+            self.execute(paths, printer, reporter)
+        # At the power-on the tool ends without a result, as on a full disk.
+        env = build_env(paths.printer_data_root, moonraker_url='http://printer.invalid')
+        with patch.dict('os.environ', env), self.patched_profiles(printer), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(thr_firmware.boot_main([], bundle_root=paths.bundle_root), 1)
+        self.assertEqual(self.phase(paths), 'programming')
+
+    def test_a_heater_turned_on_after_the_flash_doesnt_keep_its_record(self):
+        for name, options, run in (('fell back', {'failure': 'fell-back'}, {}), ('flash', {}, {}),
+                                   ('restore', {'superseded': -3}, {'restore': True})):
+            with self.subTest(name):
+                paths, printer, reporter = self.fixture(**options)
+                printer.on_transfer = lambda kwargs, printer=printer: printer.targets.update(extruder=60)
+                self.execute(paths, printer, reporter, **run)
+                self.assertFalse((paths.printer_data_root / THR_RECOVERY_MARKER).exists())
+
+    def test_a_firmware_update_waits_for_the_rescue_at_boot(self):
+        paths, printer, reporter = self.fixture()
+        before = [line for line in thr_firmware.rescue_unit_text(paths, paths.bundle_root).splitlines()
+                  if line.startswith('Before=')]
+        self.assertIn('vo-firmware-update.service', before[0])
+
+    def test_a_calibration_saved_after_the_flash_isnt_asked_for_again(self):
+        paths, printer, reporter = self.leftover()
+        with patch('installer.runtime.board_firmware.mark_thr_changed', return_value=False) as marked:
+            self.boot(paths, printer, 'patched')
+        patched = printer.manifest['thr']['patched_sha256']
+        self.assertEqual([call.args[2:] for call in marked.call_args_list], [(patched, patched)])
+
+    def test_a_full_disk_after_the_readback_leaves_nothing_stopped(self):
+        paths, printer, reporter = self.fixture()
+        write = thr_firmware.atomic_write_text
+
+        def full(path, *args, **kwargs):
+            if path.name == 'verification.json':
+                raise OSError(errno.ENOSPC, 'No space left on device')
+            return write(path, *args, **kwargs)
+        with patch.object(thr_firmware, 'atomic_write_text', side_effect=full), contextlib.suppress(InstallerError):
+            self.execute(paths, printer, reporter)
+        self.assertEqual(printer.states, printer.original)
+
+    def test_other_runs_leave_the_flash_of_a_running_firmware_update_alone(self):
+        paths, printer, reporter = self.fixture(failure='interrupt', rescue='fail')
+        with self.assertRaises(KeyboardInterrupt):
+            self.execute(paths, printer, reporter)
+        env = build_env(paths.printer_data_root, moonraker_url='http://printer.invalid')
+        for state, finishes in (('running', False), ('failed', True)):
+            (paths.printer_data_root / safety.FIRMWARE_UPDATE_MARKER).write_text(json.dumps({'id': 'x', 'state': state}))
+            for argv in (['thr-firmware', 'restore', '--plain'], ['uninstall', '--yes', '--plain']):
+                with self.subTest(state=state, argv=argv), patch('subprocess.run', side_effect=OSError), \
+                        patch.object(thr_firmware, 'finish_pending', side_effect=InstallerError('reached')) as finish:
+                    main(argv, bundle_root=REPO_ROOT, environ=env, stream=io.StringIO())
+                    self.assertEqual(finish.called, finishes)
+
+    def test_a_journal_that_cant_be_written_stops_a_flash_only_before_the_erase(self):
+        paths, printer, reporter = self.fixture()
+        path = paths.printer_data_root / 'progress.json'
+        full = patch.object(protocol.os, 'open', side_effect=OSError(errno.ENOSPC, 'No space left on device'))
+        with full, self.assertRaises(OSError):
+            protocol.Journal(path).packet('image', None)
+        journal = protocol.Journal(path)
+        journal.packet('image', 3)
+        with full:
+            journal.packet('image', 4)
+        self.assertEqual(protocol.load_journal(path)['next_packet'], 3)
+
+    def test_the_catch_finds_a_reply_after_noise_and_says_only_then_that_it_caught(self):
+        reply = protocol.encode(0, b'\x01\x02\x01\x02')
+        for noise in (b'', b'\xa5', b'\xa5\x00\x00\x04', b'\x00\xa5\xa5'):
+            with self.subTest(noise=noise):
+                # The catch goes on asking, so more bytes follow a reply.
+                self.assertIn((0, b'\x01\x02\x01\x02'), list(vo_thr_catch.frames(bytearray(noise + reply + bytes(16)))))
+        paths, printer, reporter = self.fixture()
+        record = paths.printer_data_root / 'catch.json'
+        with patch.object(vo_thr_catch, 'CATCH', str(record)), patch.object(vo_thr_catch, 'PID', str(record) + '.pid'):
+            self.assertFalse(vo_thr_catch.join())
+            for text, caught in (('{"error": "no port"}', False), ('{"reply": "0102"}', True), ('', False)):
+                record.write_text(text)
+                self.assertEqual(vo_thr_catch.join(), caught)
 
     def test_dry_run_and_unsupported_firmware_do_not_access_uart_or_services(self):
         paths, printer, reporter = self.fixture()
@@ -743,7 +856,6 @@ class ThrFirmwareScriptTests(ThrFirmwareFlowTests.__base__):
                 self.assertEqual(printer.transfers, 2)
                 # The transfer's fallback is QIDI's image too, and its bootloader the board's own.
                 self.assertEqual(printer.transfer_backups[-1], printer.manifest['thr']['stock_sha256'])
-                self.assertTrue(printer.recovery_requested)
                 self.assertEqual(printer.states, printer.original)
                 self.assertFalse((paths.printer_data_root / THR_RECOVERY_MARKER).exists())
                 evidence = json.loads(sorted(self.backups(paths).glob('thr-*/verification.json'),

@@ -103,7 +103,7 @@ static int frames(void) {
             memcpy(reply, buffer + 4, size);
             reply_size = (int)size;
         }
-        drop(size + 6);
+        drop(valid ? size + 6 : 1); /* a stray 0xa5 must not take the reply after it along */
         if (reply_size >= 0)
             return 1;
     }

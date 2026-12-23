@@ -1168,20 +1168,20 @@ unreached:
     call: "run_sudo(...)"
     reason: "board firmware flashing, which no lifecycle operation in the run list does on the fake printer's boards"
   - file: installer/runtime/thr_firmware.py
-    function: install_rescue_unit
+    function: _install_file
     call: "run_sudo(...)"
     reason: "board firmware flashing, which no lifecycle operation in the run list does on the fake printer's boards"
   - file: installer/runtime/thr_firmware.py
-    function: install_rescue_unit
+    function: _install_file
     call: "atomic_write_text(...)"
     reason: "board firmware flashing, which no lifecycle operation in the run list does on the fake printer's boards"
   - file: installer/runtime/thr_firmware.py
-    function: install_rescue_unit
+    function: _install_file
     call: "staged.unlink(...)"
     reason: "board firmware flashing, which no lifecycle operation in the run list does on the fake printer's boards"
   - file: installer/runtime/thr_firmware.py
-    function: refresh_rescue_unit
-    call: "(paths.printer_data_root / BACKUP_DIRECTORY).mkdir(...)"
+    function: install_rescue_unit
+    call: "run_sudo(...)"
     reason: "board firmware flashing, which no lifecycle operation in the run list does on the fake printer's boards"
   - file: installer/runtime/thr_firmware.py
     function: remove_rescue_unit

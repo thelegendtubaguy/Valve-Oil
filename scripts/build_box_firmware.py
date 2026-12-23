@@ -17,7 +17,7 @@ PATCH_MANIFEST = Path(__file__).resolve().parents[1] / "firmware/max4-box-valve-
 def terminal_signals_ignored():
     """A board transfer (Box, mainboard, or THR tool) is not stopped half-written by the terminal closing (SIGHUP) or
     Ctrl-C (SIGINT); the installer also runs the tools in their own session."""
-    previous = {number: signal.signal(number, signal.SIG_IGN) for number in (signal.SIGHUP, signal.SIGINT)}
+    previous = {number: signal.signal(number, signal.SIG_IGN) for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)}
     try:
         yield
     finally:

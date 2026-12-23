@@ -18,7 +18,6 @@ class BootloaderProfile:
     end_reply: bytes
     final_padding: bytes
     erase_range: tuple[int, int, int]
-    packet_zero_retry_safe: bool
     initialize: tuple[int, ...]
     controller_hooks: tuple[int, ...]
     erase_hook: int
@@ -30,28 +29,22 @@ class BootloaderProfile:
     receive_flags: tuple[int, ...]
     session_timer: int
     exit_timer: int
+    tick: int
+    startup_ticks: int
+    session_ticks: int
+    exit_ticks: int
+    after_session: str
     reset_hook: int | None = None
-    tick: int | None = None
-    startup_ticks: int | None = None
-    session_ticks: int | None = None
-    exit_ticks: int | None = None
-    after_session: str | None = None
 
     # startup_ticks: after a reset, the bootloader stays only for an identity and a start that both arrive within
     # this many ticks; otherwise it jumps to the application, whatever the application region holds.
-
-    @property
-    def recoverable(self) -> bool:
-        """Whether its timing is known well enough for recovery mode (Bootloader.transfer_recovering) and rescue."""
-        timed = None not in (self.tick, self.startup_ticks, self.session_ticks, self.exit_ticks, self.after_session)
-        return timed and (self.after_session != RESTARTS or self.reset_hook is not None)
 
 
 FIRST = BootloaderProfile(
     sha256="46358f306156edbdee1822dcca17206f78241b01a7e96587215860c4b0d34fc6",
     identity_reply=bytes.fromhex("01020102"),
     start_reply=b"\x01\x01", end_reply=b"\x02\x01", final_padding=b"\xff",
-    erase_range=(0x08008000, 0x08020000, 2048), packet_zero_retry_safe=False,
+    erase_range=(0x08008000, 0x08020000, 2048),
     initialize=(0x08000c10,),
     controller_hooks=(0x08000498, 0x08000508, 0x080004e0),
     erase_hook=0x080005c4, program_hook=0x08000690,
@@ -65,7 +58,7 @@ SECOND = BootloaderProfile(
     sha256="31f8344db7b091df5429960bc9cd06065e2188c3b8092e43fb65eb3f2833723c",
     identity_reply=bytes.fromhex("0102"),
     start_reply=b"\x01\x01", end_reply=b"\x02\x01", final_padding=b"\x00",
-    erase_range=(0x08008000, 0x08020000, 2048), packet_zero_retry_safe=False,
+    erase_range=(0x08008000, 0x08020000, 2048),
     initialize=(0x08001d04, 0x08001cdc),
     controller_hooks=(0x08000fbc, 0x08000ff4, 0x08001162),
     erase_hook=0x08001018, program_hook=0x080010cc,
@@ -86,12 +79,12 @@ THIRD = replace(FIRST, sha256="a21a3019004a4a3e50ec2e07882b8b39b7ff028161e692e83
 # has no watchdog. Everything else, including every transfer that doesn't go quiet, is SECOND's.
 FOURTH = replace(SECOND, sha256="0302f39c204e13a63fdc5c917085afee1f1b5354467c23f8ae2b9eca0dade3f0", after_session=HALTS)
 PROFILES = {profile.sha256: profile for profile in (FIRST, SECOND, THIRD, FOURTH)}
-# Admission requires matching offline checks and live non-erasing evidence.
-ADMITTED_BOOTLOADERS = frozenset((FIRST.sha256, SECOND.sha256, THIRD.sha256, FOURTH.sha256))
+# Admission requires matching offline checks, known timing, and live non-erasing evidence.
+ADMITTED_BOOTLOADERS = frozenset(PROFILES)
 
 
-def identify_bootloader(data: bytes, *, admitted: bool = True) -> BootloaderProfile:
+def identify_bootloader(data: bytes) -> BootloaderProfile:
     identity = hashlib.sha256(data).hexdigest()
-    if len(data) != 0x8000 or identity not in PROFILES or (admitted and identity not in ADMITTED_BOOTLOADERS):
+    if len(data) != 0x8000 or identity not in ADMITTED_BOOTLOADERS:
         raise ValueError("Unrecognized bootloader")
     return PROFILES[identity]

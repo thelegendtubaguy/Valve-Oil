@@ -564,7 +564,7 @@ def resume_firmware_update(*, paths, reporter, environ, manifest=None, input_str
     record = load_record(paths)
     if record is None:
         return FirmwareUpdateResult(NOT_NEEDED)
-    active = _unit_active(run)
+    active = thr_firmware._unit_active(run, UNIT)
     foreign = None if active else _foreign(record, manifest or load_manifest(paths.installer_root / "package.yaml"))
     if foreign is not None:
         if dry_run:
@@ -682,7 +682,7 @@ def follow_firmware_update(paths, reporter, *, request, position=None, replay=Fa
             # The run's log ends with its result, which this session has then just printed.
             return _report_result(paths, reporter, result, shown=bool(result.get("message"))
                                   and last_line == result.get("message"))
-        if _unit_active(run):
+        if thr_firmware._unit_active(run, UNIT):
             stopped_since = None
         else:
             stopped_since = clock() if stopped_since is None else stopped_since
@@ -780,14 +780,6 @@ def _busy(paths, *, urlopen) -> str | None:
     except PrinterStateError:
         return None
     return None
-
-
-def _unit_active(run) -> bool:
-    try:
-        result = run(["systemctl", "is-active", UNIT], capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return (result.stdout or "").strip() in ("active", "activating", "deactivating", "reloading")
 
 
 # ---- the unit -------------------------------------------------------------------------------------------------------

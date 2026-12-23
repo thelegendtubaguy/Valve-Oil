@@ -341,7 +341,7 @@ Observations in this section are for Q2 firmware `01.01.03.02` unless a bullet n
 ### Boards
 
 - **Runtime-confirmed:** that Q2's THR runs `02.02.01.08`, the Max 4 image (`1d34b4b0…`).
-- **Runtime-confirmed:** that Q2's THR bootloader is the `31f8344d…` build, the one `scripts/flash_thr_firmware.py transfer --recover-to-stock` supports.
+- **Runtime-confirmed:** that Q2's THR bootloader is the `31f8344d…` build, one `scripts/flash_thr_firmware.py` admits.
 - **Runtime-confirmed (2026-11-19, same Q2):** `scripts/flash_thr_firmware.py`, run as `qidi`, wrote Valve Oil's `02.02.01.08-valve-oil.1` image (`b6e39b1d…`) and read it back exact; the bootloader was unchanged, and the accelerometer rate read 1601.0 Hz in place of 388.0.
 - **Runtime-confirmed (2026-12-09, same Q2):** uninstall put QIDI's stock THR image back, and a reinstall wrote `02.02.01.08-valve-oil.1` again and read it back.
 - **Runtime-confirmed (2026-12-07, a Q2 on `01.01.03.04`):** its USB Box ran QIDI's `02.03.01.13` image behind bootloader `64962da8…`, and its mainboard `02.01.01.09` behind `d180a22c…`, the Max 4's builds (see `qidi-box/mcu-firmware.md`).
