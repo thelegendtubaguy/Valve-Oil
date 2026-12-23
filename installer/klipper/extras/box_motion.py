@@ -88,14 +88,14 @@ FIELDS = tuple(key for key, *_rest in SETTINGS)
 # 65 mm/s), the park 260 mm behind the hub at 80 mm/s and 50 mm/s², and the
 # feed of 18 mm a push at 40 mm/s (slot_sync's auto_start). fast_length
 # comes from the printer profile. Valve Oil's defaults, the same on every
-# printer, differ for the run to the hub, the park, the approach, and the
-# extruder's retract, which only limits how far an unload's pull may go
-# (vo_box_motion_load's PULL_PAST).
+# printer, differ for every move but the feed, and for the extruder's retract,
+# which only limits how far an unload's pull may go (vo_box_motion_load's
+# PULL_PAST).
 DEFAULTS = {
-    "hub_speed": 150, "hub_accel": 100, "fast_speed": 100,
-    "approach_speed": 25, "load_accel": 100, "unload_extruder_length": 55,
-    "unload_speed": 100, "unload_accel": 50, "park_length": 260,
-    "park_speed": 150, "park_accel": 100, "feed_speed": 40, "feed_length": 18,
+    "hub_speed": 150, "hub_accel": 300, "fast_speed": 150,
+    "approach_speed": 25, "load_accel": 300, "unload_extruder_length": 55,
+    "unload_speed": 150, "unload_accel": 300, "park_length": 260,
+    "park_speed": 150, "park_accel": 300, "feed_speed": 40, "feed_length": 18,
 }
 # The Plus 5's QIDI fast push and approach limit, for a profile without them.
 PROFILE_FALLBACK = {"box_fast_length": 720, "box_approach_length": 250}
