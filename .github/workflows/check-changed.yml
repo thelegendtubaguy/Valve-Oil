@@ -342,3 +342,159 @@ jobs:
             dist/valve-oil-dev.tar.gz.sha256
             dist/valve-oil-usb-dev.zip
             dist/valve-oil-usb-dev.zip.sha256
+
+  # The release, published once the checks for the push to main pass. When the pull request run already checked this
+  # tree, they take about a minute (Choose what to compare with).
+  publish-release-installer:
+    needs: [checks]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - *checkout
+      - *setup-python
+      # The printers' Python 3.9 compiles the bundle's runtime; uv installs a standalone build of it.
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Install Python 3.9 for the bundle
+        run: |
+          uv python install 3.9
+          echo "VO_PYC_PYTHON=$(uv python find 3.9)" >> "$GITHUB_ENV"
+      - name: Install test requirements
+        run: python3 -m pip install -r installer/tests/requirements.txt
+      - name: Validate installer compatibility metadata
+        run: python3 scripts/check_installer_known_versions.py
+      - name: Read package version
+        id: version
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          from pathlib import Path
+          from installer.runtime.manifest import load_manifest
+          manifest = load_manifest(Path('installer/package.yaml'))
+          print(f"package_version={manifest.package.version}")
+          PY
+      - name: Compare previous package version
+        run: |
+          current='${{ steps.version.outputs.package_version }}'
+          if git cat-file -e HEAD^:installer/package.yaml 2>/dev/null; then
+            git show HEAD^:installer/package.yaml > previous-package.yaml
+            previous=$(python3 - <<'PY'
+          from pathlib import Path
+          in_package = False
+          for line in Path('previous-package.yaml').read_text(encoding='utf-8').splitlines():
+              if line == 'package:':
+                  in_package = True
+                  continue
+              if in_package and line and not line.startswith(' '):
+                  break
+              if in_package and line.startswith('  version:'):
+                  print(line.split(':', 1)[1].strip().strip(chr(34)).strip(chr(39)))
+                  break
+          else:
+              raise SystemExit('Could not read package.version from previous-package.yaml')
+          PY
+            )
+            rm -f previous-package.yaml
+            if [ "$current" = "$previous" ]; then
+              echo "package.version matches the previous commit; continuing only if release tag v$current is missing."
+            fi
+          else
+            echo "No previous installer/package.yaml found; treating this as the first installer release."
+          fi
+      - name: Verify release tag does not already exist
+        run: |
+          git fetch --tags --force
+          if git rev-parse "v${{ steps.version.outputs.package_version }}" >/dev/null 2>&1; then
+            echo "Tag v${{ steps.version.outputs.package_version }} already exists"
+            exit 1
+          fi
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: ui/.nvmrc
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Restore download cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/valve-oil/downloads
+          key: installer-downloads-${{ hashFiles('installer/package.yaml') }}
+          restore-keys: installer-downloads-
+      - name: Build release installer bundle and USB drive image
+        run: python3 scripts/build_installer_bundle.py --output-dir dist --channel release --smoke-test --usb-image --pyc-python "$VO_PYC_PYTHON"
+      - name: Create draft release and upload assets
+        id: create_release
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const tag = `v${process.env.PACKAGE_VERSION}`;
+            // GitHub's What's Changed list, edited afterwards; printers show it on the Updates page. The dev to main PR,
+            // titled with the version, isn't a change.
+            const notes = await github.rest.repos.generateReleaseNotes({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              tag_name: tag,
+              target_commitish: context.sha,
+            });
+            const releasePr = /^\* \d+(\.\d+){3}\S* by @\S+ in \S+\/pull\/\d+\s*$/;
+            const body = notes.data.body.split('\n').filter((line) => !releasePr.test(line)).join('\n');
+            const response = await github.rest.repos.createRelease({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              tag_name: tag,
+              name: tag,
+              draft: true,
+              prerelease: false,
+              target_commitish: context.sha,
+              body,
+            });
+            core.setOutput('release_id', response.data.id.toString());
+            core.setOutput('upload_url', response.data.upload_url);
+        env:
+          PACKAGE_VERSION: ${{ steps.version.outputs.package_version }}
+      - name: Upload release assets
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          UPLOAD_URL: ${{ steps.create_release.outputs.upload_url }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, urllib.parse, urllib.request
+          upload_url = os.environ['UPLOAD_URL'].split('{', 1)[0]
+          token = os.environ['GITHUB_TOKEN']
+          files = [
+              'dist/valve-oil.tar.gz',
+              'dist/valve-oil.tar.gz.sha256',
+              'dist/valve-oil-${{ steps.version.outputs.package_version }}.tar.gz',
+              'dist/valve-oil-${{ steps.version.outputs.package_version }}.tar.gz.sha256',
+              'dist/tltg-optimized-macros.tar.gz',
+              'dist/tltg-optimized-macros.tar.gz.sha256',
+              'dist/valve-oil-usb-${{ steps.version.outputs.package_version }}.zip',
+              'dist/valve-oil-usb-${{ steps.version.outputs.package_version }}.zip.sha256',
+              'installer/release/install-latest.sh',
+          ]
+          for raw_path in files:
+              path = pathlib.Path(raw_path)
+              url = upload_url + '?name=' + urllib.parse.quote(path.name)
+              # Streamed: the USB drive image is several hundred MB. The body goes
+              # into Request() before Content-Length is set: assigning
+              # request.data (as urlopen(data=...) does) drops Content-Length,
+              # urllib falls back to chunked encoding, and GitHub answers 400.
+              with path.open('rb') as handle:
+                  request = urllib.request.Request(url, data=handle, method='POST')
+                  request.add_header('Authorization', f'Bearer {token}')
+                  request.add_header('Content-Type', 'application/octet-stream')
+                  request.add_header('Content-Length', str(path.stat().st_size))
+                  with urllib.request.urlopen(request, timeout=1800) as response:
+                      response.read()
+          PY
+      - name: Publish release
+        uses: actions/github-script@v9
+        with:
+          script: |
+            await github.rest.repos.updateRelease({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              release_id: Number(process.env.RELEASE_ID),
+              draft: false,
+            });
+        env:
+          RELEASE_ID: ${{ steps.create_release.outputs.release_id }}
