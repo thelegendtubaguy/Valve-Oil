@@ -210,6 +210,20 @@ class OrderingCheckTests(unittest.TestCase):
         out, = moved(15.)
         self.assertIn("pushed 5.0 mm out at X10.0 Y10.0, away from the chute", out.message)
 
+    def test_an_extruder_turning_in_an_empty_toolhead_pushes_nothing_out(self):
+        chute = types.SimpleNamespace(variables={"park_x": 200., "park_y": 390.})
+        printer = types.SimpleNamespace(lookup_object=lambda name: chute)
+        checker = properties.Checker(types.SimpleNamespace(printer=printer, observer=None))
+
+        def moved(extrude, empty):
+            act = types.SimpleNamespace(kind="extruder_move", actor=observe.FLOW, stack=(), detail={
+                "extrude": extrude, "end_physical": [10., 10., 5.], "toolhead_empty": empty})
+            return properties.S2_3(checker, [act], False)
+        # Turning back pulls nothing in either, so it makes no room for a later push.
+        self.assertEqual(moved(-40., True) + moved(30., True), [])
+        out, = moved(15., False)
+        self.assertIn("pushed 15.0 mm out", out.message)
+
     def test_background_actor_names(self):
         self.assertTrue(observe.is_background("vo_box_rfid"))
         self.assertTrue(observe.is_background("qidi:Vendor.heating_handler"))

@@ -790,6 +790,8 @@ class BoxHardware:
         self.paths: dict[str, Path] = {}
         self.filaments: dict[str, Filament] = {}
         self.external = None
+        # Whether a spool that ran out left its tail in the toolhead, past the sensor.
+        self.tail = False
         self.extruder = None
         self.load_cell = LoadCell(self)
         self.buffer_pin = None
@@ -1017,6 +1019,7 @@ class BoxHardware:
                 filament.gone.discard("toolhead")
                 self._set_tip(slot, max(filament.tip, self.path(slot).nozzle))
         else:
+            self.tail = self.tail or self.external is not None
             self.external = None
             ran_out = []
             for slot, filament in self.filaments.items():
@@ -1028,6 +1031,7 @@ class BoxHardware:
                         self._set_tip(slot, self.path(slot).toolhead - CLEAR)
             for slot in ran_out:
                 self.filaments.pop(slot)
+                self.tail = True
         self._noted(before)
 
     def _set_tip(self, slot, tip):
@@ -1035,6 +1039,12 @@ class BoxHardware:
         filament.tip = path.at(tip) if isinstance(tip, str) else float(tip)
         filament.sensed = {point: filament.tip >= path.at(point) for point in POINTS}
         filament.gone = {point for point in filament.gone if filament.sensed[point]}
+        self._pushed_through(slot)
+
+    def _pushed_through(self, slot):
+        """Filament that reaches the nozzle has pushed out the tail an earlier spool left."""
+        if self.tail and self.filaments[slot].tip >= self.path(slot).nozzle:
+            self.tail = False
 
     def _snapshot(self):
         states = {(sensor, None): self.detects(sensor) for sensor in ("hub", "toolhead")}
@@ -1089,6 +1099,22 @@ class BoxHardware:
         if sensor == "hub":
             return self.vendor.hub_slot is not None
         return self.vendor.toolhead_detects()
+
+    def toolhead_empty(self, until):
+        """Whether the toolhead has no filament and none is on its way to reach it by UNTIL, so the extruder turns
+        on nothing. A tail a spool left past the sensor is filament. Without a Box the model can't tell."""
+        if not self.steppers or self.tail or self.external is not None and self.external >= 0.:
+            return False
+        now = self.reactor.monotonic()
+        for slot, filament in self.filaments.items():
+            if filament.sensed["toolhead"]:
+                return False
+            coming = max(0., self.steppers[slot].travel_between(now, until))
+            if self.geared(slot):
+                coming += max(0., self._extruded(now, until))
+            if filament.tip + coming >= self.path(slot).toolhead:
+                return False
+        return True
 
     def unpowered(self):
         """The slots Klipper has switched on whose motor the Box has switched off, which Klipper wouldn't switch on for
@@ -1268,6 +1294,7 @@ class BoxHardware:
                 filament.tip, filament.sensed = tips[slot], sensed[slot]
                 # Pulled back behind a sensor its tail had passed, the filament is behind it whole.
                 filament.gone = {point for point in filament.gone if filament.sensed[point]}
+                self._pushed_through(slot)
 
     def _crossed(self, slot, point, before, when):
         """SLOT's tip reached or left POINT at WHEN: endstops see it at once, and the sensors' callbacks run from the

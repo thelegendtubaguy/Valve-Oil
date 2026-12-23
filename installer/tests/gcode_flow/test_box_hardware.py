@@ -348,6 +348,36 @@ class FilamentTests(checks.FlowTestCase):
         printer.set_filament_detected(True)
         self.assertEqual(list(box.filaments), ["slot1"])
 
+    def test_the_toolhead_is_empty_only_with_no_filament_or_tail_in_it(self):
+        printer = build("max4", inlets=frozenset({"slot0"}))
+        box, now = printer.vendor.hardware, printer.reactor.monotonic()
+        path = box.path("slot0")
+        box.place("slot0", path.hub + 100.)
+        self.assertTrue(box.toolhead_empty(now + 1.))
+        box.place("slot0", "toolhead")
+        self.assertFalse(box.toolhead_empty(now + 1.))
+        # Filament on its way there counts from the time it arrives.
+        box.place("slot0", path.toolhead - 50.)
+        motor = SlotToolhead(printer, "slot0")
+        start = motor.get_last_move_time()
+        axis_r, accel_t, cruise_t, cruise_v = motor.calc_move_time(100., SPEED, ACCEL)
+        motor.trapq_append(motor.trapq, start, accel_t, cruise_t, accel_t, 0., 0., 0., axis_r, 0., 0., 0., cruise_v,
+                           ACCEL)
+        self.assertTrue(box.toolhead_empty(start + .1))
+        self.assertFalse(box.toolhead_empty(start + move_time(100., SPEED, ACCEL)))
+
+    def test_a_spools_tail_is_in_the_toolhead_until_new_filament_reaches_the_nozzle(self):
+        printer = build("max4", inlets=frozenset({"slot0"}))
+        box, now = printer.vendor.hardware, printer.reactor.monotonic()
+        box.place("slot0", "nozzle")
+        box.filaments["slot0"].gone.add("inlet")
+        box.want_toolhead(False)
+        self.assertFalse(box.detects("toolhead"))
+        self.assertFalse(box.toolhead_empty(now))
+        box.place("slot1", "nozzle")
+        box.place("slot1", "hub")
+        self.assertTrue(box.toolhead_empty(now))
+
     def test_a_slot_stops_short_of_another_slots_filament_at_the_hub(self):
         printer = build("q2")
         box = printer.vendor.hardware

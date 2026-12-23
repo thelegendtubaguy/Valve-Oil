@@ -179,7 +179,8 @@ def _in_print(act) -> bool:
 
 
 def S2_3(checker, acts, final):
-    """Filament leaves only in the print or at the chute."""
+    """Filament leaves only in the print or at the chute. An extruder turning with no filament in the toolhead moves
+    none."""
     found = []
     for act in acts:
         if act.kind == "move":
@@ -187,6 +188,8 @@ def S2_3(checker, acts, final):
         elif act.kind == "extruder_move":
             extrude = act.detail["extrude"]
         else:
+            continue
+        if act.detail.get("toolhead_empty"):
             continue
         out = max(0., extrude - checker.debt)
         checker.debt = max(0., checker.debt - extrude)

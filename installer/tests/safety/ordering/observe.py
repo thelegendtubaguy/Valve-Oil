@@ -360,17 +360,21 @@ class Observer:
             return
         extruder_trapq, extruder_set = extruder.get_trapq(), extruder.set_trapq
         pulled = extruder.travel(hardware.NEVER)
+        empty = False
 
         def traced_extruder(trapq):
             """What the extruder's own motor moved on a Valve Oil queue, as an unload's pull, once Klipper has it
             back."""
-            nonlocal pulled
+            nonlocal pulled, empty
             old = extruder_set(trapq)
-            if trapq is extruder_trapq:
+            now_empty = vendor.hardware.toolhead_empty(observer.reactor.monotonic())
+            if trapq is not extruder_trapq:
+                empty = now_empty
+            else:
                 moved, pulled = extruder.travel(hardware.NEVER) - pulled, extruder.travel(hardware.NEVER)
                 if abs(moved) > 1e-6:
-                    observer.record("extruder_move", extrude=moved, end_physical=observer.physical(
-                        observer.printer.toolhead.commanded_pos))
+                    observer.record("extruder_move", extrude=moved, toolhead_empty=empty and now_empty,
+                                    end_physical=observer.physical(observer.printer.toolhead.commanded_pos))
             return old
         extruder.set_trapq = traced_extruder
 
@@ -512,6 +516,8 @@ class Observer:
             line = sdcard.file_position
         detail = {"move": move, "line": line, "real_homed": "".join(sorted(self.real_homed & self.printer.toolhead.homed)),
                   "start_physical": self.physical(move.start), "end_physical": self.physical(move.end)}
+        if move.extrude:
+            detail["toolhead_empty"] = self.printer.vendor.hardware.toolhead_empty(move.print_time)
         if line is not None:
             detail["path"], detail["size"] = self.print_file(sdcard)
         exclude = self.printer.lookup_object("exclude_object", None)
