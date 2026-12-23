@@ -43,8 +43,8 @@ def loaded(printer_id, slot="slot0", tip="nozzle", setup=None, **place):
     """A printer between prints with SLOT loaded, its tip at TIP."""
     printer = build(printer_id, **(setup or {}))
     printer.vendor.hardware.place(slot, tip, **place)
-    printer.command("SAVE_VARIABLE VARIABLE=last_load_slot VALUE='\"%s\"'\nSAVE_VARIABLE VARIABLE=%s VALUE=2"
-                    % (slot, slot))
+    printer.command("SAVE_VARIABLE VARIABLE=last_load_slot VALUE='\"%s\"'\nSAVE_VARIABLE VARIABLE=%s VALUE=2\n"
+                    "SAVE_VARIABLE VARIABLE=slot_sync VALUE='\"%s\"'" % (slot, slot, slot))
     return printer
 
 
@@ -224,7 +224,8 @@ class UnloadTests(checks.FlowTestCase):
                     park = values(printer, "slot0")["park_length"] if park is None else park
                     self.assertAlmostEqual(tip(printer, "slot0"), Path().hub - park, places=1)
                     variables = printer.variables()
-                    self.assertEqual((variables["slot0"], variables["last_load_slot"]), (1, EXTERNAL))
+                    self.assertEqual((variables["slot0"], variables["last_load_slot"], variables["slot_sync"]),
+                                     (1, EXTERNAL, "slot-1"))
                     hardware = printer.vendor.hardware
                     self.assertFalse(hardware.detects("hub") or hardware.detects("toolhead"))
                     self.assertFalse(box(printer).motion.geared(0))
@@ -255,7 +256,9 @@ class UnloadTests(checks.FlowTestCase):
                 self.assertTrue(printer.vendor.hardware.detects("hub"))
                 self.assertFalse(printer.vendor.hardware.detects("toolhead"))
                 self.assertEqual(task(printer)["current_step"], "BOX_UNLOAD")
-                self.assertNotEqual(printer.variables()["last_load_slot"], EXTERNAL)
+                # At the hub, and no longer at the toolhead.
+                self.assertEqual(printer.variables()["last_load_slot"], "slot0")
+                self.assertEqual(printer.variables()["slot_sync"], "slot-1")
                 checks.assert_no_errors(self, printer, codes=("QDE_004_009",))
 
     def test_stranded_filament_is_pulled_back_and_parked_and_another_slots_unload_is_refused(self):
@@ -272,7 +275,8 @@ class UnloadTests(checks.FlowTestCase):
                 self.assertLess(tip(printer, "slot0"), Path().hub)
                 self.assertGreater(tip(printer, "slot0"), Path().hub - park - 40.)
                 variables = printer.variables()
-                self.assertEqual((variables["slot0"], variables["last_load_slot"]), (1, EXTERNAL))
+                self.assertEqual((variables["slot0"], variables["last_load_slot"], variables["slot_sync"]),
+                                     (1, EXTERNAL, "slot-1"))
                 self.assertEqual(printer.toolhead.moves, [])
                 checks.assert_no_errors(self, printer)
 
@@ -284,7 +288,8 @@ class UnloadTests(checks.FlowTestCase):
                 self.assertIn("// Box: 1A's filament is clear of the hub. Ejecting it.", printer.responses.lines)
                 self.assertNotIn("slot0", printer.vendor.inlets)
                 variables = printer.variables()
-                self.assertEqual((variables["slot0"], variables["last_load_slot"]), (0, EXTERNAL))
+                self.assertEqual((variables["slot0"], variables["last_load_slot"], variables["slot_sync"]),
+                                 (0, EXTERNAL, "slot-1"))
                 self.assertEqual(printer.toolhead.moves, [])
                 checks.assert_no_errors(self, printer)
 

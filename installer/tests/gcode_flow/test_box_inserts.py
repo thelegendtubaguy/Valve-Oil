@@ -123,6 +123,26 @@ class InsertTests(checks.FlowTestCase):
                 self.assertEqual(printer.vendor.slot_loads, [])
                 checks.assert_no_errors(self, printer)
 
+    def test_filament_put_back_after_an_eject_of_the_loaded_slot_runs_to_the_hub(self):
+        """The Plus 5, 2026-12-23: slot_sync still named the ejected slot, so its next filament was never grabbed and
+        the slot showed as loaded."""
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = build(printer_id, {"auto_read_rfid": 1})
+                hardware = printer.vendor.hardware
+                hardware.insert("slot0")
+                run_for(printer, READ_TIME + 60.)
+                printer.command("LOAD_FILAMENT_CONTROL SLOT=0")
+                self.assertEqual(printer.variables()["slot_sync"], "slot0")
+                printer.command("EJECT_FILAMENT_CONTROL SLOT=0")
+                variables = printer.variables()
+                self.assertEqual((variables["slot0"], variables["last_load_slot"], variables["slot_sync"]),
+                                 (0, EMPTY_SLOT, "slot-1"))
+                hardware.insert("slot0")
+                run_for(printer, READ_TIME + 60.)
+                self.assertEqual(printer.variables()["slot0"], 1)
+                checks.assert_no_errors(self, printer)
+
     def test_inserts_between_prints_only_grab_with_tag_reads_on_insertion_off(self):
         for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):

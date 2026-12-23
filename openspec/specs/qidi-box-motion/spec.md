@@ -495,6 +495,10 @@ A tag read of a Box slot, `READ_RFID` or the start-up `INIT_RFID_READ`, SHALL ru
 ### Requirement: Saved Box state keeps QIDI's meaning
 Valve Oil SHALL save each slot's state (`slot<n>`), `last_load_slot`, `slot_sync`, the tool mapping (`value_t<n>`), `extrude_state`, and `last_load_filament_id` with the values QIDI's Box code uses for them, so QIDI's Box code reads a consistent Box after Valve Oil is uninstalled.
 
+#### Scenario: No Box slot loaded
+- **WHEN** an unload or eject takes the loaded slot's filament out of the toolhead
+- **THEN** no saved value names that slot as loaded, and filament put back into an ejected slot runs to the hub as in any empty slot
+
 #### Scenario: Uninstall after a load
 - **WHEN** Valve Oil is uninstalled with a Box slot loaded
 - **THEN** QIDI's Box code finds that slot loaded at the toolhead and can unload it

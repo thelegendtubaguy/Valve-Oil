@@ -391,7 +391,7 @@ class InsertMotion:
             return False
         self._save_slot(slot, PARKED)
         if not engine.toolhead_filament():
-            engine.save("last_load_slot", EXTERNAL)
+            engine.save_none_loaded()
         logging.info("vo_box_motion: %s parked %s mm behind the hub", label,
                      values["park_length"])
         if reader is not None:

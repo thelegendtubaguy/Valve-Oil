@@ -1090,6 +1090,13 @@ class FlowEngine:
         if self.variables().get(name, MISSING) != value:
             self.box._save(name, value)
 
+    def save_none_loaded(self):
+        """Save that no Box slot is loaded, as QIDI's unload does. A
+        slot_sync left on a slot shows it loaded and keeps filament put in it
+        from being grabbed."""
+        self.save("last_load_slot", "slot%d" % (EXTERNAL_SLOT,))
+        self.save("slot_sync", "slot-1")
+
     def loaded_slot(self):
         """The slot last_load_slot names, or EXTERNAL_SLOT for slot16 or
         none."""

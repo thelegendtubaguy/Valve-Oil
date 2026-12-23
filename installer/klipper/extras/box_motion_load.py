@@ -396,7 +396,7 @@ class LoadFlows:
         A hotend Klipper's idle timeout or the operator turned off during the
         wait stays off until the filament is there."""
         engine = self.engine
-        engine.save("last_load_slot", EXTERNAL)
+        engine.save_none_loaded()
         if engine.toolhead_filament():
             self._heat_again(flow)
             return True
@@ -759,7 +759,7 @@ class LoadFlows:
         if not engine.toolhead_filament() and not engine.hub_filament():
             logging.info("vo_box_motion: %s unload: no filament at the "
                          "toolhead or the hub", label)
-            engine.save("last_load_slot", EXTERNAL)
+            engine.save_none_loaded()
             return True
         with watching as watch:
             if engine.toolhead_filament():
@@ -771,12 +771,13 @@ class LoadFlows:
                         self._release(slot)
                     raise
                 motion.ungear(slot)
+            engine.save("slot_sync", "slot-1")
             if not engine.hub_filament():
                 # The rest of a slot that ran out. Nothing of it is left
                 # between the hub and the toolhead to pull back.
                 logging.info("vo_box_motion: %s unload: the hub is clear "
                              "after the extruder's pulls", label)
-                engine.save("last_load_slot", EXTERNAL)
+                engine.save_none_loaded()
                 return True
             with motion.borrow(slot) as rail:
                 cleared = rail.home(HUB, -HUB_CLEAR_LIMIT,
@@ -791,7 +792,7 @@ class LoadFlows:
                         "Check that %s's filament moved back, and clear the "
                         "hub." % (label, HUB_CLEAR_LIMIT, label),
                         HUB_STUCK)
-                engine.save("last_load_slot", EXTERNAL)
+                engine.save_none_loaded()
                 rail.move(-values["park_length"], values["park_speed"],
                           values["park_accel"])
         engine.save(self._name(slot), SLOT_PARKED)
@@ -899,7 +900,7 @@ class LoadFlows:
                 EJECT_STUCK)
         engine.save(self._name(slot), SLOT_EMPTY)
         if engine.loaded_slot() == slot:
-            engine.save("last_load_slot", EXTERNAL)
+            engine.save_none_loaded()
         logging.info("vo_box_motion: %s ejected", label)
         return True
 
@@ -913,7 +914,7 @@ class LoadFlows:
         if engine.printing():
             return
         loaded = engine.loaded_slot()
-        engine.save("last_load_slot", EXTERNAL)
+        engine.save_none_loaded()
         self._respond(
             "Box: filament is at the toolhead and the Box hub is clear, so "
             "it's the external spool's, not %s's. Unloading the external "
@@ -980,7 +981,7 @@ class LoadFlows:
                     "toolhead and remove the filament by hand."
                     % (label, moved))
             if engine.loaded_slot() == slot:
-                engine.save("last_load_slot", EXTERNAL)
+                engine.save_none_loaded()
             if action == engine.EJECT:
                 self._respond("Box: %s's filament is clear of the hub. "
                               "Ejecting it." % (label,))

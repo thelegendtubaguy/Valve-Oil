@@ -879,11 +879,13 @@ class BoxFlowTests(checks.FlowTestCase):
                                inlets=frozenset({"slot0"}))
                 printer = self.printer(printer_id, box)
                 printer.set_filament_detected(True)
+                printer.command("SAVE_VARIABLE VARIABLE=slot_sync VALUE='\"slot0\"'")
                 printer.command("UNLOAD_FILAMENT_CONTROL SLOT=16")
                 checks.assert_no_errors(self, printer)
                 self.assert_parked_off(printer)
                 self.assertEqual(checks.cuts(printer), 1)
                 self.assertEqual(printer.status("save_variables")["variables"]["last_load_slot"], EMPTY_SLOT)
+                self.assertEqual(printer.variables()["slot_sync"], "slot-1")
                 self.assertFalse(printer.status("filament_switch_sensor filament_switch_sensor")["filament_detected"])
 
     def test_an_unload_of_another_slot_unloads_the_loaded_box_slot(self):

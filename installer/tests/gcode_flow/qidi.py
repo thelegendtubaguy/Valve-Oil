@@ -167,7 +167,10 @@ def write_saved_variables(path: Path, box: BoxSetup, extra: dict):
     if not parser.has_section("Variables"):
         parser.add_section("Variables")
     values = {"box_count": box.boxes, "enable_box": box.enable_box, "last_load_slot": box.loaded_slot,
-              "extrude_state": box.current_tool, "slot_sync": "slot-1",
+              "extrude_state": box.current_tool,
+              # A load leaves slot_sync on the slot; without one it's slot-1.
+              "slot_sync": box.loaded_slot if box.loaded_slot not in (EMPTY_SLOT, None)
+              and box.hub_slot() == box.loaded_slot else "slot-1",
               "auto_reload_detect": box.auto_reload_detect}
     for tool in range(16):
         values[f"value_t{tool}"] = box.tools.get(tool, "")
@@ -550,7 +553,8 @@ class BoxStepper:
         the function at once. With filament still at the toolhead QIDI tries twice more with toolhead moves recorded
         only for the Max 4, then reports QDE_004_008 (Extruder unloading failure); those attempts have no stand-in.
         These moves pass Klipper's extruder check, which refuses them below min_extrude_temp. With the toolhead empty
-        and filament at the hub it skips the extruder. Once the hub clears it saves last_load_slot slot16, retracts
+        and filament at the hub it skips the extruder and leaves slot_sync alone; otherwise it saves slot_sync slot-1
+        once the slot is ungeared (harness 2026-12-23, all four printers' builds). Once the hub clears it saves last_load_slot slot16, retracts
         the slot 260 mm more at 80 mm/s and 50 mm/s^2 (extruder_unload_length_2, _speed, and _accel, harness
         2026-12-21 on all four printers' builds), disables the slot motor, and sends MOVE_TO_TRASH."""
         vendor = self.vendor
@@ -570,6 +574,7 @@ class BoxStepper:
                 raise HarnessGap("QIDI's second and third unload attempts, with filament still at the toolhead "
                                  "after seven 10 mm pulls, have no stand-in")
             self.sync_unbind_extruder()
+            vendor.save("slot_sync", "slot-1")
         if vendor.unload_error:
             raise vendor.printer.command_error(vendor.unload_error)
         vendor.hub_slot = None
