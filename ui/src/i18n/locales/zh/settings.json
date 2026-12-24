@@ -44,7 +44,7 @@
     "warn_cpu_sub": "CPU 降频可能导致打印失败。",
     "warn_drivers": "步进电机驱动过热时发出警告",
     "reset": "重置 Valve Oil UI 偏好设置",
-    "reset_confirm": "将 Valve Oil UI 的偏好设置恢复为默认值（此浏览器和打印机上）？Fluidd 的设置不会改变。"
+    "reset_confirm": "将 Valve Oil UI 的偏好设置恢复为默认值（此浏览器和打印机上）？"
   },
   "sections": {
     "general": {
@@ -204,7 +204,7 @@
     "preview": "预览",
     "preview_title": "摄像头预览",
     "no_answer": "该地址上的摄像头没有响应。",
-    "cant_preview": "Valve Oil UI 无法预览这种流类型。Fluidd 可以显示。",
+    "cant_preview": "Valve Oil UI 无法预览这种流类型。",
     "error": {
       "name_required": "请输入名称。",
       "name_taken": "已有其他摄像头使用此名称。",

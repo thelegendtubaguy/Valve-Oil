@@ -1562,7 +1562,7 @@ class BoardAdmissionTests(unittest.TestCase):
         warning = json.loads((paths.printer_data_root / "logs/vo_box_firmware_box3.json").read_text())
         self.assertTrue(warning["issue_url"].startswith(board_firmware.ISSUE_FORM))
         self.assertIn("Box 3: its bootloader is not supported yet", reporter.stream.getvalue())
-        self.assertIn("vo_box_firmware_box3.json in Fluidd's Logs. To get it supported, open: "
+        self.assertIn("vo_box_firmware_box3.json in Logs on Valve Oil UI's System screen. To get it supported, open: "
                       + warning["issue_url"], reporter.stream.getvalue())
         self.assertEqual(valve_oil_status.load_status(paths).run.kind, "automatic")
         # The next checks read neither again and stop nothing; Box 3 is no longer waiting, only warned about.

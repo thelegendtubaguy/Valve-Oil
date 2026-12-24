@@ -142,7 +142,7 @@ Turning on the exhaust fan (`M106 P3`) no longer turns off the chamber heater, a
 
 The exhaust pulls heat out of the chamber. If the chamber falls too far behind, Klipper would stop the print with `Heater chamber not heating at expected rate`. Before that can happen, Valve Oil turns the exhaust fan off and the console warns:
 
-`WARNING: Exhaust fan turned off. The chamber is at 54°C against its 60°C target and isn't keeping up; if it stays more than 5°C below for long, Klipper stops the print with 'Heater chamber not heating at expected rate'. The print file can't turn it back on during this print; the console, Fluidd, Valve Oil UI, or the touchscreen can.`
+`WARNING: Exhaust fan turned off. The chamber is at 54°C against its 60°C target and isn't keeping up; if it stays more than 5°C below for long, Klipper stops the print with 'Heater chamber not heating at expected rate'. The print file can't turn it back on during this print; the console, Valve Oil UI, or the touchscreen can.`
 
 For the rest of that print, the print file's requests to turn the exhaust on are skipped while the chamber heater is on. The end-of-print exhaust still runs. You can still turn it on yourself, and it's turned off again if the chamber falls behind. The next print starts fresh. For filaments that need a heated chamber, turn off the exhaust fan in the filament profile.
 

@@ -60,7 +60,6 @@
   },
   "jobs": {
     "columns": "Columns",
-    "columns_hint": "Fluidd’s history table uses the same choices.",
     "export_csv": "Export CSV",
     "export_failed": "Failed to export the print history",
     "more": "More",

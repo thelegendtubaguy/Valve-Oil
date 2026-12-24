@@ -341,7 +341,8 @@ class PrinterWarnings:
         note, url = report.get("note"), report.get("issue_url")
         warning["message"] += (
             " To get it supported, open an issue at " + SUPPORT_ISSUE_URL
-            + " and attach " + name + " from Fluidd's Logs.")
+            + " and attach " + name + " from Logs on Valve Oil UI's System"
+            " screen.")
         if isinstance(note, str) and 0 < len(note) <= NOTE_MAX and note.isprintable():
             warning["message"] += " " + note
         if (isinstance(url, str) and url.startswith(ISSUE_URL_PREFIX)
@@ -421,10 +422,10 @@ class PrinterWarnings:
             "level": "warning",
             "title": "The printer doesn't know the filament in %s." % joined,
             "message": "Its filament ID (%s) isn't in the printer's filament"
-                       " list, so the touchscreen and Fluidd show it as"
+                       " list, so Valve Oil UI and the touchscreen show it as"
                        " Unknown, and QIDI heats an unknown filament to"
                        " 240 \u00b0C whatever it is, too cold for ASA, ABS, PC,"
-                       " or nylon. Choose the filament again in Fluidd or on"
+                       " or nylon. Choose the filament again in Valve Oil UI or on"
                        " the touchscreen." % ", ".join(ids),
         }]
 
@@ -753,7 +754,7 @@ class PrinterWarnings:
                           else "farther from"))
         message += ("Set the Z offset only with the print Z offset from now"
                     " on. Prints won't start until you acknowledge it in the"
-                    " dialog Valve Oil UI, the VO screen, and Fluidd show, or"
+                    " dialog Valve Oil UI and the VO screen show, or"
                     " with VO_PROBE_OFFSET_ACKNOWLEDGE.")
         return [{"id": "probe_offset_reset", "level": "error",
                  "title": "Valve Oil reset the probe's Z offset.",

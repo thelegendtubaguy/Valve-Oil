@@ -217,7 +217,6 @@ export function JobsCard() {
 function ColumnsDialog({ open, onClose, columns, onToggle }: { open: boolean; onClose: () => void; columns: Column[]; onToggle: (key: string, visible: boolean) => void }) {
   return (
     <Dialog open={open} onClose={onClose} title={t('history.jobs.columns')}>
-      <div className="mb-2 text-[12.5px] text-ink-3">{t('history.jobs.columns_hint')}</div>
       <div className="grid gap-x-6 sm:grid-cols-2">
         {columns.map((c) => (
           <label key={c.key} className="flex items-center justify-between gap-3 border-b border-line py-2">

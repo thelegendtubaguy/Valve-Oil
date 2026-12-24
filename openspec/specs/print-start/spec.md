@@ -125,7 +125,7 @@ Valve Oil's print start SHALL accept a chamber startup minimum independently of 
 #### Scenario: Print file can't turn the exhaust back on
 - **WHEN** the exhaust fan was turned off this way during a print
 - **AND** `M106 P3` above zero comes from the print file, or a macro it ran, while the chamber heater has a positive target
-- **THEN** the fan stays off and the console says the console, Fluidd, Valve Oil UI, or the touchscreen can still turn it on, until no print is running or paused
+- **THEN** the fan stays off and the console says the console, Valve Oil UI, or the touchscreen can still turn it on, until no print is running or paused
 - **AND** `M106 P3` from anywhere else sets the fan, and the exhaust fan is turned off again if the chamber falls behind
 
 #### Scenario: Chamber keeping up leaves the exhaust on

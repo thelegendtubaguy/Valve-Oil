@@ -60,7 +60,6 @@
   },
   "jobs": {
     "columns": "列",
-    "columns_hint": "Fluidd の履歴テーブルも同じ選択を使います。",
     "export_csv": "CSV をエクスポート",
     "export_failed": "印刷履歴をエクスポートできませんでした",
     "more": "その他",

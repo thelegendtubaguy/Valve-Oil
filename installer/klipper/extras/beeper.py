@@ -170,6 +170,11 @@ class Beeper:
         self.set(stop_at, 0.)
         return NEVER
 
+    def get_status(self, eventtime):
+        # Klipper lists only objects with a status, and Valve Oil UI and the
+        # VO screen show the setting only when this module is listed.
+        return {}
+
 
 def _number(value, default):
     try:

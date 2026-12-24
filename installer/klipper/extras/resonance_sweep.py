@@ -648,6 +648,11 @@ class ResonanceSweep:
             return
         logging.info("vo_resonance_sweep: sweeping resonance test installed")
 
+    def get_status(self, eventtime):
+        # Klipper lists only objects with a status, and Valve Oil UI
+        # shows the setting only when this module is listed.
+        return {}
+
 
 def load_config(config):
     return ResonanceSweep(config)

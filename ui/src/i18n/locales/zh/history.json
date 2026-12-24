@@ -60,7 +60,6 @@
   },
   "jobs": {
     "columns": "列",
-    "columns_hint": "Fluidd 的历史记录表格使用相同的选项。",
     "export_csv": "导出 CSV",
     "export_failed": "导出打印历史记录失败",
     "more": "更多",

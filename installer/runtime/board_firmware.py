@@ -937,8 +937,8 @@ def support_message(status: BoardStatus, printer) -> str:
     if note:
         parts.append(note)
     if status.report:
-        parts.append(f"Its shareable report is {status.report}, also {_log_report_name(status)} in the Logs of Fluidd "
-                     "and Valve Oil; keep the .bin files beside it private.")
+        parts.append(f"Its shareable report is {status.report}, also {_log_report_name(status)} in Logs on Valve "
+                     "Oil UI's System screen; keep the .bin files beside it private.")
     parts.append("To get it supported, open this prefilled support issue. It fills in the printer, its firmware, and "
                  "the board's report; the form also asks how the board got its firmware: "
                  + (status.issue_url or ISSUE_FORM + "?template=" + ISSUE_TEMPLATE))
@@ -1121,7 +1121,7 @@ def deliver_board_firmware(
             if status.state in UNADMITTED_STATES and admission.delivery_admitted:
                 # Left alone, read this run or found so by an earlier read; the printer warning carries the same.
                 reporter.line(f"{describe(status)} It keeps its firmware; its report is {_log_report_name(status)} in "
-                              "Fluidd's Logs. To get it supported, open: " + (status.issue_url or ISSUE_FORM))
+                              "Logs on Valve Oil UI's System screen. To get it supported, open: " + (status.issue_url or ISSUE_FORM))
             results.append(BoardResult(name, "held" if status.state == HELD else
                                        "current" if status.state == CURRENT else
                                        "not_admitted" if status.state in UNADMITTED_STATES else

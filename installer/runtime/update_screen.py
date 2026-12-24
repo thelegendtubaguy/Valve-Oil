@@ -42,7 +42,7 @@ STOPPED = (
     (4, TEXT, "The firmware update"),
     (4, TEXT, "didn't finish."),
     (4, WARNING, "Don't turn the printer off."),
-    (3, TEXT, "Open Fluidd on a computer"),
+    (3, TEXT, "Open the printer's web page"),
     (3, TEXT, "to see what to do next."),
 )
 

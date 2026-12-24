@@ -1806,7 +1806,7 @@ class BoxRfid:
         if path is None:
             raise gcmd.error("Could not write the report; see klippy.log.")
         decoded = report["read"].get("decoded")
-        gcmd.respond_info("Saved %s in Klipper's log folder (Fluidd: Logs). %s" % (
+        gcmd.respond_info("Saved %s. Download it from Logs on Valve Oil UI's System screen. %s" % (
             os.path.basename(path),
             "The tag reads as %s %s." % (decoded["brand"], decoded["material"]) if decoded
             else "Attach it to a GitHub issue to get this spool supported."))

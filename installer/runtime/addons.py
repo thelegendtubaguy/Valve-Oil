@@ -108,7 +108,7 @@ class AddonDefinition:
     # Where the add-on keeps its server and account link, for relinking: (config file, section, server key, token key).
     link_settings: tuple[str, str, str, str] | None = None
     # Where the operator finds the add-on's log when it doesn't keep running.
-    log_hint: str = "its log in Fluidd"
+    log_hint: str = "its log in Valve Oil UI"
     # A command run, without waiting long or minding its result, before a removal stops the service.
     before_remove: Callable[["AddonPaths"], list[str]] | None = None
     # A downloaded Debian package's files the add-on uses: path in the package -> path under app.
@@ -208,7 +208,7 @@ WantedBy=multi-user.target
 OCTOEVERYWHERE = AddonDefinition(
     id="octoeverywhere",
     name="OctoEverywhere",
-    description="Remote access to Fluidd, print notifications, and AI failure detection from anywhere.",
+    description="Remote access to Valve Oil UI, print notifications, and AI failure detection from anywhere.",
     homepage="https://octoeverywhere.com",
     service="octoeverywhere",
     foreign_paths=("/home/qidi/octoeverywhere", "/home/qidi/octoeverywhere-env"),
@@ -272,7 +272,7 @@ WantedBy=multi-user.target
 OBICO = AddonDefinition(
     id="obico",
     name="Obico",
-    description="Remote access to Fluidd and the camera, print notifications, and AI failure detection, through Obico's cloud or your own Obico server.",
+    description="Remote access to Valve Oil UI and the camera, print notifications, and AI failure detection, through Obico's cloud or your own Obico server.",
     homepage="https://www.obico.io",
     # Moonraker lists moonraker-obico among the services Fluidd's power menu may control.
     service="moonraker-obico",
@@ -336,7 +336,7 @@ WantedBy=multi-user.target
 TAILSCALE = AddonDefinition(
     id="tailscale",
     name="Tailscale",
-    description="Reach Fluidd, the camera, and SSH from your own devices anywhere, over your private Tailscale network.",
+    description="Reach Valve Oil UI, the camera, and SSH from your own devices anywhere, over your private Tailscale network.",
     homepage="https://tailscale.com",
     # Tailscale's own packages use the same unit name, so their install shows as one made outside Valve Oil.
     service="tailscaled",
@@ -394,7 +394,7 @@ WantedBy=multi-user.target
 ZEROTIER = AddonDefinition(
     id="zerotier",
     name="ZeroTier",
-    description="Reach Fluidd, the camera, and SSH from your own devices anywhere, over your ZeroTier network.",
+    description="Reach Valve Oil UI, the camera, and SSH from your own devices anywhere, over your ZeroTier network.",
     homepage="https://www.zerotier.com",
     # ZeroTier's own package uses the same unit name, so its install shows as one made outside Valve Oil.
     service="zerotier-one",

@@ -261,6 +261,11 @@ class FinishLight:
         except Exception:
             logging.exception("vo_finish_light: %s failed", script)
 
+    def get_status(self, eventtime):
+        # Klipper lists only objects with a status, and Valve Oil UI and the
+        # VO screen show the setting only when this module is listed.
+        return {}
+
 
 def load_config(config):
     return FinishLight(config)

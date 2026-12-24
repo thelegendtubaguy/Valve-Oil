@@ -159,7 +159,7 @@ class ChamberExhaustGuard:
                    " expected rate'." % (temp, target, self.check.hysteresis))
         if self.stopped:
             message += (" The print file can't turn it back on during this"
-                        " print; the console, Fluidd, Valve Oil UI, or the"
+                        " print; the console, Valve Oil UI, or the"
                         " touchscreen can.")
         logging.info("vo_chamber_exhaust_guard: %s", message)
         self.gcode.respond_info(message)
@@ -172,7 +172,7 @@ class ChamberExhaustGuard:
             if self.stopped and self._from_print_file():
                 gcmd.respond_info(
                     "Exhaust fan stays off for the rest of the print so the"
-                    " chamber can hold its %.0f°C target. The console, Fluidd,"
+                    " chamber can hold its %.0f°C target. The console,"
                     " Valve Oil UI, or the touchscreen can still turn it on."
                     % target)
                 return

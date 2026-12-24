@@ -44,7 +44,7 @@
     "warn_cpu_sub": "La limitación de la CPU puede hacer que fallen las impresiones.",
     "warn_drivers": "Avisar si un driver de motor se sobrecalienta",
     "reset": "Restablecer las preferencias de Valve Oil UI",
-    "reset_confirm": "¿Devolver las preferencias de Valve Oil UI a sus valores predeterminados, en este navegador y en la impresora? Los ajustes de Fluidd no cambian."
+    "reset_confirm": "¿Devolver las preferencias de Valve Oil UI a sus valores predeterminados, en este navegador y en la impresora?"
   },
   "sections": {
     "general": {
@@ -204,7 +204,7 @@
     "preview": "Vista previa",
     "preview_title": "Vista previa de la cámara",
     "no_answer": "La cámara no respondió en esta dirección.",
-    "cant_preview": "Valve Oil UI no puede mostrar este tipo de transmisión. Fluidd sí lo muestra.",
+    "cant_preview": "Valve Oil UI no puede mostrar este tipo de transmisión.",
     "error": {
       "name_required": "Escribe un nombre.",
       "name_taken": "Otra cámara tiene este nombre.",

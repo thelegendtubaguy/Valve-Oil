@@ -44,7 +44,7 @@
     "warn_cpu_sub": "Un processeur bridé peut faire échouer les impressions.",
     "warn_drivers": "Avertir si un pilote moteur surchauffe",
     "reset": "Réinitialiser les préférences de Valve Oil UI",
-    "reset_confirm": "Remettre les préférences de Valve Oil UI à leurs valeurs par défaut, dans ce navigateur et sur l’imprimante ? Les réglages de Fluidd ne changent pas."
+    "reset_confirm": "Remettre les préférences de Valve Oil UI à leurs valeurs par défaut, dans ce navigateur et sur l’imprimante ?"
   },
   "sections": {
     "general": {
@@ -204,7 +204,7 @@
     "preview": "Aperçu",
     "preview_title": "Aperçu de la caméra",
     "no_answer": "La caméra n’a pas répondu à cette adresse.",
-    "cant_preview": "Valve Oil UI ne peut pas prévisualiser ce type de flux. Fluidd l’affiche.",
+    "cant_preview": "Valve Oil UI ne peut pas prévisualiser ce type de flux.",
     "error": {
       "name_required": "Entrez un nom.",
       "name_taken": "Une autre caméra porte ce nom.",

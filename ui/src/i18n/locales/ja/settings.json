@@ -44,7 +44,7 @@
     "warn_cpu_sub": "CPU のスロットリングは印刷失敗の原因になることがあります。",
     "warn_drivers": "ステッパードライバーが過熱したら警告する",
     "reset": "Valve Oil UI の設定をリセット",
-    "reset_confirm": "このブラウザーとプリンター上の Valve Oil UI の設定を既定値に戻しますか？Fluidd の設定は変更されません。"
+    "reset_confirm": "このブラウザーとプリンター上の Valve Oil UI の設定を既定値に戻しますか？"
   },
   "sections": {
     "general": {
@@ -204,7 +204,7 @@
     "preview": "プレビュー",
     "preview_title": "カメラのプレビュー",
     "no_answer": "このアドレスのカメラが応答しませんでした。",
-    "cant_preview": "Valve Oil UI はこのストリームの種類をプレビューできません。Fluidd では表示できます。",
+    "cant_preview": "Valve Oil UI はこのストリームの種類をプレビューできません。",
     "error": {
       "name_required": "名前を入力してください。",
       "name_taken": "この名前のカメラはすでにあります。",

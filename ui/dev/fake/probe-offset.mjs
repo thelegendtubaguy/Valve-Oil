@@ -3,7 +3,7 @@
 // offset of -0.120 mm to the Max 4's -0.050 mm, unacknowledged: prints refuse to start, as vo_print_guard refuses
 // them, until VO_PROBE_OFFSET_ACKNOWLEDGE.
 const OBJECT = 'vo_probe_offset_notice'
-const REFUSED = "Valve Oil reset the probe's Z offset to QIDI's value, which changes how high the nozzle prints. Acknowledge it in Valve Oil UI, on the VO screen, or in Fluidd, or with VO_PROBE_OFFSET_ACKNOWLEDGE, then start the print again."
+const REFUSED = "Valve Oil reset the probe's Z offset to QIDI's value, which changes how high the nozzle prints. Acknowledge it in Valve Oil UI or on the VO screen, or with VO_PROBE_OFFSET_ACKNOWLEDGE, then start the print again."
 
 const notice = (from, to) => ({ pending: true, from, to, adjust: Math.round((to - from) * 1000) / 1000 })
 

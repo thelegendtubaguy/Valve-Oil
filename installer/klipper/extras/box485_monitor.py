@@ -1061,7 +1061,7 @@ class Box485Monitor:
                      " yet, so it is recording what they do. Please" % reason)
         self.gcode.respond_info(
             "%s open an issue at %s and attach vo_box485_report.json and"
-            " vo_box485.log from Fluidd's logs folder." % (found, ISSUES_URL))
+            " vo_box485.log from Logs on Valve Oil UI's System screen." % (found, ISSUES_URL))
 
     def _handle_ready(self):
         self.reactor.register_timer(self._sample, self.reactor.NOW)
