@@ -10,7 +10,8 @@ box.cfg too, doesn't run while Valve Oil is installed.
 Once the Boxes found have stayed the same for SETTLE_SECONDS, which outlasts a Box board reset, the monitor writes
 box.cfg in one layout on every printer, the one QIDI's app writes on every printer but the Q2, only when the file would
 change, and restarts Klipper only while no print runs or is paused and no heater has a target. A file in the layout the
-Q2's app writes, with buffer_pin in [box_extras] and no [box_autofeed], is written again in that one layout. Each Box
+Q2's app writes, with buffer_pin in [box_extras] and no [box_autofeed], is written again in that one layout, which
+vo_box_motion readies QIDI's Q2 modules for (prepare_qidi_code). Each Box
 keeps its number from a record in printer_data, seeded from box.cfg, so moving a Box to another USB port doesn't
 renumber the Boxes. It waits while an installer run holds its lock, a QIDI firmware update runs, or a board operation
 awaits its rescue, and while the printer is busy it says so in a status file Klipper's printer warnings read.

@@ -203,6 +203,7 @@ Valve Oil SHALL write `box.cfg` in one layout on every printer, with `[box_autof
 #### Scenario: The Q2's layout
 - **WHEN** Valve Oil writes `box.cfg` for one or more USB Boxes on a Q2 or Q2C
 - **THEN** it is in the same layout as on every other printer, with `[box_autofeed]` and no `[box_extras] buffer_pin`
+- **AND** Klipper starts with it on QIDI's Q2 Box code, which needs that pin, and the Box feeds a print as on the other printers
 
 #### Scenario: Nothing names the printer
 - **WHEN** neither QIDI's firmware manifest nor Valve Oil's install state can be read to name the printer

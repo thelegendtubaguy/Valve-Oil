@@ -52,6 +52,42 @@ def settle(printer, seconds=3.):
 
 
 class BoxFeedTests(checks.FlowTestCase):
+    def test_every_printer_starts_with_a_feed_for_each_box_on_the_one_box_cfg(self):
+        # The Q2's box_extras needs buffer_pin, which that box.cfg doesn't have, and its box_stepper lacks a method
+        # box_autofeed needs. Klipper stopped at its start with a Box on a Q2 (issue #919).
+        for printer_id in PRINTERS:
+            for boxes in (1, 2):
+                with self.subTest(printer=printer_id, boxes=boxes):
+                    printer = FlowPrinter(printer_id, box=BoxSetup(**{**ONE_SLOT, "boxes": boxes}))
+                    settle(printer)
+                    self.assertEqual(sorted(device.number for device in feed(printer).devices.values()),
+                                     list(range(1, boxes + 1)))
+                    self.assertTrue(all(device.usable for device in feed(printer).devices.values()))
+                    self.assertEqual(
+                        [printer.lookup_object("box_stepper slot%d" % slot).get_stepper_enable_pin()
+                         for slot in range(4 * boxes)],
+                        ["!mcu_box%d:%s" % (box + 1, pin) for box in range(boxes)
+                         for pin in ("PC15", "PC0", "PD2", "PC10")])
+                    # Klipper refuses an option no module reads, and only the Q2's box_extras reads buffer_pin.
+                    self.assertEqual("buffer_pin" in printer.lookup_object("configfile").get_status(0)["settings"][
+                        "box_extras"], printer_id == "q2")
+                    checks.assert_no_errors(self, printer)
+
+    def test_a_q2_box_cfg_with_the_pin_added_by_hand_starts_too(self):
+        setup = BoxSetup(**ONE_SLOT)
+        write_config = setup.write_config
+
+        def by_hand(config_root):
+            write_config(config_root)
+            path = config_root / "box.cfg"
+            path.write_text(path.read_text(encoding="utf-8").replace(
+                "[box_extras]\n", "[box_extras]\nbuffer_pin : ^mcu_box1:PB0\n"), encoding="utf-8")
+        setup.write_config = by_hand
+        printer = FlowPrinter("q2", box=setup)
+        settle(printer)
+        self.assertEqual([device.usable for device in feed(printer).devices.values()], [True])
+        checks.assert_no_errors(self, printer)
+
     def test_a_print_feeds_the_loaded_slot_while_the_buffer_asks_and_leaves_the_feed_on(self):
         for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):

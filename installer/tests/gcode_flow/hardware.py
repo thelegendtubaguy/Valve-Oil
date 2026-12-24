@@ -40,6 +40,7 @@ The scheduler isn't called again while it runs, so G-code it sends doesn't reach
 """
 from __future__ import annotations
 
+import configparser
 import math
 import threading
 import types
@@ -500,7 +501,7 @@ class Reactor:
 class Buttons:
     """Klipper's buttons: keeps each registered button's handler for the harness to press. register_buttons keeps
     each MCU's callbacks as Klipper's MCU_buttons does, as (mask, shift, callback), so a module that swaps a callback
-    there is the one pressed."""
+    there is the one pressed. A pin registered twice is Klipper's config error."""
 
     def __init__(self, config):
         self.handlers = {}
@@ -512,6 +513,8 @@ class Buttons:
     def register_buttons(self, pins, callback):
         mcu_name, _, pin = pins[0].partition(":")
         mcu = self.mcu_buttons.setdefault(mcu_name, types.SimpleNamespace(callbacks=[], pins=[]))
+        if pins[0] in mcu.pins:
+            raise configparser.Error("pin %s used multiple times in config" % (pin,))
         mcu.callbacks.append((1 << len(mcu.pins), len(mcu.pins), callback))
         mcu.pins.append(pins[0])
 

@@ -33,11 +33,12 @@ def build(printer_id, variables=None, **overrides):
 
 
 def uninstalled_printer(printer_id, setup, saved_variables, filament_detected=False):
-    """The printer on QIDI's stock printer_data, as an uninstall leaves it, with SAVED_VARIABLES' file."""
+    """The printer on QIDI's stock printer_data, as an uninstall leaves it once QIDI's app has written box.cfg, with
+    SAVED_VARIABLES' file."""
     root = harness.stock_printer(printer_id)
     # The boards' serial numbers, which printer.cfg includes; this repository keeps none.
     (root / "config/MCU_ID.cfg").write_text("", encoding="utf-8")
-    setup.write_config(root / "config")
+    setup.write_config(root / "config", qidi_q2=printer_id == "q2")
     shutil.copyfile(saved_variables, root / "config/saved_variables.cfg")
     return FlowPrinter(printer_id, box=setup, printer_data=root, filament_detected=filament_detected)
 
