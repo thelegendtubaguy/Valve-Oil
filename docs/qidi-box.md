@@ -315,6 +315,7 @@ Edit it on Valve Oil UI's **Filaments** page, with or without a Box. Each filame
 - **Your own** filaments are the ones you add. Updates never change them. A new filament gets an ID starting `QFJ`, `QFK`, or `QFM`, which Valve Oil's filaments never use.
 - A filament Valve Oil no longer ships stays while a Box slot or the external spool uses it.
 - The page won't delete a filament a Box slot or the external spool uses, and names the slot.
+- **Export** saves the library to a file, and **Import** on another printer adds the filaments you pick from it. Filaments that are the same on both are left out, and a changed one is replaced only if you select it.
 
 Klipper and the VO screen pick up a change straight away.
 
@@ -365,6 +366,8 @@ The [filament library](#the-filament-library) has 30 Anycubic, 32 Elegoo, 49 Bam
 Bambu Lab's are listed under QIDI's **Bambu** vendor. Their IDs start with `QFX` (Anycubic), `QFY` (Elegoo), `QFZ` (Bambu Lab), `QFW` (Creality), and `QFV` (Snapmaker).
 
 Snapmaker PET and TPE take PETG's and TPU 95A's Box and drying settings, since QIDI's list has no plain PET or TPE.
+
+The library also has **Generic PETG-CF** (`QFH00`), which QIDI's list lacks, for PETG-CF of a brand that isn't listed. It has QIDI PETG-CF's temperatures and drying settings.
 
 The library also has Polymaker ASA under QIDI's own ID for it, `QFL23`, which QIDI's own list leaves out. Without it, a slot holding it would show as Unknown.
 

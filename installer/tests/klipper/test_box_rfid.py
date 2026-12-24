@@ -1635,6 +1635,22 @@ class BoxRfidTests(unittest.TestCase):
             self.assertLessEqual(len(area), 0x3E * 8, name)
             self.assertEqual(database.match(box_rfid.decode_openspool(area))[1], value["filament_id"], name)
 
+    def test_petg_cf_of_a_brand_the_library_lacks_sets_generic_petg_cf(self):
+        """Issue #913: Creality's Generic PETG-CF code and unlisted brands set QIDI PETG-CF. A brand with a PETG-CF of
+        its own still sets that one."""
+        library = json.loads((Path(__file__).parents[3] / "installer/filaments/library.json").read_text())
+        entries = {f["name"]: f["entry"] for f in library["filaments"]}
+        database = box_rfid.FilamentDatabase(types.SimpleNamespace(
+            lookup_object=lambda name, default=None: Library(entries)), str(self.database), box_rfid.CATALOG)
+        generic = ("Generic PETG-CF", "QFH00")
+        self.assertEqual(database.find(*box_rfid.CATALOG["creality_materials"]["00014"]), generic)
+        self.assertEqual(database.find("Fennec", "PETG-CF", "PETG-CF"), generic)
+        for brand in ("QIDI", "Anycubic", "Elegoo", "Bambu", "Snapmaker"):
+            name = "%s PETG-CF" % brand
+            with self.subTest(brand):
+                self.assertEqual(database.find(brand, "PETG-CF", "PETG-CF"), (name, entries[name]["filament_id"]))
+        self.assertEqual(database.find("Creality", "Hyper PETG-CF", "PETG-CF")[0], "Creality Hyper PETG-CF")
+
     def test_every_snapmaker_type_and_subtype_sets_a_snapmaker_filament(self):
         """A Snapmaker tag names its filament by type and subtype, and a lookup that missed would fall back to
         another brand's, so each pair the protocol defines finds a Snapmaker filament Valve Oil ships: the one of
