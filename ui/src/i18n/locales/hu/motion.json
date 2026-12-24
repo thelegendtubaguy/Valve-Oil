@@ -71,6 +71,10 @@
     "seconds_left": "Még {{seconds}} mp",
     "step_of": "{{step}} / {{steps}}"
   },
+  "belt": {
+    "a": "A (felső)",
+    "b": "B (alsó)"
+  },
   "tool_options": {
     "axes_both": "X és Y",
     "both": "Mindkettő",

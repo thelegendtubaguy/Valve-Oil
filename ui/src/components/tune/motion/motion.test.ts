@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { columnBins, decadeTicks, fmtPow, freqTicks, LevelWindow, linear, median, meterPercent, peakText, placePeakLabels, PowerRange, quieterSide } from './scales'
 import { LiveData, responsePlane, WATERFALL_ROWS } from './live-data'
 import { powerLevel, type SpectrumFrame, type TracesFrame } from './live-protocol'
-import { holdBlock, holdRange, parseMeasurement, savedShaper, sweepFraction, SweepPace } from './motion-tools'
+import { beltPlace, holdBlock, holdRange, parseMeasurement, savedShaper, sweepFraction, SweepPace } from './motion-tools'
 import { measurementText, runProgress } from './run-progress'
 import { summary } from './rail-summary'
 import { shakeTuneStatus } from '../shaketune'
@@ -287,7 +287,9 @@ describe('tools', () => {
 
   it('says a measurement in words', () => {
     expect(measurementText(parseMeasurement('X'))).toBe('Shaking X')
-    expect(measurementText(parseMeasurement('A'))).toBe('Belt A')
+    expect(measurementText(parseMeasurement('A'))).toBe('Belt A (top)')
+    expect(measurementText(parseMeasurement('B'))).toBe('Belt B (bottom)')
+    expect(beltPlace('X')).toBe('X')
     expect(measurementText(parseMeasurement('vib_an45_00sp12_50'))).toBe('45° · 12.5 mm/s')
     expect(measurementText(parseMeasurement('axesmap_Z'))).toBe('Moving Z')
     expect(measurementText(null)).toBe('Measuring')

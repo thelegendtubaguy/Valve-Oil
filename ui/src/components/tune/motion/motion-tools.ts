@@ -1,5 +1,6 @@
 // Motion's tools and what a running one reports, kept apart from the components so they can be tested.
 import type { ShakeTuneTool } from '../shaketune'
+import { t } from '../../../i18n'
 
 export type MotionTool = 'live' | Exclude<ShakeTuneTool, 'static_freq'>
 
@@ -43,6 +44,13 @@ export function parseMeasurement(name: string, tool: ShakeTuneTool | null = null
   if (/^[ab]$/i.test(n)) return { kind: 'belt', belt: n.toUpperCase() }
   if (/^[xyz]$/i.test(n)) return tool === 'axes_map' ? { kind: 'move', axis: n.toUpperCase() } : { kind: 'axis', axis: n.toUpperCase() }
   return { kind: 'other', name: n }
+}
+
+/** A belt's name with where it runs. Shake&Tune's belt A, shaken along X+ Y−, is the top belt on every QIDI CoreXY printer. */
+export function beltPlace(belt: string): string {
+  if (belt === 'A') return t('motion.belt.a')
+  if (belt === 'B') return t('motion.belt.b')
+  return belt
 }
 
 /** Where a sweep is between its ends, 0 to 1. */

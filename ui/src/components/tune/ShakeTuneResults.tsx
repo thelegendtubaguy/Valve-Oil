@@ -18,6 +18,7 @@ import {
   type StaticData,
   type VibrationsData,
 } from './shaketune'
+import { beltPlace } from './motion/motion-tools'
 import { t } from '../../i18n'
 
 const whole = (v: number) => `${Math.round(v)}`
@@ -167,8 +168,8 @@ function BeltsView({ data }: { data: BeltsData }) {
   const s1 = data.signal1
   const s2 = data.signal2
   const series: LineSeries[] = [
-    { name: t('tune.shaketune.belt', { name: s1.belt }), color: 'var(--series-1)', y: s1.psd, width: 1.8 },
-    { name: t('tune.shaketune.belt', { name: s2.belt }), color: 'var(--series-2)', y: s2.psd, width: 1.8 },
+    { name: t('tune.shaketune.belt', { name: beltPlace(s1.belt) }), color: 'var(--series-1)', y: s1.psd, width: 1.8 },
+    { name: t('tune.shaketune.belt', { name: beltPlace(s2.belt) }), color: 'var(--series-2)', y: s2.psd, width: 1.8 },
   ]
   const marks: ChartMark[] = [
     ...data.paired.flatMap((p) => [
@@ -190,7 +191,7 @@ function BeltsView({ data }: { data: BeltsData }) {
         )}
         {data.imbalance && (
           <Stat
-            label={t('motion.result.stronger', { belt: data.imbalance.belt })}
+            label={t('motion.result.stronger', { belt: beltPlace(data.imbalance.belt) })}
             value={data.imbalance.ratio != null ? `×${data.imbalance.ratio.toFixed(2)}` : '—'}
             unit={data.imbalance.from != null && data.imbalance.to != null ? t('motion.result.range_hz', { from: Math.round(data.imbalance.from), to: Math.round(data.imbalance.to) }) : ''}
           />
@@ -205,8 +206,8 @@ function BeltsView({ data }: { data: BeltsData }) {
           <thead>
             <tr>
               <th>{t('tune.shaketune.col_peak')}</th>
-              <th className="text-right">{t('tune.shaketune.belt', { name: s1.belt })}</th>
-              <th className="text-right">{t('tune.shaketune.belt', { name: s2.belt })}</th>
+              <th className="text-right">{t('tune.shaketune.belt', { name: beltPlace(s1.belt) })}</th>
+              <th className="text-right">{t('tune.shaketune.belt', { name: beltPlace(s2.belt) })}</th>
               <th className="text-right">{t('tune.shaketune.col_freq_delta')}</th>
               <th className="text-right">{t('tune.shaketune.col_amp_delta')}</th>
             </tr>

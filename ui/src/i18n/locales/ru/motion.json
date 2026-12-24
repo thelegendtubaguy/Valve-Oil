@@ -77,6 +77,10 @@
     "seconds_left": "Осталось {{seconds}} с",
     "step_of": "{{step}} из {{steps}}"
   },
+  "belt": {
+    "a": "A (верхний)",
+    "b": "B (нижний)"
+  },
   "tool_options": {
     "axes_both": "X и Y",
     "both": "Обе",
