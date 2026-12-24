@@ -22,12 +22,16 @@
   "aht20_f heater_box1",
   "heater_generic heater_box1",
   "filament_switch_sensor filament_switch_sensor",
-  "vo_pause_timeout"
+  "vo_pause_timeout",
+  "output_pin caselight"
  ],
  "settings": {
   "extruder": {
    "filament_diameter": 1.75,
    "max_temp": 360
+  },
+  "output_pin caselight": {
+   "scale": 1.0
   }
  },
  "identity": {
@@ -203,6 +207,9 @@
   },
   "vo_pause_timeout": {
    "resuming": false
+  },
+  "output_pin caselight": {
+   "value": 1.0
   }
  },
  "metadata": {

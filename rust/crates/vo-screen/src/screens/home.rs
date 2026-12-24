@@ -756,6 +756,20 @@ mod tests {
     }
 
     #[test]
+    fn home_switches_the_case_light_when_klipper_can() {
+        let light = Action::Control(crate::screens::control::Act::CaselightToggle);
+        assert!(offered("home-ready.json", |_| {}).contains(&light));
+        assert!(offered("printing.json", |_| {}).contains(&light), "during a print too");
+        let none = offered("home-ready.json", |s| s.printer.objects.retain(|o| o != "output_pin caselight"));
+        assert!(!none.contains(&light), "a printer without the light");
+        let down = offered("home-ready.json", |s| {
+            s.printer.merge(&serde_json::json!({"webhooks": {"state": "shutdown"}}));
+        });
+        assert!(!down.contains(&light), "Klipper stopped");
+        assert!(!offered("files-list.json", |_| {}).contains(&light), "only Home has it");
+    }
+
+    #[test]
     fn last_print_uses_the_files_rail_and_keeps_print_again() {
         let files = |hits: &Vec<Action>| hits.iter().filter(|a| matches!(a, Action::Tab(Tab::Files))).count();
         let hits = offered("home-ready.json", |_| {});
