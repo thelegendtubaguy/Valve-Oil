@@ -71,6 +71,10 @@
     "seconds_left": "Quedan {{seconds}} s",
     "step_of": "{{step}} de {{steps}}"
   },
+  "belt": {
+    "a": "A (superior)",
+    "b": "B (inferior)"
+  },
   "tool_options": {
     "axes_both": "X e Y",
     "both": "Ambos",

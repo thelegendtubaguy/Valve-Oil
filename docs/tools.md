@@ -149,7 +149,7 @@ Valve Oil includes [Shake&Tune](https://github.com/Frix-x/klippain-shaketune)'s 
 
 | Command | What it measures | Takes about |
 |---|---|---|
-| `COMPARE_BELTS_RESPONSES` | Shakes the toolhead along each belt's direction and compares the two belts' resonances. Similar curves mean similar tension. | 5 minutes |
+| `COMPARE_BELTS_RESPONSES` | Shakes the toolhead along each belt's direction and compares the two belts' resonances. Similar curves mean similar tension. Belt A is the top belt and belt B the bottom one. | 5 minutes |
 | `AXES_SHAPER_CALIBRATION [AXIS=x\|y\|all] [APPLY=1]` | Input shaper calibration per axis, with the spectrum, each shaper's effect, and a damping ratio. Then each measured axis uses its low vibrations shaper, and the shapers are saved to `printer.cfg` without restarting Klipper. `APPLY=0` leaves the shapers as they were. | 2 minutes per axis |
 | `CREATE_VIBRATIONS_PROFILE [MAX_SPEED=200] [SPEED_INCREMENT=2] [ACCEL=3000] [SIZE=100]` | Moves at a range of speeds and angles and shows where the printer vibrates most, to choose print speeds. Needs input shaping set up. | 15 to 30 minutes |
 | `AXES_MAP_CALIBRATION` | Moves X, Y, then Z up and works out how the accelerometer is mounted, as an `axes_map`. | 1 minute |
