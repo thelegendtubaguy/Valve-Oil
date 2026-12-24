@@ -1562,7 +1562,7 @@ fn draw_lights(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
             has_case,
             prefs.caselight_sleep,
             "Case light",
-            Some(Icon::Lightbulb),
+            Some(Icon::LampCeiling),
             Act::CaselightSleep(!prefs.caselight_sleep),
         ),
     ] {
@@ -1615,7 +1615,7 @@ fn draw_lights_cards(ui: &mut Ui<Action>, s: &State, view: &ControlView) -> f32 
             ui,
             b,
             if on { ButtonKind::On } else { ButtonKind::Plain },
-            Label::new(ui.tr(if on { "On" } else { "Off" }), 15.0).icon(Icon::Lightbulb, 17.0),
+            Label::new(ui.tr(if on { "On" } else { "Off" }), 15.0).icon(Icon::LampCeiling, 17.0),
             ui_act(Act::CaselightToggle),
             p.ready(),
         );

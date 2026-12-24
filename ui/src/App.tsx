@@ -34,6 +34,7 @@ import { LogoMark } from './components/Logo'
 import { PrinterLogo } from './components/PrinterLogo'
 import { NotificationsButton } from './components/Notifications'
 import { ProbeOffsetNoticeDialog } from './components/ProbeOffsetNotice'
+import { CaseLightButton } from './components/CaseLightButton'
 import { HealthButton } from './components/Panels'
 import { useUiSetting } from './components/settings/fluidd'
 
@@ -483,13 +484,15 @@ function TopBar() {
       </div>
       <div className="flex-1" />
       <MiniTemps />
+      <CaseLightButton />
       <ScreenButton />
       <ConsoleButton />
       <HealthButton />
       <NotificationsButton />
       {/* Home puts its view menu here while it is open (HomeLayoutMenu). */}
       <span id="vo-topbar-home" className="contents" />
-      <button className="iconbtn" onClick={toggleTheme} aria-label={t('app.topbar.switch_theme')} title={t('app.topbar.switch_theme')}>
+      {/* A phone's row has no room for it beside the case light; Settings has the theme too. */}
+      <button className="iconbtn max-md:hidden" onClick={toggleTheme} aria-label={t('app.topbar.switch_theme')} title={t('app.topbar.switch_theme')}>
         {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
       </button>
       <button
