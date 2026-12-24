@@ -111,6 +111,10 @@
   "vendor": "Generic",
   "type": "PETG"
  },
+ "QFH00": {
+  "vendor": "Generic",
+  "type": "PETG-CF"
+ },
  "QFL10": {
   "vendor": "HATCHBOX",
   "type": "PLA"
