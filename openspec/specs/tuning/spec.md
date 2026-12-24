@@ -152,6 +152,16 @@ At startup and whenever the printer stands still, a motor SHALL be corrected onl
 - **THEN** the correction doesn't switch off, and no setup change is reported
 - **AND** a setup still changed once the printer is idle switches the correction off as above
 
+#### Scenario: QIDI writes a closed-loop driver's current
+- **WHEN** QIDI's software writes a closed-loop driver's run current, a few seconds after Klipper starts or for `SET_OPERATING_CURRENT`
+- **THEN** the run current compared with the profile, and saved by a calibration, is the one the driver has after the write
+- **AND** no setup change is reported before the start-up write has landed or is overdue, and a running print isn't held up to read the driver
+
+#### Scenario: Closed-loop driver doesn't answer with its settings
+- **WHEN** a closed-loop driver doesn't answer when its settings are read
+- **THEN** that motor isn't corrected, the status says why, and a running print carries on
+- **AND** the driver is asked again at the next home, motor enable or phase correction command, not over and over at idle
+
 #### Scenario: Driver rests between microsteps
 - **WHEN** a driver's microstep counter rests between whole microsteps and Klipper's own phase tracking rounds it differently after a home
 - **THEN** the motor stays corrected, using the angle its counter reports

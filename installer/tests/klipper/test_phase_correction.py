@@ -307,10 +307,15 @@ class ClDriver:
 
 class ClInterface:
     """QIDI's cl_interface, which sends requests to the drivers by address and their replies as the cl:x and cl:y
-    events once the sender waits."""
+    events once the sender waits. It also stands in for QIDI's closed_loop, which writes each driver's run current from
+    printer.cfg 6 s after Klipper is ready, whether or not the motors are on."""
+
+    STARTUP_SECONDS = 6.
 
     def __init__(self, printer):
         self.printer = printer
+        self.startup = printer.reactor.now + self.STARTUP_SECONDS
+        self.run_current = 1500
         self.name2addr = dict(CL_ADDRS)
         self.drivers = {}
         self.sent, self.pending = [], []
@@ -324,7 +329,19 @@ class ClInterface:
         if reply is not None:
             self.pending.append((driver.axis, reply))
 
+    def write_current(self, axis, current):
+        """QIDI's 0x83, from its start-up or SET_OPERATING_CURRENT, and the driver's acknowledgement."""
+        driver = self.drivers[CL_ADDRS[axis]]
+        driver.current = current
+        reply = [0xfb, driver.addr, 0x83, 1]
+        self.printer.handlers["cl:" + axis](bytes(reply + [sum(reply) & 0xff]))
+
     def deliver(self):
+        if self.startup is not None and self.printer.reactor.now >= self.startup:
+            self.startup = None
+            for driver in self.drivers.values():
+                if not driver.silent:
+                    self.write_current(driver.axis, self.run_current)
         pending, self.pending = self.pending, []
         for axis, reply in pending:
             self.printer.handlers["cl:" + axis](reply)
@@ -622,7 +639,7 @@ class EnableLine:
 
 class Printer:
     def __init__(self, *, klipper="valve-oil", drivers=True, saved=None, options=None, profile_for=None,
-                 closed_loop=False, prepare=None):
+                 closed_loop=False, prepare=None, started=True):
         self.config_dir = temp_path("vo-phase-correction-")
         self.events = []
         self.cl = None
@@ -690,6 +707,10 @@ class Printer:
         self.handlers["klippy:connect"]()
         self.handlers["klippy:ready"]()
         self.settle()
+        if closed_loop and started:
+            # Past QIDI's start-up write and the idle check after it.
+            self.tick()
+            self.tick()
 
     def settle(self):
         """Run the reactor's due timers and its callbacks, such as the reads queued until the G-code running now
@@ -756,6 +777,8 @@ class Printer:
     def tick(self):
         """The 5 s idle timer."""
         self.reactor.now += 5.
+        if self.cl is not None:
+            self.cl.deliver()
         for timer in list(self.reactor.timers):
             if timer.waketime <= self.reactor.now:
                 timer.waketime = timer.callback(self.reactor.now)
@@ -1357,9 +1380,12 @@ class ClosedLoopTest(unittest.TestCase):
         self.assertTrue(status["supported"])
         self.assertIsNone(status["reason"])
         self.assertEqual(printer.why(), {"stepper_x": "not calibrated", "stepper_y": "not calibrated"})
+        # Only the checks' reads, no encoder read.
+        self.assertEqual({f[2] if f[2] else f[3] for f in printer.cl.frames()}, {0x40, 0x82, 0x87})
+        # Calibrated motors' settings are read too.
+        printer = Printer(closed_loop=True, profile_for=cl_calibrated)
         for name in ("stepper_x", "stepper_y"):
             self.assertEqual(source(printer, name).fingerprint(), cl_calibrated(printer)[name])
-        # Only the checks' reads, no encoder read.
         self.assertEqual({f[2] if f[2] else f[3] for f in printer.cl.frames()}, {0x40, 0x82, 0x87, 0x47})
         cases = [
             ("other firmware", "version", bytes((0x91, 0x0a, 0x00, 0x19)),
@@ -1386,7 +1412,7 @@ class ClosedLoopTest(unittest.TestCase):
                 self.assertFalse([f for f in printer.cl.frames() if f[2] == 0x31])
                 self.assertEqual(printer.toolhead.moves, [])
         # cl_interface without QIDI's closed_loop for an axis is no closed-loop driver phase correction knows.
-        printer = Printer(closed_loop=True, prepare=lambda p: p.objects.pop("closed_loop y"))
+        printer = Printer(closed_loop=True, prepare=lambda p: p.objects.pop("closed_loop y"), started=False)
         self.assertIn("stepper_y's driver has no microstep counter", printer.status()["reason"])
         self.assertFalse(printer.status()["supported"])
 
@@ -1421,6 +1447,149 @@ class ClosedLoopTest(unittest.TestCase):
         self.assertTrue(any("run_current 1200->1500" in line and "Recalibrate" in line for line in printer.console))
         with self.assertRaisesRegex(CommandError, "setup changed since calibration"):
             printer.run("VERIFY")
+
+    def settings_reads(self, printer, since=0):
+        return [f[1] for f in printer.cl.frames(since) if f[2] == 0x47]
+
+    def assert_not_reported(self, printer):
+        self.assertFalse([line for line in printer.console if "Phase correction is off" in line])
+
+    def test_run_current_is_the_one_qidis_start_up_writes(self) -> None:
+        # Issue #921: on some starts Y's driver answers with 700 mA until QIDI's start-up writes printer.cfg's 1500, 6 s
+        # after Klipper is ready.
+        def y_at_700(printer):
+            printer.cl_drivers["stepper_y"].current = 700
+        printer = Printer(closed_loop=True, profile_for=cl_calibrated, saved={"vo_phase_correction": 1},
+                          prepare=y_at_700, started=False)
+        printer.tick()
+        self.assertEqual(printer.why(), {"stepper_x": "no angle", "stepper_y": "no angle"})
+        self.assertEqual(self.settings_reads(printer), [])
+        printer.tick()
+        self.assertEqual(printer.why(), {"stepper_x": None, "stepper_y": None})
+        for stepper in (printer.x, printer.y):
+            self.assert_angle(printer, stepper)
+        self.assert_not_reported(printer)
+        self.assertEqual(self.settings_reads(printer), [1, 3])
+        # Read once, not at every idle check.
+        printer.tick()
+        self.assertEqual(self.settings_reads(printer), [1, 3])
+        printer.plan = script(lambda s: stroke(s, 1), done)
+        printer.run("CALIBRATE")
+        self.assertEqual([m["fingerprint"]["run_current"] for m in printer.setup["motors"]], [1500, 1500])
+        self.assertEqual(printer.why(), {"stepper_x": None, "stepper_y": None})
+        # A command sent before the write waits for it.
+        for command in ("CALIBRATE", "ENABLE"):
+            with self.subTest(command):
+                printer = Printer(closed_loop=True, profile_for=cl_calibrated, saved={"vo_phase_correction": 1},
+                                  prepare=y_at_700, started=False)
+                printer.plan = script(lambda s: stroke(s, 1), done)
+                printer.run(command)
+                self.assertGreaterEqual(printer.reactor.now, 106.)
+                self.assertEqual(printer.why(), {"stepper_x": None, "stepper_y": None})
+                self.assert_not_reported(printer)
+                if command == "CALIBRATE":
+                    self.assertEqual([m["fingerprint"]["run_current"] for m in printer.setup["motors"]], [1500, 1500])
+
+    def test_run_current_without_a_start_up_write(self) -> None:
+        # The settings the driver has are read once the write is overdue, matching or not.
+        for current, why in ((1500, None), (700, "setup changed")):
+            with self.subTest(current):
+                def prepare(printer):
+                    printer.cl.startup = None
+                    printer.cl_drivers["stepper_y"].current = current
+                printer = Printer(closed_loop=True, profile_for=cl_calibrated, saved={"vo_phase_correction": 1},
+                                  prepare=prepare, started=False)
+                printer.tick()
+                self.assertEqual(printer.why()["stepper_y"], "no angle")
+                self.assert_not_reported(printer)
+                printer.tick()
+                self.assertEqual(printer.why(), {"stepper_x": None, "stepper_y": why})
+                for _ in range(5):
+                    printer.tick()
+                self.assertEqual(self.settings_reads(printer), [1, 3])
+
+    def test_run_current_written_later_is_read_again(self) -> None:
+        # SET_OPERATING_CURRENT writes it too.
+        printer = Printer(closed_loop=True, profile_for=cl_calibrated, saved={"vo_phase_correction": 1})
+        sent = len(printer.cl.sent)
+        printer.print_state = "printing"
+        printer.cl.write_current("y", 1200)
+        # Nothing goes to the drivers from the reply's event, or while a print runs.
+        for _ in range(3):
+            printer.tick()
+            printer.settle()
+        self.assertEqual(printer.cl.frames(sent), [])
+        self.assertIsNotNone(printer.y.filter)
+        printer.print_state = "standby"
+        printer.tick()
+        self.assertEqual(self.settings_reads(printer, sent), [3])
+        self.assertEqual(printer.why(), {"stepper_x": None, "stepper_y": "setup changed"})
+        self.assertIsNone(printer.y.filter)
+        self.assertEqual(len([line for line in printer.console if "stepper_y because its driver setup changed since"
+                              " calibration (run_current 1500->1200)" in line]), 1)
+        with self.assertRaisesRegex(CommandError, "setup changed since calibration"):
+            printer.run("VERIFY")
+        printer.cl.write_current("y", 1500)
+        printer.tick()
+        self.assertEqual(printer.why(), {"stepper_x": None, "stepper_y": None})
+        # One written while the settings are read is read after it.
+        driver = printer.cl_drivers["stepper_y"]
+        answer = driver.answer
+
+        def written_meanwhile(frame):
+            reply = answer(frame)
+            if frame[2] == 0x47:
+                driver.answer = answer
+                printer.cl.write_current("y", 1500)
+            return reply
+        driver.answer = written_meanwhile
+        printer.cl.write_current("y", 1200)
+        printer.tick()
+        printer.tick()
+        self.assertEqual(printer.why(), {"stepper_x": None, "stepper_y": None})
+        # In a print, a home reads a changed one with the angle, at its standstill, though the check is held.
+        printer.print_state = "printing"
+        printer.cl.write_current("x", 1200)
+        printer.home()
+        printer.settle()
+        self.assertEqual(printer.why(), {"stepper_x": "setup changed", "stepper_y": None})
+        # A setup that differed is read again at the next home.
+        printer.cl_drivers["stepper_x"].current = 1500
+        printer.home()
+        printer.settle()
+        self.assertEqual(printer.why(), {"stepper_x": None, "stepper_y": None})
+        self.assert_angle(printer, printer.x)
+
+    def test_a_driver_that_doesnt_answer_with_its_settings(self) -> None:
+        printer = Printer(closed_loop=True, profile_for=cl_calibrated, saved={"vo_phase_correction": 1})
+        driver = printer.cl_drivers["stepper_y"]
+        printer.cl.write_current("y", 1500)
+        driver.silent = {0x47}
+        printer.tick()
+        self.assertEqual(printer.why(), {"stepper_x": None, "stepper_y": "no angle"})
+        self.assertIn("didn't answer FA 03 47", printer.status()["motors"]["stepper_y"]["angle_error"])
+        self.assertIsNone(printer.y.filter)
+        # Not asked again until the next home, motor enable or command.
+        sent = len(printer.cl.sent)
+        for _ in range(5):
+            printer.tick()
+        self.assertEqual(printer.cl.frames(sent), [])
+        for command in ("CALIBRATE", "VERIFY"):
+            with self.assertRaisesRegex(CommandError, "check stepper_y's driver setup because .* didn't answer"):
+                printer.run(command)
+        self.assertEqual(printer.toolhead.moves, [])
+        # ENABLE in a print's G-code doesn't fail the print.
+        printer.print_state = "printing"
+        self.assertIn("stepper_y: not corrected", printer.run("ENABLE").messages[0])
+        printer.home()
+        printer.settle()
+        self.assertEqual(printer.why(), {"stepper_x": None, "stepper_y": "no angle"})
+        driver.silent = set()
+        printer.home()
+        printer.settle()
+        self.assertEqual(printer.why(), {"stepper_x": None, "stepper_y": None})
+        self.assert_angle(printer, printer.y)
+        self.assert_no_jumps(printer)
 
     def test_reads_where_the_driver_reseeds_and_never_at_idle(self) -> None:
         printer = Printer(closed_loop=True, profile_for=cl_calibrated, saved={"vo_phase_correction": 1})
