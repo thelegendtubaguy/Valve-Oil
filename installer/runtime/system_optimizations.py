@@ -1516,7 +1516,7 @@ def _publish_klipper_modules_report(paths: RuntimePaths, spec: SystemOptimizatio
     except (OSError, InstallerError):
         reporter.line("To get Valve Oil's Klipper working on this printer, open this prefilled issue: " + url)
         return
-    reporter.line(f"What Valve Oil found is in {target}, also in Fluidd's Logs.")
+    reporter.line(f"What Valve Oil found is in {target}.")
     reporter.line("To get Valve Oil's Klipper working on this printer, open this prefilled issue and attach that file: "
                   + url)
 

@@ -60,7 +60,6 @@
   },
   "jobs": {
     "columns": "Columnas",
-    "columns_hint": "La tabla de historial de Fluidd usa las mismas opciones.",
     "export_csv": "Exportar CSV",
     "export_failed": "No se pudo exportar el historial de impresión",
     "more": "Más",

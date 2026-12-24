@@ -17,7 +17,7 @@ const ADDONS = {
   octoeverywhere: {
     id: 'octoeverywhere',
     name: 'OctoEverywhere',
-    description: 'Remote access to Fluidd, print notifications, and AI failure detection from anywhere.',
+    description: 'Remote access to Valve Oil UI, print notifications, and AI failure detection from anywhere.',
     homepage: 'https://octoeverywhere.com',
     available_version: '5.4.1',
     service: 'octoeverywhere',
@@ -26,7 +26,7 @@ const ADDONS = {
   obico: {
     id: 'obico',
     name: 'Obico',
-    description: "Remote access to Fluidd and the camera, print notifications, and AI failure detection, through Obico's cloud or your own Obico server.",
+    description: "Remote access to Valve Oil UI and the camera, print notifications, and AI failure detection, through Obico's cloud or your own Obico server.",
     homepage: 'https://www.obico.io',
     available_version: '2.2.4',
     service: 'moonraker-obico',
@@ -35,7 +35,7 @@ const ADDONS = {
   tailscale: {
     id: 'tailscale',
     name: 'Tailscale',
-    description: 'Reach Fluidd, the camera, and SSH from your own devices anywhere, over your private Tailscale network.',
+    description: 'Reach Valve Oil UI, the camera, and SSH from your own devices anywhere, over your private Tailscale network.',
     homepage: 'https://tailscale.com',
     available_version: '1.104.6',
     service: 'tailscaled',
@@ -43,7 +43,7 @@ const ADDONS = {
   zerotier: {
     id: 'zerotier',
     name: 'ZeroTier',
-    description: 'Reach Fluidd, the camera, and SSH from your own devices anywhere, over your ZeroTier network.',
+    description: 'Reach Valve Oil UI, the camera, and SSH from your own devices anywhere, over your ZeroTier network.',
     homepage: 'https://www.zerotier.com',
     available_version: '1.16.2',
     service: 'zerotier-one',

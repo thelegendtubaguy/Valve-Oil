@@ -886,7 +886,7 @@ def _log_name(reporter) -> str | None:
 def _name_log(reporter) -> None:
     path = getattr(getattr(reporter, "log", None), "path", None)
     if path is not None:
-        reporter.line(f"The log of this run is {path}; download it from Fluidd's Logs to report this.")
+        reporter.line(f"The log of this run is {path}. Attach it when you report this.")
 
 
 def _reboot_held_for_unfinished_install(paths, reporter) -> bool:

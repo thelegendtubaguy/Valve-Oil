@@ -55,7 +55,7 @@ On a printer that already has Valve Oil, the drive offers **Update** when it has
 
 ### Logs
 
-Every install, update, and uninstall saves a log in `~/printer_data/logs`, such as `valve-oil-install-20261117-091402.log`. Download it from Fluidd's **Logs**. When a run fails, the installer names its log. The newest 10 are kept.
+Every install, update, and uninstall saves a log in `~/printer_data/logs`, such as `valve-oil-install-20261117-091402.log`. Download it from **Logs** on Valve Oil UI's System screen. When a run fails, the installer names its log. The newest 10 are kept.
 
 ### The touchscreen at boot
 

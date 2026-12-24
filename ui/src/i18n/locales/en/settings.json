@@ -44,7 +44,7 @@
     "warn_cpu_sub": "CPU throttling can cause prints to fail.",
     "warn_drivers": "Warn if stepper driver is over-heating",
     "reset": "Reset Valve Oil UI preferences",
-    "reset_confirm": "Put Valve Oil UI's preferences back to their defaults, in this browser and on the printer? Fluidd's settings aren't changed."
+    "reset_confirm": "Put Valve Oil UI's preferences back to their defaults, in this browser and on the printer?"
   },
   "sections": {
     "general": {
@@ -204,7 +204,7 @@
     "preview": "Preview",
     "preview_title": "Camera preview",
     "no_answer": "The camera didn't answer at this address.",
-    "cant_preview": "Valve Oil UI can't preview this stream type. Fluidd shows it.",
+    "cant_preview": "Valve Oil UI can't preview this stream type.",
     "error": {
       "name_required": "Enter a name.",
       "name_taken": "Another camera has this name.",

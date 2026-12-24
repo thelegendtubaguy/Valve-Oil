@@ -449,8 +449,8 @@ class PrintGuard:
                 if name in PRINT_COMMANDS and notice is not None and notice.pending():
                     logging.info("vo_print_guard: %s refused: probe offset reset not acknowledged", name)
                     raise gcmd.error("Valve Oil reset the probe's Z offset to QIDI's value, which changes how high "
-                                     "the nozzle prints. Acknowledge it in Valve Oil UI, on the VO screen, or in "
-                                     "Fluidd, or with VO_PROBE_OFFSET_ACKNOWLEDGE, then start the print again.")
+                                     "the nozzle prints. Acknowledge it in Valve Oil UI or on the VO screen, "
+                                     "or with VO_PROBE_OFFSET_ACKNOWLEDGE, then start the print again.")
                 if name == RESUME_COMMAND and self._toolhead_empty():
                     logging.info("vo_print_guard: %s refused: no filament at the toolhead", name)
                     raise gcmd.error(NO_FILAMENT)

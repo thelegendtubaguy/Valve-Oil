@@ -44,7 +44,7 @@
     "warn_cpu_sub": "A CPU lassulása nyomtatási hibát okozhat.",
     "warn_drivers": "Figyelmeztetés motorvezérlő túlmelegedésekor",
     "reset": "Valve Oil UI alaphelyzetbe állítása",
-    "reset_confirm": "Visszaállítod a Valve Oil felület alapértékeit a böngészőben és a nyomtatón? A Fluidd beállításai megmaradnak."
+    "reset_confirm": "Visszaállítod a Valve Oil felület alapértékeit a böngészőben és a nyomtatón?"
   },
   "sections": {
     "general": {
@@ -204,7 +204,7 @@
     "preview": "Előnézet",
     "preview_title": "Kamera előnézete",
     "no_answer": "A kamera ezen a címen nem válaszolt.",
-    "cant_preview": "Ezt a közvetítést a Valve Oil nem tudja megjeleníteni. A Fluiddben látható.",
+    "cant_preview": "Ezt a közvetítést a Valve Oil nem tudja megjeleníteni.",
     "error": {
       "name_required": "Adj meg egy nevet.",
       "name_taken": "Már van ilyen nevű kamera.",

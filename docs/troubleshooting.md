@@ -14,10 +14,10 @@ Read the installer's output first. It says why it stopped, and when a check fail
 
 **Klipper is stopped with an error,** such as `... is not a valid config section`:
 
-- **A new install** refuses to start and changes nothing, with `Klipper isn't ready (error: ...), so nothing was installed.` Valve Oil isn't installed yet, so the error comes from the printer as it is. Fix it using the error Fluidd or the touchscreen shows, then run the installer again.
-- **An update over an installed Valve Oil** may be what fixes the error, so it installs its Klipper files and restarts Klipper first. If Klipper still doesn't start, it puts its files back, changes nothing else, and stops with `Klipper still did not start with Valve Oil's files, so they were put back and nothing else was changed.` Fix the error shown in Fluidd and run the installer again.
+- **A new install** refuses to start and changes nothing, with `Klipper isn't ready (error: ...), so nothing was installed.` Valve Oil isn't installed yet, so the error comes from the printer as it is. Fix the error Klipper reports, then run the installer again.
+- **An update over an installed Valve Oil** may be what fixes the error, so it installs its Klipper files and restarts Klipper first. If Klipper still doesn't start, it puts its files back, changes nothing else, and stops with `Klipper still did not start with Valve Oil's files, so they were put back and nothing else was changed.` Fix the error Klipper reports and run the installer again.
 
-Automatic updates and **Update now** don't install anything while Klipper isn't ready. They say `Klipper isn't ready; fix the error Fluidd shows, or run the Valve Oil installer`. The one exception is an automatic update or **Update now** that didn't finish, for example because the printer lost power during it. If Klipper is then stopped with an error, the next automatic update installs that release once more, as the installer would. If that doesn't fix it, it doesn't try again.
+Automatic updates and **Update now** don't install anything while Klipper isn't ready. They say `Klipper isn't ready; fix the error Klipper reports, or run the Valve Oil installer`. The one exception is an automatic update or **Update now** that didn't finish, for example because the printer lost power during it. If Klipper is then stopped with an error, the next automatic update installs that release once more, as the installer would. If that doesn't fix it, it doesn't try again.
 
 **`This release of Valve Oil doesn't support a board on this printer yet, so nothing was installed.`** Open the prefilled support issue link the installer printed above that line, and submit it. See [Boards Valve Oil doesn't support yet](install.md#boards-valve-oil-doesnt-support-yet). If it says a Box `is listed in box.cfg but is not connected`, connect that Box, or remove it in the touchscreen's Box setup, and run the installer again.
 
@@ -75,7 +75,7 @@ The installer, the printer warning, and the **Valve Oil** section in Fluidd and 
 
 ### A QIDI firmware update stopped part way
 
-The touchscreen shows `The firmware update didn't finish. Don't turn the printer off. Open Fluidd on a computer to see what to do next.`, and Fluidd shows `A QIDI firmware update didn't finish.` with what to do. Once nothing prints and no heater is on, continue it by running `~/valve-oil/install.sh` over SSH, or with **Update now**. It continues from the step where it stopped.
+The touchscreen shows `The firmware update didn't finish. Don't turn the printer off. Open the printer's web page to see what to do next.`, and Valve Oil UI shows `A QIDI firmware update didn't finish.` with what to do. Once nothing prints and no heater is on, continue it by running `~/valve-oil/install.sh` over SSH, or with **Update now**. It continues from the step where it stopped.
 
 What it says, and what to do:
 
@@ -175,13 +175,13 @@ To remove everything instead, see [Uninstall](install.md#uninstall).
 
 ## Box link monitor
 
-When a Box drops with `Lost communication with MCU 'mcu_boxN'`, nothing records why by default. The Box link monitor does. It's **off by default**. Turn it on from Fluidd's console:
+When a Box drops with `Lost communication with MCU 'mcu_boxN'`, nothing records why by default. The Box link monitor does. It's **off by default**. Turn on **Box link monitor** in **Settings → Printer** in Valve Oil UI, or use the console:
 
 ```gcode
 SAVE_VARIABLE VARIABLE=vo_box_link_monitor VALUE=1
 ```
 
-It writes `printer_data/logs/vo_box_link.log`, which the [support bundle](#reporting-a-problem) includes. Set the variable back to `0` to stop recording. Both take effect without a restart.
+It writes `printer_data/logs/vo_box_link.log`, which the [support bundle](#reporting-a-problem) includes. Turn it off, or set the variable back to `0`, to stop recording. Both take effect without a restart.
 
 **To find out why a Box dropped:**
 

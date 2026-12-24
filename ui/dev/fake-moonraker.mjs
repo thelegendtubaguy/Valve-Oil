@@ -1033,7 +1033,7 @@ function voWarnings() {
       level: 'warning',
       title: "Box 1 can't get the Valve Oil Box firmware yet.",
       message:
-        "Its bootloader or firmware isn't supported yet, so it keeps the firmware it has. To get it supported, open an issue at https://github.com/thelegendtubaguy/valve-oil/issues/new?template=printer-support.yml and attach vo_box_firmware_box1.json from Fluidd's Logs. QIDI firmware 01.01.07.01 carries Box firmware 1.0.3, and this Box runs other firmware, 1.0.2. Valve Oil can update it once a release supports what it runs.",
+        "Its bootloader or firmware isn't supported yet, so it keeps the firmware it has. To get it supported, open an issue at https://github.com/thelegendtubaguy/valve-oil/issues/new?template=printer-support.yml and attach vo_box_firmware_box1.json from Logs on Valve Oil UI's System screen. QIDI firmware 01.01.07.01 carries Box firmware 1.0.3, and this Box runs other firmware, 1.0.2. Valve Oil can update it once a release supports what it runs.",
       url: ISSUE_URL,
     })
   set('vo_printer_warnings', { warnings: [...kept, ...warnings] })

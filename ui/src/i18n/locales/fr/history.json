@@ -60,7 +60,6 @@
   },
   "jobs": {
     "columns": "Colonnes",
-    "columns_hint": "Le tableau d’historique de Fluidd utilise les mêmes choix.",
     "export_csv": "Exporter en CSV",
     "export_failed": "Échec de l’export de l’historique",
     "more": "Plus",

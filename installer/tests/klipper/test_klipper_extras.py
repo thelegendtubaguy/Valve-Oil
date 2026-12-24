@@ -318,7 +318,7 @@ class PrinterWarningsTest(unittest.TestCase):
                 (log_dir / "vo_thr_firmware.json").write_text(json.dumps({"issue_url": url, "note": note}))
                 _, thr = self.warnings(calibrated, log_dir=log_dir)
                 self.assertNotIn("url", thr)
-                self.assertTrue(thr["message"].endswith("from Fluidd's Logs."))
+                self.assertTrue(thr["message"].endswith("from Logs on Valve Oil UI's System screen."))
 
     def test_calibration_saved_before_a_thr_flash_asks_for_a_new_one(self) -> None:
         calibrated = {"loaded": True, "unshaped_axes": "", "saved": True}

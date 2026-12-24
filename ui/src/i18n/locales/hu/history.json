@@ -60,7 +60,6 @@
   },
   "jobs": {
     "columns": "Oszlopok",
-    "columns_hint": "A Fluidd előzménytáblája ugyanezeket a beállításokat használja.",
     "export_csv": "CSV exportálása",
     "export_failed": "A nyomtatási előzmények exportálása sikertelen",
     "more": "Több",

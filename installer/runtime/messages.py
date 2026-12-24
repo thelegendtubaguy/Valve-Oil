@@ -73,10 +73,10 @@ AUTO_UPDATE_NOT_ENABLED = "Automatic updates are off. Turn them on later with ./
 AUTO_UPDATE_SUDO_INITIAL_FAILED = "Initial sudo authentication failed."
 AUTO_UPDATE_SUDO_PASSWORD_PROMPT = "Enter sudo password to continue:"
 AUTO_UPDATE_ON = "Automatic updates are on: the hourly update check installs Valve Oil releases, QIDI firmware updates, and board firmware while the printer is idle."
-AUTO_UPDATE_OFF = "Automatic updates are off: the hourly update check only shows what is waiting, in Fluidd, Valve Oil UI, and the printer warnings. Run ./install.sh to install it."
+AUTO_UPDATE_OFF = "Automatic updates are off: the hourly update check only shows what is waiting, in Valve Oil UI and the printer warnings. Run ./install.sh to install it."
 AUTO_UPDATE_NOT_SCHEDULED = "The update check isn't scheduled on this printer yet; the next install (./install.sh) schedules it."
 AUTO_UPDATE_NOT_INSTALLED = "Update check: Valve Oil is not installed, so there is nothing to check."
-AUTO_UPDATE_CHECKED_NOT_ENROLLED = "Update check: automatic updates are off, so nothing was installed; what is waiting is shown in Fluidd, Valve Oil UI, and the printer warnings."
+AUTO_UPDATE_CHECKED_NOT_ENROLLED = "Update check: automatic updates are off, so nothing was installed; what is waiting is shown in Valve Oil UI and the printer warnings."
 AUTO_UPDATE_CHECKED_ONLY = "Update check: checked only, so nothing was installed; automatic updates install what is waiting at their next run."
 # QIDI's update folder lost its firmware manifest, as QIDI's Offline Update leaves it, and Valve Oil couldn't put it back.
 UPDATE_FOLDER_MISSING = ("QIDI's update folder, {folder}, is empty, and Valve Oil couldn't put QIDI's files for the "
@@ -101,7 +101,7 @@ AUTO_UPDATE_SKIPPED_ACTIVE_PRINT = ("Auto-update skipped because a print is acti
 AUTO_UPDATE_SKIPPED_OUTSIDE_WINDOW = "Auto-update waits for the update window, {window}."
 AUTO_UPDATE_SKIPPED_UNKNOWN_STATE = "Auto-update skipped because printer state could not be determined."
 AUTO_UPDATE_REPAIRING = "Auto-update check: the last update didn't finish and Klipper is halted on an error; installing it once more."
-AUTO_UPDATE_SKIPPED_KLIPPER_NOT_READY = "Auto-update skipped because Klipper isn't ready. Fix the error Fluidd shows, or run the Valve Oil installer."
+AUTO_UPDATE_SKIPPED_KLIPPER_NOT_READY = "Auto-update skipped because Klipper isn't ready. Fix the error Klipper reports, or run the Valve Oil installer."
 AUTO_UPDATE_SKIPPED_CHECKSUM_UNAVAILABLE = "Auto-update skipped because the latest release checksum could not be fetched."
 AUTO_UPDATE_SUDO_MISSING = "sudo is not available."
 AUTO_UPDATE_SUDO_FAILED = "sudo authentication failed."
@@ -157,8 +157,8 @@ INSTALLING_WHILE_KLIPPER_HALTED = "Klipper isn't running normally. Installing Va
 KLIPPER_TREE_REFUSED = "{reason} Valve Oil runs only its own Klipper, so nothing was installed."
 QIDI_KLIPPER_CHOICE_DROPPED = "QIDI's Klipper is no longer a choice. Valve Oil's Klipper runs from the next Klipper start."
 RESTARTING_HALTED_KLIPPER = "Restarting the Klipper service to clear the error. Please wait..."
-HALTED_KLIPPER_DID_NOT_START = "Klipper still did not start with Valve Oil's files, so they were put back and nothing else was changed. Check the error in Fluidd, fix it, then run the installer again."
-NEW_INSTALL_KLIPPER_NOT_READY = "{detail}, so nothing was installed. Valve Oil installs only on a printer that works on QIDI's firmware: fix the error Fluidd or the touchscreen shows, then run the installer again."
+HALTED_KLIPPER_DID_NOT_START = "Klipper still did not start with Valve Oil's files, so they were put back and nothing else was changed. Fix the error Klipper reports, then run the installer again."
+NEW_INSTALL_KLIPPER_NOT_READY = "{detail}, so nothing was installed. Valve Oil installs only on a printer that works on QIDI's firmware: fix the error Klipper reports, then run the installer again."
 KLIPPER_SERVICE_RESTART_DEFERRED_ACTIVE_PRINT = ("Klipper service restart remains pending because a print is active or paused, a "
                                                  "heater is on, or Klipper is running a command.")
 KLIPPER_SERVICE_RESTART_DEFERRED_UNKNOWN_STATE = "Klipper service restart remains pending because printer state could not be verified."
@@ -180,7 +180,7 @@ SAVED_VARIABLE_WAITING_FOR_KLIPPER = "Klipper is still running its start-up comm
 FILAMENT_RETENTION_DEFAULT_ENABLED = "End-of-print QIDI Box filament retention enabled in saved_variables.cfg."
 PROBE_OFFSET_RESET = ("WARNING: The probe's Z offset was {old:.3f} mm and is now QIDI's {stock:.3f} mm, so prints come out "
                       "{shift:.3f} mm {direction} the bed than before. Set the Z offset only with the print Z offset from now "
-                      "on. Prints won't start until you acknowledge this in Valve Oil UI, on the VO screen, or in Fluidd.")
+                      "on. Prints won't start until you acknowledge this in Valve Oil UI or on the VO screen.")
 BOX_MOTION_DEFAULTS_SAVED = "QIDI Box load and unload motion defaults saved in saved_variables.cfg."
 BOX_MOTION_PREVIOUS_DEFAULTS_UPDATED = "QIDI Box load and unload settings still at earlier defaults updated to the current defaults."
 BOX_MOTION_SETTINGS_CARRIED_OVER = "QIDI Box two-stage load and unload speeds carried over to the single load and unload speeds."

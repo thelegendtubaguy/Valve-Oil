@@ -125,13 +125,13 @@ Input shaper calibration, from `SHAPER_CALIBRATE` in the console or the printer'
 - On the Plus 5 and Smart 5 the newer test shakes a little less hard, to stay within what the printer's motors can do. The console says `ACCEL_PER_HZ lowered from 150 to 147` on the Plus 5 or `ACCEL_PER_HZ lowered from 150 to 94` on the Smart 5.
 - On the Q2, `SHAPER_CALIBRATE` keeps QIDI's 20 to 150 Hz range and shakes at 130 mm/s² per Hz instead of QIDI's 150, with either test, so the newer test stays within the Q2's `max_accel` of 20000: at 150 it would need 22900 mm/s². A `FREQ_END=` or `ACCEL_PER_HZ=` you add applies instead, and a newer test it takes above `max_accel` stops before the toolhead moves, as on the other printers. `TEST_RESONANCES` lowers it to 147, as on the Plus 5.
 
-To run QIDI's test instead, for example to compare the two:
+To run QIDI's test instead, for example to compare the two, turn off **Sweeping resonance test** in **Settings → Printer** in Valve Oil UI, or use the console:
 
 ```gcode
 SAVE_VARIABLE VARIABLE=vo_resonance_sweep VALUE=0
 ```
 
-Set it back to `1` for the newer test. It applies from the next calibration, including the one on the printer's screen, without a restart.
+Turn it back on, or set it to `1`, for the newer test. It applies from the next calibration, including the one on the printer's screen, without a restart.
 
 For a single run, add these to `SHAPER_CALIBRATE` or `TEST_RESONANCES`:
 

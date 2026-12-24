@@ -454,6 +454,11 @@ class BoxLinkMonitor:
             logging.exception("vo_box_link_monitor: sample failed")
         return eventtime + self.sample_interval
 
+    def get_status(self, eventtime):
+        # Klipper lists only objects with a status, and Valve Oil UI
+        # shows the setting only when this module is listed.
+        return {}
+
 
 def load_config(config):
     return BoxLinkMonitor(config)

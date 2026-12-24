@@ -32,7 +32,7 @@ It runs on the firmware whose QIDI modules were checked against it, which is eve
 
 On an older Max 4 firmware, `01.01.06.03` to `01.01.06.05`, the install [updates the QIDI firmware](install.md#qidi-firmware-updates) first. If that update doesn't start, nothing is installed.
 
-If QIDI's modules in `~/klipper/klippy` aren't the ones Valve Oil's Klipper was checked with, for example because an older firmware left one behind, the installer says `QIDI's Klipper modules on this printer aren't the ones Valve Oil's Klipper was checked with.` and installs nothing. An update leaves the installed release as it is. It writes what differs to `vo_klipper_modules.json` in Fluidd's **Logs** and prints a link to a prefilled [support issue](https://github.com/thelegendtubaguy/valve-oil/issues/new?template=printer-support.yml). Open it and attach that file so a release can support your printer. The file goes away once an install finds modules it was checked with.
+If QIDI's modules in `~/klipper/klippy` aren't the ones Valve Oil's Klipper was checked with, for example because an older firmware left one behind, the installer says `QIDI's Klipper modules on this printer aren't the ones Valve Oil's Klipper was checked with.` and installs nothing. An update leaves the installed release as it is. It writes what differs to `vo_klipper_modules.json` in `~/printer_data/logs` and prints a link to a prefilled [support issue](https://github.com/thelegendtubaguy/valve-oil/issues/new?template=printer-support.yml). Open it and attach that file so a release can support your printer. The file goes away once an install finds modules it was checked with.
 
 ## Modules you added to Klipper
 
