@@ -430,6 +430,7 @@ class PrintStartTests(checks.FlowTestCase):
                 self.assertEqual(mesh_warnings(FlowPrinter(printer_id, box=BoxSetup())), [])
                 data = temp_path(f"own-mesh-{printer_id}-") / "printer_data"
                 shutil.copytree(installed_printer_data(printer_id), data, symlinks=True)
+                BoxSetup().write_config(data / "config")
                 printer_cfg = data / "config/printer.cfg"
                 text = printer_cfg.read_text(encoding="utf-8")
                 own = ("[gcode_macro BED_MESH_CALIBRATE]\nrename_existing: _BED_MESH_CALIBRATE\n"
