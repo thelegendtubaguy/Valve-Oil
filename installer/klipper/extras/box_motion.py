@@ -242,6 +242,45 @@ class MotionSettings:
         return status
 
 
+# ------------------------------------------------------------ QIDI's builds
+def prepare_qidi_code(config):
+    """Ready the Q2's and Q2C's builds of QIDI's Box modules for the box.cfg
+    every printer has, which Klipper loads after vo-macros/. The other
+    printers' builds need none of this and are left alone.
+
+    - box_extras requires buffer_pin, and registers the buffer switch with
+      Klipper's buttons. It gets box_autofeed's limit_pin, the same switch,
+      and its button isn't registered: a pin can be set up only once, and
+      box_autofeed reads it, as on the other printers.
+    - box_stepper has no get_stepper_enable_pin, without which box_autofeed
+      sets up no feed device for its Box (harness, 2026-12-23, the Q2
+      01.01.03.04's builds)."""
+    if not config.has_section("box_extras") \
+            or not config.has_section("box_autofeed"):
+        return
+    from . import box_extras, box_stepper
+    fileconfig = config.getsection("box_extras").fileconfig
+    if hasattr(box_extras.BoxExtras, "buffer_button_callback"):
+        # Someone may have added the pin by hand.
+        if not fileconfig.has_option("box_extras", "buffer_pin"):
+            fileconfig.set("box_extras", "buffer_pin",
+                           fileconfig.get("box_autofeed", "limit_pin"))
+        buttons = config.get_printer().load_object(config, "buttons")
+        register_buttons = buttons.register_buttons
+
+        def register(pins, callback):
+            if getattr(callback, "__name__", "") != "buffer_button_callback":
+                register_buttons(pins, callback)
+        buttons.register_buttons = register
+    stepper_class = box_stepper.BoxExtruderStepper
+    if not hasattr(stepper_class, "get_stepper_enable_pin"):
+        def get_stepper_enable_pin(stepper):
+            slot = int(stepper.stepper_name[len("slot"):])
+            return fileconfig.get("box_config box%d" % (slot // 4,),
+                                  "enable_pin_%d" % (slot % 4,))
+        stepper_class.get_stepper_enable_pin = get_stepper_enable_pin
+
+
 # ---------------------------------------------------------------- hardware
 class BoxHardware:
     """QIDI's Box objects as hardware: each slot's box_stepper, with its
@@ -1638,8 +1677,9 @@ class Takeover:
             if self._swap_button(original, buffer,
                                  (getattr(autofeed, "irq_btn", None),)):
                 found.append("box_autofeed")
-        # A Q2 box.cfg in QIDI's layout has box_extras read the switch
-        # instead, with buffer_pin (harness, 2026-12-21, the Q2's build).
+        # A Q2 box.cfg in QIDI's layout, until the Box monitor writes it
+        # again, has box_extras read the switch instead, with buffer_pin
+        # (harness, 2026-12-21, the Q2's build).
         extras = self.printer.lookup_object("box_extras", None)
         original = getattr(extras, "buffer_button_callback", None)
 
@@ -1709,6 +1749,7 @@ class BoxMotion:
         self.printer = config.get_printer()
         self.reactor = self.printer.get_reactor()
         self.gcode = self.printer.lookup_object("gcode")
+        prepare_qidi_code(config)
         self.settings = MotionSettings(*profile_lengths(config))
         motion_queuing = self.printer.load_object(config, "motion_queuing")
         self.motion = SlotMotion(self.printer, motion_queuing)

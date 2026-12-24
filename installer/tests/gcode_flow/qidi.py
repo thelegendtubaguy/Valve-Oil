@@ -21,18 +21,22 @@ them in the harness or tracing them on a printer. Each stand-in gates them on th
 installer/package.yaml pins it for the printer's firmware (Vendor.controller_0702, box485_0702),
 and labels them; builds without them, the Plus 5's and Smart 5's 01.01.02.01, keep the recorded behaviour.
 box_stepper.so's load and unload are unchanged. The Q2 01.01.03.04 multi_color_controller.so and box485_multicolor.so
-are the Max 4 01.01.07.02 builds; its box_extras.so and box_stepper.so are builds no stand-in has been recorded for,
-so they run on the recorded earlier behaviour, with the load's recovery (BoxStepper.extruder_load_single_func) added.
+are the Max 4 01.01.07.02 builds; its box_extras.so and box_stepper.so are builds of their own. What Klipper needs to
+start with them is modelled (BoxExtrasQ2, box_modules), and the rest runs on the recorded earlier behaviour, with the load's recovery (BoxStepper.extruder_load_single_func) added.
 That build of box_stepper.so has no sync_unbind_extruder (static, from its function names), which the stand-in still
 has.
 """
 from __future__ import annotations
 
 import configparser
+import importlib
 import json
+import sys
+import types
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from installer.runtime import box_config
 from installer.tests.gcode_flow import box_hardware, hardware
 from installer.tests.gcode_flow.hardware import HarnessGap
 from installer.tests.helpers import REPO_ROOT
@@ -136,16 +140,12 @@ class BoxSetup:
     # The firmware version each Box MCU reports.
     box_firmware: str = box_hardware.VALVE_OIL_FIRMWARE
 
-    def write_config(self, config_root: Path):
-        # The touchscreen app writes "# No Box Config" with no Box, and otherwise a [box_config box<i>] per Box,
-        # then [box_extras] and [box_autofeed], then [mcu mcu_box<n>] per Box (topology-and-control.md, Layout).
-        if not self.boxes:
-            text = "# No Box Config\n"
-        else:
-            text = "".join(f"[box_config box{i}]\n\n" for i in range(self.boxes))
-            text += "[box_extras]\n\n[box_autofeed]\n\n"
-            text += "".join(f"[mcu mcu_box{i + 1}]\n\n" for i in range(self.boxes))
-        (config_root / "box.cfg").write_text(text, encoding="utf-8")
+    def write_config(self, config_root: Path, *, qidi_q2: bool = False):
+        """The box.cfg Valve Oil's Box monitor writes on every printer, or the one QIDI's Q2 app writes."""
+        monitor = box_config.monitor()
+        serials = [f"/dev/serial/by-id/usb-Klipper_QIDI_BOX_V2_1.2.1_B0X{i + 1}-if00" for i in range(self.boxes)]
+        (config_root / "box.cfg").write_text(monitor.generate(
+            serials, monitor.Q2_EXTRAS_TEMPLATE if qidi_q2 else monitor.EXTRAS_TEMPLATE), encoding="utf-8")
 
     def hub_slot(self):
         if self.hub == "loaded":
@@ -179,6 +179,17 @@ def write_saved_variables(path: Path, box: BoxSetup, extra: dict):
         parser.set("Variables", name, repr(value))
     with open(path, "w", encoding="utf-8") as handle:
         parser.write(handle)
+
+
+def box_modules(q2: bool) -> dict:
+    """box_extras.so and box_stepper.so as Valve Oil's modules import them, with classes of this printer's own, since
+    Valve Oil adds to them. The Q2 01.01.03.04's box_stepper.so (a4605558...) has no get_stepper_enable_pin (harness,
+    2026-12-23); the other builds return the slot's enable_pin."""
+    extras = type("BoxExtras", (BoxExtrasQ2 if q2 else BoxExtras,), {})
+    methods = {} if q2 else {"get_stepper_enable_pin": lambda self: self.enable_pin}
+    stepper = type("BoxExtruderStepper", (BoxStepper,), methods)
+    return {"box_extras": types.SimpleNamespace(BoxExtras=extras),
+            "box_stepper": types.SimpleNamespace(BoxExtruderStepper=stepper)}
 
 
 def _slot_number(slot):
@@ -376,6 +387,14 @@ LOAD_CELL_CHECK = ("G1 E25 F300\nM400", "G1 E5 F300\nM400", "G1 E10 F600\nM400")
 DIFF_MV, DIFF_MV_STEP, DIFF_MV_FLOOR = .1, .01, .07
 
 
+class BoxExtrasQ2(BoxExtras):
+    """The Q2 01.01.03.04's build, which reads the buffer switch itself, through Klipper's buttons, with a required
+    buffer_pin (harness, 2026-12-23, box_extras.so 9246a7cd...; a Q2's klippy.log, issue #919)."""
+
+    def buffer_button_callback(self, eventtime, state):
+        raise HarnessGap("QIDI's buffer_button_callback has no stand-in")
+
+
 class BoxStepper:
     """box_stepper.so's BoxExtruderStepper for one slot: its motor and sensors, which Valve Oil uses, and
     QIDI's own load, unload, and slot_sync, which run after an uninstall."""
@@ -529,10 +548,12 @@ class BoxStepper:
         (40, 40, 18, 1, slot), 40 mm/s, 40 mm/s^2, 18 mm feeds (hub_load_v, hub_load_a, and hub_load_length, absent
         from stock saved variables), with no abort first, and save slot_sync as the slot. No slot motor is geared to
         the extruder: the Box feeds the slot whenever the buffer asks. With sync_to_extruder too, it aborts the
-        auto-feed first and gears the slot to the extruder. With False: unbind every slot and abort the auto-feed."""
+        auto-feed first and gears the slot to the extruder. With False: unbind every slot and abort the auto-feed. The Q2's build has no auto-feed: True
+        gears the slot to the extruder (harness, 2026-12-23, box_stepper.so a4605558... on the Q2's own box.cfg)."""
         vendor = self.vendor
-        autofeed = vendor.printer.lookup_object("box_autofeed")
-        if not value or sync_to_extruder:
+        autofeed = vendor.printer.lookup_object("box_autofeed", None)
+        sync_to_extruder = sync_to_extruder or autofeed is None
+        if autofeed is not None and (not value or sync_to_extruder):
             autofeed.auto_abort()
         for stepper in vendor.steppers.values():
             stepper.sync_unbind_extruder()
@@ -645,7 +666,9 @@ class BoxStepper:
             return False
         vendor.printer.set_filament_detected(True)
         vendor.save(self.slot, 2)
-        vendor.printer.lookup_object("box_autofeed").auto_abort()
+        autofeed = vendor.printer.lookup_object("box_autofeed", None)
+        if autofeed is not None:
+            autofeed.auto_abort()
         self.extruder_stepper.sync_to_extruder("extruder")
         vendor.save("slot_sync", self.slot)
         if vendor.load_failure == "QDE_004_024" and vendor.printer.printer_id in LOAD_CELL_SHAKES:
@@ -654,7 +677,10 @@ class BoxStepper:
         else:
             self.gcode.run_script_from_command("M106 S0\nM83\nG1 E25 F300\nG1 E5 F300\nG1 E10 F600\nM400")
         self.slot_sync(False)
-        vendor.printer.lookup_object("box_autofeed").auto_start(40, 40, 18, 1, self)
+        if autofeed is not None:
+            autofeed.auto_start(40, 40, 18, 1, self)
+        else:
+            self.extruder_stepper.sync_to_extruder("extruder")
         vendor.save("slot_sync", self.slot)
         return True
 
@@ -1208,6 +1234,11 @@ class Vendor:
         self.controller_smart5 = builds.get("extras/multi_color_controller.so") == CONTROLLER_SMART5
         self.box_extras_q2 = builds.get("extras/box_extras.so") == BOX_EXTRAS_Q2
         self.box485_0702 = builds.get("extras/box485_multicolor.so") == BOX485_0702
+        self.modules = box_modules(self.box_extras_q2)
+        package = importlib.import_module("extras")
+        for name, module in self.modules.items():
+            sys.modules["extras." + name] = module
+            setattr(package, name, module)
 
     @property
     def hub_slot(self):
@@ -1346,7 +1377,7 @@ class Vendor:
                     "klippy:ready", lambda: reactor.pause(reactor.monotonic() + printer.slow_ready))
             printer.register_event_handler("klippy:ready", controller.ready)
         elif module == "box_extras":
-            self.box_extras = BoxExtras(self)
+            self.box_extras = self.modules["box_extras"].BoxExtras(self)
             printer.add_object(section, self.box_extras)
             if "buttons" not in printer.objects:
                 printer.objects["buttons"] = hardware.Buttons(config)
@@ -1360,6 +1391,9 @@ class Vendor:
             if self.box_extras_q2:
                 for command in BOX_EXTRAS_COMMANDS_Q2:
                     gcode.register_command(command, _unmodelled(command))
+                printer.lookup_object("buttons").register_buttons(
+                    [config.getsection(section).get("buffer_pin").lstrip("^!")],
+                    self.box_extras.buffer_button_callback)
         elif module == "box_config":
             index = int(section.split()[-1][3:])
             mcu = self.hardware.add_box(index, self.setup.box_firmware)
@@ -1368,7 +1402,8 @@ class Vendor:
             buttons = printer.lookup_object("buttons")
             for number in range(index * 4, index * 4 + 4):
                 slot = "slot%d" % (number,)
-                self.steppers[slot] = BoxStepper(self, slot, mcu)
+                self.steppers[slot] = self.modules["box_stepper"].BoxExtruderStepper(self, slot, mcu)
+                self.steppers[slot].enable_pin = config.getsection(section).get("enable_pin_%d" % (number % 4,))
                 printer.add_object("box_stepper %s" % (slot,), self.steppers[slot])
                 printer.lookup_object("stepper_enable").add_slot(slot, lambda slot=slot: self.hardware.geared(slot))
                 # Each slot's inlet sensor is a button on its Box's MCU (static-recovered, 2026-12-12: box_stepper.so
@@ -1395,7 +1430,9 @@ class Vendor:
                     gcode.register_command(command, _unmodelled(command))
         elif module == "box_autofeed":
             # QIDI's box_autofeed with each Box's auto-feed as Box firmware 02.03.01.21 runs it (klipper_fakes).
-            self.autofeed = BoxAutoFeed(printer.get_reactor(), self.steppers)
+            # It makes a feed device only for a Box whose slots have get_stepper_enable_pin (harness, 2026-12-23).
+            self.autofeed = BoxAutoFeed(printer.get_reactor(), {
+                slot: stepper for slot, stepper in self.steppers.items() if hasattr(stepper, "get_stepper_enable_pin")})
             printer.add_object(section, self.autofeed)
             gcode.register_command("SET_LIMIT_A", _unmodelled("SET_LIMIT_A"))
             if "buttons" not in printer.objects:

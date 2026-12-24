@@ -367,6 +367,8 @@ class FlowPrinter:
             return self.objects[section]
         if default is not configfile.sentinel:
             return default
+        if section == "buttons":
+            return self.objects.setdefault(section, hardware.Buttons(config))
         raise self.config_error("harness: load_object(%r) has no stand-in" % (section,))
 
     def register_event_handler(self, event, callback):
