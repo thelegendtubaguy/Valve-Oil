@@ -474,6 +474,57 @@ class PackageTreeTests(unittest.TestCase):
                                   package_version="test", extra_modules=[(module, klipper_tree.VO_KLIPPY)],
                                   qidi_modules=pins)
 
+    def test_a_pinned_module_the_tree_has_in_python_makes_no_tree(self):
+        # Python loads a compiled module ahead of a .py of the same name, so QIDI's would run without a message.
+        root = temp_path("vo-klipper-own-module-")
+        manifest, tree_source = fake_klipper_tree(root, load_manifest(REPO_ROOT / "installer/package.yaml"), FIRMWARE,
+                                                  unit=False)
+        pins = dict(manifest.system_optimizations.klipper_tree.modules_for(FIRMWARE))
+        pin = next(iter(pins.values()))
+        module = root / "module.py"
+        module.write_text("# a module\n", encoding="utf-8")
+        with tree_source:
+            package = klipper_tree.TREE_SOURCE / "klippy/extras/display/__init__.py"
+            package.parent.mkdir()
+            package.write_text("# display\n", encoding="utf-8")
+
+            def plan(*pinned, printer="max4"):
+                return klipper_tree.plan(
+                    source=klipper_tree.TREE_SOURCE, printer=printer, firmware=FIRMWARE, package_version="test",
+                    extra_modules=[(module, "klippy/extras/vo_module.py")],
+                    qidi_modules={**pins, **dict.fromkeys(pinned, pin)})
+
+            for path in ("extras/heaters.so", "extras/heaters.cpython-39-aarch64-linux-gnu.so", "extras/display.so",
+                         "extras/vo_module.so"):
+                with self.subTest(path=path), self.assertRaises(klipper_tree.KlipperTreeError) as refused:
+                    plan(path)
+                self.assertIn(path, refused.exception.message)
+            # The Smart 5's own files count for the Smart 5 only.
+            with self.assertRaises(klipper_tree.KlipperTreeError):
+                plan("mcu.so", printer="smart5")
+            plan("mcu.so")
+            # Another folder's module of the same name is another module.
+            plan("heaters.so")
+
+    def test_every_firmwares_tree_has_valve_oils_closed_loop_and_not_qidis(self):
+        manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
+        lists = manifest.system_optimizations.klipper_tree.qidi_modules
+        self.assertEqual({manifest.printer_for_firmware(firmware).id for firmware, _ in lists},
+                         {printer.id for printer in manifest.printers})
+        for firmware, modules in lists:
+            with self.subTest(firmware=firmware):
+                tree = klipper_tree.plan(
+                    source=klipper_tree.TREE_SOURCE, printer=manifest.printer_for_firmware(firmware).id,
+                    firmware=firmware, package_version="test",
+                    extra_modules=[(REPO_ROOT / "installer" / module.source, module.destination)
+                                   for module in manifest.install.extra_modules],
+                    qidi_modules=dict(modules))
+                self.assertEqual([path for path in tree.expected() if path.startswith("klippy/extras/closed_loop.")],
+                                 ["klippy/extras/closed_loop.py"])
+                # The two QIDI modules it works with.
+                self.assertLess({"klippy/extras/cl_interface.so", "klippy/extras/upgrade_motor.so"},
+                                set(tree.expected()))
+
     def test_the_package_tree_has_moonrakers_config_and_docs_folders(self):
         # Moonraker warns `Supplied path (/home/qidi/vo-klipper/config) for (config_examples) is invalid` without them.
         for name in klipper_tree.MOONRAKER_DIRS:

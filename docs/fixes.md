@@ -131,7 +131,7 @@ The homing guard, on by default on the Max 4:
 - Watches the motors during each home. When something holds the toolhead, it stops the move, backs off 20 mm, and homes that axis again. When Y keeps stopping, the toolhead has usually caught the filament cutter at the front left, so it homes X first to move away, then Y.
 - Fails homing if X stops twice, or Y stops again after X homed. Check that nothing blocks the toolhead and that the belts are tight before homing again.
 - Fails homing with `Stopped homing X because the X and Y motor drivers stopped answering` when the drivers stop answering. Turn the printer off and on, then home again.
-- Fails X and Y homing with `A closed-loop motor firmware upgrade is running` while the drivers' firmware is being updated. Home again once it has finished.
+- Fails X and Y homing before the toolhead moves when a motor's driver `isn't answering`, `keeps its motor off`, or `is getting new firmware`. See [X or Y won't home because of a motor driver](troubleshooting.md#x-or-y-wont-home-because-of-a-motor-driver). This check stays when the guard is off.
 - Limits each X/Y homing move to the axis length plus 6 mm, instead of QIDI's 1.5 times the axis, so a missed home grinds for less time. This limit stays when the guard is off.
 
 To turn the guard off, run `SAVE_VARIABLE VARIABLE=vo_homing_guard VALUE=0`. When reporting a homing problem, include the `vo_homing_guard:` lines from `klippy.log`.

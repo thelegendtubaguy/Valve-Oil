@@ -29,6 +29,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 KLIPPER = "installer/klipper"
+# The module of Valve Oil's own Klipper tree that stands in for one of QIDI's.
+CLOSED_LOOP = "klipper/klippy/extras/closed_loop.py"
 MARK = "vo-actor:"
 
 REGISTRATIONS = frozenset({"register_timer", "register_callback", "register_async_callback",
@@ -228,7 +230,7 @@ def check_python(text: str, relative: str, siblings: dict[str, str] | None = Non
     lines = text.splitlines()
     siblings = siblings or {}
     module = Module(tree, [ast.parse(siblings[stem]) for stem in _sibling_names(tree) if stem in siblings])
-    name = "vo_" + Path(relative).stem if "/extras/" in relative else Path(relative).name
+    name = "vo_" + Path(relative).stem if relative.startswith(KLIPPER + "/extras/") else Path(relative).name
     failures = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
@@ -347,6 +349,7 @@ def check_cfg(files: dict[str, str]) -> list[str]:
 def scan(root: Path = REPO_ROOT) -> list[str]:
     klipper = root / KLIPPER
     python = sorted((klipper / "extras").glob("*.py")) + sorted((klipper / "printers").glob("*/*.py"))
+    python.append(root / CLOSED_LOOP)
     configs = sorted((klipper / "macros").glob("*.cfg")) + sorted((klipper / "printers").glob("*/*.cfg"))
     texts = {path: path.read_text(encoding="utf-8") for path in python}
     siblings = {path.stem: text for path, text in texts.items() if path.parent.name == "extras"}

@@ -13,7 +13,7 @@ use vo_common::pyjson;
 use super::body::{firmware_manifest, FIRMWARE_MANIFEST, ISSUE_URL_PREFIX};
 use super::jobs::{diagnostics_report, LOGS, STATE_DIR};
 use super::klipper::STATUS_FILE_KLIPPER;
-use super::live::quote;
+use super::live::{self, quote};
 use super::settings::install_source;
 use super::util::{host, log, plain_file, text, Object};
 use super::zip::ZipWriter;
@@ -203,6 +203,50 @@ fn klipper_line(klipper: &Value) -> String {
     line
 }
 
+/// The names of the faults a closed-loop driver stores, by the status's (klipper/klippy/extras/closed_loop.py), as
+/// Valve Oil UI's Diagnostics tab gives them in English.
+const DRIVER_FAULTS: [(&str, &str); 7] = [
+    ("overcurrent", "Overcurrent"),
+    ("phase_loss", "Phase loss"),
+    ("overvoltage", "Overvoltage"),
+    ("undervoltage", "Undervoltage"),
+    ("out_of_tolerance", "Position error"),
+    ("encoder_alarm", "Encoder fault"),
+    ("high_temp_alarm", "Overheating"),
+];
+
+/// A line for each closed-loop X and Y driver with the faults it has stored; none on a printer without these drivers.
+/// They're asked for as the bundle is made, so the status the page polls doesn't carry them.
+fn driver_fault_lines(status: &Value) -> Vec<String> {
+    if status["printer"]["id"] != "max4" {
+        return Vec::new();
+    }
+    let read = live::objects(&["closed_loop x=stored_faults", "closed_loop y=stored_faults"]).unwrap_or_default();
+    [("X", "closed_loop x"), ("Y", "closed_loop y")]
+        .iter()
+        .map(|(axis, name)| {
+            let faults = match read.get(*name).and_then(|driver| driver["stored_faults"].as_array()) {
+                None => "couldn't be read".to_string(),
+                Some(faults) if faults.is_empty() => "none".to_string(),
+                Some(faults) => faults
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(fault_name)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            };
+            format!("{axis} motor driver's stored faults: {faults}")
+        })
+        .collect()
+}
+
+fn fault_name(fault: &str) -> String {
+    match DRIVER_FAULTS.iter().find(|(id, _)| *id == fault) {
+        Some((_, name)) => name.to_string(),
+        None => format!("Unknown fault {}", fault.trim_start_matches("unknown_")),
+    }
+}
+
 fn kernel_release() -> String {
     // SAFETY: uname(2) fills the struct it is given; its release is a C string within it.
     unsafe {
@@ -339,8 +383,9 @@ pub fn bundle(status: &Value) -> io::Result<File> {
     let file = File::options().read(true).write(true).create_new(true).open(&path)?;
     fs::remove_file(&path)?;
     let mut archive = ZipWriter::new(file);
-    let details = printer_details(status, firmware_manifest().as_ref());
-    archive.add_bytes("printer-details.txt", (details + "\n").as_bytes())?;
+    let mut details = vec![printer_details(status, firmware_manifest().as_ref())];
+    details.extend(driver_fault_lines(status));
+    archive.add_bytes("printer-details.txt", (details.join("\n") + "\n").as_bytes())?;
     archive.add_bytes(
         "valve-oil-status.json",
         (pyjson::dumps_indented(status, 2, false) + "\n").as_bytes(),
@@ -750,6 +795,20 @@ mod tests {
         assert_eq!(
             klipper_line(&json!({"version": null, "problem": null})),
             "Klipper: QIDI's"
+        );
+    }
+
+    #[test]
+    fn driver_faults_have_valve_oil_uis_names() {
+        let ui: Value = serde_json::from_str(include_str!("../../../../ui/src/i18n/locales/en/system.json")).unwrap();
+        let names = ui["diagnostics"]["stored"]["fault"].as_object().unwrap();
+        assert_eq!(names.len(), DRIVER_FAULTS.len() + 1, "and unknown");
+        for (id, name) in names.iter().filter(|(id, _)| *id != "unknown") {
+            assert_eq!(fault_name(id), name.as_str().unwrap());
+        }
+        assert_eq!(
+            fault_name("unknown_11"),
+            names["unknown"].as_str().unwrap().replace("{{n}}", "11")
         );
     }
 

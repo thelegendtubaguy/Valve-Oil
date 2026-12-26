@@ -145,6 +145,8 @@ The **Updates** screen has everything the **Valve Oil** section of Fluidd's Sett
 
 **Download report** saves what it found, to attach to an issue. **Download support bundle** downloads the printer's logs with that report, and **Open an issue** opens a bug report for it, as on the Updates screen. What each finding means is in [Diagnostics](troubleshooting.md#diagnostics).
 
+On the Max 4, **Stored driver faults** lists the faults the X and Y motor drivers remember. See [Faults stored in the motor drivers](troubleshooting.md#faults-stored-in-the-motor-drivers).
+
 ## What the installer does
 
 The installer puts Valve Oil UI in `~/vo-valve-oil-ui` and serves it beside [this project's Fluidd](fluidd.md), through the same Moonraker connection, so there's nothing to set up. Updates replace it, and open tabs switch to the new version by themselves. If the installer doesn't recognize QIDI's web server configuration, `/valve-oil/` isn't served. See [Fluidd and the web server](under-the-hood.md#fluidd-and-the-web-server).

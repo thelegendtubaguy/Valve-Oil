@@ -50,7 +50,7 @@ from installer.runtime.cli import resolve_runtime_paths
 from installer.runtime.compatibility import load_supported_upgrade_sources
 from installer.runtime.errors import InstalledPackageValidationError, InstallerError
 from installer.runtime.manifest import load_manifest
-from installer.runtime.models import InstalledState, ManagedTreeState, SystemOptimizationCliOptions
+from installer.runtime.models import ImagePin, InstalledState, ManagedTreeState, SystemOptimizationCliOptions
 from installer.runtime.reporter import PlainReporter
 from installer.runtime.runner import run_install
 from installer.runtime.safety import FIRMWARE_UPDATE_RUN_ENV
@@ -85,6 +85,7 @@ from installer.tests.helpers import (
     fake_host_run,
     fake_klipper_tree,
     fake_system_root,
+    load_source,
     moonraker_urlopen,
     recognize_touchscreen_changes,
     snapshot_tree,
@@ -2644,6 +2645,116 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                            "klippy/extras/heaters.cpython-39-aarch64-linux-gnu.so"}
                 self.assertEqual({name: data for name, data in snapshot_tree(qidi).items() if name not in changed},
                                  {name: data for name, data in qidi_before.items() if name not in changed})
+
+    def test_a_module_of_valve_oils_own_takes_the_place_of_qidis_compiled_one(self):
+        """Releases up to 26.12.23.2 copied QIDI's closed_loop.so into Valve Oil's Klipper; later ones have their own
+        closed_loop.py. Python loads the .so ahead of the .py, so an update, one that fails, and an earlier release put
+        back must each leave exactly one of them. What becomes of closed_loop.so in QIDI's ~/klipper no longer matters,
+        and uninstall leaves it there."""
+        manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
+        firmware = "01.01.07.02"
+        printer_root = stock_printer_data(manifest, firmware, homing=b"# QIDI's homing.py\n")
+        root = fake_system_root()
+        later, tree_source = fake_klipper_tree(root, manifest, firmware)
+        env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
+        env[SYSTEM_ROOT_ENV] = str(root)
+        paths = resolve_runtime_paths(bundle_root=REPO_ROOT, environ=env)
+        host_run = fake_host_run(root)
+        tree = root / klipper_tree.TREE_ROOT.lstrip("/")
+        dropin = root / klipper_tree.DROPIN_FILE.lstrip("/")
+        qidi = root / klipper_tree.QIDI_KLIPPY.lstrip("/")
+        compiled = qidi / "extras/closed_loop.so"
+        qidis = b"QIDI's closed_loop\n"
+        compiled.write_bytes(qidis)
+        spec = later.system_optimizations
+        pins = {**spec.klipper_tree.modules_for(firmware),
+                "extras/closed_loop.so": ImagePin(size=len(qidis), sha256=hashlib.sha256(qidis).hexdigest())}
+        earlier = dataclasses.replace(later, system_optimizations=dataclasses.replace(
+            spec, klipper_tree=dataclasses.replace(spec.klipper_tree, qidi_modules=((firmware, tuple(sorted(pins.items()))),))))
+        launcher = load_source("vo_klipper_launch", klipper_tree.LAUNCHER_PAYLOAD)
+        launcher_paths = {"qidi_klippy": str(qidi), "tree_root": str(tree)}
+        report = paths.printer_data_root / "logs" / klipper_tree.MODULES_REPORT
+
+        def apply(package, ledger, run=host_run):
+            return apply_system_optimizations(
+                paths=paths, spec=package.system_optimizations, ledger=ledger, reporter=PlainReporter(io.StringIO()),
+                input_stream=None, environ=env, source="yes_install", manifest=package, run=run,
+                urlopen=moonraker_urlopen(),
+            )
+
+        def check(ledger, *names):
+            """The tree has only these closed_loop files, and neither the installer nor the launcher finds QIDI's
+            modules changed."""
+            self.assertEqual(ledger["outcomes"][klipper_tree.OPERATION]["status"], "applied")
+            self.assertEqual([path.name for path in (tree / "klippy/extras").glob("closed_loop*")], list(names))
+            marker = klipper_tree.read_marker(tree)
+            self.assertIsNone(launcher.problem(launcher_paths, marker, marker["soc"]))
+            self.assertFalse(report.exists())
+
+        with tree_source:
+            own = klipper_tree.TREE_SOURCE / "klippy/extras/closed_loop.py"
+            ledger = apply(earlier, {"policy": {"system_optimizations": "disabled", "ai_detection": "unset"}})
+            check(ledger, "closed_loop.so")
+
+            own.write_text("# Valve Oil's closed_loop\n", encoding="utf-8")
+            reloads = []
+
+            def failing_reload(command, **kwargs):
+                # The first reload fails, and the rollback's succeeds.
+                if list(command)[-2:] == ["systemctl", "daemon-reload"] and not reloads:
+                    reloads.append(True)
+                    return CompletedProcess(command, 1, stdout="", stderr="reload failed")
+                return host_run(command, **kwargs)
+
+            with self.subTest("an update that fails puts QIDI's back"):
+                dropin.unlink()
+                with self.assertRaises(SystemOptimizationApplyError) as failed:
+                    apply(later, ledger, run=failing_reload)
+                ledger = failed.exception.ledger
+                self.assertEqual([path.name for path in (tree / "klippy/extras").glob("closed_loop*")],
+                                 ["closed_loop.so"])
+
+            with self.subTest("an update"):
+                ledger = apply(later, ledger)
+                check(ledger, "closed_loop.py")
+                self.assertEqual((tree / "klippy/extras/closed_loop.py").read_bytes(), own.read_bytes())
+
+            for change, data in (("changed", b"QIDI's newer closed_loop\n"), ("missing", None)):
+                with self.subTest(f"QIDI's own copy {change}"):
+                    compiled.unlink()
+                    if data is not None:
+                        compiled.write_bytes(data)
+                    self.assertIsNone(system_optimizations.klipper_tree_refusal(
+                        paths, later, env, PlainReporter(io.StringIO())))
+                    installed = klipper_tree.read_marker(tree)
+                    ledger = apply(later, ledger)
+                    check(ledger, "closed_loop.py")
+                    self.assertEqual(klipper_tree.read_marker(tree), installed)
+            compiled.write_bytes(qidis)
+
+            with self.subTest("an earlier release put back, then updated again"):
+                package = own.read_bytes()
+                own.unlink()
+                ledger = apply(earlier, ledger)
+                check(ledger, "closed_loop.so")
+                self.assertEqual((tree / "klippy/extras/closed_loop.so").read_bytes(), qidis)
+                own.write_bytes(package)
+                ledger = apply(later, ledger)
+                check(ledger, "closed_loop.py")
+
+            with self.subTest("uninstall"):
+                state = InstalledState(
+                    schema_version=1, package_id=later.package.id, package_version=later.package.version,
+                    runtime_firmware=firmware, backup_label="test", installed_at="2026-12-24T00:00:00Z",
+                    managed_tree=ManagedTreeState(root="config/vo-macros", files=()), patch_ledger=(),
+                    system_ledger=ledger,
+                )
+                restore_system_optimizations(
+                    paths=paths, manifest=later, state=state, reporter=PlainReporter(io.StringIO()),
+                    input_stream=None, environ=env, include_optional=True, run=host_run, urlopen=moonraker_urlopen(),
+                )
+                self.assertFalse(tree.exists() or dropin.exists())
+                self.assertEqual(compiled.read_bytes(), qidis)
 
     def test_an_install_over_a_release_before_26_11_15_1_retires_its_update_check(self):
         # Issue #445: a printer that went from 26.11.12.2 or earlier straight to 26.11.22.3 or later kept the earlier

@@ -1,10 +1,8 @@
-// Settings → Printer: the Max 4's closed-loop X/Y drivers in its config, and the Valve Oil modules whose settings the
-// section shows, as Klipper objects. Their status here is empty apart from vo_bed_mesh_fade's height in use and
-// vo_bed_mesh_grid's printer.cfg mesh, the Max 4's; the settings themselves are saved variables, which the core's
-// SAVE_VARIABLE keeps.
+// Settings → Printer: the Valve Oil modules whose settings the section shows, as Klipper objects. Their status here is
+// empty apart from vo_bed_mesh_fade's height in use and vo_bed_mesh_grid's printer.cfg mesh, the Max 4's; the settings
+// themselves are saved variables, which the core's SAVE_VARIABLE keeps.
 
 export function install(fake) {
-  fake.settings({ 'closed_loop x': {}, 'closed_loop y': {} })
   fake.status((status) => {
     status.vo_bed_mesh_fade ??= { fade_end: 10 }
     status.vo_bed_mesh_grid ??= { mesh_min: [15, 15], mesh_max: [375, 375], probe_count: [9, 9], probe_count_limits: [4, 11], min_span: 20 }

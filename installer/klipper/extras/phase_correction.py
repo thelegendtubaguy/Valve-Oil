@@ -157,15 +157,9 @@ CL_QUERY_TRIES = 3
 CL_READ_PAIRS = 5
 # How far a pair's angle may be from a step's, in counts.
 CL_GRID_SLACK = 1.5
-# The drivers' check at Klipper's start is retried while they don't answer,
-# as QIDI's start-up reboots them.
+# The drivers' check at Klipper's start is retried while they don't answer.
 DRIVER_CHECK_SECONDS = 5.
 DRIVER_CHECKS = 12
-# QIDI's closed_loop writes each driver's settings once, 6 s after Klipper is
-# ready, or up to 3 s after a driver that was silent then answers. Until then a
-# driver can hold another run current. If no write is seen this long after the
-# driver's check, none is coming.
-CL_STARTUP_SECONDS = 10.
 CL_SET_RUN_CURRENT = 0x83
 
 WHY_TEXT = {
@@ -336,15 +330,11 @@ class ClosedLoopAngle:
         self.closed = closed
         self.addr = None
         # The driver's part of the fingerprint, or None while it isn't known.
-        # QIDI writes the run current at its start-up and for
-        # SET_OPERATING_CURRENT, so the settings are read after the first and
-        # again after any other.
+        # closed_loop writes the run current as it sets the driver up and for
+        # SET_OPERATING_CURRENT, so the settings are read again after each.
         self.checked = {}
         self.settings = None
         self.stale = True
-        # When QIDI's start-up write has come or isn't coming; None before
-        # the driver's check.
-        self.startup_ends = None
         self.replies = None
         self.busy = False
         printer.register_event_handler("cl:" + axis, self._reply)
@@ -370,7 +360,6 @@ class ClosedLoopAngle:
         reply = bytes(data)
         if self._valid(reply, CL_SET_RUN_CURRENT, None):
             self.stale = True
-            self.startup_ends = 0.
         if self.replies is not None:
             self.replies.append(reply)
 
@@ -427,19 +416,6 @@ class ClosedLoopAngle:
         """A read's reply data, between the function code and the sum."""
         return bytes(self._query(body, tries=tries)[3:-1])
 
-    def arm_encoder(self):
-        # QIDI's closed_loop compares every encoder reply with the one before
-        # and shuts Klipper down past 1000 counts unless coder_zero is set,
-        # which makes it take the next reply as a new start.
-        try:
-            self.closed.coder_zero = True
-            armed = self.closed.coder_zero is True
-        except Exception:
-            armed = False
-        if not armed:
-            raise DriverError("closed_loop %s's coder_zero can't be set, so"
-                              " its encoder isn't read" % (self.axis,))
-
     # ------------------------------------------------------------ checks
     def check(self):
         """Check the driver is one whose angle read is known. Raises
@@ -477,20 +453,20 @@ class ClosedLoopAngle:
                     CL_FILTER_HZ[CL_STEP_FILTER]))
         self.checked = {"firmware": _hex(version), "work_mode": mode[0],
                         "step_filter": step_filter[0]}
-        if self.startup_ends is None:
-            self.startup_ends = self.reactor.monotonic() + CL_STARTUP_SECONDS
 
-    def started(self):
-        """Whether QIDI's start-up write has come or isn't coming."""
-        return self.startup_ends is not None \
-            and self.reactor.monotonic() >= self.startup_ends
+    def is_set_up(self):
+        """Whether closed_loop has given the driver its settings. Until then,
+        as after a reboot, it can hold another run current."""
+        return self.closed.is_set_up()
 
     def read_settings(self):
-        """Read the driver's part of the fingerprint, once QIDI's start-up
-        write has come. Raises DriverError and forgets the settings when it
-        can't."""
-        while not self.started():
-            self.reactor.pause(self.reactor.monotonic() + .1)
+        """Read the driver's part of the fingerprint. Raises DriverError and
+        forgets the settings when it can't. It doesn't wait for a driver to be
+        set up, which takes a home that the G-code lock held here keeps out."""
+        if not self.is_set_up():
+            self.settings = None
+            raise DriverSilent("%s's closed-loop driver isn't set up yet. Home"
+                               " X and Y first" % (self.name(),))
         # A write acknowledged while this reads makes them stale again.
         self.stale = False
         try:
@@ -518,7 +494,6 @@ class ClosedLoopAngle:
 
     # ------------------------------------------------------------ the angle
     def _raw_read(self):
-        self.arm_encoder()
         mcu_pos = self.stepper.get_mcu_position()
         enc = self._query([0x31, 0x00], length=10)
         err = self._query([0x39], length=8)
@@ -1067,21 +1042,22 @@ class PhaseCorrection:
         """Bring calibrated closed-loop motors' settings and angles up to
         date. Call at a standstill with the G-code lock."""
         for motor in self.motors:
-            if motor.source.closed_loop and motor.source.started() \
+            if motor.source.closed_loop and motor.source.is_set_up() \
                     and motor.name in self.profile_tables:
                 self._refresh_settings(motor)
             if self._needs_read(motor):
                 self._read(motor, home=False)
 
     def _refresh_settings(self, motor):
-        """Read a closed-loop driver's settings when they aren't known, QIDI
-        has written its run current since, or they differ from the
-        profile's. Call with the G-code lock, and in a print only at a
+        """Read a closed-loop driver's settings when they aren't known, its
+        run current was written since, it isn't set up, or they differ from
+        the profile's. Call with the G-code lock, and in a print only at a
         standstill. Without them the motor isn't corrected; they are tried
         again where its angle is. Returns the problem or None."""
         source = motor.source
         if not source.closed_loop or not (
-                source.settings is None or source.stale or motor.setup_diffs):
+                source.settings is None or source.stale or motor.setup_diffs
+                or not source.is_set_up()):
             return None
         problem = motor.angle_error = None
         try:
@@ -1476,7 +1452,7 @@ class PhaseCorrection:
             return eventtime + IDLE_READ_SECONDS
         enable = self.printer.lookup_object('stepper_enable', None)
         read = False
-        if any(m.source.closed_loop and m.source.stale and m.source.started()
+        if any(m.source.closed_loop and m.source.stale and m.source.is_set_up()
                and m.name in self.profile_tables for m in self.motors):
             with self.gcode.get_mutex():
                 if self.session is None \
@@ -1485,8 +1461,8 @@ class PhaseCorrection:
             read = True
         for motor in self.motors:
             # A closed-loop angle can't change at idle, and each read is
-            # several frames on the drivers' bus. Only settings QIDI wrote
-            # since are read, above.
+            # several frames on the drivers' bus. Only settings written since
+            # are read, above.
             if motor.lost or not self.enabled or motor.source.closed_loop \
                     or motor.name not in self.profile_tables:
                 continue

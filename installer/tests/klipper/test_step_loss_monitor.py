@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import logging
-import sys
 import types
 import unittest
-from unittest import mock
 
+from installer.tests.klipper import closed_loop_drivers
 from installer.tests.klipper_fakes import CommandError, Reactor, load_extra
 
 
@@ -589,89 +588,31 @@ class StepLossMonitorTest(unittest.TestCase):
         self.assertNotEqual(printer.cl.sent, [])
 
 
-def closed_loop_module():
-    """QIDI's compiled closed_loop module as Klipper imports it: its handler
-    for each driver reply calls `logging.info("$0x%02x" % function)` through
-    the module's `logging` global (closed_loop.so in QIDI's Max 4 firmware
-    01.01.06.05 and 01.01.07.01, run on arm64 Python 3.9)."""
-    module = types.ModuleType("extras.closed_loop")
-    module.logging = logging
-
-    def handle_rx_data(data):
-        module.logging.info("$0x%02x" % (bytes(data)[2],))
-
-    module.handle_rx_data = handle_rx_data
-    return module
-
-
-def driver_reply(addr, func, data=b""):
-    frame = [0xfb, addr, func] + list(data)
-    return bytes(frame + [sum(frame) & 0xff])
-
-
 class ClosedLoopLogTest(unittest.TestCase):
-    """QIDI's line for each position-error reply stays out of klippy.log."""
+    """The replies the monitor reads several times a second stay out of klippy.log."""
 
-    def printer(self, module, **kwargs):
-        with mock.patch.dict(sys.modules, {"extras.closed_loop": module}):
-            printer = Printer(**kwargs)
-        for name in ("x", "y"):
-            printer.register_event_handler("cl:" + name, module.handle_rx_data)
-        return printer
-
-    def test_position_error_replies_are_not_logged_and_still_reach_the_monitor(self) -> None:
-        module = closed_loop_module()
+    def test_position_error_and_temperature_replies_are_not_logged_and_still_reach_the_monitor(self) -> None:
+        printer = closed_loop_drivers.Printer()
+        printer.drivers["x"].error, printer.drivers["y"].error = 14 * 1024, -40
+        printer.objects.update((name, obj) for name, obj in Printer().objects.items()
+                               if name not in ("gcode", "cl_interface", "vo_step_loss_monitor"))
+        replies = {}
+        for axis in "xy":
+            printer.register_event_handler("cl:" + axis, lambda data: replies.setdefault(data[2], []).append(data))
         with self.assertLogs(level="INFO") as logs:
-            printer = self.printer(module)
-            printer.reads({"x": 0, "y": 0}, 4)
-            printer.reads({"x": 14 * 1024, "y": 0}, 4)
-        messages = [record.getMessage() for record in logs.records]
-        self.assertNotIn("$0x39", messages)
-        self.assertEqual(printer.monitor.baseline, {"x": 14 * 1024, "y": 0})
-        self.assertEqual(printer.gcode.scripts, ["PAUSE"])
-        self.assertIn("vo_step_loss_monitor: QIDI's closed_loop position error reply lines ($0x39) are left out of"
-                      " klippy.log", messages)
-
-    def test_other_closed_loop_lines_are_still_logged(self) -> None:
-        module = closed_loop_module()
-        printer = self.printer(module)
-        replies = [driver_reply(1, 0x37, b"\x00"), driver_reply(3, 0x40, bytes(16)), driver_reply(1, 0x31, bytes(6)),
-                   driver_reply(1, 0x55, b"\x01"), driver_reply(3, 0x56, b"\x01"), driver_reply(3, 0x3b, b"\x0b\x90")]
-        with self.assertLogs(level="DEBUG") as logs:
-            for frame in replies:
-                printer.send_event("cl:x", frame)
-            module.logging.info("stepper %s version %s", "x", "03.01.10.15")
-            module.logging.warning("No response from stepper")
-            module.logging.error("upgrade failed: no status response in 10s")
-        self.assertEqual([record.getMessage() for record in logs.records],
-                         ["$0x37", "$0x40", "$0x31", "$0x55", "$0x56", "$0x3b", "stepper x version 03.01.10.15",
-                          "No response from stepper", "upgrade failed: no status response in 10s"])
-
-    def test_a_klipper_restart_leaves_one_quiet_logging(self) -> None:
-        module = closed_loop_module()
-        self.printer(module)
-        quiet = module.logging
-        self.printer(module)
-        self.assertIs(module.logging, quiet)
-        self.assertIs(quiet.module, logging)
-
-    def test_printers_without_closed_loop_drivers_are_left_alone(self) -> None:
-        with mock.patch.dict(sys.modules):
-            sys.modules.pop("extras.closed_loop", None)
-            printer = Printer(closed_loop=False)
-        self.assertEqual(printer.reactor.timers, [])
-        # A closed_loop module without QIDI's cl_interface drivers keeps its logging.
-        module = closed_loop_module()
-        self.printer(module, closed_loop=False)
-        self.assertIs(module.logging, logging)
-
-    def test_a_closed_loop_module_with_its_own_logging_is_left_alone(self) -> None:
-        module = closed_loop_module()
-        own = types.SimpleNamespace(info=lambda *args: None)
-        module.logging = own
-        self.printer(module)
-        self.assertIs(module.logging, own)
-
+            printer.load_drivers()
+            monitor = printer.load(step_loss_monitor, "vo_step_loss_monitor")
+            printer.start()
+            printer.gcode("SET_STEPPER_ENABLE STEPPER=stepper_x\nSET_STEPPER_ENABLE STEPPER=stepper_y")
+            printer.gcode("SET_HOMING_STATE STEPPER=x VALUE=2\nSET_HOMING_MODE STEPPER=y VALUE=2")
+            printer.run(30.)
+        self.assertEqual(monitor.baseline, {"x": 14 * 1024, "y": -40})
+        lines = [record.getMessage() for record in logs.records if record.getMessage().startswith("$0x")]
+        self.assertGreater(len(replies[0x39]), 20)
+        self.assertGreater(len(replies[0x3b]), 2)
+        self.assertEqual(sorted(lines), sorted("$0x%02x" % func for func, seen in replies.items()
+                                               if func not in (0x39, 0x3b) for _ in seen))
+        self.assertLessEqual({"$0x37", "$0x40", "$0x55", "$0x56"}, set(lines))
 
 
 class Health:

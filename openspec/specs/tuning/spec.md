@@ -152,10 +152,10 @@ At startup and whenever the printer stands still, a motor SHALL be corrected onl
 - **THEN** the correction doesn't switch off, and no setup change is reported
 - **AND** a setup still changed once the printer is idle switches the correction off as above
 
-#### Scenario: QIDI writes a closed-loop driver's current
-- **WHEN** QIDI's software writes a closed-loop driver's run current, a few seconds after Klipper starts or for `SET_OPERATING_CURRENT`
+#### Scenario: A closed-loop driver's current is written
+- **WHEN** a closed-loop driver's run current is written, as the driver is set up or for `SET_OPERATING_CURRENT`
 - **THEN** the run current compared with the profile, and saved by a calibration, is the one the driver has after the write
-- **AND** no setup change is reported before the start-up write has landed or is overdue, and a running print isn't held up to read the driver
+- **AND** no setup change is reported before the driver is set up, and a running print isn't held up to read the driver
 
 #### Scenario: Closed-loop driver doesn't answer with its settings
 - **WHEN** a closed-loop driver doesn't answer when its settings are read
@@ -178,7 +178,7 @@ At startup and whenever the printer stands still, a motor SHALL be corrected onl
 #### Scenario: Closed-loop angle reads don't agree
 - **WHEN** a closed-loop driver's repeated angle reads at a standstill don't agree, or fall between the angles its step input can take
 - **THEN** that motor isn't corrected until a later read succeeds, and the status says its angle couldn't be read
-- **AND** no read is sent in a way that QIDI's closed-loop module treats as an encoder jump
+- **AND** reading an angle never shuts Klipper down
 
 ### Requirement: Homing, probing and slow moves are never corrected
 The correction SHALL shift no step of a homing or probing move, SHALL be zero at standstill, and SHALL fade in only above a low motor speed. With the correction off, or for a motor without a usable table, step output SHALL be identical to Valve Oil's Klipper without phase correction.
