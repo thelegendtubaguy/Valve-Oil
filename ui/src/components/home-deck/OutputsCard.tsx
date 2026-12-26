@@ -9,6 +9,7 @@ import { prettyName } from '../../lib/format'
 import { FAN_TYPES, FanRow, LED_TYPES, LedRow, LedSwatches, PinRow, isPwmPin, QIDI_FAN_ORDER, fanLabel, fanSpeedGcode, ledChannels, ledColor, nameOf, percentOrOff, setLedGcode, typeOf, useOutputs, usePins } from '../control/Outputs'
 import { TemperatureFanRow } from '../control/Thermals'
 import { useHasCommand, useKlippyReady, usePrinter } from '../../state/printer'
+import { useSwitchPin } from '../../state/switch-pin'
 import { useJobActive } from '../../state/job'
 import { useOnScreen } from '../visibility'
 import { useStored } from '../../lib/browser'
@@ -175,10 +176,8 @@ function Pill({ on, icon, label, onClick }: { on: boolean; icon: ReactNode; labe
 }
 
 function SwitchPill({ obj }: { obj: string }) {
-  const value = usePrinter((s) => (s.status[obj]?.value as number | undefined) ?? 0)
-  const scale = usePrinter((s) => (s.settings[obj.toLowerCase()]?.scale as number | undefined) ?? 1)
-  const name = nameOf(obj)
-  return <Pill on={value > 0} icon={PIN_ICONS[name] ?? <ToggleRight size={13} />} label={pinLabel(obj)} onClick={() => send(`SET_PIN PIN=${name} VALUE=${value > 0 ? 0 : scale}`)} />
+  const { on, toggle } = useSwitchPin(obj)
+  return <Pill on={on} icon={PIN_ICONS[nameOf(obj)] ?? <ToggleRight size={13} />} label={pinLabel(obj)} onClick={toggle} />
 }
 
 function LedPowerPill({ obj }: { obj: string }) {

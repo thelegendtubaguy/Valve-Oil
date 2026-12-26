@@ -26,6 +26,8 @@ Set the VO screen's brightness, from 50% to 100%, **Sleep when idle**, **Sleep d
 
 After the time chosen in **Sleep when idle** without a touch (10 minutes unless you change it), the VO screen shows its screensaver. It only sleeps between prints unless **Sleep during prints** is on, and a paused print wakes it either way. A touch wakes it and does nothing else, so the touch that wakes it can't press a button. **Never** keeps it awake.
 
+The lamp button at the top of Home turns the case light on and off.
+
 When **Turn off case light on sleep** is on (the default), sleeping turns the case light off and waking turns it back on. During a print with timelapse enabled, the case light stays on so the frames aren't dark.
 
 On the Max 4, Plus 5, and Smart 5, **Turn off RGB light on sleep** (off by default) does the same for the RGB light, during prints too. Waking brings back the effect it had. A light breathing for a [finished print](print-start.md#finished-print-light) stops, and waking brings back the printer's status light.

@@ -163,6 +163,13 @@ In Home's expanded Fans and lights card, the Fans tab SHALL show the shutdown ac
 - **AND** switching tabs does not change the title row's height
 - **AND** the existing tab selection and folding behavior is preserved
 
+### Requirement: Case light in the top bar
+When the printer has `output_pin caselight`, VO UI's top bar SHALL show a button on every page that shows whether the case light is on and switches it with `SET_PIN`, as Home's Fans and lights card does. It SHALL be disabled while Klipper isn't ready. On a phone the top bar SHALL leave out the theme button, which Settings also offers, so the case light doesn't add a row.
+
+#### Scenario: Switching the light from any page
+- **WHEN** the operator presses the button on Files with the case light off
+- **THEN** VO UI turns the light on at its configured scale, and the button and Home's Case light switch both show it on
+
 ### Requirement: Home's print card shows the print start's stages
 While a print start runs, Home's print card SHALL list the start's stages as the printer reports them, in order, with those done ticked, the current one marked, and the ones to come plain, in place of the print's progress, and SHALL say the print is starting. Heating stages SHALL show their targets, loading filament the Box slot, and the bed mesh the saved mesh or that it is adaptive. The card SHALL keep its print actions during the start and SHALL show the progress again once the start ends.
 

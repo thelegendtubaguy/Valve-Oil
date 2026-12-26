@@ -2,8 +2,9 @@
 //! on the left, and the top bar with the printer's name, a status line, the clock, and Stop, with a progress line
 //! along its bottom edge during a print.
 
-use super::{Action, Look, Tab, View};
+use super::{control, Action, Look, Tab, View};
 use crate::data::format;
+use crate::data::lights;
 use crate::data::state::State;
 use crate::gfx::geom::Rect;
 use crate::gfx::icons::Icon;
@@ -16,6 +17,8 @@ use crate::ui::widgets::{self, lh, BOLD, SEMIBOLD};
 pub const RAIL: f32 = 84.0;
 /// The top bar's height, its bottom border included.
 pub const BAR: f32 = 56.0;
+/// The width of Home's case light switch in the top bar.
+const LIGHT_W: f32 = 44.0;
 /// The area screens lay out in: the frame's `main` with its 12 px padding.
 pub const CONTENT: Rect = Rect::new(RAIL + 12.0, BAR + 12.0, 800.0 - RAIL - 24.0, 480.0 - BAR - 24.0);
 
@@ -105,7 +108,17 @@ pub fn frame(ui: &mut Ui<Action>, s: &State, look: &Look, view: &View, bar: &Bar
     // The Box tab's Use QIDI Box sits left of the clock over the slots, and the title keeps clear of it.
     let use_box = (view.tab == Tab::Box && bar.back.is_none()).then(|| super::qbox::use_box_switch(s)).flatten();
     let reserved = use_box.map_or(0.0, |_| super::qbox::switch_width(ui) + 24.0);
+    // Home's case light switch sits left of the clock, over a print too. Other tabs have their own controls there.
+    let light = view.tab == Tab::Home && bar.back.is_none() && lights::has_caselight(&s.printer);
+    let reserved = if light { LIGHT_W + 12.0 } else { reserved };
     let title_w = clock_x - 12.0 - reserved - title_x;
+    if light {
+        let kind = if lights::caselight_on(&s.printer) { widgets::ButtonKind::On } else { widgets::ButtonKind::Plain };
+        let r = Rect::new(clock_x - 12.0 - LIGHT_W, mid - 19.0, LIGHT_W, 38.0);
+        let label = widgets::Label::new("", 18.0).icon(Icon::LampCeiling, 20.0);
+        let action = Action::Control(control::Act::CaselightToggle);
+        widgets::button(ui, r, kind, label, action, s.printer.ready());
+    }
     if let Some((on, enabled)) = use_box {
         super::qbox::draw_switch(ui, clock_x - 24.0, mid, on, enabled);
     }
