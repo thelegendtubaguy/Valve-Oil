@@ -97,6 +97,7 @@ export const VO_SETTINGS: VoSetting[] = [
   { name: 'vo_board_fan_speed', group: 'fans', kind: 'number', default: 60, min: 60, max: 100, step: 5, digits: 0, unit: '%', bare: true, when: has('vo_max4_fans'), doc: 'tools.md#max-4-fans' },
 
   { name: 'vo_box_humidity_warning', group: 'box', kind: 'switch', default: true, when: (c) => c.box && c.objects.includes('vo_box_humidity'), doc: 'qidi-box.md#box-humidity' },
+  { name: 'vo_box_humidity_all_types', group: 'box', kind: 'switch', default: false, bare: true, needs: 'vo_box_humidity_warning', when: (c) => c.box && c.objects.includes('vo_box_humidity'), doc: 'qidi-box.md#box-humidity' },
   { name: 'vo_box_humidity_threshold', group: 'box', kind: 'number', default: 40, min: 10, max: 90, step: 5, digits: 0, unit: '%', needs: 'vo_box_humidity_warning', when: (c) => c.box && c.objects.includes('vo_box_humidity'), doc: 'qidi-box.md#box-humidity' },
   { name: 'vo_box_runout', group: 'box', kind: 'choice', default: 'pause', options: [...BOX_RUNOUT_MODES], bare: true, inUse: ['vo_box_runout_continue', 'mode'], when: (c) => c.box && c.objects.includes('vo_box_runout_continue'), doc: 'qidi-box.md#when-a-spool-runs-out' },
   { name: 'vo_box_fan_threshold', group: 'box', kind: 'number', default: 35, min: 35, max: 45, step: 1, digits: 0, unit: '°C', when: usbBox, doc: 'qidi-box.md#box-fans-on-a-warm-printer' },

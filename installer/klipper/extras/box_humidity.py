@@ -6,12 +6,11 @@
 # nothing acted on it.
 #
 # When a print takes a Box slot, at print start's Box load and at each tool
-# change, vo_box_motion says which (slot_taken). If the slot's filament type
-# takes up moisture (SENSITIVE_TYPES, by the type the filament library gives
-# the slot's saved filament, or by QIDI's own data while the library can't be
-# read) and its Box's humidity is at or above the warning level, the console
-# says so and a printer warning names the Box, the slot, the filament, and the
-# humidity. Klipper never sees the file's filament list (Moonraker reads that
+# change, vo_box_motion says which (slot_taken). By default only
+# moisture-sensitive types warn. The operator can include every known
+# type. At or above the warning level, the console and a printer warning
+# name the Box, slot, filament, and humidity.
+# Klipper never sees the file's filament list (Moonraker reads that
 # from the file), so slots are checked as the print takes them. Outside a
 # print nothing is checked. The check only reads, and nothing waits, pauses,
 # or stops for it. A warning stays until the next print starts, its Box's
@@ -19,6 +18,8 @@
 #
 # Saved variables:
 #   vo_box_humidity_warning    1 (default) checks at print start, 0 doesn't
+#   vo_box_humidity_all_types  1 checks all known types, 0 (default) only
+#                              moisture-sensitive types
 #   vo_box_humidity_threshold  warning level in % RH, from 10 to 90
 #                              (default 40, QIDI's own "normal" limit)
 #
@@ -33,6 +34,7 @@ import os
 import re
 
 WARNING_VARIABLE = "vo_box_humidity_warning"
+ALL_TYPES_VARIABLE = "vo_box_humidity_all_types"
 THRESHOLD_VARIABLE = "vo_box_humidity_threshold"
 DEFAULT_THRESHOLD = 40.
 MIN_THRESHOLD = 10.
@@ -105,7 +107,7 @@ class BoxHumidity:
         self.checked = set()
         self.alerts = {}
         self.humid_since = {}
-        self.status = {"warning_enabled": True,
+        self.status = {"warning_enabled": True, "all_types": False,
                        "threshold": DEFAULT_THRESHOLD,
                        "boxes": [], "alerts": []}
         self.gcode.register_command(
@@ -126,6 +128,9 @@ class BoxHumidity:
         value = self._variables().get(WARNING_VARIABLE, 1)
         number = _number(value)
         return bool(value) if number is None else number != 0.
+
+    def all_types(self):
+        return _number(self._variables().get(ALL_TYPES_VARIABLE)) == 1.
 
     def threshold(self):
         value = _number(self._variables().get(THRESHOLD_VARIABLE))
@@ -254,13 +259,13 @@ class BoxHumidity:
             return
         self.alerts[slot] = alert
         message = ("Box %d is at %.0f %% humidity with %s (%s) in %s, at or "
-                   "above the %.0f %% warning level. %s takes up moisture, "
-                   "which can cause stringing, bubbles, and weak parts. The "
-                   "print goes on; dry the filament before printing it "
-                   "again." % (alert["box"], alert["humidity"],
-                               alert["filament"], alert["type"],
-                               alert["slot"], self.threshold(),
-                               alert["type"]))
+                   "above the %.0f %% warning level."
+                   % (alert["box"], alert["humidity"], alert["filament"],
+                      alert["type"], alert["slot"], self.threshold()))
+        if moisture_sensitive(alert["type"]):
+            message += (" %s takes up moisture, which can cause stringing, "
+                        "bubbles, and weak parts. The print goes on; dry the "
+                        "filament before printing it again." % alert["type"])
         logging.info("vo_box_humidity: %s", message)
         self.gcode.respond_info(message)
         self._publish(eventtime)
@@ -272,7 +277,8 @@ class BoxHumidity:
                 or reading[0] < self.threshold():
             return None
         filament = self._filament(slot, eventtime)
-        if filament is None or not moisture_sensitive(filament["type"]):
+        if filament is None or not (
+                self.all_types() or moisture_sensitive(filament["type"])):
             return None
         return {"box": box, "slot": slot_label(slot),
                 "filament": filament["name"], "type": filament["type"],
@@ -280,7 +286,7 @@ class BoxHumidity:
 
     def printer_warnings(self):
         """A printer warning for each Box with a slot the last print took
-        while that Box was too humid for its filament."""
+        while that Box was at or above the warning level."""
         warnings = []
         for box in sorted(set(alert["box"] for alert in self.alerts.values())):
             alerts = [alert for slot, alert in sorted(self.alerts.items())
@@ -289,22 +295,25 @@ class BoxHumidity:
             for alert in alerts:
                 if alert["type"] not in types:
                     types.append(alert["type"])
+            title = "Box %d reached the humidity warning level." % box
+            message = ("Box %d was at %d %% humidity, at or above the "
+                       "%.0f %% warning level, when the print took %s."
+                       % (box, max(alert["humidity"] for alert in alerts),
+                          self.threshold(),
+                          _join(["%s (%s)" % (alert["slot"], alert["filament"])
+                                 for alert in alerts])))
+            if all(moisture_sensitive(kind) for kind in types):
+                title = "Box %d is too humid for its filament." % box
+                message += (" %s %s up moisture, which can cause stringing, "
+                            "bubbles, and weak parts. Dry the filament before "
+                            "printing it again."
+                            % (_join(types),
+                               "takes" if len(types) == 1 else "take"))
             warnings.append({
                 "id": "box_humidity_box%d" % box,
                 "level": "warning",
-                "title": "Box %d is too humid for its filament." % box,
-                "message": "Box %d was at %d %% humidity, at or above the "
-                           "%.0f %% warning level, when the print took %s. "
-                           "%s %s up moisture, which can cause "
-                           "stringing, bubbles, and weak parts. Dry the "
-                           "filament before printing it again."
-                           % (box, max(alert["humidity"] for alert in alerts),
-                              self.threshold(),
-                              _join(["%s (%s)" % (alert["slot"],
-                                                  alert["filament"])
-                                     for alert in alerts]),
-                              _join(types),
-                              "takes" if len(types) == 1 else "take"),
+                "title": title,
+                "message": message,
             })
         return warnings
 
@@ -360,6 +369,7 @@ class BoxHumidity:
             })
         self.status = {
             "warning_enabled": self.warning_enabled(),
+            "all_types": self.all_types(),
             "threshold": self.threshold(),
             "boxes": boxes,
             "alerts": [dict(alert) for slot, alert in
@@ -389,6 +399,9 @@ class BoxHumidity:
         lines.append("Humidity check at print start: %s (%s)."
                      % ("on" if status["warning_enabled"] else "off",
                         WARNING_VARIABLE))
+        lines.append("Warn for all filament types: %s (%s)."
+                     % ("on" if status["all_types"] else "off",
+                        ALL_TYPES_VARIABLE))
         for alert in status["alerts"]:
             lines.append("Warning: %s, %s (%s), at %d %%."
                          % (alert["slot"], alert["filament"], alert["type"],

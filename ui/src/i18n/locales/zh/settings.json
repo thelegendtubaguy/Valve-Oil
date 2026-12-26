@@ -708,6 +708,7 @@
     "vo_box_runout_pause": "暂停",
     "vo_box_runout_type": "同类型",
     "vo_box_runout_type_color": "同类型且同颜色",
+    "vo_box_humidity_all_types": "对所有耗材类型发出警告",
     "vo_box_humidity_threshold": "警告阈值",
     "vo_box_humidity_threshold_sub": "开始发出警告的 Box 湿度。",
     "vo_box_fan_threshold": "循环风扇启动温度",

@@ -708,6 +708,7 @@
     "vo_box_runout_pause": "一時停止",
     "vo_box_runout_type": "同じ種類",
     "vo_box_runout_type_color": "同じ種類と色",
+    "vo_box_humidity_all_types": "すべてのフィラメントタイプで警告する",
     "vo_box_humidity_threshold": "警告する湿度",
     "vo_box_humidity_threshold_sub": "警告を出し始める Box の湿度です。",
     "vo_box_fan_threshold": "循環ファンの開始温度",

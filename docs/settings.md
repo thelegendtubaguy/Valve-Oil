@@ -31,7 +31,8 @@ Set with `SAVE_VARIABLE VARIABLE=<name> VALUE=<value>`. They survive restarts an
 | [`vo_hotend_fan_pin`](tools.md#max-4-fans) | `"thr:pa15"` | The toolhead board pin the hotend fan is on: `thr:pa15`, QIDI's, or `thr:pb10`. Unset, the pin in `printer.cfg` is used, and saved here when it's `THR:PB10`. Quote it: `VALUE='"thr:pb10"'`. Takes effect when Klipper next restarts. Max 4 only. |
 | [`vo_board_fan_speed`](tools.md#max-4-fans) | `60` | The mainboard fan's speed in %, from `60`, QIDI's, to `100`. Unset, the speed in `printer.cfg` is used. Max 4 only. |
 | [`vo_resonance_sweep`](tools.md#input-shaper-calibration) | `1` | `0` runs QIDI's resonance test for input shaper calibration instead of the newer sweeping one. |
-| [`vo_box_humidity_warning`](qidi-box.md#box-humidity) | `1` | `0` stops the console line and printer warning when a print takes a QIDI Box slot whose filament takes up moisture while that Box is humid. |
+| [`vo_box_humidity_warning`](qidi-box.md#box-humidity) | `1` | `0` stops the console line and printer warning when a print takes a QIDI Box slot in a humid Box. |
+| [`vo_box_humidity_all_types`](qidi-box.md#box-humidity) | `0` | `1` includes all known filament types in the humidity warning. By default only moisture-sensitive types warn. |
 | [`vo_box_humidity_threshold`](qidi-box.md#box-humidity) | `40` | QIDI Box humidity in %, from `10` to `90`, at or above which that warning comes. |
 | [`vo_box_runout`](qidi-box.md#when-a-spool-runs-out) | `"pause"` | What a print does when a QIDI Box slot with no backups runs out: `pause`, `type` to carry on from a loaded slot of the same filament type, or `type_color` from one of the same type and color. Quote it: `VALUE='"type"'`. |
 | [`vo_box_fan_threshold`](qidi-box.md#box-fans-on-a-warm-printer) | `35` | Box air temperature in °C, from `35` to `45`, above which USB QIDI Box circulation fans run. |

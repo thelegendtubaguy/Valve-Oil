@@ -711,6 +711,7 @@
     "vo_box_runout_pause": "Пауза",
     "vo_box_runout_type": "Тот же тип",
     "vo_box_runout_type_color": "Тот же тип и цвет",
+    "vo_box_humidity_all_types": "Предупреждать для всех типов филамента",
     "vo_box_humidity_threshold": "Предупреждать от",
     "vo_box_humidity_threshold_sub": "Влажность Box, с которой начинается предупреждение.",
     "vo_box_fan_threshold": "Вентиляторы циркуляции выше",
