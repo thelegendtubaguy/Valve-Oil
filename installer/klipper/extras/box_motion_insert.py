@@ -41,8 +41,12 @@
 #
 # Tag reads. A read runs the slot to the hub and parks it with its reader
 # (QIDI's box_rfid card_reader_<n>, which vo_box_rfid decodes for) polling,
-# so the spool turns past it, and waits for the read to end, about 30 s for a
-# spool without a tag, as QIDI's slot read did:
+# so the spool turns past it and vo_box_rfid can tell its tag from the other
+# slot's on the reader, and waits for the read to end, about 30 s for a
+# spool without a tag, as QIDI's slot read did. A run that reads a tag goes at
+# most READ_SPEED to the hub and back. The other slot's tag, standing at the
+# reader, drowns out the slot's own (issue 933), so a parked slot beside the
+# one read first goes CLEAR_LENGTH back when that takes a tag off the reader:
 # - READ_RFID SLOT=<n>, with the slot's filament at its inlet, the hub clear,
 #   and no print running or paused;
 # - INIT_RFID_READ, which QIDI's start-up macro runs 5 s after Klipper is
@@ -80,6 +84,14 @@ HUB_MISSED = ("QDE_004_001", "Slot loading failure, please check the "
               "trigger, please reload %s.")
 # QIDI's tag read polls every 0.3 s for up to 30 s.
 READ_WAIT, READ_POLL = 32., .3
+# The fastest a run that reads a tag turns the spool, mm/s: 18 mm between two
+# polls. A tag passes the reader in 10 to 30 mm of a turn, and at 150 mm/s the
+# spool turns 45 mm between polls, so its tag can go by unseen.
+READ_SPEED = 60.
+# How far back a parked slot goes, mm, to take its tag off the reader before
+# the slot beside it is read. A Bambu Lab tag answered over 65 mm of a Plus 5
+# slot's motion (2026-12-26).
+CLEAR_LENGTH = 120.
 WAIT_STEP = .25
 PRINTING = ("printing", "paused")
 
@@ -334,33 +346,71 @@ class InsertMotion:
         if self.printer.is_shutdown():
             raise self.printer.command_error("Klipper shut down")
 
+    def _clear_reader(self, slot, rfid):
+        """Before SLOT's read, pull the slot beside it back CLEAR_LENGTH when
+        it's parked and that takes a tag off the reader they share. A tag that
+        stays is SLOT's own, and the other slot goes back where it was. A slot
+        that isn't parked is left alone: one just inserted is gripped by only
+        50 mm."""
+        tag = rfid.tag_at_reader(slot)
+        other = slot ^ 1
+        if tag is None or other not in self._slots() \
+                or self._variables().get("slot%d" % (other,)) != PARKED \
+                or not self._inlet(other) or self.box.motion.geared(other):
+            return
+        values = self.box.values(other)
+        speed, accel = values["park_speed"], values["park_accel"]
+        self.box.motion.move(other, -CLEAR_LENGTH, speed, accel)
+        self._check_up()
+        cleared = rfid.tag_at_reader(slot) != tag
+        if not cleared:
+            self.box.motion.move(other, CLEAR_LENGTH, speed, accel)
+            self._check_up()
+        logging.info("vo_box_motion: a tag was at the reader before %s's "
+                     "read; %s %s", self.engine.slot_label(slot),
+                     self.engine.slot_label(other),
+                     "pulled back %.0f mm to clear it" % (CLEAR_LENGTH,)
+                     if cleared else "stays where it was, as it isn't its tag")
+
     def hub_run(self, slot, read=False):
         """Run SLOT's filament to the hub and park it PARK_LENGTH back,
-        reading its tag on the way with READ. True once parked and saved 1;
-        False when the hub didn't detect it, with the slot parked, saved -1,
-        and QDE_004_001 reported. Run from a G-code command, with _refusal()
+        reading its tag on the way with READ, at READ_SPEED at most. True
+        once parked and saved 1; False when the hub didn't detect it, with the
+        slot parked, saved -1, and QDE_004_001 reported. Run from a G-code command, with _refusal()
         None."""
         engine = self.engine
         label = engine.slot_label(slot)
         obj = self.box.motion.hardware.box_stepper(slot)
         values = self.box.values(slot)
         reader = self._reader(slot) if read else None
-        started = self.reactor.monotonic()
+        rfid = self._rfid() if reader is not None else None
+        hub_speed, park_speed = values["hub_speed"], values["park_speed"]
         if reader is not None:
-            reader.start_rfid_read(obj)
-        logging.info("vo_box_motion: running %s to the hub%s", label,
-                     ", reading its tag" if reader is not None else "")
+            hub_speed = min(hub_speed, READ_SPEED)
+            park_speed = min(park_speed, READ_SPEED)
         self.running = slot
         try:
+            if rfid is not None:
+                self._clear_reader(slot, rfid)
+            started = self.reactor.monotonic()
+            if reader is not None:
+                reader.start_rfid_read(obj)
+            if rfid is not None:
+                rfid.spool_turns(slot, (hub_speed, values["hub_accel"]),
+                                 (park_speed, values["park_accel"]))
+            logging.info("vo_box_motion: running %s to the hub%s", label,
+                         ", reading its tag" if reader is not None else "")
             with self.box.motion.borrow(slot) as rail:
-                reached = rail.home(HUB, HUB_REACH, values["hub_speed"],
+                reached = rail.home(HUB, HUB_REACH, hub_speed,
                                     values["hub_accel"]).triggered
                 if reached:
                     engine.save(HUB_RECORD, "slot%d" % (slot,))
                 self._check_up()
-                rail.move(-values["park_length"], values["park_speed"],
+                rail.move(-values["park_length"], park_speed,
                           values["park_accel"])
         finally:
+            if rfid is not None:
+                rfid.spool_stopped(slot)
             self.running = None
             if self.hub_runs:
                 self._wake()

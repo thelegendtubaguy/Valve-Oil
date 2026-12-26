@@ -162,7 +162,7 @@ Every printer has the same settings.
 
 | Parameter | What it sets | Default | Allowed |
 |---|---|---|---|
-| `HUB_SPEED` | Speed from the spool to the Box hub, in mm/s | 150 | 10–150 |
+| `HUB_SPEED` | Speed from the spool to the Box hub, in mm/s. At most 60 while reading a spool tag | 150 | 10–150 |
 | `HUB_ACCEL` | Acceleration from the spool to the hub, in mm/s² | 300 | 20–400 |
 | `FAST_LENGTH` | How far the fast push toward the toolhead goes, in mm | By printer, below | 100–2000 |
 | `FAST_SPEED` | Speed of the fast push, in mm/s | 150 | 10–150 |
@@ -172,7 +172,7 @@ Every printer has the same settings.
 | `UNLOAD_SPEED` | Speed back to the hub, in mm/s | 150 | 10–150 |
 | `UNLOAD_ACCEL` | Acceleration out of the toolhead and back to the hub, in mm/s² | 300 | 20–400 |
 | `PARK_LENGTH` | How far behind the hub the filament parks after an unload, or after it's inserted, in mm | 260 | 260–1000 |
-| `PARK_SPEED` | Speed from the hub back to the parked position, in mm/s | 150 | 10–150 |
+| `PARK_SPEED` | Speed from the hub back to the parked position, in mm/s. At most 60 while reading a spool tag | 150 | 10–150 |
 | `PARK_ACCEL` | Acceleration from the hub back to the parked position, in mm/s² | 300 | 20–400 |
 | `FEED_SPEED` | Speed of each push when the Box feeds the loaded slot, in mm/s | 40 | 10–150 |
 | `FEED_LENGTH` | How far each of those pushes goes, in mm | 18 | 5–120 |
@@ -341,7 +341,7 @@ With the [Valve Oil Box firmware](firmware.md#qidi-box-firmware), which the inst
 - Creality, Snapmaker, TigerTag, OpenTag3D, and OpenSpool support follows their published formats. The Box and the USB tag reader haven't been tried on real spools of theirs yet. If one doesn't read, [send a report](#spools-that-dont-read).
 - Tags the Box can't read, such as OpenPrintTag, leave the slot's filament as it was.
 - A slot whose spool was read from its tag shows a gold chip in Valve Oil UI and on the VO screen, and the slot's details name the tag's format. The chip goes when the slot's filament comes out, or a read of the slot finds no tag it can use. A spool read on an empty slot's rollers keeps it until filament you feed into the slot comes out again. If you change a spool with the printer off and the Box setting **Detection on startup** is off, the chip stays until the slot is read again or its filament comes out.
-- Each reader serves two slots, 1A with 1B and 1C with 1D. A spool may need a full turn before it reads.
+- Each reader serves two slots, 1A with 1B and 1C with 1D. A slot takes only a tag that turns with its own spool. When the other slot is parked with its tag at the reader, the Box first pulls it back 120 mm, out of the way. When the only tag at the reader is the other slot's, the slot keeps its filament and spool, and the console says its tag wasn't read. A spool may need a full turn before it reads.
 - At each Klipper start the Box reads every slot with filament. A slot whose last two reads found no tag is left out while its filament stays in, and the console names it. Pulling the filament out, or a read of the slot that finds a tag, puts it back. If you change that spool with the printer off, read the slot with **Read RFID**.
 - With [Spoolman](spoolman.md#spools-with-tags), a tag also brings its spool to the slot.
 - The external spool's tag can be read on a [USB tag reader](usb-tag-reader.md).

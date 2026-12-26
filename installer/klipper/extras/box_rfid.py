@@ -72,6 +72,14 @@
 # The turn stops if QIDI starts a read on the reader, such as for filament
 # put in the other slot, and the scan then leaves that read alone.
 #
+# A slot's read in a run to the hub (vo_box_motion's hub_run) gives QIDI only a
+# tag that turns with the slot's spool, since the other slot's tag can sit at
+# the reader and answer every poll (issue 933). TurnedTag holds a tag's block
+# back until the tag has been away from the reader, and gives it once that tag
+# was read twice, also when it has gone past again by then. A read that finds
+# only a tag that stayed accepts none, so the slot keeps its filament and
+# Spoolman spool, and the console says so.
+#
 # VO_BOX_RFID_TEST is the hardware test tool behind it: it scans a reader for
 # every tag it selects, or writes with every option exposed. Both publish
 # their progress and result in this object's status under "job".
@@ -116,6 +124,7 @@ import collections
 import contextlib
 import json
 import logging
+import math
 import os
 import time
 
@@ -158,6 +167,10 @@ BLANK_TAGS, IGNORED_BLANK_TAGS = "vo_box_blank_tags", "vo_box_ignored_blank_tags
 MAX_IGNORED_BLANK_TAGS = 64
 BLANK_MOVED_POLLS = 3
 BLANK_WATCH = 1.
+# A slot read's tag turns with the slot's spool once it was away from the reader for TURNED_POLLS polls in a row
+# (about 1.5 s) and TURNED_LENGTH mm of the run to the hub or back, many times the 10 to 30 mm a tag
+# passes in. Polls count while the spool turns, or once GONE_POLLS in a row found no tag at all.
+TURNED_POLLS, TURNED_LENGTH, GONE_POLLS = 5, 100., 20
 MAX_REREADS = 1
 REREAD_DELAY = 1.
 # saved variable: {slot: {"format": the format of the tag its spool was read from, "loaded": its filament has been in}}
@@ -839,6 +852,10 @@ class TagCard:
         """16 bytes from BLOCK (MIFARE Classic) or from page BLOCK on (NFC Type 2), or None."""
         raise NotImplementedError
 
+    def _first_select(self):
+        """The select a read starts with."""
+        return self._select()
+
     def _reselect(self):
         """Select the tag again after exchanging with it. A tag left active
         (logged in, or after GET_VERSION) drops the first wake-up to idle and
@@ -923,7 +940,7 @@ class TagCard:
 
     def read_tag(self, catalog):
         """Select the tag and read it by its type: a TagRead."""
-        status, ident = self._select()
+        status, ident = self._first_select()
         if status != 1:
             return TagRead(status, ident)
         sak = tag_sak(ident)
@@ -1008,10 +1025,16 @@ class TagReader(TagCard):
         # The format of the block the latest poll gave QIDI, None without one or from QIDI's own read.
         self.layout = None
         self.followed = False  # BoxRfid follows this reader's slot reads
+        self.turned = None  # the TurnedTag of a slot read whose spool turns
 
     def _select(self):
         params = self.select.send([self.rfid.oid])
         return params["status"], bytes(params["data"])
+
+    def _first_select(self):
+        # The poll before left its tag active. Asked once, that tag misses this poll, and one turning past the reader
+        # is there for only a few (Plus 5, 2026-12-26).
+        return self._reselect() if self.last.get("tag") else self._select()
 
     def _xfer(self, command, timeout, frame):
         params = self.transceive.send([self.rfid.oid, bytes([command, timeout]) + frame])
@@ -1063,16 +1086,36 @@ class TagReader(TagCard):
             self.blank = self.answered = False
             try:
                 answer = self._read(oid)
+                if self.turned is not None:
+                    answer = self._from_turned_tag(answer, oid)
                 self.answered = answer["status"] == 1
                 if answer["status"] == 1 and any(answer["data"]):
                     self.profile_block, self.layout = answer["data"], self.last.get("layout")
                 return answer
             except Exception:
                 self.uid = self.uid_hex = self.layout = None
+                if self.turned is not None:
+                    # QIDI's read can't tell whose tag it takes.
+                    logging.exception("vo_box_rfid: %s read failed; answering no tag", self.name)
+                    return self._empty(0, oid)
                 logging.exception("vo_box_rfid: %s read failed; using QIDI's read", self.name)
                 answer = self.original.send(data, *args, **kwargs)
                 self.answered = answer["status"] == 1
                 return answer
+
+    def _from_turned_tag(self, answer, oid):
+        """What QIDI gets for a poll of a slot read whose spool turns: the block of the tag that turns with it, on
+        this poll and the next, or no tag in place of a block that may be the other slot's."""
+        if answer["status"] not in (0, 1):
+            return answer
+        usable = answer["status"] == 1 and any(answer["data"])
+        self.turned.poll(self.uid, (answer, self.uid, self.uid_hex, self.last) if usable else None)
+        found = self.turned.found()
+        if found is None:
+            return self._empty(0, oid) if usable else answer
+        answer, self.uid, self.uid_hex, self.last = found
+        self.blank = False
+        return answer
 
     def spool_profile(self):
         """Use the block accepted for this read, never the slot's previous settings."""
@@ -1448,6 +1491,44 @@ def came_past(polls, tag, quiet=BLANK_MOVED_POLLS):
     return False
 
 
+class TurnedTag:
+    """Finds the tag that turns with the spool in one read of a slot, whose reader also serves the slot beside it.
+    LEGS are the (speed, acceleration) of the moves that turn the spool."""
+
+    def __init__(self, legs):
+        # The polls TURNED_LENGTH takes from a standstill at most, on the slower leg.
+        self.away = max([TURNED_POLLS] + [math.ceil((TURNED_LENGTH / speed + speed / (2. * accel)) / QIDI_READ_POLL)
+                                          for speed, accel in legs])
+        self.turning = True
+        self.polls = []  # (tag, whether the spool turned) for each poll the reader answered
+        self.reads = {}  # tag: [the reader's latest usable read of it, how many in a row gave the same block]
+
+    def poll(self, tag, read=None):
+        """A poll that found TAG, or None, and READ, whose first item is the answer for QIDI, when it's usable."""
+        self.polls.append((tag, self.turning))
+        if read is not None:
+            before = self.reads.get(tag)
+            same = before is not None and before[0][0]["data"] == read[0]["data"]
+            self.reads[tag] = [read, before[1] + 1 if same else 1]
+
+    def turned(self, tag):
+        away = gone = 0
+        for seen, turning in self.polls:
+            away = 0 if seen == tag else away + turning
+            gone = gone + 1 if seen is None else 0
+            if away >= self.away or gone >= GONE_POLLS:
+                return True
+        return False
+
+    def found(self):
+        """The read of a tag that was read twice and turns with the spool, or None."""
+        return next((read for tag, (read, times) in self.reads.items() if times >= 2 and self.turned(tag)), None)
+
+    def stayed(self):
+        """Whether a usable tag was read that never left the reader."""
+        return any(not self.turned(tag) for tag in self.reads)
+
+
 def _stepper_slot(stepper):
     """The slot number of QIDI's box_stepper object (stepper_name 'slotN'), or None."""
     name = getattr(stepper, "stepper_name", None)
@@ -1703,8 +1784,14 @@ class BoxRfid:
                 session["layout"] = reader.layout
             if getattr(rfid, "read_rfid_timer", None) is None and slot is not None:
                 uids, accepted = session["uids"], getattr(rfid, "had_get_value", False) is True
+                turned, reader.turned = reader.turned, None
                 polls, layout = session["polls"], session["layout"]
                 session.update(start=None, uids=[], polls=[], layout=None)
+                try:
+                    if turned is not None and not accepted and turned.stayed():
+                        self._say_tag_stayed(slot)
+                except Exception:
+                    logging.exception("vo_box_rfid: slot %s's check for the other slot's tag failed", slot_label(slot))
                 try:
                     self._note_slot_tag(slot, accepted, layout)
                 except Exception:
@@ -1730,6 +1817,37 @@ class BoxRfid:
                     logging.exception("vo_box_rfid: slot %s's read handlers failed", slot_label(slot))
             return result
         rfid._schedule_rfid_read = follow
+
+    def tag_at_reader(self, slot):
+        """The tag at SLOT's reader now, by the hash of its UID, or None without one or while a read runs."""
+        reader = self.readers.get("card_reader_%d" % (slot // 2 + 1))
+        if reader is None or not reader.followed or getattr(reader.rfid, "read_rfid_timer", None) is not None:
+            return None
+        try:
+            with reader.mutex:
+                status, ident = reader._reselect()
+            return tag_id(ident) if status == 1 else None
+        except Exception:
+            logging.exception("vo_box_rfid: looking for a tag at slot %s's reader failed", slot_label(slot))
+            return None
+
+    def spool_turns(self, slot, *legs):
+        """SLOT's read, just started, turns its spool in moves of LEGS, (speed, acceleration) each, until
+        spool_stopped: it takes only a tag that turns with it."""
+        reader = self.readers.get("card_reader_%d" % (slot // 2 + 1))
+        if reader is not None and reader.followed:
+            reader.turned = TurnedTag(legs)
+
+    def spool_stopped(self, slot):
+        reader = self.readers.get("card_reader_%d" % (slot // 2 + 1))
+        if reader is not None and reader.turned is not None:
+            reader.turned.turning = False
+
+    def _say_tag_stayed(self, slot):
+        logging.info("vo_box_rfid: slot %s's read found only a tag that stayed at the reader", slot_label(slot))
+        self.printer.lookup_object("gcode").respond_info(
+            "Slot %s's spool tag wasn't read. The tag at the reader didn't turn with the spool, so it's probably slot "
+            "%s's. Slot %s keeps its filament and spool." % (slot_label(slot), slot_label(slot ^ 1), slot_label(slot)))
 
     def _write_report(self, prefix, label, report):
         report = dict(report, created=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
@@ -2122,7 +2240,11 @@ class BoxRfid:
 
     def _qidi_read(self, rfid, stepper):
         """QIDI's own read of the tag at the reader for STEPPER's slot (start_rfid_read, as on insert), to its end.
-        True when it accepted a filament, which it saved for the slot."""
+        True when it accepted a filament, which it saved for the slot. The spool stands still, and _turn_to_tag has
+        already found the tag to turn with it."""
+        for reader in self.readers.values():
+            if reader.rfid is rfid:
+                reader.turned = None
         rfid.start_rfid_read(stepper)
         deadline = self.reactor.monotonic() + QIDI_READ_WAIT
         while getattr(rfid, "read_rfid_timer", None) is not None and self.reactor.monotonic() < deadline:
