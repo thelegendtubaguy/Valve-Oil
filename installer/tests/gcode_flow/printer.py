@@ -101,7 +101,7 @@ Q2_FIRMWARE = "q2-01.01.03.04"
 KLIPPER_MODULES = {
     "gcode_macro", "save_variables", "pause_resume", "exclude_object", "respond", "gcode_arcs",
     "homing_override", "print_stats_manager", "delayed_gcode", "display_status", "filament_switch_sensor",
-    "tuning_tower", "print_stats", "idle_timeout",
+    "tuning_tower", "print_stats", "idle_timeout", "skew_correction",
 }
 
 # Sections whose objects these flows never reach, and what they are on the printer.

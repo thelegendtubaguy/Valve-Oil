@@ -11,6 +11,7 @@ Path: `orcaslicer_gcode/max4/end.gcode`
 
 Ordered invariants:
 
+- `SET_PRINT_MAIN_STATUS MAIN_STATUS=print_end`
 - `G0 Z{min(max_print_height, max_layer_z + 3)} F600`
 - `OPTIMIZED_MOVE_TO_TRASH`
 - `OPTIMIZED_END_PRINT_FILAMENT_PREP T=[current_extruder]`
@@ -35,6 +36,7 @@ Path: `qidistudio_gcode/max4/end.gcode`
 
 Ordered invariants:
 
+- `SET_PRINT_MAIN_STATUS MAIN_STATUS=print_end`
 - `G0 Z{min(max_print_height, max_layer_z + 3)} F600`
 - `OPTIMIZED_MOVE_TO_TRASH`
 - `OPTIMIZED_END_PRINT_FILAMENT_PREP T=[current_extruder]`
@@ -58,6 +60,7 @@ Path: `orcaslicer_gcode/plus5/end.gcode`
 
 Ordered invariants:
 
+- `SET_PRINT_MAIN_STATUS MAIN_STATUS=print_end`
 - `G0 Z{min(max_print_height, max_layer_z + 3)} F600`
 - `OPTIMIZED_MOVE_TO_TRASH`
 - `OPTIMIZED_END_PRINT_FILAMENT_PREP T=[current_extruder]`
@@ -79,6 +82,7 @@ Path: `qidistudio_gcode/plus5/end.gcode`
 
 Ordered invariants:
 
+- `SET_PRINT_MAIN_STATUS MAIN_STATUS=print_end`
 - `G0 Z{min(max_print_height, max_layer_z + 3)} F600`
 - `OPTIMIZED_MOVE_TO_TRASH`
 - `OPTIMIZED_END_PRINT_FILAMENT_PREP T=[current_extruder]`
@@ -99,6 +103,7 @@ Path: `orcaslicer_gcode/smart5/end.gcode`
 
 Ordered invariants:
 
+- `SET_PRINT_MAIN_STATUS MAIN_STATUS=print_end`
 - `G0 Z{min(max_print_height, max_layer_z + 3)} F600`
 - `OPTIMIZED_MOVE_TO_TRASH`
 - `OPTIMIZED_END_PRINT_FILAMENT_PREP T=[current_extruder]`
@@ -120,6 +125,7 @@ Path: `qidistudio_gcode/smart5/end.gcode`
 
 Ordered invariants:
 
+- `SET_PRINT_MAIN_STATUS MAIN_STATUS=print_end`
 - `G0 Z{min(max_print_height, max_layer_z + 3)} F600`
 - `OPTIMIZED_MOVE_TO_TRASH`
 - `OPTIMIZED_END_PRINT_FILAMENT_PREP T=[current_extruder]`
@@ -140,6 +146,7 @@ Path: `orcaslicer_gcode/q2/end.gcode`
 
 Ordered invariants:
 
+- `SET_PRINT_MAIN_STATUS MAIN_STATUS=print_end`
 - `G0 Z{min(max_print_height, max_layer_z + 3)} F600`
 - `OPTIMIZED_MOVE_TO_TRASH`
 - `OPTIMIZED_END_PRINT_FILAMENT_PREP T=[current_extruder]`
@@ -161,6 +168,7 @@ Path: `qidistudio_gcode/q2/end.gcode`
 
 Ordered invariants:
 
+- `SET_PRINT_MAIN_STATUS MAIN_STATUS=print_end`
 - `G0 Z{min(max_print_height, max_layer_z + 3)} F600`
 - `OPTIMIZED_MOVE_TO_TRASH`
 - `OPTIMIZED_END_PRINT_FILAMENT_PREP T=[current_extruder]`
@@ -371,6 +379,7 @@ Direct visible macro calls in branch slice:
 Ordered invariants:
 
 - `_KM_CHECK_IS_PRINTING`
+- `SET_PRINT_MAIN_STATUS MAIN_STATUS=cancelling`
 - `_VO_CANCEL_COOLDOWN`
 - `_VO_CANCEL_PARK`
 - `PRINT_END`

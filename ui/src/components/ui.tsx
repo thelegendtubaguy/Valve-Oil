@@ -333,6 +333,12 @@ export function SectionLabel({ children, className = '' }: { children: ReactNode
 /** Segmented control. Options with an href render as links (screen navigation); the rest as buttons. */
 export function Segmented<T extends string>({ value, options, onChange, label }: { value: T; options: { value: T; label: ReactNode; href?: string; disabled?: boolean }[]; onChange?: (v: T) => void; label?: string }) {
   const isNavigation = options.length > 0 && options.every((o) => o.href)
+  const nav = useRef<HTMLElement>(null)
+  // Tabs that don't fit a phone scroll sideways, so the open one is brought into view.
+  useEffect(() => {
+    const open = nav.current?.querySelector<HTMLElement>('.on')
+    if (nav.current && open) nav.current.scrollLeft += open.getBoundingClientRect().left - nav.current.getBoundingClientRect().left - (nav.current.clientWidth - open.offsetWidth) / 2
+  }, [value])
   const controls = options.map((o) =>
     o.href ? (
       <a key={o.value} href={o.href} aria-current={o.value === value ? 'page' : undefined} className={o.value === value ? 'on' : ''}>
@@ -344,7 +350,7 @@ export function Segmented<T extends string>({ value, options, onChange, label }:
       </button>
     ),
   )
-  return isNavigation ? <nav className="seg" aria-label={label}>{controls}</nav> : <div className="seg" role="group" aria-label={label}>{controls}</div>
+  return isNavigation ? <nav ref={nav} className="seg" aria-label={label}>{controls}</nav> : <div className="seg" role="group" aria-label={label}>{controls}</div>
 }
 
 /** A row of pills where one (or, with multi, several) is picked. */

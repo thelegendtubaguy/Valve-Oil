@@ -13,7 +13,8 @@
         "OPTIMIZED_CUT_FILAMENT\n",
         "OPTIMIZED_MOVE_TO_TRASH",
         "M106 P2 S0\nUNLOAD_T[current_extruder]\nT[next_extruder]\nM106 S0\n",
-        "M109.0 S"
+        "M109.0 S",
+        "TOOL_CHANGE_END"
       ],
       "must_not_include": [
         "_VO_START_PRE_SCRAPE_WIPE",
@@ -30,7 +31,8 @@
         "OPTIMIZED_CUT_FILAMENT\n",
         "OPTIMIZED_MOVE_TO_TRASH",
         "M106 P2 S0\nUNLOAD_T[current_extruder]\nT[next_extruder]\nM106 S0\n",
-        "M109.0 S"
+        "M109.0 S",
+        "TOOL_CHANGE_END"
       ],
       "must_not_include": [
         "_VO_START_PRE_SCRAPE_WIPE",
@@ -47,7 +49,8 @@
         "OPTIMIZED_CUT_FILAMENT\n",
         "OPTIMIZED_MOVE_TO_TRASH",
         "M106 P2 S0\nUNLOAD_T[current_extruder]\nT[next_extruder]\nM106 S0\n",
-        "M109.0 S"
+        "M109.0 S",
+        "TOOL_CHANGE_END"
       ],
       "must_not_include": [
         "_VO_START_PRE_SCRAPE_WIPE",
@@ -64,7 +67,8 @@
         "OPTIMIZED_CUT_FILAMENT\n",
         "OPTIMIZED_MOVE_TO_TRASH",
         "M106 P2 S0\nUNLOAD_T[current_extruder]\nT[next_extruder]\nM106 S0\n",
-        "M109.0 S"
+        "M109.0 S",
+        "TOOL_CHANGE_END"
       ],
       "must_not_include": [
         "_VO_START_PRE_SCRAPE_WIPE",
@@ -81,7 +85,8 @@
         "OPTIMIZED_CUT_FILAMENT\n",
         "OPTIMIZED_MOVE_TO_TRASH",
         "M106 P2 S0\nUNLOAD_T[current_extruder]\nT[next_extruder]\nM106 S0\n",
-        "M109.0 S"
+        "M109.0 S",
+        "TOOL_CHANGE_END"
       ],
       "must_not_include": [
         "_VO_START_PRE_SCRAPE_WIPE",
@@ -98,7 +103,8 @@
         "OPTIMIZED_CUT_FILAMENT\n",
         "OPTIMIZED_MOVE_TO_TRASH",
         "M106 P2 S0\nUNLOAD_T[current_extruder]\nT[next_extruder]\nM106 S0\n",
-        "M109.0 S"
+        "M109.0 S",
+        "TOOL_CHANGE_END"
       ],
       "must_not_include": [
         "_VO_START_PRE_SCRAPE_WIPE",
@@ -115,7 +121,8 @@
         "OPTIMIZED_CUT_FILAMENT\n",
         "OPTIMIZED_MOVE_TO_TRASH",
         "M106 P2 S0\nUNLOAD_T[current_extruder]\nT[next_extruder]\nM106 S0\n",
-        "M109.0 S"
+        "M109.0 S",
+        "TOOL_CHANGE_END"
       ],
       "must_not_include": [
         "_VO_START_PRE_SCRAPE_WIPE",
@@ -132,7 +139,8 @@
         "OPTIMIZED_CUT_FILAMENT\n",
         "OPTIMIZED_MOVE_TO_TRASH",
         "M106 P2 S0\nUNLOAD_T[current_extruder]\nT[next_extruder]\nM106 S0\n",
-        "M109.0 S"
+        "M109.0 S",
+        "TOOL_CHANGE_END"
       ],
       "must_not_include": [
         "_VO_START_PRE_SCRAPE_WIPE",

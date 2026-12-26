@@ -2,7 +2,8 @@
 //! `SAVE_VARIABLE` as VO UI saves them, and a way to the timelapse's settings (VO UI's Settings → Timelapse). Motors off
 //! when idle, and the auxiliary fan's speed while the chamber heats, are rows of choices, drawn as Screen's Sleep when
 //! idle, as is what a Box slot runout does, with a Box. The load alert's tune opens a list, as VO UI's `<select>`, with
-//! Play beside it, and its light is a switch, as is the light when a print finishes. The bed mesh's area and probe
+//! Play beside it, and its light is a switch, as is the light when a print finishes. Skew correction opens a list of Off
+//! and the skew profiles, which VO UI's Tune → Skew adds, once there is one. The bed mesh's area and probe
 //! points (`vo_bed_mesh_grid`) are a card of their own, each X and Y a value that opens the number keypad. Polar cooler
 //! attached is a switch on printers with the cooler's pin. Quiet hours are a card of their own: the switch, the start
 //! and end hours each opening a grid of the day's hours, the print speed and exhaust fan limit as − value +, and the
@@ -17,6 +18,7 @@ use crate::data::lights::CASELIGHT_PIN;
 use crate::data::mesh_grid::{self, Field, Grid};
 use crate::data::printer::Printer;
 use crate::data::qbox;
+use crate::data::skew;
 use crate::data::state::State;
 use crate::gfx::geom::Rect;
 use crate::gfx::icons::Icon;
@@ -403,6 +405,13 @@ fn alert_rows(p: &Printer) -> (bool, bool) {
     (tune, tune && p.has("neopixel RGB"))
 }
 
+const SKEW_TITLE: &str = "Skew correction";
+
+/// The skew correction row's height, with room for what a running print keeps.
+fn skew_row_height(ui: &Ui<Action>, s: &State) -> f32 {
+    row_height(ui, viewport().w, skew::print_note(&s.printer, s.language()).as_deref(), ROW)
+}
+
 const ROW: f32 = 61.0;
 const GAP: f32 = 12.0;
 
@@ -653,6 +662,9 @@ fn card_heights(ui: &Ui<Action>, s: &State, quiet: Option<[u32; 2]>) -> Vec<f32>
     if chamber_aux_fan_row(&s.printer) {
         cards.push(choice_row_height(ui, CHAMBER_AUX_FAN_TITLE, &chamber_aux_fan_choices(ui)));
     }
+    if !skew::profiles(&s.printer).is_empty() {
+        cards.push(skew_row_height(ui, s));
+    }
     if let Some(grid) = mesh_grid::read(&s.printer) {
         cards.push(mesh_card_height(ui, &grid));
     }
@@ -714,6 +726,20 @@ fn draw_rows(ui: &mut Ui<Action>, s: &State, top: f32, quiet: Option<[u32; 2]>) 
         let speeds = chamber_aux_fan_choices(ui);
         let chosen = chamber_aux_fan(&s.printer);
         y = choice_row(ui, y, CHAMBER_AUX_FAN_TITLE, &speeds, chosen, Act::ChamberAuxFan, ready) + GAP;
+    }
+
+    if !skew::profiles(&s.printer).is_empty() {
+        let card = Rect::new(c.x, y, c.w, skew_row_height(ui, s));
+        widgets::card(ui, card);
+        let note = skew::print_note(&s.printer, s.language());
+        let r = row(ui, card, SKEW_TITLE, note.as_deref(), true);
+        let shown = match skew::chosen(&s.printer) {
+            "" => ui.tr("Off"),
+            name => name,
+        };
+        let open = Action::Settings(Act::Choose(Some(Choose::Skew)));
+        open_button(ui, r.right(), r.center_y(), shown, open, ready);
+        y = card.bottom() + GAP;
     }
 
     if let Some(grid) = mesh_grid::read(&s.printer) {
@@ -811,10 +837,14 @@ fn draw_rows(ui: &mut Ui<Action>, s: &State, top: f32, quiet: Option<[u32; 2]>) 
     }
 }
 
-/// The tune's list, or the day's hours for Quiet hours' start or end, over the pane.
+/// The tune's list, the skew profiles, or the day's hours for Quiet hours' start or end, over the pane.
 pub fn choices(ui: &mut Ui<Action>, s: &State, choose: Option<Choose>, quiet: Option<[u32; 2]>) {
     if let Some(Choose::QuietHour(end)) = choose {
         quiet_hour_picker(ui, s, end.min(1), quiet);
+        return;
+    }
+    if choose == Some(Choose::Skew) {
+        skew_picker(ui, s);
         return;
     }
     if choose != Some(Choose::Tune) {
@@ -831,6 +861,22 @@ pub fn choices(ui: &mut Ui<Action>, s: &State, choose: Option<Choose>, quiet: Op
         .collect();
     let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
     picker::picker(ui, screen, ui.tr("External spool load tune"), &list, Action::Settings(Act::Choose(None)));
+}
+
+/// Off and the skew profiles, six to a column.
+fn skew_picker(ui: &mut Ui<Action>, s: &State) {
+    let chosen = skew::chosen(&s.printer);
+    let list: Vec<Choice<Action>> = std::iter::once("")
+        .chain(skew::profiles(&s.printer))
+        .map(|name| Choice {
+            label: if name.is_empty() { ui.tr("Off") } else { name },
+            action: Action::Settings(Act::Skew(name.to_string())),
+            chosen: name == chosen,
+        })
+        .collect();
+    let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
+    let cols = list.len().div_ceil(6).max(2);
+    picker::grid(ui, screen, ui.tr(SKEW_TITLE), &list, cols, Action::Settings(Act::Choose(None)));
 }
 
 /// The day's hours for Quiet hours' start (0) or end (1), six to a row, the one shown now chosen.
@@ -1040,6 +1086,14 @@ mod tests {
                 }));
             }
         }
+    }
+
+    #[test]
+    fn skew_correction_shows_once_there_is_a_profile() {
+        let open = Action::Settings(Act::Choose(Some(Choose::Skew)));
+        let shows = |name| frame_of(name, Language::English, 0.0).hits.iter().any(|(_, a)| *a == open);
+        assert!(shows("settings-printer-skew.json"));
+        assert!(!shows("settings-printer-skew-none.json"));
     }
 
     #[test]

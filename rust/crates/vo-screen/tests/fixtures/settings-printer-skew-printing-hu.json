@@ -1,0 +1,134 @@
+{
+  "now": 1796589120.0,
+  "objects": [
+    "webhooks",
+    "print_stats",
+    "virtual_sdcard",
+    "extruder",
+    "heater_bed",
+    "save_variables",
+    "vo_motors_off",
+    "vo_finish_light",
+    "output_pin caselight",
+    "neopixel RGB",
+    "vo_beeper",
+    "vo_skew"
+  ],
+  "identity": {
+    "name": "",
+    "model": "QIDI Max 4",
+    "color": "#f0b158",
+    "icon": null
+  },
+  "view": {
+    "tab": "settings",
+    "pane": "printer"
+  },
+  "status": {
+    "webhooks": {
+      "state": "ready",
+      "state_message": "Printer is ready"
+    },
+    "print_stats": {
+      "state": "printing",
+      "filename": "bracket.gcode"
+    },
+    "virtual_sdcard": {
+      "is_active": true,
+      "progress": 0.47
+    },
+    "extruder": {
+      "temperature": 26.2,
+      "target": 0
+    },
+    "heater_bed": {
+      "temperature": 25.1,
+      "target": 0
+    },
+    "save_variables": {
+      "variables": {
+        "vo_motors_off_minutes": 10
+      }
+    },
+    "vo_skew": {
+      "profiles": [
+        {
+          "xy": -0.0689,
+          "xz": 0.0172,
+          "yz": -0.0038,
+          "name": "Calilantern",
+          "removable": true
+        },
+        {
+          "xy": -0.0912,
+          "xz": 0.0304,
+          "yz": 0.0088,
+          "name": "Calilantern ASA",
+          "removable": true
+        }
+      ],
+      "profile": "Calilantern ASA",
+      "print_profile": "Calilantern",
+      "print_factors": [
+        -0.0012027932,
+        0.0003005214,
+        -6.71755e-05
+      ]
+    }
+  },
+  "vo_screen": {
+    "brightness": 85,
+    "sleep_minutes": 10,
+    "language": "hu"
+  },
+  "vo_status": {
+    "schema": 1,
+    "release": {
+      "installed": "26.12.06.1",
+      "channel": "release",
+      "commit": "a1b2c3d"
+    },
+    "printer": {
+      "name": "QIDI Max 4",
+      "firmware": "01.01.07.02"
+    },
+    "auto_update": {
+      "enabled": true,
+      "experimental": false,
+      "window": {
+        "start": 2,
+        "end": 6
+      }
+    },
+    "check": {
+      "at": "2026-12-06T20:22:00Z",
+      "result": "ok",
+      "running": false
+    },
+    "check_now": {
+      "allowed": true,
+      "blocked_by": [],
+      "last": null
+    },
+    "pending": [],
+    "busy": false,
+    "printer_busy": false,
+    "update_now": {
+      "allowed": true,
+      "blocked_by": []
+    },
+    "uninstall": {
+      "allowed": true,
+      "blocked_by": []
+    },
+    "screen": {
+      "installed": true,
+      "running": "valve_oil",
+      "fallback": null,
+      "retry": {
+        "allowed": true,
+        "blocked_by": []
+      }
+    }
+  }
+}

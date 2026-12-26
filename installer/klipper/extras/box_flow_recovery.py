@@ -182,6 +182,10 @@ POWER_LOSS_RESUME = {
 # The resume record's toolhead position, which Valve Oil's print-state
 # recorder writes beside QIDI's fields.
 TOOLHEAD_KEY = "vo_toolhead_position"
+# The skew correction the print had, which the recorder writes the same way.
+SKEW_KEY = "vo_skew_factors"
+# The start G-code's end of the prime line, where vo_skew's correction starts.
+PRIME_END = b"_VO_PRIME_RETRACT"
 KINEMATIC_LINE = "SET_KINEMATIC_POSITION "
 # Part labels and filament change markers in a print file, and how much of
 # the file is read at a time looking back for them.
@@ -597,7 +601,7 @@ class BoxFlowRecovery:
 
         def drops_moves():
             return in_cancelled_part() \
-                and not self._moves_through_cancelled_parts()
+                and not self.off_the_part()
         exclude._test_in_excluded_region = drops_moves
         for name, handler in (
                 ("EXCLUDE_OBJECT_START", self.cmd_EXCLUDE_OBJECT_START),
@@ -625,10 +629,11 @@ class BoxFlowRecovery:
             if callable(restore) and args:
                 self._resume_from_toolhead(restore, args[0])
             if callable(restore):
-                recorded = _recorded_file_position(args[0] if args else None)
+                params = args[0] if args else None
+                recorded = _recorded_file_position(params)
                 sdcard._printer_off_power_resume = \
                     lambda: self._resume_after_power_loss(sdcard, restore,
-                                                          recorded)
+                                                          recorded, params)
         set_printer_state.__wrapped__ = set_state
         sdcard._set_printer_state_internal = set_printer_state
         logging.info("vo_box_flow_recovery: power-loss resume keeps "
@@ -692,11 +697,13 @@ class BoxFlowRecovery:
                      "the recorded toolhead Z %.3f: %s; %s", z, lines[at],
                      lines[lift])
 
-    def _resume_after_power_loss(self, sdcard, restore, recorded=None):
+    def _resume_after_power_loss(self, sdcard, restore, recorded=None,
+                                 params=None):
         """Run QIDI's restore under the G-code lock, from the first layer's
-        start at the earliest once the record is past it, then put the print
-        back inside the part and filament change its file restarts in. A
-        restore that fails runs on_error_gcode before QIDI's error path."""
+        start at the earliest once the record is past it, then put back the
+        print's skew correction and the part and filament change its file
+        restarts in. A restore that fails runs on_error_gcode before QIDI's
+        error path."""
         mutex = self.gcode.get_mutex()
         # As the print loop does between lines: wait while a command holds
         # the lock, unless that command waits for the print to stop.
@@ -711,6 +718,7 @@ class BoxFlowRecovery:
             try:
                 self._restart_after_start_gcode(sdcard, recorded)
                 restore()
+                self._restore_skew(sdcard, recorded, params)
                 self._restore_cancelled_part(sdcard)
             except Exception:
                 self._end_failed_resume(sdcard)
@@ -757,6 +765,27 @@ class BoxFlowRecovery:
                      restart, recorded)
         sdcard.current_file.seek(start)
         sdcard.file_position = start
+
+    def _restore_skew(self, sdcard, recorded, params):
+        """Go on with the skew correction the record holds. A resume that
+        reruns the end of the prime line gets the chosen profile there, with
+        nothing printed yet."""
+        skew = self.printer.lookup_object("vo_skew", None)
+        factors = params.get(SKEW_KEY) if isinstance(params, dict) else None
+        if skew is None or not factors:
+            return
+        try:
+            if isinstance(factors, str):
+                factors = json.loads(factors)
+            rerun = 0 if recorded is None else \
+                max(0, recorded - sdcard.file_position)
+            if PRIME_END in os.pread(sdcard.current_file.fileno(), rerun,
+                                     sdcard.file_position):
+                return
+            skew.resume(factors)
+        except Exception:
+            logging.exception("vo_box_flow_recovery: a power-loss resume's "
+                              "skew correction wasn't put back")
 
     def _restore_cancelled_part(self, sdcard):
         """Put the print back inside the part and filament change its file
@@ -805,7 +834,9 @@ class BoxFlowRecovery:
                 exclude.last_position_extruded[3])
             exclude.initial_extrusion_moves = 0
 
-    def _moves_through_cancelled_parts(self):
+    def off_the_part(self):
+        """Whether the toolhead moves for a filament change or a pause, not
+        for the part."""
         # pause_resume is paused from the start of PAUSE, so the pause's own
         # retract, lift, and park go through; print_stats says paused only
         # once the PAUSE line has finished.
