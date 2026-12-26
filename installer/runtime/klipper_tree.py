@@ -10,13 +10,14 @@ The installer builds the tree in /home/qidi/vo-klipper for the detected printer 
 printer's files from klipper/printers/<printer>/klippy over it, Valve Oil's own Klipper modules where QIDI's tree has
 them, QIDI's compiled modules copied from the printer's ~/klipper/klippy, the prebuilt c_helper.so and vo_klippy.so,
 klippy/.version, and config/ and docs/ for Moonraker, each with only a README.
-Other compiled modules in QIDI's klippy/ are passed over when the tree has its own Python module of that name, such as a
-compiled heater_feng an earlier QIDI image left beside heater_feng.py: Valve Oil's Klipper imports only its own tree, so
-they never reach it. Any other compiled module the tree doesn't have keeps Valve Oil's Klipper, and so Valve Oil, from being
-installed, since the printer's configuration may need it. A marker written last records what went in, so the launcher
-(installer/system/vo_klipper_launch.py) can record at every Klipper start whether the tree is whole and still matches
-the printer's firmware and QIDI's modules. QIDI's ~/klipper is never changed. While Valve Oil is installed, Klipper
-always runs Valve Oil's tree, and an install refuses where it can't install it (system_optimizations.klipper_tree_refusal).
+Other compiled modules in QIDI's klippy/ are passed over when the tree has its own Python module of that name, such as
+closed_loop.so, which the tree's closed_loop.py replaces, or a compiled heater_feng an earlier QIDI image left beside
+heater_feng.py: Valve Oil's Klipper imports only its own tree, so they never reach it. Any other compiled module the
+tree doesn't have keeps Valve Oil's Klipper, and so Valve Oil, from being installed, since the printer's configuration
+may need it. A marker written last records what went in, so the launcher (installer/system/vo_klipper_launch.py) can
+record at every Klipper start whether the tree is whole and still matches the printer's firmware and QIDI's modules.
+QIDI's ~/klipper is never changed. While Valve Oil is installed, Klipper always runs Valve Oil's tree, and an install
+refuses where it can't install it (system_optimizations.klipper_tree_refusal).
 """
 from __future__ import annotations
 
@@ -203,6 +204,11 @@ def plan(*, source: Path, printer: str, firmware: str, package_version: str,
     reserved = {CHELPER, VO_KLIPPY, VERSION_FILE, *(f"klippy/{path}" for path in qidi_modules)}
     if reserved & set(files):
         raise KlipperTreeError(f"Valve Oil's Klipper already has {sorted(reserved & set(files))[0]}.")
+    # Python loads a compiled module ahead of a .py of the same name, so QIDI's would run in place of the tree's own.
+    own = own_modules(files)
+    replaced = sorted(path for path in qidi_modules if module_name(path) in own)
+    if replaced:
+        raise KlipperTreeError(f"The package lists QIDI's {replaced[0]}, which Valve Oil's Klipper has its own module for.")
     if chelper_sources_sha256(source) != CHELPER_SOURCES_SHA256:
         raise KlipperTreeError("The package's Klipper C helper library wasn't built from its sources.")
     return Plan(printer=printer, firmware=firmware, package_version=package_version,

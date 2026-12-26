@@ -1,9 +1,10 @@
 """vo_closed_loop_watch: a Max 4 closed-loop driver that doesn't report its firmware version for 30 s gets one line in
-klippy.log and the console and a printer warning until it answers; the few seconds every Klipper start takes don't."""
+klippy.log and the console and a printer warning until it answers, and so does one that stops answering."""
 from __future__ import annotations
 
 import unittest
 
+from installer.tests.klipper import closed_loop_drivers
 from installer.tests.klipper_fakes import Reactor, load_extra
 
 watch_module = load_extra("closed_loop_watch")
@@ -107,17 +108,22 @@ class ClosedLoopWatchTest(unittest.TestCase):
         self.assertEqual(self.gcode.lines[-1], "The Y closed-loop motor driver is answering again.")
         self.assertEqual(self.warnings(), [])
 
-    def test_a_driver_that_goes_not_ready_later_counts_from_then(self) -> None:
+    def test_a_driver_that_stops_answering_later_counts_from_then(self) -> None:
         self.ready()
         for driver in ("closed_loop x", "closed_loop y"):
             self.objects[driver].answer()
         self.run_for(300)
-        self.objects["closed_loop x"].status["stepper_state"] = "not ready"
+        # A driver that misses its status requests keeps its version.
+        self.objects["closed_loop x"].status["stepper_state"] = "not connect"
         self.run_for(25)
         self.assertEqual(self.warnings(), [])
         self.run_for(10)
         [warning] = self.warnings()
         self.assertTrue(warning["message"].startswith("The X closed-loop motor driver has been silent"))
+        # It answers, with a status nobody knows.
+        self.objects["closed_loop x"].status["stepper_state"] = "not ready"
+        self.run_for(10)
+        self.assertEqual(self.warnings(), [warning])
 
     def test_both_drivers_silent_share_one_warning(self) -> None:
         self.ready()
@@ -138,6 +144,36 @@ class ClosedLoopWatchTest(unittest.TestCase):
         self.ready()
         self.assertEqual(self.reactor.timers, [])
         self.assertEqual(self.warnings(), [])
+
+
+class RealModuleTest(unittest.TestCase):
+    """The watch on Valve Oil's closed_loop module, with stand-in drivers."""
+
+    def test_a_driver_silent_during_a_session_is_warned_about_until_it_answers(self) -> None:
+        printer = closed_loop_drivers.Printer()
+        printer.load_drivers()
+        printer.objects["vo_closed_loop_watch"] = printer.load(watch_module, "vo_closed_loop_watch")
+        warnings = printer_warnings.PrinterWarnings(printer)
+
+        def warned():
+            return [w["message"] for w in warnings.get_status(printer.reactor.now)["warnings"]
+                    if w["id"] == "closed_loop_driver"]
+        printer.start().run(300.)
+        self.assertEqual(warned(), [])
+        printer.drivers["y"].silent = True
+        with self.assertLogs(level="WARNING") as logs:
+            printer.run(120.)
+        self.assertEqual(printer.objects["closed_loop y"].get_status(printer.reactor.now)["stepper_state"],
+                         "not connect")
+        self.assertRegex("\n".join(logs.output), "Y closed-loop driver not answering for 30 s: version 03.01.10.15,"
+                                                 " state not connect")
+        [message] = warned()
+        self.assertTrue(message.startswith("The Y closed-loop motor driver has been silent"), message)
+        self.assertEqual(printer.shutdowns, [])
+        printer.drivers["y"].silent = False
+        printer.run(20.)
+        self.assertEqual(warned(), [])
+        self.assertIn("// The Y closed-loop motor driver is answering again.", printer.console)
 
 
 if __name__ == "__main__":

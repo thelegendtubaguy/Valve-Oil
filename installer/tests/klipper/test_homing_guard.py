@@ -650,6 +650,9 @@ class HomingPrinter:
     def lookup_object(self, name, default=None):
         return self.objects.get(name, default)
 
+    def lookup_objects(self, module=None):
+        return []
+
     def send_event(self, event, *args):
         pass
 

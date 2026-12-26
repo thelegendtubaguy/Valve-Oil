@@ -268,6 +268,23 @@
         "repaired": "Valve Oil が修復済み",
         "info": "参考情報"
       }
+    },
+    "stored": {
+      "title": "ドライバーに保存された障害",
+      "about": "X と Y のモータードライバーに保存された障害です。発生した日時は記録されません。",
+      "none": "保存された障害はありません",
+      "unread": "読み取れませんでした",
+      "undervoltage_normal": "低電圧は、プリンターの電源を切った後に記録される正常なものです。",
+      "fault": {
+        "overcurrent": "過電流",
+        "phase_loss": "欠相",
+        "overvoltage": "過電圧",
+        "undervoltage": "低電圧",
+        "out_of_tolerance": "位置エラー",
+        "encoder_alarm": "エンコーダー障害",
+        "high_temp_alarm": "過熱",
+        "unknown": "不明な障害 {{n}}"
+      }
     }
   },
   "explorer": {

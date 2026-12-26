@@ -401,6 +401,10 @@ class Homing:
             stop, retry = stop
             if not retry:
                 raise self.printer.command_error(stop)
+            # A driver that turned its motor off also falls behind
+            self._vo_read_faults()
+            if self.printer.is_shutdown():
+                raise self.printer.command_error(stop)
             stops += 1
             home_x = stops == 2 and axis == 1 and not self._vo_homed_x
             if stops > 1 and not home_x:
@@ -462,8 +466,37 @@ class Homing:
             " the toolhead and that the %s belts are tight, then home again."
             % (stop, "XY"[axis]))
 
+    # Valve Oil: a closed-loop motor driver that reports a fault stops Klipper.
+    def _vo_read_faults(self):
+        for _, driver in self.printer.lookup_objects('closed_loop'):
+            driver.read_faults()
+
+    # Valve Oil: an X or Y home, whose first step gives the closed-loop motor
+    # drivers back any settings they lost. It fails before X or Y moves when a
+    # driver can't home, and before the homing guard's arming, which takes any
+    # 0x55 or 0x56 reply for its own. The drivers count the homes running,
+    # because their poll would end a touch early. When a home fails, a driver
+    # that reports a fault stops Klipper. Printers without these drivers home
+    # as before.
+    def xy_home_second_genera(self, *args):
+        drivers = [driver for _, driver
+                   in self.printer.lookup_objects('closed_loop')]
+        for driver in drivers:
+            driver.homes += 1
+        try:
+            for driver in drivers:
+                driver.check_before_home()
+            try:
+                self._vo_xy_home(*args)
+            except Exception:
+                self._vo_read_faults()
+                raise
+        finally:
+            for driver in drivers:
+                driver.homes -= 1
+
     # 闭环电机-XY二次回零/回零校准
-    def xy_home_second_genera(self, rails, forcepos, movepos, hi, endstops, mcu_endstop):
+    def _vo_xy_home(self, rails, forcepos, movepos, hi, endstops, mcu_endstop):
         # logging.info("Test: custom_second_home: V2.1.4")
         startpos = self._fill_coord(forcepos)
         homepos = self._fill_coord(movepos)

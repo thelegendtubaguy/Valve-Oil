@@ -100,7 +100,7 @@ cd ~/valve-oil
 
 ## Mainboard closed-loop reply fix
 
-On the Max 4, the mainboard passes Klipper the answers from the closed-loop X and Y motor drivers. QIDI's mainboard firmware delays most of those answers by about 70 ms. Valve Oil's passes them on straight away, about ten times faster. The [X/Y step-loss monitor](tools.md#xy-step-loss-monitor) and QIDI's own motor checks work with either. Homing takes as long as before.
+On the Max 4, the mainboard passes Klipper the answers from the closed-loop X and Y motor drivers. QIDI's mainboard firmware delays most of those answers by about 70 ms. Valve Oil's passes them on straight away, about ten times faster. The [X/Y step-loss monitor](tools.md#xy-step-loss-monitor) and Klipper's checks of the drivers work with either. Homing takes as long as before.
 
 **When it's flashed:** on the Max 4, by every install and update. On an older QIDI firmware, it's flashed after Valve Oil has [updated the QIDI firmware](install.md#qidi-firmware-updates).
 

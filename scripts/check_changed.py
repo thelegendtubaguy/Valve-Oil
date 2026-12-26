@@ -73,7 +73,8 @@ CHECKS = (
           paths=("installer/runtime/", "installer/system/", "rust/vo-services/src/", "rust/crates/",
                  "scripts/check_print_disruption.py")),
     # Each Klipper background actor that acts says what it checks first (openspec/contracts/safety/README.md).
-    Check("actors", (PY, "scripts/check_actors.py"), paths=("installer/klipper/", "scripts/check_actors.py")),
+    Check("actors", (PY, "scripts/check_actors.py"), paths=("installer/klipper/", "klipper/klippy/extras/closed_loop.py",
+                                                               "scripts/check_actors.py")),
     Check("known-versions", (PY, "scripts/check_installer_known_versions.py"),
           paths=(*BUNDLE_SOURCES, "CHANGELOG.md", "README.md", "scripts/check_installer_known_versions.py",
                  "scripts/bump_installer_version.py", "scripts/build_installer_bundle.py")),

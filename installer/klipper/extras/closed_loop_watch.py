@@ -1,30 +1,26 @@
 # Closed-loop driver watch for Valve Oil.
 #
 # The Max 4's X and Y closed-loop drivers report their firmware version and
-# state to QIDI's closed_loop module, which publishes them as the Klipper
-# status `closed_loop x` and `closed_loop y`. Until a driver answers, its
-# stepper_version is null and its stepper_state "not ready". At each Klipper
-# start that lasts about 6 s past ready. A driver that stays that way has no
-# power, a loose cable, or a fault: closed_loop marks a driver that reports a
-# fault status as not ready, with no message.
+# state to closed_loop, which publishes them as the Klipper status
+# `closed_loop x` and `closed_loop y`. A driver that doesn't answer has a null
+# stepper_version, or a stepper_state of "not connect" once it misses four
+# status requests in a row. One that answers with a status nobody knows is
+# "not ready". Such a driver has no power, a loose cable, or a fault.
 #
-# QIDI's 01.01.07.02 touchscreen app raised "Closed-loop motor firmware
-# version error" for any driver without a version, the 6 s at each start
-# included. That app doesn't run while Valve Oil is installed. This module says
-# it instead, once it means something: a driver without a version, or not ready,
-# for GRACE seconds, apart from while its firmware is being updated. It writes
-# one vo_closed_loop_watch line to klippy.log and the console, and
-# vo_printer_warnings shows it in Fluidd and Valve Oil UI until the driver
-# answers. A driver that answers again gets a line saying when.
+# This module says so once it lasts GRACE seconds, apart from while the
+# driver's firmware is being updated. It writes one vo_closed_loop_watch line
+# to klippy.log and the console, and vo_printer_warnings shows it in Fluidd and
+# Valve Oil UI until the driver answers. A driver that answers again gets a
+# line saying when.
 #
-# On printers without QIDI's closed-loop drivers it does nothing.
+# On printers without closed-loop drivers it does nothing.
 
 import logging
 
 AXES = ("x", "y")
 CHECK_INTERVAL = 5.
 GRACE = 30.
-NOT_READY = "not ready"
+NOT_ANSWERING = ("not ready", "not connect")
 
 
 class ClosedLoopWatch:
@@ -69,7 +65,7 @@ class ClosedLoopWatch:
             version = status.get("stepper_version")
             state = status.get("stepper_state")
             upgrade = status.get("upgrade_status") or {}
-            answering = bool(version) and state != NOT_READY
+            answering = bool(version) and state not in NOT_ANSWERING
             if answering or upgrade.get("is_upgrading"):
                 if axis in self.warned:
                     logging.info("vo_closed_loop_watch: %s closed-loop driver"

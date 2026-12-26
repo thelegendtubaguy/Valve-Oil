@@ -210,6 +210,39 @@ mod tests {
         assert!(!shown(&state("ready")));
     }
 
+    /// A closed-loop motor driver's fault (closed_loop.py) says what happened on its first line and what to do on its
+    /// second. These have the longest first line and the longest second.
+    #[test]
+    fn shows_the_whole_of_a_drivers_fault() {
+        for message in [
+            concat!(
+                "The Y motor's driver reported a phase loss, so a wire to the motor isn't connected, and turned the motor off.\n",
+                "Turn the printer off, check that motor's cable, then turn the printer on again."
+            ),
+            concat!(
+                "The Y motor's driver reported overheating and turned the motor off.\n",
+                "Turn the printer off, let that motor cool down, and check that the toolhead moves freely before you turn the printer on again."
+            ),
+        ] {
+            let mut s = state("shutdown");
+            s.printer.merge(&json!({"webhooks": {"state_message": message}}));
+            let fonts = Fonts::new();
+            let theme = Theme::dark(None);
+            let mut ui = Ui::new(&fonts, &theme, None);
+            draw(&mut ui, &s);
+            let drawn: Vec<String> = ui
+                .finish()
+                .items
+                .into_iter()
+                .filter_map(|item| match item.step {
+                    Step::Text { text, .. } => Some(text.to_string()),
+                    _ => None,
+                })
+                .collect();
+            assert!(drawn.join(" ").contains(&message.replace('\n', " ")), "{drawn:?}");
+        }
+    }
+
     #[test]
     fn no_restarts_during_an_update() {
         let mut s = state("error");

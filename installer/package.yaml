@@ -1441,8 +1441,9 @@ system_optimizations:
   # needs QIDI's compiled modules, which the installer copies from the printer's ~/klipper/klippy only on firmware
   # listed here, and only while the printer's set is exactly this one: these paths under klippy/ (QIDI's
   # chelper/c_helper.so aside), with these sizes and sha256s, from QIDI's packages as the Qidi-*-Defaults
-  # repositories hold them. Valve Oil's Klipper is the only Klipper an installed printer runs, so on any other firmware,
-  # or with any other set, nothing is installed.
+  # repositories hold them. A module klipper/ has in Python, such as closed_loop.py, stays out of every list, because
+  # Python would load QIDI's compiled one ahead of it. Valve Oil's Klipper is the only Klipper an installed printer
+  # runs, so on any other firmware, or with any other set, nothing is installed.
   klipper_tree:
     qidi_modules:
       # Max 4 01.01.07.01
@@ -1461,7 +1462,6 @@ system_optimizations:
         extras/box_rfid.so: {size: 883064, sha256: 6a196c69b79a70fe97eabfaeec84be9fbbd061a6bb7618fe773853f9a890fe78}
         extras/box_stepper.so: {size: 4395504, sha256: 58ee8c61bffc3d4e18edc9e56a326495b6a218348bbfb13f7a012a946039b0a5}
         extras/cl_interface.so: {size: 275064, sha256: 6bb1aa52b15371f8122b9be3e1454b744e00c00990ab65b14bd05031ee23e378}
-        extras/closed_loop.so: {size: 430656, sha256: 57f0833de869805f68fcc4ffb38f7f5f788fc50e2d2530d5f310b959a8193392}
         extras/cs1237.cpython-39-aarch64-linux-gnu.so: {size: 1029424, sha256: 7beb56413a902356d0aee2d0580e820342083b3b7f7194d1f5d7217f4b7ff4b5}
         extras/heater_air_core.cpython-39-aarch64-linux-gnu.so: {size: 1494216, sha256: 729ddd7286321e34f220ec5b1a52baf7f227ad368a315d8ced4ba1fd30b859c4}
         extras/hx711.cpython-39-aarch64-linux-gnu.so: {size: 737352, sha256: 8109cbbf207c0cca9707ae28d75444c8f9e4ef65bfa8e4d2bf7e7d4b12a37221}
@@ -1484,7 +1484,6 @@ system_optimizations:
         extras/box_rfid.so: {size: 883064, sha256: 6a196c69b79a70fe97eabfaeec84be9fbbd061a6bb7618fe773853f9a890fe78}
         extras/box_stepper.so: {size: 4394400, sha256: aedb3ea85c40d51d888acf148beb904c7b3175b20591c33606c0ccf774c38d75}
         extras/cl_interface.so: {size: 275064, sha256: 6bb1aa52b15371f8122b9be3e1454b744e00c00990ab65b14bd05031ee23e378}
-        extras/closed_loop.so: {size: 430656, sha256: 57f0833de869805f68fcc4ffb38f7f5f788fc50e2d2530d5f310b959a8193392}
         extras/cs1237.cpython-39-aarch64-linux-gnu.so: {size: 1029424, sha256: 7beb56413a902356d0aee2d0580e820342083b3b7f7194d1f5d7217f4b7ff4b5}
         extras/heater_air_core.cpython-39-aarch64-linux-gnu.so: {size: 1494216, sha256: 729ddd7286321e34f220ec5b1a52baf7f227ad368a315d8ced4ba1fd30b859c4}
         extras/hx711.cpython-39-aarch64-linux-gnu.so: {size: 737352, sha256: 8109cbbf207c0cca9707ae28d75444c8f9e4ef65bfa8e4d2bf7e7d4b12a37221}
@@ -1507,7 +1506,6 @@ system_optimizations:
         extras/box_rfid.so: {size: 883064, sha256: 6a196c69b79a70fe97eabfaeec84be9fbbd061a6bb7618fe773853f9a890fe78}
         extras/box_stepper.so: {size: 4382616, sha256: fc20d82a58b740c0d5e23a4043c23f3d2b9dcb386e72cda4e4619292331f6589}
         extras/cl_interface.so: {size: 275064, sha256: 6bb1aa52b15371f8122b9be3e1454b744e00c00990ab65b14bd05031ee23e378}
-        extras/closed_loop.so: {size: 430656, sha256: 57f0833de869805f68fcc4ffb38f7f5f788fc50e2d2530d5f310b959a8193392}
         extras/cs1237.cpython-39-aarch64-linux-gnu.so: {size: 1029424, sha256: 7beb56413a902356d0aee2d0580e820342083b3b7f7194d1f5d7217f4b7ff4b5}
         extras/heater_air_core.cpython-39-aarch64-linux-gnu.so: {size: 1494216, sha256: 729ddd7286321e34f220ec5b1a52baf7f227ad368a315d8ced4ba1fd30b859c4}
         extras/hx711.cpython-39-aarch64-linux-gnu.so: {size: 737352, sha256: 8109cbbf207c0cca9707ae28d75444c8f9e4ef65bfa8e4d2bf7e7d4b12a37221}
@@ -1530,7 +1528,6 @@ system_optimizations:
         extras/box_rfid.so: {size: 883064, sha256: 6a196c69b79a70fe97eabfaeec84be9fbbd061a6bb7618fe773853f9a890fe78}
         extras/box_stepper.so: {size: 4380664, sha256: c622d664d8e2cdecf01d4347b7fbf5c96ba3ba25ff83adabb4c1b3c760f65401}
         extras/cl_interface.so: {size: 275064, sha256: 6bb1aa52b15371f8122b9be3e1454b744e00c00990ab65b14bd05031ee23e378}
-        extras/closed_loop.so: {size: 430656, sha256: 57f0833de869805f68fcc4ffb38f7f5f788fc50e2d2530d5f310b959a8193392}
         extras/cs1237.cpython-39-aarch64-linux-gnu.so: {size: 1029424, sha256: 7beb56413a902356d0aee2d0580e820342083b3b7f7194d1f5d7217f4b7ff4b5}
         extras/heater_air_core.cpython-39-aarch64-linux-gnu.so: {size: 1494216, sha256: 729ddd7286321e34f220ec5b1a52baf7f227ad368a315d8ced4ba1fd30b859c4}
         extras/hx711.cpython-39-aarch64-linux-gnu.so: {size: 737352, sha256: 8109cbbf207c0cca9707ae28d75444c8f9e4ef65bfa8e4d2bf7e7d4b12a37221}
@@ -1553,7 +1550,6 @@ system_optimizations:
         extras/box_rfid.so: {size: 883064, sha256: ee9b9ac2304cb6502ea5fdf1ec039e3fe2bce23d40ca716858d5c40a3724ddbc}
         extras/box_stepper.so: {size: 4392424, sha256: 6adf93a01d6a8969e4bffa85d01d9130f503676aca65d77f130bb8e7e902df56}
         extras/cl_interface.so: {size: 275064, sha256: 6bb1aa52b15371f8122b9be3e1454b744e00c00990ab65b14bd05031ee23e378}
-        extras/closed_loop.so: {size: 434656, sha256: 45722351eb0bd1132b27e6788d2de235c9e3253629053410b77ce891f43615c0}
         extras/cs1237.cpython-39-aarch64-linux-gnu.so: {size: 1029424, sha256: 7beb56413a902356d0aee2d0580e820342083b3b7f7194d1f5d7217f4b7ff4b5}
         extras/cuc.so: {size: 285904, sha256: afcc4d7d6669f2430fc421776413d7b83ddcd586fce0cf89adc949df8f368372}
         extras/heater_air_core.cpython-39-aarch64-linux-gnu.so: {size: 1494216, sha256: 729ddd7286321e34f220ec5b1a52baf7f227ad368a315d8ced4ba1fd30b859c4}
@@ -1577,7 +1573,6 @@ system_optimizations:
         extras/box_rfid.so: {size: 883064, sha256: 6a196c69b79a70fe97eabfaeec84be9fbbd061a6bb7618fe773853f9a890fe78}
         extras/box_stepper.so: {size: 3501552, sha256: a4605558372251f45408cffb9816ef1d597467cd7c2ec15c2e901d8ec16e2aed}
         extras/cl_interface.so: {size: 275064, sha256: 6bb1aa52b15371f8122b9be3e1454b744e00c00990ab65b14bd05031ee23e378}
-        extras/closed_loop.so: {size: 430656, sha256: 57f0833de869805f68fcc4ffb38f7f5f788fc50e2d2530d5f310b959a8193392}
         extras/cs1237.cpython-39-aarch64-linux-gnu.so: {size: 1029424, sha256: 7beb56413a902356d0aee2d0580e820342083b3b7f7194d1f5d7217f4b7ff4b5}
         extras/heater_air_core.cpython-39-aarch64-linux-gnu.so: {size: 1494216, sha256: 729ddd7286321e34f220ec5b1a52baf7f227ad368a315d8ced4ba1fd30b859c4}
         extras/hx711.cpython-39-aarch64-linux-gnu.so: {size: 737352, sha256: 8109cbbf207c0cca9707ae28d75444c8f9e4ef65bfa8e4d2bf7e7d4b12a37221}
@@ -1600,7 +1595,6 @@ system_optimizations:
         extras/box_rfid.so: {size: 883064, sha256: 6a196c69b79a70fe97eabfaeec84be9fbbd061a6bb7618fe773853f9a890fe78}
         extras/box_stepper.so: {size: 3501552, sha256: a4605558372251f45408cffb9816ef1d597467cd7c2ec15c2e901d8ec16e2aed}
         extras/cl_interface.so: {size: 275064, sha256: 6bb1aa52b15371f8122b9be3e1454b744e00c00990ab65b14bd05031ee23e378}
-        extras/closed_loop.so: {size: 430656, sha256: 57f0833de869805f68fcc4ffb38f7f5f788fc50e2d2530d5f310b959a8193392}
         extras/cs1237.cpython-39-aarch64-linux-gnu.so: {size: 1029424, sha256: 7beb56413a902356d0aee2d0580e820342083b3b7f7194d1f5d7217f4b7ff4b5}
         extras/heater_air_core.cpython-39-aarch64-linux-gnu.so: {size: 1494216, sha256: 729ddd7286321e34f220ec5b1a52baf7f227ad368a315d8ced4ba1fd30b859c4}
         extras/hx711.cpython-39-aarch64-linux-gnu.so: {size: 737352, sha256: 8109cbbf207c0cca9707ae28d75444c8f9e4ef65bfa8e4d2bf7e7d4b12a37221}

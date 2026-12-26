@@ -62,3 +62,15 @@ describe('the fake Moonraker’s file roots', () => {
     expect((await call('server.files.list', { root: 'gcodes' })).result).not.toEqual([])
   })
 })
+
+it("models the Max 4's closed-loop X and Y drivers, measured with the motors off", async () => {
+  const drivers = ['closed_loop x', 'closed_loop y']
+  const read = async () => ((await call('printer.objects.query', { objects: Object.fromEntries(drivers.map((d) => [d, null])) })).result as { status: Record<string, Record<string, unknown>> }).status
+  const history = async (params: Record<string, unknown>) => (await call('server.temperature_store', params)).result as Record<string, { temperatures: (number | null)[] }>
+  expect((await read())['closed_loop x']).toMatchObject({ stepper_state: 'idle', temperature: 41, stored_faults: ['undervoltage'] })
+  // Moonraker leaves monitors out unless asked.
+  expect(Object.keys(await history({}))).not.toContain('closed_loop x')
+  expect((await history({ include_monitors: true }))['closed_loop x'].temperatures).toHaveLength(1200)
+  await call('printer.gcode.script', { script: 'VO_CLOSED_LOOP_STATE NAME=silent' })
+  expect((await read())['closed_loop y']).toMatchObject({ temperature: null, stored_faults: null })
+})

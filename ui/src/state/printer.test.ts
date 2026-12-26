@@ -310,6 +310,23 @@ it("samples the motor drivers' temperatures, with a gap while a motor is off", a
   expect(printer.get().temps.extruder.temperatures).toEqual([219, 220, 220, 220])
 })
 
+it("samples the Max 4's closed-loop drivers from the two fields the page uses, with a gap while one is silent", async () => {
+  const { printer } = await load()
+  await answer('server.info', READY_INFO)
+  await answer('printer.objects.list', { objects: ['closed_loop x', 'closed_loop y'] })
+  const fields = ['temperature', 'stored_faults']
+  const sub = take('printer.objects.subscribe')
+  expect(sub.params).toEqual({ objects: { 'closed_loop x': fields, 'closed_loop y': fields } })
+  sub.resolve({ status: { 'closed_loop x': { temperature: 41, stored_faults: [] }, 'closed_loop y': { temperature: null, stored_faults: null } } })
+  await tick()
+  await answer('printer.objects.query', SETTINGS)
+  await answer('server.temperature_store', { 'closed_loop x': { temperatures: [39, 40] }, 'closed_loop y': { temperatures: [38, null] } })
+  await vi.advanceTimersByTimeAsync(1000)
+  await frame()
+  expect(printer.get().temps['closed_loop x'].temperatures).toEqual([39, 40, 41])
+  expect(printer.get().temps['closed_loop y'].temperatures).toEqual([38, 0, 0])
+})
+
 it("subscribes box_extras without its boxes list when the Box controller carries them, and in full without it", async () => {
   const { partlySubscribed } = await load()
   await answer('server.info', READY_INFO)

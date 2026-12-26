@@ -273,6 +273,23 @@
         "repaired": "A Valve Oil kijavította",
         "info": "Tájékoztatás"
       }
+    },
+    "stored": {
+      "title": "Motorvezérlők tárolt hibái",
+      "about": "Az X és Y motorvezérlőben tárolt hibák. A vezérlő nem jegyzi fel, mikor történtek.",
+      "none": "Nincs tárolt hiba",
+      "unread": "Nem sikerült beolvasni",
+      "undervoltage_normal": "A nyomtató kikapcsolása után az alacsony feszültség normális.",
+      "fault": {
+        "overcurrent": "Túláram",
+        "phase_loss": "Fáziskiesés",
+        "overvoltage": "Túlfeszültség",
+        "undervoltage": "Alacsony feszültség",
+        "out_of_tolerance": "Pozícióhiba",
+        "encoder_alarm": "Jeladóhiba",
+        "high_temp_alarm": "Túlmelegedés",
+        "unknown": "Ismeretlen hiba: {{n}}"
+      }
     }
   },
   "explorer": {

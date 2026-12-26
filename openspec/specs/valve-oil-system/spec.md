@@ -390,6 +390,17 @@ Printer details SHALL give the firmware the mainboard, the THR, and each USB Box
 - **WHEN** an operator downloads a support bundle before Klipper has reported any board's firmware
 - **THEN** its printer details say the boards' firmware is unknown
 
+### Requirement: The support bundle has the closed-loop drivers' stored faults
+On a printer with closed-loop X/Y drivers, the support bundle's printer details SHALL name the faults stored in each driver, or say that there are none or that they couldn't be read.
+
+#### Scenario: A bundle from a Max 4
+- **WHEN** an operator downloads a support bundle from a Max 4 whose Y driver has an overcurrent stored
+- **THEN** its printer details name overcurrent for Y and say X has no stored faults
+
+#### Scenario: Klipper isn't running
+- **WHEN** an operator downloads a support bundle while Klipper doesn't answer
+- **THEN** the printer details say the stored faults couldn't be read, and the bundle downloads as usual
+
 ### Requirement: Operators set up notifications
 Valve Oil UI's Settings SHALL let an operator add, edit, remove, and test up to 10 services that get messages about the printer, from every service Apprise knows that isn't a program on the printer itself. No account of Valve Oil's or Apprise's SHALL be needed. For each, the operator SHALL pick the events it gets and, where the service takes one, whether a camera photo goes along. An address Apprise doesn't recognize SHALL be refused with why.
 

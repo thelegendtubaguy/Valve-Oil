@@ -273,6 +273,23 @@
         "repaired": "Valve Oil repaired it",
         "info": "For reference"
       }
+    },
+    "stored": {
+      "title": "Stored driver faults",
+      "about": "Faults stored in the X and Y motor drivers. A driver doesn't record when they happened.",
+      "none": "No faults stored",
+      "unread": "Couldn't be read",
+      "undervoltage_normal": "An undervoltage is normal after the printer is switched off.",
+      "fault": {
+        "overcurrent": "Overcurrent",
+        "phase_loss": "Phase loss",
+        "overvoltage": "Overvoltage",
+        "undervoltage": "Undervoltage",
+        "out_of_tolerance": "Position error",
+        "encoder_alarm": "Encoder fault",
+        "high_temp_alarm": "Overheating",
+        "unknown": "Unknown fault {{n}}"
+      }
     }
   },
   "explorer": {

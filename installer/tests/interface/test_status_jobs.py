@@ -438,6 +438,33 @@ class Jobs(StatusCase):
         details = zipfile.ZipFile(io.BytesIO(data)).read("printer-details.txt").decode()
         self.assertIn("\nClock: 12-hour, from the time zone (US)\n", details)
 
+    def test_the_support_bundle_names_the_closed_loop_drivers_stored_faults(self) -> None:
+        def faults() -> list[str]:
+            status, _headers, data = self.call("GET", "/api/support-bundle")
+            self.assertEqual(status, 200)
+            details = zipfile.ZipFile(io.BytesIO(data)).read("printer-details.txt").decode()
+            return [line for line in details.splitlines() if "stored faults" in line]
+
+        self.installed()
+        status_file.record_check(self.paths(), enrolled=False, printer=status_file.PrinterInfo(id="max4"),
+                                 installed_release="26.11.11.3", pending=())
+        self.moonraker.objects["closed_loop x"] = {"stored_faults": []}
+        self.moonraker.objects["closed_loop y"] = {"stored_faults": ["overcurrent", "undervoltage", "unknown_11"]}
+        self.start()
+        self.assertEqual(faults(), ["X motor driver's stored faults: none",
+                                    "Y motor driver's stored faults: Overcurrent, Undervoltage, Unknown fault 11"])
+        # A driver that hasn't answered.
+        self.moonraker.objects["closed_loop y"] = {"stored_faults": None}
+        unread = "motor driver's stored faults: couldn't be read"
+        self.assertEqual(faults(), ["X motor driver's stored faults: none", f"Y {unread}"])
+        self.moonraker.routes["GET /printer/objects/query"] = (503, {"error": {"code": 503,
+                                                                               "message": "Klippy Disconnected"}})
+        self.assertEqual(faults(), [f"X {unread}", f"Y {unread}"])
+        # Another printer has no such drivers.
+        status_file.record_check(self.paths(), enrolled=False, printer=status_file.PrinterInfo(id="plus5"),
+                                 installed_release="26.11.11.3", pending=())
+        self.assertEqual(faults(), [])
+
     def test_the_support_bundle_holds_the_newest_part_of_each_log(self) -> None:
         self.installed()
         self.write_json(MANIFEST, {"SOC": {"version": "01.01.06.02"}})
@@ -504,7 +531,8 @@ class Jobs(StatusCase):
             "Valve Oil: 26.11.11.3", "Boards running: unknown", "USB Boxes in box.cfg: no box.cfg",
             f"Kernel: {os.uname().release}",
             "Auto-updates: off", "Time zone: America/Chicago", "Clock: 12-hour, from the time zone (US)",
-            "Klipper: QIDI's", "zram: on")) + "\n")
+            "Klipper: QIDI's", "zram: on", "X motor driver's stored faults: couldn't be read",
+            "Y motor driver's stored faults: couldn't be read")) + "\n")
         klippy = archive.read("logs/klippy.log").decode()
         self.assertTrue(klippy.startswith(f"[The start of this {len(big) // 1048576} MB file is left out.]\nline "))
         self.assertTrue(klippy.endswith("line 1299999\n"))

@@ -1650,8 +1650,8 @@ class InputShaper:
 
 
 class ClosedLoop:
-    """The Max 4's closed-loop X/Y drivers: their settings commands, which move nothing, and the status QIDI's
-    closed_loop module publishes for each as `closed_loop x` and `closed_loop y`, here of a driver that answers with
+    """The Max 4's closed-loop X/Y drivers: their settings commands, which move nothing, and the status
+    closed_loop publishes for each as `closed_loop x` and `closed_loop y`, here of a driver that answers with
     its firmware version, as installer/runtime/closed_loop_firmware.py reads it."""
 
     # SET_HOMING_STATE and SET_HOMING_MODE are what QIDI's homing.py sends them around a home.
