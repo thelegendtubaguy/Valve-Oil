@@ -131,7 +131,7 @@ export const PreviewCanvas = forwardRef<PreviewCanvasHandle, PreviewCanvasProps>
     return { paths: b.marks(), run: f, pieces: f.pieces, count: f.pieces.length, moves: f.moves }
   }, [data, layers, layer, moveEnd, settings.colorMode, settings.showExtrusions, settings.showMoves, settings.showRetractions])
   const parts = useMemo(() => data.parts.map((p) => outline(p.polygon.map((pt) => [pt.x, pt.y]))), [data.parts])
-  const objectPaths = useMemo(() => (objects ?? []).filter((o) => o.polygon?.length && o.center && o.center.length >= 2).map((o) => ({ ...o, path: outline(o.polygon!) })), [objects])
+  const objectPaths = useMemo(() => (objects ?? []).filter((o) => o.center && o.center.length >= 2).map((o) => ({ ...o, path: o.polygon?.length ? outline(o.polygon) : null })), [objects])
   const colorsCss = useMemo(cssVars, [isDark])
   const hasObjects = objectPaths.length > 0
   // A new value whenever what the cached drawing holds, other than the view and the current layer's pieces, changes.
@@ -337,6 +337,7 @@ export const PreviewCanvas = forwardRef<PreviewCanvasHandle, PreviewCanvasProps>
 
     if (settings.showParts && objectPaths.length) {
       for (const o of objectPaths) {
+        if (!o.path) continue
         ctx.strokeStyle = ctx.fillStyle = tone(o)
         ctx.globalAlpha = 0.15
         ctx.fill(o.path)
@@ -499,14 +500,17 @@ export const PreviewCanvas = forwardRef<PreviewCanvasHandle, PreviewCanvasProps>
     const g = gesture.current
     if (pointers.current.size) gesture.current = { ...centroid(), travel: 99 }
     else gesture.current = null
-    // A tap, not a drag: an exclude button under it?
+    // A tap, not a drag: an exclude button under it? The nearest, since those of small objects overlap.
     if (g && g.travel <= 3 && e.type === 'pointerup' && props.onExclude && settings.showParts) {
       const { x, y } = local(e)
+      let nearest: ExcludeObject | null = null
+      let reach = 14
       for (const o of objectPaths) {
-        if (o.excluded) continue
         const [sx, sy] = toScreen(o.center![0], o.center![1])
-        if (Math.hypot(sx - x, sy - y) <= 14) return props.onExclude(o.name)
+        const away = Math.hypot(sx - x, sy - y)
+        if (away <= reach) [nearest, reach] = [o, away]
       }
+      if (nearest && !nearest.excluded) props.onExclude(nearest.name)
     }
   }
 

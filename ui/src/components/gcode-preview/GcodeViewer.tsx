@@ -122,9 +122,10 @@ export function GcodeViewer({ path, meta, data, settings, set }: Props) {
   )
 
   // Fluidd hides a lone part's outline when asked to.
+  const partCount = print.objects?.length ?? data.parts.length
   const effective = useMemo(
-    () => (settings.hideSinglePartBoundingBox && data.parts.length <= 1 && settings.showParts ? { ...settings, showParts: false } : settings),
-    [settings, data.parts.length],
+    () => (settings.hideSinglePartBoundingBox && partCount <= 1 && settings.showParts ? { ...settings, showParts: false } : settings),
+    [settings, partCount],
   )
   const toolhead = useMemo(() => (follow && print.x != null && print.y != null ? { x: print.x, y: print.y } : null), [follow, print.x, print.y])
   const z = layers[layer]?.z ?? 0
