@@ -773,6 +773,7 @@ describe('slots a printing print doesn’t use', () => {
 
   it.each<[string, Status]>([
     ['Valve Oil moves the slot', printing({ moving: [SLOT_2A] })],
+    ['the slot’s eject waits', printing({ queued: [SLOT_2A] })],
     ['a Box flow runs', printing({}, { vo_box_motion: { task: { current_queue: ['BOX_LOAD'], current_step: 'BOX_LOAD', is_paused: false } } })],
     ['a tool change runs', printing({}, { vo_box_motion: { tool_change: true } })],
   ])('edits but doesn’t eject while %s', (_, status) => {

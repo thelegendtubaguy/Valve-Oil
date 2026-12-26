@@ -117,7 +117,7 @@ pub struct BoxModel {
     /// `print_slots`), and that aren't loaded or at the hub (`spareSlots`). Their filament can be set, and Valve Oil's
     /// `VO_BOX_SLOT_EJECT` ejects them without holding the print. Empty without that module.
     pub spare_slots: Vec<usize>,
-    /// The spare slots that eject now: not moving, with no Box step running and no tool change under way
+    /// The spare slots that eject now: not moving or waiting to, with no Box step running and no tool change under way
     /// (`spareEject`).
     pub spare_eject: Vec<usize>,
     /// The USB Boxes Valve Oil's Box monitor left out of `box.cfg` because Klipper can't use their firmware, in
@@ -804,7 +804,8 @@ pub fn derive(s: &State) -> BoxModel {
         None => Vec::new(),
     };
     let tool_change = p.get(MOTION, "tool_change").as_bool() == Some(true);
-    let moving = numbers("moving").unwrap_or_default();
+    let mut moving = numbers("moving").unwrap_or_default();
+    moving.extend(numbers("queued").unwrap_or_default());
     let spare_eject = if t.is_some() || tool_change {
         Vec::new()
     } else {
@@ -1848,6 +1849,9 @@ mod tests {
         assert!(!slot_actions(&moving, moving.slot(2).unwrap()).eject);
         assert!(slot_actions(&moving, moving.slot(2).unwrap()).edit, "setting its filament moves nothing");
         assert!(slot_actions(&moving, moving.slot(3).unwrap()).eject);
+        let queued = json!({"vo_box_spare_slots": {"print_slots": [0, 1], "moving": [], "queued": [2]}});
+        let queued = spare("printing", json!([0, 1]), json!([]), queued, SPARE);
+        assert!(!slot_actions(&queued, queued.slot(2).unwrap()).eject);
         let task = motion(json!({"flow_id": 1, "current_queue": ["BOX_LOAD"], "current_step": "BOX_LOAD"}));
         let stepping = spare("printing", json!([0, 1]), json!([]), json!({"vo_box_motion": task}), SPARE);
         assert!(!slot_actions(&stepping, stepping.slot(2).unwrap()).eject);

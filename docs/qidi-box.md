@@ -236,11 +236,11 @@ An eject pulls the slot's filament back until its inlet sensor clears. If the sl
 
 ### Ejecting during a print
 
-While a print is printing, a slot the print doesn't use has **Eject** and its filament's pencil on the Box card in [Valve Oil UI](valve-oil-ui.md) and on the VO screen's **Box** tab, so you can swap a spool without pausing. From the console it's `VO_BOX_SLOT_EJECT SLOT=<n>`, with slots counted from 0 (1A is 0, 1D is 3, 2A is 4). The slot pulls its filament back until the inlet sensor clears, then 50 mm more to free it, and the print carries on throughout.
+While a print is printing, a slot the print doesn't use has **Eject** and its filament's pencil on the Box card in [Valve Oil UI](valve-oil-ui.md) and on the VO screen's **Box** tab, so you can swap a spool without pausing. From the console it's `VO_BOX_SLOT_EJECT SLOT=<n>`, with slots counted from 0 (1A is 0, 1D is 3, 2A is 4). The slot pulls its filament back until the inlet sensor clears, then about 300 mm more to free it, and the print carries on throughout. It also works while the print is starting.
 
 A slot is in use, and can't be ejected this way, when one of the print's tools maps to it, its filament is loaded or at the hub, or the print could switch to it after a runout, through [When a spool runs out](#when-a-spool-runs-out) or its [backups](#choosing-backups). Until the printer has read which tools the file uses, every mapped slot counts as in use.
 
-- A pause, or a Box load, unload, or tool change, holds the eject until it's done, and it then carries on.
+- A pause, a Box load, unload, or tool change, or homing and probing, such as the bed mesh at the start of a print, holds the eject until it's done, and it then carries on.
 - While a print is paused, and between prints, **Eject** runs the usual [eject](#eject).
 - If the inlet sensor still sees filament after 3000 mm, the eject stops with `Box slot 1B eject stopped after 3000 mm with filament still at its inlet sensor.` and the slot is marked as failed. Check the filament isn't caught on the spool, then eject it between prints.
 

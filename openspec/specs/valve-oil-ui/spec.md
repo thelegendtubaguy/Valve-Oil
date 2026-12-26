@@ -531,7 +531,7 @@ After a connection that was open drops, the screens SHALL keep the printer's las
 - **THEN** Home, the camera and the dialog stay, the notice shows until the connection is back, and then the values update
 
 ### Requirement: Box slot actions for slots a print doesn't use
-While a print is printing, VO UI's Box card SHALL offer editing the filament and Eject for a Box slot with filament that isn't among the slots Valve Oil reports the print uses or may switch to, isn't loaded, and isn't at the hub. Eject SHALL send `VO_BOX_SLOT_EJECT`, and SHALL be unavailable while that slot moves, a vendor Box task runs, or a tool change is under way.
+While a print is printing, VO UI's Box card SHALL offer editing the filament and Eject for a Box slot with filament that isn't among the slots Valve Oil reports the print uses or may switch to, isn't loaded, and isn't at the hub. Eject SHALL send `VO_BOX_SLOT_EJECT`, and SHALL be unavailable while that slot moves or waits to, a vendor Box task runs, or a tool change is under way.
 
 #### Scenario: A slot the print doesn't use, while printing
 - **WHEN** an operator selects, while a print is printing, a slot with filament the print doesn't use or switch to

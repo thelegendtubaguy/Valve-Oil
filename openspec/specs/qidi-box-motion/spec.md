@@ -469,22 +469,30 @@ Valve Oil SHALL provide a console command that moves one Box slot's filament a r
 - **THEN** the hub record updates as for a flow's motion
 
 ### Requirement: QIDI Box slot moves take turns
-Only one Valve Oil move SHALL drive a Box slot at a time. While a print is printing, grabs and ejects of unused slots SHALL move one slot at a time, in the order asked, without holding back the print. Both SHALL wait while a flow runs or is paused, a tool change is under way, or the Box's button is in use, and an eject SHALL also wait while a print is paused. Between prints and while a print is paused the grabs SHALL run together, a moment apart.
+Only one Valve Oil move SHALL drive a Box slot at a time. While a print is printing, grabs and ejects of unused slots SHALL move one slot at a time, in the order asked, without holding back the print. Both SHALL wait while a flow runs or is paused, a tool change is under way, or the Box's button is in use, and an eject SHALL also wait while a print is paused or the toolhead homes or probes. Between prints and while a print is paused the grabs SHALL run together, a moment apart.
 
 #### Scenario: The Box is busy
 - **WHEN** a grab or eject is waiting while a flow runs, or an eject while a print is paused
 - **THEN** it starts once that ends, and a grab whose slot's filament was pulled out by then is dropped
+
+#### Scenario: Homing or probing starts during an eject
+- **WHEN** the toolhead starts to home or probe, or a flow starts, while an eject runs
+- **THEN** the slot stops first, and the eject carries on once that ends
 
 #### Scenario: Several slots while printing
 - **WHEN** several slots are inserted or ejected while a print is printing
 - **THEN** their moves run one after another in the order asked, and none runs while a spool is turned on its rollers
 
 ### Requirement: Eject of a QIDI Box slot the print doesn't use
-While a print is printing, `VO_BOX_SLOT_EJECT SLOT=<n>` SHALL eject a slot with filament at its inlet that the print doesn't use and can't switch to, without holding back the print, by moving its filament back until the inlet sensor clears and then 50 mm further. It SHALL refuse with a console error, moving nothing, outside printing, for a slot the print uses or may switch to, for a slot moving or without filament at its inlet.
+While a print is printing, `VO_BOX_SLOT_EJECT SLOT=<n>` SHALL eject a slot with filament at its inlet that the print doesn't use and can't switch to, without holding back the print or waiting for the G-code queue, by moving its filament back in one run until the inlet sensor clears and then far enough to free it. It SHALL refuse with a console error, moving nothing, outside printing and for a slot the print may use, a slot moving or waiting to, or one without filament at its inlet.
 
 #### Scenario: Ejecting an unused slot
 - **WHEN** `VO_BOX_SLOT_EJECT` names a slot the printing print doesn't use, with filament at its inlet
 - **THEN** the command returns at once, the print runs on, and the slot is saved empty with no runout counted
+
+#### Scenario: Ejecting while a print starts
+- **WHEN** the operator ejects an unused slot while `PRINT_START` runs
+- **THEN** the slot moves at once, or once a Box load, homing, or probing under way is done
 
 #### Scenario: A slot the print uses, or no print printing
 - **WHEN** it names a slot the print uses or may switch to, or no print is printing
