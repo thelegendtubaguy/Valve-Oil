@@ -11,6 +11,10 @@
 
 import math
 
+# Valve Oil: how far apart two positions may be and still be the same place,
+# mm. The bed mesh's and Klipper's own rounding stay far below it.
+SAME_PLACE = .001
+
 def calc_skew_factor(ac, bd, ad):
     side = math.sqrt(2*ac*ac + 2*bd*bd - 4*ad*ad) / 2.
     return math.tan(math.pi/2 - math.acos(
@@ -27,9 +31,20 @@ class PrinterSkew:
         self.yz_factor = 0.
         self.skew_profiles = {}
         self._load_storage(config)
-        self.printer.register_event_handler("klippy:connect",
-                                            self._handle_connect)
         self.next_transform = None
+        # Valve Oil: whether moves go to the printer's own positions now, as
+        # vo_skew sets it for filament changes and pauses.
+        self.held = lambda: False
+        # Valve Oil: the last position asked for, where it went, and whether
+        # that was corrected. When correcting starts or stops, the toolhead
+        # stays, and moves along Z or E leave it there: the next move along X
+        # or Y goes to its own place. One that prints starts from its own
+        # corrected start, so the line lies on the layer below. Until then a
+        # travel along X or Y alone stays uncorrected, since it may be the
+        # way straight out of the chute.
+        self.last = self.out = None
+        self.corrected = False
+        self.limits = []
         gcode = self.printer.lookup_object('gcode')
         gcode.register_command('GET_CURRENT_SKEW', self.cmd_GET_CURRENT_SKEW,
                                desc=self.cmd_GET_CURRENT_SKEW_help)
@@ -40,9 +55,42 @@ class PrinterSkew:
                                desc=self.cmd_SET_SKEW_help)
         gcode.register_command('SKEW_PROFILE', self.cmd_SKEW_PROFILE,
                                desc=self.cmd_SKEW_PROFILE_help)
-    def _handle_connect(self):
-        gcode_move = self.printer.lookup_object('gcode_move')
-        self.next_transform = gcode_move.set_move_transform(self, force=True)
+    # Valve Oil: the transform is in the chain only while a factor isn't zero,
+    # so a print without correction doesn't pass every move through it.
+    def _above(self):
+        """The transform right above this one and the name of its link, (None,
+        None) at the top of the chain, or None when this isn't in it."""
+        above = name = None
+        current = self.printer.lookup_object('gcode_move').move_transform
+        while current is not None:
+            if current is self:
+                return above, name
+            above = current
+            # The tuning tower names its link differently.
+            name = ('next_transform' if hasattr(current, 'next_transform')
+                    else 'normal_transform')
+            current = getattr(current, name, None)
+        return None
+    def _join(self):
+        eventtime = self.printer.get_reactor().monotonic()
+        status = self.printer.lookup_object('toolhead').get_status(eventtime)
+        self.limits = [(status['axis_minimum'][axis],
+                        status['axis_maximum'][axis]) for axis in (0, 1)]
+        if self._above() is None:
+            gcode_move = self.printer.lookup_object('gcode_move')
+            self.next_transform = gcode_move.set_move_transform(
+                self, force=True)
+    def _leave(self):
+        found = self._above()
+        if found is None:
+            return
+        above, name = found
+        if above is None:
+            gcode_move = self.printer.lookup_object('gcode_move')
+            gcode_move.set_move_transform(self.next_transform, force=True)
+        else:
+            setattr(above, name, self.next_transform)
+        self.next_transform = None
     def _load_storage(self, config):
         stored_profs = config.get_prefix_sections(self.name)
         # Remove primary skew_correction section, as it is not a stored profile
@@ -65,17 +113,65 @@ class PrinterSkew:
             + pos[2] * self.xz_factor
         skewed_y = pos[1] + pos[2] * self.yz_factor
         return [skewed_x, skewed_y] + pos[2:]
+    def _is_at(self, position, corrected):
+        self.out = list(position)
+        self.last = self.calc_unskew(self.out) if corrected else self.out[:]
+        self.corrected = corrected
     def get_position(self):
-        return self.calc_unskew(self.next_transform.get_position())
+        position = self.next_transform.get_position()
+        if self.out is None or any(
+                abs(position[axis] - self.out[axis]) > SAME_PLACE
+                for axis in (0, 1, 2)):
+            # Homing or a move of the toolhead alone put it here.
+            self._is_at(position, not self.held())
+        return self.last[:3] + position[3:]
+    def _place(self, position):
+        """Where a corrected position is, no further than the X and Y travel
+        when the position itself is inside it."""
+        place = self.calc_skew(position)
+        for axis, (low, high) in enumerate(self.limits):
+            if low <= position[axis] <= high:
+                place[axis] = min(max(place[axis], low), high)
+            else:
+                # Klipper refuses it as without correction.
+                place[axis] = position[axis]
+        return place
     def move(self, newpos, speed):
-        corrected_pos = self.calc_skew(newpos)
-        self.next_transform.move(corrected_pos, speed)
-    def _update_skew(self, xy_factor, xz_factor, yz_factor):
+        if self.last is None:
+            self.get_position()
+        last = self.last
+        corrected = not self.held()
+        if corrected != self.corrected:
+            stays = newpos[0] == last[0], newpos[1] == last[1]
+            if all(stays):
+                out = self.out[:2] + newpos[2:]
+                self.next_transform.move(out, speed)
+                self.last, self.out = list(newpos), out
+                return
+            if corrected and newpos[3] > last[3]:
+                self.next_transform.move(self._place(last), speed)
+            elif corrected and any(stays):
+                corrected = False
+        out = self._place(newpos) if corrected else list(newpos)
+        self.next_transform.move(out, speed)
+        self.last, self.out, self.corrected = list(newpos), out, corrected
+    def set_factors(self, xy_factor, xz_factor, yz_factor,
+                    uncorrected_here=False):
+        """UNCORRECTED_HERE: the toolhead is where the print would be without
+        correction, as after a power-loss resume, so the print's position
+        stays and its next line goes to its own place."""
+        corrects = xy_factor or xz_factor or yz_factor
+        if corrects:
+            self._join()
         self.xy_factor = xy_factor
         self.xz_factor = xz_factor
         self.yz_factor = yz_factor
-        gcode_move = self.printer.lookup_object('gcode_move')
-        gcode_move.reset_last_position()
+        self.last = self.out = None
+        if not corrects:
+            self._leave()
+        elif uncorrected_here:
+            self._is_at(self.next_transform.get_position(), False)
+        self.printer.lookup_object('gcode_move').reset_last_position()
     cmd_GET_CURRENT_SKEW_help = "Report current printer skew"
     def cmd_GET_CURRENT_SKEW(self, gcmd):
         out = "Current Printer Skew:"
@@ -97,10 +193,11 @@ class PrinterSkew:
     cmd_SET_SKEW_help = "Set skew based on lengths of measured object"
     def cmd_SET_SKEW(self, gcmd):
         if gcmd.get_int("CLEAR", 0):
-            self._update_skew(0., 0., 0.)
+            self.set_factors(0., 0., 0.)
             return
         planes = ["XY", "XZ", "YZ"]
-        for plane in planes:
+        factors = [self.xy_factor, self.xz_factor, self.yz_factor]
+        for i, plane in enumerate(planes):
             lengths = gcmd.get(plane, None)
             if lengths is not None:
                 try:
@@ -112,8 +209,8 @@ class PrinterSkew:
                     raise gcmd.error(
                         "skew_correction: improperly formatted entry for "
                         "plane [%s]\n%s" % (plane, gcmd.get_commandline()))
-                factor = plane.lower() + '_factor'
-                setattr(self, factor, calc_skew_factor(*lengths))
+                factors[i] = calc_skew_factor(*lengths)
+        self.set_factors(*factors)
     cmd_SKEW_PROFILE_help = "Profile management for skew_correction"
     def cmd_SKEW_PROFILE(self, gcmd):
         if gcmd.get('LOAD', None) is not None:
@@ -125,7 +222,7 @@ class PrinterSkew:
                     "skew_correction:  Load failed, unknown profile [%s]"
                     % (name))
                 return
-            self._update_skew(prof['xy_skew'], prof['xz_skew'], prof['yz_skew'])
+            self.set_factors(prof['xy_skew'], prof['xz_skew'], prof['yz_skew'])
         elif gcmd.get('SAVE', None) is not None:
             name = gcmd.get('SAVE')
             configfile = self.printer.lookup_object('configfile')

@@ -163,6 +163,13 @@ In Home's expanded Fans and lights card, the Fans tab SHALL show the shutdown ac
 - **AND** switching tabs does not change the title row's height
 - **AND** the existing tab selection and folding behavior is preserved
 
+### Requirement: Case light in the top bar
+When the printer has `output_pin caselight`, VO UI's top bar SHALL show a button on every page that shows whether the case light is on and switches it with `SET_PIN`, as Home's Fans and lights card does. It SHALL be disabled while Klipper isn't ready. On a phone the top bar SHALL leave out the theme button, which Settings also offers, so the case light doesn't add a row.
+
+#### Scenario: Switching the light from any page
+- **WHEN** the operator presses the button on Files with the case light off
+- **THEN** VO UI turns the light on at its configured scale, and the button and Home's Case light switch both show it on
+
 ### Requirement: Home's print card shows the print start's stages
 While a print start runs, Home's print card SHALL list the start's stages as the printer reports them, in order, with those done ticked, the current one marked, and the ones to come plain, in place of the print's progress, and SHALL say the print is starting. Heating stages SHALL show their targets, loading filament the Box slot, and the bed mesh the saved mesh or that it is adaptive. The card SHALL keep its print actions during the start and SHALL show the progress again once the start ends.
 
@@ -189,6 +196,25 @@ VO UI's Box card SHALL show a Box slot's Unload and Eject while its filament is 
 - **WHEN** an operator selects a Tangled slot whose filament is at the slot
 - **THEN** the card shows Tangled, Eject, and Clear Tangled, and no Load
 - **AND** Clear Tangled clears the mark, and Load shows again
+
+### Requirement: A pressed Box button waits for the printer
+From the press of Load, Unload, Eject, Cut, Retry, or Stop, VO UI's Box and External spool cards and the VO screen SHALL mark the button and say they're waiting for the printer, and SHALL send no other Box command except Stop. The wait SHALL last until the printer runs the command, finishes it, or refuses it, however long that takes, and SHALL end when Moonraker or Klipper is lost.
+
+#### Scenario: Load pressed twice while Klipper is busy
+- **WHEN** an operator presses Load while Klipper is reading another spool's tag, and presses it again
+- **THEN** one load is sent, the card or tab says it's waiting for the printer, also after the operator leaves it and comes back, and the load's progress takes over once it runs
+
+#### Scenario: Klipper refuses the command
+- **WHEN** Klipper answers the command with an error
+- **THEN** the error shows and the slot's buttons work again
+
+#### Scenario: Connection or Klipper lost while waiting
+- **WHEN** the connection to Moonraker drops, or Klipper stops or restarts, before the command runs
+- **THEN** the wait ends, and the buttons work again once Klipper is ready
+
+#### Scenario: A failed step
+- **WHEN** an operator presses Retry on a failed step and the printer hasn't run it yet
+- **THEN** Stop still works
 
 ### Requirement: The external spool shows as not loaded away from the toolhead
 VO UI's Box card and External spool card, and the VO screen's Box tab, SHALL show the external spool as not loaded, with an empty spool and its saved filament dimmed, while the printer reports that the external spool's filament isn't at the toolhead. They SHALL show it as before while it is loaded, and while the toolhead's filament sensor reads nothing.
@@ -453,15 +479,31 @@ While a tab is hidden, its title's print state and percentage SHALL keep followi
 - **THEN** the tab's title shows 41%
 
 ### Requirement: Motor driver temperatures
-Valve Oil UI's Home SHALL show, with the printer's other sensors and on the temperature chart, the temperature of each motor driver that measures one. Printers whose drivers don't measure it SHALL list none. A driver reports nothing while its motor is off, and SHALL then show no reading and leave a gap in its line.
+Valve Oil UI's Home SHALL show, with the printer's other sensors and on the temperature chart, the temperature of each motor driver that measures one. Printers whose drivers don't measure it SHALL list none. A driver that has no reading, as a TMC driver has none while its motor is off, SHALL show no reading and leave a gap in its line.
 
 #### Scenario: Printing on a Plus 5
 - **WHEN** a print is running on a printer whose X and Y drivers measure their temperature
 - **THEN** Home's Temperatures card shows the X and Y motor drivers' live temperatures
 
 #### Scenario: Motors turned off
-- **WHEN** the motors turn off after a print
+- **WHEN** the motors turn off after a print on a printer with TMC drivers
 - **THEN** each driver shows `—`, and its chart line ends where the motors turned off
+
+#### Scenario: Max 4
+- **WHEN** an operator opens Home on a Max 4, with the motors on or off
+- **THEN** the Temperatures card shows the X and Y motor drivers' temperatures, and the chart has a line for each
+
+### Requirement: Faults stored in the closed-loop drivers
+On a printer with closed-loop X/Y drivers, Valve Oil UI's Diagnostics tab SHALL list the faults stored in each driver by name, and SHALL say that the driver doesn't record when they happened. Other printers SHALL show nothing about them.
+
+#### Scenario: A driver with stored faults
+- **WHEN** an operator opens the Diagnostics tab on a Max 4 whose X driver has an overcurrent and an undervoltage stored
+- **THEN** the tab names both for X once each, and says for Y that no faults are stored
+- **AND** it says an undervoltage is normal after the printer is switched off
+
+#### Scenario: A driver that didn't answer
+- **WHEN** a driver hasn't answered with its stored faults
+- **THEN** the tab says they couldn't be read, not that there are none
 
 ### Requirement: Temperature history covers hidden time
 Valve Oil UI's temperature charts SHALL NOT draw readings it didn't take. When a tab is shown after it missed samples, it SHALL replace its temperature history with Moonraker's.
@@ -489,7 +531,7 @@ After a connection that was open drops, the screens SHALL keep the printer's las
 - **THEN** Home, the camera and the dialog stay, the notice shows until the connection is back, and then the values update
 
 ### Requirement: Box slot actions for slots a print doesn't use
-While a print is printing, VO UI's Box card SHALL offer editing the filament and Eject for a Box slot with filament that isn't among the slots Valve Oil reports the print uses or may switch to, isn't loaded, and isn't at the hub. Eject SHALL send `VO_BOX_SLOT_EJECT`, and SHALL be unavailable while that slot moves, a vendor Box task runs, or a tool change is under way.
+While a print is printing, VO UI's Box card SHALL offer editing the filament and Eject for a Box slot with filament that isn't among the slots Valve Oil reports the print uses or may switch to, isn't loaded, and isn't at the hub. Eject SHALL send `VO_BOX_SLOT_EJECT`, and SHALL be unavailable while that slot moves or waits to, a vendor Box task runs, or a tool change is under way.
 
 #### Scenario: A slot the print doesn't use, while printing
 - **WHEN** an operator selects, while a print is printing, a slot with filament the print doesn't use or switch to

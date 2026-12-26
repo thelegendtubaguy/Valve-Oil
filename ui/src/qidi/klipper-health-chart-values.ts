@@ -2,7 +2,6 @@
 
 export type VoKlipperHealthState = {
   timers: number
-  removed_timers: number
   main_thread_load: number | null
   timer_delay: number
 }

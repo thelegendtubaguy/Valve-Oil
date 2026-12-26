@@ -288,10 +288,7 @@ pub fn status_line(s: &State) -> String {
             crate::data::i18n::Language::Chinese => format!("已暂停 · {pct}%"),
             crate::data::i18n::Language::Japanese => format!("一時停止中 · {pct}%"),
         },
-        _ if !p.get("box_extras", "box_button_state").is_null()
-            && p.get("box_extras", "box_button_state").as_bool() != Some(false)
-            && p.get("box_extras", "box_button_state").as_u64() != Some(0) =>
-        {
+        _ if p.get(crate::data::box_model::MOTION, "busy").as_bool() == Some(true) => {
             crate::data::i18n::text(s.language(), "Box busy").into()
         }
         _ => crate::data::i18n::text(s.language(), "Ready").into(),

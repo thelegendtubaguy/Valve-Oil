@@ -585,8 +585,10 @@ class BoxFirmwareFlowTests(UsbBoardFlowCases, unittest.TestCase):
                                                       usb_state=printer.usb_state)
                 self.assertEqual(self.execute(paths, printer, reporter, "install", by_id=str(by_id)), 0)
                 self.assertEqual(printer.states, printer.original)
-                listed = box_config.monitor().generate([after if appears else before],
-                                                       box_config.monitor().Q2_EXTRAS_TEMPLATE)
+                # The new name is listed in Valve Oil's layout. Until it appears, QIDI's box.cfg is left for the Box
+                # monitor, which leaves out the Box's old name.
+                listed = (box_config.monitor().generate([after]) if appears else
+                          box_config.monitor().generate([before], box_config.monitor().Q2_EXTRAS_TEMPLATE))
                 self.assertEqual(seen, [listed])
                 self.assertEqual(box_config.monitor().load_record(str(paths.printer_data_root)) or {},
                                  {after: 1} if appears else {})

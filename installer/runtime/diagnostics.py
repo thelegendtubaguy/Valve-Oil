@@ -267,7 +267,7 @@ SIGNATURES = {
         Signature(
             id="qidi_error",
             title="QIDI error codes",
-            meaning="QIDI's code reported these errors. The lines before each show what led up to it.",
+            meaning="The printer reported these errors. The lines before each show what led up to it.",
             action="Look up the code in the table of QIDI's error codes; report it with the support bundle if it recurs.",
             docs="qidi-error-codes",
         ),
@@ -281,7 +281,7 @@ TIMESTAMP = re.compile(rb"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) - ")
 # Every line a signature reads contains one of these; everything else is skipped without decoding.
 MARKERS = re.compile(
     rb"Start printer at|MCU '[\w ]+' config:|got \{|\[MCB\] STATE|Code:QDE_|vo_box_watch: |box_flow_recovery: "
-    rb"|ENABLE delay: stepper=slot|Status changed: |^variable_package_version = |Data error, discard the data value=999"
+    rb"|vo_box_motion: |ENABLE delay: stepper=slot|Status changed: |^variable_package_version = |Data error, discard the data value=999"
     rb"|no commands from Klipper|had to resend commands to|vo_closed_loop_watch: "
 )
 VERSION = re.compile(r'^variable_package_version = "([\d.]+)"')
@@ -292,6 +292,7 @@ REPLY_NAME = re.compile(r"'#name': '([^']+)'")
 REPLY_FIELD = re.compile(r"'(oid|clk|next_s|now|stepper_oid|state)': (-?\d+)")
 MCB_STATE = re.compile(r"\[MCB\] STATE \{.*'state': (\d+)")
 QIDI_ERROR = re.compile(r"Code:(QDE_\d+_\d+); Message:(.*)")
+# Releases before 26.12.24.1, whose unloads pulled with G-code Klipper could drop.
 UNLOAD = re.compile(
     FLOW_RECOVERY + r"(\S+) unload from the toolhead: .*extruder pulled back ([\d.]+) mm, [\d.]+ of them after its "
     r"pull-back(?:, and moved (unknown|[\d.]+ mm))?"
@@ -299,7 +300,8 @@ UNLOAD = re.compile(
 DROPPED = re.compile(FLOW_RECOVERY + r"Box unload of (\S+) stopped: Klipper didn't move the extruder")
 STUCK = re.compile(FLOW_RECOVERY + r"Box unload of (\S+) stopped: the toolhead filament sensor still detects")
 CANCELLED_CHANGE = re.compile(FLOW_RECOVERY + r"filament change inside cancelled part (.+?);")
-CLOCK_RESET = re.compile(FLOW_RECOVERY + r"(\S+) step clock reset before the unload")
+# vo_box_motion resets a slot's step clock before it moves a slot the Box fed; earlier releases before each unload.
+CLOCK_RESET = re.compile(FLOW_RECOVERY + r"\S+ step clock reset before the unload|vo_box_motion: \S+ step clock reset$")
 UNLOAD_FAILURE = "QDE_004_008"
 # A toolhead load-cell reading Klipper received with nothing waiting for it, and the value QIDI's code reads then.
 LOST_READING = re.compile(r"mcu 'THR': got \{.*'#name': 'query_cs1237_data'")
@@ -332,7 +334,7 @@ WATCH_ABORT_DROPPED = re.compile(
     WATCH + r"auto-feed aborted while Klipper moves the slot: slot (\S+) \(Box (\d+)\): .*? ([\d.]+) s of"
 )
 # Lines that put the events before a QIDI error code in context.
-CONTEXT = re.compile(r"Status changed: |vo_box_watch: |box_flow_recovery: |Start printer at")
+CONTEXT = re.compile(r"Status changed: |vo_box_watch: |box_flow_recovery: |vo_box_motion: |Start printer at")
 
 
 def signed32(value: int) -> int:

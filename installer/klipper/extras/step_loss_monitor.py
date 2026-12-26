@@ -36,18 +36,8 @@
 # The monitor is on unless the saved variable `vo_step_loss_monitor` is set
 # false and recovery is off. On printers without QIDI's closed-loop drivers it
 # does nothing.
-#
-# QIDI's closed_loop module writes `$0x<function>` to klippy.log for every
-# reply from a driver. The monitor's reads, about five a second, made the
-# `$0x39` lines two thirds of klippy.log's lines on a Max 4 during a
-# resonance test, and each cost the main loop a log record. On closed-loop
-# printers the monitor gives that module a `logging` that drops exactly that
-# line before Python's logging sees it and passes every other call on. The
-# replies still reach every `cl:x` and `cl:y` handler, this monitor's
-# included.
 
 import logging
-import sys
 import time
 
 ENABLE_VARIABLE = "vo_step_loss_monitor"
@@ -113,46 +103,6 @@ def parse_reply(data):
             or sum(data[:-1]) & 0xff != data[-1]:
         return None
     return int.from_bytes(data[3:7], "big", signed=True)
-
-
-# QIDI's compiled closed_loop module, as Klipper imports it, and the line it
-# logs for each position-error reply, `logging.info("$0x39")` (closed_loop.so
-# in QIDI's Max 4 firmware 01.01.06.05 and 01.01.07.01).
-CLOSED_LOOP_MODULE = "extras.closed_loop"
-REPLY_LINE = "$0x%02x" % READ_POSITION_ERROR
-
-
-class QuietClosedLoopLogging:
-    """The logging module as QIDI's closed_loop sees it, without the line
-    for each position-error reply. Everything else goes to logging."""
-
-    vo_quiet = True
-
-    def __init__(self, module):
-        self.module = module
-
-    def info(self, msg, *args, **kwargs):
-        if msg != REPLY_LINE:
-            self.module.info(msg, *args, **kwargs)
-
-    def __getattr__(self, name):
-        return getattr(self.module, name)
-
-
-def quiet_closed_loop_log():
-    """Give QIDI's closed_loop module a logging that leaves out the
-    position-error reply lines. Cython looks a module's globals up by name at
-    each use, so its compiled code calls this one from then on. True when it
-    is in place, also from an earlier Klipper start in this process."""
-    module = sys.modules.get(CLOSED_LOOP_MODULE)
-    current = getattr(module, "logging", None)
-    if getattr(current, "vo_quiet", False):
-        return True
-    # A module whose logging isn't Python's own isn't the one this is for.
-    if current is not logging:
-        return False
-    module.logging = QuietClosedLoopLogging(current)
-    return True
 
 
 class StepLossMonitor:
@@ -225,10 +175,6 @@ class StepLossMonitor:
             logging.info("vo_step_loss_monitor: no QIDI closed-loop X/Y"
                          " drivers; monitor off")
             return
-        if quiet_closed_loop_log():
-            logging.info("vo_step_loss_monitor: QIDI's closed_loop position"
-                         " error reply lines (%s) are left out of klippy.log",
-                         REPLY_LINE)
         self.cl = cl
         self.addrs = {name: addrs[name] for name in STEPPERS}
         lookup = self.printer.lookup_object
@@ -695,12 +641,14 @@ class StepLossMonitor:
             self.action = None
 
     def _pause(self):
-        if not self._printing(self.reactor.monotonic()):
-            return
         try:
-            self.gcode.run_script("PAUSE")
+            self._run_in_print("PAUSE")
         except Exception:
             logging.exception("vo_step_loss_monitor: PAUSE failed")
+
+    def _run_in_print(self, script):
+        return self.printer.lookup_object("vo_print_guard").run_in_print(
+            script)
 
     def _cancel(self, cancellation):
         # As Fluidd's and the screen's cancel: QIDI's virtual_sdcard cancel
@@ -722,7 +670,14 @@ class StepLossMonitor:
         if not self._printing(self.reactor.monotonic()):
             return
         self.recoveries += 1
-        if not self._try_script(RECOVER_MACRO):
+        try:
+            if not self._run_in_print(RECOVER_MACRO):
+                return
+            corrected = True
+        except Exception:
+            logging.exception("vo_step_loss_monitor: %s failed", RECOVER_MACRO)
+            corrected = False
+        if not corrected:
             self.gcode.respond_raw(
                 "!! The toolhead position couldn't be corrected after the"
                 " slip. The print is paused.")

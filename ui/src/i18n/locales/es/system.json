@@ -273,6 +273,23 @@
         "repaired": "Valve Oil lo reparó",
         "info": "Para referencia"
       }
+    },
+    "stored": {
+      "title": "Fallos guardados de los drivers",
+      "about": "Fallos guardados en los drivers de los motores X e Y. El driver no registra cuándo ocurrieron.",
+      "none": "Sin fallos guardados",
+      "unread": "No se pudieron leer",
+      "undervoltage_normal": "Un subvoltaje es normal después de apagar la impresora.",
+      "fault": {
+        "overcurrent": "Sobrecorriente",
+        "phase_loss": "Pérdida de fase",
+        "overvoltage": "Sobrevoltaje",
+        "undervoltage": "Subvoltaje",
+        "out_of_tolerance": "Error de posición",
+        "encoder_alarm": "Fallo del encoder",
+        "high_temp_alarm": "Sobrecalentamiento",
+        "unknown": "Fallo desconocido {{n}}"
+      }
     }
   },
   "explorer": {

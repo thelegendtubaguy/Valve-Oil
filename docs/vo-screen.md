@@ -26,6 +26,8 @@ Set the VO screen's brightness, from 50% to 100%, **Sleep when idle**, **Sleep d
 
 After the time chosen in **Sleep when idle** without a touch (10 minutes unless you change it), the VO screen shows its screensaver. It only sleeps between prints unless **Sleep during prints** is on, and a paused print wakes it either way. A touch wakes it and does nothing else, so the touch that wakes it can't press a button. **Never** keeps it awake.
 
+The lamp button at the top of Home turns the case light on and off.
+
 When **Turn off case light on sleep** is on (the default), sleeping turns the case light off and waking turns it back on. During a print with timelapse enabled, the case light stays on so the frames aren't dark.
 
 On the Max 4, Plus 5, and Smart 5, **Turn off RGB light on sleep** (off by default) does the same for the RGB light, during prints too. Waking brings back the effect it had. A light breathing for a [finished print](print-start.md#finished-print-light) stops, and waking brings back the printer's status light.
@@ -73,7 +75,7 @@ The VO screen's clock is in the printer's [time zone](settings.md#time-zone). **
 
 ## Printer settings
 
-The VO screen's **Settings → Printer** has **Motors off when idle**, the [auxiliary fan's speed while the chamber heats](print-start.md#auxiliary-fan-while-heating-the-chamber) on printers with a chamber heater, the [bed mesh area and probe points](print-start.md#bed-mesh-area-and-probe-points), [**Polar cooler attached**](print-start.md#polar-cooler) on the Max 4 and Plus 5, [**When a spool runs out**](qidi-box.md#when-a-spool-runs-out) with a QIDI Box, the [load alert](qidi-box.md#load-alert)'s tune with **Play** and its RGB light, the [finished print light](print-start.md#finished-print-light), and **Timelapse**. **Timelapse** opens the [timelapse](https://github.com/mainsail-crew/moonraker-timelapse) settings that Valve Oil UI's Settings → Timelapse and Fluidd's timelapse settings have, in tabs: **Capture**, **Parking** while **Park Head** is on, and **Render**. Drag a tab's list to see the rest of it. A setting your `moonraker.conf` sets is shown but can't be changed. A change on any of them shows on the others.
+The VO screen's **Settings → Printer** has **Motors off when idle**, [**Skew correction**](tools.md#skew-correction) once you've saved a skew profile, the [auxiliary fan's speed while the chamber heats](print-start.md#auxiliary-fan-while-heating-the-chamber) on printers with a chamber heater, the [bed mesh area and probe points](print-start.md#bed-mesh-area-and-probe-points), [**Polar cooler attached**](print-start.md#polar-cooler) on the Max 4 and Plus 5, [**When a spool runs out**](qidi-box.md#when-a-spool-runs-out) with a QIDI Box, the [load alert](qidi-box.md#load-alert)'s tune with **Play** and its RGB light, the [finished print light](print-start.md#finished-print-light), and **Timelapse**. **Timelapse** opens the [timelapse](https://github.com/mainsail-crew/moonraker-timelapse) settings that Valve Oil UI's Settings → Timelapse and Fluidd's timelapse settings have, in tabs: **Capture**, **Parking** while **Park Head** is on, and **Render**. Drag a tab's list to see the rest of it. A setting your `moonraker.conf` sets is shown but can't be changed. A change on any of them shows on the others.
 
 ## A Box slot's filament
 

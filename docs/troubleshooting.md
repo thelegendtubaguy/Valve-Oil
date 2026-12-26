@@ -225,7 +225,7 @@ A filament change ran inside a part you'd cancelled, and its moves were dropped,
 
 The Box's slot motor timing got out of step with Klipper's, so an unload pulled that slot back late or in bursts and the toolhead sensor never cleared. Diagnostics names the slot and how far off it was. It also shows **A slot's step clock was reset during a Box feed** when a load or unload homed another slot while the Box was feeding.
 
-The current release lines the timing back up before each unload, so this needs nothing from you. If Diagnostics says it needs attention, update Valve Oil. Until then, restarting Klipper clears it until the next print start. On the Q2, which has no QIDI Box auto-feed, nothing lines the timing up before an unload.
+The current release lines the timing back up before each unload, so this needs nothing from you. If Diagnostics says it needs attention, update Valve Oil. Until then, restarting Klipper clears it until the next print start.
 
 ### The Box switched off a slot motor Klipper had on
 
@@ -265,9 +265,42 @@ Turn the printer off and reseat the board's cable at both ends. Where screws hol
 
 ### A closed-loop motor driver isn't answering
 
-On the Max 4, the X or Y closed-loop motor driver went more than 30 seconds without answering Klipper as ready. The console and the printer warnings say which, for example `The Y closed-loop motor driver has been silent or not ready for over 30 seconds`, and the warning stays until the driver answers. Each Klipper start takes a few seconds before the drivers answer, and that isn't counted.
+On the Max 4, the X or Y closed-loop motor driver went more than 30 seconds without answering Klipper as ready. The console and the printer warnings say which, for example `The Y closed-loop motor driver has been silent or not ready for over 30 seconds`, and the warning stays until the driver answers. A driver that stops answering during a print doesn't stop the print, so check the part for a layer shift. X and Y [don't home](#x-or-y-wont-home-because-of-a-motor-driver) while a driver isn't answering.
 
 Check that motor's cable, then turn the printer off and on. If it comes back, or it started after a QIDI firmware update, see [The closed-loop motor driver update failed](#the-closed-loop-motor-driver-update-failed), and [report it](#reporting-a-problem) with the support bundle.
+
+### A closed-loop motor driver reported a fault
+
+On the Max 4, Klipper stops when the X or Y motor's driver reports a fault, and a print in progress ends. The console, the VO screen, and Valve Oil UI name the motor and the fault and say what to do, for example `The Y motor's driver reported an overcurrent and turned the motor off.`
+
+| Fault | What to do |
+|---|---|
+| Overcurrent, a position error out of tolerance, or an encoder fault | Turn the printer off, check that motor's cable and that the toolhead moves freely, then turn it on again. |
+| Phase loss | A wire to the motor isn't connected. Turn the printer off, check that motor's cable, then turn it on again. |
+| Overvoltage or undervoltage | Turn the printer off and on again. If it comes back, have the printer's power supply checked. |
+| Overheating | Turn the printer off, let that motor cool down, and check that the toolhead moves freely before you turn it on again. |
+
+If the driver still has the fault when Klipper starts, the console says `The Y motor's driver reported a fault (overcurrent) as Klipper started, so it was restarted.` Klipper stops again if that didn't clear it. If a fault keeps coming back, [report it](#reporting-a-problem) with the support bundle.
+
+### X or Y won't home because of a motor driver
+
+On the Max 4, an X or Y home first checks both motor drivers, and fails before X or Y moves when one can't home:
+
+| The error says the motor's driver | What to do |
+|---|---|
+| `isn't answering, so homing stopped before moving` | Check that motor's cable, then home again. If it still isn't answering, turn the printer off and on. |
+| `keeps its motor off, as it does after an overcurrent, so homing stopped before moving` | Turn the printer off, check that motor's cable, then turn it on again. |
+| `is getting new firmware, so homing stopped before moving` | Home again once the update has finished. |
+
+When the console says `The X motor's driver didn't take all its settings.`, the printer can still home, and the message gives the setting the driver was sent and the one it holds. Turn the printer off and on, then home. If it says so again, [report it](#reporting-a-problem) with the support bundle.
+
+### Faults stored in the motor drivers
+
+The Max 4's X and Y motor drivers each remember faults they've had, also through a power cut. **Stored driver faults**, on the Diagnostics tab of Valve Oil UI's System screen, lists them, and so does the support bundle.
+
+- **A stored fault may be an old one.** The driver doesn't record when a fault happened, how often, or in what order. When Klipper stops on a fault, go by its message.
+- **An undervoltage is normal.** Switching the printer off can leave one.
+- **Couldn't be read** means the driver didn't answer, not that it has no faults.
 
 ### Box unload stopped with filament at the toolhead
 
@@ -275,7 +308,7 @@ An unload pulled the filament back and the toolhead filament sensor still detect
 
 ### QIDI error codes
 
-Diagnostics lists every error code QIDI's Box code reported, `Code:QDE_004_008; Message:Extruder unloading failure.` for example, with the lines before it. The Box's codes:
+Diagnostics lists every error code a Box load, unload, or feed reported, `Code:QDE_004_005; Message:1B has no filament at its inlet. Insert filament, then retry.` for example, with the lines before it. The Box's codes:
 
 | Code | Means |
 |---|---|
@@ -286,6 +319,7 @@ Diagnostics lists every error code QIDI's Box code reported, `Code:QDE_004_008; 
 | `QDE_004_008`, `QDE_004_009`, `QDE_004_025` | The extruder didn't unload; see [Box unload stopped with filament at the toolhead](#box-unload-stopped-with-filament-at-the-toolhead) |
 | `QDE_004_013` | The Box couldn't feed a spool that's tangled or stuck. See [When a spool is tangled](qidi-box.md#when-a-spool-is-tangled) |
 | `QDE_004_016` | A slot ran out |
+| `QDE_004_017` | The rest of an empty slot's filament didn't come out of the toolhead. See [A slot that runs out during a tool change](qidi-box.md#a-slot-that-runs-out-during-a-tool-change) |
 | `QDE_004_019` | Check that the PTFE tube isn't bent |
 | `QDE_004_023` | Automatic reload after a runout failed |
 
@@ -295,7 +329,7 @@ Open a [GitHub issue](https://github.com/thelegendtubaguy/valve-oil/issues/new/c
 
 The quickest way is **Open an issue**, under **Report a problem** on Valve Oil UI's [Updates](valve-oil-ui.md#updates) screen or on its [Diagnostics](valve-oil-ui.md#diagnostics) tab. It has you download the support bundle, `valve-oil-support-<printer>-<time>.zip`, before it opens the bug report form with the printer details filled in. Drag the zip into the form's **Logs and files**. **Download support bundle**, beside it, downloads the same bundle on its own.
 
-The bundle holds the printer's logs, the kernel's messages about USB devices and drives, which show a USB drive, Box, or board dropping off the printer's USB, the kernel's warnings and errors and its messages about memory and serial ports, what the toolhead, mainboard, and Box firmware tools printed in their last three runs, the printer's Klipper config files, the last print's record and its slicer settings, how long the printer has been up, its free disk space, and whether its services are running and how often they restarted, the output of the last update, add-on change, and QIDI firmware update, the newest install and uninstall logs, the USB installer's hand-off log, the [memory log](#the-printer-running-low-on-memory) with a list of what holds the printer's memory as the bundle is made, the last [Diagnostics](#diagnostics) report with when it ran and on which release, and the printer details. Logs and config files can show the printer's network addresses, and the last print's name is in it, so look through it before you attach it. It doesn't include what the installer printed over SSH, so paste that in yourself.
+The bundle holds the printer's logs, the kernel's messages about USB devices and drives, which show a USB drive, Box, or board dropping off the printer's USB, the kernel's warnings and errors and its messages about memory and serial ports, what the toolhead, mainboard, and Box firmware tools printed in their last three runs, the printer's Klipper config files, the last print's record and its slicer settings, how long the printer has been up, its free disk space, and whether its services are running and how often they restarted, the output of the last update, add-on change, and QIDI firmware update, the newest install and uninstall logs, the USB installer's hand-off log, the [memory log](#the-printer-running-low-on-memory) with a list of what holds the printer's memory as the bundle is made, the last [Diagnostics](#diagnostics) report with when it ran and on which release, and the printer details, with the Max 4's [stored motor driver faults](#faults-stored-in-the-motor-drivers). Logs and config files can show the printer's network addresses, and the last print's name is in it, so look through it before you attach it. It doesn't include what the installer printed over SSH, so paste that in yourself.
 
 For a board Valve Oil doesn't support yet, use the link in the installer's output or in the board's printer warning instead. It opens the support form with the board's report filled in.
 

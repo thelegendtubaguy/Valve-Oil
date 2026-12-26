@@ -4,7 +4,7 @@ import math
 import types
 import unittest
 
-from installer.tests.klipper_fakes import load_extra
+from installer.tests.klipper_fakes import EXTRAS_ROOT, load_extra
 
 
 
@@ -47,17 +47,46 @@ def calc_move_time(dist, speed, accel):
     return axis_r, accel_t, cruise_t, speed
 
 
-def load_module(ffi):
+def load_modules(ffi):
+    """vo_box_motion and vo_box_spool_roll, which moves slots with vo_box_motion's SlotMover."""
     extras = types.ModuleType("extras")
     extras.__path__ = []
     force_move = types.ModuleType("extras.force_move")
     force_move.calc_move_time = calc_move_time
     chelper = types.ModuleType("chelper")
     chelper.get_ffi = lambda: (ffi, ffi)
-    return load_extra("box_spool_roll", "extras.vo_box_spool_roll", stand_ins={
-        "extras": extras, "extras.force_move": force_move, "chelper": chelper,
-        # Klipper before 0.14, without motion_queuing, even after a flow test imported Klipper's.
-        "extras.motion_queuing": None})
+    stand_ins = {"extras": extras, "extras.force_move": force_move, "chelper": chelper,
+                 "extras.homing": types.ModuleType("extras.homing")}
+    # vo_box_motion's parts, which it imports from beside it as Klipper installs them.
+    for part in sorted(EXTRAS_ROOT.glob("box_motion_*.py")):
+        stand_ins["extras.vo_" + part.stem] = load_extra(part.stem, "extras.vo_" + part.stem)
+    motion = load_extra("box_motion", "extras.vo_box_motion", stand_ins=stand_ins)
+    stand_ins["extras.vo_box_motion"] = motion
+    return motion, load_extra("box_spool_roll", "extras.vo_box_spool_roll", stand_ins=stand_ins)
+
+
+class MotionQueuing:
+    """Klipper 0.14's motion_queuing: steps are generated up to `generated`."""
+
+    def __init__(self, ffi):
+        self.ffi = ffi
+        self.generated = 0.
+        self.activity = []
+
+    def allocate_trapq(self):
+        return self.ffi.trapq_alloc()
+
+    def lookup_trapq_append(self):
+        return self.ffi.trapq_append
+
+    def calc_step_gen_restart(self, est):
+        return self.generated
+
+    def note_mcu_movequeue_activity(self, mq_time, is_step_gen=True):
+        self.activity.append(mq_time)
+
+    def wipe_trapq(self, trapq):
+        pass
 
 
 class Mcu:
@@ -199,10 +228,10 @@ class Config:
 class Box:
     """One USB QIDI Box: 1A and 1D empty, 1B loaded to the toolhead, 1C parked."""
 
-    def __init__(self, *, target=40., variables=None, print_state="printing", task=None,
+    def __init__(self, *, target=40., variables=None, print_state="printing", flow=None,
                  inlets=(True, False, False, True), saved=(0, 2, 1, 0)):
         self.ffi = Ffi()
-        self.module = load_module(self.ffi)
+        self.box_motion, self.module = load_modules(self.ffi)
         self.variables = {"slot%d" % i: state for i, state in enumerate(saved)}
         self.variables.update({"slot_sync": "slot1", "last_load_slot": "slot1"})
         self.variables.update(variables or {})
@@ -217,12 +246,13 @@ class Box:
             "save_variables": types.SimpleNamespace(allVariables=self.variables),
             "heater_generic heater_box1": self.heater,
             "print_stats": Status({"state": print_state}),
-            "multi_color_controller": Status({"task": task or {
-                "flow_id": None, "current_queue": [], "current_step": "", "is_paused": False}}),
-            "box_extras": Status({"is_tool_change": 0}),
             "extruder": types.SimpleNamespace(get_trapq=lambda: "extruder-tq"),
         }
         self.printer = Printer(objects)
+        self.motion_queuing = MotionQueuing(self.ffi)
+        self.motion = self.box_motion.SlotMotion(self.printer, self.motion_queuing)
+        objects["vo_box_motion"] = types.SimpleNamespace(
+            motion=self.motion, engine=types.SimpleNamespace(flow=flow, tool_change=False))
         for number, inlet_empty in enumerate(inlets):
             objects["box_stepper slot%d" % number] = Slot(self.printer, number, inlet_empty)
         self.roll = self.module.load_config(Config(self.printer))
@@ -274,12 +304,10 @@ class BoxSpoolRollTests(unittest.TestCase):
                 self.assertEqual(set(box.roll.get_status(0.)), {"rolling"})
 
     def test_nothing_rolls_while_unheated_paused_or_busy(self):
-        busy = {"flow_id": 13, "current_queue": ["BOX_LOAD"], "current_step": "BOX_LOAD",
-                "is_paused": False}
         cases = {
             "heater off": dict(target=0.),
             "print paused": dict(print_state="paused"),
-            "Box flow running": dict(task=busy),
+            "Box flow running": dict(flow=object()),
             "a spare slot moving": dict(),
         }
         for name, kwargs in cases.items():
@@ -301,8 +329,8 @@ class BoxSpoolRollTests(unittest.TestCase):
         est = box.module.ROLL_INTERVAL + box.printer.clock_offset
         self.assertGreater(start, max(103., est + 0.3))
         self.assertGreater(duration, 0.)
-        self.assertTrue(box.toolhead.activity)
-        self.assertFalse(any(step_gen for _, step_gen in box.toolhead.activity))
+        self.assertEqual(box.motion_queuing.activity, [start + duration])
+        self.assertFalse(box.toolhead.activity)
 
     def test_motor_is_handed_back_after_the_roll(self):
         box = Box()
@@ -319,15 +347,38 @@ class BoxSpoolRollTests(unittest.TestCase):
         slot = box.slot(0)
         slot.stepper.set_trapq("vendor-tq-0")
         slot.next_cmd_time = box.module.ROLL_INTERVAL + box.printer.clock_offset + 60.
-        box.printer.objects["box_extras"].status["is_tool_change"] = 1
         for second in range(int(box.module.ROLL_INTERVAL) + 1, int(box.module.ROLL_INTERVAL) + 90):
             box.printer.reactor.callback(float(second))
             if second == int(box.module.ROLL_INTERVAL) + 30:
-                self.assertEqual(slot.stepper.get_stepper_kinematics(), box.roll.sk)
-                box.printer.objects["box_extras"].status["is_tool_change"] = 0
+                self.assertEqual(slot.stepper.get_stepper_kinematics(), box.roll.mover.sk)
         self.assertEqual(slot.stepper.get_trapq(), "vendor-tq-0")
         self.assertEqual(slot.stepper.get_stepper_kinematics(), "vendor-sk")
         self.assertIsNone(box.stepper_enable.lookup_enable("slot0").disabled_at)
+
+    def test_a_roll_takes_its_turn_in_the_slot_move_queue(self):
+        # While printing the roll waits for any other Valve Oil slot move, then holds the Box alone until its motor is
+        # handed back.
+        box = Box()
+        queue = box.motion.queue
+        self.assertTrue(queue.try_take(2, together=True))
+        self.assertEqual(box.run(box.module.ROLL_INTERVAL + 5), [])
+        queue.release(2)
+        rolls = []
+        for second in range(int(box.module.ROLL_INTERVAL) + 6, int(box.module.ROLL_INTERVAL) + 30):
+            before = box.roll.held
+            box.printer.reactor.callback(float(second))
+            if box.roll.held is not None and box.roll.held is not before:
+                rolls.append(box.roll.held["slot"])
+                self.assertEqual(queue.slots(), [rolls[-1]])
+                self.assertFalse(queue.try_take(2, together=True))
+        self.assertEqual(rolls, [0, 3])
+        self.assertFalse(queue.busy())
+
+    def test_between_prints_a_roll_shares_the_box_with_grabs(self):
+        box = Box(print_state="standby")
+        box.run(box.module.ROLL_INTERVAL)
+        self.assertEqual(box.motion.queue.slots(), [0])
+        self.assertTrue(box.motion.queue.try_take(2, together=True))
 
 
 if __name__ == "__main__":

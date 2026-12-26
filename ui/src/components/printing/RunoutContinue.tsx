@@ -125,7 +125,7 @@ export function RunoutContinue({ runout, resuming }: { runout: RunoutStatus; res
         )
       }
       note={external && runout.choices.some((c) => c !== QIDI_BOX_EXTERNAL_SLOT) && t('home.runout.hub_note')}
-      error={loading == null && runout.error}
+      error={loading == null && (runout.error || box.pauseError)}
     >
       {runout.choices.length ? (
         <div className="grid gap-1.5 @min-[400px]:grid-cols-2">{runout.choices.map(choice)}</div>

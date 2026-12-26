@@ -17,3 +17,8 @@ REAR_LIMITS = {
 }
 TRAVEL = {"max4": {"X": (-2, 392), "Y": (-5, 410)}, "plus5": {"X": (-7, 326), "Y": (-5, 340)},
           "smart5": {"X": (-2, 185), "Y": (-4, 200)}, "q2": {"X": (-1, 275), "Y": (-1, 295)}}
+# The cutter's lever, on the cutter's side of each printer's cutter_guard_x (printer_profile.cfg), meets a toolhead that
+# moves along Y there. On the Q2 it sits in front of Y16 and left of X11, the corner QIDI's Q2 slicer profile keeps
+# clear for it. On the other printers nothing says how far back it reaches, so the whole cutter side of the guard
+# counts.
+CUTTER_CORNERS = {"q2": (11, 16)}

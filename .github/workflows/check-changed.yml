@@ -116,11 +116,34 @@ jobs:
       - name: Run checks
         run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --skip core-tests --skip rust --skip shares
 
+  # Each core test's time last run, which the shards plan from. One job restores the latest, so the shards plan alike,
+  # also when only a failed one is run again: the times stay with the run.
+  core-test-times:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/cache/restore@v6
+        with:
+          path: build/test-durations.json
+          # Never saved under this key, so the latest is restored.
+          key: test-durations-latest
+          restore-keys: test-durations-
+      - name: Start without times when none are saved
+        run: mkdir -p build && { [ -f build/test-durations.json ] || echo '{}' > build/test-durations.json; }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: core-test-times
+          path: build/test-durations.json
+          retention-days: 1
+
   # The core tests, shared over four runners. Each shard plans the same shares from the same test times and runs
   # its own; the checks job then checks the shards planned alike, so together they ran every test.
   core-tests:
+    needs: core-test-times
     name: core-tests (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
+    # A shard takes about 3 minutes, and the slowest of 382 took 9.5 (December 2026). A hung one otherwise holds the
+    # run for GitHub's 6 hours.
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
@@ -136,18 +159,24 @@ jobs:
       - if: steps.plan.outputs.run == 'true'
         name: Install test requirements
         run: python3 -m pip install -r installer/tests/requirements.txt
-      # Each test's time last run, so the shards take about as long, the slowest start first, and slow modules are
-      # split (scripts/run_installer_core_tests.py). Saved under a new key each run; a run restores the latest.
+      # So the shards take about as long, the slowest start first, and slow modules are split
+      # (scripts/run_installer_core_tests.py).
       - if: steps.plan.outputs.run == 'true'
-        name: Restore test times
-        uses: actions/cache@v6
+        name: Get the test times
+        uses: actions/download-artifact@v8
         with:
-          path: build/test-durations.json
-          key: test-durations-${{ github.run_id }}-${{ matrix.shard }}
-          restore-keys: test-durations-
+          name: core-test-times
+          path: build
       - if: steps.plan.outputs.run == 'true'
         name: Run core tests
         run: python3 scripts/run_installer_core_tests.py --shard ${{ matrix.shard }}/${{ strategy.job-total }} --plan-out build/core-tests-plan-${{ matrix.shard }}.json
+      # Under a new key each time, as a saved cache can't be changed.
+      - if: steps.plan.outputs.run == 'true'
+        name: Save the test times
+        uses: actions/cache/save@v6
+        with:
+          path: build/test-durations.json
+          key: test-durations-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
       - if: steps.plan.outputs.run != 'true'
         name: No core tests to run
         run: mkdir -p build && echo '{}' > build/core-tests-plan-${{ matrix.shard }}.json

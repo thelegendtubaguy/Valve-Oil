@@ -268,6 +268,14 @@ pub fn vo_choice(name: &str, value: &str) -> Call {
     Call::gcode(format!("SAVE_VARIABLE VARIABLE={name} VALUE='\"{value}\"'"))
 }
 
+/// Settings → Printer's skew correction (`chooseSkew` in VO UI's `components/tune/skew.ts`): a profile, or "" for Off.
+pub fn skew_profile(name: &str) -> Call {
+    Call::gcode(match name {
+        "" => "VO_SKEW_PROFILE OFF=1".into(),
+        name => format!("VO_SKEW_PROFILE USE={}", quoted(name)),
+    })
+}
+
 /// Settings → Printer's bed mesh area or probe points (`meshGridCommand`): an X and a Y, or None to go back to
 /// printer.cfg's.
 pub fn mesh_grid(field: crate::data::mesh_grid::Field, value: Option<[f64; 2]>) -> Call {
@@ -439,6 +447,9 @@ mod tests {
             vo_switch("vo_load_alert_light", false),
             Call::gcode("SAVE_VARIABLE VARIABLE=vo_load_alert_light VALUE=0".into())
         );
+        assert_eq!(skew_profile(r#"The "ASA" one"#), Call::gcode(r#"VO_SKEW_PROFILE USE="The \"ASA\" one""#.into()));
+        assert_eq!(skew_profile("1e5"), Call::gcode(r#"VO_SKEW_PROFILE USE="1e5""#.into()));
+        assert_eq!(skew_profile(""), Call::gcode("VO_SKEW_PROFILE OFF=1".into()));
         assert_eq!(
             vo_choice("vo_load_alert_tune", "robot"),
             Call::gcode(r#"SAVE_VARIABLE VARIABLE=vo_load_alert_tune VALUE='"robot"'"#.into())

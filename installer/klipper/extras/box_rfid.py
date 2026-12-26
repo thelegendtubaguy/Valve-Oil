@@ -72,6 +72,14 @@
 # The turn stops if QIDI starts a read on the reader, such as for filament
 # put in the other slot, and the scan then leaves that read alone.
 #
+# A slot's read in a run to the hub (vo_box_motion's hub_run) gives QIDI only a
+# tag that turns with the slot's spool, since the other slot's tag can sit at
+# the reader and answer every poll (issue 933). TurnedTag holds a tag's block
+# back until the tag has been away from the reader, and gives it once that tag
+# was read twice, also when it has gone past again by then. A read that finds
+# only a tag that stayed accepts none, so the slot keeps its filament and
+# Spoolman spool, and the console says so.
+#
 # VO_BOX_RFID_TEST is the hardware test tool behind it: it scans a reader for
 # every tag it selects, or writes with every option exposed. Both publish
 # their progress and result in this object's status under "job".
@@ -93,32 +101,22 @@
 # and passes the UID only to Spoolman, which links tags by it; logs and saved
 # variables name tags by the hash.
 #
-# QIDI's INIT_GLOBALS runs INIT_RFID_READ 5 s into Klipper's ready callbacks.
-# QIDI's controller takes its saved variables and Box adapter in its own
-# ready callback, one of the last, and INIT_RFID_READ uses both unchecked.
-# When an earlier callback waits past those 5 s the command raised an
-# internal error that shut Klipper down. Here it runs once the controller
-# has both, and is left out, with a log line, if that takes over a minute.
+# vo_box_motion's insert part runs the start-up read (INIT_RFID_READ), which
+# keeps Klipper busy until it ends, about 30 s for each slot with filament
+# whose tag can't be read. While it runs, get_status's init_read is true, so
+# the installer can say what it waits for. While a Valve Oil install runs it
+# holds the boot ID in SKIP_INIT_READ, and the read is left out until the next
+# Klipper start (start_up_read_skipped).
 #
-# The read keeps Klipper busy until it ends, about 30 s for each slot with
-# filament whose tag QIDI can't read. While it runs, the console says so and
-# get_status's init_read is true, so the installer can say what it waits for.
-# While a Valve Oil install runs it holds the boot ID in SKIP_INIT_READ, and
-# the read is left out, with a console line, until the next Klipper start.
-#
-# QIDI's start-up read (box_extras' rfid_init_read_box1, harness 2026-12-19)
-# runs each slot's cmd_SLOT_RFID_READ whose inlet sensor shows filament, and
-# stops at the first that returns a false value. Each read feeds its slot to
-# the hub while its reader polls, about 30 s for a slot whose tag it can't
-# read, at every Klipper start. A slot whose last two reads found no tag and
-# whose filament hasn't left its inlet since would read nothing again, so the
-# start-up read leaves it out. TAGLESS_READS counts each slot's tagless reads
-# in a row with filament at the inlet. A read that QIDI takes a tag from clears
-# the slot's count, and so does any change of its inlet sensor Valve Oil sees.
+# A slot whose last two reads found no tag and whose filament hasn't left its
+# inlet since would read nothing again, so the start-up read leaves it out
+# (start_up_left_out). TAGLESS_READS counts each slot's tagless reads in a row
+# with filament at the inlet. A read that QIDI takes a tag from clears the
+# slot's count, and so does any change of its inlet sensor Valve Oil sees.
 # Two reads, so a tagged spool whose read missed once is read again at the next
 # start. Only slots on a reader with the Valve Oil Box firmware, whose reads
-# Valve Oil follows, are left out. Tagged slots read at every start as QIDI's
-# do, so a tagged spool swapped with the printer off is still found.
+# Valve Oil follows, are left out. Tagged slots read at every start, so a
+# tagged spool swapped with the printer off is still found.
 
 import hashlib
 import hmac
@@ -126,6 +124,7 @@ import collections
 import contextlib
 import json
 import logging
+import math
 import os
 import time
 
@@ -163,21 +162,22 @@ QIDI_READ_WAIT, QIDI_READ_POLL = 32., 0.3  # s: QIDI's slot read polls every 0.3
 WRITE_TURN = 800.  # a little over one turn of a full spool (450-650 mm on a Plus 5)
 WRITE_SECONDS = 60.  # turning by hand
 WRITE_TIMEOUT = 10  # reader timer units for write frames; tags take up to 10 ms to program
-INIT_READ = "INIT_RFID_READ"
 SLOT_READ_EVENT = "vo_box_rfid:slot_read"
 BLANK_TAGS, IGNORED_BLANK_TAGS = "vo_box_blank_tags", "vo_box_ignored_blank_tags"
 MAX_IGNORED_BLANK_TAGS = 64
 BLANK_MOVED_POLLS = 3
 BLANK_WATCH = 1.
+# A slot read's tag turns with the slot's spool once it was away from the reader for TURNED_POLLS polls in a row
+# (about 1.5 s) and TURNED_LENGTH mm of the run to the hub or back, many times the 10 to 30 mm a tag
+# passes in. Polls count while the spool turns, or once GONE_POLLS in a row found no tag at all.
+TURNED_POLLS, TURNED_LENGTH, GONE_POLLS = 5, 100., 20
 MAX_REREADS = 1
 REREAD_DELAY = 1.
 # saved variable: {slot: {"format": the format of the tag its spool was read from, "loaded": its filament has been in}}
 TAGGED_SLOTS = "vo_box_tagged_slots"
-INIT_READ_POLL, INIT_READ_WAIT = 0.25, 60.
 TAGLESS_READS = "vo_box_tagless_reads"  # saved variable: {slot: tagless reads in a row with its filament in}
 LEFT_OUT_AFTER = 2  # tagless reads in a row that leave a slot out of the start-up read
 INLET_WATCH = 1.  # s between checks of the inlets of the slots in TAGLESS_READS
-SLOT_READ = "cmd_SLOT_RFID_READ"  # box_stepper's slot read, which QIDI's start-up read looks up on each slot
 ANYCUBIC_HEADER = b"\x7b\x00\x65\x00"
 ELEGOO_HEADER = b"\x36\xee\xee\xee"
 # Bambu Lab tags: MIFARE Classic 1K whose sector keys come from the UID.
@@ -852,6 +852,10 @@ class TagCard:
         """16 bytes from BLOCK (MIFARE Classic) or from page BLOCK on (NFC Type 2), or None."""
         raise NotImplementedError
 
+    def _first_select(self):
+        """The select a read starts with."""
+        return self._select()
+
     def _reselect(self):
         """Select the tag again after exchanging with it. A tag left active
         (logged in, or after GET_VERSION) drops the first wake-up to idle and
@@ -936,7 +940,7 @@ class TagCard:
 
     def read_tag(self, catalog):
         """Select the tag and read it by its type: a TagRead."""
-        status, ident = self._select()
+        status, ident = self._first_select()
         if status != 1:
             return TagRead(status, ident)
         sak = tag_sak(ident)
@@ -1021,10 +1025,16 @@ class TagReader(TagCard):
         # The format of the block the latest poll gave QIDI, None without one or from QIDI's own read.
         self.layout = None
         self.followed = False  # BoxRfid follows this reader's slot reads
+        self.turned = None  # the TurnedTag of a slot read whose spool turns
 
     def _select(self):
         params = self.select.send([self.rfid.oid])
         return params["status"], bytes(params["data"])
+
+    def _first_select(self):
+        # The poll before left its tag active. Asked once, that tag misses this poll, and one turning past the reader
+        # is there for only a few (Plus 5, 2026-12-26).
+        return self._reselect() if self.last.get("tag") else self._select()
 
     def _xfer(self, command, timeout, frame):
         params = self.transceive.send([self.rfid.oid, bytes([command, timeout]) + frame])
@@ -1076,16 +1086,36 @@ class TagReader(TagCard):
             self.blank = self.answered = False
             try:
                 answer = self._read(oid)
+                if self.turned is not None:
+                    answer = self._from_turned_tag(answer, oid)
                 self.answered = answer["status"] == 1
                 if answer["status"] == 1 and any(answer["data"]):
                     self.profile_block, self.layout = answer["data"], self.last.get("layout")
                 return answer
             except Exception:
                 self.uid = self.uid_hex = self.layout = None
+                if self.turned is not None:
+                    # QIDI's read can't tell whose tag it takes.
+                    logging.exception("vo_box_rfid: %s read failed; answering no tag", self.name)
+                    return self._empty(0, oid)
                 logging.exception("vo_box_rfid: %s read failed; using QIDI's read", self.name)
                 answer = self.original.send(data, *args, **kwargs)
                 self.answered = answer["status"] == 1
                 return answer
+
+    def _from_turned_tag(self, answer, oid):
+        """What QIDI gets for a poll of a slot read whose spool turns: the block of the tag that turns with it, on
+        this poll and the next, or no tag in place of a block that may be the other slot's."""
+        if answer["status"] not in (0, 1):
+            return answer
+        usable = answer["status"] == 1 and any(answer["data"])
+        self.turned.poll(self.uid, (answer, self.uid, self.uid_hex, self.last) if usable else None)
+        found = self.turned.found()
+        if found is None:
+            return self._empty(0, oid) if usable else answer
+        answer, self.uid, self.uid_hex, self.last = found
+        self.blank = False
+        return answer
 
     def spool_profile(self):
         """Use the block accepted for this read, never the slot's previous settings."""
@@ -1461,6 +1491,44 @@ def came_past(polls, tag, quiet=BLANK_MOVED_POLLS):
     return False
 
 
+class TurnedTag:
+    """Finds the tag that turns with the spool in one read of a slot, whose reader also serves the slot beside it.
+    LEGS are the (speed, acceleration) of the moves that turn the spool."""
+
+    def __init__(self, legs):
+        # The polls TURNED_LENGTH takes from a standstill at most, on the slower leg.
+        self.away = max([TURNED_POLLS] + [math.ceil((TURNED_LENGTH / speed + speed / (2. * accel)) / QIDI_READ_POLL)
+                                          for speed, accel in legs])
+        self.turning = True
+        self.polls = []  # (tag, whether the spool turned) for each poll the reader answered
+        self.reads = {}  # tag: [the reader's latest usable read of it, how many in a row gave the same block]
+
+    def poll(self, tag, read=None):
+        """A poll that found TAG, or None, and READ, whose first item is the answer for QIDI, when it's usable."""
+        self.polls.append((tag, self.turning))
+        if read is not None:
+            before = self.reads.get(tag)
+            same = before is not None and before[0][0]["data"] == read[0]["data"]
+            self.reads[tag] = [read, before[1] + 1 if same else 1]
+
+    def turned(self, tag):
+        away = gone = 0
+        for seen, turning in self.polls:
+            away = 0 if seen == tag else away + turning
+            gone = gone + 1 if seen is None else 0
+            if away >= self.away or gone >= GONE_POLLS:
+                return True
+        return False
+
+    def found(self):
+        """The read of a tag that was read twice and turns with the spool, or None."""
+        return next((read for tag, (read, times) in self.reads.items() if times >= 2 and self.turned(tag)), None)
+
+    def stayed(self):
+        """Whether a usable tag was read that never left the reader."""
+        return any(not self.turned(tag) for tag in self.reads)
+
+
 def _stepper_slot(stepper):
     """The slot number of QIDI's box_stepper object (stepper_name 'slotN'), or None."""
     name = getattr(stepper, "stepper_name", None)
@@ -1502,7 +1570,6 @@ class BoxRfid:
         self.slot_tags = {}  # slot: {"format", "loaded"}, as TAGGED_SLOTS keeps it
         self.tag_inlets = {}  # slot in slot_tags: its inlet sensor at the last look
         self.inlets_seen = {}
-        self.printer.register_event_handler("klippy:connect", self._guard_init_read)
         self.printer.register_event_handler("klippy:ready", self._ready)
         self.printer.lookup_object("gcode").register_command(
             "VO_BOX_RFID_REPORT", self.cmd_VO_BOX_RFID_REPORT,
@@ -1519,62 +1586,6 @@ class BoxRfid:
         self.printer.lookup_object("gcode").register_command(
             "VO_BOX_RFID_TEST", self.cmd_VO_BOX_RFID_TEST,
             desc="Test tool: scan a QIDI Box reader's tags, or write a filament to a tag")
-
-    def _guard_init_read(self):
-        gcode = self.printer.lookup_object("gcode")
-        controller = self.printer.lookup_object("multi_color_controller", None)
-        if not all(hasattr(controller, attr) for attr in ("save_vars", "box_adapter")):
-            return
-        original = gcode.register_command(INIT_READ, None)
-        if original is None:
-            return
-
-        def started():
-            return controller.save_vars is not None and controller.box_adapter is not None
-
-        def run(gcmd):
-            boxes = getattr(controller.box_adapter, "box_count", 0)
-            if boxes:
-                gcmd.respond_info("QIDI's start-up Box RFID read is running. Klipper stays busy until it finishes, "
-                                  "about 30 s for each slot with filament whose tag it can't read.")
-            start = self.reactor.monotonic()
-            left_out = self._leave_out_untagged(gcmd)
-            self.init_read = True
-            try:
-                return original(gcmd)
-            finally:
-                self.init_read = False
-                self._restore_slot_reads(left_out)
-                if boxes:
-                    gcmd.respond_info("QIDI's start-up Box RFID read finished after %.0f s."
-                                      % (self.reactor.monotonic() - start,))
-
-        def cmd_INIT_RFID_READ(gcmd):
-            if self._install_running():
-                logging.info("vo_box_rfid: a Valve Oil install is running; %s left out", INIT_READ)
-                gcmd.respond_info("Valve Oil is installing, so QIDI's start-up Box RFID read is skipped. "
-                                  "It runs at the next Klipper start.")
-                return None
-            if started():
-                return run(gcmd)
-            logging.info("vo_box_rfid: %s ran before QIDI's Box controller was ready; waiting for it", INIT_READ)
-            deadline = self.reactor.monotonic() + INIT_READ_WAIT
-
-            def retry(eventtime):
-                if self.printer.is_shutdown():
-                    return self.reactor.NEVER
-                if started():
-                    gcode.run_script(INIT_READ)
-                    logging.info("vo_box_rfid: %s ran once QIDI's Box controller was ready", INIT_READ)
-                elif eventtime < deadline:
-                    return eventtime + INIT_READ_POLL
-                else:
-                    logging.info("vo_box_rfid: QIDI's Box controller still wasn't ready; %s left out", INIT_READ)
-                return self.reactor.NEVER
-            # vo-actor: INIT_RFID_READ at Klipper start; runs it once QIDI's Box controller is ready, for up to 60 s,
-            # and not after a shutdown.
-            self.reactor.register_timer(retry, self.reactor.monotonic() + INIT_READ_POLL)
-        gcode.register_command(INIT_READ, cmd_INIT_RFID_READ, desc=getattr(gcode, "gcode_help", {}).get(INIT_READ))
 
     # ------------------------------------------------- start-up read of untagged slots
     def _variables(self):
@@ -1621,44 +1632,15 @@ class BoxRfid:
             reads.pop(slot, None)
         self._save_tagless_reads(reads)
 
-    def _leave_out_untagged(self, gcmd):
-        """Before QIDI's start-up read: hide the slot read of each followed slot whose last reads found no tag and
-        that still has its filament, and say which. Returns what _restore_slot_reads puts back."""
-        if not self._variables().get("auto_init_detect"):
-            return []
-        left_out = []
-        for slot, count in sorted(self._tagless_reads().items()):
-            if count < LEFT_OUT_AFTER or not self._followed(slot):
-                continue
-            stepper = self.printer.lookup_object("box_stepper slot%d" % (slot,), None)
-            if stepper is None or self._inlet(slot) != 0 or not hasattr(stepper, SLOT_READ):
-                continue
-            own = vars(stepper).get(SLOT_READ) if hasattr(stepper, "__dict__") else None
+    def start_up_left_out(self):
+        """The followed slots the start-up read leaves out: their last reads found no tag, and their filament hasn't
+        left the inlet since."""
+        return [slot for slot, count in sorted(self._tagless_reads().items())
+                if count >= LEFT_OUT_AFTER and self._followed(slot) and self._inlet(slot) == 0]
 
-            def left_out_read(*args, slot=slot):
-                # True: QIDI's start-up read stops at the first slot read that returns a false value.
-                logging.info("vo_box_rfid: start-up read leaves out slot %s, which read no tag", slot_label(slot))
-                return True
-            try:
-                setattr(stepper, SLOT_READ, left_out_read)
-            except (AttributeError, TypeError):
-                continue
-            left_out.append((stepper, slot, own))
-        if left_out:
-            gcmd.respond_info("QIDI's start-up Box RFID read leaves out %s. The last reads found no spool tag, and the "
-                              "filament hasn't left the slot since. If you changed a spool there with the printer off, "
-                              "read its tag from the slot." % (", ".join(slot_label(slot) for _, slot, _ in left_out),))
-        return left_out
-
-    def _restore_slot_reads(self, left_out):
-        for stepper, slot, own in left_out:
-            try:
-                if own is None:
-                    delattr(stepper, SLOT_READ)
-                else:
-                    setattr(stepper, SLOT_READ, own)
-            except (AttributeError, TypeError):
-                logging.exception("vo_box_rfid: slot %s's read couldn't be put back", slot_label(slot))
+    def start_up_read_skipped(self):
+        """True while a Valve Oil install runs, which leaves the start-up read out until the next Klipper start."""
+        return self._install_running()
 
     def _watch_inlets(self, eventtime):
         try:
@@ -1802,8 +1784,14 @@ class BoxRfid:
                 session["layout"] = reader.layout
             if getattr(rfid, "read_rfid_timer", None) is None and slot is not None:
                 uids, accepted = session["uids"], getattr(rfid, "had_get_value", False) is True
+                turned, reader.turned = reader.turned, None
                 polls, layout = session["polls"], session["layout"]
                 session.update(start=None, uids=[], polls=[], layout=None)
+                try:
+                    if turned is not None and not accepted and turned.stayed():
+                        self._say_tag_stayed(slot)
+                except Exception:
+                    logging.exception("vo_box_rfid: slot %s's check for the other slot's tag failed", slot_label(slot))
                 try:
                     self._note_slot_tag(slot, accepted, layout)
                 except Exception:
@@ -1829,6 +1817,37 @@ class BoxRfid:
                     logging.exception("vo_box_rfid: slot %s's read handlers failed", slot_label(slot))
             return result
         rfid._schedule_rfid_read = follow
+
+    def tag_at_reader(self, slot):
+        """The tag at SLOT's reader now, by the hash of its UID, or None without one or while a read runs."""
+        reader = self.readers.get("card_reader_%d" % (slot // 2 + 1))
+        if reader is None or not reader.followed or getattr(reader.rfid, "read_rfid_timer", None) is not None:
+            return None
+        try:
+            with reader.mutex:
+                status, ident = reader._reselect()
+            return tag_id(ident) if status == 1 else None
+        except Exception:
+            logging.exception("vo_box_rfid: looking for a tag at slot %s's reader failed", slot_label(slot))
+            return None
+
+    def spool_turns(self, slot, *legs):
+        """SLOT's read, just started, turns its spool in moves of LEGS, (speed, acceleration) each, until
+        spool_stopped: it takes only a tag that turns with it."""
+        reader = self.readers.get("card_reader_%d" % (slot // 2 + 1))
+        if reader is not None and reader.followed:
+            reader.turned = TurnedTag(legs)
+
+    def spool_stopped(self, slot):
+        reader = self.readers.get("card_reader_%d" % (slot // 2 + 1))
+        if reader is not None and reader.turned is not None:
+            reader.turned.turning = False
+
+    def _say_tag_stayed(self, slot):
+        logging.info("vo_box_rfid: slot %s's read found only a tag that stayed at the reader", slot_label(slot))
+        self.printer.lookup_object("gcode").respond_info(
+            "Slot %s's spool tag wasn't read. The tag at the reader didn't turn with the spool, so it's probably slot "
+            "%s's. Slot %s keeps its filament and spool." % (slot_label(slot), slot_label(slot ^ 1), slot_label(slot)))
 
     def _write_report(self, prefix, label, report):
         report = dict(report, created=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
@@ -2092,7 +2111,7 @@ class BoxRfid:
                                      blocker or "its answer is gone")
                         return self.reactor.NEVER
                     logging.info("vo_box_rfid: reading slot %s again for the tag just written", slot_label(slot))
-                    getattr(self.printer.lookup_object("box_stepper slot%d" % (slot,)), SLOT_READ)("")
+                    self._slot_read(slot)
             except Exception:
                 logging.exception("vo_box_rfid: slot %s's read for its written tag failed", slot_label(slot))
             return self.reactor.NEVER
@@ -2100,13 +2119,16 @@ class BoxRfid:
         # _read_now_blocker says, and takes the G-code lock.
         self.reactor.register_timer(reread, self.reactor.monotonic() + REREAD_DELAY)
 
+    def _slot_read(self, slot):
+        """Read SLOT's tag as a read from the slot does."""
+        self.printer.lookup_object("vo_box_motion").inserts.read_tag(slot)
+
     def _print_state(self):
         stats = self.printer.lookup_object("print_stats", None)
         return stats.get_status(self.reactor.monotonic()).get("state") if stats is not None else None
 
     def _read_now_blocker(self, slot):
-        """Why SLOT's read can't start now, or None. QIDI's read refuses with QDE_004_011 while filament is at the
-        Box hub, which any loaded Box slot's is."""
+        """Why SLOT's read can't start now, or None."""
         if self._print_state() in ("printing", "paused"):
             return "a print is running"
         variables = self._variables()
@@ -2121,9 +2143,6 @@ class BoxRfid:
             return "the Box is busy"
         if self._inlet(slot) != 0:
             return "its inlet sensor sees no filament"
-        stepper = self.printer.lookup_object("box_stepper slot%d" % (slot,), None)
-        if not callable(getattr(stepper, SLOT_READ, None)):
-            return "QIDI's slot read isn't there"
         return None
 
     def cmd_VO_BOX_RFID_BLANK_TAG(self, gcmd):
@@ -2158,7 +2177,7 @@ class BoxRfid:
             label, area.name, ", in a read of the slot QIDI starts now" if blocker is None else
             ", in the slot's next read (not now: %s)" % (blocker,)))
         if blocker is None:
-            getattr(self.printer.lookup_object("box_stepper slot%d" % (slot,)), SLOT_READ)("")
+            self._slot_read(slot)
     def cmd_VO_BOX_RFID_SCAN(self, gcmd):
         slot = gcmd.get_int("SLOT", minval=0, maxval=15)
         label = slot_label(slot)
@@ -2221,7 +2240,11 @@ class BoxRfid:
 
     def _qidi_read(self, rfid, stepper):
         """QIDI's own read of the tag at the reader for STEPPER's slot (start_rfid_read, as on insert), to its end.
-        True when it accepted a filament, which it saved for the slot."""
+        True when it accepted a filament, which it saved for the slot. The spool stands still, and _turn_to_tag has
+        already found the tag to turn with it."""
+        for reader in self.readers.values():
+            if reader.rfid is rfid:
+                reader.turned = None
         rfid.start_rfid_read(stepper)
         deadline = self.reactor.monotonic() + QIDI_READ_WAIT
         while getattr(rfid, "read_rfid_timer", None) is not None and self.reactor.monotonic() < deadline:

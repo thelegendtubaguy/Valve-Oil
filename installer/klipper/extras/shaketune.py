@@ -114,6 +114,9 @@ AXES = {
     "corexz_x": ((1., 0., 1.), "CoreXZ_X"),
     "corexz_z": ((-1., 0., 1.), "CoreXZ_Z"),
 }
+# Where each CoreXY belt runs, seen on the Max 4, Plus 5 and Smart 5 and taken
+# to be the same on the Q2 and Q2C.
+BELT_PLACES = {"A": "A (top)", "B": "B (bottom)"}
 COREXY = ("corexy", "limited_corexy")
 COREXZ = ("corexz", "limited_corexz")
 CARTESIAN = ("cartesian", "limited_cartesian")
@@ -1469,13 +1472,14 @@ class ShakeTune:
 
             def belt(test):
                 vib_dir, label = AXES[test]
+                place = BELT_PLACES.get(label, label)
 
                 def before():
                     toolhead.manual_move(point, travel)
                     toolhead.dwell(.5)
                     toolhead.wait_moves()
-                    self._message("Measuring belt %s" % (label,))
-                    gcmd.respond_info("Measuring belt %s..." % (label,))
+                    self._message("Measuring belt %s" % (place,))
+                    gcmd.respond_info("Measuring belt %s..." % (place,))
                 return label, before, lambda: run(seq, vib_dir), (seq, 0.)
             self._measure(gcmd, chip, capture, [belt(t) for t in tests])
             capture.finish()

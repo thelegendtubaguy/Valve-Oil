@@ -299,7 +299,7 @@ class TimerOrderTest(unittest.TestCase):
         self.assertIn(1005., polls)
 
     def test_timers_stay_listed_in_registration_order(self):
-        # vo_klipper_health counts, names, and unregisters QIDI's finished timers from reactor._timers.
+        # vo_klipper_health counts and names the timers in reactor._timers.
         def script(loop):
             r = loop.reactor
             made = [loop.timer("t%d" % i, lambda e: NEVER, 1000. + i) for i in range(5)]

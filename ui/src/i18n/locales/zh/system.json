@@ -268,6 +268,23 @@
         "repaired": "Valve Oil 已修复",
         "info": "仅供参考"
       }
+    },
+    "stored": {
+      "title": "驱动存储的故障",
+      "about": "X 和 Y 电机驱动中存储的故障。驱动不记录故障发生的时间。",
+      "none": "没有存储的故障",
+      "unread": "无法读取",
+      "undervoltage_normal": "打印机关闭电源后出现欠压是正常的。",
+      "fault": {
+        "overcurrent": "过流",
+        "phase_loss": "缺相",
+        "overvoltage": "过压",
+        "undervoltage": "欠压",
+        "out_of_tolerance": "位置误差",
+        "encoder_alarm": "编码器故障",
+        "high_temp_alarm": "过热",
+        "unknown": "未知故障 {{n}}"
+      }
     }
   },
   "explorer": {

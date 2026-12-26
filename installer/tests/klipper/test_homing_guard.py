@@ -59,9 +59,13 @@ class Trsync:
 class Endstop:
     """Klipper's MCU_endstop: its TriggerDispatch holds the trsyncs."""
 
-    def __init__(self):
+    def __init__(self, steppers=()):
         self.trsync = Trsync()
         self._dispatch = types.SimpleNamespace(_trsyncs=[self.trsync])
+        self.steppers = list(steppers)
+
+    def get_steppers(self):
+        return list(self.steppers)
 
 
 class Stepper:
@@ -93,6 +97,12 @@ class Console:
 
     def register_command(self, name, handler, when_not_ready=False, desc=None):
         self.commands[name] = handler
+
+
+def homing_move(endstop, name):
+    """Klipper's HomingMove, as the guard's events see it."""
+    return types.SimpleNamespace(endstops=[(endstop, name)],
+                                 get_mcu_endstops=lambda: [endstop])
 
 
 class GuardPrinter:
@@ -128,6 +138,11 @@ class GuardPrinter:
     def lookup_object(self, name, default=None):
         return self.objects.get(name, default)
 
+    def lookup_objects(self, module=None):
+        return [(name, obj) for name, obj in self.objects.items()
+                if module is None or name == module
+                or name.startswith(module + " ")]
+
     def register_event_handler(self, event, handler):
         self.handlers.setdefault(event, []).append(handler)
 
@@ -137,13 +152,24 @@ class GuardPrinter:
 
     # Test drivers.
     def begin(self, name="x"):
-        endstop = Endstop()
-        self.hmove = types.SimpleNamespace(endstops=[(endstop, name)])
+        stepper = Stepper(name if name.startswith("stepper_")
+                          else "stepper_" + name)
+        endstop = Endstop([stepper])
+        self.hmove = homing_move(endstop, name)
         self.send_event("homing:homing_move_begin", self.hmove)
         return endstop
 
     def end(self):
         self.send_event("homing:homing_move_end", self.hmove)
+
+    def box_home(self, slot=1):
+        """A QIDI Box slot's home on its hub sensor, begin and end."""
+        box_stepper = self.objects.setdefault(
+            "box_stepper slot%d" % slot,
+            types.SimpleNamespace(stepper=Stepper("slot%d" % slot)))
+        hmove = homing_move(Endstop([box_stepper.stepper]), "b_endstop")
+        self.send_event("homing:homing_move_begin", hmove)
+        self.send_event("homing:homing_move_end", hmove)
 
     def silence(self):
         """Run the poll timer when due and leave its query unanswered."""
@@ -294,6 +320,29 @@ class HomingGuardTest(unittest.TestCase):
         self.assertTrue(printer.read("y", 9 * CYCLE))
         self.assertEqual(endstop.trsync._trsync_trigger_cmd.sent,
                          [[7, Trsync.REASON_HOST_REQUEST]])
+
+    def test_box_slot_home_leaves_the_touch_and_its_stop(self) -> None:
+        # A QIDI Box slot homes on Klipper's homing events, also during a
+        # print and during an X or Y touch.
+        printer = GuardPrinter()
+        endstop = printer.begin("x")
+        self.assertTrue(printer.read("y", 1024))
+        printer.box_home()
+        for value in (3000, 6000, 1024 + 8 * CYCLE):
+            self.assertTrue(printer.read("y", value))
+        self.assertEqual(endstop.trsync._trsync_trigger_cmd.sent,
+                         [[7, Trsync.REASON_HOST_REQUEST]])
+        printer.end()
+        printer.box_home(2)
+        message, retry = printer.guard.take_stop()
+        self.assertTrue(retry)
+        self.assertIn("Stopped homing X", message)
+        # A Box home on its own asks the drivers nothing.
+        sent = len(printer.cl.sent)
+        printer.box_home()
+        self.assertFalse(printer.read("y", 50 * CYCLE))
+        self.assertEqual(len(printer.cl.sent), sent)
+        self.assertIsNone(printer.guard.take_stop())
 
     def test_guard_off_z_probe_and_printers_without_closed_loop(self) -> None:
         cases = (
@@ -600,6 +649,9 @@ class HomingPrinter:
 
     def lookup_object(self, name, default=None):
         return self.objects.get(name, default)
+
+    def lookup_objects(self, module=None):
+        return []
 
     def send_event(self, event, *args):
         pass

@@ -7,6 +7,7 @@ use super::job::{FileMeta, PastJob};
 use super::printer::Printer;
 use crate::gfx::color::Color;
 use crate::gfx::image::Image;
+use crate::screens::qbox::BoxAction;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -68,6 +69,14 @@ impl SpoolList {
     }
 }
 
+/// A Box button's command from the tap until the printer runs it (VO UI's `sendBox`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct BoxSent {
+    pub action: BoxAction,
+    /// Its request to Moonraker, whose answer ends the wait too.
+    pub id: u64,
+}
+
 #[derive(Default)]
 pub struct State {
     /// Moonraker's socket is connected.
@@ -125,6 +134,8 @@ pub struct State {
     pub saver: super::saver::SaverData,
     /// The time screens draw at, seconds since the epoch.
     pub now: f64,
+    /// The Box command sent here that the printer hasn't run yet, which holds the other Box actions back.
+    pub box_sent: Option<BoxSent>,
     /// The spool tag format last written, read as a tag write's card opens; its card starts on it.
     pub tag_format: super::box_model::TagFormat,
 }

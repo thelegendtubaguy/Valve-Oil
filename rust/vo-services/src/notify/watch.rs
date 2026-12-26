@@ -5,12 +5,14 @@
 //! repeats a message nor misses the end of a print.
 
 use serde_json::{json, Map, Value};
+use vo_screen::data::box_model;
 
 /// The Klipper objects and fields followed.
-pub const OBJECTS: [(&str, &[&str]); 4] = [
+pub const OBJECTS: [(&str, &[&str]); 5] = [
     ("print_stats", &["state", "filename", "message"]),
     ("webhooks", &["state", "state_message"]),
     ("vo_load_alert", &["pause"]),
+    (box_model::MOTION, &["task"]),
     ("vo_step_loss_monitor", &["cancellation"]),
 ];
 /// How long an ended print waits for a better reason, in seconds: a print error or a slipped motor also cancels the
@@ -22,10 +24,12 @@ const IDLE_STOP: f64 = 30.0;
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
     Started,
-    /// The print paused without the operator asking, with `vo_load_alert`'s reason and when it paused.
+    /// The print paused without the operator asking, with `vo_load_alert`'s reason, when it paused, and the Box's own
+    /// words when the Box paused it.
     Attention {
         reason: String,
         since: f64,
+        error: Option<String>,
     },
     /// A print resumed after an [`What::Attention`].
     Resumed,
@@ -172,6 +176,15 @@ impl Watch {
         ))
     }
 
+    /// Why the Box paused the print with no failed step to retry, as Home's pause card says it. A pause with a screen
+    /// of its own keeps its reason.
+    fn box_error(&self, reason: &str) -> Option<String> {
+        if matches!(reason, "spool_choice" | "tangled" | "box_runout" | "box_step") {
+            return None;
+        }
+        box_model::task_error_text(self.status.get(box_model::MOTION)?.get("task")?.get("pause_error")?)
+    }
+
     /// Whether the step-loss monitor cancelled `file`.
     fn slipped(&self, file: &str) -> bool {
         self.status
@@ -294,8 +307,9 @@ impl Watch {
         match (state, self.pause()) {
             ("paused", Some((since, reason))) if seen.pause != Some(since) => {
                 seen.pause = Some(since);
+                let error = self.box_error(&reason);
                 events.push(Event {
-                    what: What::Attention { reason, since },
+                    what: What::Attention { reason, since, error },
                     file,
                 });
             }
@@ -384,6 +398,7 @@ mod tests {
         let told = What::Attention {
             reason: "tangled".into(),
             since: 100.5,
+            error: None,
         };
         assert_eq!(change(&mut watch, 5.0, pause.clone()), [told]);
         assert_eq!(change(&mut watch, 6.0, pause.clone()), []);
@@ -398,6 +413,35 @@ mod tests {
         let next = json!({"print_stats": {"state": "paused"},
                           "vo_load_alert": {"pause": {"reason": "tangled", "step": "", "since": 220.0}}});
         assert_eq!(change(&mut again, 20.0, next).len(), 1);
+    }
+
+    #[test]
+    fn a_pause_the_box_made_is_told_in_its_own_words() {
+        let pause = |reason: &str| {
+            let mut watch = following("printing");
+            let events = change(
+                &mut watch,
+                5.0,
+                json!({"print_stats": {"state": "paused"},
+                       "vo_box_motion": {"task": {"is_paused": false, "pause_error":
+                           {"code": "QDE_004_017", "message": "Slot 1A is empty."}}},
+                       "vo_load_alert": {"pause": {"reason": reason, "step": "", "since": 100.5}}}),
+            );
+            match &events[..] {
+                [What::Attention { error, .. }] => error.clone(),
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(
+            pause("paused_by_print").as_deref(),
+            Some("Slot 1A is empty. (QDE_004_017)")
+        );
+        assert_eq!(
+            pause("reload_failed").as_deref(),
+            Some("Slot 1A is empty. (QDE_004_017)")
+        );
+        assert_eq!(pause("tangled"), None);
+        assert_eq!(pause("box_step"), None);
     }
 
     #[test]

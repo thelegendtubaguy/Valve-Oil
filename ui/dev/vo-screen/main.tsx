@@ -32,6 +32,7 @@ import { EXTRUDE } from './extrude'
 import { USB_INSTALL } from './usb-install'
 import { SPOOLMAN } from './spoolman'
 import { BED_SCREWS } from './bed-screws'
+import { SKEW } from './skew'
 import { ChoiceSheet, ColSpark, Keypad, PARTS, PrintCard } from './parts'
 
 const params = new URLSearchParams(location.search)
@@ -285,6 +286,7 @@ const SCREENS: Record<string, () => ReactNode> = {
   ...USB_INSTALL,
   ...SPOOLMAN,
   ...BED_SCREWS,
+  ...SKEW,
 }
 
 function Index() {

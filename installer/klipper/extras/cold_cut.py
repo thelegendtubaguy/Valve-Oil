@@ -14,7 +14,7 @@
 # and runs one command at a time, so holding it around one command's moves
 # lets nothing else retract cold.
 #
-# Every cut, by hand, in a filament change, or in QIDI's Box flows, presses
+# Every cut, by hand, in a filament change, or in a Box flow, presses
 # the cutter through _VO_CUTTER_STRIKE. It runs _VO_CUTTER_STRIKE_MOTION
 # (the diagonal move to the printer's cutter, one press, then the 4 mm
 # pull-back, the same on every printer) inside cold_retracts(), then backs
@@ -123,7 +123,7 @@ class ColdCut:
         state = self._status("print_stats").get("state")
         if state in ("printing", "paused"):
             return "a print is %s" % state
-        task = self._status("multi_color_controller").get("task")
+        task = self._status("vo_box_motion").get("task")
         if hasattr(task, "get") and task.get("is_paused"):
             return ("a QIDI Box flow is paused at %s. FLOW_RETRY tries that "
                     "step again and FLOW_STOP ends the flow"

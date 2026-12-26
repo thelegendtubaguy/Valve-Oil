@@ -123,10 +123,8 @@ class FilamentLibraryTests(unittest.TestCase):
         return printer, library, qidi
 
     def test_a_box_load_of_an_operator_filament_heats_to_its_temperatures(self):
-        """QIDI's Box load compares the nozzle maximums of the target slot's filament and the loaded one, and its
-        lookup raised on an ID filament-0.4.json lacked; the guard then used PLA temperatures, which can't melt a
-        filament the operator added at 245-285 C. With the library in QIDI's database, the load uses the operator's
-        own temperatures, and the external spool takes the filament too."""
+        """With the library in QIDI's database, a filament the operator added at 245-285 C has its own nozzle range,
+        and the external spool takes the filament too."""
         self.database()
         printer, library, qidi = self.start()
         self.assertEqual(library.get_status(0), {"available": True})
@@ -136,10 +134,6 @@ class FilamentLibraryTests(unittest.TestCase):
         printer.controller.extre.set_filament_information(16, "FFFFFF", "PETG HT", "MyBrand")
         self.assertEqual(printer.controller.extre.saved, {"filament_16": "QFJ00"})
         self.assertEqual(library.by_id("QFJ00"), {"id": "QFJ00", "name": "MyBrand PETG HT", "entry": OWN[2]})
-        # An ID the library lacks is still compared as PLA, and the console names the library.
-        self.assertEqual(qidi.get_max_temp_id("QFZ99", "QFJ00"), 285)
-        self.assertEqual(len(printer.gcode.responses), 1)
-        self.assertIn("filament library", printer.gcode.responses[0])
 
     def test_slot_status_names_the_library_filament(self):
         """QIDI's touchscreen labels a Box slot from the slot status, and Valve Oil UI and the VO screen read it too.

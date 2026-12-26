@@ -62,11 +62,12 @@
 //! data goes in `saver` (see [`load_saver`]), and Settings' screensaver page opens with `view.picker`.
 
 use crate::data::job::{FileMeta, PastJob};
-use crate::data::state::{Spool, SpoolList, State, Thumb};
+use crate::data::state::{BoxSent, Spool, SpoolList, State, Thumb};
 use crate::data::thumbs;
 use crate::screens::files::{FilesView, Layout};
 use crate::screens::print_flow::{Knob, Overlay, Page, PauseDraft, Pending, PrintView, SlipPage};
 use crate::screens::print_setup::{self, Setup};
+use crate::screens::qbox::BoxAction;
 use crate::screens::{Dialog, Tab, View};
 use crate::ui::toast::{Toast, Tone};
 use serde_json::Value;
@@ -118,6 +119,8 @@ pub fn from_value(v: &Value, dir: &Path) -> (State, View) {
     }
     load_saver(&mut s, &v["saver"], dir);
     s.spoolman = v["spoolman"].as_bool().unwrap_or(false);
+    // `box_load_sent`: the slot whose Load was tapped and that the printer hasn't run yet.
+    s.box_sent = v["box_load_sent"].as_u64().map(|slot| BoxSent { action: BoxAction::Load(slot as usize), id: 0 });
     // moonraker-timelapse's settings, as `machine.timelapse.get_settings` answers, and `server.webcams.list`'s webcams.
     if v["timelapse"].is_object() {
         s.timelapse.present = true;

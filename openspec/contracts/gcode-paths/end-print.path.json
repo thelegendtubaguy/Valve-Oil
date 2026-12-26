@@ -7,6 +7,7 @@
       "name": "OrcaSlicer end",
       "path": "orcaslicer_gcode/max4/end.gcode",
       "must_include_order": [
+        "SET_PRINT_MAIN_STATUS MAIN_STATUS=print_end",
         "G0 Z{min(max_print_height, max_layer_z + 3)} F600",
         "OPTIMIZED_MOVE_TO_TRASH",
         "OPTIMIZED_END_PRINT_FILAMENT_PREP T=[current_extruder]",
@@ -29,6 +30,7 @@
       "name": "QIDI Studio end",
       "path": "qidistudio_gcode/max4/end.gcode",
       "must_include_order": [
+        "SET_PRINT_MAIN_STATUS MAIN_STATUS=print_end",
         "G0 Z{min(max_print_height, max_layer_z + 3)} F600",
         "OPTIMIZED_MOVE_TO_TRASH",
         "OPTIMIZED_END_PRINT_FILAMENT_PREP T=[current_extruder]",
@@ -50,6 +52,7 @@
       "name": "OrcaSlicer end (Plus 5)",
       "path": "orcaslicer_gcode/plus5/end.gcode",
       "must_include_order": [
+        "SET_PRINT_MAIN_STATUS MAIN_STATUS=print_end",
         "G0 Z{min(max_print_height, max_layer_z + 3)} F600",
         "OPTIMIZED_MOVE_TO_TRASH",
         "OPTIMIZED_END_PRINT_FILAMENT_PREP T=[current_extruder]",
@@ -69,6 +72,7 @@
       "name": "QIDI Studio end (Plus 5)",
       "path": "qidistudio_gcode/plus5/end.gcode",
       "must_include_order": [
+        "SET_PRINT_MAIN_STATUS MAIN_STATUS=print_end",
         "G0 Z{min(max_print_height, max_layer_z + 3)} F600",
         "OPTIMIZED_MOVE_TO_TRASH",
         "OPTIMIZED_END_PRINT_FILAMENT_PREP T=[current_extruder]",
@@ -87,6 +91,7 @@
       "name": "OrcaSlicer end (Smart 5)",
       "path": "orcaslicer_gcode/smart5/end.gcode",
       "must_include_order": [
+        "SET_PRINT_MAIN_STATUS MAIN_STATUS=print_end",
         "G0 Z{min(max_print_height, max_layer_z + 3)} F600",
         "OPTIMIZED_MOVE_TO_TRASH",
         "OPTIMIZED_END_PRINT_FILAMENT_PREP T=[current_extruder]",
@@ -106,6 +111,7 @@
       "name": "QIDI Studio end (Smart 5)",
       "path": "qidistudio_gcode/smart5/end.gcode",
       "must_include_order": [
+        "SET_PRINT_MAIN_STATUS MAIN_STATUS=print_end",
         "G0 Z{min(max_print_height, max_layer_z + 3)} F600",
         "OPTIMIZED_MOVE_TO_TRASH",
         "OPTIMIZED_END_PRINT_FILAMENT_PREP T=[current_extruder]",
@@ -124,6 +130,7 @@
       "name": "OrcaSlicer end (Q2)",
       "path": "orcaslicer_gcode/q2/end.gcode",
       "must_include_order": [
+        "SET_PRINT_MAIN_STATUS MAIN_STATUS=print_end",
         "G0 Z{min(max_print_height, max_layer_z + 3)} F600",
         "OPTIMIZED_MOVE_TO_TRASH",
         "OPTIMIZED_END_PRINT_FILAMENT_PREP T=[current_extruder]",
@@ -143,6 +150,7 @@
       "name": "QIDI Studio end (Q2)",
       "path": "qidistudio_gcode/q2/end.gcode",
       "must_include_order": [
+        "SET_PRINT_MAIN_STATUS MAIN_STATUS=print_end",
         "G0 Z{min(max_print_height, max_layer_z + 3)} F600",
         "OPTIMIZED_MOVE_TO_TRASH",
         "OPTIMIZED_END_PRINT_FILAMENT_PREP T=[current_extruder]",
@@ -310,6 +318,7 @@
       },
       "must_include_order": [
         "_KM_CHECK_IS_PRINTING",
+        "SET_PRINT_MAIN_STATUS MAIN_STATUS=cancelling",
         "_VO_CANCEL_COOLDOWN",
         "_VO_CANCEL_PARK",
         "PRINT_END",

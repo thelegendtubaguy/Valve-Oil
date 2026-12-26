@@ -10,6 +10,7 @@ from installer.tests.gcode_flow import checks, slicer
 from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter
 from installer.tests.gcode_flow.qidi import BoxSetup
 from installer.tests.gcode_flow.test_power_loss_resume import saved_state
+from installer.tests.gcode_flow.test_print_start import load_fails_as_vendor_says
 from installer.tests.klipper_fakes import load_extra
 
 measure = load_extra("measure_z_offset")
@@ -485,6 +486,7 @@ class UntrustedTests(MeasuredPrint):
             with self.subTest(printer=printer_id):
                 printer = self.printer(printer_id, box=box)
                 printer.set_filament_detected(False)
+                load_fails_as_vendor_says(printer)
                 lay_line(printer, lambda z: 0.)
                 printer.print_file(self.job("orca", printer))
                 self.assertEqual(printer.status(UNMEASURED)["pending"], 0)

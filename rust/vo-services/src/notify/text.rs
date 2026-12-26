@@ -121,6 +121,7 @@ impl Voice {
             What::Slipped => (say(language, FAILED), lines(text(language, "A motor slipped"))),
             What::Error { message } => (say(language, FAILED), lines(&reason(message))),
             What::Stopped { message } => (text(language, "Klipper stopped"), lines(&reason(message))),
+            What::Attention { error: Some(error), .. } => (text(language, "The QIDI Box stopped"), lines(error)),
             What::Attention { reason, .. } => {
                 let (title, rest) = pause(language, reason);
                 (title, lines(rest))
@@ -375,6 +376,16 @@ mod tests {
         );
         assert_eq!(failed.title, "Print failed");
         assert_eq!(failed.body, "cube\nMove out of range");
+        let paused = Voice::default().event(
+            &event(What::Attention {
+                reason: "paused_by_print".into(),
+                since: 0.0,
+                error: Some("Slot 1A is empty. (QDE_004_017)".into()),
+            }),
+            None,
+        );
+        assert_eq!(paused.title, "The QIDI Box stopped");
+        assert_eq!(paused.body, "cube\nSlot 1A is empty. (QDE_004_017)");
     }
 
     #[test]

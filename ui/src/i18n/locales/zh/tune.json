@@ -3,7 +3,8 @@
     "title": "调校",
     "tab_full": "完整校准",
     "tab_probe": "探针",
-    "tab_motion": "运动"
+    "tab_motion": "运动",
+    "tab_skew": "偏斜"
   },
   "full": {
     "shaper": "输入整形",
@@ -524,6 +525,11 @@
       "title": "轴映射",
       "what": "依次移动 X、Y，然后 Z，根据每个轴移动时哪个芯片轴感应到运动，算出加速度计的安装方向。",
       "use": "如果匹配，则无需处理。否则在 printer.cfg 的加速度计部分填入建议的 axes_map，然后再次运行输入整形。只有在更换工具头板或加速度计后才需要这样做。"
+    },
+    "skew": {
+      "title": "偏斜校正",
+      "what": "当打印机各轴不完全垂直时，校正略微倾斜的打印件。",
+      "use": "将其设为关，打印 Calilantern 等偏斜测试件，并把测量值输入它的计算器。用计算器给出的 SET_SKEW 行添加配置。"
     }
   },
   "chopper": {
@@ -806,5 +812,25 @@
     "how_early": "提前",
     "how_late": "推后",
     "how_steps_caption": "{{n}} 个步进，从 {{ms}} ms 放慢 {{slow}}×。每个脉冲向校正后的位置倾斜。"
+  },
+  "skew": {
+    "add": "添加配置",
+    "add_title": "添加偏斜配置",
+    "line": "计算器给出的 SET_SKEW 行",
+    "save": "保存并使用",
+    "empty": "打印 Calilantern 等偏斜测试件，然后添加其计算器给出的 SET_SKEW 行。",
+    "not_a_line": "请粘贴以 SET_SKEW 开头的那一行。",
+    "no_plane": "SET_SKEW 行中没有 XY、XZ 或 YZ。请从计算器重新复制整行。",
+    "impossible": "{{plane}} 不是可能的测量值。请从计算器重新复制整行。",
+    "too_much": "{{plane}} 偏差 {{degrees}}°，而配置最多校正 {{max}}°。请检查测量值，或先调正打印机框架。",
+    "bad_name": "名称不能包含 %。",
+    "print_keeps": "本次打印继续使用 {{name}}。",
+    "print_unnamed": "本次打印保留现有校正。",
+    "print_off": "本次打印不校正。",
+    "next_uses": "下次打印使用 {{name}}。",
+    "next_off": "下次打印不校正。",
+    "remove_chosen": "在你选择其他配置之前，打印不会校正。",
+    "remove_body": "要再次使用，请重新添加它的 SET_SKEW 行。",
+    "needs_start": "需要在切片软件中使用 Valve Oil 的起始 G-code。"
   }
 }

@@ -169,6 +169,36 @@ class TimelapsePauseTests(checks.FlowTestCase):
                 printer.set_filament_detected(True)
                 self.assert_resumes(printer, first)
 
+    def test_a_slip_during_a_timelapses_pause_keeps_the_print_paused(self):
+        def test(printer):
+            printer.command(PARK)
+            printer.start_print(job("TIMELAPSE_TAKE_FRAME"), nozzle=220.)
+            self.assertTrue(self.paused(printer))
+            printer.lookup_object("vo_step_loss_monitor")._pause()
+            self.settle(printer, 5.)
+            printer.gcode.run_script(FRAME_TAKEN)
+            self.settle(printer, 60.)
+            self.assertTrue(self.paused(printer))
+            self.assertEqual(printer.status("print_stats")["state"], "paused")
+            self.assertFalse(printer.status("vo_pause_timeout")["timelapse"])
+        self.on_every_printer(test)
+
+    def test_a_slip_during_a_timelapses_pause_with_the_motors_off_doesnt_home_z(self):
+        """QIDI's PAUSE parks, and its park would home Z onto the part."""
+        self.expect_errors("PAUSE not run: the motors turned off during this print", "the monitor logs a refused pause")
+
+        def test(printer):
+            printer.command(PARK)
+            printer.start_print(job("TIMELAPSE_TAKE_FRAME"), nozzle=220.)
+            self.assertTrue(self.paused(printer))
+            homed = []
+            printer.register_event_handler("homing:home_axes", lambda homing: homed.extend(homing.get_axes()))
+            printer.lookup_object("stepper_enable").motor_off()
+            printer.lookup_object("vo_step_loss_monitor")._pause()
+            self.settle(printer, 5.)
+            self.assertNotIn(2, homed)
+        self.on_every_printer(test)
+
     def test_resuming_with_no_filament_or_a_cold_nozzle_doesnt_print_like_that(self):
         for printer_id in PRINTERS:
             with self.subTest("no filament", printer=printer_id):

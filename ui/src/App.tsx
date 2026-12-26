@@ -34,6 +34,7 @@ import { LogoMark } from './components/Logo'
 import { PrinterLogo } from './components/PrinterLogo'
 import { NotificationsButton } from './components/Notifications'
 import { ProbeOffsetNoticeDialog } from './components/ProbeOffsetNotice'
+import { CaseLightButton } from './components/CaseLightButton'
 import { HealthButton } from './components/Panels'
 import { useUiSetting } from './components/settings/fluidd'
 
@@ -483,13 +484,15 @@ function TopBar() {
       </div>
       <div className="flex-1" />
       <MiniTemps />
+      <CaseLightButton />
       <ScreenButton />
       <ConsoleButton />
       <HealthButton />
       <NotificationsButton />
       {/* Home puts its view menu here while it is open (HomeLayoutMenu). */}
       <span id="vo-topbar-home" className="contents" />
-      <button className="iconbtn" onClick={toggleTheme} aria-label={t('app.topbar.switch_theme')} title={t('app.topbar.switch_theme')}>
+      {/* A phone's row has no room for it beside the case light; Settings has the theme too. */}
+      <button className="iconbtn max-md:hidden" onClick={toggleTheme} aria-label={t('app.topbar.switch_theme')} title={t('app.topbar.switch_theme')}>
         {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
       </button>
       <button
@@ -570,25 +573,27 @@ function ConnStrip() {
 }
 
 /** Above every screen but Updates while Klipper isn't ready: what it's doing and why, with the restarts. */
-function KlippyStrip() {
+export function KlippyStrip() {
   const klippy = usePrinter((s) => s.klippy)
   const message = usePrinter((s) => s.klippyMessage)
   const updating = useUpdateRunning()
   const [all, setAll] = useState(false)
-  // One line of Klipper's reason, so the strip keeps its height through a restart: Klipper's own start message is
-  // three lines after a blank one. A longer reason, such as a configuration error, opens with Show all.
+  // A reason of one or two lines, as a motor driver's fault has, shows whole. A longer one, such as a configuration
+  // error, shows its first line and opens with Show all, so the strip keeps its height through a restart: Klipper's own
+  // start message is three lines after a blank one.
   const lines = message.split('\n').map((l) => l.trim()).filter(Boolean)
+  const long = lines.length > 2
   return (
     <Strip>
       <div className="tone-bad flex flex-wrap items-center gap-2.5 rounded-lg px-3 py-2">
         <TriangleAlert size={16} className="flex-none" />
         {/* Two lines even without a reason, so the strip doesn't change height as a restart moves on. */}
-        <div className="min-h-[calc(2lh+2px)] min-w-0 flex-1 text-ink [overflow-wrap:anywhere]">
+        <div className="min-h-[calc(2lh+2px)] min-w-0 flex-[1_1_15rem] text-ink [overflow-wrap:anywhere]">
           <b>{klippyTitle(klippy)}</b>
           {lines.length > 0 && (
             <div className={`mt-0.5 flex gap-2 text-ink-2 ${all ? 'items-end' : 'items-baseline'}`}>
-              <div className={`min-w-0 ${all ? 'max-h-40 overflow-auto whitespace-pre-line' : 'truncate'}`}>{all ? lines.join('\n') : lines[0]}</div>
-              {lines.length > 1 && (
+              <div className={`min-w-0 ${!long ? 'whitespace-pre-line' : all ? 'max-h-40 overflow-auto whitespace-pre-line' : 'truncate'}`}>{!long || all ? lines.join('\n') : lines[0]}</div>
+              {long && (
                 <button className="flex-none border-0 bg-transparent p-0 text-[12.5px] font-semibold whitespace-nowrap text-ink underline" onClick={() => setAll(!all)}>
                   {all ? t('app.klippy.message_less') : t('app.klippy.message_all')}
                 </button>

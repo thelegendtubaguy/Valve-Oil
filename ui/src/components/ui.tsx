@@ -333,6 +333,12 @@ export function SectionLabel({ children, className = '' }: { children: ReactNode
 /** Segmented control. Options with an href render as links (screen navigation); the rest as buttons. */
 export function Segmented<T extends string>({ value, options, onChange, label }: { value: T; options: { value: T; label: ReactNode; href?: string; disabled?: boolean }[]; onChange?: (v: T) => void; label?: string }) {
   const isNavigation = options.length > 0 && options.every((o) => o.href)
+  const nav = useRef<HTMLElement>(null)
+  // Tabs that don't fit a phone scroll sideways, so the open one is brought into view.
+  useEffect(() => {
+    const open = nav.current?.querySelector<HTMLElement>('.on')
+    if (nav.current && open) nav.current.scrollLeft += open.getBoundingClientRect().left - nav.current.getBoundingClientRect().left - (nav.current.clientWidth - open.offsetWidth) / 2
+  }, [value])
   const controls = options.map((o) =>
     o.href ? (
       <a key={o.value} href={o.href} aria-current={o.value === value ? 'page' : undefined} className={o.value === value ? 'on' : ''}>
@@ -344,7 +350,7 @@ export function Segmented<T extends string>({ value, options, onChange, label }:
       </button>
     ),
   )
-  return isNavigation ? <nav className="seg" aria-label={label}>{controls}</nav> : <div className="seg" role="group" aria-label={label}>{controls}</div>
+  return isNavigation ? <nav ref={nav} className="seg" aria-label={label}>{controls}</nav> : <div className="seg" role="group" aria-label={label}>{controls}</div>
 }
 
 /** A row of pills where one (or, with multi, several) is picked. */
@@ -476,7 +482,6 @@ export function Spinner({ size = 16, className = '' }: { size?: number; classNam
   )
 }
 
-/** A button that opens a small menu below it. Items close the menu when picked. */
 /**
  * The part of the window the page scrolls in: the nearest scrolling ancestor that fills most of the window (the screen
  * under the top bar, or a dialog's body), not a short box that scrolls sideways. Else the window itself.
@@ -492,6 +497,31 @@ function scrollBounds(el: HTMLElement): { top: number; bottom: number } {
   return { top: 0, bottom: innerHeight }
 }
 
+/** The left and right edges an element can show between: the window's, narrowed by every ancestor that clips sideways. */
+function clipBounds(el: HTMLElement): { left: number; right: number } {
+  let left = 0
+  let right = document.documentElement.clientWidth
+  for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+    if (getComputedStyle(p).overflowX === 'visible') continue
+    const start = p.getBoundingClientRect().left + p.clientLeft
+    left = Math.max(left, start)
+    right = Math.min(right, start + p.clientWidth)
+  }
+  return { left, right }
+}
+
+const MENU_MARGIN = 8
+/**
+ * How far to move a menu sideways so it doesn't run past `bounds`, ending a little inside them. One that fits stays put,
+ * and one too wide to fit keeps its left edge, where its labels start.
+ */
+export function menuShift(menu: { left: number; right: number }, bounds: { left: number; right: number }): number {
+  if (menu.left < bounds.left) return bounds.left + MENU_MARGIN - menu.left
+  if (menu.right > bounds.right) return Math.min(0, Math.max(bounds.left + MENU_MARGIN - menu.left, bounds.right - MENU_MARGIN - menu.right))
+  return 0
+}
+
+/** A button that opens a small menu below it. Items close the menu when picked. */
 export function MenuButton({ button, items, align = 'right', className = 'iconbtn', menuClassName = '', label, title }: { button: ReactNode; items: ({ label: ReactNode; icon?: ReactNode; onSelect: () => void; danger?: boolean; disabled?: boolean } | null | false)[]; align?: 'left' | 'right'; className?: string; menuClassName?: string; label?: string; title?: string }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -503,8 +533,10 @@ export function MenuButton({ button, items, align = 'right', className = 'iconbt
   // part of the window the page scrolls in, so an upward menu can't slide under the top bar.
   const [up, setUp] = useState(false)
   const [maxHeight, setMaxHeight] = useState<number | undefined>()
+  // Moved sideways when lining up with the button would run it past an edge, as in a narrow Home card.
+  const [shift, setShift] = useState(0)
   useLayoutEffect(() => {
-    if (!open || !menuRef.current || !buttonRef.current) return setUp(false), setMaxHeight(undefined)
+    if (!open || !menuRef.current || !buttonRef.current) return setUp(false), setMaxHeight(undefined), setShift(0)
     const anchor = buttonRef.current.getBoundingClientRect()
     const bounds = scrollBounds(buttonRef.current)
     const height = menuRef.current.scrollHeight
@@ -514,6 +546,7 @@ export function MenuButton({ button, items, align = 'right', className = 'iconbt
     setUp(flip)
     const room = flip ? above : below
     setMaxHeight(height > room ? Math.max(120, room) : undefined)
+    setShift(menuShift(menuRef.current.getBoundingClientRect(), clipBounds(buttonRef.current)))
   }, [open])
   const buttons = () => Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [])
   const openMenu = (edge: 'first' | 'last' = 'first') => {
@@ -584,7 +617,7 @@ export function MenuButton({ button, items, align = 'right', className = 'iconbt
         <div
           ref={menuRef}
           className={`menu ${up ? 'bottom-[calc(100%+4px)]' : 'top-[calc(100%+4px)]'} ${menuClassName}`}
-          style={{ ...(align === 'right' ? { right: 0 } : { left: 0 }), ...(maxHeight ? { maxHeight, overflowY: 'auto' } : {}) }}
+          style={{ ...(align === 'right' ? { right: -shift } : { left: shift }), ...(maxHeight ? { maxHeight, overflowY: 'auto' } : {}) }}
           role="menu"
           aria-label={label}
           onKeyDown={onMenuKeyDown}

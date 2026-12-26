@@ -6,7 +6,7 @@ import itertools
 import shutil
 import unittest
 
-from installer.tests.gcode_flow import checks, slicer
+from installer.tests.gcode_flow import checks, hardware, slicer
 from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter, installed_printer_data, temp_path
 from installer.tests.gcode_flow.qidi import BoxSetup
 
@@ -15,6 +15,26 @@ FIRST_LAYER_MIN_Y = 140.
 SAVED_MESH = 'cold "PEI" plate'
 # The name as VO_PRINT_CHOICE takes it.
 MESH_PARAM = 'MESH_PROFILE="cold \\"PEI\\" plate"'
+
+
+def load_fails_as_vendor_says(printer):
+    """vo_box_motion's Box load fails as vendor.load_failure says, until a test clears it: QDE_004_006, the
+    slot's filament snags 100 mm in, short of the hub; QDE_004_024, the load cell never responds; silent, the
+    load says it loaded and moved nothing."""
+    model = printer.vendor.hardware
+    steps = printer.lookup_object("vo_box_motion").engine.methods
+    load, responds = steps["BOX_LOAD"], model.load_cell.respond_after
+
+    def box_load(flow):
+        failure = printer.vendor.load_failure
+        if failure == "silent":
+            return True
+        model.load_cell.respond_after = None if failure == "QDE_004_024" else responds
+        filament = model.filaments.get("slot%d" % (flow.slot,))
+        if filament is not None:
+            filament.jam = 100. if failure == "QDE_004_006" else None
+        return load(flow)
+    steps["BOX_LOAD"] = box_load
 
 
 class StageTrace(list):
@@ -49,10 +69,10 @@ class PrintStartTests(checks.FlowTestCase):
 
     def assert_primes_only_on_the_prime_line(self, printer, job):
         """Before the first part's first move, filament leaves the nozzle only on the prime line, drawn on the first
-        layer in front of the print, or at the chute."""
+        layer in front of the print, or at the chute, or in a Box load recovery's shake."""
         last = printer.moves_from_line(job.change_lines)
         for move, out in checks.pushed_out(printer.toolhead.moves[:last]):
-            if out <= .01 or checks.at_chute(printer, move.end[:2]):
+            if out <= .01 or checks.at_chute(printer, move.end[:2]) or checks.load_recovery_shake(printer, move):
                 continue
             x, y, z = move.end[:3]
             self.assertTrue(z <= .3 and y <= FIRST_LAYER_MIN_Y - 5,
@@ -397,6 +417,33 @@ class PrintStartTests(checks.FlowTestCase):
                 self.assertLessEqual(gaps[0], widest_gap(xs) + .1)
                 self.assertLessEqual(gaps[1], widest_gap(ys) + .1)
 
+    def test_parts_without_an_outline_get_the_whole_bed_mesh(self):
+        """Klipper takes a part's center without its outline, as a Plus 5 operator's print showed (issue #935). The
+        mesh macro read an outline from every part, so its error cancelled such a print at its start. Where any
+        part's outline is missing, nothing says what area the parts cover, and the mesh covers the whole area."""
+        outlined = "EXCLUDE_OBJECT_DEFINE NAME=a CENTER=60,60 POLYGON=[[50,50],[70,50],[70,70],[50,70]]\n"
+        for printer_id in (*FIRMWARE, "q2"):
+            for others in ("", outlined):
+                with self.subTest(printer=printer_id, others=others):
+                    printer = FlowPrinter(printer_id, box=BoxSetup())
+                    printer.set_filament_detected(True)
+                    touches = []
+
+                    def touched(_):
+                        status = printer.status("vo_start_stages")
+                        if status["current"] >= 0 and status["stages"][status["current"]] == "mesh":
+                            touches.append(tuple(printer.toolhead.get_position()[:2]))
+                    printer.lookup_object("homing").on_probing_move = touched
+                    job = slicer.print_from_start("orca", printer_id, filaments=[slicer.Filament()], tool=0)
+                    printer.print_file(others + "EXCLUDE_OBJECT_DEFINE NAME=b CENTER=179,70\n" + job.text)
+                    checks.assert_no_errors(self, printer)
+                    mesh = printer.status("configfile")["settings"]["bed_mesh"]
+                    xs, ys = zip(*touches)
+                    self.assertEqual((min(xs), min(ys)), tuple(mesh["mesh_min"]))
+                    self.assertAlmostEqual(max(xs), mesh["mesh_max"][0], delta=.1)
+                    self.assertAlmostEqual(max(ys), mesh["mesh_max"][1], delta=.1)
+                    self.assertIn("kamp", printer.status("bed_mesh")["profiles"])
+
     def test_an_operators_own_bed_mesh_calibrate_runs_and_is_named_in_a_warning(self):
         """An operator's own BED_MESH_CALIBRATE in printer.cfg, which Klipper reads after Valve Oil's, runs in its
         place; the installer leaves the operator's files alone. Valve Oil UI and the VO screen then say which file
@@ -426,7 +473,7 @@ class PrintStartTests(checks.FlowTestCase):
                 self.assertIn("It's in printer.cfg,", warnings[0]["message"])
 
     def test_a_print_on_a_tool_with_no_box_slot_prints_from_the_external_spool(self):
-        """QIDI's BOX_PRINT_START looks up the start tool's slot with no default, so a print starting on T4 with one
+        """QIDI's BOX_PRINT_START looked up the start tool's slot with no default, so a print starting on T4 with one
         Box shut Klipper down with "Unknown config object 'box_stepper slot4'" (three OrcaSlicer prints, operator
         klippy.log, 2026-11-17). Valve Oil turns Use QIDI Box off for that print, as the touchscreen does for the
         external spool, and says so."""
@@ -500,12 +547,12 @@ class PrintStartTests(checks.FlowTestCase):
                 self.assertEqual(printer.variables()["vo_box_on_for_runout"], 0)
 
     def test_a_box_print_start_loads_the_tools_slot_at_the_chute(self):
-        """QIDI's BOX_PRINT_START gets the start tool's slot to the toolhead: nothing to do but re-arm it when it's
+        """BOX_PRINT_START gets the start tool's slot to the toolhead: nothing to do but re-arm it when it's
         already there, a load when nothing is loaded, and a cut and unload first when another slot is. Everything it
-        and Valve Oil's print start push out has to go into the chute or onto the prime line."""
+        and the rest of print start push out has to go into the chute or onto the prime line."""
         one_slot = dict(boxes=1, enable_box=1, tools={0: "slot0"}, loaded_slot="slot0", current_tool=0)
         # Keep filament loaded between prints, with the last print's tool, slot, and filament still at the toolhead:
-        # the start reuses it without QIDI's BOX_PRINT_START.
+        # the start reuses it without BOX_PRINT_START.
         kept = {"vo_keep_loaded_between_prints": 1, "retained_tool_ready": 1, "retained_slot": "slot0",
                 "slot_sync": "slot0", "filament_slot0": "QFA94", "retained_filament_id": "QFA94",
                 "vendor_slot0": 1, "retained_vendor_id": 1}
@@ -532,6 +579,20 @@ class PrintStartTests(checks.FlowTestCase):
                     self.assert_primes_only_on_the_prime_line(printer, job)
                     self.assert_z_homes_after_leveling(printer)
                     checks.assert_rear_moves_around_the_chute(self, printer)
+
+    def test_a_start_on_moisture_sensitive_filament_in_a_humid_box_warns_and_prints(self):
+        for printer_id in FIRMWARE:
+            with self.subTest(printer=printer_id):
+                # QIDI's filament list has PETG Basic as ID 39.
+                printer = FlowPrinter(printer_id, box=BoxSetup(boxes=1, enable_box=1, tools={0: "slot0"},
+                                                               loaded_slot="slot0", current_tool=0),
+                                      variables={"filament_slot0": 39})
+                printer.objects["aht20_f heater_box1"] = hardware.StatusOnly({"humidity": 55., "temperature": 30.})
+                printer.print_file(slicer.print_from_start("orca", printer_id, filaments=[slicer.Filament()] * 2,
+                                                           tool=0).text)
+                self.assertEqual(printer.status("print_stats")["state"], "complete")
+                self.assertTrue(any("Box 1 is at 55 % humidity with PETG Basic (PETG) in 1A" in line
+                                    for line in printer.responses.lines))
 
     # QIDI's Box commands that move a slot motor or start its flow.
     BOX_COMMANDS = {"BOX_PRINT_START", "T_MANAGER", "TRY_RESUME_PRINT", "EXTRUDER_LOAD", "EXTRUDER_UNLOAD",
@@ -592,7 +653,7 @@ class PrintStartTests(checks.FlowTestCase):
                     printer.command("RESUME")
                     checks.assert_no_errors(self, printer)
                     self.assertEqual(printer.status("print_stats")["state"], "complete")
-                    # The start G-code's T0 still reaches QIDI's tool change, which does nothing with the Box off.
+                    # The start G-code's T0 still reaches the tool change, which does nothing with the Box off.
                     self.assert_no_box_commands(printer, allowed=("T_MANAGER",))
                     self.assertEqual(printer.status("gcode_macro _VO_START_SPOOL_CHOICE")["pending"], 0)
                     self.assertEqual(printer.variables()["enable_box"], 0)
@@ -624,6 +685,7 @@ class PrintStartTests(checks.FlowTestCase):
                        load_failure=failure)
         printer = FlowPrinter(printer_id, box=box)
         printer.set_filament_detected(False)
+        load_fails_as_vendor_says(printer)
         job = slicer.print_from_start(slicer_name, printer_id, filaments=[slicer.Filament()] * 2, tool=0,
                                       toolchanges=0)
         printer.print_file(job.text)

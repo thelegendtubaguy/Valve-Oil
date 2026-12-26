@@ -1,10 +1,12 @@
 # Valve Oil's Klipper
 
-`klippy/` is upstream Klipper v0.14.0 (`c9559fa04`) with QIDI's Max 4 01.01.07.01 Klipper and Valve Oil's fixes on top. `printers/` holds the files that differ on the Plus 5 and Smart 5 (01.01.02.01); see [`printers/README.md`](printers/README.md). Valve Oil installs it beside QIDI's `~/klipper`, which it leaves untouched, and operators choose which one runs (see [`docs/klipper.md`](../docs/klipper.md)).
+`klippy/` is upstream Klipper v0.14.0 (`c9559fa04`) with QIDI's Max 4 01.01.07.01 Klipper and Valve Oil's fixes on top. `printers/` holds the files that differ on the Plus 5 and Smart 5 (01.01.02.01); see [`printers/README.md`](printers/README.md). Valve Oil installs it beside QIDI's `~/klipper`, which it leaves untouched, and it's the only Klipper that runs while Valve Oil is installed (see [`docs/klipper.md`](../docs/klipper.md)).
 
 `config/` and `docs/` hold only a README pointing at upstream's example configs and documentation; they're there because Moonraker serves both to Fluidd and warns when they're missing.
 
-QIDI's closed modules (`klippy/extras/*.so`) aren't here. The installer copies them from the printer's own `~/klipper` for firmware whose modules were checked against this tree, and uses QIDI's Klipper on any other firmware.
+QIDI's closed modules (`klippy/extras/*.so`) aren't here. The installer copies them from the printer's own `~/klipper` for firmware whose modules were checked against this tree, and installs nothing on any other firmware.
+
+`klippy/extras/closed_loop.py` replaces one of them, QIDI's `closed_loop.so`, which serves the Max 4's `[closed_loop x]` and `[closed_loop y]`. Python loads a `.so` ahead of a `.py` of the same name, so a module this tree has in Python must not be in `installer/package.yaml`'s `klipper_tree.qidi_modules`, and the installer refuses a package that lists one. `cl_interface.so`, which owns the drivers' bus, and `upgrade_motor.so`, which sends their firmware, are still QIDI's.
 
 ## How it was made
 
@@ -19,6 +21,7 @@ The tree was built on a branch of upstream Klipper: upstream v0.14.0, then QIDI'
 - Heaters run one `heaters.py` on every printer, with both of QIDI's 5 s soft starts. The chamber heater gets 30% of its power each time its output leaves 0, and a heater whose config sets `open_5s_limit`, as the Smart 5's stock nozzle does, gets `open_5s_limit_power` each time its target leaves 0.
 - `[extruder]` takes `control: mpc` (`control_mpc.py`), from Kalico's model predictive control, once `MPC_CALIBRATE` (`mpc_calibrate.py`) has measured the hotend. PID and MPC options can both be in the section, so either calibration can switch. The header of `control_mpc.py` says what differs from Kalico's.
 - Commands, the config, and `set_temp` refuse a NaN, since every comparison with one is false and no range check stops it ([Klipper #7453](https://github.com/Klipper3d/klipper/pull/7453)). Infinity goes through the same limits as any other number. A heater whose target is a NaN, or whose reading isn't finite, is off, `verify_heater` faults if that lasts, and the toolhead refuses a move to a NaN.
+- `skew_correction` joins the G-code move transforms only while a factor isn't 0, stops a corrected move at the end of the X and Y travel, and can be held, which Valve Oil's `vo_skew` does through filament changes and pauses.
 - The reactor keeps its timers' due times in a heap, so a wake runs the due timers without checking every timer, in the order and at the times Klipper's scan of every timer ran them (`installer/tests/klipper/test_reactor_timers.py` compares the two).
 - A status query that isn't a subscription (`objects/query`) is answered at once from the objects' status, rather than at the next pass of the subscription updates, which QIDI runs once a second. Subscriptions stay on that pass.
 - In a pass of the subscription updates, an object's status is read once, and a status that reads another object's, such as Valve Oil's Box runout continue reading QIDI's Box status, gets the one the pass read.

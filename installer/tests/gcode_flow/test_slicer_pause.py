@@ -44,14 +44,13 @@ class SlicerPauseTests(checks.FlowTestCase):
                         checks.assert_rear_moves_around_the_chute(self, printer)
 
     def test_a_box_resume_reloads_at_the_chute_and_returns_to_the_print(self):
-        """QIDI's resume with the Box enabled reloads the tool's slot from whatever the sensors show, or only re-arms
-        it when it's loaded, armed, and at the toolhead (qidi.BoxExtras.try_resume_print_box1). Stock PAUSE turns the nozzle off, and QIDI cuts before it heats, so a resume stopped
-        with "Extrude below minimum temp" until the nozzle was heated by hand (operator report, 2026-11-03); Valve Oil
-        heats at the chute first. Whatever the reload does, it has to purge only at the chute and put the nozzle back
-        where the print stopped, at the print's temperature."""
+        """vo_box_motion's resume with the Box enabled loads the tool's slot from whatever the sensors show, and only
+        resumes when the slot is loaded with filament at the toolhead. Stock PAUSE turns the nozzle off, and QIDI's
+        resume cut before it heated, so a resume stopped with "Extrude below minimum temp" until the nozzle was heated
+        by hand (operator report, 2026-11-03); Valve Oil heats at the chute first. Whatever the load does, it has to
+        purge only at the chute and put the nozzle back where the print stopped, at the print's temperature."""
         branches = (
-            ("the tool's slot loaded and armed", True, "slot0", 0),
-            ("filament at the toolhead", True, "slot0", 1),
+            ("the tool's slot loaded, filament at the toolhead", True, "slot0", 0),
             ("filament at the hub only", False, "slot0", 0),
             ("nothing loaded", False, "slot16", 0),
         )
@@ -60,8 +59,6 @@ class SlicerPauseTests(checks.FlowTestCase):
                 for branch, toolhead_filament, loaded_slot, cuts in branches:
                     with self.subTest(printer=printer_id, slicer=slicer_name, branch=branch):
                         printer, job = self.paused(printer_id, slicer_name, CASES["Box on"])
-                        if branch == "the tool's slot loaded and armed":
-                            printer.run("SAVE_VARIABLE VARIABLE=slot_sync VALUE='\"slot0\"'")
                         if loaded_slot != "slot0":
                             printer.run("SAVE_VARIABLE VARIABLE=last_load_slot VALUE='\"%s\"'" % (loaded_slot,))
                             printer.vendor.hub_slot = None
@@ -82,8 +79,8 @@ class SlicerPauseTests(checks.FlowTestCase):
                         self.assertEqual(printer.status("extruder")["target"], PRINT_TEMPERATURE)
 
     def test_a_resume_without_the_box_enabled_continues_only_with_filament_loaded(self):
-        """Without the Box, Valve Oil's RESUME hands over to QIDI's TRY_RESUME_PRINT whenever a QIDI module is loaded,
-        which is every printer (#397), and QIDI's then only checks the toolhead sensor. After a hand swap the print
+        """Without the Box, Valve Oil's RESUME hands over to TRY_RESUME_PRINT whenever a QIDI module is loaded, which
+        is every printer (#397), and it then only checks the toolhead sensor, as QIDI's did. After a hand swap the print
         has to carry on where it stopped, at the print's temperature, purging only at the chute; with no filament
         loaded it has to stay paused rather than print in the air."""
         for printer_id in FIRMWARE:

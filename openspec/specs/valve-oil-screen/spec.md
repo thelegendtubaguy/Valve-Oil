@@ -442,6 +442,13 @@ When the printer has `output_pin caselight` or an RGB light (`gcode_macro VO_LIG
 - **WHEN** an operator toggles the case light, or a light's button in Turn off when screen sleeps, on Control → Lights
 - **THEN** the VO screen sends `SET_PIN PIN=caselight` for live control, or saves `vo_screen.caselight_sleep` or `vo_screen.rgb_sleep` to Moonraker's database so VO UI reflects the same choice
 
+### Requirement: Case light in Home's top bar
+When the printer has `output_pin caselight`, the VO screen's Home SHALL show a button in its top bar that shows whether the case light is on and switches it with `SET_PIN`, between prints and during them. It SHALL be off to touches while Klipper isn't ready, and pages with a back button SHALL not show it.
+
+#### Scenario: Switching the light during a print
+- **WHEN** a print runs with the case light on and the operator taps the button
+- **THEN** the VO screen sends `SET_PIN PIN=caselight VALUE=0`, the button shows the light off, and the print carries on
+
 ### Requirement: The VO screen starts the USB installer
 While the mounted USB drive holds a Valve Oil USB image for the printer, the VO screen's Settings → Updates SHALL show the drive's release beside the installed one and offer to start the USB installer from it, after a confirmation. It SHALL hide the offer while no such drive is in, and SHALL give the status service's reasons when the installer can't start, without stopping anything.
 
@@ -721,3 +728,14 @@ Settings → Printer on the VO screen SHALL offer the quiet hours settings VO UI
 #### Scenario: Setting the hours
 - **WHEN** an operator sets quiet hours from 23 to 7 on the VO screen
 - **THEN** the printer saves the same variables as from VO UI, and VO UI shows 23 to 7
+
+### Requirement: Skew profile on the touchscreen
+Settings → Printer on the VO screen SHALL offer Off and the saved skew profiles once there is a profile, with VO UI's command. Adding and removing profiles stays in VO UI, where a calculator's line can be pasted.
+
+#### Scenario: Choosing a profile
+- **WHEN** an operator chooses another skew profile on the VO screen
+- **THEN** the next print uses it, and VO UI shows it chosen
+
+#### Scenario: No profiles
+- **WHEN** no skew profile is saved
+- **THEN** the VO screen shows no skew setting

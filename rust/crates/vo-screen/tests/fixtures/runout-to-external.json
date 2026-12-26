@@ -14,6 +14,7 @@
     "fan_generic auxiliary_cooling_fan",
     "save_variables",
     "box_extras",
+    "vo_box_motion",
     "multi_color_controller",
     "box_stepper slot0",
     "box_stepper slot1",
@@ -190,17 +191,25 @@
       ],
       "b_endstop_state": 0
     },
-    "multi_color_controller": {
+    "vo_box_motion": {
       "task": {
+        "flow_id": 6,
         "current_queue": [
           "EXT_HEAT",
           "EXT_BITE",
           "EXT_LOAD"
         ],
         "current_step": "EXT_HEAT",
-        "is_paused": false
-      }
+        "is_paused": false,
+        "active_slot": 16,
+        "unloading_slot": null,
+        "wipe_started": false,
+        "error": null
+      },
+      "busy": false,
+      "tool_change": false
     },
+    "multi_color_controller": {},
     "aht20_f heater_box1": {
       "humidity": 14,
       "temperature": 26.2

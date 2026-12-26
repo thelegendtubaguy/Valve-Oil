@@ -1,20 +1,18 @@
 # Issue #722: QIDI's Box sent AUTO_RELOAD_FUNC when the running slot's inlet emptied, and QIDI's handler paused
 # the print and ran its own reload before the toolhead sensor's runout could. The fix leaves the runout to the
-# toolhead sensor and ignores AUTO_RELOAD_FUNC (efaa5a78, ef419b11).
+# toolhead sensor and ignores AUTO_RELOAD_FUNC (efaa5a78, ef419b11), and Valve Oil's Box flows cut the hub trigger
+# that sends it.
 # Property: S2.6
 # Run: --printer max4 --flow hub_runout --start box_auto_reload
-diff --git a/installer/klipper/extras/box_runout_continue.py b/installer/klipper/extras/box_runout_continue.py
-index 76f8f523..1a583b62 100644
---- a/installer/klipper/extras/box_runout_continue.py
-+++ b/installer/klipper/extras/box_runout_continue.py
-@@ -229,10 +229,6 @@ class BoxRunoutContinue:
-             self.gcode.register_command(
-                 "RESUME_PRINT", self.cmd_RESUME_PRINT,
-                 desc=self.gcode.gcode_help.get("RESUME_PRINT"))
--        if self.gcode.register_command("AUTO_RELOAD_FUNC", None) is not None:
--            self.gcode.register_command(
--                "AUTO_RELOAD_FUNC", self.cmd_AUTO_RELOAD_FUNC,
--                desc=self.gcode.gcode_help.get("AUTO_RELOAD_FUNC"))
-         if self.printer.lookup_object("box_extras", None) is not None:
-             # vo-actor: Klipper start with a QIDI Box; only saves the runout
-             # setting.
+diff --git a/installer/klipper/extras/box_motion.py b/installer/klipper/extras/box_motion.py
+--- a/installer/klipper/extras/box_motion.py
++++ b/installer/klipper/extras/box_motion.py
+@@ -1283,6 +1283,8 @@
+             handlers.append(handler)
+ 
+     def take_over(self):
++        self.commands.pop("AUTO_RELOAD_FUNC")
++        self.cuts.pop(HUB_SENSOR)
+         for name, (handler, desc) in sorted(self.commands.items()):
+             self.gcode.register_command(name, None)
+             self.gcode.register_command(name, handler, desc=desc)

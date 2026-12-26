@@ -1,13 +1,13 @@
 # Issue #563: QIDI's external-spool unload sent a bare G28 O, which homed Z onto a part still on the plate after
-# PRINT_END turned the motors off. The fix homes only X and Y inside a QIDI flow (0c4f3c0f).
+# PRINT_END turned the motors off. The fix homes only X and Y inside a Box flow (0c4f3c0f), and Valve Oil's unload
+# sends no G28 of its own.
 # Property: S2.9
 # Run: --printer max4 --flow external_unload_hot --start external_motors_off_part
 diff --git a/installer/klipper/extras/box_flow_recovery.py b/installer/klipper/extras/box_flow_recovery.py
-index 629acaa2..a7b9c85b 100644
 --- a/installer/klipper/extras/box_flow_recovery.py
 +++ b/installer/klipper/extras/box_flow_recovery.py
-@@ -943,8 +943,7 @@ class BoxFlowRecovery:
-         """G28, which homes only X and Y while a QIDI flow runs."""
+@@ -585,8 +585,7 @@
+         """G28, which homes only X and Y while a Box flow runs."""
          original = self.originals["G28"]
          params = gcmd.get_command_parameters()
 -        if not self._flows or "Z" not in params and any(
@@ -16,3 +16,15 @@ index 629acaa2..a7b9c85b 100644
              return original(gcmd)
          params = dict((key, value) for key, value in params.items()
                        if key != "Z")
+diff --git a/installer/klipper/extras/box_motion_load.py b/installer/klipper/extras/box_motion_load.py
+--- a/installer/klipper/extras/box_motion_load.py
++++ b/installer/klipper/extras/box_motion_load.py
+@@ -368,7 +368,7 @@
+             if following != ["EXT_CUT"]:
+                 self.engine.run_gcode("MOVE_TO_TRASH")
+             return True
+-        self.engine.run_gcode("MOVE_TO_TRASH\nM109 S%d\nM118 Heat up complete"
++        self.engine.run_gcode("G28 O\nMOVE_TO_TRASH\nM109 S%d\nM118 Heat up complete"
+                               % (flow.temperature or UNKNOWN_TOP,))
+         return True
+ 

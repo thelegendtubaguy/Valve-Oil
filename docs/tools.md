@@ -13,13 +13,14 @@ Run these from Fluidd's console or macro controls after installing and restartin
 | [`BED_SCREWS_ADJUST`](#bed-screws) | Klipper's by-hand bed screw helper, with a sheet of paper at each screw. |
 | `VO_RESET_TOOL_MAPPINGS` | Restores QIDI Box tool-to-slot mappings to T0 → 1A, T1 → 1B, and so on. Idle only. |
 | [`VO_FILAMENT_SENSOR ENABLE=0`](#external-spool-runout-sensor) | Stops the external spool's runout sensor from pausing prints. |
-| [`VO_BOX_MOTION`](qidi-box.md#load-and-unload-speed) | Shows or sets QIDI Box load and unload speeds. |
+| [`VO_BOX_MOTION`](qidi-box.md#load-and-unload-speed) | Shows or sets how fast and how far the QIDI Box moves filament. |
 | [`VO_BED_SOAK BED=100 CHAMBER=60`](#bed-soak-test) | Measures how long the bed and chamber take to reach temperature and the bed to stop moving. |
 | [`VO_BED_DRY TEMP=50 HOURS=12`](#drying-filament-on-the-bed) | Dries filament on the bed between prints. `VO_BED_DRY_STOP` stops it. |
 | [`SHAPER_CALIBRATE SWEEPING_PERIOD=0`](#input-shaper-calibration) | Input shaper calibration with QIDI's resonance test instead of the newer sweeping one, for one run. |
 | [`SAVE_CONFIG RESTART=0`](#saving-without-a-restart) | Saves calibration results to `printer.cfg` without restarting Klipper. |
 | [`RELOAD_GCODE_MACROS`](#reloading-macros) | Puts macros you edited into use without restarting Klipper. Valve Oil's Klipper only. |
 | [`M300 S<Hz> P<ms>`](#beeper-songs) | Plays a note on the beeper. |
+| [`VO_SKEW_PROFILE`](#skew-correction) | Saves, chooses, and removes skew profiles, which correct prints that come out slanted. |
 | [`COMPARE_BELTS_RESPONSES`, `AXES_SHAPER_CALIBRATION`, `CREATE_VIBRATIONS_PROFILE`, `AXES_MAP_CALIBRATION`, `EXCITATE_AXIS_AT_FREQ`, `VO_SHAKETUNE_HOLD`](#shaketune) | Shake&Tune's tools, and Valve Oil UI's live accelerometer view. |
 
 ## Bed screws
@@ -149,7 +150,7 @@ Valve Oil includes [Shake&Tune](https://github.com/Frix-x/klippain-shaketune)'s 
 
 | Command | What it measures | Takes about |
 |---|---|---|
-| `COMPARE_BELTS_RESPONSES` | Shakes the toolhead along each belt's direction and compares the two belts' resonances. Similar curves mean similar tension. | 5 minutes |
+| `COMPARE_BELTS_RESPONSES` | Shakes the toolhead along each belt's direction and compares the two belts' resonances. Similar curves mean similar tension. Belt A is the top belt and belt B the bottom one. | 5 minutes |
 | `AXES_SHAPER_CALIBRATION [AXIS=x\|y\|all] [APPLY=1]` | Input shaper calibration per axis, with the spectrum, each shaper's effect, and a damping ratio. Then each measured axis uses its low vibrations shaper, and the shapers are saved to `printer.cfg` without restarting Klipper. `APPLY=0` leaves the shapers as they were. | 2 minutes per axis |
 | `CREATE_VIBRATIONS_PROFILE [MAX_SPEED=200] [SPEED_INCREMENT=2] [ACCEL=3000] [SIZE=100]` | Moves at a range of speeds and angles and shows where the printer vibrates most, to choose print speeds. Needs input shaping set up. | 15 to 30 minutes |
 | `AXES_MAP_CALIBRATION` | Moves X, Y, then Z up and works out how the accelerometer is mounted, as an `axes_map`. | 1 minute |
@@ -247,6 +248,30 @@ Home the printer first, from the console. The card homes it for you. Calibration
 Homing and probing moves are never corrected, and nothing changes below about 2 mm/s.
 
 **What's different from installing klipper-phase-correction yourself.** This is [klipper-phase-correction](https://github.com/tetsu97/klipper-phase-correction)'s method, built into Valve Oil. The analysis runs as its own program at low priority instead of inside Klipper, so measuring doesn't hold Klipper up. Nothing is compiled on the printer. The driver's own position counter sets the motor's angle, so the Plus 5's drivers, which rest between microsteps, are corrected instead of refused. It has no web panel or KlipperScreen menu of its own, and none of its experimental modes, such as writing the driver's microstep table, two-motor axes, or IDEX.
+
+## Skew correction
+
+When a printer's X, Y, and Z axes aren't perfectly square to each other, parts come out slightly slanted. A skew test such as the Calilantern measures by how much, and its calculator gives a Klipper `SET_SKEW` line. Save that line as a profile, and the printer corrects every print with it.
+
+1. In Valve Oil UI's **Tune → Skew**, choose **Off** if a profile is chosen, so the test measures the printer without correction.
+2. Print the skew test, let it cool, and enter your measurements in its calculator.
+3. Choose **Add profile**, paste the calculator's `SET_SKEW` line, and name it. The page shows how far off each pair of axes is.
+4. Choose **Save and use**.
+
+The chosen profile applies to every print until you choose another or **Off**, without restarting Klipper. Once there's a profile, you can also choose one on the VO screen under **Settings → Printer**. A print keeps the profile it started with, so a change made while it prints applies to the next one. Prints need Valve Oil's start G-code in your slicer.
+
+**Take your own skew lines out of the start G-code.** If you added `SET_SKEW` or `SKEW_PROFILE LOAD` there, or in a macro the start G-code runs, remove it. It would replace the profile you chose. You don't need a `[skew_correction]` section in `printer.cfg` either. If you have one, its profiles are in the list too, but you can only remove them in `printer.cfg`.
+
+**If a line is refused**, copy the whole line from the calculator again and check the measurements. A profile corrects up to 1° for each pair of axes. A printer that's further off needs its frame squared first.
+
+From the console, where `XY`, `XZ`, and `YZ` take the calculator's lengths and any of them can be left out:
+
+```gcode
+VO_SKEW_PROFILE SAVE="Calilantern" XY=141.3363,141.5064,99.8692 XZ=141.4426,141.4001,99.8692 YZ=141.4166,141.4261,99.8417
+VO_SKEW_PROFILE USE="Calilantern"
+VO_SKEW_PROFILE OFF=1
+VO_SKEW_PROFILE REMOVE="Calilantern"
+```
 
 ## Max 4 fans
 

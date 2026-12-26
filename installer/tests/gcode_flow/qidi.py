@@ -4,8 +4,12 @@ box485, ai_func_manager).
 Each behaviour carries its evidence: what was run or captured, on which firmware, and when. Where that evidence
 still lives in openspec/observations/, the stand-in cites it there; a stand-in that is the only record says so in
 full. Harness runs mean QIDI's compiled module run against fake Klipper objects; runtime means captured on a printer.
-A command or step QIDI has that no flow here has needed yet, or whose behaviour isn't recorded, fails the flow with
-"has no stand-in", so a test never passes by skipping vendor code it reached.
+
+With Valve Oil installed, vo_box_motion runs the Box flows and takes QIDI's Box commands and triggers, so these hold
+what it still uses of QIDI's modules (the slots, sensors, card readers, saved state, and status), the parts QIDI's own
+code runs on after an uninstall, and the triggers a test shows are cut. A QIDI command or step no test needs fails the
+flow with "has no stand-in", so a flow never passes by reaching vendor code Valve Oil should have replaced. What was
+recorded of those is in openspec/observations/qidi-box/state-and-commands.md.
 
 Builds: Max 4 01.01.07.01 box_extras.so sha256 0878b5b9..., multi_color_controller.so b7e3bc21... (also the Plus 5
 01.01.02.01's), box2base.so d1cd52e4...; the Smart 5's multi_color_controller.so caee552f....
@@ -14,22 +18,26 @@ The Max 4's flows run firmware 01.01.07.02 (box_extras.so e0559288..., multi_col
 box_stepper.so aedb3ea8..., box485_multicolor.so e5c297a6...). Its differences from 01.01.07.01 are
 static-recovered (2026-11-24): the modules' string tables, symbols, and disassembly were compared, without running
 them in the harness or tracing them on a printer. Each stand-in gates them on the module build that has them, as
-installer/package.yaml pins it for the printer's firmware (Vendor.controller_0702, box_extras_0702, box485_0702),
+installer/package.yaml pins it for the printer's firmware (Vendor.controller_0702, box485_0702),
 and labels them; builds without them, the Plus 5's and Smart 5's 01.01.02.01, keep the recorded behaviour.
 box_stepper.so's load and unload are unchanged. The Q2 01.01.03.04 multi_color_controller.so and box485_multicolor.so
-are the Max 4 01.01.07.02 builds; its box_extras.so and box_stepper.so are builds no stand-in has been recorded for,
-so they run on the recorded earlier behaviour, with the Q2 box_extras.so's BUFFER_MONITORING and
-INIT_SYNC_BUFFER_STATE, and TOOL_CHANGE_END's buffer reset, added. That build of
-box_stepper.so has no sync_unbind_extruder (static, from its function names), which the stand-in still has.
+are the Max 4 01.01.07.02 builds; its box_extras.so and box_stepper.so are builds of their own. What Klipper needs to
+start with them is modelled (BoxExtrasQ2, box_modules), and the rest runs on the recorded earlier behaviour, with the load's recovery (BoxStepper.extruder_load_single_func) added.
+That build of box_stepper.so has no sync_unbind_extruder (static, from its function names), which the stand-in still
+has.
 """
 from __future__ import annotations
 
 import configparser
+import importlib
 import json
+import sys
+import types
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from installer.tests.gcode_flow import hardware
+from installer.runtime import box_config
+from installer.tests.gcode_flow import box_hardware, hardware
 from installer.tests.gcode_flow.hardware import HarnessGap
 from installer.tests.helpers import REPO_ROOT
 from installer.tests.klipper_fakes import BoxAutoFeed
@@ -64,43 +72,37 @@ SMART5_FLOW_MAP = {flow: [step for step in steps if step != "EXT_BITE"] for flow
 # register_command calls: EXTRUSION_AND_FLUSH and SET_BOX_BELONG_WITH_ATTR (MultiColorController), and BOX_DIAG and
 # BOX_DIAG_RESET (box485's Box485Manager, loaded by [box485] whatever is attached); stock 01.01.07.02 filament.cfg
 # renames its EXTRUSION_AND_FLUSH macro to CHECK_HOTEND_AND_FLUSH to make room. A macro of one of these names stops
-# Klipper at start with "already registered", as on the printer. Those whose behaviour isn't recorded:
+# Klipper at start with "already registered", as on the printer. Those with no stand-in, because Valve Oil runs them
+# itself or their behaviour isn't recorded:
 UNMODELLED_COMMANDS = (
     "EXTRUDER_LOAD", "EXTRUDER_UNLOAD", "SLOT_UNLOAD", "UNLOAD_FILAMENT", "CLEAR_FLUSH",
     "CLEAR_OOZE", "AUTO_RELOAD_FILAMENT", "INTERNAL_BOX_UNLOAD", "QUERY_CURRENT_BOX_CHANNEL_FILAMENT", "READ_RFID",
-    "UPDATE_FILAMENT_INFORMATION",
+    "UPDATE_FILAMENT_INFORMATION", "T_MANAGER", "TRY_RESUME_PRINT", "FLOW_RETRY", "FLOW_STOP", "BOX_PRINT_START",
+    "TOOL_CHANGE_START", "TOOL_CHANGE_END", "CLEAR_TOOLCHANGE_STATE",
 )
 UNMODELLED_COMMANDS_0702 = ("SET_BOX_BELONG_WITH_ATTR",)
 BOX485_COMMANDS_0702 = ("BOX_DIAG", "BOX_DIAG_RESET")
-# What QIDI's print_sensor_state_to_log says for each code; it sends `!! <message>` (harness, 2026-10-31).
+# The Q2 01.01.03.04's box_extras.so registers them too.
+BOX_EXTRAS_COMMANDS_Q2 = ("BUFFER_MONITORING", "INIT_SYNC_BUFFER_STATE")
+# What QIDI's print_sensor_state_to_log says for a code a stand-in reports; it sends `!! <message>` (harness,
+# 2026-10-31). openspec/observations/qidi-box/state-and-commands.md, Error surface, lists every code.
 CODES = {
     "QDE_004_005": "",
     "QDE_004_006": "Extruder loading failure.",
     "QDE_004_008": "Extruder unloading failure.",
-    # box_autofeed's wrap handling (harness, 2026-12-16).
-    "QDE_004_013": "Detected wrapping filament,please check the filament.",
-    "QDE_004_017": "",
-    "QDE_004_018": "",
     # 01.01.07.02 sends it where 01.01.07.01 responded `can not recognize the loaded filament` (static-recovered).
     "QDE_004_021": "Unable to recognize loaded filament.",
-    "QDE_004_022": "",
-    "QDE_004_024": "",
-    "QDE_004_027": "",
-    # From 01.01.07.02's RS-485 tool change with no Box attached (BoxAdapterV2.filament_printing_manager).
-    "QDE_004_029": "Unable to recognize the loaded filament.",
+    # The load-cell check's failure (harness, 2026-12-21).
+    "QDE_004_024": "The filament failed to enter the extruder.",
 }
 # The module builds whose stand-in behaviour differs from the recorded one (the Max 4 01.01.07.02's), by path under
 # klippy/; Vendor reads which the printer has from its firmware's pins in installer/package.yaml.
 CONTROLLER_0702 = "f87e3141e1d4a6cc393b3fd6bc09f185490dd2cc641ac385eac74d91426d40a0"
-BOX_EXTRAS_0702 = "e055928801a6958f9b42bb0d4c8f24e9e490cf7761bcb07c6899fb95ef045b25"
 BOX485_0702 = "e5c297a63300a181898daad85934ee1f9bd25c7909b871f1674aaa88b326e78c"
-# The Q2 01.01.03.04's box_extras.so, which registers BUFFER_MONITORING (BoxExtras.cmd_BUFFER_MONITORING).
+# The Q2 01.01.03.04's box_extras.so, which registers BOX_EXTRAS_COMMANDS_Q2.
 BOX_EXTRAS_Q2 = "9246a7cd4508660bd1f137afa46835102bbb8116af4eb9f72735ffa1530883ab"
-# The Smart 5 01.01.02.01's multi_color_controller.so, whose external-spool load differs (ExternalAdapter).
+# The Smart 5 01.01.02.01's multi_color_controller.so, whose flows have no EXT_BITE.
 CONTROLLER_SMART5 = "caee552ffb7734e7ef3fd3b861ef5bad6f22e2bdacdf34a586de21fdaf316370"
-# Seconds after an external-spool load finds no filament until its callback sends FLOW_RETRY (harness, 2026-12-09:
-# reactor.register_callback at monotonic() + 5 on f87e3141... and caee552f...).
-EXTERNAL_LOAD_RETRY = 5.
 UNKNOWN_FILAMENT_TOP = 240.
 # The hub sensor, a button box_extras registers; Vendor.hub_slot presses it when the hub fills or clears.
 HUB_PIN = "mcu_box1:hub"
@@ -126,22 +128,24 @@ class BoxSetup:
     caught: bool = False
     # An error a Box motor raises during an unload, such as a homing timeout.
     unload_error: str | None = None
+    # A load's stall: QDE_004_006, the toolhead sensor never tripping, or QDE_004_024, the load cell never
+    # responding. With load_recovers_at the stall clears at that step of QIDI's recovery instead: "first_retry",
+    # "second_retry", or "last_push" for QDE_004_006, and "second_check" for QDE_004_024.
     load_failure: str | None = None
+    load_recovers_at: str | None = None
     auto_reload_detect: int = 0
-    # How far back each slot's filament moves on its own motor before its tip passes the inlet sensor, in mm; a slot
-    # not listed never clears.
+    # How far back each slot's filament moves on its own motor before its tip passes the inlet sensor, in mm: 20 for a
+    # slot not listed, and never with None.
     inlet_ends: dict = field(default_factory=dict)
+    # The firmware version each Box MCU reports.
+    box_firmware: str = box_hardware.VALVE_OIL_FIRMWARE
 
-    def write_config(self, config_root: Path):
-        # The touchscreen app writes "# No Box Config" with no Box, and otherwise a [box_config box<i>] per Box,
-        # then [box_extras] and [box_autofeed], then [mcu mcu_box<n>] per Box (topology-and-control.md, Layout).
-        if not self.boxes:
-            text = "# No Box Config\n"
-        else:
-            text = "".join(f"[box_config box{i}]\n\n" for i in range(self.boxes))
-            text += "[box_extras]\n\n[box_autofeed]\n\n"
-            text += "".join(f"[mcu mcu_box{i + 1}]\n\n" for i in range(self.boxes))
-        (config_root / "box.cfg").write_text(text, encoding="utf-8")
+    def write_config(self, config_root: Path, *, qidi_q2: bool = False):
+        """The box.cfg Valve Oil's Box monitor writes on every printer, or the one QIDI's Q2 app writes."""
+        monitor = box_config.monitor()
+        serials = [f"/dev/serial/by-id/usb-Klipper_QIDI_BOX_V2_1.2.1_B0X{i + 1}-if00" for i in range(self.boxes)]
+        (config_root / "box.cfg").write_text(monitor.generate(
+            serials, monitor.Q2_EXTRAS_TEMPLATE if qidi_q2 else monitor.EXTRAS_TEMPLATE), encoding="utf-8")
 
     def hub_slot(self):
         if self.hub == "loaded":
@@ -163,7 +167,10 @@ def write_saved_variables(path: Path, box: BoxSetup, extra: dict):
     if not parser.has_section("Variables"):
         parser.add_section("Variables")
     values = {"box_count": box.boxes, "enable_box": box.enable_box, "last_load_slot": box.loaded_slot,
-              "extrude_state": box.current_tool, "slot_sync": "slot-1",
+              "extrude_state": box.current_tool,
+              # A load leaves slot_sync on the slot; without one it's slot-1.
+              "slot_sync": box.loaded_slot if box.loaded_slot not in (EMPTY_SLOT, None)
+              and box.hub_slot() == box.loaded_slot else "slot-1",
               "auto_reload_detect": box.auto_reload_detect}
     for tool in range(16):
         values[f"value_t{tool}"] = box.tools.get(tool, "")
@@ -172,6 +179,17 @@ def write_saved_variables(path: Path, box: BoxSetup, extra: dict):
         parser.set("Variables", name, repr(value))
     with open(path, "w", encoding="utf-8") as handle:
         parser.write(handle)
+
+
+def box_modules(q2: bool) -> dict:
+    """box_extras.so and box_stepper.so as Valve Oil's modules import them, with classes of this printer's own, since
+    Valve Oil adds to them. The Q2 01.01.03.04's box_stepper.so (a4605558...) has no get_stepper_enable_pin (harness,
+    2026-12-23); the other builds return the slot's enable_pin."""
+    extras = type("BoxExtras", (BoxExtrasQ2 if q2 else BoxExtras,), {})
+    methods = {} if q2 else {"get_stepper_enable_pin": lambda self: self.enable_pin}
+    stepper = type("BoxExtruderStepper", (BoxStepper,), methods)
+    return {"box_extras": types.SimpleNamespace(BoxExtras=extras),
+            "box_stepper": types.SimpleNamespace(BoxExtruderStepper=stepper)}
 
 
 def _slot_number(slot):
@@ -208,21 +226,11 @@ class TaskQueueManager:
       step; the command that started the flow returns then. Starting another flow while one is paused replaces it.
     - A step that raises propagates out of start_flow and retry, leaving the task on that step with is_paused false.
     - After the last step it runs the completion callback, then clears current_flow_temp and the task.
-    - retry sends M109 S<current_flow_temp> with run_script_from_command (nothing without a temperature), then reruns
-      the paused step, or skips it when can_next is set, and carries on. On 01.01.07.02 (static-recovered,
-      multi_color_controller.so f87e3141...) it first sends MOVE_TO_TRASH, whatever the temperature, and after the
-      M109, with the task gone (a flow stop while it heated), responds `Flow stopped during retry, abort.` and
-      returns without running a step.
-    - stop clears the task, sends M104 S0 through its own gcode attribute with run_script(), which takes the G-code
-      lock, when current_flow_temp is set, whatever the print state, and responds `Flow stop requested.`; with no
-      flow it does nothing and says nothing. It runs no completion script.
-    """
 
-    FLOW_MAP = FLOW_MAP
+    Its retry and stop, which FLOW_RETRY and FLOW_STOP run, have no stand-in; Valve Oil takes both commands."""
 
-    def __init__(self, gcode, controller_0702=False, flow_map=FLOW_MAP):
+    def __init__(self, gcode, flow_map=FLOW_MAP):
         self.gcode = gcode
-        self.controller_0702 = controller_0702
         self.FLOW_MAP = flow_map
         self.current_task = None
         self.current_flow_temp = None
@@ -235,23 +243,6 @@ class TaskQueueManager:
     def start_flow(self, flow_id, on_complete=None):
         self.current_task = Task(flow_id, self.FLOW_MAP[flow_id])
         self.on_complete = on_complete
-        return self._run()
-
-    def retry(self, can_next=0):
-        task = self.current_task
-        if task is None or not task.is_paused:
-            self.gcode.respond_info("No failed step to retry.")
-            return False
-        if self.controller_0702:
-            self.gcode.run_script_from_command("MOVE_TO_TRASH")
-        if self.current_flow_temp is not None:
-            self.gcode.run_script_from_command("M109 S%s" % (self.current_flow_temp,))
-        if self.controller_0702 and not self.current_task:
-            self.gcode.respond_info("Flow stopped during retry, abort.")
-            return False
-        task.is_paused = False
-        if can_next:
-            task.index += 1
         return self._run()
 
     def _run(self):
@@ -270,19 +261,9 @@ class TaskQueueManager:
         self.current_task = None
         return True
 
-    def stop(self):
-        if self.current_task is None:
-            return
-        self.current_task = None
-        if self.current_flow_temp is not None:
-            self.gcode.run_script("M104 S0")
-        self.clear_flow_parameters()
-        self.gcode.respond_info("Flow stop requested.")
-
 
 class BoxExtras:
-    """box_extras.so's BoxExtras: its status, the hub sensor, the print-time tool change and resume, and the parts
-    Valve Oil's modules call."""
+    """box_extras.so's BoxExtras: its status, and the hub sensor with the runout watch it starts."""
 
     def __init__(self, vendor):
         self.vendor = vendor
@@ -293,13 +274,17 @@ class BoxExtras:
         self.auto_reload_loaded_slot = EMPTY_SLOT
         self.auto_reload_execution_e_pos = None
         self.auto_reload_e_pos_timer = None
-        # The Q2's buffer monitoring, which BUFFER_MONITORING sets (harness, 2026-12-18, Q2 01.01.03.04).
-        self.buffer_enabled = False
 
     @property
     def b_endstop_state(self):
         # The hub sensor: 0 with filament, 1 clear (harness, 2026-10-30).
         return 1 if self.vendor.hub_slot is None else 0
+
+    @b_endstop_state.setter
+    def b_endstop_state(self, state):
+        # QIDI's b_button_callback keeps the sensor's state here, and so does Valve Oil's hub cut. The stand-in reads
+        # it from the filament at the hub instead, which the same sensor reports.
+        pass
 
     def get_status(self, eventtime=None):
         variables = self.vendor.variables()
@@ -308,7 +293,7 @@ class BoxExtras:
         boxes = [{"dry_state": int(number + 1 in self.vendor.drying)} for number in range(self.vendor.setup.boxes)]
         return {"last_load_slot": variables.get("last_load_slot", EMPTY_SLOT),
                 "loaded_slot": variables.get("last_load_slot", EMPTY_SLOT),
-                "is_tool_change": self.vendor.is_tool_change, "boxes": boxes, "buffer": {}, "auto_refill": 0}
+                "is_tool_change": False, "boxes": boxes, "buffer": {}, "auto_refill": 0}
 
     def b_button_callback(self, eventtime, state):
         """The hub sensor's button callback; state 1 is clear. Only the runout watch it arms is modelled (harness,
@@ -349,165 +334,80 @@ class BoxExtras:
             vendor.gcode.run_script("AUTO_RELOAD_FUNC SLOT=%s" % (self.auto_reload_loaded_slot,))
         return reactor.NEVER
 
-    def _pause_print_retry_flow(self, manager, step):
-        # Marks the task paused on that step and sends nothing (harness, 2026-11-03).
-        if manager.current_task is not None:
-            manager.current_task.is_paused = True
 
-    def filament_printing_manager_box1(self, tool):
-        """T_MANAGER's tool change on a USB Box, 01.01.07.01.
+# QIDI's load recovery (BoxStepper.extruder_load_single_func), as each printer's box_stepper.so sends it (harness,
+# 2026-12-21: Max 4 01.01.07.02 aedb3ea8..., Plus 5 01.01.02.02 c622d664..., Smart 5 01.01.02.01 6adf93a0..., Q2
+# 01.01.03.04 a4605558...). The toolhead's move to each retry position; the Q2's build has one.
+LOAD_RETRY_MOVES = {
+    "max4": ("G1 Y380 F9000\nG1 X30 F9000\nG1 X30 Y30 F15000\nM400",
+             "G1 Y30 F9000\nG1 X390 F9000\nG1 X390 Y30 F15000\nM400"),
+    "plus5": ("G1 Y315 F9000\nG1 X30 F9000\nG1 X30 Y30 F15000\nM400",
+              "G1 Y30 F9000\nG1 X315 F9000\nG1 X315 Y30 F15000\nM400"),
+    "smart5": ("G1 Y180 F9000\nG1 X3 F9000\nG1 X3 Y3 F15000\nM400",
+               "G1 Y3 F9000\nG1 X150 F9000\nG1 X150 Y3 F15000\nM400"),
+    "q2": ("G1 Y270 F9000\nG1 X0 F9000\nG1 X0 Y17 F15000\nM400",),
+}
+# The shake after the retries, with the slot geared to the extruder: 6.5 mm on each fast stroke and 1 mm slowly
+# after it, along Y and then along X.
+LOAD_STALL_SHAKES = {
+    "max4": "M204 S10000\nG1 X30 Y30 F15000\nG1 X30 Y190 F15000\nM204 S10000\nM83\nG1 X30 Y255 F21000\nG1 P1000\n"
+            "G1 X30 Y125 E6.5 F30000\nG1 E1 F60\nG1 X30 Y255 E6.5 F30000\nG1 E1 F60\nG1 X30 Y380 F21000\n"
+            "G1 X255 F30000\nG1 X125 E6.5 F30000\nG1 E1 F60\nG1 X255 E6.5 F30000\nG1 E1 F60\nG1 X30 Y380 F21000\n"
+            "G1 X30 Y190 F21000\nM400\n",
+    "plus5": "M204 S10000\nG1 X30 Y30 F15000\nG1 X30 Y120 F15000\nM204 S10000\nM83\nG1 X30 Y225 F21000\nG1 P1000\n"
+             "G1 X30 Y95 E6.5 F30000\nG1 E1 F60\nG1 X30 Y225 E6.5 F30000\nG1 E1 F60\nG1 X30 Y315 F21000\n"
+             "G1 X225 F30000\nG1 X95 E6.5 F30000\nG1 E1 F60\nG1 X225 E6.5 F30000\nG1 E1 F60\nG1 X30 Y315 F21000\n"
+             "G1 X30 Y160 F21000\nM400\n",
+    "smart5": "M204 S10000\nG1 X3 Y3 F15000\nG1 X3 Y25 F15000\nM204 S10000\nM83\nG1 X3 Y155 F21000\nG1 P1000\n"
+              "G1 X3 Y25 E6.5 F30000\nG1 E1 F60\nG1 X3 Y155 E6.5 F30000\nG1 E1 F60\nG1 X3 Y180 F21000\n"
+              "G1 X155 F30000\nG1 X25 E6.5 F30000\nG1 E1 F60\nG1 X155 E6.5 F30000\nG1 E1 F60\nG1 X3 Y180 F21000\n"
+              "G1 X3 Y90 F21000\nM400\n",
+    "q2": "M204 S10000\nG1 X0 Y135 F15000\nM83\nM204 S10000\nM83\nG1 X0 Y200 F21000\nG1 P1000\n"
+          "G1 X0 Y70 E6.5 F30000\nG1 E1 F60\nG1 X0 Y200 E6.5 F30000\nG1 E1 F60\nG1 X0 Y270 F21000\n"
+          "G1 X200 F30000\nG1 X70 E6.5 F30000\nG1 E1 F60\nG1 X200 E6.5 F30000\nG1 E1 F60\nG1 X0 Y270 F21000\n"
+          "G1 X0 Y135 F21000\nM400",
+}
+# The shake after a failed load-cell check, still geared: 3 mm on each stroke, ending at the chute. The missing
+# newline in "M400M204" is QIDI's: Klipper runs M400 and drops the M204. The Q2's build has no load-cell check.
+LOAD_CELL_SHAKES = {
+    "max4": "G1 Y380 F9000\nG1 X30 F9000\nG1 X30 Y190 F15000\nM400M204 S10000\nM83\nG1 X30 Y255 F21000\nG1 P1000\n"
+            "G1 X30 Y125 E3 F30000\nG1 X30 Y255 E3 F30000\nG1 X30 Y380 F21000\nG1 X255 F30000\n"
+            "G1 X125 E3 F30000\nG1 X255 E3 F30000\nG1 X30 Y380 F21000\nG1 X30 Y190 F21000\nM400\nMOVE_TO_TRASH\n",
+    "plus5": "G1 Y315 F9000\nG1 X30 F9000\nG1 X30 Y120 F15000\nM400M204 S10000\nM83\nG1 X30 Y225 F21000\n"
+             "G1 P1000\nG1 X30 Y95 E3 F30000\nG1 X30 Y225 E3 F30000\nG1 X30 Y315 F21000\nG1 X225 F30000\n"
+             "G1 X95 E3 F30000\nG1 X225 E3 F30000\nG1 X30 Y315 F21000\nG1 X30 Y160 F21000\nM400\nMOVE_TO_TRASH\n",
+    "smart5": "G1 Y180 F9000\nG1 X3 F9000\nG1 X3 Y25 F15000\nM400M204 S10000\nM83\nG1 X3 Y155 F15000\nG1 P1000\n"
+              "G1 X3 Y25 E3 F15000\nG1 X3 Y155 E3 F15000\nG1 X3 Y180 F15000\nG1 X155 F15000\nG1 X25 E3 F15000\n"
+              "G1 X155 E3 F15000\nG1 X3 Y180 F15000\nG1 X3 Y90 F15000\nM400\nMOVE_TO_TRASH\n",
+}
+# One load-cell check's extrusions, sent one at a time until the load cell responds: 140 mm at most.
+LOAD_CELL_CHECK = ("G1 E25 F300\nM400", "G1 E5 F300\nM400", "G1 E10 F600\nM400") + (
+    "G1 E5 F300\nM400", "G1 E20 F900\nM400") * 4
+# The load-cell threshold, mV: QIDI's default, how much a failed check lowers it, and the lowest it goes.
+DIFF_MV, DIFF_MV_STEP, DIFF_MV_FLOOR = .1, .01, .07
 
-        Evidence: BoxExtras.filament_printing_manager_box1 and BoxAdapterV1 run against fake Klipper objects
-        (harness, 2026-10-29; flow steps with the real TaskQueueManager 2026-11-03). On the test Max 4 (2026-10-19,
-        two USB Boxes, stock QIDI Studio G-code and then Valve Oil 26.10.19.1's) each change between slots logged one
-        extruder disable and the operator saw one cut, made by flow 13 (BOX_CUT, BOX_UNLOAD, BOX_LOAD) through
-        CUT_FILAMENT_1, with Valve Oil's own cut skipped.
 
-        Decisions, in order:
-        - exclude_tool set, by TOOL_CHANGE_START for a change between tools on one slot: return at once.
-        - the previous tool (saved extrude_state, -1 for none) mapped to the same slot: slot_sync(True) on the target
-          slot, save extrude_state, and return, without reading last_load_slot or the toolhead sensor.
-        - otherwise save extrude_state, then:
-          - a target beyond box_count * 4, slot16, or last_load_slot missing or slot16: QDE_004_027 and PAUSE;
-          - auto-reload: the target differs from last_load_slot, auto_reload_detect is 1, the loaded slot's inlet
-            is empty, and the toolhead sensor detects filament, whatever the hub reads (harness, 2026-11-20, the same
-            box_extras.so on all three printers): flush_all_filament() (QDE_004_017 and PAUSE if it fails), then
-            loaded_stepper.loaded_stepper.switch_next_slot() raises AttributeError ('BoxExtruderStepper' object has
-            no attribute 'loaded_stepper') before any flow step. On a Max 4 (operator klippy.log, 2026-11-20) the
-            flush ran about 20 purge cycles at the waste chute over 11 minutes before that error. extrude_state is
-            the tool saved above (harness, 2026-11-23): the "3" once recorded came from a T3 run;
-          - last_load_slot is the target and the toolhead sensor detects filament: slot_sync(True) and return;
-          - last_load_slot is the target with the toolhead empty: flow 13 without its cut;
-          - any other target: flow 13: CUT_FILAMENT_1, MOVE_TO_TRASH, unload last_load_slot, load the target.
-        The returns send no G-code, change no heater target, and write only extrude_state and slot_sync. Flow 13's steps run here, reported as flow 13 on the
-        task manager: a step that returns False marks the task paused on it and the manager sends PAUSE; a step that
-        raises leaves flow 13 on that step, not paused, and propagates out of T_MANAGER.
-        """
-        vendor = self.vendor
-        variables = vendor.variables()
-        if vendor.exclude_tool:
-            return
-        previous = variables.get("extrude_state", -1)
-        target = variables.get(f"value_t{tool}") or f"slot{tool}"
-        previous_slot = variables.get(f"value_t{previous}") or f"slot{previous}"
-        if previous != -1 and previous_slot == target:
-            vendor.stepper(target).slot_sync(True)
-            vendor.save("extrude_state", tool)
-            return
-        vendor.save("extrude_state", tool)
-        loaded = variables.get("last_load_slot", EMPTY_SLOT)
-        number = _slot_number(target)
-        if number is None or number >= variables.get("box_count", 0) * 4 or target == EMPTY_SLOT \
-                or loaded in ("", EMPTY_SLOT):
-            vendor.report("QDE_004_027")
-            vendor.script("PAUSE")
-            return
-        detected = vendor.toolhead_detects()
-        if target != loaded and variables.get("auto_reload_detect", 0) == 1 \
-                and loaded not in vendor.inlets and detected:
-            if not self.flush_all_filament():
-                vendor.report("QDE_004_017")
-                vendor.script("PAUSE")
-                return
-            raise AttributeError("'BoxExtruderStepper' object has no attribute 'loaded_stepper'")
-        if loaded == target and detected:
-            vendor.stepper(target).slot_sync(True)
-            return
-        manager = vendor.controller.task_queue_manager
-        steps = ["BOX_UNLOAD", "BOX_LOAD"] if loaded == target else ["BOX_CUT", "BOX_UNLOAD", "BOX_LOAD"]
-        manager.current_task = Task(13, steps)
-        adapter = vendor.controller.box_adapter
-        adapter.target_slot = target
-        for step in steps:
-            manager.current_task.current_step = step
-            if not adapter.tool_change_step(step):
-                self._pause_print_retry_flow(manager, step)
-                vendor.script("PAUSE")
-                return
-            manager.current_task.index += 1
-        manager.current_task = None
+class BoxExtrasQ2(BoxExtras):
+    """The Q2 01.01.03.04's build, which reads the buffer switch itself, through Klipper's buttons, with a required
+    buffer_pin (harness, 2026-12-23, box_extras.so 9246a7cd...; a Q2's klippy.log, issue #919)."""
 
-    def flush_all_filament(self):
-        """BoxExtras.flush_all_filament, from T_MANAGER's auto-reload (harness, 2026-11-23): with no file printing it
-        sends nothing and returns False; otherwise, while the toolhead sensor detects filament, up to 50 cycles of
-        MOVE_TO_TRASH, M83, G1 E100 F300, G1 E-2 F1800, the part fan at full for 5 s, and DROP_TRASH; when the
-        sensor clears, G1 E25 F300 and True; after 50 cycles, QDE_004_017 and False. Here the slot's tail passes the
-        toolhead sensor in the first cycle."""
-        vendor = self.vendor
-        if vendor.printer.lookup_object("virtual_sdcard").current_file is None:
-            return False
-        for cycle in range(50):
-            if not vendor.toolhead_detects():
-                vendor.script("G1 E25 F300")
-                return True
-            vendor.script("MOVE_TO_TRASH\nM83\nG1 E100 F300\nG1 E-2 F1800\nM106 S255\nM400\nG4 P5000\nM106 S0\n"
-                          "DROP_TRASH\nM400")
-            vendor.printer.set_filament_detected(False)
-            vendor.hub_slot = None
-        return False
-
-    def try_resume_print_box1(self):
-        """QIDI's RESUME step with the Box enabled (harness, 2026-11-03 and 2026-11-23, box_extras.so 0878b5b9...;
-        BoxAdapterV1.try_resume_print only calls it), with or without a paused flow, whose task it never reads:
-        MOVE_TO_TRASH, then it reads extrude_state, the tool T_MANAGER saved (-2 or missing: `M118 Printer resume
-        failed` and nothing else), and loads value_t<tool>, or slot<tool> without a mapping, from the sensors:
-        - the target loaded, slot_sync naming it, and filament at the toolhead: slot_sync(True) and RESUME_PRINT,
-          with no heating, unload, or load;
-        - the hub clear: MOVE_TO_TRASH, M109 to RESUME_PRINT's saved_extruder_temp (250 without one), load;
-        - filament at the hub and last_load_slot missing or slot16: "can not recognize the loaded filament" and no
-          resume; on 01.01.07.02 `!! Code:QDE_004_021; Message:Unable to recognize loaded filament.` through
-          print_sensor_state_to_log instead (static-recovered, box_extras.so e0559288..., the only change in it);
-        - filament at the hub and the toolhead: CUT_FILAMENT_1 and MOVE_TO_TRASH, then as below;
-        - filament at the hub: M109, unload last_load_slot, load the target.
-        A load or unload that fails sends M104 S0 and `M118 Printer resume failed` and doesn't resume. Otherwise it
-        clears the task manager's external flow and sends RESUME_PRINT. The cut runs before the M109, on the nozzle
-        stock PAUSE turned off; an operator report (2026-11-03, console screenshot, Box setup and version not
-        reported) of "Extrude below minimum temp" on every resume until the nozzle was heated by hand is unresolved,
-        and that order accounts for it."""
-        vendor = self.vendor
-        variables = vendor.variables()
-        vendor.script("MOVE_TO_TRASH")
-        tool = variables.get("extrude_state", -2)
-        if tool == -2:
-            vendor.script("M118 Printer resume failed")
-            return
-        target = variables.get(f"value_t{tool}") or f"slot{tool}"
-        loaded = variables.get("last_load_slot", EMPTY_SLOT) or EMPTY_SLOT
-        temperature = vendor.printer.lookup_object("gcode_macro RESUME_PRINT").variables.get(
-            "saved_extruder_temp", 250)
-        detected = vendor.toolhead_detects()
-        if loaded == target and variables.get("slot_sync") == target and detected:
-            vendor.stepper(target).slot_sync(True)
-        else:
-            if vendor.hub_slot is None:
-                vendor.script("MOVE_TO_TRASH\nM109 S%s" % (temperature,))
-            elif loaded == EMPTY_SLOT:
-                vendor.unrecognized_loaded_filament()
-                return
-            else:
-                if detected:
-                    vendor.script("CUT_FILAMENT_1\nMOVE_TO_TRASH")
-                vendor.script("M109 S%s" % (temperature,))
-                if not vendor.stepper(loaded).extruder_unload_single_func():
-                    vendor.script("M104 S0\nM118 Printer resume failed")
-                    return
-            if not vendor.stepper(target).extruder_load_single_func():
-                vendor.script("M104 S0\nM118 Printer resume failed")
-                return
-        vendor.controller.task_queue_manager.current_task = None
-        vendor.script("RESUME_PRINT")
+    def buffer_button_callback(self, eventtime, state):
+        raise HarnessGap("QIDI's buffer_button_callback has no stand-in")
 
 
 class BoxStepper:
-    """box_stepper.so's BoxExtruderStepper for one slot: the unload, load, and slot_sync Valve Oil watches."""
+    """box_stepper.so's BoxExtruderStepper for one slot: its motor and sensors, which Valve Oil uses, and
+    QIDI's own load, unload, and slot_sync, which run after an uninstall."""
 
     def __init__(self, vendor, slot, mcu):
         self.vendor = vendor
         self.slot = self.stepper_name = slot
         self.number = _slot_number(slot)
         self.gcode = vendor.gcode
-        self.extruder_stepper = _ExtruderStepper(vendor.printer, _SlotMotor(vendor.printer, slot, mcu))
+        self.extruder_stepper = _ExtruderStepper(vendor.printer, vendor.hardware.add_slot(slot, mcu))
         self.stepper = self.extruder_stepper.stepper
+        # The slot's inlet endstop (box_hardware.Endstop); box_stepper.so's name for it.
+        self.r_endstop = vendor.hardware.inlets[slot]
         self.enabled = False
         # Plain attributes on the instance (runtime, 2026-10-26: slot_not_unload; the rest static-recovered,
         # 2026-12-12, box_stepper.so aedb3ea8..., from the inlet callback's attribute reads). QIDI's own drying, the
@@ -515,8 +415,16 @@ class BoxStepper:
         self.slot_not_unload = True
         self.is_drying = False
         self.next_cmd_time = 0.
-        # When each of the slot's homes started, by the reactor's clock.
-        self.homes: list[float] = []
+
+    @property
+    def b_endstop(self):
+        """The hub endstop every slot shares (box_hardware.Endstop, also QIDI's BoxEndstop); box_stepper.so's name."""
+        return self.vendor.hardware.hub
+
+    @property
+    def e_endstop(self):
+        """The toolhead feed sensor's endstop every slot shares; box_stepper.so's name."""
+        return self.vendor.hardware.toolhead
 
     @property
     def r_endstop_state(self):
@@ -560,84 +468,26 @@ class BoxStepper:
         """AUTO_RELOAD_FUNC SLOT=slot<n>, a mux command each slot registers (harness, 2026-12-14, box_stepper.so and
         box_extras.so on all four printers). box_extras starts watching the loaded slot when the hub sensor clears
         mid-print with auto_reload_detect 1 and the toolhead sensor detecting filament, and sends it after another
-        650 mm of extrusion (550 mm on the Plus 5 and Smart 5), as BoxExtras.b_button_callback does here; the inlet
-        emptying only saves slot<n> 0. Valve Oil's vo_box_runout_continue replaces the command and does nothing, so
-        the toolhead sensor takes the runout.
+        650 mm of extrusion (550 mm on the Plus 5 and Smart 5), as BoxExtras.b_button_callback does here. Valve Oil
+        cuts the hub sensor and takes the command, so the toolhead sensor takes the runout.
 
         It returns at once unless the toolhead sensor detects filament, the slot's inlet is clear, the print is
-        printing, and last_load_slot is the slot. Then PAUSE; MOVE_TO_TRASH and M109 to the target read before it;
-        purge cycles of G1 E150 (G1 E100 on the Smart 5) until the toolhead sensor clears (here the tail passes it in the first), then G1 E25;
-        after 50 cycles QDE_004_017. It then calls the slot's own switch_next_slot(), through the instance. A slot
-        number sends auto_reloading_successful, MOVE_TO_TRASH, M104 S0, and RESUME, whose TRY_RESUME_PRINT loads
-        value_t<extrude_state>; it loads nothing itself. -1 or a failed purge sends MOVE_TO_TRASH, M104 S0, and
-        auto_reloading_failed, and the print stays paused."""
+        printing, and last_load_slot is the slot. Then it sends PAUSE. Here it ends there, with the print paused in
+        the background, which is what a missing cut would do to a print. The purge, the pick of the next slot
+        (switch_next_slot), and the resume that follow are in openspec/observations/qidi-box/state-and-commands.md,
+        Tool change after a slot runs out."""
         vendor = self.vendor
-        variables = vendor.variables()
-        reactor = vendor.printer.get_reactor()
-        printing = vendor.printer.lookup_object("print_stats").get_status(reactor.monotonic())["state"] == "printing"
+        now = vendor.printer.get_reactor().monotonic()
+        printing = vendor.printer.lookup_object("print_stats").get_status(now)["state"] == "printing"
         if not (vendor.toolhead_detects() and self.slot not in vendor.inlets and printing
-                and variables.get("last_load_slot") == self.slot):
+                and vendor.variables().get("last_load_slot") == self.slot):
             return
         vendor.auto_reloads.append(self.slot)
-        target = vendor.printer.lookup_object("extruder").get_status(reactor.monotonic()).get("target", 0)
         vendor.script("PAUSE")
-        vendor.script("MOVE_TO_TRASH\nM109 S%s" % (target,))
-        for cycle in range(50):
-            if not vendor.toolhead_detects():
-                vendor.script("G1 E25 F300")
-                number = self.switch_next_slot()
-                break
-            # Each cycle ends with two CLEAR_FLUSH, which have no stand-in.
-            vendor.script("G1 E150 F300\nG1 E-2 F1800\nM106 S255\nM400\nG4 P5000\nM106 S0\nM400")
-            vendor.printer.set_filament_detected(False)
-            vendor.hub_slot = None
-        else:
-            vendor.report("QDE_004_017")
-            number = -1
-        if number == -1:
-            vendor.script("MOVE_TO_TRASH\nM104 S0")
-            vendor.script("SET_PRINT_SUB_STATUS SUB_STATUS=auto_reloading_failed")
-            return
-        vendor.script("SET_PRINT_SUB_STATUS SUB_STATUS=auto_reloading_successful")
-        vendor.script("MOVE_TO_TRASH\nM104 S0")
-        # The handler runs from box_extras' timer, and the print loop stops at PAUSE while it waits for moves. Sent
-        # from a print file instead, the handler runs in the print loop, so the RESUME waits until the loop has
-        # stopped, as it has on the printer by then.
-        reactor.register_callback(lambda eventtime: vendor.gcode.run_script("RESUME"))
-
-    def switch_next_slot(self):
-        """QIDI's pick after this slot ran out, from AUTO_RELOAD_FUNC (harness, 2026-12-14, Max 4 01.01.07.02).
-        From the next slot on, wrapping round, it takes the first whose inlet has filament and whose filament_slot
-        and color_slot match this slot's, vendor ignored, maps every value_t on this slot to it, and returns its
-        number. With no filament_slot here, QDE_004_018 and -1; with no
-        match, QDE_004_022 and -1."""
-        vendor = self.vendor
-        variables = vendor.variables()
-
-        def color(number):
-            value = variables.get("color_slot%d" % (number,))
-            return value[0] if isinstance(value, list) and value else value
-
-        filament = variables.get("filament_slot%d" % (self.number,))
-        if filament in (None, ""):
-            vendor.report("QDE_004_018")
-            return -1
-        count = variables.get("box_count", 0) * 4
-        for step in range(1, count):
-            number = (self.number + step) % count
-            if "slot%d" % (number,) in vendor.inlets and variables.get("filament_slot%d" % (number,)) == filament \
-                    and color(number) == color(self.number):
-                for tool in range(16):
-                    if variables.get("value_t%d" % (tool,)) == self.slot:
-                        vendor.save_direct("value_t%d" % (tool,), "slot%d" % (number,))
-                return number
-        vendor.report("QDE_004_022")
-        return -1
 
     def do_home(self, *args):
-        """A slot home toward a sensor; here only when it starts, and a second of Box time."""
+        """A slot home toward a sensor; here a second of Box time."""
         reactor = self.vendor.printer.get_reactor()
-        self.homes.append(reactor.monotonic())
         reactor.pause(reactor.monotonic() + 1.)
 
     def cmd_RUN_STEPPER(self, gcmd):
@@ -664,8 +514,10 @@ class BoxStepper:
         """The run to the hub QIDI's RELOAD_ALL makes between prints (static-recovered, 2026-12-12, box_stepper.so
         aedb3ea8...): it refuses while printing. With filament at the hub it reports QDE_004_002 and saves the slot
         -1. Otherwise it homes on the hub (up to 3000 mm at 80 mm/s, 50 mm/s^2), backs off and feeds
-        onto the hub up to 5 times, parks 260 mm back, saves the slot 1 and last_load_slot slot16, disables the
-        motor, and waits for moves. A hub that never triggers reports QDE_004_001 and saves -1. Here the hub
+        onto the hub up to 5 times, parks 260 mm back at 80 mm/s and 50 mm/s^2 (box_extras.get_value_by_key
+        slot_load_length_3, _speed, and _accel; harness 2026-12-21 on the Max 4,
+        Plus 5, Smart 5, and Q2 builds, where no other box_stepper method reads them), saves the slot 1 and
+        last_load_slot slot16, disables the motor, and waits for moves. A hub that never triggers reports QDE_004_001 and saves -1. Here the hub
         triggers and the filament parks behind it, leaving the hub clear."""
         vendor = self.vendor
         now = vendor.printer.get_reactor().monotonic()
@@ -677,6 +529,7 @@ class BoxStepper:
             return False
         vendor.slot_loads.append((self.slot, vendor.box_extras.can_load_slot))
         self.do_home()
+        vendor.hardware.park(self.slot)
         vendor.save_direct(self.slot, 1)
         vendor.save_direct("last_load_slot", EMPTY_SLOT)
         self.disable_stepper()
@@ -695,10 +548,12 @@ class BoxStepper:
         (40, 40, 18, 1, slot), 40 mm/s, 40 mm/s^2, 18 mm feeds (hub_load_v, hub_load_a, and hub_load_length, absent
         from stock saved variables), with no abort first, and save slot_sync as the slot. No slot motor is geared to
         the extruder: the Box feeds the slot whenever the buffer asks. With sync_to_extruder too, it aborts the
-        auto-feed first and gears the slot to the extruder. With False: unbind every slot and abort the auto-feed."""
+        auto-feed first and gears the slot to the extruder. With False: unbind every slot and abort the auto-feed. The Q2's build has no auto-feed: True
+        gears the slot to the extruder (harness, 2026-12-23, box_stepper.so a4605558... on the Q2's own box.cfg)."""
         vendor = self.vendor
-        autofeed = vendor.printer.lookup_object("box_autofeed")
-        if not value or sync_to_extruder:
+        autofeed = vendor.printer.lookup_object("box_autofeed", None)
+        sync_to_extruder = sync_to_extruder or autofeed is None
+        if autofeed is not None and (not value or sync_to_extruder):
             autofeed.auto_abort()
         for stepper in vendor.steppers.values():
             stepper.sync_unbind_extruder()
@@ -715,13 +570,14 @@ class BoxStepper:
         printers' builds). The slot is geared to the extruder for the pull-back, and every extruder move is G-code
         through its own gcode attribute, never forward: G1 E-30 F300, then G1 E-120 F600 (E-100 F800 on the Plus 5's
         first attempt), then while the toolhead sensor still detects filament up to seven G1 E-10 F300. The two
-        lengths come from box_extras.get_value_by_key (exl_1, exl_2), which Valve Oil's vo_box_feed_motion answers
-        only on the QIDI builds it checks, not here. An exception from the slot's gcode during the 10 mm pulls leaves
+        lengths come from box_extras.get_value_by_key (exl_1, exl_2). An exception from the slot's gcode during the 10 mm pulls leaves
         the function at once. With filament still at the toolhead QIDI tries twice more with toolhead moves recorded
         only for the Max 4, then reports QDE_004_008 (Extruder unloading failure); those attempts have no stand-in.
         These moves pass Klipper's extruder check, which refuses them below min_extrude_temp. With the toolhead empty
-        and filament at the hub it skips the extruder. Once the hub clears it saves last_load_slot slot16, retracts
-        the slot 260 mm more, disables the slot motor, and sends MOVE_TO_TRASH."""
+        and filament at the hub it skips the extruder and leaves slot_sync alone; otherwise it saves slot_sync slot-1
+        once the slot is ungeared (harness 2026-12-23, all four printers' builds). Once the hub clears it saves last_load_slot slot16, retracts
+        the slot 260 mm more at 80 mm/s and 50 mm/s^2 (extruder_unload_length_2, _speed, and _accel, harness
+        2026-12-21 on all four printers' builds), disables the slot motor, and sends MOVE_TO_TRASH."""
         vendor = self.vendor
         if vendor.toolhead_detects():
             self.enabled = True
@@ -739,6 +595,7 @@ class BoxStepper:
                 raise HarnessGap("QIDI's second and third unload attempts, with filament still at the toolhead "
                                  "after seven 10 mm pulls, have no stand-in")
             self.sync_unbind_extruder()
+            vendor.save("slot_sync", "slot-1")
         if vendor.unload_error:
             raise vendor.printer.command_error(vendor.unload_error)
         vendor.hub_slot = None
@@ -748,20 +605,51 @@ class BoxStepper:
         return True
 
     def extruder_load_single_func(self):
-        """Load to the toolhead (box_stepper.so, harness 2026-10-31 and 2026-11-23): after waiting for moves, an empty
-        slot inlet ends it with QDE_004_005 and False. Otherwise it saves the slot state 3, homes the slot to the hub
-        (3000 mm at 85 mm/s), saves last_load_slot as the slot, homes to the toolhead sensor in three stages (550,
-        380, and 240 mm at 85, 65, and 10 mm/s), saves the slot state 2, aborts the auto-feed, gears the slot to the
-        extruder and saves slot_sync, then detect_filament_loaded turns the part fan off and extrudes M83, G1 E25
-        F300, E5 F300, E10 F600, E5 F300, E20 F900, and up to three more E5/E20 pairs (140 mm at most) where the
-        toolhead is, stopping once the load cell responds. Then it saves last_load_filament_id, unbinds the slot,
-        arms its auto-feed (auto_start(40, 40, 18, 1, slot)), and saves slot_sync as the slot. A hub that never
-        triggers, or another slot's filament at it, saves the slot state -2, disables the slot motor, and reports
-        QDE_004_006; a toolhead sensor that never triggers runs retries at X30 Y30 and X390 Y30 first. Here the
-        filament reaches the hub and the toolhead, and the load cell responds after the first 40 mm, unless
-        vendor.load_failure is QDE_004_006, the toolhead sensor never triggering, or QDE_004_024, the load cell never
-        responding with filament at the sensor; the retries and shakes before them aren't modelled. "silent" isn't seen
-        in QIDI's code: the load reports nothing and the toolhead stays empty."""
+        """Load to the toolhead (box_stepper.so, harness 2026-10-31 and 2026-11-23; the recovery and the load-cell
+        check harness 2026-12-21 on the Max 4, Plus 5, Smart 5, and Q2 builds LOAD_RETRY_MOVES names, with QIDI's
+        load-cell reading and its check timer driven). After waiting for moves, an empty slot inlet ends it with
+        QDE_004_005 and False. Otherwise it saves the slot state 3, homes the slot to the hub (3000 mm at 85 mm/s),
+        saves last_load_slot as the slot, homes to the toolhead sensor in three stages (550, 380, and 240 mm at 85,
+        65, and 10 mm/s), saves the slot state 2, aborts the auto-feed, gears the slot to the extruder and saves
+        slot_sync, then detect_filament_loaded turns the part fan off and extrudes M83, G1 E25 F300, E5 F300, E10
+        F600, E5 F300, E20 F900, and up to three more E5/E20 pairs (LOAD_CELL_CHECK, 140 mm at most) where the toolhead
+        is, stopping once the load cell responds. Then it saves last_load_filament_id, unbinds the slot, arms its
+        auto-feed (auto_start(40, 40, 18, 1, slot)), and saves slot_sync as the slot. A hub that never triggers, or
+        another slot's filament at it, saves the slot state -2, disables the slot motor, and reports QDE_004_006.
+
+        The load-cell check (box_extras' detect_filament_loaded and its _read_wei_timer): a baseline, the median of
+        about 20 readings, taken by init_probe_data before the check with 19 G4 P100 between them, or during the
+        slot's run to the toolhead when that run needed the retries below. While the extruder turns, the timer reads the load cell every
+        0.2 s and diff_mv through get_value_by_key, 0.1 when none is saved, and the check passes once five readings
+        in a row each differ from the baseline by more than diff_mv, up or down. A step of 0.11 mV either way passes
+        at 0.1 and one of 0.09 doesn't; four readings off fail and five pass; readings alternating 0.2 mV above and
+        below the baseline pass. So a lower diff_mv passes on a smaller force. The Q2's build has no load-cell check
+        and no diff_mv: its load extrudes G1 E25 F600 and carries on whatever the extruder does.
+
+        When the toolhead sensor doesn't trip, the recovery adds 1 to load_retry_num, then for each retry position
+        (LOAD_RETRY_MOVES: X30 Y30 and X390 Y30 on the Max 4, X30 Y30 and X315 Y30 on the Plus 5, X3 Y3 and X150 Y3
+        on the Smart 5, X0 Y17 alone on the Q2) moves there and pushes the slot up to 150 mm at 10 mm/s, 100 mm/s^2,
+        until the sensor trips. Then it gears the slot to the extruder, shakes (LOAD_STALL_SHAKES, 30 mm of
+        filament), ungears, saving slot_sync slot-1, and pushes once more where the shake ended. Each push that
+        trips the sensor sends MOVE_TO_TRASH and carries on with the load-cell check against the baseline from the
+        run. If none does it sends MOVE_TO_TRASH, saves the slot -2 (and retry_step EXTRUDER_LOAD2_1 on the Plus 5
+        and Smart 5), and reports QDE_004_006.
+
+        When the first check fails, it saves diff_mv 0.01 lower but not below 0.07 (0.1 to 0.09, 0.08, 0.075, and
+        0.05 all to 0.07) and adds 10000 to load_retry_num, then shakes, still geared (LOAD_CELL_SHAKES, 12 mm),
+        ending at the chute, and runs a second check, with a fresh baseline and the lowered diff_mv. If that fails
+        too it ungears the slot, saving slot_sync slot-1, extrudes MOVE_TO_TRASH, G1 E30 F300 and MOVE_TO_TRASH,
+        G1 E50 F300 with no load-cell check, saves the slot -2, and reports QDE_004_024. diff_mv is lowered once a
+        load, before the shake. A load that passes leaves it as it is, only the floor raises a value saved below 0.07,
+        and no stock config sets it. Of the USB Box modules only box_stepper.so and box_extras.so name it (static,
+        decoded string tables; box2base.so, the RS-485 Box's, has its own check, not recorded). load_retry_num
+        changes nothing here, a load with 1 or 10000 saved runs the same, and the stock print start's
+        _print_start_box_prepar saves it 0.
+
+        Here the filament reaches the hub and the toolhead, and the load cell responds after the first 40 mm, sent
+        as one script with no baseline taken, unless vendor.load_failure is QDE_004_006, the toolhead sensor never
+        tripping, or QDE_004_024, the load cell never responding; vendor.load_recovers_at names the step that clears
+        it. Each recovery push is recorded in vendor.load_pushes with where the toolhead was."""
         vendor = self.vendor
         self.gcode.run_script_from_command("M400")
         if self.slot not in vendor.inlets:
@@ -774,24 +662,91 @@ class BoxStepper:
             return False
         vendor.hub_slot = self.slot
         vendor.save("last_load_slot", self.slot)
-        if vendor.load_failure == "silent":
-            return True
-        if vendor.load_failure == "QDE_004_006":
-            vendor.report(vendor.load_failure)
+        if vendor.load_failure == "QDE_004_006" and not self._stall_recovery():
             return False
         vendor.printer.set_filament_detected(True)
-        if vendor.load_failure:
-            vendor.report(vendor.load_failure)
-            return False
         vendor.save(self.slot, 2)
-        vendor.printer.lookup_object("box_autofeed").auto_abort()
+        autofeed = vendor.printer.lookup_object("box_autofeed", None)
+        if autofeed is not None:
+            autofeed.auto_abort()
         self.extruder_stepper.sync_to_extruder("extruder")
         vendor.save("slot_sync", self.slot)
-        self.gcode.run_script_from_command("M106 S0\nM83\nG1 E25 F300\nG1 E5 F300\nG1 E10 F600\nM400")
+        if vendor.load_failure == "QDE_004_024" and vendor.printer.printer_id in LOAD_CELL_SHAKES:
+            if not self._load_cell_recovery():
+                return False
+        else:
+            self.gcode.run_script_from_command("M106 S0\nM83\nG1 E25 F300\nG1 E5 F300\nG1 E10 F600\nM400")
         self.slot_sync(False)
-        vendor.printer.lookup_object("box_autofeed").auto_start(40, 40, 18, 1, self)
+        if autofeed is not None:
+            autofeed.auto_start(40, 40, 18, 1, self)
+        else:
+            self.extruder_stepper.sync_to_extruder("extruder")
         vendor.save("slot_sync", self.slot)
         return True
+
+    def _push(self, trips):
+        """A recovery push of the slot toward the toolhead sensor, do_home(150 mm, 10 mm/s, 100 mm/s^2)."""
+        position = self.vendor.printer.lookup_object("toolhead").get_position()
+        self.vendor.load_pushes.append((self.slot, tuple(position[:2]), trips))
+        self.do_home()
+        return trips
+
+    def _stall_recovery(self):
+        """extruder_load_single_func's recovery when the toolhead sensor doesn't trip; True once a push trips it."""
+        vendor = self.vendor
+        printer_id = vendor.printer.printer_id
+        clears = vendor.load_recovers_at
+        vendor.save("load_retry_num", vendor.variables().get("load_retry_num", 0) + 1)
+        for step, script in zip(("first_retry", "second_retry"), LOAD_RETRY_MOVES[printer_id]):
+            self.gcode.run_script_from_command(script)
+            if self._push(clears == step):
+                self.gcode.run_script_from_command("MOVE_TO_TRASH\n")
+                return True
+        self.sync_unbind_extruder()
+        self.extruder_stepper.sync_to_extruder("extruder")
+        vendor.save("slot_sync", self.slot)
+        self.gcode.run_script_from_command(LOAD_STALL_SHAKES[printer_id])
+        self.extruder_stepper.sync_to_extruder("")
+        vendor.save("slot_sync", "slot-1")
+        tripped = self._push(clears == "last_push")
+        self.gcode.run_script_from_command("MOVE_TO_TRASH\n")
+        if tripped:
+            return True
+        vendor.save(self.slot, -2)
+        if printer_id in ("plus5", "smart5"):
+            vendor.save("retry_step", "EXTRUDER_LOAD2_1")
+        vendor.report("QDE_004_006")
+        return False
+
+    def _load_cell_check(self, passes, baseline=True):
+        """detect_filament_loaded with its baseline: the whole 140 mm when the load cell never responds, the first
+        25 mm when it does."""
+        if baseline:
+            for _reading in range(19):
+                self.gcode.run_script_from_command("G4 P100")
+        self.gcode.run_script_from_command("M83")
+        for script in LOAD_CELL_CHECK[:1] if passes else LOAD_CELL_CHECK:
+            self.gcode.run_script_from_command(script)
+        return passes
+
+    def _load_cell_recovery(self):
+        """extruder_load_single_func's recovery when the load cell doesn't respond, from the first check on; True
+        once a check passes."""
+        vendor = self.vendor
+        self._load_cell_check(False)
+        variables = vendor.variables()
+        vendor.save("diff_mv", max(variables.get("diff_mv", DIFF_MV) - DIFF_MV_STEP, DIFF_MV_FLOOR))
+        vendor.save("load_retry_num", variables.get("load_retry_num", 0) + 10000)
+        self.gcode.run_script_from_command(LOAD_CELL_SHAKES[vendor.printer.printer_id])
+        if self._load_cell_check(vendor.load_recovers_at == "second_check"):
+            return True
+        self.extruder_stepper.sync_to_extruder("")
+        vendor.save("slot_sync", "slot-1")
+        self.gcode.run_script_from_command("MOVE_TO_TRASH\nG1 E30 F300\nM400")
+        self.gcode.run_script_from_command("MOVE_TO_TRASH\nG1 E50 F300\nM400")
+        vendor.save(self.slot, -2)
+        vendor.report("QDE_004_024")
+        return False
 
     def slot_unload_single_func(self):
         """The eject step's pull-back of the slot until its inlet clears (harness 2026-10-31; the rest
@@ -815,58 +770,9 @@ class BoxStepper:
         return True
 
 
-class _SlotMotor:
-    """Klipper's MCU_stepper of a slot motor: resetting its step clock, as a homing end does, goes to its Box. QIDI's
-    box_stepper gives it a motion queue of its own; a Valve Oil module may hand it another, and every queue it was
-    on is kept, so how far it moved can be read back."""
-
-    def __init__(self, printer, slot, mcu):
-        self.printer, self.name, self.mcu = printer, slot, mcu
-        self.trapq = hardware.Trapq("qidi-" + slot)
-        self.sk = "qidi-sk"
-        self.trapqs = [self.trapq]
-
-    def get_name(self):
-        return self.name
-
-    def get_trapq(self):
-        return self.trapq
-
-    def set_trapq(self, trapq):
-        old, self.trapq = self.trapq, trapq
-        if trapq is not None and trapq not in self.trapqs:
-            self.trapqs.append(trapq)
-        return old
-
-    def get_stepper_kinematics(self):
-        return self.sk
-
-    def set_stepper_kinematics(self, sk):
-        old, self.sk = self.sk, sk
-        return old
-
-    def set_position(self, pos):
-        pass
-
-    def travel(self, until):
-        """mm the motor moved on any queue by UNTIL, positive toward the toolhead."""
-        return sum(trapq.travel(until) for trapq in self.trapqs)
-
-    def get_mcu(self):
-        return self.mcu
-
-    def get_mcu_position(self):
-        return 0
-
-    def get_step_dist(self):
-        return 1.
-
-    def note_homing_end(self):
-        self.printer.lookup_object("box_autofeed").reset_step_clock(self.name)
-
-
 class _ExtruderStepper:
-    """QIDI's slot extruder_stepper: gears the slot motor to the extruder, or with '' to nothing."""
+    """QIDI's slot extruder_stepper: gears the slot motor to the extruder, on its motion queue, or with '' to nothing, on
+    no queue (klipper/klippy/kinematics/extruder.py)."""
 
     def __init__(self, printer, stepper):
         self.printer, self.stepper = printer, stepper
@@ -874,30 +780,34 @@ class _ExtruderStepper:
 
     def sync_to_extruder(self, name):
         self.synced = name or None
-
-
-class _BoxMcu:
-    def __init__(self, name):
-        self.name = name
-
-    def get_name(self):
-        return self.name
-
-    def estimated_print_time(self, eventtime):
-        # The harness's print time is its clock.
-        return eventtime
+        self.stepper.set_trapq(self.printer.lookup_object(name).get_trapq() if name else None)
 
 
 class _CardReader:
     """box_rfid.so's BoxRFID for two slots: start_rfid_read(stepper) takes the slot's box_stepper and polls the
-    reader while the slot turns (harness, openspec/observations/qidi-box/material-metadata.md). Here the read is
-    recorded and finds no tag."""
+    reader while the slot turns (harness, openspec/observations/qidi-box/material-metadata.md). It sets read_rfid_timer
+    and had_get_value False, and polls every 0.3 s for up to 30 s, then clears read_rfid_timer. Here the read is
+    recorded and finds no tag, so it runs the whole 30 s."""
+
+    READ_TIME = 30.
 
     def __init__(self, vendor):
         self.vendor = vendor
+        self.read_rfid_timer = None
+        self.had_get_value = False
 
     def start_rfid_read(self, stepper):
         self.vendor.rfid_reads.append(stepper.slot)
+        reactor = self.vendor.printer.get_reactor()
+        if self.read_rfid_timer is not None:
+            reactor.unregister_timer(self.read_rfid_timer)
+        self.had_get_value = False
+        self.read_rfid_timer = reactor.register_timer(self._read_ran_out, reactor.monotonic() + self.READ_TIME)
+
+    def _read_ran_out(self, eventtime):
+        self.vendor.printer.get_reactor().unregister_timer(self.read_rfid_timer)
+        self.read_rfid_timer = None
+        return self.vendor.printer.get_reactor().NEVER
 
 
 class BoxAdapterV1:
@@ -916,9 +826,8 @@ class BoxAdapterV1:
                                    "BOX_UNLOAD": self.unload_filament, "BOX_LOAD": self.load_filament,
                                    "BOX_EJECT": self.eject})
         manager.method_map["BOX_WIPE"] = self.wipe
-        external = ExternalAdapter(self.vendor)
-        manager.method_map.update({"EXT_HEAT": external.heat, "EXT_CUT": external.cut, "EXT_UNLOAD": external.unload,
-                                   "EXT_BITE": external.bite, "EXT_LOAD": external.load, "EXT_WIPE": external.wipe})
+        for step in ("EXT_HEAT", "EXT_CUT", "EXT_UNLOAD", "EXT_BITE", "EXT_LOAD", "EXT_WIPE"):
+            manager.method_map[step] = _no_stand_in(step)
 
     def flow_decision_func(self, action, slot):
         """Which flow a Load, Unload, or Eject of `slot` runs, from the toolhead sensor, the hub sensor, and
@@ -1039,91 +948,16 @@ class BoxAdapterV1:
         self.vendor.script("MOVE_TO_TRASH")
         return self.vendor.stepper(self.targer_eject_slot).slot_unload_single_func()
 
-    def tool_change_step(self, step):
-        # Flow 13's steps inside T_MANAGER: BOX_CUT then MOVE_TO_TRASH, the unload of last_load_slot, the load.
-        if step == "BOX_CUT":
-            self.cut()
-            self.vendor.script("MOVE_TO_TRASH")
-            return True
-        if step == "BOX_UNLOAD":
-            loaded = self.vendor.variables().get("last_load_slot", EMPTY_SLOT)
-            return self.vendor.stepper(loaded).extruder_unload_single_func()
-        return self.vendor.stepper(self.target_slot).extruder_load_single_func()
-
 
 class ExternalAdapter:
-    """multi_color_controller.so's external-spool steps (harness, 2026-11-23, the Max 4 and Plus 5 build b7e3bc21...;
-    the Smart 5's caee552f... also sends G1 Y180 F10000 after WIPE_NOZZLE_DROP in EXT_WIPE and EXT_UNLOAD). It has no
-    flow decision or resume of its own.
-
-    The external-spool load's steps, flow 6 (harness, 2026-12-09, f87e3141... and caee552f...):
-    - EXT_BITE saves last_load_slot slot16 unless it already is, then returns True with filament at the toolhead. Without, it registers a
-      reactor callback EXTERNAL_LOAD_RETRY seconds on that sends FLOW_RETRY, responds `No filament detected. Please
-      insert filament and try again.`, and returns False, so the step repeats until filament comes. f87e3141...
-      writes `VALUE='"slot16"'`; b7e3bc21... and caee552f... write repr(), `VALUE='slot16'`, which Klipper's
-      parser hands save_variables as bare slot16, and the save fails.
-    - EXT_LOAD sends G92 E0, G1 E80 F400, M400, waits for moves, and returns True. The Smart 5's flows have no
-      EXT_BITE, and its EXT_LOAD is EXT_BITE without the extrusion.
-    - EXT_WIPE sends MOVE_TO_TRASH, M109 S<flow temperature>, G92 E0, G1 E120 F300, M400, M106 S255, G92 E0,
-      G1 E-4 F1000, M104 S140, TEMPERATURE_WAIT SENSOR=extruder MAXIMUM=<flow temperature - 30>, WIPE_NOZZLE_DROP,
-      M400, M106 S0, M104 S0, M118 cleaning complete. It always returns False, so flow 6 ends paused at it after a
-      complete wipe (runtime, Smart 5, 2026-11-16 and 2026-11-17: every load logged `Step EXT_WIPE failed. Pausing
-      flow.`), which Valve Oil's flow recovery turns into success on these builds.
-
-    The controller keeps it as extre. Its status equals the controller's extra whatever the external spool's
-    filament, with the Box on or off (harness, 2026-12-16, the Max 4's 01.01.07.01 and 01.01.07.02, the Plus 5's
-    01.01.02.01 and 01.01.02.02, the Smart 5's, and the Q2's builds). The Max 4's 01.01.06.04 and 01.01.06.05
-    builds have no ExternalAdapter (static, from their symbols). The resolved filament in it isn't modelled."""
-
-    def __init__(self, vendor):
-        self.vendor = vendor
+    """multi_color_controller.so's external spool, the controller's extre. Its status equals the controller's extra
+    whatever the external spool's filament, with the Box on or off (harness, 2026-12-16, the Max 4's 01.01.07.01 and
+    01.01.07.02, the Plus 5's 01.01.02.01 and 01.01.02.02, the Smart 5's, and the Q2's builds). The Max 4's
+    01.01.06.04 and 01.01.06.05 builds have no ExternalAdapter (static, from their symbols). The resolved filament in
+    it isn't modelled."""
 
     def get_status(self, eventtime=None):
         return {}
-
-    def heat(self):
-        temperature = self.vendor.controller.task_queue_manager.current_flow_temp
-        self.vendor.script("DISABLE_ALL_SENSOR\nG28 O\nMOVE_TO_TRASH\nM109 S%s\nM109 S%s\nM118 Heat up complete"
-                           % (temperature, temperature))
-        return True
-
-    def cut(self):
-        self.vendor.script("CUT_FILAMENT_1\nMOVE_TO_TRASH\nG92 E0\nG1 E-60 F300")
-        self.vendor.printer.set_filament_detected(False)
-        return True
-
-    def bite(self):
-        vendor = self.vendor
-        if vendor.variables().get("last_load_slot") != EMPTY_SLOT:
-            value = '\'"%s"\'' % (EMPTY_SLOT,) if vendor.controller_0702 else "'%s'" % (EMPTY_SLOT,)
-            vendor.script("SAVE_VARIABLE VARIABLE=last_load_slot VALUE=%s" % (value,))
-        if vendor.toolhead_detects():
-            return True
-        reactor = vendor.printer.reactor
-        reactor.register_callback(lambda eventtime: vendor.script("FLOW_RETRY"),
-                                  reactor.monotonic() + EXTERNAL_LOAD_RETRY)
-        vendor.gcode.respond_info("No filament detected. Please insert filament and try again.")
-        return False
-
-    def load(self):
-        if self.vendor.controller_smart5:
-            return self.bite()
-        self.vendor.script("G92 E0\nG1 E80 F400\nM400")
-        return True
-
-    def wipe(self):
-        temperature = self.vendor.controller.task_queue_manager.current_flow_temp
-        after_wipe = "\nG1 Y180 F10000" if self.vendor.controller_smart5 else ""
-        self.vendor.script("MOVE_TO_TRASH\nM109 S%s\nG92 E0\nG1 E120 F300\nM400\nM106 S255\nG92 E0\nG1 E-4 F1000\n"
-                           "M104 S140\nTEMPERATURE_WAIT SENSOR=extruder MAXIMUM=%s\nWIPE_NOZZLE_DROP%s\nM400\n"
-                           "M106 S0\nM104 S0\nM118 cleaning complete" % (temperature, temperature - 30, after_wipe))
-        return False
-
-    def unload(self):
-        after_wipe = "\nG1 Y180 F10000" if self.vendor.printer.printer_id == "smart5" else ""
-        self.vendor.script("M104 S0\nWIPE_NOZZLE_DROP%s\nM106 S0\nM400\n_KM_BEEP_IF_AVAILABLE BEEPS=8\n"
-                           "M118 Unload finish" % (after_wipe,))
-        return True
 
 
 class MaterialDatabaseJosn:
@@ -1219,8 +1053,7 @@ class MaterialDatabaseJosn:
 
 class BoxAdapterV2:
     """multi_color_controller.so's RS-485 adapter, which it uses with no USB Box (runtime, project Plus 5, no Box,
-    2026-11-10; harness, the 01.01.02.01 build with no Box objects). Its external spool's steps are the
-    ExternalAdapter's, with the same scripts and the same retry timer as with a Box. Its Box steps aren't recorded."""
+    2026-11-10; harness, the 01.01.02.01 build with no Box objects). Its decisions and steps aren't recorded."""
 
     def __init__(self, vendor):
         self.vendor = vendor
@@ -1229,45 +1062,14 @@ class BoxAdapterV2:
     def init_steps_method(self, manager):
         for step in set(step for steps in FLOW_MAP.values() for step in steps):
             manager.method_map[step] = _no_stand_in(step)
-        external = self.vendor.controller.extre
-        manager.method_map.update({"EXT_HEAT": external.heat, "EXT_CUT": external.cut, "EXT_UNLOAD": external.unload,
-                                   "EXT_BITE": external.bite, "EXT_LOAD": external.load, "EXT_WIPE": external.wipe})
 
     def flow_decision_func(self, action, slot):
-        """The external spool's flows with no Box attached, paused or not (harness, 2026-12-23, each printer's real
-        modules with [box485] and [box2base], every build the same but for the code the Smart 5 doesn't send). A Box
-        slot's load is an internal error there."""
-        vendor = self.vendor
-        manager = vendor.controller.task_queue_manager
-        manager.clear_flow_parameters()
-        if slot != EMPTY_SLOT or action == "EJECT":
-            raise HarnessGap("QIDI's RS-485 adapter's flow decisions for a Box slot have no stand-in")
-        toolhead = vendor.toolhead_detects()
-        loaded = vendor.variables().get("last_load_slot", EMPTY_SLOT) or EMPTY_SLOT
-        if action == "UNLOAD" and not toolhead:
-            return 0
-        if action == "LOAD" and toolhead and loaded != EMPTY_SLOT:
-            if not vendor.controller_smart5:
-                vendor.report("QDE_004_029")
-            return 0
-        manager.current_flow_temp = UNKNOWN_FILAMENT_TOP
-        return 6 if action == "LOAD" else 7
-
-    def filament_printing_manager(self, tool):
-        """T_MANAGER's tool change through the RS-485 adapter. On 01.01.07.02 with no Box attached it sends
-        `!! Code:QDE_004_029; Message:Unable to recognize the loaded filament.` and PAUSE, then box2base logs its
-        last sensor state (toolhead switch 1, the buffer sensors 0, last_load_slot slot16), which isn't modelled
-        (runtime, a Max 4 on 01.01.07.02 with no Box and Use QIDI Box on, operator klippy.log, 2026-12-01: the
-        print paused right after print start's bed mesh, at the start G-code's T0). Other builds, and an attached
-        RS-485 Box, aren't recorded."""
-        if not self.vendor.controller_0702:
-            raise HarnessGap("QIDI's RS-485 tool change before 01.01.07.02 has no stand-in")
-        self.vendor.report("QDE_004_029")
-        self.vendor.script("PAUSE")
+        raise HarnessGap("QIDI's RS-485 adapter's flow decisions have no stand-in")
 
 
 class MultiColorController:
-    """multi_color_controller.so's MultiColorController: its status, task queue, adapters, and commands.
+    """multi_color_controller.so's MultiColorController: its status, task queue, adapters, and the commands that
+    run after an uninstall.
 
     It registers INIT_RFID_READ in its constructor and sets save_vars and box_adapter, both None until then, in its
     klippy:ready handler, one of the last; INIT_RFID_READ before that raises AttributeError ('NoneType' object has
@@ -1288,10 +1090,10 @@ class MultiColorController:
     def __init__(self, vendor):
         self.vendor = vendor
         self.task_queue_manager = TaskQueueManager(
-            vendor.gcode, vendor.controller_0702, SMART5_FLOW_MAP if vendor.controller_smart5 else FLOW_MAP)
+            vendor.gcode, SMART5_FLOW_MAP if vendor.controller_smart5 else FLOW_MAP)
         self.box_adapter = None
         self.save_vars = None
-        self.extre = ExternalAdapter(vendor)
+        self.extre = ExternalAdapter()
         self._initialized = False
         self.rfid_reads = 0
         printer = vendor.printer
@@ -1320,7 +1122,7 @@ class MultiColorController:
                 "box": {"identity": identity, "box_count": variables.get("box_count", 0),
                         "loaded_slot": variables.get("last_load_slot", EMPTY_SLOT),
                         "last_load_slot": variables.get("last_load_slot", EMPTY_SLOT),
-                        "is_tool_change": self.vendor.is_tool_change,
+                        "is_tool_change": False,
                         "b_endstop_state": 1 if self.vendor.hub_slot is None else 0},
                 # QIDI keeps operation.active_slot on a paused flow's target slot (harness, 2026-10-31); nothing
                 # Valve Oil reads it, so it isn't modelled.
@@ -1362,112 +1164,6 @@ class MultiColorController:
     def cmd_LOAD_FILAMENT_CONTROL(self, gcmd):
         self._flow_command("LOAD", gcmd)
 
-    def cmd_FLOW_RETRY(self, gcmd):
-        self.task_queue_manager.retry(gcmd.get_int("RETRY", 0))
-
-    def cmd_FLOW_STOP(self, gcmd):
-        # The multi_color_controller/flow_stop endpoint makes the same call; Valve Oil's code only sends FLOW_STOP.
-        self.task_queue_manager.stop()
-
-    def _box_count(self):
-        """box_adapter.box_count: saved box_count for USB Boxes; the RS-485 adapter takes it from box2base, 0 with no
-        RS-485 device (harness, 2026-11-23)."""
-        return self.vendor.variables().get("box_count", 0) if isinstance(self.box_adapter, BoxAdapterV1) else 0
-
-    def cmd_T_MANAGER(self, gcmd):
-        """T_MANAGER returns without a flow when saved enable_box is not 1 (harness, 2026-10-29; the 01.01.07.02 build
-        too, harness, 2026-12-01). On printers without a Box, and in issue #397's klippy.log (Max 4, no Box,
-        2026-11-23), no Box activity was logged either. With enable_box 1 it goes to the adapter's tool change, the
-        RS-485 adapter's when no USB Box is configured, whether or not a Box is attached.
-
-        On 01.01.07.02 (static-recovered, multi_color_controller.so f87e3141...) it then looks the toolhead sensor
-        up with a None default and, when its status reads enabled, sends DISABLE_ALL_SENSOR before the tool change
-        and ENABLE_ALL_SENSOR after it, also when the change raises. With the sensor already off, as both slicer
-        packs' filament change leaves it, it sends neither."""
-        vendor = self.vendor
-        if vendor.variables().get("enable_box", 0) != 1:
-            return
-        disabled = False
-        if vendor.controller_0702:
-            sensor = vendor.printer.lookup_object("filament_switch_sensor filament_switch_sensor", None)
-            reactor = vendor.printer.get_reactor()
-            if sensor is not None and sensor.get_status(reactor.monotonic()).get("enabled", False):
-                vendor.script("DISABLE_ALL_SENSOR")
-                disabled = True
-        try:
-            if isinstance(self.box_adapter, BoxAdapterV1):
-                vendor.box_extras.filament_printing_manager_box1(gcmd.get_int("T"))
-            else:
-                self.box_adapter.filament_printing_manager(gcmd.get_int("T"))
-        finally:
-            if disabled:
-                vendor.script("ENABLE_ALL_SENSOR")
-
-    def cmd_BOX_PRINT_START(self, gcmd):
-        """BOX_PRINT_START EXTRUDER=<tool> HOTENDTEMP=<temperature>, from print start (harness, 2026-11-17 and
-        2026-11-23, multi_color_controller.so b7e3bc21... and box_extras.so 0878b5b9...).
-
-        Every call saves load_retry_num 0 and retry_step None, sends CLEAR_TOOLCHANGE_STATE, saves runout_0 to
-        runout_15 0, extrude_state as the tool (an earlier record of -1 was wrong), and BOX_DRYING_ROLL_ENABLE 0. With a USB Box and enable_box not 1
-        it returns there. Otherwise BoxExtras.box_print_start resolves a missing value_t<tool> to slot<tool> and
-        looks up `box_stepper slot<N>` with no default: a slot on no configured Box, slot16 included, raises
-        "Unknown config object", an internal error that shuts Klipper down. With another Box slot loaded, QIDI cuts
-        it first and looks the target up only then (box_extras.py line 1510 against 1532); here the lookup comes
-        first, which differs only in a cut before that shutdown, and Valve Oil turns the Box off for such a tool. Three OrcaSlicer prints starting on T4
-        with one Box shut down that way (operator klippy.log, 2026-11-17). Then MOVE_TO_TRASH and M109 to the
-        temperature, and from the hub, last_load_slot, and the toolhead sensor:
-        - the hub clear: load the target;
-        - last_load_slot the target with filament at the toolhead: slot_sync(True) on it;
-        - last_load_slot the target with the toolhead empty: load only;
-        - another slot, filament at the toolhead: MOVE_TO_TRASH, CUT_FILAMENT_1, MOVE_TO_TRASH, unload, load;
-        - another slot, toolhead empty: unload, load;
-        - last_load_slot slot16: `can not recognize the loaded filament` and PAUSE; on 01.01.07.02
-          `!! Code:QDE_004_021; Message:Unable to recognize loaded filament.` and PAUSE (static-recovered,
-          box_extras.so e0559288...).
-        A failed unload or load sends PAUSE.
-
-        On 01.01.07.02 the controller calls the adapter's print start, and with it all of the above, only while
-        box_adapter.box_count is above 0 (static-recovered, multi_color_controller.so f87e3141...)."""
-        vendor = self.vendor
-        tool = gcmd.get_int("EXTRUDER", 0)
-        temperature = gcmd.get_float("HOTENDTEMP")
-        if vendor.controller_0702 and not self._box_count() > 0:
-            return
-        vendor.save("load_retry_num", 0)
-        vendor.script("SAVE_VARIABLE VARIABLE=retry_step VALUE=None")
-        vendor.script("CLEAR_TOOLCHANGE_STATE")
-        for slot in range(16):
-            vendor.save("runout_%d" % (slot,), 0)
-        vendor.save("extrude_state", tool)
-        vendor.save("BOX_DRYING_ROLL_ENABLE", 0)
-        variables = vendor.variables()
-        if variables.get("enable_box", 0) != 1:
-            return
-        if not isinstance(self.box_adapter, BoxAdapterV1):
-            raise HarnessGap("QIDI's RS-485 print start has no stand-in")
-        target = variables.get(f"value_t{tool}") or f"slot{tool}"
-        stepper = vendor.stepper(target)
-        vendor.script("MOVE_TO_TRASH\nM109 S%s" % (max(0., temperature),))
-        loaded = variables.get("last_load_slot", EMPTY_SLOT) or EMPTY_SLOT
-        detected = vendor.toolhead_detects()
-        if vendor.hub_slot is not None:
-            if loaded == EMPTY_SLOT:
-                vendor.unrecognized_loaded_filament()
-                vendor.script("PAUSE")
-                return
-            if loaded == target:
-                if detected:
-                    stepper.slot_sync(True)
-                    return
-            else:
-                if detected:
-                    vendor.script("MOVE_TO_TRASH\nCUT_FILAMENT_1\nMOVE_TO_TRASH")
-                if not vendor.stepper(loaded).extruder_unload_single_func():
-                    vendor.script("PAUSE")
-                    return
-        if not stepper.extruder_load_single_func():
-            vendor.script("PAUSE")
-
     def cmd_EXTRUSION_AND_FLUSH(self, gcmd):
         """EXTRUSION_AND_FLUSH HOTEND=<temperature>, compiled on 01.01.07.02, which stock print_start sends after
         BOX_PRINT_START (config-confirmed, start_end.cfg); before it, a stock macro of that name did the flush. Its
@@ -1482,7 +1178,11 @@ class MultiColorController:
         flushes, and wipes. Filament IDs aren't modelled here: as the flow decisions do for an ID QIDI doesn't list,
         the top temperature is taken as 240, which for get_max_temp_by_single_id is assumed, not recorded."""
         vendor = self.vendor
-        if vendor.variables().get("enable_box", 0) == 0 or self._box_count() < 1:
+        variables = vendor.variables()
+        # box_adapter.box_count: the saved box_count for USB Boxes, and 0 for the RS-485 adapter with no RS-485 device
+        # (harness, 2026-11-23).
+        box_count = variables.get("box_count", 0) if isinstance(self.box_adapter, BoxAdapterV1) else 0
+        if variables.get("enable_box", 0) == 0 or box_count < 1:
             return
         hotend = gcmd.get_int("HOTEND", -1)
         if hotend == -1:
@@ -1490,24 +1190,6 @@ class MultiColorController:
             return
         top = int(UNKNOWN_FILAMENT_TOP)
         vendor.script("CHECK_HOTEND_AND_FLUSH HOTEND=%s" % (top if top > hotend else hotend,))
-
-    def cmd_CLEAR_TOOLCHANGE_STATE(self, gcmd):
-        # Saves is_tool_change; exclude_tool stays as it is (harness, 2026-11-23).
-        self.vendor.is_tool_change = False
-
-    def cmd_TRY_RESUME_PRINT(self, gcmd):
-        """With enable_box 0, or an adapter whose box_count isn't above 0, it only reads the toolhead sensor:
-        RESUME_PRINT with filament there, M118 Please load filament without (the print stays paused). It saves,
-        moves, and heats nothing. Otherwise the adapter resumes. The RS-485 adapter, used with no USB Box, takes its
-        box_count from box2base, 0 with no RS-485 device, so no-Box printers always take the sensor branch (harness,
-        Max 4, Plus 5 and Smart 5 multi_color_controller.so, 2026-11-23)."""
-        variables = self.vendor.variables()
-        if variables.get("enable_box", 0) == 0 or not self._box_count() > 0:
-            self.vendor.script("RESUME_PRINT" if self.vendor.toolhead_detects() else "M118 Please load filament")
-            return
-        if not isinstance(self.box_adapter, BoxAdapterV1):
-            raise HarnessGap("QIDI's RS-485 Box resume (try_resume_print_box2) has no stand-in")
-        self.vendor.box_extras.try_resume_print_box1()
 
 
 class Vendor:
@@ -1517,55 +1199,75 @@ class Vendor:
         self.printer = printer
         self.gcode = printer.lookup_object("gcode")
         self.setup = printer.box_setup
-        self.is_tool_change = False
-        self.exclude_tool = False
-        self.tool_change = None
         self.codes: list[str] = []
         # Each QIDI drying command QIDI's own handler ran.
         self.qidi_drying: list[str] = []
-        # Each slot QIDI's own AUTO_RELOAD_FUNC handler purged and picked for.
+        # Each slot QIDI's own AUTO_RELOAD_FUNC handler paused the print for.
         self.auto_reloads: list[str] = []
         # Each slot QIDI's RFID read started on, and each slot_load with can_load_slot as it was.
         self.rfid_reads: list[str] = []
         self.slot_loads: list[tuple] = []
         # Each do_move of QIDI's: (slot, when it started, mm).
         self.qidi_moves: list[tuple] = []
-        # Each BUFFER_MONITORING setting QIDI's Q2 box_extras took, in order.
-        self.buffer_monitoring: list[bool] = []
         self.box_extras = None
         self.controller = None
         self.steppers: dict[str, BoxStepper] = {}
         self.autofeed = None
         # QIDI's drying timer for each Box that dries, by Box number.
         self.drying: dict[int, hardware.Timer] = {}
-        self._hub_slot = None
-        self.hub_slot = self.setup.hub_slot()
-        self.inlets = self.setup.inlet_slots()
+        # The Box hardware these modules drive: slot motors, endstops, Box MCUs, the buffer switch, the load cell, and
+        # where the filament is, which inlets, hub_slot, and the toolhead sensor read and move.
+        self.hardware = box_hardware.BoxHardware(printer, self)
+        # The hub of a slot on no configured Box, and whether the hub button last read filament.
+        self._hub_slot = self.setup.hub_slot()
+        self._hub_pressed = self._hub_slot is not None
+        self.inlets = box_hardware.Inlets(self.hardware, self.setup.inlet_slots())
         self.caught = self.setup.caught
         self.unload_error = self.setup.unload_error
         self.load_failure = self.setup.load_failure
+        self.load_recovers_at = self.setup.load_recovers_at
+        # Each push of QIDI's load recovery: (slot, the toolhead's X and Y, whether it tripped the toolhead sensor).
+        self.load_pushes: list[tuple] = []
         # Which of QIDI's modules are the builds with the 01.01.07.02 changes (see the module docstring).
         builds = printer.qidi_builds
         self.controller_0702 = builds.get("extras/multi_color_controller.so") == CONTROLLER_0702
         self.controller_smart5 = builds.get("extras/multi_color_controller.so") == CONTROLLER_SMART5
-        self.box_extras_0702 = builds.get("extras/box_extras.so") == BOX_EXTRAS_0702
         self.box_extras_q2 = builds.get("extras/box_extras.so") == BOX_EXTRAS_Q2
         self.box485_0702 = builds.get("extras/box485_multicolor.so") == BOX485_0702
+        self.modules = box_modules(self.box_extras_q2)
+        package = importlib.import_module("extras")
+        for name, module in self.modules.items():
+            sys.modules["extras." + name] = module
+            setattr(package, name, module)
 
     @property
     def hub_slot(self):
-        """The slot whose filament is at the hub, or None."""
+        """The slot whose filament is at the hub, or None (box_hardware's model)."""
+        at_hub = self.hardware.occupant("hub")
+        if at_hub is not None or self._hub_slot in self.hardware.steppers:
+            return at_hub
         return self._hub_slot
 
     @hub_slot.setter
     def hub_slot(self, slot):
-        """Filament reaching or leaving the hub presses its button, whose callback Klipper runs from the reactor."""
-        changed = (self._hub_slot is None) != (slot is None)
-        self._hub_slot = slot
-        if changed and self.box_extras is not None:
+        """Filament put at the hub, or taken from it, presses its button."""
+        if slot is None or slot in self.hardware.steppers:
+            self.hardware.want_hub(slot)
+            self._hub_slot = None
+        else:
+            self._hub_slot = slot
+        self.press_hub()
+
+    def press_hub(self):
+        """The hub button reads what the hub sensor sees, its callback run by Klipper from the reactor."""
+        detected = self.hub_slot is not None
+        if detected == self._hub_pressed:
+            return
+        self._hub_pressed = detected
+        if self.box_extras is not None:
             buttons = self.printer.lookup_object("buttons")
             self.printer.get_reactor().register_callback(
-                lambda eventtime: buttons.press(HUB_PIN, int(slot is None), eventtime))
+                lambda eventtime: buttons.press(HUB_PIN, int(not detected), eventtime))
 
     def variables(self):
         save_variables = self.printer.lookup_object("save_variables", None)
@@ -1640,25 +1342,14 @@ class Vendor:
             self.inlets.discard(slot)
             self._press(slot, 1)
 
-    def _clock_moved(self, now, step_to):
-        # A slot moved back far enough on Valve Oil's queue clears its inlet sensor.
-        for slot, length in self.setup.inlet_ends.items():
-            if slot in self.inlets and slot in self.steppers \
-                    and -self.steppers[slot].stepper.travel(step_to) >= length:
-                self.pull(slot)
+    def press_inlet(self, slot, detected):
+        """The inlet sensor's button reads what the model's filament reached or left."""
+        self._press(slot, 0 if detected else 1)
 
     def report(self, code):
         self.codes.append(code)
         message = CODES.get(code, "")
         self.gcode.respond_raw("!! Code:%s; Message:%s" % (code, message) if message else "!! Code:%s" % (code,))
-
-    def unrecognized_loaded_filament(self):
-        """box_extras' answer when filament is at the hub and last_load_slot is slot16: `can not recognize the
-        loaded filament` (respond_info), or on box_extras.so e0559288... QDE_004_021 (static-recovered)."""
-        if self.box_extras_0702:
-            self.report("QDE_004_021")
-        else:
-            self.gcode.respond_info("can not recognize the loaded filament")
 
     def load(self, config, section) -> bool:
         module = section.split()[0]
@@ -1669,12 +1360,9 @@ class Vendor:
             printer.add_object(section, controller)
             for command in UNMODELLED_COMMANDS + (UNMODELLED_COMMANDS_0702 if self.controller_0702 else ()):
                 gcode.register_command(command, _unmodelled(command))
-            for command in ("T_MANAGER", "TRY_RESUME_PRINT", "UNLOAD_FILAMENT_CONTROL", "EJECT_FILAMENT_CONTROL",
-                            "LOAD_FILAMENT_CONTROL", "FLOW_RETRY", "FLOW_STOP", "INIT_RFID_READ", "BOX_PRINT_START",
-                            "CLEAR_TOOLCHANGE_STATE") + (("EXTRUSION_AND_FLUSH",) if self.controller_0702 else ()):
+            for command in ("UNLOAD_FILAMENT_CONTROL", "EJECT_FILAMENT_CONTROL", "LOAD_FILAMENT_CONTROL",
+                            "INIT_RFID_READ") + (("EXTRUSION_AND_FLUSH",) if self.controller_0702 else ()):
                 gcode.register_command(command, getattr(controller, "cmd_" + command))
-            gcode.register_command("TOOL_CHANGE_START", self.cmd_TOOL_CHANGE_START)
-            gcode.register_command("TOOL_CHANGE_END", self.cmd_TOOL_CHANGE_END)
             # Zeroes only the Boxes a print's BOX_TEMP_SET flagged in box_print_heat_state (harness, 2026-12-08, all
             # three printers' firmware), which no flow here sets.
             gcode.register_command("DISABLE_BOX_HEATER", lambda gcmd: None)
@@ -1689,28 +1377,35 @@ class Vendor:
                     "klippy:ready", lambda: reactor.pause(reactor.monotonic() + printer.slow_ready))
             printer.register_event_handler("klippy:ready", controller.ready)
         elif module == "box_extras":
-            self.box_extras = BoxExtras(self)
+            self.box_extras = self.modules["box_extras"].BoxExtras(self)
             printer.add_object(section, self.box_extras)
             if "buttons" not in printer.objects:
                 printer.objects["buttons"] = hardware.Buttons(config)
             printer.lookup_object("buttons").register_buttons([HUB_PIN], self.box_extras.b_button_callback)
+            # The hub and toolhead endstops (box_hardware.Endstop), by box_extras.so's names for them.
+            self.box_extras.b_endstop, self.box_extras.e_endstop = self.hardware.add_shared_endstops()
+            self.box_extras.b_endstop_timer = self.box_extras.b_endstop.relay
+            self.box_extras.e_endstop_timer = self.box_extras.e_endstop.relay
             gcode.register_command("INIT_BOX_STATE", self.cmd_INIT_BOX_STATE)
             gcode.register_command("RELOAD_ALL", self.cmd_RELOAD_ALL)
             if self.box_extras_q2:
-                gcode.register_command("BUFFER_MONITORING", self.cmd_BUFFER_MONITORING)
-                gcode.register_command("INIT_SYNC_BUFFER_STATE", self.cmd_INIT_SYNC_BUFFER_STATE)
-            printer.get_reactor().listeners.append(self._clock_moved)
+                for command in BOX_EXTRAS_COMMANDS_Q2:
+                    gcode.register_command(command, _unmodelled(command))
+                printer.lookup_object("buttons").register_buttons(
+                    [config.getsection(section).get("buffer_pin").lstrip("^!")],
+                    self.box_extras.buffer_button_callback)
         elif module == "box_config":
             index = int(section.split()[-1][3:])
-            mcu = _BoxMcu("mcu_box%d" % (index + 1,))
+            mcu = self.hardware.add_box(index, self.setup.box_firmware)
             if "buttons" not in printer.objects:
                 printer.objects["buttons"] = hardware.Buttons(config)
             buttons = printer.lookup_object("buttons")
             for number in range(index * 4, index * 4 + 4):
                 slot = "slot%d" % (number,)
-                self.steppers[slot] = BoxStepper(self, slot, mcu)
+                self.steppers[slot] = self.modules["box_stepper"].BoxExtruderStepper(self, slot, mcu)
+                self.steppers[slot].enable_pin = config.getsection(section).get("enable_pin_%d" % (number % 4,))
                 printer.add_object("box_stepper %s" % (slot,), self.steppers[slot])
-                printer.lookup_object("stepper_enable").add_slot(slot)
+                printer.lookup_object("stepper_enable").add_slot(slot, lambda slot=slot: self.hardware.geared(slot))
                 # Each slot's inlet sensor is a button on its Box's MCU (static-recovered, 2026-12-12: box_stepper.so
                 # registers runout_button_callback through Klipper's buttons.register_buttons).
                 buttons.register_buttons(["%s:inlet_%s" % (mcu.get_name(), slot)],
@@ -1735,11 +1430,14 @@ class Vendor:
                     gcode.register_command(command, _unmodelled(command))
         elif module == "box_autofeed":
             # QIDI's box_autofeed with each Box's auto-feed as Box firmware 02.03.01.21 runs it (klipper_fakes).
-            self.autofeed = BoxAutoFeed(printer.get_reactor(), self.steppers)
-            self.autofeed.printer = printer
-            self.autofeed.report = self.report
+            # It makes a feed device only for a Box whose slots have get_stepper_enable_pin (harness, 2026-12-23).
+            self.autofeed = BoxAutoFeed(printer.get_reactor(), {
+                slot: stepper for slot, stepper in self.steppers.items() if hasattr(stepper, "get_stepper_enable_pin")})
             printer.add_object(section, self.autofeed)
-            gcode.register_command("SET_LIMIT_A", self.autofeed.cmd_SET_LIMIT_A)
+            gcode.register_command("SET_LIMIT_A", _unmodelled("SET_LIMIT_A"))
+            if "buttons" not in printer.objects:
+                printer.objects["buttons"] = hardware.Buttons(config)
+            self.hardware.attach_autofeed(self.autofeed, printer.lookup_object("buttons"))
         elif module == "ai_func_manager":
             printer.add_object(section, _AiFuncManager())
         else:
@@ -1841,99 +1539,6 @@ class Vendor:
             self.save("slot_sync", "slot-1")
             return
         self.stepper(synced).slot_sync(True)
-
-    def cmd_BUFFER_MONITORING(self, gcmd):
-        """BUFFER_MONITORING ENABLE=<0|1> on the Q2's box_extras.so (harness, 2026-12-18, Q2 01.01.03.04): with
-        enable_box 1 it sets buffer_enabled, which is False from Klipper's start. Only while it is on does the buffer
-        switch asking for filament set the loaded slot's motor, synced to the extruder, to the rotation distance that
-        feeds more (low_rotation_distance 10.3 against the 13.8 TOOL_CHANGE_END sets). With enable_box 0 it changes
-        nothing and says `Box disabled, cannot set buffer state.` TOOL_CHANGE_END resets the buffer only while it is
-        off (cmd_TOOL_CHANGE_END)."""
-        if self.variables().get("enable_box", 0) != 1:
-            self.gcode.respond_info("Box disabled, cannot set buffer state.")
-            return
-        self.buffer_monitoring.append(bool(gcmd.get_int("ENABLE")))
-        self.box_extras.buffer_enabled = self.buffer_monitoring[-1]
-
-    def cmd_INIT_SYNC_BUFFER_STATE(self, gcmd):
-        """INIT_SYNC_BUFFER_STATE on the Q2's box_extras.so, which QIDI's Q2 change G-code sends before
-        TOOL_CHANGE_END (harness, 2026-12-18, Q2 01.01.03.04): for the slot saved slot_sync names, it ungears the slot
-        from the extruder, resets the buffer with 1 mm and then 3 mm slot moves at 10 mm/s (buffer_init_length_1
-        and _2), says `Init buffer state successful`, and slot_sync(True) gears it to the extruder again. With
-        slot_sync 'slot-1' it says `No slot selected, cannot init buffer state.` and does nothing. The reset's moves
-        aren't made here."""
-        if self.variables().get("enable_box", 0) != 1:
-            raise HarnessGap("QIDI's INIT_SYNC_BUFFER_STATE with the Box off has no stand-in")
-        slot = self.variables().get("slot_sync", "slot-1")
-        if slot == "slot-1":
-            self.gcode.respond_info("No slot selected, cannot init buffer state.")
-            return
-        for stepper in self.steppers.values():
-            stepper.extruder_stepper.sync_to_extruder("")
-        self.gcode.respond_info("Init buffer state successful")
-        self.stepper(slot).extruder_stepper.sync_to_extruder("extruder")
-
-    def cmd_TOOL_CHANGE_START(self, gcmd):
-        """TOOL_CHANGE_START F=<from> T=<to>, which both slicer packs send before a filament change (harness,
-        2026-11-23, box_extras.so 0878b5b9... and multi_color_controller.so b7e3bc21..., the Max 4 01.01.07.01's).
-
-        With enable_box 0 the controller does nothing. Otherwise box_extras' ToolChange.tool_change_start: when
-        value_t<F> and value_t<T> (missing ones read as slot<n>) name the same slot and its transform isn't already
-        installed, it sends MOVE_TO_TRASH, sets exclude_tool, installs itself as the G-code move transform, whose
-        move() forwards nothing, so every G1 of the change, extrusion included, is dropped, and turns heater waits
-        off, which only SET_HEATER_TEMPERATURE's WAIT reads (QIDI's heaters.py). T_MANAGER and box_stepper's
-        EXTRUDER_LOAD and EXTRUDER_UNLOAD return at once while exclude_tool is set; CLEAR_TOOLCHANGE_STATE doesn't
-        clear it. Tool changes save is_tool_change at start and end (harness, 2026-11-03). The touchscreen and
-        Fluidd write value_t, so their mappings decide when two tools share a slot."""
-        if self.variables().get("enable_box", 0) != 1:
-            return
-        self.is_tool_change = True
-        variables = self.variables()
-        start = gcmd.get_int("F", -1)
-        end = gcmd.get_int("T", -1)
-        same = (variables.get(f"value_t{start}") or f"slot{start}") == (variables.get(f"value_t{end}") or f"slot{end}")
-        if same and self.tool_change is None:
-            self.script("MOVE_TO_TRASH")
-            self.exclude_tool = True
-            self.tool_change = _ToolChange(self.printer)
-
-    def cmd_TOOL_CHANGE_END(self, gcmd):
-        """ToolChange.tool_change_end: when exclude_tool is set, puts the previous move transform back, resets
-        gcode_move's position to the toolhead's, clears exclude_tool, and turns heater waits back on.
-
-        On the Q2 (harness, 2026-12-18, Q2 01.01.03.04) it also sets the rotation distance of the slot saved
-        slot_sync names to 13.8, and with buffer monitoring off resets the buffer (box_stepper.init_buffer_state):
-        1 mm and then 3 mm slot moves that leave the slot's stepper on its own motion queue, off the extruder, for
-        the rest of the print, and `Init buffer state successful`. The reset's moves aren't made here."""
-        if self.variables().get("enable_box", 0) != 1:
-            return
-        slot = self.variables().get("slot_sync", "slot-1")
-        if self.box_extras_q2 and not self.box_extras.buffer_enabled and slot != "slot-1":
-            self.stepper(slot).extruder_stepper.sync_to_extruder("")
-            self.gcode.respond_info("Init buffer state successful")
-        self.is_tool_change = False
-        if self.exclude_tool:
-            self.tool_change.remove()
-            self.tool_change = None
-            self.exclude_tool = False
-
-
-class _ToolChange:
-    """box_extras' ToolChange as the G-code move transform: drops every move."""
-
-    def __init__(self, printer):
-        self.gcode_move = printer.lookup_object("gcode_move")
-        self.next_transform = self.gcode_move.set_move_transform(self, force=True)
-
-    def move(self, newpos, speed):
-        pass
-
-    def get_position(self):
-        return self.next_transform.get_position()
-
-    def remove(self):
-        self.gcode_move.set_move_transform(self.next_transform, force=True)
-        self.gcode_move.reset_last_position()
 
 
 class _Status:

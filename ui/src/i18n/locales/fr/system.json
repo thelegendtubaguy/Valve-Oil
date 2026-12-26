@@ -273,6 +273,23 @@
         "repaired": "Réparé par Valve Oil",
         "info": "Pour information"
       }
+    },
+    "stored": {
+      "title": "Défauts mémorisés des pilotes",
+      "about": "Défauts mémorisés dans les pilotes moteurs X et Y. Un pilote n’enregistre pas quand ils se sont produits.",
+      "none": "Aucun défaut mémorisé",
+      "unread": "Lecture impossible",
+      "undervoltage_normal": "Une sous-tension est normale après l’extinction de l’imprimante.",
+      "fault": {
+        "overcurrent": "Surintensité",
+        "phase_loss": "Perte de phase",
+        "overvoltage": "Surtension",
+        "undervoltage": "Sous-tension",
+        "out_of_tolerance": "Erreur de position",
+        "encoder_alarm": "Défaut de l’encodeur",
+        "high_temp_alarm": "Surchauffe",
+        "unknown": "Défaut inconnu {{n}}"
+      }
     }
   },
   "explorer": {

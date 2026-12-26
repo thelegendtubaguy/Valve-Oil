@@ -36,6 +36,22 @@ class MotorsOffTests(checks.FlowTestCase):
                 self.assertEqual(printer.status("toolhead")["homed_axes"], "xyz")
                 self.assertNotIn("M84", [command.name for command in printer.trace])
 
+    def test_a_box_flow_paused_on_a_failed_step_keeps_the_motors_until_it_ends(self):
+        """FLOW_RETRY goes on from where the toolhead waits, and QIDI's own task no longer says a flow is open."""
+        printer = FlowPrinter("max4", box=BoxSetup(boxes=1, enable_box=1, loaded_slot="slot16", current_tool=-1,
+                                                   hub=None, inlets=frozenset()), filament_detected=False)
+        printer.idle()
+        printer.command("LOAD_FILAMENT_CONTROL SLOT=0")
+        self.assertTrue(printer.status("vo_box_motion")["task"]["is_paused"])
+        homed = printer.status("toolhead")["homed_axes"]
+        printer.trace.clear()
+        printer.reactor.advance(printer.reactor.monotonic() + 30 * MINUTE)
+        self.assertEqual(printer.status("toolhead")["homed_axes"], homed)
+        self.assertNotIn("M84", [command.name for command in printer.trace])
+        printer.command("FLOW_STOP")
+        printer.reactor.advance(printer.reactor.monotonic() + 6 * MINUTE)
+        self.assertIn("M84", [command.name for command in printer.trace])
+
 
 if __name__ == "__main__":
     unittest.main()

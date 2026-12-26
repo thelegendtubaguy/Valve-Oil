@@ -8,6 +8,7 @@ import type { SeriesBuffer } from './chart-data'
 import { DiagnosticsEditor } from './DiagnosticsEditor'
 import { StateExplorer } from './StateExplorer'
 import { FaultCheckCard } from './FaultCheck'
+import { StoredFaultsCard } from './StoredFaults'
 import { t } from '../../i18n'
 import { tr } from '../../i18n/rich'
 
@@ -22,6 +23,7 @@ export function Diagnostics() {
   return (
     <div className="grid grid-cols-1 gap-3.5">
       <FaultCheckCard />
+      <StoredFaultsCard />
       <Card
         title={t('system.tabs.diagnostics')}
         icon={<ChartLine size={15} />}

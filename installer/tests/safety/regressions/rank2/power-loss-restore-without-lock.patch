@@ -2,7 +2,7 @@
 # failed it with "Macro G28 called recursively", and QIDI's error path left the nozzle at 220. The fix runs the
 # restore under the lock.
 # Property: S2.4
-# Run: --printer max4 --flow power_loss_resume --start no_box
+# Run: --printer max4 --flow power_loss_resume --start power_lost
 diff --git a/installer/klipper/extras/box_flow_recovery.py b/installer/klipper/extras/box_flow_recovery.py
 index 8c12899d..bd80fd9c 100644
 --- a/installer/klipper/extras/box_flow_recovery.py

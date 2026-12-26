@@ -60,7 +60,7 @@ Valve Oil's earlier `TLTG_` command names, and the earlier `OPTIMIZED_` names of
 | [`VO_PROBE_OFFSET_ACKNOWLEDGE`](print-start.md#the-probes-z-offset) | Acknowledges that Valve Oil reset the probe's Z offset to QIDI's value, so prints can start again. |
 | [`VO_USER_MACROS_RELOAD`](valve-oil-ui.md#your-own-macros) | Loads your own macros from `vo-user-macros.cfg` again without restarting Klipper, and lists any it couldn't load with the reason. Valve Oil UI sends it when you save a macro. |
 | [`VO_KLIPPER`](klipper.md#if-it-doesnt-match-what-was-installed) | Says which release of Valve Oil's Klipper is running, and what changed since it was installed. |
-| [`VO_BOX_MOTION`](qidi-box.md#load-and-unload-speed) | Shows or sets QIDI Box load and unload speeds, for all slots or one. |
+| [`VO_BOX_MOTION`](qidi-box.md#load-and-unload-speed) | Shows or sets how fast and how far the QIDI Box moves filament when it loads, unloads, parks, and feeds a print, for all slots or one. `RESET=1` puts everything back to the defaults. |
 | [`VO_BOX_SLOT_JOG SLOT= DISTANCE=`](qidi-box.md#moving-a-slot-by-hand) | Moves a QIDI Box slot's filament in or out by a set distance. |
 | [`VO_BOX_SLOT_EJECT SLOT=`](qidi-box.md#ejecting-during-a-print) | Ejects a QIDI Box slot the running print doesn't use, while it prints. |
 | [`VO_BOX_HUMIDITY`](qidi-box.md#box-humidity) | Shows each QIDI Box's humidity and temperature, how long it has been at or above the warning level, and the humidity warning settings. |
@@ -75,7 +75,7 @@ Valve Oil's earlier `TLTG_` command names, and the earlier `OPTIMIZED_` names of
 | [`VO_RUNOUT_CONTINUE SLOT=`](qidi-box.md#when-a-slot-runs-out-during-a-print) | Continues a print paused because a QIDI Box slot or the external spool ran out, from the given Box slot or the external spool (16), for the rest of the print. |
 | [`VO_BOX_TANGLE_CLEAR SLOT=`](qidi-box.md#when-a-spool-is-tangled) | Clears a QIDI Box slot's **Tangled** mark once its spool turns freely. |
 | [`VO_CUT_FILAMENT`](qidi-box.md#cutting-the-filament) | Cuts the filament at the toolhead, at any nozzle temperature, homing X and Y first if needed. Not during a print. |
-| [`UNLOAD_FILAMENT_CONTROL SLOT= COLD=`, `EJECT_FILAMENT_CONTROL SLOT= COLD=`](qidi-box.md#unloading-and-ejecting-cold) | QIDI's Box unload and eject, and the external spool's unload, run without heating the nozzle between prints, the default; `COLD=0` heats as QIDI does. `COLD=1` is refused during a print. |
+| [`UNLOAD_FILAMENT_CONTROL SLOT= COLD=`, `EJECT_FILAMENT_CONTROL SLOT= COLD=`](qidi-box.md#unloading-and-ejecting-cold) | Unloads or ejects a Box slot, or unloads the external spool, without heating the nozzle between prints, the default; `COLD=0` heats it first. `COLD=1` is refused during a print. |
 | [`VO_LIGHT_EFFECT EFFECT= [RED= GREEN= BLUE=] [BRIGHTNESS=] [SPEED=] [DIRECTION=]`](valve-oil-ui.md#the-rgb-light) | Sets the RGB light's effect on the Max 4, Plus 5, and Smart 5: `solid`, `breathe`, `flow`, `rainbow`, `comet`, `spread`, or `flash`, or `status` for QIDI's status light, `off`, or `on` for the last effect. Colors are 0 to 255, brightness 0 to 100, speed `slow`, `normal`, or `fast`, and direction 0 or 1. What it leaves out stays as it was. |
 | [`VO_FILAMENT_SENSOR ENABLE=0\|1`](tools.md#external-spool-runout-sensor) | Stops or restores external spool runout pauses until Klipper restarts. |
 | [`VO_SPOOLMAN_SLOT SLOT= SPOOL=`](spoolman.md#giving-each-slot-its-spool) | Sets the Spoolman spool for a QIDI Box slot or the external spool, which becomes the active spool whenever that slot is loaded. No parameters lists them. |
@@ -98,6 +98,7 @@ Valve Oil's earlier `TLTG_` command names, and the earlier `OPTIMIZED_` names of
 | [`VO_PHASE_CORRECTION_CALIBRATE`, `VO_PHASE_CORRECTION_VERIFY`](tools.md#phase-correction) | Measures the X and Y motors' ripple and saves a correction, or checks how much it removes. Results are in `config/vo_phase_correction/`. |
 | [`VO_PHASE_CORRECTION_ENABLE`, `VO_PHASE_CORRECTION_DISABLE`, `VO_PHASE_CORRECTION_RESTORE`, `VO_PHASE_CORRECTION_STOP`, `VO_PHASE_CORRECTION_STATUS`](tools.md#phase-correction) | Switches phase correction on or off, goes back to the previous calibration, stops a measurement, or says whether each motor is corrected. |
 | [`SHAPER_CALIBRATE`, `TEST_RESONANCES` with `SWEEPING_PERIOD=`, `SWEEPING_ACCEL=`, `ACCEL_PER_HZ=`](tools.md#input-shaper-calibration) | Klipper's resonance test settings for one run. `SWEEPING_PERIOD=0` runs QIDI's test. |
+| [`VO_SKEW_PROFILE SAVE= [XY=] [XZ=] [YZ=]`, `VO_SKEW_PROFILE USE=`, `VO_SKEW_PROFILE OFF=1`, `VO_SKEW_PROFILE REMOVE=`](tools.md#skew-correction) | Saves a skew profile from a calculator's `SET_SKEW` lengths and chooses it, chooses a saved one, turns skew correction off, or removes a profile. |
 | [`SAVE_CONFIG RESTART=0`](tools.md#saving-without-a-restart) | Saves calibration results to `printer.cfg` without restarting Klipper. |
 | [`RELOAD_GCODE_MACROS`](tools.md#reloading-macros) | Puts macros you edited into use without restarting Klipper. Valve Oil's Klipper only. |
 

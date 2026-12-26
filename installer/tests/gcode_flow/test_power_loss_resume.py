@@ -85,7 +85,7 @@ class PowerLossResumeTests(checks.FlowTestCase):
                 lines = two_parts()
                 end_1 = lines.index("EXCLUDE_OBJECT_END NAME=part_1")
                 lines[end_1:end_1] = change
-                # Power goes off at the change's first flush, after QIDI's tool change.
+                # Power goes off at the change's first flush, after the tool change.
                 lost_at = sum(len(line) + 1 for line in lines[:lines.index("; FLUSH_START")])
                 printer = FlowPrinter(printer_id, box=BoxSetup())
                 (printer.root / ".cache/job.gcode").write_text("\n".join(lines), encoding="utf-8")

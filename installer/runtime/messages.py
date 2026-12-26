@@ -183,6 +183,7 @@ PROBE_OFFSET_RESET = ("WARNING: The probe's Z offset was {old:.3f} mm and is now
                       "on. Prints won't start until you acknowledge this in Valve Oil UI or on the VO screen.")
 BOX_MOTION_DEFAULTS_SAVED = "QIDI Box load and unload motion defaults saved in saved_variables.cfg."
 BOX_MOTION_PREVIOUS_DEFAULTS_UPDATED = "QIDI Box load and unload settings still at earlier defaults updated to the current defaults."
+BOX_MOTION_SETTINGS_CARRIED_OVER = "QIDI Box two-stage load and unload speeds carried over to the single load and unload speeds."
 REQUIRED_TOOL_SLOT_MAPPINGS_WRITTEN = "Added {count} missing QIDI Box tool-slot mapping(s) to saved_variables.cfg."
 REQUIRED_TOOL_SLOT_RECONCILED = "QIDI Box count changed to {box_count}; added {count} missing tool-slot mapping(s) to saved_variables.cfg."
 REQUIRED_TOOL_SLOT_RECONCILE_SKIPPED_ACTIVE_PRINT = "QIDI Box tool-slot reconcile skipped because the printer is busy."

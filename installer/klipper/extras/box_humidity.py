@@ -5,24 +5,17 @@
 # humidity (below 40 % normal, below 60 % high, above that too high), but
 # nothing acted on it.
 #
-# When a print takes a Box slot, at QIDI's Box print start
-# (BOX_PRINT_START EXTRUDER=<tool>) and at each tool change
-# (T_MANAGER T=<tool>, which T0-T15 call), the tool is mapped to its slot as
-# QIDI maps it, by value_t<tool>. A tool without a mapping takes slot<tool> on
-# firmware with QIDI's multi-color controller (Max 4 01.01.07.01 on, Plus 5,
-# Smart 5), and the external spool on earlier Max 4 firmware, where it isn't
-# checked. If the slot's filament type takes up moisture (SENSITIVE_TYPES, by
-# the type the filament library gives the slot's saved filament, or by QIDI's
-# own data while the library can't be read) and its Box's humidity is at or
-# above the warning level, the console says so and a printer warning names
-# the Box, the slot, the filament, and the humidity. Klipper never sees the
-# file's filament list (Moonraker reads that from the file), so slots are
-# checked as QIDI's print start and tool changes take them. Outside a print
-# nothing is checked, since QIDI's tool change doesn't run then
-# (box_flow_recovery refuses it). The check only reads. The command then runs
-# as it would without Valve Oil, and nothing waits, pauses, or stops for it.
-# A warning stays until the next print starts, its Box's humidity falls
-# below the warning level, or the check is turned off.
+# When a print takes a Box slot, at print start's Box load and at each tool
+# change, vo_box_motion says which (slot_taken). If the slot's filament type
+# takes up moisture (SENSITIVE_TYPES, by the type the filament library gives
+# the slot's saved filament, or by QIDI's own data while the library can't be
+# read) and its Box's humidity is at or above the warning level, the console
+# says so and a printer warning names the Box, the slot, the filament, and the
+# humidity. Klipper never sees the file's filament list (Moonraker reads that
+# from the file), so slots are checked as the print takes them. Outside a
+# print nothing is checked. The check only reads, and nothing waits, pauses,
+# or stops for it. A warning stays until the next print starts, its Box's
+# humidity falls below the warning level, or the check is turned off.
 #
 # Saved variables:
 #   vo_box_humidity_warning    1 (default) checks at print start, 0 doesn't
@@ -50,8 +43,6 @@ SLOTS_PER_BOX = 4
 SLOT_LETTERS = "ABCD"
 FILAMENT_LIST = "officiall_filas_list.cfg"
 PRINT_STATES = ("printing", "paused", "extracting")
-# QIDI's print start and tool change, and the parameter naming the tool.
-TOOL_COMMANDS = (("BOX_PRINT_START", "EXTRUDER"), ("T_MANAGER", "T"))
 # Filament types that take up moisture from the air, by the part of QIDI's
 # type before its first dash or space: PETG-CF counts as PETG, PA12-CF as
 # PA12, TPU-AERO 64D as TPU, PC-ABS-FR as PC.
@@ -124,28 +115,8 @@ class BoxHumidity:
         self.printer.register_event_handler("klippy:ready", self._ready)
 
     def _ready(self):
-        wrapped = []
-        for name, param in TOOL_COMMANDS:
-            original = self.gcode.register_command(name, None)
-            if original is None:
-                continue
-            self.gcode.register_command(
-                name, self._watch(name, param, original),
-                desc=self.gcode.gcode_help.get(name))
-            wrapped.append(name)
         self.reactor.register_timer(self._tick, self.reactor.NOW)
-        logging.info("vo_box_humidity: active; checks slots at %s",
-                     ", ".join(wrapped) or "nothing (no QIDI Box commands)")
-
-    def _watch(self, name, param, original):
-        def handler(gcmd):
-            try:
-                self._take(gcmd.get(param, None),
-                           new_print=name == "BOX_PRINT_START")
-            except Exception:
-                logging.exception("vo_box_humidity: check at %s failed", name)
-            return original(gcmd)
-        return handler
+        logging.info("vo_box_humidity: active")
 
     def _variables(self):
         return getattr(self.printer.lookup_object("save_variables", None),
@@ -192,28 +163,6 @@ class BoxHumidity:
         ends = self._status("vo_box_heat", eventtime).get("end_times")
         return isinstance(ends, list) and box <= len(ends) \
             and ends[box - 1] is not None
-
-    def _tool_slot(self, tool):
-        """The Box slot QIDI loads for a tool, or None for the external
-        spool or a slot on no connected Box."""
-        variables = self._variables()
-        mapped = _text(variables.get("value_t%d" % tool))
-        if not mapped:
-            # Without its multi-color controller, QIDI's print start sends an
-            # unmapped tool to the external spool (slot16).
-            if self.printer.lookup_object("multi_color_controller",
-                                          None) is None:
-                return None
-            mapped = "slot%d" % tool
-        match = re.match(r"^slot(\d+)$", mapped)
-        box_count = _number(variables.get("box_count")) or 0.
-        if match is None:
-            return None
-        slot = int(match.group(1))
-        if slot >= min(int(box_count) * SLOTS_PER_BOX,
-                       MAX_BOXES * SLOTS_PER_BOX):
-            return None
-        return slot
 
     def _filament_list(self):
         """QIDI's officiall_filas_list.cfg as {section: {key: value}}, read
@@ -281,7 +230,10 @@ class BoxHumidity:
         return {"type": entry["type"],
                 "name": entry.get("filament") or entry["type"]}
 
-    def _take(self, tool, new_print):
+    def slot_taken(self, slot, new_print):
+        """A print takes SLOT, at its start when NEW_PRINT or at a tool
+        change. The external spool and a slot on no connected Box aren't
+        checked."""
         eventtime = self.reactor.monotonic()
         if not self._printing(eventtime):
             return
@@ -292,11 +244,9 @@ class BoxHumidity:
             self._publish(eventtime)
         if not self.warning_enabled():
             return
-        try:
-            slot = self._tool_slot(int(_text(tool)))
-        except ValueError:
-            return
-        if slot is None or slot in self.checked:
+        box_count = min(_number(self._variables().get("box_count")) or 0.,
+                        MAX_BOXES)
+        if slot >= int(box_count) * SLOTS_PER_BOX or slot in self.checked:
             return
         self.checked.add(slot)
         alert = self._alert(slot, eventtime)

@@ -15,7 +15,9 @@ fn scripts(effects: &[Effect]) -> Vec<String> {
     effects
         .iter()
         .filter_map(|e| match e {
-            Effect::Send(c) if c.method == "printer.gcode.script" => c.params["script"].as_str().map(String::from),
+            Effect::Send(c) | Effect::Box(_, c) if c.method == "printer.gcode.script" => {
+                c.params["script"].as_str().map(String::from)
+            }
             _ => None,
         })
         .collect()
@@ -157,7 +159,7 @@ fn filament_page_saves_what_vo_ui_saves() {
     // Save waits while the Box is busy.
     act(&mut v, &mut s, BoxAction::Edit(1));
     act(&mut v, &mut s, BoxAction::Type("PETG".into()));
-    s.printer.merge(&serde_json::json!({"box_extras": {"box_button_state": 1}}));
+    s.printer.merge(&serde_json::json!({"vo_box_motion": {"busy": true}}));
     assert!(act(&mut v, &mut s, BoxAction::Save).is_empty());
 }
 
@@ -326,6 +328,99 @@ fn a_box_left_out_of_box_cfg_gets_a_tab_with_vo_uis_warning() {
     let (mut s, _) = load("box-left-out.json");
     s.printer.klippy = crate::data::printer::Klippy::Startup;
     assert!(model::derive(&s).left_out.is_empty());
+}
+
+#[test]
+fn a_box_without_valve_oils_firmware_keeps_its_slots_to_unload_and_eject() {
+    // `vo_box_motion` leaves out a Box in box.cfg that isn't on the Valve Oil Box firmware, and `vo_printer_warnings`
+    // names it, as VO UI shows it.
+    let warn = |ids: &[&str]| {
+        let list: Vec<_> =
+            ids.iter().map(|id| json!({"id": id, "level": "warning", "title": "", "message": ""})).collect();
+        json!({"vo_printer_warnings": {"warnings": list}})
+    };
+    let (mut s, mut v) = load("box.json");
+    s.commands.push("VO_BOX_RFID_WRITE".into());
+    set_vars(&mut s, &[("slot_sync", json!("slot-1")), ("last_load_slot", json!("slot16"))]);
+    s.printer.merge(&json!({"box_extras": {"b_endstop_state": 1},
+        "filament_switch_sensor filament_switch_sensor": {"filament_detected": false}}));
+    act(&mut v, &mut s, BoxAction::Unit(2));
+    let offered = targets(&s, &v);
+    assert!(offered.contains(&BoxAction::Load(4).into()) && offered.contains(&BoxAction::ReadTag(4).into()));
+
+    s.printer.merge(&warn(&["box_firmware_not_valve_oil_box2"]));
+    let b = model::derive(&s);
+    assert_eq!(b.needs_firmware, vec![model::NeedsFirmware { number: 2, support: false }]);
+    assert!(b.left_out.is_empty());
+    assert_eq!((unit(&b, &v.qbox), selected(&b, &v.qbox)), (2, Some(4)), "its slots stay");
+    let offered = targets(&s, &v);
+    assert!(offered.contains(&BoxAction::Eject(4).into()) && offered.contains(&BoxAction::Select(5).into()));
+    assert!(!offered.contains(&BoxAction::Load(4).into()) && !offered.contains(&BoxAction::ReadTag(4).into()));
+    assert!(
+        act(&mut v, &mut s, BoxAction::Load(4)).is_empty() && act(&mut v, &mut s, BoxAction::ReadTag(4)).is_empty()
+    );
+    assert_eq!(scripts(&act(&mut v, &mut s, BoxAction::Eject(4))), vec!["EJECT_FILAMENT_CONTROL SLOT=4 COLD=1"]);
+    let shown = texts(&s, &v).join(" ");
+    let text =
+        "Box 2 is left out until it has the Valve Oil Box firmware. Run ./box-firmware.sh install --box 2 over SSH.";
+    assert!(shown.contains(text), "{shown}");
+    // An empty slot's tag can't be written either.
+    act(&mut v, &mut s, BoxAction::Select(5));
+    assert!(!targets(&s, &v).contains(&BoxAction::OpenTagWrite(5).into()));
+    // Box 1 isn't changed.
+    let b = model::derive(&s);
+    let a = model::slot_actions(&b, b.slot(0).unwrap());
+    assert!(a.load && a.rfid && a.write_tag && !a.left_out);
+
+    // Every language shows all of its own text, in both forms, beside the slot's Spoolman button too.
+    let (mut s, mut v) = load("spoolman-box.json");
+    v.qbox.selected = Some(1);
+    assert!(targets(&s, &v).contains(&BoxAction::OpenSpool(1).into()));
+    let ends = [
+        ("en", "over SSH.", "issue to open."),
+        ("fr", "en SSH.", "ticket à ouvrir."),
+        ("hu", "--box 1", "hibajegyet."),
+        ("ru", "--box 1", "в Valve Oil UI."),
+        ("zh", "--box 1。", "支持问题。"),
+        ("ja", "実行してください。", "作成してください。"),
+    ];
+    for (language, run, support) in ends {
+        s.system.prefs.language = crate::data::i18n::Language::from_value(&json!(language));
+        s.printer.merge(&warn(&["box_firmware_not_valve_oil_box1"]));
+        let shown = texts(&s, &v).join(" ");
+        assert!(shown.contains("--box 1") && shown.contains(run), "{language}: {shown}");
+        assert_eq!(shown.contains("left out"), language == "en", "{language}: {shown}");
+        s.printer.merge(&warn(&["box_firmware_not_valve_oil_box1", "box_firmware_unsupported_box1"]));
+        let shown = texts(&s, &v).join(" ");
+        assert!(shown.contains(support) && !shown.contains("box-firmware.sh"), "{language}: {shown}");
+    }
+
+    // Its filament at the toolhead still unloads.
+    let (mut s, v) = load("box.json");
+    s.printer.merge(&warn(&["box_firmware_not_valve_oil_box1"]));
+    let offered = targets(&s, &v);
+    assert!(offered.contains(&BoxAction::Unload(1).into()) && offered.contains(&BoxAction::Eject(1).into()));
+}
+
+#[test]
+fn the_box_says_why_it_paused_the_print_with_no_step_to_retry() {
+    let (mut s, v) = load("box.json");
+    let mut task = s.printer.get("vo_box_motion", "task").clone();
+    let message =
+        "The rest of 1C's filament didn't clear the toolhead sensor after 4000 mm of purging. Pull it out of \
+                   the toolhead, then resume.";
+    task["pause_error"] = json!({"code": "QDE_004_017", "message": message});
+    s.printer.merge(&json!({"print_stats": {"state": "paused"}, "vo_box_motion": {"task": task}}));
+    let why = format!("The QIDI Box stopped {message} (QDE_004_017)");
+    let offered = targets(&s, &v);
+    let shown = texts(&s, &v).join(" ");
+    assert!(shown.contains(&why), "all of it: {shown}");
+    assert!(!offered.contains(&BoxAction::Retry.into()) && !offered.contains(&BoxAction::StopFlow.into()));
+    assert!(offered.contains(&BoxAction::Eject(1).into()), "the slot keeps its own buttons");
+    // The paused print's card says the same, with Resume.
+    let home = View { tab: Tab::Home, ..View::default() };
+    let shown = texts(&s, &home).join(" ");
+    assert!(shown.contains(&why) && targets(&s, &home).contains(&Action::Resume), "{shown}");
 }
 
 #[test]
@@ -1550,4 +1645,41 @@ fn a_slot_read_from_a_tag_gets_the_gold_chip_in_its_tiles_corner_and_beside_its_
     // 1B, set from QIDI's tag read without a format Valve Oil names, keeps the tag mark beside its material.
     let marks = frame.items.iter().filter(|i| matches!(i.step, Draw::Icon { icon: crate::gfx::icons::Icon::Nfc, .. }));
     assert_eq!(marks.count(), 1);
+}
+
+#[test]
+fn a_command_waiting_for_the_printer_holds_the_other_box_buttons_back() {
+    let (mut s, mut v) = load("box-load-sent.json");
+    assert!(texts(&s, &v).contains(&"Waiting for the printer".into()));
+    let actions =
+        [BoxAction::Load(2), BoxAction::Eject(2), BoxAction::Unload(1), BoxAction::Cut, BoxAction::ReadTag(2)];
+    let offered = targets(&s, &v);
+    for a in actions.clone() {
+        assert!(!offered.contains(&a.clone().into()), "{a:?}");
+        assert!(act(&mut v, &mut s, a.clone()).is_empty(), "{a:?}");
+    }
+    // The buttons keep their places, so the one tapped shows its spinner where it was.
+    let sent = model::derive(&s);
+    let shown = model::shown_buttons(&sent, sent.slot(2).unwrap());
+    s.box_sent = None;
+    let free = model::derive(&s);
+    assert_eq!(shown, model::shown_buttons(&free, free.slot(2).unwrap()));
+    assert!(!texts(&s, &v).contains(&"Waiting for the printer".into()));
+    let effects = act(&mut v, &mut s, BoxAction::Load(2));
+    assert!(matches!(&effects[..], [Effect::Box(BoxAction::Load(2), _)]));
+}
+
+#[test]
+fn stop_goes_while_a_retry_waits() {
+    let (mut s, mut v) = load("box-failed.json");
+    let sent = |action| Some(crate::data::state::BoxSent { action, id: 1 });
+    s.box_sent = sent(BoxAction::Retry);
+    assert!(texts(&s, &v).contains(&"Waiting for the printer".into()));
+    let offered = targets(&s, &v);
+    assert!(!offered.contains(&BoxAction::Retry.into()) && offered.contains(&BoxAction::StopFlow.into()));
+    assert!(act(&mut v, &mut s, BoxAction::Retry).is_empty());
+    assert_eq!(scripts(&act(&mut v, &mut s, BoxAction::StopFlow)), vec!["FLOW_STOP"]);
+    s.box_sent = sent(BoxAction::StopFlow);
+    assert!(!targets(&s, &v).contains(&BoxAction::StopFlow.into()));
+    assert!(act(&mut v, &mut s, BoxAction::StopFlow).is_empty());
 }

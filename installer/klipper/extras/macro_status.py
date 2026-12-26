@@ -9,9 +9,9 @@
 # motor moves allow only 50 ms for Klipper to keep their endstops in sync.
 #
 # This module gives macros the same answers from a status of a few bytes:
-#   box_available  a USB Box is configured, or QIDI's tool change is present
+#   box_available  a USB Box is configured, or T_MANAGER is registered
 #                  with an RS-485 or multi_color_controller Box counted
-#   vendor_flow    QIDI's tool change, T_MANAGER, is registered
+#   vendor_flow    the Box tool change, T_MANAGER, is registered
 #   loaded_slot    the slot multi_color_controller reports as loaded, or ""
 #                  without it
 #   hub_clear      a USB Box's hub sensor reads no filament; False with

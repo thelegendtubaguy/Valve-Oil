@@ -164,6 +164,9 @@ def stock_printer_data(manifest, firmware: str, *, homing: bytes | None = None) 
         shutil.rmtree(printer_root / "config/klipper-macros-qd")
         shutil.copytree(REPO_ROOT / "installer" / printer.stock_snapshot(firmware) / "config", printer_root / "config",
                         dirs_exist_ok=True)
+    if firmware.startswith(("q2-", "q2c-")):
+        # QIDI's Q2 Box code refuses the base's placeholder box.cfg, so a Q2 has the one its app writes for a Box.
+        shutil.copyfile(FIXTURES_ROOT / "qidi_box/q2-box.cfg", printer_root / "config/box.cfg")
     (printer_root / "firmware_manifest.json").write_text(
         json.dumps({"SOC": {"file": f"{printer.soc_file_prefix}{printer.soc_version(firmware)}_Release_NA",
                             "version": printer.soc_version(firmware)}}),

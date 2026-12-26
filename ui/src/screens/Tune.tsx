@@ -22,6 +22,7 @@ const ProbeAccuracyCard = lazy(() => import('../components/tune/ProbeCards').the
 const LoadCellCard = lazy(() => import('../components/tune/ProbeCards').then((m) => ({ default: m.LoadCellCard })))
 const EndstopsCard = lazy(() => import('../components/tune/ProbeCards').then((m) => ({ default: m.EndstopsCard })))
 const MotionPanel = lazy(() => import('../components/tune/motion/MotionPanel').then((m) => ({ default: m.MotionPanel })))
+const SkewCard = lazy(() => import('../components/tune/SkewCard').then((m) => ({ default: m.SkewCard })))
 const FullCalibration = lazy(() => import('../components/tune/FullCalibration').then((m) => ({ default: m.FullCalibration })))
 
 // Klipper's BED_SCREWS_ADJUST helper isn't in the app's default subscription.
@@ -35,13 +36,13 @@ function layout(regions: Region[], columns: number): GridDefinition {
 
 export function TuneScreen() {
   const sub = useSubPath()[0]
-  const has = { full: usePrinter(supportsCalibration), bed: useHasBed(), motion: usePrinter((s) => !!s.settings.resonance_tester) }
+  const has = { full: usePrinter(supportsCalibration), bed: useHasBed(), motion: usePrinter((s) => !!s.settings.resonance_tester), skew: usePrinter((s) => 'vo_skew' in s.status) }
   const tab = tuneTab(sub, has)
   const phaseSupported = useObject('vo_phase_correction').supported !== false
   const phase = useHasCommand('VO_PHASE_CORRECTION_CALIBRATE') && phaseSupported
   // Chopper tuning only where X and Y have TMC drivers with chopper registers: not on the Max 4 or the Smart 5.
   const chopper = chopperShown(useHasCommand('VO_CHOPPER_TUNING_CALIBRATE'), useObject('vo_chopper_tuning'))
-  const labels: Record<TuneTab, string> = { full: t('tune.screen.tab_full'), bed: t('common.bed'), probe: t('tune.screen.tab_probe'), motion: t('tune.screen.tab_motion') }
+  const labels: Record<TuneTab, string> = { full: t('tune.screen.tab_full'), bed: t('common.bed'), probe: t('tune.screen.tab_probe'), motion: t('tune.screen.tab_motion'), skew: t('tune.screen.tab_skew') }
   const hasMesh = usePrinter((s) => 'bed_mesh' in s.status)
   const hasSoak = usePrinter((s) => 'vo_bed_soak' in s.status)
   const leveling = useLeveling().any
@@ -55,7 +56,8 @@ export function TuneScreen() {
   useEffect(() => () => meshPreview.set(null), [])
 
   const regions: Region[] = [
-    { id: 'homing', node: <HomingStatus />, span: 2 },
+    // Nothing on Skew moves the printer.
+    ...(tab === 'skew' ? [] : [{ id: 'homing', node: <HomingStatus />, span: 2 }]),
     ...(savePending ? [{ id: 'save', node: <SaveConfigNotice />, span: 2 }] : []),
     ...(tab === 'full' ? [
       ...(camera ? [{ id: 'camera', node: <TuneCamera card tall />, x: 1 }] : []),
@@ -71,7 +73,8 @@ export function TuneScreen() {
       ...(accuracy ? [{ id: 'accuracy', node: pending(<ProbeAccuracyCard />), x: 0 }] : []),
       ...(loadCell ? [{ id: 'load-cell', node: pending(<LoadCellCard />), x: 0 }] : []),
       { id: 'endstops', node: pending(<EndstopsCard />), x: 0 },
-    ] : [{ id: 'motion', node: pending(<MotionPanel phase={phase} chopper={chopper} />), span: 2 }]),
+    ] : tab === 'motion' ? [{ id: 'motion', node: pending(<MotionPanel phase={phase} chopper={chopper} />), span: 2 }]
+      : [{ id: 'skew', node: pending(<SkewCard />), span: 2 }]),
   ]
   const definition = regionPage({
     route: 'tune',

@@ -90,7 +90,7 @@ describe("Home's Resume while the external spool's load waits for filament", () 
         print_stats: { state: 'paused', filename: 'part.gcode' },
         gcode_move: { speed_factor: 1, extrude_factor: 1, homing_origin: [0, 0, 0, 0] },
         'filament_switch_sensor filament_switch_sensor': { filament_detected: filament, enabled: true },
-        multi_color_controller: { task: { flow_id: 6, current_queue: step ? [step, 'EXT_WIPE'] : [], current_step: step, is_paused: !!step } },
+        vo_box_motion: { task: { flow_id: 6, current_queue: step ? [step, 'EXT_WIPE'] : [], current_step: step, is_paused: !!step } },
         vo_load_alert: { waiting: !!step, pause: reason ? { reason, step: '' } : null },
       },
     }))

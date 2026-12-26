@@ -39,7 +39,7 @@ Each line starts with the Unix time, the local time, and `[gN]`, the reactor gre
 | Line | Meaning |
 |---|---|
 | `dump objects {...}` | Every printer object, its class and module, and whether QIDI compiled it, with QIDI objects' attributes |
-| `dump commands {...}` | Every G-code command with the function that handles it. A handler in a QIDI module is a vendor command, which needs a stand-in in `installer/tests/gcode_flow/qidi.py` |
+| `dump commands {...}` | Every G-code command with the function that handles it. A handler in a QIDI module is a vendor command. Valve Oil runs it itself (`QIDI_COMMANDS` in `installer/klipper/extras/box_motion.py`), or it needs a stand-in in `installer/tests/gcode_flow/qidi.py` |
 | `dump endpoints`, `dump event_handlers`, `dump timers` | What QIDI's modules registered |
 | `> UNLOAD_FILAMENT ...` / `< UNLOAD_FILAMENT after 12.3s` | A G-code command and its duration. A print file's own G0 to G3 moves are only counted (`file_moves` on `pos` lines) |
 | `> box_extras.method(args)` / `< ... -> result` | A call into a QIDI object, or one it holds (`box_extras.devices[0]`) |

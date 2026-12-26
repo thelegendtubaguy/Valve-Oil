@@ -251,7 +251,7 @@ Valve Oil's Klipper modules SHALL write one `vo_` line to `klippy.log` when a wa
 - **THEN** QIDI's handler receives it as before, and the watcher neither receives it nor logs a fault from it
 
 ### Requirement: Closed-loop driver that doesn't answer
-On a printer with QIDI's closed-loop X/Y motor drivers, Valve Oil's Klipper configuration SHALL say in `klippy.log` and the console, and as a printer warning until the driver answers, when a driver has reported no firmware version or reported itself not ready for 30 seconds. The Diagnostics check SHALL find the `klippy.log` line.
+On a printer with QIDI's closed-loop X/Y motor drivers, Valve Oil's Klipper configuration SHALL say in `klippy.log` and the console, and as a printer warning until the driver answers, when a driver has reported no firmware version, or has been not ready or not connected, for 30 seconds. The Diagnostics check SHALL find the `klippy.log` line.
 
 #### Scenario: Drivers answer after Klipper starts
 - **WHEN** Klipper becomes ready and both drivers report their firmware version within a few seconds
@@ -263,8 +263,8 @@ On a printer with QIDI's closed-loop X/Y motor drivers, Valve Oil's Klipper conf
 - **AND** once it answers, `klippy.log` and the console say so and the warning is gone
 
 #### Scenario: A driver stops answering later
-- **WHEN** a driver that answered reports itself not ready for 30 seconds
-- **THEN** it is said the same way, counted from when it stopped answering
+- **WHEN** a driver that answered shows as not ready or not connected for 30 seconds
+- **THEN** it is said the same way, counted from when it first showed so
 
 #### Scenario: A driver's firmware is being updated
 - **WHEN** a driver reports no firmware version while its firmware update runs

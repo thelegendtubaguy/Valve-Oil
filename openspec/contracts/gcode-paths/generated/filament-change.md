@@ -32,6 +32,7 @@ T[next_extruder]
 M106 S0
 `
 - `M109.0 S`
+- `TOOL_CHANGE_END`
 
 Forbidden patterns:
 
@@ -65,6 +66,7 @@ T[next_extruder]
 M106 S0
 `
 - `M109.0 S`
+- `TOOL_CHANGE_END`
 
 Forbidden patterns:
 
@@ -98,6 +100,7 @@ T[next_extruder]
 M106 S0
 `
 - `M109.0 S`
+- `TOOL_CHANGE_END`
 
 Forbidden patterns:
 
@@ -131,6 +134,7 @@ T[next_extruder]
 M106 S0
 `
 - `M109.0 S`
+- `TOOL_CHANGE_END`
 
 Forbidden patterns:
 
@@ -164,6 +168,7 @@ T[next_extruder]
 M106 S0
 `
 - `M109.0 S`
+- `TOOL_CHANGE_END`
 
 Forbidden patterns:
 
@@ -197,6 +202,7 @@ T[next_extruder]
 M106 S0
 `
 - `M109.0 S`
+- `TOOL_CHANGE_END`
 
 Forbidden patterns:
 
@@ -230,6 +236,7 @@ T[next_extruder]
 M106 S0
 `
 - `M109.0 S`
+- `TOOL_CHANGE_END`
 
 Forbidden patterns:
 
@@ -263,6 +270,7 @@ T[next_extruder]
 M106 S0
 `
 - `M109.0 S`
+- `TOOL_CHANGE_END`
 
 Forbidden patterns:
 
@@ -273,7 +281,7 @@ Forbidden patterns:
 
 ### cut_or_hand_off_to_vendor_flow
 
-Condition: `a slicer filament change or a manual cut; QIDI's flow controller cuts for itself during a print`
+Condition: `a slicer filament change or a manual cut; Valve Oil's tool change, T_MANAGER, cuts for itself during a print`
 
 Source: `installer/klipper/macros/filament.cfg:119-134`
 
@@ -298,7 +306,7 @@ Forbidden patterns:
 
 ### chute_move_skipped_once_after_vendor_cut
 
-Condition: `every move to the chute; skipped once within 2 s of a cut handed to QIDI's flow controller`
+Condition: `every move to the chute; skipped once within 2 s of a cut handed to Valve Oil's tool change`
 
 Source: `installer/klipper/macros/motion.cfg:14-26`
 
@@ -320,7 +328,7 @@ Forbidden patterns:
 
 ### chute_move_when_vendor_flow_stayed
 
-Condition: `right after a slicer filament change's T[n]; QIDI's flow returned without moving the toolhead from where the cut was handed to it (Box off, no Box, or the same slot kept)`
+Condition: `right after a slicer filament change's T[n]; Valve Oil's tool change returned without moving the toolhead from where the cut was handed to it (Box off, no Box, or the same slot kept)`
 
 Source: `installer/klipper/macros/heaters.cfg:95-112`
 
@@ -347,7 +355,7 @@ Forbidden patterns:
 
 ### cut_motion_restores_state
 
-Condition: `Valve Oil's own cut; it runs the same cut as QIDI's Box flows and restores acceleration and G-code state`
+Condition: `the cut a macro runs itself; it runs the same cut as Valve Oil's Box flows and restores acceleration and G-code state`
 
 Source: `installer/klipper/macros/cold_cut.cfg:42-47`
 
@@ -371,7 +379,7 @@ Forbidden patterns:
 
 ### cut_homes_x_y_first
 
-Condition: `every cut on every printer, by hand, in a filament change, or in QIDI's Box flows`
+Condition: `every cut on every printer, by hand, in a filament change, or in Valve Oil's Box flows`
 
 Source: `installer/klipper/macros/cold_cut.cfg:15-21`
 
@@ -469,7 +477,7 @@ Forbidden patterns:
 
 ### stock_named_chute_move_homes_x_y_first
 
-Condition: `QIDI's flows and macros on every printer; X and Y are homed first if they aren't`
+Condition: `Valve Oil's Box flows and QIDI's macros on every printer; X and Y are homed first if they aren't`
 
 Source: `installer/klipper/macros/motion.cfg:37-47`
 
@@ -529,7 +537,7 @@ Forbidden patterns:
 
 ### unload_through_box_or_vendor_flow
 
-Condition: `the Box is in use; QIDI's flow controller cuts and unloads for itself`
+Condition: `the Box is in use; Valve Oil's unload flow, which UNLOAD_FILAMENT runs, cuts and unloads for itself`
 
 Source: `installer/klipper/macros/filament.cfg:145-181`
 

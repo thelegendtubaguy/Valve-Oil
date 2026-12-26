@@ -11,6 +11,7 @@ Path: `orcaslicer_gcode/max4/end.gcode`
 
 Ordered invariants:
 
+- `SET_PRINT_MAIN_STATUS MAIN_STATUS=print_end`
 - `G0 Z{min(max_print_height, max_layer_z + 3)} F600`
 - `OPTIMIZED_MOVE_TO_TRASH`
 - `OPTIMIZED_END_PRINT_FILAMENT_PREP T=[current_extruder]`
@@ -35,6 +36,7 @@ Path: `qidistudio_gcode/max4/end.gcode`
 
 Ordered invariants:
 
+- `SET_PRINT_MAIN_STATUS MAIN_STATUS=print_end`
 - `G0 Z{min(max_print_height, max_layer_z + 3)} F600`
 - `OPTIMIZED_MOVE_TO_TRASH`
 - `OPTIMIZED_END_PRINT_FILAMENT_PREP T=[current_extruder]`
@@ -58,6 +60,7 @@ Path: `orcaslicer_gcode/plus5/end.gcode`
 
 Ordered invariants:
 
+- `SET_PRINT_MAIN_STATUS MAIN_STATUS=print_end`
 - `G0 Z{min(max_print_height, max_layer_z + 3)} F600`
 - `OPTIMIZED_MOVE_TO_TRASH`
 - `OPTIMIZED_END_PRINT_FILAMENT_PREP T=[current_extruder]`
@@ -79,6 +82,7 @@ Path: `qidistudio_gcode/plus5/end.gcode`
 
 Ordered invariants:
 
+- `SET_PRINT_MAIN_STATUS MAIN_STATUS=print_end`
 - `G0 Z{min(max_print_height, max_layer_z + 3)} F600`
 - `OPTIMIZED_MOVE_TO_TRASH`
 - `OPTIMIZED_END_PRINT_FILAMENT_PREP T=[current_extruder]`
@@ -99,6 +103,7 @@ Path: `orcaslicer_gcode/smart5/end.gcode`
 
 Ordered invariants:
 
+- `SET_PRINT_MAIN_STATUS MAIN_STATUS=print_end`
 - `G0 Z{min(max_print_height, max_layer_z + 3)} F600`
 - `OPTIMIZED_MOVE_TO_TRASH`
 - `OPTIMIZED_END_PRINT_FILAMENT_PREP T=[current_extruder]`
@@ -120,6 +125,7 @@ Path: `qidistudio_gcode/smart5/end.gcode`
 
 Ordered invariants:
 
+- `SET_PRINT_MAIN_STATUS MAIN_STATUS=print_end`
 - `G0 Z{min(max_print_height, max_layer_z + 3)} F600`
 - `OPTIMIZED_MOVE_TO_TRASH`
 - `OPTIMIZED_END_PRINT_FILAMENT_PREP T=[current_extruder]`
@@ -140,6 +146,7 @@ Path: `orcaslicer_gcode/q2/end.gcode`
 
 Ordered invariants:
 
+- `SET_PRINT_MAIN_STATUS MAIN_STATUS=print_end`
 - `G0 Z{min(max_print_height, max_layer_z + 3)} F600`
 - `OPTIMIZED_MOVE_TO_TRASH`
 - `OPTIMIZED_END_PRINT_FILAMENT_PREP T=[current_extruder]`
@@ -161,6 +168,7 @@ Path: `qidistudio_gcode/q2/end.gcode`
 
 Ordered invariants:
 
+- `SET_PRINT_MAIN_STATUS MAIN_STATUS=print_end`
 - `G0 Z{min(max_print_height, max_layer_z + 3)} F600`
 - `OPTIMIZED_MOVE_TO_TRASH`
 - `OPTIMIZED_END_PRINT_FILAMENT_PREP T=[current_extruder]`
@@ -181,7 +189,7 @@ Forbidden patterns:
 
 Condition: `keep filament loaded between prints is on, the Box is in use, and filament is at the toolhead`
 
-Source: `installer/klipper/macros/filament.cfg:723-730`
+Source: `installer/klipper/macros/filament.cfg:708-715`
 
 Direct visible macro calls in branch slice:
 
@@ -207,7 +215,7 @@ Forbidden patterns:
 
 Condition: `filament is not kept loaded for the next print`
 
-Source: `installer/klipper/macros/filament.cfg:731-746`
+Source: `installer/klipper/macros/filament.cfg:716-731`
 
 Direct visible macro calls in branch slice:
 
@@ -239,7 +247,7 @@ Forbidden patterns:
 
 Condition: `every print end; tool mappings reset only after a print that ended normally`
 
-Source: `installer/klipper/macros/filament.cfg:802-840`
+Source: `installer/klipper/macros/filament.cfg:787-825`
 
 Direct visible macro calls in branch slice:
 
@@ -277,7 +285,7 @@ Forbidden patterns:
 
 Condition: `after the cooldown starts; each wipe waits for the nozzle to cool to its stage`
 
-Source: `installer/klipper/macros/filament.cfg:853-869`
+Source: `installer/klipper/macros/filament.cfg:838-854`
 
 Direct visible macro calls in branch slice:
 
@@ -310,7 +318,7 @@ Forbidden patterns:
 
 Condition: `older slicer packs' single end-cleanup command`
 
-Source: `installer/klipper/macros/filament.cfg:873-876`
+Source: `installer/klipper/macros/filament.cfg:858-861`
 
 Direct visible macro calls in branch slice:
 
@@ -371,6 +379,7 @@ Direct visible macro calls in branch slice:
 Ordered invariants:
 
 - `_KM_CHECK_IS_PRINTING`
+- `SET_PRINT_MAIN_STATUS MAIN_STATUS=cancelling`
 - `_VO_CANCEL_COOLDOWN`
 - `_VO_CANCEL_PARK`
 - `PRINT_END`

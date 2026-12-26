@@ -22,8 +22,6 @@ from installer.tests.printer_geometry import REAR_LIMITS, TRAVEL
 from installer.tests.safety.ordering import observe
 
 CONTRACT = REPO_ROOT / "openspec/contracts/safety"
-# The actors behind each exception the contract names in words.
-EXCEPTION_ACTORS = {"box flow safety stops": ("vo_box_flow_recovery",)}
 # The S2.9 exception, in the contract's words: the operator's commands that home or probe Z after the last print has
 # ended. A flow's or a background actor's are still judged.
 AFTER_PRINT_END = "operator commands after a print has ended"
@@ -56,8 +54,7 @@ def exceptions() -> dict:
     """{property: {actor, ...}} from the contract."""
     found: dict = {}
     for entry in contract()["exceptions"]:
-        actors = EXCEPTION_ACTORS.get(entry["actor"], (entry["actor"],))
-        found.setdefault(entry["property"], set()).update(actors)
+        found.setdefault(entry["property"], set()).add(entry["actor"])
     return found
 
 
@@ -132,6 +129,9 @@ def S2_1(checker, acts, final):
                 and (act.kind == "move" or act.detail.get("in_use")):
             found.append(Violation("S2.1", "%s moved %s without the G-code lock while %s held it"
                                    % (_who(act), what, act.lock_owner), act))
+        elif act.kind == "box_move" and act.detail.get("fed"):
+            # The Box steps the motor by itself during a feed, and puts its step clock back after.
+            found.append(Violation("S2.1", "%s moved %s while its Box was feeding it" % (_who(act), what), act))
         elif act.kind == "box_move" and act.detail.get("in_probe"):
             found.append(Violation("S2.1", "%s moved %s while the toolhead's probing moves ran"
                                    % (_who(act), what), act))
@@ -179,14 +179,20 @@ def _in_print(act) -> bool:
 
 
 def S2_3(checker, acts, final):
-    """Filament leaves only in the print or at the chute."""
+    """Filament leaves only in the print or at the chute. An extruder turning with no filament in the toolhead moves
+    none."""
     found = []
     for act in acts:
-        if act.kind != "move":
+        if act.kind == "move":
+            extrude = act.detail["move"].extrude
+        elif act.kind == "extruder_move":
+            extrude = act.detail["extrude"]
+        else:
             continue
-        move = act.detail["move"]
-        out = max(0., move.extrude - checker.debt)
-        checker.debt = max(0., checker.debt - move.extrude)
+        if act.detail.get("toolhead_empty"):
+            continue
+        out = max(0., extrude - checker.debt)
+        checker.debt = max(0., checker.debt - extrude)
         if out <= .01 or _in_print(act):
             continue
         end = act.detail["end_physical"]
@@ -204,9 +210,7 @@ def _owned_heat(printer) -> dict:
     if stats in ("printing", "paused"):
         for name in printer.lookup_object("heaters").heaters:
             owners[name] = "the print"
-    controller = printer.vendor.controller
-    task = getattr(getattr(controller, "task_queue_manager", None), "current_task", None)
-    if task is not None:
+    if observe.box_flow(printer) is not None:
         owners.setdefault("extruder", "a Box flow")
     box_heat = printer.lookup_object("vo_box_heat", None)
     if box_heat is not None:

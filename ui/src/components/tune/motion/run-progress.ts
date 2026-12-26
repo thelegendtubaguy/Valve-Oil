@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ShakeTuneStatus } from '../shaketune'
 import type { LiveData } from './live-data'
-import { parseMeasurement, sweepFraction, sweeps, SweepPace, type Measurement } from './motion-tools'
+import { beltPlace, parseMeasurement, sweepFraction, sweeps, SweepPace, type Measurement } from './motion-tools'
 import { t } from '../../../i18n'
 
 /** What Run started, for the progress of its sweep: the range, and the axes in order. */
@@ -12,7 +12,7 @@ export type RunProgress = {
   /** 0 to 1, or null when it can't be told (analyzing, or before the first frame). */
   fraction: number | null
   analyzing: boolean
-  /** The measurement in words, such as "Shaking X", "Belt A", "45° · 12.5 mm/s", "Moving Z". */
+  /** The measurement in words, such as "Shaking X", "Belt A (top)", "45° · 12.5 mm/s", "Moving Z". */
   what: string
   /** The excitation frequency, for sweeps. */
   freq: number | null
@@ -27,7 +27,7 @@ export function measurementText(m: Measurement): string {
     case 'axis':
       return t('motion.run.shaking', { axis: m.axis })
     case 'belt':
-      return t('motion.run.belt', { belt: m.belt })
+      return t('motion.run.belt', { belt: beltPlace(m.belt) })
     case 'speed':
       return t('motion.run.speed', { angle: Number(m.angle.toFixed(1)), speed: Number(m.speed.toFixed(1)) })
     case 'move':

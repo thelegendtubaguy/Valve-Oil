@@ -71,6 +71,10 @@
     "seconds_left": "{{seconds}} s left",
     "step_of": "{{step}} of {{steps}}"
   },
+  "belt": {
+    "a": "A (top)",
+    "b": "B (bottom)"
+  },
   "tool_options": {
     "axes_both": "X and Y",
     "both": "Both",

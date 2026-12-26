@@ -46,6 +46,17 @@ def is_background(actor: str) -> bool:
     return actor not in (FLOW, PRINT) and not actor.startswith((OPERATOR, SENSOR))
 
 
+def box_flow(printer):
+    """vo_box_motion's running or paused Box flow, or None."""
+    return getattr(getattr(printer.objects.get("vo_box_motion"), "engine", None), "flow", None)
+
+
+def fed_slots(printer) -> set:
+    """The slots whose motor a Box's own feed is stepping now, or whose step clock it hasn't put back yet."""
+    return {mcu.feed.slot for mcu in printer.vendor.hardware.mcus
+            if mcu.feed is not None and mcu.feed.state in (2, 3, 5)}
+
+
 def callback_actor(callback) -> str:
     """The actor a timer or event handler callback belongs to."""
     tagged = getattr(callback, "ordering_actor", None)
@@ -309,8 +320,8 @@ class Observer:
         """Whether a flow or the print uses the slot's motor: it's the loaded slot or the one at the hub, or a Box
         task is running, which drives the slot it works on and the hub."""
         vendor = self.printer.vendor
-        task = getattr(getattr(vendor.controller, "task_queue_manager", None), "current_task", None)
-        return task is not None or slot in (vendor.variables().get("last_load_slot"), vendor.hub_slot)
+        return box_flow(self.printer) is not None \
+            or slot in (vendor.variables().get("last_load_slot"), vendor.hub_slot)
 
     def _wrap_box_motors(self):
         vendor = self.printer.vendor
@@ -321,7 +332,7 @@ class Observer:
             def traced_do_move(distance, speed, accel, *args, _slot=slot, _do_move=do_move):
                 observer.record("box_move", slot=_slot, distance=distance, who="qidi",
                                 in_probe=observer.reactor.monotonic() < observer.probe_until,
-                                in_use=observer.slot_in_use(_slot))
+                                in_use=observer.slot_in_use(_slot), fed=_slot in fed_slots(observer.printer))
                 return _do_move(distance, speed, accel, *args)
             stepper.do_move = traced_do_move
         generation = self.printer.step_generation
@@ -332,7 +343,7 @@ class Observer:
             slot = slots.get(id(trapq), getattr(trapq, "name", "?"))
             observer.record("box_move", slot=slot, distance=None, who="vo", start=start,
                             end=start + accel_t + cruise_t + decel_t, in_probe=start < observer.probe_until,
-                            in_use=observer.slot_in_use(slot))
+                            in_use=observer.slot_in_use(slot), fed=slot in fed_slots(observer.printer))
             return trapq_append(trapq, start, accel_t, cruise_t, decel_t, *args)
         generation.trapq_append = traced_trapq_append
         for slot, stepper in vendor.steppers.items():
@@ -344,6 +355,28 @@ class Observer:
                     slots[id(trapq)] = _slot
                 return _set(trapq)
             motor.set_trapq = traced_set_trapq
+        extruder = vendor.hardware.extruder
+        if extruder is None:
+            return
+        extruder_trapq, extruder_set = extruder.get_trapq(), extruder.set_trapq
+        pulled = extruder.travel(hardware.NEVER)
+        empty = False
+
+        def traced_extruder(trapq):
+            """What the extruder's own motor moved on a Valve Oil queue, as an unload's pull, once Klipper has it
+            back."""
+            nonlocal pulled, empty
+            old = extruder_set(trapq)
+            now_empty = vendor.hardware.toolhead_empty(observer.reactor.monotonic())
+            if trapq is not extruder_trapq:
+                empty = now_empty
+            else:
+                moved, pulled = extruder.travel(hardware.NEVER) - pulled, extruder.travel(hardware.NEVER)
+                if abs(moved) > 1e-6:
+                    observer.record("extruder_move", extrude=moved, toolhead_empty=empty and now_empty,
+                                    end_physical=observer.physical(observer.printer.toolhead.commanded_pos))
+            return old
+        extruder.set_trapq = traced_extruder
 
     def _wrap_homing(self):
         printer = self.printer
@@ -483,6 +516,8 @@ class Observer:
             line = sdcard.file_position
         detail = {"move": move, "line": line, "real_homed": "".join(sorted(self.real_homed & self.printer.toolhead.homed)),
                   "start_physical": self.physical(move.start), "end_physical": self.physical(move.end)}
+        if move.extrude:
+            detail["toolhead_empty"] = self.printer.vendor.hardware.toolhead_empty(move.print_time)
         if line is not None:
             detail["path"], detail["size"] = self.print_file(sdcard)
         exclude = self.printer.lookup_object("exclude_object", None)

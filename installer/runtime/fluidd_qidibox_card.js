@@ -146,8 +146,12 @@ const VoQidiBoxCard = (() => {
         if (extras && extras.b_endstop_state != null) return extras.b_endstop_state;
         return box ? box.b_endstop_state : null;
       },
+      // Valve Oil runs the Box's flows, so QIDI's own task and busy flag stay idle.
+      motion() {
+        return this.printer.vo_box_motion || {};
+      },
       task() {
-        const task = this.controller && this.controller.task;
+        const task = this.motion.task;
         return task && task.flow_id != null ? task : null;
       },
       klippyReady() {
@@ -159,8 +163,7 @@ const VoQidiBoxCard = (() => {
         return String((stats && stats.state) || "").toLowerCase() === "printing";
       },
       busy() {
-        const extras = this.printer.box_extras;
-        return !this.klippyReady || this.printing || !!(extras && extras.box_button_state) || !!this.task;
+        return !this.klippyReady || this.printing || !!this.motion.busy || !!this.motion.tool_change || !!this.task;
       },
       // Like VO_RESET_TOOL_MAPPINGS, mappings change only while idle, so a paused print keeps its recovery state.
       mappingLocked() {

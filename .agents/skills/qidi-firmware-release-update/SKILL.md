@@ -104,14 +104,22 @@ git log --oneline --grep 'firmware' -- installer/stock/qidi-$PRINTER-defaults | 
 2. **Firmware list and target.** Add the firmware key to `firmware`. If Valve Oil should update printers to it, point `target_firmware` at the new mirror release with the archive's size and SHA-256 and its board versions, and move the old target into `update_from` with its board versions.
 3. **Restore set.** Add a `restore_sets` entry with the manifest and each board image's size and SHA-256. If QIDI republished a version, key both sets by date (`<version>_<yyyymmdd>`).
 4. **Guarded patches.** For each `patches.*` and `install.source_patches` entry, add the new key to the variant whose `expected` value or hash still matches, or add a variant when QIDI changed the stock value. A firmware-only stock option gets a variant for the firmwares that ship it and nothing else. Edit `installer/supported_upgrade_sources.yaml` by hand when adding a guarded patch target or source-patch provenance.
-5. **QIDI's Klipper modules.** Add the firmware's module set to `system_optimizations.klipper_tree.qidi_modules`, from the mirror's `klipper/klippy/`.
+5. **QIDI's Klipper modules.** Add the firmware's module set to `system_optimizations.klipper_tree.qidi_modules`, from the mirror's `klipper/klippy/`. Leave out `extras/closed_loop.so`. Valve Oil's Klipper has its own `closed_loop.py` in its place, and the installer refuses a list that names a module the tree has in Python.
+
+   Nothing else notices when QIDI changes `closed_loop.so`, so compare it with the last firmware's, whichever printer the release is for.
+
+   ```bash
+   git -C $DEFAULTS diff --stat <previous-tag>..<new-tag> -- klipper/klippy/extras/closed_loop.so
+   ```
+
+   If it changed, find out what it sends, reads or publishes differently, and whether the release has new driver firmware that needs it. Bring what the Max 4 needs into `klipper/klippy/extras/closed_loop.py`.
 6. **Pinned QIDI builds.** Find what pins the previous firmware and update each one that changed.
 
    ```bash
    git grep -n '<previous version>' -- installer scripts firmware ':!installer/stock'
    ```
 
-   It usually turns up the Box module hashes in `installer/klipper/extras/` (`box_feed_motion.py`, `box_flow_recovery.py`, `box485_monitor.py`, `box_rfid.py`), `installer/runtime/boot_path.py`, `scripts/generate_box_firmware_manifest.py`, `scripts/generate_filament_catalog.py`, and the board firmware targets in `firmware/*.json`. A changed `.so` needs its patch or guard checked against the new build, not just a new hash.
+   It usually turns up the Box module hashes in `installer/klipper/extras/` (`box_flow_recovery.py`, `box485_monitor.py`, `box_rfid.py`), `installer/runtime/boot_path.py`, `scripts/generate_box_firmware_manifest.py`, `scripts/generate_filament_catalog.py`, and the board firmware targets in `firmware/*.json`. A changed `.so` needs its patch or guard checked against the new build, not just a new hash.
 7. **Max 4 only.** When the new firmware becomes the Max 4's target, update `config/` to its stock files and point `openspec/contracts/stock-config.json` `stock` at the new snapshot.
 
 ## Follow behavior changes
