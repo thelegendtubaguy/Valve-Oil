@@ -3,6 +3,8 @@ use std::path::PathBuf;
 use vo_screen::data::i18n::{self, Language};
 use vo_screen::fixture;
 use vo_screen::gfx::geom::Rect;
+use vo_screen::screens::print_flow::objects::{self, PartState};
+use vo_screen::screens::print_flow::PrintAction;
 use vo_screen::screens::{self, Action, Look};
 use vo_screen::ui::frame::{Frame, Renderer};
 use vo_screen::ui::step::{Item, Step};
@@ -476,5 +478,37 @@ fn the_z_tilt_card_fits_in_every_language() {
                 assert!(card.bottom() + 8.0 <= below, "{name} {language:?}: the card ends at {}", card.bottom());
             }
         }
+    }
+}
+
+/// Seven small parts whose file gives no outlines (issue #935): their names ran over the dots and the sidebar, and a
+/// tap on a dot could go to the one beside it.
+#[test]
+fn crowded_dots_have_no_names_and_take_their_own_taps() {
+    let renderer = Renderer::new();
+    let (state, view) = fixture::load(&path("objects-dots")).expect("fixture");
+    let look = Look::new(&state.identity);
+    let frame = screens::build(&state, &look, &view, &renderer.fonts, None);
+    let dots: Vec<(f32, f32)> = frame
+        .items
+        .iter()
+        .filter_map(|item| match item.step {
+            Step::Circle { cx, cy, r: 6.0, fill: Some(_), .. } => Some((cx, cy)),
+            _ => None,
+        })
+        .collect();
+    let parts = objects::parts(&state.printer);
+    assert_eq!(dots.len(), parts.len());
+    for ((x, y), (part, left_out)) in dots.iter().zip(&parts) {
+        for (dx, dy) in [(0.0, 0.0), (-6.0, 0.0), (6.0, 0.0), (0.0, -6.0), (0.0, 6.0)] {
+            let took = frame.hit_at(x + dx, y + dy);
+            let own = Action::Print(PrintAction::Ask(part.name.clone()));
+            let expected = (*left_out != PartState::LeftOut).then_some(own);
+            assert_eq!(took, expected, "{} at {dx}, {dy}", part.name);
+        }
+    }
+    let list = frame.items.iter().filter(|i| matches!(&i.step, Step::Text { text, .. } if text.starts_with("DOWEL")));
+    for item in list {
+        assert!(item.bounds.x > 500, "a name is drawn over the map: {:?}", item.bounds);
     }
 }

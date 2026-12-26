@@ -732,7 +732,7 @@ Forbidden patterns:
 
 Condition: `the mesh chosen for this print in Valve Oil UI's print dialog is a saved mesh, or no mesh was chosen and vo_start_bed_mesh_profile is non-empty`
 
-Source: `installer/klipper/macros/bed_mesh.cfg:78-83`
+Source: `installer/klipper/macros/bed_mesh.cfg:81-86`
 
 Direct visible macro calls in branch slice:
 
@@ -755,7 +755,7 @@ Forbidden patterns:
 
 Condition: `an adaptive mesh was chosen for this print in Valve Oil UI's print dialog, or no mesh was chosen and vo_start_bed_mesh_profile is absent or empty`
 
-Source: `installer/klipper/macros/bed_mesh.cfg:84-93`
+Source: `installer/klipper/macros/bed_mesh.cfg:87-96`
 
 Direct visible macro calls in branch slice:
 

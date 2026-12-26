@@ -304,12 +304,16 @@ Valve Oil's configuration SHALL fade the bed mesh from 1 mm to the height in the
 - **THEN** the mesh fades out by 5 mm and loads, where Klipper would refuse a mesh with a point further from Z0 than the fade distance
 
 ### Requirement: One adaptive bed mesh on every printer
-`BED_MESH_CALIBRATE` SHALL work the same way on every printer. During a running or paused print, unless given its own area or probe count, it SHALL probe the parts the file defines plus 5 mm, inside the mesh area and at least 20 mm a side, with points no farther apart than the whole-bed mesh's and at least 3 a side, and SHALL save the mesh under the profile it is given. Otherwise it SHALL probe the whole mesh area.
+`BED_MESH_CALIBRATE` SHALL work the same way on every printer. During a running or paused print, unless given its own area or probe count, it SHALL probe the parts the file defines plus 5 mm, inside the mesh area and at least 20 mm a side, with points no farther apart than the whole-bed mesh's and at least 3 a side, and SHALL save the mesh under the profile it is given. Otherwise, or when the file gives any part without its outline, it SHALL probe the whole mesh area.
 
 #### Scenario: Small print on a Q2
 - **WHEN** a print whose parts cover a small area near the front of the bed starts with a fresh adaptive mesh, on a Q2 or any other printer
 - **THEN** the mesh probes those parts plus 5 mm along both X and Y, not the bed's whole depth
 - **AND** it is saved as `kamp`, which QIDI's power-loss resume loads
+
+#### Scenario: A part without an outline
+- **WHEN** a print whose file gives a part's center but not its outline starts with a fresh adaptive mesh
+- **THEN** the mesh probes the whole configured area and the print goes on
 
 #### Scenario: Calibrate between prints
 - **WHEN** the operator sends `BED_MESH_CALIBRATE` after a print, with that print's parts still defined

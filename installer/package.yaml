@@ -330,6 +330,7 @@ install:
       - "phase_correction.cfg"
       - "update_lights.cfg"
       - "quiet_hours.cfg"
+      - "skew.cfg"
       - "motors_off.cfg"
       - "lights.cfg"
       - "load_alert.cfg"
@@ -494,6 +495,9 @@ install:
     - id: quiet_hours
       source: "klipper/extras/quiet_hours.py"
       destination: "klippy/extras/vo_quiet_hours.py"
+    - id: skew
+      source: "klipper/extras/skew.py"
+      destination: "klippy/extras/vo_skew.py"
     - id: motors_off
       source: "klipper/extras/motors_off.py"
       destination: "klippy/extras/vo_motors_off.py"

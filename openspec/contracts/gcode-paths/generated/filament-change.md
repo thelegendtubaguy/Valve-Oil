@@ -32,6 +32,7 @@ T[next_extruder]
 M106 S0
 `
 - `M109.0 S`
+- `TOOL_CHANGE_END`
 
 Forbidden patterns:
 
@@ -65,6 +66,7 @@ T[next_extruder]
 M106 S0
 `
 - `M109.0 S`
+- `TOOL_CHANGE_END`
 
 Forbidden patterns:
 
@@ -98,6 +100,7 @@ T[next_extruder]
 M106 S0
 `
 - `M109.0 S`
+- `TOOL_CHANGE_END`
 
 Forbidden patterns:
 
@@ -131,6 +134,7 @@ T[next_extruder]
 M106 S0
 `
 - `M109.0 S`
+- `TOOL_CHANGE_END`
 
 Forbidden patterns:
 
@@ -164,6 +168,7 @@ T[next_extruder]
 M106 S0
 `
 - `M109.0 S`
+- `TOOL_CHANGE_END`
 
 Forbidden patterns:
 
@@ -197,6 +202,7 @@ T[next_extruder]
 M106 S0
 `
 - `M109.0 S`
+- `TOOL_CHANGE_END`
 
 Forbidden patterns:
 
@@ -230,6 +236,7 @@ T[next_extruder]
 M106 S0
 `
 - `M109.0 S`
+- `TOOL_CHANGE_END`
 
 Forbidden patterns:
 
@@ -263,6 +270,7 @@ T[next_extruder]
 M106 S0
 `
 - `M109.0 S`
+- `TOOL_CHANGE_END`
 
 Forbidden patterns:
 

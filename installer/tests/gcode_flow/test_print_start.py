@@ -417,6 +417,33 @@ class PrintStartTests(checks.FlowTestCase):
                 self.assertLessEqual(gaps[0], widest_gap(xs) + .1)
                 self.assertLessEqual(gaps[1], widest_gap(ys) + .1)
 
+    def test_parts_without_an_outline_get_the_whole_bed_mesh(self):
+        """Klipper takes a part's center without its outline, as a Plus 5 operator's print showed (issue #935). The
+        mesh macro read an outline from every part, so its error cancelled such a print at its start. Where any
+        part's outline is missing, nothing says what area the parts cover, and the mesh covers the whole area."""
+        outlined = "EXCLUDE_OBJECT_DEFINE NAME=a CENTER=60,60 POLYGON=[[50,50],[70,50],[70,70],[50,70]]\n"
+        for printer_id in (*FIRMWARE, "q2"):
+            for others in ("", outlined):
+                with self.subTest(printer=printer_id, others=others):
+                    printer = FlowPrinter(printer_id, box=BoxSetup())
+                    printer.set_filament_detected(True)
+                    touches = []
+
+                    def touched(_):
+                        status = printer.status("vo_start_stages")
+                        if status["current"] >= 0 and status["stages"][status["current"]] == "mesh":
+                            touches.append(tuple(printer.toolhead.get_position()[:2]))
+                    printer.lookup_object("homing").on_probing_move = touched
+                    job = slicer.print_from_start("orca", printer_id, filaments=[slicer.Filament()], tool=0)
+                    printer.print_file(others + "EXCLUDE_OBJECT_DEFINE NAME=b CENTER=179,70\n" + job.text)
+                    checks.assert_no_errors(self, printer)
+                    mesh = printer.status("configfile")["settings"]["bed_mesh"]
+                    xs, ys = zip(*touches)
+                    self.assertEqual((min(xs), min(ys)), tuple(mesh["mesh_min"]))
+                    self.assertAlmostEqual(max(xs), mesh["mesh_max"][0], delta=.1)
+                    self.assertAlmostEqual(max(ys), mesh["mesh_max"][1], delta=.1)
+                    self.assertIn("kamp", printer.status("bed_mesh")["profiles"])
+
     def test_an_operators_own_bed_mesh_calibrate_runs_and_is_named_in_a_warning(self):
         """An operator's own BED_MESH_CALIBRATE in printer.cfg, which Klipper reads after Valve Oil's, runs in its
         place; the installer leaves the operator's files alone. Valve Oil UI and the VO screen then say which file

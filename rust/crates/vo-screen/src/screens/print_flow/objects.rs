@@ -1,7 +1,8 @@
 //! Objects (mockups `objects` and `objects-ask`, approved 2026-12-06): the plate from above with each object the
 //! file defines, the one printing now in the accent, the others in green, those left out dashed in red, and the
-//! toolhead with faint crosshairs; beside it the list, each object with Leave out. Leaving one out asks first, in
-//! one line, and sends VO UI's `EXCLUDE_OBJECT`.
+//! toolhead with faint crosshairs. An object without an outline is a dot, and a name shows only where it fits inside
+//! its outline, so names never cover other objects; beside it the list, each object with Leave out. Leaving one out
+//! asks first, in one line, and sends VO UI's `EXCLUDE_OBJECT`.
 
 use super::super::frame::CONTENT;
 use super::super::{scroll, Action};
@@ -173,14 +174,15 @@ fn plate(
     let ox = m.x as f64 + 10.0 + ((span - (x1 - x0)) * scale) / 2.0;
     let oy = m.y as f64 + 10.0 + ((span - (y1 - y0)) * scale) / 2.0;
     let at = |(x, y): (f64, f64)| (((x - x0) * scale + ox) as f32, ((y1 - y) * scale + oy) as f32);
+    // The objects drawn as dots, whose touch targets share the space between them.
+    let dots: Vec<(f32, f32)> =
+        all.iter().filter(|(p, _)| p.polygon.len() < 3).filter_map(|(p, _)| p.center.map(at)).collect();
     for (part, state) in all {
         let c = color(ui, *state);
         let gone = *state == PartState::LeftOut;
         let width = if picked == Some(part.name.as_str()) { 3.5 } else { 2.0 };
-        let (cx, cy) = if part.polygon.len() >= 3 {
+        if part.polygon.len() >= 3 {
             let points: Vec<(f32, f32)> = part.polygon.iter().map(|v| at(*v)).collect();
-            let n = points.len() as f32;
-            let centroid = (points.iter().map(|p| p.0).sum::<f32>() / n, points.iter().map(|p| p.1).sum::<f32>() / n);
             let (mut lx, mut ly, mut hx, mut hy) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
             for (x, y) in &points {
                 (lx, ly, hx, hy) = (lx.min(*x), ly.min(*y), hx.max(*x), hy.max(*y));
@@ -194,21 +196,20 @@ fn plate(
                 let pad = 6.0;
                 ui.hit(Rect::new(lx - pad, ly - pad, hx - lx + 2.0 * pad, hy - ly + 2.0 * pad), ask(&part.name));
             }
-            centroid
-        } else if let Some(center) = part.center {
-            let (x, y) = at(center);
-            ui.push(Step::Circle { cx: x, cy: y, r: 6.0, fill: Some(c), stroke: None });
-            if !gone {
-                ui.hit(Rect::new(x - 14.0, y - 14.0, 28.0, 28.0), ask(&part.name));
+            let style = TextStyle::new(13.0, BOLD);
+            let name = label(&part.name);
+            let w = ui.measure(&name, &style);
+            if w + 4.0 <= hx - lx && 20.0 <= hy - ly {
+                let (x, y) = (((lx + hx - w) / 2.0).round(), ((ly + hy) / 2.0 + 5.0).round());
+                ui.push(Step::Text { x, baseline: y, text: name, style, color: ink });
             }
-            (x, y - 14.0)
-        } else {
-            continue;
-        };
-        let style = TextStyle::new(13.0, BOLD);
-        let name = label(&part.name);
-        let w = ui.measure(&name, &style);
-        ui.push(Step::Text { x: (cx - w / 2.0).round(), baseline: (cy + 5.0).round(), text: name, style, color: ink });
+        } else if let Some(center) = part.center {
+            let dot = at(center);
+            ui.push(Step::Circle { cx: dot.0, cy: dot.1, r: 6.0, fill: Some(c), stroke: None });
+            if !gone {
+                ui.hit(dot_target(dot, &dots), ask(&part.name));
+            }
+        }
     }
     // The toolhead: a ring and dot with crosshairs, on whole pixels, where the app last read it (once a second).
     let pos = p.get("toolhead", "position");
@@ -224,6 +225,28 @@ fn plate(
         ui.push(Step::Circle { cx: tx, cy: ty, r: 9.0, fill: None, stroke: Some((ink, 2.5, None)) });
         ui.push(Step::Circle { cx: tx, cy: ty, r: 3.5, fill: Some(ink), stroke: None });
     }
+}
+
+/// A dot's touch target: up to 20 px each way, and no farther than halfway to each other dot along the axis they are
+/// farther apart on, so a tap goes to the dot it's on and never to a neighbour drawn after it.
+fn dot_target((x, y): (f32, f32), dots: &[(f32, f32)]) -> Rect {
+    let (mut left, mut top, mut right, mut bottom) = (x - 20.0, y - 20.0, x + 20.0, y + 20.0);
+    for (ox, oy) in dots {
+        let (dx, dy) = (ox - x, oy - y);
+        let (mx, my) = (x + dx / 2.0, y + dy / 2.0);
+        if dx.abs() >= dy.abs() {
+            if dx > 0.0 {
+                right = right.min(mx);
+            } else if dx < 0.0 {
+                left = left.max(mx);
+            }
+        } else if dy > 0.0 {
+            bottom = bottom.min(my);
+        } else {
+            top = top.max(my);
+        }
+    }
+    Rect::new(left, top, right - left, bottom - top)
 }
 
 fn ask(name: &str) -> Action {

@@ -89,7 +89,7 @@ export function ExcludeObjectsDialog({ onClose }: { onClose: () => void }) {
   )
 }
 
-/** The bed from above, with each object's outline, as Fluidd draws them over the G-code preview. */
+/** The bed from above, with each object's outline, as Fluidd draws them over the G-code preview, or a dot at its centre when the file gives no outline. */
 function ObjectMap({ eo, hover, onHover, onPick }: { eo: ExcludeObjectState; hover: string | null; onHover: (n: string | null) => void; onPick: (n: string) => void }) {
   const bed = usePrinter((s) => {
     const th = s.status.toolhead
@@ -121,14 +121,15 @@ function ObjectMap({ eo, hover, onHover, onPick }: { eo: ExcludeObjectState; hov
         const out = eo.excluded_objects.includes(o.name)
         const color = partColor(out, eo.current_object === o.name)
         const hot = hover === o.name
-        if (!o.polygon?.length) {
-          if (!o.center) return null
-          return <circle key={o.name} cx={o.center[0] - bed.x0} cy={bed.y1 - o.center[1]} r={6} fill={color} />
-        }
+        if (!o.polygon?.length && !o.center) return null
         return (
           <g key={o.name} className={out ? '' : 'cursor-pointer'} onPointerEnter={() => onHover(o.name)} onPointerLeave={() => onHover(null)} onClick={() => !out && onPick(o.name)}>
             <title>{partLabel(o.name)}</title>
-            <polygon points={o.polygon.map(pt).join(' ')} fill={color} fillOpacity={hot && !out ? 0.5 : 0.2} stroke={color} strokeWidth={hot ? 2.5 : 1.5} strokeLinejoin="round" />
+            {o.polygon?.length ? (
+              <polygon points={o.polygon.map(pt).join(' ')} fill={color} fillOpacity={hot && !out ? 0.5 : 0.2} stroke={color} strokeWidth={hot ? 2.5 : 1.5} strokeLinejoin="round" />
+            ) : (
+              <circle cx={o.center![0] - bed.x0} cy={bed.y1 - o.center![1]} r={6} fill={color} fillOpacity={out ? 0.2 : 1} stroke={color} strokeWidth={hot ? 4 : 1.5} />
+            )}
             {out && o.center && (
               <g stroke="var(--red)" strokeWidth={2.5} strokeLinecap="round">
                 <line x1={o.center[0] - bed.x0 - 7} y1={bed.y1 - o.center[1] - 7} x2={o.center[0] - bed.x0 + 7} y2={bed.y1 - o.center[1] + 7} />

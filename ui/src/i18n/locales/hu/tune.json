@@ -3,7 +3,8 @@
     "title": "Finomhangolás",
     "tab_full": "Teljes kalibrálás",
     "tab_probe": "Szonda",
-    "tab_motion": "Mozgás"
+    "tab_motion": "Mozgás",
+    "tab_skew": "Ferdeség"
   },
   "full": {
     "shaper": "Rezgéskompenzáció",
@@ -544,6 +545,11 @@
       "title": "Tengelykiosztás",
       "what": "Sorban mozgatja az X, Y és Z tengelyt, majd az érzékelt irányokból meghatározza a gyorsulásmérő tájolását.",
       "use": "Egyezésnél nincs teendő. Eltérésnél írd be a javasolt axes_map értéket a printer.cfg gyorsulásmérő szakaszába, majd ismételd meg a rezgéskompenzáció kalibrálását. Csak fejpanel vagy gyorsulásmérő cseréje után szükséges."
+    },
+    "skew": {
+      "title": "Ferdeségkorrekció",
+      "what": "Kijavítja a kissé ferde nyomatokat, amikor a nyomtató tengelyei nem pontosan merőlegesek egymásra.",
+      "use": "Állítsd Ki állásba, nyomtass egy ferdeségtesztet, például a Calilanternt, és írd be a méréseidet a kalkulátorába. Adj hozzá egy profilt a kapott SET_SKEW sorral."
     }
   },
   "chopper": {
@@ -827,5 +833,25 @@
     "how_early": "Korán",
     "how_late": "Későn",
     "how_steps_caption": "{{n}} lépés, {{slow}}-szoros lassításban, eredetileg {{ms}} ms. Az impulzusok a korrekció irányába dőlnek."
+  },
+  "skew": {
+    "add": "Profil hozzáadása",
+    "add_title": "Ferdeségprofil hozzáadása",
+    "line": "A kalkulátor SET_SKEW sora",
+    "save": "Mentés és használat",
+    "empty": "Nyomtass egy ferdeségtesztet, például a Calilanternt, majd add hozzá a kalkulátorától kapott SET_SKEW sort.",
+    "not_a_line": "Illeszd be a SET_SKEW kezdetű sort.",
+    "no_plane": "A SET_SKEW sorban nincs XY, XZ vagy YZ. Másold ki újra a teljes sort a kalkulátorból.",
+    "impossible": "{{plane}}: ez a mérés nem lehetséges. Másold ki újra a teljes sort a kalkulátorból.",
+    "too_much": "{{plane}}: az eltérés {{degrees}}°, egy profil legfeljebb {{max}}°-ot javít. Ellenőrizd a méréseket, vagy előbb állítsd derékszögbe a nyomtató vázát.",
+    "bad_name": "A név nem tartalmazhat % jelet.",
+    "print_keeps": "Ez a nyomtatás ezzel a profillal folytatódik: {{name}}.",
+    "print_unnamed": "Ez a nyomtatás megtartja a korrekcióját.",
+    "print_off": "Ez a nyomtatás nincs korrigálva.",
+    "next_uses": "A következő nyomtatás profilja: {{name}}.",
+    "next_off": "A következő nyomtatás nem lesz korrigálva.",
+    "remove_chosen": "A nyomtatások nem lesznek korrigálva, amíg másik profilt nem választasz.",
+    "remove_body": "Ha újra használni szeretnéd, add hozzá ismét a SET_SKEW sorát.",
+    "needs_start": "A Valve Oil indító G-code-ja kell hozzá a szeletelőben."
   }
 }

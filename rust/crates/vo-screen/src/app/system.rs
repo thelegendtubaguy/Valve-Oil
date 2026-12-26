@@ -1052,6 +1052,12 @@ impl App {
                     self.send(commands::vo_choice("vo_load_alert_tune", &tune));
                 }
             }
+            Act::Skew(name) => {
+                local.choose = None;
+                if self.state.printer.ready() {
+                    self.send(commands::skew_profile(&name));
+                }
+            }
             Act::PlayTune => {
                 let tune = settings::printer::tune(&self.state.printer);
                 if self.state.printer.ready() && tune != "off" {
@@ -2335,7 +2341,7 @@ mod tests {
     }
 
     #[test]
-    fn the_load_alert_is_saved_and_played_with_klipper_ready() {
+    fn printer_settings_are_sent_with_klipper_ready() {
         let mut app = app("tests/fixtures/settings-printer.json");
         app.state.printer.klippy = Klippy::Ready;
         app.settings_act(Act::Choose(Some(settings::Choose::Tune)));
@@ -2348,7 +2354,10 @@ mod tests {
         app.settings_act(Act::MeasureZOffset(true));
         app.settings_act(Act::MeasureZOffsetPause(false));
         app.settings_act(Act::BoxRunout(crate::data::box_model::RunoutMode::Type));
-        assert_eq!(asked(&app, |r| matches!(r, Req::Action)), 8);
+        app.settings_act(Act::Choose(Some(settings::Choose::Skew)));
+        app.settings_act(Act::Skew("Calilantern".into()));
+        assert_eq!(app.view.settings.choose, None);
+        assert_eq!(asked(&app, |r| matches!(r, Req::Action)), 9);
         app.state.printer.klippy = Klippy::Shutdown;
         app.settings_act(Act::PlayTune);
         app.settings_act(Act::AlertLight(true));
@@ -2357,7 +2366,8 @@ mod tests {
         app.settings_act(Act::MeasureZOffset(false));
         app.settings_act(Act::MeasureZOffsetPause(true));
         app.settings_act(Act::BoxRunout(crate::data::box_model::RunoutMode::Pause));
-        assert_eq!(asked(&app, |r| matches!(r, Req::Action)), 8, "nothing while Klipper isn't ready");
+        app.settings_act(Act::Skew(String::new()));
+        assert_eq!(asked(&app, |r| matches!(r, Req::Action)), 9, "nothing while Klipper isn't ready");
     }
 
     #[test]

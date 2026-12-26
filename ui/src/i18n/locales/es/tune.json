@@ -3,7 +3,8 @@
     "title": "Afinar",
     "tab_full": "Calibración completa",
     "tab_probe": "Sonda",
-    "tab_motion": "Movimiento"
+    "tab_motion": "Movimiento",
+    "tab_skew": "Escuadra"
   },
   "full": {
     "shaper": "Compensación de vibraciones",
@@ -544,6 +545,11 @@
       "title": "Mapa de ejes",
       "what": "Mueve X, luego Y y luego Z, y deduce cómo está montado el acelerómetro según qué eje del chip notó cada movimiento.",
       "use": "Si coincide, no hay nada que hacer. Si no, pon el axes_map sugerido en la sección del acelerómetro de printer.cfg y repite el modelador de entrada. Solo hace falta tras cambiar la placa del cabezal o el acelerómetro."
+    },
+    "skew": {
+      "title": "Corrección de escuadra",
+      "what": "Corrige las impresiones que salen un poco inclinadas porque los ejes de la impresora no están perfectamente a escuadra.",
+      "use": "Ponla en Apagado, imprime una prueba de escuadra como la Calilantern e introduce tus medidas en su calculadora. Agrega un perfil con la línea SET_SKEW que te da."
     }
   },
   "chopper": {
@@ -827,5 +833,25 @@
     "how_early": "Antes",
     "how_late": "Después",
     "how_steps_caption": "{{n}} pasos, ralentizados {{slow}}× desde {{ms}} ms. Cada pulso se inclina hacia donde lo mueve la corrección."
+  },
+  "skew": {
+    "add": "Agregar perfil",
+    "add_title": "Agregar perfil de escuadra",
+    "line": "Línea SET_SKEW de la calculadora",
+    "save": "Guardar y usar",
+    "empty": "Imprime una prueba de escuadra como la Calilantern y agrega la línea SET_SKEW que te da su calculadora.",
+    "not_a_line": "Pega la línea que empieza por SET_SKEW.",
+    "no_plane": "La línea SET_SKEW no tiene XY, XZ ni YZ. Copia de nuevo la línea completa de la calculadora.",
+    "impossible": "{{plane}} no es una medida posible. Copia de nuevo la línea completa de la calculadora.",
+    "too_much": "{{plane}} está desviado {{degrees}}°, y un perfil corrige hasta {{max}}°. Revisa las medidas o pon primero a escuadra el marco de la impresora.",
+    "bad_name": "El nombre no puede contener %.",
+    "print_keeps": "Esta impresión mantiene {{name}}.",
+    "print_unnamed": "Esta impresión mantiene su corrección.",
+    "print_off": "Esta impresión no se corrige.",
+    "next_uses": "La próxima impresión usa {{name}}.",
+    "next_off": "La próxima impresión no se corrige.",
+    "remove_chosen": "Las impresiones no se corrigen hasta que elijas otro perfil.",
+    "remove_body": "Para volver a usarlo, agrega de nuevo su línea SET_SKEW.",
+    "needs_start": "Requiere el G-code de inicio de Valve Oil en tu laminador."
   }
 }

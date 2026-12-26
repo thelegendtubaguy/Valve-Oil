@@ -1,20 +1,20 @@
 import { describe, it, expect } from 'vitest'
 import { homingStatus, tuneTab, tuneTabs } from './tabs'
 
-const full = { full: true, bed: true, motion: true }
+const full = { full: true, bed: true, motion: true, skew: true }
 
 describe('tuneTabs', () => {
   it('shows full calibration first on a printer with the QIDI routines', () => {
-    expect(tuneTabs(full)).toEqual(['full', 'bed', 'probe', 'motion'])
+    expect(tuneTabs(full)).toEqual(['full', 'bed', 'probe', 'motion', 'skew'])
   })
   it('shows no Motion tab without a resonance tester', () => {
-    expect(tuneTabs({ full: true, bed: true, motion: false })).toEqual(['full', 'bed', 'probe'])
+    expect(tuneTabs({ full: true, bed: true, motion: false, skew: false })).toEqual(['full', 'bed', 'probe'])
   })
   it('shows no Bed tab when the printer has nothing for it', () => {
-    expect(tuneTabs({ full: false, bed: false, motion: true })).toEqual(['probe', 'motion'])
+    expect(tuneTabs({ full: false, bed: false, motion: true, skew: true })).toEqual(['probe', 'motion', 'skew'])
   })
   it('keeps individual tools on a printer without the QIDI routines', () => {
-    expect(tuneTabs({ full: false, bed: true, motion: true })).toEqual(['bed', 'probe', 'motion'])
+    expect(tuneTabs({ full: false, bed: true, motion: true, skew: true })).toEqual(['bed', 'probe', 'motion', 'skew'])
   })
 })
 
@@ -24,12 +24,13 @@ describe('tuneTab', () => {
     expect(tuneTab('bed', full)).toBe('bed')
     expect(tuneTab('probe', full)).toBe('probe')
     expect(tuneTab('motion', full)).toBe('motion')
+    expect(tuneTab('skew', full)).toBe('skew')
   })
   it('opens the first tab with no path or an unknown one', () => {
     expect(tuneTab(undefined, full)).toBe('full')
     expect(tuneTab('', full)).toBe('full')
     expect(tuneTab('shaper', full)).toBe('full')
-    expect(tuneTab(undefined, { full: false, bed: false, motion: true })).toBe('probe')
+    expect(tuneTab(undefined, { full: false, bed: false, motion: true, skew: true })).toBe('probe')
   })
   it('opens Probe from an old Calibrate link', () => {
     expect(tuneTab('calibrate', full)).toBe('probe')
@@ -38,9 +39,9 @@ describe('tuneTab', () => {
     expect(tuneTab('soak', full)).toBe('bed')
   })
   it('falls back when the printer lacks the tab asked for', () => {
-    expect(tuneTab('full', { full: false, bed: true, motion: true })).toBe('bed')
-    expect(tuneTab('motion', { full: false, bed: true, motion: false })).toBe('bed')
-    expect(tuneTab('soak', { full: false, bed: false, motion: false })).toBe('probe')
+    expect(tuneTab('full', { full: false, bed: true, motion: true, skew: true })).toBe('bed')
+    expect(tuneTab('motion', { full: false, bed: true, motion: false, skew: false })).toBe('bed')
+    expect(tuneTab('soak', { full: false, bed: false, motion: false, skew: false })).toBe('probe')
   })
 })
 

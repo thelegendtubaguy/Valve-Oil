@@ -86,6 +86,8 @@ pub struct TimelapsePage {
 pub enum Choose {
     /// The load alert's tune.
     Tune,
+    /// The skew profile prints use.
+    Skew,
     /// The timelapse's camera.
     Camera,
     /// The timelapse's park position.
@@ -214,8 +216,8 @@ impl Local {
             top: t["top"].as_u64().unwrap_or(0) as usize,
             drag_from: None,
         });
-        // `timelapse`: `{"group": "parking", "top": 2}`; `choose`: `tune`, `camera`, `park_position`, `quiet_start`,
-        // `quiet_end`, or `check_hours`.
+        // `timelapse`: `{"group": "parking", "top": 2}`; `choose`: `tune`, `skew`, `camera`, `park_position`,
+        // `quiet_start`, `quiet_end`, or `check_hours`.
         let tl = &v["timelapse"];
         let timelapse = tl.is_object().then(|| TimelapsePage {
             group: match tl["group"].as_str() {
@@ -228,6 +230,7 @@ impl Local {
         });
         let choose = match v["choose"].as_str() {
             Some("tune") => Some(Choose::Tune),
+            Some("skew") => Some(Choose::Skew),
             Some("camera") => Some(Choose::Camera),
             Some("park_position") => Some(Choose::ParkPosition),
             Some("quiet_start") => Some(Choose::QuietHour(0)),
@@ -290,6 +293,8 @@ pub enum Act {
     ChamberAuxFan(u32),
     /// Save the load alert's tune.
     Tune(String),
+    /// Choose the skew profile prints use, "" for Off.
+    Skew(String),
     /// Play the load alert's tune.
     PlayTune,
     /// The load alert's RGB light.

@@ -1,15 +1,15 @@
 // Which Tune tab shows, and what Tune's header says about homing. Kept apart from the printer state so it can be tested.
 
-export type TuneTab = 'full' | 'bed' | 'probe' | 'motion'
+export type TuneTab = 'full' | 'bed' | 'probe' | 'motion' | 'skew'
 
 /** What the printer has that a tab needs. Probe always shows, since every printer has endstops. */
-export type TuneHas = { full: boolean; bed: boolean; motion: boolean }
+export type TuneHas = { full: boolean; bed: boolean; motion: boolean; skew: boolean }
 
 /** Earlier Tune tabs, opened through old links: Calibrate is now Probe, and the bed soak is on Bed. */
 const OLD: Record<string, TuneTab> = { calibrate: 'probe', soak: 'bed' }
 
 export function tuneTabs(has: TuneHas): TuneTab[] {
-  return [...(has.full ? (['full'] as const) : []), ...(has.bed ? (['bed'] as const) : []), 'probe', ...(has.motion ? (['motion'] as const) : [])]
+  return [...(has.full ? (['full'] as const) : []), ...(has.bed ? (['bed'] as const) : []), 'probe', ...(has.motion ? (['motion'] as const) : []), ...(has.skew ? (['skew'] as const) : [])]
 }
 
 /** The tab for #/tune/<sub>. A tab the printer can't show, or no sub path, opens the first one. */

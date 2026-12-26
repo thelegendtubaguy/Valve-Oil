@@ -16,6 +16,8 @@
 //! every key of the section to Klipper's resume, whose script otherwise takes the toolhead to be at the recorded
 //! G-code position. That is wrong after a pause, which raises Z and parks the head while nothing is recorded, so the
 //! position is written with each record while printing and, at once, each time it changes while a print is paused.
+//!
+//! [`SKEW_KEY`] is the skew correction the print runs with, so a resume goes on with it whatever is chosen by then.
 
 use std::sync::Arc;
 
@@ -48,10 +50,15 @@ pub const OBJECTS: &[(&str, &[&str])] = &[
     ("fan_generic auxiliary_cooling_fan", &["speed"]),
     ("exclude_object", &["excluded_objects", "objects"]),
     ("toolhead", &["position"]),
+    ("vo_skew", &["print_factors"]),
 ];
 
 /// Where the toolhead is, as compact JSON, in the print_state section; Valve Oil's power-loss resume reads it.
 const TOOLHEAD_KEY: &str = "vo_toolhead_position";
+/// The print's XY, XZ and YZ skew factors as compact JSON, written from the first correction on; `[]` once it has none.
+const SKEW_KEY: &str = "vo_skew_factors";
+
+const NO_SKEW: &str = "[]";
 
 const RESET_STATES: [&str; 4] = ["standby", "complete", "error", "cancelled"];
 const ALL_OBJECTS_LIMIT: usize = 64;
@@ -197,6 +204,8 @@ pub struct Recorder {
     state: Option<Value>,
     toolhead: Option<String>,
     toolhead_written: Option<String>,
+    skew: String,
+    skew_written: String,
 }
 
 impl Recorder {
@@ -207,6 +216,8 @@ impl Recorder {
             state: None,
             toolhead: None,
             toolhead_written: None,
+            skew: NO_SKEW.into(),
+            skew_written: NO_SKEW.into(),
         }
     }
 
@@ -219,6 +230,8 @@ impl Recorder {
         self.written = defaults();
         self.toolhead = None;
         self.toolhead_written = None;
+        self.skew = NO_SKEW.into();
+        self.skew_written = NO_SKEW.into();
     }
 
     /// The toolhead row, when its position changed since it was last written.
@@ -229,6 +242,15 @@ impl Recorder {
         }
         self.toolhead_written = Some(position.clone());
         Some((TOOLHEAD_KEY, position))
+    }
+
+    /// The skew row, when the correction changed since it was last written.
+    fn skew_row(&mut self) -> Option<(&'static str, String)> {
+        if self.skew_written == self.skew {
+            return None;
+        }
+        self.skew_written = self.skew.clone();
+        Some((SKEW_KEY, self.skew.clone()))
     }
 
     /// Fill the current record from `source`: the status update, or all of Klipper's status as a print starts.
@@ -332,6 +354,12 @@ impl Recorder {
             {
                 self.toolhead = Some(pyjson::dumps_compact_sorted_unicode(position));
             }
+            if let Some(factors) = object(source, "vo_skew")
+                .and_then(|skew| skew.get("print_factors"))
+                .filter(|factors| factors.is_array())
+            {
+                self.skew = pyjson::dumps_compact_sorted_unicode(factors);
+            }
         }
         if let Some(movement) = object(changes, "gcode_move") {
             if let Some(value) = movement.get("absolute_coordinates") {
@@ -374,6 +402,7 @@ impl Recorder {
                 }
             }
             rows.extend(self.toolhead_row());
+            rows.extend(self.skew_row());
         }
         rows
     }
@@ -479,5 +508,43 @@ mod tests {
         // The end of the print forgets it.
         recorder.update(&map(json!({"print_stats": {"state": "complete"}})), &start);
         assert_eq!(recorder.current, defaults());
+    }
+
+    #[test]
+    fn the_prints_skew_correction_is_recorded_from_the_end_of_its_prime_line() {
+        let mut recorder = Recorder::new();
+        let position = |at: i64| map(json!({"virtual_sdcard": {"file_position": at}}));
+        let start = map(
+            json!({"print_stats": {"state": "printing"}, "vo_skew": {"print_factors": []},
+                               "virtual_sdcard": {"file_position": 0}}),
+        );
+        recorder.update(&start, &start);
+        // The start G-code, and a print without correction, write nothing.
+        assert_eq!(
+            recorder.update(&position(2000), &start),
+            vec![("file_position", "2000".to_string())]
+        );
+        recorder.update(
+            &map(json!({"vo_skew": {"print_factors": [-0.0012, 0.0003, 0.0]}})),
+            &start,
+        );
+        assert_eq!(
+            recorder.update(&position(4000), &start).last(),
+            Some(&(SKEW_KEY, "[-0.0012,0.0003,0.0]".to_string()))
+        );
+        assert_eq!(
+            recorder.update(&position(6000), &start),
+            vec![("file_position", "6000".to_string())]
+        );
+        // The operator's own SET_SKEW CLEAR=1.
+        recorder.update(&map(json!({"vo_skew": {"print_factors": []}})), &start);
+        assert_eq!(
+            recorder.update(&position(8000), &start).last(),
+            Some(&(SKEW_KEY, "[]".to_string()))
+        );
+        // A print after this one starts without it.
+        recorder.update(&map(json!({"vo_skew": {"print_factors": [0.001, 0.0, 0.0]}})), &start);
+        recorder.update(&map(json!({"print_stats": {"state": "cancelled"}})), &start);
+        assert_eq!(recorder.skew, NO_SKEW);
     }
 }
