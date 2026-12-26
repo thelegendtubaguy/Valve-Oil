@@ -148,8 +148,11 @@ class SpareSlotTests(checks.FlowTestCase):
                 self.assertEqual(printer.status("print_stats")["state"], "complete")
                 moves = vo_moves(printer, "slot1")
                 self.assertTrue(all(distance < 0 for _, _, distance in moves))
-                # Back in pieces until the inlet cleared, then 50 mm further, and no more.
-                self.assertAlmostEqual(-travel(printer, "slot1"), 800. + 50.)
+                # Back in one run until the inlet cleared, then on to the end of what was queued.
+                for before, after in zip(moves, moves[1:]):
+                    self.assertAlmostEqual(before[1], after[0])
+                self.assertGreater(-travel(printer, "slot1"), INLET_END + 50.)
+                self.assertLess(-travel(printer, "slot1"), INLET_END + 350.)
                 self.assertEqual(printer.variables()["slot1"], 0)
                 self.assertEqual(printer.variables().get("runout_1", 0), 0)
                 self.assertTrue(printer.vendor.steppers["slot1"].slot_not_unload)

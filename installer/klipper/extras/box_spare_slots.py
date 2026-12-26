@@ -22,20 +22,28 @@
 #   runs a slot inserted between prints on to the hub.
 #
 # VO_BOX_SLOT_EJECT SLOT=<n> ejects a slot the running print doesn't use,
-# while printing. It queues and returns at once. The slot moves back in
-# EJECT_PIECE moves at QIDI's eject speed and acceleration, and the inlet
-# sensor is read before each next one is queued. Once it clears, the slot
-# moves EJECT_FREE further so the filament is free. When the inlet still
-# reads filament once EJECT_LIMIT mm have run, as QIDI's eject limit, the
-# slot is saved -1. It saves the slot and slot_not_unload as QIDI's eject
-# does. The inlet clearing is recorded here, and isn't a runout of that slot.
+# while printing. It queues and returns at once. From the operator
+# (Klipper's gcode/script endpoint) it skips the G-code queue, which
+# PRINT_START holds until the print's first line. The slot moves back in one
+# run at QIDI's eject speed, with EJECT_AHEAD s of it queued, until the inlet
+# sensor clears. It has by then queued more than the EJECT_FREE that frees
+# the filament, and it stops at the end of that, about 300 mm past the
+# sensor. When the inlet still reads filament once EJECT_LIMIT mm have run,
+# as QIDI's eject limit, the slot is saved -1. It saves the slot and
+# slot_not_unload as QIDI's eject does. The inlet clearing is recorded here,
+# and isn't a runout of that slot.
+#
+# No eject runs while the toolhead homes or probes, or for HOMING_REST s
+# after. Klipper would wait for the slot's queued steps with the nozzle still
+# on the bed, and what a slot motor does to a probe's reading is unmeasured.
+# One that is running stops first.
 #
 # Slots never moved: the slot the Box feeds, slot_sync,
 # last_load_slot, the slot at the hub, a slot with filament past its slot
 # (saved 1, 2, or -2), a slot geared to the extruder, and a slot another Valve
-# Oil module has the motor of. Eject stops queueing pieces while a Box flow
-# or tool change runs and carries on once it's done, so a flow waits about
-# 2 s at most for this module's moves.
+# Oil module has the motor of. Eject stops for a Box flow or tool change and
+# carries on once it's done, so a flow waits about 3 s at most for this
+# module's moves.
 #
 # Moves are vo_box_motion's timed slot moves (SlotMover), run from this
 # module's timer, and never touch the toolhead's queue. Each takes its slot's
@@ -75,15 +83,25 @@ GRAB_ACCEL = 50.
 STAGGER = 0.3
 EJECT_SPEED = 100.
 EJECT_ACCEL = 50.
-# Kept short since on Klipper 0.14 a flush of step generation (a tool
-# change's extruder sync, SET_PRESSURE_ADVANCE, homing) waits until near the
-# end of the last move queued here. 100 mm peaks at about 71 mm/s.
-EJECT_PIECE = 100.
+# The distance to reach EJECT_SPEED, and to stop from it at 300 mm/s^2, as an
+# unload does.
+EJECT_RAMP = EJECT_SPEED**2 / (2. * EJECT_ACCEL)
+EJECT_STOP = EJECT_SPEED**2 / (2. * 300.)
+EJECT_PIECE = 20.
+# Seconds of an eject kept queued. More than the 2.2 s of steps Klipper
+# generates ahead (motion_queuing's BGFLUSH_SG_HIGH_TIME), or the slot would
+# stop at the end of each piece, and little more, since a flush of step
+# generation waits for it and the slot runs it on after the inlet clears.
+EJECT_AHEAD = 2.7
 # What QIDI's grab pulls in past the inlet sensor, pushed back out.
 EJECT_FREE = 50.
 EJECT_LIMIT = 3000.
-# The next eject piece is queued once the last ends within this many seconds.
-APPEND_AHEAD = 1.0
+# Seconds after a homing or probing move before an eject may run, so it stays
+# out of a mesh's next point, and the longest one such move is waited for.
+HOMING_REST = 5.
+HOMING_MAX = 60.
+OPERATOR_EJECT = re.compile(r"^\s*VO_BOX_SLOT_EJECT\s+SLOT=(\d+)\s*$",
+                            re.IGNORECASE)
 ACTIVE_TIME = 0.1
 IDLE_TIME = 1.0
 PRINT_SLOTS_REFRESH = 5.
@@ -238,12 +256,14 @@ class BoxSpareSlots:
         # Slot -> what this module is doing with its motor: "grab" or
         # "eject".
         self.active = {}
-        # Slot -> eject progress: mm queued, inlet cleared, free move queued,
-        # stopped at EJECT_LIMIT.
+        # Slot -> eject progress: mm queued, inlet cleared, the filament freed
+        # by what's queued, stopped at EJECT_LIMIT, still running at speed.
         self.ejects = {}
         # Slots with a grab or eject waiting or running, in queue order.
         self.order = []
         self.last_start = 0.
+        # No eject runs before this, for homing and probing.
+        self.homing_until = 0.
         self.print_state = None
         self.print_file = None
         self.file_tools = None
@@ -263,6 +283,10 @@ class BoxSpareSlots:
         self.printer.register_event_handler("klippy:ready", self._ready)
         self.printer.register_event_handler("klippy:shutdown",
                                             self._shutdown)
+        self.printer.register_event_handler("homing:homing_move_begin",
+                                            self._homing_begin)
+        self.printer.register_event_handler("homing:homing_move_end",
+                                            self._homing_end)
 
     # ----------------------------------------------------------------- setup
     def _connect(self):
@@ -283,17 +307,60 @@ class BoxSpareSlots:
         self.motion = motion.motion
         self.slots = slots
         self.extras = extras
+        self._take_operator_ejects()
         logging.info("vo_box_spare_slots: active, %d slots", len(slots))
 
     def _ready(self):
         if self.slots:
             # vo-actor: queued grabs and ejects; none while box_busy(); while
-            # printing one slot at a time and none while a spool rolls.
+            # printing one slot at a time and none while a spool rolls; no
+            # eject while the toolhead homes or probes.
             self.timer = self.reactor.register_timer(self._tick,
                                                      self.reactor.NOW)
 
     def _shutdown(self):
         self.grabs, self.ejects, self.order = [], {}, []
+
+    def _homing_begin(self, hmove):
+        """Sent before Klipper waits for the steps queued, so an eject's stop
+        is part of what it waits for. A Box slot's own homes aren't the
+        toolhead's."""
+        if hmove.toolhead is not self.printer.lookup_object("toolhead"):
+            return
+        eventtime = self.reactor.monotonic()
+        self.homing_until = eventtime + HOMING_MAX
+        for slot, eject in self.ejects.items():
+            if slot in self.active and eject["more"]:
+                self._stop_eject(eject, self.movers[slot], eventtime)
+
+    def _homing_end(self, hmove):
+        if hmove.toolhead is not self.printer.lookup_object("toolhead"):
+            return
+        self.homing_until = self.reactor.monotonic() + HOMING_REST
+
+    def _take_operator_ejects(self):
+        """Run the operator's VO_BOX_SLOT_EJECT without the G-code lock. It
+        only queues the eject, which runs from this module's timer."""
+        endpoints = getattr(self.printer.lookup_object("webhooks", None),
+                            "_endpoints", {})
+        script_endpoint = endpoints.get("gcode/script")
+        if script_endpoint is None:
+            return
+
+        def handle(web_request):
+            match = OPERATOR_EJECT.match(web_request.get_str("script"))
+            if match is None or self.printer.is_shutdown():
+                return script_endpoint(web_request)
+            gcmd = self.gcode.create_gcode_command(
+                "VO_BOX_SLOT_EJECT", match.group(0).strip(),
+                {"SLOT": match.group(1)})
+            try:
+                self.cmd_VO_BOX_SLOT_EJECT(gcmd)
+            except self.printer.command_error as e:
+                # As Klipper reports a failed script's error.
+                self.gcode.respond_raw("!! %s" % (e,))
+                raise
+        endpoints["gcode/script"] = handle
 
     # --------------------------------------------- vo_box_motion's inserts
     def inlet_changed(self, slot, state):
@@ -397,6 +464,10 @@ class BoxSpareSlots:
         runs while a print is paused, as QIDI's did, unless a Box flow or tool
         change runs."""
         return box_busy(self.printer, eventtime, paused_print=not grab)
+
+    def _eject_waits(self, eventtime):
+        """Whether no eject may run now."""
+        return self._blocked(eventtime) or eventtime < self.homing_until
 
     def holds(self, slot):
         """Whether this module is moving SLOT or about to."""
@@ -598,7 +669,7 @@ class BoxSpareSlots:
                       if slot in self.grabs or slot in self.ejects]
         if not self.order or self._blocked(eventtime, grab=True):
             return
-        ejects = not self._blocked(eventtime)
+        ejects = not self._eject_waits(eventtime)
         # While printing each move takes its turn alone, so none starts
         # while another, a spool roll included, holds one.
         together = self._state(eventtime) != "printing"
@@ -666,9 +737,6 @@ class BoxSpareSlots:
         if self.holds(slot):
             raise gcmd.error("VO_BOX_SLOT_EJECT: slot %s is moving."
                              % (label,))
-        if box_busy(self.printer, eventtime):
-            raise gcmd.error("VO_BOX_SLOT_EJECT: the Box is changing tools "
-                             "or running a task. Try again once it's done.")
         if not self._inlet(slot):
             raise gcmd.error("VO_BOX_SLOT_EJECT: slot %s has no filament at "
                              "its inlet." % (label,))
@@ -684,40 +752,47 @@ class BoxSpareSlots:
                              "failed": False, "more": False}
         self.order.append(slot)
         self._wake()
-        gcmd.respond_info("Ejecting Box slot %s." % (label,))
+        if self._eject_waits(eventtime):
+            gcmd.respond_info("Box slot %s ejects once the printer is done "
+                              "homing, probing, or using the Box." % (label,))
+        else:
+            gcmd.respond_info("Ejecting Box slot %s." % (label,))
 
     def _run_ejects(self, eventtime):
-        """Queue the next piece of each running eject, a little ahead."""
+        """Keep each running eject EJECT_AHEAD queued, or stop it."""
         for slot in sorted(self.ejects):
-            if slot not in self.active:
-                continue
             eject = self.ejects[slot]
-            obj = self.slots[slot]
+            if slot not in self.active or not eject["more"]:
+                continue
             mover = self.movers[slot]
-            est = obj.stepper.get_mcu().estimated_print_time(eventtime)
-            if mover.held["end"] > est + APPEND_AHEAD:
+            if not mover.owns() or not mover.continues(eventtime):
+                # Klipper was held up for longer than what was queued. The
+                # motor is handed back, and the eject carries on from a stop.
+                eject["more"] = False
                 continue
-            eject["more"] = False
-            if not mover.owns():
+            if getattr(self.slots[slot], "r_endstop_state", None) == CLEAR:
+                eject["clear"] = eject["free"] = True
+            if eject["clear"] or self._eject_waits(eventtime):
+                self._stop_eject(eject, mover, eventtime)
                 continue
-            if not eject["clear"] and getattr(obj, "r_endstop_state",
-                                              None) == CLEAR:
-                eject["clear"] = True
-            if eject["clear"]:
-                if not eject["free"]:
-                    eject["free"] = True
-                    self._eject_piece(slot, mover, eventtime, EJECT_FREE)
-            elif eject["moved"] < EJECT_LIMIT \
-                    and not self._blocked(eventtime):
-                length = min(EJECT_PIECE, EJECT_LIMIT - eject["moved"])
-                self._eject_piece(slot, mover, eventtime, length)
+            est = mover.held["stepper"].get_mcu().estimated_print_time(
+                eventtime)
+            while mover.held["end"] < est + EJECT_AHEAD:
+                length = min(EJECT_PIECE,
+                             EJECT_LIMIT - EJECT_STOP - eject["moved"])
+                if length < .001:
+                    self._stop_eject(eject, mover, eventtime)
+                    break
+                mover.queue_leg(mover.held["end"], -length, EJECT_SPEED,
+                                EJECT_SPEED)
                 eject["moved"] += length
 
-    def _eject_piece(self, slot, mover, eventtime, distance):
-        start = max(mover.held["end"],
-                    mover.earliest_start(self.slots[slot], eventtime))
-        mover.queue_move(start, -distance, EJECT_SPEED, EJECT_ACCEL)
-        self.ejects[slot]["more"] = True
+    def _stop_eject(self, eject, mover, eventtime):
+        """Slow the slot to a stop after what's queued."""
+        if mover.owns() and mover.continues(eventtime):
+            mover.queue_leg(mover.held["end"], -EJECT_STOP, EJECT_SPEED, 0.)
+            eject["moved"] += EJECT_STOP
+        eject["more"] = False
 
     def _start_eject(self, slot, eject, eventtime, together=False):
         """Take the slot's motor for its eject's first piece, or to carry on
@@ -727,11 +802,11 @@ class BoxSpareSlots:
             # Cleared while it waited, by hand or before an interruption.
             self._finish_eject(slot, eject)
             return
-        if not eject["clear"] and eject["moved"] >= EJECT_LIMIT:
+        if not eject["clear"] and eject["moved"] >= EJECT_LIMIT - .001:
             eject["failed"] = True
             self._finish_eject(slot, eject)
             return
-        if self._blocked(eventtime) or not self._motor_free(slot):
+        if self._eject_waits(eventtime) or not self._motor_free(slot):
             return
         if slot in self._held_slots():
             del self.ejects[slot]
@@ -748,14 +823,17 @@ class BoxSpareSlots:
         obj.slot_not_unload = False
         if not eject["clear"]:
             self._save("slot%d" % slot, AT_INLET)
+        left = EJECT_LIMIT - eject["moved"]
         if eject["clear"]:
             eject["free"] = True
             mover.queue_move(start, -EJECT_FREE, EJECT_SPEED, EJECT_ACCEL)
+        elif left <= EJECT_RAMP + EJECT_STOP:
+            mover.queue_move(start, -left, EJECT_SPEED, EJECT_ACCEL)
+            eject["moved"] = EJECT_LIMIT
         else:
-            length = min(EJECT_PIECE, EJECT_LIMIT - eject["moved"])
-            mover.queue_move(start, -length, EJECT_SPEED, EJECT_ACCEL)
-            eject["moved"] += length
-        eject["more"] = True
+            mover.queue_leg(start, -EJECT_RAMP, 0., EJECT_SPEED)
+            eject["moved"] += EJECT_RAMP
+            eject["more"] = True
         self.active[slot] = "eject"
         logging.info("vo_box_spare_slots: ejecting %s", slot_label(slot))
 
@@ -773,14 +851,14 @@ class BoxSpareSlots:
         if eject["clear"] and eject["free"]:
             self._finish_eject(slot, eject)
             return
-        if not eject["clear"] and eject["moved"] >= EJECT_LIMIT:
+        if not eject["clear"] and eject["moved"] >= EJECT_LIMIT - .001:
             # Every piece up to the limit has run with the inlet still
             # reading filament.
             eject["failed"] = True
             self._finish_eject(slot, eject)
             return
-        logging.info("vo_box_spare_slots: %s eject waits for the Box",
-                     slot_label(slot))
+        logging.info("vo_box_spare_slots: %s eject waits after %.0f mm",
+                     slot_label(slot), eject["moved"])
 
     def _finish_eject(self, slot, eject):
         del self.ejects[slot]

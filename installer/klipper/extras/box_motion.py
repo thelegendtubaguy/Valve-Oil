@@ -841,9 +841,9 @@ class SlotMover:
     nothing the print does is reordered or waits for them, and the motor
     goes back once they have run. It holds the slot's turn in the
     slot-move queue from take() until release() hands the motor back.
-    Klipper's flush of step generation (a tool change's extruder sync,
-    SET_PRESSURE_ADVANCE, homing) waits until near the end of the last move
-    queued, so callers keep moves short."""
+    Klipper's flush of step generation (a tool change's extruder sync, a new
+    pressure advance smooth time, homing) waits until near the end of the
+    last move queued, so callers keep little queued."""
 
     def __init__(self, motion):
         self.motion = motion
@@ -908,6 +908,32 @@ class SlotMover:
         # nothing else moves.
         self.motion_queuing.note_mcu_movequeue_activity(end)
         return end
+
+    def queue_leg(self, start, distance, from_speed, to_speed):
+        """Queue DISTANCE mm at START that goes evenly from FROM_SPEED to
+        TO_SPEED; return when it ends. Legs that each start where the last
+        ends run as one move, and the last must end at 0."""
+        held = self.held
+        length, axis_r = abs(distance), 1. if distance >= 0. else -1.
+        seconds = 2. * length / (from_speed + to_speed)
+        accel = abs(to_speed - from_speed) / seconds
+        accel_t = seconds if to_speed > from_speed else 0.
+        decel_t = seconds if to_speed < from_speed else 0.
+        cruise_t = 0. if accel else seconds
+        self.trapq_append(self.trapq, start, accel_t, cruise_t, decel_t,
+                          held["pos"], 0., 0., axis_r, 0., 0., from_speed,
+                          max(from_speed, to_speed), accel)
+        held["pos"] += distance
+        held["end"] = start + seconds
+        self.motion_queuing.note_mcu_movequeue_activity(held["end"])
+        return held["end"]
+
+    def continues(self, eventtime):
+        """Whether a leg may still start where the last one ends: Klipper
+        hasn't generated steps past it."""
+        est = self.held["stepper"].get_mcu().estimated_print_time(eventtime)
+        return self.held["end"] >= \
+            self.motion_queuing.calc_step_gen_restart(est)
 
     def owns(self):
         held = self.held

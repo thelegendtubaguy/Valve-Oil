@@ -107,7 +107,7 @@ export type BoxState = {
    * print is printing, Klipper is ready, and Valve Oil's module and VO_BOX_SLOT_EJECT are there.
    */
   spareSlots: number[]
-  /** Spare slots that eject now: not moving, with no QIDI Box task and no tool change running. */
+  /** Spare slots that eject now: not moving or waiting to, with no QIDI Box task and no tool change running. */
   spareEject: number[]
   /**
    * The Boxes in box.cfg that Valve Oil leaves out until they have the Valve Oil Box firmware, as vo_printer_warnings
@@ -189,7 +189,7 @@ export function deriveBox(s: PrinterState, lists: Lists): BoxState {
     ready && printState === 'printing' && printSlots != null && hasCommand(commands, 'VO_BOX_SLOT_EJECT')
       ? slots.filter((sl) => sl.index !== QIDI_BOX_EXTERNAL_SLOT && sl.present && !printSlots.includes(sl.index) && sl.index !== loadedSlot && sl.index !== hubSlot).map((sl) => sl.index)
       : []
-  const moving = slotList(spare?.moving) ?? []
+  const moving = [...(slotList(spare?.moving) ?? []), ...(slotList(spare?.queued) ?? [])]
   const toolChange = qidiBoxToolChange(st)
   const spareEject = task == null && !toolChange ? spareSlots.filter((i) => !moving.includes(i)) : []
   const fromTag: Record<number, boolean> = {}

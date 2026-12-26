@@ -46,10 +46,11 @@ class Ffi:
 
     def trapq_append(self, trapq, start, accel_t, cruise_t, decel_t, pos, y, z, axis_r, ay, az, start_v,
                      cruise_v, accel):
-        trapq.moves.append(types.SimpleNamespace(start=start, end=start + accel_t + cruise_t + decel_t,
-                                                 distance=axis_r * (cruise_v * (accel_t + decel_t) / 2.
-                                                                    + cruise_v * cruise_t),
-                                                 peak=cruise_v, accel=accel, pos=pos))
+        distance = (start_v + cruise_v) * accel_t / 2. + cruise_v * cruise_t + (cruise_v - accel * decel_t / 2.) * decel_t
+        trapq.moves.append(types.SimpleNamespace(
+            start=start, end=start + accel_t + cruise_t + decel_t, distance=axis_r * distance, peak=cruise_v,
+            accel=accel, pos=pos, start_v=start_v if accel_t else cruise_v,
+            end_v=cruise_v - accel * decel_t))
 
     def trapq_finalize_moves(self, trapq, free_time, clear_history_time):
         pass
@@ -423,6 +424,8 @@ class Printer:
         }
         if runout is not None:
             self.objects["vo_box_runout_continue"] = Runout(self, runout)
+        self.endpoints = {"gcode/script": lambda request: self.gcode.run_script(request.get_str("script"))}
+        self.objects["webhooks"] = types.SimpleNamespace(_endpoints=self.endpoints)
         self.motion_queuing = MotionQueuing(self.ffi)
         self.objects["motion_queuing"] = self.motion_queuing
         self.handlers = {}
@@ -455,6 +458,8 @@ class Printer:
                 os.unlink(path)
 
     # Klipper's Printer
+    command_error = CommandError
+
     def get_reactor(self):
         return self.reactor
 
@@ -497,6 +502,10 @@ class Printer:
 
     def run(self, seconds):
         self.reactor.advance(self.reactor.now + seconds)
+
+    def endpoint(self, script):
+        """The operator's G-code, as Moonraker sends it to Klipper."""
+        self.endpoints["gcode/script"](types.SimpleNamespace(get_str=lambda name: script))
 
     def box_flow(self, running):
         self.inserts.engine.flow = self.box_motion.Flow(13, 0) if running else None
@@ -800,6 +809,15 @@ class EjectTests(unittest.TestCase):
         self.addCleanup(printer.close)
         return printer
 
+    def one_run(self, moves):
+        """The moves are one run that speeds up to 100 mm/s once and stops once."""
+        for before, after in zip(moves, moves[1:]):
+            self.assertAlmostEqual(before.end, after.start)
+            self.assertAlmostEqual(before.end_v, 100.)
+            self.assertAlmostEqual(after.start_v, 100.)
+        self.assertAlmostEqual(moves[0].start_v, 0.)
+        self.assertAlmostEqual(moves[-1].end_v, 0.)
+
     def eject(self, printer, slot):
         gcmd = GCmd("VO_BOX_SLOT_EJECT", {"SLOT": str(slot)})
         printer.gcode.handlers["VO_BOX_SLOT_EJECT"](gcmd)
@@ -815,13 +833,16 @@ class EjectTests(unittest.TestCase):
         self.assertEqual(printer.variables["slot2"], 3)
         printer.run(6.)
         printer.press(2, 1)
+        cleared = printer.reactor.now + printer.clock_offset
         printer.run(20.)
         moves = printer.moves(2)
-        self.assertTrue(all(move.distance < 0 and move.accel == 50. for move in moves))
-        # 100 mm pieces at QIDI's 100 mm/s and 50 mm/s^2 peak at about 71 mm/s.
-        self.assertTrue(all(abs(move.distance) <= 100.001 for move in moves))
-        self.assertAlmostEqual(max(move.peak for move in moves), math.sqrt(100. * 50.))
-        self.assertAlmostEqual(moves[-1].distance, -printer.module.EJECT_FREE)
+        self.assertTrue(all(move.distance < 0 for move in moves))
+        self.one_run(moves)
+        self.assertEqual(moves[0].accel, 50.)
+        # Far enough past the sensor to free the filament, and no further than what was queued and the stop.
+        past = sum(-move.distance for move in moves if move.start >= cleared)
+        self.assertGreater(past, printer.module.EJECT_FREE)
+        self.assertLess(moves[-1].end - cleared, 3.5)
         self.assertEqual(printer.variables["slot2"], 0)
         # Not counted as a runout, as QIDI's callback would.
         self.assertNotIn("runout_2", printer.variables)
@@ -851,9 +872,11 @@ class EjectTests(unittest.TestCase):
                 self.eject(printer, 2)
                 printer.run(0.2)
                 printer.box_flow(True)
-                pieces = len(printer.moves(2))
+                asked = printer.reactor.now + printer.clock_offset
                 printer.run(10.)
-                self.assertEqual(len(printer.moves(2)), pieces)
+                pieces = len(printer.moves(2))
+                self.one_run(printer.moves(2))
+                self.assertLess(printer.moves(2)[-1].end - asked, 3.5)
                 self.assertFalse(printer.motion.queue.busy())
                 self.assertTrue(printer.slots[2].slot_not_unload)
                 self.assertEqual(printer.status()["queued"], [2])
@@ -872,13 +895,13 @@ class EjectTests(unittest.TestCase):
     def test_an_inlet_that_clears_during_the_last_piece_is_ejected_not_failed(self):
         printer = self.printer()
         self.eject(printer, 2)
-        limit = printer.module.EJECT_LIMIT
+        limit = printer.module.EJECT_LIMIT - .001
         while True:
             printer.run(0.05)
             moves = printer.moves(2)
-            # Past the point where the next piece would have been queued.
+            # The stop at the limit is queued and still runs.
             if -sum(m.distance for m in moves) >= limit \
-                    and printer.reactor.now + printer.clock_offset > moves[-1].end - 0.9:
+                    and printer.reactor.now + printer.clock_offset > moves[-1].end - 0.2:
                 break
         printer.press(2, 1)
         printer.run(10.)
@@ -886,6 +909,99 @@ class EjectTests(unittest.TestCase):
         self.assertAlmostEqual(printer.moves(2)[-1].distance, -printer.module.EJECT_FREE)
         self.assertFalse(any(line.startswith("!!") for line in printer.gcode.responses))
         self.assertIn("Box slot 1C ejected.", printer.gcode.responses)
+
+    def test_an_eject_doesnt_wait_for_the_toolheads_planned_moves_between_pieces(self):
+        # While a print moves, Klipper has 2.5 s of moves planned and 2.2 s of steps generated.
+        printer = self.printer()
+
+        def printing(eventtime):
+            est = eventtime + printer.clock_offset
+            printer.toolhead.print_time = est + 2.5
+            printer.motion_queuing.generated = est + 2.2
+            return eventtime + 0.05
+        printer.reactor.register_timer(printing, 0.)
+        self.eject(printer, 2)
+        printer.run(12.)
+        printer.press(2, 1)
+        printer.run(10.)
+        self.one_run(printer.moves(2))
+        self.assertIn("Box slot 1C ejected.", printer.gcode.responses)
+
+    def test_an_eject_carries_on_from_a_stop_after_klipper_was_held_up(self):
+        printer = self.printer()
+        self.eject(printer, 2)
+        printer.run(4.)
+        first = printer.moves(2)
+        printer.motion_queuing.generated = first[-1].end + 0.5
+        printer.run(3.)
+        after = printer.moves(2)[len(first):]
+        self.assertTrue(after)
+        self.assertGreaterEqual(after[0].start, first[-1].end + 0.5)
+        self.assertAlmostEqual(after[0].start_v, 0.)
+        printer.press(2, 1)
+        printer.run(10.)
+        self.one_run(printer.moves(2)[len(first):])
+        self.assertIn("Box slot 1C ejected.", printer.gcode.responses)
+
+    def homing(self, printer, event, toolhead=None):
+        hmove = types.SimpleNamespace(toolhead=toolhead or printer.toolhead)
+        for callback in printer.handlers["homing:homing_move_" + event]:
+            callback(hmove)
+
+    def test_an_eject_stops_for_homing_and_probing_and_carries_on_after(self):
+        printer = self.printer()
+        self.eject(printer, 2)
+        printer.run(3.)
+        # Klipper waits for what is queued right after this event, so the stop must be queued during it.
+        self.homing(printer, "begin")
+        moves = printer.moves(2)
+        self.one_run(moves)
+        self.assertEqual(printer.motion_queuing.activity[-1], moves[-1].end)
+        for _ in range(3):
+            printer.run(4.)
+            self.homing(printer, "end")
+            printer.run(2.)
+            self.homing(printer, "begin")
+        self.assertEqual(len(printer.moves(2)), len(moves))
+        self.homing(printer, "end")
+        printer.run(printer.module.HOMING_REST + 1.)
+        self.assertGreater(len(printer.moves(2)), len(moves))
+        # A Box slot's own home holds nothing.
+        running = len(printer.moves(2))
+        self.homing(printer, "begin", toolhead=object())
+        printer.run(1.)
+        self.assertGreater(len(printer.moves(2)), running)
+        printer.press(2, 1)
+        printer.run(10.)
+        self.assertIn("Box slot 1C ejected.", printer.gcode.responses)
+
+    def test_an_eject_asked_during_a_tool_change_runs_once_its_done(self):
+        printer = self.printer()
+        printer.inserts.engine.set_tool_change(True)
+        gcmd = self.eject(printer, 2)
+        self.assertIn("ejects once", gcmd.responses[0])
+        printer.run(5.)
+        self.assertEqual(printer.moves(2), [])
+        printer.inserts.engine.set_tool_change(False)
+        printer.run(1.)
+        self.assertTrue(printer.moves(2))
+
+    def test_the_operators_eject_skips_the_gcode_queue(self):
+        # PRINT_START holds the G-code lock until the print's first line, so run_script would wait for it.
+        printer = self.printer()
+        printer.endpoint("  vo_box_slot_eject slot=2 ")
+        self.assertEqual(printer.gcode.scripts, [])
+        printer.run(1.)
+        self.assertTrue(printer.moves(2))
+        with self.assertRaises(CommandError):
+            printer.endpoint("VO_BOX_SLOT_EJECT SLOT=0")
+        self.assertIn("!! VO_BOX_SLOT_EJECT: the print uses slot 1A", printer.gcode.responses[-1])
+        self.assertEqual(printer.gcode.scripts, [])
+        # Anything else goes through the queue, a script with more in it included.
+        for script in ("M400", "M400\nVO_BOX_SLOT_EJECT SLOT=2"):
+            with contextlib.suppress(CommandError):
+                printer.endpoint(script)
+            self.assertEqual(printer.gcode.scripts[-1], script)
 
     def test_an_eject_before_the_file_is_read_refuses_an_unmapped_tools_slot(self):
         # With QIDI's Box controller an unmapped T2 prints from slot 2.
@@ -903,13 +1019,10 @@ class EjectTests(unittest.TestCase):
             "a runout would continue from it": (
                 {"runout": "type_color", "variables": {"type_slot0": "PLA", "color_slot0": 3,
                                                        "type_slot2": "PLA", "color_slot2": 3}}, 2),
-            "a tool change": ({}, 2),
         }
         for name, (kwargs, slot) in cases.items():
             with self.subTest(name):
                 printer = self.printer(**kwargs)
-                if name == "a tool change":
-                    printer.inserts.engine.set_tool_change(True)
                 with self.assertRaises(CommandError):
                     self.eject(printer, slot)
                 printer.run(5.)

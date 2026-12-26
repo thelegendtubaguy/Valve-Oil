@@ -7,7 +7,10 @@ what they send each board into steps. The risks they guard:
 - a step count that differs from Klipper's after the early end, which would put the next move or home off, or a
   step that reaches a board late
 - a motor left on the rail's queue, or an extruder that jumps on its next G-code move
-- a pull that runs on past the sensor by more than what was already sent"""
+- a pull that runs on past the sensor by more than what was already sent
+
+The eject of a slot a print doesn't use (vo_box_spare_slots) steps the slot from a timer beside the print on the same
+code, so its steps are checked here too."""
 from __future__ import annotations
 
 import bisect
@@ -78,6 +81,9 @@ def build():
              for name in ("box_motion_feed", "box_motion_insert", "box_motion_load", "box_motion_print")}
     k.box_motion = load_extra("box_motion", "extras.vo_box_motion", stand_ins={
         "extras": extras, "extras.force_move": force_move, "extras.homing": homing, "chelper": chelper, **parts})
+    slots = {"extras": extras, "extras.vo_box_motion": k.box_motion}
+    slots["extras.vo_box_spool_roll"] = load_extra("box_spool_roll", "extras.vo_box_spool_roll", stand_ins=slots)
+    k.box_spare_slots = load_extra("box_spare_slots", "extras.vo_box_spare_slots", stand_ins=slots)
     return k
 
 
@@ -553,6 +559,84 @@ class BoxPullTest(unittest.TestCase):
         self.assertEqual(self.handed(printer.slot), slot)
         self.assertTrue(printer.objects[self.k.box_motion.TOOLHEAD_SENSOR].runout_helper.sensor_enabled)
         self.assertFalse(printer.motion.queue.busy())
+
+    # ------------------------------------------------- ejects during a print
+    def ejecting(self):
+        """A printing print whose filament is in another slot, with slot 1's eject asked for."""
+        printer = self.printer()
+        variables = {"slot1": 1, "value_t0": "slot0", "slot_sync": "slot0", "last_load_slot": "slot0"}
+
+        def save(gcmd):
+            variables[gcmd["VARIABLE"]] = gcmd["VALUE"]
+        gcode = printer.objects["gcode"]
+        gcode.create_gcode_command = lambda command, line, params: params
+        gcode.respond_info = lambda message: None
+        printer.box.r_endstop_state = 0
+        printer.objects.update({
+            "save_variables": types.SimpleNamespace(allVariables=variables, cmd_SAVE_VARIABLE=save),
+            "print_stats": types.SimpleNamespace(get_status=lambda eventtime: {"state": "printing"}),
+            "box_extras": types.SimpleNamespace(b_endstop_state=0),
+            "vo_box_motion": types.SimpleNamespace(
+                motion=printer.motion, inserts=None, feed=types.SimpleNamespace(armed=("mcu_box1", 0)),
+                engine=types.SimpleNamespace(flow=None, tool_change=False))})
+        spare = self.k.box_spare_slots.load_config(Config(printer, "vo_box_spare_slots"))
+        spare._connect()
+        spare._ready()
+        spare.file_tools = {0}
+        spare.cmd_VO_BOX_SLOT_EJECT(types.SimpleNamespace(
+            get_int=lambda name, **limits: 1, error=CommandError, respond_info=lambda message: None))
+        return printer, spare
+
+    def print_for(self, printer, seconds):
+        """Extrude in short moves without waiting for them, as a print does."""
+        end = printer.reactor.now + seconds
+        while printer.reactor.now < end:
+            position = printer.toolhead.get_position()
+            position[3] += .5
+            printer.toolhead.move(position, 5.)
+
+    def longest_gap(self, printer, first, last):
+        """The longest time between two of the slot's steps from FIRST to LAST mm into its eject, s."""
+        board, oid = printer.slot.get_mcu(), printer.slot.get_oid()
+        steps = [round(mm / printer.slot.get_step_dist()) for mm in (first, last)]
+        clocks = board.clocks[oid][steps[0]:steps[1]]
+        return max(after - before for before, after in zip(clocks, clocks[1:])) / FREQ[2]
+
+    def test_an_eject_during_a_print_pulls_in_one_run_until_the_inlet_clears(self) -> None:
+        printer, spare = self.ejecting()
+        while printer.turned(printer.slot) > -800.:
+            self.print_for(printer, .1)
+        printer.box.r_endstop_state = 1
+        self.print_for(printer, 8.)
+        self.assertEqual((spare.active, spare.ejects), ({}, {}))
+        pulled = -printer.travel(printer.slot)
+        self.assertTrue(850. < pulled < 1130., pulled)
+        # At 100 mm/s throughout, but for the start and the stop.
+        self.assertLess(self.longest_gap(printer, 100., pulled - 20.), 1.2 * printer.slot.get_step_dist() / 100.)
+        printer.toolhead.wait_moves()
+        self.assert_steps_agree(printer)
+
+    def test_a_probe_waits_only_for_what_an_eject_has_queued(self) -> None:
+        printer, spare = self.ejecting()
+        printer.reactor.pause(printer.reactor.now + 5.)
+        self.assertLess(printer.turned(printer.slot), -100.)
+        asked = printer.reactor.now
+        # Klipper's homing move sends this event, then flushes, and flushes again with the nozzle on the bed.
+        spare._homing_begin(types.SimpleNamespace(toolhead=printer.toolhead))
+        printer.toolhead.flush_step_generation()
+        self.assertLess(printer.reactor.now - asked, 3.2)
+        printer.reactor.pause(printer.reactor.now + .5)
+        stopped = printer.turned(printer.slot)
+        self.assertAlmostEqual(stopped, printer.travel(printer.slot))
+        touched = printer.reactor.now
+        printer.toolhead.flush_step_generation()
+        self.assertLess(printer.reactor.now - touched, .01)
+        spare._homing_end(types.SimpleNamespace(toolhead=printer.toolhead))
+        printer.reactor.pause(printer.reactor.now + 4.)
+        self.assertAlmostEqual(printer.turned(printer.slot), stopped)
+        printer.reactor.pause(printer.reactor.now + 6.)
+        self.assertLess(printer.turned(printer.slot), stopped - 100.)
+        self.assertEqual(printer.slot.get_mcu().late, [])
 
 
 if __name__ == "__main__":
