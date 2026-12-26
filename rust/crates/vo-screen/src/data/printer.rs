@@ -135,6 +135,8 @@ const SUBSCRIBE: &[&str] = &[
     // A print scheduled to start later and the notice of one that didn't, which Home shows; they change only when a
     // print is scheduled, starts, or is dropped.
     super::schedule::OBJECT,
+    // Settings → Printer's skew profiles, which change only when one is saved or chosen and as a print starts and ends.
+    super::skew::OBJECT,
 ];
 /// Object types subscribed in full: every object whose name starts with one of these.
 const SUBSCRIBE_TYPES: &[&str] = &["heater_generic ", "box_stepper ", "aht20_f "];

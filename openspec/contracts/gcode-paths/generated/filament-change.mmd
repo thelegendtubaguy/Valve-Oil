@@ -24,6 +24,7 @@ T[next_extruder]
 M106 S0
 "]
   entry1 --> entry1_step7["M109.0 S"]
+  entry1 --> entry1_step8["TOOL_CHANGE_END"]
   entry2["QIDI Studio filament change (Max 4)"]
   path --> entry2
   entry2 --> entry2_step1["{if max_layer_z + 3 > max_print_height}
@@ -47,6 +48,7 @@ T[next_extruder]
 M106 S0
 "]
   entry2 --> entry2_step7["M109.0 S"]
+  entry2 --> entry2_step8["TOOL_CHANGE_END"]
   entry3["OrcaSlicer filament change (Plus 5)"]
   path --> entry3
   entry3 --> entry3_step1["{if max_layer_z + 3 > max_print_height}
@@ -70,6 +72,7 @@ T[next_extruder]
 M106 S0
 "]
   entry3 --> entry3_step7["M109.0 S"]
+  entry3 --> entry3_step8["TOOL_CHANGE_END"]
   entry4["QIDI Studio filament change (Plus 5)"]
   path --> entry4
   entry4 --> entry4_step1["{if max_layer_z + 3 > max_print_height}
@@ -93,6 +96,7 @@ T[next_extruder]
 M106 S0
 "]
   entry4 --> entry4_step7["M109.0 S"]
+  entry4 --> entry4_step8["TOOL_CHANGE_END"]
   entry5["OrcaSlicer filament change (Smart 5)"]
   path --> entry5
   entry5 --> entry5_step1["{if max_layer_z + 3 > max_print_height}
@@ -116,6 +120,7 @@ T[next_extruder]
 M106 S0
 "]
   entry5 --> entry5_step7["M109.0 S"]
+  entry5 --> entry5_step8["TOOL_CHANGE_END"]
   entry6["QIDI Studio filament change (Smart 5)"]
   path --> entry6
   entry6 --> entry6_step1["{if max_layer_z + 3 > max_print_height}
@@ -139,6 +144,7 @@ T[next_extruder]
 M106 S0
 "]
   entry6 --> entry6_step7["M109.0 S"]
+  entry6 --> entry6_step8["TOOL_CHANGE_END"]
   entry7["OrcaSlicer filament change (Q2)"]
   path --> entry7
   entry7 --> entry7_step1["{if max_layer_z + 3 > max_print_height}
@@ -162,6 +168,7 @@ T[next_extruder]
 M106 S0
 "]
   entry7 --> entry7_step7["M109.0 S"]
+  entry7 --> entry7_step8["TOOL_CHANGE_END"]
   entry8["QIDI Studio filament change (Q2)"]
   path --> entry8
   entry8 --> entry8_step1["{if max_layer_z + 3 > max_print_height}
@@ -185,6 +192,7 @@ T[next_extruder]
 M106 S0
 "]
   entry8 --> entry8_step7["M109.0 S"]
+  entry8 --> entry8_step8["TOOL_CHANGE_END"]
   OPTIMIZED_CUT_FILAMENT --> branch_cut_or_hand_off_to_vendor_flow["cut_or_hand_off_to_vendor_flow"]
   branch_cut_or_hand_off_to_vendor_flow --> _VO_CUT_FILAMENT_MOTION["_VO_CUT_FILAMENT_MOTION"]
   OPTIMIZED_MOVE_TO_TRASH --> branch_chute_move_skipped_once_after_vendor_cut["chute_move_skipped_once_after_vendor_cut"]

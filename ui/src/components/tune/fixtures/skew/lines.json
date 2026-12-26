@@ -1,0 +1,16 @@
+[
+  {"line": "SET_SKEW XY=141.3363,141.5064,99.8692 XZ=141.4426,141.4001,99.8692 YZ=141.4166,141.4261,99.8417", "xy": -0.0689, "xz": 0.0172, "yz": -0.0038},
+  {"line": "SET_SKEW XZ=141.4426,141.4001,99.8692", "xy": 0, "xz": 0.0172, "yz": 0},
+  {"line": "SET_SKEW XY=140,142.4,100", "xy": -0.9739, "xz": 0, "yz": 0},
+  {"line": "SET_SKEW XY=99.8692,141.5064,141.3363", "error": "XY isn't a possible measurement. Copy the whole line from the calculator again."},
+  {"line": "SET_SKEW XY=1,2", "error": "XY isn't a possible measurement. Copy the whole line from the calculator again."},
+  {"line": "SET_SKEW XY=a,b,c", "error": "XY isn't a possible measurement. Copy the whole line from the calculator again."},
+  {"line": "SET_SKEW XY=141,141,0", "error": "XY isn't a possible measurement. Copy the whole line from the calculator again."},
+  {"line": "SET_SKEW XY=-141,141,99", "error": "XY isn't a possible measurement. Copy the whole line from the calculator again."},
+  {"line": "SET_SKEW XY=141,141,99,1", "error": "XY isn't a possible measurement. Copy the whole line from the calculator again."},
+  {"line": "SET_SKEW XY=100,100,200", "error": "XY isn't a possible measurement. Copy the whole line from the calculator again."},
+  {"line": "SET_SKEW XY=141.3363,141.5064,99.8692 YZ=nan,141,99", "error": "YZ isn't a possible measurement. Copy the whole line from the calculator again."},
+  {"line": "SET_SKEW XY=141.3363,141.5064,99.8692 XZ=140,143.5,100", "error": "XZ is 1.41° off, and a profile corrects up to 1°. Check the measurements, or square the printer's frame first."},
+  {"line": "SET_SKEW CLEAR=1", "error": "The SET_SKEW line has no XY, XZ, or YZ. Copy the whole line from the calculator again."},
+  {"line": "SET_SKEW", "error": "The SET_SKEW line has no XY, XZ, or YZ. Copy the whole line from the calculator again."}
+]

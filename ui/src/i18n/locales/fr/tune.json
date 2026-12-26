@@ -3,7 +3,8 @@
     "title": "Réglages fins",
     "tab_full": "Calibration complète",
     "tab_probe": "Sonde",
-    "tab_motion": "Mouvement"
+    "tab_motion": "Mouvement",
+    "tab_skew": "Équerrage"
   },
   "full": {
     "shaper": "Input shaper",
@@ -544,6 +545,11 @@
       "title": "Orientation des axes",
       "what": "Déplace X, puis Y, puis Z, et en déduit comment l’accéléromètre est monté d’après l’axe de la puce qui a senti chaque mouvement.",
       "use": "S’il correspond, rien à faire. Sinon, mettez l’axes_map proposé dans la section de l’accéléromètre de printer.cfg et relancez l’input shaper. Ce n’est utile qu’après un changement de carte de tête ou d’accéléromètre."
+    },
+    "skew": {
+      "title": "Correction d’équerrage",
+      "what": "Corrige les impressions légèrement penchées parce que les axes de l’imprimante ne sont pas parfaitement perpendiculaires.",
+      "use": "Choisissez Désactivé, imprimez un test d’équerrage comme le Calilantern et saisissez vos mesures dans son calculateur. Ajoutez un profil avec la ligne SET_SKEW qu’il vous donne."
     }
   },
   "chopper": {
@@ -827,5 +833,25 @@
     "how_early": "En avance",
     "how_late": "En retard",
     "how_steps_caption": "{{n}} pas, ralentis {{slow}}× depuis {{ms}} ms. Chaque impulsion penche vers l’endroit où la correction la déplace."
+  },
+  "skew": {
+    "add": "Ajouter un profil",
+    "add_title": "Ajouter un profil d’équerrage",
+    "line": "Ligne SET_SKEW du calculateur",
+    "save": "Enregistrer et utiliser",
+    "empty": "Imprimez un test d’équerrage comme le Calilantern, puis ajoutez la ligne SET_SKEW que son calculateur vous donne.",
+    "not_a_line": "Collez la ligne qui commence par SET_SKEW.",
+    "no_plane": "La ligne SET_SKEW ne contient ni XY, ni XZ, ni YZ. Copiez à nouveau toute la ligne depuis le calculateur.",
+    "impossible": "{{plane}} n’est pas une mesure possible. Copiez à nouveau toute la ligne depuis le calculateur.",
+    "too_much": "{{plane}} est décalé de {{degrees}}°, et un profil corrige jusqu’à {{max}}°. Vérifiez les mesures, ou remettez d’abord le châssis de l’imprimante d’équerre.",
+    "bad_name": "Le nom ne peut pas contenir %.",
+    "print_keeps": "Cette impression garde {{name}}.",
+    "print_unnamed": "Cette impression garde sa correction.",
+    "print_off": "Cette impression n’est pas corrigée.",
+    "next_uses": "La prochaine impression utilise {{name}}.",
+    "next_off": "La prochaine impression n’est pas corrigée.",
+    "remove_chosen": "Les impressions ne sont plus corrigées tant que vous ne choisissez pas un autre profil.",
+    "remove_body": "Pour l’utiliser à nouveau, ajoutez de nouveau sa ligne SET_SKEW.",
+    "needs_start": "Nécessite le G-code de démarrage de Valve Oil dans votre trancheur."
   }
 }

@@ -39,6 +39,7 @@ SUBSCRIBED = {
     "fan_generic auxiliary_cooling_fan": ["speed"],
     "exclude_object": ["excluded_objects", "objects"],
     "toolhead": ["position"],
+    "vo_skew": ["print_factors"],
     "webhooks": ["state", "state_message"],
     "save_variables": ["variables"],
     "print_stats_manager": ["sub_status"],

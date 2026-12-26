@@ -3,7 +3,8 @@
     "title": "Tune",
     "tab_full": "Full calibration",
     "tab_probe": "Probe",
-    "tab_motion": "Motion"
+    "tab_motion": "Motion",
+    "tab_skew": "Skew"
   },
   "full": {
     "shaper": "Input shaper",
@@ -544,6 +545,11 @@
       "title": "Axes map",
       "what": "Moves X, then Y, then Z, and works out how the accelerometer is mounted from which chip axis felt each move.",
       "use": "Matches means nothing to do. Otherwise put the suggested axes_map in the accelerometer's section of printer.cfg and run input shaper again. You'd only need it after changing the toolhead board or accelerometer."
+    },
+    "skew": {
+      "title": "Skew correction",
+      "what": "Corrects prints that come out slightly slanted because the printer's axes aren't perfectly square.",
+      "use": "Set it to Off, print a skew test such as the Calilantern, and enter your measurements in its calculator. Add a profile with the SET_SKEW line it gives you."
     }
   },
   "chopper": {
@@ -827,5 +833,25 @@
     "how_early": "Early",
     "how_late": "Late",
     "how_steps_caption": "{{n}} steps, slowed {{slow}}× from {{ms}} ms. Each pulse leans to where the correction moves it."
+  },
+  "skew": {
+    "add": "Add profile",
+    "add_title": "Add skew profile",
+    "line": "SET_SKEW line from the calculator",
+    "save": "Save and use",
+    "empty": "Print a skew test such as the Calilantern, then add the SET_SKEW line its calculator gives you.",
+    "not_a_line": "Paste the line that starts with SET_SKEW.",
+    "no_plane": "The SET_SKEW line has no XY, XZ, or YZ. Copy the whole line from the calculator again.",
+    "impossible": "{{plane}} isn't a possible measurement. Copy the whole line from the calculator again.",
+    "too_much": "{{plane}} is {{degrees}}° off, and a profile corrects up to {{max}}°. Check the measurements, or square the printer's frame first.",
+    "bad_name": "The name can't contain %.",
+    "print_keeps": "This print keeps {{name}}.",
+    "print_unnamed": "This print keeps its correction.",
+    "print_off": "This print isn't corrected.",
+    "next_uses": "The next print uses {{name}}.",
+    "next_off": "The next print isn't corrected.",
+    "remove_chosen": "Prints aren't corrected until you choose another profile.",
+    "remove_body": "To use it again, add its SET_SKEW line again.",
+    "needs_start": "Needs Valve Oil's start G-code in your slicer."
   }
 }
