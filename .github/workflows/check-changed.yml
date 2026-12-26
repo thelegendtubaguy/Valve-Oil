@@ -141,6 +141,9 @@ jobs:
     needs: core-test-times
     name: core-tests (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
+    # A shard takes about 3 minutes, and the slowest of 382 took 9.5 (December 2026). A hung one otherwise holds the
+    # run for GitHub's 6 hours.
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
