@@ -728,3 +728,14 @@ Settings → Printer on the VO screen SHALL offer the quiet hours settings VO UI
 #### Scenario: Setting the hours
 - **WHEN** an operator sets quiet hours from 23 to 7 on the VO screen
 - **THEN** the printer saves the same variables as from VO UI, and VO UI shows 23 to 7
+
+### Requirement: Skew profile on the touchscreen
+Settings → Printer on the VO screen SHALL offer Off and the saved skew profiles once there is a profile, with VO UI's command. Adding and removing profiles stays in VO UI, where a calculator's line can be pasted.
+
+#### Scenario: Choosing a profile
+- **WHEN** an operator chooses another skew profile on the VO screen
+- **THEN** the next print uses it, and VO UI shows it chosen
+
+#### Scenario: No profiles
+- **WHEN** no skew profile is saved
+- **THEN** the VO screen shows no skew setting
