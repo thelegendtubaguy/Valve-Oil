@@ -708,6 +708,7 @@
     "vo_box_runout_pause": "Pause",
     "vo_box_runout_type": "Même type",
     "vo_box_runout_type_color": "Même type et même couleur",
+    "vo_box_humidity_all_types": "Alerter pour tous les types de filament",
     "vo_box_humidity_threshold": "Alerter à",
     "vo_box_humidity_threshold_sub": "L’humidité de la Box à partir de laquelle l’alerte se déclenche.",
     "vo_box_fan_threshold": "Ventilateurs de brassage au-dessus de",

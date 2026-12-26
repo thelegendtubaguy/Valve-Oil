@@ -711,6 +711,7 @@
     "vo_box_runout_pause": "Pausar",
     "vo_box_runout_type": "Mismo tipo",
     "vo_box_runout_type_color": "Mismo tipo y color",
+    "vo_box_humidity_all_types": "Avisar para todos los tipos de filamento",
     "vo_box_humidity_threshold": "Avisar a partir de",
     "vo_box_humidity_threshold_sub": "La humedad del Box a la que empieza el aviso.",
     "vo_box_fan_threshold": "Ventiladores de circulación por encima de",

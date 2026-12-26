@@ -394,19 +394,27 @@ While a USB QIDI Box heater has a nonzero target, Valve Oil configuration SHALL 
 - **THEN** the slot motor is disabled again if it was disabled, and a Box flow that starts during the turn waits for it to finish
 
 ### Requirement: QIDI Box humidity warning
-When a print's Box print start (`BOX_PRINT_START EXTRUDER=`) or tool change (`T_MANAGER T=`) takes a QIDI Box slot whose filament type takes up moisture, while that Box's `aht20_f heater_box<N>` humidity is at or above `vo_box_humidity_threshold`, Valve Oil configuration SHALL warn in the console and as a printer warning, unless `vo_box_humidity_warning` is `0`. The print start or tool change SHALL run unchanged, and the check SHALL NOT wait, pause, stop, heat, or start drying.
+At print start (`BOX_PRINT_START`) and tool changes (`T_MANAGER`), Valve Oil SHALL warn in the console and printer warnings when the print takes a slot with a known filament type covered by the check and the Box reads at or above `vo_box_humidity_threshold`, unless `vo_box_humidity_warning` is `0`. The print start or tool change SHALL run unchanged, and the check SHALL NOT wait, pause, stop, heat, or start drying.
 
 #### Scenario: Moisture-sensitive filament in a humid Box
 - **WHEN** a print's tool change takes slot 1C, whose filament type is PETG, while Box 1 reads 52 % humidity with the default warning level
 - **THEN** the console and the printer warnings name Box 1, 1C, the filament, and 52 %
 - **AND** the tool change and the print run as they would without the check
 
+#### Scenario: All filament types selected
+- **WHEN** a print takes an ABS slot at the warning level with `vo_box_humidity_all_types` set to `1`
+- **THEN** the console and printer warning report the slot and Box humidity without recommending drying
+
 #### Scenario: No warning
-- **WHEN** the slot's filament type is PLA, ABS, or ASA, the Box reads below the warning level, the tool prints from the external spool, the tool change comes outside a print, or `vo_box_humidity_warning` is `0`
+- **WHEN** the slot's type is unknown, the type is PLA, ABS, or ASA with the default settings, the Box reads below the warning level, the tool prints from the external spool, the tool change comes outside a print, or `vo_box_humidity_warning` is `0`
 - **THEN** nothing is said and no printer warning is raised
 
 ### Requirement: QIDI Box humidity warning slots and filament types
-The humidity warning SHALL map a tool to its slot by `value_t<tool>`. A tool without a mapping SHALL map to `slot<tool>` where the vendor `multi_color_controller` is loaded, and to the external spool otherwise, which SHALL NOT be checked. A filament type takes up moisture when its family, the part of the vendor filament type before its first dash or space, is PA, PA6, PA11, PA12, PAHT, PPA, UltraPA, PET, PETG, TPU, TPE, TPEE, PEBA, PVA, BVOH, PC, or PPS.
+The humidity warning SHALL map a tool to its slot by `value_t<tool>`. A tool without a mapping SHALL map to `slot<tool>` where the vendor `multi_color_controller` is loaded, and to the external spool otherwise, which SHALL NOT be checked. By default, only moisture-sensitive types SHALL warn. Setting `vo_box_humidity_all_types` to `1` SHALL include every known type.
+
+#### Scenario: Default filament families
+- **WHEN** the printer checks a slot with `vo_box_humidity_all_types` at its default of `0`
+- **THEN** a filament type counts as moisture-sensitive when its family, the part of the vendor filament type before its first dash or space, is PA, PA6, PA11, PA12, PAHT, PPA, UltraPA, PET, PETG, TPU, TPE, TPEE, PEBA, PVA, BVOH, PC, or PPS.
 
 #### Scenario: Unmapped tool without the multi-color controller
 - **WHEN** a print's tool change takes a tool with no `value_t<tool>` on firmware without the vendor `multi_color_controller`
@@ -417,7 +425,7 @@ The humidity warning SHALL map a tool to its slot by `value_t<tool>`. A tool wit
 - **THEN** it warns as PETG, PA12, or TPU would
 
 ### Requirement: QIDI Box humidity warning level, lifetime, and report
-The warning level SHALL be the saved variable `vo_box_humidity_threshold` from 10 to 90 % RH, and 40 otherwise. A humidity warning SHALL last until the next print start, until that Box's humidity falls below the warning level, or until the check is turned off. `VO_BOX_HUMIDITY` SHALL report each Box's humidity, temperature, time at or above the warning level, and drying state, and both settings.
+The warning level SHALL be the saved variable `vo_box_humidity_threshold` from 10 to 90 % RH, and 40 otherwise. A humidity warning SHALL last until the next print start, until that Box's humidity falls below the warning level, or until the check is turned off. `VO_BOX_HUMIDITY` SHALL report each Box's humidity, temperature, time at or above the warning level, and drying state, and all three warning settings.
 
 #### Scenario: Box dries after the print
 - **WHEN** a print raised a humidity warning for Box 1 and Box 1 then reads below the warning level

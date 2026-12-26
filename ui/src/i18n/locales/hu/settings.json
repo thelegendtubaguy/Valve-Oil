@@ -708,6 +708,7 @@
     "vo_box_runout_pause": "Szünet",
     "vo_box_runout_type": "Azonos típus",
     "vo_box_runout_type_color": "Azonos típus és szín",
+    "vo_box_humidity_all_types": "Figyelmeztetés minden száltípusnál",
     "vo_box_humidity_threshold": "Riasztási küszöb",
     "vo_box_humidity_threshold_sub": "A Box páratartalma, amelytől a figyelmeztetés megjelenik.",
     "vo_box_fan_threshold": "Keringetőventilátorok indítási küszöbe",

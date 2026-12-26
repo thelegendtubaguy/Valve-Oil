@@ -180,6 +180,37 @@ class BoxHumidityTests(QuietTestCase):
         self.assertEqual(box.module.get_status(0.)["alerts"][0]["slot"], "1A")
         self.assertEqual(box.gcode.scripts, [])
 
+    def test_all_types_warns_once_per_known_slot_without_diagnosing_wet_filament(self):
+        box = Box(humidity=(40., 39.), variables={"vo_box_humidity_all_types": 1},
+                  types_box1=("ABS", "PLA", "ASA", ""))
+        box.print_start(0)
+        for slot in (1, 2, 3, 4, 0):
+            box.tool_change(slot)
+        self.assertEqual(len(box.gcode.responses), 3)
+        for line, kind in zip(box.gcode.responses, ("ABS", "PLA", "ASA")):
+            self.assertIn(kind, line)
+            self.assertIn("40 %", line)
+            self.assertNotIn("takes up moisture", line)
+        warning, = box.warnings()
+        self.assertIn("1A (Generic ABS)", warning["message"])
+        self.assertNotIn("Dry the filament", warning["message"])
+        self.assertEqual(box.gcode.scripts, [])
+        box.run("VO_BOX_HUMIDITY")
+        self.assertIn("Warn for all filament types: on", box.gcode.responses[-1])
+
+    def test_all_types_respects_the_master_switch_and_mixed_slots(self):
+        box = Box(variables={"vo_box_humidity_all_types": 1, "vo_box_humidity_warning": 0})
+        box.print_start(1)
+        self.assertEqual(box.gcode.responses, [])
+        box.variables["vo_box_humidity_warning"] = 1
+        box.print_start(0)
+        self.assertIn("PETG takes up moisture", box.warnings()[0]["message"])
+        box.tool_change(1)
+        warning, = box.warnings()
+        self.assertIn("1B (Generic PLA)", warning["message"])
+        self.assertNotIn("too humid for its filament", warning["title"])
+        self.assertNotIn("Dry the filament", warning["message"])
+
     def test_which_filament_types_count_as_taking_up_moisture(self):
         sensitive = ("PA", "PA-CF", "PA6-GF", "PA12-CF", "PAHT-CF", "PPA-CF", "UltraPA", "PET-CF", "PETG",
                      "PETG-CF", "TPU", "TPU-AERO 64D", "TPE", "TPEE", "PEBA", "PVA", "BVOH", "PC", "PC-ABS-FR",

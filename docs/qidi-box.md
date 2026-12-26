@@ -137,7 +137,7 @@ Don't change the temperature in `box.cfg`. Valve Oil stops updating an edited `b
 
 Each QIDI Box measures its humidity. QIDI calls below 40 % normal, below 60 % high, and anything above that too high.
 
-When a print takes a Box slot, at print start and at each tool change, Valve Oil checks the slot's filament. If it's a type that takes up moisture and its Box is at 40 % or above, the console says so:
+When a print takes a Box slot, at print start and at each tool change, Valve Oil checks the slot's filament. By default, if it's a type that takes up moisture and its Box is at 40 % or above, the console says so:
 
 ```text
 Box 1 is at 52 % humidity with Generic PETG (PETG) in 1C, at or above the 40 % warning level. PETG takes up moisture, which can cause stringing, bubbles, and weak parts. The print goes on; dry the filament before printing it again.
@@ -145,12 +145,13 @@ Box 1 is at 52 % humidity with Generic PETG (PETG) in 1C, at or above the 40 % w
 
 Fluidd and Valve Oil UI show **Box 1 is too humid for its filament.** until that Box's humidity falls below the warning level or the next print starts. It only warns. The print never waits or stops for it, and Valve Oil never starts drying by itself. To dry the filament, [heat the Box with a time](#drying).
 
-- Filaments that warn: nylon (PA, PA6, PA12, PAHT, PPA, UltraPA), PET and PETG, TPU, TPE, TPEE, PEBA, PVA, BVOH, PC, and PPS, with their `-CF`, `-GF`, and other kinds. PLA, ABS, and ASA don't warn.
+- Filaments that warn by default: nylon (PA, PA6, PA12, PAHT, PPA, UltraPA), PET and PETG, TPU, TPE, TPEE, PEBA, PVA, BVOH, PC, and PPS, with their `-CF`, `-GF`, and other kinds. PLA, ABS, and ASA don't warn by default.
+- Turn on **Warn for all filament types** in Valve Oil UI's QIDI Box settings or run `SAVE_VARIABLE VARIABLE=vo_box_humidity_all_types VALUE=1` to include every slot with a known filament type. For the extra types, the warning reports the slot and Box humidity. The sensor measures the air in the Box and can't tell you whether the spool is wet. Use `VALUE=0` to restore the default.
 - The external spool and tool changes outside a print aren't checked.
 - `SAVE_VARIABLE VARIABLE=vo_box_humidity_threshold VALUE=50` warns at 50 % instead. From `10` to `90`.
 - `SAVE_VARIABLE VARIABLE=vo_box_humidity_warning VALUE=0` turns the check off, and `VALUE=1` back on.
 
-`VO_BOX_HUMIDITY` shows each Box's humidity and temperature, how long it has been at or above the warning level, whether it heats on a timer, and both settings.
+`VO_BOX_HUMIDITY` shows each Box's humidity and temperature, how long it has been at or above the warning level, whether it heats on a timer, and the warning settings.
 
 ## Load and unload speed
 
