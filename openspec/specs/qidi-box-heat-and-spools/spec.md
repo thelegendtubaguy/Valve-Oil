@@ -542,6 +542,26 @@ On a USB Box with the Valve Oil Box firmware, a slot read that QIDI accepts no t
 - **WHEN** the operator chooses not to be asked for that spool, the slot's filament leaves its inlet, or a read of the slot finds a tag QIDI accepts
 - **THEN** the slot is no longer listed
 
+### Requirement: A slot read takes only its own spool's tag
+On a USB Box with the Valve Oil Box firmware, a read that runs a slot's filament to the hub and back, on insert, at start-up, or from the slot, SHALL take only a tag that turned with that slot's spool. A tag that stayed at the reader, which the slot beside it shares, MUST NOT set the slot's filament, colors, or Spoolman spool, or take the spool off the other slot.
+
+#### Scenario: A parked slot's tag is at the reader
+- **WHEN** a slot is to be read while the tag of the parked slot beside it is at their reader
+- **THEN** the parked slot goes 120 mm further back, stays parked, and loads as before, and the read then runs
+- **AND** a parked slot whose move doesn't take the tag off the reader is put back, and a slot that isn't parked never moves for another slot's read
+
+#### Scenario: The other slot's tag is at the reader
+- **WHEN** a slot is read while the tag of the spool in the reader's other slot stays at the reader, and the slot's own tag comes past
+- **THEN** the slot gets its own tag's filament and spool, and the other slot keeps its own
+
+#### Scenario: Only a tag that stayed
+- **WHEN** the read ends having found only a tag that stayed at the reader
+- **THEN** both slots keep their filament and spools, and the console says the slot's tag wasn't read and which slot the tag is probably from
+
+#### Scenario: The slot's tag starts at the reader
+- **WHEN** the slot's own tag is at the reader as the read starts and turns away with the spool
+- **THEN** the slot gets that tag's filament and spool
+
 ### Requirement: Slots read from a tag
 On a USB Box with the Valve Oil Box firmware, a slot read that QIDI accepts a tag from SHALL list the slot in `vo_box_rfid` `slot_tags` with the tag's format, kept across restarts, until a read of the slot accepts no tag or the slot's inlet sensor shows its filament gone. Valve Oil UI and the VO screen SHALL each show a chip on the slot's tile and beside its filament, and name the format in the slot's details.
 
