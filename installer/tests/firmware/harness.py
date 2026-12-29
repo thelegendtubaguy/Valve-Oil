@@ -187,13 +187,18 @@ def carried_image(stock):
     return b"\x04" + stock[1:-5616]
 
 
+def maker_image(stock):
+    """The part of the Box board maker's own build a snapshot hashes, which is the stock image's size."""
+    return b"\x05" + stock[1:]
+
+
 def synthetic_manifest(name):
     """The board manifest firmware/<name>, pinned to a stand-in for QIDI's image, which the repository doesn't hold.
 
     The stand-in is zeros except where the manifest's patches expect QIDI's bytes, so the project's patcher and the
     tools' hash checks run on it as they do on the real image. The manifest admits each earlier build of the fix
     (superseded_image), one QIDI predecessor where the real manifest names any (predecessor_image), one carried image
-    where it names any (carried_image), and, where it lists bootloaders, only the returned one. Returns (manifest,
+    and one build of the board's maker where it names any (carried_image, maker_image), and, where it lists bootloaders, only the returned one. Returns (manifest,
     stock image, bootloader).
     """
     manifest = json.loads((REPO_ROOT / "firmware" / name).read_text())
@@ -223,6 +228,9 @@ def synthetic_manifest(name):
     if spec.get("carried"):
         carried = carried_image(stock)
         spec["carried"] = [{**spec["carried"][0], "size": len(carried), "sha256": hashlib.sha256(carried).hexdigest()}]
+    if spec.get("maker"):
+        maker = maker_image(stock)
+        spec["maker"] = [{**spec["maker"][0], "size": len(maker), "sha256": hashlib.sha256(maker).hexdigest()}]
     boot = bytearray(range(256)) * 128
     if "bootloaders" in manifest:
         # The stand-in keeps the inert bytes the manifest's first build declares, holding the build's own values.

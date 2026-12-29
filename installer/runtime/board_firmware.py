@@ -72,8 +72,8 @@ UNADMITTED_STATES = frozenset({UNRECOGNIZED_FIRMWARE, UNRECOGNIZED_BOOTLOADER})
 # `application` values: the manifest's "patched", "stock", or "superseded" image; "qidi" for one of the manifest's
 # predecessors, QIDI's image of an earlier board version (by its hash; flashed once the printer runs the target
 # firmware), or for a carried image, QIDI's image a target firmware's package carries in place of the stock image (as
-# the Q2's carries Box 02.03.01.13; flashed on any supported firmware); "unrecognized"; or None when the board was not
-# read.
+# the Q2's carries Box 02.03.01.13; flashed on any supported firmware); "maker" for the Box board maker's own build,
+# flashed on any supported firmware; "unrecognized"; or None when the board was not read.
 QIDI_APPLICATION = "qidi"
 
 # Printer warnings read these from Klipper's log folder; vo_box_firmware_box<N>.json is the Box flow's own.

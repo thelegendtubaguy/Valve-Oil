@@ -50,16 +50,21 @@ The tools SHALL program only the stock or patched application pinned for that bo
 - **THEN** the board is admitted, flashed, and rescued as that build, its report names the build it matched, and a bootloader with any other byte changed is not admitted
 
 ### Requirement: Earlier Box and mainboard builds are updated from QIDI's stock image
-A Box or mainboard application that matches an earlier build of this project, QIDI's image of an earlier board version listed in the manifest as a predecessor, or QIDI's image the manifest lists as the one a printer's package carries, each by exact size and SHA-256, SHALL be admitted for backups and replaced with the image pinned for the printer's target firmware, made from QIDI's stock application for that board. A predecessor image MUST NOT be programmed.
+A Box or mainboard application that is an earlier build of this project, or a predecessor, carried image, or board maker's build the manifest lists, by exact size and SHA-256, SHALL be admitted for backups and replaced with the image pinned for the printer's target firmware, made from QIDI's stock application. A predecessor (QIDI's image of an earlier board version) or board maker's build MUST NOT be programmed. A carried image is QIDI's image that a printer's package carries.
 
 #### Scenario: Where the stock application comes from
-- **WHEN** an earlier build, a predecessor, or a carried image is replaced
+- **WHEN** an earlier build, a predecessor, a carried image, or a board maker's build is replaced
 - **THEN** the pinned image is made from QIDI's stock application found in that board's firmware backups, the printer's update folder, or, for the USB Box, the copy the installer bundle carries, each checked against the manifest's size and SHA-256
 
 #### Scenario: A Q2 Box on QIDI's firmware
 - **WHEN** an install, an update check, or `box-firmware.sh install` finds a Q2's USB Box on QIDI's `02.03.01.13` behind an admitted bootloader
 - **THEN** the Box is backed up and receives the Valve Oil Box build made from QIDI's `02.03.01.21`, verified by readback
 - **AND** `box-firmware.sh restore` and Box rescue on a Q2 program QIDI's `02.03.01.13`, from that Box's backups or the printer's update folder, and with no verified copy of it no service is stopped and no Box is reset
+
+#### Scenario: A Box on its board maker's firmware
+- **WHEN** an install, an update check, or `box-firmware.sh install` finds a USB Box on a board maker's build the manifest lists, behind an admitted bootloader, including a Box an earlier release refused
+- **THEN** on every printer whose Box is managed, the Box is backed up and receives the Valve Oil Box build made from QIDI's stock application, verified by readback, and `box.cfg` lists it before Klipper starts again
+- **AND** restore and rescue put QIDI's firmware for the printer on that Box
 
 #### Scenario: Predecessors wait for the target firmware
 - **WHEN** a board runs a predecessor and the printer doesn't run the target firmware yet
@@ -114,6 +119,10 @@ When programming may have begun and readback has not verified the board, the flo
 #### Scenario: Interrupted mainboard transfer
 - **WHEN** a mainboard transfer fails after the application was erased
 - **THEN** installs, updates, and Box operations refuse to run until `mainboard-firmware.sh rescue` restores and verifies stock firmware
+
+#### Scenario: A Box that never enters its bootloader
+- **WHEN** a Box's transfer fails and the Box still runs its firmware, so nothing was written to it
+- **THEN** Klipper and the touchscreen start again, no pending record is left, and the Box keeps its firmware
 
 #### Scenario: Interrupted Q2 Box transfer
 - **WHEN** a Q2 Box's transfer fails after its application was erased

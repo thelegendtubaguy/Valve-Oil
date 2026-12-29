@@ -55,6 +55,8 @@ The hourly update check also notices a USB Box that isn't on this firmware, such
 
 The manifest's `targets` pin this image for the Max 4 `01.01.07.02`, the Plus 5 `01.01.02.02`, the Smart 5 `01.01.02.01`, and the Q2 `01.01.03.04`. The Box is the same on all four. The Q2's package carries QIDI's older Box firmware `02.03.01.13`, which the manifest lists as `carried` for it. That image serves no command the `02.03.01.21` image doesn't serve in the same way, and both have the same pins and build constants (see `openspec/observations/qidi-box/mcu-firmware.md`). On a Q2 the image is built from QIDI's `02.03.01.21`, taken from the backups, `~/update`, or the copy the installer bundle carries, and `restore` and `rescue` put `02.03.01.13` back. The scripts tell the printer from QIDI's firmware manifest, or without a readable one, by the firmware Valve Oil recorded when it installed. On a printer with neither, they run as on the Max 4 and restore QIDI's `02.03.01.21`.
 
+A new Box can also come with a build of the board's maker that no QIDI package carries. The manifest lists the ones Valve Oil replaces under `maker`, with the version the Box reports and the SHA-256 of the first `size` bytes read back from it. `size` is the stock image's, since that's how much a snapshot hashes of an image it doesn't know, so an update recognizes a Box an earlier release read. Such a Box gets this image on every printer, built from QIDI's `02.03.01.21` as on a Q2. A `maker` build is never programmed, so `restore` and `rescue` put QIDI's firmware for the printer on that Box.
+
 The Box's name on USB comes from its firmware. It is `QIDI_BOX_V2_1.1.3` on `02.03.01.13` and `QIDI_BOX_V2_1.2.1` on `02.03.01.21` and this image, so a Q2 Box's `/dev/serial/by-id` path changes when it is flashed or restored. Each Box keeps its number through that, since Valve Oil tells Boxes apart by the USB serial number in the path. After flashing a Box whose path changed, the scripts write `box.cfg` with the new path before Klipper starts again. If the new path hasn't appeared within 15 seconds, the Box monitor writes it and restarts Klipper once it does.
 
 Run these from the unpacked installer folder (`~/valve-oil`) over SSH:
@@ -79,7 +81,7 @@ A Box that already has the requested firmware is skipped. A Box with the earlier
 
 ## If a flash fails
 
-The Box's bootloader is never erased or written. If a transfer stops part way, the Box erases the start of its firmware and stays in its bootloader, waiting for a new transfer. The script then leaves Klipper and the touchscreen stopped, keeps `~/printer_data/.vo_box_firmware_pending.json`, and prints the command to run:
+The Box's bootloader is never erased or written. If a transfer fails while the Box still runs its firmware, nothing was written to it, and the script starts Klipper and the touchscreen again. If a transfer stops part way, the Box erases the start of its firmware and stays in its bootloader, waiting for a new transfer. The script then leaves Klipper and the touchscreen stopped, keeps `~/printer_data/.vo_box_firmware_pending.json`, and prints the command to run:
 
 ```sh
 ./box-firmware.sh rescue --box N

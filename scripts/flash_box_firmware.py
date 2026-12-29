@@ -18,11 +18,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 if __package__:
-    from .build_box_firmware import (CARRIED, PATCH_MANIFEST, PREDECESSOR, known_images, load_manifest,
+    from .build_box_firmware import (CARRIED, MAKER, PATCH_MANIFEST, PREDECESSOR, known_images, load_manifest,
                                      programmable_images, terminal_signals_ignored)
     from .klipper_debug_read import read_bytes, read_confirmed
 else:
-    from build_box_firmware import (CARRIED, PATCH_MANIFEST, PREDECESSOR, known_images, load_manifest,
+    from build_box_firmware import (CARRIED, MAKER, PATCH_MANIFEST, PREDECESSOR, known_images, load_manifest,
                                     programmable_images, terminal_signals_ignored)
     from klipper_debug_read import read_bytes, read_confirmed
 
@@ -76,11 +76,13 @@ def admitted_image(data: bytes, manifest: dict) -> str:
 
 
 def programmable_image(data: bytes, manifest: dict) -> str:
-    """The identity of an image a transfer may program. QIDI's predecessor images are admitted only as what a board
-    runs; a board on one gets the pinned image, and rescue restores QIDI's stock image."""
+    """The identity of an image a transfer may program. QIDI's predecessor images and the board maker's own builds are
+    admitted only as what a board runs; a board on one gets the pinned image, and rescue restores QIDI's stock image."""
     identity = admitted_image(data, manifest)
     if identity == PREDECESSOR:
         raise ValueError("QIDI's earlier image is admitted only as a board's current firmware; it is never programmed")
+    if identity == MAKER:
+        raise ValueError("The board maker's own build is admitted only as a Box's current firmware; it is never programmed")
     return identity
 
 

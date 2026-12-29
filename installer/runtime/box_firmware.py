@@ -137,11 +137,17 @@ def _predecessor_versions(manifest: dict) -> set[str]:
     return predecessor_versions(manifest["box"])
 
 
+def _maker_versions(manifest: dict) -> set[str]:
+    return {entry["reports"] for entry in manifest["box"].get("maker", ())}
+
+
 def _not_stock_versions(manifest: dict) -> set[str]:
     """What a Box reports on an admitted QIDI or Valve Oil image the build can't be made from, so it is made from QIDI's
-    stock image: an earlier Valve Oil build, a predecessor, or an image a printer's package carries."""
+    stock image: an earlier Valve Oil build, a predecessor, an image a printer's package carries, or the board maker's
+    own build."""
     return (_superseded_versions(manifest) | _predecessor_versions(manifest)
-            | {entry["reports"] for entry in manifest["box"].get("carried", ())})
+            | {entry["reports"] for entry in manifest["box"].get("carried", ())}
+            | _maker_versions(manifest))
 
 
 def _no_stock_image(manifest: dict) -> str:
@@ -157,6 +163,8 @@ def _describe(version: str | None, manifest: dict) -> str:
         return "earlier Valve Oil Box firmware (" + version + "); install updates it"
     if version in _predecessor_versions(manifest):
         return "QIDI firmware of an earlier package (" + version + "); replaced once the printer runs its target QIDI firmware"
+    if version in _maker_versions(manifest):
+        return "the board maker's firmware (" + version + "); install replaces it"
     if version == box["stock_version"]:
         return "QIDI stock firmware (" + version + ")"
     carried = next((entry for entry in box.get("carried", ()) if entry["reports"] == version), None)
@@ -708,8 +716,17 @@ def run_box_firmware(
                 programming[box.name] = usb
             save()
             reporter.line(f"{box.label}: flashing; keep it powered on...")
-            command(box_dir, "transfer", "--usb", usb, "--image", _write_image(box_dir, image),
-                    "--backup-dir", before, "--confirm-write", *pin)
+            try:
+                command(box_dir, "transfer", "--usb", usb, "--image", _write_image(box_dir, image),
+                        "--backup-dir", before, "--confirm-write", *pin)
+            except BoxFirmwareError:
+                # A Box still running its firmware never reached its bootloader, so nothing was written to it, as rescue
+                # finds too: the printer starts again. One whose write stopped part way stays in its bootloader.
+                if usb_state(usb)[0] == protocol.APP_IDS:
+                    with lock:
+                        programming.pop(box.name, None)
+                    save()
+                raise
         reporter.line(f"{box.label}: reading back its firmware...")
         after = box_dir / "after"
         command(box_dir, "snapshot", "--usb", usb, "--output-dir", after, "--wait", APP_RETURN_SECONDS)

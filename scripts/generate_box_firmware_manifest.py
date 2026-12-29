@@ -55,6 +55,12 @@ TARGETS = {"01.01.07.02": "patched", "01.01.02.02": "patched", "smart5-01.01.02.
 CARRIED = [{"version": "02.03.01.13", "reports": "KLP_MCU_MKS_V2_1.1.3", "size": 33776,
             "sha256": "c09aa5e0a07161f197c597571d96a48ac1cfb3f19a3758576b3428547a424ba9",
             "firmware": ["q2-01.01.03.04", "q2c-01.01.03.04"]}]
+# Builds of the Box board's maker that new Boxes ship with and no QIDI package carries (issues #1007 and #1015). `size`
+# is the stock image's, not the build's own: a snapshot of a Box on an image it doesn't know hashes that much, erased
+# flash after the build included, so an update recognizes a Box an earlier release read. They are replaced and never
+# programmed.
+MAKER = [{"reports": "KLP_MCU_MKS_V1_1.1.1", "size": STOCK_SIZE,
+          "sha256": "853e432839cc6b32ece43fc590001f0550413a17c9b28fef1723499e853738c4"}]
 
 CLANG_FLAGS = ["--target=thumbv7em-none-eabi", "-mcpu=cortex-m4", "-mthumb", "-mfloat-abi=soft", "-Os",
                "-ffreestanding", "-fno-builtin", "-fno-common", "-fno-stack-protector", "-fno-jump-tables",
@@ -301,7 +307,7 @@ def build_manifest(stock: bytes, workdir: Path) -> dict:
         "box": {
             "size": STOCK_SIZE, "load_address": hex(BASE), "stock_version": STOCK_VERSION,
             "patched_version": PATCHED_VERSION, "stock_sha256": STOCK_SHA256,
-            "patched_sha256": sha256(bytes(patched)), "superseded": SUPERSEDED, "carried": CARRIED,
+            "patched_sha256": sha256(bytes(patched)), "superseded": SUPERSEDED, "carried": CARRIED, "maker": MAKER,
             "patches": patches,
         },
         "bootloaders": BOOTLOADERS,

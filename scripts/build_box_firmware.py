@@ -69,6 +69,7 @@ def build_size(spec: dict, build: str) -> int:
 
 PREDECESSOR = "predecessor"
 CARRIED = "carried"
+MAKER = "maker"
 
 
 def known_images(spec: dict) -> dict[str, dict]:
@@ -81,7 +82,8 @@ def known_images(spec: dict) -> dict[str, dict]:
     image only once the printer runs the target firmware, whose package carries the stock version. "carried" entries
     are QIDI's images a target firmware's package carries in place of the stock image, as the Q2's carries Box
     02.03.01.13: replaced by the pinned image made from the stock image, and programmed by restore and rescue on the
-    printers of the firmwares they list.
+    printers of the firmwares they list. "maker" entries are the board maker's own builds, which new Boxes ship with and
+    no QIDI package carries: replaced by the pinned image on any supported firmware, and never programmed.
     """
     known = {entry["sha256"]: {"identity": PREDECESSOR, "size": entry["size"], "version": entry["version"],
                                "reports": entry["version"]}
@@ -89,6 +91,9 @@ def known_images(spec: dict) -> dict[str, dict]:
     known.update({entry["sha256"]: {"identity": CARRIED, "size": entry["size"], "version": entry["version"],
                                     "reports": entry["reports"]}
                   for entry in spec.get("carried", ())})
+    known.update({entry["sha256"]: {"identity": MAKER, "size": entry["size"], "version": entry["reports"],
+                                    "reports": entry["reports"]}
+                  for entry in spec.get("maker", ())})
     known.update({entry["sha256"]: {"identity": "superseded", "size": entry.get("size", spec["size"]), "version": entry["version"],
                                     "reports": entry["version"]}
                   for entry in spec.get("superseded", ())})
@@ -145,7 +150,7 @@ def restore_image(manifest: dict, firmware: str) -> dict:
 def programmable_images(manifest: dict, firmware: str) -> frozenset:
     """SHA-256 of the images a transfer may program for target firmware `firmware`: the pinned image, QIDI's stock
     image it is made from, and QIDI's image the firmware's package carries in its place, for restore and recovery. A
-    predecessor image is never programmable, nor a carried image on a printer whose package doesn't carry it."""
+    predecessor or maker image is never programmable, nor a carried image on a printer whose package doesn't carry it."""
     return frozenset({pinned_image(manifest, firmware)["sha256"], board_spec(manifest)["stock_sha256"],
                       restore_image(manifest, firmware)["sha256"]})
 

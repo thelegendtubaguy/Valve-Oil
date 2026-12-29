@@ -1,5 +1,8 @@
 # Changelog
 
+## 26.12.27.4
+- A QIDI Box that came with its board maker's firmware, `KLP_MCU_MKS_V1_1.1.1`, now gets the Valve Oil Box firmware on every printer, and its slots work. Some new Boxes ship with it. Before, Valve Oil left the Box out and asked you to open a support issue. The update flashes the Box by itself, with Klipper and the touchscreen stopped for a few minutes, so keep the printer and every Box powered on. See [QIDI Box firmware](docs/firmware.md#qidi-box-firmware), [issue #1007](https://github.com/thelegendtubaguy/valve-oil/issues/1007), and [issue #1015](https://github.com/thelegendtubaguy/valve-oil/issues/1015).
+
 ## 26.12.27.3
 - On a Q2 or Q2C whose `box.cfg` you had edited, such as for the Box fans' temperature, QIDI Box slots load again. Since 26.12.24.1 every load stopped with `its Box isn't on the Valve Oil Box firmware`, whatever firmware the Box had. The message now gives the real reason, with a printer warning that says what to do. See [issue #1000](https://github.com/thelegendtubaguy/valve-oil/issues/1000).
 - If you changed the Box fans' temperature in `box.cfg`, an install or update now moves it to **Circulation fans start above** in **Settings → Printer → QIDI Box** and puts `box.cfg` back, so Valve Oil keeps that file up to date again. The setting goes up to 45 °C, so a higher temperature becomes 45. See [Box fans on a warm printer](docs/qidi-box.md#box-fans-on-a-warm-printer).

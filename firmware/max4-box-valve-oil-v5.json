@@ -52,6 +52,13 @@
         ]
       }
     ],
+    "maker": [
+      {
+        "reports": "KLP_MCU_MKS_V1_1.1.1",
+        "size": 39392,
+        "sha256": "853e432839cc6b32ece43fc590001f0550413a17c9b28fef1723499e853738c4"
+      }
+    ],
     "patches": [
       {
         "offset": "0x814",

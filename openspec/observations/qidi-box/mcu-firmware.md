@@ -149,7 +149,11 @@ EOF
 
 **Static-recovered.** The application's `USB BOOT` check at `0x2000FC00` is in its own reset handler (`0x0800d9f4`), so ROM DFU entry needs a running application.
 
-**Runtime-confirmed (operator report, 2026-11-18, one Max 4 USB Box):** the Box reported `KLP_MCU_MKS_V1_1.1.1` to Klipper, a version outside QIDI's `02.03.01.xx` numbering. It was not read, so its bootloader and application hashes are unknown. The touchscreen's firmware update moved it to QIDI's `02.03.01.21`; then this project's flasher read it as QIDI's stock image behind an admitted bootloader, and flashed and verified its build. The version string suggests the board maker's (Makerbase) own Klipper build. Whether Boxes ship with it, and which QIDI firmware packages flash it on their own, is **Unresolved**.
+**Runtime-confirmed (operator report, 2026-11-18, one Max 4 USB Box):** the Box reported `KLP_MCU_MKS_V1_1.1.1` to Klipper, a version outside QIDI's `02.03.01.xx` numbering. It was not read, so its bootloader and application hashes are unknown. The touchscreen's firmware update moved it to QIDI's `02.03.01.21`; then this project's flasher read it as QIDI's stock image behind an admitted bootloader, and flashed and verified its build. The version string suggests the board maker's (Makerbase) own Klipper build. Which QIDI firmware packages flash it on their own is **Unresolved**.
+
+**Runtime-confirmed (operator reports, 2026-12-29, one Max 4 USB Box and one Plus 5 USB Box, issues #1007 and #1015):** both Boxes were read with the same result: bootloader `1e00811d…` and a 96 KiB application region with SHA-256 `16196441c08a9a0ab1d0132f5e4b96aefe813d9a4ae9ec9f6a7d4e44e9d74c78`, whose first 39,392 bytes, the size of QIDI's `02.03.01.21`, hash to `853e432839cc6b32ece43fc590001f0550413a17c9b28fef1723499e853738c4`. The Max 4's Box identified itself to Klipper as `KLP_MCU_MKS_V1_1.1.1`, an `stm32f401xc` at 84 MHz. The Plus 5's Box was new.
+
+**Static-recovered** (2026-12-29, the application region read from the Plus 5's Box, compared with `02.03.01.21`): the build is 36,280 bytes at the same link base, and the rest of the region is erased. Its data dictionary, at file offset `0x7924`, reports `KLP_MCU_MKS_V1_1.1.1` and has the stock image's `config`. It lacks every `mcb_*` command, `set_limit_a`, `irq_button_query`, `check_queue_empty`, `stepper_abort`, and the `last_step` commands, so QIDI's Klipper modules can't use it. It serves `reset`, `identify`, and `debug_read`, which a readback and a transfer need.
 
 ## Watchdog and fault posture
 
