@@ -62,9 +62,11 @@ it('adds a hotend with a name and a size', async () => {
   await open()
   await click(button(document, 'Add hotend')!)
   expect(button(document, 'Add')!.disabled).toBe(true)
-  typeInto(document.querySelector<HTMLInputElement>('.dialog input')!, 'Maker HF')
-  await click(button(document, 'Add')!)
-  expect(sent).toEqual(['VO_HOTEND NAME="Maker HF" SIZE=0.4'])
+  typeInto(document.querySelector<HTMLInputElement>('.dialog input')!, 'Other HF')
+  // Enter submits a form only through its submit button.
+  expect(document.querySelector('.dialog form [type="submit"]')).not.toBeNull()
+  await act(async () => document.querySelector<HTMLFormElement>('.dialog form')!.requestSubmit())
+  expect(sent).toEqual(['VO_HOTEND NAME="Other HF" SIZE=0.4'])
   expect(document.querySelector('.dialog')).toBeNull()
 })
 
@@ -105,4 +107,7 @@ it("tags a filament with the fitted hotend's results, and edits every hotend's",
   typeInto(field, '28')
   await click(button(document, 'Save')!)
   expect(sent).toEqual(['VO_PRESSURE_CURVE_EDIT FILAMENT=QFA00 HOTEND=bimetal-0.6 MAX_FLOW=28'])
+  set({ hotend: 'own2', flows: [flow('bimetal-0.6', 30)] })
+  await click(container.querySelector('button')!)
+  await vi.waitFor(() => expect(document.querySelector('.dialog')!.textContent).toContain('PLA · Bimetal 0.6 mm'))
 })

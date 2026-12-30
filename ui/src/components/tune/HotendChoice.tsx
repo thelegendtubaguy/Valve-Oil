@@ -26,7 +26,12 @@ export function HotendButton({ className = '' }: { className?: string }) {
   return (
     <>
       <button type="button" className={`btn justify-between ${className}`} disabled={off} onClick={() => setOpen(true)}>
-        <span className="truncate">{hotendName(fitted)}</span> <ChevronRight size={15} className="flex-none text-ink-3" />
+        {/* The size stays after a name that's too long. */}
+        <span className="flex min-w-0 gap-1">
+          <span className="truncate">{fitted.name}</span>
+          <span className="flex-none">{fitted.size} mm</span>
+        </span>
+        <ChevronRight size={15} className="flex-none text-ink-3" />
       </button>
       {open && <HotendDialog onClose={() => setOpen(false)} />}
     </>
@@ -40,7 +45,7 @@ function useHotendOff() {
   return !ready || measuring
 }
 
-// The sizes QIDI sells line up under each other. A type with any other size shows its own in order.
+// The sizes QIDI sells line up under each other. A type with any other size, or one twice, shows its own in order.
 const COLUMN: Record<number, string> = { 0.2: 'sm:col-start-1', 0.4: 'sm:col-start-2', 0.6: 'sm:col-start-3', 0.8: 'sm:col-start-4' }
 
 /** `size` is the nozzle size to offer for a hotend that's added. */
@@ -75,7 +80,7 @@ export function HotendDialog({ onClose, size = 0.4 }: { onClose: () => void; siz
     >
       <div className="grid divide-y divide-line">
         {hotendTypes(all).map(({ name, hotends }) => {
-          const lined = hotends.every((h) => COLUMN[h.size])
+          const lined = hotends.every((h) => COLUMN[h.size]) && new Set(hotends.map((h) => h.size)).size === hotends.length
           const own = hotends.filter((h) => h.own)
           return (
             <div key={name} role="group" aria-label={name} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3 first:pt-0 last:pb-0">
@@ -105,11 +110,12 @@ export function HotendDialog({ onClose, size = 0.4 }: { onClose: () => void; siz
 function AddHotend({ size: offered, onBack, onAdded }: { size: number; onBack: () => void; onAdded: () => void }) {
   const [name, setName] = useState('')
   const [size, setSize] = useState(offered)
+  const { all } = useHotends()
   const off = useHotendOff()
   const [busy, whileBusy] = useBusy()
   const cant = off || busy || !name.trim()
   const add = async () => {
-    if (!cant && (await whileBusy(() => attempt(() => runGcode(addHotend(name, size)).then(() => true))))) onAdded()
+    if (!cant && (await whileBusy(() => attempt(() => runGcode(addHotend(all, name, size)).then(() => true))))) onAdded()
   }
   return (
     <Dialog
@@ -134,6 +140,8 @@ function AddHotend({ size: offered, onBack, onAdded }: { size: number; onBack: (
           <SectionLabel>{t('tune.hotend.size')}</SectionLabel>
           <Stepper value={size} onChange={setSize} min={NOZZLE.min} max={NOZZLE.max} step={0.1} digits={2} unit="mm" label={t('tune.hotend.size')} />
         </div>
+        {/* Enter adds it. */}
+        <button type="submit" hidden />
       </form>
     </Dialog>
   )

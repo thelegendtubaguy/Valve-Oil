@@ -337,7 +337,7 @@ Pressure advance and max flow change with the nozzle size and the kind of hotend
 
 For any other hotend, choose **Add hotend** and give it a name and a nozzle size. Add it again under the same name for another size. The trash button beside a hotend you added removes it with everything measured with it. Choose another hotend first if it's the chosen one.
 
-Prints then use what was measured with that hotend, and the print file's values for a filament you haven't measured with it. Choosing the earlier hotend again brings its results back. **+1 hotend** on a filament says that it was also measured with another hotend.
+Prints then use what was measured with that hotend, and the print file's values for a filament you haven't measured with it. Choosing the earlier hotend again brings its results back. In Valve Oil UI, **+1 hotend** on a filament says that it was also measured with another hotend.
 
 **When a file is for another nozzle size,** the print options say so, and **Change** opens the list. The print starts either way, with what was measured with the chosen hotend. Two hotends with the same nozzle size can't be told apart from the file.
 

@@ -93,11 +93,17 @@ pub fn choose(id: &str) -> Call {
     Call::gcode(format!("VO_HOTEND SET={id}"))
 }
 
-/// Adds a hotend with a size in hundredths of a mm, and chooses it.
-pub fn add(name: &str, size: u32) -> Call {
+/// Adds a hotend with a size in hundredths of a mm, and chooses it, or chooses the listed one it names. Klipper has
+/// QIDI's by their English names only.
+pub fn add(p: &Printer, language: Language, name: &str, size: u32) -> Call {
+    let (name, size) = (name.trim(), f64::from(size) / 100.0);
+    let same = |h: &Hotend| h.name.to_lowercase() == name.to_lowercase() && (h.size - size).abs() < 0.001;
+    if let Some(listed) = all(p, language).iter().find(|h| same(h)) {
+        return choose(&listed.id);
+    }
     // Always quoted, so any name goes through as one parameter.
-    let name = name.trim().replace('\\', "\\\\").replace('"', "\\\"");
-    Call::gcode(format!("VO_HOTEND NAME=\"{name}\" SIZE={}", gcode::number(f64::from(size) / 100.0)))
+    let name = name.replace('\\', "\\\\").replace('"', "\\\"");
+    Call::gcode(format!("VO_HOTEND NAME=\"{name}\" SIZE={}", gcode::number(size)))
 }
 
 /// Removes the operator's hotends of a type with everything measured with them. None for the fitted one and QIDI's.
@@ -152,8 +158,21 @@ mod tests {
     #[test]
     fn commands_match_vo_uis() {
         assert_eq!(script(Some(choose("own1"))).as_deref(), Some("VO_HOTEND SET=own1"));
-        let added = script(Some(add("  5\" \\ HF; #1 ", 40)));
+        let p = &state(json!({})).printer;
+        let added = script(Some(add(p, Language::English, "  5\" \\ HF; #1 ", 40)));
         assert_eq!(added.as_deref(), Some("VO_HOTEND NAME=\"5\\\" \\\\ HF; #1\" SIZE=0.4"));
+    }
+
+    #[test]
+    fn adding_a_listed_hotend_chooses_it() {
+        let p = &state(json!({})).printer;
+        for (language, name, size, sent) in [
+            (Language::Russian, " биметалл ", 40, "VO_HOTEND SET=bimetal-0.4"),
+            (Language::English, "maker hf", 25, "VO_HOTEND SET=own2"),
+            (Language::Russian, "Биметалл", 50, "VO_HOTEND NAME=\"Биметалл\" SIZE=0.5"),
+        ] {
+            assert_eq!(script(Some(add(p, language, name, size))).as_deref(), Some(sent));
+        }
     }
 
     #[test]

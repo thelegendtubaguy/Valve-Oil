@@ -235,7 +235,7 @@ pub fn from_value(v: &Value, dir: &Path) -> (State, View) {
         Some("bed_screws_check") => Some(Dialog::BedScrews(crate::screens::bed_screws::Ask::Check)),
         _ => None,
     };
-    let hotend = crate::screens::hotend::from_fixture(&v["view"]["hotend"]);
+    let hotend = crate::screens::hotend::from_fixture(&v["view"]["hotend"], tab);
     let (files, mut setup) = files_fixture(&mut s, v, dir);
     let qbox = crate::screens::qbox::view_from_json(&v["view"]["box"], &s);
     let control = crate::screens::control::from_fixture(&v["view"]["control"]);

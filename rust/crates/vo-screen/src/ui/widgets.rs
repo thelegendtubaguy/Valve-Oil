@@ -868,14 +868,22 @@ fn confirm_with<A: Clone + PartialEq>(
     let body_h = if lines.is_empty() { 0.0 } else { 8.0 + lines.len() as f32 * lh(16.0) };
     dim(ui, screen);
     ui.hit(screen, on_keep.clone());
-    let h = 20.0 + lh(21.0) + body_h + 12.0 + 8.0 + 56.0 + 20.0;
+    // A question that a smaller size doesn't fit on one line takes two.
+    let style = TextStyle::new(21.0, BOLD);
+    let small = fitting(ui, question, style, W - 40.0);
+    let long = ui.measure(question, &small) > W - 40.0;
+    let asked = if long { wrap(ui, question, &style, W - 40.0, 2) } else { vec![question.to_string()] };
+    let asked_h = asked.len() as f32 * lh(21.0);
+    let h = 20.0 + asked_h + body_h + 12.0 + 8.0 + 56.0 + 20.0;
     let r = screen.center(W, h);
     card(ui, r);
     ui.hit(r, on_keep.clone());
     let inner = r.inset(20.0);
     let (ink, ink_2) = (ui.theme.ink, ui.theme.ink_2);
-    text_fit(ui, inner.x, inner.y, lh(21.0), question, TextStyle::new(21.0, BOLD), ink, inner.w);
-    let mut y = inner.y + lh(21.0) + 8.0;
+    for (i, line) in asked.iter().enumerate() {
+        text_fit(ui, inner.x, inner.y + i as f32 * lh(21.0), lh(21.0), line, style, ink, inner.w);
+    }
+    let mut y = inner.y + asked_h + 8.0;
     for line in &lines {
         text(ui, inner.x, y, lh(16.0), line, body_style, ink_2);
         y += lh(16.0);

@@ -24,13 +24,23 @@ impl App {
         false
     }
 
+    /// The choice ends with what it was opened over: another tab, or Klipper's own page.
+    pub(super) fn hotend_tick(&mut self) {
+        let view = &self.view.hotend;
+        if view.open && (view.tab != self.view.tab || !hotend::shown(&self.state, view)) {
+            self.view.hotend = HotendView::default();
+            self.dirty = true;
+        }
+    }
+
     pub(super) fn hotend_act(&mut self, act: Act) {
         self.dirty = true;
         let free = hotends::free(&self.state);
         let view = &mut self.view.hotend;
         match act {
             Act::Open(size) if free => {
-                *view = HotendView { open: true, offered: (size * 100.0).round() as u32, ..HotendView::default() };
+                let tab = self.view.tab;
+                *view = HotendView { open: true, tab, offered: (size * 100.0).round() as u32, ..HotendView::default() };
             }
             Act::Close => *view = HotendView::default(),
             Act::Choose(id) if free => {
@@ -53,7 +63,8 @@ impl App {
             Act::Done if free => {
                 if let Some(adding) = view.adding.take_if(|a| !a.keys.text.trim().is_empty()) {
                     *view = HotendView::default();
-                    self.send(hotends::add(&adding.keys.text, adding.size));
+                    let (p, language) = (&self.state.printer, self.state.language());
+                    self.send(hotends::add(p, language, &adding.keys.text, adding.size));
                 }
             }
             Act::AskRemove(name) if hotends::remove(&self.state, &name).is_some() => {
@@ -174,5 +185,16 @@ mod tests {
         app.state.printer.klippy = crate::data::printer::Klippy::Shutdown;
         app.draw(Instant::now());
         assert!(!offered(&app, &choose));
+        app.system_tick(Instant::now());
+        app.state.printer.klippy = crate::data::printer::Klippy::Ready;
+        app.draw(Instant::now());
+        assert!(!app.view.hotend.open && !offered(&app, &choose), "it doesn't come back with Klipper");
+
+        let mut app = opened("hotend.json");
+        app.system_tick(Instant::now());
+        assert!(app.view.hotend.open);
+        app.view.tab = Tab::Home;
+        app.system_tick(Instant::now());
+        assert!(!app.view.hotend.open, "a print that starts shows Home");
     }
 }

@@ -11,6 +11,8 @@ import { t } from '../../i18n'
 import { fmtDate } from './bed-soak-format'
 import { CurveChart } from './CurveChart'
 import { editCurve, type TypedPoints } from './curve-edit'
+import { hotendName } from './hotend'
+import { useHotends } from './HotendChoice'
 import { editMeasured, FLOW_RANGE, KIND_TEXT, resetMeasured, type Measured, type MeasuredFilament } from './filament-measure'
 
 /** "245 °C · Dec 27, 2026 · Edited" */
@@ -18,9 +20,11 @@ export const measuredAt = (m: Measured) => [m.temp != null && `${m.temp} °C`, m
 
 const decimal = (text: string) => (text.trim() ? Number(text.trim().replace(',', '.')) : NaN)
 
-/** `hotends` chooses which hotend's values are shown, where the filament was measured with several. */
+/** `hotends` chooses which hotend's values are shown, where the filament was measured with several. The title names it otherwise. */
 export function MeasuredDialog({ filament, onClose, hotends }: { filament: MeasuredFilament; onClose: () => void; hotends?: ReactNode }) {
   const { name, advance, flow } = filament
+  const { all } = useHotends()
+  const hotend = !hotends && all.find((h) => h.id === filament.hotend)
   const ready = useKlippyReady()
   const prints = useJobActive()
   // The running print follows an edit of the filament it has loaded, for the hotend it prints with.
@@ -60,7 +64,7 @@ export function MeasuredDialog({ filament, onClose, hotends }: { filament: Measu
       open
       onClose={onClose}
       size="wide"
-      title={name}
+      title={hotend ? `${name} · ${hotendName(hotend)}` : name}
       footer={
         <>
           {(advance?.edited || flow?.edited) && (

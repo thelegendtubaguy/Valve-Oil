@@ -538,7 +538,9 @@ class PressureCurve:
         name = " ".join(gcmd.get("NAME").split())
         size = round(gcmd.get_float("SIZE", minval=SMALLEST_NOZZLE,
                                     maxval=LARGEST_NOZZLE), 2)
-        if not name or len(name) > LONGEST_NAME or PERCENT in name:
+        if PERCENT in name:
+            raise gcmd.error("A hotend's name can't have a %s." % (PERCENT,))
+        if not name or len(name) > LONGEST_NAME:
             raise gcmd.error("A hotend's name has 1 to %d characters."
                              % (LONGEST_NAME,))
         own = self._own_hotends()

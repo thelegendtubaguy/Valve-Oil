@@ -19,7 +19,7 @@ use crate::data::files::{
     choice_defaults, file_tools, match_slots, slicer_name, slots_for_tool, FileTool, PrintChoice,
 };
 use crate::data::format;
-use crate::data::hotends::{self, Hotend};
+use crate::data::hotends;
 use crate::data::job::{print_key, FileMeta};
 use crate::data::other_queues::{self, From, OtherPrint};
 use crate::data::print_queue::{self, Choices, Draft, Place};
@@ -546,9 +546,10 @@ pub(super) fn note(ui: &mut Ui<Action>, x: f32, y: f32, w: f32, text: &str, tone
     h
 }
 
-/// That the file is for another nozzle size than the fitted hotend's, with the way to change the hotend. The print
-/// starts either way. Returns its height.
-fn nozzle_note(ui: &mut Ui<Action>, r: Rect, nozzle: f64, fitted: &Hotend, free: bool) -> f32 {
+/// That a file is for another nozzle size than the fitted hotend's, with the way to change the hotend. The print
+/// starts either way. Returns the height with the gap under it, 0 where there's nothing to say.
+pub(super) fn nozzle_note(ui: &mut Ui<Action>, s: &State, meta: &FileMeta, r: Rect) -> f32 {
+    let Some((nozzle, fitted)) = hotends::other_nozzle(s, meta) else { return 0.0 };
     let (fill, warn, ink) = (ui.theme.warn_tint, ui.theme.warn, ui.theme.ink);
     let label = Label::new(ui.tr("Change"), 16.0);
     let button_w = (label.width(ui) + 24.0).max(96.0);
@@ -566,8 +567,8 @@ fn nozzle_note(ui: &mut Ui<Action>, r: Rect, nozzle: f64, fitted: &Hotend, free:
         y += lh(14.0);
     }
     let button = Rect::new(card.right() - 8.0 - button_w, mid - 22.0, button_w, 44.0);
-    widgets::button(ui, button, ButtonKind::Plain, label, Action::Hotend(hotend::Act::Open(nozzle)), free);
-    card.h
+    widgets::button(ui, button, ButtonKind::Plain, label, Action::Hotend(hotend::Act::Open(nozzle)), hotends::free(s));
+    card.h + GAP
 }
 
 /// The right column, scrolled by `scroll`. Returns its height.
@@ -576,8 +577,8 @@ fn right_column(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, r: Rect
     if let Some(e) = &setup.error {
         y += note(ui, r.x, y, r.w, e, Tone::Bad, true) + GAP;
     }
-    if let Some((nozzle, fitted)) = i.meta.and_then(|meta| hotends::other_nozzle(s, meta)) {
-        y += nozzle_note(ui, Rect::new(r.x, y, r.w, 0.0), nozzle, &fitted, hotends::free(s)) + GAP;
+    if let Some(meta) = i.meta {
+        y += nozzle_note(ui, s, meta, Rect::new(r.x, y, r.w, 0.0));
     }
     if let (true, Some((tools, _))) = (i.has_box, &i.tools) {
         let card = SourceCard {

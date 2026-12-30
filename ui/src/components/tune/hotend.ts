@@ -30,8 +30,12 @@ export function hotendTypes(all: Hotend[]): { name: string; hotends: Hotend[] }[
 // Always quoted, so any name goes through as one parameter.
 const quoted = (name: string) => `"${name.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
 export const chooseHotend = (h: Hotend) => `VO_HOTEND SET=${h.id}`
-/** Adds a hotend and chooses it. */
-export const addHotend = (name: string, size: number) => `VO_HOTEND NAME=${quoted(name.trim())} SIZE=${Number(size.toFixed(2))}`
+/** Adds a hotend and chooses it, or chooses the listed one it names. Klipper has QIDI's by their English names only. */
+export function addHotend(all: Hotend[], name: string, size: number) {
+  const typed = name.trim().toLowerCase()
+  const listed = all.find((h) => h.name.toLowerCase() === typed && Math.abs(h.size - size) < 0.001)
+  return listed ? chooseHotend(listed) : `VO_HOTEND NAME=${quoted(name.trim())} SIZE=${Number(size.toFixed(2))}`
+}
 /** Removes hotends with everything measured with them. */
 export const removeHotends = (hotends: Hotend[]) => hotends.map((h) => `VO_HOTEND REMOVE=${h.id}`).join('\n')
 

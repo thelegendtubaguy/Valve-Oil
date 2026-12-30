@@ -4,7 +4,7 @@
 
 use super::frame::{content, screen, BAR, RAIL};
 use super::scroll::Rows;
-use super::{klipper, Action};
+use super::{klipper, Action, Tab};
 use crate::data::hotends::{self, Hotend, NAME_LENGTH, SIZES};
 use crate::data::state::State;
 use crate::gfx::geom::Rect;
@@ -23,6 +23,8 @@ const SIZE_STEP: u32 = 5;
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct HotendView {
     pub open: bool,
+    /// The tab it was opened on.
+    pub tab: Tab,
     /// The first line shown, and where a drag of the lines began.
     pub top: usize,
     pub drag_from: Option<usize>,
@@ -68,9 +70,12 @@ pub fn shown(s: &State, view: &HotendView) -> bool {
 /// The button that opens the choice, with the fitted hotend on it, its right edge at `right`.
 pub fn entry(ui: &mut Ui<Action>, s: &State, right: f32, cy: f32) {
     if let Some(fitted) = hotends::fitted(&s.printer, s.language()) {
-        // Room for the size after the longest of QIDI's names in any language.
-        let (label, open) = (fitted.label(s.language()), act(Act::Open(0.4)));
-        super::settings::open_button_within(ui, (right, cy), &label, 320.0, open, hotends::free(s));
+        // The size stays after a name that's too long.
+        let style = TextStyle::new(17.0, widgets::CONTROL);
+        let size = fitted.label(s.language())[fitted.name.len()..].to_string();
+        let most = 320.0;
+        let label = ui.fit(&fitted.name, &style, most - ui.measure(&size, &style)).to_string() + &size;
+        super::settings::open_button_within(ui, (right, cy), &label, most, act(Act::Open(0.4)), hotends::free(s));
     }
 }
 
@@ -80,7 +85,7 @@ const FOOT: f32 = 52.0;
 const COLS: usize = 4;
 const CELL: Rect = Rect { x: 0.0, y: 6.0, w: 84.0, h: 48.0 };
 const CELL_GAP: f32 = 8.0;
-/// QIDI's sizes line up under each other. A type with any other size shows its own in order.
+/// QIDI's sizes line up under each other. A type with any other size, or one twice, shows its own in order.
 const COLUMNS: [f64; COLS] = [0.2, 0.4, 0.6, 0.8];
 
 /// A line of the list: up to four sizes, with the type's name on its first.
@@ -94,7 +99,8 @@ fn lines(s: &State) -> Vec<Line> {
     for t in hotends::types(&s.printer, s.language()) {
         let column = |h: &Hotend| COLUMNS.iter().position(|size| (size - h.size).abs() < 0.001);
         let mut name = Some((t.name.clone(), hotends::removable(s, &t).is_some()));
-        let lined = t.hotends.iter().all(|h| column(h).is_some());
+        let twice = t.hotends.windows(2).any(|pair| column(&pair[0]) == column(&pair[1]));
+        let lined = !twice && t.hotends.iter().all(|h| column(h).is_some());
         for chunk in t.hotends.chunks(COLS) {
             let cells = chunk.iter().enumerate();
             let cells = cells.map(|(i, h)| (if lined { column(h).unwrap_or(i) } else { i }, h.clone())).collect();
@@ -245,12 +251,32 @@ impl Adding {
 }
 
 /// From a state file's `view.hotend`: `{"open": true, "top": 0, "adding": "Maker HF"}`.
-pub fn from_fixture(v: &Value) -> HotendView {
+pub fn from_fixture(v: &Value, tab: Tab) -> HotendView {
     HotendView {
+        tab,
         open: v["open"].as_bool().unwrap_or(false),
         top: v["top"].as_u64().unwrap_or(0) as usize,
         offered: 40,
         adding: v["adding"].as_str().map(|name| Adding::new(name, 40)),
         drag_from: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::measured::OBJECT;
+    use serde_json::json;
+
+    #[test]
+    fn a_size_listed_twice_gets_its_own_place() {
+        let mut s = State::default();
+        s.printer.set_objects(&json!({"objects": [OBJECT]}));
+        let own = |id: &str, size: f64| json!({"id": id, "type": "own", "name": "Maker HF", "size": size, "own": true});
+        let places = |s: &State| lines(s)[0].cells.iter().map(|(col, _)| *col).collect::<Vec<_>>();
+        s.printer.merge(&json!({OBJECT: {"hotends": [own("own1", 0.4), own("own2", 0.8)]}}));
+        assert_eq!(places(&s), [1, 3]);
+        s.printer.merge(&json!({OBJECT: {"hotends": [own("own1", 0.4), own("own2", 0.8), own("own3", 0.4)]}}));
+        assert_eq!(places(&s), [0, 1, 2]);
     }
 }

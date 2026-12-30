@@ -37,11 +37,15 @@ Before a print, both UIs SHALL say when the file was sliced for another nozzle s
 ## MODIFIED Requirements
 
 ### Requirement: What was measured belongs to a filament, a hotend, and a printer
-A result SHALL be used for every spool of its filament on the printer that measured it while the hotend it was measured with is the chosen one, and SHALL NOT be shared with paired printers. A result saved before hotends could be chosen SHALL count as bimetal 0.4 mm. It SHALL outlast restarts and updates, follow its filament to a new ID, and never pass to another filament that takes the ID. Removing it SHALL remove both the pressure advance and the max flow for that hotend, and leave the filament's results for other hotends.
+A result SHALL be used for every spool of its filament, only on the printer that measured it and while the hotend it was measured with is chosen. It SHALL outlast restarts and updates, follow its filament to a new ID, and never pass to another filament that takes the ID. Removing it SHALL remove both the pressure advance and the max flow for that hotend, and leave the results for other hotends.
 
 #### Scenario: The ID now belongs to another filament
 - **WHEN** a filament that was never measured has the ID a measured one had
 - **THEN** its prints use the print file's pressure advance and aren't slowed
+
+#### Scenario: Results saved without a hotend
+- **WHEN** the printer has results saved before hotends could be chosen
+- **THEN** they are bimetal 0.4 mm's
 
 #### Scenario: Another hotend chosen
 - **WHEN** a filament was measured with bimetal 0.4 mm and the operator chooses tungsten carbide 0.4 mm
@@ -59,7 +63,7 @@ Valve Oil UI SHALL show what this printer measured of a filament with the chosen
 - **THEN** neither UI offers Clear
 
 ### Requirement: Measured values can be edited
-Valve Oil UI SHALL let an operator change a filament's measured max flow, and its pressure advance at each flow that was measured, by typing a value or dragging the curve's point, wherever it shows what was measured of the filament, for each hotend it was measured with. The VO screen, which has no filament library to edit in, SHALL show the edited values. Only a curve that pushes the filament further ahead at each higher flow SHALL be saved. What was measured SHALL be kept, and Reset or another measurement SHALL replace the edit.
+Valve Oil UI SHALL let an operator change a filament's measured max flow, and its pressure advance at each flow that was measured for each hotend, by typing a value or dragging the curve's point, wherever it shows what was measured. The VO screen, which has no filament library to edit in, SHALL show the edited values. Only a curve that pushes the filament further ahead at each higher flow SHALL be saved. What was measured SHALL be kept, and Reset or another measurement SHALL replace the edit.
 
 #### Scenario: Edited during a print
 - **WHEN** the operator saves an edit of the loaded filament while a print is printing or paused
@@ -89,7 +93,7 @@ While a filament measured with the chosen hotend is loaded, the printer SHALL us
 - **THEN** it prints with its own values
 
 ### Requirement: Prints measure new filaments
-With `vo_measure_new_filaments` on, a print with Valve Oil's start G-code SHALL measure what is missing of a filament's pressure advance and max flow for the chosen hotend when it first loads it: the first filament at print start, and each other one at the print's first change to it, before the print goes on. It SHALL use the nozzle temperature the print file has for that filament, and the rest of the print SHALL use the results. The setting SHALL be off until the operator turns it on, in either UI.
+With `vo_measure_new_filaments` on, a print with Valve Oil's start G-code SHALL measure what is missing of a filament's results for the chosen hotend when it first loads it: the first filament at print start, and each other one at the print's first change to it, before the print goes on. It SHALL use the nozzle temperature the print file has for that filament, and the rest of the print SHALL use the results. The setting SHALL be off until the operator turns it on, in either UI.
 
 #### Scenario: Print with two new filaments
 - **WHEN** a print starts on a filament nobody measured and later changes to another one

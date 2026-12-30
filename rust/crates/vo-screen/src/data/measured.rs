@@ -166,11 +166,12 @@ pub fn in_use(p: &Printer) -> Option<&str> {
     on.then(|| p.text("extruder", "pressure_curve_name"))
 }
 
-/// The curve in use, when this printer measured it.
+/// The curve in use, when this printer measured it with the fitted hotend.
 pub fn curve_in_use(p: &Printer) -> Option<Curve> {
     let name = in_use(p).filter(|name| !name.is_empty())?;
     let curves = p.get(OBJECT, "curves").as_array()?;
-    Curve::read(curves.iter().find(|one| one["name"].as_str() == Some(name))?)
+    let hotend = p.get(OBJECT, "hotend").as_str();
+    Curve::read(curves.iter().find(|one| one["name"].as_str() == Some(name) && one["hotend"].as_str() == hotend)?)
 }
 
 /// The flow being printed in mm³/s, to a tenth, or None while nothing prints. A travel move or retraction keeps the flow
@@ -252,6 +253,13 @@ mod tests {
                 OBJECT: {"curves": [{"name": "PLA", "flow": [1.0, 2.0], "extra": [0.1, 0.2]}]}}))
         };
         assert!(curve_in_use(&on("PLA")).is_some());
+        let mut two = on("PLA");
+        two.merge(&json!({OBJECT: {"hotend": "own1", "curves": [
+            {"name": "PLA", "hotend": "bimetal-0.4", "flow": [1.0, 2.0], "extra": [0.1, 0.2]},
+            {"name": "PLA", "hotend": "own1", "flow": [1.0, 2.0], "extra": [0.3, 0.4]}]}}));
+        assert_eq!(curve_in_use(&two).map(|curve| curve.extra(1.0)), Some(0.3), "the fitted hotend's");
+        two.merge(&json!({OBJECT: {"hotend": "bimetal-0.6"}}));
+        assert_eq!(curve_in_use(&two), None);
         assert_eq!((in_use(&on("")), curve_in_use(&on(""))), (Some(""), None));
         assert_eq!(in_use(&printer(json!({"extruder": {"pressure_curve": false}}))), None);
         assert!(!known(&printer(json!({OBJECT: {"supported": false, "curves": [], "flows": []}}))));

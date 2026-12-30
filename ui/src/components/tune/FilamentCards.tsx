@@ -44,7 +44,7 @@ function Hero({ status, temp, onTemp, max }: { status: MeasureStatus; temp: numb
             </span>
           )}
         </div>
-        <div className="grid w-[210px] gap-1.5">
+        <div className="grid w-[230px] max-w-full grid-cols-1 gap-1.5">
           <span className="section-label">{t('tune.hotend.title')}</span>
           <HotendButton className="h-[34px]" />
         </div>

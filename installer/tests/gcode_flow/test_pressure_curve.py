@@ -376,7 +376,8 @@ class PressureCurveTests(checks.FlowTestCase):
         for params, reason in (("REMOVE=own1", "Choose another"), ("REMOVE=bimetal-0.4", "you added"),
                                ("REMOVE=own9", "you added"), ("SET=own9", "no hotend own9"), ("", "Give SET"),
                                ("SET=own2 REMOVE=own2", "Give SET"), ('NAME=" " SIZE=0.4', "1 to 32"),
-                               (f"NAME={'x' * 33} SIZE=0.4", "1 to 32"), ("NAME=x SIZE=nan", "unable to parse"),
+                               (f"NAME={'x' * 33} SIZE=0.4", "1 to 32"),
+                               ("NAME=x\u2030 SIZE=0.4", "can't have a"), ("NAME=x SIZE=nan", "unable to parse"),
                                ("NAME=x SIZE=3", "maximum of 2"), ("NAME=x", "missing SIZE")):
             with self.subTest(params), self.assertRaisesRegex(printer.command_error, reason):
                 printer.command(f"VO_HOTEND {params}")

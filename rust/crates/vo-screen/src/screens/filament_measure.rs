@@ -10,6 +10,7 @@ use super::qbox::parts::{self, pill_width};
 use super::settings::Act as SettingsAct;
 use super::Action;
 use crate::data::commands::Call;
+use crate::data::hotends;
 use crate::data::measured::{self, Advance, MaxFlow, OBJECT};
 use crate::data::qbox;
 use crate::data::state::State;
@@ -110,9 +111,9 @@ pub fn supported(s: &State) -> bool {
     s.printer.get(OBJECT, "supported").as_bool() == Some(true)
 }
 
-/// Calibration offers the page where the printer can measure, or the loaded filament has a result to remove.
+/// Calibration offers the page where the printer can measure, or has results to show and remove.
 pub fn available(s: &State) -> bool {
-    supported(s) || loaded(s).is_some_and(|f| f.key.is_some())
+    measured::known(&s.printer)
 }
 
 /// A measurement runs, started here or anywhere else.
@@ -208,7 +209,10 @@ pub fn question(s: &State, view: &MeasureView, ask: Ask) -> (String, String, &'s
             "Measure",
         ),
         Ask::Remove => (
-            tr("Remove {name}?").replace("{name}", &name),
+            tr("Remove {name}?").replace("{name}", &{
+                let hotend = hotends::fitted(&s.printer, language).map(|h| h.label(language));
+                [Some(name), hotend].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+            }),
             filament.map_or(String::new(), |f| {
                 let advance = f.advance.map(|_| {
                     tr("Prints with this filament use pressure advance from the print file until you measure it again.")
@@ -596,6 +600,14 @@ mod tests {
 
     fn script(s: &State, view: &MeasureView, ask: Ask) -> Option<String> {
         Some(call(s, view, ask)?.params["script"].as_str()?.to_string())
+    }
+
+    #[test]
+    fn removing_names_the_hotend_whose_results_go() {
+        let s = state(json!({OBJECT: {"hotend": "bimetal-0.6", "hotends": [
+            {"id": "bimetal-0.6", "type": "bimetal", "name": "Bimetal", "size": 0.6, "own": false}]}}));
+        let (question, _, _) = question(&s, &MeasureView::default(), Ask::Remove);
+        assert_eq!(question, "Remove QIDI PLA Basic · Bimetal 0.6 mm?");
     }
 
     #[test]

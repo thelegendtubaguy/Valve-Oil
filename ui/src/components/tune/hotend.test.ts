@@ -16,8 +16,16 @@ it('groups the sizes of a type, and leaves out what it cannot read', () => {
 })
 
 it('sends any name as one parameter', () => {
-  expect(addHotend('  5" \\ HF; #1 ', 0.4)).toBe('VO_HOTEND NAME="5\\" \\\\ HF; #1" SIZE=0.4')
+  expect(addHotend([], '  5" \\ HF; #1 ', 0.4)).toBe('VO_HOTEND NAME="5\\" \\\\ HF; #1" SIZE=0.4')
   expect(removeHotends(readHotends(LISTED).filter((h) => h.own))).toBe('VO_HOTEND REMOVE=own1\nVO_HOTEND REMOVE=own2')
+})
+
+it('chooses a listed hotend rather than adding it again', () => {
+  // QIDI's have their translated names here.
+  const all = readHotends(LISTED).map((h) => (h.id === 'bimetal-0.4' ? { ...h, name: 'Биметалл' } : h))
+  expect(addHotend(all, ' биметалл ', 0.4)).toBe('VO_HOTEND SET=bimetal-0.4')
+  expect(addHotend(all, 'maker hf', 0.25)).toBe('VO_HOTEND SET=own2')
+  expect(addHotend(all, 'Maker HF', 0.4)).toBe('VO_HOTEND NAME="Maker HF" SIZE=0.4')
 })
 
 it("tells a file for another nozzle size, and says nothing without one", () => {
