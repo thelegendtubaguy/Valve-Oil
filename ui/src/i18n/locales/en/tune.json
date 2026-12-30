@@ -541,12 +541,12 @@
     "pressure_advance": {
       "title": "Pressure advance",
       "what": "Extrudes the loaded filament down the waste chute at a range of flows and measures the pressure in the hotend with the nozzle's load cell. While that filament is loaded, the printer uses what it measured and ignores pressure advance in the print file. Pressure advance tests still print with their own values.",
-      "use": "Measure each filament at the temperature you print it at, and again after changing to another nozzle."
+      "use": "Measure each filament at the temperature you print it at, and with each hotend you use."
     },
     "max_flow": {
       "title": "Max flow",
       "what": "Extrudes the loaded filament down the waste chute at higher and higher flows, and finds the highest one the hotend keeps up with.",
-      "use": "Faster parts of a print slow down to it, unless the result has a ≥, where the hotend still kept up. Set the filament's max volumetric speed in your slicer to it too, so the print time it shows is right. Measure again for another temperature or nozzle."
+      "use": "Faster parts of a print slow down to it, unless the result has a ≥, where the hotend still kept up. Set the filament's max volumetric speed in your slicer to it too, so the print time it shows is right. Measure again for another temperature, and with each hotend you use."
     }
   },
   "chopper": {
@@ -840,6 +840,18 @@
     "remove_body": "To use it again, add its SET_SKEW line again.",
     "needs_start": "Needs Valve Oil's start G-code in your slicer."
   },
+  "hotend": {
+    "title": "Hotend",
+    "bimetal": "Bimetal",
+    "tungsten": "Tungsten carbide",
+    "add": "Add hotend",
+    "size": "Nozzle size",
+    "others_one": "+{{count}} hotend",
+    "others_other": "+{{count}} hotends",
+    "remove_body": "Everything measured with it is removed too.",
+    "mismatch": "This file is for a {{size}} mm nozzle, and the hotend is set to {{name}}.",
+    "change": "Change"
+  },
   "filament": {
     "loaded": "Loaded filament",
     "uses_file": "Pressure advance in the print file is used.",
@@ -856,7 +868,7 @@
     "remove_flow_body": "Prints with this filament aren't slowed to its max flow until you measure it again.",
     "clear": "Clear measurements",
     "clear_title": "Clear the measurements?",
-    "clear_body": "Prints with {{name}} go by the print file until you measure it again.",
+    "clear_body": "Prints with {{name}} on {{hotend}} go by the print file until you measure it again.",
     "edit": "Edit measurements",
     "edits_print": "The running print uses the new values as soon as you save.",
     "reset_title": "Put back the measured values?",
@@ -865,11 +877,11 @@
     "confirm_advance": "The printer homes X and Y, heats the nozzle to {{temp}} °C, and extrudes about 2 g of filament down the waste chute. This takes about 7 minutes.",
     "confirm_flow": "The printer homes X and Y, heats the nozzle to {{temp}} °C, and extrudes about 2 g of filament down the waste chute. This takes about 5 minutes.",
     "measured_here": "Measured on this printer",
-    "not_here": "Not measured on this printer",
+    "not_here": "Not measured with this hotend",
     "in_use": "In use",
     "off": "Print file's in use",
     "has_curve": "PA curve",
-    "no_curve": "No PA curve on this printer",
+    "no_curve": "No PA curve for this hotend",
     "flow_held": "Faster parts of a print slow down to this flow.",
     "flow_least": "The hotend kept up with every flow tried, so prints aren't slowed.",
     "curve_chart": "Pressure advance at each flow",

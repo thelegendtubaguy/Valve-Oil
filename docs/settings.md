@@ -115,8 +115,9 @@ Valve Oil's earlier `TLTG_` command names, and the earlier `OPTIMIZED_` names of
 | [`VO_PRESSURE_CURVE_CALIBRATE TEMP=`](tools.md#pressure-advance) | Measures the loaded filament's pressure advance at a nozzle temperature and keeps it for that filament. |
 | [`VO_MAX_FLOW_CALIBRATE TEMP=`](tools.md#max-flow) | Measures the highest flow the hotend keeps up with for the loaded filament at a nozzle temperature. |
 | [`VO_MAX_FLOW_LIMIT ENABLE=`](tools.md#max-flow) | `0` lets the print that runs go over the loaded filament's max flow until it ends, and `1` holds it to the max flow again. |
-| [`VO_PRESSURE_CURVE_REMOVE FILAMENT=`](tools.md#pressure-advance) | Removes what was measured of a filament. |
-| [`VO_PRESSURE_CURVE_EDIT FILAMENT=`](tools.md#edit-what-was-measured) | Changes what the printer measured of a filament. `MAX_FLOW=<mm³/s>` sets its max flow, `EXTRA=<mm>,<mm>,...` the filament pushed ahead at each flow of its curve, and `RESET=1` puts back what was measured. |
+| [`VO_HOTEND SET=`](tools.md#hotends) | Chooses the fitted hotend, whose measured pressure advance and max flow prints use. `NAME="<name>" SIZE=<mm>` adds one and chooses it, and `REMOVE=` removes one you added with what was measured with it. |
+| [`VO_PRESSURE_CURVE_REMOVE FILAMENT=`](tools.md#pressure-advance) | Removes what was measured of a filament with the chosen hotend, or with `HOTEND=<ID>`. |
+| [`VO_PRESSURE_CURVE_EDIT FILAMENT=`](tools.md#edit-what-was-measured) | Changes what the printer measured of a filament with the chosen hotend, or with `HOTEND=<ID>`. `MAX_FLOW=<mm³/s>` sets its max flow, `EXTRA=<mm>,<mm>,...` the filament pushed ahead at each flow of its curve, and `RESET=1` puts back what was measured. |
 | [`SAVE_CONFIG RESTART=0`](tools.md#saving-without-a-restart) | Saves calibration results to `printer.cfg` without restarting Klipper. |
 | [`RELOAD_GCODE_MACROS`](tools.md#reloading-macros) | Puts macros you edited into use without restarting Klipper. Valve Oil's Klipper only. |
 

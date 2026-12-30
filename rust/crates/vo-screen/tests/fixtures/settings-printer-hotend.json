@@ -1,0 +1,261 @@
+{
+ "now": 1796589120.0,
+ "objects": [
+  "webhooks",
+  "print_stats",
+  "virtual_sdcard",
+  "extruder",
+  "heater_bed",
+  "heater_generic chamber",
+  "fan_generic auxiliary_cooling_fan",
+  "save_variables",
+  "output_pin polar_cooler",
+  "vo_motors_off",
+  "vo_bed_mesh_grid",
+  "vo_measure_z_offset",
+  "vo_box_runout_continue",
+  "vo_load_alert",
+  "vo_finish_light",
+  "neopixel RGB",
+  "vo_pressure_curve",
+  "vo_cold_cut"
+ ],
+ "identity": {
+  "name": "",
+  "model": "QIDI Max 4",
+  "color": "#f0b158",
+  "icon": null
+ },
+ "view": {
+  "tab": "settings",
+  "pane": "printer",
+  "screen": {
+   "scroll": 400
+  }
+ },
+ "status": {
+  "webhooks": {
+   "state": "ready",
+   "state_message": "Printer is ready"
+  },
+  "print_stats": {
+   "state": "standby",
+   "filename": ""
+  },
+  "virtual_sdcard": {
+   "is_active": false,
+   "progress": 0
+  },
+  "extruder": {
+   "temperature": 26.2,
+   "target": 0
+  },
+  "heater_bed": {
+   "temperature": 25.1,
+   "target": 0
+  },
+  "heater_generic chamber": {
+   "temperature": 24.3,
+   "target": 0
+  },
+  "vo_bed_mesh_grid": {
+   "mesh_min": [
+    15.0,
+    15.0
+   ],
+   "mesh_max": [
+    375.0,
+    375.0
+   ],
+   "probe_count": [
+    9,
+    9
+   ],
+   "probe_count_limits": [
+    4,
+    11
+   ],
+   "min_span": 20.0
+  },
+  "save_variables": {
+   "variables": {
+    "vo_motors_off_minutes": 10,
+    "vo_load_alert_tune": "robot",
+    "vo_load_alert_light": 1,
+    "box_count": 1,
+    "vo_box_runout": "type",
+    "vo_bed_mesh_probe_count": [
+     11,
+     11
+    ]
+   }
+  },
+  "vo_pressure_curve": {
+   "supported": true,
+   "hotend": "bimetal-0.4",
+   "hotends": [
+    {
+     "id": "bimetal-0.2",
+     "type": "bimetal",
+     "name": "Bimetal",
+     "size": 0.2,
+     "own": false
+    },
+    {
+     "id": "bimetal-0.4",
+     "type": "bimetal",
+     "name": "Bimetal",
+     "size": 0.4,
+     "own": false
+    },
+    {
+     "id": "bimetal-0.6",
+     "type": "bimetal",
+     "name": "Bimetal",
+     "size": 0.6,
+     "own": false
+    },
+    {
+     "id": "bimetal-0.8",
+     "type": "bimetal",
+     "name": "Bimetal",
+     "size": 0.8,
+     "own": false
+    },
+    {
+     "id": "tungsten-0.4",
+     "type": "tungsten",
+     "name": "Tungsten carbide",
+     "size": 0.4,
+     "own": false
+    },
+    {
+     "id": "tungsten-0.6",
+     "type": "tungsten",
+     "name": "Tungsten carbide",
+     "size": 0.6,
+     "own": false
+    },
+    {
+     "id": "tungsten-0.8",
+     "type": "tungsten",
+     "name": "Tungsten carbide",
+     "size": 0.8,
+     "own": false
+    }
+   ]
+  },
+  "vo_cold_cut": {
+   "cuts": {
+    "total": 453,
+    "blade": 41,
+    "since": 1788900000,
+    "replaced": 1796329000
+   }
+  }
+ },
+ "vo_screen": {
+  "brightness": 85,
+  "sleep_minutes": 10
+ },
+ "vo_status": {
+  "schema": 1,
+  "release": {
+   "installed": "26.12.06.1",
+   "channel": "release",
+   "commit": "a1b2c3d"
+  },
+  "printer": {
+   "name": "QIDI Max 4",
+   "firmware": "01.01.07.02"
+  },
+  "auto_update": {
+   "enabled": true,
+   "experimental": false,
+   "window": {
+    "start": 2,
+    "end": 6
+   }
+  },
+  "check": {
+   "at": "2026-12-06T20:22:00Z",
+   "result": "ok",
+   "running": false
+  },
+  "check_now": {
+   "allowed": true,
+   "blocked_by": [],
+   "last": null
+  },
+  "pending": [],
+  "busy": false,
+  "printer_busy": false,
+  "update_now": {
+   "allowed": true,
+   "blocked_by": []
+  },
+  "uninstall": {
+   "allowed": true,
+   "blocked_by": []
+  },
+  "screen": {
+   "installed": true,
+   "running": "valve_oil",
+   "fallback": null,
+   "retry": {
+    "allowed": true,
+    "blocked_by": []
+   }
+  }
+ },
+ "timelapse": {
+  "enabled": true,
+  "mode": "layermacro",
+  "camera": "",
+  "snapshoturl": "http://localhost:8080/?action=snapshot",
+  "gcode_verbose": false,
+  "parkhead": true,
+  "parkpos": "back_left",
+  "park_custom_pos_x": 10.0,
+  "park_custom_pos_y": 10.0,
+  "park_custom_pos_dz": 0.0,
+  "park_travel_speed": 100,
+  "park_retract_speed": 15,
+  "park_extrude_speed": 15,
+  "park_retract_distance": 1.0,
+  "park_extrude_distance": 1.0,
+  "park_time": 0.1,
+  "fw_retract": false,
+  "hyperlapse_cycle": 30,
+  "autorender": true,
+  "constant_rate_factor": 23,
+  "output_framerate": 30,
+  "pixelformat": "yuv420p",
+  "time_format_code": "%Y%m%d_%H%M",
+  "extraoutputparams": "",
+  "variable_fps": false,
+  "targetlength": 10,
+  "variable_fps_min": 5,
+  "variable_fps_max": 60,
+  "flip_x": false,
+  "flip_y": false,
+  "duplicatelastframe": 0,
+  "previewimage": true,
+  "saveframes": false,
+  "wget_skip_cert_check": false,
+  "stream_delay_compensation": 0.05,
+  "blockedsettings": []
+ },
+ "webcams": [
+  {
+   "name": "Chamber",
+   "uid": "5c1e8a",
+   "enabled": true
+  },
+  {
+   "name": "USB camera",
+   "uid": "91f0d2",
+   "enabled": true
+  }
+ ]
+}

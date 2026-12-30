@@ -11,6 +11,9 @@
 #   VO_PRESSURE_CURVE_EDIT FILAMENT=<ID> [EXTRA=<mm>,<mm>,...] [MAX_FLOW=<mm3/s>]
 #   VO_PRESSURE_CURVE_EDIT FILAMENT=<ID> RESET=1
 #   VO_MAX_FLOW_LIMIT ENABLE=<0 or 1>
+#   VO_HOTEND SET=<ID of a hotend>
+#   VO_HOTEND NAME=<name> SIZE=<mm>
+#   VO_HOTEND REMOVE=<ID of a hotend>
 #
 # The calibration extrudes the loaded filament at the waste chute. The
 # extruder's speed steps an eighth up and down around each flow while the
@@ -38,6 +41,14 @@
 # the curve another extra filament at each of its flows, or another max flow,
 # and keeps what was measured beside it for RESET=1. It works during a print
 # too, which goes on with the new values.
+#
+# Each hotend has results of its own. The operator says which one is fitted,
+# since no printer can tell, and it's saved in vo_hotend. HOTENDS are the ones
+# QIDI sells, and vo_hotends holds the ones the operator added. A result's key
+# is "<filament ID>@<hotend>", or the ID alone for DEFAULT_HOTEND, as results
+# were saved before there was a choice. REMOVE and EDIT take a HOTEND, and are
+# for the fitted one without it. Changing it works during a print, which goes on
+# with the other hotend's results.
 #
 # Which curve is used: the loaded slot's filament's, turned on or off within a
 # second of the slot changing, between two G-code commands. A tool change is
@@ -78,6 +89,8 @@ VARIABLE = "vo_pressure_curves"
 FLOW_VARIABLE = "vo_max_flows"
 FAILED_VARIABLE = "vo_unmeasured_filaments"
 SETTING = "vo_measure_new_filaments"
+HOTEND_VARIABLE = "vo_hotend"
+HOTENDS_VARIABLE = "vo_hotends"
 TRUE_WORDS = ("1", "true", "yes", "on")
 # What is measured, in the order a print does it, and what each is called
 KINDS = {"advance": "pressure advance", "flow": "max flow"}
@@ -131,6 +144,16 @@ EARLY = 1., 1.5
 GROWTH_LIMIT = 1.3
 # The most an edit may set
 HIGHEST_FLOW = 100.
+
+# The hotends QIDI sells, by the ID saved for them
+HOTENDS = {"%s-%g" % (kind, size): {"type": kind, "name": name, "size": size}
+           for kind, name, sizes in (
+               ("bimetal", "Bimetal", (.2, .4, .6, .8)),
+               ("tungsten", "Tungsten carbide", (.4, .6, .8)))
+           for size in sizes}
+DEFAULT_HOTEND = "bimetal-0.4"
+SMALLEST_NOZZLE, LARGEST_NOZZLE = .1, 2.
+LONGEST_NAME, MOST_OWN_HOTENDS = 32, 40
 
 # Orca's pressure advance tests, by their objects' names and their files'
 TEST_OBJECT = re.compile(r"pa-calibration|pressure_advance|tower_with_seam", re.I)
@@ -197,6 +220,24 @@ def usable(curve):
     return (isinstance(flow, list) and isinstance(extra, list)
             and len(flow) == len(extra) >= 2
             and all(isinstance(value, (int, float)) for value in flow + extra))
+
+
+def result_key(filament, hotend):
+    """What a filament's result for a hotend is saved under."""
+    return filament if hotend == DEFAULT_HOTEND else "%s@%s" % (filament,
+                                                                hotend)
+
+
+def key_parts(key):
+    """(filament ID, hotend) of a saved result's key."""
+    filament, _, hotend = str(key).partition("@")
+    return filament, hotend or DEFAULT_HOTEND
+
+
+def is_hotend(saved):
+    """Whether a saved hotend of the operator's holds one."""
+    return isinstance(saved, dict) and bool(saved.get("name")) \
+        and isinstance(saved.get("size"), (int, float))
 
 
 class Recording:
@@ -345,7 +386,7 @@ class PressureCurve:
         self.new_slots = []  # with something this print would measure
         self.temperatures = None  # the print file's, for each tool
         self.measures = False  # the print ran Valve Oil's print start
-        self.tried = set()  # filaments this print has measured or tried to
+        self.tried = set()  # results this print has measured or tried to
         self.epoch = None  # the abort counter, in a print's measurement
         self.gcode.register_command(
             "VO_PRESSURE_CURVE_CALIBRATE", self.cmd_CALIBRATE,
@@ -364,6 +405,10 @@ class PressureCurve:
         self.gcode.register_command(
             "VO_MAX_FLOW_LIMIT", self.cmd_LIMIT,
             desc="Hold this print to the loaded filament's max flow, or don't")
+        self.gcode.register_command(
+            "VO_HOTEND", self.cmd_HOTEND,
+            desc="Choose, add, or remove a hotend, which measured pressure"
+                 " curves and max flows belong to")
         self.gcode.register_command("_VO_PRESSURE_CURVE_FOLLOW",
                                     self.cmd_FOLLOW)
         self.gcode.register_command("_VO_FIND_NEW_FILAMENTS", self.cmd_FIND)
@@ -434,8 +479,106 @@ class PressureCurve:
                 "filament": filament and {
                     "id": filament[0], "name": filament[1],
                     "temp": self._usual_temp(filament[0])},
+                "hotend": self.hotend(), "hotends": self._hotends_listed(),
                 "curves": self._listed(self.curves()),
                 "flows": self._listed(self.flows())}
+
+    # ------------------------------------------------------------- hotends
+    def _own_hotends(self):
+        return self._saved(HOTENDS_VARIABLE, is_hotend)
+
+    def hotend(self):
+        """The ID of the hotend the operator says is fitted."""
+        chosen = self._variables().get(HOTEND_VARIABLE)
+        if isinstance(chosen, str) and (chosen in HOTENDS or
+                                        chosen in self._own_hotends()):
+            return chosen
+        return DEFAULT_HOTEND
+
+    def _hotends_listed(self):
+        return ([dict(each, id=key, own=False)
+                 for key, each in HOTENDS.items()]
+                + [{"id": key, "type": "own", "name": each["name"],
+                    "size": each["size"], "own": True}
+                   for key, each in self._own_hotends().items()])
+
+    def _known_hotend(self, gcmd, param, default=None):
+        hotend = gcmd.get(param, default)
+        if hotend not in HOTENDS and hotend not in self._own_hotends():
+            raise gcmd.error("There is no hotend %s." % (hotend,))
+        return hotend
+
+    def cmd_HOTEND(self, gcmd):
+        given = [name for name in ("SET", "NAME", "REMOVE")
+                 if gcmd.get(name, None) is not None]
+        if len(given) != 1:
+            raise gcmd.error("Give SET, NAME with SIZE, or REMOVE.")
+        if given == ["REMOVE"]:
+            return self._remove_hotend(gcmd)
+        self._choose_hotend(self._known_hotend(gcmd, "SET")
+                            if given == ["SET"] else self._add_hotend(gcmd))
+
+    def _choose_hotend(self, hotend):
+        if hotend == self.hotend():
+            return
+        self.printer.lookup_object("save_variables").cmd_SAVE_VARIABLE(
+            self.gcode.create_gcode_command(
+                "SAVE_VARIABLE", "SAVE_VARIABLE",
+                {"VARIABLE": HOTEND_VARIABLE, "VALUE": repr(hotend)}))
+        # They were the other hotend's
+        self.result, self.steps = None, []
+        if self.measures:
+            self._find_new()
+        self._hold_to_limit()
+        # The watch takes the curve over, unless the print uses its own values
+
+    def _add_hotend(self, gcmd):
+        """The ID of the hotend with NAME and SIZE, added unless it's
+        listed."""
+        name = " ".join(gcmd.get("NAME").split())
+        size = round(gcmd.get_float("SIZE", minval=SMALLEST_NOZZLE,
+                                    maxval=LARGEST_NOZZLE), 2)
+        if not name or len(name) > LONGEST_NAME or PERCENT in name:
+            raise gcmd.error("A hotend's name has 1 to %d characters."
+                             % (LONGEST_NAME,))
+        own = self._own_hotends()
+        for key, each in list(HOTENDS.items()) + list(own.items()):
+            if each["name"].lower() == name.lower():
+                if abs(each["size"] - size) < .001:
+                    return key
+                # Its other sizes are listed with it
+                name = each["name"]
+        if len(own) >= MOST_OWN_HOTENDS:
+            raise gcmd.error("No more than %d hotends can be added."
+                             % (MOST_OWN_HOTENDS,))
+        number = 1
+        while "own%d" % number in own:
+            number += 1
+        key = "own%d" % number
+        # Nothing an earlier hotend with this number left passes to it
+        self._forget_hotend(key)
+        own[key] = {"name": name, "size": size}
+        self._save(HOTENDS_VARIABLE, own)
+        return key
+
+    def _remove_hotend(self, gcmd):
+        hotend, own = gcmd.get("REMOVE"), self._own_hotends()
+        if hotend not in own:
+            raise gcmd.error("Only a hotend you added can be removed.")
+        if hotend == self.hotend():
+            raise gcmd.error("Choose another hotend before removing this one.")
+        self._forget_hotend(hotend)
+        del own[hotend]
+        self._save(HOTENDS_VARIABLE, own)
+
+    def _forget_hotend(self, hotend):
+        for variable, saved in ((VARIABLE, self.curves()),
+                                (FLOW_VARIABLE, self.flows()),
+                                (FAILED_VARIABLE, self._failures())):
+            kept = {key: each for key, each in saved.items()
+                    if key_parts(key)[1] != hotend}
+            if len(kept) != len(saved):
+                self._save(variable, kept)
 
     # -------------------------------------------------------------- curves
     def _saved(self, variable, holds):
@@ -456,6 +599,7 @@ class PressureCurve:
 
     def _filament_now(self, key, curve):
         """The ID now of the filament a saved curve is for, or None."""
+        key = key_parts(key)[0]
         library = self.printer.lookup_object("vo_filament_library", None)
         if library is None or library.entries() is None:
             return key
@@ -466,16 +610,23 @@ class PressureCurve:
         return library.tag_filament(key, name)
 
     def _of(self, filament, saved):
-        for key, each in saved.items():
-            if self._filament_now(key, each) == filament:
-                return each
-        return None
+        """What is saved of a filament for the fitted hotend."""
+        keys = self._keys_now(filament, saved, self.hotend())
+        return saved[keys[0]] if keys else None
+
+    def _keys_now(self, filament, saved, hotend):
+        """What saved results of the filament with this ID now are under."""
+        return [key for key, each in saved.items()
+                if key_parts(key)[1] == hotend
+                and self._filament_now(key, each) == filament]
 
     def curve_of(self, filament):
         return self._of(filament, self.curves())
 
     def _listed(self, saved):
-        return [dict(each, id=self._filament_now(key, each), key=key)
+        # KEY and HOTEND name the result to the commands
+        return [dict(each, id=self._filament_now(key, each),
+                     **dict(zip(("key", "hotend"), key_parts(key))))
                 for key, each in saved.items()]
 
     def loaded(self):
@@ -491,9 +642,12 @@ class PressureCurve:
 
     def _usual_temp(self, filament):
         """The nozzle temperature to offer: what the filament was measured
-        at, or the middle of the library's range, or None."""
-        for saved in (self.curves(), self.flows()):
-            each = self._of(filament, saved)
+        at, with this hotend or another, or the middle of the library's range,
+        or None."""
+        results = self.curves(), self.flows()
+        for each in [self._of(filament, saved) for saved in results] + [
+                each for saved in results for key, each in saved.items()
+                if self._filament_now(key, each) == filament]:
             if each is not None and each.get("temp"):
                 return each["temp"]
         library = self.printer.lookup_object("vo_filament_library", None)
@@ -644,20 +798,21 @@ class PressureCurve:
         self.unlimited = not limited
         self._hold_to_limit()
 
-    def _keys(self, filament, saved):
-        """What saved results of a filament are under, from the ID they were
-        saved with or the filament's ID now."""
-        return [filament] if filament in saved else [
-            key for key, each in saved.items()
-            if self._filament_now(key, each) == filament]
+    def _keys(self, filament, saved, hotend):
+        """What saved results of a filament for a hotend are under, from the
+        ID they were saved with or the filament's ID now."""
+        key = result_key(filament, hotend)
+        return [key] if key in saved else self._keys_now(filament, saved,
+                                                         hotend)
 
     def cmd_REMOVE(self, gcmd):
         filament = gcmd.get("FILAMENT")
+        hotend = self._known_hotend(gcmd, "HOTEND", self.hotend())
         found = False
         for variable, saved in ((VARIABLE, self.curves()),
                                 (FLOW_VARIABLE, self.flows()),
                                 (FAILED_VARIABLE, self._failures())):
-            gone = self._keys(filament, saved)
+            gone = self._keys(filament, saved, hotend)
             if gone:
                 found = True
                 self._save(variable, {key: each for key, each in saved.items()
@@ -668,6 +823,7 @@ class PressureCurve:
 
     def cmd_EDIT(self, gcmd):
         filament = gcmd.get("FILAMENT")
+        hotend = self._known_hotend(gcmd, "HOTEND", self.hotend())
         extra = gcmd.get("EXTRA", None)
         flow = gcmd.get_float("MAX_FLOW", None, minval=MAX_FLOWS[0],
                               maxval=HIGHEST_FLOW)
@@ -680,7 +836,7 @@ class PressureCurve:
                  extra is not None and {"extra": extra}),
                 (FLOW_VARIABLE, self.flows(), "flow",
                  flow is not None and {"flow": flow, "least": False})):
-            found = [key for key in self._keys(filament, saved)
+            found = [key for key in self._keys(filament, saved, hotend)
                      if values or reset and "measured" in saved[key]]
             if values and not found:
                 raise gcmd.error("The %s wasn't measured for %s."
@@ -1025,12 +1181,13 @@ class PressureCurve:
         self.cmd_FOLLOW(gcmd)
 
     def _keep(self, kind, filament, found):
-        """Save what was found, in place of what was known of the filament."""
+        """Save what was found, in place of what was known of the filament
+        with this hotend."""
         variable, saved = ((FLOW_VARIABLE, self.flows()) if kind == "flow"
                            else (VARIABLE, self.curves()))
-        saved = {key: each for key, each in saved.items()
-                 if self._filament_now(key, each) != filament}
-        saved[filament] = found
+        for key in self._keys_now(filament, saved, self.hotend()):
+            del saved[key]
+        saved[result_key(filament, self.hotend())] = found
         self._save(variable, saved)
         self._note_failure(kind, filament, None)
 
@@ -1043,13 +1200,14 @@ class PressureCurve:
                  if each != kind]
         if name is None and known is None:
             return
-        saved = {key: each for key, each in failures.items()
-                 if self._filament_now(key, each) != filament}
+        for key in self._keys_now(filament, failures, self.hotend()):
+            del failures[key]
         if name is not None:
             kinds.append(kind)
         if kinds:
-            saved[filament] = {"name": name or known["name"], "kinds": kinds}
-        self._save(FAILED_VARIABLE, saved)
+            failures[result_key(filament, self.hotend())] = {
+                "name": name or known["name"], "kinds": kinds}
+        self._save(FAILED_VARIABLE, failures)
 
     def _measure(self, kind, temperature, purge=0.):
         """Measure KIND of the loaded filament and save it. (why it wasn't
@@ -1130,7 +1288,8 @@ class PressureCurve:
         library = self.printer.lookup_object("vo_filament_library", None)
         found = library.by_id(filament) if library is not None else None
         # One Generic entry stands for spools of many brands
-        if found is None or filament in self.tried \
+        if found is None \
+                or result_key(filament, self.hotend()) in self.tried \
                 or found["entry"].get("filament_vendor") == "Generic":
             return []
         failed = self._of(filament, self._failures())
@@ -1212,10 +1371,10 @@ class PressureCurve:
         purge = min(heater.max_temp, max(
             temperature, of(highs, tool), of(highs, previous),
             heater.get_temp(self.reactor.monotonic())[1]))
-        self.tried.add(filament[0])
+        self.tried.add(result_key(filament[0], self.hotend()))
         self.gcode.respond_info(
             "Measuring the %s of %s before the print goes on, since this"
-            " printer hasn't yet." % (
+            " printer hasn't yet with this hotend." % (
                 " and ".join(KINDS[kind] for kind in kinds), filament[1]))
         self.epoch = self.gcode.abort_epoch
         try:

@@ -105,9 +105,11 @@ impl MaxFlow {
     }
 }
 
-/// The saved result in `list` (`curves` or `flows`) of the filament with this ID in the library.
+/// The saved result in `list` (`curves` or `flows`) of the filament with this ID in the library, with the fitted hotend.
 fn saved<'a>(p: &'a Printer, list: &str, id: &str) -> Option<&'a Value> {
-    p.get(OBJECT, list).as_array()?.iter().find(|one| one["id"].as_str() == Some(id))
+    let fitted = p.get(OBJECT, "hotend").as_str();
+    let found = |one: &&Value| one["id"].as_str() == Some(id) && one["hotend"].as_str() == fitted;
+    p.get(OBJECT, list).as_array()?.iter().find(found)
 }
 
 pub fn advance(p: &Printer, id: &str) -> Option<Advance> {

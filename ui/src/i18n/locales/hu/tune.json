@@ -541,12 +541,12 @@
     "pressure_advance": {
       "title": "Pressure advance",
       "what": "A betöltött filamentet különböző anyagáramokkal a hulladékcsúszdába extrudálja, és a fúvóka erőmérő cellájával méri a nyomást a hotendben. Amíg ez a filament van betöltve, a nyomtató a mért értékeket használja, és a nyomtatási fájl pressure advance értékei nem érvényesülnek. A pressure advance tesztek továbbra is a saját értékeikkel nyomtatódnak.",
-      "use": "Mérd meg mindegyik filamentet azon a hőmérsékleten, amelyen nyomtatod, és újra, ha másik fúvókára váltasz."
+      "use": "Mérd meg mindegyik filamentet azon a hőmérsékleten, amelyen nyomtatod, és mindegyik hotenddel, amelyet használsz."
     },
     "max_flow": {
       "title": "Legnagyobb anyagáram",
       "what": "A betöltött filamentet egyre nagyobb anyagárammal a hulladékcsúszdába extrudálja, és megkeresi a legnagyobbat, amelyet a hotend még tartani tud.",
-      "use": "A nyomtatás gyorsabb részei erre lassulnak, kivéve ha az eredmény előtt ≥ áll, mert ott a hotend még tartani tudta. A szeletelőben is erre állítsd a filament legnagyobb térfogati sebességét, hogy a kiírt nyomtatási idő pontos legyen. Más hőmérséklethez vagy fúvókához mérd meg újra."
+      "use": "A nyomtatás gyorsabb részei erre lassulnak, kivéve ha az eredmény előtt ≥ áll, mert ott a hotend még tartani tudta. A szeletelőben is erre állítsd a filament legnagyobb térfogati sebességét, hogy a kiírt nyomtatási idő pontos legyen. Más hőmérséklethez mérd meg újra, és mindegyik hotenddel, amelyet használsz."
     }
   },
   "chopper": {
@@ -840,6 +840,18 @@
     "remove_body": "Ha újra használni szeretnéd, add hozzá ismét a SET_SKEW sorát.",
     "needs_start": "A Valve Oil indító G-code-ja kell hozzá a szeletelőben."
   },
+  "hotend": {
+    "title": "Hotend",
+    "bimetal": "Bimetál",
+    "tungsten": "Volfrám-karbid",
+    "add": "Hotend hozzáadása",
+    "size": "Fúvókaméret",
+    "others_one": "+{{count}} hotend",
+    "others_other": "+{{count}} hotend",
+    "remove_body": "Minden, amit vele mértél, szintén törlődik.",
+    "mismatch": "Ez a fájl {{size}} mm-es fúvókához készült, a beállított hotend pedig {{name}}.",
+    "change": "Módosítás"
+  },
   "filament": {
     "loaded": "Betöltött filament",
     "uses_file": "A nyomtatási fájl pressure advance értékei érvényesülnek.",
@@ -856,7 +868,7 @@
     "remove_flow_body": "Az ezzel a filamenttel készülő nyomatok nem lassulnak a legnagyobb anyagáramára, amíg újra meg nem méred.",
     "clear": "Mérések törlése",
     "clear_title": "Törlöd a méréseket?",
-    "clear_body": "A(z) {{name}} nyomatai a nyomtatási fájl értékeit használják, amíg újra meg nem méred.",
+    "clear_body": "A(z) {{name}} nyomatai {{hotend}} hotenddel a nyomtatási fájl értékeit használják, amíg újra meg nem méred.",
     "edit": "Mérések szerkesztése",
     "edits_print": "A futó nyomtatás a mentés után azonnal az új értékeket használja.",
     "reset_title": "Visszaállítod a mért értékeket?",
@@ -865,11 +877,11 @@
     "confirm_advance": "A nyomtató nullázza az X és Y tengelyt, {{temp}} °C-ra fűti a fúvókát, és körülbelül 2 g filamentet extrudál a hulladékcsúszdába. Ez körülbelül 7 percig tart.",
     "confirm_flow": "A nyomtató nullázza az X és Y tengelyt, {{temp}} °C-ra fűti a fúvókát, és körülbelül 2 g filamentet extrudál a hulladékcsúszdába. Ez körülbelül 5 percig tart.",
     "measured_here": "Ezen a nyomtatón mérve",
-    "not_here": "Ezen a nyomtatón nincs megmérve",
+    "not_here": "Ezzel a hotenddel nincs megmérve",
     "in_use": "Használatban",
     "off": "A fájlé van használatban",
     "has_curve": "PA-görbe",
-    "no_curve": "Ezen a nyomtatón nincs PA-görbéje",
+    "no_curve": "Ehhez a hotendhez nincs PA-görbéje",
     "flow_held": "A nyomtatás gyorsabb részei erre az anyagáramra lassulnak.",
     "flow_least": "A hotend minden kipróbált anyagáramot tartani tudott, ezért a nyomtatások nem lassulnak.",
     "curve_chart": "Pressure advance az egyes anyagáramoknál",

@@ -56,7 +56,8 @@ const FILES = [
   { path: 'gear_m2_32t.gcode.3mf', est: 4320, types: 'ABS', colors: ['#8A8F98'], used: [0], hue: 210 },
   { path: 'wall_hook.gcode', est: 1320, types: 'PLA', colors: ['#1D1D1F'], used: [0], hue: 140 },
   { path: 'enclosure_lid.gcode.3mf', est: 16800, types: 'PETG', colors: ['#FF7A1A'], used: [0], hue: 260 },
-  { path: 'spool_holder.gcode', est: 6600, types: 'PLA', colors: ['#F2EFE8'], used: [0], hue: 45 },
+  // For another nozzle than the fitted hotend's.
+  { path: 'spool_holder.gcode', est: 6600, types: 'PLA', colors: ['#F2EFE8'], used: [0], hue: 45, nozzle: 0.6 },
   { path: 'phone_stand.gcode.3mf', est: 3480, types: 'PLA;PLA;PLA', colors: ['#1D1D1F', '#F2EFE8', '#2F6BFF'], used: [0, 1, 2], hue: 330 },
   { path: 'calibration/flow_cube.gcode', est: 900, types: 'PLA', colors: ['#2F6BFF'], used: [0], hue: 200 },
 ]
@@ -85,6 +86,7 @@ function metadata(path) {
     layer_height: 0.2,
     first_layer_height: 0.2,
     object_height: 48,
+    nozzle_diameter: f.nozzle ?? 0.4,
     filament_total: 12000,
     filament_weight_total: 36,
     filament_type: f.types,

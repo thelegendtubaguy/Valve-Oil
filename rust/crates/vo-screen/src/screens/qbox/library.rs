@@ -4,6 +4,7 @@
 
 use super::parts::{pill, pill_width};
 use super::spool::{self, grams_ink, SpoolAct, SpoolPage};
+use crate::data::hotends;
 use crate::data::measured;
 use crate::data::qbox::slot_label;
 use crate::data::spool_library::{count, used};
@@ -77,7 +78,8 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, p: &SpoolPage) {
             (true, false) => "PA curve",
             _ => "Max flow",
         };
-        let inner = settings::row(ui, r, name, None, n == 1);
+        let hotend = hotends::fitted(&s.printer, s.language()).map(|h| h.label(s.language()));
+        let inner = settings::row(ui, r, name, hotend.as_deref(), n == 1);
         let label = Label::new(ui.tr("Clear"), 17.0);
         let w = label.width(ui).max(96.0);
         let button = Rect::new(inner.right() - w, inner.center_y() - 22.0, w, 44.0);
@@ -210,7 +212,9 @@ fn unavailable(ui: &mut Ui<Action>, s: &State, why: Option<&str>) {
 pub fn ask_clear(ui: &mut Ui<Action>, s: &State, p: &SpoolPage) {
     let name = filament(s, p, spool_of(s, p).ok().flatten()).1.unwrap_or_default();
     let question = ui.tr("Clear the measurements?");
-    let body = ui.tr("Prints with {name} go by the print file until you measure it again.").replace("{name}", &name);
+    let body = ui.tr("Prints with {name} on {hotend} go by the print file until you measure it again.");
+    let hotend = hotends::fitted(&s.printer, s.language()).map_or(String::new(), |h| h.label(s.language()));
+    let body = body.replace("{hotend}", &hotend).replace("{name}", &name);
     let (keep, act) = (Label::new(ui.tr("Cancel"), 17.0), Label::new(ui.tr("Clear"), 17.0));
     let (on_keep, on_act) = (SpoolAct::ClearAnswer(false).into(), SpoolAct::ClearAnswer(true).into());
     let screen = crate::screens::frame::screen();

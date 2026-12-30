@@ -1,6 +1,6 @@
 // Editing what this printer measured of a filament: its max flow, and its pressure advance at each flow, typed or
 // dragged on the curve. The measured values are kept by the printer, and Reset puts them back.
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { CancelButton, confirm, Dialog, Field, Notice, SectionLabel } from '../ui'
 import { attempt } from '../toast'
 import { useBusy } from '../../lib/browser'
@@ -18,14 +18,15 @@ export const measuredAt = (m: Measured) => [m.temp != null && `${m.temp} °C`, m
 
 const decimal = (text: string) => (text.trim() ? Number(text.trim().replace(',', '.')) : NaN)
 
-export function MeasuredDialog({ filament, onClose }: { filament: MeasuredFilament; onClose: () => void }) {
-  const { key, name, advance, flow } = filament
+/** `hotends` chooses which hotend's values are shown, where the filament was measured with several. */
+export function MeasuredDialog({ filament, onClose, hotends }: { filament: MeasuredFilament; onClose: () => void; hotends?: ReactNode }) {
+  const { name, advance, flow } = filament
   const ready = useKlippyReady()
   const prints = useJobActive()
-  // The running print follows an edit of the filament it has loaded.
-  const { loaded, measuring } = usePrinter((s) => {
+  // The running print follows an edit of the filament it has loaded, for the hotend it prints with.
+  const { loaded, fitted, measuring } = usePrinter((s) => {
     const status = s.status.vo_pressure_curve
-    return { loaded: optionalText(record(status?.filament).id), measuring: status?.running === true }
+    return { loaded: optionalText(record(status?.filament).id), fitted: optionalText(status?.hotend), measuring: status?.running === true }
   })
   const [typedFlow, setTypedFlow] = useState<string | null>(null)
   const [typed, setTyped] = useState<TypedPoints>({})
@@ -46,10 +47,10 @@ export function MeasuredDialog({ filament, onClose }: { filament: MeasuredFilame
   }
   const save = () => {
     if (off || bad || !(flowChanged || curveChanged)) return
-    void run(editMeasured(key, { extra: curveChanged ? curve!.extra : undefined, flow: flowChanged ? decimal(flowText) : undefined }))
+    void run(editMeasured(filament, { extra: curveChanged ? curve!.extra : undefined, flow: flowChanged ? decimal(flowText) : undefined }))
   }
   const reset = async () => {
-    if (await confirm({ title: t('tune.filament.reset_title'), body: t('tune.filament.reset_body', { name }), confirm: t('common.reset'), danger: true })) void run(resetMeasured(key))
+    if (await confirm({ title: t('tune.filament.reset_title'), body: t('tune.filament.reset_body', { name }), confirm: t('common.reset'), danger: true })) void run(resetMeasured(filament))
   }
   const set = (at: number, text: string) => setTyped((now) => ({ ...now, [at]: text }))
   const range = (min: number, max: number) => <span className="text-[12px] text-bad">{t('box.filaments.edit.range', { min, max })}</span>
@@ -75,8 +76,9 @@ export function MeasuredDialog({ filament, onClose }: { filament: MeasuredFilame
       }
     >
       {/* The dialog can be opened from inside another one, whose form a submit here must not reach. */}
-      <form className="grid gap-4" onSubmit={(e) => (e.preventDefault(), e.stopPropagation(), save())}>
-        {prints && loaded != null && loaded === filament.id && <Notice tone="info">{t('tune.filament.edits_print')}</Notice>}
+      <form className="grid grid-cols-1 gap-4" onSubmit={(e) => (e.preventDefault(), e.stopPropagation(), save())}>
+        {hotends}
+        {prints && loaded != null && loaded === filament.id && fitted === filament.hotend && <Notice tone="info">{t('tune.filament.edits_print')}</Notice>}
         {flow && (
           <section className="grid gap-1.5">
             <Heading kind="flow" of={flow} />

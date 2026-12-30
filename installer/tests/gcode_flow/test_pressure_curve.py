@@ -292,6 +292,100 @@ class PressureCurveTests(checks.FlowTestCase):
         self.assertIsNone(self.in_use(printer))
         self.assertEqual(list(printer.variables()["vo_pressure_curves"]), [OTHER])
 
+    @staticmethod
+    def flow(name, value=22):
+        return {"name": name, "temp": 220, "at": 1, "flow": value, "least": False}
+
+    def test_each_hotend_has_results_of_its_own(self):
+        """Results saved before there was a choice are bimetal 0.4 mm's."""
+        for printer_id in (*FIRMWARE, "q2"):
+            with self.subTest(printer_id):
+                flows = {PLA: self.flow(NAMES[PLA]), f"{PLA}@tungsten-0.4": self.flow(NAMES[PLA], 15)}
+                curves = {PLA: saved(NAMES[PLA]), f"{OTHER}@tungsten-0.4": saved(NAMES[OTHER], 2.)}
+                printer = self.printer(printer_id, variables=dict(
+                    VARIABLES, vo_max_flows=flows, vo_pressure_curves=curves))
+                extruder = printer.lookup_object("extruder")
+
+                def now():
+                    self.settle(printer)
+                    return self.in_use(printer), extruder.max_flow
+                status = printer.status("vo_pressure_curve")
+                self.assertEqual(status["hotend"], "bimetal-0.4")
+                self.assertEqual([(each["key"], each["id"], each["hotend"], each["flow"]) for each in status["flows"]],
+                                 [(PLA, PLA, "bimetal-0.4", 22), (PLA, PLA, "tungsten-0.4", 15)])
+                self.assertEqual(now(), (NAMES[PLA], 22.))
+                for hotend, expected in (("tungsten-0.4", (None, 15.)), ("bimetal-0.6", (None, 0.)),
+                                         ("bimetal-0.4", (NAMES[PLA], 22.))):
+                    printer.command(f"VO_HOTEND SET={hotend}")
+                    self.assertEqual(now(), expected, hotend)
+                saved_now = printer.variables()
+                self.assertEqual((saved_now["vo_pressure_curves"], saved_now["vo_max_flows"]), (curves, flows))
+
+    def test_a_hotend_chosen_during_a_print_changes_the_print(self):
+        flows = {PLA: self.flow(NAMES[PLA]), f"{PLA}@bimetal-0.6": self.flow(NAMES[PLA], 30)}
+        for printer_id in (*FIRMWARE, "q2"):
+            with self.subTest(printer_id):
+                printer = self.printer(printer_id, variables=dict(VARIABLES, vo_max_flows=flows))
+                extruder, seen = printer.lookup_object("extruder"), []
+                printer.gcode.register_command("NOTE_HOTEND", lambda gcmd: seen.append(
+                    (self.in_use(printer), extruder.max_flow)))
+                printer.start_print("\n".join(["T0", *ROWS, "NOTE_HOTEND", "VO_HOTEND SET=bimetal-0.6", *ROWS,
+                                               "NOTE_HOTEND", "VO_HOTEND SET=bimetal-0.4", *ROWS, "NOTE_HOTEND", ""]))
+                self.settle(printer)
+                self.assertEqual(printer.status("print_stats")["state"], "complete")
+                self.assertEqual(seen, [(NAMES[PLA], 22.), (None, 30.), (NAMES[PLA], 22.)])
+
+    def test_edits_and_removals_are_for_one_hotend(self):
+        flows = {PLA: self.flow(NAMES[PLA]), f"{PLA}@bimetal-0.6": self.flow(NAMES[PLA], 30)}
+        printer = self.printer(variables=dict(VARIABLES, vo_max_flows=flows))
+
+        def saved_flows():
+            return {key: each["flow"] for key, each in printer.variables()["vo_max_flows"].items()}
+        printer.command(f"VO_PRESSURE_CURVE_EDIT FILAMENT={PLA} HOTEND=bimetal-0.6 MAX_FLOW=27")
+        self.assertEqual(saved_flows(), {PLA: 22, f"{PLA}@bimetal-0.6": 27.})
+        printer.command("VO_HOTEND SET=bimetal-0.6")
+        printer.command(f"VO_PRESSURE_CURVE_EDIT FILAMENT={PLA} RESET=1")
+        self.assertEqual(saved_flows(), {PLA: 22, f"{PLA}@bimetal-0.6": 30})
+        with self.assertRaisesRegex(printer.command_error, "wasn't measured"):
+            printer.command(f"VO_PRESSURE_CURVE_EDIT FILAMENT={PLA} HOTEND=tungsten-0.4 MAX_FLOW=9")
+        printer.command(f"VO_PRESSURE_CURVE_REMOVE FILAMENT={PLA}")
+        self.assertEqual(saved_flows(), {PLA: 22})
+        self.assertIn(PLA, printer.variables()["vo_pressure_curves"])
+        printer.command(f"VO_PRESSURE_CURVE_REMOVE FILAMENT={PLA} HOTEND=bimetal-0.4")
+        self.assertEqual((saved_flows(), list(printer.variables()["vo_pressure_curves"])), ({}, [OTHER]))
+
+    def test_hotends_are_added_chosen_and_removed_with_what_they_measured(self):
+        printer = self.printer(variables=dict(VARIABLES, vo_max_flows={PLA: self.flow(NAMES[PLA])}))
+
+        def own():
+            status = printer.status("vo_pressure_curve")
+            return status["hotend"], [(each["id"], each["name"], each["size"]) for each in status["hotends"]
+                                      if each["own"]]
+        printer.command('VO_HOTEND NAME="Maker\'s #1; 5% \\"HF\\"" SIZE=0.4')
+        first = ("own1", "Maker's #1; 5% \"HF\"", .4)
+        self.assertEqual(own(), ("own1", [first]))
+        # Another size goes by the name it has already, and one that's listed is only chosen
+        printer.command('VO_HOTEND NAME="maker\'s  #1; 5% \\"hf\\"" SIZE=0.25')
+        second = ("own2", first[1], .25)
+        self.assertEqual(own(), ("own2", [first, second]))
+        printer.command('VO_HOTEND NAME="tungsten carbide" SIZE=0.6')
+        self.assertEqual(own(), ("tungsten-0.6", [first, second]))
+        saved_flows = {PLA: self.flow(NAMES[PLA]), f"{PLA}@own1": self.flow(NAMES[PLA], 9)}
+        printer.command(f'SAVE_VARIABLE VARIABLE=vo_max_flows VALUE="{saved_flows}"')
+        printer.command("VO_HOTEND SET=own1")
+        for params, reason in (("REMOVE=own1", "Choose another"), ("REMOVE=bimetal-0.4", "you added"),
+                               ("REMOVE=own9", "you added"), ("SET=own9", "no hotend own9"), ("", "Give SET"),
+                               ("SET=own2 REMOVE=own2", "Give SET"), ('NAME=" " SIZE=0.4', "1 to 32"),
+                               (f"NAME={'x' * 33} SIZE=0.4", "1 to 32"), ("NAME=x SIZE=nan", "unable to parse"),
+                               ("NAME=x SIZE=3", "maximum of 2"), ("NAME=x", "missing SIZE")):
+            with self.subTest(params), self.assertRaisesRegex(printer.command_error, reason):
+                printer.command(f"VO_HOTEND {params}")
+        self.assertEqual(own(), ("own1", [first, second]))
+        printer.command("VO_HOTEND SET=bimetal-0.4")
+        printer.command("VO_HOTEND REMOVE=own1")
+        self.assertEqual(own(), ("bimetal-0.4", [second]))
+        self.assertEqual(printer.variables()["vo_max_flows"], {PLA: self.flow(NAMES[PLA])})
+
     def test_an_edit_changes_the_running_print_and_resets_to_what_was_measured(self):
         flows = {PLA: {"name": NAMES[PLA], "temp": 220, "at": 1, "flow": 18, "least": True, "steps": [[18, .5, .9]]}}
         variables = dict(VARIABLES, vo_max_flows=flows)

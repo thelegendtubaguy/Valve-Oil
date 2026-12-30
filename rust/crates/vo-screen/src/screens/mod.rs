@@ -15,6 +15,7 @@ pub mod files;
 pub mod frame;
 pub mod history;
 pub mod home;
+pub mod hotend;
 pub mod klipper;
 pub mod measure_charts;
 pub mod other_queues;
@@ -70,6 +71,8 @@ pub enum Dialog {
     BedScrews(bed_screws::Ask),
     /// Ask before Pressure advance measures or removes a filament's result.
     FilamentMeasure(filament_measure::Ask),
+    /// Ask before removing the operator's hotends with this name and what was measured with them.
+    RemoveHotend(String),
     /// Resume the print a power cut or a Klipper stop interrupted.
     ResumePrint,
     /// Discard that print, so it isn't offered again.
@@ -101,6 +104,8 @@ pub struct View {
     pub dry: Option<dry::Dry>,
     /// Settings' tab, the keyboard, and its questions.
     pub settings: settings::Local,
+    /// The hotend choice, over the page it was opened from.
+    pub hotend: hotend::HotendView,
     /// The standby screen is up.
     pub standby: bool,
     /// A message at the top of the content area for a few seconds, as VO UI's toasts.
@@ -159,6 +164,8 @@ pub enum Action {
     BedScrews(bed_screws::Act),
     /// A touch on Settings → Calibration → Pressure advance.
     FilamentMeasure(filament_measure::Act),
+    /// On the hotend choice, and what opens it.
+    Hotend(hotend::Act),
     /// Klipper stopped's restarts.
     Klipper(klipper::Act),
     /// Something in Settings.
@@ -493,6 +500,7 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
     if !matches!(flow, Some(print_flow::Screen::Start(_))) {
         print_flow::start::forget();
     }
+    hotend::draw(&mut ui, s, &view.hotend);
     let screen = crate::screens::frame::screen();
     match view.dialog {
         Some(Dialog::Estop) => {
@@ -567,6 +575,21 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
                 (Label::new(confirm, 17.0), kind),
                 Action::Dismiss,
                 Action::FilamentMeasure(filament_measure::Act::Confirm(ask)),
+            )
+        }
+        Some(Dialog::RemoveHotend(ref name)) => {
+            let question = ui.tr("Remove {name}?").replace("{name}", name);
+            let (body, back, remove) =
+                (ui.tr("Everything measured with it is removed too."), ui.tr("Back"), ui.tr("Remove"));
+            widgets::confirm_body(
+                &mut ui,
+                screen,
+                &question,
+                body,
+                Label::new(back, 17.0),
+                (Label::new(remove, 17.0), ButtonKind::Danger),
+                Action::Dismiss,
+                Action::Hotend(hotend::Act::Remove(name.clone())),
             )
         }
         // VO UI's confirmations for the power-loss resume; Resume keeps VO UI's safety check.

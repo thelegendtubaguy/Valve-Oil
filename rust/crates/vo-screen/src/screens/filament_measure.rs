@@ -158,14 +158,15 @@ pub fn blocked(s: &State) -> Option<&'static str> {
     None
 }
 
-/// The command that clears what was measured of the filament with this ID in the library, once there is something and
-/// nothing prints, runs, or measures.
+/// The command that clears what was measured of the filament with this ID in the library with the fitted hotend, once
+/// there is something and nothing prints, runs, or measures.
 pub fn removal(s: &State, id: &str) -> Option<Call> {
     if blocked(s).is_some() || running(s) {
         return None;
     }
     let key = measured::key(&s.printer, id)?;
-    Some(Call::gcode(format!("VO_PRESSURE_CURVE_REMOVE FILAMENT={key}")))
+    let hotend = s.printer.get(OBJECT, "hotend").as_str().map_or(String::new(), |id| format!(" HOTEND={id}"));
+    Some(Call::gcode(format!("VO_PRESSURE_CURVE_REMOVE FILAMENT={key}{hotend}")))
 }
 
 /// The command an answered question sends.
@@ -236,14 +237,15 @@ const PAD: f32 = 14.0;
 const SIDE: f32 = 212.0;
 const BUTTON_H: f32 = 48.0;
 
-/// The top bar: Back and the page's name.
-pub fn title(ui: &mut Ui<Action>, r: Rect) {
+/// The top bar: Back, the page's name, and the hotend that's measured with.
+pub fn title(ui: &mut Ui<Action>, s: &State, r: Rect) {
     let ink = ui.theme.ink;
     let back = Rect::new(r.x, r.center_y() - 19.0, 44.0, 38.0);
     let label = Label::new("", 16.0).icon(Icon::ArrowLeft, 20.0);
     widgets::button(ui, back, ButtonKind::Plain, label, Action::Settings(SettingsAct::Back), true);
     let (x, style) = (back.right() + 8.0, TextStyle::new(19.0, BOLD));
     widgets::text(ui, x, r.center_y() - lh(19.0) / 2.0, lh(19.0), ui.tr("Filament"), style, ink);
+    super::hotend::entry(ui, s, r.right(), r.center_y());
 }
 
 fn stage(s: &State) -> &'static str {
@@ -407,8 +409,8 @@ fn unmeasured(ui: &mut Ui<Action>, r: Rect, kind: Kind, hint: Option<&str>) {
     let (ink, ink_2) = (ui.theme.ink, ui.theme.ink_2);
     let (style, small) = (TextStyle::new(16.0, SEMIBOLD), TextStyle::new(14.0, 400));
     // The title on one line at VO UI's size where it takes two at the VO screen's.
-    let style = widgets::one_line(ui, ui.tr("Not measured on this printer"), style, r.w - 24.0);
-    let title = widgets::wrap(ui, ui.tr("Not measured on this printer"), &style, r.w - 24.0, 2);
+    let style = widgets::one_line(ui, ui.tr("Not measured with this hotend"), style, r.w - 24.0);
+    let title = widgets::wrap(ui, ui.tr("Not measured with this hotend"), &style, r.w - 24.0, 2);
     let mut hint = hint.map_or(Vec::new(), |hint| widgets::wrap(ui, hint, &small, r.w - 24.0, 3));
     let mut chart = Rect::new(r.center_x() - 66.0, 0.0, 132.0, 62.0);
     let mut height = chart.h + 14.0 + title.len() as f32 * lh(style.size) + hint.len() as f32 * lh(14.0);

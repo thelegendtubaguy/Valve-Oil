@@ -463,7 +463,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, local: &Local, title: Rect) {
         return;
     }
     if local.pane == Pane::Calibration && local.filament_measure.open {
-        super::filament_measure::title(ui, title);
+        super::filament_measure::title(ui, s, title);
         super::filament_measure::draw(ui, s, &local.filament_measure);
         return;
     }
@@ -526,8 +526,20 @@ pub fn row(ui: &mut Ui<Action>, r: Rect, name: &'static str, sub: Option<&str>, 
 /// A button that opens a page or a list (VO UI's `<select>`), its right edge at `right`: what's chosen and a chevron,
 /// on the inset color. Returns its box.
 pub fn open_button(ui: &mut Ui<Action>, right: f32, cy: f32, text: &str, action: Action, enabled: bool) -> Rect {
+    open_button_within(ui, (right, cy), text, 220.0, action, enabled)
+}
+
+/// [`open_button`] with its text at most `most` wide.
+pub fn open_button_within(
+    ui: &mut Ui<Action>,
+    (right, cy): (f32, f32),
+    text: &str,
+    most: f32,
+    action: Action,
+    enabled: bool,
+) -> Rect {
     let style = TextStyle::new(17.0, widgets::CONTROL);
-    let text = ui.fit(text, &style, 220.0);
+    let text = ui.fit(text, &style, most);
     let w = 16.0 + ui.measure(&text, &style) + 10.0 + 18.0 + 12.0;
     let b = Rect::new(right - w, cy - 22.0, w, 44.0);
     let t = ui.theme;

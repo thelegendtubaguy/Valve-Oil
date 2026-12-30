@@ -590,6 +590,7 @@ impl App {
             self.view.settings.ask = None;
             self.view.settings.picker = false;
             self.view.settings.choose = None;
+            self.view.hotend = Default::default();
             self.pressed = None;
             self.sys.standby_key = None;
             self.dirty = true;
