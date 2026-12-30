@@ -26,4 +26,4 @@
 
 ## 5. Whole change
 
-- [ ] 5.1 Run `python3 scripts/check_changed.py` and verify it passes.
+- [x] 5.1 Run `python3 scripts/check_changed.py` and verify it passes.
