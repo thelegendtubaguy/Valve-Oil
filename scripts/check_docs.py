@@ -32,7 +32,7 @@ HISTORY = re.compile(r"\b(?:before|since|until|from) (?:v?26\.\d+\.\d+\.\d+|26\.
 
 # vo_ saved variables Valve Oil writes from Python and reads back: state, not settings.
 STATE_VARIABLES = {
-    "vo_box_measured": "how far each Box slot's last loads and unloads went, which its lengths are tuned from",
+    "vo_box_measured": "how far each Box slot's last loads, unloads, and runs to the hub went, which its lengths and tag reads go by",
     "vo_box_hub_slot": "the slot whose filament is in the Box hub",
     "vo_cuts": "how many cuts the filament cutter has made, in all and since VO_BLADE_REPLACED",
     "vo_hotend": "the hotend VO_HOTEND chose",

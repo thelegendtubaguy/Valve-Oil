@@ -195,6 +195,13 @@ class LengthOrderTests(unittest.TestCase):
         for distance in (3., 99.4, 2001., -5.):
             self.assertIsNone(self.settings.with_distance(variables, PUSH, 1, distance))
 
+    def test_a_run_to_the_hub_changes_no_length(self):
+        variables = {"vo_box_measured": self.settings.with_distance({}, "run", 0, 1114.6)}
+        self.assertEqual(variables["vo_box_measured"], {"run": {"slot0": [1115]}})
+        self.assertEqual(self.settings.resolve(variables, 0), self.settings.resolve({}, 0))
+        self.assertEqual(self.settings.measured(variables, 0), {})
+        self.assertEqual([self.settings.behind_hub(variables, slot) for slot in (0, 3, 4)], [1115, 915, None])
+
     def test_the_pull_rises_over_the_default_up_to_its_cap(self):
         for pulls, expected in (([30, 41], 55), ([30, 90, 40], 90), ([260], 120)):
             with self.subTest(pulls=pulls):

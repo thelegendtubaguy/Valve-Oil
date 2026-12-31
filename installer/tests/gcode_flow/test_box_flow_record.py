@@ -236,7 +236,10 @@ class RecordTests(checks.FlowTestCase):
                 found, = records(printer)
                 self.assertEqual((found["kind"], found["slot"], found["result"]), ("hub", 1, "done"))
                 self.assertEqual([move["hit"] for move in moves(found, sensor="hub")], [True])
-                self.assertLess(found["moves"][-1]["moved"], -200.)
+                # Back from the hub for the tag, then to where the slot parks.
+                back, park = found["moves"][1:]
+                self.assertEqual(back["sensor"], "tag")
+                self.assertAlmostEqual(back["moved"] + park["moved"], -260., delta=1.)
         printer = test_box_inserts.build("max4", {"auto_read_rfid": 1})
         printer.vendor.hardware.place("slot1", AT_INLET, jam=100.)
         with mock.patch.object(box(printer).inserts, "_refusal", return_value=None):

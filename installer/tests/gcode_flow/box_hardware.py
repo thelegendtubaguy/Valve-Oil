@@ -700,6 +700,10 @@ class BoxMcu(Board):
     def receive(self, name, params):
         super().receive(name, params)
         if name in CARD_READER_COMMANDS:
+            reader = self.box.card_reader
+            if reader is not None and name in ("fm17550_select", "fm17550_transceive"):
+                answer = reader.select if name == "fm17550_select" else reader.transceive
+                return dict(answer((params["oid"], params.get("data"))), oid=params["oid"])
             # No tag at the reader.
             return {"oid": params.get("oid", 0), "status": 0, "data": b""}
         if name not in FEED_COMMANDS:
@@ -919,6 +923,8 @@ class BoxHardware:
       the inlet as an operator does and remove(slot) pulls it out, each pressing the inlet sensor's button.
     - paths[slot] = Path(...) sets one slot's path, and default_path every other slot's.
     - set_buffer(asking=True) has the buffer switch ask for filament, and set_buffer(asking=False) stop asking.
+    - card_reader = Reader(...) (installer/tests/klipper/test_box_rfid.py) answers every reader's select and transceive
+      from a tag model. Without one no tag is at any reader.
     - load_cell.respond_after sets how far past the toolhead sensor the load cell responds, or None for never.
     - place_external(tip) puts the external spool's filament tip TIP mm past the toolhead sensor, or takes it away with
       None. The extruder moves it while the toolhead sensor sees it, from 0 mm on. Slots'
@@ -938,6 +944,7 @@ class BoxHardware:
         self.paths: dict[str, Path] = {}
         self.filaments: dict[str, Filament] = {}
         self.external = None
+        self.card_reader = None
         # Whether a spool that ran out left its tail in the toolhead, past the sensor.
         self.tail = False
         self.extruder = None

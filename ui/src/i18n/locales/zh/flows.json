@@ -91,6 +91,7 @@
       "pull_out": "挤出机退料",
       "back_to_hub": "拉回集线器",
       "park": "停靠",
+      "read_tag": "读取标签",
       "eject": "弹出",
       "push": "推送",
       "pull": "挤出机回抽"

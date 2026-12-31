@@ -137,7 +137,7 @@ STATE = "vo_box_load"
 # What a command's flow is recorded as (vo_box_flow_record).
 KINDS = {"LOAD": "load", "UNLOAD": "unload", "EJECT": "eject"}
 # vo_box_motion's kinds of measured distance.
-PUSH, PULL = "push", "pull"
+PUSH, PULL, RUN = "push", "pull", "run"
 
 
 def _number(value):
@@ -488,16 +488,21 @@ class LoadFlows:
             return engine.fail(
                 "Another slot's filament is at the Box hub, so %s can't "
                 "load. Unload it first." % (label,), LOAD_FAILED)
+        # Saved 3 before the load is filament grabbed at the inlet.
+        grabbed = engine.variables().get(self._name(slot)) == SLOT_LOADING
         engine.save(self._name(slot), SLOT_LOADING)
         engine.save_load_started(slot)
         values = self.box.values(slot)
         empty = not engine.toolhead_filament()
         with self.box.motion.borrow(slot) as rail:
             if not hub:
-                reached = rail.home(HUB, HUB_LIMIT, values["hub_speed"],
-                                    values["hub_accel"]).triggered
+                run = rail.home(HUB, HUB_LIMIT, values["hub_speed"],
+                                values["hub_accel"])
                 self.record_hub(slot, False)
-                if not reached:
+                if run.triggered and grabbed \
+                        and run.moved > values["park_length"]:
+                    self.box.measure(RUN, slot, run.moved)
+                if not run.triggered:
                     engine.save(self._name(slot), SLOT_LOAD_FAILED)
                     return engine.fail(
                         "%s's filament didn't reach the Box hub within "

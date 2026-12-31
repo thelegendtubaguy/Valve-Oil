@@ -33,7 +33,7 @@ Box flows SHALL run the same steps, sensor checks, retries, errors, and settings
 - **THEN** both retry from two toolhead positions and shake the toolhead in the same pattern, extruding the same amounts at the same speed and acceleration, each scaled to its own bed
 
 ### Requirement: Inserted filament runs to the hub and parks
-When filament is inserted at a slot's inlet, Valve Oil SHALL grab it 50 mm into the slot. Between prints, with tag reads on insertion on and the hub sensor clear, it SHALL then run each inserted slot to the hub at the hub speed and acceleration until the hub sensor detects it once, park it the park length behind the hub at the park speed and acceleration, read its tag, and save it parked. Every run that reads a tag SHALL go at most 60 mm/s to the hub and back.
+When filament is inserted at a slot's inlet, Valve Oil SHALL grab it 50 mm into the slot. Between prints, with tag reads on insertion on and the hub sensor clear, it SHALL then run each inserted slot to the hub at the hub speed and acceleration until the hub sensor detects it once, park it the park length behind the hub at the park speed and acceleration, read its tag, and save it parked. Every run that reads a tag SHALL go at most 60 mm/s to the hub.
 
 #### Scenario: Filament inserted between prints
 - **WHEN** filament is inserted at one or more slots between prints, with tag reads on insertion on and the hub sensor clear
@@ -629,6 +629,19 @@ A tag read of a Box slot, `READ_RFID` or the start-up read, SHALL run the slot's
 #### Scenario: The start-up read
 - **WHEN** Klipper becomes ready with filament at several slots' inlets and the hub clear
 - **THEN** each of those slots runs to the hub, is read, and parks, one after another
+
+#### Scenario: The tag comes past on the way to the hub
+- **WHEN** a slot's tag is read before its filament reaches the hub
+- **THEN** the slot parks from the hub without turning its spool further
+
+#### Scenario: The tag is on another part of the turn
+- **WHEN** a slot's tag hasn't been read once its filament is at the hub
+- **THEN** the slot goes back from the hub at 30 mm/s at most until the read ends, no more than 700 mm, and then to its parking place
+- **AND** it goes back no further than the shortest distance grabbed filament ran to the hub in the slot's last 10, or while it has none, its Box's shortest less 200 mm, or while that has none, 120 mm past its parking place
+
+#### Scenario: Filament that leaves its inlet during a read
+- **WHEN** a slot's inlet sensor clears while the slot goes back for its tag
+- **THEN** the slot stops and is saved empty, and the console says to push the filament back in
 
 #### Scenario: Filament at the hub
 - **WHEN** a read is asked for with filament at the hub, or while a print is running or paused
