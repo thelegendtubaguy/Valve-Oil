@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { Camera, Pencil, Plus, Trash2, VideoOff } from 'lucide-react'
+import { Camera, Pencil, Plus, SlidersHorizontal, Trash2, VideoOff } from 'lucide-react'
 import { Choices, confirm, Dialog, DialogActions, Empty, Loading, Spinner } from '../ui'
 import { attempt } from '../toast'
 import { useBusy } from '../../lib/browser'
 import { resolveAddress } from '../../lib/page'
 import { client, useConnected } from '../../state/printer'
+import { useCamera } from '../../state/camera'
+import { CameraPicture, isPrinterCamera } from './CameraPicture'
 import { InputRow, Row, SettingsCard, TextField, ToggleRow } from './common'
 import { stillEveryMs, useCameraSource, useSnapshots } from '../camera-stills'
 import { stopOnRemove, useOnScreen, usePageVisible, useReconnectKey } from '../visibility'
@@ -47,7 +49,7 @@ const services = (): { value: string; label: string }[] => [
 const serviceLabel = (s: string) => services().find((x) => x.value === s)?.label ?? s
 
 // Fluidd's defaults for a new camera (Globals.DEFAULTS), the stream QIDI's printers serve.
-const NEW_CAMERA: Webcam = {
+export const NEW_CAMERA: Webcam = {
   name: '',
   enabled: true,
   service: 'mjpegstreamer-adaptive',
@@ -91,6 +93,8 @@ export const camUrl = (url: string) => {
 export function CameraSettings() {
   const cams = useWebcams()
   const [editing, setEditing] = useState<Webcam | null>(null)
+  const settable = useCamera() != null
+  const [picture, setPicture] = useState(false)
 
   const remove = async (cam: Webcam) => {
     if (!cam.uid) return
@@ -119,8 +123,8 @@ export function CameraSettings() {
               <Snapshot cam={cam} />
             </div>
             {/* The picture has a line of its own where the name and buttons don't fit beside it. */}
-            <div className="flex min-w-[210px] flex-1 items-center gap-3">
-              <div className="min-w-0 flex-1">
+            <div className="flex min-w-[210px] flex-1 flex-wrap items-center gap-x-3 gap-y-2">
+              <div className="min-w-[120px] flex-1">
                 <div className="flex flex-wrap items-center gap-2 font-medium [overflow-wrap:anywhere]">
                   {cam.name}
                   {!cam.enabled && <span className="pill tone-muted pill-sm">{t('common.off')}</span>}
@@ -130,21 +134,29 @@ export function CameraSettings() {
                 </div>
                 {cam.source === 'config' && <div className="text-[12px] text-ink-3">{t('settings.common.managed_by_config')}</div>}
               </div>
-              {cam.source !== 'config' && (
-                <div className="flex flex-none gap-1">
-                  <button className="iconbtn" onClick={() => setEditing({ ...NEW_CAMERA, ...cam })} aria-label={t('common.edit_named', { name: cam.name })} title={t('settings.cameras.edit')}>
-                    <Pencil size={16} />
+              <div className="ml-auto flex flex-none items-center gap-1">
+                {settable && isPrinterCamera(cam) && (
+                  <button className="btn btn-sm mr-1" onClick={() => setPicture(true)}>
+                    <SlidersHorizontal size={13} /> {t('settings.cameras.picture.open')}
                   </button>
-                  <button className="iconbtn" onClick={() => remove(cam)} aria-label={t('common.remove_named', { name: cam.name })} title={t('settings.cameras.remove')}>
-                    <Trash2 size={16} />
-                  </button>
-                </div>
-              )}
+                )}
+                {cam.source !== 'config' && (
+                  <>
+                    <button className="iconbtn" onClick={() => setEditing({ ...NEW_CAMERA, ...cam })} aria-label={t('common.edit_named', { name: cam.name })} title={t('settings.cameras.edit')}>
+                      <Pencil size={16} />
+                    </button>
+                    <button className="iconbtn" onClick={() => remove(cam)} aria-label={t('common.remove_named', { name: cam.name })} title={t('settings.cameras.remove')}>
+                      <Trash2 size={16} />
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
           </div>
         ))
       )}
       {editing && <CameraDialog camera={editing} names={(cams ?? []).filter((c) => c.uid !== editing.uid).map((c) => c.name)} onClose={() => setEditing(null)} />}
+      {picture && <CameraPicture onClose={() => setPicture(false)} />}
     </SettingsCard>
   )
 }

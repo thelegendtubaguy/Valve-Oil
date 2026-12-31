@@ -108,7 +108,7 @@ export function OpenIssueButton({ disabled, className = 'btn btn-sm' }: { disabl
   )
 }
 
-/** Report a problem, on the Updates screen: the support bundle on its own, or an issue with it attached. */
+/** Report a problem, on System → Updates after an update that failed: the support bundle on its own, or an issue with it attached. */
 export function ReportRow() {
   return (
     <CardRow

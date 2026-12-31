@@ -2,10 +2,16 @@ import { useSyncExternalStore } from 'react'
 import { homeLeave, setHomeNavigationCancel } from './home-interaction'
 
 // Hash routes: #/<route>[/<sub>/<path>...]. Each segment is URI-encoded, so file paths with spaces survive.
-export type Route = 'home' | 'printers' | 'files' | 'filaments' | 'control' | 'console' | 'tune' | 'history' | 'system' | 'settings' | 'updates'
-const ROUTES: Route[] = ['home', 'printers', 'files', 'filaments', 'control', 'console', 'tune', 'history', 'system', 'settings', 'updates']
+export type Route = 'home' | 'printers' | 'files' | 'filaments' | 'control' | 'console' | 'tune' | 'history' | 'system' | 'settings'
+const ROUTES: Route[] = ['home', 'printers', 'files', 'filaments', 'control', 'console', 'tune', 'history', 'system', 'settings']
 
 function segments(hash = accepted): string[] {
+  const path = split(hash)
+  // The Updates page became a tab of System.
+  return path[0] === 'updates' ? ['system', ...path] : path
+}
+
+function split(hash: string): string[] {
   return hash
     .replace(/^#\/?/, '')
     .split('/')
@@ -91,6 +97,13 @@ export function useRoute(): Route {
 /** The segments after the route: ['config', 'printer.cfg'] for #/files/config/printer.cfg. */
 export function useSubPath(): string[] {
   return useSyncExternalStore(subscribe, currentSub, currentSub)
+}
+
+/** Whether System's Updates tab is shown, which works while Moonraker and Klipper restart. */
+export function useOnUpdates(): boolean {
+  const route = useRoute()
+  const sub = useSubPath()
+  return route === 'system' && sub[0] === 'updates'
 }
 
 export const href = (r: Route, ...sub: string[]) => `#/${[r, ...sub.filter((s) => s !== '').map(encodeURIComponent)].join('/')}`

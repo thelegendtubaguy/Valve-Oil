@@ -14,7 +14,7 @@
 - [Paired printers](paired-printers.md): controlling every printer from one address, sharing filaments, spools, presets, and updates, and the network ports it uses
 - [Notifications](notifications.md): messages about your prints on your phone, in Discord, by email, and through many other services
 - [Network shares](network-shares.md): printing files from a folder on a NAS or computer over SMB, NFS, or FTP
-- [Valve Oil UI](valve-oil-ui.md): this project's own web interface, at the printer's address, with everything Fluidd does on these printers and the Updates screen. Fluidd is at `/fluidd/`.
+- [Valve Oil UI](valve-oil-ui.md): this project's own web interface, at the printer's address, with everything Fluidd does on these printers, Valve Oil's settings, and its updates. Fluidd is at `/fluidd/`.
 - [The VO screen](vo-screen.md): Valve Oil's touchscreen app in place of QIDI's, its settings, and what happens when it can't run
 - [Valve Oil's Klipper](klipper.md): upstream Klipper v0.14 with QIDI's changes, run in place of QIDI's Klipper, and adding your own Klipper modules
 - [Tools](tools.md): pressure advance and max flow, load-cell check, probe and bed screw helpers, external spool runout sensor, input shaper calibration, Shake&Tune, bed soak test, saving without a restart, reloading macros

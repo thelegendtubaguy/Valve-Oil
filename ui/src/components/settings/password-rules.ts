@@ -1,4 +1,4 @@
-// Settings → Password: the printer user's (qidi's) password, changed through Valve Oil's status service (POST
+// Settings → Network's password card: the printer user's (qidi's) password, changed through Valve Oil's status service (POST
 // api/password, change_password in rust/vo-services/src/status/wifi.rs). The service holds the new password to the same
 // rules; the page checks them first so it can say why in the operator's language.
 //

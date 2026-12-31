@@ -1,4 +1,4 @@
-// Settings → Network share: the one share Files offers. Saving has the printer open it first, so what's saved worked.
+// Settings → Network's share card: the one share Files offers. Saving has the printer open it first, so what's saved worked.
 import { useEffect, useState, type FormEvent } from 'react'
 import { FolderSync } from 'lucide-react'
 import { confirm, ErrorNotice, Segmented, Spinner } from '../ui'
@@ -26,6 +26,7 @@ export function NetworkShareSettings() {
 }
 
 function ShareFormCard({ saved }: { saved: ShareSettings | null }) {
+  const [open, setOpen] = useState(false)
   const [form, setForm] = useState(() => formOf(saved))
   const [working, setWorking] = useState(false)
   const [error, setError] = useState('')
@@ -33,6 +34,11 @@ function ShareFormCard({ saved }: { saved: ShareSettings | null }) {
   const signsIn = form.kind !== 'nfs'
   const ready = form.server.trim() !== '' && (form.kind === 'ftp' || form.folder.trim() !== '')
 
+  const close = () => {
+    setForm(formOf(saved))
+    setError('')
+    setOpen(false)
+  }
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     if (!ready || working) return
@@ -41,6 +47,7 @@ function ShareFormCard({ saved }: { saved: ShareSettings | null }) {
     try {
       await saveShare(shareBody(form, saved))
       toast(t('settings.share.saved'))
+      close()
     } catch (e) {
       setError(errorText(e))
     }
@@ -51,6 +58,16 @@ function ShareFormCard({ saved }: { saved: ShareSettings | null }) {
     if (ok) await attempt(removeShare)
   }
 
+  if (!open)
+    return (
+      <SettingsCard title={t('settings.sections.share.label')} icon={<FolderSync size={14} />}>
+        <Row title={saved ? `${NAMES[saved.kind]} · ${saved.server}` : t('settings.share.about')} sub={saved ? saved.folder : undefined} beside>
+          <button type="button" className="btn btn-sm" onClick={() => setOpen(true)}>
+            {saved ? t('common.edit') : t('settings.share.set_up')}
+          </button>
+        </Row>
+      </SettingsCard>
+    )
   return (
     <SettingsCard title={t('settings.sections.share.label')} icon={<FolderSync size={14} />}>
       <form className="grid grid-cols-1 divide-y divide-line" onSubmit={submit} noValidate>
@@ -70,6 +87,9 @@ function ShareFormCard({ saved }: { saved: ShareSettings | null }) {
                 {t('common.remove')}
               </button>
             )}
+            <button type="button" className="btn" onClick={close} disabled={working}>
+              {t('common.cancel')}
+            </button>
             <button type="submit" className="btn btn-primary" disabled={working || !ready}>
               {working && <Spinner size={13} />} {t('common.save')}
             </button>

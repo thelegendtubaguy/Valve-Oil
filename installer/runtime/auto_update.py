@@ -1435,7 +1435,7 @@ def record_available_build(paths: RuntimePaths, checksum: str, channel: str) -> 
     try:
         _write_state_fields(paths, {"available_checksum": checksum, "available_channel": str(UpdateChannel(channel).value)})
     except OSError:
-        pass  # only shown on the Updates screen; the next check records it again
+        pass  # only shown in System → Updates; the next check records it again
 
 
 def _record_refused_build(paths: RuntimePaths, checksum: str, version: str | None) -> None:

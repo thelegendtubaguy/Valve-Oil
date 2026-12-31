@@ -39,7 +39,8 @@
     "check_now_failed": "La búsqueda de actualizaciones no terminó.",
     "check_now_failed_message": "La búsqueda de actualizaciones no terminó: {{message}}",
     "check_now_blocked": "No se pudo iniciar la búsqueda. {{reasons}}",
-    "check_now_error": "No se pudo iniciar la búsqueda: {{error}}"
+    "check_now_error": "No se pudo iniciar la búsqueda: {{error}}",
+    "other_versions": "Otras versiones"
   },
   "window": {
     "title": "Franja de actualización",
@@ -213,15 +214,6 @@
   },
   "logs": {
     "title": "Registros del instalador",
-    "none": "Aún no hay registros del instalador. Cada instalación, actualización, desinstalación y restauración de copia de seguridad guarda uno aquí.",
-    "running": "En curso",
-    "kept": "El instalador guarda sus diez registros más recientes. Adjunta el que salió mal cuando informes de un problema.",
-    "kind": {
-      "install": "Instalación",
-      "usb": "Instalación por USB",
-      "uninstall": "Desinstalación",
-      "restore_backup": "Restauración de copia de seguridad"
-    },
     "last_succeeded": "Última instalación: {{version}}{{how}}{{at}}.",
     "last_handed_off": "La última instalación{{how}}{{at}} continuó en la actualización del firmware de QIDI.",
     "last_stopped": "La última instalación{{how}}{{at}} se detuvo.",
@@ -245,7 +237,7 @@
     "done_title": "Valve Oil está desinstalado",
     "done_body": "Valve Oil UI se quitó de la impresora, así que esta página termina aquí. La desinstalación termina sola y, si deshacer las optimizaciones del sistema operativo necesita un reinicio, la impresora se reinicia después. Fluidd está en la dirección de la impresora, y sus registros incluyen el de la desinstalación.",
     "failed_title": "La desinstalación no terminó",
-    "failed_body": "Su registro, en Registros del instalador de la pantalla Actualizaciones, dice qué salió mal y en qué estado quedó la impresora.",
+    "failed_body": "Su registro, en Registros del instalador en Sistema → Registros, dice qué salió mal y en qué estado quedó la impresora.",
     "error": "No se pudo iniciar la desinstalación: {{error}}",
     "blocked_now": "No se pudo iniciar la desinstalación. {{reasons}}",
     "blocked": {

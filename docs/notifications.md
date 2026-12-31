@@ -4,7 +4,7 @@
 
 The printer can send you a message when a print finishes, fails, or stops and needs you. It sends them itself, through [Apprise](https://appriseit.com/), which reaches ntfy, Discord, Telegram, Pushover, email, Home Assistant, and well over a hundred other services. There is no Valve Oil or Apprise account to make. You use your own account with the service you pick.
 
-Set it up in Valve Oil UI under **Settings → Notifications**. **How to set it up** opens Apprise's page for the service, which says where to find each value the form asks for. After adding a service, use **Send test**.
+Set it up in Valve Oil UI under **Settings → Alerts**. **How to set it up** opens Apprise's page for the service, which says where to find each value the form asks for. After adding a service, use **Send test**.
 
 If you don't use any of these services yet, ntfy is the quickest. Install its app on your phone, subscribe to a topic, and enter the same topic on the printer. Anyone who knows the topic's name can read it, so pick one that's hard to guess.
 
@@ -32,7 +32,7 @@ Messages carry the [printer's name](valve-oil-ui.md#telling-printers-apart) and 
 
 ## When messages don't arrive
 
-**Settings → Notifications** shows why the last message to a service failed. The printer tries a failed message again for about 20 minutes, so one sent while Wi-Fi was away still arrives. The printer needs to reach the service, so most of them need an internet connection.
+**Settings → Alerts** shows why the last message to a service failed. The printer tries a failed message again for about 20 minutes, so one sent while Wi-Fi was away still arrives. The printer needs to reach the service, so most of them need an internet connection.
 
 If Telegram says `chat not found`, open your bot in Telegram and send it any message, since a bot can't write to you first. Then check that the chat ID is yours and not the bot's. For a group, add the bot to it and use the group's ID, with its minus sign.
 

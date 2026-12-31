@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Globe, Monitor, Moon, RotateCcw, SlidersHorizontal, Sun, TriangleAlert, Upload, X } from 'lucide-react'
+import { Globe, Monitor, Moon, Printer, RotateCcw, Sun, Upload, X } from 'lucide-react'
 import { confirm, Segmented } from '../ui'
 import { attempt, toast } from '../toast'
 import { setTheme, useThemePreference } from '../../lib/theme'
@@ -19,27 +19,29 @@ import { pickClock, printerClock } from '../../state/printer-clock'
 import { ICON_MAX_BYTES, iconFileProblem, iconHref, isSvgIcon, PALETTE } from '../../lib/identity'
 import { previewColor as showPreview, useAccentColor, useCurrentIcon, useIcon } from '../../state/identity'
 import { fmtSize } from '../../lib/format'
-import { usePrinter } from '../../state/printer'
+import { GENERAL_ROWS, searchRowProps } from './search-rows'
 
 export function GeneralSettings() {
   const theme = useThemePreference()
   const [name, setName] = useUiSetting('general.instanceName')
   const model = useStore(valveOil, (s) => s.status?.printer.name ?? '')
-  // Only Trinamic drivers report overheating.
-  const trinamic = usePrinter((s) => s.objects.some((o) => /^tmc\d+ /.test(o)))
 
   return (
     <>
-      <SettingsCard title={t('settings.sections.general.label')} icon={<SlidersHorizontal size={14} />}>
-        <Row title={t('settings.general.printer_name')} sub={t('settings.general.printer_name_sub')} wide>
+      <SettingsCard title={t('settings.general.this_printer')} icon={<Printer size={14} />}>
+        <Row {...searchRowProps(GENERAL_ROWS.printerName)} wide>
           <TextField value={name} onSave={setName} placeholder={model} label={t('settings.general.printer_name')} />
         </Row>
-        <TimeZoneRow />
         <ColorRow />
         <IconRow />
-        <LanguageRow />
+        <TimeZoneRow />
         <ClockRow />
-        <Row title={t('settings.general.theme')}>
+        <UiToggleRow path="general.confirmOnEstop" {...searchRowProps(GENERAL_ROWS.confirmEstop)} />
+      </SettingsCard>
+
+      <SettingsCard title={t('settings.general.this_browser')} icon={<Monitor size={14} />}>
+        <LanguageRow />
+        <Row {...searchRowProps(GENERAL_ROWS.theme)}>
           <Segmented
             label={t('settings.general.theme')}
             value={theme}
@@ -51,16 +53,7 @@ export function GeneralSettings() {
             ]}
           />
         </Row>
-        <UiToggleRow path="general.confirmOnEstop" title={t('settings.general.confirm_estop')} />
-      </SettingsCard>
-
-      <SettingsCard title={t('system.overview.warnings.title')} icon={<TriangleAlert size={14} />}>
-        <UiToggleRow path="warnings.warnOnCpuThrottled" title={t('settings.general.warn_cpu')} sub={t('settings.general.warn_cpu_sub')} />
-        {trinamic && <UiToggleRow path="warnings.warnOnStepperDriverOverheating" title={t('settings.general.warn_drivers')} />}
-      </SettingsCard>
-
-      <SettingsCard title="Valve Oil UI" icon={<RotateCcw size={14} />}>
-        <Row title={t('settings.general.reset')}>
+        <Row {...searchRowProps(GENERAL_ROWS.reset)}>
           <button className="btn btn-sm btn-danger" onClick={resetPreferences}>
             <RotateCcw size={13} /> {t('common.reset')}
           </button>
@@ -121,7 +114,7 @@ function TimeZoneRow() {
     try {
       const parsed = parseTimeZone(await statusRequest('/time-zone', 'POST', undefined, { zone }))
       if (parsed) setStatus(parsed)
-      // The Updates screen reads its window in this zone.
+      // System → Updates reads its window in this zone.
       void poll()
     } catch (e) {
       toast(t('settings.general.time_zone_error', { error: errorText(e) }), 'error')
@@ -150,7 +143,7 @@ function LanguageRow() {
   const choice = useStore(languageStore, (s) => s.choice)
   const auto = LANGUAGES.find((l) => l.code === browserLanguage())!.name
   return (
-    <Row title={t('settings.general.language')}>
+    <Row {...searchRowProps(GENERAL_ROWS.language)}>
       <select className="field w-auto max-w-full" aria-label={t('settings.general.language')} value={choice} onChange={(e) => void setLanguage(e.target.value as LangChoice)}>
         <option value="auto">{t('settings.general.language_auto', { name: auto })}</option>
         {LANGUAGES.map((l) => (
@@ -172,7 +165,7 @@ function ClockRow() {
   const sample = (hours: 12 | 24) => new Date(2000, 0, 1, 15, 4).toLocaleTimeString(locale(hours), { hour: 'numeric', minute: '2-digit' })
   const pick = (choice: ClockPick) => whileSaving(() => attempt(() => pickClock(choice), (error) => t('settings.general.clock_error', { error })))
   return (
-    <Row title={t('settings.general.clock')}>
+    <Row {...searchRowProps(GENERAL_ROWS.clock)}>
       <select className="field w-auto max-w-full" aria-label={t('settings.general.clock')} value={clockPick(clock)} disabled={saving} onChange={(e) => void pick(e.target.value as ClockPick)}>
         <option value="zone">{t('settings.general.clock_zone', { example: sample(clock.zone_hours) })}</option>
         <option value="12">{t('settings.general.clock_12', { example: sample(12) })}</option>
@@ -225,7 +218,7 @@ function ColorRow() {
   }, [])
 
   return (
-    <Row title={t('common.color')} sub={t('settings.general.color_sub')}>
+    <Row {...searchRowProps(GENERAL_ROWS.color)}>
       <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={t('settings.general.palette')}>
         {PALETTE.map((p) => {
           const name = t(`settings.general.palette_colors.${p.id}` as MessageKey)
@@ -284,7 +277,7 @@ function IconRow() {
   }
 
   return (
-    <Row title={t('settings.general.icon')} sub={t('settings.general.icon_sub', { size: fmtSize(ICON_MAX_BYTES) })}>
+    <Row {...searchRowProps(GENERAL_ROWS.icon)} sub={t('settings.general.icon_sub', { size: fmtSize(ICON_MAX_BYTES) })}>
       <img src={shown} alt={t('settings.general.icon_preview')} width={28} height={28} className="h-7 w-7 flex-none object-contain" />
       <button className="btn btn-sm" onClick={() => input.current?.click()}>
         <Upload size={13} /> {t('settings.general.icon_upload')}

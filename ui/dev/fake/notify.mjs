@@ -1,4 +1,4 @@
-// The notifications service (vo-services notify) at /vo-notify/api, as Settings → Notifications uses it: GET destinations
+// The notifications service (vo-services notify) at /vo-notify/api, as Settings → Alerts uses it: GET destinations
 // and services, and POST save, delete, and test, each with `X-Valve-Oil: notify`. Nothing is sent anywhere. An address
 // Apprise wouldn't take is one without `://` or with an unknown scheme, and a test to a name with "fail" in it fails.
 //

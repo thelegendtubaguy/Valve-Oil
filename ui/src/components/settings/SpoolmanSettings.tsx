@@ -18,15 +18,15 @@ const SAVE_TIMEOUT_MS = 90_000
 const FAST_POLL_MS = 3000
 const FAST_POLL_FOR_MS = 60_000
 const EXAMPLE_ADDRESS = 'http://spoolman.local:7912'
-// Where spools are kept: in the printer's library, on a Spoolman server, or nowhere.
-type Keeps = 'printer' | 'spoolman' | 'off'
+// Where spools are kept: in the printer's library or on a Spoolman server.
+type Keeps = 'printer' | 'spoolman'
 type SpoolmanStatus = { keeps: Keeps; server: string | null; connected: boolean; printer_busy: boolean }
 
-/** The choice as the service takes it: the server's address, `printer`, or null for Off. */
-const choice = (keeps: Keeps, server: string | null) => (keeps === 'spoolman' ? server : keeps === 'printer' ? 'printer' : null)
+/** The choice as the service takes it: the server's address or `printer`. */
+const choice = (keeps: Keeps, server: string | null) => (keeps === 'spoolman' ? server : 'printer')
 
 function isStatus(value: unknown): value is SpoolmanStatus {
-  return isRecord(value) && ['printer', 'spoolman', 'off'].includes(String(value.keeps)) && (value.server === null || typeof value.server === 'string') &&
+  return isRecord(value) && ['printer', 'spoolman'].includes(String(value.keeps)) && (value.server === null || typeof value.server === 'string') &&
     typeof value.connected === 'boolean' && typeof value.printer_busy === 'boolean'
 }
 
@@ -114,7 +114,7 @@ export function SpoolmanSettings({ addonBusy }: { addonBusy: boolean }) {
   }
 
   const save = async () => {
-    if (disabled || stale || wanted === undefined || wanted === '') return
+    if (disabled || stale || !wanted) return
     setSaving(true)
     setError('')
     try {
@@ -139,7 +139,7 @@ export function SpoolmanSettings({ addonBusy }: { addonBusy: boolean }) {
       <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); void save() }}>
         <div role="group" aria-labelledby="spoolman-setup-title">
           <Choices<Keeps> value={keeps} disabled={!status || saving} onChange={(v) => change({ keeps: v })}
-            options={[{ value: 'printer', label: t('spoolman.setup.printer') }, { value: 'spoolman', label: t('spoolman.setup.server') }, { value: 'off', label: t('common.off') }]} />
+            options={[{ value: 'printer', label: t('spoolman.setup.printer') }, { value: 'spoolman', label: t('spoolman.setup.server') }]} />
         </div>
         {state && <p className="text-[13px] text-ink-2" role="status">{state}</p>}
         {server && <label htmlFor="spoolman-address" className="block text-[13px] font-medium">{t('spoolman.setup.address')}</label>}
@@ -151,7 +151,7 @@ export function SpoolmanSettings({ addonBusy }: { addonBusy: boolean }) {
                 value={address} disabled={!status || saving}
                 onChange={(event) => change({ address: event.target.value })} />
             )}
-            <button type="submit" className="btn btn-primary ml-auto" disabled={disabled || stale || !wanted && wanted !== null}>
+            <button type="submit" className="btn btn-primary ml-auto" disabled={disabled || stale || !wanted}>
               {server ? t('spoolman.setup.save') : t('common.save')}
             </button>
           </div>

@@ -969,7 +969,7 @@ fn uninstall_card(ui: &mut Ui<Action>, s: &State, job: &vo_status::Job) {
                     4,
                 ) + 8.0;
             }
-            let text = ui.tr("Its log, under Installer logs on Valve Oil UI's Updates screen, says what went wrong and what state the printer was left in.");
+            let text = ui.tr("Its log, under Installer logs in Valve Oil UI's System → Logs, says what went wrong and what state the printer was left in.");
             para(ui, inner.x, y, inner.w, text, body_style, ink_2, 3);
             let b = Rect::new(inner.x, inner.bottom() - 56.0, 200.0, 56.0);
             widgets::button(

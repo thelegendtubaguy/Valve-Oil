@@ -841,8 +841,8 @@ pub fn text(language: Language, source: &str) -> &str {
         "Don't turn the printer off. Klipper and Moonraker restart during the uninstall, and QIDI's touchscreen app takes this screen back when it's done." => {
             "Не выключайте принтер. Во время удаления Klipper и Moonraker перезапустятся, а после завершения приложение QIDI вернёт себе сенсорный экран."
         }
-        "Its log, under Installer logs on Valve Oil UI's Updates screen, says what went wrong and what state the printer was left in." => {
-            "Причина ошибки и итоговое состояние принтера указаны в журнале установщика на экране обновлений Valve Oil UI."
+        "Its log, under Installer logs in Valve Oil UI's System → Logs, says what went wrong and what state the printer was left in." => {
+            "Причина ошибки и итоговое состояние принтера указаны в журнале установщика в Valve Oil UI, на вкладке «Система → Журналы»."
         }
         "The check for updates didn't finish." => "Проверка обновлений не завершена.",
         "The last check for updates failed." => "Последняя проверка обновлений завершилась ошибкой.",
@@ -994,6 +994,9 @@ pub fn text(language: Language, source: &str) -> &str {
         "Notification services" => "Сервисы уведомлений",
         "Notification service" => "Служба уведомлений",
         "Alerts" => "Оповещения",
+        "Camera and timelapse" => "Камера и таймлапс",
+        "Filament and Box" => "Филамент и Box",
+        "Hardware" => "Оборудование",
         "Update downloads" => "Скачанные обновления",
         "Print queue" => "Очередь печати",
         "Not answering" => "Не отвечает",
@@ -1707,7 +1710,7 @@ fn hungarian(source: &str) -> &str {
         "Uninstalling Valve Oil" => "Valve Oil eltávolítása",
         "Don't turn the printer off until it finishes." => "A befejezésig ne kapcsold ki a gépet!",
         "Don't turn the printer off. Klipper and Moonraker restart during the uninstall, and QIDI's touchscreen app takes this screen back when it's done." => "Ne kapcsold ki a gépet! Eltávolításkor a Klipper és a Moonraker újraindul. A végén a QIDI alkalmazása veszi át a kijelzőt.",
-        "Its log, under Installer logs on Valve Oil UI's Updates screen, says what went wrong and what state the printer was left in." => "A hiba oka és a gép állapota a Valve Oil UI Frissítések oldalán, a telepítő naplóiban látható.",
+        "Its log, under Installer logs in Valve Oil UI's System → Logs, says what went wrong and what state the printer was left in." => "A hiba oka és a gép állapota a Valve Oil UI Rendszer → Naplók lapján, a telepítő naplóiban látható.",
         "The check for updates didn't finish." => "A frissítéskeresés félbeszakadt.",
         "The last check for updates failed." => "A legutóbbi frissítéskeresés sikertelen.",
         " Continue it with Update now or by running the Valve Oil installer." => " Folytasd a Frissítés most gombbal vagy a Valve Oil telepítőjével.",
@@ -1934,6 +1937,9 @@ fn hungarian(source: &str) -> &str {
         "Notification services" => "Értesítési szolgáltatások",
         "Notification service" => "Értesítési szolgáltatás",
         "Alerts" => "Riasztások",
+        "Camera and timelapse" => "Kamera és timelapse",
+        "Filament and Box" => "Filament és Box",
+        "Hardware" => "Hardver",
         "Update downloads" => "Letöltött frissítések",
         "Print queue" => "Nyomtatási sor",
         "Not answering" => "Nem válaszol",

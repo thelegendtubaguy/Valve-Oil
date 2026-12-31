@@ -391,7 +391,7 @@ A Z offset adjustment the operator makes during a measured print SHALL be added 
 - **THEN** the command says so and nothing heats or moves
 
 ### Requirement: Z offset measurement setting in both UIs
-Settings → Printer in Valve Oil UI and on the VO screen SHALL offer **Measure Z offset before each print** and **Pause if the Z offset can't be measured**, saved with the same commands, on printers whose Klipper has the measurement.
+Settings in Valve Oil UI and on the VO screen SHALL offer **Measure Z offset before each print** and, while it is on, **Pause if the Z offset can't be measured**, saved with the same commands, on printers whose Klipper has the measurement.
 
 #### Scenario: Turned on from either UI
 - **WHEN** an operator turns the setting on in one UI

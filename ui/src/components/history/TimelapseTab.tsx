@@ -165,7 +165,7 @@ function SettingsCard({ onRenderSettings }: { onRenderSettings: () => void }) {
         </button>
       </Row>
       <Row title={t('history.timelapse.camera_mode_parking')}>
-        <a className="btn btn-sm" href={href('settings', 'timelapse')}>
+        <a className="btn btn-sm" href={href('settings', 'camera')}>
           <Settings2 size={13} /> {t('history.timelapse.settings')}
         </a>
       </Row>

@@ -1,6 +1,14 @@
 # Changelog
 
 ## 26.12.30.1
+- Settings in Valve Oil UI are now on fewer pages, sorted by what they're for, such as **Printing**, **Filament and Box**, **Hardware**, and **Alerts**. Settings that few people need are under **Advanced**, and one that does nothing while another is off shows once that one is on. See [Settings](docs/valve-oil-ui.md#settings).
+- Valve Oil UI can search Settings by name, description, or common terms and take you to a match. See [Find a setting](docs/valve-oil-ui.md#find-a-setting).
+- **Updates** in Valve Oil UI is now a tab of **System**, which shows a dot while an update waits or runs. The installer's logs are with the other logs.
+- **Settings → Camera and timelapse** in Valve Oil UI can now set the printer's camera. **Picture** beside it has brightness, contrast, white balance, exposure, resolution, frame rate, and a zoom of up to 4×, with the camera live as you change them. Fluidd and timelapses show the zoom too. See [Camera picture](docs/valve-oil-ui.md#camera-picture).
+- Toolhead and G-code preview options moved out of Settings, to the toolhead card and the preview.
+- Valve Oil UI's Settings no longer have options that did nothing, such as the jog distances, the file list's sort order, and the CPU throttling warning.
+- Spools are now always kept, on the printer or on a Spoolman server. A printer with **Keep spools** set to **Off** keeps them itself after the update. See [Where spools are kept](docs/spoolman.md#where-spools-are-kept).
+- **Settings → Printer** on the VO screen now groups its settings under the same names as Valve Oil UI.
 - When **Update now** copies a release from a paired printer, Valve Oil UI and the VO screen now say which printer it copies from.
 - A new install no longer stops on a QIDI Box Valve Oil doesn't support yet. It asks whether to install without that Box, which you then can't use until a release supports it. See [Boards Valve Oil doesn't support yet](docs/install.md#boards-valve-oil-doesnt-support-yet).
 - A QIDI Box or mainboard whose bootloader differs from a supported one only in bytes it never uses now gets Valve Oil's firmware. Before, each such difference stopped a new install until a release added it, as in [issue #1047](https://github.com/thelegendtubaguy/valve-oil/issues/1047).

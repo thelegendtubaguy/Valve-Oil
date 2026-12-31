@@ -4,7 +4,7 @@
 
 | Crate | What it is |
 |---|---|
-| `vo-services/` | The program. `main.rs` dispatches subcommands; each service is a module (`qidi_block.rs`, `remote_screen/`, `qidi_agent/`, `addons/`, `filaments/`, `notify/`, `peers/`, `shares/`, `status/`, `ssh_console/`). `websocket.rs` is the WebSocket the remote screen and the SSH console share. |
+| `vo-services/` | The program. `main.rs` dispatches subcommands; each service is a module (`qidi_block.rs`, `remote_screen/`, `qidi_agent/`, `addons/`, `camera/`, `filaments/`, `notify/`, `peers/`, `shares/`, `status/`, `ssh_console/`). `websocket.rs` is the WebSocket the remote screen and the SSH console share. |
 | `crates/vo-common/` | What every service shares: host paths, test-scaled waits, device ioctls, interface addresses, signals, readiness, commands, the root helper, job files, Python-style JSON. |
 | `crates/vo-http/` | The HTTP server for the services that listen, and the `X-Valve-Oil` check. |
 | `crates/vo-moonraker/` | Moonraker's Unix socket (JSON-RPC) and its HTTP API. |

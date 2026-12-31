@@ -1,4 +1,4 @@
-//! Settings → Printer's Timelapse page: moonraker-timelapse's settings as VO UI's Settings → Timelapse shows them, its
+//! Settings → Printer's Timelapse page: moonraker-timelapse's settings as VO UI's Settings shows them, its
 //! cards as tabs in the top bar (Capture, Parking while Park Head is on, and Render), each setting a row with VO UI's control at touch
 //! size: a switch, − and + for a number, the mode's two choices, or a list for the camera and the park position. A
 //! tab with more rows than fit scrolls a row at a time when dragged. Each change is saved at once with
