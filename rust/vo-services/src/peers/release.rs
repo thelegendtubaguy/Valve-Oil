@@ -345,7 +345,8 @@ impl Service {
                 &json!({"message": "A paired printer is downloading it."}),
             ));
         }
-        // The updater now downloads it, and the others wait for lock(&that.self.inner).downloading = Some((checksum.to_string(), Instant::now()));
+        // The updater now downloads it, and the others wait for that.
+        lock(&self.inner).downloading = Some((checksum.to_string(), Instant::now()));
         keep(Reply::json(404, &json!({"message": "No paired printer has it."})))
     }
 

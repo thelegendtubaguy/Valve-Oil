@@ -1,72 +1,25 @@
 //! The end of a session: the tune and verification reports, the closing lines, and `progress.json` as the session
 //! runs (fields in `README.md`).
 
-use std::path::{Path, PathBuf};
-
 use serde_json::{json, Map, Value};
-use vo_common::paths;
 
 use super::engine::{Comparison, Engine, MotorResult, Outcome, Request, Verification};
 use super::metrics::mean;
 use super::search;
-use super::setup::{Mode, Setup};
+use super::setup::Mode;
 use super::tmc::chopper_freq_hz;
-use super::write_atomic;
-use crate::phase_correction::num::{pyround, significant};
+use crate::phase_correction::num::pyround;
+use crate::tuning;
 
 pub const TUNE_FORMAT: &str = "vo-chopper-tuning-tune";
 pub const VERIFY_FORMAT: &str = "vo-chopper-tuning-verify";
 pub const PROGRESS_FORMAT: &str = "vo-chopper-tuning-progress";
-/// Reports of each kind kept in the results folder.
-pub const KEEP_REPORTS: usize = 10;
-const SIGNIFICANT: usize = 7;
-
-/// Floats at 7 significant digits, and non-numbers as null.
-pub fn rounded(value: Value) -> Value {
-    match value {
-        Value::Number(n) if n.is_f64() => match n.as_f64() {
-            Some(x) if x.is_finite() => json!(significant(x, SIGNIFICANT)),
-            _ => Value::Null,
-        },
-        Value::Array(mut a) => {
-            a.iter_mut().for_each(|v| *v = rounded(v.take()));
-            Value::Array(a)
-        }
-        Value::Object(mut o) => {
-            o.iter_mut().for_each(|(_, v)| *v = rounded(v.take()));
-            Value::Object(o)
-        }
-        other => other,
-    }
-}
 
 fn number(x: f64) -> Value {
     if x.is_finite() {
         json!(x)
     } else {
         Value::Null
-    }
-}
-
-pub fn results_path(setup: &Setup, name: &str) -> PathBuf {
-    paths::host(&format!("{}/{name}", setup.results_dir.trim_end_matches('/')))
-}
-
-pub fn printer_path(setup: &Setup, name: &str) -> String {
-    format!("{}/{name}", setup.results_dir.trim_end_matches('/'))
-}
-
-/// Keeps the newest `KEEP_REPORTS` reports of a kind.
-fn prune(dir: &Path, prefix: &str) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
-    let mut names: Vec<String> = entries
-        .filter_map(|e| e.ok()?.file_name().into_string().ok())
-        .filter(|n| n.starts_with(prefix) && n.ends_with(".json"))
-        .collect();
-    names.sort();
-    let extra = names.len().saturating_sub(KEEP_REPORTS);
-    for name in &names[..extra] {
-        let _ = std::fs::remove_file(dir.join(name));
     }
 }
 
@@ -278,16 +231,13 @@ pub fn finish(engine: &Engine) -> Result<Finished, String> {
     }
     let summary = summary(engine);
     let report = json!({
-        "format": format, "version": 1, "session": setup.session, "finished": vo_common::jobs::now_utc(),
-        "summary": summary, "warnings": engine.warnings, "meta": setup.meta,
+        "format": format, "version": 1, "session": setup.common.session, "finished": vo_common::jobs::now_utc(),
+        "summary": summary, "warnings": engine.warnings, "meta": setup.common.meta,
         "rest": engine.rest.map(|r| json!({"median": r.median, "p95": r.p95})),
-        "accelerometer": {"chip": setup.accel_chip, "rate": setup.accel_rate},
+        "accelerometer": {"chip": setup.common.accel_chip, "rate": setup.common.accel_rate},
         "motors": motors,
     });
-    let name = format!("{prefix}-{}.json", setup.session);
-    let text = serde_json::to_string(&rounded(report)).map_err(|e| e.to_string())?;
-    write_atomic(&results_path(setup, &name), &text).map_err(|e| format!("Can't write the report: {e}"))?;
-    prune(&results_path(setup, ""), &format!("{prefix}-"));
+    let report = setup.common.write_report(prefix, report)?;
     let mut save = Map::new();
     let mut kept = Vec::new();
     for m in &engine.motors {
@@ -299,7 +249,7 @@ pub fn finish(engine: &Engine) -> Result<Finished, String> {
         }
     }
     Ok(Finished {
-        report: printer_path(setup, &name),
+        report,
         save: if save.is_empty() {
             Value::Null
         } else {
@@ -358,11 +308,12 @@ pub fn progress(engine: &Engine, done: usize, request: Option<&Request>, ended: 
         }
     }
     let mut progress = json!({
-        "format": PROGRESS_FORMAT, "version": 1, "session": setup.session, "mode": setup.mode.name(),
+        "format": PROGRESS_FORMAT, "version": 1, "session": setup.common.session, "mode": setup.mode.name(),
         "done": done, "total": total, "eta_s": eta.round() as u64, "ended": ended,
         "current": current, "scan": scan, "candidates": null, "best": best,
     });
     // Moved in, as json! copies what it is given
     progress["candidates"] = Value::Object(candidates);
-    rounded(progress)
+    tuning::round(&mut progress);
+    progress
 }

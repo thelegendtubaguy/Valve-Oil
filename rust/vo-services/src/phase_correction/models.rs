@@ -10,7 +10,7 @@ use std::f64::consts::PI;
 
 use serde_json::{json, Value};
 
-use super::num::{cdiv, fmt_g, npround, phase, pyround, round_even, C};
+use super::num::{cdiv, fmt_g, npround, phase, pyround, C};
 
 pub const NSPD: usize = 16;
 pub const TAPER: f64 = 1.15;
@@ -46,7 +46,7 @@ fn phase_unwrapped(points: &[(f64, C)]) -> Vec<(f64, f64, f64)> {
     for &(v, c) in points {
         let mut ph = phase(c);
         if let Some(p) = prev {
-            ph += 2.0 * PI * round_even((p - ph) / (2.0 * PI));
+            ph += 2.0 * PI * f64::round_ties_even((p - ph) / (2.0 * PI));
         }
         out.push((v, c.norm(), ph));
         prev = Some(ph);
@@ -208,7 +208,7 @@ pub fn interval_note(label: &str, checks: &Value) -> Option<String> {
     let worst = f(&iv[0], "stake_um");
     let mut mids: Vec<f64> = Vec::new();
     for x in &iv {
-        let mid = round_even((f(x, "from") + f(x, "to")) / 2.0);
+        let mid = f64::round_ties_even((f(x, "from") + f(x, "to")) / 2.0);
         if !mids.contains(&mid) {
             mids.push(mid);
         }

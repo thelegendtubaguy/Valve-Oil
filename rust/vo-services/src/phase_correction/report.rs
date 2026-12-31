@@ -7,7 +7,6 @@
 //! (`calibrate.py` `finish`, `verify.py` `finish`).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 use serde_json::{json, Map, Value};
 use vo_common::paths;
@@ -17,40 +16,13 @@ use super::check;
 use super::lockin::{self, axes_verdict, phasor_um, Axes};
 use super::metrics::{self, CalPoint};
 use super::models;
-use super::num::{fmt_g, median, pyround, significant};
+use super::num::{fmt_g, median, pyround};
 use super::profiles::{self, tables_json};
 use super::session::{Failure, Session};
 use super::verify::{self, PlannedRun};
-use super::write_atomic;
 
 pub const CALIBRATION_FORMAT: &str = "vo-phase-correction-calibration";
 pub const VERIFY_FORMAT: &str = "vo-phase-correction-verify";
-/// Reports of each kind kept in the results folder.
-pub const KEEP_REPORTS: usize = 10;
-const SIGNIFICANT: usize = 7;
-
-/// Floats at 7 significant digits, and non-numbers as null.
-pub fn rounded(value: Value) -> Value {
-    match value {
-        Value::Number(n) if n.is_f64() => {
-            let x = n.as_f64().unwrap_or(f64::NAN);
-            if x.is_finite() {
-                json!(significant(x, SIGNIFICANT))
-            } else {
-                Value::Null
-            }
-        }
-        Value::Array(mut a) => {
-            a.iter_mut().for_each(|v| *v = rounded(v.take()));
-            Value::Array(a)
-        }
-        Value::Object(mut o) => {
-            o.iter_mut().for_each(|(_, v)| *v = rounded(v.take()));
-            Value::Object(o)
-        }
-        other => other,
-    }
-}
 
 /// The printer's local time as upstream writes it, `2026-12-08 01:24:11`.
 pub fn local_time() -> String {
@@ -61,29 +33,6 @@ pub fn local_time() -> String {
         "{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{:02}",
         local.rem_euclid(60)
     )
-}
-
-/// Keeps the newest `KEEP_REPORTS` reports of a kind.
-fn prune(dir: &Path, prefix: &str) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
-    let mut names: Vec<String> = entries
-        .filter_map(|e| e.ok()?.file_name().into_string().ok())
-        .filter(|n| n.starts_with(prefix) && n.ends_with(".json"))
-        .collect();
-    names.sort();
-    let extra = names.len().saturating_sub(KEEP_REPORTS);
-    for name in &names[..extra] {
-        let _ = std::fs::remove_file(dir.join(name));
-    }
-}
-
-fn write_report(session: &Session, prefix: &str, report: Value) -> Result<String, Failure> {
-    let name = format!("{prefix}-{}.json", session.setup.session);
-    let (path, printer) = session.results_file(&name);
-    let text = serde_json::to_string(&rounded(report)).map_err(|e| Failure(e.to_string()))?;
-    write_atomic(&path, &text).map_err(|e| Failure(format!("Can't write the report: {e}")))?;
-    prune(&paths::host(&session.setup.results_dir), &format!("{prefix}-"));
-    Ok(printer)
 }
 
 /// `axes_note`: the console warning when the axes check points to a wrong `axes_map`.
@@ -175,7 +124,7 @@ pub fn finish_calibration(session: &Session, results: &[MotorResult]) -> Result<
             accepted.push(name.clone());
             entries.insert(
                 name.clone(),
-                profiles::entry(&motor.fingerprint, &when, tables, hs, &setup.session),
+                profiles::entry(&motor.fingerprint, &when, tables, hs, &setup.common.session),
             );
         } else if previous.is_some() && found && !profiles::has_tables(tables) {
             dropped.push(name.clone());
@@ -212,7 +161,7 @@ pub fn finish_calibration(session: &Session, results: &[MotorResult]) -> Result<
             warnings.push(note);
         }
         let axes = axes_for(session, &name);
-        if let Some(note) = axes_note(&name, &axes, &setup.accel_chip) {
+        if let Some(note) = axes_note(&name, &axes, &setup.common.accel_chip) {
             lines.push(note.clone());
             warnings.push(note);
         }
@@ -271,9 +220,9 @@ pub fn finish_calibration(session: &Session, results: &[MotorResult]) -> Result<
             steppers.insert(n, e);
         }
         let profile = json!({"version": profiles::PROFILE_VERSION, "plugin": "phase_correction", "saved": when,
-            "harmonics": hs, "steppers": steppers, "calibration": setup.session});
-        let (path, printer) = session.results_file("profile.json");
-        profiles::save(&path, &profile).map_err(|e| Failure(format!("profile NOT SAVED ({e})")))?;
+            "harmonics": hs, "steppers": steppers, "calibration": setup.common.session});
+        let printer = setup.common.result("profile.json");
+        profiles::save(&paths::host(&printer), &profile).map_err(|e| Failure(format!("profile NOT SAVED ({e})")))?;
         profile_path = Some(printer);
     }
     let rate = median(&session.state.rates);
@@ -291,11 +240,11 @@ pub fn finish_calibration(session: &Session, results: &[MotorResult]) -> Result<
     let mut all_warnings = session.state.warnings.clone();
     all_warnings.extend(warnings);
     let report = json!({"format": CALIBRATION_FORMAT, "version": 1, "source": "valve-oil",
-        "session": setup.session, "finished": vo_common::jobs::now_utc(), "harmonics": hs, "center": setup.center,
-        "accel": setup.accel, "accel_rate": if rate.is_finite() { json!(rate) } else { json!(setup.accel_rate) },
+        "session": setup.common.session, "finished": vo_common::jobs::now_utc(), "harmonics": hs, "center": setup.common.center,
+        "accel": setup.accel, "accel_rate": if rate.is_finite() { json!(rate) } else { json!(setup.common.accel_rate) },
         "profile": profile_path.as_ref().map(|_| "profile.json"), "summary": summary, "warnings": all_warnings,
-        "meta": setup.meta, "motors": motors, "runs": session.state.log});
-    let report = write_report(session, "calibration", report)?;
+        "meta": setup.common.meta, "motors": motors, "runs": session.state.log});
+    let report = setup.common.write_report("calibration", report).map_err(Failure)?;
     Ok(Finished {
         profile: profile_path,
         report,
@@ -553,7 +502,7 @@ pub fn finish_verification(session: &Session, _planned: &[PlannedRun]) -> Result
         );
     }
     for m in &setup.motors {
-        if let Some(note) = axes_note(&m.name, &axes_for(session, &m.name), &setup.accel_chip) {
+        if let Some(note) = axes_note(&m.name, &axes_for(session, &m.name), &setup.common.accel_chip) {
             lines.push(note.clone());
             warnings.push(note);
         }
@@ -572,12 +521,12 @@ pub fn finish_verification(session: &Session, _planned: &[PlannedRun]) -> Result
     let rate = median(&session.state.rates);
     let mut all_warnings = session.state.warnings.clone();
     all_warnings.extend(warnings);
-    let report = json!({"format": VERIFY_FORMAT, "version": 1, "source": "valve-oil", "session": setup.session,
+    let report = json!({"format": VERIFY_FORMAT, "version": 1, "source": "valve-oil", "session": setup.common.session,
         "finished": vo_common::jobs::now_utc(), "harmonics": hs, "repeats": setup.repeats, "arms": verify::ARMS,
-        "reference": reference, "accel_rate": if rate.is_finite() { json!(rate) } else { json!(setup.accel_rate) },
-        "tables_id": tables_id, "summary": lines, "warnings": all_warnings, "meta": setup.meta, "motors": motors,
+        "reference": reference, "accel_rate": if rate.is_finite() { json!(rate) } else { json!(setup.common.accel_rate) },
+        "tables_id": tables_id, "summary": lines, "warnings": all_warnings, "meta": setup.common.meta, "motors": motors,
         "link": if link.is_empty() { Value::Null } else { Value::Object(link) }, "rows": rows});
-    let report = write_report(session, "verify", report)?;
+    let report = setup.common.write_report("verify", report).map_err(Failure)?;
     Ok(Finished {
         profile: None,
         report,

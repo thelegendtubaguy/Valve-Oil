@@ -378,8 +378,6 @@ impl Table {
 #[derive(Clone)]
 struct Shared(Arc<Mutex<Table>>);
 
-impl Shared {}
-
 pub struct Key(Id, Topic, At);
 
 impl Invalidates for Key {
