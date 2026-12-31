@@ -99,12 +99,27 @@ class RecordingTests(unittest.TestCase):
 
     def test_too_much_force_is_seen_either_way_and_a_stray_reading_is_not(self):
         self.printer.read(REST)
+        self.recording.begin_block()
         self.printer.read(REST + module.FORCE_LIMIT + 1, 1.5 / 1280)
         self.assertFalse(self.recording.over)
         for side in (1, -1):
             self.recording.over = False
             self.printer.read(REST + side * (module.FORCE_LIMIT + 1))
             self.assertTrue(self.recording.over)
+
+    def test_a_wipe_that_presses_past_the_limit_doesnt_count_against_the_flow_after_it(self):
+        self.printer.read(REST)
+        self.printer.read(REST - 2 * module.FORCE_LIMIT)
+        for _ in range(2):
+            self.recording.begin_block()
+            self.printer.read(REST - 400000, 2.)
+            self.recording.end_block()
+            self.printer.read(REST - 2 * module.FORCE_LIMIT)
+            self.assertFalse(self.recording.over)
+            self.assertEqual(self.recording.force(), 400000)
+        self.recording.begin_block()
+        self.printer.read(REST - module.FORCE_LIMIT - 1)
+        self.assertTrue(self.recording.over)
 
     def test_a_flows_force_is_read_soon_after_it_starts_and_at_its_end(self):
         self.printer.read(REST)

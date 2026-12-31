@@ -187,6 +187,9 @@ impl Courier {
         }
         let sent = result(&answer, 0);
         self.record(destination.id, &sent);
+        if let Err(error) = &sent {
+            log(&format!("Test message to {} failed: {error}", destination.name));
+        }
         sent
     }
 

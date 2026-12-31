@@ -309,11 +309,16 @@ class Recording:
                 self.rest = sorted(self.start_values)[
                     len(self.start_values) // 2]
             return
-        self.level = (self.level + [
-            (start + ((clock - base) & 0xffffffff) * rate, value)
-            for clock, value in readings])[-15000:]
-        # Three of them, so that a stray reading doesn't stop a test
-        if sum(abs(value - self.rest) > FORCE_LIMIT for value in values) > 2:
+        timed = [(start + ((clock - base) & 0xffffffff) * rate, value)
+                 for clock, value in readings]
+        self.level = (self.level + timed)[-15000:]
+        # Three of them, so that a stray reading doesn't stop a test. Only
+        # while a block runs, since the wipe between two presses the nozzle
+        # sideways, which isn't the filament's force.
+        if self.began is not None and sum(
+                abs(value - self.rest) > FORCE_LIMIT for when, value in timed
+                if self.began < when
+                and (self.ended is None or when < self.ended)) > 2:
             self.over = True
 
     def end_block(self):
@@ -324,7 +329,7 @@ class Recording:
 
     def begin_block(self):
         def begin(print_time):
-            self.began = print_time
+            self.began, self.ended = print_time, None
         self.printer.lookup_object("toolhead").register_lookahead_callback(
             begin)
 
@@ -976,6 +981,7 @@ class PressureCurve:
             self._wipe()
         self.waste += needed
         self.recording.mark(PHASE="steps", V=speed, PER_MM=1, K=0, LEG=leg)
+        self.recording.begin_block()
         self._script(*self._creep(moves))
         self.recording.end_block()
         self._script("M400")
