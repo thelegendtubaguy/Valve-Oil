@@ -10,7 +10,7 @@ use vo_common::lock;
 use vo_common::{clock, files, jobs};
 
 use super::list::{self, Entry, List, Rules, Settled};
-use super::{group, news, verdict, Answer, Ask, Change, Group, Log, Owner, Refused, Verdict};
+use super::{group, news, Answer, Ask, Change, Group, Log, Owner, Refused, Verdict};
 
 const LIMIT: u64 = 4 * 1024 * 1024;
 /// Between looks at whether what changes wait for is over, in seconds.
@@ -75,24 +75,6 @@ impl<H: Home> Shelf<H> {
             log: Log::default(),
             retrying: AtomicBool::new(false),
         }))
-    }
-
-    /// Take a page of changes as printers send it. One that can't be right is left out.
-    pub fn take_sent(&self, from: &str, changes: &Value) -> Answer {
-        let changes: Vec<Change> = changes
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Change::parse)
-            .collect();
-        self.take(from, &changes)
-    }
-
-    /// Take the operator's `{"answers": [...]}`.
-    pub fn answer_sent(&self, body: &Value) -> Answer {
-        let answers = body["answers"].as_array();
-        let answers: Option<Vec<_>> = answers.and_then(|answers| answers.iter().map(verdict).collect());
-        self.answer(&answers.ok_or_else(|| Refused(400, "The call can't be read.".into()))?)
     }
 
     /// Look at the list, and put the others' changes in it when that can be done now.
@@ -268,15 +250,13 @@ impl<H: Home> Owner for Shelf<H> {
         Ok(round.list.page(&self.0.log, &round.group.me, ask))
     }
 
-    fn take(&self, _from: &str, changes: &[Change]) -> Answer {
+    fn take(&self, changes: &[Change]) -> Answer {
         // What was changed here before these arrived isn't a change to them.
         let mut round = Round::begin(&self.0)?;
         round.notice()?;
         let taken = round.change(|list, inner, group, _| list.take(&inner.log, &group.me, changes))?;
         drop(round);
-        let round = self.round()?;
-        let (log, last) = round.list.place();
-        Ok(json!({"taken": taken, "waiting": round.waiting(), "log": log, "last": last}))
+        Ok(json!({"taken": taken, "waiting": self.round()?.waiting()}))
     }
 
     fn questions(&self) -> Answer {

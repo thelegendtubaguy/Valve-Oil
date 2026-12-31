@@ -462,7 +462,7 @@ fn is_uuid(text: &str) -> bool {
 }
 
 /// Why a call was refused: the status and the message.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Refused(pub u16, pub String);
 
 pub type Answer = Result<Value, Refused>;
@@ -499,8 +499,8 @@ pub fn outdated() -> Refused {
 pub trait Owner {
     /// The changes another printer doesn't have yet, from [`Log::page`].
     fn changes(&self, ask: &Ask) -> Answer;
-    /// Take changes from a printer: `{"taken", "waiting", "log", "last"}`, the last two as [`Log::page`] has them.
-    fn take(&self, from: &str, changes: &[Change]) -> Answer;
+    /// Take changes from a printer, as `{"taken", "waiting"}`. Taking one again changes nothing.
+    fn take(&self, changes: &[Change]) -> Answer;
     /// The items that look the same: `{"questions": [...]}`.
     fn questions(&self) -> Answer {
         Ok(json!({"questions": []}))
@@ -532,9 +532,31 @@ pub fn serve<'a>(mut request: Request, address: &str, owner: impl FnOnce(&str) -
     });
 }
 
+fn bad() -> Refused {
+    Refused(400, "The call can't be read.".into())
+}
+
+/// Have an owner take changes as a printer sends them.
+pub fn take(owner: &(impl Owner + ?Sized), changes: &Value) -> Answer {
+    // One that can't be right is left out, as the ones after it would never arrive otherwise.
+    let changes: Vec<Change> = changes
+        .as_array()
+        .ok_or_else(bad)?
+        .iter()
+        .filter_map(Change::parse)
+        .collect();
+    owner.take(&changes)
+}
+
+/// Have an owner take the operator's `{"answers": [...]}`.
+pub fn answer(owner: &(impl Owner + ?Sized), body: &Value) -> Answer {
+    let answers = body["answers"].as_array().ok_or_else(bad)?;
+    let answers: Option<Vec<_>> = answers.iter().map(verdict).collect();
+    owner.answer(&answers.ok_or_else(bad)?)
+}
+
 fn call<'a>(request: &mut Request, owner: impl FnOnce(&str) -> Option<&'a dyn Owner>) -> Answer {
     let missing = || Refused(404, "Not found.".into());
-    let bad = || Refused(400, "The call can't be read.".into());
     let path = request.path().strip_prefix(PREFIX).unwrap_or("").to_string();
     let (kind, name) = path.split_once('/').ok_or_else(missing)?;
     let owner = owner(kind).ok_or_else(missing)?;
@@ -544,16 +566,10 @@ fn call<'a>(request: &mut Request, owner: impl FnOnce(&str) -> Option<&'a dyn Ow
         ("POST", "changes" | "questions") => {
             let body = request.body(MAX_BODY).unwrap_or_default();
             let body: Value = serde_json::from_slice(&body).map_err(|_| bad())?;
-            if name == "questions" {
-                let answers = body["answers"].as_array().ok_or_else(bad)?;
-                let answers: Option<Vec<_>> = answers.iter().map(verdict).collect();
-                return owner.answer(&answers.ok_or_else(bad)?);
+            match name {
+                "changes" => take(owner, &body["changes"]),
+                _ => answer(owner, &body),
             }
-            let from = body["from"].as_str().filter(|from| is_uuid(from)).ok_or_else(bad)?;
-            let changes = body["changes"].as_array().ok_or_else(bad)?;
-            // One that can't be right is left out, as the ones after it would never arrive otherwise.
-            let changes: Vec<Change> = changes.iter().filter_map(Change::parse).collect();
-            owner.take(from, &changes)
         }
         _ => Err(missing()),
     }

@@ -21,7 +21,7 @@ use vo_common::random::uuid_bytes;
 use super::shared::{self, Filaments};
 use super::store::{filament_row, Failed, Filament, Work, DROP_ELSEWHERE, DROP_UNUSED_FILAMENT};
 use crate::share::sqlite::{self, stored, Rows};
-use crate::share::{Ask, Change, Group, Item, Log, State, Table};
+use crate::share::{Ask, Change, Group, Item, Log, Table};
 
 pub const KIND: &str = "slots";
 pub const SCHEMA: &str = include_str!("there.sql");
@@ -128,10 +128,6 @@ pub fn take(work: &Work, log: &Log, group: &Group, change: &Change, filaments: &
 pub fn page(work: &Work, log: &Log, me: &str, ask: &Ask) -> Result<Value, Failed> {
     let mut value = |item: &Item| Ok(item.value.clone().unwrap_or_default());
     Ok(log.page(&Rows(work), me, ask, &mut value)?)
-}
-
-pub fn state(work: &Work) -> Result<State, Failed> {
-    Ok(Rows(work).state()?)
 }
 
 /// Put a printer's slots where the page finds them, in place of what it had.

@@ -40,7 +40,7 @@ use library::Refusal;
 use spools::Spools;
 
 use crate::share::sqlite::Rows;
-use crate::share::{self, Ask, Change, Group, Log, Owner, Table, Verdict};
+use crate::share::{self, Ask, Change, Group, Log, Owner, Verdict};
 
 const LISTEN: &str = "127.0.0.1:7135";
 const DATABASE: &str = "/home/qidi/printer_data/valve_oil/filaments.db";
@@ -411,7 +411,7 @@ impl Owner for Service {
         self.log.page(&Rows(&view), &me, ask, value).map_err(shared::unsaved)
     }
 
-    fn take(&self, _from: &str, changes: &[Change]) -> share::Answer {
+    fn take(&self, changes: &[Change]) -> share::Answer {
         self.waiting.store(true, Ordering::Relaxed);
         let me = Group::read(&self.paths.group).me;
         let taken = self.change(false, |transaction| {
@@ -419,10 +419,8 @@ impl Owner for Service {
         });
         let (taken, _) = taken.map_err(shared::refused)?;
         let connection = library::open(&self.paths.database).map_err(shared::refused)?;
-        let rows = Rows(&connection);
-        let state = rows.state().map_err(shared::unsaved)?;
-        let waiting = rows.waiting().map_err(shared::unsaved)?.len();
-        Ok(json!({"taken": taken, "waiting": waiting, "log": state.log, "last": state.last}))
+        let waiting = Rows(&connection).waiting().map_err(shared::unsaved)?.len();
+        Ok(json!({"taken": taken, "waiting": waiting}))
     }
 
     fn questions(&self) -> share::Answer {

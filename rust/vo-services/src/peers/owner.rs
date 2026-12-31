@@ -12,47 +12,41 @@ use vo_common::net;
 
 use super::web::{Error, Web};
 use super::Kind;
+use crate::share::{self, Answer, Ask, Refused};
 
 /// The most changes asked for at once.
 pub const PAGE: usize = 200;
 const WAIT: Duration = Duration::from_secs(20);
 
-/// Why an owner didn't do what it was asked: 409 for a kind that isn't kept here, such as spools on a Spoolman server,
-/// 503 for an owner that's away, and 500 with why for one that can't read or save.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Refused {
-    pub status: u16,
-    pub message: String,
-}
-
-impl Refused {
-    pub fn new(status: u16, message: impl Into<String>) -> Refused {
-        Refused {
-            status,
-            message: message.into(),
-        }
-    }
-}
-
-pub type Answer = Result<Value, Refused>;
-
-/// What keeps one kind of shared item. The answers are those of the owners' loopback calls.
+/// What keeps one kind of shared item, asked as over loopback. It refuses with 409 a kind that isn't kept here, such as
+/// spools on a Spoolman server, with 503 when it's away, and with 500 and why when it can't read or save.
 pub trait Owner: Send + Sync {
-    /// `{"log", "changes", "last", "more"}`: at most `limit` changes after number `after` of `log`, from the start for
-    /// an unknown log or a number past its end. With a `limit` of 0, no changes and the log's last number.
-    fn changes(&self, log: Option<&str>, after: u64, limit: usize) -> Answer;
-
+    /// [`share::Log::page`]'s.
+    fn changes(&self, ask: &Ask) -> Answer;
     /// Take changes another printer gave, as `{"taken", "waiting"}`. Taking one again changes nothing.
-    fn take(&self, from: &str, changes: Value) -> Answer;
-
+    fn take(&self, changes: Value) -> Answer;
     /// `{"questions": [...]}`: the items that look the same as another printer's.
-    fn questions(&self) -> Answer {
-        Ok(json!({"questions": []}))
+    fn questions(&self) -> Answer;
+    /// Take the operator's answers, `{"answers": [...]}`.
+    fn answer(&self, body: &Value) -> Answer;
+}
+
+/// An owner in this program.
+impl<O: share::Owner + Send + Sync> Owner for O {
+    fn changes(&self, ask: &Ask) -> Answer {
+        share::Owner::changes(self, ask)
     }
 
-    /// Take the operator's answers, `{"answers": [...]}`.
-    fn answer(&self, _body: &Value) -> Answer {
-        Err(Refused::new(404, "Nothing is asked about these."))
+    fn take(&self, changes: Value) -> Answer {
+        share::take(self, &changes)
+    }
+
+    fn questions(&self) -> Answer {
+        share::Owner::questions(self)
+    }
+
+    fn answer(&self, body: &Value) -> Answer {
+        share::answer(self, body)
     }
 }
 
@@ -85,26 +79,26 @@ impl Loopback {
 
 fn refused(error: Error) -> Refused {
     match error {
-        Error::Away(why) => Refused::new(503, format!("The service that keeps them isn't available: {why}")),
+        Error::Away(why) => Refused(503, format!("The service that keeps them isn't available: {why}")),
         Error::Status(status, body) => {
             let said = serde_json::from_slice::<Value>(&body).ok();
             let message = said
                 .as_ref()
                 .and_then(|said| said["message"].as_str())
                 .map_or_else(|| format!("HTTP {status}"), str::to_string);
-            Refused::new(status, message)
+            Refused(status, message)
         }
     }
 }
 
 impl Owner for Loopback {
-    fn changes(&self, log: Option<&str>, after: u64, limit: usize) -> Answer {
-        let log = log.map(|log| format!("log={log}&")).unwrap_or_default();
-        self.get(&format!("changes?{log}after={after}&limit={limit}"))
+    fn changes(&self, ask: &Ask) -> Answer {
+        let limit = ask.limit.unwrap_or(PAGE);
+        self.get(&format!("changes?log={}&after={}&limit={limit}", ask.log, ask.after))
     }
 
-    fn take(&self, from: &str, changes: Value) -> Answer {
-        self.post("changes", &json!({"from": from, "changes": changes}))
+    fn take(&self, changes: Value) -> Answer {
+        self.post("changes", &json!({ "changes": changes }))
     }
 
     fn questions(&self) -> Answer {

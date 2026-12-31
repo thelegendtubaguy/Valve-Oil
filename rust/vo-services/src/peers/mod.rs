@@ -80,6 +80,7 @@ use vo_common::random::random;
 use vo_common::{files, jobs, lock, net};
 use vo_http::{ActionCheck, Reply, Request, Server};
 
+use crate::share::Refused;
 use carry::{Carrier, Mark};
 use events::Hub;
 use find::{Finder, Greeting};
@@ -87,7 +88,7 @@ use gossip::Gossip;
 use group::{Book, Entry};
 use link::Peer;
 use meet::Meetings;
-use owner::{Loopback, Owner, Refused};
+use owner::{Loopback, Owner};
 use pairing::Pairings;
 use seal::{Head, Id, HEAD};
 use stats::Stats;
@@ -282,7 +283,7 @@ impl Refusal {
 
 impl From<Refused> for Refusal {
     fn from(refused: Refused) -> Refusal {
-        Refusal::new(refused.status, refused.message)
+        Refusal::new(refused.0, refused.1)
     }
 }
 
@@ -388,7 +389,7 @@ impl Service {
             loopback(Kind::Spools, FILAMENTS_SERVICE),
             loopback(Kind::Slots, FILAMENTS_SERVICE),
             loopback(Kind::Notifications, NOTIFY_SERVICE),
-            (Kind::Presets, Box::new(presets::Presets::new())),
+            (Kind::Presets, Box::new(presets::owner())),
             (Kind::Stats, Box::new(Arc::clone(&stats))),
         ]);
         let book = Book::open(host(PRINTERS), host(GROUP));
@@ -541,7 +542,7 @@ impl Service {
         for kind in kinds.iter().copied().filter(|kind| kind.has_questions()) {
             let answer = match (self.shares(kind), self.carrier.owner(kind)) {
                 (true, Some(owner)) => owner.questions(),
-                _ => Err(Refused::new(409, "")),
+                _ => Err(Refused(409, String::new())),
             };
             let mut inner = lock(&self.inner);
             match answer {
@@ -559,7 +560,7 @@ impl Service {
                     inner.questions.insert(kind, count);
                     inner.not_shared.insert(kind, left_out.collect());
                 }
-                Err(refused) if refused.status == 409 => {
+                Err(Refused(409, _)) => {
                     inner.questions.remove(&kind);
                     inner.not_shared.remove(&kind);
                 }

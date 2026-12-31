@@ -281,7 +281,7 @@ impl<H, F: Fn() -> Library<H>> Owner for Sharing<'_, F> {
         self.call(|store, filaments| store.changes(ask, filaments))
     }
 
-    fn take(&self, _: &str, changes: &[Change]) -> share::Answer {
+    fn take(&self, changes: &[Change]) -> share::Answer {
         self.call(|store, filaments| store.take(changes, filaments))
     }
 }
@@ -299,7 +299,7 @@ impl<H, F: Fn() -> Library<H>, S: Fn() -> Option<BTreeMap<i64, i64>>> Owner for 
             .call(|store, filaments| store.slots_changes(ask, slots.as_ref(), clock::unix() as i64, filaments))
     }
 
-    fn take(&self, _: &str, changes: &[Change]) -> share::Answer {
+    fn take(&self, changes: &[Change]) -> share::Answer {
         self.spools
             .call(|store, filaments| store.slots_take(changes, filaments))
     }
@@ -570,7 +570,7 @@ mod tests {
             },
         };
         assert_eq!(sharing.changes(&Ask::default()).unwrap_err().0, 409);
-        assert_eq!(sharing.take("", &[]).unwrap_err().0, 409);
+        assert_eq!(sharing.take(&[]).unwrap_err().0, 409);
         assert!(!database.exists());
     }
 

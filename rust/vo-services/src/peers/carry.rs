@@ -22,9 +22,10 @@ use serde_json::{json, Map, Value};
 use vo_common::lock;
 use vo_common::{clock, files, jobs, pyjson};
 
-use super::owner::{Answer, Owner, Refused, PAGE};
+use super::owner::{Owner, PAGE};
 use super::seal::Id;
 use super::{log, Kind};
+use crate::share::{Answer, Ask, Refused};
 
 /// The least time between two writes of what was read, in seconds.
 const SAVE_GAP: f64 = 300.0;
@@ -104,8 +105,17 @@ pub fn page(answer: &Value) -> Option<Page> {
     })
 }
 
+/// What to ask for at most `limit` changes after `mark`.
+fn after(mark: Option<&Mark>, limit: usize) -> Ask {
+    Ask {
+        log: mark.map_or_else(String::new, |mark| mark.log.clone()),
+        after: mark.map_or(0, |mark| i64::try_from(mark.last).unwrap_or(i64::MAX)),
+        limit: Some(limit),
+    }
+}
+
 fn odd() -> Refused {
-    Refused::new(500, "The answer about shared changes wasn't one.")
+    Refused(500, "The answer about shared changes wasn't one.".into())
 }
 
 impl Carrier {
@@ -150,11 +160,8 @@ impl Carrier {
     fn ask_head(&self, kind: Kind) -> Asked {
         let known = self.marks().own.get(&kind).cloned();
         let owner = self.owner(kind).ok_or_else(odd)?;
-        let (log_known, last) = known
-            .as_ref()
-            .map_or((None, 0), |mark| (Some(mark.log.as_str()), mark.last));
-        let page = page(&owner.changes(log_known, last, 0)?).ok_or_else(odd)?;
-        let earlier = known.is_some() && page.from.is_some_and(|from| from != last);
+        let page = page(&owner.changes(&after(known.as_ref(), 0))?).ok_or_else(odd)?;
+        let earlier = known.is_some_and(|known| page.from.is_some_and(|from| from != known.last));
         let mut marks = self.marks();
         if earlier {
             log(&format!(
@@ -177,8 +184,7 @@ impl Carrier {
     /// A page of this printer's changes for another one, after the last it has.
     pub fn give(&self, kind: Kind, after: Option<Mark>) -> Answer {
         let owner = self.owner(kind).ok_or_else(odd)?;
-        let (log, last) = after.map_or((None, 0), |mark| (Some(mark.log), mark.last));
-        owner.changes(log.as_deref(), last, PAGE)
+        owner.changes(&self::after(after.as_ref(), PAGE))
     }
 
     /// Where to go on reading a printer's log.
@@ -204,10 +210,9 @@ impl Carrier {
             }
         }
         let mut new = false;
-        let from = pages.first().map_or_else(String::new, |read| read.printer.to_string());
         for changes in calls {
             let owner = self.owner(kind).ok_or_else(odd)?;
-            let taken = owner.take(&from, Value::Array(changes))?;
+            let taken = owner.take(Value::Array(changes))?;
             new |= ["taken", "waiting"]
                 .iter()
                 .any(|count| taken[count].as_u64().unwrap_or(0) > 0);
@@ -397,18 +402,18 @@ pub mod tests {
     }
 
     impl Owner for Arc<Numbers> {
-        fn changes(&self, log: Option<&str>, after: u64, limit: usize) -> Answer {
+        fn changes(&self, ask: &Ask) -> Answer {
             let kept = self.kept.lock().unwrap();
-            let (end, after) = (kept.items.len(), after as usize);
+            let (end, after) = (kept.items.len(), ask.after as usize);
             let from = kept
                 .runs
                 .iter()
-                .position(|(name, _)| Some(name.as_str()) == log)
+                .position(|(name, _)| *name == ask.log)
                 .map(|at| kept.runs.get(at + 1).map_or(end, |(_, began)| *began))
                 .filter(|end| after <= *end)
                 .map_or(0, |_| after);
             let name = kept.runs.last().map_or("", |(name, _)| name.as_str());
-            if limit == 0 {
+            if ask.limit == Some(0) {
                 self.looks.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 return Ok(json!({"log": name, "changes": [], "last": end, "more": from < end, "from": from}));
             }
@@ -417,7 +422,7 @@ pub mod tests {
             Ok(json!({"log": name, "changes": kept.items[from..stop], "last": stop, "more": stop < end, "from": from}))
         }
 
-        fn take(&self, _from: &str, changes: Value) -> Answer {
+        fn take(&self, changes: Value) -> Answer {
             let mut taken = 0;
             self.given.lock().unwrap().push(changes.as_array().unwrap().len());
             for item in changes.as_array().unwrap().iter().filter_map(Value::as_u64) {
@@ -427,6 +432,14 @@ pub mod tests {
                 }
             }
             Ok(json!({"taken": taken, "waiting": 0}))
+        }
+
+        fn questions(&self) -> Answer {
+            Ok(json!({"questions": []}))
+        }
+
+        fn answer(&self, _body: &Value) -> Answer {
+            Err(odd())
         }
     }
 

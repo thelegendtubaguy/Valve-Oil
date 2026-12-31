@@ -14,9 +14,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use serde_json::{json, Value};
 use vo_common::{files, jobs, lock};
 
-use super::owner::{Answer, Owner};
 use crate::share::memory::Rows;
-use crate::share::{self, Change, Item, Log};
+use crate::share::{self, Answer, Ask, Change, Item, Log, Owner};
 
 const MAX_FILE: u64 = 4 * 1024 * 1024;
 const DAY: i64 = 24 * 3600;
@@ -157,24 +156,19 @@ impl Stats {
 }
 
 impl Owner for Arc<Stats> {
-    fn changes(&self, log: Option<&str>, after: u64, limit: usize) -> Answer {
-        let ask = share::Ask {
-            log: log.unwrap_or("").to_string(),
-            after: i64::try_from(after).unwrap_or(i64::MAX),
-            limit: Some(limit),
-        };
+    fn changes(&self, ask: &Ask) -> Answer {
         let value = &mut |item: &Item| Ok(item.value.clone().unwrap_or_default());
-        let Ok(page) = self.log.page(&*self.rows(), &self.me(), &ask, value);
+        let Ok(page) = self.log.page(&*self.rows(), &self.me(), ask, value);
         Ok(page)
     }
 
-    fn take(&self, _from: &str, changes: Value) -> Answer {
+    fn take(&self, changes: &[Change]) -> Answer {
         let me = self.me();
         let mut rows = self.rows();
         let mine = value_of(&rows, &me).cloned();
         let mut taken = 0;
-        for change in changes.as_array().into_iter().flatten().filter_map(Change::parse) {
-            let Ok(new) = self.log.take(&mut *rows, &me, &change, &mut |_, _| Ok(false));
+        for change in changes {
+            let Ok(new) = self.log.take(&mut *rows, &me, change, &mut |_, _| Ok(false));
             taken += u64::from(new);
         }
         // This printer's own from before its file was lost. What was made since goes after it.
@@ -325,8 +319,8 @@ mod tests {
         let value = |hours: i64| json!({"since": 9, "days": format!("9,{0},0,0,1,0,{0}", hours * HOUR)});
         assert!(stats.keep(value(5)) && !stats.keep(value(5)));
         let before = json!([{"id": me, "order": 1_i64 << 40, "by": me, "deleted": false, "value": value(4)}]);
-        assert_eq!(stats.take("", before).unwrap()["taken"], 1);
-        let page = stats.changes(None, 0, 10).unwrap();
+        assert_eq!(share::take(&stats, &before).unwrap()["taken"], 1);
+        let page = stats.changes(&Ask::default()).unwrap();
         assert_eq!(page["changes"][0]["value"], value(5));
         assert!(page["changes"][0]["order"].as_i64().unwrap() > 1 << 40);
         // The file has all of it.

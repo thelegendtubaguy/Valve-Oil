@@ -546,13 +546,11 @@ impl Store {
                     Err(failed) => return Err(failed),
                 }
             }
-            let state = there::state(work)?;
-            Ok(json!({"taken": taken, "waiting": 0, "log": state.log, "last": state.last}))
+            Ok(json!({"taken": taken, "waiting": 0}))
         })
     }
 
-    /// Take changes from another printer, returning how many had anything new, and where the log is then. One that
-    /// can't be read is left out.
+    /// Take changes from another printer, returning how many had anything new. One that can't be read is left out.
     pub fn take(&self, changes: &[Change], filaments: &dyn Filaments) -> Result<Value, Failed> {
         self.sharing(filaments, |work, _, events| {
             let mut taken = 0;
@@ -565,8 +563,7 @@ impl Store {
             }
             // The others ask this printer in their own time.
             work.sent.set(false);
-            let state = share::Table::state(&Rows(work))?;
-            Ok(json!({"taken": taken, "waiting": 0, "log": state.log, "last": state.last}))
+            Ok(json!({"taken": taken, "waiting": 0}))
         })
     }
 

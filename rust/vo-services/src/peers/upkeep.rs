@@ -610,7 +610,7 @@ impl Service {
             match head {
                 Some(Ok(mark)) => heads.insert(*kind, mark),
                 // What was known of one that's away stays until it's back.
-                Some(Err(why)) if why.status != 409 => None,
+                Some(Err(why)) if why.0 != 409 => None,
                 _ => heads.remove(kind),
             };
         }
@@ -841,8 +841,8 @@ impl Service {
                 Ok(false) => {}
                 Err(why) => {
                     // 409 is a kind that isn't kept here now, and 503 a service that's away. All are tried again.
-                    if why.status == 500 {
-                        log(&format!("Couldn't take shared {}: {}", kind.name(), why.message));
+                    if why.0 == 500 {
+                        log(&format!("Couldn't take shared {}: {}", kind.name(), why.1));
                     }
                     return (new, false);
                 }

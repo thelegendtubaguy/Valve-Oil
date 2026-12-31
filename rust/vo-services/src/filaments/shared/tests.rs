@@ -264,12 +264,16 @@ impl Printer {
             let sent: Value = serde_json::from_str(&answer.to_string()).unwrap();
             let changes = sent["changes"].as_array().unwrap().iter();
             let changes: Vec<Change> = changes.map(|change| Change::parse(change).unwrap()).collect();
-            let taken = self.service.take(&other.me, &changes).unwrap();
+            self.service.take(&changes).unwrap();
             if cut && page == pages {
                 return;
             }
             self.cursors.insert(other.me.clone(), place(&answer));
-            self.own = place(&taken);
+            let end = Ask {
+                limit: Some(0),
+                ..Ask::default()
+            };
+            self.own = place(&self.service.changes(&end).unwrap());
             if answer["more"] == false {
                 return;
             }
@@ -831,7 +835,7 @@ fn two_filaments_a_printer_has_under_other_names_are_joined_there_too() {
         deleted: false,
         value: json!({"joined": uuids[stays]}),
     };
-    all[2].service.take(&all[0].me, &[join]).unwrap();
+    all[2].service.take(&[join]).unwrap();
     assert_eq!(all[2].library().len(), 1);
     assert_eq!(all[2].item(&ids[gives_way]), uuids[stays]);
     for spool in spools {

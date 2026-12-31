@@ -348,7 +348,8 @@ impl List {
         done(log.page(&self.rows, me, ask, value))
     }
 
-    /// Where this printer's log is, as `POST changes` answers it.
+    /// Where this printer's log is.
+    #[cfg(test)]
     pub fn place(&self) -> (String, i64) {
         let state = done(self.rows.state());
         (state.log, state.last)

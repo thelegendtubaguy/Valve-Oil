@@ -376,13 +376,13 @@ class Spools(LibraryCase, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(value["tags"], {UID: 1})
         # The other printer printed a kilogram from it, and this one goes on.
         value["parts"][change["id"]]["used"][OTHER] = [1000000, 5]
-        status, taken = await share("POST", "changes", {"from": OTHER, "changes": [change]})
+        status, taken = await share("POST", "changes", {"changes": [change]})
         self.assertEqual((status, taken["taken"], taken["waiting"]), (200, 1, 0))
         moonraker.extrude(1)
         await moonraker.sync()
         self.assertAlmostEqual(await moonraker.used(spool), 1000 + 2 * METRE[PLA], delta=0.01)
         deletion = change | {"order": change["order"] + 9, "by": OTHER, "deleted": True}
-        self.assertEqual((await share("POST", "changes", {"from": OTHER, "changes": [deletion]}))[1]["taken"], 1)
+        self.assertEqual((await share("POST", "changes", {"changes": [deletion]}))[1]["taken"], 1)
         await moonraker.until(lambda: klipper.spool(2) != spool, "Klipper let go of the deleted spool")
 
     async def test_an_untagged_spool_taken_out_stays_only_with_a_weight(self):

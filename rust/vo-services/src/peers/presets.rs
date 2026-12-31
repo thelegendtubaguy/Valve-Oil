@@ -20,11 +20,9 @@ use vo_moonraker::klipper_start;
 use vo_screen::data::control::{preset_heater_object, Preset, PresetValue};
 use vo_screen::data::heaters::{advertised_max, target_range};
 
-use super::owner::{Answer, Owner, Refused};
 use crate::share;
 use crate::share::list::{Entry, List, Settled};
 use crate::share::shelf::{Home, Shelf};
-use crate::share::Owner as _;
 
 /// What paired printers share of the presets, those this printer can't use included.
 const SHARED: &str = "/home/qidi/printer_data/valve_oil/presets-shared.json";
@@ -39,43 +37,13 @@ const EARLIER: usize = 8;
 const WAIT: Duration = Duration::from_secs(5);
 
 /// The presets' owner, as vo-peers asks it.
-pub struct Presets(Shelf<Database>);
-
-impl Presets {
-    pub fn new() -> Presets {
-        let database = Database {
-            moonraker: moonraker(),
-            read: Mutex::default(),
-            printer: Mutex::default(),
-        };
-        Presets(Shelf::new(database, host(SHARED)))
-    }
-}
-
-fn answer(answer: share::Answer) -> Answer {
-    answer.map_err(|share::Refused(status, message)| Refused::new(status, message))
-}
-
-impl Owner for Presets {
-    fn changes(&self, log: Option<&str>, after: u64, limit: usize) -> Answer {
-        answer(self.0.changes(&share::Ask {
-            log: log.unwrap_or("").to_string(),
-            after: i64::try_from(after).unwrap_or(i64::MAX),
-            limit: Some(limit),
-        }))
-    }
-
-    fn take(&self, from: &str, changes: Value) -> Answer {
-        answer(self.0.take_sent(from, &changes))
-    }
-
-    fn questions(&self) -> Answer {
-        answer(self.0.questions())
-    }
-
-    fn answer(&self, body: &Value) -> Answer {
-        answer(self.0.answer_sent(body))
-    }
+pub fn owner() -> Shelf<Database> {
+    let database = Database {
+        moonraker: moonraker(),
+        read: Mutex::default(),
+        printer: Mutex::default(),
+    };
+    Shelf::new(database, host(SHARED))
 }
 
 /// The list as last read from Moonraker.
@@ -88,7 +56,7 @@ struct Read {
     mark: Option<String>,
 }
 
-struct Database {
+pub struct Database {
     moonraker: Client,
     read: Mutex<Read>,
     /// What the printer has, with the start of Klipper's that said it.
