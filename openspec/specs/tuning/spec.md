@@ -861,7 +861,11 @@ On a printer whose toolhead firmware sends every load cell reading, Valve Oil UI
 - **THEN** the pressure advance for each flow is saved for that filament, and both UIs draw it
 
 ### Requirement: Measuring a filament is safe and leaves the printer as it was
-A measurement SHALL extrude only at the waste chute, home only X and Y, never move Z, leave the bed and chamber heaters alone, and stop raising the flow at the force limit on the nozzle. One the operator starts SHALL be refused while a print runs or is paused, while filament dries on the bed, and when the printer doesn't know which filament is loaded.
+A measurement SHALL extrude only at the waste chute, home only X and Y, never move Z, leave the bed and chamber heaters alone, and stop raising the flow at the force limit on the nozzle. One the operator starts SHALL be refused while a print runs or is paused, while filament dries on the bed, when the toolhead's filament sensor sees no filament, and when the printer doesn't know which filament is loaded.
+
+#### Scenario: Nothing at the toolhead
+- **WHEN** a Box slot was unloaded, which leaves the external spool's slot recorded as loaded, and nothing was loaded since
+- **THEN** both UIs ask for a filament to be loaded and offer no measurement, and the console commands are refused before anything heats or moves
 
 #### Scenario: Measurement stopped or failed
 - **WHEN** the operator stops a measurement, the extruder slips at low flows, or the load cell stops answering
