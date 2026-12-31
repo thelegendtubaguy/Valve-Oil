@@ -111,7 +111,8 @@ class PairingCase(PeersCase):
         self.accept(other)
         for printer, its in ((one, other), (other, one)):
             state = until(lambda: next((state for state in [printer.state()]
-                                        if state["printers"] and state["printers"][0]["online"]), None), "pairing")
+                                        if state["printers"] and state["printers"][0]["online"]
+                                        and state["printers"][0]["address"]), None), "pairing")
             self.assertEqual((state["pairing"], state["ended"]), (None, None))
             self.assertEqual({key: state["printers"][0][key] for key in ("name", "model", "address", "version")},
                              {"name": its.name, "model": its.model, "address": its.address, "version": "26.12.30.1"})
