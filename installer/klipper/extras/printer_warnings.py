@@ -73,6 +73,7 @@ import json
 import logging
 import os
 import re
+import sys
 
 import configfile
 
@@ -381,7 +382,13 @@ class PrinterWarnings:
         found = []
         extras = self.printer.lookup_object("box_extras", None)
         if extras is not None:
-            boxes = extras.get_status(eventtime).get("boxes")
+            # The status Klipper's subscription pass reads anyway, when it's
+            # the one asking, since QIDI's Box status takes milliseconds.
+            current = getattr(sys.modules.get("webhooks"), "status_pass", None)
+            status = current[1]("box_extras") \
+                if current is not None and current[0] == eventtime \
+                else extras.get_status(eventtime)
+            boxes = status.get("boxes")
             for number, box in enumerate(boxes if isinstance(boxes, list) else [], 1):
                 infos = box.get("filament_info") if isinstance(box, dict) else None
                 for position, info in enumerate(infos if isinstance(infos, list) else []):

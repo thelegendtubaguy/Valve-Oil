@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import time
 import types
 import unittest
@@ -95,6 +96,23 @@ class MacroStatusTest(unittest.TestCase):
         self.assertEqual(self.status({"multi_color_controller": rs485})["loaded_slot"], "slot9")
         self.assertEqual(self.status({})["loaded_slot"], "")
         self.assertEqual(self.status({})["max_accel"], 20000.)
+
+    def test_in_klippers_status_pass_qidis_controller_isnt_read_again(self) -> None:
+        """Its status takes milliseconds of Klipper's main loop. On a printer with no USB Box two answers come from it,
+        and the pass that asks for them every second reads it for the interfaces anyway."""
+        answers = {"box_count": 1, "box": {"loaded_slot": "slot9"}}
+        controller = _Status(answers)
+        objects = {"multi_color_controller": controller}
+        alone = self.status(objects, ("T_MANAGER",))
+        self.assertEqual((alone["box_available"], alone["loaded_slot"], controller.calls), (True, "slot9", 2))
+        webhooks = types.SimpleNamespace(status_pass=(1., {"multi_color_controller": answers, "box485": {}}.__getitem__))
+        with mock.patch.dict(sys.modules, {"webhooks": webhooks}):
+            self.assertEqual(self.status(objects, ("T_MANAGER",)), alone)
+            self.assertEqual(controller.calls, 2)
+            # A macro that asks at another time than the pass's gets the status of its own time.
+            webhooks.status_pass = (2., {}.__getitem__)
+            self.assertEqual(self.status(objects, ("T_MANAGER",)), alone)
+            self.assertEqual(controller.calls, 4)
 
     def test_hub_clear_only_when_a_usb_box_hub_reads_no_filament(self) -> None:
         cases = [
@@ -288,6 +306,20 @@ class PrinterWarningsTest(unittest.TestCase):
         resolved = _Status({"boxes": [{"filament_info": [known]}]})
         self.assertEqual(self.warnings(calibrated, extra={"box_extras": resolved}), [])
         self.assertEqual(self.warnings(calibrated, extra={"box_extras": _Status({"boxes": [{}]})}), [])
+
+    def test_the_box_status_is_the_one_klippers_status_pass_reads(self) -> None:
+        """QIDI's Box status takes milliseconds of Klipper's main loop, and the pass that asks for the warnings reads
+        it anyway."""
+        unknown = {"index": 0, "filament_id": "QFL23", "filament_type": "", "max_temp": 0}
+
+        def boxes_not_asked(eventtime):
+            raise AssertionError("QIDI's Box status was read again")
+        extras = types.SimpleNamespace(get_status=boxes_not_asked)
+        reads = {"box_extras": {"boxes": [{"filament_info": [unknown]}]}}
+        webhooks = types.SimpleNamespace(status_pass=(1., reads.__getitem__))
+        with mock.patch.dict(sys.modules, {"webhooks": webhooks}):
+            warning, = self.warnings({"loaded": True, "unshaped_axes": "", "saved": True}, extra={"box_extras": extras})
+        self.assertIn("slot 1A", warning["title"])
 
     def test_the_external_spool_is_read_from_qidis_external_adapter(self) -> None:
         # The controller's extra is its external spool adapter's status, a small part of the controller's, whose
