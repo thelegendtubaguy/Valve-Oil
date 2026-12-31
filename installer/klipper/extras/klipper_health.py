@@ -1207,6 +1207,13 @@ def board_label(name):
             "THR": "the toolhead board (THR)"}.get(name, name)
 
 
+def _kernel_now():
+    """The time by the clock the kernel stamps its messages with. The network
+    time service steers time.monotonic(), which was 12.5 s ahead of it on a
+    Max 4 up for 5 days."""
+    return time.clock_gettime(time.CLOCK_MONOTONIC_RAW)
+
+
 def kernel_messages(since, after=-1, path=None):
     """The kernel's messages from `since` seconds after it started on, with
     a sequence number above `after`, as (sequence, seconds, message)."""
@@ -1332,7 +1339,7 @@ class LostBoards:
     def _record(self, names, ports, lines):
         try:
             title = "lost %s" % (_and_list(names),)
-            started = time.monotonic()
+            started = _kernel_now()
             last = self._log(title, lines + self._came_back(ports),
                              started - LOST_KERNEL_BEFORE, -1)
             waited = 0.
@@ -1367,7 +1374,7 @@ class LostBoards:
                 "" if messages else " none"))
             if left_out > 0:
                 lines.append("  (%d older ones left out)" % (left_out,))
-            booted = time.time() - time.monotonic()
+            booted = time.time() - _kernel_now()
             lines += ["  %s [%.6f] %s" % (_clock_time(booted + seconds),
                                           seconds, text)
                       for _, seconds, text in messages[-LOST_KERNEL_LINES:]]
