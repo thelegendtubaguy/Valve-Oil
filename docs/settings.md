@@ -216,6 +216,12 @@ password: your-password
 
 Every option is in [Moonraker's MQTT documentation](https://moonraker.readthedocs.io/en/latest/configuration/#mqtt).
 
+## Moonruster
+
+| Command | What it does |
+|---|---|
+| [`~/valve-oil/moonruster.sh on`, `off`, `status`](moonruster.md) | Runs Moonruster in place of QIDI's Moonraker, puts QIDI's back, or says which one runs. |
+
 ## QIDI's AI detection
 
 QIDI's AI detection, which watches the camera for spaghetti and objects left on the bed, is always off with Valve Oil. On the Max 4 it runs on the printer, and every install and update turns off its service, `algo_app`. The service can use about 190 MB of the printer's 486 MB of memory during a print. Nothing on the Plus 5 or Smart 5 runs detection. On the Max 4, a QIDI firmware update starts the service again. After one that Valve Oil runs, Valve Oil's install turns it straight back off.

@@ -455,6 +455,21 @@ class PrinterWarningsTest(unittest.TestCase):
         self.assertEqual(warning["message"], "Valve Oil's Klipper files changed since they were installed. Install "
                                              "Valve Oil again to put it back.")
 
+    def test_qidis_moonraker_in_place_of_moonruster_says_why(self) -> None:
+        calibrated = {"loaded": True, "unshaped_axes": "", "saved": True}
+        module = self.module(calibrated)
+        data = temp_path("printer-warnings-data-")
+        module.data_dir = str(data)
+        note = data / ".vo_moonruster.json"
+        for at, text in enumerate((None, '{"running": "moonruster", "fell_back": null}', "[")):
+            if text:
+                note.write_text(text)
+            self.assertEqual(module.get_status(10. * at)["warnings"], [])
+        note.write_text('{"fell_back": {"at": "2026-12-31T09:12:41Z", "reason": "It stopped by itself."}}')
+        warning, = module.get_status(40.)["warnings"]
+        self.assertEqual(warning["id"], "moonruster_fell_back")
+        self.assertTrue(warning["message"].startswith("It stopped by itself. Run ./moonruster.sh on"))
+
     def test_each_lossy_link_is_named(self) -> None:
         calibrated = {"loaded": True, "unshaped_axes": "", "saved": True}
         seen = []

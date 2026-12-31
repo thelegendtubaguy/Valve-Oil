@@ -96,7 +96,7 @@ CHECKS = (
                  "scripts/smoke_test_installer_bundle.py", "scripts/usb_drive_image.py", "scripts/build_vo_services.py",
                  "scripts/render_touchscreen_images.py", "scripts/fonts/", "scripts/thr_bootloaders.py",
                  "scripts/klipper_debug_read.py", "scripts/build_kernel_modules.py", "scripts/build_klipper_chelper.py",
-                 "scripts/lock_addon.py", "scripts/vo_cache.py"),
+                 "scripts/lock_addon.py", "scripts/vo_cache.py", "scripts/build_moonruster.py"),
           # Building the bundle runs Valve Oil UI's npm ci, tests, typecheck, and build.
           needs=("node", "bundle")),
     Check("openspec", ("openspec", "validate", "--all", "--strict"), paths=("openspec/",), needs=("openspec",)),
@@ -122,6 +122,13 @@ CHECKS = (
     Check("shares", (PY, "scripts/check_shares.py"),
           paths=("rust/crates/vo-share/", "rust/vo-services/src/shares/", "scripts/check_shares.py"),
           ignore=("*.md",), lane="rust", real_time=True),
+    # Moonruster in place of QIDI's Moonraker, both under systemd, and Moonruster's license notices. It runs where CI builds
+    # the program, as the network share's check does.
+    Check("moonruster", (PY, "scripts/check_moonruster.py"),
+          paths=("installer/system/vo_moonraker_launch.py", "installer/runtime/moonruster.py",
+                 "installer/system/vo_moonraker_*.py", "installer/system/vo_spool_library.py",
+                 "installer/runtime/moonraker_*.py", "scripts/build_moonruster.py", "scripts/check_moonruster.py", "scripts/moonruster_clients.py",
+                 "scripts/rust_licenses.py", "LICENSES/moonruster-crates.txt"), real_time=True),
     Check("firmware", (FIRMWARE_PY, "scripts/check_firmware.py"),
           paths=("firmware/", "scripts/build_*_firmware.py", "scripts/check_*_firmware.py",
                  "scripts/flash_*_firmware.py", "scripts/check_thr_flashing.py", "scripts/thr_bootloaders.py",

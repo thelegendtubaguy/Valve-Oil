@@ -13,7 +13,7 @@ from functools import partial
 from dataclasses import replace
 from pathlib import Path
 
-from . import addons_cli, boot_path, earlier_names, firmware_update, install_flow, install_screen, messages, progress, release_notes, safety, startup_rfid_skip, thr_firmware, touchscreen, update_due, update_folder, update_window, valve_oil_status, vo_screen_service
+from . import addons_cli, boot_path, earlier_names, firmware_update, install_flow, install_screen, messages, moonruster, progress, release_notes, safety, startup_rfid_skip, thr_firmware, touchscreen, update_due, update_folder, update_window, valve_oil_status, vo_screen_service
 from .auto_update import (
     KIND_ENV,
     LOCK_HELD_ENV,
@@ -259,7 +259,7 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
 
         # A check on a printer that isn't enrolled, or one asked for with --check-only, uses no sudo at all.
         checking_only = args.mode == "auto-update-check" and (args.check_only or not auto_update_enrolled(paths))
-        if not args.dry_run and not (args.mode in FIRMWARE_MODES and args.box_action == "status") and not checking_only:
+        if not args.dry_run and args.box_action != "status" and not checking_only:
             repair_installer_ownership(paths, reporter=reporter, environ=env, input_stream=input_stream)
 
         if args.mode == "box-firmware":
@@ -294,6 +294,9 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
         if args.mode == "thr-firmware" and args.box_action == "status":
             return thr_firmware.run_thr_firmware(paths=paths, reporter=reporter, action="status", environ=env)
 
+        if args.mode == "moonruster" and args.box_action == "status":
+            return moonruster.run_moonruster(paths=paths, reporter=reporter, action="status", environ=env)
+
         if (not args.dry_run and not checking_only and not in_firmware_update
                 and safety.firmware_update_allows_rescue(paths.printer_data_root)
                 and (paths.printer_data_root / safety.THR_RECOVERY_MARKER).exists()):
@@ -310,6 +313,14 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
             with acquire(paths.lock_path):
                 rc = thr_firmware.run_thr_firmware(paths=paths, reporter=reporter, action=args.box_action,
                                                    input_stream=input_stream, environ=env)
+            reporter.debug(event="cli.complete", mode=args.mode, return_code=rc)
+            return rc
+
+        if args.mode == "moonruster":
+            with acquire(paths.lock_path):
+                ensure_no_recovery_sentinel(paths.recovery_sentinel_path)
+                rc = moonruster.run_moonruster(paths=paths, reporter=reporter, action=args.box_action, environ=env,
+                                               input_stream=input_stream)
             reporter.debug(event="cli.complete", mode=args.mode, return_code=rc)
             return rc
 
@@ -1064,11 +1075,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "box-firmware",
             "mainboard-firmware",
             "thr-firmware",
+            "moonruster",
             "usb",
             "screen",
         ],
     )
-    parser.add_argument("box_action", nargs="?", choices=["status", "install", "restore", "rescue"], help="box-firmware, mainboard-firmware, or thr-firmware action: status, install, restore, or rescue (box and mainboard only).")
+    parser.add_argument("box_action", nargs="?", choices=["status", "install", "restore", "rescue", "on", "off"], help="box-firmware, mainboard-firmware, or thr-firmware action: status, install, restore, or rescue (box and mainboard only). moonruster action: on, off, or status.")
     parser.add_argument("--box", type=int, action="append", metavar="N", help="box-firmware: limit install or restore to Box N (repeatable); rescue needs exactly one.")
     parser.add_argument("-v", "--version", dest="show_version", action="store_true", help="Show the installer package version and exit.")
     parser.add_argument("--plain", action="store_true", help="Use plain text output instead of the rich terminal UI.")
@@ -1167,7 +1179,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error("--keep-system-optimizations is only supported with uninstall.")
     if args.flash_thr_fifo and args.mode != "install":
         parser.error("--flash-thr-fifo is only supported with install.")
-    if (args.mode in FIRMWARE_MODES) != (args.box_action is not None):
+    if args.mode == "moonruster":
+        if args.box_action not in ("on", "off", "status"):
+            parser.error("moonruster needs one of on, off, or status.")
+    elif args.box_action in ("on", "off") or (args.mode in FIRMWARE_MODES) != (args.box_action is not None):
         parser.error("box-firmware, mainboard-firmware, and thr-firmware need one of status, install, restore, or rescue; other modes take no action.")
     if args.mode == "thr-firmware" and args.box_action == "rescue":
         parser.error("thr-firmware has no rescue: turn the printer off and on, or run ./thr-firmware.sh restore, and an unfinished THR flash is finished first.")

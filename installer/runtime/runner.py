@@ -11,7 +11,7 @@ from dataclasses import replace
 
 from . import earlier_names, filament_library, filaments_service
 from .addons_cli import maybe_update_installed_addons, start_addons_stopped_for_memory, stop_addons_for_memory
-from . import (boot_logo, boot_path, box_config, camera, errors, klipper_cfg, klipper_tree, messages, patches,
+from . import (boot_logo, boot_path, box_config, camera, errors, klipper_cfg, klipper_tree, messages, moonruster, patches,
                printer_disruption, probe_offset_reset,
                printer_time_zone, progress, safety, shaketune_takeover, touchscreen, vo_screen_service)
 from .auto_update import (
@@ -800,6 +800,8 @@ def _execute_install(
         environ=environ,
         run=run,
     )
+    moonruster.refresh(paths=paths, reporter=reporter, environ=environ, input_stream=input_stream, run=run,
+                       urlopen=urlopen)
     # The update check runs the bundle in the printer user's home; it is this one from now on.
     settle_installed_bundle(paths, environ)
     apply_auto_update_answer(paths=paths, reporter=reporter, answer=auto_updates, environ=environ)
