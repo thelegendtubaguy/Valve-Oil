@@ -682,7 +682,7 @@ pub fn analyze(capture: &mut Capture) -> Result<Output, String> {
         out.warn("No speed range is quiet enough to recommend.");
     } else {
         out.say(&format!(
-            "Lowest vibrations speeds ({} ranges sorted from best to worse):",
+            "Lowest vibrations speeds ({} ranges in order of speed):",
             good_speeds.len()
         ));
     }
