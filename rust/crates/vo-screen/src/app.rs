@@ -2927,10 +2927,10 @@ mod tests {
         if let qbox::Page::Edit(e) = &mut app.view.qbox.page {
             e.same_as_x = 0.0;
         }
-        let picked = box_edit(&app).picked.clone();
+        let picked = box_edit(&app).picked();
         box_drag(&mut app, (300.0, 118.0), (100.0, 130.0));
         assert_eq!(box_edit(&app).same_as_x, 200.0);
-        assert_eq!(box_edit(&app).picked, picked, "a drag picks no slot");
+        assert_eq!(box_edit(&app).picked(), picked, "a drag picks no slot");
         // It stops at the last card, the external spool, with all of it in view.
         assert!(offered(&app, BoxAction::SameAs(crate::data::qbox::EXTERNAL_SLOT)).is_none());
         box_drag(&mut app, (300.0, 118.0), (-3000.0, 118.0));
@@ -2942,23 +2942,23 @@ mod tests {
         // A drag that starts on the rows below scrolls nothing and opens nothing.
         let x = box_edit(&app).same_as_x;
         box_drag(&mut app, (400.0, 250.0), (100.0, 250.0));
-        assert_eq!((box_edit(&app).same_as_x, box_edit(&app).step), (x, None));
-        assert_eq!(box_edit(&app).picked, picked);
+        assert_eq!((box_edit(&app).same_as_x, box_edit(&app).pick.step), (x, None));
+        assert_eq!(box_edit(&app).picked(), picked);
     }
 
     #[test]
     fn box_in_use_drags_sideways_and_the_palette_stays() {
         let mut app = box_app("box-slot-edit-color.json");
-        let color = box_edit(&app).picked.color;
+        let color = box_edit(&app).color;
         box_drag(&mut app, (300.0, 112.0), (100.0, 112.0));
         assert_eq!(box_edit(&app).in_use_x, 200.0);
-        assert_eq!(box_edit(&app).picked.color, color, "a drag picks no color");
+        assert_eq!(box_edit(&app).color, color, "a drag picks no color");
         // A drag over the palette moves nothing.
         let black = offered(&app, BoxAction::Color(crate::gfx::color::Color::hex(0))).unwrap();
         box_drag(&mut app, (400.0, 300.0), (100.0, 200.0));
         assert_eq!(box_edit(&app).in_use_x, 200.0);
         assert_eq!(offered(&app, BoxAction::Color(crate::gfx::color::Color::hex(0))), Some(black));
-        assert_eq!((box_edit(&app).step, box_edit(&app).picked.color), (Some(qbox::Step::Color), color));
+        assert_eq!((box_edit(&app).pick.step, box_edit(&app).color), (Some(qbox::Step::Color), color));
     }
 
     #[test]
@@ -2966,7 +2966,8 @@ mod tests {
         // Every Bambu PLA fits the page.
         let mut app = box_app("box-slot-edit-filament.json");
         app.draw(Instant::now());
-        let wood = offered(&app, BoxAction::Filament("QFZ33".into())).expect("Bambu PLA Wood, the last");
+        let wood = offered(&app, BoxAction::Pick(qbox::edit::PickAct::Filament("QFZ33".into())))
+            .expect("Bambu PLA Wood, the last");
         assert!(wood.bottom() <= 468.0, "{wood:?}");
         // With more than fit, the last one is reached by dragging the list up.
         let db = app.state.filament_db.as_mut().unwrap();
@@ -2983,19 +2984,23 @@ mod tests {
         }
         app.state.offer_filaments();
         app.draw(Instant::now());
-        assert!(offered(&app, BoxAction::Filament("QFZ929".into())).is_none());
-        let picked = box_edit(&app).picked.clone();
+        assert!(offered(&app, BoxAction::Pick(qbox::edit::PickAct::Filament("QFZ929".into()))).is_none());
+        let picked = box_edit(&app).picked();
         box_drag(&mut app, (400.0, 400.0), (400.0, -2000.0));
-        let last = offered(&app, BoxAction::Filament("QFZ929".into())).expect("the last filament, scrolled to");
+        let last = offered(&app, BoxAction::Pick(qbox::edit::PickAct::Filament("QFZ929".into())))
+            .expect("the last filament, scrolled to");
         assert!(last.bottom() <= 472.0 && last.h == 48.0, "{last:?}");
-        assert!(box_edit(&app).list_y > 0.0);
-        assert_eq!(box_edit(&app).picked, picked, "a drag picks no filament");
+        assert!(box_edit(&app).pick.list_y > 0.0);
+        assert_eq!(box_edit(&app).picked(), picked, "a drag picks no filament");
         // The chips scrolled under the label can't be tapped there.
-        assert!(app.hits.iter().all(|(r, a)| !matches!(a, Action::Box(BoxAction::Filament(_))) || r.y >= 86.0));
+        assert!(app
+            .hits
+            .iter()
+            .all(|(r, a)| !matches!(a, Action::Box(BoxAction::Pick(qbox::edit::PickAct::Filament(_)))) || r.y >= 86.0));
         // A sideways drag on the list leaves it where it is.
-        let y = box_edit(&app).list_y;
+        let y = box_edit(&app).pick.list_y;
         box_drag(&mut app, (400.0, 300.0), (100.0, 300.0));
-        assert_eq!(box_edit(&app).list_y, y);
+        assert_eq!(box_edit(&app).pick.list_y, y);
     }
 
     pub(super) fn spool_app(fixture: &str) -> App {

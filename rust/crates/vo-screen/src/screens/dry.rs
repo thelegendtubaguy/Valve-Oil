@@ -5,11 +5,11 @@
 //! slot picker's Material, Brand, and Filament pages. Home shows the running dry, from either client.
 
 use super::frame::content;
-use super::qbox::edit;
+use super::qbox::edit::{self, FilamentPick, Library, PickAct};
 use super::qbox::Step;
 use super::{scroll, Action};
 use crate::data::bed_dry::{self, HOURS, TEMPS};
-use crate::data::filaments::{self, Filament};
+use crate::data::filaments::Filament;
 use crate::data::i18n::Language;
 use crate::data::state::State;
 use crate::gfx::geom::Rect;
@@ -38,16 +38,12 @@ pub enum Phase {
     Ready,
 }
 
-/// The page's choices: the filament picked, the type shown while none is, the temperature and hours, the picker
-/// page open over them, and how far its list is scrolled.
+/// The page's choices: the filament with the picker page open over them, and the temperature and hours.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Dry {
-    pub filament: Option<String>,
-    pub material: String,
+    pub pick: FilamentPick,
     pub temp: f64,
     pub hours: f64,
-    pub step: Option<Step>,
-    pub list_y: f32,
     /// The list's scroll where the finger went down on it.
     pub drag: Option<f32>,
     pub phase: Phase,
@@ -59,10 +55,7 @@ pub enum Act {
     Open,
     Back,
     Step(Step),
-    Family(String),
-    Type(String),
-    Brand(String),
-    Filament(String),
+    Pick(PickAct),
     /// − (false) or + (true) on the temperature.
     Temp(bool),
     /// − (false) or + (true) on the time.
@@ -81,26 +74,19 @@ fn act_of(a: Act) -> Action {
     Action::Dry(a)
 }
 
-/// The whole library, where the default pick is found.
-fn database(s: &State) -> Option<&[Filament]> {
-    s.filament_db.as_deref().filter(|db| !db.is_empty())
-}
-
-/// The library's filaments the extruder reaches, which the picker offers, as the Box slot picker does.
-fn offered(s: &State) -> Option<&[Filament]> {
-    database(s).map(|db| &db[..s.filament_offered.min(db.len())]).filter(|o| !o.is_empty())
+/// The library, while it offers a filament the extruder reaches.
+fn library(s: &State) -> Option<Library<'_>> {
+    let db = s.filament_db.as_deref()?;
+    Some((db, &db[..s.filament_offered.min(db.len())])).filter(|(_, offer)| !offer.is_empty())
 }
 
 impl Dry {
     /// The page as it opens: the filament at the toolhead, else QIDI PLA Basic, with its drying values.
     pub fn open(s: &State) -> Dry {
         let mut d = Dry {
-            filament: None,
-            material: String::new(),
+            pick: FilamentPick::default(),
             temp: bed_dry::DEFAULT_TEMP,
             hours: bed_dry::DEFAULT_HOURS,
-            step: None,
-            list_y: 0.0,
             drag: None,
             phase: Phase::Choose,
         };
@@ -110,80 +96,35 @@ impl Dry {
 
     fn pick_default(&mut self, s: &State) {
         match bed_dry::default_pick(s) {
-            Some(f) => self.pick(Some(f)),
-            None => {
-                self.material = offered(s)
-                    .and_then(|offer| {
-                        let family = filaments::families(offer).into_iter().next()?;
-                        filaments::types(offer, &family).into_iter().next()
-                    })
-                    .unwrap_or_default()
+            Some(f) => {
+                self.pick.pick(f);
+                self.fill(f);
             }
+            None => self.pick.pick_first_type(library(s).map_or(&[], |(_, offer)| offer)),
         }
     }
 
     /// The library was read: the page opened before it picks its default now.
     pub fn library_read(&mut self, s: &State) {
-        if self.filament.is_none() && self.phase == Phase::Choose {
+        if self.pick.filament.is_none() && self.phase == Phase::Choose {
             self.pick_default(s);
         }
     }
 
-    fn current<'a>(&self, db: &'a [Filament]) -> Option<&'a Filament> {
-        db.iter().find(|f| Some(&f.id) == self.filament.as_ref())
-    }
-
-    /// The type shown: the picked filament's, else the one chosen.
-    fn shown_type(&self, db: &[Filament]) -> String {
-        self.current(db).map(|f| f.kind.clone()).unwrap_or_else(|| self.material.clone())
-    }
-
-    /// Picks a filament and fills in its drying values.
-    fn pick(&mut self, f: Option<&Filament>) {
-        let Some(f) = f else { return };
-        self.filament = Some(f.id.clone());
-        self.material = f.kind.clone();
+    /// Fills in a picked filament's drying values.
+    fn fill(&mut self, f: &Filament) {
         let (temp, hours) = bed_dry::values(f);
         self.temp = temp.unwrap_or(self.temp);
         self.hours = hours.unwrap_or(self.hours);
     }
 
     fn apply(&mut self, s: &State, a: Act) {
-        let (db, offer) = (database(s), offered(s));
-        let vendor = db.and_then(|db| self.current(db)).map(|f| f.vendor.clone());
         match a {
-            Act::Step(step) => {
-                self.step = Some(step);
-                self.list_y = 0.0;
-            }
-            Act::Family(family) => {
-                if let Some(offer) = offer {
-                    self.pick(filaments::pick_family(offer, &family, vendor.as_deref()));
-                    // A family with one type is picked whole; with several, its types show to pick from.
-                    if filaments::types(offer, &family).len() <= 1 {
-                        self.step = None;
-                    }
+            Act::Step(step) => self.pick.open(step),
+            Act::Pick(a) => {
+                if let Some(f) = library(s).and_then(|library| self.pick.apply(library, a)) {
+                    self.fill(f);
                 }
-            }
-            Act::Type(kind) => {
-                if let Some(offer) = offer {
-                    self.pick(filaments::pick_type(offer, &kind, vendor.as_deref()));
-                }
-                self.step = None;
-            }
-            Act::Brand(v) => {
-                if let Some((db, offer)) = db.zip(offer) {
-                    let kind = self.shown_type(db);
-                    self.pick(filaments::pick_brand(offer, &kind, &v));
-                }
-                self.step = None;
-            }
-            Act::Filament(id) => {
-                if let Some(db) = db {
-                    let f = db.iter().find(|f| f.id == id);
-                    self.pick(f);
-                }
-                self.step = None;
             }
             Act::Temp(up) => {
                 let (down, up_to) = bed_dry::steps(self.temp, TEMP_STEP, TEMPS);
@@ -203,16 +144,15 @@ impl Dry {
 
     /// A finger went down at (x, y): the Brand and Filament lists scroll from there.
     pub fn press(&mut self, x: f32, y: f32) {
-        let list = matches!(self.step, Some(Step::Brand | Step::Filament)) && self.phase == Phase::Choose;
-        self.drag = (list && edit::list_viewport().contains(x, y)).then_some(self.list_y);
+        let list = matches!(self.pick.step, Some(Step::Brand | Step::Filament)) && self.phase == Phase::Choose;
+        self.drag = (list && edit::list_viewport().contains(x, y)).then_some(self.pick.list_y);
     }
 
     /// A drag from `from` to `to` scrolls the list the press landed in. Returns whether it moved.
     pub fn drag(&mut self, ui: &Ui<Action>, s: &State, from: (f32, f32), to: (f32, f32)) -> bool {
         let Some(base) = self.drag else { return false };
-        let (options, _, h) = list(ui, s, self);
-        let max = edit::list_limit(options.len(), h);
-        scroll::pixels(&mut self.list_y, base, from.1, to.1, max)
+        let max = self.pick.max_scroll(ui, library(s));
+        scroll::pixels(&mut self.pick.list_y, base, from.1, to.1, max)
     }
 }
 
@@ -221,7 +161,7 @@ pub fn act(page: &mut Option<Dry>, s: &State, a: Act) {
     match a {
         Act::Open if bed_dry::offered(&s.printer) => *page = Some(Dry::open(s)),
         Act::Back => match page.as_mut() {
-            Some(d) if d.step.is_some() && d.phase == Phase::Choose => d.step = None,
+            Some(d) if d.pick.step.is_some() && d.phase == Phase::Choose => d.pick.step = None,
             _ => *page = None,
         },
         Act::Done => *page = None,
@@ -248,11 +188,12 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, d: &Dry) {
     match d.phase {
         Phase::Preparing => message(ui, ui.tr("Getting ready…"), false),
         Phase::Ready => message(ui, ui.tr("Put the spools on the bed."), true),
-        Phase::Choose => match d.step {
-            Some(Step::Material) => material_page(ui, s, d),
-            Some(Step::Brand | Step::Filament) => list_page(ui, s, d),
-            _ => summary(ui, s, d),
-        },
+        Phase::Choose if d.pick.step.is_none() => summary(ui, s, d),
+        Phase::Choose => {
+            if let Some(library) = library(s) {
+                edit::pick_page(ui, library, &d.pick, |a| act_of(Act::Pick(a)), true);
+            }
+        }
     }
 }
 
@@ -280,13 +221,14 @@ fn summary(ui: &mut Ui<Action>, s: &State, d: &Dry) {
     let (top, bottom) = c.split_bottom(56.0, GAP);
     let (left, right) = top.split_left((top.w - GAP) / 2.0, GAP);
     let ready = s.printer.ready();
-    if let Some((db, offer)) = database(s).zip(offered(s)) {
+    if let Some(library) = library(s) {
         widgets::section_label(ui, left.x, left.y, ui.tr("Filament"));
-        let rows = filament_rows(ui, db, offer, d);
+        let rows = d.pick.rows(library, ui.locale());
         let card = Rect::new(left.x, left.y + LABEL + LABEL_GAP, left.w, rows.len() as f32 * ROW);
         widgets::card(ui, card);
-        for (i, (step, value)) in rows.into_iter().enumerate() {
-            row(ui, Rect::new(card.x, card.y + i as f32 * ROW, card.w, ROW), i == 0, step, value);
+        for (i, row) in rows.into_iter().enumerate() {
+            let (r, step) = (Rect::new(card.x, card.y + i as f32 * ROW, card.w, ROW), act_of(Act::Step(row.0)));
+            edit::summary_row(ui, r, i == 0, row, step, true);
         }
     }
     let mut y = right.y;
@@ -306,69 +248,11 @@ fn summary(ui: &mut Ui<Action>, s: &State, d: &Dry) {
     let label = Label::new(say!(ui.locale(), "home.dry.start"), 19.0).icon(Icon::Play, 20.0);
     widgets::button(ui, start, ButtonKind::Primary, label, act_of(Act::Start), ready);
     // The filament picked, in full, beside Start.
-    if let Some(f) = database(s).and_then(|db| d.current(db)) {
+    if let Some(f) = library(s).and_then(|(db, _)| d.pick.current(db)) {
         let style = TextStyle::new(17.0, SEMIBOLD);
         let top = bottom.center_y() - lh(17.0) / 2.0;
         widgets::text_fit(ui, bottom.x, top, lh(17.0), &f.name, style, ui.theme.ink_2, start.x - GAP - bottom.x);
     }
-}
-
-/// What a filament row shows.
-enum Value {
-    /// The family, and the type when it isn't the family's plain one.
-    Material(String, Option<String>),
-    Text(String),
-}
-
-/// Material, Brand, and Filament when the brand makes several of the type, as the Box slot picker's summary has them.
-fn filament_rows(ui: &Ui<Action>, db: &[Filament], offer: &[Filament], d: &Dry) -> Vec<(Step, Value)> {
-    let kind = d.shown_type(db);
-    let family = filaments::family_of(&kind).to_string();
-    let sub = (kind != family && !kind.is_empty()).then(|| filaments::type_label(offer, &kind, ui.locale()));
-    let current = d.current(db);
-    let mut rows = vec![
-        (Step::Material, Value::Material(family, sub)),
-        (Step::Brand, Value::Text(current.map(|f| f.vendor.clone()).unwrap_or_default())),
-    ];
-    if let Some(f) = current.filter(|f| filaments::filaments(offer, &kind, Some(&f.vendor)).len() > 1) {
-        rows.push((Step::Filament, Value::Text(filaments::product_label(f).to_string())));
-    }
-    rows
-}
-
-/// A filament row: its name, what's picked, and a chevron, opening the step's page.
-fn row(ui: &mut Ui<Action>, r: Rect, first: bool, step: Step, value: Value) {
-    let t = ui.theme;
-    let (line, ink, ink_3, hover) = (t.line, t.ink, t.ink_3, t.hover_2);
-    let action = act_of(Act::Step(step));
-    if ui.is_pressed(&action) {
-        ui.push(Draw::Box { r: r.inset(3.0), radius: 10.0, fill: hover, ring: None });
-    }
-    if !first {
-        ui.push(Draw::Box { r: Rect::new(r.x, r.y, r.w, 1.0), radius: 0.0, fill: line, ring: None });
-    }
-    let cy = r.center_y() + if first { 0.0 } else { 0.5 };
-    let inner = r.inset_xy(16.0, 0.0);
-    widgets::section_label(ui, inner.x, cy - LABEL / 2.0, ui.tr(step.name()));
-    let chevron = inner.right() - 20.0;
-    ui.push(Draw::Icon { icon: Icon::ChevronRight, x: chevron, y: cy - 10.0, size: 20.0, color: ink_3 });
-    let x = inner.x + 90.0 + 12.0;
-    let room = chevron - 12.0 - x;
-    let style = TextStyle::new(19.0, SEMIBOLD);
-    let top = cy - lh(19.0) / 2.0;
-    match value {
-        Value::Material(family, sub) => {
-            let w = widgets::text_fit(ui, x, top, lh(19.0), &family, style, ink, room);
-            if let Some(sub) = sub {
-                let rest = format!("· {sub}");
-                widgets::text_fit(ui, x + w + 8.0, top, lh(19.0), &rest, style, ink_3, (room - w - 8.0).max(0.0));
-            }
-        }
-        Value::Text(text) => {
-            widgets::text_fit(ui, x, top, lh(19.0), &text, style, ink, room);
-        }
-    }
-    ui.hit(r, action);
 }
 
 /// − value + across `r`.
@@ -400,32 +284,6 @@ fn stepper(ui: &mut Ui<Action>, r: Rect, value: &str, on: (bool, bool), make: fn
     );
 }
 
-fn material_page(ui: &mut Ui<Action>, s: &State, d: &Dry) {
-    let Some((db, offer)) = database(s).zip(offered(s)) else { return };
-    let kind = d.shown_type(db);
-    let family = |v: String| act_of(Act::Family(v));
-    let kind_of = |v: String| act_of(Act::Type(v));
-    edit::material_choices(ui, offer, &kind, family, kind_of, true);
-}
-
-/// The open list's options, label, and chips' height.
-fn list(ui: &Ui<Action>, s: &State, d: &Dry) -> (Vec<(String, String)>, String, f32) {
-    match database(s).zip(offered(s)) {
-        Some((db, offer)) => {
-            edit::list_options(ui, offer, &d.shown_type(db), d.current(db), d.step == Some(Step::Brand))
-        }
-        None => (Vec::new(), String::new(), 48.0),
-    }
-}
-
-fn list_page(ui: &mut Ui<Action>, s: &State, d: &Dry) {
-    let (options, label, h) = list(ui, s, d);
-    let brand = d.step == Some(Step::Brand);
-    let value = database(s).and_then(|db| d.current(db)).map(|f| if brand { f.vendor.clone() } else { f.id.clone() });
-    let make = |v: String| if brand { act_of(Act::Brand(v)) } else { act_of(Act::Filament(v)) };
-    edit::list_choices(ui, &options, &label, h, d.list_y, value.as_deref(), make, true);
-}
-
 /// The page from a fixture's `view.dry`: `{}` as it opens, with `filament`, `temp`, `hours`, `step` (`material`,
 /// `brand`, `filament`), and `phase` (`preparing`, `ready`).
 pub fn from_fixture(v: &serde_json::Value, s: &State) -> Option<Dry> {
@@ -434,11 +292,11 @@ pub fn from_fixture(v: &serde_json::Value, s: &State) -> Option<Dry> {
     }
     let mut d = Dry::open(s);
     if let Some(id) = v["filament"].as_str() {
-        d.apply(s, Act::Filament(id.to_string()));
+        d.apply(s, Act::Pick(PickAct::Filament(id.to_string())));
     }
     d.temp = v["temp"].as_f64().unwrap_or(d.temp);
     d.hours = v["hours"].as_f64().unwrap_or(d.hours);
-    d.step = match v["step"].as_str() {
+    d.pick.step = match v["step"].as_str() {
         Some("material") => Some(Step::Material),
         Some("brand") => Some(Step::Brand),
         Some("filament") => Some(Step::Filament),
@@ -463,7 +321,7 @@ mod tests {
     }
 
     fn picked(d: &Dry) -> (Option<&str>, f64, f64) {
-        (d.filament.as_deref(), d.temp, d.hours)
+        (d.pick.filament.as_deref(), d.temp, d.hours)
     }
 
     #[test]
@@ -479,7 +337,7 @@ mod tests {
         db.retain(|f| f.id != "QFA00");
         let first = db[0].id.clone();
         s.set_filament_db(Some(db));
-        assert_eq!(Dry::open(&s).filament, Some(first), "without it, the library's first");
+        assert_eq!(Dry::open(&s).pick.filament, Some(first), "without it, the library's first");
         s.set_filament_db(None);
         assert_eq!(picked(&Dry::open(&s)), (None, 50.0, 12.0), "no library: 50 °C for 12 h");
     }
@@ -489,10 +347,10 @@ mod tests {
         let s = fixture("dry.json");
         let mut page = None;
         act(&mut page, &s, Act::Open);
-        act(&mut page, &s, Act::Family("TPU".into()));
+        act(&mut page, &s, Act::Pick(PickAct::Family("TPU".into())));
         let d = page.as_ref().unwrap();
-        assert_eq!((d.material.as_str(), d.temp, d.hours), ("TPU", 50.0, 16.0));
-        act(&mut page, &s, Act::Filament("QFA05".into()));
+        assert_eq!((d.pick.material.as_str(), d.temp, d.hours), ("TPU", 50.0, 16.0));
+        act(&mut page, &s, Act::Pick(PickAct::Filament("QFA05".into())));
         assert_eq!(picked(page.as_ref().unwrap()), (Some("QFA05"), 50.0, 12.0), "QIDI PLA Silk");
         for _ in 0..6 {
             act(&mut page, &s, Act::Hours(true));
@@ -515,8 +373,8 @@ mod tests {
         s.offer_filaments();
         let mut page = None;
         act(&mut page, &s, Act::Open);
-        act(&mut page, &s, Act::Family("PPS".into()));
-        assert_ne!(page.as_ref().unwrap().material, "PPS-CF", "QIDI PPS-CF needs 350 °C");
+        act(&mut page, &s, Act::Pick(PickAct::Family("PPS".into())));
+        assert_ne!(page.as_ref().unwrap().pick.material, "PPS-CF", "QIDI PPS-CF needs 350 °C");
     }
 
     #[test]
@@ -526,7 +384,7 @@ mod tests {
         act(&mut page, &s, Act::Open);
         act(&mut page, &s, Act::Step(Step::Brand));
         act(&mut page, &s, Act::Back);
-        assert_eq!(page.as_ref().map(|d| d.step), Some(None));
+        assert_eq!(page.as_ref().map(|d| d.pick.step), Some(None));
         act(&mut page, &s, Act::Back);
         assert!(page.is_none());
     }

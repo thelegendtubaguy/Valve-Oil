@@ -122,12 +122,8 @@ pub enum BoxAction {
     // The filament page.
     /// Open a page of choices from the summary.
     Step(Step),
-    /// A material family, such as PLA, and its first type.
-    Family(String),
-    /// A type in the family, such as PLA-CF.
-    Type(String),
-    Brand(String),
-    Filament(String),
+    /// A material, brand, or filament on one of those pages.
+    Pick(edit::PickAct),
     Color(Color),
     /// Same as: another slot's filament and color.
     SameAs(usize),
@@ -298,7 +294,7 @@ pub fn title(v: &BoxView, language: Language) -> Option<String> {
     match &v.page {
         Page::Slots => None,
         Page::Spool(p) => spool::page_title(p, language),
-        Page::Edit(Edit { slot, step: Some(step), .. }) => {
+        Page::Edit(Edit { slot, pick: edit::FilamentPick { step: Some(step), .. }, .. }) => {
             Some(format!("{} · {}", crate::data::qbox::slot_label(*slot), language.text(step.name())))
         }
         Page::Edit(Edit { slot, blank: Some(_), .. }) => {
@@ -499,7 +495,7 @@ pub fn act(view: &mut View, s: &mut State, a: BoxAction) -> Vec<Effect> {
         BoxAction::BlankTagSet => {
             let Page::Edit(e) = &v.page else { return Vec::new() };
             let (slot, Some(tag)) = (e.slot, e.blank.clone()) else { return Vec::new() };
-            let (Some(filament), Some(color)) = (e.picked.filament.clone(), e.picked.color) else { return Vec::new() };
+            let Some((filament, color)) = e.complete() else { return Vec::new() };
             let Some(sl) = slot_of(slot).filter(|sl| b.can_answer_blank_tag && model::edit_free(&b, sl)) else {
                 return Vec::new();
             };
@@ -521,7 +517,7 @@ pub fn act(view: &mut View, s: &mut State, a: BoxAction) -> Vec<Effect> {
         }
         BoxAction::WriteTag => {
             let Page::Edit(e) = &mut v.page else { return Vec::new() };
-            if e.picked.filament.is_none() || e.picked.color.is_none() || b.busy || !b.can_write_tag {
+            if e.complete().is_none() || b.busy || !b.can_write_tag {
                 return Vec::new();
             }
             match e.tag.as_ref().map(|r| &r.phase) {
@@ -533,7 +529,7 @@ pub fn act(view: &mut View, s: &mut State, a: BoxAction) -> Vec<Effect> {
                 Some(_) => return Vec::new(),
                 None => {}
             }
-            let Some(color) = e.picked.color else { return Vec::new() };
+            let Some(color) = e.color else { return Vec::new() };
             e.tag = Some(tag::TagRun {
                 slot: e.slot,
                 after: 0,
@@ -580,7 +576,7 @@ pub fn act(view: &mut View, s: &mut State, a: BoxAction) -> Vec<Effect> {
             }
         }
         BoxAction::Back => match &mut v.page {
-            Page::Edit(e) if e.step.is_some() => e.step = None,
+            Page::Edit(e) if e.pick.step.is_some() => e.pick.step = None,
             Page::Spool(p) if p.covered() => {
                 p.back();
             }
@@ -604,13 +600,13 @@ pub fn act(view: &mut View, s: &mut State, a: BoxAction) -> Vec<Effect> {
         BoxAction::Save => {
             if let Page::Edit(e) = &v.page {
                 let Some(sl) = slot_of(e.slot) else { return Vec::new() };
-                if !model::edit_free(&b, &sl) || e.tag_only || e.blank.is_some() || e.picked.filament.is_none() {
+                if !model::edit_free(&b, &sl) || e.tag_only || e.blank.is_some() || e.pick.filament.is_none() {
                     return Vec::new();
                 }
                 if !b.has_controller || s.filament_db.is_none() {
                     return Vec::new();
                 }
-                let script = filaments::save_script(&sl, &e.picked);
+                let script = filaments::save_script(&sl, &e.picked());
                 v.page = Page::Slots;
                 return script.map(gcode).into_iter().collect();
             }
@@ -644,13 +640,7 @@ pub fn act(view: &mut View, s: &mut State, a: BoxAction) -> Vec<Effect> {
             v.page = Page::Slots;
             return vec![gcode(format!("VO_BOX_BACKUPS SLOT={source} ORDER={order}"))];
         }
-        a @ (BoxAction::Step(_)
-        | BoxAction::Family(_)
-        | BoxAction::Type(_)
-        | BoxAction::Brand(_)
-        | BoxAction::Filament(_)
-        | BoxAction::Color(_)
-        | BoxAction::SameAs(_)) => {
+        a @ (BoxAction::Step(_) | BoxAction::Pick(_) | BoxAction::Color(_) | BoxAction::SameAs(_)) => {
             if let Page::Edit(e) = &mut v.page {
                 if b.slot(e.slot).is_some_and(|sl| model::edit_free(&b, sl)) {
                     e.apply(s, &b, a);
@@ -724,8 +714,8 @@ pub fn drag(view: &mut View, ui: &Ui<Action>, s: &State, from: (f32, f32), to: (
 /// the last written.
 fn start_tag_write(s: &State, b: &BoxModel, e: &mut Edit, format: crate::data::box_model::TagFormat) -> Vec<Effect> {
     let Some(sl) = b.slot(e.slot).cloned() else { return Vec::new() };
-    let (Some(filament), Some(color)) = (e.picked.filament.clone(), e.picked.color) else { return Vec::new() };
-    let save = filaments::save_script(&sl, &e.picked);
+    let Some((filament, color)) = e.complete() else { return Vec::new() };
+    let save = filaments::save_script(&sl, &e.picked());
     e.tag = Some(tag::TagRun {
         slot: e.slot,
         after: tag::job(&s.printer).map_or(0, |j| j.run),
@@ -767,12 +757,12 @@ pub fn view_from_json(v: &Value, s: &State) -> BoxView {
                     Edit::open(s, &b, &sl)
                 };
                 if let Some(c) = v["color"].as_str().and_then(Color::parse) {
-                    e.picked.color = Some(c);
+                    e.color = Some(c);
                 }
                 if let Some(id) = v["filament"].as_str() {
-                    e.picked.filament = Some(id.to_string());
+                    e.pick.filament = Some(id.to_string());
                 }
-                e.step = match v["step"].as_str() {
+                e.pick.step = match v["step"].as_str() {
                     Some("material") => Some(Step::Material),
                     Some("brand") => Some(Step::Brand),
                     Some("filament") => Some(Step::Filament),
@@ -781,9 +771,9 @@ pub fn view_from_json(v: &Value, s: &State) -> BoxView {
                 };
                 e.same_as_x = v["same_as_x"].as_f64().unwrap_or(0.0) as f32;
                 e.in_use_x = v["in_use_x"].as_f64().unwrap_or(0.0) as f32;
-                e.list_y = v["list_y"].as_f64().unwrap_or(0.0) as f32;
+                e.pick.list_y = v["list_y"].as_f64().unwrap_or(0.0) as f32;
                 let name = edit::picked_name(s, &b, &e);
-                let color = e.picked.color.unwrap_or(Color::WHITE);
+                let color = e.color.unwrap_or(Color::WHITE);
                 e.tag = tag::from_fixture(&v["tag"], i, name, color);
                 view.page = Page::Edit(e);
             }
