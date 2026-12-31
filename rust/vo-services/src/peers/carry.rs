@@ -19,6 +19,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::Instant;
 
 use serde_json::{json, Map, Value};
+use vo_common::lock;
 use vo_common::{clock, files, jobs, pyjson};
 
 use super::owner::{Answer, Owner, Refused, PAGE};
@@ -122,7 +123,7 @@ impl Carrier {
     }
 
     fn marks(&self) -> MutexGuard<'_, Marks> {
-        self.marks.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.marks)
     }
 
     pub fn owner(&self, kind: Kind) -> Option<&dyn Owner> {
@@ -131,7 +132,7 @@ impl Carrier {
 
     fn asked(&self, kind: Kind) -> Option<MutexGuard<'_, Option<Asked>>> {
         let head = self.heads.get(&kind)?;
-        Some(head.lock().unwrap_or_else(|poisoned| poisoned.into_inner()))
+        Some(lock(&head))
     }
 
     /// How far this printer's log of `kind` went when it was last looked at.

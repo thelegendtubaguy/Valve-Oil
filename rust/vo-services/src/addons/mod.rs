@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
+use vo_common::lock;
 use vo_http::{ActionCheck, HttpError, Reply, Request, Server};
 use vo_moonraker::http::Client;
 
@@ -94,7 +95,7 @@ pub fn moonraker() -> Client {
 /// add-on list and the Spoolman card polled together ask Moonraker once; None when Moonraker didn't answer.
 pub fn shown_print_state() -> Option<Value> {
     static LAST: Mutex<Option<(Instant, Option<Value>)>> = Mutex::new(None);
-    let mut last = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut last = lock(&LAST);
     if let Some((at, state)) = last.as_ref() {
         if at.elapsed() < vo_common::clock::seconds(SHOWN_STATE_SECONDS) {
             return state.clone();

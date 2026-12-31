@@ -76,7 +76,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{json, Map, Value};
 use vo_common::paths::host;
-use vo_common::{files, jobs, net};
+use vo_common::{files, jobs, lock, net};
 use vo_http::{ActionCheck, Reply, Request, Server};
 
 use carry::{Carrier, Mark};
@@ -401,7 +401,7 @@ impl Service {
         let takes = queue::Takes::open(host(TAKES));
         let service = Service::build(web, book, Carrier::new(host(READ), owners), stats, desk, takes);
         if let Some(asking) = jobs::read_json(&host(ASKING), 4096) {
-            service.lock().pairings.ended = Some(("restarted", group::text(&asking["printer"])));
+            lock(&service.inner).pairings.ended = Some(("restarted", group::text(&asking["printer"])));
         }
         service
     }
@@ -452,7 +452,7 @@ impl Service {
     fn start(&self) {
         self.keep_asked(None);
         let own = self.own.read();
-        self.lock().book.called(&own.name);
+        lock(&self.inner).book.called(&own.name);
         self.group_changed();
         self.resume_take();
         let run = |act: fn(&Service)| {
@@ -490,10 +490,6 @@ impl Service {
 
     fn handle(&self) -> Arc<Service> {
         self.this.upgrade().expect("the service runs until the program ends")
-    }
-
-    fn lock(&self) -> MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// Wait for [`Service::wake`], for `most` at most.
@@ -534,13 +530,13 @@ impl Service {
     /// The list of printers, this one included.
     fn entries(&self) -> Result<Vec<Entry>, String> {
         let own = self.own.last();
-        Ok(self.lock().book.group()?.entries(&own.name, &own.model))
+        Ok(lock(&self.inner).book.group()?.entries(&own.name, &own.model))
     }
 
     /// A printer announced itself.
     fn found(&self, address: Ipv4Addr, greeting: &Greeting) {
         let now = self.now();
-        self.lock().may_be_at(greeting.id, address, now);
+        lock(&self.inner).may_be_at(greeting.id, address, now);
         self.wake();
         self.push();
     }
@@ -552,7 +548,7 @@ impl Service {
                 (true, Some(owner)) => owner.questions(),
                 _ => Err(Refused::new(409, "")),
             };
-            let mut inner = self.lock();
+            let mut inner = lock(&self.inner);
             match answer {
                 Ok(answer) => {
                     let count = answer["questions"].as_array().map_or(0, Vec::len);
@@ -581,7 +577,7 @@ impl Service {
     /// Whether this printer shares `kind` with anyone.
     fn shares(&self, kind: Kind) -> bool {
         let here = kind.switch() != Kind::Spools || self.own.last().spools;
-        let inner = self.lock();
+        let inner = lock(&self.inner);
         let group = inner.book.known();
         here && group.is_some_and(|group| group.is_paired() && group.shares(kind))
     }
@@ -630,7 +626,7 @@ impl Service {
     /// Tell the others of a change to an item of this kind, and look at its questions again.
     fn changed(&self, kind: Kind) {
         let now = self.now();
-        let mut inner = self.lock();
+        let mut inner = lock(&self.inner);
         if inner.gossip.is_some() {
             inner.work.look_at(kind, now);
         }
@@ -686,7 +682,7 @@ impl Service {
     /// What any device may know of this printer.
     fn hello(&self) -> Reply {
         let own = self.own.read();
-        let mut inner = self.lock();
+        let mut inner = lock(&self.inner);
         match inner.pairable() {
             Ok(group) => Reply::json(
                 200,
@@ -773,7 +769,7 @@ impl Service {
             }
             ("POST", ["found", id, "dismiss"]) => {
                 let id = Id::parse(id).ok_or_else(gone)?;
-                let kept = self.lock().book.change(|group| group.dismiss(id));
+                let kept = lock(&self.inner).book.change(|group| group.dismiss(id));
                 kept.map_err(|why| Refusal::new(500, why))
             }
             ("POST", ["queue", "take"]) => self.take_print(body),
@@ -787,7 +783,7 @@ impl Service {
                 let switch = |(name, on): (&String, &Value)| Some((kind(name)?, on.as_bool()?));
                 let switches: Option<Vec<(Kind, bool)>> = body.iter().map(switch).collect();
                 let switches = switches.ok_or_else(|| Refusal::new(400, "Unknown switch."))?;
-                let kept = self.lock().book.change(|group| {
+                let kept = lock(&self.inner).book.change(|group| {
                     for (kind, on) in switches {
                         group.set_share(kind, on);
                     }
@@ -820,7 +816,7 @@ impl Service {
 
     /// Whether, and to which address, nginx passes a browser on for `/printer/<id>/`.
     fn route(&self, request: &Request, id: &str) -> Reply {
-        if let Err(why) = self.lock().book.group() {
+        if let Err(why) = lock(&self.inner).book.group() {
             return Refusal::new(503, why).reply();
         }
         let from: Option<IpAddr> = request.header("X-Real-IP").and_then(|from| from.trim().parse().ok());
@@ -831,7 +827,7 @@ impl Service {
         }
         let refused = |reason| Reply::empty(403).header("X-VO-Reason", reason);
         let known = |id: &Id| {
-            self.lock()
+            lock(&self.inner)
                 .book
                 .known()
                 .is_some_and(|group| group.printer(*id).is_some())
@@ -849,7 +845,7 @@ impl Service {
 
     /// The alerts that hold on the other printers.
     fn alerts(&self) -> Vec<Value> {
-        let inner = self.lock();
+        let inner = lock(&self.inner);
         let Some(group) = inner.book.known().filter(|group| group.shares(Kind::Alerts)) else {
             return Vec::new();
         };
@@ -867,7 +863,7 @@ impl Service {
     fn state(&self) -> Value {
         let own = self.own.last();
         let found = self.finder.found();
-        let mut inner = self.lock();
+        let mut inner = lock(&self.inner);
         let message = inner.book.group().err();
         let Some(group) = inner.book.known() else {
             return json!({"id": null, "name": own.name, "model": own.model, "state": own.state,

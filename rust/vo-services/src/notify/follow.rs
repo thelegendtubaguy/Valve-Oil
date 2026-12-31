@@ -2,10 +2,11 @@
 
 use std::path::PathBuf;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
+use vo_common::lock;
 use vo_common::{clock, files, jobs, net, paths::host};
 use vo_moonraker::http::{self, Client};
 use vo_moonraker::rpc::{self, Connection};
@@ -81,10 +82,6 @@ pub struct Follower {
     /// Whether to look again if anyone wants the printer followed.
     look: Mutex<bool>,
     looked: Condvar,
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 impl Follower {

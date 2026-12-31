@@ -12,6 +12,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
+use vo_common::lock;
 use vo_common::{clock, command, paths, pytext};
 use vo_moonraker::http::Client;
 
@@ -68,13 +69,13 @@ pub fn status(addon: &str) -> Option<Value> {
 fn kept(addon: &'static str, read: fn() -> Value) -> Value {
     let now = Instant::now();
     {
-        let cache = CLI_STATUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let cache = lock(&CLI_STATUS);
         if let Some((_, _, value)) = cache.iter().find(|(name, until, _)| *name == addon && now < *until) {
             return value.clone();
         }
     }
     let value = read();
-    let mut cache = CLI_STATUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut cache = lock(&CLI_STATUS);
     cache.retain(|(name, _, _)| *name != addon);
     cache.push((
         addon,
@@ -86,10 +87,7 @@ fn kept(addon: &'static str, read: fn() -> Value) -> Value {
 
 /// Forget the kept state, after something changed it: an add-on's action, or an add-on change.
 pub fn forget() {
-    CLI_STATUS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clear();
+    lock(&CLI_STATUS).clear();
     super::catalog::forget_service_states();
 }
 
@@ -188,7 +186,7 @@ fn link() -> &'static Mutex<Link> {
 }
 
 fn linked(printer_id: &str) -> bool {
-    let mut link = link().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut link = lock(link());
     if link.printer_id.as_deref() != Some(printer_id) {
         *link = Link {
             printer_id: Some(printer_id.to_string()),
@@ -227,7 +225,7 @@ fn check_link(printer_id: String) {
             None
         }
     };
-    let mut link = link().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut link = lock(link());
     if link.printer_id.as_deref() == Some(printer_id.as_str()) {
         if let Some(linked) = linked {
             link.linked = linked;

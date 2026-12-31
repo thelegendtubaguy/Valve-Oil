@@ -17,6 +17,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
+use vo_common::lock;
 use vo_common::pyjson;
 
 /// The byte that ends each message.
@@ -169,11 +170,7 @@ impl Connection {
     fn start_call(&self, method: &str, params: Option<Value>, answer: Answer) -> Result<u64, Error> {
         let id = self.inner.next_id.fetch_add(1, Ordering::SeqCst);
         {
-            let mut pending = self
-                .inner
-                .pending
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut pending = lock(&self.inner.pending);
             if self.is_closed() {
                 return Err(Error::Closed);
             }
@@ -194,11 +191,7 @@ impl Connection {
     }
 
     fn take_pending(&self, id: u64) -> Option<Answer> {
-        self.inner
-            .pending
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(&id)
+        lock(&self.inner.pending).remove(&id)
     }
 
     /// Send a notification, which gets no answer.
@@ -214,20 +207,12 @@ impl Connection {
 
     /// Whether the connection has closed.
     pub fn is_closed(&self) -> bool {
-        *self
-            .inner
-            .closed
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        *lock(&self.inner.closed)
     }
 
     /// Wait until the connection closes.
     pub fn wait_closed(&self) {
-        let mut closed = self
-            .inner
-            .closed
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut closed = lock(&self.inner.closed);
         while !*closed {
             closed = self
                 .inner
@@ -239,22 +224,14 @@ impl Connection {
 
     /// Close the connection; the reader thread ends and waiting calls fail.
     pub fn close(&self) {
-        let writer = self
-            .inner
-            .writer
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let writer = lock(&self.inner.writer);
         let _ = writer.shutdown(std::net::Shutdown::Both);
     }
 
     fn send(&self, message: &Value) -> io::Result<()> {
         let mut bytes = pyjson::dumps_compact(message).into_bytes();
         bytes.push(ETX);
-        let mut writer = self
-            .inner
-            .writer
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut writer = lock(&self.inner.writer);
         writer.write_all(&bytes)
     }
 
@@ -286,16 +263,8 @@ impl Connection {
             }
         }
         let answers: Vec<Answer> = {
-            let mut pending = self
-                .inner
-                .pending
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            *self
-                .inner
-                .closed
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner()) = true;
+            let mut pending = lock(&self.inner.pending);
+            *lock(&self.inner.closed) = true;
             pending.drain().map(|(_, answer)| answer).collect()
         };
         // Outside the lock, so an answer's function may use the connection.

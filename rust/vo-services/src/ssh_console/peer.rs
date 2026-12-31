@@ -6,6 +6,7 @@ use std::os::fd::AsRawFd;
 use std::sync::{Mutex, TryLockError};
 
 use serde_json::Value;
+use vo_common::lock;
 use vo_common::pyjson;
 
 use vo_http::websocket::{self, OP_BINARY, OP_CLOSE, OP_PING, OP_TEXT};
@@ -27,10 +28,7 @@ impl Peer {
     }
 
     pub fn write(&self, data: &[u8]) -> io::Result<()> {
-        self.writer
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .write_all(data)
+        lock(&self.writer).write_all(data)
     }
 
     pub fn send(&self, opcode: u8, payload: &[u8]) -> io::Result<()> {

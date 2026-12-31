@@ -22,7 +22,7 @@ use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use vo_common::{pyjson, tz};
+use vo_common::{lock, pyjson, tz};
 
 use super::live::{self, quote};
 use super::util::{host, log, read_json, replace_file, unix_time, Object, MAX_BODY};
@@ -188,7 +188,7 @@ const SETTLING_WAIT: Duration = Duration::from_secs(2 * TIMEOUT.as_secs() + 1);
 static SETTLING: Mutex<()> = Mutex::new(());
 
 fn seen() -> std::sync::MutexGuard<'static, Seen> {
-    SEEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    lock(&SEEN)
 }
 
 fn item_path() -> String {
@@ -308,7 +308,7 @@ pub fn status() -> Value {
 
 /// Read Fluidd's value, and change it when the clock follows the zone and the zone gives another.
 fn settle(country: Option<&str>) {
-    let _settling = SETTLING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _settling = lock(&SETTLING);
     // Taken before the value is read, so a write meanwhile shows at the next settling.
     let database = database();
     {
@@ -370,7 +370,7 @@ pub fn post(body: &Object) -> Result<Value, Refusal> {
             ))
         }
     };
-    let _settling = SETTLING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _settling = lock(&SETTLING);
     let Some(value) = read_value() else {
         return Err(Refusal::request(503, NO_ANSWER));
     };

@@ -14,6 +14,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{json, Map, Value};
+use vo_common::lock;
 use vo_common::{clock, files, net, paths, pytext};
 use vo_moonraker::http::Error as HttpError;
 
@@ -319,7 +320,7 @@ fn file_times(config: &Value) -> FileTimes {
 /// unchanged, as the page asks every few seconds.
 fn saved_now() -> Result<Option<String>, Refusal> {
     {
-        let kept = SAVED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let kept = lock(&SAVED);
         if let Some((at, times, server)) = kept.as_ref() {
             let unchanged = times
                 .iter()
@@ -331,13 +332,12 @@ fn saved_now() -> Result<Option<String>, Refusal> {
     }
     let config = self::config()?;
     let server = saved(&config);
-    *SAVED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
-        Some((Instant::now(), file_times(&config), server.clone()));
+    *lock(&SAVED) = Some((Instant::now(), file_times(&config), server.clone()));
     Ok(server)
 }
 
 fn forget_saved() {
-    *SAVED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    *lock(&SAVED) = None;
 }
 
 /// [`busy`] as the page is shown it, from a print state read at most a moment ago.

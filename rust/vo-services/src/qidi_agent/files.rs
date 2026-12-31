@@ -28,6 +28,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
+use vo_common::lock;
 
 fn log(message: &str) {
     println!("vo_qidi_files: {message}");
@@ -854,10 +855,6 @@ impl Files {
         cache.files.retain(|path, _| seen.contains(path));
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Cache> {
-        self.cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
     fn snapshot<'a>(&self, cache: &'a mut Cache, printer_data: &Path) -> &'a Snapshot {
         let changes = self.changes.load(Ordering::SeqCst);
         let current = cache.snapshot.as_ref().is_some_and(|snapshot| {
@@ -902,14 +899,14 @@ impl Files {
     }
 
     pub fn list(&self, printer_data: &Path) -> Value {
-        let mut cache = self.lock();
+        let mut cache = lock(&self.cache);
         self.snapshot(&mut cache, printer_data);
         Value::Array(cache.files.values().map(|(_, entry)| entry.clone()).collect())
     }
 
     /// The app's statistics over its file list: plate 1's time and weight only, .cache copies included.
     pub fn stats(&self, printer_data: &Path) -> Value {
-        let mut cache = self.lock();
+        let mut cache = lock(&self.cache);
         self.snapshot(&mut cache, printer_data).stats.clone()
     }
 
@@ -917,7 +914,7 @@ impl Files {
     pub fn filament_list(&self, printer_data: &Path) -> Value {
         let path = printer_data.join(FILAMENT_LIST);
         let key = std::fs::metadata(&path).ok().map(|metadata| stamp(&metadata));
-        let mut cache = self.lock();
+        let mut cache = lock(&self.cache);
         if let Some((known, value)) = &cache.filaments {
             if *known == key {
                 return value.clone();
@@ -1103,7 +1100,7 @@ mod tests {
         let files = Arc::new(Files::default());
         assert_eq!(files.list(&root), json!([]));
         // Held, as it is through a scan.
-        let scan = files.lock();
+        let scan = lock(&files.cache);
         let (taken, change) = std::sync::mpsc::channel();
         let invalidating = Arc::clone(&files);
         thread::spawn(move || {

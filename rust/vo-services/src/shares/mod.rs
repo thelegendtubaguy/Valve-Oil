@@ -25,10 +25,11 @@ pub mod worker;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
+use vo_common::lock;
 use vo_common::paths::host;
 use vo_common::signals::Stop;
 use vo_common::{clock, files, listen, notify};
@@ -178,16 +179,12 @@ struct Slot {
     freed: Condvar,
 }
 
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
 /// The use of the share, from the moment nothing of the last one is left until nothing of this one is.
 struct Turn(Arc<Slot>);
 
 impl Drop for Turn {
     fn drop(&mut self) {
-        let mut state = locked(&self.0.state);
+        let mut state = lock(&self.0.state);
         state.used = false;
         state.cancel = None;
         state.last = Instant::now();
@@ -213,7 +210,7 @@ impl Slot {
 
     /// Wait for the share to be free.
     fn turn(self: &Arc<Self>) -> Result<Turn, Refusal> {
-        let mut state = locked(&self.state);
+        let mut state = lock(&self.state);
         if state.used {
             if state.waiting >= MOST_WAITING {
                 return Err(Refusal::of("waiting"));
@@ -233,7 +230,7 @@ impl Slot {
     }
 
     fn idle(&self) -> bool {
-        let state = locked(&self.state);
+        let state = lock(&self.state);
         !state.used && state.requests == 0 && state.last.elapsed() >= clock::seconds(EXIT_AFTER)
     }
 }
@@ -246,10 +243,10 @@ struct Listed<'a> {
 
 impl Drop for Listed<'_> {
     fn drop(&mut self) {
-        locked(&self.slot.state)
+        lock(&self.slot.state)
             .listings
             .retain(|(_, listing)| !Arc::ptr_eq(listing, &self.listing));
-        locked(&self.listing.answer).get_or_insert_with(|| Err(Refusal::of("other")));
+        lock(&self.listing.answer).get_or_insert_with(|| Err(Refusal::of("other")));
         self.listing.answered.notify_all();
     }
 }
@@ -310,10 +307,10 @@ pub fn main(args: &[String]) -> u8 {
         }
     }
     // The worker ends with this process, which it watches, and systemd ends both.
-    let worker = locked(&slot.state).cancel.clone();
+    let worker = lock(&slot.state).cancel.clone();
     if let Some(cancel) = worker {
         let _ = cancel.send(News::Cancel);
-        let state = locked(&slot.state);
+        let state = lock(&slot.state);
         let _ = slot
             .freed
             .wait_timeout_while(state, Duration::from_secs(2), |state| state.used);
@@ -323,9 +320,9 @@ pub fn main(args: &[String]) -> u8 {
 
 impl Service {
     fn answer(self: &Arc<Self>, request: &mut Request) -> Reply {
-        locked(&self.slot.state).requests += 1;
+        lock(&self.slot.state).requests += 1;
         let reply = self.route(request);
-        let mut state = locked(&self.slot.state);
+        let mut state = lock(&self.slot.state);
         state.requests -= 1;
         state.last = Instant::now();
         reply
@@ -357,13 +354,13 @@ impl Service {
     }
 
     fn state(&self) -> Value {
-        let share = locked(&self.share).as_ref().map(settings::shown);
-        let copy = locked(&self.slot.state).copy.as_ref().map(Copy::shown);
+        let share = lock(&self.share).as_ref().map(settings::shown);
+        let copy = lock(&self.slot.state).copy.as_ref().map(Copy::shown);
         json!({"share": share, "copy": copy})
     }
 
     fn target(&self) -> Result<Target, Refusal> {
-        locked(&self.share).clone().ok_or_else(|| Refusal::of("none"))
+        lock(&self.share).clone().ok_or_else(|| Refusal::of("none"))
     }
 
     /// Use the share in this turn.
@@ -376,7 +373,7 @@ impl Service {
         on: impl FnMut(Event) -> Result<Next, Refusal>,
     ) -> Result<Option<u8>, Refusal> {
         let (sender, news) = mpsc::channel();
-        locked(&self.slot.state).cancel = Some(sender.clone());
+        lock(&self.slot.state).cancel = Some(sender.clone());
         let result = run::run(target, path, file, (&sender, &news), on);
         if let Err(refusal) = &result {
             log(&format!("{} {}", refusal.text(), refusal.detail)
@@ -398,7 +395,7 @@ impl Service {
     }
 
     fn save(&self, body: &Map<String, Value>) -> Answer {
-        let known = locked(&self.share).clone();
+        let known = lock(&self.share).clone();
         let mut target = settings::asked(body, known.as_ref())?;
         let turn = self.slot.turn()?;
         let (_, version) = self.read_folder(&turn, &target, "")?;
@@ -406,16 +403,16 @@ impl Service {
             target.kind = Kind::Nfs(version);
         }
         settings::write(&self.settings, &target).map_err(|error| Refusal::with("storage", error.to_string()))?;
-        *locked(&self.share) = Some(target);
+        *lock(&self.share) = Some(target);
         Ok(self.state())
     }
 
     fn remove(&self) -> Answer {
-        let mut share = locked(&self.share);
+        let mut share = lock(&self.share);
         files::remove(&self.settings).map_err(|error| Refusal::with("storage", error.to_string()))?;
         *share = None;
         drop(share);
-        if let Some(cancel) = &locked(&self.slot.state).cancel {
+        if let Some(cancel) = &lock(&self.slot.state).cancel {
             let _ = cancel.send(News::Cancel);
         }
         Ok(self.state())
@@ -426,7 +423,7 @@ impl Service {
         if !is_plain_path(path) {
             return Err(Refusal::of("path"));
         }
-        let mut state = locked(&self.slot.state);
+        let mut state = lock(&self.slot.state);
         if let Some((_, listing)) = state.listings.iter().find(|(asked, _)| asked == path) {
             let listing = Arc::clone(listing);
             if state.waiting >= MOST_WAITING {
@@ -437,10 +434,10 @@ impl Service {
             // The one who started it answers in every case, and its waits have limits.
             let answer = listing
                 .answered
-                .wait_while(locked(&listing.answer), |answer| answer.is_none())
+                .wait_while(lock(&listing.answer), |answer| answer.is_none())
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .clone();
-            locked(&self.slot.state).waiting -= 1;
+            lock(&self.slot.state).waiting -= 1;
             return answer.unwrap_or_else(|| Err(Refusal::of("other")));
         }
         let listing = Arc::new(Listing::default());
@@ -454,7 +451,7 @@ impl Service {
             let target = self.target()?;
             self.read_folder(&turn, &target, path).map(|(listing, _)| listing)
         });
-        *locked(&listed.listing.answer) = Some(answer.clone());
+        *lock(&listed.listing.answer) = Some(answer.clone());
         answer
     }
 
@@ -474,7 +471,7 @@ impl Service {
             ended: None,
         };
         let shown = copy.shown();
-        locked(&self.slot.state).copy = Some(copy);
+        lock(&self.slot.state).copy = Some(copy);
         let service = Arc::clone(self);
         std::thread::spawn(move || {
             let ended = service.fetch(&turn, &target, &path);
@@ -485,7 +482,7 @@ impl Service {
     }
 
     fn change_copy(&self, change: impl FnOnce(&mut Copy)) {
-        if let Some(copy) = &mut locked(&self.slot.state).copy {
+        if let Some(copy) = &mut lock(&self.slot.state).copy {
             change(copy);
         }
     }
@@ -533,7 +530,7 @@ impl Service {
     }
 
     fn cancel(&self, body: &Map<String, Value>) -> Answer {
-        let state = locked(&self.slot.state);
+        let state = lock(&self.slot.state);
         let running = state
             .copy
             .as_ref()
@@ -559,13 +556,13 @@ mod tests {
                 std::thread::spawn(move || slot.turn().map(drop).is_ok())
             })
             .collect();
-        while locked(&slot.state).waiting < MOST_WAITING {
+        while lock(&slot.state).waiting < MOST_WAITING {
             std::thread::sleep(Duration::from_millis(1));
         }
         assert_eq!(slot.turn().err().unwrap().code, "waiting");
         drop(first);
         assert!(waiting.into_iter().all(|thread| thread.join().unwrap()));
-        let state = locked(&slot.state);
+        let state = lock(&slot.state);
         assert!(!state.used && state.waiting == 0);
     }
 
@@ -573,12 +570,12 @@ mod tests {
     fn a_listing_that_fails_answers_everyone() {
         let slot = Slot::new();
         let listing = Arc::new(Listing::default());
-        locked(&slot.state).listings.push(("a".into(), Arc::clone(&listing)));
+        lock(&slot.state).listings.push(("a".into(), Arc::clone(&listing)));
         drop(Listed {
             slot: &slot,
             listing: Arc::clone(&listing),
         });
-        assert!(locked(&listing.answer).as_ref().is_some_and(Result::is_err));
-        assert!(locked(&slot.state).listings.is_empty());
+        assert!(lock(&listing.answer).as_ref().is_some_and(Result::is_err));
+        assert!(lock(&slot.state).listings.is_empty());
     }
 }

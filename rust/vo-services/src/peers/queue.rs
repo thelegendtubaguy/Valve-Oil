@@ -28,6 +28,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
+use vo_common::lock;
 use vo_common::paths::host;
 use vo_common::{clock, files, jobs, net, plates};
 use vo_http::Reply;
@@ -434,7 +435,7 @@ pub struct Pace(Mutex<Option<Instant>>);
 impl Pace {
     fn wait(&self, bytes: usize) {
         let at = {
-            let mut next = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut next = lock(&self.0);
             let at = next.map_or_else(Instant::now, |next| next.max(Instant::now()));
             *next = Some(at + clock::seconds(bytes as f64 / PACE));
             at

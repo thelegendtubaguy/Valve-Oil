@@ -7,12 +7,13 @@ use std::io::{self, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{mpsc, Arc, Mutex, MutexGuard};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 use vo_common::jobs::{alive, boot_id, JobFiles};
+use vo_common::lock;
 use vo_common::root::AsRoot;
 use vo_common::{clock, pytext};
 
@@ -40,10 +41,6 @@ const DIAGNOSTICS_TIME_LIMIT: u64 = 90;
 const DIAGNOSTICS_GRACE: u64 = 60;
 const MAX_DIAGNOSTICS_BYTES: usize = 2 * 1024 * 1024;
 pub const LOGS: &str = "/home/qidi/printer_data/logs";
-
-fn lock(mutex: &Mutex<()>) -> MutexGuard<'_, ()> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
 
 fn state_dir() -> PathBuf {
     host(STATE_DIR)
@@ -421,7 +418,7 @@ impl Jobs {
     /// The log's last [`LOG_LINES`] lines, read again only when the log changed.
     fn log_tail(&self) -> Vec<String> {
         let key = log_key(&self.files.log);
-        let mut kept = self.tail.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut kept = lock(&self.tail);
         if let (Some(key), Some((kept_key, lines))) = (key, kept.as_ref()) {
             if key == *kept_key {
                 return lines.clone();
@@ -814,7 +811,7 @@ impl Diagnostics {
     /// [`Self::current`] as the JSON `GET api/diagnostics` sends, made again only when the record changed.
     pub fn current_json(&self) -> Arc<Vec<u8>> {
         let key = log_key(&diagnostics_file());
-        let mut answer = self.answer.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut answer = lock(&self.answer);
         if let Some((kept, body)) = answer.as_ref() {
             if key.is_some() && *kept == key {
                 return Arc::clone(body);

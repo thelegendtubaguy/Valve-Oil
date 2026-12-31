@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde_json::{json, Value};
+use vo_common::lock;
 use vo_common::{clock, files, jobs};
 
 use super::list::{self, Entry, List, Rules, Settled};
@@ -150,7 +151,7 @@ impl<'a, H: Home> Round<'a, H> {
         if group.me.is_empty() {
             return Err(Refused(503, "This printer isn't paired.".into()));
         }
-        let mut list = inner.list.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut list = lock(&inner.list);
         let saved = list.clone();
         let (now, put_back, read) = match inner.home.read(&mut list) {
             Some((now, put_back)) => (now, put_back, true),

@@ -27,6 +27,7 @@ use std::thread;
 
 use serde_json::{json, Value};
 use vo_common::clock;
+use vo_common::lock;
 
 use super::files::{number, walk, xml_children, zip};
 use super::Agent;
@@ -174,7 +175,7 @@ fn has_pictures(gcodes: &Path, path: &str) -> bool {
 
 impl Thumbnails {
     fn push(&self, job: Job) {
-        let mut queue = self.queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut queue = lock(&self.queue);
         if !queue.jobs.contains(&job) {
             queue.jobs.push_back(job);
         }
@@ -183,7 +184,7 @@ impl Thumbnails {
 
     /// The next job: the oldest waiting, else the next file a scan found.
     fn next(&self) -> Job {
-        let mut queue = self.queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut queue = lock(&self.queue);
         loop {
             if let Some(job) = queue.jobs.pop_front() {
                 return job;
@@ -227,10 +228,7 @@ impl Thumbnails {
     }
 
     fn refused(&self, what: &str, error: &std::io::Error) {
-        let mut logged = self
-            .refused_logged
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut logged = lock(&self.refused_logged);
         if error.kind() == ErrorKind::PermissionDenied {
             if *logged {
                 return;
@@ -241,10 +239,7 @@ impl Thumbnails {
     }
 
     fn worked(&self) {
-        *self
-            .refused_logged
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = false;
+        *lock(&self.refused_logged) = false;
     }
 
     /// Copy each listed plate's picture out of the file into its folder. Returns whether any was written.
@@ -324,7 +319,7 @@ impl Thumbnails {
         let mut found = Vec::new();
         walk(&gcodes.join(start), &mut found);
         let prefix = format!("{}/", gcodes.to_string_lossy());
-        let mut queue = self.queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut queue = lock(&self.queue);
         for (path, _) in found {
             let Some(path) = path.strip_prefix(&prefix) else {
                 continue;

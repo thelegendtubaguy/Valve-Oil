@@ -19,7 +19,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::num::{NonZeroU8, NonZeroUsize};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bytes::{Buf, BufMut};
@@ -32,6 +32,7 @@ use rand::SeedableRng;
 use ring::digest;
 use serde_json::{json, Map, Value};
 use vo_common::clock;
+use vo_common::lock;
 
 use super::seal::{hex, Id};
 
@@ -376,11 +377,7 @@ impl Table {
 #[derive(Clone)]
 struct Shared(Arc<Mutex<Table>>);
 
-impl Shared {
-    fn lock(&self) -> MutexGuard<'_, Table> {
-        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-}
+impl Shared {}
 
 pub struct Key(Id, Topic, At);
 
@@ -403,7 +400,7 @@ impl BroadcastHandler<Name> for Shared {
             return Ok(None);
         };
         let key = Key(news.by, news.topic, news.item.at);
-        Ok((sender.is_none() || self.lock().keep(news)).then_some(key))
+        Ok((sender.is_none() || lock(&self.0).keep(news)).then_some(key))
     }
 }
 
@@ -554,7 +551,7 @@ impl Gossip {
             .collect();
         self.members = members;
         {
-            let mut news = self.news.lock();
+            let mut news = lock(&self.news.0);
             news.members = self.members.clone();
             news.items
                 .retain(|(by, _), _| *by == self.me || self.members.contains(by));
@@ -583,7 +580,7 @@ impl Gossip {
             // An error is a packet of no use, such as one for this printer's earlier run.
             let _ = self.with(now, |foca, effects| foca.handle_data(&packet, effects));
         }
-        let outrun = self.news.lock().own_run;
+        let outrun = lock(&self.news.0).own_run;
         if outrun > self.run && outrun < u64::MAX {
             // Others have news from a later run, as after an earlier `printers.json` was put back. They'd take none of
             // now.
@@ -601,7 +598,7 @@ impl Gossip {
         }
         self.told_in = self.run;
         let own: Vec<(Topic, Value)> = {
-            let news = self.news.lock();
+            let news = lock(&self.news.0);
             let mine = news.items.iter().filter(|((by, _), _)| *by == self.me);
             mine.map(|((_, topic), item)| (*topic, item.value.clone())).collect()
         };
@@ -699,23 +696,26 @@ impl Gossip {
             topic,
             item: item.clone(),
         };
-        self.news.lock().items.insert((self.me, topic), item);
+        lock(&self.news.0).items.insert((self.me, topic), item);
         let _ = self.foca.add_broadcast(news.json().to_string().as_bytes());
     }
 
     /// The last news of a printer.
     pub fn told_of(&self, by: Id, topic: Topic) -> Option<Value> {
-        self.news.lock().items.get(&(by, topic)).map(|item| item.value.clone())
+        lock(&self.news.0)
+            .items
+            .get(&(by, topic))
+            .map(|item| item.value.clone())
     }
 
     /// What came since this was last asked.
     pub fn take_fresh(&mut self) -> BTreeSet<(Id, Topic)> {
-        std::mem::take(&mut self.news.lock().fresh)
+        std::mem::take(&mut lock(&self.news.0).fresh)
     }
 
     /// The same text on printers with the same news.
     pub fn digest(&self) -> String {
-        let news = self.news.lock();
+        let news = lock(&self.news.0);
         let mut context = digest::Context::new(&digest::SHA256);
         for ((by, topic), item) in &news.items {
             context.update(&by.0);
@@ -728,7 +728,7 @@ impl Gossip {
 
     /// Which news this printer has: `{"<printer>": {"<topic>": [run, n]}}`.
     pub fn have(&self) -> Value {
-        let news = self.news.lock();
+        let news = lock(&self.news.0);
         let mut have = Map::new();
         for ((by, topic), item) in &news.items {
             let of = have.entry(by.to_string()).or_insert_with(|| json!({}));
@@ -739,7 +739,7 @@ impl Gossip {
 
     /// The news a printer with `have` lacks, at most as much as a message holds.
     pub fn lacking(&self, have: &Value) -> Vec<Value> {
-        let news = self.news.lock();
+        let news = lock(&self.news.0);
         let mut left = MAX_PACKET * 16;
         let mut lacking = Vec::new();
         for ((by, topic), item) in &news.items {
@@ -765,7 +765,7 @@ impl Gossip {
 
     /// Take the news another printer had more of.
     pub fn learn(&mut self, items: &Value) {
-        let mut news = self.news.lock();
+        let mut news = lock(&self.news.0);
         for item in items.as_array().into_iter().flatten() {
             if let Some(item) = News::parse(item) {
                 news.keep(item);

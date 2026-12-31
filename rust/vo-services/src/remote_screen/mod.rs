@@ -18,11 +18,11 @@ mod touch;
 use std::collections::VecDeque;
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use vo_common::{paths, pyjson, signals::Stop};
+use vo_common::{lock, paths, pyjson, signals::Stop};
 use vo_http::websocket::{self, Connection, Ended, OP_CLOSE, OP_PING, OP_PONG, OP_TEXT};
 
 use framebuffer::{Encoder, Framebuffer, Rect, Unavailable};
@@ -89,7 +89,7 @@ pub fn main(args: &[String]) -> u8 {
     });
     while !stop.wait(Duration::from_secs(3600)) {}
     // Never leave the touchscreen pressed when the service stops.
-    if let Some(touch) = server.lock().touch.clone() {
+    if let Some(touch) = lock(&server.state).touch.clone() {
         let _ = touch.release(None);
     }
     0
@@ -122,10 +122,6 @@ struct State {
 }
 
 impl Server {
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
     fn handle(self: Arc<Self>, stream: TcpStream) {
         let _ = stream.set_nodelay(true);
         let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
@@ -157,7 +153,7 @@ impl Server {
             return websocket::reject(stream, 403, "Forbidden");
         }
         {
-            let mut state = self.lock();
+            let mut state = lock(&self.state);
             if state.viewers.len() + state.joining >= MAX_VIEWERS {
                 drop(state);
                 return websocket::reject(stream, 503, "Service Unavailable");
@@ -176,12 +172,12 @@ impl Server {
                 writer,
             )),
             _ => {
-                self.lock().joining -= 1;
+                lock(&self.state).joining -= 1;
                 return;
             }
         };
         if viewer.write(accepted.as_bytes()).is_err() {
-            self.lock().joining -= 1;
+            lock(&self.state).joining -= 1;
             return;
         }
         if !self.join(&viewer) {
@@ -212,7 +208,7 @@ impl Server {
     /// Open the devices if no one is watching yet, say hello, and add the viewer. False when the screen is
     /// unavailable, which the viewer has been told.
     fn join(self: &Arc<Self>, viewer: &Arc<Viewer>) -> bool {
-        let mut state = self.lock();
+        let mut state = lock(&self.state);
         state.joining -= 1;
         if let Err(Unavailable(message)) = open_devices(&mut state) {
             drop(state);
@@ -261,7 +257,7 @@ impl Server {
     }
 
     fn leave(&self, viewer: &Arc<Viewer>) {
-        let mut state = self.lock();
+        let mut state = lock(&self.state);
         if let Some(touch) = &state.touch {
             let _ = touch.release(Some(viewer.id));
         }
@@ -290,7 +286,7 @@ impl Server {
                         Some("touch") => self.touch(viewer, &message)?,
                         Some("hello") if message.get("rects") == Some(&Value::Bool(true)) => {
                             // Under the lock, so a frame is offered either whole or as parts of one it was offered.
-                            let _state = self.lock();
+                            let _state = lock(&self.state);
                             viewer.rects.store(true, Ordering::SeqCst);
                         }
                         _ => {}
@@ -303,7 +299,7 @@ impl Server {
 
     fn touch(&self, viewer: &Viewer, message: &Value) -> Result<(), Ended> {
         let (touch, geometry) = {
-            let mut state = self.lock();
+            let mut state = lock(&self.state);
             let devices = match (&state.touch, &state.framebuffer) {
                 (Some(touch), Some(framebuffer)) => (Arc::clone(touch), framebuffer.geometry),
                 _ => return Ok(()),
@@ -347,7 +343,7 @@ impl Server {
         if let Err(Unavailable(message)) = self.capture_loop(session, &framebuffer) {
             // A capture failure ends every session; reconnecting opens the devices again.
             log(&format!("capture stopped: {message}"));
-            let mut state = self.lock();
+            let mut state = lock(&self.state);
             if state.session == session {
                 state.capturing = false;
                 for viewer in &state.viewers {
@@ -368,7 +364,7 @@ impl Server {
         let mut changed_at = Instant::now();
         while self.watching(session, Duration::ZERO) {
             let whole_wanted = {
-                let mut state = self.lock();
+                let mut state = lock(&self.state);
                 state.wake = false;
                 state
                     .viewers
@@ -404,7 +400,7 @@ impl Server {
                 return Ok(());
             }
             phase = (phase + 1) % SAMPLE_STEP;
-            let touched_at = self.lock().touched_at;
+            let touched_at = lock(&self.state).touched_at;
             let lively = touched_at.map_or(changed_at, |touched_at| touched_at.max(changed_at));
             let interval = if lively.elapsed() < QUIET {
                 POLL_INTERVAL
@@ -436,7 +432,7 @@ impl Server {
         let takes_parts =
             |viewer: &Viewer| viewer.rects.load(Ordering::SeqCst) && !viewer.wants_whole.load(Ordering::SeqCst);
         let (whole_needed, parts_needed) = {
-            let state = self.lock();
+            let state = lock(&self.state);
             if state.session != session {
                 return Ok(false);
             }
@@ -454,7 +450,7 @@ impl Server {
             (Some(rects), true) => Some(Arc::new(encoder.encode_rects(framebuffer.layout(), frame, rects)?)),
             _ => None,
         };
-        let mut state = self.lock();
+        let mut state = lock(&self.state);
         if state.session != session {
             return Ok(false);
         }
@@ -472,7 +468,7 @@ impl Server {
 
     /// Wait up to `timeout`, and say whether the session still has viewers.
     fn watching(&self, session: u64, timeout: Duration) -> bool {
-        let state = self.lock();
+        let state = lock(&self.state);
         let active = |state: &mut State| state.session == session && !state.viewers.is_empty();
         if timeout.is_zero() {
             let mut state = state;
@@ -553,10 +549,7 @@ impl Viewer {
 
     fn write(&self, data: &[u8]) -> std::io::Result<()> {
         use std::io::Write;
-        self.writer
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .write_all(data)
+        lock(&self.writer).write_all(data)
     }
 
     fn send(&self, opcode: u8, payload: &[u8]) -> std::io::Result<()> {
@@ -569,7 +562,7 @@ impl Viewer {
 
     /// A whole screen: a slow viewer skips to it from whatever it hadn't been sent.
     fn offer_whole(&self, frame: Arc<Vec<u8>>) {
-        let mut outbox = self.outbox.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut outbox = lock(&self.outbox);
         outbox.frames.clear();
         outbox.frames.push_back(frame);
         self.wants_whole.store(false, Ordering::SeqCst);
@@ -580,7 +573,7 @@ impl Viewer {
     /// The changed parts of a screen, which follow the frames before. A viewer too far behind drops them and is sent
     /// the whole screen next.
     fn offer_parts(&self, frame: Arc<Vec<u8>>) {
-        let mut outbox = self.outbox.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut outbox = lock(&self.outbox);
         if outbox.frames.len() >= MAX_QUEUED {
             outbox.frames.clear();
             self.wants_whole.store(true, Ordering::SeqCst);
@@ -593,10 +586,7 @@ impl Viewer {
 
     /// End the session: the sender stops and the receiver's read fails.
     fn close(&self) {
-        self.outbox
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .closed = true;
+        lock(&self.outbox).closed = true;
         self.ready.notify_one();
         let _ = self.socket.shutdown(Shutdown::Both);
     }
@@ -604,7 +594,7 @@ impl Viewer {
     /// Send each offered frame, and a ping after PING_INTERVAL without one.
     fn send_loop(&self) {
         loop {
-            let outbox = self.outbox.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let outbox = lock(&self.outbox);
             let (mut outbox, _) = self
                 .ready
                 .wait_timeout_while(outbox, PING_INTERVAL, |outbox| {

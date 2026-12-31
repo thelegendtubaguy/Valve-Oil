@@ -9,10 +9,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::MetadataExt;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use serde_json::{json, Map, Value};
+use vo_common::lock;
 use vo_common::paths::host;
 use vo_moonraker::http::{Client, Error};
 use vo_screen::data::control::{preset_heater_object, Preset, PresetValue};
@@ -96,10 +97,6 @@ struct Database {
 }
 
 type Start = (u64, i64, i64);
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
 
 fn klipper_start() -> Option<Start> {
     let socket = std::fs::metadata(host(KLIPPER_SOCKET)).ok()?;

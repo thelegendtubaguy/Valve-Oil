@@ -4,10 +4,11 @@
 use std::io::Write;
 use std::net::{Shutdown, TcpStream};
 use std::sync::mpsc::{sync_channel, RecvTimeoutError, SyncSender};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{json, Value};
+use vo_common::lock;
 use vo_common::{clock, pyjson};
 use vo_http::websocket::{self, Connection};
 
@@ -89,14 +90,10 @@ fn message(alert: &Value, active: bool) -> Value {
 }
 
 impl Hub {
-    fn lock(&self) -> MutexGuard<'_, Pages> {
-        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
     /// Send what is new in the state and the alerts that `made` gives. They're made here, so earlier ones are never sent
     /// after later ones.
     pub fn show(&self, made: impl FnOnce() -> (Value, Vec<Value>)) {
-        let mut pages = self.lock();
+        let mut pages = lock(&self.0);
         let (state, alerts) = made();
         pages.update(state, alerts);
     }
@@ -109,7 +106,7 @@ impl Hub {
         let _ = writer.set_write_timeout(Some(WRITE_TIMEOUT));
         let (messages, waiting) = sync_channel::<Frame>(WAITING);
         let id = {
-            let mut pages = self.lock();
+            let mut pages = lock(&self.0);
             if pages.pages.len() >= MAX_PAGES {
                 return;
             }
@@ -153,7 +150,7 @@ impl Hub {
                 break;
             }
         }
-        self.lock().pages.retain(|page| page.id != id);
+        lock(&self.0).pages.retain(|page| page.id != id);
         drop(messages);
         let _ = writing.join();
     }

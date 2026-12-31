@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::lock;
 use crate::paths::host;
 
 pub const ZONEINFO: &str = "/usr/share/zoneinfo";
@@ -86,7 +87,7 @@ pub fn printer_zone_name() -> Option<String> {
         fs::metadata(&localtime).ok().map(identity),
         fs::metadata(&timezone).ok().map(identity),
     );
-    let mut kept = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut kept = lock(&KEPT);
     if let Some((kept_key, name)) = kept.as_ref() {
         if *kept_key == key {
             return name.clone();
@@ -169,7 +170,7 @@ pub fn country(name: &str) -> Option<String> {
     let root = host(ZONEINFO);
     let modified = |table: &str| fs::metadata(root.join(table)).and_then(|info| info.modified()).ok();
     let key: Key = (name.to_string(), modified("zone.tab"), modified("zone1970.tab"));
-    let mut kept = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut kept = lock(&KEPT);
     if let Some((kept_key, country)) = kept.as_ref() {
         if *kept_key == key {
             return country.clone();

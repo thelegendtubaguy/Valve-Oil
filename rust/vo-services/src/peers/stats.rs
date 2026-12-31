@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde_json::{json, Value};
-use vo_common::{files, jobs};
+use vo_common::{files, jobs, lock};
 
 use super::owner::{Answer, Owner};
 use crate::share::memory::Rows;
@@ -116,7 +116,7 @@ impl Stats {
     }
 
     fn rows(&self) -> MutexGuard<'_, Rows> {
-        self.rows.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.rows)
     }
 
     fn me(&self) -> String {

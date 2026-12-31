@@ -7,6 +7,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
+use vo_common::lock;
 use vo_moonraker::http::{Client, Error};
 
 use super::util::{host, record, text, Object};
@@ -130,10 +131,7 @@ static BOARD_VERSIONS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 
 /// The firmware the boards last reported, by firmware manifest key; empty before Klipper has answered.
 pub fn board_versions() -> Vec<(String, String)> {
-    BOARD_VERSIONS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone()
+    lock(&BOARD_VERSIONS).clone()
 }
 
 /// Each board's key and Klipper object: the mainboard, the THR, and each USB Box box.cfg names.
@@ -165,14 +163,14 @@ fn remember_board_versions(boards: &[(String, String)], status: &Object) {
         })
         .collect();
     if !found.is_empty() {
-        *BOARD_VERSIONS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = found;
+        *lock(&BOARD_VERSIONS) = found;
     }
 }
 
 /// The printer's state read at most `max_age` ago, for an answer that only shows it. What decides an action reads
 /// [`live_printer`].
 pub fn recent(max_age: Duration) -> Live {
-    if let Some((at, live)) = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref() {
+    if let Some((at, live)) = lock(&LAST).as_ref() {
         if at.elapsed() < max_age {
             return live.clone();
         }
@@ -183,7 +181,7 @@ pub fn recent(max_age: Duration) -> Live {
 /// The printer's state as the installer's checks see it (firmware_update.printer_blockers).
 pub fn live_printer() -> Live {
     let live = read_printer();
-    *LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((Instant::now(), live.clone()));
+    *lock(&LAST) = Some((Instant::now(), live.clone()));
     live
 }
 
@@ -197,7 +195,7 @@ fn read_printer() -> Live {
         "manual_probe=is_active",
         "bed_screws=is_active",
     ];
-    let remembered = HEATERS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+    let remembered = lock(&HEATERS).clone();
     let boards = boards();
     let firmware: Vec<String> = boards.iter().map(|(_, name)| format!("{name}=mcu_version")).collect();
     let mut wanted: Vec<&str> = STATE.to_vec();
@@ -246,7 +244,7 @@ fn read_printer() -> Live {
         return Some(vec![UNKNOWN]);
     };
     if names != remembered {
-        *HEATERS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = names.clone();
+        *lock(&HEATERS) = names.clone();
     }
     if names.is_empty() {
         return Some(idle);

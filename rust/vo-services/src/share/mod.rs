@@ -24,7 +24,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use vo_common::{jobs, paths};
+use vo_common::{jobs, lock, paths};
 use vo_http::{websocket, Reply, Request};
 use vo_moonraker::http::Client;
 
@@ -177,7 +177,7 @@ pub struct Log {
 
 impl Log {
     fn wrote(&self) -> MutexGuard<'_, Option<(String, i64)>> {
-        self.wrote.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.wrote)
     }
 
     /// The log's state, in a numbering of this writer's own.

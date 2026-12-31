@@ -960,10 +960,7 @@ fn append(path: &Path, text: &str, limit: u64) -> io::Result<()> {
 
 fn watcher() -> MutexGuard<'static, Watcher> {
     static WATCHER: OnceLock<Mutex<Watcher>> = OnceLock::new();
-    WATCHER
-        .get_or_init(|| Mutex::new(Watcher::new(&host(PROC), host(LOG))))
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    lock(WATCHER.get_or_init(|| Mutex::new(Watcher::new(&host(PROC), host(LOG)))))
 }
 
 /// Start the watcher's thread.

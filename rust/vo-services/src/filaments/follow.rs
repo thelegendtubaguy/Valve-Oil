@@ -14,6 +14,7 @@ use std::path::Path;
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use vo_common::lock;
 use vo_moonraker::http::Client;
 
 const SETTINGS: &str = "/printer/objects/query?configfile=settings";
@@ -132,25 +133,21 @@ impl Follower {
         }
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Pending> {
-        self.pending.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
     /// The extruder's `max_temp` as last read, for a copy written after a change.
     pub fn max_temp(&self) -> Option<f64> {
-        self.lock().inputs.max_temp
+        lock(&self.pending).inputs.max_temp
     }
 
     /// Stand in for a `max_temp` read from Moonraker.
     #[cfg(test)]
     pub fn assume_max_temp(&self, max_temp: f64) {
-        self.lock().inputs.max_temp = Some(max_temp);
+        lock(&self.pending).inputs.max_temp = Some(max_temp);
     }
 
     /// After a change's write of the copy, which is tried again when it failed.
     pub fn copy_written(&self, wrote: &io::Result<()>) {
         if wrote.is_err() {
-            let mut pending = self.lock();
+            let mut pending = lock(&self.pending);
             pending.copy = true;
             pending.woken = true;
             drop(pending);
@@ -164,7 +161,7 @@ impl Follower {
         // Looked at before the settings are read, so a start meanwhile shows in the next round.
         let start = printer.klipper_start();
         let due = {
-            let pending = self.lock();
+            let pending = lock(&self.pending);
             pending.inputs.max_temp.is_none()
                 || match start {
                     Some(_) => start != pending.settings_from,
@@ -172,7 +169,7 @@ impl Follower {
                 }
         };
         let read = if due { printer.max_temp().ok() } else { None };
-        let mut pending = self.lock();
+        let mut pending = lock(&self.pending);
         if read.is_some() {
             pending.settings_at = Some(Instant::now());
             pending.settings_from = start;
@@ -193,12 +190,12 @@ impl Follower {
     /// One round: read the inputs, then write the copy if it needs it. Answers whether that failed.
     fn round(&self, library: &dyn Library, printer: &dyn Printer) -> bool {
         self.refresh(library, printer);
-        let mut pending = self.lock();
+        let mut pending = lock(&self.pending);
         if pending.copy {
             let inputs = pending.inputs.clone();
             drop(pending);
             let wrote = library.write_copy(&inputs);
-            pending = self.lock();
+            pending = lock(&self.pending);
             pending.copy = wrote.is_err();
             let failure = wrote
                 .err()
@@ -216,7 +213,7 @@ impl Follower {
         loop {
             library.settle();
             self.round(library, printer);
-            let mut pending = self.lock();
+            let mut pending = lock(&self.pending);
             if !pending.woken {
                 pending = self
                     .wake
@@ -346,7 +343,7 @@ mod tests {
         assert_eq!(*fake.settings_reads.lock().unwrap(), reads);
         assert_eq!(write.writes(), 2);
         // Moonraker going away keeps the limit known.
-        follower.lock().settings_at = None;
+        lock(&follower.pending).settings_at = None;
         *fake.max_temp.lock().unwrap() = Err("Connection refused".into());
         follower.round(&write, &fake);
         assert_eq!(write.writes(), 2);

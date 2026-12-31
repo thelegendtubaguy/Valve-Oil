@@ -14,6 +14,7 @@ use std::time::Instant;
 
 use super::peer::Peer;
 use super::shell::Account;
+use vo_common::lock;
 
 /// How much of a shell's output is kept for a page that attaches.
 pub const KEPT_OUTPUT: usize = 256 * 1024;
@@ -136,20 +137,16 @@ impl Session {
         Ok((session, child, reader))
     }
 
-    pub fn lock(&self) -> MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
     /// Hold the order of output and attaching ([`Session::sending`]).
     pub fn sending(&self) -> MutexGuard<'_, ()> {
-        self.sending.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.sending)
     }
 
     /// Keep output and pass it to the page, unless the session is locked.
     pub fn output(&self, data: &[u8]) {
         let _sending = self.sending();
         let peer = {
-            let mut inner = self.lock();
+            let mut inner = lock(&self.inner);
             inner.keep(data);
             if inner.locked {
                 return;

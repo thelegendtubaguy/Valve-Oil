@@ -33,6 +33,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
+use vo_common::lock;
 use vo_common::paths::host;
 use vo_common::signals::Stop;
 use vo_common::{clock, files, listen, notify};
@@ -131,7 +132,7 @@ pub fn main(args: &[String]) -> u8 {
     println!("listening on {LISTEN}");
     notify::ready();
     while !stop.wait(clock::seconds(TICK)) {
-        let last = *service.last.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let last = *lock(&service.last);
         if service.requests.load(Ordering::SeqCst) == 0 && last.elapsed() >= clock::seconds(EXIT_AFTER) {
             println!("nothing to do; exiting until the next request");
             return 0;
@@ -181,7 +182,7 @@ impl Service {
                 let path = path.to_string();
                 let reply = match ACTION_CHECK.check(&mut request) {
                     Ok(body) => {
-                        let _one = self.changing.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                        let _one = lock(&self.changing);
                         match path.as_str() {
                             "/api/control" => self.reply(self.control(&body)),
                             "/api/reset" => self.reply(self.reset()),
@@ -196,7 +197,7 @@ impl Service {
             }
             _ => request.respond(Reply::error(404, "Not found.")),
         }
-        *self.last.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Instant::now();
+        *lock(&self.last) = Instant::now();
         self.requests.fetch_sub(1, Ordering::SeqCst);
     }
 

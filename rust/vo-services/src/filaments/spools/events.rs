@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 use vo_common::jobs::now_utc;
+use vo_common::lock;
 use vo_common::pyjson;
 use vo_http::websocket::{self, Connection};
 
@@ -35,7 +36,7 @@ pub struct Hub {
 impl Hub {
     /// Tell every client of a change, without waiting for any. One too far behind is dropped.
     pub fn send(&self, kind: &str, spool: Value) {
-        let mut clients = self.clients.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut clients = lock(&self.clients);
         if clients.is_empty() {
             return;
         }
@@ -67,14 +68,11 @@ impl Hub {
             let _ = writer.shutdown(Shutdown::Both);
         });
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        self.clients
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push(Client {
-                id,
-                messages: messages.clone(),
-                stream,
-            });
+        lock(&self.clients).push(Client {
+            id,
+            messages: messages.clone(),
+            stream,
+        });
         while let Ok((opcode, payload)) = connection.read_message(MAX_MESSAGE) {
             let answer = match opcode {
                 websocket::OP_PING => websocket::OP_PONG,
@@ -86,10 +84,7 @@ impl Hub {
                 break;
             }
         }
-        self.clients
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .retain(|client| client.id != id);
+        lock(&self.clients).retain(|client| client.id != id);
         // The writer sends what is left, such as the answer to a close, and ends.
         drop(messages);
         let _ = writing.join();

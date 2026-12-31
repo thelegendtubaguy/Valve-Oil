@@ -19,13 +19,13 @@
 use std::fs;
 use std::net::Ipv4Addr;
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
+use std::sync::{Arc, Mutex, TryLockError};
 use std::thread;
 use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 use vo_common::root::{self, AsRoot};
-use vo_common::{command, pyjson};
+use vo_common::{command, lock, pyjson};
 
 use super::body::{self, BUNDLE, INSTALLER_MISSING};
 use super::jobs::PYTHON;
@@ -141,15 +141,11 @@ impl Wifi {
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
     /// The Wi-Fi body (GET api/wifi), with the printer's state read now unless `live` is given.
     pub fn body(&self, live: Option<&Live>) -> Value {
         let adapter = adapter();
         let (scan, join, switching) = {
-            let state = self.lock();
+            let state = lock(&self.state);
             (state.scan.clone(), state.join.clone(), state.switching)
         };
         let read;
@@ -190,7 +186,7 @@ impl Wifi {
         let adapter = adapter();
         let live = live_printer();
         {
-            let mut state = self.lock();
+            let mut state = lock(&self.state);
             let blocked = state.blockers(adapter, &live);
             if !blocked.is_empty() {
                 return Err(Refusal::conflict("Wi-Fi can't be scanned now", blocked));
@@ -226,7 +222,7 @@ impl Wifi {
                 result.insert("error".into(), json!(error));
             }
         }
-        let mut state = self.lock();
+        let mut state = lock(&self.state);
         state.scan.extend(result);
         state.scan.insert("finished_at".into(), json!(now()));
     }
@@ -249,7 +245,7 @@ impl Wifi {
         let adapter = adapter();
         let live = live_printer();
         {
-            let mut state = self.lock();
+            let mut state = lock(&self.state);
             let blocked = state.blockers(adapter, &live);
             if !blocked.is_empty() {
                 return Err(Refusal::conflict("Wi-Fi can't be joined now", blocked));
@@ -316,7 +312,7 @@ impl Wifi {
                  its switch is off",
             );
         }
-        let mut state = self.lock();
+        let mut state = lock(&self.state);
         state
             .join
             .insert("state".into(), json!(if joined { "joined" } else { "failed" }));
@@ -366,7 +362,7 @@ impl Wifi {
         let adapter = adapter();
         let live = live_printer();
         {
-            let mut state = self.lock();
+            let mut state = lock(&self.state);
             let mut blocked = state.blockers(adapter, &live);
             if !enabled && !ethernet_connected() {
                 blocked.push(body::blocker("no_ethernet", wifi_message("no_ethernet")));
@@ -383,7 +379,7 @@ impl Wifi {
         }
         let switched = if enabled { switch_on() } else { switch_off() };
         {
-            let mut state = self.lock();
+            let mut state = lock(&self.state);
             state.switching = false;
             if !enabled && switched.is_ok() {
                 state.scan = idle_scan();
@@ -440,7 +436,7 @@ impl Wifi {
         while !ethernet_connected() && waited.elapsed() < vo_common::clock::seconds(START_ETHERNET_SECONDS) {
             sleep(1.0);
         }
-        self.lock().switching = true;
+        lock(&self.state).switching = true;
         if ethernet_connected() {
             let mut tries = 0;
             loop {
@@ -463,7 +459,7 @@ impl Wifi {
         } else {
             log("Wi-Fi's switch is off but the printer isn't connected over Ethernet, so Wi-Fi stays on");
         }
-        self.lock().switching = false;
+        lock(&self.state).switching = false;
     }
 }
 

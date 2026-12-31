@@ -18,6 +18,7 @@ use std::time::Duration;
 use rusqlite::{params, Connection, ErrorCode, OpenFlags, OptionalExtension, Row, Transaction, TransactionBehavior};
 use serde_json::{json, Map, Value};
 use vo_common::jobs::utc;
+use vo_common::lock;
 
 use super::density;
 use super::events::Hub;
@@ -199,7 +200,7 @@ impl Store {
 
     /// Run `work` on the open database and send the changes it made, one call at a time.
     fn with<T>(&self, work: impl FnOnce(&mut Connection, &mut Events) -> Result<T, Failed>) -> Result<T, Failed> {
-        let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = lock(&self.state);
         let mut events = Events::new();
         let result = (|| {
             if state.connection.is_none() {
@@ -242,7 +243,7 @@ impl Store {
     }
 
     fn entered(&self) -> MutexGuard<'_, Option<Group>> {
-        self.entered.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.entered)
     }
 
     /// Make the file follow the group, which costs something for each printer and so is done only once the group is

@@ -11,10 +11,11 @@ use std::collections::BTreeMap;
 use std::io;
 use std::net::{Ipv4Addr, UdpSocket};
 use std::os::fd::{AsRawFd, FromRawFd};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
+use vo_common::lock;
 use vo_common::{clock, net, paths};
 
 use super::seal::Id;
@@ -115,13 +116,9 @@ fn announcement(packet: &[u8]) -> Option<(Ipv4Addr, String)> {
 }
 
 impl Finder {
-    fn lock(&self) -> MutexGuard<'_, BTreeMap<Ipv4Addr, Heard>> {
-        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
     /// The Valve Oil printers that announce themselves now, by address.
     pub fn found(&self) -> Vec<(Ipv4Addr, Greeting)> {
-        let table = self.lock();
+        let table = lock(&self.0);
         let fresh = table
             .iter()
             .filter(|(_, heard)| heard.heard.elapsed() < clock::seconds(FORGET));
@@ -132,7 +129,7 @@ impl Finder {
 
     /// Take an announcement. Returns whether the address was asked for its greeting, so it needn't be now.
     fn knows(&self, address: Ipv4Addr, serial: &str) -> bool {
-        let mut table = self.lock();
+        let mut table = lock(&self.0);
         let Some(heard) = table.get_mut(&address) else {
             return false;
         };
@@ -141,7 +138,7 @@ impl Finder {
     }
 
     fn keep(&self, address: Ipv4Addr, serial: String, greeting: Option<Greeting>, serves: f64) {
-        let mut table = self.lock();
+        let mut table = lock(&self.0);
         if table.len() >= MAX_ADDRESSES && !table.contains_key(&address) {
             let oldest = table
                 .iter()
@@ -165,7 +162,7 @@ impl Finder {
 
     /// The printer at an address that announced itself, when the service is to hear of it.
     fn tells(&self, address: Ipv4Addr) -> Option<Greeting> {
-        let mut table = self.lock();
+        let mut table = lock(&self.0);
         let heard = table.get_mut(&address)?;
         let greeting = heard.greeting.clone()?;
         if heard.told.is_some_and(|told| told.elapsed() < clock::seconds(TELL_GAP)) {
@@ -397,7 +394,7 @@ mod tests {
         for index in 0..1000u32 {
             finder.keep(Ipv4Addr::from(0x0a00_0000 + index), String::new(), None, ASK_AGAIN);
         }
-        assert_eq!(finder.lock().len(), MAX_ADDRESSES);
+        assert_eq!(lock(&finder.0).len(), MAX_ADDRESSES);
     }
 
     #[test]
@@ -418,7 +415,7 @@ mod tests {
         let told = |address: Ipv4Addr| (0..1000).filter(|_| finder.tells(address).is_some()).count();
         // One printer's flood doesn't hide another.
         assert_eq!(addresses.map(told), [1, 1]);
-        finder.lock().get_mut(&addresses[0]).unwrap().told = Some(Instant::now() - clock::seconds(TELL_GAP));
+        lock(&finder.0).get_mut(&addresses[0]).unwrap().told = Some(Instant::now() - clock::seconds(TELL_GAP));
         assert_eq!(addresses.map(told), [1, 0]);
     }
 

@@ -20,6 +20,7 @@ use rusqlite::types::Value as Sql;
 use rusqlite::{params, params_from_iter, Connection, ErrorCode, OptionalExtension, Row, Transaction};
 use serde_json::{json, Map, Value};
 use vo_common::clock::seconds;
+use vo_common::lock;
 use vo_moonraker::rpc;
 
 use super::log;
@@ -74,7 +75,7 @@ impl Flows {
 
     /// Run `work` on the open database, one call at a time. A damaged file is set aside and a new one started.
     fn with<T>(&self, work: impl Fn(&mut Connection) -> rusqlite::Result<T>) -> rusqlite::Result<T> {
-        let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = lock(&self.state);
         let mut result = self.run(&mut state, &work);
         if let Err(error) = &result {
             if damaged(error) {
@@ -247,7 +248,7 @@ impl rpc::Handler for Taker {
             return;
         };
         if let (Some(id), Some(Value::String(record))) = (params.remove("id"), params.remove("record")) {
-            let sender = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let sender = lock(&self.0);
             let _ = sender.send((id, record));
         }
     }

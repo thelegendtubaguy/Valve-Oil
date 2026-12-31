@@ -32,6 +32,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
+use vo_common::lock;
 use vo_common::{clock, pyjson};
 use vo_http::websocket::{self, Connection, Ended, OP_BINARY, OP_CLOSE, OP_PING, OP_PONG, OP_TEXT};
 use vo_http::{Reply, Request};
@@ -83,7 +84,7 @@ fn hub() -> &'static Arc<Hub> {
 pub fn serve(request: Request) {
     let hub = hub();
     {
-        let mut shared = hub.lock();
+        let mut shared = lock(&hub.shared);
         if shared.viewers.len() + shared.joining >= MAX_VIEWERS {
             drop(shared);
             return request.respond(Reply::error(503, "Too many viewers."));
@@ -91,7 +92,7 @@ pub fn serve(request: Request) {
         shared.joining += 1;
     }
     let Some(connection) = request.websocket() else {
-        hub.lock().joining -= 1;
+        lock(&hub.shared).joining -= 1;
         return;
     };
     hub.viewer(connection);
@@ -155,10 +156,6 @@ struct Hub {
 }
 
 impl Hub {
-    fn lock(&self) -> MutexGuard<'_, Shared> {
-        self.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
     fn active(shared: &Shared, session: u64) -> bool {
         shared.session == session && !shared.viewers.is_empty()
     }
@@ -167,7 +164,7 @@ impl Hub {
         let _ = connection.stream.set_nodelay(true);
         let _ = connection.stream.set_write_timeout(Some(Duration::from_secs(10)));
         let (Ok(socket), Ok(writer)) = (connection.stream.try_clone(), connection.stream.try_clone()) else {
-            self.lock().joining -= 1;
+            lock(&self.shared).joining -= 1;
             return;
         };
         let viewer = Arc::new(Viewer::new(
@@ -176,7 +173,7 @@ impl Hub {
             writer,
         ));
         {
-            let mut shared = self.lock();
+            let mut shared = lock(&self.shared);
             shared.joining -= 1;
             if let Some(state) = &shared.state {
                 viewer.send_json(&state.message());
@@ -215,7 +212,7 @@ impl Hub {
     }
 
     fn leave(&self, viewer: &Arc<Viewer>) {
-        let mut shared = self.lock();
+        let mut shared = lock(&self.shared);
         shared.viewers.retain(|other| !Arc::ptr_eq(other, viewer));
         if shared.hold.as_ref().is_some_and(|hold| hold.owner == viewer.id) {
             shared.hold = None;
@@ -256,7 +253,7 @@ impl Hub {
 
     /// A viewer's message. Anything else is ignored.
     fn command(&self, viewer: &Viewer, message: &Value) {
-        let mut shared = self.lock();
+        let mut shared = lock(&self.shared);
         if message.get("tap") == Some(&Value::Bool(true)) {
             shared.tap_requested = true;
         }
@@ -299,7 +296,7 @@ impl Hub {
 
     /// Send the viewers `messages`, which wake each sender once.
     fn broadcast(&self, session: u64, messages: &[Message]) {
-        let shared = self.lock();
+        let shared = lock(&self.shared);
         if shared.session != session {
             return;
         }
@@ -314,20 +311,17 @@ impl Hub {
 
     /// The session's socket: bound while it lasts, each datagram analyzed and its frames sent, and tap tests run.
     fn receive(self: Arc<Self>, session: u64) {
-        let _one = self
-            .socket_thread
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _one = lock(&self.socket_thread);
         let path = host(SOCKET);
         let socket = loop {
-            if !Hub::active(&self.lock(), session) {
+            if !Hub::active(&lock(&self.shared), session) {
                 return;
             }
             match bind(&path) {
                 Ok(socket) => break socket,
                 Err(error) => {
                     log(&format!("Couldn't listen on {}: {error}", path.display()));
-                    let shared = self.lock();
+                    let shared = lock(&self.shared);
                     let _ = self.changed.wait_timeout(shared, Duration::from_secs(1));
                 }
             }
@@ -348,7 +342,7 @@ impl Hub {
         };
         loop {
             let (requested, streaming) = {
-                let mut shared = self.lock();
+                let mut shared = lock(&self.shared);
                 if !Hub::active(&shared, session) {
                     break;
                 }
@@ -403,7 +397,7 @@ impl Hub {
         }
         drop(socket);
         let _ = std::fs::remove_file(&path);
-        self.lock().tap_active = false;
+        lock(&self.shared).tap_active = false;
     }
 
     /// Feed a tap test samples, and tell the viewers when it hears a knock and what it found.
@@ -427,10 +421,7 @@ impl Hub {
 
     /// The session's Klipper side: the lease, the print check, the idle pause, and the hold.
     fn control(self: Arc<Self>, session: u64) {
-        let _one = self
-            .klipper_thread
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _one = lock(&self.klipper_thread);
         let mut link = KlipperLink::default();
         let mut leased = false;
         let mut paused = false;
@@ -442,7 +433,7 @@ impl Hub {
         let mut missed = 0u32;
         loop {
             let (active, resume, stop_hold, hold) = {
-                let shared = self.lock();
+                let shared = lock(&self.shared);
                 // A hold is renewed every HOLD_RENEW_SECONDS; otherwise nothing is due before the next check.
                 let wait = if shared.hold.is_some() {
                     clock::seconds(HOLD_RENEW_SECONDS) / 2
@@ -483,7 +474,7 @@ impl Hub {
                     .request("vo_shaketune/hold", params)
                     .ok()
                     .and_then(|answer| answer.get("running").and_then(Value::as_bool));
-                let mut shared = self.lock();
+                let mut shared = lock(&self.shared);
                 if let Some(hold) = shared.hold.as_mut().filter(|hold| hold.owner == owner) {
                     match running {
                         Some(true) => hold.seen_running = true,
@@ -512,7 +503,7 @@ impl Hub {
             } else {
                 RENEW_SECONDS
             });
-            let mut shared = self.lock();
+            let mut shared = lock(&self.shared);
             if shared.session == session && shared.state.as_ref() != Some(&state) {
                 for viewer in &shared.viewers {
                     viewer.send_json(&state.message());
@@ -591,7 +582,7 @@ impl Hub {
         let testing = text(shaketune.get("phase")).is_some_and(|phase| !phase.is_empty());
         let holding = !matches!(shaketune.get("hold"), None | Some(Value::Null));
         let busy = {
-            let shared = self.lock();
+            let shared = lock(&self.shared);
             testing || holding || shared.hold.is_some() || shared.tap_active || shared.tap_requested
         };
         if busy {
@@ -752,11 +743,11 @@ impl Viewer {
     }
 
     fn outbox(&self) -> MutexGuard<'_, Outbox> {
-        self.outbox.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.outbox)
     }
 
     fn heard(&self) {
-        *self.heard.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Instant::now();
+        *lock(&self.heard) = Instant::now();
     }
 
     /// Queue messages. A viewer that falls behind loses its oldest pictures, never a text message.
@@ -806,7 +797,7 @@ impl Viewer {
             let count = outbox.messages.len().min(WRITTEN);
             messages.extend(outbox.messages.drain(..count));
             drop(outbox);
-            let heard = *self.heard.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let heard = *lock(&self.heard);
             if heard.elapsed() >= SILENCE {
                 self.close();
                 return;
@@ -827,9 +818,6 @@ impl Viewer {
     }
 
     fn write(&self, frames: &[u8]) -> io::Result<()> {
-        self.writer
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .write_all(frames)
+        lock(&self.writer).write_all(frames)
     }
 }

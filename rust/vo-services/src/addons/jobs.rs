@@ -7,12 +7,13 @@
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::io::AsRawFd;
-use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
+use std::sync::{Arc, Mutex, TryLockError};
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Map, Value};
 use vo_common::jobs::{alive, JobFiles};
+use vo_common::lock;
 use vo_common::root::AsRoot;
 use vo_common::{clock, paths};
 
@@ -218,10 +219,6 @@ fn read(files: &JobFiles) -> Option<Map<String, Value>> {
         Value::Object(job) => Some(job),
         _ => None,
     }
-}
-
-fn lock(mutex: &Mutex<()>) -> MutexGuard<'_, ()> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Seconds since 1970, as Python's `time.time()`.

@@ -15,3 +15,10 @@ pub mod pytext;
 pub mod root;
 pub mod signals;
 pub mod tz;
+
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+/// Lock `mutex`. What a thread that panicked left is taken as it is, as only tests unwind.
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}

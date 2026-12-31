@@ -3,10 +3,10 @@
 
 use std::io;
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::Mutex;
 
 use serde_json::{json, Map, Value};
-use vo_common::{files, jobs};
+use vo_common::{files, jobs, lock};
 
 use super::log;
 use super::text::Kind;
@@ -187,24 +187,24 @@ impl Store {
         store
     }
 
-    fn lock(&self) -> MutexGuard<'_, Marked> {
-        self.kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
     pub fn all(&self) -> Vec<Destination> {
-        self.lock().0.clone()
+        lock(&self.kept).0.clone()
     }
 
     pub fn marked(&self) -> Marked {
-        self.lock().clone()
+        lock(&self.kept).clone()
     }
 
     pub fn get(&self, id: u64) -> Option<Destination> {
-        self.lock().0.iter().find(|destination| destination.id == id).cloned()
+        lock(&self.kept)
+            .0
+            .iter()
+            .find(|destination| destination.id == id)
+            .cloned()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.lock().0.is_empty()
+        lock(&self.kept).0.is_empty()
     }
 
     /// Change the destinations and save them; one that couldn't be saved leaves them as they were.
@@ -218,7 +218,7 @@ impl Store {
     }
 
     fn save<T>(&self, change: impl FnOnce(&mut Marked) -> T) -> io::Result<T> {
-        let mut kept = self.lock();
+        let mut kept = lock(&self.kept);
         let mut next = kept.clone();
         let answer = change(&mut next);
         let saved: Vec<Value> = next.0.iter().map(Destination::saved).collect();

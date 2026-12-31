@@ -30,6 +30,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use rusqlite::{Transaction, TransactionBehavior};
 use serde_json::{json, Map, Value};
+use vo_common::lock;
 use vo_common::paths::host;
 use vo_http::{ActionCheck, Reply, Request, Server};
 use vo_moonraker::http::Client;
@@ -180,7 +181,7 @@ impl Service {
     /// in it.
     fn library(&self) -> spools::Library<MutexGuard<'_, ()>> {
         let connection = self.logged().ok();
-        let hold = self.writing.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let hold = lock(&self.writing);
         spools::Library {
             connection,
             _hold: hold,
@@ -190,7 +191,7 @@ impl Service {
     /// A filament's name, vendor, and type, with a hold on the library's changes, so its ID stays its own until the
     /// hold is dropped. A library that can't be read knows no filament.
     fn described(&self, id: &str) -> (Option<[Option<String>; 3]>, MutexGuard<'_, ()>) {
-        let writing = self.writing.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let writing = lock(&self.writing);
         let described = library::open(&self.paths.database).and_then(|connection| library::described(&connection, id));
         (described.ok().flatten(), writing)
     }
@@ -288,7 +289,7 @@ impl Service {
         let slots = Some(())
             .filter(|()| waited && !(self.busy)(&self.paths))
             .and_then(|()| self.saved_slots());
-        let _writing = self.writing.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _writing = lock(&self.writing);
         let mut connection = library::open(&self.paths.database)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let group = Group::read(&self.paths.group);
@@ -329,7 +330,7 @@ impl Service {
     }
 
     fn copied(&self) -> MutexGuard<'_, Option<Inputs>> {
-        self.copied.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.copied)
     }
 
     /// The VO screen's copy as it is now: the file, unless it was written for something else.
@@ -471,7 +472,7 @@ impl follow::Library for Service {
 
     /// The copy's write at start, after a failed one, or for new inputs, taken between changes.
     fn write_copy(&self, inputs: &Inputs) -> io::Result<()> {
-        let _writing = self.writing.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _writing = lock(&self.writing);
         let connection =
             library::open(&self.paths.database).map_err(|refusal| io::Error::other(format!("{refusal:?}")))?;
         Service::write_copy(self, &connection, inputs)
