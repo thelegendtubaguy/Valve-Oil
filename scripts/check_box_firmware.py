@@ -28,8 +28,9 @@ own code (USB stack, delays, PLL setup, and the final jump or reset stubbed;
 flash controller modelled at register level): stock and patched transfers,
 lost acknowledgements, an unacknowledged packet 0, a non-erasing probe, and a
 resident bootloader. For a build with inert bytes, the manifest names the
-backup's own value at each, other values there are admitted as that build and
-run the same transfers, and any other changed byte is refused.
+backup's own values there, the backup with all of them changed is admitted as
+that build and runs the same transfers without reading one, and a change to any
+other vector or to the code is refused.
 
 --ram-dump: runs the application's shutdown handlers from a configured Box's
 RAM (read with debug_read): stock must re-enter shutdown(), patched must reach
@@ -1109,8 +1110,8 @@ def check_rfid(patched: bytes) -> None:
 # ---- bootloader emulation --------------------------------------------------
 
 class Board:
-    def __init__(self, boot: bytes, app_region: bytes, hooks: dict):
-        self.hooks = hooks
+    def __init__(self, boot: bytes, app_region: bytes, hooks: dict, inert: frozenset = frozenset()):
+        self.hooks, self.inert = hooks, inert
         self.boot = boot
         self.uc = uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
         for base, size in ((0x08000000, 0x40000), (0x1FFF0000, 0x10000), (0x20000000, 0x10000),
@@ -1123,6 +1124,8 @@ class Board:
         self.sent, self.erases, self.bad, self.keys = [], [], [], []
         self.halted, self.ms, self.pending = None, 0, None
         uc.hook_add(UC_HOOK_CODE, self._code)
+        if inert:
+            uc.hook_add(UC_HOOK_MEM_READ, self._inert_read, begin=0x08000000, end=0x08007FFF)
         uc.hook_add(UC_HOOK_MEM_WRITE, self._flash_write, begin=0x08000000, end=0x0803FFFF)
         uc.hook_add(UC_HOOK_MEM_WRITE, self._controller, begin=0x40023C00, end=0x40023C1F)
         uc.reg_write(UC_ARM_REG_SP, 0x20010000)
@@ -1130,6 +1133,10 @@ class Board:
         self.main_sp = uc.reg_read(UC_ARM_REG_SP)
         # Frames sent before USB enumeration never reach the host.
         self.sent.clear()
+
+    def _inert_read(self, uc, access, address, size, value, user):
+        if any(at - 0x08000000 in self.inert for at in range(address, address + size)):
+            self.bad.append(("inert byte read", address))
 
     def _return(self, value=0):
         self.uc.reg_write(UC_ARM_REG_R0, value)
@@ -1249,11 +1256,12 @@ def check_transfers(boot: bytes, stock: bytes, patched: bytes, manifest: dict) -
     profile = tool.bootloader_profile(boot, manifest)
     padded = (len(stock) + 1023) // 1024 * 1024
     hooks = BOOTLOADER_HOOKS[profile["sha256"]]
+    inert = frozenset(inert_offsets(profile))
     fill = hooks.get("fill", 0)
     installed = stock + bytes([fill]) * (padded - len(stock))
 
     def board(app_region=installed):
-        b = Board(boot, app_region, hooks)
+        b = Board(boot, app_region, hooks, inert)
         b.tick(600)
         return b
 
@@ -1293,23 +1301,25 @@ def check_transfers(boot: bytes, stock: bytes, patched: bytes, manifest: dict) -
     print("transfer: non-erasing probe returns to the application OK")
 
 
+def inert_offsets(profile: dict) -> dict[int, int]:
+    """Each inert byte's offset and the build's own value there."""
+    return {offset + index: byte for offset, value in tool.inert_ranges(profile) for index, byte in enumerate(value)}
+
+
 def check_inert_bytes(boot: bytes, stock: bytes, patched: bytes, manifest: dict) -> None:
     profile = tool.bootloader_profile(boot, manifest)
-    inert = {int(entry["offset"], 0): bytes.fromhex(entry["value"])[0] for entry in profile.get("inert_bytes", ())}
+    inert = inert_offsets(profile)
     if not inert or tool.digest(boot) != profile["sha256"]:
         return  # a variant itself; its build's own backup checks the declared values
-    for offset, value in inert.items():
-        require(boot[offset] == value, f"inert byte {offset:#x}: the manifest's value is not the build's own")
-        for other in (0x20, value ^ 0xFF):
-            variant = bytearray(boot)
-            variant[offset] = other
-            # Admitted as the build, or as a bootloader the manifest names that runs the build's code.
-            build = tool.admitted_bootloader(bytes(variant), manifest)
-            require(build is not None and BOOTLOADER_HOOKS[build] is BOOTLOADER_HOOKS[profile["sha256"]],
-                    f"inert byte {offset:#x} = {other:#04x}: not admitted as its build")
-            print(f"inert byte {offset:#x} = {other:#04x}: admitted as {build[:8]}; transfers:")
-            check_transfers(bytes(variant), stock, patched, manifest)
-    for offset in sorted({0x00, 0x04, 0x42, 0x44, 0x200, len(boot) - 1} - set(inert)):
+    require(all(boot[offset] == value for offset, value in inert.items()), "inert bytes: not the build's own values")
+    for name, change in (("inverted", lambda value: value ^ 0xFF), ("0x20", lambda value: 0x20)):
+        variant = bytearray(boot)
+        for offset, value in inert.items():
+            variant[offset] = change(value)
+        require(tool.admitted_bootloader(bytes(variant), manifest) == profile["sha256"], f"inert bytes {name}: not admitted")
+        print(f"all {len(inert)} inert bytes {name}: admitted as {profile['sha256'][:8]}, none read; transfers:")
+        check_transfers(bytes(variant), stock, patched, manifest)
+    for offset in (offset for offset in (*range(0x200), 0x1000, 0x2000, 0x3000) if offset not in inert):
         variant = bytearray(boot)
         variant[offset] ^= 0x01
         require(tool.admitted_bootloader(bytes(variant), manifest) is None, f"byte {offset:#x} changed: admitted")

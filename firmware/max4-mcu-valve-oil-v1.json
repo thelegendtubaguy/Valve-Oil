@@ -86,9 +86,30 @@
       "start_timeout": 60,
       "inert_bytes": [
         {
-          "offset": "0xa2",
-          "value": "00",
-          "description": "Third byte of the IRQ 24 (TIM1_BRK/TIM9) vector, which points at the default handler; the bootloader enables only IRQ 29 and IRQ 67 and never moves the vector table."
+          "offset": "0x40",
+          "value": "5d3500085d3500085d3500085d3500085d3500085d3500085d3500085d3500085d3500085d3500085d3500085d3500085d3500085d3500085d3500085d3500085d3500085d3500085d3500085d3500085d3500085d3500085d3500085d3500085d3500085d3500085d3500085d3500085d350008",
+          "description": "Vectors of IRQ 0-28, never enabled."
+        },
+        {
+          "offset": "0xb8",
+          "value": "5d3500085d3500085d3500085d3500085d3500085d3500085d3500085d3500085d3500085d3500085d3500085d350008",
+          "description": "Vectors of IRQ 30-41, never enabled."
+        },
+        {
+          "offset": "0xec",
+          "value": "5d3500085d3500085d3500085d3500085d350008000000005d3500085d3500085d3500085d3500085d3500085d3500085d3500085d3500085d3500085d3500085d3500085d35000800000000000000005d3500085d3500085d3500085d350008",
+          "description": "Vectors of IRQ 43-66, never enabled."
+        },
+        {
+          "offset": "0x150",
+          "value": "5d3500085d3500085d3500085d3500085d3500085d3500085d3500085d3500085d3500085d3500085d350008000000005d3500085d350008",
+          "description": "Vectors of IRQ 68-81, never enabled."
+        },
+        {
+          "offset": "0x4000",
+          "value": "ff",
+          "length": 16384,
+          "description": "Blank flash after the code."
         }
       ]
     },
