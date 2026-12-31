@@ -83,7 +83,7 @@ Only after verifying non-erasing entry, application return, and independent reco
 
 ```bash
 /home/qidi/klippy-env/bin/python scripts/flash_thr_firmware.py transfer \
-  --image firmware/thr-open/open-valve-oil.7.bin \
+  --image firmware/thr-open/open-valve-oil.8.bin \
   --backup-dir dist/thr-before --reset --progress dist/thr-progress.json \
   --printer-idle-confirmed --confirm-write
 ```
@@ -98,7 +98,7 @@ A successful transfer reports `transfer_acknowledged: true` and `verified: false
 /home/qidi/klippy-env/bin/python scripts/flash_thr_firmware.py snapshot \
   --output-dir dist/thr-after --printer-idle-confirmed
 /home/qidi/klippy-env/bin/python scripts/flash_thr_firmware.py verify \
-  --image firmware/thr-open/open-valve-oil.7.bin \
+  --image firmware/thr-open/open-valve-oil.8.bin \
   --backup-dir dist/thr-after --original-backup-dir dist/thr-before
 ```
 
@@ -172,7 +172,7 @@ On a development computer, install `firmware/check-requirements.txt`, then run:
 ```bash
 python3 scripts/check_thr_flashing.py \
   --stock-image stock-thr.bin \
-  --patched-image firmware/thr-open/open-valve-oil.7.bin
+  --patched-image firmware/thr-open/open-valve-oil.8.bin
 ```
 
 Add `--bootloader-backup bootloader.bin` to execute a captured bootloader's actual parser, erase loop, programming bounds, and reply construction. Repeat that option to check each exact profile in `scripts/thr_bootloaders.py`; pass `--manifest thr-02.02.01.09.json` with the Smart 5's images for `a21a3019…`. Every profile is checked for full transfers, what a quiet session does, duplicate packets, lost acknowledgements, non-erasing identity sessions, and admission boundaries. `46358f30…` leaves short-packet padding erased; `31f8344d…` programs zeros. UART output, flash-controller register operations, application jumps, and system resets are emulated; these checks do not validate electrical behavior or physical recovery access. No bootloader binary is shipped in the repository.

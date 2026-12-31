@@ -524,12 +524,25 @@ The open THR firmware SHALL answer every command that Valve Oil's Klipper, QIDI'
 - **WHEN** Valve Oil's or QIDI's Klipper connects to a THR running the open firmware with a supported printer's stock configuration
 - **THEN** every command that configuration needs exists, and the load cell's configuration, zero, and readings have the same meaning as with QIDI's image
 
+The open THR firmware SHALL read the accelerometer over the chip's own SPI when Klipper names the pins it is wired to for software SPI, and SHALL answer with the same bytes.
+
 #### Scenario: Going back
 - **WHEN** a transfer tool asks the running open firmware to reset
 - **THEN** the board restarts into QIDI's bootloader, which is unchanged
 
+#### Scenario: Measuring vibration
+- **WHEN** Valve Oil's or QIDI's Klipper sets the accelerometer up on software SPI and measures with it
+- **THEN** the samples are the ones software SPI would have read, in order, and the load cell reads as before
+
+### Requirement: The open THR image starts the same after every bootloader
+The open THR firmware SHALL leave the clock QIDI's bootloader started in steps of at most half the bus clock, and SHALL turn off or change a clock only once the chip has left it. It SHALL clear the FPU state a bootloader leaves, so that interrupts take the same stack on every board, and its stack SHALL hold the deepest use the firmware's checks reach with room to spare.
+
+#### Scenario: Power-on
+- **WHEN** any admitted bootloader starts the open firmware
+- **THEN** the board ends with the clock, flash, and serial setup QIDI's image has, and answers Klipper
+
 ### Requirement: Noise spikes on a thermistor don't reach its temperature
-The open THR firmware SHALL leave a spike that reaches only one conversion of an analog pin out of the reading Klipper gets. A sensor that is shorted, open, or out of range SHALL shut the THR down at the same reading as with QIDI's image, less than 1 ms later. The chip's own temperature SHALL be read as QIDI's image reads it.
+The open THR firmware SHALL leave a spike that reaches only one conversion of an analog pin out of the reading Klipper gets. A sensor that is shorted, open, or out of range SHALL shut the THR down at the same reading as with QIDI's image, less than 1 ms later. The chip's own temperature SHALL be converted as QIDI's image converts it, but sampled for at least the 17.1 µs the chip needs.
 
 #### Scenario: A spike
 - **WHEN** electrical noise reaches one conversion of the Smart 5's hotend thermistor
@@ -553,6 +566,10 @@ While the load cell is armed for homing, the open THR firmware SHALL stop the mo
 #### Scenario: Contact before the move's trigger has started
 - **WHEN** the nozzle touches the bed after the load cell is armed and before the trigger that stops the move has reached the THR
 - **THEN** the move stops when that trigger starts
+
+#### Scenario: Homing after a cleared shutdown
+- **WHEN** the THR shuts down while it reads the load cell, the shutdown is cleared without a reset, and Z homes again
+- **THEN** the move stops on contact as before the shutdown
 
 #### Scenario: One spoiled reading
 - **WHEN** one reading is garbled while the nozzle is clear of the bed

@@ -98,10 +98,8 @@ HOOKS = {
     # a Q2 are untraced.
     "macro_status": {"status": ("multi_color_controller.box.b_endstop_state",)},
     "box_heater_refresh": {
-        "methods": ("aht20_f.AHT20_F._sample_aht20_f",),
         "status": ("temperature_sensor heater_temp_a_box1.temperature",
                    "temperature_sensor heater_temp_b_box1.temperature"),
-        "unproven": ("sample_timer",),
     },
     "box_link_monitor": {
         "status": LINK_STATS + ("print_stats.state", "heater_generic heater_box1.target",
@@ -266,7 +264,7 @@ class Q2BoxNamesTest(unittest.TestCase):
         self.assertEqual(Q2["box_firmware"], "KLP_MCU_MKS_V2_1.1.3")
         self.assertNotIn("02.03.01.13", json.dumps(Q2))
         for name in ("box_extras.so", "box2base.so", "box_stepper.so", "multi_color_controller.so",
-                     "box485_multicolor.so", "aht20_f.so", "save_variables.py"):
+                     "box485_multicolor.so", "save_variables.py"):
             with self.subTest(file=name):
                 self.assertRegex(Q2_SHA256[name], r"\A[0-9a-f]{64}\Z")
 

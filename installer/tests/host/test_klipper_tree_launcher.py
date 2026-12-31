@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from installer.runtime import klipper_tree, messages, safety, system_optimizations
+from installer.runtime import auto_update, cli, klipper_tree, messages, safety, system_optimizations
 from installer.runtime.cli import resolve_runtime_paths
 from installer.runtime.errors import KlipperTreeRefusedError
 from installer.runtime.manifest import load_manifest
@@ -115,10 +115,13 @@ class LauncherTests(unittest.TestCase):
             "a QIDI module changed": (lambda: replace_same_size(self.qidi / "extras/box_stepper.so"),
                                       "qidi_modules_changed"),
             "a QIDI module added": (lambda: (self.qidi / "extras/new.so").write_bytes(b"new"), "qidi_modules_changed"),
-            # As an earlier QIDI image left a compiled heater_feng beside heater_feng.py on some Max 4s: Valve Oil's
-            # Klipper imports its own module of that name.
+            # Valve Oil's Klipper imports its own module of that name.
             "a compiled copy of a module the tree has its own of": (
                 lambda: (self.qidi / "extras/heaters.cpython-39-aarch64-linux-gnu.so").write_bytes(b"heaters"), None),
+            # As every printer has them, and an earlier QIDI image left a compiled heater_feng on some Max 4s.
+            "QIDI modules no printer uses": (
+                lambda: [(self.qidi / f"{module}.cpython-39-aarch64-linux-gnu.so").write_bytes(b"any build")
+                         for module in klipper_tree.UNUSED_MODULES], None),
             "a tree file changed": (lambda: replace_same_size(self.tree / "klippy/klippy.py"), "tree_changed"),
             "a copied QIDI module removed": (lambda: (self.tree / "klippy/extras/box_stepper.so").unlink(),
                                              "tree_changed"),
@@ -373,6 +376,47 @@ class RefusalTests(unittest.TestCase):
             system_optimizations.TREE_REFUSAL_FIRMWARE,
             "Valve Oil's Klipper isn't checked with QIDI's Klipper modules of firmware 01.01.06.03 yet."))
 
+    def test_a_section_of_a_module_it_leaves_out_is_refused_before_anything_changes(self):
+        """Klipper wouldn't start with a section whose module isn't there, and an operator may have uncommented QIDI's
+        [motion_accuracy_calibration] or added one of the others in a file of their own. Older firmware is refused for
+        it too, before QIDI's firmware update, which would put the section back and then find the install refused."""
+        for firmware, section in (("01.01.02.01", "motion_accuracy_calibration"), ("01.01.02.01", "heater_feng"),
+                                  ("01.01.06.03", "heater_air")):
+            with self.subTest(section=section):
+                paths, manifest, env, root, patch = self.printer(firmware, tree=firmware != "01.01.06.03")
+                printer_cfg = paths.printer_data_root / "config/printer.cfg"
+                stock = printer_cfg.read_text(encoding="utf-8")
+                (printer_cfg.parent / "own").mkdir()
+                own = printer_cfg.parent / "own/heaters.cfg"
+                own.write_text(f"#[{section}]\n[gcode_macro _{section}]\ngcode:\n", encoding="utf-8")
+                printer_cfg.write_text("[include own/*.cfg]\n" + stock, encoding="utf-8")
+                with patch:
+                    self.assertNotEqual((self.refusal(paths, manifest, env)[0] or ("",))[0],
+                                        system_optimizations.TREE_REFUSAL_SECTION)
+                    own.write_text(f"[{section}]\nenable_calibration: True\n", encoding="utf-8")
+                    self.assertEqual(self.refusal(paths, manifest, env)[0], (
+                        system_optimizations.TREE_REFUSAL_SECTION,
+                        messages.KLIPPER_SECTION_UNSUPPORTED.format(section=section, file="heaters.cfg")))
+                    printer_before, root_before = snapshot_tree(paths.printer_data_root), snapshot_tree(root)
+                    with self.assertRaisesRegex(KlipperTreeRefusedError, "heaters.cfg uses a QIDI Klipper module"):
+                        run_install(paths, manifest, PlainReporter(io.StringIO()), input_stream=io.StringIO("yes\n"),
+                                    urlopen=moonraker_urlopen(), environ=env, run=fake_host_run(root))
+                self.assertEqual(snapshot_tree(paths.printer_data_root), printer_before)
+                self.assertEqual(snapshot_tree(root), root_before)
+
+    def test_an_automatic_update_says_why_it_was_refused(self):
+        """An update's installer runs on its own, so its refusal reaches the owner only through the file the update
+        gives it."""
+        paths, manifest, env, root, patch = self.printer()
+        stage = auto_update.staging_root(paths) / f"{auto_update.STAGING_PREFIX}test"
+        stage.mkdir(parents=True)
+        failure = stage / auto_update.FAILURE_FILE
+        reason = messages.KLIPPER_SECTION_UNSUPPORTED.format(section="heater_feng", file="printer.cfg")
+        with mock.patch.object(cli, "_install", side_effect=KlipperTreeRefusedError(reason)):
+            self.assertEqual(cli.main(["install", "--yes", "--plain"], stream=io.StringIO(), bundle_root=REPO_ROOT,
+                                      environ={**env, auto_update.FAILURE_FILE_ENV: str(failure)}), 1)
+        self.assertIn(reason, failure.read_text(encoding="utf-8"))
+
     def test_an_install_that_refuses_changes_nothing(self):
         paths, manifest, env, root, _patch = self.printer("01.01.06.03", tree=False)
         printer_before, root_before = snapshot_tree(paths.printer_data_root), snapshot_tree(root)
@@ -508,7 +552,7 @@ class PackageTreeTests(unittest.TestCase):
             # Another folder's module of the same name is another module.
             plan("heaters.so")
 
-    def test_every_firmwares_tree_has_valve_oils_closed_loop_and_not_qidis(self):
+    def test_every_firmwares_tree_has_valve_oils_modules_and_not_qidis(self):
         manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
         lists = manifest.system_optimizations.klipper_tree.qidi_modules
         self.assertEqual({manifest.printer_for_firmware(firmware).id for firmware, _ in lists},
@@ -521,8 +565,11 @@ class PackageTreeTests(unittest.TestCase):
                     extra_modules=[(REPO_ROOT / "installer" / module.source, module.destination)
                                    for module in manifest.install.extra_modules],
                     qidi_modules=dict(modules))
-                self.assertEqual([path for path in tree.expected() if path.startswith("klippy/extras/closed_loop.")],
-                                 ["klippy/extras/closed_loop.py"])
+                for name in ("closed_loop", "aht20_f"):
+                    self.assertEqual([path for path in tree.expected() if path.startswith(f"klippy/extras/{name}.")],
+                                     [f"klippy/extras/{name}.py"])
+                self.assertEqual({klipper_tree.module_name(path[len("klippy/"):]) for path in tree.expected()}
+                                 & klipper_tree.UNUSED_MODULES, set())
                 # The two QIDI modules it works with.
                 self.assertLess({"klippy/extras/cl_interface.so", "klippy/extras/upgrade_motor.so"},
                                 set(tree.expected()))
