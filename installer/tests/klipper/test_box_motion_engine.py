@@ -42,10 +42,11 @@ class EngineGCode(GCode):
 
 class Heaters:
     def __init__(self):
-        self.targets = []
+        self.targets, self.target = [], 240.
 
     def set_temperature(self, heater, temp, wait=False):
         self.targets.append((heater, temp))
+        self.target = temp
 
 
 def start(state="standby", qidi_commands=(), before_ready=None):
@@ -65,6 +66,7 @@ def start(state="standby", qidi_commands=(), before_ready=None):
     printer.objects["print_stats"] = types.SimpleNamespace(state=state)
     printer.objects["heaters"] = heaters = Heaters()
     printer.objects["extruder"].get_heater = lambda: "extruder-heater"
+    printer.objects["extruder"].get_status = lambda eventtime: {"target": heaters.target}
     printer.heaters = heaters
     box = MODULE.BoxMotion(printer.config)
     printer.objects["vo_box_motion"] = box
@@ -280,6 +282,13 @@ class StopTests(unittest.TestCase):
                 self.assertEqual(printer.heaters.targets, [])
                 self.assertEqual(printer.gcode.responses[-1],
                                  "Box flow stopped. The nozzle stays hot because a print is %s." % (state,))
+
+    def test_stopping_during_a_pause_that_turned_the_hotend_off_doesnt_call_it_hot(self):
+        printer, box = self.paused("paused")
+        printer.heaters.target = 0.
+        printer.gcode.run("FLOW_STOP")
+        self.assertEqual(printer.heaters.targets, [])
+        self.assertEqual(printer.gcode.responses[-1], "Box flow stopped.")
 
     def test_stopping_with_no_flow_changes_nothing(self):
         printer, box = start()
