@@ -59,7 +59,7 @@
   "topbar": {
     "switch_theme": "テーマを切り替え",
     "estop": "緊急停止",
-    "estop_short": "停止",
+    "estop_short": "緊急停止",
     "estop_title": "緊急停止：プリンターを即座に停止します。停止後は Klipper の再起動が必要です。",
     "estop_confirm_title": "緊急停止しますか？",
     "estop_confirm_body": "Klipper がプリンターを即座に停止します。停止後は再起動が必要です。",

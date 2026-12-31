@@ -363,7 +363,7 @@ pub fn estop<A: Clone + PartialEq>(ui: &mut Ui<A>, r: Rect, label: &str, size: f
     let fill = if ui.is_pressed(&action) { t.crimson.with_alpha(0.3) } else { t.bad_tint };
     let (crimson, red) = (t.crimson, t.bad);
     ui.push(Step::Box { r, radius: 10.0, fill, ring: Some(Ring::inset(crimson, 1.0)) });
-    centered_label(ui, r, &Label::new(label, size).icon(Icon::OctagonX, 18.0), BOLD, 6.0, red);
+    centered_label(ui, r, &Label::new(label, size).icon(Icon::TriangleAlert, 18.0), BOLD, 6.0, red);
     ui.hit(r, action);
 }
 

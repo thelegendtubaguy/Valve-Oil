@@ -521,7 +521,7 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
                 screen,
                 question,
                 Label::new(keep, 17.0),
-                (Label::new(stop, 17.0).icon(crate::gfx::icons::Icon::OctagonX, 20.0), ButtonKind::Danger),
+                (Label::new(stop, 17.0).icon(crate::gfx::icons::Icon::TriangleAlert, 20.0), ButtonKind::Danger),
                 Action::Dismiss,
                 Action::StopNow,
             )
