@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 use vo_common::lock;
-use vo_common::{clock, files, jobs, net, paths::host};
-use vo_moonraker::http::{self, Client};
+use vo_common::{clock, files, jobs, paths::host};
+use vo_moonraker::http::{self, moonraker};
 use vo_moonraker::rpc::{self, Connection};
 use vo_screen::data::i18n::Language;
 
@@ -75,7 +75,6 @@ pub struct Follower {
     seen: PathBuf,
     /// What the file holds.
     kept: Mutex<Option<Value>>,
-    client: Client,
     inputs: Mutex<Option<Sender<Input>>>,
     voice: Mutex<Voice>,
     started: Instant,
@@ -94,7 +93,6 @@ impl Follower {
             alerts: Alerts::new(kept.as_ref().and_then(|kept| kept.get("alerts"))),
             seen,
             kept: Mutex::new(kept),
-            client: Client::new(&net::local(vo_moonraker::URL)),
             inputs: Mutex::new(None),
             voice: Mutex::new(Voice::default()),
             started: Instant::now(),
@@ -284,8 +282,7 @@ impl Follower {
 
     /// How long the print that just ended took.
     fn took(&self) -> Option<f64> {
-        let answer = self
-            .client
+        let answer = moonraker()
             .get_json("/printer/objects/query?print_stats=state,total_duration", READ_TIMEOUT)
             .ok()?;
         let stats = &answer["result"]["status"]["print_stats"];
@@ -309,7 +306,7 @@ impl Follower {
     /// A value of Moonraker's database, null when it has none, or None without an answer.
     fn setting(&self, namespace: &str, key: &str) -> Option<Value> {
         let path = format!("/server/database/item?namespace={namespace}&key={key}");
-        match self.client.get_json(&path, READ_TIMEOUT) {
+        match moonraker().get_json(&path, READ_TIMEOUT) {
             Ok(answer) => Some(answer["result"]["value"].clone()),
             Err(http::Error::Status { .. }) => Some(Value::Null),
             Err(_) => None,

@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use vo_common::clock;
-use vo_moonraker::http::Error;
+use vo_moonraker::http::{moonraker, Error};
 use vo_share::Target;
 
 use super::{worker, Refusal, COPY_SECONDS, LIST_SECONDS, SIGN_IN_SECONDS};
@@ -67,7 +67,7 @@ impl Drop for Worker {
 /// Whether the printer is printing, paused, or running a command, or None when Moonraker doesn't say. A Klipper that
 /// has stopped does none of them.
 fn busy() -> Option<bool> {
-    match addons::moonraker().get_json(addons::MOONRAKER_PRINT_STATS, WATCH_ANSWER) {
+    match moonraker().get_json(addons::MOONRAKER_PRINT_STATS, WATCH_ANSWER) {
         Ok(answer) => Some(addons::busy_state(&answer["result"]["status"])),
         Err(Error::Status(400..=499 | 503, _)) => Some(false),
         Err(_) => None,

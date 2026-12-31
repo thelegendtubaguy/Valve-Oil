@@ -517,7 +517,7 @@ impl Service {
         self.place.publish(&partial, path, modified).map_err(unsaved)?;
         // Moonraker reads a new file's metadata by itself, but late for a print dialog that opens at once, which can't
         // start a print without it. This answers when that's read. The file is here whatever it answers.
-        let _ = crate::addons::moonraker().post_json(
+        let _ = vo_moonraker::http::moonraker().post_json(
             "/server/files/metascan",
             Some(&json!({"filename": Place::name(path)})),
             clock::seconds(SCAN_SECONDS),

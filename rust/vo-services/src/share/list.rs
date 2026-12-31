@@ -19,6 +19,7 @@ use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 use vo_common::{jobs, paths};
+use vo_moonraker::http::moonraker;
 
 use super::memory::Rows;
 use super::{outdated, question, root, uuid, Arrival, Ask, Change, Item, Log, Refused, Table, Verdict, GROUP};
@@ -119,7 +120,7 @@ pub fn since(kind: &str) -> String {
 
 /// Whether changes from other printers can be taken over now: Moonraker answers, and no print runs or is paused.
 pub fn idle() -> bool {
-    let state = addons::moonraker().get_json(addons::MOONRAKER_PRINT_STATS, Duration::from_secs(2));
+    let state = moonraker().get_json(addons::MOONRAKER_PRINT_STATS, Duration::from_secs(2));
     state.is_ok_and(|answer| {
         let status = &answer["result"]["status"];
         status["print_stats"]["state"].is_string() && !addons::busy_state(status)

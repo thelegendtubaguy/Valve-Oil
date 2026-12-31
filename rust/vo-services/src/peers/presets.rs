@@ -8,7 +8,6 @@
 //! database, new with each change, tells it from the one this copy goes with.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::os::unix::fs::MetadataExt;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -16,7 +15,8 @@ use serde_json::{json, Map, Value};
 use vo_common::lock;
 use vo_common::paths::host;
 use vo_common::random::uuid_bytes;
-use vo_moonraker::http::{Client, Error};
+use vo_moonraker::http::{moonraker, Client, Error};
+use vo_moonraker::klipper_start;
 use vo_screen::data::control::{preset_heater_object, Preset, PresetValue};
 use vo_screen::data::heaters::{advertised_max, target_range};
 
@@ -34,8 +34,6 @@ const MARK: [&str; 2] = ["valve_oil_ui", "paired_presets"];
 const DATABASE: &str = "/server/database/item";
 /// What this printer has, for [`Printer`].
 const PRINTER: &str = "/printer/objects/query?webhooks=state&gcode=commands&configfile=settings";
-/// Klipper's API socket, which it makes again at each start, when its commands and settings can change.
-const KLIPPER_SOCKET: &str = "/home/qidi/printer_data/comms/klippy.sock";
 /// How many of the lists that others' changes replaced are kept, for a page that writes one back.
 const EARLIER: usize = 8;
 const WAIT: Duration = Duration::from_secs(5);
@@ -46,7 +44,7 @@ pub struct Presets(Shelf<Database>);
 impl Presets {
     pub fn new() -> Presets {
         let database = Database {
-            moonraker: Client::new(&vo_common::net::local(vo_moonraker::URL)),
+            moonraker: moonraker(),
             read: Mutex::default(),
             printer: Mutex::default(),
         };
@@ -98,11 +96,6 @@ struct Database {
 }
 
 type Start = (u64, i64, i64);
-
-fn klipper_start() -> Option<Start> {
-    let socket = std::fs::metadata(host(KLIPPER_SOCKET)).ok()?;
-    Some((socket.ino(), socket.ctime(), socket.ctime_nsec()))
-}
 
 impl Database {
     /// A value of Moonraker's database, null when it has none, or None without an answer.

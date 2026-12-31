@@ -9,20 +9,16 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io;
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use vo_common::{files, lock};
-use vo_moonraker::http::Client;
+use vo_moonraker::http::moonraker;
 
 const SETTINGS: &str = "/printer/objects/query?configfile=settings";
 /// How often an unwritten copy and the slots' filaments are looked at again.
 const RETRY_SECONDS: f64 = 30.0;
-/// Klipper's API socket, which it removes and makes again at each start, a RESTART or FIRMWARE_RESTART among them
-/// (`webhooks.py`).
-const KLIPPER_SOCKET: &str = "/home/qidi/printer_data/comms/klippy.sock";
 /// How often a known `max_temp` is read again when Klipper's socket can't tell its starts apart. Klipper writes its
 /// whole settings for it, on the thread that runs the print, so not every round.
 const SETTINGS_SECONDS: f64 = 300.0;
@@ -58,21 +54,18 @@ pub fn write_copy(path: &Path, text: &str) -> io::Result<()> {
 pub trait Printer: Send + Sync {
     /// The extruder's `max_temp` from Klipper's settings, or why it couldn't be read.
     fn max_temp(&self) -> Result<f64, String>;
-    /// What tells Klipper's starts apart: its socket's inode and change time. None without one.
+    /// [`vo_moonraker::klipper_start`].
     fn klipper_start(&self) -> Option<Start>;
 }
 
 type Start = (u64, i64, i64);
 
 /// The printer as the service runs on it.
-pub struct Host {
-    pub moonraker: Client,
-}
+pub struct Host;
 
 impl Printer for Host {
     fn max_temp(&self) -> Result<f64, String> {
-        let answer = self
-            .moonraker
+        let answer = moonraker()
             .get_json(SETTINGS, Duration::from_secs(10))
             .map_err(|error| error.to_string())?;
         answer["result"]["status"]["configfile"]["settings"]["extruder"]["max_temp"]
@@ -81,8 +74,7 @@ impl Printer for Host {
     }
 
     fn klipper_start(&self) -> Option<Start> {
-        let socket = fs::metadata(vo_common::paths::host(KLIPPER_SOCKET)).ok()?;
-        Some((socket.ino(), socket.ctime(), socket.ctime_nsec()))
+        vo_moonraker::klipper_start()
     }
 }
 
@@ -225,6 +217,7 @@ impl Follower {
 mod tests {
     use super::*;
     use std::cell::Cell;
+    use std::os::unix::fs::MetadataExt;
     use std::sync::Mutex as StdMutex;
 
     struct Fake {

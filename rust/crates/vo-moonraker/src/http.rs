@@ -3,6 +3,7 @@
 
 use std::fmt;
 use std::net::SocketAddr;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -110,6 +111,14 @@ impl Client {
         };
         answer(response)
     }
+}
+
+/// Moonraker through one client for the whole service, whose connections are kept open between requests.
+pub fn moonraker() -> Client {
+    static CLIENT: OnceLock<Client> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| Client::new(&vo_common::net::local(crate::URL)))
+        .clone()
 }
 
 fn answer(response: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<Value, Error> {

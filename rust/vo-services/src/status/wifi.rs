@@ -26,6 +26,7 @@ use std::time::Duration;
 use serde_json::{json, Map, Value};
 use vo_common::root::{self, AsRoot};
 use vo_common::{command, lock, pyjson};
+use vo_moonraker::http::moonraker;
 
 use super::body::{self, BUNDLE, INSTALLER_MISSING};
 use super::jobs::PYTHON;
@@ -707,7 +708,7 @@ fn run_power(enabled: bool) -> Result<(), String> {
 /// QIDI Moonraker's answer to a config table request: `{"status": "success", "result": {section.key: value}}`, or
 /// `{"status": "error", "message"}`; None when there was no answer.
 fn qidi_config(action: &str, request: Value, timeout: Duration) -> Option<Object> {
-    let answer = live::moonraker()
+    let answer = moonraker()
         .post_json(&format!("/server/database/config/{action}"), Some(&request), timeout)
         .ok()?;
     match answer.get("result") {

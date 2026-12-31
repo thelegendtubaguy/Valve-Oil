@@ -33,7 +33,6 @@ use serde_json::{json, Map, Value};
 use vo_common::lock;
 use vo_common::paths::host;
 use vo_http::{ActionCheck, Reply, Request, Server};
-use vo_moonraker::http::Client;
 
 use flows::Flows;
 use follow::{Follower, Inputs};
@@ -124,10 +123,7 @@ pub fn main(args: &[String]) -> u8 {
     std::thread::Builder::new()
         .name("follow".into())
         .spawn(move || {
-            let printer = follow::Host {
-                moonraker: Client::new(&vo_common::net::local(vo_moonraker::URL)),
-            };
-            following.follower.run(&*following, &printer);
+            following.follower.run(&*following, &follow::Host);
         })
         .expect("a thread for the VO screen's copy");
     let flows = Arc::clone(&service.flows);

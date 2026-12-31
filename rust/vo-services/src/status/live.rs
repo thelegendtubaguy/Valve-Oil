@@ -3,12 +3,13 @@
 //! lock.
 
 use std::fs;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 use vo_common::lock;
-use vo_moonraker::http::{Client, Error};
+use vo_moonraker::http::{moonraker, Error};
+use vo_moonraker::rpc::KlipperLink;
 
 use super::util::{host, record, text, Object};
 
@@ -28,15 +29,6 @@ pub const NOT_READY: &str = "klipper_not_ready";
 /// The blockers that hold now (`live_printer`): printing (or paused), heaters_on, klipper_busy,
 /// klipper_not_ready, or printer_state_unknown, or none; None when Moonraker and Klipper can't be read.
 pub type Live = Option<Vec<&'static str>>;
-
-/// Moonraker's HTTP API through one client for the whole service, whose connections are kept open between requests
-/// instead of a new TCP connection for each.
-pub fn moonraker() -> Client {
-    static CLIENT: OnceLock<Client> = OnceLock::new();
-    CLIENT
-        .get_or_init(|| Client::new(&vo_common::net::local(vo_moonraker::URL)))
-        .clone()
-}
 
 /// Python's `urllib.parse.quote(name, safe="")`.
 pub fn quote(text: &str) -> String {
@@ -95,7 +87,7 @@ pub fn objects(names: &[&str]) -> Result<Object, ()> {
 
 /// One request on Klipper's API socket; its result, which must be an object.
 fn klipper_api(method: &str, params: Value) -> Result<Object, ()> {
-    match vo_moonraker::rpc::request_once(&host(vo_moonraker::KLIPPER_SOCKET), method, params, ANSWER) {
+    match KlipperLink::new(&host(vo_moonraker::KLIPPER_SOCKET), ANSWER).request(method, params) {
         Ok(Value::Object(result)) => Ok(result),
         _ => Err(()),
     }

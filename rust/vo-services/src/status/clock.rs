@@ -23,8 +23,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use vo_common::{clock, lock, pyjson, tz};
+use vo_moonraker::http::{moonraker, Error};
 
-use super::live::{self, quote};
+use super::live::quote;
 use super::util::{host, log, read_json, replace_file, Object, MAX_BODY};
 use super::Refusal;
 
@@ -212,16 +213,16 @@ fn database() -> Option<Stamp> {
 
 /// Fluidd's value: Some(None) when it has none, None when Moonraker didn't answer.
 fn read_value() -> Option<Option<String>> {
-    match live::moonraker().get_json(&item_path(), TIMEOUT) {
+    match moonraker().get_json(&item_path(), TIMEOUT) {
         Ok(answer) => Some(answer["result"]["value"].as_str().map(str::to_string)),
         // Moonraker answers 404 for a key it doesn't hold.
-        Err(vo_moonraker::http::Error::Status(404, _)) => Some(None),
+        Err(Error::Status(404, _)) => Some(None),
         Err(_) => None,
     }
 }
 
 fn apply(change: Change) -> bool {
-    let client = live::moonraker();
+    let client = moonraker();
     let done = match change {
         Some(value) => client
             .post_json(
@@ -231,7 +232,7 @@ fn apply(change: Change) -> bool {
             )
             .map(|_| ()),
         None => match client.delete_json(&item_path(), TIMEOUT) {
-            Err(vo_moonraker::http::Error::Status(404, _)) => Ok(()),
+            Err(Error::Status(404, _)) => Ok(()),
             other => other.map(|_| ()),
         },
     };

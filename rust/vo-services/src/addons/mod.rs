@@ -18,13 +18,13 @@ mod remote;
 mod spoolman;
 mod web;
 
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 use vo_common::lock;
 use vo_http::{ActionCheck, HttpError, Reply, Request, Server};
-use vo_moonraker::http::Client;
+use vo_moonraker::http::moonraker;
 
 use catalog::Catalog;
 use jobs::Jobs;
@@ -82,14 +82,6 @@ impl From<HttpError> for Refusal {
 
 /// How old a print state the pages are shown may be. Starting a change reads it again.
 const SHOWN_STATE_SECONDS: f64 = 2.0;
-
-/// Moonraker's HTTP API through one client for the whole service, whose connections are kept open between requests.
-pub fn moonraker() -> Client {
-    static CLIENT: OnceLock<Client> = OnceLock::new();
-    CLIENT
-        .get_or_init(|| Client::new(&vo_common::net::local(vo_moonraker::URL)))
-        .clone()
-}
 
 /// The print state ([`MOONRAKER_PRINT_STATS`]'s `status`) for a page, read at most [`SHOWN_STATE_SECONDS`] ago, so the
 /// add-on list and the Spoolman card polled together ask Moonraker once; None when Moonraker didn't answer.

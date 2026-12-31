@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::thread;
@@ -404,24 +404,71 @@ impl<'de> serde::de::Visitor<'de> for Seed<'_> {
     }
 }
 
-/// Send `{"id": 1, "method": method, "params": params}` to the socket at `path` and return the `result` of the
-/// answer with id 1, as vo-status asks Klipper's API socket. Fails when no answer comes within `timeout`.
-pub fn request_once(path: &Path, method: &str, params: Value, timeout: Duration) -> Result<Value, Error> {
-    let deadline = Instant::now() + timeout;
-    let mut stream = UnixStream::connect(path)?;
-    stream.set_write_timeout(Some(timeout))?;
-    let mut request = pyjson::dumps(&json!({"id": 1, "method": method, "params": params})).into_bytes();
-    request.push(ETX);
-    stream.write_all(&request)?;
-    let mut buffer = Vec::new();
-    // On the stack: musl maps and unmaps a heap buffer this size on each call.
-    let mut chunk = [0u8; 16384];
-    loop {
-        while let Some(end) = buffer.iter().position(|byte| *byte == ETX) {
-            let raw: Vec<u8> = buffer.drain(..=end).collect();
-            let message: Value = serde_json::from_slice(&raw[..raw.len() - 1])
-                .map_err(|error| Error::Io(io::Error::new(io::ErrorKind::InvalidData, error)))?;
-            if message.get("id") == Some(&json!(1)) {
+/// A connection to Klipper's API socket, kept between requests and made again when one fails.
+pub struct KlipperLink {
+    path: PathBuf,
+    timeout: Duration,
+    stream: Option<UnixStream>,
+    /// What was read past the last answer.
+    buffer: Vec<u8>,
+    next_id: u64,
+}
+
+impl KlipperLink {
+    /// A link to the socket at `path`, which has `timeout` for each answer.
+    pub fn new(path: &Path, timeout: Duration) -> KlipperLink {
+        KlipperLink {
+            path: path.into(),
+            timeout,
+            stream: None,
+            buffer: Vec::new(),
+            next_id: 0,
+        }
+    }
+
+    /// Ask Klipper and return the answer's `result`. A kept connection Klipper closed since, as a restart does, fails
+    /// at once, and the request goes once more on a new one.
+    pub fn request(&mut self, method: &str, params: Value) -> Result<Value, Error> {
+        let kept = self.stream.is_some();
+        match self.send(method, &params) {
+            Err(Error::Closed | Error::Io(_)) if kept => self.send(method, &params),
+            answer => answer,
+        }
+    }
+
+    fn send(&mut self, method: &str, params: &Value) -> Result<Value, Error> {
+        let answer = self.exchange(method, params);
+        if !matches!(answer, Ok(_) | Err(Error::Rpc(_))) {
+            // What the connection holds now isn't known: the next request makes a new one.
+            self.stream = None;
+        }
+        answer
+    }
+
+    fn exchange(&mut self, method: &str, params: &Value) -> Result<Value, Error> {
+        let deadline = Instant::now() + self.timeout;
+        if self.stream.is_none() {
+            let stream = UnixStream::connect(&self.path)?;
+            stream.set_write_timeout(Some(self.timeout))?;
+            self.stream = Some(stream);
+            self.buffer.clear();
+        }
+        let stream = self.stream.as_mut().unwrap();
+        self.next_id += 1;
+        let id = json!(self.next_id);
+        let mut request = pyjson::dumps(&json!({"id": id, "method": method, "params": params})).into_bytes();
+        request.push(ETX);
+        stream.write_all(&request)?;
+        // On the stack: musl maps and unmaps a heap buffer this size on each call.
+        let mut chunk = [0u8; 16384];
+        loop {
+            while let Some(end) = self.buffer.iter().position(|byte| *byte == ETX) {
+                let raw: Vec<u8> = self.buffer.drain(..=end).collect();
+                let message: Value = serde_json::from_slice(&raw[..raw.len() - 1])
+                    .map_err(|error| Error::Io(io::Error::new(io::ErrorKind::InvalidData, error)))?;
+                if message.get("id") != Some(&id) {
+                    continue;
+                }
                 if let Some(error) = message.get("error") {
                     return Err(Error::Rpc(RpcError::new(
                         error.get("code").and_then(Value::as_i64).unwrap_or(0),
@@ -430,19 +477,19 @@ pub fn request_once(path: &Path, method: &str, params: Value, timeout: Duration)
                 }
                 return Ok(message.get("result").cloned().unwrap_or(Value::Null));
             }
-        }
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Err(Error::Timeout);
-        }
-        stream.set_read_timeout(Some(left))?;
-        match stream.read(&mut chunk) {
-            Ok(0) => return Err(Error::Closed),
-            Ok(count) => buffer.extend_from_slice(&chunk[..count]),
-            Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
-                return Err(Error::Timeout)
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(Error::Timeout);
             }
-            Err(error) => return Err(Error::Io(error)),
+            stream.set_read_timeout(Some(left))?;
+            match stream.read(&mut chunk) {
+                Ok(0) => return Err(Error::Closed),
+                Ok(count) => self.buffer.extend_from_slice(&chunk[..count]),
+                Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
+                    return Err(Error::Timeout)
+                }
+                Err(error) => return Err(Error::Io(error)),
+            }
         }
     }
 }
@@ -451,7 +498,6 @@ pub fn request_once(path: &Path, method: &str, params: Value, timeout: Duration)
 pub(crate) mod tests {
     use super::*;
     use std::os::unix::net::UnixListener;
-    use std::path::PathBuf;
 
     /// A stand-in for Moonraker's socket that answers each call by `answer`, takes messages to send the client, and
     /// records what it received.
@@ -690,7 +736,9 @@ pub(crate) mod tests {
         let fake = FakeMoonraker::start("once", |message| {
             Some(json!({"id": message["id"], "result": {"state": "ready", "asked": message["method"]}}))
         });
-        let result = request_once(&fake.path, "info", json!({}), Duration::from_secs(5)).unwrap();
+        let result = KlipperLink::new(&fake.path, Duration::from_secs(5))
+            .request("info", json!({}))
+            .unwrap();
         assert_eq!(result, json!({"state": "ready", "asked": "info"}));
         assert_eq!(
             fake.received.lock().unwrap()[0],

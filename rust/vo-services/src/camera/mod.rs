@@ -38,8 +38,9 @@ use vo_common::paths::host;
 use vo_common::signals::Stop;
 use vo_common::{clock, files, listen, notify};
 use vo_http::{ActionCheck, Reply, Request, Server};
+use vo_moonraker::http::moonraker;
 
-use crate::addons::{busy_state, moonraker, MOONRAKER_PRINT_STATS};
+use crate::addons::{busy_state, MOONRAKER_PRINT_STATS};
 use conf::Conf;
 use device::Control;
 use feed::Feed;

@@ -23,9 +23,9 @@
 mod stream;
 mod tap;
 
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::net::{Shutdown, TcpStream};
-use std::os::unix::net::{UnixDatagram, UnixStream};
+use std::os::unix::net::UnixDatagram;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
@@ -36,7 +36,7 @@ use vo_common::lock;
 use vo_common::{clock, pyjson};
 use vo_http::websocket::{self, Connection, Ended, OP_BINARY, OP_CLOSE, OP_PING, OP_PONG, OP_TEXT};
 use vo_http::{Reply, Request};
-use vo_moonraker::rpc::{self, Error};
+use vo_moonraker::rpc::{Error, KlipperLink};
 
 use super::util::{host, log, record, text};
 use stream::{Analyzer, Frame, Playout, Sample};
@@ -422,7 +422,7 @@ impl Hub {
     /// The session's Klipper side: the lease, the print check, the idle pause, and the hold.
     fn control(self: Arc<Self>, session: u64) {
         let _one = lock(&self.klipper_thread);
-        let mut link = KlipperLink::default();
+        let mut link = KlipperLink::new(&host(vo_moonraker::KLIPPER_SOCKET), ANSWER);
         let mut leased = false;
         let mut paused = false;
         let mut activity = Instant::now();
@@ -606,83 +606,6 @@ impl Hub {
                 Ok(State::new("unavailable", Some(&error.message)))
             }
             Err(_) => Err(State::new("unavailable", Some(NO_KLIPPER))),
-        }
-    }
-}
-
-/// The session's connection to Klipper's API socket, kept between requests and made again when one fails.
-#[derive(Default)]
-struct KlipperLink {
-    stream: Option<UnixStream>,
-    /// What was read past the last answer.
-    buffer: Vec<u8>,
-    next_id: u64,
-}
-
-impl KlipperLink {
-    /// Ask Klipper, as `rpc::request_once` does, on the kept connection. A kept connection Klipper closed since, as a
-    /// restart does, fails at once, and the request goes once more on a new one.
-    fn request(&mut self, method: &str, params: Value) -> Result<Value, Error> {
-        let kept = self.stream.is_some();
-        match self.send(method, &params) {
-            Err(Error::Closed | Error::Io(_)) if kept => self.send(method, &params),
-            answer => answer,
-        }
-    }
-
-    fn send(&mut self, method: &str, params: &Value) -> Result<Value, Error> {
-        let answer = self.exchange(method, params);
-        if !matches!(answer, Ok(_) | Err(Error::Rpc(_))) {
-            // What the connection holds now isn't known: the next request makes a new one.
-            self.stream = None;
-        }
-        answer
-    }
-
-    fn exchange(&mut self, method: &str, params: &Value) -> Result<Value, Error> {
-        let deadline = Instant::now() + ANSWER;
-        if self.stream.is_none() {
-            let stream = UnixStream::connect(host(vo_moonraker::KLIPPER_SOCKET))?;
-            stream.set_write_timeout(Some(ANSWER))?;
-            self.stream = Some(stream);
-            self.buffer.clear();
-        }
-        let stream = self.stream.as_mut().unwrap();
-        self.next_id += 1;
-        let id = json!(self.next_id);
-        let mut request = pyjson::dumps(&json!({"id": id, "method": method, "params": params})).into_bytes();
-        request.push(0x03);
-        stream.write_all(&request)?;
-        let mut chunk = [0u8; 16384];
-        loop {
-            while let Some(end) = self.buffer.iter().position(|byte| *byte == 0x03) {
-                let raw: Vec<u8> = self.buffer.drain(..=end).collect();
-                let message: Value = serde_json::from_slice(&raw[..raw.len() - 1])
-                    .map_err(|error| Error::Io(io::Error::new(io::ErrorKind::InvalidData, error)))?;
-                if message.get("id") != Some(&id) {
-                    continue;
-                }
-                if let Some(error) = message.get("error") {
-                    return Err(Error::Rpc(rpc::RpcError::new(
-                        error.get("code").and_then(Value::as_i64).unwrap_or(0),
-                        error.get("message").and_then(Value::as_str).unwrap_or(""),
-                    )));
-                }
-                return Ok(message.get("result").cloned().unwrap_or(Value::Null));
-            }
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Err(Error::Timeout);
-            }
-            stream.set_read_timeout(Some(left))?;
-            match stream.read(&mut chunk) {
-                Ok(0) => return Err(Error::Closed),
-                Ok(count) => self.buffer.extend_from_slice(&chunk[..count]),
-                Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
-                    return Err(Error::Timeout)
-                }
-                Err(error) => return Err(Error::Io(error)),
-            }
         }
     }
 }
