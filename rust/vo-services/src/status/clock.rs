@@ -6,7 +6,8 @@
 //! country's usual clock is 12-hour, else no value, so Fluidd's own default stays. It stops following when an operator
 //! picks 12-hour or 24-hour (`POST api/clock`), or when the value becomes one Valve Oil didn't write, as a pick in
 //! Fluidd's settings makes it. The record, `.vo_clock.json` in printer_data, says whether it follows and what Valve Oil
-//! last wrote; without one the clock follows and Valve Oil wrote nothing, and it is written only once that changes. installer/runtime/uninstall.py reads it to
+//! last wrote, and while a write isn't confirmed what it writes, since Moonraker can save it after this gave up waiting;
+//! without one the clock follows and Valve Oil wrote nothing, and it is written only once that changes. installer/runtime/uninstall.py reads it to
 //! take back a value Valve Oil wrote.
 //!
 //! Settling runs when the status is read, with Moonraker's value read at most every [`READ_EVERY_SECONDS`] and not while
@@ -50,11 +51,12 @@ const CHANGING_SECONDS: f64 = 2.0;
 const TIMEOUT: Duration = Duration::from_secs(3);
 const NO_ANSWER: &str = "Moonraker didn't answer, so the clock wasn't changed.";
 
-/// Whether the clock follows the time zone, and the value Valve Oil last wrote (None: no value).
+/// Whether the clock follows the time zone, the value Valve Oil last wrote (None: no value), and the one it is writing.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Record {
     pub follows: bool,
     pub wrote: Option<String>,
+    pub writing: Option<Option<String>>,
 }
 
 impl Default for Record {
@@ -62,6 +64,7 @@ impl Default for Record {
         Record {
             follows: true,
             wrote: None,
+            writing: None,
         }
     }
 }
@@ -71,18 +74,24 @@ impl Record {
         let Some(Value::Object(data)) = read_json(RECORD_FILE, MAX_BODY) else {
             return Record::default();
         };
-        let wrote = match data.get("wrote") {
-            Some(Value::String(value)) if FORMATS.contains(&value.as_str()) => Some(value.clone()),
-            _ => None,
+        let format = |value: &Value| {
+            value
+                .as_str()
+                .filter(|value| FORMATS.contains(value))
+                .map(str::to_string)
         };
         Record {
             follows: data.get("follows").and_then(Value::as_bool).unwrap_or(true),
-            wrote,
+            wrote: data.get("wrote").and_then(format),
+            writing: data.get("writing").map(format),
         }
     }
 
     fn save(&self) {
-        let saved = json!({"follows": self.follows, "wrote": self.wrote});
+        let mut saved = json!({"follows": self.follows, "wrote": self.wrote});
+        if let Some(writing) = &self.writing {
+            saved["writing"] = json!(writing);
+        }
         if let Err(error) = replace_file(
             &host(RECORD_FILE),
             &(pyjson::dumps_indented(&saved, 2, true) + "\n"),
@@ -103,7 +112,9 @@ fn wanted(country: Option<&str>) -> Option<&'static str> {
 
 /// Settling: the record to keep and the change to make, from the record, Fluidd's value, and the zone's country.
 fn plan(mut record: Record, value: Option<&str>, country: Option<&str>) -> (Record, Option<Change>) {
-    if record.follows && value != record.wrote.as_deref() {
+    let writing = record.writing.take();
+    if record.follows && value != record.wrote.as_deref() && !writing.is_some_and(|writing| value == writing.as_deref())
+    {
         // Something other than Valve Oil set it.
         record.follows = false;
     }
@@ -122,6 +133,7 @@ fn pick(choice: &str, value: Option<&str>, country: Option<&str>) -> (Record, Op
             Record {
                 follows: true,
                 wrote: value.map(str::to_string),
+                writing: None,
             },
             value,
             country,
@@ -130,6 +142,7 @@ fn pick(choice: &str, value: Option<&str>, country: Option<&str>) -> (Record, Op
             Record {
                 follows: false,
                 wrote: None,
+                writing: None,
             },
             (value != Some(TWELVE)).then_some(Some(TWELVE)),
         ),
@@ -139,6 +152,7 @@ fn pick(choice: &str, value: Option<&str>, country: Option<&str>) -> (Record, Op
                 Record {
                     follows: false,
                     wrote: None,
+                    writing: None,
                 },
                 (!kept).then_some(Some(TWENTY_FOUR)),
             )
@@ -313,6 +327,15 @@ fn settle(country: Option<&str>) {
     let before = Record::read();
     let (record, change) = plan(before.clone(), value.as_deref(), country);
     let changing = change.is_some();
+    if let Some(change) = change {
+        // Kept first, so the value isn't taken for an operator's pick when Moonraker saves it late.
+        Record {
+            wrote: value.clone(),
+            writing: Some(change.map(str::to_string)),
+            ..record.clone()
+        }
+        .save();
+    }
     let (applied, value) = match change {
         Some(change) if apply(change) => {
             log(&format!(
@@ -325,7 +348,7 @@ fn settle(country: Option<&str>) {
         Some(_) => (false, value),
         None => (true, value),
     };
-    if applied && record != before {
+    if applied && (changing || record != before) {
         record.save();
     }
     let mut seen = seen();
@@ -412,6 +435,7 @@ mod tests {
         Record {
             follows: true,
             wrote: wrote.map(str::to_string),
+            writing: None,
         }
     }
 
@@ -439,6 +463,7 @@ mod tests {
         let chosen = Record {
             follows: false,
             wrote: None,
+            writing: None,
         };
         assert_eq!(plan(Record::default(), Some("iso"), Some("US")), (chosen.clone(), None));
         // Fluidd changed it after Valve Oil wrote it.
@@ -454,6 +479,31 @@ mod tests {
             plan(following(Some(TWELVE)), Some(TWELVE), Some("DE")),
             (following(None), Some(None))
         );
+    }
+
+    #[test]
+    fn a_value_written_late_is_still_valve_oils() {
+        // Moonraker saved it after the write ran out of time, or it didn't.
+        let written = Record {
+            writing: Some(Some(TWELVE.into())),
+            ..following(None)
+        };
+        assert_eq!(
+            plan(written.clone(), Some(TWELVE), Some("US")),
+            (following(Some(TWELVE)), None)
+        );
+        assert_eq!(
+            plan(written.clone(), None, Some("US")),
+            (following(Some(TWELVE)), Some(Some(TWELVE)))
+        );
+        // Another value is a pick.
+        assert!(!plan(written, Some(TWENTY_FOUR), Some("US")).0.follows);
+        // The same for taking it away.
+        let removed = Record {
+            writing: Some(None),
+            ..following(Some(TWELVE))
+        };
+        assert_eq!(plan(removed, None, Some("DE")), (following(None), None));
     }
 
     #[test]
@@ -486,6 +536,7 @@ mod tests {
         let chosen = Record {
             follows: false,
             wrote: None,
+            writing: None,
         };
         assert_eq!(pick("12", None, Some("DE")), (chosen.clone(), Some(Some(TWELVE))));
         assert_eq!(pick("12", Some(TWELVE), Some("DE")), (chosen.clone(), None));

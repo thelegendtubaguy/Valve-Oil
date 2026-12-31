@@ -27,7 +27,7 @@ Serial\t\t: {SERIAL.lower()}
 """
 # Every object the agent follows, with the fields it asks for.
 SUBSCRIBED = {
-    "print_stats": ["info", "state"],
+    "print_stats": ["filename", "info", "state"],
     "virtual_sdcard": ["file_position", "plate_index"],
     "gcode_move": ["absolute_coordinates", "absolute_extrude", "base_position", "extrude_factor", "gcode_position",
                    "homing_position", "speed_2", "speed_factor_2"],

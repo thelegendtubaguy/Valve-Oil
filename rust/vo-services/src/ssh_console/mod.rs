@@ -290,7 +290,7 @@ impl Server {
             }
             inner.last_input = Instant::now();
         }
-        let _ = session.input(data);
+        session.input(data);
     }
 
     /// Whether the password is QIDI's default: as last checked, or checked again with `again`.

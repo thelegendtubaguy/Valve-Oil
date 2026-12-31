@@ -192,7 +192,7 @@ impl Follower {
                 None => inputs.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match input {
-                Ok(Input::Status(changes)) => watch.changed(&changes),
+                Ok(Input::Status(changes)) => watch.changed(changes),
                 Ok(Input::Ready) => subscribed = self.subscribe(&connection, &mut watch),
                 Ok(Input::Shutdown) => watch.shut_down(),
                 Ok(Input::Gone) => {

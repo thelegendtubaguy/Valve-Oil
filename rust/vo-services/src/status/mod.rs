@@ -210,14 +210,15 @@ pub fn main(args: &[String]) -> u8 {
         shared: Shared::default(),
     });
     service.wifi.keep_switch_at_start();
-    server.serve(move |mut request| {
+    let error = server.serve(move |mut request| {
         if request.method() == "GET" && request.path() == "/live" {
             return accel::serve(request);
         }
         let reply = service.answer(&mut request);
         request.respond(reply);
     });
-    0
+    log(&format!("Stopped listening: {error}"));
+    1
 }
 
 /// The route: exactly `/api/<name>` (nginx strips its `/vo-status/` prefix), the query aside.

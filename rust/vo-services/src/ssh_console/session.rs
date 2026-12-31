@@ -7,7 +7,9 @@ use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard};
+use std::thread;
 use std::time::Instant;
 
 use super::peer::Peer;
@@ -15,6 +17,9 @@ use super::shell::Account;
 
 /// How much of a shell's output is kept for a page that attaches.
 pub const KEPT_OUTPUT: usize = 256 * 1024;
+
+/// How much typed input waits for a program that isn't reading it. What comes past it is dropped.
+const WAITING_INPUT: usize = 1024 * 1024;
 
 /// Why a shell ended, as the page is told.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +38,11 @@ pub struct Session {
     pub key: String,
     pub pid: i32,
     master: File,
+    /// What is typed, for the thread that writes it: the terminal takes no more once a program leaves too much of it
+    /// unread, and the page's Disconnect and its close still have to be read then.
+    typed: mpsc::Sender<Vec<u8>>,
+    /// The bytes `typed` holds.
+    waiting: Arc<AtomicUsize>,
     inner: Mutex<Inner>,
     /// Held while output is kept and passed to the page, and while a page attaches and is sent what was kept, so each
     /// piece of output reaches a page once and in order. The page is written outside `inner`, so a page that stops
@@ -94,10 +104,23 @@ impl Session {
         }
         let child = command.spawn()?;
         let reader = master.try_clone()?;
+        let mut writer = master.try_clone()?;
+        let (typed, input) = mpsc::channel::<Vec<u8>>();
+        let waiting = Arc::new(AtomicUsize::new(0));
+        let written = Arc::clone(&waiting);
+        thread::spawn(move || {
+            for data in input {
+                // Fails once the shell is gone.
+                let _ = writer.write_all(&data);
+                written.fetch_sub(data.len(), Ordering::SeqCst);
+            }
+        });
         let session = Arc::new(Session {
             key,
             pid: child.id() as i32,
             master,
+            typed,
+            waiting,
             sending: Mutex::new(()),
             inner: Mutex::new(Inner {
                 output: VecDeque::new(),
@@ -154,8 +177,12 @@ impl Session {
     }
 
     /// Type into the shell.
-    pub fn input(&self, data: &[u8]) -> io::Result<()> {
-        (&self.master).write_all(data)
+    pub fn input(&self, data: &[u8]) {
+        if self.waiting.fetch_add(data.len(), Ordering::SeqCst) + data.len() > WAITING_INPUT
+            || self.typed.send(data.to_vec()).is_err()
+        {
+            self.waiting.fetch_sub(data.len(), Ordering::SeqCst);
+        }
     }
 
     /// Tell the terminal its size; the shell's foreground program gets SIGWINCH and redraws.

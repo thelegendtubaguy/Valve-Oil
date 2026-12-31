@@ -2,7 +2,7 @@
 //! QIDI's touchscreen does with "Power loss detected. Resume printing?".
 //!
 //! Moonraker marks a job `interrupted` when it starts and finds one still in progress, and Valve Oil's stand-in for
-//! QIDI's app marks a paused print's job so after a Klipper stop. The resume is offered when the newest job in history
+//! QIDI's app marks a print's job so after some Klipper stops. The resume is offered when the newest job in history
 //! is interrupted, the layer QIDI's Moonraker recorded for it (`print_state.current_layer` in its settings table) is
 //! above 1, and Klipper could take the resume now. Resuming is `printer.print.power_off_print`; discarding marks the
 //! job cancelled, so neither screen offers it again. Upstream Moonraker has neither, so a printer without them is

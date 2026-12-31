@@ -27,7 +27,7 @@ THIS, OTHER, THEIRS, OTHERS = (f"{number:08}-0000-4000-8000-000000000000" for nu
 POST_HEADERS = {"Content-Type": "application/json", "X-Valve-Oil": "notify"}
 # Answers `check` by the address and `send` with the failures the test asked for, and keeps each run.
 HELPER = """#!{python}
-import json, pathlib, sys
+import json, pathlib, sys, time
 fake = pathlib.Path({fake!r})
 script, wheels, cache, job = sys.argv[2:]
 given = json.load(sys.stdin) if job != "services" else None
@@ -44,6 +44,8 @@ elif job == "check":
     answer = {{"ok": True, "service": "ntfy", "photo": True, "address": "ntfys://v...c"}} if known else \\
         {{"ok": False, "error": "Apprise doesn't recognize this address."}}
 else:
+    while (fake / "held").exists():
+        time.sleep(0.02)
     failing = fake / "failing"
     fails = int(failing.read_text()) if failing.exists() else 0
     failing.write_text(str(max(0, fails - 1)))
@@ -569,8 +571,9 @@ class NotifyCase:
         self.assertEqual((message["title"], message["body"], message["kind"]),
                          ("Klipper stopped", "cube\nTimer too close", "failure"))
 
-    def test_a_failed_message_is_tried_again_without_its_photo(self) -> None:
-        picture = b"\xff\xd8picture"
+    def camera(self) -> tuple[bytes, list[str]]:
+        """A camera; its picture, and the paths asked of it."""
+        picture, asked = b"\xff\xd8picture", []
 
         class Camera(BaseHTTPRequestHandler):
             def log_message(self, *_args) -> None:
@@ -581,11 +584,35 @@ class NotifyCase:
                 self.send_header("Content-Length", str(len(picture)))
                 self.end_headers()
                 self.wfile.write(picture)
+                asked.append(self.path)
 
         camera = ThreadingHTTPServer(("127.0.0.1", port(8080)), Camera)
         self.addCleanup(camera.server_close)
         self.addCleanup(camera.shutdown)
         threading.Thread(target=camera.serve_forever, daemon=True).start()
+        return picture, asked
+
+    def test_a_message_keeps_its_photo_while_a_test_message_is_sent(self) -> None:
+        picture, asked = self.camera()
+        held = self.printer.fake_dir / "held"
+        self.start()
+        destination = self.add(photo=True)
+        held.write_text("")
+        self.addCleanup(held.unlink, missing_ok=True)
+        testing = threading.Thread(target=self.post, args=("/api/test", {"id": destination}))
+        testing.start()
+        self.sent(1)
+        # The print's message takes its picture and waits for the test to be sent.
+        self.moonraker.status_update({"print_stats": {"state": "printing", "filename": "cube.gcode"}})
+        self.moonraker.status_update({"print_stats": {"state": "complete"}})
+        self.until(lambda: len(asked) == 2, "the message's picture")
+        time.sleep(0.3)
+        held.unlink()
+        testing.join()
+        self.assertEqual([message["photo"] for message in self.sent(2)], [picture.hex()] * 2)
+
+    def test_a_failed_message_is_tried_again_without_its_photo(self) -> None:
+        picture, _ = self.camera()
         (self.printer.fake_dir / "failing").write_text("1")
         self.start()
         self.add(photo=True)

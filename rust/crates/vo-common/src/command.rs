@@ -80,6 +80,10 @@ pub fn run_merged(program: &Path, args: &[&str], timeout: Duration) -> io::Resul
     finish(child, [Some(output.into()), None], timeout)
 }
 
+/// What one read of a pipe takes, and what Linux keeps in one.
+const BLOCK: usize = 4096;
+const PIPE_BYTES: usize = 64 * 1024;
+
 /// Read the command's output and wait for it, killing it at its time limit. This thread does both, as starting one for
 /// each would cost the printer more than the reading.
 fn finish(mut child: Child, pipes: [Option<OwnedFd>; 2], timeout: Duration) -> io::Result<Output> {
@@ -89,10 +93,17 @@ fn finish(mut child: Child, pipes: [Option<OwnedFd>; 2], timeout: Duration) -> i
     let mut output = [Vec::new(), Vec::new()];
     let mut ended: Option<ExitStatus> = None;
     let mut timed_out = false;
+    // How many more blocks are read once it was killed: as much as both pipes hold.
+    let mut held = 2 * PIPE_BYTES / BLOCK;
     while pipes.iter().any(Option::is_some) {
-        // What it started may hold its output open after it ended, and is waited for without a limit.
-        let wait = if ended.is_some() { None } else { left() };
-        if wait.is_some_and(|wait| wait.is_zero()) {
+        // What it started may hold its output open after it ended by itself, and is waited for without a limit. After
+        // a kill only what the pipes hold is read, as systemd-run's unit goes on without it.
+        let wait = match ended {
+            Some(_) if timed_out => Some(Duration::ZERO),
+            Some(_) => None,
+            None => left(),
+        };
+        if ended.is_none() && wait.is_some_and(|wait| wait.is_zero()) {
             ended = child.try_wait()?;
             if ended.is_none() {
                 child.kill()?;
@@ -107,10 +118,20 @@ fn finish(mut child: Child, pipes: [Option<OwnedFd>; 2], timeout: Duration) -> i
             events: libc::POLLIN,
             revents: 0,
         });
+        if timed_out {
+            if held == 0 {
+                break;
+            }
+            held -= 1;
+        }
         // Rounded up, so it doesn't end just short of the limit and spin.
         let milliseconds = wait.map_or(-1, |wait| i32::try_from(wait.as_millis() + 1).unwrap_or(i32::MAX));
         // SAFETY: `polled` is two entries for the call to fill in.
-        if unsafe { libc::poll(polled.as_mut_ptr(), 2, milliseconds) } < 0 {
+        let ready = unsafe { libc::poll(polled.as_mut_ptr(), 2, milliseconds) };
+        if ready == 0 && timed_out {
+            break;
+        }
+        if ready < 0 {
             let error = io::Error::last_os_error();
             if error.kind() == io::ErrorKind::Interrupted {
                 continue;
@@ -123,7 +144,7 @@ fn finish(mut child: Child, pipes: [Option<OwnedFd>; 2], timeout: Duration) -> i
             let Some(pipe) = pipes[index].as_mut().filter(|_| polled.revents != 0) else {
                 continue;
             };
-            let mut block = [0; 4096];
+            let mut block = [0; BLOCK];
             match pipe.read(&mut block) {
                 Ok(length) if length > 0 => output[index].extend_from_slice(&block[..length]),
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
@@ -224,6 +245,23 @@ mod tests {
         .unwrap();
         assert!(output.timed_out);
         assert!(!output.success());
+    }
+
+    #[test]
+    fn a_limit_holds_while_something_it_started_keeps_its_output_open() {
+        // As systemd-run's unit does. What was written before the limit comes back.
+        for held in ["sleep 5", "(while :; do echo more; done)"] {
+            let started = Instant::now();
+            let output = run(
+                Path::new("/bin/sh"),
+                &["-c", &format!("echo out; {held} & wait")],
+                Duration::from_millis(300),
+            )
+            .unwrap();
+            assert!(output.timed_out && output.status.is_none());
+            assert!(output.stdout.starts_with("out\n"), "{held}");
+            assert!(started.elapsed() < Duration::from_secs(3), "{held}");
+        }
     }
 
     #[test]

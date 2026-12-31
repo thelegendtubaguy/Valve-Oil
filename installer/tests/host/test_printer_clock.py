@@ -62,9 +62,12 @@ class UninstallTests(unittest.TestCase):
         return out.getvalue()
 
     def test_the_clock_set_from_the_zone_is_taken_back(self):
-        moonraker = Moonraker("hours12")
-        self.assertIn("Took Valve Oil's 12-hour clock off", self.restore(_paths({"follows": True, "wrote": "hours12"}), moonraker))
-        self.assertEqual((moonraker.value, moonraker.deleted), (None, 1))
+        # Also when Moonraker saved it after the service had given up waiting.
+        for record in ({"follows": True, "wrote": "hours12"}, {"follows": True, "wrote": None, "writing": "hours12"}):
+            with self.subTest(record=record):
+                moonraker = Moonraker("hours12")
+                self.assertIn("Took Valve Oil's 12-hour clock off", self.restore(_paths(record), moonraker))
+                self.assertEqual((moonraker.value, moonraker.deleted), (None, 1))
 
     def test_a_picked_clock_stays(self):
         for record, value in (({"follows": False, "wrote": None}, "hours12"),

@@ -23,6 +23,8 @@ const MEMINFO: &str = "/proc/meminfo";
 const CAMERA: &str = "http://127.0.0.1:8080";
 const SNAPSHOT_LIMIT: u64 = 8 * 1024 * 1024;
 const PHOTO: &str = "photo.jpg";
+/// A test message's, which can be sent while another waits with its photo.
+const TEST_PHOTO: &str = "photo-test.jpg";
 /// How long a run may take: unpacking Apprise the first time, or ten services that don't answer.
 const RUN_TIMEOUT: Duration = Duration::from_secs(120);
 /// How long after each failed try the next comes, in seconds. The last failure is final.
@@ -142,7 +144,7 @@ impl Courier {
         let photo = ready
             .iter()
             .any(|(message, destination)| wants_photo(message, destination))
-            .then(|| self.photo())
+            .then(|| self.photo(PHOTO))
             .flatten();
         let outgoing: Vec<Value> = ready
             .iter()
@@ -178,7 +180,7 @@ impl Courier {
     /// Send a test message now.
     pub fn test(&self, destination: &Destination, text: &Text) -> Result<(), String> {
         let photo = (destination.photo && destination.takes_photo)
-            .then(|| self.photo())
+            .then(|| self.photo(TEST_PHOTO))
             .flatten();
         let message = outgoing(0, destination, text, Kind::Started.apprise(), photo.as_ref());
         let answer = self.helper("send", Some(&json!({"messages": [message]})));
@@ -262,8 +264,8 @@ impl Courier {
         }
     }
 
-    /// The camera's newest picture in a file for the helper; None without a camera.
-    fn photo(&self) -> Option<PathBuf> {
+    /// The camera's newest picture in the file `name` for the helper; None without a camera.
+    fn photo(&self, name: &str) -> Option<PathBuf> {
         let mut response = ureq::get(format!("{}/snapshot", net::local(CAMERA)))
             .config()
             .timeout_global(Some(Duration::from_secs(10)))
@@ -279,7 +281,7 @@ impl Courier {
         if !bytes.starts_with(&[0xFF, 0xD8]) {
             return None;
         }
-        let path = self.cache.join(PHOTO);
+        let path = self.cache.join(name);
         std::fs::create_dir_all(&self.cache).ok()?;
         files::replace(&path, &bytes, 0o600).ok()?;
         Some(path)

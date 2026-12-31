@@ -1,7 +1,7 @@
 """vo-qidi-agent does what QIDI's touchscreen app did besides drawing the screen (openspec/specs/qidi-app-duties): it is
 the Moonraker agent QIDI's components call, under the app's name and QIDI's firmware version, it writes the print state
-a power-loss resume reads as the app wrote it, it restarts Klipper after the errors the app resumed from and resumes a print
-that was printing, and it saves box_count. These run the agent as systemd does against a fake Moonraker socket; the error list,
+a power-loss resume reads as the app wrote it, it restarts Klipper after the errors the app resumed from and offers the
+resume, and it saves box_count. These run the agent as systemd does against a fake Moonraker socket; the error list,
 files, LAN discovery, and the camera keeper it also runs have their own modules."""
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import threading
 import time
 
 from installer.tests.interface.agent_printer import BY_ID, MANIFEST, SOC_FILES, SUBSCRIBED, AgentCase, manifest
-from installer.tests.interface.harness import WAIT, for_each_implementation
+from installer.tests.interface.harness import WAIT, RpcFailure, for_each_implementation
 
 IDENTITY = {"client_name": "QD_MAX4", "version": "01.01.07.02", "type": "agent", "url": "local"}
 
@@ -187,6 +187,35 @@ class PrintStateBacklog(AgentCase):
                           [("file_position", "4200"), ("current_layer", "5")]])
 
 
+class PrintStateRetry(AgentCase):
+    """A record Moonraker didn't save, as while it restarts, is written again. Most of its rows never change again."""
+
+    time_scale = 0.05
+
+    def methods(self) -> dict:
+        self.failures = 2
+
+        def update(params):
+            self.failures -= 1
+            if self.failures == 1:
+                raise RpcFailure(500, "database is locked")
+            if self.failures == 0:
+                # QIDI's own handler's answer to a write that failed.
+                return {"status": "error", "message": "Failed to update config item: database is locked"}
+            return {"status": "success"}
+
+        return {**super().methods(), "server.database.config.update_batch": update}
+
+    def test_a_record_that_failed_is_written_again(self) -> None:
+        self.start()
+        self.moonraker.status_update(printing(virtual_sdcard={"file_position": 2000, "plate_index": 2}))
+        calls = self.moonraker.wait_for("server.database.config.update_batch", 3)
+        time.sleep(0.3)
+        record = [("current_layer", "3"), ("file_position", "2000"), ("plate_index", "2")]
+        self.assertEqual([[(item["key"], item["value"]) for item in params["items"]] for params in calls], [record] * 3)
+        self.assertEqual(len(self.moonraker.called("server.database.config.update_batch")), 3)
+
+
 class PrintStateWithoutBatches(AgentCase):
     """A Moonraker without the batch call still gets every row."""
 
@@ -208,20 +237,28 @@ class PrintStateWithoutBatches(AgentCase):
         self.assertEqual(len(self.moonraker.called("server.database.config.update_batch")), 1)
 
 
+RESUME = "printer.print.power_off_print"
+MARK = "server.history.update.one_job_id"
+RESUME_ERRORS = ("Lost communication with MCU 'mcu'", "Heater extruder not heating at expected rate",
+                 "MCU 'mcu' shutdown: Move queue overflow")
+
+
 class ErrorResume(AgentCase):
-    """After the Klipper errors QIDI's app resumed from, Klipper is restarted and a printing print resumed, with the app's
-    waits: 2 s after FIRMWARE_RESTART, then until Klipper is ready, then 40 s more. A paused print is offered instead."""
+    """After the Klipper errors QIDI's app resumed a print from, Klipper is restarted and both screens offer the resume.
+    The app resumed the print by itself 40 s after Klipper was ready. A print here never moves until the operator says
+    so (the user's decision on issue #669)."""
 
-    time_scale = 0.05
+    time_scale = 0.02
 
-    def scenario(self, *, layer: int = 12, message: str = "Lost communication with MCU 'mcu'",
-                 after_restart: str = "ready", stops: bool = True, wait: float = 6.0,
-                 state: str = "printing") -> list[str]:
-        """Klipper stops with `message` during a print at `layer`, `state` (printing or paused); after FIRMWARE_RESTART it starts up and ends as
-        `after_restart` has it: ready, stopped by a board that kept its configuration ("failed reset"), or stopped by
-        another error. A second FIRMWARE_RESTART brings it up ready. Returns the agent's actions, waiting `wait` s
-        (unscaled) for a resume that should not come."""
-        self.status["print_stats"] = {"state": state, "info": {"current_layer": layer}}
+    def stopped(self, *updates: dict, layer: int | None = 12, message: str = RESUME_ERRORS[0], state: str = "printing",
+                after_restart: str = "ready", stops: bool = True, restarts: int = 0) -> list[str]:
+        """Klipper stops with `message` during a print at `layer`, `state` (printing or paused), and Moonraker sends
+        `updates`, or only the stop. After FIRMWARE_RESTART it starts up and ends as `after_restart` has it: ready,
+        stopped by a board that kept its configuration ("failed reset"), or stopped by another error. A second
+        FIRMWARE_RESTART brings it up ready. Waits for `restarts`, then well past the app's 40 s, and returns what the
+        agent did."""
+        self.status["print_stats"] = {"filename": "part.gcode", **self.status["print_stats"], "state": state,
+                                      "info": {"current_layer": layer}}
         starting = {"count": 0}
 
         def server_info(params):
@@ -242,75 +279,107 @@ class ErrorResume(AgentCase):
         self.start()
         if stops:
             self.klippy_state = "shutdown"
-        self.moonraker.status_update({"webhooks": {"state": "shutdown", "state_message": message}})
-        try:
-            if state == "paused":
-                # A paused print ends with the restarts: one, or two after a board that kept its configuration.
-                self.moonraker.wait_for("printer.gcode.script", 2 if after_restart == "failed reset" else 1,
-                                        timeout=wait)
-            else:
-                self.moonraker.wait_for("printer.print.power_off_print", timeout=wait)
-        except AssertionError:
-            pass
+        for update in updates or (self.stop(message),):
+            self.moonraker.status_update(update)
+        if restarts:
+            self.moonraker.wait_for("printer.gcode.script", restarts)
+        time.sleep(50 * self.time_scale)
         return [params["script"] if method == "printer.gcode.script" else method
-                for _, method, params in self.moonraker.calls
-                if method in ("printer.gcode.script", "printer.print.power_off_print",
-                              "server.history.update.one_job_id")]
+                for _, method, params in self.moonraker.calls if method in ("printer.gcode.script", RESUME, MARK)]
 
-    def at(self, method: str, index: int = 0) -> float:
-        return [at for at, name, _ in self.moonraker.calls if name == method][index]
+    @staticmethod
+    def stop(message: str = RESUME_ERRORS[0], state: str | None = None) -> dict:
+        """Klipper's stop, with the print's state in the same update when given."""
+        return {"webhooks": {"state": "shutdown", "state_message": message},
+                **({"print_stats": {"state": state}} if state else {})}
 
-    def test_a_lost_mainboard_mid_print_restarts_klipper_and_resumes_the_print(self) -> None:
-        self.assertEqual(self.scenario(), ["FIRMWARE_RESTART", "printer.print.power_off_print"])
-        waited = self.at("printer.print.power_off_print") - self.at("printer.gcode.script")
-        # 2 s, a poll or two until ready, 40 s, and a check that it is still ready.
-        self.assertGreaterEqual(waited, (2 + 40) * self.time_scale)
-        self.assertLess(waited, (2 + 40 + 5) * self.time_scale + 1.5)
+    def again(self, job: str = "klippy_shutdown") -> None:
+        """A new printer for a subtest, whose newest job ended as `job`."""
+        self.doCleanups()
+        self.setUp()
+        self.jobs = [{"job_id": "00002A", "status": job}, {"job_id": "000029", "status": "completed"}]
+
+    def assert_offered(self, *updates: dict, restarts: int = 1, **stop) -> None:
+        # Marked before the restart, since both screens read the history when Klipper is ready again.
+        self.assertEqual(self.stopped(*updates, restarts=restarts, **stop), [MARK] + ["FIRMWARE_RESTART"] * restarts)
+        self.assertEqual(self.moonraker.called(MARK),
+                         [{"job_id": "00002A", "update_fields": "status", "update_value": "interrupted"}])
+
+    def test_each_error_restarts_klipper_and_offers_the_print(self) -> None:
+        # Klipper ends the print as paused, or as failed when the stop came inside a macro, in the stop's update or the
+        # one after it. A pause just before the stop comes the other way round. 2026-12-11: a Box dropped off USB as
+        # filament went into it during a runout pause, and the resume started the printer with the operator at it.
+        paused, failed, printing_again = ({"print_stats": {"state": state}} for state in ("paused", "error", "printing"))
+        for message in RESUME_ERRORS:
+            for name, state, updates in (
+                    ("printing", "printing", [self.stop(message)]),
+                    ("paused", "paused", [self.stop(message)]),
+                    ("one update, paused", "printing", [self.stop(message, "paused")]),
+                    ("one update, failed", "printing", [self.stop(message, "error")]),
+                    ("stop, then paused", "printing", [self.stop(message), paused]),
+                    ("stop, then failed", "printing", [self.stop(message), failed]),
+                    ("paused, then stop", "printing", [paused, self.stop(message)]),
+                    ("resumed, then stop", "paused", [printing_again, self.stop(message)])):
+                with self.subTest(name, message=message):
+                    self.again("error" if "failed" in name else "klippy_shutdown")
+                    self.assert_offered(*updates, state=state)
 
     def test_a_board_that_kept_its_configuration_gets_one_more_firmware_restart(self) -> None:
-        self.assertEqual(self.scenario(after_restart="failed reset"),
-                         ["FIRMWARE_RESTART", "FIRMWARE_RESTART", "printer.print.power_off_print"])
+        for state in ("printing", "paused"):
+            with self.subTest(state):
+                self.again()
+                self.assert_offered(state=state, after_restart="failed reset", restarts=2)
 
     def test_klipper_stopped_by_another_error_after_the_restart_is_left_alone(self) -> None:
-        self.assertEqual(self.scenario(after_restart="error", wait=2.0), ["FIRMWARE_RESTART"])
+        self.again()
+        self.assert_offered(after_restart="error")
 
-    def test_first_layer_and_other_errors_are_not_resumed(self) -> None:
-        self.assertEqual(self.scenario(layer=1, wait=1.0), [])
+    def test_the_first_layer_and_other_errors_are_left_alone(self) -> None:
+        for stop in ({"layer": 1}, {"message": "ADC out of range"}):
+            with self.subTest(**stop):
+                self.again()
+                self.assertEqual(self.stopped(**stop), [])
 
-    def test_other_errors_are_not_resumed(self) -> None:
-        self.assertEqual(self.scenario(message="ADC out of range", wait=1.0), [])
+    def test_a_print_the_beds_heating_error_stopped_is_not_resumed(self) -> None:
+        # What Klipper reports first when the mainboard drops off USB (issue #669).
+        self.again()
+        self.assertEqual(self.stopped(message="Heater heater_bed not heating at expected rate"), [])
+        self.moonraker.status_update(self.stop())
+        time.sleep(50 * self.time_scale)
+        self.assertEqual(self.moonraker.called(RESUME), [])
 
-    def test_a_lost_mainboard_that_stops_klipper_as_a_bed_fault_is_not_resumed(self) -> None:
-        # Issue #669: the mainboard dropped off USB, and Klipper stopped for the bed before it reported the board.
-        self.assertEqual(self.scenario(message="Heater heater_bed not heating at expected rate", wait=1.0), [])
-
-    def test_a_paused_print_is_offered_not_resumed(self) -> None:
-        # 2026-12-11: a Box dropped off USB as filament went into it during a runout pause, and the resume started the
-        # printer moving and heating with the operator at it. Klipper is restarted; the job Klipper's stop ended is
-        # marked interrupted, which the touchscreen and VO UI offer to resume.
-        self.jobs = [{"job_id": "00002A", "status": "klippy_shutdown"}, {"job_id": "000029", "status": "completed"}]
-        # Marked before the restart, since both screens read the history when Klipper is ready again.
-        self.assertEqual(self.scenario(state="paused"), ["server.history.update.one_job_id", "FIRMWARE_RESTART"])
-        self.assertEqual(self.moonraker.called("server.history.update.one_job_id"),
-                         [{"job_id": "00002A", "update_fields": "status", "update_value": "interrupted"}])
-        # Well past the 40 s the app waits before resuming.
-        time.sleep(45 * self.time_scale)
-        self.assertEqual(self.moonraker.called("printer.print.power_off_print"), [])
-
-    def test_a_paused_print_after_one_more_restart_is_offered(self) -> None:
-        self.jobs = [{"job_id": "00002A", "status": "klippy_shutdown"}]
-        self.assertEqual(self.scenario(state="paused", after_restart="failed reset"),
-                         ["server.history.update.one_job_id", "FIRMWARE_RESTART", "FIRMWARE_RESTART"])
+    def test_a_print_that_failed_before_the_stop_is_left_alone(self) -> None:
+        self.again("error")
+        self.assertEqual(self.stopped({"print_stats": {"state": "error"}}, self.stop()), [])
 
     def test_a_newest_job_klipper_did_not_stop_is_left_as_it_is(self) -> None:
-        self.jobs = [{"job_id": "00002B", "status": "cancelled"}]
-        self.assertEqual(self.scenario(state="paused", wait=3.0), ["FIRMWARE_RESTART"])
-        self.assertEqual(self.moonraker.called("server.history.update.one_job_id"), [])
+        self.again("cancelled")
+        self.assertEqual(self.stopped(state="paused", restarts=1), ["FIRMWARE_RESTART"])
+
+    def test_an_earlier_prints_layer_does_not_count_for_the_next(self) -> None:
+        # Klipper gives no layer until a print's G-code sets the total, and QIDI's Moonraker keeps the record of a print
+        # that ended with an error.
+        self.again()
+        self.config["print_state.current_layer"] = "12"
+        self.assertEqual(self.stopped(
+            {"print_stats": {"state": "complete"}},
+            {"print_stats": {"state": "standby", "info": {"current_layer": None}}},
+            {"print_stats": {"state": "printing", "filename": "next.gcode"}}, self.stop()), [])
+
+    def test_a_print_resumed_after_a_power_cut_is_offered_again(self) -> None:
+        # It reports no layer, as the resume skips the start G-code. The record keeps the layer of the power cut.
+        self.again()
+        self.config["print_state.current_layer"] = "53"
+        self.status["print_stats"] = {"filename": "/home/qidi/printer_data/.cache/part.gcode"}
+        self.assert_offered(layer=None)
 
     def test_klipper_that_does_not_stop_is_left_running(self) -> None:
         # The app waits up to 60 s for Klipper to stop; FIRMWARE_RESTART would end a print that still runs.
-        self.assertEqual(self.scenario(stops=False, wait=60 * self.time_scale + 1.5), [])
+        self.again()
+        self.assertEqual(self.stopped(stops=False), [])
+        time.sleep(11 * self.time_scale + 1.5)
         self.assertGreaterEqual(len(self.moonraker.called("server.info")), 60)
+        self.assertEqual(self.gcode(), [])
 
 
 class BoxCount(AgentCase):
@@ -342,6 +411,25 @@ class BoxCount(AgentCase):
         self.moonraker.wait_for("printer.gcode.script")
         self.assertEqual(self.gcode(), ["SAVE_VARIABLE VARIABLE=box_count VALUE=1"])
 
+    def test_a_saved_count_is_not_saved_again_once_klipper_is_ready(self) -> None:
+        # At boot the agent connects before Klipper is ready, and has no saved count until its status comes.
+        self.boxes(2)
+        self.klippy_state, self.status = "startup", {}
+        self.start()
+        answer = self.subscribe
+        self.status = {"save_variables": {"variables": {"box_count": 2}}}
+
+        def slowly(params):
+            time.sleep(0.3)
+            return answer(params)
+
+        self.moonraker.methods["printer.objects.subscribe"] = slowly
+        self.klippy_state = "ready"
+        self.moonraker.notify("notify_klippy_ready")
+        self.moonraker.wait_for("printer.objects.subscribe", 2)
+        time.sleep(0.8)
+        self.assertEqual(self.gcode(), [])
+
     def test_nothing_is_saved_while_klipper_is_not_ready(self) -> None:
         self.boxes(1)
         self.klippy_state = "startup"
@@ -354,5 +442,6 @@ class BoxCount(AgentCase):
 for_each_implementation("qidi-agent", globals(), Agent)
 for_each_implementation("qidi-agent", globals(), PrintState)
 for_each_implementation("qidi-agent", globals(), PrintStateBacklog)
+for_each_implementation("qidi-agent", globals(), PrintStateRetry)
 for_each_implementation("qidi-agent", globals(), ErrorResume)
 for_each_implementation("qidi-agent", globals(), BoxCount)

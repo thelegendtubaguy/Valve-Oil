@@ -346,8 +346,9 @@ pub fn main(args: &[String]) -> u8 {
     let service = Service::new();
     service.start();
     log(&format!("Listening on {LISTEN}"));
-    server.serve(move |request| service.serve(request));
-    0
+    let error = server.serve(move |request| service.serve(request));
+    log(&format!("Stopped listening: {error}"));
+    1
 }
 
 /// A place among the requests answered at once.

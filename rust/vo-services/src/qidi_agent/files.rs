@@ -23,6 +23,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -807,12 +808,17 @@ struct Cache {
 struct Snapshot {
     created: Instant,
     root: PathBuf,
+    /// [`Files::changes`] before the files were looked at.
+    changes: u64,
     stats: Value,
 }
 
 #[derive(Default)]
 pub struct Files {
     cache: Mutex<Cache>,
+    /// Counts the changes Moonraker reported. Kept beside the cache, which is held through a whole scan, so taking one
+    /// never waits for that.
+    changes: AtomicU64,
 }
 
 fn stamp(metadata: &std::fs::Metadata) -> (i64, u64) {
@@ -853,10 +859,10 @@ impl Files {
     }
 
     fn snapshot<'a>(&self, cache: &'a mut Cache, printer_data: &Path) -> &'a Snapshot {
-        let current = cache
-            .snapshot
-            .as_ref()
-            .is_some_and(|snapshot| snapshot.root == printer_data && snapshot.created.elapsed() < SNAPSHOT_TTL);
+        let changes = self.changes.load(Ordering::SeqCst);
+        let current = cache.snapshot.as_ref().is_some_and(|snapshot| {
+            snapshot.root == printer_data && snapshot.changes == changes && snapshot.created.elapsed() < SNAPSHOT_TTL
+        });
         if !current {
             self.scan(cache, printer_data);
             let mut types: Vec<(String, i64)> = Vec::new();
@@ -884,6 +890,7 @@ impl Files {
             cache.snapshot = Some(Snapshot {
                 created: Instant::now(),
                 root: printer_data.to_path_buf(),
+                changes,
                 stats,
             });
         }
@@ -891,7 +898,7 @@ impl Files {
     }
 
     pub fn invalidate(&self) {
-        self.lock().snapshot = None;
+        self.changes.fetch_add(1, Ordering::SeqCst);
     }
 
     pub fn list(&self, printer_data: &Path) -> Value {
@@ -1087,6 +1094,26 @@ mod tests {
             1002,
             "unnotified changes expire"
         );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_change_is_taken_during_a_scan() {
+        let root = test_data();
+        let files = Arc::new(Files::default());
+        assert_eq!(files.list(&root), json!([]));
+        // Held, as it is through a scan.
+        let scan = files.lock();
+        let (taken, change) = std::sync::mpsc::channel();
+        let invalidating = Arc::clone(&files);
+        thread::spawn(move || {
+            invalidating.invalidate();
+            let _ = taken.send(());
+        });
+        change.recv_timeout(Duration::from_secs(5)).unwrap();
+        drop(scan);
+        std::fs::write(root.join("gcodes/new.gcode"), "").unwrap();
+        assert_eq!(files.list(&root).as_array().unwrap().len(), 1);
         std::fs::remove_dir_all(root).unwrap();
     }
 

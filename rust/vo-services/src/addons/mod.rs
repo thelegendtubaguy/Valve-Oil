@@ -152,8 +152,9 @@ pub fn main(args: &[String]) -> u8 {
     };
     log(&format!("Listening on {LISTEN}"));
     let service = Arc::new(Service { catalog, jobs });
-    server.serve_replies(move |request| service.answer(request));
-    0
+    let error = server.serve_replies(move |request| service.answer(request));
+    log(&format!("Stopped listening: {error}"));
+    1
 }
 
 impl Service {

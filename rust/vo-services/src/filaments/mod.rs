@@ -139,8 +139,9 @@ pub fn main(args: &[String]) -> u8 {
         }
     };
     log(&format!("Listening on {LISTEN}"));
-    server.serve(move |request| service.serve(request, &address));
-    0
+    let error = server.serve(move |request| service.serve(request, &address));
+    log(&format!("Stopped listening: {error}"));
+    1
 }
 
 impl Service {

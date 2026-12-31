@@ -144,7 +144,7 @@ A thread costs about 0.35 ms to start and end there, so `vo_http` keeps one wait
 
 ### `vo_http`
 
-- `Server::bind("127.0.0.1:7133")`, then `serve_replies(|request| -> Reply)` or `serve(|request| ...)` to answer or `request.upgrade(...)` yourself. Each request has a thread to itself while it lasts, and one idle thread is kept for the next.
+- `Server::bind("127.0.0.1:7133")`, then `serve_replies(|request| -> Reply)` or `serve(|request| ...)` to answer or `request.upgrade(...)` yourself. Each request has a thread to itself while it lasts, and one idle thread is kept for the next. Both return only when the listener failed, with why, and the service then ends with an error so systemd starts it again.
 - `Request`: `method()`, `path()`, `query()`, `header(name)`, `body(limit)`.
 - `Reply::json(status, &value)` (with `Cache-Control: no-store`; every reply of known length sends `Content-Length`, never chunked), `Reply::error(status, message)` for `{"error": message}`, `Reply::bytes`, `Reply::stream`, `Reply::empty`, `.header(name, value)`.
 - `ActionCheck { service: "status", max_body, refuse_transfer_encoding, bad_length_status }.check(&mut request)`: the POST check the Python services made, in their order, returning the JSON object or an `HttpError { status, message }`.

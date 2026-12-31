@@ -174,7 +174,7 @@ fn number(value: &Value) -> Option<f64> {
 }
 
 /// Python's int() of a JSON value.
-fn integer(value: &Value) -> Option<i64> {
+pub fn integer(value: &Value) -> Option<i64> {
     match value {
         Value::Number(number) => number.as_i64().or_else(|| number.as_f64().map(|value| value as i64)),
         Value::Bool(flag) => Some(i64::from(*flag)),
@@ -206,6 +206,9 @@ pub struct Recorder {
     toolhead_written: Option<String>,
     skew: String,
     skew_written: String,
+    /// The last update ended a print or started another, so rows still waiting to be written are of no use to it. A
+    /// print that failed keeps them, as it can be resumed.
+    over: bool,
 }
 
 impl Recorder {
@@ -218,6 +221,7 @@ impl Recorder {
             toolhead_written: None,
             skew: NO_SKEW.into(),
             skew_written: NO_SKEW.into(),
+            over: false,
         }
     }
 
@@ -333,9 +337,15 @@ impl Recorder {
     /// Take a status update; returns the rows to write, in order.
     fn update(&mut self, changes: &Map<String, Value>, status: &Map<String, Value>) -> Vec<(&'static str, String)> {
         let mut started = false;
+        self.over = false;
         if let Some(state) = object(changes, "print_stats").and_then(|stats| stats.get("state")) {
             if self.state.as_ref() != Some(state) {
-                self.state = Some(state.clone());
+                let before = self.state.replace(state.clone());
+                self.over = match state.as_str() {
+                    Some("standby" | "complete" | "cancelled") => true,
+                    Some("printing") => before != Some("paused".into()),
+                    _ => false,
+                };
                 if state.as_str().is_some_and(|state| RESET_STATES.contains(&state)) {
                     self.reset();
                 }
@@ -422,6 +432,9 @@ fn truthy(value: &Value) -> bool {
 
 pub fn update(agent: &Arc<Agent>, inner: &mut Inner, changes: &Map<String, Value>) {
     let rows = inner.print_state.update(changes, &inner.status);
+    if inner.print_state.over {
+        agent.writes.forget();
+    }
     agent.write_print_state(rows);
 }
 
