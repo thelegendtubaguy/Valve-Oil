@@ -1,5 +1,5 @@
 // An adaptive camera's stills (mjpegstreamer-adaptive), as Fluidd shows one: snapshots at the camera's FPS target
-// rather than its stream. Home, Tune, and Settings → Cameras show them. Also where another printer's camera comes from,
+// rather than its stream. Home, Tune, and Settings show them. Also where another printer's camera comes from,
 // which is that printer itself wherever the browser can reach it, so its stream takes nothing from the printer in between.
 import { useCallback, useEffect, useState } from 'react'
 import { startSnapshots, withCacheBust } from './settings/snapshots'

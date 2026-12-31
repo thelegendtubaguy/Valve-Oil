@@ -1,0 +1,231 @@
+//! The camera's stream and stills, cropped to the zoom. One connection to the camera's streamer serves everyone who
+//! watches, and each frame is cropped once. It closes when the last one leaves.
+
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use super::crop::{self, Cropper};
+use super::zoom::Zoom;
+
+const STREAMER: &str = "127.0.0.1:8080";
+const TIMEOUT: Duration = Duration::from_secs(5);
+/// A crop reads most of the frame, at 14 ms for a 1080p one on the printers, so a zoomed stream has at most ten a second.
+const BETWEEN: Duration = Duration::from_millis(95);
+const MOST_BYTES: usize = 8 * 1024 * 1024;
+const BOUNDARY: &str = "boundarydonotcross";
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+#[derive(Default)]
+struct State {
+    watching: usize,
+    reading: bool,
+    frame: Option<Arc<Vec<u8>>>,
+    number: u64,
+}
+
+/// The last still, for whoever asks again within [`BETWEEN`]. Valve Oil UI and Fluidd show most cameras as stills, many a
+/// second for each viewer.
+#[derive(Default)]
+struct Stills {
+    cropper: Cropper,
+    last: Option<(Instant, Zoom, Arc<Vec<u8>>)>,
+}
+
+pub struct Feed {
+    state: Mutex<State>,
+    news: Condvar,
+    zoom: Mutex<Zoom>,
+    stills: Mutex<Stills>,
+}
+
+/// One who watches. The reading ends after the last.
+struct Watching<'a>(&'a Feed);
+
+impl Drop for Watching<'_> {
+    fn drop(&mut self) {
+        locked(&self.0.state).watching -= 1;
+    }
+}
+
+fn ask(what: &str) -> io::Result<BufReader<TcpStream>> {
+    let mut stream = TcpStream::connect(&*vo_common::net::local(STREAMER))?;
+    stream.set_read_timeout(Some(TIMEOUT))?;
+    stream.set_write_timeout(Some(TIMEOUT))?;
+    stream.write_all(format!("GET /?action={what} HTTP/1.0\r\nHost: {STREAMER}\r\n\r\n").as_bytes())?;
+    let mut reader = BufReader::with_capacity(64 * 1024, stream);
+    let mut status = String::new();
+    line(&mut reader, &mut status)?;
+    if status.split_whitespace().nth(1) != Some("200") {
+        return Err(io::Error::other("the camera's streamer refused"));
+    }
+    Ok(reader)
+}
+
+fn line(reader: &mut impl BufRead, text: &mut String) -> io::Result<()> {
+    text.clear();
+    match reader.take(8192).read_line(text)? {
+        0 => Err(io::ErrorKind::UnexpectedEof.into()),
+        _ => Ok(()),
+    }
+}
+
+/// Read headers to the empty line after them. The length they give, if any.
+fn headers(reader: &mut impl BufRead) -> io::Result<Option<usize>> {
+    let (mut text, mut length) = (String::new(), None);
+    loop {
+        line(reader, &mut text)?;
+        let header = text.trim();
+        if header.is_empty() {
+            return Ok(length);
+        }
+        if let Some((name, value)) = header.split_once(':') {
+            if name.eq_ignore_ascii_case("content-length") {
+                length = value.trim().parse().ok();
+            }
+        }
+    }
+}
+
+fn picture(reader: &mut impl BufRead, bytes: &mut Vec<u8>) -> io::Result<()> {
+    let length = headers(reader)?
+        .filter(|length| *length <= MOST_BYTES)
+        .ok_or(io::ErrorKind::InvalidData)?;
+    bytes.resize(length, 0);
+    reader.read_exact(bytes)
+}
+
+/// The frame as the zoom shows it, or whole when it can't be cropped.
+fn cropped(cropper: &mut Cropper, zoom: Zoom, frame: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(frame.len() / 2);
+    match crop::size(frame).filter(|_| zoom.on()) {
+        Some((width, height)) if cropper.crop(frame, zoom.area(width, height), &mut out).is_ok() => out,
+        _ => frame.to_vec(),
+    }
+}
+
+impl Feed {
+    pub fn new(zoom: Zoom) -> Feed {
+        Feed {
+            state: Mutex::default(),
+            news: Condvar::new(),
+            zoom: Mutex::new(zoom),
+            stills: Mutex::default(),
+        }
+    }
+
+    pub fn zoom(&self) -> Zoom {
+        *locked(&self.zoom)
+    }
+
+    pub fn set_zoom(&self, zoom: Zoom) {
+        *locked(&self.zoom) = zoom;
+    }
+
+    /// Whether the camera gives a picture now.
+    pub fn answers(&self) -> io::Result<()> {
+        picture(&mut ask("snapshot")?, &mut Vec::new())
+    }
+
+    pub fn still(&self) -> io::Result<Arc<Vec<u8>>> {
+        let mut stills = locked(&self.stills);
+        let zoom = self.zoom();
+        if let Some((at, shown, picture)) = &stills.last {
+            if at.elapsed() < BETWEEN && *shown == zoom {
+                return Ok(Arc::clone(picture));
+            }
+        }
+        let (at, mut frame) = (Instant::now(), Vec::new());
+        picture(&mut ask("snapshot")?, &mut frame)?;
+        let shown = Arc::new(cropped(&mut stills.cropper, zoom, &frame));
+        stills.last = Some((at, zoom, Arc::clone(&shown)));
+        Ok(shown)
+    }
+
+    /// Send the stream to `client` until it leaves or the camera stops. An error before the first frame means nothing was
+    /// sent yet.
+    pub fn stream(self: &Arc<Self>, client: &mut dyn Write) -> io::Result<()> {
+        // Dropped after `state`, whose lock it takes.
+        locked(&self.state).watching += 1;
+        let _watching = Watching(self);
+        let mut state = locked(&self.state);
+        if !state.reading {
+            state.reading = true;
+            state.frame = None;
+            let feed = Arc::clone(self);
+            std::thread::spawn(move || feed.read());
+        }
+        let mut seen = None;
+        loop {
+            while state.reading && (state.frame.is_none() || seen == Some(state.number)) {
+                state = self.news.wait(state).unwrap_or_else(|poisoned| poisoned.into_inner());
+            }
+            let Some(frame) = state.frame.clone().filter(|_| seen != Some(state.number)) else {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            };
+            let first = seen.is_none();
+            seen = Some(state.number);
+            drop(state);
+            if first {
+                write!(
+                    client,
+                    "HTTP/1.0 200 OK\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store, no-cache, \
+                     must-revalidate\r\nConnection: close\r\nContent-Type: \
+                     multipart/x-mixed-replace;boundary={BOUNDARY}\r\n\r\n--{BOUNDARY}\r\n"
+                )?;
+            }
+            // The next boundary goes with the frame, so a browser shows it at once.
+            write!(
+                client,
+                "Content-Type: image/jpeg\r\nContent-Length: {}\r\n\r\n",
+                frame.len()
+            )?;
+            client.write_all(&frame)?;
+            write!(client, "\r\n--{BOUNDARY}\r\n")?;
+            client.flush()?;
+            state = locked(&self.state);
+        }
+    }
+
+    /// Read the camera's stream while anyone watches.
+    fn read(self: Arc<Self>) {
+        // Once nobody watches, follow has cleared `reading` itself, and another reading may be on already.
+        if let Err(error) = self.follow() {
+            println!("the camera's stream ended: {error}");
+            locked(&self.state).reading = false;
+            self.news.notify_all();
+        }
+    }
+
+    fn follow(&self) -> io::Result<()> {
+        let mut reader = ask("stream")?;
+        headers(&mut reader)?;
+        let (mut cropper, mut frame, mut last) = (Cropper::default(), Vec::new(), None::<Instant>);
+        let mut boundary = String::new();
+        loop {
+            while !boundary.starts_with("--") {
+                line(&mut reader, &mut boundary)?;
+            }
+            boundary.clear();
+            picture(&mut reader, &mut frame)?;
+            if last.is_some_and(|last| last.elapsed() < BETWEEN) {
+                continue;
+            }
+            last = Some(Instant::now());
+            let shown = Arc::new(cropped(&mut cropper, self.zoom(), &frame));
+            let mut state = locked(&self.state);
+            if state.watching == 0 {
+                // Whoever comes next starts another reading, as this one is over once `reading` is cleared.
+                state.reading = false;
+                return Ok(());
+            }
+            state.frame = Some(shown);
+            state.number += 1;
+            self.news.notify_all();
+        }
+    }
+}

@@ -1,11 +1,32 @@
-import { useState, type ComponentProps, type ReactNode } from 'react'
-import { LoaderCircle, Plus, X } from 'lucide-react'
+import { createContext, useContext, useEffect, useState, type ComponentProps, type ReactNode } from 'react'
+import { ChevronDown, LoaderCircle, Plus, X } from 'lucide-react'
 import { Card, Spinner, Stepper, Toggle } from '../ui'
 import { useUiSetting, type UI_DEFAULTS, type UiSettingPath } from './fluidd'
 import { t } from '../../i18n'
 
-// Building blocks for the Settings sections and the Updates screen: a card of rows, each a title with an optional
+// Building blocks for Settings and System → Updates: a card of rows, each a title with an optional
 // explanation on the left and its control on the right, stacking on phones.
+
+export const SettingsRowTarget = createContext<string | undefined>(undefined)
+export const settingAnchor = (id: string) => `setting-${id}`
+
+export function focusSetting(id: string) {
+  const row = document.getElementById(settingAnchor(id))
+  if (!row) return
+  row.scrollIntoView({ block: 'nearest' })
+  row.focus({ preventScroll: true })
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  const off = { outlineColor: 'transparent', easing: 'steps(1, end)' }
+  const on = { outlineColor: 'var(--accent)', easing: 'steps(1, end)' }
+  // Let the destination scroll into view before the highlight peaks.
+  row.animate?.([
+    off,
+    { ...on, offset: 0.2 },
+    { ...off, offset: 0.48 },
+    { ...on, offset: 0.67 },
+    { outlineColor: 'var(--accent)' },
+  ], { delay: 220, duration: 1300 })
+}
 
 export function SettingsCard({ title, icon, aside, children, footer }: { title: ReactNode; icon?: ReactNode; aside?: ReactNode; children: ReactNode; footer?: ReactNode }) {
   return (
@@ -13,6 +34,25 @@ export function SettingsCard({ title, icon, aside, children, footer }: { title: 
       <div className="@container grid grid-cols-1 divide-y divide-line">{children}</div>
       {footer && <CardFooter>{footer}</CardFooter>}
     </Card>
+  )
+}
+
+/** A card closed until it's asked for, for settings most people never change. Closed, it says what's inside. */
+export function FoldedCard({ title, icon, about, open = false, children }: { title: string; icon?: ReactNode; about: string; open?: boolean; children: ReactNode }) {
+  const [shown, setShown] = useState(open)
+  return (
+    <section className="card">
+      <button type="button" className="flex w-full items-center gap-3 border-0 bg-transparent p-0 text-left text-ink" aria-expanded={shown} onClick={() => setShown(!shown)}>
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="flex items-center gap-2 font-semibold">
+            <span className="text-accent-ink">{icon}</span> {title}
+          </span>
+          {!shown && <span className="truncate text-[12.5px] text-ink-3">{about}</span>}
+        </span>
+        <ChevronDown size={16} className={`flex-none text-ink-3 ${shown ? 'rotate-180' : ''}`} />
+      </button>
+      {shown && <div className="@container mt-4 grid grid-cols-1 divide-y divide-line">{children}</div>}
+    </section>
   )
 }
 
@@ -26,10 +66,19 @@ export function CardFooter({ children }: { children: ReactNode }) {
  * the card is narrow. `beside` keeps a small control, such as a switch, beside the text at any width.
  */
 export function Row({ title, sub, children, wide, beside, id, className = '' }: { title: ReactNode; sub?: ReactNode; children?: ReactNode; wide?: boolean; beside?: boolean; id?: string; className?: string }) {
+  const target = useContext(SettingsRowTarget)
+  const selected = !!target && id === settingAnchor(target)
+  useEffect(() => {
+    if (!selected) return
+    // Wait for the page's scroll reset. Rows loaded after navigation take focus when they appear.
+    const frame = requestAnimationFrame(() => focusSetting(target))
+    return () => cancelAnimationFrame(frame)
+  }, [selected, target])
+  const highlight = selected ? 'rounded-md outline-2 outline-offset-2 outline-accent motion-reduce:outline-4' : ''
   return (
-    <div className={`flex ${beside ? '' : 'flex-wrap'} items-center gap-x-4 gap-y-2 py-3 first:pt-0 last:pb-0 ${className}`} id={id}>
+    <div className={`flex ${beside ? '' : 'flex-wrap'} items-center gap-x-4 gap-y-2 py-3 first:pt-0 last:pb-0 ${highlight} ${className}`} id={id} tabIndex={id ? -1 : undefined} role={id ? 'group' : undefined} aria-labelledby={id ? `${id}-label` : undefined}>
       <div className={`${beside ? 'min-w-0' : 'min-w-[min(220px,100%)]'} flex-1`}>
-        <div className="font-medium">{title}</div>
+        <div className="font-medium" id={id ? `${id}-label` : undefined}>{title}</div>
         {sub && <div className="mt-0.5 text-[12.5px] text-ink-3">{sub}</div>}
       </div>
       {children != null && <div className={wide ? 'w-full @min-[420px]:ml-auto @min-[420px]:max-w-[280px]' : beside ? 'flex flex-none items-center gap-2' : 'ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2 *:justify-end-safe'}>{children}</div>}
@@ -37,27 +86,27 @@ export function Row({ title, sub, children, wide, beside, id, className = '' }: 
   )
 }
 
-export function ToggleRow({ title, sub, checked, onChange, disabled }: { title: ReactNode; sub?: ReactNode; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
+export function ToggleRow({ title, sub, checked, onChange, disabled, id }: { title: ReactNode; sub?: ReactNode; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean; id?: string }) {
   return (
-    <Row title={title} sub={sub} beside>
+    <Row id={id} title={title} sub={sub} beside>
       <Toggle checked={checked} onChange={onChange} disabled={disabled} label={typeof title === 'string' ? title : undefined} />
     </Row>
   )
 }
 
 /** A setting that is a text field, which its title names. */
-export function InputRow({ title, sub, className = '', ...input }: { title: string; sub?: ReactNode } & Omit<ComponentProps<'input'>, 'title'>) {
+export function InputRow({ title, sub, rowId, className = '', ...input }: { title: string; sub?: ReactNode; rowId?: string } & Omit<ComponentProps<'input'>, 'title'>) {
   return (
-    <Row title={title} sub={sub} wide>
+    <Row id={rowId} title={title} sub={sub} wide>
       <input className={`field ${className}`} aria-label={title} {...input} />
     </Row>
   )
 }
 
 /** A setting that is a number, which its title names. */
-export function StepperRow({ title, sub, ...stepper }: { title: string; sub?: ReactNode } & Omit<ComponentProps<typeof Stepper>, 'label'>) {
+export function StepperRow({ title, sub, id, ...stepper }: { title: string; sub?: ReactNode; id?: string } & Omit<ComponentProps<typeof Stepper>, 'label'>) {
   return (
-    <Row title={title} sub={sub} wide>
+    <Row id={id} title={title} sub={sub} wide>
       <Stepper label={title} {...stepper} />
     </Row>
   )
@@ -81,9 +130,9 @@ export function HourSelect({ value, label, disabled, format, onChange }: { value
 type UiSwitchPath = { [P in UiSettingPath]: (typeof UI_DEFAULTS)[P] extends boolean ? P : never }[UiSettingPath]
 
 /** A switch for one of Fluidd's settings, read and saved by its path. */
-export function UiToggleRow({ path, title, sub }: { path: UiSwitchPath; title: string; sub?: string }) {
+export function UiToggleRow({ path, title, sub, id }: { path: UiSwitchPath; title: string; sub?: string; id?: string }) {
   const [checked, set] = useUiSetting(path)
-  return <ToggleRow title={title} sub={sub} checked={checked} onChange={set} />
+  return <ToggleRow id={id} title={title} sub={sub} checked={checked} onChange={set} />
 }
 
 /** A switch whose change the printer is still saving: it shows a spinner, and `checked` is the value asked for. */

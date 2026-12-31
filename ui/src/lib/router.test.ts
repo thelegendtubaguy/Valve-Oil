@@ -63,3 +63,10 @@ it("keeps the macro editor's route until its leave guard lets the change go, or 
   expect(router.useRoute()).toBe('files')
   router.setLeaveGuard(null)
 })
+
+it('opens System → Updates at the address the Updates page had', async () => {
+  const { router } = await page('#/updates')
+  expect(router.useRoute()).toBe('system')
+  expect(router.useSubPath()).toEqual(['updates'])
+  expect(router.useOnUpdates()).toBe(true)
+})

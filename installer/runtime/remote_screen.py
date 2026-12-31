@@ -72,8 +72,8 @@ NGINX_START = "    # vo:remote-screen\n"
 NGINX_END = "    # /vo:remote-screen\n"
 # The package's routes in the Fluidd site: the Printer screen card, the Add-ons settings, the Valve Oil status service
 # (status_service), the filament library (filaments_service), the notifications (notify_service), the network share
-# (shares_service), paired printers (peers_service), and the SSH console (ssh_console). Moonraker authorizes each
-# connection: trusted client addresses, or the card's one-shot token. No line may have Valve Oil UI's own route in it,
+# (shares_service), the camera (camera_service), paired printers (peers_service), and the SSH console (ssh_console).
+# Moonraker authorizes each connection: trusted client addresses, or the card's one-shot token. No line may have Valve Oil UI's own route in it,
 # since this and earlier releases' patches take that for a site that isn't QIDI's. Each earlier form of the block sits
 # between the same markers, or their earlier names, and is replaced whole.
 NGINX_BLOCK = NGINX_START + """\
@@ -236,6 +236,59 @@ NGINX_BLOCK = NGINX_START + """\
         proxy_set_header Host $http_host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    # The camera's picture settings (camera_service), authorized as the Add-ons settings are. A new resolution waits for
+    # the camera to start again, twice when it has to go back.
+    location ^~ /vo-camera/ {
+        auth_request /vo-camera-auth;
+        proxy_pass http://127.0.0.1:7141/;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_read_timeout 120s;
+        client_max_body_size 16k;
+        access_log off;
+    }
+
+    location = /vo-camera-auth {
+        internal;
+        # The subrequest would otherwise keep the client's method, and POST /access/user creates a Moonraker user.
+        proxy_method GET;
+        proxy_pass http://apiserver/access/user?token=$arg_token;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    # The camera itself, before QIDI's /webcam/ location. While it is zoomed in, which is when the file is there,
+    # camera_service crops it. Otherwise, and when that doesn't answer, its streamer does, as in QIDI's location.
+    location = /webcam/ {
+        if (!-f /home/qidi/printer_data/valve_oil/camera_zoom.json) {
+            rewrite ^ /vo-camera-whole/ last;
+        }
+        proxy_pass http://127.0.0.1:7141/$is_args$args;
+        proxy_buffering off;
+        proxy_connect_timeout 5s;
+        proxy_intercept_errors on;
+        error_page 500 502 503 504 = @vo_camera_whole;
+        access_log off;
+        error_log off;
+    }
+
+    location @vo_camera_whole {
+        rewrite ^ /vo-camera-whole/ last;
+    }
+
+    location = /vo-camera-whole/ {
+        internal;
+        postpone_output 0;
+        proxy_buffering off;
+        proxy_ignore_headers X-Accel-Buffering;
+        access_log off;
+        error_log off;
+        proxy_pass http://mjpgstreamer1/;
     }
 
     # Paired printers (peers_service) for Valve Oil UI, authorized as the Add-ons settings are, with a WebSocket that says

@@ -56,7 +56,7 @@ pub fn runout_mode_in_use(p: &Printer) -> RunoutMode {
     RunoutMode::parse(p.get("vo_box_runout_continue", "mode")).unwrap_or(RunoutMode::Pause)
 }
 
-/// The runout setting as VO UI's Settings → Printer reads it: the saved choice, else the one in use.
+/// The runout setting as VO UI's Settings reads it: the saved choice, else the one in use.
 pub fn runout_mode(p: &Printer) -> RunoutMode {
     RunoutMode::parse(p.variable("vo_box_runout")).unwrap_or_else(|| runout_mode_in_use(p))
 }

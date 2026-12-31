@@ -128,7 +128,7 @@ When the build plate question shows the warning, **Choose backup** picks the slo
 
 ## Polar cooler
 
-The Max 4 and Plus 5 take QIDI's polar cooler, but the printer can't tell whether one is plugged in, so Valve Oil offers it unless you say there's none. If no polar cooler is plugged in, turn off **Polar cooler attached** in Settings → Printer in Valve Oil UI or on the VO screen, or:
+The Max 4 and Plus 5 take QIDI's polar cooler, but the printer can't tell whether one is plugged in, so Valve Oil offers it unless you say there's none. If no polar cooler is plugged in, turn off **Polar cooler attached** in **Settings → Hardware** in Valve Oil UI or **Settings → Printer** on the VO screen, or:
 
 ```gcode
 SAVE_VARIABLE VARIABLE=vo_polar_cooler_attached VALUE=0
@@ -144,7 +144,7 @@ During a print, **Polar cooler** on the VO screen's **Tune** and **Control → F
 
 The bed mesh follows the bed in full up to 1 mm and fades out by 10 mm. Above 10 mm the toolhead moves flat, which saves work on every move. QIDI's configuration applied the mesh at every height. This is Klipper's own `fade_start` and `fade_end`.
 
-Set the height with `vo_bed_mesh_fade_end`, or **Bed mesh fade height** in Valve Oil UI's [Settings → Printer](valve-oil-ui.md#printer-settings). It takes effect when Klipper next restarts. `0` applies the mesh at every height again:
+Set the height with `vo_bed_mesh_fade_end`, or **Bed mesh fade height** in Valve Oil UI's [Settings → Hardware → Advanced](valve-oil-ui.md#printer-settings). It takes effect when Klipper next restarts. `0` applies the mesh at every height again:
 
 ```gcode
 SAVE_VARIABLE VARIABLE=vo_bed_mesh_fade_end VALUE=0
@@ -154,7 +154,7 @@ Heights between `0` and `5` count as `5`. Klipper refuses a mesh with a point fu
 
 ## Bed mesh area and probe points
 
-The bed mesh probes the area and number of points in `printer.cfg`'s `[bed_mesh]`. A warped bed can need more points for a good first layer. Set them in **Bed mesh minimum**, **Bed mesh maximum**, and **Bed mesh probe points** in Settings → Printer in Valve Oil UI or on the VO screen, or:
+The bed mesh probes the area and number of points in `printer.cfg`'s `[bed_mesh]`. A warped bed can need more points for a good first layer. Set them in **Bed mesh minimum**, **Bed mesh maximum**, and **Bed mesh probe points** in **Settings → Hardware → Advanced** in Valve Oil UI or **Settings → Printer** on the VO screen, or:
 
 ```gcode
 SAVE_VARIABLE VARIABLE=vo_bed_mesh_probe_count VALUE=[11,11]
@@ -178,7 +178,7 @@ On the Q2, QIDI holds the chamber at 65 °C, below its heater's limit of 70 °C.
 
 ## Auxiliary fan while heating the chamber
 
-While print start waits for the chamber, the auxiliary fan runs at 50% to move the bed's heat around the chamber, then goes back to the speed it had. A fan already running faster, as a temperature preset can leave it, keeps its speed. Change the speed in Valve Oil UI's [Settings → Printer](valve-oil-ui.md#printer-settings) or the VO screen's [Settings → Printer](vo-screen.md#printer-settings), or with:
+While print start waits for the chamber, the auxiliary fan runs at 50% to move the bed's heat around the chamber, then goes back to the speed it had. A fan already running faster, as a temperature preset can leave it, keeps its speed. Change the speed in Valve Oil UI's [Settings → Printing](valve-oil-ui.md#printer-settings) or the VO screen's [Settings → Printer](vo-screen.md#printer-settings), or with:
 
 ```gcode
 SAVE_VARIABLE VARIABLE=vo_chamber_heat_aux_fan VALUE=100
@@ -245,7 +245,7 @@ On the Max 4, Plus 5, and Smart 5, the RGB light breathes in the printer's color
 
 It keeps breathing until the next print starts, then goes back to the printer's status light. Picking another effect or color, or turning the light off, ends it there. A cancelled print, or one that stopped on an error, doesn't light. If you've picked your own light effect, it stays as it is.
 
-To turn it off, use **Breathe the RGB light when a print finishes** in Settings → Printer in Valve Oil UI or on the VO screen, or:
+To turn it off, use **Breathe the RGB light when a print finishes** in **Settings → Alerts** in Valve Oil UI or **Settings → Printer** on the VO screen, or:
 
 ```gcode
 SAVE_VARIABLE VARIABLE=vo_finish_light VALUE=0
@@ -273,7 +273,7 @@ When a print pauses without you asking, the printer plays the [load alert](qidi-
 - A motor slipped. **Resume** homes X and Y first.
 - The print file or a macro paused, such as a filament change at a layer.
 
-Your own pause stays quiet: **Pause** in Valve Oil UI, the VO screen, or Fluidd, and `PAUSE`, `M601`, or `M25` typed alone in a console. A runout that [carries on by itself](qidi-box.md#when-a-spool-runs-out) doesn't sound either. The tune and the light are the load alert's, so turning them off under **Alerts** in Valve Oil UI's [Settings → Printer](valve-oil-ui.md#printer-settings) or on the VO screen's [Settings → Printer](vo-screen.md#printer-settings) silences both.
+Your own pause stays quiet: **Pause** in Valve Oil UI, the VO screen, or Fluidd, and `PAUSE`, `M601`, or `M25` typed alone in a console. A runout that [carries on by itself](qidi-box.md#when-a-spool-runs-out) doesn't sound either. The tune and the light are the load alert's, so turning them off in Valve Oil UI's [Settings → Alerts](valve-oil-ui.md#printer-settings) or on the VO screen's [Settings → Printer](vo-screen.md#printer-settings) silences both.
 
 ## Long pauses
 
@@ -309,7 +309,7 @@ Also refused while a print runs or is paused:
 
 Five minutes after the last move or command, the motors turn off unless a print is running or paused, and the console says so. This follows a home, a move, a calibration, or a Box load as well as a print. The bed stays where it is, as at the end of a print, and the mainboard fan, which runs while the Z motors are on or the nozzle is heating, stops with them unless the nozzle is still heating. Heaters and fans are left as they are. Home again before moving the toolhead.
 
-Choose 5, 10, 30, or 60 minutes, or **Never**, under **Motors off when idle** in Valve Oil UI's Settings → Printer or the VO screen's Settings → Printer. A change applies from the next move or command. **Never** leaves the motors on until QIDI's 12-hour idle timeout turns them off with the heaters. On the Q2, whose idle timeout leaves the motors on, **Never** leaves them on until a print ends or is cancelled.
+Choose 5, 10, 30, or 60 minutes, or **Never**, under **Motors off when idle** in Valve Oil UI's **Settings → Printing** or the VO screen's **Settings → Printer**. A change applies from the next move or command. **Never** leaves the motors on until QIDI's 12-hour idle timeout turns them off with the heaters. On the Q2, whose idle timeout leaves the motors on, **Never** leaves them on until a print ends or is cancelled.
 
 ## Cleaning the nozzle outside a print
 
@@ -326,7 +326,7 @@ At the end of a print, finished or cancelled, the printer saves your Z offset wi
 The printer can measure the Z offset itself at the start of each print. It prints an 80 mm test line in front of the prime line, lets the nozzle cool and wipes it, then measures the line's height with the nozzle's load cell. The print then uses the offset that puts the nozzle at the height your slicer asks for. It's off by default, because each start takes about 3 minutes longer.
 
 1. Set the slicer to the nozzle size that's fitted. The test line is different for 0.2, 0.4, 0.6, and 0.8 mm nozzles, and there is none for other sizes. Only the 0.4 mm one has been checked on a printer, so with the others watch the first layer and adjust it if you need to.
-2. Turn on **Measure Z offset before each print** in Settings → Printer in Valve Oil UI or on the VO screen, or run:
+2. Turn on **Measure Z offset before each print** in **Settings → Printing** in Valve Oil UI or **Settings → Printer** on the VO screen, or run:
 
 ```gcode
 SAVE_VARIABLE VARIABLE=vo_measure_z_offset VALUE=1

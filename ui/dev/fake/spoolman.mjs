@@ -8,7 +8,7 @@
 //   --spoolman legacy   Moonraker only answers proxy reads
 //   --spoolman offline  Spoolman unreachable
 //
-// Settings -> Add-ons changes between them. `VO_SPOOLS CONNECTED=0` and `=1` stop the library, or take Spoolman away,
+// Settings -> Filament and Box changes between them. `VO_SPOOLS CONNECTED=0` and `=1` stop the library, or take Spoolman away,
 // and bring it back. While printing, the active spool uses about a gram every 10 s. In both, some slots start with
 // spools, 1B is loaded, and 1A's and 1B's spools have tags. Spoolman's spool 12 and its filament have no weight, so
 // Spoolman refuses to set the filament left on it.
@@ -121,7 +121,7 @@ function view(s) {
 
 export function install(fake) {
   const { args, set, broadcast, pushConsole, rpcError } = fake
-  // As vo_spool_library names the places, or null for Off.
+  // As vo_spool_library names the places, or null when Moonraker has neither.
   let place = 'spoolman' in args ? 'spoolman' : args.spools === 'off' ? null : 'library'
   const spoolman = () => place === 'spoolman'
   const mode = typeof args.spoolman === 'string' && !args.spoolman.startsWith('--') ? args.spoolman : 'live'
@@ -171,7 +171,7 @@ export function install(fake) {
       auto_create: spoolman() && autoCreate, starting_weight: startingWeight, locations: last === 'library' ? null : locations,
     }
   }
-  // Off keeps the spools of the place before it.
+  // Without either, Klipper keeps the spools of the place before it.
   let last = place
 
   // ---- the library's slots ----
@@ -429,7 +429,7 @@ export function install(fake) {
   const port = Number(args.port ?? 7125)
   const demo = `http://127.0.0.1:${port}/spoolman`
   let server = spoolman() ? demo : null
-  const keeps = () => ({ library: 'printer', spoolman: 'spoolman' })[place] ?? 'off'
+  const keeps = () => (spoolman() ? 'spoolman' : 'printer')
 
   fake.http(async (req, res, path) => {
     const setup = '/vo-addons/api/addons/spoolman'
@@ -448,10 +448,10 @@ export function install(fake) {
       let body
       try { body = JSON.parse(raw) } catch { return send(400, { error: 'Expected a JSON request.' }) }
       if (body?.previous !== (place === 'library' ? 'printer' : server)) return send(409, { error: 'Where spools are kept changed. Reload this page before trying again.' })
-      if (body.server === undefined) return send(400, { error: 'Enter an HTTP or HTTPS address without credentials, a query, or a fragment.' })
-      if (body.server !== null && body.server !== 'printer' && body.server !== demo) return send(502, { error: "The printer couldn't reach Spoolman at that address." })
+      if (typeof body.server !== 'string') return send(400, { error: 'Enter an HTTP or HTTPS address without credentials, a query, or a fragment.' })
+      if (body.server !== 'printer' && body.server !== demo) return send(502, { error: "The printer couldn't reach Spoolman at that address." })
       await fake.sleep(1500)
-      place = body.server === null ? null : body.server === 'printer' ? 'library' : 'spoolman'
+      place = body.server === 'printer' ? 'library' : 'spoolman'
       server = spoolman() ? demo : null
       active = null
       reachable = true

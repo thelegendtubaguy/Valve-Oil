@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { Check, Minus, Plus, Scan, ScanSearch, Settings2 } from 'lucide-react'
-import { Card, Choices, MenuButton, SectionLabel, Toggle, confirm } from '../ui'
+import { Minus, Plus, Scan, ScanSearch, Settings2 } from 'lucide-react'
+import { Card, Choices, SectionLabel, Toggle, confirm } from '../ui'
 import { PreviewCanvas, type PreviewCanvasHandle } from './PreviewCanvas'
+import { PreviewOptions } from '../settings/GcodePreviewSettings'
+
 import { usePreviewModel, usePrintFollow } from './hooks'
 import { fanStops, layerByFilePosition, layerHeight, moveIndexByFilePosition, roleName, speedStops } from './model'
 import { ExtrusionRole, type ColorMode, type ParsedGcode } from './types'
@@ -64,6 +66,7 @@ export function GcodeViewer({ path, meta, data, settings, set }: Props) {
   const { layers, bounds, toolColors, colors, bed, isDark } = usePreviewModel(meta, data, settings)
   const print = usePrintFollow(path)
   const view = useRef<PreviewCanvasHandle>(null)
+  const [options, setOptions] = useState(false)
   const moves = data.moves
   const follow = settings.followProgress && print.isPrinterFile
 
@@ -134,6 +137,7 @@ export function GcodeViewer({ path, meta, data, settings, set }: Props) {
 
   return (
     <div className="gp-layout">
+      {options && <PreviewOptions onClose={() => setOptions(false)} />}
       <div className="gp-view" tabIndex={0} onKeyDown={onKey} aria-label={t('preview.viewer.view_label')}>
         <PreviewCanvas
           ref={view}
@@ -155,18 +159,7 @@ export function GcodeViewer({ path, meta, data, settings, set }: Props) {
           {tool(settings.autoZoom ? t('preview.viewer.fit_bed') : t('preview.viewer.fit_print'), () => set('autoZoom', !settings.autoZoom), settings.autoZoom ? <Scan size={18} /> : <ScanSearch size={18} />)}
           {tool(t('preview.viewer.zoom_in'), () => view.current?.zoom(1.5), <Plus size={18} />)}
           {tool(t('preview.viewer.zoom_out'), () => view.current?.zoom(1 / 1.5), <Minus size={18} />)}
-          <MenuButton
-            label={t('preview.viewer.view_options')}
-            button={<Settings2 size={18} />}
-            items={(
-              [
-                ['flip_horizontal', settings.flip.horizontal, () => set('flip', { ...settings.flip, horizontal: !settings.flip.horizontal })],
-                ['flip_vertical', settings.flip.vertical, () => set('flip', { ...settings.flip, vertical: !settings.flip.vertical })],
-                ['draw_origin', settings.drawOrigin, () => set('drawOrigin', !settings.drawOrigin)],
-                ['draw_background', settings.drawBackground, () => set('drawBackground', !settings.drawBackground)],
-              ] as const
-            ).map(([key, on, onSelect]) => ({ label: t(`preview.viewer.${key}`), icon: <Check size={15} className={on ? 'text-accent-ink' : 'opacity-0'} />, onSelect }))}
-          />
+          {tool(t('settings.gcode_preview.options'), () => setOptions(true), <Settings2 size={18} />)}
         </div>
         {layers.length > 0 && (
           <div className="gp-badge num">

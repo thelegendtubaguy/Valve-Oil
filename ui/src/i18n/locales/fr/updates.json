@@ -39,7 +39,8 @@
     "check_now_failed": "La recherche de mises à jour ne s’est pas terminée.",
     "check_now_failed_message": "La recherche de mises à jour ne s’est pas terminée : {{message}}",
     "check_now_blocked": "La recherche n’a pas pu démarrer. {{reasons}}",
-    "check_now_error": "La recherche n’a pas pu être lancée : {{error}}"
+    "check_now_error": "La recherche n’a pas pu être lancée : {{error}}",
+    "other_versions": "Autres versions"
   },
   "window": {
     "title": "Plage de mise à jour",
@@ -213,15 +214,6 @@
   },
   "logs": {
     "title": "Journaux de l’installeur",
-    "none": "Pas encore de journal d’installation. Chaque installation, mise à jour, désinstallation et restauration de sauvegarde en enregistre un ici.",
-    "running": "En cours",
-    "kept": "L’installeur garde ses dix journaux les plus récents. Joignez celui qui a posé problème quand vous signalez un problème.",
-    "kind": {
-      "install": "Installation",
-      "usb": "Installation par USB",
-      "uninstall": "Désinstallation",
-      "restore_backup": "Restauration de sauvegarde"
-    },
     "last_succeeded": "Dernière installation : {{version}}{{how}}{{at}}.",
     "last_handed_off": "La dernière installation{{how}}{{at}} s’est poursuivie dans la mise à jour du firmware QIDI.",
     "last_stopped": "La dernière installation{{how}}{{at}} s’est arrêtée.",
@@ -245,7 +237,7 @@
     "done_title": "Valve Oil est désinstallé",
     "done_body": "Valve Oil UI a été retiré de l’imprimante, donc cette page s’arrête ici. La désinstallation se termine toute seule, et si l’annulation des optimisations demande un redémarrage, l’imprimante redémarre ensuite. Fluidd est à l’adresse de l’imprimante, et ses journaux contiennent celui de la désinstallation.",
     "failed_title": "La désinstallation ne s’est pas terminée",
-    "failed_body": "Son journal, dans Journaux de l’installeur sur l’écran Mises à jour, indique ce qui n’a pas marché et dans quel état l’imprimante a été laissée.",
+    "failed_body": "Son journal, dans Journaux de l’installeur sous Système → Journaux, indique ce qui n’a pas marché et dans quel état l’imprimante a été laissée.",
     "error": "La désinstallation n’a pas pu être lancée : {{error}}",
     "blocked_now": "La désinstallation n’a pas pu démarrer. {{reasons}}",
     "blocked": {

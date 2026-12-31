@@ -39,7 +39,8 @@
     "check_now_failed": "The check for updates didn't finish.",
     "check_now_failed_message": "The check for updates didn't finish: {{message}}",
     "check_now_blocked": "The check couldn't start. {{reasons}}",
-    "check_now_error": "The check couldn't be started: {{error}}"
+    "check_now_error": "The check couldn't be started: {{error}}",
+    "other_versions": "Other versions"
   },
   "window": {
     "title": "Update window",
@@ -213,15 +214,6 @@
   },
   "logs": {
     "title": "Installer logs",
-    "none": "No installer logs yet. Each install, update, uninstall, and backup restore saves one here.",
-    "running": "Running",
-    "kept": "The installer keeps its newest ten logs. Attach the one that went wrong when you report a problem.",
-    "kind": {
-      "install": "Install",
-      "usb": "USB install",
-      "uninstall": "Uninstall",
-      "restore_backup": "Backup restore"
-    },
     "last_succeeded": "Last install: {{version}}{{how}}{{at}}.",
     "last_handed_off": "Last install{{how}}{{at}} went on in the QIDI firmware update.",
     "last_stopped": "The last install{{how}}{{at}} stopped.",
@@ -245,7 +237,7 @@
     "done_title": "Valve Oil is uninstalled",
     "done_body": "Valve Oil UI has been removed from the printer, so this page stops here. The uninstall finishes by itself, and if undoing the OS optimizations needs a restart, the printer then restarts. Fluidd is at the printer's address, and its logs have the uninstall's log.",
     "failed_title": "The uninstall didn't finish",
-    "failed_body": "Its log, under Installer logs on the Updates screen, says what went wrong and what state the printer was left in.",
+    "failed_body": "Its log, under Installer logs in System → Logs, says what went wrong and what state the printer was left in.",
     "error": "The uninstall couldn't be started: {{error}}",
     "blocked_now": "Uninstall couldn't start. {{reasons}}",
     "blocked": {

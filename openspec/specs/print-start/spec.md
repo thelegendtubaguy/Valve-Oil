@@ -294,7 +294,7 @@ When Valve Oil print start calibrates a fresh adaptive mesh, it SHALL save the p
 - **THEN** it starts only after the background save finishes
 
 ### Requirement: Bed mesh fade
-Valve Oil's configuration SHALL fade the bed mesh from 1 mm to the height in the saved variable `vo_bed_mesh_fade_end`, default `10`, converging on the mesh's average, and SHALL leave fade off when it is `0`. A height above `0` and below `5` SHALL count as `5`. A change SHALL take effect when Klipper next restarts. A `fade_start`, `fade_end`, or `fade_target` in `printer.cfg`'s `[bed_mesh]` SHALL leave the fade as configured there. Valve Oil UI SHALL show the setting in Settings → Printer.
+Valve Oil's configuration SHALL fade the bed mesh from 1 mm to the height in the saved variable `vo_bed_mesh_fade_end`, default `10`, converging on the mesh's average, and SHALL leave fade off when it is `0`. A height above `0` and below `5` SHALL count as `5`. A change SHALL take effect when Klipper next restarts. A `fade_start`, `fade_end`, or `fade_target` in `printer.cfg`'s `[bed_mesh]` SHALL leave the fade as configured there. Valve Oil UI SHALL show the setting in Settings.
 
 #### Scenario: Default fade
 - **WHEN** a print starts with a bed mesh and `vo_bed_mesh_fade_end` unset
@@ -330,7 +330,7 @@ Valve Oil's configuration SHALL fade the bed mesh from 1 mm to the height in the
 - **AND** a printer warning names the file it's in
 
 ### Requirement: Bed mesh area and probe points
-Valve Oil's configuration SHALL set `[bed_mesh]`'s `mesh_min`, `mesh_max`, and `probe_count` from the saved variables `vo_bed_mesh_min`, `vo_bed_mesh_max`, and `vo_bed_mesh_probe_count`, each an X and a Y, before Klipper builds the bed mesh. An unset or `None` value SHALL leave `printer.cfg`'s. A change SHALL take effect when Klipper next restarts. Valve Oil UI and the VO screen SHALL offer them in Settings → Printer, with a way back to `printer.cfg`'s.
+Valve Oil's configuration SHALL set `[bed_mesh]`'s `mesh_min`, `mesh_max`, and `probe_count` from the saved variables `vo_bed_mesh_min`, `vo_bed_mesh_max`, and `vo_bed_mesh_probe_count`, each an X and a Y, before Klipper builds the bed mesh. An unset or `None` value SHALL leave `printer.cfg`'s. A change SHALL take effect when Klipper next restarts. Valve Oil UI and the VO screen SHALL offer them in Settings, with a way back to `printer.cfg`'s.
 
 #### Scenario: More probe points for a warped bed
 - **WHEN** `vo_bed_mesh_probe_count` is `[11,11]` on a printer whose `printer.cfg` probes 7 by 7 with `bicubic`, and Klipper has restarted
@@ -453,7 +453,7 @@ Where a printer profile sets `chamber_max_temp`, Valve Oil's chamber wait, the s
 - **THEN** the bed heats to 90 °C and the chamber to 65 °C
 
 ### Requirement: Auxiliary fan while the chamber heats
-While Valve Oil's print start waits for the chamber, on a printer with a chamber heater and an auxiliary fan, it SHALL run the auxiliary fan at the saved variable `vo_chamber_heat_aux_fan`, in % from `0` to `100`, default `50`, and SHALL put back the fan's earlier speed when the wait ends. It SHALL NOT slow a faster fan. Valve Oil UI SHALL show the setting in Settings → Printer as Off, 25, 50, 75, and 100%.
+While Valve Oil's print start waits for the chamber, on a printer with a chamber heater and an auxiliary fan, it SHALL run the auxiliary fan at the saved variable `vo_chamber_heat_aux_fan`, in % from `0` to `100`, default `50`, and SHALL put back the fan's earlier speed when the wait ends. It SHALL NOT slow a faster fan. Valve Oil UI SHALL show the setting in Settings as Off, 25, 50, 75, and 100%.
 
 #### Scenario: A cold chamber at print start
 - **WHEN** a print starts with a chamber target on a Max 4, Plus 5, or Q2, with or without staggered heating, and the setting unsaved

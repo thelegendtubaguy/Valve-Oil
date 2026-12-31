@@ -184,16 +184,16 @@ PROBE_OFFSET_RESET = ("WARNING: The probe's Z offset was {old:.3f} mm and is now
 BOX_MOTION_PREVIOUS_DEFAULTS_UPDATED = "QIDI Box load and unload settings still at earlier defaults updated to the current defaults."
 BOX_FAN_TEMPERATURE_CARRIED_OVER = (
     "The QIDI Box fan temperature you set in box.cfg, {found:g} °C, is now \"Circulation fans start above\" in Valve Oil "
-    "UI under Settings → Printer → QIDI Box, and box.cfg is back to its own value."
+    "UI under Settings → Filament and Box → Advanced, and box.cfg is back to its own value."
 )
 BOX_FAN_TEMPERATURE_LIMITED = (
     "The QIDI Box fan temperature you set in box.cfg was {found:g} °C. \"Circulation fans start above\" in Valve Oil UI "
-    "under Settings → Printer → QIDI Box is now {saved} °C, the closest it can be set to, and box.cfg is back to its own "
-    "value."
+    "under Settings → Filament and Box → Advanced is now {saved} °C, the closest it can be set to, and box.cfg is back to "
+    "its own value."
 )
 BOX_FAN_TEMPERATURE_RESET = (
     "The QIDI Box fan temperature in box.cfg is back to its own value. The printer goes by \"Circulation fans start "
-    "above\" in Valve Oil UI under Settings → Printer → QIDI Box."
+    "above\" in Valve Oil UI under Settings → Filament and Box → Advanced."
 )
 BOX_MOTION_SETTINGS_CARRIED_OVER = "QIDI Box two-stage load and unload speeds carried over to the single load and unload speeds."
 REQUIRED_TOOL_SLOT_MAPPINGS_WRITTEN = "Added {count} missing QIDI Box tool-slot mapping(s) to saved_variables.cfg."

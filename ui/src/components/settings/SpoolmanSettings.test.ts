@@ -13,7 +13,7 @@ vi.stubGlobal('fetch', async (_url: string, init: { method?: string; body?: stri
   service.saved.push(body)
   if (service.refuse) return answer(502, { error: service.refuse })
   const { server } = body
-  service.status = { ...service.status, keeps: server === null ? 'off' : server === 'printer' ? 'printer' : 'spoolman', server: server === 'printer' ? null : server }
+  service.status = { ...service.status, keeps: server === 'printer' ? 'printer' : 'spoolman', server: server === 'printer' ? null : server }
   return answer(200, service.status)
 })
 const { SpoolmanSettings } = await import('./SpoolmanSettings')
@@ -25,15 +25,16 @@ const open = async (status: Partial<Status> = {}) => {
   await settle()
   return container
 }
-const chosen = (el: Element) => ['On the printer', 'Spoolman server', 'Off'].filter((label) => button(el, label)!.getAttribute('aria-pressed') === 'true')
+const chosen = (el: Element) => ['On the printer', 'Spoolman server'].filter((label) => button(el, label)!.getAttribute('aria-pressed') === 'true')
 const address = (el: Element) => el.querySelector<HTMLInputElement>('input')
 
 beforeEach(() => void Object.assign(service, { refuse: null, saved: [] }))
 
-it('offers the three places, with an address only for a server, and nothing to save until another is chosen', async () => {
+it('offers the two places, with an address only for a server, and nothing to save until another is chosen', async () => {
   const el = await open()
   expect(chosen(el)).toEqual(['On the printer'])
   expect(address(el)).toBeNull()
+  expect(button(el, 'Off')).toBeUndefined()
   expect(button(el, 'Save')).toBeUndefined()
 
   await click(button(el, 'Spoolman server')!)
@@ -45,17 +46,14 @@ it('offers the three places, with an address only for a server, and nothing to s
   expect(chosen(el)).toEqual(['Spoolman server'])
 })
 
-it.each([
-  [{ keeps: 'spoolman', server: 'http://nas:7912', connected: true }, 'Off', { server: null, previous: 'http://nas:7912' }],
-  [{ keeps: 'off' }, 'On the printer', { server: 'printer', previous: null }],
-])('sends the choice and the one it replaces', async (status, label, sent) => {
-  const el = await open(status)
-  await click(button(el, label)!)
+it('goes from a server back to the printer', async () => {
+  const el = await open({ keeps: 'spoolman', server: 'http://nas:7912', connected: true })
+  await click(button(el, 'On the printer')!)
   expect(address(el)).toBeNull()
   await click(button(el, 'Save')!)
   await settle()
-  expect(service.saved).toEqual([sent])
-  expect(chosen(el)).toEqual([label])
+  expect(service.saved).toEqual([{ server: 'printer', previous: 'http://nas:7912' }])
+  expect(chosen(el)).toEqual(['On the printer'])
   expect(button(el, 'Save')).toBeUndefined()
 })
 

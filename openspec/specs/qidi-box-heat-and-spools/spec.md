@@ -43,7 +43,7 @@ Normal install and update SHALL patch QIDI's Moonraker Spoolman component, indep
 - **AND** uninstall restores an unchanged patched file and restarts Moonraker
 
 ### Requirement: Configure Spoolman from Valve Oil
-Valve Oil SHALL let an operator choose in Settings → Add-ons where spools are kept, which is on the printer, on an existing Spoolman server, or nowhere. A printer with neither a Spoolman server nor a saved choice SHALL keep them itself, and an install or update SHALL keep the choice. For a server it SHALL accept HTTP and HTTPS base URLs, including a reverse-proxy path prefix, without embedded credentials, query, or fragment.
+Valve Oil SHALL let an operator choose in Settings where spools are kept, which is on the printer or on an existing Spoolman server. A printer without a Spoolman server SHALL keep them itself, and an install or update SHALL keep the choice. Spools SHALL always be kept in one of the two. For a server it SHALL accept HTTP and HTTPS base URLs, including a reverse-proxy path prefix, without embedded credentials, query, or fragment.
 
 #### Scenario: An idle printer applies a reachable address
 - **WHEN** an operator saves a new, reachable server address while the printer is idle
@@ -56,10 +56,9 @@ Valve Oil SHALL let an operator choose in Settings → Add-ons where spools are 
 - **AND** each slot has the spool it last had there, and one that has emptied since has none
 - **AND** no slot is ever charged to the other's spool of the same number
 
-#### Scenario: Spools are turned off
-- **WHEN** an operator chooses to keep no spools while the printer is idle
-- **THEN** Valve Oil removes Moonraker's `[spoolman]` section if there is one, keeps the rest of its configuration, and requests a Moonraker restart
-- **AND** neither UI shows spools, and the library's spools are kept for when it is chosen again
+#### Scenario: Spools turned off in an earlier version
+- **WHEN** Valve Oil is updated on a printer whose operator had turned spools off
+- **THEN** the printer keeps its spools itself, with those its library already had
 
 #### Scenario: A save cannot safely proceed
 - **WHEN** the address is invalid or unreachable, the saved choice no longer matches the operator's copy, or the printer is printing, paused, or its state cannot be verified
@@ -92,8 +91,8 @@ Valve Oil SHALL let an operator choose in Settings → Add-ons where spools are 
 ### Requirement: The Spoolman setup card reads on events
 The Spoolman setup card SHALL read its state when it opens, when Moonraker reports a change in its Spoolman connection or reconnects, when a print starts or ends, and when the tab is shown again. After a save it SHALL read every 3 seconds for up to a minute, until the saved address connects.
 
-#### Scenario: Add-ons left open
-- **WHEN** an operator leaves Settings → Add-ons open with Spoolman connected and nothing changes
+#### Scenario: Settings left open
+- **WHEN** an operator leaves Settings → Filament and Box open with Spoolman connected and nothing changes
 - **THEN** the card reads its state once
 
 ### Requirement: Valve Oil UI keeps Spoolman inventory current through the printer
@@ -1102,8 +1101,8 @@ From a slot or the external spool, Valve Oil UI and the VO screen SHALL each let
 - **WHEN** the spool open on the Spools page is deleted in Spoolman, also while the connection was away
 - **THEN** the page goes back to the list and says the spool was deleted
 
-#### Scenario: Spools kept nowhere
-- **WHEN** spools are kept nowhere
+#### Scenario: No spool library
+- **WHEN** Moonraker runs with neither the spool library nor a Spoolman server
 - **THEN** neither UI has the Spools page, and the filament library is still in Valve Oil UI's main navigation
 
 ### Requirement: Size and speed of the spool library

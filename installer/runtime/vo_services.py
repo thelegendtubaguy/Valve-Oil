@@ -29,7 +29,7 @@ LABEL = "Valve Oil services program"
 # share restart through their sockets (ssh_console.py, shares_service.py), which restart them only while they run.
 UNITS = ("vo-qidi-block.service", "vo-remote-screen.service", "vo-qidi-agent.service", "vo-addons.service",
          "vo-status.service", "vo-filaments.service", "vo-notify.service", "vo-peers.service", "vo-screen.service",
-         "vo-ssh-console.socket", "vo-shares.socket")
+         "vo-ssh-console.socket", "vo-shares.socket", "vo-camera.socket")
 UNRECOGNIZED = f"Existing {PROGRAM_FILE} is not Valve Oil's program and was preserved."
 
 

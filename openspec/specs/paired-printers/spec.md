@@ -178,7 +178,7 @@ Settings → Paired printers and the VO screen SHALL each have a switch for fila
 - **THEN** the printer shares it again as in a first pairing, and items it had shared before are still the same ones
 
 #### Scenario: Spools kept elsewhere
-- **WHEN** a printer keeps its spools on a Spoolman server or nowhere
+- **WHEN** a printer keeps its spools on a Spoolman server
 - **THEN** it has no spools switch and shares none
 
 #### Scenario: Print queue off
@@ -304,7 +304,7 @@ While printers share spools, the Spools page of Valve Oil UI and of the VO scree
 - **THEN** the Plus 5 still lists what it last had in its slots
 
 #### Scenario: Unpaired or not sharing any more
-- **WHEN** a printer is unpaired, or spools are turned off on this one
+- **WHEN** a printer is unpaired, or sharing spools is turned off on this one
 - **THEN** what is in the other's slots is no longer listed
 
 #### Scenario: Choosing a slot's spool

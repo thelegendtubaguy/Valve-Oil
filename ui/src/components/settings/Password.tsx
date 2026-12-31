@@ -1,17 +1,21 @@
-// Settings → Password: changes the printer user's (qidi's) password through Valve Oil's status service (POST
+// Settings → Network's password card: changes the printer user's (qidi's) password through Valve Oil's status service (POST
 // api/password), which checks the current password first. Valve Oil's own work needs no password, so the operator can
 // move off QIDI's public default. The passwords stay in this form until it's sent, and are cleared after.
-import { useState, type FormEvent } from 'react'
+import { useContext, useState, type FormEvent } from 'react'
 import { KeyRound } from 'lucide-react'
 import { ErrorNotice, Notice, Spinner } from '../ui'
 import { statusRequest } from '../../state/valve-oil'
 import { errorText } from '../../lib/browser'
 import { VoStatusRequestError } from '../../qidi/vo-status'
 import { passwordProblem, PASSWORD_MAX, PASSWORD_MIN } from './password-rules'
-import { InputRow, SettingsCard } from './common'
+import { InputRow, Row, SettingsCard, SettingsRowTarget, settingAnchor } from './common'
 import { t, type MessageKey } from '../../i18n'
+import { PASSWORD_ROWS, type SettingSearchRow } from './search-rows'
 
 export function PasswordSettings() {
+  const target = useContext(SettingsRowTarget)
+  const [asked, setAsked] = useState(false)
+  const open = asked || (Object.values(PASSWORD_ROWS) as SettingSearchRow[]).some(([id]) => id === target)
   const [current, setCurrent] = useState('')
   const [next, setNext] = useState('')
   const [confirm, setConfirm] = useState('')
@@ -47,12 +51,22 @@ export function PasswordSettings() {
     }
   }
 
+  if (!open)
+    return (
+      <SettingsCard title={t('settings.password.title')} icon={<KeyRound size={14} />}>
+        <Row title={t('settings.sections.password.sub')} beside>
+          <button type="button" className="btn btn-sm" onClick={() => setAsked(true)}>
+            {t('settings.password.change')}
+          </button>
+        </Row>
+      </SettingsCard>
+    )
   return (
     <SettingsCard title={t('settings.password.title')} icon={<KeyRound size={14} />} footer={t('settings.password.footer')}>
       <form className="grid grid-cols-1 divide-y divide-line" onSubmit={submit} noValidate>
-        <InputRow title={t('settings.password.current')} type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} aria-invalid={tried && !current} />
-        <InputRow title={t('settings.password.new')} sub={t('settings.password.rules', { min: PASSWORD_MIN })} type="password" autoComplete="new-password" maxLength={PASSWORD_MAX * 2} value={next} onChange={(e) => setNext(e.target.value)} aria-invalid={shown != null && shown !== 'mismatch'} />
-        <InputRow title={t('settings.password.confirm')} type="password" autoComplete="new-password" maxLength={PASSWORD_MAX * 2} value={confirm} onChange={(e) => setConfirm(e.target.value)} aria-invalid={shown === 'mismatch'} />
+        <InputRow title={t(PASSWORD_ROWS.current[0])} rowId={settingAnchor(PASSWORD_ROWS.current[0])} type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} aria-invalid={tried && !current} />
+        <InputRow title={t(PASSWORD_ROWS.next[0])} rowId={settingAnchor(PASSWORD_ROWS.next[0])} sub={t('settings.password.rules', { min: PASSWORD_MIN })} type="password" autoComplete="new-password" maxLength={PASSWORD_MAX * 2} value={next} onChange={(e) => setNext(e.target.value)} aria-invalid={shown != null && shown !== 'mismatch'} />
+        <InputRow title={t(PASSWORD_ROWS.confirm[0])} rowId={settingAnchor(PASSWORD_ROWS.confirm[0])} type="password" autoComplete="new-password" maxLength={PASSWORD_MAX * 2} value={confirm} onChange={(e) => setConfirm(e.target.value)} aria-invalid={shown === 'mismatch'} />
         <div className="grid grid-cols-1 gap-2.5 py-3 last:pb-0">
           {tried && !current && <Notice tone="warn">{t('settings.password.enter_current')}</Notice>}
           {shown && <Notice tone="warn">{t(`settings.password.problem.${shown}` as MessageKey, { min: PASSWORD_MIN, max: PASSWORD_MAX })}</Notice>}

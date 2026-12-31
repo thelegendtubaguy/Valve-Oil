@@ -8,18 +8,17 @@ You don't need Spoolman to see how much filament your spools have used. The prin
 
 ## Where spools are kept
 
-In Valve Oil UI, open **Settings → Add-ons** and set **Keep spools**, with the printer idle:
+In Valve Oil UI, open **Settings → Filament and Box** and set **Keep spools**, with the printer idle:
 
 - **On the printer** is the [spool library](qidi-box.md#the-spool-library). It's what a printer without Spoolman uses.
 - **Spoolman server** is a Spoolman you run. The rest of this page is about it.
-- **Off** counts nothing.
 
-Changing it restarts Moonraker. Each keeps its own spools and its own spool for each slot, so nothing is lost when you change it and change back. Spools aren't copied from one to the other. **On the printer** and **Off** take the `[spoolman]` section out of `moonraker.conf`.
+Changing it restarts Moonraker. Each keeps its own spools and its own spool for each slot, so nothing is lost when you change it and change back. Spools aren't copied from one to the other. **On the printer** takes the `[spoolman]` section out of `moonraker.conf`.
 
 ## Setting it up
 
 1. Run Spoolman on a computer the printer can reach. Valve Oil UI uses the printer's connection for the inventory. Only links that open Spoolman itself need browser access to it.
-2. In Valve Oil UI, open **Settings → Add-ons**. With the printer idle, set **Keep spools** to **Spoolman server**, enter its address (for example `http://spoolman.local:7912`) and choose **Save and connect**. The printer checks the address before saving and restarts Moonraker. Once it connects, use the Spoolman card on Home to assign your spools. If Moonraker doesn't restart, the address you had is put back.
+2. In Valve Oil UI, open **Settings → Filament and Box**. With the printer idle, set **Keep spools** to **Spoolman server**, enter its address (for example `http://spoolman.local:7912`) and choose **Save and connect**. The printer checks the address before saving and restarts Moonraker. Once it connects, use the Spoolman card on Home to assign your spools. If Moonraker doesn't restart, the address you had is put back.
 
 For `https://`, use the hostname on a certificate the printer trusts. If Spoolman is behind a reverse proxy, include its path prefix if it has one (for example `https://print.example.com/spoolman`). The proxy must also allow WebSocket upgrades to `/api/v1/spool` under that prefix. Otherwise the address can be saved but Spoolman will stay disconnected.
 
@@ -39,7 +38,7 @@ Then restart Moonraker from Fluidd's power menu. The **Spoolman** card appears o
 [FilaMan](https://www.filaman.app/) works in place of Spoolman through its own **Spoolman API** plugin. Everything on this page then works with FilaMan's spools, including each slot's spool, spool tags, and adding new spools from tags.
 
 1. Run FilaMan on a computer the printer can reach. In FilaMan's plugin catalog, install **Spoolman API**.
-2. In Valve Oil, open **Settings → Add-ons → Spoolman** and enter FilaMan's address with `/spoolman` at the end, for example `http://filaman.local:8000/spoolman`. Choose **Save and connect**.
+2. In Valve Oil, open **Settings → Filament and Box**, set **Keep spools** to **Spoolman server**, and enter FilaMan's address with `/spoolman` at the end, for example `http://filaman.local:8000/spoolman`. Choose **Save and connect**.
 
 Don't install FilaMan's Moonraker component on the printer. It charges filament to one spool per extruder, so it doesn't follow QIDI Box slots. If you already did, delete its `[filaman]` section from `moonraker.conf` before saving the address.
 

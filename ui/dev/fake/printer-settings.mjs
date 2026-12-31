@@ -1,4 +1,4 @@
-// Settings → Printer: the Valve Oil modules whose settings the section shows, as Klipper objects. Their status here is
+// Valve Oil's settings: the Valve Oil modules whose settings the section shows, as Klipper objects. Their status here is
 // empty apart from vo_bed_mesh_fade's height in use and vo_bed_mesh_grid's printer.cfg mesh, the Max 4's; the settings
 // themselves are saved variables, which the core's SAVE_VARIABLE keeps.
 

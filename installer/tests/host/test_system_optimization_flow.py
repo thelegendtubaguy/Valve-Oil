@@ -26,7 +26,7 @@ from installer.runtime import fluidd_box_filaments as fluidd_patch
 from installer.runtime import moonraker_allowed_services, moonraker_spoolman, moonraker_used_extruders
 from installer.runtime import moonraker_speedups
 from installer.runtime import addons_service
-from installer.runtime import auto_update, filaments_service, notify_service, peers_service, shares_service, ssh_console, status_service
+from installer.runtime import auto_update, camera_service, filaments_service, notify_service, peers_service, shares_service, ssh_console, status_service
 from installer.runtime import remote_screen
 from installer.runtime import adb_usb_only
 from installer.runtime import cpu_governor
@@ -104,6 +104,7 @@ import yaml  # vendored, on the path once installer.runtime is imported
 # 26.11.22.3's is the block every release since wrote, up to the one that moved the route to /vo-remote-screen/.
 # 26.12.03.2's is the block before /vo-status/ passed WebSockets for the live accelerometer view.
 # 26.12.23.1's is the block before nginx kept /vo-filaments/spools/ to itself.
+# 26.12.28.4's is the block before the camera's settings and zoom.
 EARLIER_SCREEN_BLOCKS = sorted((FIXTURES_ROOT / "nginx_screen_blocks").glob("*.conf"))
 # Valve Oil UI's routes as earlier releases wrote them, with the package Fluidd at the site's root.
 EARLIER_UI_BLOCKS = sorted((FIXTURES_ROOT / "nginx_valve_oil_ui_blocks").glob("*.conf"))
@@ -264,6 +265,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                 peers_service.UNIT,
                 ssh_console.SOCKET,
                 shares_service.SOCKET,
+                camera_service.SOCKET,
                 auto_update.TIMER_NAME,
                 box_monitor.UNIT,
                 qidi_agent.UNIT,
