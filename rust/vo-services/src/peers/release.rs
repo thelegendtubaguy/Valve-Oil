@@ -10,14 +10,13 @@
 
 use std::fs::File;
 use std::io::{self, Read};
-use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{json, Value};
 use vo_common::paths::host;
 use vo_common::random::unhex;
-use vo_common::{clock, jobs, net, pyjson};
+use vo_common::{files, clock, jobs, net, pyjson};
 use vo_http::Reply;
 
 use super::seal::{self, Head, Id, Pieces, Secret, Use, SALT, TAG};
@@ -84,19 +83,6 @@ fn kept() -> Option<String> {
         let checksum = name.strip_suffix(".tar.gz").filter(|name| is_checksum(name))?;
         entry.file_type().ok()?.is_file().then(|| checksum.to_string())
     })
-}
-
-/// The bytes free for this user on the storage a folder is on.
-pub fn free_space(folder: &Path) -> Option<u64> {
-    let folder = File::open(folder).ok()?;
-    // SAFETY: a zeroed statvfs is a valid one, which fstatvfs fills for the open folder.
-    let mut found: libc::statvfs = unsafe { std::mem::zeroed() };
-    // SAFETY: as above.
-    if unsafe { libc::fstatvfs(folder.as_raw_fd(), &mut found) } != 0 {
-        return None;
-    }
-    #[allow(clippy::unnecessary_cast)]
-    Some(found.f_bavail as u64 * found.f_frsize as u64)
 }
 
 /// What a printer answers that is asked for an archive.
@@ -451,7 +437,7 @@ impl Service {
         let old = std::fs::metadata(&path)
             .and_then(|found| found.modified())
             .is_ok_and(|made| SystemTime::now().duration_since(made).is_ok_and(|age| age > KEEP));
-        let full = free_space(&host(KEPT)).is_some_and(|free| free < FREE);
+        let full = files::free_space(&host(KEPT)).is_ok_and(|(free, _)| free < FREE);
         if !needed || old || full {
             match std::fs::remove_file(&path) {
                 Ok(()) => log("Deleted the release kept for the paired printers"),

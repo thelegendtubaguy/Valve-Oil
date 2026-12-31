@@ -113,18 +113,6 @@ impl Place {
             .is_ok_and(|had| had.is_file() && had.len() == size && Some(had.mtime()) == modified)
     }
 
-    /// The free space on the printer's storage, for the printer's user.
-    pub fn free(&self) -> io::Result<u64> {
-        let path = c_string(self.gcodes.as_os_str())?;
-        // SAFETY: the path and the struct outlive the call, which fills the struct.
-        unsafe {
-            let mut stat: libc::statvfs = std::mem::zeroed();
-            checked(libc::statvfs(path.as_ptr(), &mut stat))?;
-            #[allow(clippy::unnecessary_cast)]
-            Ok(stat.f_bavail as u64 * stat.f_frsize as u64)
-        }
-    }
-
     #[cfg(target_os = "linux")]
     pub fn partial(&self) -> io::Result<Partial> {
         use std::os::unix::fs::OpenOptionsExt;

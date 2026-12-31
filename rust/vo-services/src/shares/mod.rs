@@ -497,7 +497,7 @@ impl Service {
                         here = true;
                         return Ok(Next::Enough);
                     }
-                    let free = self.place.free().map_err(unsaved)?;
+                    let free = files::free_space(&self.place.gcodes).map_err(unsaved)?.0;
                     if free < size.saturating_add(KEEP_FREE) {
                         return Err(Refusal::of("space"));
                     }

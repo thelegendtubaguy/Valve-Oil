@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Value};
-use vo_common::{command, net, pyjson};
+use vo_common::{command, files, net, pyjson};
 use vo_moonraker::http::Client;
 
 use super::support::add_capped;
@@ -418,13 +418,13 @@ fn system() -> String {
             continue;
         }
         seen.push(device);
-        lines.push(match free_space(&path) {
-            Some((free, total)) => format!(
+        lines.push(match files::free_space(&path) {
+            Ok((free, total)) => format!(
                 "Disk {label}: {} MB free of {} MB",
                 free / (1024 * 1024),
                 total / (1024 * 1024)
             ),
-            None => format!("Disk {label}: unknown"),
+            Err(_) => format!("Disk {label}: unknown"),
         });
     }
     lines.push(String::new());
@@ -489,19 +489,6 @@ fn usb_devices(root: &Path) -> Vec<String> {
         lines.push(format!("Over-current counts: {}", over.join(", ")));
     }
     lines
-}
-
-/// Bytes free to a user and in all, on the filesystem that holds `path`.
-fn free_space(path: &Path) -> Option<(u64, u64)> {
-    use std::os::unix::ffi::OsStrExt;
-    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
-    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
-    // SAFETY: `path` is a NUL-terminated string and `stat` is a statvfs the call fills in.
-    if unsafe { libc::statvfs(path.as_ptr(), &mut stat) } != 0 {
-        return None;
-    }
-    let block = stat.f_frsize as u64;
-    Some((stat.f_bavail as u64 * block, stat.f_blocks as u64 * block))
 }
 
 #[cfg(test)]

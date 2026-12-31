@@ -37,7 +37,7 @@ use vo_http::Reply;
 use crate::status::live::quote;
 
 use super::link::{WAIT, WAIT_SHORT};
-use super::release::{answer_head, free_space, read_head, sealed_length, Opening, PIECE};
+use super::release::{answer_head, read_head, sealed_length, Opening, PIECE};
 use super::seal::{Head, Id, Pieces, Secret, Use};
 use super::upkeep::Job;
 use super::web::{Error, Web};
@@ -868,7 +868,7 @@ impl Service {
         let (Some(size), Some(pieces)) = (said["size"].as_u64(), pieces) else {
             return Err(Failed::said(&said));
         };
-        if size > MAX_FILE || free_space(&self.desk.gcodes()).is_some_and(|free| free < size.saturating_mul(2) + FREE) {
+        if size > MAX_FILE || files::free_space(&self.desk.gcodes()).is_ok_and(|(free, _)| free < size.saturating_mul(2) + FREE) {
             return Err(Failed::new("full"));
         }
         let mut body = Opening::new(answer.body, size, pieces);

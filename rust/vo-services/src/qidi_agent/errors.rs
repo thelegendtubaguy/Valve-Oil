@@ -50,12 +50,12 @@
 //!   them.
 
 use std::collections::HashMap;
-use std::ffi::CString;
+use std::path::Path;
 use std::sync::Arc;
 use std::thread;
 
 use serde_json::{json, Map, Value};
-use vo_common::{clock, paths};
+use vo_common::{clock, files, paths};
 
 use super::{Agent, Inner, FIRMWARE_MANIFEST};
 
@@ -487,17 +487,6 @@ fn mounted(path: &str) -> bool {
     })
 }
 
-/// Free space for unprivileged users, in MB, as the app measured it.
-fn free_mb(path: &str) -> Option<f64> {
-    let path = CString::new(path).ok()?;
-    // SAFETY: statvfs fills the zeroed structure for a NUL-terminated path.
-    let mut stats: libc::statvfs = unsafe { std::mem::zeroed() };
-    if unsafe { libc::statvfs(path.as_ptr(), &mut stats) } != 0 {
-        return None;
-    }
-    Some(stats.f_bsize as f64 * stats.f_bavail as f64 / 1024.0 / 1024.0)
-}
-
 /// A USB drive at printer_data/gcodes/USB with under 1 GB free.
 pub fn usb_check(agent: &Arc<Agent>, inner: &mut Inner) {
     let path = usb_path(agent);
@@ -511,9 +500,10 @@ pub fn usb_check(agent: &Arc<Agent>, inner: &mut Inner) {
         inner.errors.remove(agent, USB_LOW);
         return;
     }
-    let Some(free) = free_mb(&path) else {
+    let Ok((free, _)) = files::free_space(Path::new(&path)) else {
         return;
     };
+    let free = free as f64 / 1024.0 / 1024.0;
     if free < USB_LOW_MB {
         inner.errors.add(agent, USB_LOW, "");
     } else if free > USB_LOW_MB {
