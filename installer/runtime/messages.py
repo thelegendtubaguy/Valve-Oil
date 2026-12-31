@@ -155,6 +155,9 @@ UNINSTALL_HOST_ONLY = "Valve Oil's configuration is already gone. The uninstall 
 SAVED_VARIABLE_CHECK_DEFERRED_KLIPPER_HALTED = "Klipper isn't running normally. Saved settings from the last install will be checked after Klipper restarts."
 INSTALLING_WHILE_KLIPPER_HALTED = "Klipper isn't running normally. Installing Valve Oil's files and Klipper first; nothing is kept unless Klipper starts with them."
 KLIPPER_TREE_REFUSED = "{reason} Valve Oil runs only its own Klipper, so nothing was installed."
+KLIPPER_SECTION_UNSUPPORTED = ("[{section}] in {file} uses a QIDI Klipper module Valve Oil's Klipper doesn't have, and Klipper "
+                               "wouldn't start with it. Remove that section, or put a # before each of its lines, then "
+                               "install again.")
 QIDI_KLIPPER_CHOICE_DROPPED = "QIDI's Klipper is no longer a choice. Valve Oil's Klipper runs from the next Klipper start."
 RESTARTING_HALTED_KLIPPER = "Restarting the Klipper service to clear the error. Please wait..."
 HALTED_KLIPPER_DID_NOT_START = "Klipper still did not start with Valve Oil's files, so they were put back and nothing else was changed. Fix the error Klipper reports, then run the installer again."

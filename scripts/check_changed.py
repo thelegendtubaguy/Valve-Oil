@@ -110,6 +110,9 @@ CHECKS = (
                  # The Klipper code the library tests cross-check vo_klippy.so against (LIBRARY_TESTS there).
                  "klipper/klippy/vo_klippy.py", "klipper/klippy/toolhead.py", "klipper/klippy/extras/bulk_sensor.py",
                  "klipper/klippy/extras/lis2dw.py", "klipper/klippy/extras/resonance_tester.py",
+                 "klipper/klippy/extras/aht20_f.py", "klipper/klippy/extras/heaters.py",
+                 "klipper/klippy/extras/verify_heater.py", "installer/klipper/extras/box_heater_refresh.py",
+                 "installer/tests/klipper/box_sensor.py", "installer/tests/klipper/aht20_f_recording.json",
                  "installer/tests/klipper/test_*_native.py",
                  "LICENSES/vo-services-crates.txt",
                  # Built into the VO screen.

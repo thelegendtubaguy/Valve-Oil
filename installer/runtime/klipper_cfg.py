@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import glob
 import hashlib
+import os
 import re
 from dataclasses import dataclass
 from functools import lru_cache
@@ -64,6 +66,39 @@ def read_text(path: Path) -> str:
     with path.open("r", encoding="utf-8") as handle:
         return handle.read()
 
+
+
+
+def config_files(printer_cfg: Path) -> list[Path]:
+    """The config files Klipper reads: printer.cfg and what its [include] sections load, in order."""
+    files: list[Path] = []
+    seen: set[str] = set()
+
+    def visit(path: Path) -> None:
+        key = os.path.realpath(path)
+        if key in seen or not path.is_file():
+            return
+        seen.add(key)
+        files.append(path)
+        try:
+            text = read_text(path)
+        except (OSError, UnicodeDecodeError):
+            return
+        for pattern in _includes(text):
+            for name in sorted(glob.glob(os.path.join(path.parent, pattern))):
+                visit(Path(name))
+
+    visit(printer_cfg)
+    return files
+
+
+def _includes(text: str) -> list[str]:
+    patterns = []
+    for line in text.splitlines():
+        match = SECTION_RE.match(line)
+        if match and match.group("name").strip().startswith("include "):
+            patterns.append(match.group("name").strip()[len("include "):].strip())
+    return patterns
 
 
 

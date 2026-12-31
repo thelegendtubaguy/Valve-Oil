@@ -46,6 +46,16 @@ Shared stepper config:
 | Controller fan | pin `PA6`, heater `heater_box1`, steppers `slot0..slot3` |
 | RFID chip selects | `PC6`, `PC7` |
 
+## QIDI's `aht20_f.so`
+
+Valve Oil's Klipper reads the Box's AHT20 with its own `klippy/extras/aht20_f.py`, written from what QIDI's module did on a simulated Box. `installer/tests/gcode_flow/test_aht20_f_recording.py` runs both of QIDI's builds, the Smart 5's and everyone else's, against the recording `installer/tests/klipper/aht20_f_recording.json`, and they do the same.
+
+- **Harness-recovered (2026-12-31):** at Klipper's connect it resets the sensor (`ba`), waits 0.1 s, starts a measurement (`ac 33 00`), waits 0.6 s, and reads 7 bytes. The first reading only goes to its log. From then on it measures again 0.1 s after each reading, about every 0.7 s. It waits through Klipper's reactor, so other timers run meanwhile.
+- **Harness-recovered (2026-12-31):** it checks the busy bit and the CRC-8. A bad or short reply is measured again without a word, up to four times. Then it resets the sensor, reads and writes back registers `1c` and `1b`, writes `08 00` to `1e`, sets the heater's target to 0, and gives the heater 0 °C.
+- **Harness-recovered (2026-12-31):** a reply that never comes goes straight to that reset. When the reset gets no reply either, or the replies stay short, the error leaves the module's timer and Klipper shuts down with `Unhandled exception during run`.
+- **Harness-recovered (2026-12-31):** a reading outside `min_temp` and `max_temp` is only logged.
+- **Inferred:** nothing but `BOX_TEMP_READ`, its console command, uses the module from outside, apart from `box_extras.so`, which reads its `temp`, `humidity`, and status. No stock config, macro, or other QIDI module names the command.
+
 ## Compiled stepper constants
 
 | Constant | Value |

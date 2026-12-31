@@ -1,10 +1,11 @@
-//! Klippy's accelerometer decoding and resonance test moves, moved off Python's thread.
+//! Klippy's accelerometer decoding, resonance test moves, and QIDI Box sensor, moved out of Python.
 //!
 //! Klipper's serial thread hands each `sensor_bulk_data` block to `vo_bulk_ring_sink`, which keeps its sequence and
 //! data in a ring in memory Klippy owns. Klippy's main thread then calls `vo_bulk_decode` once per batch, which does
 //! what `FixedFreqReader.pull_samples` and `LIS2DW._convert_samples` did (Klipper 0.14) and gives the same doubles.
 //!
-//! The `vo_sweep_` functions (`sweep.rs`) plan the resonance test's moves and append them to the toolhead's trapq.
+//! The `vo_sweep_` functions (`sweep.rs`) plan the resonance test's moves and append them to the toolhead's trapq. The
+//! `vo_aht20_` functions (`aht20.rs`) read a QIDI Box's temperature and humidity sensor.
 //!
 //! The library uses `core` alone, so it calls nothing from the C library of the process that loads it. Its release
 //! build is `no_std`. Builds that unwind (the workspace's checks) link `std` but use none of it, since a `no_std`
@@ -12,6 +13,7 @@
 
 #![cfg_attr(all(not(test), panic = "abort"), no_std)]
 
+pub mod aht20;
 mod round;
 pub mod sweep;
 
@@ -314,15 +316,19 @@ impl Plan {
 ///
 /// A block is `[len][seq][msgid oid: prefix_len bytes][sequence VLQ][data_len][data][crc16][sync]`.
 fn parse_block(block: &[u8], prefix_len: usize) -> Option<(u16, &[u8])> {
-    let end = block.len().checked_sub(MESSAGE_TRAILER_SIZE)?;
-    let message = block.get(MESSAGE_HEADER_SIZE + prefix_len..end)?;
-    let (sequence, rest) = parse_vlq(message)?;
+    let (sequence, rest) = parse_vlq(block_body(block, prefix_len)?)?;
     let (&len, data) = rest.split_first()?;
     if data.len() != usize::from(len) || data.len() > SLOT_DATA {
         return None;
     }
     // `%hu` is kept as a u32 by Python, which only ever uses its low 16 bits.
     Some((sequence as u16, data))
+}
+
+/// A block's message after its msgid and oid, or None when the block is too short for them.
+fn block_body(block: &[u8], prefix_len: usize) -> Option<&[u8]> {
+    let end = block.len().checked_sub(MESSAGE_TRAILER_SIZE)?;
+    block.get(MESSAGE_HEADER_SIZE + prefix_len..end)
 }
 
 /// Klipper's `parse_int` (msgblock.c), or None when the bytes end inside the number.

@@ -446,8 +446,7 @@ class ToolHead:
                     for cb in move.timing_callbacks:
                         timing_callbacks.append((cb, next_move_time))
         # QIDI: run the moves' timing callbacks after queuing them, outside
-        # the pause guard; QIDI's compiled modules (heater_air_core.so)
-        # register them and were written for pre-0.14 Klipper.
+        # the pause guard, as pre-0.14 Klipper did.
         for cb, move_end_time in timing_callbacks:
             cb(move_end_time)
         # Generate steps for moves
