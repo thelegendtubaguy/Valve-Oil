@@ -1,0 +1,48 @@
+{
+  "tab": "Lubricar",
+  "rods": {
+    "title": "Aceitar las varillas",
+    "before": "La impresora hace home, lleva el cabezal a la rampa de desechos y baja la cama hasta la mitad.",
+    "how": "Cubre la placa de impresión o sácala. Limpia las varillas con un paño, pon una capa fina de aceite ligero para máquinas a lo largo de todas y deja que la impresora lo reparta.",
+    "last": "Aceitadas {{age}}",
+    "home": "Varillas aceitadas {{age}}",
+    "due": "Puede que las varillas necesiten aceite",
+    "already": "Ya están aceitadas",
+    "spread": "Repartir el aceite"
+  },
+  "screws": {
+    "title": "Engrasar los husillos",
+    "before": "La impresora hace home, lleva el cabezal a la rampa de desechos y sube la cama del todo.",
+    "how": "Quita la grasa vieja de los husillos Z y pon una capa fina donde alcances. Baja la cama, engrasa el resto y súbela de nuevo.",
+    "last": "Engrasados {{age}}",
+    "home": "Husillos Z engrasados {{age}}",
+    "due": "Puede que los husillos Z necesiten grasa",
+    "already": "Ya están engrasados",
+    "down": "Bajar la cama",
+    "up": "Subir la cama"
+  },
+  "no_date": "Sin fecha registrada",
+  "get_ready": "Preparar",
+  "plate_yes": "Sí, preparar",
+  "hands": "No metas las manos mientras se mueve.",
+  "reminder": "Recordatorio",
+  "every_weeks_one": "Cada semana",
+  "every_weeks_many": "Cada {{count}} semanas",
+  "every_weeks_other": "Cada {{count}} semanas",
+  "every_months_one": "Cada mes",
+  "every_months_many": "Cada {{count}} meses",
+  "every_months_other": "Cada {{count}} meses",
+  "skip": "Esta vez no",
+  "undo": "Deshacer",
+  "hot_nozzle": "La boquilla está a {{temp}} °C.",
+  "hot_bed": "La cama está a {{temp}} °C.",
+  "age": {
+    "today": "hoy",
+    "days_one": "hace {{count}} día",
+    "days_many": "hace {{count}} días",
+    "days_other": "hace {{count}} días",
+    "weeks_one": "hace {{count}} semana",
+    "weeks_many": "hace {{count}} semanas",
+    "weeks_other": "hace {{count}} semanas"
+  }
+}

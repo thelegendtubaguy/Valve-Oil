@@ -35,6 +35,7 @@ pub enum Icon {
     Clock,
     Delete,
     Disc3,
+    Droplet,
     Droplets,
     Eject,
     Eye,
@@ -156,6 +157,10 @@ const DATA: &[(Icon, &str)] = &[
     (
         Icon::Disc3,
         r#"<circle cx="12" cy="12" r="10"/><path d="M6 12c0-1.7.7-3.2 1.8-4.2"/><circle cx="12" cy="12" r="2"/><path d="M18 12c0 1.7-.7 3.2-1.8 4.2"/>"#,
+    ),
+    (
+        Icon::Droplet,
+        r#"<path d="M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z"/>"#,
     ),
     (
         Icon::Droplets,

@@ -5,6 +5,7 @@ import { useTimelapse } from '../../state/history'
 import { ADVANCED_CONTROLS, PICTURE_CONTROLS, shownControls } from '../../state/camera-model'
 import { usePrinter } from '../../state/printer'
 import { printerClock } from '../../state/printer-clock'
+import { LUBRICATE_JOBS, lubricateOffered } from '../../state/lubricate'
 import { valveOil } from '../../state/valve-oil'
 import type { TimelapseSettings } from '../history/logic'
 import type { SearchEntry } from './search-settings'
@@ -41,11 +42,21 @@ function timelapseRows(s: TimelapseSettings | null): SettingSearchRow[] {
 
 const { zoom, resolution, rate, ...controls } = CAMERA_ROWS
 
+// How often to remind of oiling the rods and greasing the screws is chosen in each job, under Control.
+const lubricateEntries = (): SearchEntry[] => LUBRICATE_JOBS.map((job) => ({
+  section: `lubricate-${job}`,
+  route: ['control', 'lubricate', job],
+  title: job === 'rods' ? t('lubricate.rods.title') : t('lubricate.screws.title'),
+  description: t('lubricate.reminder'),
+  aliases: t('lubricate.tab'),
+}))
+
 export function useSearchEntries(): SearchEntry[] {
   const rgb = usePrinter(hasRgbLight)
   const toolheadHas = usePrinter(toolheadAvailability)
   const hasClock = useStore(printerClock, (s) => s != null)
   const hasScreen = useStore(valveOil, (s) => !!s.status?.screen)
+  const lubricate = usePrinter(lubricateOffered)
   const camera = useCamera()
   const timelapseSettings = useTimelapse((s) => s.settings)
 
@@ -59,6 +70,7 @@ export function useSearchEntries(): SearchEntry[] {
     ...entries('gcode-preview', Object.values(PREVIEW_ROWS)).map((entry) => ({ ...entry, dialog: 'preview' as const })),
     ...entries('network', Object.values(PASSWORD_ROWS)),
     ...entries('touchscreen', hasScreen ? [...Object.values(touchscreen), ...(rgb ? [rgbSleep] : [])] : []),
+    ...(lubricate ? lubricateEntries() : []),
     ...entries('camera', timelapseRows(timelapseSettings)),
     ...entries('camera', camera ? [zoom, resolution, rate, ...shownControls(camera.controls, [...PICTURE_CONTROLS, ...ADVANCED_CONTROLS]).map((c) => controls[c.id])] : [])
       .map((entry) => ({ ...entry, dialog: 'camera' as const, aliases: t('settings.cameras.picture.title') })),

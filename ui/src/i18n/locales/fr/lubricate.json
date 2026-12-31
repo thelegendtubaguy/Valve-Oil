@@ -1,0 +1,48 @@
+{
+  "tab": "Lubrifier",
+  "rods": {
+    "title": "Huiler les tiges",
+    "before": "L’imprimante prend ses origines, place la tête d’impression à la goulotte à déchets et abaisse le plateau à mi-hauteur.",
+    "how": "Couvrez la plaque d’impression ou retirez-la. Essuyez les tiges avec un chiffon, déposez un mince film d’huile fine pour machines sur toute leur longueur et laissez l’imprimante l’étaler.",
+    "last": "Dernier huilage : {{age}}",
+    "home": "Dernier huilage des tiges : {{age}}",
+    "due": "Les tiges ont peut-être besoin d’huile",
+    "already": "Déjà huilées",
+    "spread": "Étaler l’huile"
+  },
+  "screws": {
+    "title": "Graisser les vis",
+    "before": "L’imprimante prend ses origines, place la tête d’impression à la goulotte à déchets et relève le plateau au maximum.",
+    "how": "Essuyez l’ancienne graisse des vis Z et déposez une fine couche là où vous pouvez. Abaissez le plateau, graissez le reste, puis relevez-le.",
+    "last": "Dernier graissage : {{age}}",
+    "home": "Dernier graissage des vis Z : {{age}}",
+    "due": "Les vis Z ont peut-être besoin de graisse",
+    "already": "Déjà graissées",
+    "down": "Abaisser le plateau",
+    "up": "Relever le plateau"
+  },
+  "no_date": "Aucune date enregistrée",
+  "get_ready": "Préparer",
+  "plate_yes": "Oui, préparer",
+  "hands": "Gardez les mains dehors pendant les mouvements.",
+  "reminder": "Rappel",
+  "every_weeks_one": "Toutes les semaines",
+  "every_weeks_many": "Toutes les {{count}} semaines",
+  "every_weeks_other": "Toutes les {{count}} semaines",
+  "every_months_one": "Tous les mois",
+  "every_months_many": "Tous les {{count}} mois",
+  "every_months_other": "Tous les {{count}} mois",
+  "skip": "Pas cette fois",
+  "undo": "Annuler l’enregistrement",
+  "hot_nozzle": "La buse est à {{temp}} °C.",
+  "hot_bed": "Le plateau est à {{temp}} °C.",
+  "age": {
+    "today": "aujourd’hui",
+    "days_one": "il y a {{count}} jour",
+    "days_many": "il y a {{count}} jours",
+    "days_other": "il y a {{count}} jours",
+    "weeks_one": "il y a {{count}} semaine",
+    "weeks_many": "il y a {{count}} semaines",
+    "weeks_other": "il y a {{count}} semaines"
+  }
+}

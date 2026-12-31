@@ -10,6 +10,7 @@ import { printerClock } from '../../state/printer-clock'
 import { valveOil } from '../../state/valve-oil'
 import { act, render } from '../../test/dom'
 import { useSearchEntries } from './search-entries'
+import { searchSettings } from './search-settings'
 
 const initialPrinter = printer.get()
 const initialClock = printerClock.get()
@@ -82,6 +83,21 @@ describe('row search visibility', () => {
     expect(ids()).not.toContain('settings.timelapse.retract_distance')
     expect(ids()).toContain('settings.timelapse.target_length')
     expect(ids()).not.toContain('settings.timelapse.output_fps')
+  })
+
+  it("finds a lubrication job's reminder while the jobs are offered, and opens the job", () => {
+    let found: ReturnType<typeof useSearchEntries> = []
+    function Find() {
+      found = useSearchEntries()
+      return null
+    }
+    render(createElement(Find))
+    const routes = () => searchSettings(found, 'reminder', 'en').map(({ route }) => route)
+    expect(routes()).toEqual([])
+    act(() => printer.set((s) => ({ ...s, status: { vo_lubricate: {}, print_stats: { state: 'standby' } } })))
+    expect(routes()).toEqual([['control', 'lubricate', 'rods'], ['control', 'lubricate', 'screws']])
+    act(() => printer.set((s) => ({ ...s, status: { ...s.status, print_stats: { state: 'printing' } } })))
+    expect(routes()).toEqual([])
   })
 
   it('finds the camera settings its camera has, once the printer has one', () => {

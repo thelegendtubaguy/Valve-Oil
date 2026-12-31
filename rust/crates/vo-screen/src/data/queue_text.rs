@@ -70,7 +70,7 @@ pub fn text(language: Language, key: &str, vars: &[(&str, &str)]) -> String {
 }
 
 /// The CLDR plural form of a whole number, as `Intl.PluralRules` gives it.
-fn form(language: Language, n: u64) -> &'static str {
+pub(super) fn form(language: Language, n: u64) -> &'static str {
     match language {
         Language::Chinese | Language::Japanese => "other",
         Language::French => match n {

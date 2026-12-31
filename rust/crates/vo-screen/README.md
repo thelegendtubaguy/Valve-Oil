@@ -76,15 +76,16 @@ Both use the terms in `ui/src/i18n/GLOSSARY.md`, as VO UI does, so "Box" stays "
 Montserrat when it has the glyph and otherwise in a Noto Sans SC subset (`scripts/fonts/NotoSansSC-VF.ttf`), as a
 browser falls back between fonts. The subset holds the common Chinese characters (`THIRD_PARTY_NOTICES.md` says how
 it is made). An M PLUS 1 subset (`scripts/fonts/MPLUS1-VF.ttf`) gives Japanese its kana and kanji: it comes before
-Noto while the screen is in Japanese and after it otherwise. A test fails when the VO screen's source uses a
-character no font has, so the subset is made
+Noto while the screen is in Japanese and after it otherwise. A test fails when the VO screen's source or those
+messages of VO UI's use a character no font has, so the subset is made
 again with it. Measure and fit text in the language it is drawn in, and add a
 `-ru`, `-hu`, `-zh`, or `-ja` fixture (`"language": "ru"`) for a screen whose labels might not fit
 in that language. Every fixture's layout test runs in all five.
 
 The print queue's wording isn't in those tables. `src/data/queue_text.rs` reads it from VO UI's own messages,
 `ui/src/i18n/locales/<language>/queue.json`, so both say the same. `src/data/history_text.rs` reads the History tab's from
-`history.json`, and the slicer data's names from `files.json`.
+`history.json`, and the slicer data's names from `files.json`. `src/data/lubricate.rs` reads Control → Lubricate's from
+`lubricate.json`.
 
 Prints' tabs are Files, Folders, Queue, History, Share, and USB, in that order (`screens::files::title`). Queue shows on a
 printer that keeps one, Share while a share is set up and the printer is free, and USB while a drive is in. They have to

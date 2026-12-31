@@ -1,0 +1,44 @@
+{
+  "tab": "Lubricate",
+  "rods": {
+    "title": "Oil the rods",
+    "before": "The printer homes, parks the toolhead at the waste chute, and lowers the bed halfway.",
+    "how": "Cover the build plate or take it out. Wipe the rods with a cloth, put a thin film of light machine oil along all of them, and let the printer spread it.",
+    "last": "Last oiled {{age}}",
+    "home": "Rods last oiled {{age}}",
+    "due": "The rods may need oil",
+    "already": "Already oiled",
+    "spread": "Spread the oil"
+  },
+  "screws": {
+    "title": "Grease the screws",
+    "before": "The printer homes, parks the toolhead at the waste chute, and raises the bed all the way.",
+    "how": "Wipe the old grease off the Z screws and put a thin coat on what you can reach. Lower the bed, grease the rest, then raise it again.",
+    "last": "Last greased {{age}}",
+    "home": "Z screws last greased {{age}}",
+    "due": "The Z screws may need grease",
+    "already": "Already greased",
+    "down": "Lower the bed",
+    "up": "Raise the bed"
+  },
+  "no_date": "No date recorded",
+  "get_ready": "Get ready",
+  "plate_yes": "Yes, get ready",
+  "hands": "Keep your hands out while it moves.",
+  "reminder": "Reminder",
+  "every_weeks_one": "Every {{count}} week",
+  "every_weeks_other": "Every {{count}} weeks",
+  "every_months_one": "Every {{count}} month",
+  "every_months_other": "Every {{count}} months",
+  "skip": "Not this time",
+  "undo": "Undo",
+  "hot_nozzle": "The nozzle is at {{temp}} °C.",
+  "hot_bed": "The bed is at {{temp}} °C.",
+  "age": {
+    "today": "today",
+    "days_one": "{{count}} day ago",
+    "days_other": "{{count}} days ago",
+    "weeks_one": "{{count}} week ago",
+    "weeks_other": "{{count}} weeks ago"
+  }
+}

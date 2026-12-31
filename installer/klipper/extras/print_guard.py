@@ -133,7 +133,7 @@ CALIBRATIONS = ("AXES_MAP_CALIBRATION", "AXES_SHAPER_CALIBRATION",
                 "VO_PHASE_CORRECTION_VERIFY", "VO_PROBE_ACCURACY_CENTER",
                 "Z_TILT_ADJUST")
 COMMANDS = PRINT_COMMANDS + ("BOX_START_DRYING", "ENABLE_BOX_DRY",
-                             "VO_BED_DRY") + CALIBRATIONS
+                             "VO_BED_DRY", "VO_LUBRICATE") + CALIBRATIONS
 # Klipper's commands that drop the loaded print before they load or reset one.
 FILE_LOADS = ("M23", "SDCARD_PRINT_FILE",
               "SDCARD_POWER_OFF_CONTINUES_PINT_FILE", "SDCARD_RESET_FILE")

@@ -11,19 +11,21 @@ import { TemperatureChartCard, HeatersCard, TemperatureFansCard, SensorsCard, Te
 import { FansCard, PinsCard, LedsCard, LED_TYPES, useOutputs, usePins } from '../components/control/Outputs'
 import { MacrosActions, MacrosTab } from '../components/control/Macros'
 import { LimitsCard, RunoutCard, RetractCard } from '../components/control/Limits'
+import { LubricateTab, useLubricateOffered } from '../components/lubricate/Lubricate'
 import { DashboardPage, regionPage, type GridDefinition } from '../dashboard'
 import { t, type MessageKey } from '../i18n'
 
 // The macro editor and its CodeMirror load only when a macro is opened.
 const MacroEditor = lazy(() => import('../components/control/MacroEditor').then((m) => ({ default: m.MacroEditor })))
 
-type Tab = 'move' | 'temps' | 'outputs' | 'macros' | 'limits'
+type Tab = 'move' | 'temps' | 'outputs' | 'macros' | 'limits' | 'lubricate'
 const TABS: { value: Tab; labelKey: MessageKey; actions?: () => ReactNode }[] = [
   { value: 'move', labelKey: 'control.screen.tab_move', actions: () => <ToolsMenu /> },
   { value: 'temps', labelKey: 'app.chart.title', actions: () => <TempsActions /> },
   { value: 'outputs', labelKey: 'control.screen.tab_outputs' },
   { value: 'macros', labelKey: 'control.screen.tab_macros', actions: () => <MacrosActions /> },
   { value: 'limits', labelKey: 'control.screen.tab_limits' },
+  { value: 'lubricate', labelKey: 'lubricate.tab' },
 ]
 
 const REGIONS: Record<Tab, [string, () => ReactNode][]> = {
@@ -32,6 +34,7 @@ const REGIONS: Record<Tab, [string, () => ReactNode][]> = {
   outputs: [['fans', () => <FansCard />], ['pins', () => <PinsCard />], ['leds', () => <LedsCard />]],
   macros: [['macros', () => <MacrosTab />]],
   limits: [['limits', () => <LimitsCard />], ['runout', () => <RunoutCard />], ['retract', () => <RetractCard />]],
+  lubricate: [['lubricate', () => <LubricateTab />]],
 }
 
 // While a print runs, what an operator changes during one comes first, and the toolhead's position last.
@@ -68,7 +71,9 @@ export function ControlScreen() {
 }
 
 function ControlTabs({ sub }: { sub: string | undefined }) {
-  const tab = TABS.find((item) => item.value === sub) ?? TABS[0]
+  const lubricate = useLubricateOffered()
+  const tabs = TABS.filter((item) => item.value !== 'lubricate' || lubricate)
+  const tab = tabs.find((item) => item.value === sub) ?? tabs[0]
   const box = useBox()
   const commands = usePrinter((state) => state.commands)
   const hasTools = box.managesTools && box.toolButtons.some(({ tool }) => commands.includes(`T${tool}`))
@@ -87,7 +92,7 @@ function ControlTabs({ sub }: { sub: string | undefined }) {
     route: 'control',
     title: t('app.nav.control'),
     actions: <>
-      <Segmented label={t('app.nav.control')} value={tab.value} options={TABS.map((item) => ({ value: item.value, label: t(item.labelKey), href: href('control', item.value) }))} />
+      <Segmented label={t('app.nav.control')} value={tab.value} options={tabs.map((item) => ({ value: item.value, label: t(item.labelKey), href: href('control', item.value) }))} />
       {tab.actions && <div className="flex flex-wrap gap-1.5">{tab.actions()}</div>}
     </>,
     regions: Object.fromEntries(regions.map(([id, render]) => [id, { render, available: optional[id] ?? true }])),

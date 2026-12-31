@@ -115,6 +115,10 @@ Between prints, **Dry** under Preheat on Home [dries spools on the bed](tools.md
 
 While the bed dries, Home shows the temperature, the time left, and **Stop** in place of the last print. Dry, Preheat, print starts, and Control's **Move** are hidden until it ends. Valve Oil UI's Home does the same, and a dry started from either shows on both.
 
+## Oiling the rods and greasing the screws
+
+Between prints, **Control → Lubricate** [helps you oil the rods and grease the Z screws](tools.md#oiling-the-rods-and-greasing-the-screws), with the same buttons and reminders as Valve Oil UI. When one is due, Home shows a line about it where the fans are. Tap the job to open it, or **✕** to skip it this time. The fans are still under **Control → Fans**.
+
 ## Tuning a print
 
 During a print, **Tune** sets the speed, flow, pressure advance, Z offset, and fans, as Valve Oil UI's **Tune** does. **Z step** under Z offset sets how far each tap moves it. Pressure advance changes by 0.001 a tap. If your filament profile in the slicer sets pressure advance, the print sets it again from the G-code, so turn it off there to tune it from the printer. With a filament the printer has [measured](tools.md#pressure-advance), Tune shows its curve instead, and the print's card says **Measured PA**.

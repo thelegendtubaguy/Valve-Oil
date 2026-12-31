@@ -17,6 +17,7 @@ pub mod history;
 pub mod home;
 pub mod hotend;
 pub mod klipper;
+pub mod lubricate;
 pub mod measure_charts;
 pub mod other_queues;
 pub mod peers;
@@ -79,6 +80,8 @@ pub enum Dialog {
     DiscardPrint,
     /// Dry's Start: the bed must be empty.
     DryBed,
+    /// A lubrication job's Get ready: the build plate must be clear.
+    Lubricate,
 }
 
 /// What the operator is looking at.
@@ -148,6 +151,8 @@ pub enum Action {
     Preheat(preheat::Act),
     /// On Dry, and Home's Stop while the bed dries.
     Dry(dry::Act),
+    /// On Control → Lubricate, and Home's line for a job that's due.
+    Lubricate(lubricate::Act),
     /// The heaters' chart.
     Temps,
     /// Files and the print setup.
@@ -413,6 +418,8 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
             }
             _ => None,
         },
+        Tab::Control if lubricate::page(s, &view.control).is_some() => lubricate::page(s, &view.control)
+            .map(|page| (page.job.text(s.language(), "title"), Action::Lubricate(lubricate::Act::Back))),
         Tab::Control if view.control.light_picker => Some((
             crate::data::i18n::text(s.language(), "RGB effect").into(),
             Action::Control(control::Act::RgbPicker(false)),
@@ -637,6 +644,7 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
                 Action::Dry(dry::Act::Confirm),
             )
         }
+        Some(Dialog::Lubricate) => lubricate::ask(&mut ui, s),
         None => {}
     }
     if home && view.dialog.is_none() {
