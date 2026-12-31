@@ -127,9 +127,9 @@
 # and its timers up to 143 to 363 ms late; a locked Klipper took no faults
 # and ran its timers at most 77 to 116 ms late. Locking only the mappings
 # that existed at start-up still let 12 MB of later ones be swapped out.
-# QIDI's SHAPER_CALIBRATE holds its samples in Klipper, about 53 MB at the
-# Plus 5's 1600 Hz and 105 MB at 3200 Hz for one axis, locked while held and
-# returned when freed. klipper.service's vo-priority.conf raises the
+# So Valve Oil's tests of the accelerometer write their samples to a file
+# instead of holding them, about 53 MB for one axis's SHAPER_CALIBRATE at the
+# Plus 5's 1600 Hz. klipper.service's vo-priority.conf raises the
 # locked-memory limit (service_priority.py). Without it mlockall fails,
 # klippy.log says so, and Klipper runs unlocked. What Klipper keeps can't be
 # swapped, so the drop-in also has the kernel's out-of-memory killer pick

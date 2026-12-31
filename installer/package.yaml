@@ -516,9 +516,6 @@ install:
     - id: pressure_curve
       source: "klipper/extras/pressure_curve.py"
       destination: "klippy/extras/vo_pressure_curve.py"
-    - id: pressure_curve_fit
-      source: "klipper/extras/pressure_curve_fit.py"
-      destination: "klippy/extras/vo_pressure_curve_fit.py"
     - id: motors_off
       source: "klipper/extras/motors_off.py"
       destination: "klippy/extras/vo_motors_off.py"

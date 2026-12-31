@@ -3,7 +3,8 @@
 # Copyright (C) 2020-2025  Dmitry Butyugin <dmbutyugin@google.com>
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
-import array, itertools, logging, math, os, struct, time
+import array, contextlib, importlib, itertools, json, logging, math, os
+import shutil, struct, time
 import chelper, vo_klippy
 import toolhead as toolhead_module
 from . import shaper_calibrate
@@ -455,6 +456,15 @@ class ResonanceTestExecutor:
             error = NATIVE_STOPPED
         return error
 
+# Valve Oil: SHAPER_CALIBRATE and TEST_RESONANCES record to a file as the
+# samples arrive, with Valve Oil's vo_accel_capture, and Valve Oil's program
+# (rust/vo-services/src/shaketune/resonances.rs) works out what
+# shaper_calibrate.py does. Stock holds every sample in Klipper's memory, 53 MB
+# for an axis at 1600 Hz and 105 MB at 3200 Hz, and forks Klipper to run numpy.
+ANALYZER = "/usr/local/lib/valve-oil/vo-services"
+ANALYSIS_TIMEOUT = 600.
+RECORDINGS_FOLDER = "~/.cache/valve-oil/resonance-test"
+
 class ResonanceTester:
     def __init__(self, config):
         self.printer = config.get_printer()
@@ -504,10 +514,36 @@ class ResonanceTester:
                         "'%s' is not an accelerometer" % chip_name)
             self.accel_chips.append((chip_axis, chip))
 
-    def _run_test(self, gcmd, axes, helper, name_suffix, raw_name_suffix=None,
-                  accel_chips=None, test_point=None):
+    # Valve Oil: the folder for a test's recordings, gone when it ends
+    @contextlib.contextmanager
+    def _recordings(self, gcmd):
+        if not os.access(ANALYZER, os.X_OK):
+            raise gcmd.error(
+                "Valve Oil's analysis program (%s) isn't there. Install Valve"
+                " Oil again, then run the test again." % (ANALYZER,))
+        folder = os.path.expanduser(RECORDINGS_FOLDER)
+        try:
+            shutil.rmtree(folder, ignore_errors=True)
+            os.makedirs(folder)
+            yield folder
+        except OSError as e:
+            raise gcmd.error("The resonance test couldn't use its files (%s)."
+                             % (e,))
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+    # Valve Oil: what vo-services shaketune prints for a recording
+    def _analyze(self, command, recording, *args):
+        capture = importlib.import_module('.vo_accel_capture', 'extras')
+        return capture.run_program(
+            self.printer, [ANALYZER, "shaketune", command, recording]
+            + list(args), recording, ANALYSIS_TIMEOUT)
+    # Valve Oil: records each of the axes to a file of its own in the folder,
+    # and returns the files by axis. A file holds a measurement for each test
+    # point and accelerometer, named as stock names its data. params go to the
+    # analysis.
+    def _run_test(self, gcmd, axes, folder, tool, params, name_suffix,
+                  raw_output=False, accel_chips=None, test_point=None):
         toolhead = self.printer.lookup_object('toolhead')
-        calibration_data = {axis: None for axis in axes}
 
         has_z = [axis.get_dir()[2] for axis in axes]
         if all(has_z) != any(has_z):
@@ -516,65 +552,68 @@ class ResonanceTester:
 
         test_points = [test_point] if test_point else self.probe_points
 
-        for point in test_points:
-            toolhead.manual_move(point, self.move_speed)
-            if len(test_points) > 1 or test_point is not None:
-                gcmd.respond_info(
-                        "Probing point (%.3f, %.3f, %.3f)" % tuple(point))
+        recorder = importlib.import_module('.vo_accel_capture', 'extras')
+        params = dict(params, max_freq=self._get_max_calibration_freq())
+        captures, streams, raw_names = {}, [], []
+        try:
             for axis in axes:
-                toolhead.wait_moves()
-                toolhead.dwell(0.500)
-                if len(axes) > 1:
-                    gcmd.respond_info("Testing axis %s" % axis.get_name())
+                captures[axis] = recorder.Capture(
+                    os.path.join(folder, axis.get_name() + ".vost"), tool,
+                    params, "vo-shaketune-capture", 1)
+            for point in test_points:
+                toolhead.manual_move(point, self.move_speed)
+                if len(test_points) > 1 or test_point is not None:
+                    gcmd.respond_info(
+                            "Probing point (%.3f, %.3f, %.3f)" % tuple(point))
+                for axis in axes:
+                    toolhead.wait_moves()
+                    toolhead.dwell(0.500)
+                    if len(axes) > 1:
+                        gcmd.respond_info("Testing axis %s" % axis.get_name())
 
-                raw_values = []
-                if accel_chips is None:
-                    for chip_axis, chip in self.accel_chips:
-                        if axis.matches(chip_axis):
-                            aclient = chip.start_internal_client()
-                            raw_values.append((chip_axis, aclient, chip.name))
-                else:
-                    for chip in accel_chips:
-                        aclient = chip.start_internal_client()
-                        raw_values.append((axis, aclient, chip.name))
-                if not raw_values:
-                    raise gcmd.error(
-                            "No accelerometers specified that can measure"
-                            " resonances over axis '%s'" % axis.get_name())
-
-                # Generate moves
-                test_seq = self.generator.gen_test()
-                self.executor.run_test(test_seq, axis, gcmd)
-                for chip_axis, aclient, chip_name in raw_values:
-                    aclient.finish_measurements()
-                    if raw_name_suffix is not None:
-                        raw_name = self.get_filename(
-                                'raw_data', raw_name_suffix, axis,
-                                point if len(test_points) > 1 else None,
-                                chip_name if (accel_chips is not None
-                                              or len(raw_values) > 1) else None)
-                        aclient.write_to_file(raw_name)
-                        gcmd.respond_info(
-                                "Writing raw accelerometer data to "
-                                "%s file" % (raw_name,))
-                if helper is None:
-                    continue
-                for chip_axis, aclient, chip_name in raw_values:
-                    if not aclient.has_valid_samples():
+                    chips = accel_chips
+                    if chips is None:
+                        chips = [chip for chip_axis, chip in self.accel_chips
+                                 if axis.matches(chip_axis)]
+                    if not chips:
                         raise gcmd.error(
-                            "accelerometer '%s' measured no data" % (
-                                chip_name,))
-                    name = self.get_filename(
-                            'resonances', name_suffix, axis,
+                                "No accelerometers specified that can measure"
+                                " resonances over axis '%s'" % axis.get_name())
+                    streams = []
+                    for chip in chips:
+                        names = [self.get_filename(
+                            base, name_suffix, axis,
                             point if len(test_points) > 1 else None,
-                            chip_name if (accel_chips is not None
-                                          or len(raw_values) > 1) else None)
-                    new_data = helper.process_accelerometer_data(name, aclient)
-                    if calibration_data[axis] is None:
-                        calibration_data[axis] = new_data
-                    else:
-                        calibration_data[axis].add_data(new_data)
-        return calibration_data
+                            chip.name if (accel_chips is not None
+                                          or len(chips) > 1) else None)
+                                 for base in ('resonances', 'raw_data')]
+                        raw_names.append((axis, names))
+                        stream = recorder.Stream(self.printer, chip,
+                                                 captures[axis])
+                        streams.append(stream)
+                        stream.start()
+                        stream.begin(names[0])
+
+                    # Generate moves
+                    test_seq = self.generator.gen_test()
+                    self.executor.run_test(test_seq, axis, gcmd)
+                    for stream in streams:
+                        stream.finish(gcmd)
+            for capture in captures.values():
+                capture.finish()
+        except BaseException:
+            for stream in streams:
+                stream.stop()
+            for capture in captures.values():
+                capture.discard()
+            raise
+        if raw_output:
+            for axis, (name, raw_name) in raw_names:
+                self._analyze("raw", captures[axis].path, name, raw_name)
+                gcmd.respond_info(
+                        "Writing raw accelerometer data to "
+                        "%s file" % (raw_name,))
+        return {axis: capture.path for axis, capture in captures.items()}
     def _parse_chips(self, accel_chips):
         parsed_chips = []
         for chip_name in accel_chips.split(','):
@@ -624,22 +663,16 @@ class ResonanceTester:
 
         self._warn_running_fans(gcmd)
 
-        # Setup calculation of resonances
-        if csv_output:
-            helper = shaper_calibrate.ShaperCalibrate(self.printer)
-        else:
-            helper = None
-
-        data = self._run_test(
-                gcmd, [axis], helper, name_suffix,
-                raw_name_suffix=name_suffix if raw_output else None,
-                accel_chips=accel_chips, test_point=test_point)[axis]
-        if csv_output:
-            csv_name = self.save_calibration_data(
-                    'resonances', name_suffix, helper, axis, data,
-                    point=test_point, max_freq=self._get_max_calibration_freq())
-            gcmd.respond_info(
-                    "Resonances data written to %s file" % (csv_name,))
+        with self._recordings(gcmd) as folder:
+            recording = self._run_test(
+                    gcmd, [axis], folder, "test_resonances", {}, name_suffix,
+                    raw_output, accel_chips, test_point)[axis]
+            if csv_output:
+                csv_name = self.get_filename('resonances', name_suffix, axis,
+                                             test_point)
+                self._analyze("resonances", recording, csv_name)
+                gcmd.respond_info(
+                        "Resonances data written to %s file" % (csv_name,))
     # Valve Oil, from Kalico (KalicoCrew/kalico#627): name the fans running
     # when a test starts, since their vibration reaches the accelerometer.
     # Controller fans are left out: they run whenever the motors do, as the
@@ -686,48 +719,50 @@ class ResonanceTester:
         if not self.is_valid_name_suffix(name_suffix):
             raise gcmd.error("Invalid NAME parameter")
 
-        input_shaper = self.printer.lookup_object('input_shaper', None)
-
         self._warn_running_fans(gcmd)
 
-        # Setup shaper calibration
-        helper = shaper_calibrate.ShaperCalibrate(self.printer)
-
-        calibration_data = self._run_test(gcmd, calibrate_axes, helper,
-                                          name_suffix, accel_chips=accel_chips)
-
-        configfile = self.printer.lookup_object('configfile')
-        for axis in calibrate_axes:
-            axis_name = axis.get_name()
-            gcmd.respond_info(
-                    "Calculating the best input shaper parameters for %s axis"
-                    % (axis_name,))
-            calibration_data[axis].normalize_to_frequencies()
-            systime = self.printer.get_reactor().monotonic()
-            toolhead = self.printer.lookup_object('toolhead')
-            toolhead_info = toolhead.get_status(systime)
-            scv = toolhead_info['square_corner_velocity']
-            max_freq = self._get_max_calibration_freq()
-            best_shaper, all_shapers = helper.find_best_shaper(
-                    calibration_data[axis], max_smoothing=max_smoothing,
-                    scv=scv, max_freq=max_freq, logger=gcmd.respond_info)
-            gcmd.respond_info(
-                    "Recommended shaper_type_%s = %s, shaper_freq_%s = %.1f Hz"
-                    % (axis_name, best_shaper.name,
-                       axis_name, best_shaper.freq))
-            if input_shaper is not None:
-                helper.apply_params(input_shaper, axis_name,
-                                    best_shaper.name, best_shaper.freq)
-            helper.save_params(configfile, axis_name,
-                               best_shaper.name, best_shaper.freq)
-            csv_name = self.save_calibration_data(
-                    'calibration_data', name_suffix, helper, axis,
-                    calibration_data[axis], all_shapers, max_freq=max_freq)
-            gcmd.respond_info(
-                    "Shaper calibration data written to %s file" % (csv_name,))
+        scv = self.printer.lookup_object('toolhead').get_status(
+            self.printer.get_reactor().monotonic())['square_corner_velocity']
+        with self._recordings(gcmd) as folder:
+            recordings = self._run_test(
+                    gcmd, calibrate_axes, folder, "shaper_calibrate",
+                    {"max_smoothing": max_smoothing, "scv": scv}, name_suffix,
+                    accel_chips=accel_chips)
+            for axis in calibrate_axes:
+                self._recommend(gcmd, axis, recordings[axis], name_suffix)
         gcmd.respond_info(
             "The SAVE_CONFIG command will update the printer config file\n"
             "with these parameters and restart the printer.")
+    # Valve Oil: works out one axis's shaper, uses it, and stages it for
+    # SAVE_CONFIG
+    def _recommend(self, gcmd, axis, recording, name_suffix):
+        axis_name = axis.get_name()
+        gcmd.respond_info(
+                "Calculating the best input shaper parameters for %s axis"
+                % (axis_name,))
+        csv_name = self.get_filename('calibration_data', name_suffix, axis)
+        try:
+            best = json.loads(self._analyze("resonances", recording, csv_name))
+            name, freq, lines = best['name'], best['freq'], best['lines']
+        except (ValueError, KeyError, TypeError) as e:
+            raise gcmd.error("The analysis gave no input shaper (%s)." % (e,))
+        for line in lines:
+            gcmd.respond_info(line)
+        gcmd.respond_info(
+                "Recommended shaper_type_%s = %s, shaper_freq_%s = %.1f Hz"
+                % (axis_name, name, axis_name, freq))
+        input_shaper = self.printer.lookup_object('input_shaper', None)
+        if input_shaper is not None:
+            up = axis_name.upper()
+            input_shaper.cmd_SET_INPUT_SHAPER(self.gcode.create_gcode_command(
+                "SET_INPUT_SHAPER", "SET_INPUT_SHAPER", {
+                    "SHAPER_TYPE_" + up: name, "SHAPER_FREQ_" + up: freq}))
+        configfile = self.printer.lookup_object('configfile')
+        configfile.set('input_shaper', 'shaper_type_' + axis_name, name)
+        configfile.set('input_shaper', 'shaper_freq_' + axis_name,
+                       '%.1f' % (freq,))
+        gcmd.respond_info(
+                "Shaper calibration data written to %s file" % (csv_name,))
     cmd_MEASURE_AXES_NOISE_help = (
         "Measures noise of all enabled accelerometer chips")
     def cmd_MEASURE_AXES_NOISE(self, gcmd):
@@ -765,14 +800,6 @@ class ResonanceTester:
             name += "_%.3f_%.3f_%.3f" % (point[0], point[1], point[2])
         name += '_' + name_suffix
         return os.path.join("/tmp", name + ".csv")
-
-    def save_calibration_data(self, base_name, name_suffix, shaper_calibrate,
-                              axis, calibration_data,
-                              all_shapers=None, point=None, max_freq=None):
-        output = self.get_filename(base_name, name_suffix, axis, point)
-        shaper_calibrate.save_calibration_data(output, calibration_data,
-                                               all_shapers, max_freq)
-        return output
 
 def load_config(config):
     return ResonanceTester(config)

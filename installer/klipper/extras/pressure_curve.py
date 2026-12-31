@@ -17,8 +17,8 @@
 #
 # The calibration extrudes the loaded filament at the waste chute. The
 # extruder's speed steps an eighth up and down around each flow while the
-# nozzle's load cell is recorded, and vo_pressure_curve_fit works the curve
-# out in a process of its own. It homes only X and Y, never moves Z, and
+# nozzle's load cell is recorded, and vo-services pressure-curve works the
+# curve out in a process of its own. It homes only X and Y, never moves Z, and
 # leaves the bed cold. Klipper joins moves, and so keeps a flow steady, only
 # when X or Y moves, so X creeps a millimetre back and forth. While it runs it
 # holds the G-code queue, so it is stopped through the webhook
@@ -77,7 +77,6 @@ import os
 import re
 import struct
 import subprocess
-import sys
 import time
 
 from kinematics import extruder
@@ -141,6 +140,7 @@ SETTLE_TIME, SETTLE_FLOW = 40., 1.5
 WASTE = 85.
 RETRACT = .8
 ANALYSIS_TIMEOUT = 120.
+ANALYZER = "/usr/local/lib/valve-oil/vo-services"
 
 # The max flow test: each flow for HOLD_TIME, or as long as a wipe allows
 MAX_FLOWS = tuple(range(4, 42, 2))
@@ -415,8 +415,6 @@ class PressureCurve:
         self.reactor = self.printer.get_reactor()
         self.gcode = self.printer.lookup_object("gcode")
         self.popen = subprocess.Popen
-        self.fit = os.path.join(os.path.dirname(os.path.realpath(__file__)),
-                                "vo_pressure_curve_fit.py")
         self.load_cell = None  # (mcu, oid, record command)
         self.recording = None
         self.running = self.stopping = False
@@ -1068,7 +1066,7 @@ class PressureCurve:
         if self.waste + needed > WASTE:
             self._wipe()
         self.waste += needed
-        self.recording.mark(PHASE="steps", V=speed, PER_MM=1, K=0, LEG=leg)
+        self.recording.mark(PHASE="steps", V=speed, LEG=leg)
         self.recording.begin_block()
         self._script(*self._creep(moves))
         self.recording.end_block()
@@ -1203,7 +1201,7 @@ class PressureCurve:
         out = path + ".result"
         with open(out, "w") as answer:
             process = self.popen(
-                ["nice", "-n", "10", sys.executable, self.fit, path],
+                ["nice", "-n", "10", ANALYZER, "pressure-curve", path],
                 stdin=subprocess.DEVNULL, stdout=answer,
                 stderr=subprocess.DEVNULL, close_fds=True)
         try:

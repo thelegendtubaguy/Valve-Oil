@@ -1,11 +1,10 @@
 """Each filament's pressure curve (vo_pressure_curve, from pressure_curve.py) on every printer: the loaded filament's
-is used through prints, tool changes, and cancels, and a calibration at the chute finds the curve of a hot end whose
-curve is known. The analysis needs numpy, and the calibration tests are skipped without it."""
+is used through prints, tool changes, and cancels, and a calibration at the chute saves what `vo-services pressure-curve`
+makes of its recording, whose own tests are in installer/tests/interface/test_pressure_curve.py."""
 from __future__ import annotations
 
-import importlib.util
 import json
-import subprocess
+import types
 import unittest
 from pathlib import Path
 
@@ -15,7 +14,6 @@ from installer.tests.gcode_flow.qidi import BoxSetup
 from installer.tests.gcode_flow.test_box_flows import LOADED
 
 FIELD = Path(__file__).parents[1] / "fixtures/pressure_curve/q2_flows.json"
-HAS_NUMPY = importlib.util.find_spec("numpy") is not None
 PLA, OTHER = "QFA00", "QFL20"
 NAMES = {PLA: "QIDI PLA Basic", OTHER: "Polymaker PLA"}
 FLOW = [.5, 2., 8., 20.]
@@ -473,41 +471,40 @@ class PressureCurveTests(checks.FlowTestCase):
         self.settle(printer)
         self.assertEqual(self.in_use(printer), NAMES[PLA])
 
-    def calibrate(self, printer, command="VO_PRESSURE_CURVE_CALIBRATE TEMP=220", hot_end=HotEnd):
+    def calibrate(self, printer, command="VO_PRESSURE_CURVE_CALIBRATE TEMP=220", hot_end=HotEnd, answer=None):
         module = printer.lookup_object("vo_pressure_curve")
         names = module._refusal.__func__.__globals__
         names.setdefault("ModulesRecording", names["Recording"])
         names["Recording"] = hot_end
         module.load_cell = (None, 0, None)
 
-        def analysis(*args, **options):
-            # Printer time passes much faster than the analysis runs
-            process = subprocess.Popen(*args, **options)
-            process.wait()
-            return process
+        def analysis(argv, stdout, **options):
+            self.asked = argv, [json.loads(line) for line in Path(argv[-1]).read_text().splitlines()]
+            stdout.write(json.dumps(answer) if answer else "")
+            return types.SimpleNamespace(poll=lambda: 0)
         module.popen = analysis
         printer.toolhead.moves.clear()
         printer.run(command)
         return module
 
-    @unittest.skipUnless(HAS_NUMPY, "needs numpy")
-    def test_a_calibration_finds_the_hot_ends_curve_at_the_chute(self):
+    def test_a_calibration_at_the_chute_saves_what_the_analysis_answers(self):
+        answer = dict({key: saved("")[key] for key in ("highest", "flow", "extra")}, points=[[2., .05]], stored=1.3e-6)
         for printer_id in FIRMWARE:
             with self.subTest(printer_id):
                 printer = self.printer(printer_id, variables={"filament_slot0": PLA})
                 height = printer.toolhead.get_position()[2]
-                module = self.calibrate(printer)
+                module = self.calibrate(printer, answer=answer)
                 curve = printer.variables()["vo_pressure_curves"][PLA]
                 self.assertEqual((curve["temp"], curve["highest"]), (220, 20.))
-                for flow, extra in zip(curve["flow"], curve["extra"]):
-                    true = .78 * HotEnd.STORED * HotEnd.FORCE * (flow / 2.4053) ** HotEnd.POWER
-                    self.assertAlmostEqual(extra / true, 1., delta=.08, msg=str(flow))
-                # What was measured goes with the curve, on it, and each flow's force stays under the limit
-                self.assertEqual(len(curve["points"]), len({flow for flow, _ in curve["points"]}))
-                self.assertGreaterEqual(len(curve["points"]), 4)
-                for flow, extra in curve["points"]:
-                    true = .78 * HotEnd.STORED * HotEnd.FORCE * (flow / 2.4053) ** HotEnd.POWER
-                    self.assertAlmostEqual(extra / true, 1., delta=.08, msg=str(flow))
+                self.assertEqual([curve[key] for key in ("flow", "extra", "points")],
+                                 [answer[key] for key in ("flow", "extra", "points")])
+                # The program gets every flow's steps, the moves, and the force
+                argv, records = self.asked
+                self.assertEqual(argv[-3:-1], ["/usr/local/lib/valve-oil/vo-services", "pressure-curve"])
+                steps = [record["mark"] for record in records if record.get("mark", {}).get("PHASE") == "steps"]
+                self.assertEqual(len({mark["V"] for mark in steps}), 8)
+                self.assertTrue(all(set(mark) == {"PHASE", "V", "LEG"} for mark in steps), steps)
+                # Each flow's force stays under the limit
                 steps = printer.status("vo_pressure_curve")["steps"]
                 self.assertTrue(steps and all(early is None and 0. < force < 1. for _, early, force in steps), steps)
                 self.assertEqual(self.in_use(printer), NAMES[PLA])
@@ -561,7 +558,7 @@ class PressureCurveTests(checks.FlowTestCase):
         self.assertEqual(sorted({flow for flow, _, _ in module.steps}), [1., 2., 4., 6., 8., 12., 16., 20.])
 
     def calibrate_flows(self, hot_end):
-        """The module after a measurement whose maths, which needs numpy, isn't run."""
+        """The module after a measurement whose maths isn't run."""
         printer = self.printer()
         module = printer.lookup_object("vo_pressure_curve")
         curve = saved("")
@@ -602,11 +599,15 @@ class PressureCurveTests(checks.FlowTestCase):
                 self.assertEqual(printer.status("extruder")["target"], 0.)
                 self.assertEqual(printer.variables()["vo_pressure_curves"], VARIABLES["vo_pressure_curves"])
 
-    @unittest.skipUnless(HAS_NUMPY, "needs numpy")
-    def test_a_force_that_barely_rises_with_the_flow_points_at_the_nozzle(self):
-        printer = self.printer()
-        with self.assertRaisesRegex(printer.command_error, "didn't rise with the flow. The nozzle may be partly"):
-            self.calibrate(printer, hot_end=type("Blocked", (HotEnd,), {"POWER": .2, "FORCE": 250000.}))
+    def test_a_curve_the_analysis_refuses_or_cant_work_out_keeps_the_saved_one(self):
+        for answer, reason in (({"error": "the force rose too fast with the flow"}, "rose too fast with the flow"),
+                               (None, "couldn't be worked out")):
+            with self.subTest(reason):
+                printer = self.printer()
+                with self.assertRaisesRegex(printer.command_error, reason):
+                    self.calibrate(printer, answer=answer)
+                self.assertEqual(printer.status("extruder")["target"], 0.)
+                self.assertEqual(printer.variables()["vo_pressure_curves"], VARIABLES["vo_pressure_curves"])
 
     def test_nothing_at_the_toolhead_is_refused_after_a_box_unload(self):
         for printer_id in (*FIRMWARE, "q2"):

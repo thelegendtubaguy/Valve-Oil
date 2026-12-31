@@ -97,7 +97,6 @@ ANALYZER = "/usr/local/lib/valve-oil/vo-services"
 RESULTS_FOLDER = "vo_shaketune"
 CAPTURE_FORMAT = "vo-shaketune-capture"
 CAPTURE_VERSION = 1
-POLL_SECONDS = .2
 # vo_resonance_sweep's switch and defaults, which Shake&Tune's sweeping test
 # follows too.
 SWEEP_VARIABLE = "vo_resonance_sweep"
@@ -1188,61 +1187,23 @@ class ShakeTune:
         """The result's head: its summary, warnings, and the few data fields
         Klipper keeps. The analyzer prints it, so Klipper never parses the
         charts' data, about 200 KB for an axis."""
-        folder = os.path.dirname(result_path)
-        err_path = os.path.join(
-            folder, "." + os.path.basename(result_path) + ".err")
-        out_path = os.path.join(
-            folder, "." + os.path.basename(result_path) + ".out")
         argv = [self.analyzer, "shaketune", "analyze", capture_path,
                 result_path]
         try:
-            with open(err_path, "wb") as err, open(out_path, "wb") as out:
-                proc = self.popen(argv, stdin=subprocess.DEVNULL,
-                                  stdout=out, stderr=err, close_fds=True)
-        except OSError as e:
-            _remove(err_path)
-            _remove(out_path)
-            raise gcmd.error("Valve Oil's analysis program couldn't start"
-                             " (%s)." % (e,))
-        try:
-            timeout = self.settings['timeout']
-            deadline = self.reactor.monotonic() + timeout
-            try:
-                while proc.poll() is None:
-                    now = self.reactor.monotonic()
-                    if now >= deadline:
-                        proc.kill()
-                        proc.wait()
-                        _remove(result_path)
-                        raise gcmd.error("The analysis didn't finish within"
-                                         " %.0f s." % (timeout,))
-                    self.reactor.pause(now + POLL_SECONDS)
-                message = ""
-                try:
-                    with open(err_path, "rb") as err:
-                        lines = [line.strip() for line in err.read().decode(
-                            "utf-8", "replace").splitlines() if line.strip()]
-                    message = lines[-1] if lines else ""
-                except OSError:
-                    pass
-            finally:
-                _remove(err_path)
-            if proc.returncode != 0 or not os.path.isfile(result_path):
-                _remove(result_path)
-                raise gcmd.error("The analysis failed%s" % (
-                    ". " + message if message else "."))
-            try:
-                with open(out_path, "r", encoding="utf-8") as f:
-                    head = json.loads(f.read())
-                if not isinstance(head, dict):
-                    raise ValueError("no summary")
-            except (OSError, ValueError) as e:
-                _remove(result_path)
-                raise gcmd.error("The analysis wrote an unreadable result"
-                                 " (%s)." % (e,))
-            return head
-        finally:
-            _remove(out_path)
+            printed = accel_capture.run_program(
+                self.printer, argv, result_path, self.settings['timeout'],
+                self.popen)
+            head = json.loads(printed)
+            if not isinstance(head, dict):
+                raise ValueError("no summary")
+        except ValueError as e:
+            _remove(result_path)
+            raise gcmd.error("The analysis wrote an unreadable result (%s)."
+                             % (e,))
+        except Exception:
+            _remove(result_path)
+            raise
+        return head
 
     def _prune(self, folder):
         keep = max(1, self.settings['number_of_results_to_keep'])

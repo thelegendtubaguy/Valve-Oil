@@ -45,7 +45,7 @@ class NewFilamentTests(checks.FlowTestCase):
         names.setdefault("ModulesRecording", names["Recording"])
         names["Recording"] = hot_end
         module.load_cell = (None, 0, None)
-        # The maths has tests of its own (test_pressure_curve.py), and needs numpy
+        # The maths has tests of its own (installer/tests/interface/test_pressure_curve.py)
         curve = saved("")
         module._analyze = lambda path: dict(curve, points=[[4., .1]])
         self.runs, self.stages = [], []

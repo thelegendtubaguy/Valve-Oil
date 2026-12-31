@@ -1,5 +1,6 @@
 # Valve Oil's accelerometer capture files and streaming recorder, shared by
-# vo_shaketune and vo_phase_correction. Installed as vo_accel_capture.py.
+# vo_shaketune, vo_phase_correction and Valve Oil's Klipper's own resonance
+# tests. Installed as vo_accel_capture.py.
 #
 # Klipper never holds a measurement's samples. Each batch the accelerometer
 # delivers goes to the capture file as it arrives, written by a thread of its
@@ -19,6 +20,7 @@ import json
 import logging
 import os
 import queue
+import subprocess
 import sys
 import threading
 
@@ -375,3 +377,35 @@ class Limits:
             except Exception:
                 logging.exception("%s: re-enabling input shaping failed",
                                   self.owner)
+
+
+def run_program(printer, argv, path, timeout, popen=subprocess.Popen):
+    """What Valve Oil's analysis program (vo-services) prints for ARGV, run
+    as a process of its own while Klipper waits with reactor pauses. Its
+    output goes to hidden files beside PATH while it runs. A failure is a
+    command error with the last line it wrote about it."""
+    error, reactor = printer.command_error, printer.get_reactor()
+    folder, name = os.path.split(path)
+    out_path = os.path.join(folder, "." + name + ".out")
+    err_path = os.path.join(folder, "." + name + ".err")
+    try:
+        try:
+            with open(out_path, "wb") as out, open(err_path, "wb") as err:
+                proc = popen(argv, stdin=subprocess.DEVNULL, stdout=out,
+                             stderr=err, close_fds=True)
+        except OSError as e:
+            raise error("Valve Oil's analysis program couldn't start (%s)."
+                        % (e,))
+        if not wait_for_analysis(reactor, proc, timeout):
+            raise error("The analysis didn't finish within %.0f s."
+                        % (timeout,))
+        if proc.returncode != 0:
+            with open(err_path, encoding="utf-8", errors="replace") as f:
+                lines = [line.strip() for line in f if line.strip()]
+            raise error("The analysis failed%s" % (
+                ". " + lines[-1] if lines else "."))
+        with open(out_path, encoding="utf-8") as f:
+            return f.read()
+    finally:
+        remove(out_path)
+        remove(err_path)

@@ -17,6 +17,13 @@ and `shaper_defs.py` from this repository's `klipper/`. It also ports WobbleScop
 (mjonuschat/wobblescope v0.4.5, GPL-3.0-or-later, `docs/differences-from-shaketune.md` and `crates/core/src/`), listed
 under "Where it differs from upstream".
 
+`resonances.rs` is Klipper's own `SHAPER_CALIBRATE` and `TEST_RESONANCES`, which `klipper/klippy/extras/resonance_tester.py`
+records in the same format. `vo-services shaketune resonances <capture.vost> <output.csv>` writes Klipper's CSV file and
+prints the shaper and the console lines as JSON, and `vo-services shaketune raw <capture.vost> <recording> <output.csv>`
+writes one recording's samples as CSV. They have none of the differences listed below, so they recommend what Klipper's
+Python does. `testdata/resonances.json` holds what that Python makes of synthetic recordings
+(`uv run --with numpy python3 scripts/shaper_calibrate_reference.py`), and the results must be the same text.
+
 | Module | Ports |
 |---|---|
 | `capture.rs` | the capture file (`.vost`, version 1), with its cruise and rest windows |
