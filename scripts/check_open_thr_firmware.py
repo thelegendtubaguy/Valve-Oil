@@ -3,8 +3,8 @@
 
 Compares the two data dictionaries, then runs both images from their reset vectors on an emulated STM32F103 and talks
 to them over the emulated serial port as Klipper does. A modelled CS1237 is wired to the load cell pins, and can answer
-late, answer nonsense, stop answering, or never answer. Give it the open image and the QIDI release the THR manifest
-pins. Needs firmware/check-requirements.txt.
+late, answer nonsense, stop answering, or never answer. A modelled LIS2DW is wired to the accelerometer's. Give it the
+open image and the QIDI release the THR manifest pins. Needs firmware/check-requirements.txt.
 """
 from __future__ import annotations
 
@@ -29,13 +29,18 @@ MS = CLOCK // 1000
 WATCHDOG_LIMIT = 500 * MS
 USART1, GPIOA, GPIOB, GPIOC, RCC, AFIO, IWDG = (0x40013800, 0x40010800, 0x40010C00, 0x40011000, 0x40021000, 0x40010000,
                                                 0x40003000)
-ADC1, SPI2, PWR = 0x40012400, 0x40003800, 0x40007000
+ADC1, SPI1, SPI2, PWR = 0x40012400, 0x40013000, 0x40003800, 0x40007000
+SMPR1, SPI1_DR = ADC1 + 0x0C, SPI1 + 0x0C
 FLASH_ACR, SYSTICK, ICSR, AIRCR, CYCCNT = 0x40022000, 0xE000E010, 0xE000ED04, 0xE000ED0C, 0xE0001004
 SCLK, DOUT = 3, 4  # PB3 and PB4
 RETURN = 0x0801FFF0
 REASON_HIT, REASON_ERROR, REASON_TIMEOUT = 1, 5, 4  # What QIDI's host module sends
 ZERO_COUNTS, HIT_COUNTS = -939_000, -939_000 + 40_000  # 80 microvolts is 34,360 counts
 QIDI_CONFIG = 0x3C  # 1280 readings a second, gain 128, channel A
+STACK_SIZE = 1024  # STACK_SIZE in klipper.patch
+UNUSED = 0xA5  # What the open image's stack is filled with to see how much it uses
+# How QIDI's bootloaders hand over the clock: 120 MHz, from the PLL at 15 times the crystal's 8 MHz
+BOOT_RCC_CR, BOOT_RCC_CFGR = 0x03030083, 0x0837040A
 # Stock commands the open image doesn't have, with why no printer needs them (design.md of the change has the full list).
 LEFT_OUT = {
     "config_hx711", "query_hx711", "query_hx711_read", "query_hx711_zero", "query_hx711_home_state", "hx711_setup_home",
@@ -134,6 +139,84 @@ class Chip:
         self.command = 0
 
 
+class Accelerometer:
+    """An LIS2DW as Klipper sets it up, on SPI pins of port A and PA10 (CS). It keeps up to 32 samples, and reading the
+    last byte of one takes it out."""
+
+    CS, SAMPLES = 10, 0x2F
+
+    def __init__(self, sck: int = 5, miso: int = 6, mosi: int = 7):
+        self.sck, self.miso, self.mosi = sck, miso, mosi
+        self.registers = {0x0F: 0x44}
+        self.waiting: list[bytes] = []
+        self.made: list[bytes] = []
+        self.next_at, self.overran = None, False
+        self.selected, self.count, self.address, self.reading, self.answer = False, 0, 0, False, 0xFF
+        self.bits, self.level = 0, 1
+        self.bus: set[str] = set()  # What clocked it
+        self.problems: list[str] = []
+
+    def advance(self, clock: int) -> None:
+        if self.registers.get(0x20, 0) >> 4 == 0:
+            self.next_at = None
+            return
+        if self.next_at is None:
+            self.next_at = clock + CLOCK // 1600
+        while clock >= self.next_at:
+            number = len(self.made)
+            sample = struct.pack("<3h", number * 7919 % 65536 - 32768, -number, number ^ 0x55A)
+            self.made.append(sample)
+            self.waiting.append(sample)
+            if len(self.waiting) > 32:
+                del self.waiting[0]
+                self.overran = True
+            self.next_at += CLOCK // 1600
+
+    def select(self, clock: int, high: bool) -> None:
+        self.advance(clock)
+        if not high:
+            self.count, self.bits, self.answer = 0, 0, 0xFF
+        elif self.selected and self.bits:
+            self.problems.append("CS rose part way through a byte")
+        self.selected = not high
+
+    def register(self) -> int:
+        if self.address == self.SAMPLES:
+            return len(self.waiting) | self.overran << 6
+        if 0x28 <= self.address <= 0x2D:
+            return self.waiting[0][self.address - 0x28] if self.waiting else 0
+        return self.registers.get(self.address, 0)
+
+    def take(self, value: int) -> None:
+        """A whole byte from the board. Sets the next byte to answer with."""
+        if not self.count:
+            self.address, self.reading = value & 0x7F, bool(value & 0x80)
+        else:
+            if not self.reading:
+                self.registers[self.address] = value
+            elif self.address == 0x2D and self.waiting:
+                del self.waiting[0]
+                self.overran = False
+            self.address += 1
+        self.count += 1
+        self.answer = self.register() if self.reading else 0xFF
+
+    def sclk(self, high: bool, mosi: int) -> None:
+        """An SCK edge from a pin the board switches itself. The chip changes MISO on the falling edge and reads MOSI
+        on the rising one."""
+        if not self.selected:
+            return
+        self.bus.add("software")
+        if not high:
+            self.level = self.answer >> (7 - self.bits % 8) & 1
+            return
+        self.incoming = (self.incoming << 1 if self.bits else 0) | mosi
+        self.bits += 1
+        if self.bits == 8:
+            self.bits = 0
+            self.take(self.incoming)
+
+
 class Shutdown(Exception):
     pass
 
@@ -141,11 +224,17 @@ class Shutdown(Exception):
 class Board:
     """One THR image running from its reset vector. Interrupts are taken between short runs of instructions."""
 
-    def __init__(self, image: bytes, chip: Chip, reset_flags: int = 0x0C000000, bootloader: bytes = b""):
+    measured = b""  # The image whose stack is measured
+    stack: dict[int, int] = {}  # The most stack the main loop (0) and each interrupt used, by vector, in any check
+
+    def __init__(self, image: bytes, chip: Chip, reset_flags: int = 0x0C000000, bootloader: bytes = b"",
+                 accelerometer: Accelerometer | None = None):
         import unicorn
         from unicorn import arm_const
 
-        self.a, self.image, self.chip = arm_const, image, chip
+        self.a, self.image, self.chip, self.accelerometer = arm_const, image, chip, accelerometer or Accelerometer()
+        self.spi1_received: list[int] = []
+        self.clock_source, self.reads_to_switch, self.bus_clock, self.clock_problems = 0, 0, 8, []
         self.clock, self.tx, self.rx = 0, bytearray(), []
         self.systick_at, self.pending, self.sleeping, self.nested = None, False, False, None
         self.watchdog_fed, self.watchdog_gap, self.watchdog_on = 0, 0, False
@@ -176,6 +265,7 @@ class Board:
         self.started, self.app_entry = None, struct.unpack_from("<I", image, 4)[0]
         uc.hook_add(unicorn.UC_HOOK_CODE, self.on_start, begin=self.app_entry & ~1, end=self.app_entry & ~1)
         self.vectors = bootloader or image  # Whose interrupts run
+        self.stack_top = struct.unpack_from("<I", image)[0]
         if bootloader:
             uc.mem_write(0x08000000, bootloader)
         stack, entry = struct.unpack_from("<II", self.vectors)
@@ -196,6 +286,86 @@ class Board:
         self.vectors = self.image
         if self.started is None:
             self.started = len(self.writes)
+            self.clock_problems.clear()
+            if self.image == self.measured:
+                self.clear_stack(self.stack_top)
+
+    def clear_stack(self, below: int) -> None:
+        start = self.stack_top - STACK_SIZE
+        if below > start:
+            self.uc.mem_write(start, bytes([UNUSED]) * (below - start))
+
+    def stack_used(self, vector: int, below: int) -> None:
+        """Note how far under an address the stack was written."""
+        start = self.stack_top - STACK_SIZE
+        written = bytes(self.uc.mem_read(start, below - start)).lstrip(bytes([UNUSED]))
+        Board.stack[vector] = max(Board.stack.get(vector, 0), len(written))
+
+    # The clock
+
+    def hand_over(self) -> None:
+        """Put the clock and the FPU's state as QIDI's bootloaders leave them."""
+        self.write(RCC, BOOT_RCC_CR)
+        self.write(RCC + 4, BOOT_RCC_CFGR)
+        self.uc.reg_write(self.a.UC_ARM_REG_CONTROL, 4)  # FPCA
+        self.clock_source, self.bus_clock = 2, 120
+
+    def set_clock(self, control: int, config: int) -> None:
+        """RCC_CR or RCC_CFGR is about to change. The bus clock may move by 60 MHz at once, half of the bootloader's 120,
+        as in GigaDevice's AN250. The PLL can't be turned off or set up while it is the clock or on."""
+        old, pll = self.read(RCC + 4), 0x083F0000  # Its source, divider, and multiplier
+        if self.clock_source == 2 and not control & 1 << 24:
+            self.clock_problem("the PLL was turned off while it was the clock")
+        if (old ^ config) & pll and self.read(RCC) & 1 << 24:
+            self.clock_problem("the PLL was set up while it was on")
+        if (old ^ config) & 3:
+            self.reads_to_switch = 3
+        self.move_bus_clock(config)
+
+    def move_bus_clock(self, config: int) -> None:
+        bits = config >> 18 & 0xF | config >> 23 & 0x10
+        multiplier = bits + 2 if bits < 15 else max(bits + 1, 16)
+        source = {0: 8, 1: 8, 2: 8 * multiplier // (1 + (config >> 17 & 1))}[self.clock_source]
+        divider = {0: 1, 8: 2, 9: 4, 10: 8, 11: 16}.get(config >> 4 & 0xF, 64)
+        moved, self.bus_clock = abs(source / divider - self.bus_clock), source / divider
+        if moved > 60:
+            self.clock_problem(f"the bus clock moved {moved:.0f} MHz at once")
+
+    def clock_problem(self, text: str) -> None:
+        if text not in self.clock_problems:
+            self.clock_problems.append(text)
+
+    # The accelerometer's pins
+
+    def port_a_mode(self, pin: int) -> int:
+        return self.read(GPIOA + 4 * (pin // 8)) >> 4 * (pin % 8) & 0xF
+
+    def port_a(self, before: int, after: int) -> None:
+        chip = self.accelerometer
+        if (before ^ after) >> chip.CS & 1:
+            chip.select(self.clock, bool(after >> chip.CS & 1))
+        if (before ^ after) >> chip.sck & 1 and self.port_a_mode(chip.sck) in (1, 2, 3):
+            chip.sclk(bool(after >> chip.sck & 1), after >> chip.mosi & 1)
+
+    def spi1_byte(self, value: int) -> None:
+        """The board sends a byte on SPI1, which must be set up as the LIS2DW needs."""
+        chip, control = self.accelerometer, self.read(SPI1)
+        divider = 2 << (control >> 3 & 7)
+        for wrong, text in (
+                (not self.read(RCC + 0x18) >> 12 & 1, "SPI1 has no clock"),
+                (control & 0x47 != 0x47, f"SPI1 is not an enabled master in mode 3 (CR1 {control:#x})"),
+                (CLOCK / 2 / divider > 10e6, f"SPI1 runs at {CLOCK / 2 / divider / 1e6:.1f} MHz, over the LIS2DW's 10"),
+                (self.read(AFIO + 4) & 1, "SPI1 is on the load cell's pins"),
+                (not {self.port_a_mode(5), self.port_a_mode(7)} <= {9, 10, 11}, "PA5 or PA7 isn't SPI1's"),
+                (self.port_a_mode(6) not in (4, 8), "PA6 isn't an input"),
+                (not chip.selected, "CS was high"),
+                ((chip.sck, chip.miso, chip.mosi) != (5, 6, 7), "The chip isn't on SPI1's pins")):
+            if wrong and text not in chip.problems:
+                chip.problems.append(text)
+        chip.bus.add("hardware")
+        self.spi1_received.append(chip.answer)
+        chip.take(value)
+        self.clock += 8 * 2 * divider
 
     def dout_driven(self) -> int | None:
         if not (self.read(GPIOB) >> (4 * DOUT)) & 3:
@@ -212,10 +382,15 @@ class Board:
             self.write(USART1 + 4, self.rx.pop(0) if self.rx else 0)
         elif address == RCC:
             on = self.read(RCC)
-            self.write(RCC, on | ((on & 0x01010001) << 1))
+            self.write(RCC, on & ~0x02020002 | (on & 0x01010001) << 1)
         elif address == RCC + 4:
             wanted = self.read(RCC + 4)
-            self.write(RCC + 4, (wanted & ~0xC) | ((wanted & 3) << 2))
+            if self.clock_source != wanted & 3:
+                self.reads_to_switch -= 1
+                if self.reads_to_switch <= 0:
+                    self.clock_source = wanted & 3
+                    self.move_bus_clock(wanted)
+            self.write(RCC + 4, wanted & ~0xC | self.clock_source << 2)
         elif address == PWR + 4:
             self.write(PWR + 4, self.read(PWR) & 0x30000)  # A GD32F303 power mode the bootloader waits for
         elif address & ~3 == GPIOB + 8:
@@ -226,6 +401,14 @@ class Board:
             self.write(ADC1 + 8, self.read(ADC1 + 8) & ~0xC)  # Calibration ends at once
         elif address == SPI2 + 8:
             self.write(SPI2 + 8, 0x3)  # So does a transfer
+        elif address == SPI1 + 8:
+            self.write(SPI1 + 8, 0x2 | bool(self.spi1_received))
+        elif address == SPI1_DR:
+            self.write(SPI1_DR, self.spi1_received.pop(0) if self.spi1_received else 0)
+        elif address == GPIOA + 8:
+            chip = self.accelerometer
+            chip.advance(self.clock)
+            self.write(GPIOA + 8, self.read(GPIOA + 0x0C) & ~(1 << chip.miso) | (chip.level << chip.miso))
 
     def on_write(self, uc, access, address, size, value, data):
         value &= (1 << (8 * size)) - 1
@@ -236,6 +419,10 @@ class Board:
         elif address == USART1 + 4:
             self.tx.append(value & 0xFF)
             self.sent_at = self.clock
+        elif address in (RCC, RCC + 4):
+            self.set_clock(*(value if address == register else self.read(register) for register in (RCC, RCC + 4)))
+        elif address == SPI1_DR:
+            self.spi1_byte(value & 0xFF)
         elif address == ADC1 + 8 and value & (1 << 22):
             self.write(ADC1 + 0x4C, self.voltage(self.read(ADC1 + 0x34) & 0x1F, self.conversions))
             self.conversions += 1
@@ -252,7 +439,9 @@ class Board:
             if self.watchdog_on:
                 self.watchdog_gap = max(self.watchdog_gap, self.clock - self.watchdog_fed)
             self.watchdog_on, self.watchdog_fed = True, self.clock
-        elif address in (GPIOA + 0x10, GPIOB + 0x10, GPIOC + 0x10, GPIOB + 0x14):
+        elif address == GPIOA + 0x0C:
+            self.port_a(self.read(address), value)
+        elif address in (GPIOA + 0x10, GPIOB + 0x10, GPIOC + 0x10, GPIOA + 0x14, GPIOB + 0x14):
             port = address & ~0x3FF
             before = self.read(port + 0x0C)
             if address & 0xFF == 0x14:
@@ -260,6 +449,8 @@ class Board:
             else:
                 after = (before & ~(value >> 16)) | (value & 0xFFFF)
             self.write(port + 0x0C, after)
+            if port == GPIOA:
+                self.port_a(before, after)
             if port == GPIOB and (before ^ after) >> SCLK & 1:
                 driven = self.dout_driven()
                 if driven is not None and self.chip.drives() and not self.chip.dead(self.clock):
@@ -302,17 +493,27 @@ class Board:
             vector = self.interrupt()
             if vector is not None:
                 self.sleeping = False
-                self.nested = (self.pc, [(reg, self.uc.reg_read(reg)) for reg in self.registers()])
+                self.nested = (self.pc, [(reg, self.uc.reg_read(reg)) for reg in self.registers()], vector)
+                stack = self.uc.reg_read(a.UC_ARM_REG_SP)
+                # The chip puts eight registers there, and the FPU's as well while CONTROL.FPCA is set.
+                entered = stack - (104 if self.uc.reg_read(a.UC_ARM_REG_CONTROL) & 4 else 32) & ~7
+                if self.vectors == self.measured:
+                    self.stack_used(0, self.stack_top)
+                    self.clear_stack(stack)
+                self.uc.reg_write(a.UC_ARM_REG_SP, entered)
                 self.uc.reg_write(a.UC_ARM_REG_LR, RETURN | 1)
                 self.pc = struct.unpack_from("<I", self.vectors, 4 * vector)[0]
             self.uc.emu_start(self.pc | 1, RETURN, count=100)
             self.clock += 110
             self.pc = self.uc.reg_read(a.UC_ARM_REG_PC)
             if self.pc == RETURN:
-                self.pc, saved = self.nested
+                self.pc, saved, vector = self.nested
                 self.nested = None
                 for reg, value in saved:
                     self.uc.reg_write(reg, value)
+                if self.vectors == self.measured:
+                    self.stack_used(vector, saved[0][1])
+                    self.clear_stack(saved[0][1])
             elif self.sleeping:
                 self.nested = None  # A shutdown in an interrupt goes back to the main loop
                 self.pc += 2
@@ -528,6 +729,19 @@ class Checks:
             require(stock[name] == ours[name], "; ".join(differ))
         return "; ".join(differ) or "the same as QIDI's"
 
+    def check_3_clock_change(self) -> str:
+        """QIDI's bootloaders leave the chip at 120 MHz. GigaDevice's AN250 has the way down and up go in steps."""
+        def start(image):
+            board = Board(image, Chip())
+            board.hand_over()
+            board.connect()
+            return board.clock_problems, {name: board.read(address) for name, address in REGISTERS.items()}
+        stock, ours = self.both(start)
+        require(not ours[0], "; ".join(ours[0]))
+        require(stock[0], "QIDI's image also changes the clock in steps, so this shows nothing")
+        require(stock[1] == ours[1], f"QIDI's image ends with {stock[1]} and this one {ours[1]}")
+        return f"from 120 MHz in steps to the same clock as QIDI's, where {', '.join(stock[0])}"
+
     def check_4_boot_reason(self) -> str:
         def reason(image):
             board = Board(image, Chip(), reset_flags=0x24000000)
@@ -578,7 +792,7 @@ class Checks:
         return board
 
     def check_5_chip_temperature(self) -> str:
-        """The converter's only use on a printer with a thermocouple hotend."""
+        """The converter's only use on a printer with a thermocouple hotend. The GD32F303 needs 17.1 us to sample it."""
         def used(image):
             board = self.analog(image, "ADC_TEMPERATURE", lambda channel, conversion: 1746 + 200 * (conversion == 3))
             board.run(400 * MS)
@@ -587,8 +801,60 @@ class Checks:
                     [write for write in board.writes if ADC1 <= write[0] < ADC1 + 0x400])
         stock, ours = self.both(used)
         require(ours[0] == [8 * 1746 + 200, 8 * 1746], f"The readings are {ours[0]}")
+        times = [next(value for address, value in writes if address == SMPR1) >> 18 & 7 for _, writes in (stock, ours)]
+        took = [(41.5, 239.5)[time == 7] * 16 * 1e6 / CLOCK for time in times]
+        require(times[1] == 7 and took[1] > 17.1, f"The chip's temperature is sampled for {took[1]:.1f} us")
+        ours[1][:] = [(address, value & ~(7 << 18) | times[0] << 18 if address == SMPR1 else value)
+                      for address, value in ours[1]]
         require(stock == ours, f"QIDI's image gave {stock} and this one {ours}")
-        return f"the same readings, and the same {len(ours[1])} writes to the converter, as QIDI's image"
+        return (f"the same readings, and the same {len(ours[1])} writes to the converter, as QIDI's image, but sampled for"
+                f" {took[1]:.0f} us and not {took[0]:.0f}")
+
+    def check_5_accelerometer(self) -> str:
+        """The accelerometer's pins are SPI1's. The bytes are the same as when the board switches the pins itself, as
+        QIDI's image does, and as this image does for the same chip on other pins."""
+        def used(image, *pins):
+            chip = Accelerometer(*pins)
+            board = Board(image, Chip(), accelerometer=chip)
+            board.connect()
+            board.configure("config_spi oid=2 pin=PA10 cs_active_high=0",
+                            f"spi_set_software_bus oid=2 miso_pin=PA{chip.miso} mosi_pin=PA{chip.mosi}"
+                            f" sclk_pin=PA{chip.sck} mode=3 rate=5000000", "config_lis2dw oid=3 spi_oid=2")
+            board.begin()
+
+            def transfer(data):
+                return bytes(board.ask(f"spi_transfer oid=2 data={data}", "spi_transfer_response")["response"])
+
+            def register(address):
+                return transfer(f"{address | 0x80:02x}00")
+            found = [register(0x0F)]
+            for address, value in ((0x25, 0x34), (0x2E, 0xC0), (0x20, 0x94)):  # As klippy/extras/lis2dw.py does
+                board.send(f"spi_send oid=2 data={address:02x}{value:02x}")
+                found.append(register(address))
+            board.run(2 * MS)
+            found.append(transfer("a800000000000000"))
+            first, start = len(chip.made) - len(chip.waiting), len(board.messages)
+            board.send(f"query_lis2dw oid=3 rest_ticks={CLOCK // 400}")
+            board.run(200 * MS)
+            zero = board.zero()  # The load cell's pins are SPI1's other ones
+            board.send("query_lis2dw oid=3 rest_ticks=0")
+            board.collect()
+            sent = [m for m in board.messages[start:] if m["#name"] == "sensor_bulk_data"]
+            data = b"".join(bytes(message["data"]) for message in sent)
+            finish(board, image is self.image)
+            require(not chip.problems, "; ".join(chip.problems))
+            require(zero == ZERO_COUNTS & 0xFFFFFF, "The load cell reads wrong while the accelerometer runs")
+            return found, data, b"".join(chip.made[first:]), chip.bus
+        stock, ours, plain = used(self.stock), used(self.image), used(self.image, 0, 1, 2)
+        require((stock[3], ours[3], plain[3]) == ({"software"}, {"hardware"}, {"software"}),
+                f"The chip was clocked by {stock[3]}, {ours[3]}, and {plain[3]}")
+        require(stock[0] == ours[0] == plain[0], f"Registers: {stock[0]}, {ours[0]}, {plain[0]}")
+        for data, made in (ours[1:3], plain[1:3]):
+            require(len(data) > 6 * 300 and made.startswith(data), "The samples aren't the chip's, in order")
+        length = min(len(ours[1]), len(plain[1]))
+        require(ours[1][:length] == plain[1][:length], "The samples differ from software SPI's")
+        return (f"registers and {length // 6} samples are the same bytes over SPI1 as over software SPI, and the load cell"
+                " reads right meanwhile")
 
     def check_5_thermistor(self) -> str:
         """The Smart 5 reads its hotend thermistor on PA4, where about 0.6% of conversions hit a spike of up to 290
@@ -797,6 +1063,27 @@ class Checks:
             notes.append(f"{name} {took:.0f} ms")
         require(self.failure(Chip(), dies, self.stock) is None, "QIDI's image also stops when the chip stops answering")
         return ", ".join(notes) + "; QIDI's image goes on homing when the chip stops answering"
+
+    def check_a_homing_after_shutdown(self) -> str:
+        """A shutdown stops the polling that homing left running. When the host clears the shutdown without a reset, the
+        next homing has to start it again."""
+        chip = Chip()
+        board = ready_board(self.image, chip)
+        board.home()
+        board.run(30 * MS)
+        board.send("emergency_stop")
+        require(board.shutdown_reason() == "Command request", f"The board shut down with {board.shutdown_reason()}")
+        board.run(20 * MS)
+        board.send("clear_shutdown")
+        board.messages.clear()
+        hit = board.home() + 100 * MS
+        chip.counts = step_at(hit)
+        result = board.homing_result(300 * MS)
+        require(result is not None and result[0] == REASON_HIT, f"The trsync got {result}")
+        took = ((board.end_homing() - hit) & 0xFFFFFFFF) / MS
+        require(took < 1, f"The trigger came {took:.2f} ms after contact")
+        finish(board)
+        return f"homing after a cleared shutdown triggers {took:.2f} ms after contact"
 
     def check_b_misread(self) -> str:
         """One reading that goes away under the read isn't contact, though it is far from the zero."""
@@ -1099,14 +1386,29 @@ class Checks:
             board.tx.clear()
             board.rx.clear()
             board.connect()
-            clocks = [write for write in board.writes[board.started:] if write[0] in (RCC, RCC + 4, FLASH_ACR)]
-            return clocks, {name: board.read(address) for name, address in REGISTERS.items()}
+            return board.clock_problems, {name: board.read(address) for name, address in REGISTERS.items()}
         for bootloader in self.bootloaders:
             stock, ours = start(self.stock, bootloader), start(self.image, bootloader)
-            require(stock == ours, f"QIDI's image gave {stock} and this one {ours}")
+            require(not ours[0], "; ".join(ours[0]))
+            require(stock[1] == ours[1], f"QIDI's image ends with {stock[1]} and this one {ours[1]}")
         if not self.bootloaders:
             return "not checked without --bootloader-backup"
-        return f"{len(self.bootloaders)} captured bootloader(s) start both images, with the same clock changes and setup"
+        return f"{len(self.bootloaders)} captured bootloader(s) start both images, which end with the same clock and setup"
+
+    def check_g_stack(self) -> str:
+        """The most stack the checks above used. The serial interrupt can come during a timer's, and both during the main
+        loop. A bootloader that used the FPU makes each interrupt take 72 bytes more until CONTROL is cleared."""
+        board = Board(self.image, Chip())
+        board.hand_over()
+        board.run(5 * MS)
+        control = board.uc.reg_read(board.a.UC_ARM_REG_CONTROL)
+        require(not control & 4, "Interrupts still keep the FPU's registers a bootloader left")
+        main, timer, serial = (Board.stack.get(vector, 0) for vector in (0, 15, 16 + 37))
+        require(main and timer and serial, f"The stack wasn't measured: {Board.stack}")
+        most = main + timer + serial
+        require(most + 2 * 72 <= STACK_SIZE * 3 // 4, f"{most} bytes of stack, of {STACK_SIZE}")
+        return (f"{main} bytes in the main loop, {timer} in a timer, and {serial} in the serial interrupt, {most} of"
+                f" {STACK_SIZE} together and {most + 2 * 72} if the FPU's registers were kept")
 
 
 def main() -> int:
@@ -1121,6 +1423,7 @@ def main() -> int:
     with zipfile.ZipFile(args.stock_archive) as release:
         stock = release.read(manifest["thr"]["member"])
     image = args.image.read_bytes()
+    Board.measured = image
     checks = Checks(stock, image, [path.read_bytes() for path in args.bootloader_backup])
     failed = []
     for name in [name for name in dir(checks) if name.startswith("check_")]:
