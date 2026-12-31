@@ -434,6 +434,8 @@ class PressureCurve:
         self.measures = False  # the print ran Valve Oil's print start
         self.tried = set()  # results this print has measured or tried to
         self.epoch = None  # the abort counter, in a print's measurement
+        self.known = self.known_from = None  # _known()'s, and its source
+        self.tested = None, None, None  # a file, its objects, its test
         self.gcode.register_command(
             "VO_PRESSURE_CURVE_CALIBRATE", self.cmd_CALIBRATE,
             desc="Measure the loaded filament's pressure curve at the waste"
@@ -527,9 +529,9 @@ class PressureCurve:
                 "filament": filament and {
                     "id": filament[0], "name": filament[1],
                     "temp": self._usual_temp(filament[0])},
-                "hotend": self.hotend(), "hotends": self._hotends_listed(),
-                "curves": self._listed(self.curves()),
-                "flows": self._listed(self.flows())}
+                "hotend": self.hotend(), "hotends": self._known()["hotends"],
+                "curves": self._known()["advance"],
+                "flows": self._known()["flow"]}
 
     # ------------------------------------------------------------- hotends
     def _own_hotends(self):
@@ -670,8 +672,34 @@ class PressureCurve:
                 if key_parts(key)[1] == hotend
                 and self._filament_now(key, each) == filament]
 
-    def curve_of(self, filament):
-        return self._of(filament, self.curves())
+    def _known(self):
+        """What the status lists of KINDS and of the hotends. Klipper asks
+        every second, so it's worked out again only when what it's made from
+        was replaced, as a save does to the saved values and a changed library
+        to its entries. The status shares it, so it's never changed in place,
+        unlike what curves() and flows() give."""
+        variables = self._variables()
+        library = self.printer.lookup_object("vo_filament_library", None)
+        source = [variables.get(name) for name in (
+            VARIABLE, FLOW_VARIABLE, HOTENDS_VARIABLE)] + [
+            library, None if library is None else library.entries(),
+            getattr(library, "tag_names", None)]
+        if self.known is None or any(
+                new is not old for new, old in zip(source, self.known_from)):
+            self.known = {"advance": self._listed(self.curves()),
+                          "flow": self._listed(self.flows()),
+                          "hotends": self._hotends_listed()}
+            self.known_from = source
+        return self.known
+
+    def _result(self, kind, filament):
+        """What was measured of a filament with the fitted hotend, to read,
+        or None."""
+        hotend = self.hotend()
+        for each in self._known()[kind]:
+            if each["hotend"] == hotend and each["id"] == filament:
+                return each
+        return None
 
     def _listed(self, saved):
         # KEY and HOTEND name the result to the commands
@@ -701,10 +729,10 @@ class PressureCurve:
         """The nozzle temperature to offer: what the filament was measured
         at, with this hotend or another, or the middle of the library's range,
         or None."""
-        results = self.curves(), self.flows()
-        for each in [self._of(filament, saved) for saved in results] + [
-                each for saved in results for key, each in saved.items()
-                if self._filament_now(key, each) == filament]:
+        known = self._known()
+        for each in [self._result(kind, filament) for kind in KINDS] + [
+                each for kind in KINDS for each in known[kind]
+                if each["id"] == filament]:
             if each is not None and each.get("temp"):
                 return each["temp"]
         library = self.printer.lookup_object("vo_filament_library", None)
@@ -724,10 +752,17 @@ class PressureCurve:
         """What the print tests, "advance" or "flow", or None."""
         if not self._in_print():
             return None
-        stats = self._status("print_stats")
-        name = os.path.basename(stats.get("filename") or "")
-        objects = [str(each.get("name")) for each in
-                   self._status("exclude_object").get("objects") or ()]
+        file = self._status("print_stats").get("filename") or ""
+        objects = self._status("exclude_object").get("objects") or ()
+        # Klipper makes a new list of the objects when it changes
+        if self.tested[0] != file or self.tested[1] is not objects:
+            self.tested = file, objects, self._test_in(file, objects)
+        return self.tested[2]
+
+    @staticmethod
+    def _test_in(file, objects):
+        name = os.path.basename(file)
+        objects = [str(each.get("name")) for each in objects]
         for kind, in_file, in_object in (
                 ("advance", TEST_FILE, TEST_OBJECT),
                 ("flow", FLOW_TEST_FILE, FLOW_TEST_OBJECT)):
@@ -740,7 +775,7 @@ class PressureCurve:
         filament = self.loaded()
         if filament is None:
             return None
-        curve = self.curve_of(filament[0])
+        curve = self._result("advance", filament[0])
         if curve is None:
             return None
         if self._testing() == "advance":
@@ -760,7 +795,7 @@ class PressureCurve:
     def _limit(self):
         """The (max flow, name) to hold prints to, or (0, None)."""
         filament = self.loaded()
-        saved = filament and self._of(filament[0], self.flows())
+        saved = filament and self._result("flow", filament[0])
         # Where the test ended at the force limit, the hotend still kept up
         if not saved or saved.get("least") is not False \
                 or not saved["flow"] >= MAX_FLOWS[0] \
@@ -1380,9 +1415,8 @@ class PressureCurve:
                 or found["entry"].get("filament_vendor") == "Generic":
             return []
         failed = self._of(filament, self._failures())
-        saved = {"advance": self.curves(), "flow": self.flows()}
         return [kind for kind in KINDS
-                if self._of(filament, saved[kind]) is None
+                if self._result(kind, filament) is None
                 and not (failed and kind in failed["kinds"])]
 
     def _measuring_on(self):
