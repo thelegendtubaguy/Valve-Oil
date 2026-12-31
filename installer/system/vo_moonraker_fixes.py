@@ -86,6 +86,18 @@
 # from stay open. The kernel counts statm's pages for each thread in batches of
 # up to 64, so it can differ by some hundred kB.
 #
+# Four smaller fixes change QIDI's code in one place each, only in the files
+# listed in REVIEWED_SHA256:
+# - a status update looks only at the objects that changed for each client,
+#   rather than at everything the client subscribed to,
+# - a client that subscribes again gets the answer to its request without an
+#   update sent just before it, and one that subscribes to nothing no longer
+#   counts as a subscriber,
+# - an edit of a job in the history passes its value to the database apart from
+#   the statement, so an apostrophe in it no longer fails, and
+# - an upload stays in its root folder, not in one beside it whose name starts
+#   with the root's.
+#
 # Moonraker loads the printer's own spool library (vo_spool_library.py, beside
 # this module) after its core components, without a section for it in
 # moonraker.conf. It isn't loaded when moonraker.conf has a [spoolman] section,
@@ -100,8 +112,9 @@
 # moonraker.components.file_manager.file_manager,
 # moonraker.components.moonraker_status_update,
 # moonraker.components.shell_command, moonraker.components.timelapse,
-# and moonraker.components.proc_stats, and the modules the fixes use are
-# imported when Moonraker loads those components.
+# moonraker.components.proc_stats, moonraker.components.klippy_connection, and
+# moonraker.components.history, and the modules the fixes use are imported when
+# Moonraker loads those components.
 
 import sys
 
@@ -116,12 +129,18 @@ STATUS_UPDATE_MODULE = "moonraker.components.moonraker_status_update"
 SHELL_COMMAND_MODULE = "moonraker.components.shell_command"
 TIMELAPSE_MODULE = "moonraker.components.timelapse"
 PROC_STATS_MODULE = "moonraker.components.proc_stats"
+KLIPPY_CONNECTION_MODULE = "moonraker.components.klippy_connection"
+HISTORY_MODULE = "moonraker.components.history"
 # QIDI's files these fixes were reviewed with, by sha256 with LF line endings:
 # the same in Max 4 01.01.07.01 and 01.01.07.02, Plus 5 01.01.02.01 and
 # 01.01.02.02, Smart 5 01.01.02.01, and Q2 01.01.03.04.
 REVIEWED_SHA256 = {
     PROC_STATS_MODULE:
         "30d4df123a54ecd1124f520d0d2168fc136d534b9459728bd4c8d40c5dcc2268",
+    KLIPPY_CONNECTION_MODULE:
+        "b7e8ae15dd8b21250e7de2ce87b1d07e99b210546c8743119d02fe80a40b554c",
+    HISTORY_MODULE:
+        "1af4d0e199a8122f0ed4413a91c179a46130b274facaf0c5a08285fdac684460",
 }
 # vo_print_queue's endpoint for the timelapse, told at least this often, in
 # seconds, as it stops waiting for a Moonraker it no longer hears.
@@ -608,6 +627,62 @@ def apply_proc_stats(module):
 
     __init__._vo_kept_open = init
     stats.__init__ = __init__
+    return True
+
+
+# ---- Klipper's connection ---------------------------------------------------
+
+def apply_klippy_connection(module):
+    """Patch Moonraker's moonraker.components.klippy_connection after it is
+    imported, as upstream Moonraker's b559b9a and b8388db do."""
+    _imports()
+    source = _reviewed_source(module)
+    if source is None:
+        return False
+    _edit(module, source, module.KlippyConnection, "_process_status_update", ((
+        """\
+        for name, fields in sub.items():
+            if name in status:
+                val: Dict[str, Any] = dict(status[name])
+                if fields is not None:
+                    val = {k: v for k, v in val.items() if k in fields}
+                if val:
+                    conn_status[name] = val
+""", """\
+        for name in sub.keys() & status.keys():
+            fields = sub[name]
+            val: Dict[str, Any] = dict(status[name])
+            if fields is not None:
+                val = {k: v for k, v in val.items() if k in fields}
+            if val:
+                conn_status[name] = val
+"""),))
+    _edit(module, source, module.KlippyConnection, "_request_subscripton", (
+        # Only once Klipper has answered, so a request that fails leaves the
+        # client what it had.
+        ("        if status_diff:\n",
+         "        self.subscriptions.pop(conn, None)\n"
+         "        if status_diff:\n"),
+        ("        self.subscriptions[conn] = requested_sub\n",
+         "        if requested_sub:\n"
+         "            self.subscriptions[conn] = requested_sub\n")))
+    return True
+
+
+# ---- History ----------------------------------------------------------------
+
+def apply_history(module):
+    """Patch QIDI's moonraker.components.history after it is imported."""
+    _imports()
+    source = _reviewed_source(module)
+    if source is None:
+        return False
+    _edit(module, source, module.History, "_handle_update_one_job_id", ((
+        """SET {update_fields} = '{update_value}' "
+            f"WHERE job_id = {job_id}"
+""", """SET {update_fields} = ? "
+            f"WHERE job_id = {job_id}", [str(update_value)]
+"""),))
     return True
 
 
@@ -1099,6 +1174,12 @@ def apply_file_reads(module):
     manager_class._handle_directory_request = \
         methods["directory_off_loop"](handler, request_type.GET)
     node_class.scan_node = methods["scan_node"]
+    # As upstream Moonraker's 0f5e024 does.
+    with open(module.__file__, encoding="utf-8") as source:
+        _edit(module, source.read(), manager_class, "_parse_upload_args", ((
+            "if not dest_path.startswith(root_path):\n",
+            "if os.path.commonpath([root_path, dest_path]) \\\n"
+            "            != os.path.abspath(root_path):\n"),))
     logging.info("vo_moonraker_fixes: files read once each, folder listings "
                  "read off the event loop")
     return True
@@ -1389,6 +1470,9 @@ def install():
                                (SHELL_COMMAND_MODULE, apply_shell_command),
                                (TIMELAPSE_MODULE, apply_timelapse),
                                (PROC_STATS_MODULE, apply_proc_stats),
+                               (KLIPPY_CONNECTION_MODULE,
+                                apply_klippy_connection),
+                               (HISTORY_MODULE, apply_history),
                                (SERVER_MODULE, apply_server)):
         if module_name not in installed:
             sys.meta_path.insert(0, _Finder(module_name, patch))
