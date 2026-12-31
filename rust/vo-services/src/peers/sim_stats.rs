@@ -2,10 +2,10 @@
 
 use serde_json::{json, Value};
 
-use vo_common::clock;
 use super::super::upkeep::Job;
 use super::super::Kind;
 use super::{seeds, World, REACHES};
+use vo_common::clock;
 
 /// From the end of a print until every page has it.
 const COUNTS: u64 = 120;

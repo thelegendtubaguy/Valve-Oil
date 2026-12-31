@@ -33,8 +33,9 @@ use ring::digest;
 use serde_json::{json, Map, Value};
 use vo_common::clock;
 use vo_common::lock;
+use vo_common::random::hex;
 
-use super::seal::{hex, Id};
+use super::seal::Id;
 
 /// How often a printer asks another whether it's there, in seconds.
 const PROBE: f64 = 10.0;

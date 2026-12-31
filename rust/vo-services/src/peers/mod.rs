@@ -61,7 +61,7 @@ mod pairing;
 mod presets;
 mod queue;
 mod release;
-mod seal;
+pub(crate) mod seal;
 #[cfg(test)]
 mod sim;
 mod stats;
@@ -76,6 +76,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 use vo_common::paths::host;
+use vo_common::random::random;
 use vo_common::{clock, files, jobs, lock, net};
 use vo_http::{ActionCheck, Reply, Request, Server};
 
@@ -479,7 +480,7 @@ impl Service {
         if let Some(net) = &self.web.net {
             return net.seed();
         }
-        u64::from_le_bytes(seal::random())
+        u64::from_le_bytes(random())
     }
 
     fn handle(&self) -> Arc<Service> {

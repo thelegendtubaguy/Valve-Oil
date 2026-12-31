@@ -12,6 +12,8 @@ use rand::rngs::SmallRng;
 use rand::{RngExt, SeedableRng};
 use serde_json::{json, Value};
 
+use vo_common::random::hex;
+
 use super::carry::tests::Numbers;
 use super::carry::Carrier;
 use super::gossip::Topic;
@@ -19,7 +21,7 @@ use super::group::tests::folder;
 use super::group::{Book, Entry};
 use super::link;
 use super::owner::Owner;
-use super::seal::{self, hex, Id, Secret, Signer, Use};
+use super::seal::{self, Id, Secret, Signer, Use};
 use super::stats::Stats;
 use super::web::{Body, Error, Net, Web};
 use super::{Kind, Service};

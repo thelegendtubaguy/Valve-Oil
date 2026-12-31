@@ -25,9 +25,10 @@ mod there;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use vo_common::clock;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
+use vo_common::clock;
+use vo_common::random::uuid_bytes;
 use vo_http::{websocket, Reply, Request};
 
 use crate::share::sqlite::{self, Rows};
@@ -362,9 +363,7 @@ impl<H> shared::Filaments for Library<H> {
         let items = self.items()?;
         let item = items.local(library).ok()?.into_iter().find(|item| !item.deleted)?;
         // One joined to another filament keeps its ID until no print needs it.
-        share::root(&items, &item.id)
-            .ok()
-            .filter(|id| share::uuid_bytes(id).is_some())
+        share::root(&items, &item.id).ok().filter(|id| uuid_bytes(id).is_some())
     }
 
     fn library_id(&self, shared: &str) -> Option<String> {

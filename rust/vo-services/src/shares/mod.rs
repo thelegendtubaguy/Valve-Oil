@@ -289,8 +289,7 @@ pub fn main(args: &[String]) -> u8 {
             passing: host(CACHE),
         },
         // Different after a restart, so a page doesn't take a new copy for the one it started.
-        next: AtomicU64::new(
-clock::unix() as u64        ),
+        next: AtomicU64::new(clock::unix() as u64),
     });
     service.place.clean();
     let slot = Arc::clone(&service.slot);

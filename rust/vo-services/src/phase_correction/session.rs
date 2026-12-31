@@ -261,7 +261,9 @@ pub fn start(dir: &Path) -> Outcome {
         Ok(s) => s,
         Err(Failure(message)) => return fail_without_session(dir, &message),
     };
-    let seed = setup.seed.unwrap_or_else(random_seed);
+    let seed = setup
+        .seed
+        .unwrap_or_else(|| u64::from_le_bytes(vo_common::random::random()));
     let motors = match Session::plan_motors(&setup) {
         Ok(m) => m,
         Err(Failure(message)) => return fail_without_session(dir, &message),
@@ -333,21 +335,6 @@ fn check_speeds(setup: &Setup, motors: &[MotorPlan]) -> Vec<Vec<(f64, f64)>> {
         return Vec::new();
     }
     motors.iter().map(|m| check::speeds(&m.geometry, &m.plan)).collect()
-}
-
-fn random_seed() -> u64 {
-    let mut seed = [0u8; 8];
-    if File::open("/dev/urandom")
-        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut seed))
-        .is_ok()
-    {
-        return u64::from_le_bytes(seed);
-    }
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0);
-    now ^ (std::process::id() as u64) << 32
 }
 
 /// A failure before the session's state exists: an ended state, so `next` refuses too.

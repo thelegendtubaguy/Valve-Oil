@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use vo_common::clock;
+use vo_common::random::{hex, unhex};
 use vo_http::{Reply, Request};
 
 use super::carry::Mark;
@@ -32,7 +33,7 @@ use super::group::{self, Entry, Merged};
 use super::meet::{self, Asking};
 use super::queue;
 use super::release::Answered;
-use super::seal::{self, hex, unhex, Head, Id, Incoming, Outgoing, Secret, Use, HEAD};
+use super::seal::{self, Head, Id, Incoming, Outgoing, Secret, Use, HEAD};
 use super::upkeep::Job;
 use super::web::{allowed, Error};
 use super::{log, own, protocols, Inner, Kind, Protocols, Refusal, Service};

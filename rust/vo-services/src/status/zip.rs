@@ -5,8 +5,8 @@
 use std::fs::File;
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 
-use vo_common::clock;
 use miniz_oxide::deflate::core::{compress, CompressorOxide, TDEFLFlush, TDEFLStatus};
+use vo_common::clock;
 
 /// Every member is a regular file only its owner reads and writes, so it unzips readable. Without the file type and
 /// mode, unzip on Linux and macOS left the logs with no permissions at all.

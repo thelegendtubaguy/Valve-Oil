@@ -15,6 +15,7 @@ use std::time::Duration;
 use serde_json::{json, Map, Value};
 use vo_common::lock;
 use vo_common::paths::host;
+use vo_common::random::uuid_bytes;
 use vo_moonraker::http::{Client, Error};
 use vo_screen::data::control::{preset_heater_object, Preset, PresetValue};
 use vo_screen::data::heaters::{advertised_max, target_range};
@@ -136,7 +137,7 @@ impl Database {
 /// `ids` keeps which one each got, as a page that still has the number can write it back. Answers whether any did.
 fn name(presets: &mut [Value], ids: &mut Map<String, Value>) -> bool {
     let own = |preset: &Value| {
-        let id = preset["id"].as_str().filter(|id| share::uuid_bytes(id).is_some());
+        let id = preset["id"].as_str().filter(|id| uuid_bytes(id).is_some());
         id.map(str::to_string)
     };
     let mut taken: BTreeSet<String> = presets.iter().filter_map(own).collect();
@@ -497,7 +498,7 @@ mod tests {
         assert!(name(&mut first, &mut ids));
         let given: BTreeSet<&str> = first.iter().map(|preset| preset["id"].as_str().unwrap()).collect();
         assert_eq!(given.len(), 5);
-        assert!(given.iter().all(|id| share::uuid_bytes(id).is_some()));
+        assert!(given.iter().all(|id| uuid_bytes(id).is_some()));
         assert_eq!(first[1]["id"], json!(own));
         assert!(!name(&mut first.clone(), &mut ids), "nothing is left to name");
         // A page that read the list before writes the numbers back.

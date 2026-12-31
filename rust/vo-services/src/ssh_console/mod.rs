@@ -28,8 +28,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use vo_common::lock;
+use vo_common::random::{hex, random};
 use vo_common::{clock, listen, notify, signals::Stop};
 
+use crate::peers::seal::same;
 use peer::Peer;
 use session::{Reason, Session};
 use shell::Account;
@@ -493,7 +495,7 @@ impl Server {
         lock(&self.state)
             .sessions
             .iter()
-            .find(|session| constant_time_eq(session.key.as_bytes(), key.as_bytes()))
+            .find(|session| same(session.key.as_bytes(), key.as_bytes()))
             .cloned()
     }
 
@@ -662,18 +664,7 @@ fn password_accepted(password: &str) -> bool {
 
 /// 32 random bytes as hex.
 fn new_key() -> String {
-    let mut bytes = [0u8; 32];
-    File::open("/dev/urandom")
-        .and_then(|mut random| random.read_exact(&mut bytes))
-        .expect("the kernel's random source is readable");
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    a.iter().zip(b).fold(0u8, |diff, (x, y)| diff | (x ^ y)) == 0
+    hex(&random::<32>())
 }
 
 #[cfg(test)]
@@ -703,8 +694,8 @@ mod tests {
         assert_eq!(a.len(), 64);
         assert!(a.bytes().all(|byte| byte.is_ascii_hexdigit()));
         assert_ne!(a, b);
-        assert!(constant_time_eq(a.as_bytes(), a.as_bytes()));
-        assert!(!constant_time_eq(a.as_bytes(), b.as_bytes()));
-        assert!(!constant_time_eq(b"ab", b"abc"));
+        assert!(same(a.as_bytes(), a.as_bytes()));
+        assert!(!same(a.as_bytes(), b.as_bytes()));
+        assert!(!same(b"ab", b"abc"));
     }
 }

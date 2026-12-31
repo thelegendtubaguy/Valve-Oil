@@ -5,15 +5,15 @@
 //! didn't start watches its process until it is gone.
 
 use std::fs::{self, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::os::unix::io::AsRawFd;
 use std::sync::{Arc, Mutex, TryLockError};
 use std::thread;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Map, Value};
 use vo_common::jobs::{alive, JobFiles};
 use vo_common::lock;
+use vo_common::random::uuid4_hex;
 use vo_common::root::AsRoot;
 use vo_common::{clock, paths};
 
@@ -93,7 +93,7 @@ impl Jobs {
         if self.busy() {
             return Err(Refusal::conflict(RUNNING));
         }
-        let id = uuid4();
+        let id = uuid4_hex();
         let bundle = paths::host(BUNDLE).to_string_lossy().into_owned();
         let addons_sh = paths::host(ADDONS_SH).to_string_lossy().into_owned();
         let mut command = vec![addons_sh, action.to_string(), addon.to_string()];
@@ -218,38 +218,5 @@ fn read(files: &JobFiles) -> Option<Map<String, Value>> {
     match serde_json::from_slice(&fs::read(&files.record).ok()?).ok()? {
         Value::Object(job) => Some(job),
         _ => None,
-    }
-}
-
-/// A random UUID as `uuid.uuid4().hex` writes it.
-fn uuid4() -> String {
-    let mut bytes = [0u8; 16];
-    if fs::File::open("/dev/urandom")
-        .and_then(|mut random| random.read_exact(&mut bytes))
-        .is_err()
-    {
-        // Never on the printer; a clock-based ID still tells jobs apart.
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|elapsed| elapsed.as_nanos())
-            .unwrap_or(0);
-        bytes = (nanos ^ (u128::from(std::process::id()) << 64)).to_le_bytes();
-    }
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ids_are_version_4_uuids() {
-        let id = uuid4();
-        assert_eq!(id.len(), 32);
-        assert_eq!(&id[12..13], "4");
-        assert!(matches!(&id[16..17], "8" | "9" | "a" | "b"));
-        assert_ne!(id, uuid4());
     }
 }

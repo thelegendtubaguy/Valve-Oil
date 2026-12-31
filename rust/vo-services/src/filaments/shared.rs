@@ -15,6 +15,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rusqlite::{params, Connection, Error, OptionalExtension, Transaction};
 use serde_json::{json, Map, Value};
+use vo_common::random::uuid_bytes;
 
 use super::library::{self, allocate, entry_text, in_use, Filament, Refusal};
 use crate::share::sqlite::{self, stored, Rows};
@@ -45,8 +46,8 @@ fn is_item(id: &str) -> bool {
     match id.strip_prefix(SHIPPED) {
         Some(edit) => edit
             .split_once(':')
-            .is_some_and(|(id, uuid)| library::is_filament_id(id) && share::uuid_bytes(uuid).is_some()),
-        None => share::uuid_bytes(id).is_some(),
+            .is_some_and(|(id, uuid)| library::is_filament_id(id) && uuid_bytes(uuid).is_some()),
+        None => uuid_bytes(id).is_some(),
     }
 }
 

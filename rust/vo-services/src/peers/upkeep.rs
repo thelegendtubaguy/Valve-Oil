@@ -13,13 +13,14 @@ use std::net::Ipv4Addr;
 use std::time::Instant;
 
 use serde_json::{json, Map, Value};
+use vo_common::random::hex;
 use vo_common::{clock, tz};
 
 use super::carry::{self, Mark, Read};
 use super::gossip::{follows, Gossip, Topic, FOLLOWED};
 use super::link::{self, Peer, MAX_ALERTS, WAIT, WAIT_SHORT};
 use super::own::Own;
-use super::seal::{hex, Id};
+use super::seal::Id;
 use super::stats::{self, Printed};
 use super::web::Error;
 use super::{log, Inner, Kind, Service, ALERTS_WAIT, NOTIFY_SERVICE};

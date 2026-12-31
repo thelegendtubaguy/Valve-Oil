@@ -17,13 +17,12 @@ pub mod sqlite;
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::Read;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use serde_json::{json, Value};
+use vo_common::random::{uuid4, uuid_bytes, uuid_text};
 use vo_common::{jobs, lock, paths};
 use vo_http::{websocket, Reply, Request};
 use vo_moonraker::http::Client;
@@ -437,19 +436,16 @@ pub fn seeded(seed: &std::cell::Cell<Option<u64>>) -> Option<u64> {
 }
 
 fn random_bytes<const N: usize>() -> [u8; N] {
-    let mut bytes = [0; N];
     #[cfg(test)]
     if let Some(first) = SEED.with(seeded) {
+        let mut bytes = [0; N];
         for (at, chunk) in bytes.chunks_mut(8).enumerate() {
             let number = if at == 0 { first } else { SEED.with(seeded).unwrap() };
             chunk.copy_from_slice(&number.to_le_bytes()[..chunk.len()]);
         }
         return bytes;
     }
-    File::open("/dev/urandom")
-        .and_then(|mut random| random.read_exact(&mut bytes))
-        .expect("/dev/urandom");
-    bytes
+    vo_common::random::random()
 }
 
 fn random() -> u64 {
@@ -458,34 +454,7 @@ fn random() -> u64 {
 
 /// A new random UUID (version 4).
 pub fn uuid() -> String {
-    let mut bytes: [u8; 16] = random_bytes();
-    bytes[6] = bytes[6] & 0x0f | 0x40;
-    bytes[8] = bytes[8] & 0x3f | 0x80;
-    uuid_text(&bytes)
-}
-
-fn uuid_text(bytes: &[u8]) -> String {
-    let mut text = String::with_capacity(36);
-    for (at, byte) in bytes.iter().enumerate() {
-        if matches!(at, 4 | 6 | 8 | 10) {
-            text.push('-');
-        }
-        text.push_str(&format!("{byte:02x}"));
-    }
-    text
-}
-
-/// A UUID's 16 bytes, None for any other text, also one with capitals, so a UUID has one form.
-pub fn uuid_bytes(text: &str) -> Option<Vec<u8>> {
-    let digits: Vec<u8> = text.bytes().filter(|byte| *byte != b'-').collect();
-    if text.len() != 36 || digits.len() != 32 {
-        return None;
-    }
-    let bytes: Vec<u8> = digits
-        .chunks_exact(2)
-        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
-        .collect::<Option<_>>()?;
-    (uuid_text(&bytes) == text).then_some(bytes)
+    uuid_text(&uuid4(random_bytes()))
 }
 
 fn is_uuid(text: &str) -> bool {

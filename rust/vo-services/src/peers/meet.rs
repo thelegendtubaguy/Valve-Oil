@@ -16,9 +16,10 @@ use std::time::Instant;
 use ring::agreement::{agree_ephemeral, EphemeralPrivateKey, UnparsedPublicKey, X25519};
 use serde_json::{json, Value};
 use vo_common::clock;
+use vo_common::random::{hex, unhex};
 
 use super::pairing::{hash, key};
-use super::seal::{derive, hex, signed, unhex, Id, Public, Secret, Signer};
+use super::seal::{derive, signed, Id, Public, Secret, Signer};
 
 /// How long an exchange may take, in seconds.
 const LASTS: f64 = 10.0;

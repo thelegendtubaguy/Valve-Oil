@@ -12,6 +12,7 @@ pub mod paths;
 pub mod plates;
 pub mod pyjson;
 pub mod pytext;
+pub mod random;
 pub mod root;
 pub mod signals;
 pub mod tz;

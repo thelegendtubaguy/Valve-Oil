@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use vo_common::lock;
 use vo_common::{clock, command};
 
-use super::util::{is_file};
+use super::util::is_file;
 use super::{live, units};
 
 pub const TIMER: &str = "/etc/systemd/system/vo-auto-update.timer";

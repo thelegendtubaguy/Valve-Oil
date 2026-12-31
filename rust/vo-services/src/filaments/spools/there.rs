@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
+use vo_common::random::uuid_bytes;
 
 use super::shared::{self, Filaments};
 use super::store::{filament_row, Failed, Filament, Work, DROP_ELSEWHERE, DROP_UNUSED_FILAMENT};
@@ -105,7 +106,7 @@ pub fn told(
 /// Take another printer's slots, returning whether they were new.
 pub fn take(work: &Work, log: &Log, group: &Group, change: &Change, filaments: &dyn Filaments) -> Result<bool, Failed> {
     prepare(work)?;
-    if change.deleted || !change.value["slots"].is_object() || crate::share::uuid_bytes(&change.id).is_none() {
+    if change.deleted || !change.value["slots"].is_object() || uuid_bytes(&change.id).is_none() {
         return Err(Failed::Bad(format!(
             "The slots of printer {} can't be read.",
             change.id
@@ -140,7 +141,7 @@ fn show(work: &Work, id: &str, value: &Value, filaments: &dyn Filaments) -> Resu
     for (slot, spool) in slots_of(value) {
         let since = shared::whole(&spool["since"]).unwrap_or(0);
         let (uuid, filament) = match spool["spool"].as_str() {
-            Some(uuid) if crate::share::uuid_bytes(uuid).is_some() => (Some(stored(uuid)), None),
+            Some(uuid) if uuid_bytes(uuid).is_some() => (Some(stored(uuid)), None),
             Some(_) => continue,
             None => {
                 let Some(filament) = shared::filament_of(&spool["filament"], filaments) else {

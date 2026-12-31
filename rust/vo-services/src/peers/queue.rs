@@ -30,6 +30,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Map, Value};
 use vo_common::lock;
 use vo_common::paths::host;
+use vo_common::random::{hex, unhex};
 use vo_common::{clock, files, jobs, net, plates};
 use vo_http::Reply;
 
@@ -37,7 +38,7 @@ use crate::status::live::quote;
 
 use super::link::{WAIT, WAIT_SHORT};
 use super::release::{answer_head, free_space, read_head, sealed_length, Opening, PIECE};
-use super::seal::{hex, unhex, Head, Id, Pieces, Secret, Use};
+use super::seal::{Head, Id, Pieces, Secret, Use};
 use super::upkeep::Job;
 use super::web::{Error, Web};
 use super::{group, log, Kind, Refusal, Service};

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{json, Value};
-use vo_common::{pyjson, clock};
+use vo_common::{clock, pyjson};
 
 use super::body::{firmware_manifest, FIRMWARE_MANIFEST, ISSUE_URL_PREFIX};
 use super::jobs::{diagnostics_report, LOGS, STATE_DIR};
@@ -416,7 +416,11 @@ impl Browser {
 pub fn bundle(status: &Value, browser: &Browser) -> io::Result<File> {
     let dir = host(STATE_DIR);
     fs::create_dir_all(&dir)?;
-    let path = dir.join(format!("tmp-bundle-{}-{}", std::process::id(), super::jobs::uuid4()));
+    let path = dir.join(format!(
+        "tmp-bundle-{}-{}",
+        std::process::id(),
+        vo_common::random::uuid4_hex()
+    ));
     let file = File::options().read(true).write(true).create_new(true).open(&path)?;
     fs::remove_file(&path)?;
     let mut archive = ZipWriter::new(file);

@@ -16,6 +16,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{json, Value};
 use vo_common::paths::host;
+use vo_common::random::unhex;
 use vo_common::{clock, jobs, net, pyjson};
 use vo_http::Reply;
 
@@ -49,7 +50,7 @@ const ANSWER: Duration = Duration::from_secs(25);
 const PRINTER_WAIT: Duration = Duration::from_secs(8);
 
 fn is_checksum(text: &str) -> bool {
-    seal::unhex::<32>(text).is_some()
+    unhex::<32>(text).is_some()
 }
 
 fn feed() -> &'static str {

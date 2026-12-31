@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Map, Value};
 use vo_common::jobs::{alive, boot_id, JobFiles};
 use vo_common::lock;
+use vo_common::random::uuid4_hex;
 use vo_common::root::AsRoot;
 use vo_common::{clock, pytext};
 
@@ -48,23 +49,6 @@ fn state_dir() -> PathBuf {
 
 fn host_text(path: &str) -> String {
     host(path).to_string_lossy().into_owned()
-}
-
-/// A random UUID's 32 hexadecimal digits, as Python's `uuid.uuid4().hex`.
-pub fn uuid4() -> String {
-    let mut bytes = [0u8; 16];
-    let read = File::open("/dev/urandom").and_then(|mut random| io::Read::read_exact(&mut random, &mut bytes));
-    if read.is_err() {
-        let seed = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|elapsed| elapsed.as_nanos())
-            .unwrap_or(0)
-            ^ u128::from(std::process::id());
-        bytes = seed.to_le_bytes();
-    }
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// `nice -n 19` and `ionice -c 3`, as far as the printer has them on its PATH, for a check that runs at the lowest
@@ -450,7 +434,7 @@ impl Jobs {
                 vec![blocker("run_in_progress", RUN_IN_PROGRESS)],
             ));
         }
-        let id = uuid4();
+        let id = uuid4_hex();
         let bundle = host(BUNDLE);
         let started = fs::create_dir_all(&self.files.dir).and_then(|_| {
             let command = AsRoot::new()
@@ -627,7 +611,7 @@ impl CheckNow {
             if !blocked.is_empty() {
                 return Err(Refusal::conflict("The update check can't start", blocked));
             }
-            let id = uuid4();
+            let id = uuid4_hex();
             let child = fs::create_dir_all(state_dir()).and_then(|_| {
                 let output = File::create(check_log())?;
                 let mut argv = low_priority();
@@ -959,17 +943,6 @@ mod tests {
         assert_eq!(parse_utc(&vo_common::jobs::utc(1_796_558_400)), Some(1_796_558_400));
         assert_eq!(parse_utc("None"), None);
         assert_eq!(parse_utc("2026-02-30T08:00:00Z"), None);
-    }
-
-    #[test]
-    fn ids_are_uuid4_hex() {
-        let id = uuid4();
-        assert_eq!(id.len(), 32);
-        assert!(id
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()));
-        assert_eq!(&id[12..13], "4");
-        assert_ne!(uuid4(), id);
     }
 
     #[test]

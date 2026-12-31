@@ -864,6 +864,7 @@ pub mod tests {
     use super::*;
     use crate::shaketune::dsp::{self, psd};
     use vo_common::pyjson;
+    use vo_common::random::hex;
 
     /// A deterministic noise source: xorshift and Box–Muller.
     pub struct Noise(u64);
@@ -1248,10 +1249,6 @@ pub mod tests {
     }
 
     const FIXTURE: &str = "src/status/accel/testdata/live-frames.json";
-
-    fn hex(bytes: &[u8]) -> String {
-        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-    }
 
     /// Frames as vo-status sends them, each with what it decodes to, for Valve Oil UI's decoder tests
     /// (`ui/src/components/tune/motion/live-protocol.ts`). A frequency that isn't set decodes to null.

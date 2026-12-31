@@ -263,7 +263,7 @@ fn snapshot(database: &Path, dir: &Path) -> Result<File, String> {
     let path = dir.join(format!(
         "tmp-database-{}-{}.db",
         std::process::id(),
-        super::jobs::uuid4()
+        vo_common::random::uuid4_hex()
     ));
     let target = path.to_str().ok_or("the temporary path isn't text")?;
     let made = connection

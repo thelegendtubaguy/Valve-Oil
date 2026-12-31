@@ -341,7 +341,7 @@ fn filaments_there_already_get_a_uuid_once_and_keep_it() {
     max4.service.settle();
     max4.busy(false);
     let uuid = max4.item("QFJ00");
-    assert!(share::uuid_bytes(&uuid).is_some());
+    assert!(uuid_bytes(&uuid).is_some());
     assert!(max4.item("QFA00").starts_with("shipped:QFA00:"));
     assert_eq!(max4.log().len(), 2, "what Valve Oil dropped isn't shared");
     // A second update makes no new ones and writes nothing.

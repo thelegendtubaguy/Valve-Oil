@@ -32,15 +32,14 @@ use ring::digest;
 use ring::rand::SystemRandom;
 use serde_json::{json, Value};
 use vo_common::clock;
+use vo_common::random::{hex, unhex};
 
 use super::find::Greeting;
 use super::group::{self, Accepted, Entry, Group};
 use super::link::common;
-use super::seal::{self, derive, hex, same, unhex, Head, Id, Secret, Use};
+use super::seal::{self, derive, same, Head, Id, Secret, Use};
 use super::web::{self, Error};
-use super::{
-    log, protocols, protocols_json, shared_kinds, Inner, Kind, Protocols, Refusal, Service, PROTOCOL,
-};
+use super::{log, protocols, protocols_json, shared_kinds, Inner, Kind, Protocols, Refusal, Service, PROTOCOL};
 
 /// How long the operator has to accept, in seconds.
 const LASTS: f64 = 300.0;
@@ -989,7 +988,7 @@ mod tests {
                 id: Id::new(),
                 count: 1,
                 removed: false,
-                public: seal::random(),
+                public: random(),
                 name: name.into(),
                 model: "plus5".into(),
                 address: Some(Ipv4Addr::new(192, 168, 1, 77)),
