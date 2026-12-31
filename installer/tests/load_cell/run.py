@@ -7,6 +7,7 @@ prints what each did as JSON. `run_all` is that for a test. `--log` prints klipp
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -17,7 +18,7 @@ from . import boards, scenarios
 NOISE = re.compile(r"^(Stats |Generating|bed_mesh:|ENABLE delay|Loaded MCU|MCU '.*' (config|kconfig|shutdown)|No build file"
                    r"|Start printer|Configured MCU|Sending MCU|Dumping|clocksync|gcode state|Reactor garbage|Reset|DEBUG:"
                    r"|.*\| Tool Adjusted|\s*\d+\s*\||.*points \d+ through|Once the underlying|MCU .*boot|Read MCU|\s*$|Heap"
-                   r"|toolhead|Attempting|Deprecated MCU)")
+                   r"|toolhead|Attempting|vo_klippy: loaded|Deprecated MCU)")
 # What Klippy says to a board whoever asks: finding it, its clock, and the renewals of a touch's timeout
 ROUTINE = ("identify", "get_clock", "get_uptime", "trsync_set_timeout", "get_boot_reason", "clear_shutdown")
 
@@ -86,6 +87,12 @@ class Run:
             action(when, reason)
 
     # What to do
+
+    def all_of(self, scenario):
+        """Run it, and let what Klippy still has to send go out."""
+        scenario(self)
+        if self.printer.state() == "ready":
+            self.printer.wait(.05)
 
     def _since(self, when):
         return round(when - 1000., 6)
@@ -178,10 +185,10 @@ def run(tree, name) -> dict:
         printer.thr.drop = lambda said: said == setup["drop"]
     recorded = Run(printer)
     try:
-        ended = printer.start(lambda _: setup["run"](recorded))[1]
+        ended = printer.start(lambda _: recorded.all_of(setup["run"]))[1]
         if "then" in setup:
             recorded.steps.append({"step": "Klipper restarts", "ended": ended})
-            printer.start(lambda _: setup["then"](recorded), reason=ended)
+            printer.start(lambda _: recorded.all_of(setup["then"]), reason=ended)
         elif printer.klippy.get_state_message()[1] in ("error",):
             recorded.steps.append({"step": "Klipper doesn't start", "klipper": [printer.state(), printer.message()]})
     finally:
@@ -196,10 +203,10 @@ def run(tree, name) -> dict:
     }
 
 
-def run_all(modules, printer, names) -> dict:
+def run_all(modules, printer, names, environ=None) -> dict:
     """{scenario: what it did}, from a process of its own."""
     result = subprocess.run([sys.executable, "-m", __spec__.name, modules, printer, *names], cwd=boards.REPO_ROOT,
-                            capture_output=True, text=True, timeout=LIMIT)
+                            capture_output=True, text=True, timeout=LIMIT, env={**os.environ, **(environ or {})})
     if result.returncode:
         raise AssertionError(f"{modules} on {printer}, {', '.join(names)}:\n{result.stderr[-6000:]}")
     return json.loads(result.stdout)

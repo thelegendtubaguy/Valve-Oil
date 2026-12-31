@@ -37,7 +37,13 @@ URL = "https://raw.githubusercontent.com/thelegendtubaguy/{repository}/{commit}/
 # QIDI's modules Valve Oil's Klipper has its own of, by firmware. The printers don't run them, and only the tests that
 # compare Valve Oil's with them do.
 _AHT20 = "370e737caad9aee2af97cc90c5217da93d2fb91bef1370128140abfe6b75014b"
-REPLACED = {firmware: {"extras/aht20_f.so": _AHT20} for firmware in SOURCES}
+# The load cell's, the same on every firmware (installer/tests/load_cell/)
+LOAD_CELL = {
+    "extras/air.cpython-39-aarch64-linux-gnu.so": "6d7af36d1061216b7aa5f1cd0eb9ae1c25158f8df9926ec7e69be7e411c67d69",
+    "extras/cs1237.cpython-39-aarch64-linux-gnu.so": "7beb56413a902356d0aee2d0580e820342083b3b7f7194d1f5d7217f4b7ff4b5",
+    "extras/hx711.cpython-39-aarch64-linux-gnu.so": "8109cbbf207c0cca9707ae28d75444c8f9e4ef65bfa8e4d2bf7e7d4b12a37221",
+}
+REPLACED = {firmware: {"extras/aht20_f.so": _AHT20, **LOAD_CELL} for firmware in SOURCES}
 REPLACED["smart5-01.01.02.01"]["extras/aht20_f.so"] = "43b24623c3a9628a7222f94a93e5ccb02e8c5540c5c99120125ea6aea5edfca1"
 # Where the modules are, set for the container the tests run in.
 FOLDER_ENV = "VO_QIDI_MODULES"

@@ -259,8 +259,7 @@ def nothing_under_the_nozzle_at_home(run):
     run.step("G28 Z")
 
 
-SCENARIOS["nothing_under_the_nozzle_at_home"]["changes"] = (("stepper_z", "position_max", "40"),
-                                                           ("stepper_z", "position_endstop_reverse", "38"))
+SCENARIOS["nothing_under_the_nozzle_at_home"]["changes"] = (("stepper_z", "position_max", "40"),)
 
 
 @scenario(BOTH_KINDS)
@@ -465,6 +464,7 @@ def restart_between_probes(run):
     """A Klipper that finds the board configured goes on with it."""
     homed(run)
     run.step("PROBE")
+    run.printer.wait(.05)
     run.restart("restart")
 
 
