@@ -107,7 +107,7 @@ pub fn main(args: &[String]) -> u8 {
     std::thread::spawn(move || courier.run());
     std::thread::spawn(move || follower.run());
     log(&format!("Listening on {LISTEN}"));
-    server.serve(move |mut request| {
+    let error = server.serve(move |mut request| {
         if share::is_route(request.path()) && request.path() != ALERTS {
             let shared = |kind: &str| (kind == Destinations::KIND).then_some(&service.shared as &dyn Owner);
             return share::serve(request, &service.address, shared);
@@ -115,7 +115,8 @@ pub fn main(args: &[String]) -> u8 {
         let reply = service.answer(&mut request);
         request.respond(reply);
     });
-    0
+    log(&format!("Stopped listening: {error}"));
+    1
 }
 
 impl Service {

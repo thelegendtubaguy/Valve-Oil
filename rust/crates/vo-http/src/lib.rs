@@ -5,7 +5,7 @@
 //! use serde_json::json;
 //! use vo_http::{Reply, Request, Server};
 //! let server = Server::bind("127.0.0.1:7133").unwrap();
-//! server.serve_replies(|request: &mut Request| match (request.method(), request.path()) {
+//! let error = server.serve_replies(|request: &mut Request| match (request.method(), request.path()) {
 //!     ("GET", "/api/status") => Reply::json(200, &json!({"ok": true})),
 //!     _ => Reply::error(404, "Not found."),
 //! });
@@ -20,7 +20,7 @@ use std::io::{self, Cursor, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::os::fd::{FromRawFd, OwnedFd, RawFd};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
 use std::thread;
 
 use serde_json::{json, Value};
@@ -61,30 +61,40 @@ impl Server {
             .unwrap_or(0)
     }
 
-    /// Hand each request to `handler` on a thread no other request has meanwhile, until the process ends. The handler
-    /// answers it with [`Request::respond`] or takes the connection with [`Request::upgrade`].
-    pub fn serve<H>(&self, handler: H)
+    /// Hand each request to `handler` on a thread no other request has meanwhile. The handler answers it with
+    /// [`Request::respond`] or takes the connection with [`Request::upgrade`]. Returns only once the listener failed, with
+    /// why, even while requests are still answered. One failed accept ends it, such as for want of memory or of file
+    /// descriptors, and a service ends with an error then, so systemd starts it afresh.
+    #[must_use]
+    pub fn serve<H>(&self, handler: H) -> io::Error
     where
         H: Fn(Request) + Send + Sync + 'static,
     {
+        let (failed, failure) = mpsc::channel();
         let workers = Arc::new(Workers {
             server: Arc::clone(&self.inner),
             port: self.port(),
             handler,
             waiting: AtomicUsize::new(0),
+            failed,
         });
-        workers.run(true);
+        thread::spawn(move || workers.run());
+        // A worker that stops says why first.
+        failure
+            .recv()
+            .unwrap_or_else(|_| io::Error::other("the server's threads ended"))
     }
 
-    /// Answer each request with the [`Reply`] `handler` returns.
-    pub fn serve_replies<H>(&self, handler: H)
+    /// As [`Server::serve`], answering each request with the [`Reply`] `handler` returns.
+    #[must_use]
+    pub fn serve_replies<H>(&self, handler: H) -> io::Error
     where
         H: Fn(&mut Request) -> Reply + Send + Sync + 'static,
     {
         self.serve(move |mut request| {
             let reply = handler(&mut request);
             request.respond(reply);
-        });
+        })
     }
 }
 
@@ -95,32 +105,38 @@ struct Workers<H> {
     port: u16,
     handler: H,
     waiting: AtomicUsize,
+    /// Told why the server failed.
+    failed: mpsc::Sender<io::Error>,
 }
 
 impl<H> Workers<H>
 where
     H: Fn(Request) + Send + Sync + 'static,
 {
-    /// Take and answer requests until the server fails, or, unless this thread `stays`, until two others wait.
-    fn run(self: Arc<Self>, stays: bool) {
+    /// Take and answer requests until the server fails, or until two others wait.
+    fn run(self: Arc<Self>) {
         loop {
             self.waiting.fetch_add(1, Ordering::SeqCst);
             let request = self.server.recv();
             let last = self.waiting.fetch_sub(1, Ordering::SeqCst) == 1;
-            let Ok(request) = request else {
-                // Only one thread is told, so tell the next.
-                self.server.unblock();
-                return;
+            let request = match request {
+                Ok(request) => request,
+                Err(error) => {
+                    let _ = self.failed.send(error);
+                    // Only one thread is told, so tell the next.
+                    self.server.unblock();
+                    return;
+                }
             };
             if last {
                 let workers = Arc::clone(&self);
-                thread::spawn(move || workers.run(false));
+                thread::spawn(move || workers.run());
             }
             (self.handler)(Request {
                 inner: request,
                 port: self.port,
             });
-            if !stays && self.waiting.load(Ordering::SeqCst) >= 2 {
+            if self.waiting.load(Ordering::SeqCst) >= 2 {
                 return;
             }
         }
@@ -414,6 +430,35 @@ mod tests {
         assert!(exchange(port, "GET /fast HTTP/1.0\r\n\r\n").starts_with("HTTP/1.0 200"));
         sender.send(()).unwrap();
         assert!(slow.join().unwrap().starts_with("HTTP/1.0 200"));
+    }
+
+    #[test]
+    fn a_failed_listener_ends_the_server_while_a_request_is_answered() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        // Shares its mode with the server's, whose accept then fails instead of waiting.
+        let same = listener.try_clone().unwrap();
+        let server = Server::listening(listener).unwrap();
+        let port = server.port();
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let held = std::sync::Mutex::new(held);
+        let (asked, taken) = std::sync::mpsc::channel();
+        let (ended, end) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            let _ = ended.send(server.serve_replies(move |_| {
+                let _ = asked.send(());
+                let _ = held.lock().unwrap().recv();
+                Reply::empty(200)
+            }));
+        });
+        let answered = thread::spawn(move || exchange(port, "GET /slow HTTP/1.0\r\n\r\n"));
+        taken.recv().unwrap();
+        same.set_nonblocking(true).unwrap();
+        // The accept under way takes this one, and the next fails.
+        let _last = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let error = end.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+        release.send(()).unwrap();
+        assert!(answered.join().unwrap().starts_with("HTTP/1.0 200"));
     }
 
     fn handshake(origin: &str) -> String {
