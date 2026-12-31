@@ -489,6 +489,7 @@ class LoadFlows:
                 "Another slot's filament is at the Box hub, so %s can't "
                 "load. Unload it first." % (label,), LOAD_FAILED)
         engine.save(self._name(slot), SLOT_LOADING)
+        engine.save_load_started(slot)
         values = self.box.values(slot)
         empty = not engine.toolhead_filament()
         with self.box.motion.borrow(slot) as rail:
@@ -681,12 +682,15 @@ class LoadFlows:
             motion.ungear(slot)
         if not passed:
             engine.save(self._name(slot), SLOT_LOAD_FAILED)
+            # The operator checks that the extruder took it, then resumes.
+            engine.save_load_finished()
             return engine.fail(
                 "%s's filament reached the toolhead, but the load cell never "
                 "felt the extruder take it." % (label,),
                 NOT_GRIPPED)
         variables = self.variables()
         engine.save(self._name(slot), SLOT_LOADED)
+        engine.save_load_finished()
         engine.save("slot_sync", self._name(slot))
         engine.save("last_load_filament_id",
                     variables.get("filament_slot%d" % (slot,), ""))

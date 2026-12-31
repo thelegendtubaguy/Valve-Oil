@@ -546,7 +546,7 @@ When the Box doesn't load the first filament, the print pauses right away with t
 
 ### Failed tool changes during a print
 
-When a step of a filament change during a print fails, the print pauses, and **Resume** finishes the change and carries on. A step that ended with an error, such as `Error during homing b_endstop: Communication timeout during homing`, used to cancel the print. It now pauses it too, and the console says which step failed and why. Only a Klipper shutdown, such as a lost Box connection, still ends the print.
+When a step of a filament change during a print fails, the print pauses, and **Resume** finishes the change and carries on. **Retry** on the Box card heats the nozzle and finishes the change too, but leaves the print paused with the nozzle off until you resume. A step that ended with an error, such as `Error during homing b_endstop: Communication timeout during homing`, used to cancel the print. It now pauses it too, and the console says which step failed and why. Only a Klipper shutdown, such as a lost Box connection, still ends the print.
 
 ### Filament caught at the toolhead
 
