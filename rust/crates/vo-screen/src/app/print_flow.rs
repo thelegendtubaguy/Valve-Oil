@@ -34,9 +34,14 @@ impl App {
     /// keeps the print's pages and subscription to what's showing.
     pub(super) fn print_tick(&mut self, now: Instant) {
         let mut calls = Vec::new();
-        let mut changed = false;
         let p = &self.state.printer;
         let v = &mut self.view.print;
+        // Taps before Klipper went away are forgotten, and its own values show again. Sent once it's back, they could
+        // change a print that isn't as it was, and the last ones sent may not have arrived.
+        let mut changed = !p.ready() && !v.pending.is_empty();
+        if changed {
+            v.pending.clear();
+        }
         for e in v.pending.iter_mut() {
             if e.due.is_some_and(|due| due <= now) {
                 let base = e.sent.map_or_else(|| pf::reported(p, &e.knob), |(sent, _)| sent);
@@ -232,6 +237,9 @@ impl App {
 
     pub(super) fn print_act(&mut self, a: PrintAction) {
         let now = Instant::now();
+        if a.sends() && !self.state.printer.ready() {
+            return;
+        }
         match a {
             PrintAction::Back => self.view.print.leave(),
             PrintAction::Objects => {

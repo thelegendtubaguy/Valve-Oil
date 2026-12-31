@@ -178,7 +178,8 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView) {
         }
         if let Some(on) = polar {
             let r = Rect::new(card.x, card.y + fans.len() as f32 * row, card.w, row);
-            switch_row(ui, r, "Polar cooler", on, Action::Print(PrintAction::PolarCooler), !fans.is_empty());
+            let action = Action::Print(PrintAction::PolarCooler);
+            switch_row(ui, r, "Polar cooler", on, action, !fans.is_empty(), p.ready());
         }
         y = card.bottom() + GAP;
     }
@@ -258,7 +259,7 @@ fn limit_card(ui: &mut Ui<Action>, r: Rect, flow: f64, hold: Hold, ready: bool) 
 
 /// A row with its name and a switch at the right, the whole row its touch target. A row after the first has a line
 /// along its top.
-fn switch_row(ui: &mut Ui<Action>, r: Rect, name: &'static str, on: bool, action: Action, line: bool) {
+fn switch_row(ui: &mut Ui<Action>, r: Rect, name: &'static str, on: bool, action: Action, line: bool, ready: bool) {
     let t = ui.theme;
     let (ink, line_color) = (t.ink, t.line);
     if line {
@@ -268,7 +269,7 @@ fn switch_row(ui: &mut Ui<Action>, r: Rect, name: &'static str, on: bool, action
     let name = ui.tr(name);
     widgets::text(ui, r.x + 12.0, r.center_y() - name_h / 2.0, name_h, name, TextStyle::new(16.0, SEMIBOLD), ink);
     let x = r.right() - 12.0 - toggle::WIDTH;
-    toggle::toggle(ui, x, r.center_y() - toggle::HEIGHT / 2.0, on, r, action, true);
+    toggle::toggle(ui, x, r.center_y() - toggle::HEIGHT / 2.0, on, r, action, ready);
 }
 
 /// The mockup's `StepRow`: the name over a line, and − value +. A row after the first has a line

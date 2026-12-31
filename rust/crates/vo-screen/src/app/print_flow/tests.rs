@@ -617,3 +617,76 @@ fn skip_ends_a_prints_measurement_and_is_ready_for_the_next() {
         }
     }
 }
+
+#[test]
+fn nothing_on_the_print_pages_sends_before_klipper_is_ready() {
+    use pf::PauseEdit;
+    let tune =
+        [PrintAction::Step(Knob::Speed, true), PrintAction::Step(Knob::ZOffset, false), PrintAction::PolarCooler];
+    let pages = [
+        ("tune-polar-cooler", tune.to_vec()),
+        ("temps-chart", vec![PrintAction::Step(Knob::Heater("extruder".into()), true)]),
+        ("temps-keypad", vec![PrintAction::Key(Key::Off)]),
+        ("pause-at-layer", vec![PrintAction::Pause(PauseEdit::Accept)]),
+        ("objects-ask", vec![PrintAction::LeaveOut("clip_1".into())]),
+    ];
+    for (name, page_actions) in pages {
+        let mut a = app();
+        (a.state, a.view) = crate::fixture::load(&Path::new("tests/fixtures").join(format!("{name}.json"))).unwrap();
+        // The keypad's heater is on, so Off has something to turn off.
+        a.state.printer.merge(&json!({"heater_generic chamber": {"target": 45.0}}));
+        let now = Instant::now();
+        a.state.printer.unanswered = true;
+        let (sent, before) = (actions(&a), a.view.print.clone());
+        // The keypad's keys and the question stay as they are, and a touch on them does nothing.
+        let drawn = matches!(name, "tune-polar-cooler" | "temps-chart" | "pause-at-layer");
+        for action in &page_actions {
+            assert!(
+                !drawn || !frame(&a).hits.iter().any(|(_, hit)| *hit == Action::Print(action.clone())),
+                "{action:?}"
+            );
+            a.print_act(action.clone());
+            assert_eq!(a.view.print, before, "{action:?} leaves the page as it was");
+        }
+        a.print_tick(now + Duration::from_secs(1));
+        assert_eq!(actions(&a), sent, "{name}");
+        a.state.printer.unanswered = false;
+        for action in page_actions {
+            assert!(
+                !drawn || frame(&a).hits.iter().any(|(_, hit)| *hit == Action::Print(action.clone())),
+                "{action:?}"
+            );
+            a.print_act(action);
+        }
+        a.print_tick(Instant::now() + pf::SETTLE_TAPS);
+        assert!(actions(&a) > sent, "{name}");
+    }
+}
+
+#[test]
+fn objects_cant_be_left_out_before_klipper_is_ready() {
+    let mut a = app();
+    (a.state, a.view) = crate::fixture::load(Path::new("tests/fixtures/objects.json")).unwrap();
+    let asks = |a: &App| frame(a).hits.iter().any(|(_, hit)| matches!(hit, Action::Print(PrintAction::Ask(_))));
+    assert!(asks(&a));
+    a.state.printer.unanswered = true;
+    assert!(!asks(&a));
+}
+
+#[test]
+fn taps_waiting_as_klipper_goes_away_are_forgotten() {
+    let mut a = app();
+    (a.state, a.view) = crate::fixture::load(Path::new("tests/fixtures/tune.json")).unwrap();
+    let was = pf::shown(&a.state, &a.view.print, &Knob::ZOffset);
+    a.print_act(PrintAction::Step(Knob::ZOffset, true));
+    assert_ne!(pf::shown(&a.state, &a.view.print, &Knob::ZOffset), was);
+    a.state.printer.unanswered = true;
+    a.dirty = false;
+    let (sent, now) = (actions(&a), Instant::now());
+    a.print_tick(now);
+    assert!(a.dirty && a.view.print.pending.is_empty());
+    assert_eq!(pf::shown(&a.state, &a.view.print, &Knob::ZOffset), was);
+    a.state.printer.unanswered = false;
+    a.print_tick(now + pf::SETTLE_TAPS);
+    assert_eq!(actions(&a), sent, "a Z offset tapped before isn't sent after");
+}

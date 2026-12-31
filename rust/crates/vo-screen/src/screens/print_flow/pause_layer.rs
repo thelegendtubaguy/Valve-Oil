@@ -289,7 +289,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, screen: Rect, d: &PauseDraft) {
         ButtonKind::Primary,
         Label::new(ui.tr("Accept"), 17.0),
         act(PauseEdit::Accept),
-        error.is_none(),
+        p.ready() && error.is_none(),
     );
 }
 

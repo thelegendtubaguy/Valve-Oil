@@ -214,6 +214,23 @@ pub enum PrintAction {
     Pause(PauseEdit),
 }
 
+impl PrintAction {
+    /// Whether it sends a command, so it waits for Klipper to be ready. Resuming after a runout checks that itself.
+    pub fn sends(&self) -> bool {
+        matches!(
+            self,
+            PrintAction::Step(..)
+                | PrintAction::Key(Key::Off | Key::Set)
+                | PrintAction::PolarCooler
+                | PrintAction::CurveOff
+                | PrintAction::HoldToFlow(_)
+                | PrintAction::LeaveOut(_)
+                | PrintAction::Done
+                | PrintAction::Pause(PauseEdit::Accept)
+        )
+    }
+}
+
 /// A change to Pause at layer's draft.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PauseEdit {
@@ -544,8 +561,12 @@ pub fn heater_range(p: &Printer, object: &str, target: f64) -> TargetRange {
     heaters::target_range(p.settings.get(object), heaters::advertised_max(&p.settings, object), target)
 }
 
-/// Where − (`up` false) or + takes a knob from what's shown, or None when it does nothing there.
+/// Where − (`up` false) or + takes a knob from what's shown, or None when it does nothing there, as before Klipper is
+/// ready.
 pub fn next(s: &State, view: &PrintView, knob: &Knob, up: bool) -> Option<f64> {
+    if !s.printer.ready() {
+        return None;
+    }
     let v = shown(s, view, knob);
     let stepped = |step: f64, min: f64, max: f64| {
         if up {
