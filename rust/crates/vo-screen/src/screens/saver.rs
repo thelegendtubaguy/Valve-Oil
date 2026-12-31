@@ -280,10 +280,7 @@ fn gallery<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
     let when = say!(s.language(), "screen.printed_ago", ago = format::ago(item.end_time, s.now, s.language()));
     widgets::section_label(ui, tx, y, &when);
     y += lh(12.5) + 6.0;
-    for line in &name_lines {
-        widgets::text(ui, tx, y, lh(30.0), line, name_style, t.ink);
-        y += lh(30.0);
-    }
+    y = widgets::lines(ui, (tx, y), lh(30.0), &name_lines, name_style, t.ink);
     y += 16.0;
     let body = TextStyle::new(19.0, REGULAR);
     let mut fx = tx;

@@ -397,10 +397,14 @@ fn scheduled_card(ui: &mut Ui<Action>, r: Rect, s: &State, scheduled: &schedule:
     widgets::text_fit(ui, inner.x, y, title_h, &name, TextStyle::new(21.0, BOLD), ink, inner.w);
     y += title_h;
     let style = TextStyle::new(15.0, 400);
-    for line in widgets::wrap(ui, &schedule::home_text(scheduled, s.twelve_hour, s.language()), &style, inner.w, 2) {
-        widgets::text(ui, inner.x, y, lh(15.0), &line, style, ink_2);
-        y += lh(15.0);
-    }
+    widgets::lines(
+        ui,
+        (inner.x, y),
+        lh(15.0),
+        &widgets::wrap(ui, &schedule::home_text(scheduled, s.twelve_hour, s.language()), &style, inner.w, 2),
+        style,
+        ink_2,
+    );
     let button = Rect::new(inner.x, inner.bottom() - 52.0, inner.w, 52.0);
     let label = Label::new(ui.tr("Cancel schedule"), 17.0).icon(Icon::X, 18.0);
     widgets::button(ui, button, ButtonKind::Plain, label, Action::Schedule(ScheduleAct::Cancel), s.printer.ready());
@@ -418,17 +422,11 @@ fn schedule_notice_card(ui: &mut Ui<Action>, r: Rect, s: &State, notice: &schedu
     let button = Rect::new(inner.x, inner.bottom() - 52.0, inner.w, 52.0);
     let title = TextStyle::new(17.0, BOLD);
     let text = schedule::didnt_start_text(notice, s.twelve_hour, s.language());
-    for line in widgets::wrap(ui, &text, &title, inner.w, 2) {
-        widgets::text(ui, inner.x, y, lh(17.0), &line, title, ink);
-        y += lh(17.0);
-    }
+    y = widgets::para(ui, (inner.x, y, inner.w), &text, title, ink, 2);
     let reason = notice.reason_text(s.language());
     let (lines, style, line_h) =
         widgets::wrap_in(ui, &reason, TextStyle::new(15.0, 400), inner.w, button.y - 4.0 - y, 1.5);
-    for line in lines {
-        widgets::text(ui, inner.x, y, line_h, &line, style, ink_2);
-        y += line_h;
-    }
+    widgets::lines(ui, (inner.x, y), line_h, &lines, style, ink_2);
     let label = Label::new(ui.tr("OK"), 17.0);
     widgets::button(ui, button, ButtonKind::Plain, label, Action::Schedule(ScheduleAct::Dismiss), s.printer.ready());
 }
@@ -523,10 +521,7 @@ fn loaded_card(ui: &mut Ui<Action>, r: Rect, s: &State, model: &crate::data::box
     let block_h = lines.len() as f32 * name_h + if sub.is_some() { lh(14.0) } else { 0.0 };
     // The mockup's gaps are 8 with 4 more above the gauge; 6 keeps a two-line name and the gauge above Unload.
     let mut y = row_y + (54.0 - block_h).max(0.0) / 2.0;
-    for line in &lines {
-        widgets::text(ui, text_x, y, name_h, line, name_style, ink);
-        y += name_h;
-    }
+    y = widgets::lines(ui, (text_x, y), name_h, &lines, name_style, ink);
     if let Some(sub) = &sub {
         widgets::text_fit(ui, text_x, y, lh(14.0), sub, TextStyle::new(14.0, 400), ink_2, text_w);
     }

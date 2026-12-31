@@ -170,10 +170,7 @@ fn off(ui: &mut Ui<Action>, s: &State, b: &BoxModel, h: &HeaterSetup, c: &Climat
     if !limiters.is_empty() && max < cfg {
         let note = say!(s.language(), "box.heater.limit", max = gnum(max), types = types, where = where_);
         let st = TextStyle::new(15.0, REGULAR);
-        for l in widgets::wrap(ui, &note, &st, inner.w, 2) {
-            widgets::text(ui, inner.x, y, lh(15.0), &l, st, ink_3);
-            y += lh(15.0);
-        }
+        y = widgets::para(ui, (inner.x, y, inner.w), &note, st, ink_3, 2);
     }
     if b.can_time_heat {
         let y = field(ui, inner.x, y + 16.0, "Turn off after");
@@ -435,9 +432,7 @@ fn warn(ui: &mut Ui<Action>, x: f32, y: f32, w: f32, text: &str, max_lines: usiz
     ui.push(Step::Box { r: Rect::new(x, y, w, h), radius: 10.0, fill: t.warn.with_alpha(0.12), ring: None });
     ui.push(Step::Icon { icon: Icon::TriangleAlert, x: x + 12.0, y: y + 10.0 + 2.0, size: 16.0, color: t.warn });
     let ink = t.ink;
-    for (i, l) in lines.iter().enumerate() {
-        widgets::text(ui, x + 12.0 + 16.0 + 8.0, y + 10.0 + i as f32 * line, line, l, style, ink);
-    }
+    widgets::lines(ui, (x + 12.0 + 16.0 + 8.0, y + 10.0), line, &lines, style, ink);
     h
 }
 

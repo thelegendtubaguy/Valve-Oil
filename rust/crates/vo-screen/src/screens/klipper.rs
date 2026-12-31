@@ -99,15 +99,9 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
         let h = 32.0 + (first.len() + rest.len()) as f32 * line + gap;
         ui.push(Step::Box { r: Rect::new(inner.x, box_top, inner.w, h), radius: 12.0, fill: inset, ring: None });
         let mut y = box_top + 16.0;
-        for l in &first {
-            widgets::text(ui, inner.x + 16.0, y, line, l, style, ink);
-            y += line;
-        }
+        y = widgets::lines(ui, (inner.x + 16.0, y), line, &first, style, ink);
         y += gap;
-        for l in &rest {
-            widgets::text(ui, inner.x + 16.0, y, line, l, TextStyle::new(size, 400), ink_3);
-            y += line;
-        }
+        widgets::lines(ui, (inner.x + 16.0, y), line, &rest, TextStyle::new(size, 400), ink_3);
     }
 
     let row = Rect::new(inner.x, inner.bottom() - 60.0, inner.w, 60.0);

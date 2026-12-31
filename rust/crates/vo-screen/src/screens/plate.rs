@@ -712,10 +712,7 @@ fn note_row(ui: &mut Ui<Action>, s: &State, laid: &Laid, r: Rect) {
         widgets::text_runs(ui, x, base, &[(&label, bold, ink, 0.0), (&name, plain, ink_2, 4.0)]);
         y += line;
     }
-    for text in &laid.lines {
-        widgets::text(ui, x, y, line, text, TextStyle::new(laid.size, SEMIBOLD), color);
-        y += line;
-    }
+    widgets::lines(ui, (x, y), line, &laid.lines, TextStyle::new(laid.size, SEMIBOLD), color);
     if let Some((text, action)) = &laid.note.button {
         let b = Rect::new(r.right() - button, cy - ROW_BUTTON / 2.0, button, ROW_BUTTON);
         widgets::button(ui, b, ButtonKind::Plain, Label::new(text, 16.0), action.clone(), s.printer.ready());
@@ -862,10 +859,7 @@ fn video(ui: &mut Ui<Action>, s: &State, view: &PlateView, queue: &Queue) {
         w,
     );
     y += lh(21.0);
-    for text in &lines {
-        widgets::text(ui, x, y, line, text, waits, ink_2);
-        y += line;
-    }
+    widgets::lines(ui, (x, y), line, &lines, waits, ink_2);
     // Between the video and Klipper's start there is nothing left to save.
     let saved = queue.saving.unwrap_or(100).min(100);
     let mid = pic.bottom() + 16.0 + 12.0;
@@ -970,9 +964,7 @@ fn backups(ui: &mut Ui<Action>, s: &State, view: &PlateView, queue: &Queue, slot
     let hits = ui.hit_count();
     let mut y = backups_area().y - view.scroll.clamp(0.0, most);
     let needs = backup_needs(ui, s, queue, &held, slot);
-    for (i, line) in needs.iter().enumerate() {
-        widgets::text(ui, backups_area().x + 4.0, y + i as f32 * lh(17.0), lh(17.0), line, NEEDS, ink_2);
-    }
+    widgets::lines(ui, (backups_area().x + 4.0, y), lh(17.0), &needs, NEEDS, ink_2);
     y += block(needs.len(), 17.0);
 
     if !source.candidates.is_empty() {
@@ -1022,10 +1014,14 @@ fn backups(ui: &mut Ui<Action>, s: &State, view: &PlateView, queue: &Queue, slot
         }
         y = card.bottom() + GAP;
     }
-    for line in put_in(ui, s, &held, slot) {
-        widgets::text(ui, backups_area().x + 4.0, y, lh(16.0), &line, TextStyle::new(16.0, REGULAR), ink_3);
-        y += lh(16.0);
-    }
+    widgets::lines(
+        ui,
+        (backups_area().x + 4.0, y),
+        lh(16.0),
+        &put_in(ui, s, &held, slot),
+        TextStyle::new(16.0, REGULAR),
+        ink_3,
+    );
     if most > 0.0 {
         scroll::clip(ui, backups_area(), hits, RAIL);
     }
@@ -1079,10 +1075,7 @@ pub fn home_card(ui: &mut Ui<Action>, s: &State, view: &PlateView, queue: &Queue
         let line = 15.0 * 1.25;
         let lines = wrong.iter().flat_map(|text| widgets::wrap(ui, text, &style, w, 3)).take(3).collect::<Vec<_>>();
         y += 4.0;
-        for text in &lines {
-            widgets::text(ui, x, y, line, text, style, warn);
-            y += line;
-        }
+        widgets::lines(ui, (x, y), line, &lines, style, warn);
     }
 
     let mut row = Rect::new(inner.x, inner.bottom() - 52.0, inner.w, 52.0);
@@ -1189,10 +1182,7 @@ pub fn scheduled_and_next(
     let file = format::display_name(&scheduled.file);
     widgets::text_fit(ui, inner.x, y, 19.0 * 1.3, &file, title, ink, room);
     y += 19.0 * 1.3;
-    for text in &lines {
-        widgets::text(ui, inner.x, y, tight, text, small, ink_2);
-        y += tight;
-    }
+    widgets::lines(ui, (inner.x, y), tight, &lines, small, ink_2);
     let button = Rect::new(inner.right() - button_w, inner.center_y() - 26.0, button_w, 52.0);
     let cancel = Action::Schedule(ScheduleAct::Cancel);
     answer(ui, button, ButtonKind::Plain, (Icon::X, 17.0), ui.tr("Cancel schedule"), 15.0, cancel, s.printer.ready());

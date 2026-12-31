@@ -14,7 +14,6 @@ use crate::data::hotends;
 use crate::data::measured::{self, Advance, MaxFlow, OBJECT};
 use crate::data::qbox;
 use crate::data::state::State;
-use crate::gfx::color::Color;
 use crate::gfx::geom::Rect;
 use crate::gfx::icons::Icon;
 use crate::gfx::text::{baseline, TextStyle};
@@ -264,16 +263,6 @@ fn stage(s: &State) -> &'static str {
     }
 }
 
-/// Wrapped lines from `y`, and where they end.
-fn lines(ui: &mut Ui<Action>, at: (f32, f32, f32), text: &str, style: TextStyle, color: Color, most: usize) -> f32 {
-    let ((x, mut y, w), height) = (at, lh(style.size));
-    for line in widgets::wrap(ui, text, &style, w, most) {
-        widgets::text(ui, x, y, height, &line, style, color);
-        y += height;
-    }
-    y
-}
-
 pub fn draw(ui: &mut Ui<Action>, s: &State, view: &MeasureView) {
     let (warn, warn_tint) = (ui.theme.warn, ui.theme.warn_tint);
     let (top, mut rest) = content().split_top(TOP, GAP);
@@ -293,7 +282,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &MeasureView) {
         let count = widgets::wrap(ui, text, &style, rest.w - 2.0 * PAD, 4).len() as f32;
         let (notice, below) = rest.split_top(count * lh(style.size) + 14.0, GAP);
         widgets::rounded(ui, notice, 10.0, warn_tint);
-        lines(ui, (notice.x + PAD, notice.y + 7.0, notice.w - 2.0 * PAD), text, style, warn, 4);
+        widgets::para(ui, (notice.x + PAD, notice.y + 7.0, notice.w - 2.0 * PAD), text, style, warn, 4);
         rest = below;
     }
     let (left, right) = rest.split_left((rest.w - GAP) / 2.0, GAP);
@@ -309,7 +298,7 @@ fn hero(ui: &mut Ui<Action>, s: &State, view: &MeasureView, r: Rect, filament: O
     let Some(filament) = filament else {
         let style = TextStyle::new(17.0, SEMIBOLD);
         let y = r.center_y() - lh(17.0) / 2.0;
-        lines(ui, (r.x + PAD, y, r.w - 2.0 * PAD), ui.tr("Load a filament to measure it."), style, ink_2, 1);
+        widgets::para(ui, (r.x + PAD, y, r.w - 2.0 * PAD), ui.tr("Load a filament to measure it."), style, ink_2, 1);
         return;
     };
     let b = qbox::derive(&s.printer);
@@ -354,7 +343,7 @@ fn hero(ui: &mut Ui<Action>, s: &State, view: &MeasureView, r: Rect, filament: O
     // A long name takes a second line in place of the label over it.
     if ui.measure(&filament.name, &style) + pill_w > w {
         let count = widgets::wrap(ui, &filament.name, &style, w, 2).len() as f32;
-        lines(ui, (x, r.center_y() - count * lh(21.0) / 2.0, w), &filament.name, style, ink, 2);
+        widgets::para(ui, (x, r.center_y() - count * lh(21.0) / 2.0, w), &filament.name, style, ink, 2);
         return;
     }
     let y = r.center_y() - (lh(12.5) + 4.0 + lh(21.0)) / 2.0;
@@ -404,7 +393,7 @@ fn panel(ui: &mut Ui<Action>, r: Rect, kind: Kind, temp: Option<Option<i64>>, ca
         // On one line at VO UI's size where it takes two at the VO screen's.
         let style = widgets::one_line(ui, &at, TextStyle::new(14.0, 400), w);
         let count = widgets::wrap(ui, &at, &style, w, 2).len() as f32;
-        lines(ui, (foot.x, foot.center_y() - count * lh(style.size) / 2.0, w), &at, style, ink_2, 2);
+        widgets::para(ui, (foot.x, foot.center_y() - count * lh(style.size) / 2.0, w), &at, style, ink_2, 2);
     }
     body
 }
@@ -452,7 +441,7 @@ fn advance_card(ui: &mut Ui<Action>, s: &State, r: Rect, own: Option<&Advance>, 
     } else {
         ("Pressure advance in the print file is used.", ink_2)
     };
-    let y = lines(ui, (body.x, body.y, body.w), ui.tr(line), TextStyle::new(14.0, SEMIBOLD), color, 2) + 6.0;
+    let y = widgets::para(ui, (body.x, body.y, body.w), ui.tr(line), TextStyle::new(14.0, SEMIBOLD), color, 2) + 6.0;
     let chart = Rect::new(body.x, y, body.w, body.bottom() - y);
     let advance = s.printer.num("extruder", "pressure_advance");
     charts::curve(ui, chart, &own.curve, advance, measured::flow_now(s));
@@ -483,7 +472,7 @@ fn flow_card(ui: &mut Ui<Action>, r: Rect, own: Option<&MaxFlow>, can: bool) {
     };
     widgets::text_runs(ui, x, baseline(top, size * 1.1, size), &runs);
     let y = if charted { body.y + 6.0 } else { top + size * 1.1 };
-    let y = lines(ui, (body.x, y, body.w), text, hint, ink_2, 3) + 6.0;
+    let y = widgets::para(ui, (body.x, y, body.w), text, hint, ink_2, 3) + 6.0;
     if charted {
         let chart = Rect::new(body.x, y, body.w, body.bottom() - y);
         charts::force(ui, chart, &own.forces, Some(own.held), true);

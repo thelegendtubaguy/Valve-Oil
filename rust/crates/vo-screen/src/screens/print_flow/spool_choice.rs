@@ -15,7 +15,7 @@ use crate::gfx::geom::Rect;
 use crate::gfx::icons::Icon;
 use crate::gfx::text::TextStyle;
 use crate::ui::frame::Ui;
-use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD};
+use crate::ui::widgets::{self, ButtonKind, Label, BOLD};
 
 /// Valve Oil's macro holding the question while it waits.
 pub const MACRO: &str = "gcode_macro _VO_START_SPOOL_CHOICE";
@@ -45,17 +45,9 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView) {
     let x = inner.x + 50.0 + GAP;
     let w = inner.right() - x;
     let title = TextStyle::new(21.0, BOLD);
-    let mut y = inner.y;
-    for line in widgets::wrap(ui, ui.tr(TITLE), &title, w, 2) {
-        widgets::text(ui, x, y, lh(21.0), &line, title, ink);
-        y += lh(21.0);
-    }
-    y += 6.0;
+    let y = widgets::para(ui, (x, inner.y, w), ui.tr(TITLE), title, ink, 2) + 6.0;
     let body = TextStyle::new(15.0, 400);
-    for line in widgets::wrap(ui, ui.tr(BODY), &body, w, 4) {
-        widgets::text(ui, x, y, lh(15.0), &line, body, ink_2);
-        y += lh(15.0);
-    }
+    widgets::para(ui, (x, y, w), ui.tr(BODY), body, ink_2, 4);
 
     let resuming = s.printer.get("vo_pause_timeout", "resuming").as_bool() == Some(true) || view.resume_sent.is_some();
     let ready = s.printer.ready();

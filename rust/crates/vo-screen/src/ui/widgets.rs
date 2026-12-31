@@ -80,6 +80,36 @@ pub fn text<A: Clone + PartialEq>(
     w
 }
 
+/// `lines`, each in a line box `height` tall from `at` down. Returns where they end.
+pub fn lines<A: Clone + PartialEq, S: AsRef<str>>(
+    ui: &mut Ui<A>,
+    at: (f32, f32),
+    height: f32,
+    lines: &[S],
+    style: TextStyle,
+    color: Color,
+) -> f32 {
+    let (x, mut y) = at;
+    for line in lines {
+        text(ui, x, y, height, line.as_ref(), style, color);
+        y += height;
+    }
+    y
+}
+
+/// `s` wrapped to `w` in at most `max` lines, from `(x, y, w)`'s top down. Returns where they end.
+pub fn para<A: Clone + PartialEq>(
+    ui: &mut Ui<A>,
+    (x, y, w): (f32, f32, f32),
+    s: &str,
+    style: TextStyle,
+    color: Color,
+    max: usize,
+) -> f32 {
+    let wrapped = wrap(ui, s, &style, w, max);
+    lines(ui, (x, y), lh(style.size), &wrapped, style, color)
+}
+
 /// Text cut to `width` with an ellipsis (CSS `truncate`), at VO UI's size first where it's too wide at the VO
 /// screen's. Returns the width drawn.
 pub fn text_fit<A: Clone + PartialEq>(

@@ -255,11 +255,15 @@ fn presets(ui: &mut Ui<Action>, s: &State, page: &Preheat, r: Rect) {
     let top = r.y + lh(12.5) + 8.0;
     if s.presets.is_empty() {
         let style = TextStyle::new(15.0, 400);
-        let mut y = top;
-        for line in widgets::wrap(ui, ui.tr("No presets yet. Add them in VO UI's Settings."), &style, r.w, 4) {
-            widgets::text(ui, r.x, y, lh(15.0), &line, style, ink_3);
-            y += lh(15.0);
-        }
+        let y = top;
+        widgets::lines(
+            ui,
+            (r.x, y),
+            lh(15.0),
+            &widgets::wrap(ui, ui.tr("No presets yet. Add them in VO UI's Settings."), &style, r.w, 4),
+            style,
+            ink_3,
+        );
         return;
     }
     let n = s.presets.len().clamp(4, MAX_PRESETS) as f32;

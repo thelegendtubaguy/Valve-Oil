@@ -409,9 +409,7 @@ pub fn message_box(ui: &mut Ui<Action>, r: Rect, message: &str, error: bool) {
     let inner = r.inset_xy(12.0, 8.0);
     let style = TextStyle::new(15.0, 400);
     let max = ((inner.h / lh(15.0)).floor() as usize).max(1);
-    for (i, line) in widgets::wrap(ui, message, &style, inner.w, max).iter().enumerate() {
-        widgets::text(ui, inner.x, inner.y + i as f32 * lh(15.0), lh(15.0), line, style, ink);
-    }
+    widgets::para(ui, (inner.x, inner.y, inner.w), message, style, ink, max);
 }
 
 /// Why the print paused on its own and what to do, as VO UI's pause card says it.
@@ -500,10 +498,7 @@ fn pause_card(ui: &mut Ui<Action>, r: Rect, reason: &PauseReason) {
     let mut y = inner.center_y() - (title_h + lines as f32 * line_h) / 2.0;
     widgets::text_fit(ui, inner.x, y, title_h, reason.title, TextStyle::new(title, BOLD), t.warn, inner.w);
     y += title_h;
-    for line in &body {
-        widgets::text(ui, inner.x, y, line_h, line, style, t.ink);
-        y += line_h;
-    }
+    y = widgets::lines(ui, (inner.x, y), line_h, &body, style, t.ink);
     if let Some(e) = error {
         widgets::text_fit(ui, inner.x, y, line_h, e, style, t.ink_2, inner.w);
     }

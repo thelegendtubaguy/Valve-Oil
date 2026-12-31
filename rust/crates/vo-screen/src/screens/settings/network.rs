@@ -3,7 +3,7 @@
 //! status service. A scan, a join, and the Wi-Fi switch are refused during a print, with the printer's reason shown.
 //! The switch turns Wi-Fi off only while the printer is on Ethernet, and on whenever it's off.
 
-use super::{para, Act, Local};
+use super::{Act, Local};
 use crate::data::i18n::Language;
 use crate::data::state::State;
 use crate::data::system::Network;
@@ -75,7 +75,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, local: &Local) {
         let lines = widgets::wrap(ui, text, &TextStyle::new(16.0, 400), c.w - 32.0, 3).len();
         let r = Rect::new(c.x, c.y, c.w, 32.0 + lines as f32 * lh(16.0));
         widgets::card(ui, r);
-        para(ui, r.x + 16.0, r.y + 16.0, r.w - 32.0, text, TextStyle::new(16.0, 400), t.ink_2, 3);
+        widgets::para(ui, (r.x + 16.0, r.y + 16.0, r.w - 32.0), text, TextStyle::new(16.0, 400), t.ink_2, 3);
         return;
     };
     let busy = w.scan_state == "scanning" || n.starting;
@@ -150,9 +150,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, local: &Local) {
         y += 8.0;
         for (lines, color, close) in &wrapped {
             let h = lines.len() as f32 * lh(14.0);
-            for (i, l) in lines.iter().enumerate() {
-                widgets::text(ui, list.x + 16.0, y + 4.0 + i as f32 * lh(14.0), lh(14.0), l, note_style, *color);
-            }
+            widgets::lines(ui, (list.x + 16.0, y + 4.0), lh(14.0), &lines, note_style, *color);
             if *close {
                 let b = Rect::new(list.right() - 16.0 - 36.0, y + 4.0 + h / 2.0 - 16.0, 36.0, 32.0);
                 let label = Label::new(ui.tr(""), 14.0).icon(Icon::X, 16.0);

@@ -269,9 +269,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, r: &Runout) {
                 let h = (lines.len() as f32 * line).max(47.0);
                 let (area, row) = inner.split_bottom(h, 9.0);
                 let top = row.center_y() - lines.len() as f32 * line / 2.0;
-                for (i, text) in lines.iter().enumerate() {
-                    widgets::text(ui, row.x, top + i as f32 * line, line, text, style, t.ink_2);
-                }
+                widgets::lines(ui, (row.x, top), line, &lines, style, t.ink_2);
                 let button = Rect::new(row.right() - button_w, row.center_y() - 23.5, button_w, 47.0);
                 widgets::button(ui, button, ButtonKind::Plain, label, action, true);
                 area
@@ -392,9 +390,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, r: &Runout) {
     };
     if let Some(lines) = &tangle_hint {
         let style = TextStyle::new(15.0, CONTROL);
-        for (i, line) in lines.iter().enumerate() {
-            widgets::text(ui, header.x, header.y + 29.0 + i as f32 * 18.0, 18.0, line, style, t.ink_2);
-        }
+        widgets::lines(ui, (header.x, header.y + 29.0), 18.0, &lines, style, t.ink_2);
     } else if message.is_empty() {
         let color = r.color.filter(|_| r.no_slot.is_some());
         let indent = color.map_or(0.0, |_| 12.0);

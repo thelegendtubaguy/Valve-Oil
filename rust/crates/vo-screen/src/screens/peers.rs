@@ -309,10 +309,7 @@ fn card(ui: &mut Ui<Action>, peers: &Peers, pairing: &Pairing, sending: bool) {
     let paragraphs = paragraphs.into_iter().filter(|(lines, ..)| !lines.is_empty());
     let tail_h: f32 = paragraphs.clone().map(|(lines, _, line, _)| lines.len() as f32 * line + 6.0).sum::<f32>() - 6.0;
     let mut y = left.y - 4.0;
-    for line in &title {
-        widgets::text(ui, left.x, y, TITLE_LINE, line, title_style, t.ink);
-        y += TITLE_LINE;
-    }
+    y = widgets::lines(ui, (left.x, y), TITLE_LINE, &title, title_style, t.ink);
     widgets::text_fit(ui, left.x, y, lh(14.0), &details, small, t.ink_3, left.w);
 
     let room = Rect::new(left.x, left.y - 4.0 + head_h, left.w, left.h + 4.0 - head_h - tail_h);
@@ -339,10 +336,7 @@ fn card(ui: &mut Ui<Action>, peers: &Peers, pairing: &Pairing, sending: bool) {
 
     let mut y = left.bottom() - tail_h;
     for (lines, style, height, ink) in paragraphs {
-        for line in lines {
-            widgets::text(ui, left.x, y, height, line, style, ink);
-            y += height;
-        }
+        y = widgets::lines(ui, (left.x, y), height, &lines, style, ink);
         y += 6.0;
     }
 
@@ -422,10 +416,7 @@ fn offer(ui: &mut Ui<Action>, peers: &Peers) {
     let details = TextStyle::new(15.0, REGULAR);
     widgets::text_fit(ui, x, y, lh(15.0), &printer.details(), details, t.ink_3, inner.right() - x);
     y += lh(15.0) + 12.0;
-    for line in &body {
-        widgets::text(ui, inner.x, y, lh(17.0), line, style, t.ink_2);
-        y += lh(17.0);
-    }
+    widgets::lines(ui, (inner.x, y), lh(17.0), &body, style, t.ink_2);
     let row = Rect::new(inner.x, inner.bottom() - BUTTON_H, inner.w, BUTTON_H);
     let (later, pair) = (ui.tr("Not now"), ui.tr("Pair"));
     let buttons = [
@@ -630,9 +621,7 @@ fn row(ui: &mut Ui<Action>, peers: &Peers, row: &Row, r: Rect, enabled: bool) {
             let x = r.x + 16.0 + 22.0 + 12.0;
             let lines = widgets::wrap(ui, &ended.message(language), &style, b.x - 12.0 - x, 2);
             let top = r.center_y() - lines.len() as f32 * 10.0;
-            for (i, line) in lines.iter().enumerate() {
-                widgets::text(ui, x, top + i as f32 * 20.0, 20.0, line, style, t.ink);
-            }
+            widgets::lines(ui, (x, top), 20.0, &lines, style, t.ink);
         }
         Row::Paired(i) => {
             let p = &peers.printers[*i];

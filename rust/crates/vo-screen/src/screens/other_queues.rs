@@ -205,10 +205,8 @@ pub fn draw_take(ui: &mut Ui<Action>, take: &Take, sending: bool) {
     widgets::card(ui, r);
     let inner = r.inset(pad);
     ui.push(Step::Icon { icon, x: inner.x, y: inner.y + (line - 24.0) / 2.0, size: 24.0, color });
-    for (i, text) in title.iter().enumerate() {
-        widgets::text(ui, inner.x + 36.0, inner.y + i as f32 * line, line, text, title_style, t.ink);
-    }
-    let mut y = inner.y + title_h + 16.0;
+    widgets::lines(ui, (inner.x + 36.0, inner.y), line, &title, title_style, t.ink);
+    let y = inner.y + title_h + 16.0;
     if copies {
         let style = TextStyle::new(17.0, BOLD);
         let percent = format!("{}%", take.percent);
@@ -217,10 +215,7 @@ pub fn draw_take(ui: &mut Ui<Action>, take: &Take, sending: bool) {
         let bar = Rect::new(inner.x, y + lh(17.0) / 2.0 - 5.0, inner.w - percent_w - 12.0, 10.0);
         widgets::bar(ui, bar, take.percent as f32 / 100.0);
     }
-    for text in &why {
-        widgets::text(ui, inner.x, y, lh(17.0), text, body, t.ink_2);
-        y += lh(17.0);
-    }
+    widgets::lines(ui, (inner.x, y), lh(17.0), &why, body, t.ink_2);
     if button {
         let at = Rect::new(inner.x, inner.bottom() - button_h, inner.w, button_h);
         let (text, act) = if failed { ("Close", QueueAct::CloseTake) } else { ("Cancel", QueueAct::StopTake) };

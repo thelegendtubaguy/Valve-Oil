@@ -410,22 +410,16 @@ fn left_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, r: Rect) {
         let style = TextStyle::new(14.0, SEMIBOLD);
         let lines =
             widgets::wrap(ui, ui.tr("A print is running. Start this one after it finishes."), &style, inner.w, 3);
-        let mut y = start.y - 8.0 - lines.len() as f32 * lh(14.0);
-        for line in lines {
-            widgets::text(ui, inner.x, y, lh(14.0), &line, style, warn);
-            y += lh(14.0);
-        }
+        let y = start.y - 8.0 - lines.len() as f32 * lh(14.0);
+        widgets::lines(ui, (inner.x, y), lh(14.0), &lines, style, warn);
     }
     // While the bed dries Start is hidden, and the line in its place says why.
     if i.drying {
         let style = TextStyle::new(14.0, SEMIBOLD);
         let lines =
             widgets::wrap(ui, ui.tr("Filament is drying on the bed. Stop the dry to print."), &style, inner.w, 3);
-        let mut y = start.bottom() - lines.len() as f32 * lh(14.0);
-        for line in lines {
-            widgets::text(ui, inner.x, y, lh(14.0), &line, style, warn);
-            y += lh(14.0);
-        }
+        let y = start.bottom() - lines.len() as f32 * lh(14.0);
+        widgets::lines(ui, (inner.x, y), lh(14.0), &lines, style, warn);
         return;
     }
     let label = ui.tr(match (setup.later.is_some(), setup.starting) {
@@ -516,11 +510,8 @@ pub(super) fn note(ui: &mut Ui<Action>, x: f32, y: f32, w: f32, text: &str, tone
     if draw {
         ui.push(Step::Box { r: Rect::new(x, y, w, h), radius: 8.0, fill, ring: None });
         ui.push(Step::Icon { icon, x: x + 12.0, y: y + 8.0 + (lh(14.0) - 16.0) / 2.0, size: 16.0, color: icon_color });
-        let mut ly = y + 8.0;
-        for line in lines {
-            widgets::text(ui, x + 12.0 + 16.0 + 8.0, ly, lh(14.0), &line, style, ink);
-            ly += lh(14.0);
-        }
+        let ly = y + 8.0;
+        widgets::lines(ui, (x + 12.0 + 16.0 + 8.0, ly), lh(14.0), &lines, style, ink);
     }
     h
 }
@@ -538,12 +529,9 @@ pub(super) fn nozzle_note(ui: &mut Ui<Action>, s: &State, meta: &FileMeta, r: Re
     let lines = widgets::wrap(ui, &text, &style, r.w - 36.0 - 10.0 - button_w - 8.0, 4);
     let card = Rect::new(r.x, r.y, r.w, (lines.len() as f32 * lh(14.0) + 16.0).max(60.0));
     widgets::rounded(ui, card, 8.0, fill);
-    let (mid, mut y) = (card.center_y(), card.center_y() - lines.len() as f32 * lh(14.0) / 2.0);
+    let (mid, y) = (card.center_y(), card.center_y() - lines.len() as f32 * lh(14.0) / 2.0);
     ui.push(Step::Icon { icon: Icon::TriangleAlert, x: card.x + 12.0, y: mid - 8.0, size: 16.0, color: warn });
-    for line in &lines {
-        widgets::text(ui, card.x + 36.0, y, lh(14.0), line, style, ink);
-        y += lh(14.0);
-    }
+    widgets::lines(ui, (card.x + 36.0, y), lh(14.0), &lines, style, ink);
     let button = Rect::new(card.right() - 8.0 - button_w, mid - 22.0, button_w, 44.0);
     widgets::button(ui, button, ButtonKind::Plain, label, Action::Hotend(hotend::Act::Open(nozzle)), hotends::free(s));
     card.h + GAP
@@ -713,11 +701,8 @@ pub(super) fn box_card(ui: &mut Ui<Action>, s: &State, card: &SourceCard, r: Rec
                         let r = cell(1);
                         let style = TextStyle::new(14.0, 400);
                         let lines = widgets::wrap(ui, &msg, &style, r.w, 2);
-                        let mut ly = r.center_y() - lines.len() as f32 * lh(14.0) / 2.0;
-                        for line in lines {
-                            widgets::text(ui, r.x, ly, lh(14.0), &line, style, ink_3);
-                            ly += lh(14.0);
-                        }
+                        let ly = r.center_y() - lines.len() as f32 * lh(14.0) / 2.0;
+                        widgets::lines(ui, (r.x, ly), lh(14.0), &lines, style, ink_3);
                     }
                 }),
             )

@@ -358,10 +358,7 @@ fn hours_row(ui: &mut Ui<Action>, s: &State, at: Rect, hours: [u32; 2], ready: b
     let mut y = inner.center_y() - (lh(17.0) + error.len() as f32 * lh(14.0)) / 2.0;
     widgets::text(ui, inner.x, y, lh(17.0), hours_title(ui), TextStyle::new(17.0, SEMIBOLD), ink);
     y += lh(17.0);
-    for l in &error {
-        widgets::text(ui, inner.x, y, lh(14.0), l, TextStyle::new(14.0, 400), bad);
-        y += lh(14.0);
-    }
+    widgets::lines(ui, (inner.x, y), lh(14.0), &error, TextStyle::new(14.0, 400), bad);
     let cy = inner.center_y();
     let pick = |end| Action::Settings(Act::Choose(Some(Choose::QuietHour(end))));
     let end = open_button(ui, inner.right(), cy, &hour_label(s, hours[1]), pick(1), ready);

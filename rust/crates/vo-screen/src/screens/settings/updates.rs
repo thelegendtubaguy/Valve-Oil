@@ -6,7 +6,7 @@
 //! the printer, a card above Uninstall offers its installer (mockups `usb-*`, OpenSpec change
 //! `vo-screen-usb-install`), which VO UI doesn't, since the installer asks its questions on the touchscreen.
 
-use super::{open_button, para, row, Act, Choose};
+use super::{open_button, row, Act, Choose};
 use crate::data::format;
 use crate::data::i18n::Language;
 use crate::data::state::State;
@@ -167,7 +167,7 @@ fn body(ui: &mut Ui<Action>, s: &State, scroll: f32) -> Option<(Rect, f32)> {
         if let Some((n, text)) = blocked {
             let ink_3 = ui.theme.ink_3;
             let top = button.y - 8.0 - n as f32 * lh(14.0);
-            para(ui, c.x, top, c.w, &text, blocked_style, ink_3, n);
+            widgets::para(ui, (c.x, top, c.w), &text, blocked_style, ink_3, n);
         }
         let label = Label::new(ui.tr("Uninstall Valve Oil"), 16.0);
         let enabled = !u.uninstall_disabled();
@@ -285,7 +285,7 @@ fn valve_oil_card(ui: &mut Ui<Action>, s: &State, u: &Updates, usb_room: f32) ->
         let lines = widgets::wrap(ui, text, &TextStyle::new(16.0, 400), c.w - 32.0, 3);
         let r = Rect::new(c.x, c.y, c.w, 32.0 + lines.len() as f32 * lh(16.0));
         widgets::card(ui, r);
-        para(ui, r.x + 16.0, r.y + 16.0, r.w - 32.0, text, TextStyle::new(16.0, 400), ink_2, 3);
+        widgets::para(ui, (r.x + 16.0, r.y + 16.0, r.w - 32.0), text, TextStyle::new(16.0, 400), ink_2, 3);
         return r;
     };
     let view = st.update_now_view();
@@ -448,10 +448,7 @@ fn valve_oil_card(ui: &mut Ui<Action>, s: &State, u: &Updates, usb_room: f32) ->
             let action = Action::Settings(Act::DismissResult(id.clone()));
             widgets::button(ui, b, ButtonKind::Plain, Label::new(ui.tr(""), 14.0).icon(Icon::X, 16.0), action, true);
         }
-        for l in lines {
-            widgets::text(ui, inner.x, y, lh(14.0), l, note_style, *color);
-            y += lh(14.0);
-        }
+        y = widgets::lines(ui, (inner.x, y), lh(14.0), &lines, note_style, *color);
     }
     // Buttons at the right, centred: Update now over Check now when something can be installed.
     let bx = inner.right() - buttons_w;
@@ -555,10 +552,7 @@ fn usb_card(ui: &mut Ui<Action>, r: Rect, st: &Status, d: &vo_status::UsbDrive, 
     }
     y += lh(20.0);
     let reason_color = if matches!(d.state.as_str(), "older" | "mixed") { warn } else { ink_3 };
-    for l in &reason_lines {
-        widgets::text(ui, x, y, lh(14.0), l, TextStyle::new(14.0, 400), reason_color);
-        y += lh(14.0);
-    }
+    widgets::lines(ui, (x, y), lh(14.0), &reason_lines, TextStyle::new(14.0, 400), reason_color);
     if usb_offered(d) {
         let w = 32.0 + ui.measure(ui.tr(USB_BUTTON), &TextStyle::new(16.0, widgets::CONTROL));
         let b = Rect::new(inner.right() - w, r.center_y() - 26.0, w, 52.0);
@@ -610,11 +604,8 @@ fn usb_job_sheet(ui: &mut Ui<Action>, s: &State, job: &vo_status::Job) {
             ink,
             inner.w - 30.0,
         );
-        let mut y = inner.y + lh(21.0) + 12.0;
-        for l in &lines {
-            widgets::text(ui, inner.x, y, lh(16.0), l, body_style, ink_2);
-            y += lh(16.0);
-        }
+        let y = inner.y + lh(21.0) + 12.0;
+        widgets::lines(ui, (inner.x, y), lh(16.0), &lines, body_style, ink_2);
         let b = Rect::new(inner.x, r.bottom() - 20.0 - 56.0, inner.w, 56.0);
         widgets::button(
             ui,
@@ -857,10 +848,11 @@ fn uninstall_card(ui: &mut Ui<Action>, s: &State, job: &vo_status::Job) {
     match job.state.as_str() {
         "failed" => {
             if !job.message.is_empty() {
-                y += para(ui, inner.x, y, inner.w, s.language().text(&job.message), body_style, ink_2, 4) + 8.0;
+                y = widgets::para(ui, (inner.x, y, inner.w), s.language().text(&job.message), body_style, ink_2, 4)
+                    + 8.0;
             }
             let text = ui.tr("Its log, under Installer logs in Valve Oil UI's System → Logs, says what went wrong and what state the printer was left in.");
-            para(ui, inner.x, y, inner.w, text, body_style, ink_2, 3);
+            widgets::para(ui, (inner.x, y, inner.w), text, body_style, ink_2, 3);
             let b = Rect::new(inner.x, inner.bottom() - 56.0, 200.0, 56.0);
             widgets::button(
                 ui,
@@ -873,10 +865,10 @@ fn uninstall_card(ui: &mut Ui<Action>, s: &State, job: &vo_status::Job) {
         }
         _ => {
             let text = ui.tr("Don't turn the printer off. Klipper and Moonraker restart during the uninstall, and QIDI's touchscreen app takes this screen back when it's done.");
-            y += para(ui, inner.x, y, inner.w, text, TextStyle::new(16.0, 600), warn, 3) + 8.0;
+            y = widgets::para(ui, (inner.x, y, inner.w), text, TextStyle::new(16.0, 600), warn, 3) + 8.0;
             if !job.message.is_empty() {
                 let message = s.language().text(&job.message);
-                para(ui, inner.x, y, inner.w, message, TextStyle::new(14.0, 400), ink_2, 3);
+                widgets::para(ui, (inner.x, y, inner.w), message, TextStyle::new(14.0, 400), ink_2, 3);
             }
         }
     }

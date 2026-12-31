@@ -71,9 +71,7 @@ fn quiet_notice(ui: &mut Ui<Action>, area: Rect, text: &str) -> f32 {
         size: 16.0,
         color: accent_ink,
     });
-    for (i, l) in lines.iter().enumerate() {
-        widgets::text(ui, x + 16.0 + 10.0, area.y + 10.0 + i as f32 * lh(16.0), lh(16.0), l, style, ink);
-    }
+    widgets::lines(ui, (x + 16.0 + 10.0, area.y + 10.0), lh(16.0), &lines, style, ink);
     h
 }
 
@@ -284,9 +282,7 @@ fn step_row(
     let sub_style = TextStyle::new(14.0, 400);
     let sub_lines = sub.map_or(Vec::new(), |sub| widgets::wrap(ui, s.language().text(sub), &sub_style, width, 2));
     let top = mid - (names_h + sub_h * sub_lines.len() as f32) / 2.0;
-    for (line, text) in name_lines.iter().enumerate() {
-        widgets::text(ui, x, top + line as f32 * name_h, name_h, text, name_style, ink);
-    }
+    widgets::lines(ui, (x, top), name_h, &name_lines, name_style, ink);
     for (line, text) in sub_lines.iter().enumerate() {
         widgets::text_fit(ui, x, top + names_h + line as f32 * sub_h, sub_h, text, sub_style, ink_3, width);
     }

@@ -519,10 +519,7 @@ pub fn row(ui: &mut Ui<Action>, r: Rect, name: &'static str, sub: Option<&str>, 
     let mut y = body.center_y() - h / 2.0;
     widgets::text(ui, inner.x, y, lh(17.0), ui.tr(name), TextStyle::new(17.0, SEMIBOLD), ink);
     y += lh(17.0);
-    for l in &subs {
-        widgets::text(ui, inner.x, y, lh(14.0), l, TextStyle::new(14.0, 400), ink_3);
-        y += lh(14.0);
-    }
+    widgets::lines(ui, (inner.x, y), lh(14.0), &subs, TextStyle::new(14.0, 400), ink_3);
     inner
 }
 
@@ -589,25 +586,6 @@ pub fn row_height(ui: &Ui<Action>, r_w: f32, sub: Option<&str>, min: f32) -> f32
     let lines =
         sub.map(|s| widgets::wrap(ui, s, &TextStyle::new(14.0, 400), (r_w - 32.0) * 0.62, 2).len()).unwrap_or(0);
     min.max(12.0 + lh(17.0) + lines as f32 * lh(14.0))
-}
-
-/// Text wrapped to `w` at `x`, from `y`, at most `max` lines. Returns the height drawn.
-pub fn para(
-    ui: &mut Ui<Action>,
-    x: f32,
-    y: f32,
-    w: f32,
-    s: &str,
-    style: TextStyle,
-    color: crate::gfx::color::Color,
-    max: usize,
-) -> f32 {
-    let line = lh(style.size);
-    let lines = widgets::wrap(ui, s, &style, w, max);
-    for (i, l) in lines.iter().enumerate() {
-        widgets::text(ui, x, y + i as f32 * line, line, l, style, color);
-    }
-    lines.len() as f32 * line
 }
 
 /// A question as VO UI's dialogs ask it: a title, what it does (in a warning tint when it's a strong one), for
@@ -700,13 +678,9 @@ fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
         let tint = Rect::new(inner.x, y, inner.w, body_h);
         ui.push(Step::Box { r: tint, radius: 8.0, fill: warn_tint, ring: None });
         ui.push(Step::Icon { icon: Icon::TriangleAlert, x: inner.x + 12.0, y: y + 12.0, size: 16.0, color: warn });
-        for (i, l) in body_lines.iter().enumerate() {
-            widgets::text(ui, inner.x + 38.0, y + 10.0 + i as f32 * lh(size), lh(size), l, body_style, ink);
-        }
+        widgets::lines(ui, (inner.x + 38.0, y + 10.0), lh(size), &body_lines, body_style, ink);
     } else {
-        for (i, l) in body_lines.iter().enumerate() {
-            widgets::text(ui, inner.x, y + i as f32 * lh(size), lh(size), l, body_style, ink);
-        }
+        widgets::lines(ui, (inner.x, y), lh(size), &body_lines, body_style, ink);
     }
     y += body_h;
     if undo {

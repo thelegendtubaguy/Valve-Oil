@@ -617,11 +617,8 @@ fn card_text(ui: &mut Ui<Action>, side: Rect, heading: &'static str, body: &'sta
         ink,
         r.w - 28.0,
     );
-    let mut y = r.y + 14.0 + lh(19.0) + 4.0;
-    for l in lines {
-        widgets::text(ui, r.x + 14.0, y, 14.0 * 1.375, &l, style, ink_2);
-        y += 14.0 * 1.375;
-    }
+    let y = r.y + 14.0 + lh(19.0) + 4.0;
+    widgets::lines(ui, (r.x + 14.0, y), 14.0 * 1.375, &lines, style, ink_2);
     r
 }
 
@@ -630,11 +627,8 @@ fn reason(ui: &mut Ui<Action>, side: Rect, why: &'static str) {
     let style = TextStyle::new(13.5, CONTROL);
     let lines = widgets::wrap(ui, ui.tr(why), &style, side.w, 3);
     let warn = ui.theme.warn;
-    let mut y = side.bottom() - lines.len() as f32 * 16.0;
-    for l in lines {
-        widgets::text(ui, side.x, y, 16.0, &l, style, warn);
-        y += 16.0;
-    }
+    let y = side.bottom() - lines.len() as f32 * 16.0;
+    widgets::lines(ui, (side.x, y), 16.0, &lines, style, warn);
 }
 
 /// What the last Z tilt adjust measured, pass by pass as it runs, in a card under the side's first. A run of more
@@ -752,10 +746,7 @@ fn results_side(ui: &mut Ui<Action>, s: &State, side: Rect, turns: &[Turn]) {
     y += lh(21.0) + 8.0;
     widgets::pill(ui, r.x + 14.0, y, &deviation, if level { Tone::Good } else { Tone::Warn });
     y += pill_h + 8.0;
-    for l in lines {
-        widgets::text(ui, r.x + 14.0, y, 14.0 * 1.375, &l, style, ink_2);
-        y += 14.0 * 1.375;
-    }
+    widgets::lines(ui, (r.x + 14.0, y), 14.0 * 1.375, &lines, style, ink_2);
     tilt_result(ui, s, r);
     if let Some(why) = blocked(s) {
         reason(ui, side, why);
@@ -789,10 +780,7 @@ fn running_side(ui: &mut Ui<Action>, s: &State, side: Rect, stage: Stage, first:
     let r = Rect::new(side.x, side.y, side.w, h);
     widgets::card(ui, r);
     let mut y = r.y + 14.0;
-    for l in &heading {
-        widgets::text(ui, r.x + 14.0, y, line, l, style, ink);
-        y += line;
-    }
+    y = widgets::lines(ui, (r.x + 14.0, y), line, &heading, style, ink);
     y += 6.0;
     for (st, name) in stages {
         let done = order(st) < order(stage);
@@ -868,15 +856,9 @@ fn failed_side(ui: &mut Ui<Action>, s: &State, side: Rect, phase: &Phase) {
     widgets::card(ui, r);
     let mut y = r.y + 14.0;
     ui.push(Step::Icon { icon: Icon::CircleAlert, x: r.x + 14.0, y: y + (line - 20.0) / 2.0, size: 20.0, color: bad });
-    for l in &heading {
-        widgets::text(ui, r.x + 14.0 + 28.0, y, line, l, heading_style, bad);
-        y += line;
-    }
+    y = widgets::lines(ui, (r.x + 14.0 + 28.0, y), line, &heading, heading_style, bad);
     y += 6.0;
-    for l in lines {
-        widgets::text(ui, r.x + 14.0, y, 15.0 * 1.375, &l, style, ink_2);
-        y += 15.0 * 1.375;
-    }
+    widgets::lines(ui, (r.x + 14.0, y), 15.0 * 1.375, &lines, style, ink_2);
     tilt_result(ui, s, r);
     if let Some(why) = blocked(s) {
         reason(ui, side, why);
@@ -920,17 +902,14 @@ fn by_hand_side(ui: &mut Ui<Action>, s: &State, side: Rect, list: &[Screw], curr
     let row = Rect::new(side.x, abort.y - 10.0 - 52.0, side.w, 52.0);
     // In the room above the buttons, at VO UI's size and closer where it needs more lines than that at the VO
     // screen's.
-    let mut y = r.bottom() + 10.0;
+    let y = r.bottom() + 10.0;
     let room = row.y - 8.0 - y;
     let (mut lines, mut style, mut line) =
         widgets::wrap_in(ui, ui.tr(hint), TextStyle::new(14.0, 400), side.w, room, 1.375);
     if style.size < 14.0 && widgets::wrap(ui, ui.tr(hint), &style, side.w, 99).len() > lines.len() {
         (lines, style, line) = widgets::wrap_in(ui, ui.tr(hint), style, side.w, room, 1.25);
     }
-    for l in lines {
-        widgets::text(ui, side.x, y, line, &l, style, ink_2);
-        y += line;
-    }
+    widgets::lines(ui, (side.x, y), line, &lines, style, ink_2);
     if !s.connected || s.printer.klippy != Klippy::Ready {
         return;
     }

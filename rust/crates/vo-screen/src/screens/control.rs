@@ -1396,9 +1396,7 @@ fn ask(ui: &mut Ui<Action>, screen: Rect, title: &str, body: &str, yes: Label, o
     let t = ui.theme;
     let (ink, ink_2) = (t.ink, t.ink_2);
     widgets::text(ui, inner.x, inner.y, lh(21.0), title, TextStyle::new(21.0, BOLD), ink);
-    for (i, l) in lines.iter().enumerate() {
-        widgets::text(ui, inner.x, inner.y + lh(21.0) + 8.0 + i as f32 * lh(16.0), lh(16.0), l, body_style, ink_2);
-    }
+    widgets::lines(ui, (inner.x, inner.y + lh(21.0) + 8.0), lh(16.0), &lines, body_style, ink_2);
     let row = Rect::new(inner.x, inner.bottom() - 56.0, inner.w, 56.0);
     let half = (row.w - 12.0) / 2.0;
     widgets::button(
@@ -1464,9 +1462,7 @@ fn draw_fans(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
         let name_style = TextStyle::new(19.0, SEMIBOLD);
         let name_lines = widgets::wrap(ui, ui.locale().text(fan.name), &name_style, 260.0, 2);
         let name_y = mid - name_lines.len() as f32 * lh(19.0) / 2.0;
-        for (line, text) in name_lines.iter().enumerate() {
-            widgets::text(ui, name_x, name_y + line as f32 * lh(19.0), lh(19.0), text, name_style, ink);
-        }
+        widgets::lines(ui, (name_x, name_y), lh(19.0), &name_lines, name_style, ink);
         let target = Rect::new(track.x - THUMB / 2.0, row.y, track.w + THUMB, row.h);
         slider::slider(ui, track, (v / 100.0) as f32, target, ui_act(Act::Fan(i)), p.ready());
         let shown = if on { format!("{v:.0}%") } else { ui.tr("Off").to_string() };
@@ -1705,17 +1701,14 @@ fn draw_lights_cards(ui: &mut Ui<Action>, s: &State, view: &ControlView) -> f32 
             let note = ui.tr("QIDI's own status light. It breathes while idle and fills with the print's progress. Another effect replaces it until you pick Printer status again.");
             let style = TextStyle::new(15.0, 500);
             let line_h = lh(15.0);
-            for (i, line) in widgets::wrap(ui, note, &style, note_row.w - 32.0, 3).into_iter().enumerate() {
-                widgets::text(
-                    ui,
-                    note_row.x + 16.0,
-                    note_row.y + 16.0 + i as f32 * line_h,
-                    line_h,
-                    &line,
-                    style,
-                    ink_2,
-                );
-            }
+            widgets::lines(
+                ui,
+                (note_row.x + 16.0, note_row.y + 16.0),
+                line_h,
+                &widgets::wrap(ui, note, &style, note_row.w - 32.0, 3),
+                style,
+                ink_2,
+            );
             return bottom;
         }
 

@@ -760,13 +760,10 @@ fn pause_error(ui: &mut Ui<Action>, r: Rect, error: &str) {
     ui.push(Step::Icon { icon: Icon::CircleAlert, x: r.x, y: r.y + (lh(20.0) - 18.0) / 2.0, size: 18.0, color: t.bad });
     let title = ui.tr("The QIDI Box stopped");
     widgets::text_fit(ui, r.x + 26.0, r.y, lh(20.0), title, TextStyle::new(20.0, BOLD), t.ink, r.w - 26.0);
-    let mut y = r.y + lh(20.0);
+    let y = r.y + lh(20.0);
     let style = TextStyle::new(14.0, REGULAR);
     let lines = ((r.bottom() - y) / WARNING_LINE).floor().max(1.0) as usize;
-    for line in widgets::wrap(ui, error, &style, r.w, lines) {
-        widgets::text(ui, r.x, y, WARNING_LINE, &line, style, t.ink_2);
-        y += WARNING_LINE;
-    }
+    widgets::lines(ui, (r.x, y), WARNING_LINE, &widgets::wrap(ui, error, &style, r.w, lines), style, t.ink_2);
 }
 
 /// With no Box: the external spool's card (VO UI's `ExternalSpoolDeck`) on a printer with QIDI's controller.
@@ -946,16 +943,10 @@ fn left_out_card(ui: &mut Ui<Action>, r: Rect, s: &State, l: &LeftOut) {
     let mut y = r.y + 20.0;
     let icon_y = y + (lh(19.0) - 20.0) / 2.0;
     ui.push(Step::Icon { icon: Icon::TriangleAlert, x: r.x + 20.0, y: icon_y, size: 20.0, color: warn });
-    for line in &title {
-        widgets::text(ui, tx, y, lh(19.0), line, title_style, ink);
-        y += lh(19.0);
-    }
+    y = widgets::lines(ui, (tx, y), lh(19.0), &title, title_style, ink);
     for (lines, color) in [(why, ink_2), (next, ink)] {
         y += 10.0;
-        for line in &lines {
-            widgets::text(ui, tx, y, lh(16.0), line, body, color);
-            y += lh(16.0);
-        }
+        y = widgets::lines(ui, (tx, y), lh(16.0), &lines, body, color);
     }
 }
 

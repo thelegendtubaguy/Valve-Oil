@@ -248,26 +248,20 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, page: &Page, sent: bool) {
     let small = TextStyle::new(15.0, 400);
     let hands = widgets::wrap(ui, &say!(language, "lubricate.hands"), &small, rest.w, 2);
     let (mut rest, hands_r) = rest.split_bottom(hands.len() as f32 * 20.0, GAP);
-    for (i, text) in hands.iter().enumerate() {
-        widgets::text(ui, hands_r.x, hands_r.y + i as f32 * 20.0, 20.0, text, small, ink_2);
-    }
+    widgets::lines(ui, (hands_r.x, hands_r.y), 20.0, &hands, small, ink_2);
     if let Some(hot) = lubricate::hot_text(&s.printer, language) {
         let found = widgets::wrap(ui, &hot, &small, rest.w - 12.0 - 18.0 - 8.0 - 12.0, 4);
         let (above, r) = rest.split_bottom(found.len() as f32 * 20.0 + 16.0, GAP);
         widgets::rounded(ui, r, 10.0, warn_tint);
         ui.push(Step::Icon { icon: Icon::TriangleAlert, x: r.x + 12.0, y: r.y + 9.0, size: 18.0, color: warn });
-        for (i, text) in found.iter().enumerate() {
-            widgets::text(ui, r.x + 38.0, r.y + 8.0 + i as f32 * 20.0, 20.0, text, small, ink);
-        }
+        widgets::lines(ui, (r.x + 38.0, r.y + 8.0), 20.0, &found, small, ink);
         rest = above;
     }
     // Getting ready says what the printer will do, and after that what to do by hand.
     let how = if step == Move::Ready && !record.undo { "before" } else { "how" };
     let style = TextStyle::new(17.0, 400);
     let (found, style, height) = widgets::wrap_in(ui, &job.text(language, how), style, rest.w, rest.h, 1.4);
-    for (i, text) in found.iter().enumerate() {
-        widgets::text(ui, rest.x, rest.y + i as f32 * height, height, text, style, ink);
-    }
+    widgets::lines(ui, (rest.x, rest.y), height, &found, style, ink);
 
     if page.choosing {
         let mut days = job.reminders().to_vec();

@@ -554,9 +554,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &CalibrationView, motion: &Mot
         detail
     };
     let style = TextStyle::new(14.0, CONTROL);
-    for (index, line) in widgets::wrap(ui, &detail, &style, area.w, 4).iter().enumerate() {
-        widgets::text(ui, area.x, y + index as f32 * 18.0, 18.0, line, style, ui.theme.ink_2);
-    }
+    widgets::lines(ui, (area.x, y), 18.0, &widgets::wrap(ui, &detail, &style, area.w, 4), style, ui.theme.ink_2);
 
     let (act, button, enabled) = if view.phase == Phase::Interrupted(Step::Bed) {
         (Act::ConfirmBed, "I checked the saved mesh", s.connected && s.printer.ready())

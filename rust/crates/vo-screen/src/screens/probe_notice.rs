@@ -179,25 +179,19 @@ pub fn draw(ui: &mut Ui<Action>, notice: &Notice, ack: &Ack) {
         size: ICON,
         color: t.warn,
     });
-    for line in &title_lines {
-        widgets::text(ui, inner.x + title_x, y, lh(TITLE_SIZE), line, title, t.warn);
-        y += lh(TITLE_SIZE);
-    }
+    widgets::lines(ui, (inner.x + title_x, y), lh(TITLE_SIZE), &title_lines, title, t.warn);
     y = inner.y + title_h + 18.0;
     for (i, (lines, style)) in blocks.iter().enumerate() {
         if i > 0 {
             y += GAP;
         }
         let color = if i + 1 == blocks.len() { t.ink } else { t.ink_2 };
-        for line in lines {
-            widgets::text(ui, inner.x, y, lh(BODY_SIZE), line, *style, color);
-            y += lh(BODY_SIZE);
-        }
+        y = widgets::lines(ui, (inner.x, y), lh(BODY_SIZE), &lines, *style, color);
     }
 
     let button = Rect::new(inner.x, inner.bottom() - BUTTON_H, inner.w, BUTTON_H);
     if !error.is_empty() {
-        let mut ey = button.y - GAP - error.len() as f32 * lh(ERROR_SIZE);
+        let ey = button.y - GAP - error.len() as f32 * lh(ERROR_SIZE);
         let size = 17.0;
         ui.push(Step::Icon {
             icon: Icon::CircleAlert,
@@ -207,10 +201,7 @@ pub fn draw(ui: &mut Ui<Action>, notice: &Notice, ack: &Ack) {
             color: t.bad,
         });
         let style = TextStyle::new(ERROR_SIZE, SEMIBOLD);
-        for line in &error {
-            widgets::text(ui, inner.x + 26.0, ey, lh(ERROR_SIZE), line, style, t.bad);
-            ey += lh(ERROR_SIZE);
-        }
+        widgets::lines(ui, (inner.x + 26.0, ey), lh(ERROR_SIZE), &error, style, t.bad);
     }
     let action = Action::ProbeNotice(Act::Acknowledge);
     if ack.busy() {

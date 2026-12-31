@@ -132,15 +132,9 @@ pub fn draw(ui: &mut Ui<Action>, q: &BlankTag) {
         size: ICON,
         color: t.accent,
     });
-    for line in &title_lines {
-        widgets::text(ui, inner.x + title_x, y, lh(TITLE_SIZE), line, title_style, t.ink);
-        y += lh(TITLE_SIZE);
-    }
+    widgets::lines(ui, (inner.x + title_x, y), lh(TITLE_SIZE), &title_lines, title_style, t.ink);
     y = inner.y + title_h + 12.0;
-    for line in &body {
-        widgets::text(ui, inner.x, y, lh(BODY_SIZE), line, body_style, t.ink_2);
-        y += lh(BODY_SIZE);
-    }
+    widgets::lines(ui, (inner.x, y), lh(BODY_SIZE), &body, body_style, t.ink_2);
 
     let row = Rect::new(inner.x, inner.bottom() - BUTTON_H, inner.w, BUTTON_H);
     let (ignore, later, choose) = (ui.tr(IGNORE), ui.tr(LATER), ui.tr(CHOOSE));
