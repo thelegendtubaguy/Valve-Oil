@@ -222,6 +222,7 @@ class LoadCellProbeSyncFailureTest(unittest.TestCase):
         health.reactor.monotonic = lambda: 20.
         health.samples = collections.deque([(10., 1., 0.002), (15., 2.5, 0.040)])
         health.sync_summary = None
+        health.block_watcher = types.SimpleNamespace(history=())  # reports nothing here
         health.command_stalls = []
         health.lost_boards = klipper_health.LostBoards(None)
         self.health = health
@@ -914,6 +915,7 @@ class LostBoardTest(unittest.TestCase):
         health.reactor.monotonic = lambda: 1000.
         health.samples = collections.deque(maxlen=klipper_health.HISTORY)
         health.sync_summary = None
+        health.block_watcher = types.SimpleNamespace(history=())  # reports nothing here
         health.gcode = types.SimpleNamespace(respond_info=self.messages.append)
         health._ready()
         health._next_report = float("inf")
@@ -1190,10 +1192,6 @@ class LoopBlockWatcherTest(unittest.TestCase):
         watcher.check(11.81)
         self.assertEqual(len(self.logged), 1)
         self.assertIn("blocked for 0.70 s", self.logged[0])
-
-    def test_a_klipper_that_does_not_note_its_loop_passes_is_not_watched(self) -> None:
-        self.assertFalse(klipper_health.LoopBlockWatcher.supported(Reactor()))
-        self.assertTrue(klipper_health.LoopBlockWatcher.supported(LoopReactor(1.)))
 
 
 class Move:

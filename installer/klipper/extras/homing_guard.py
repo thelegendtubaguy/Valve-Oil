@@ -151,8 +151,7 @@ def parse_reply(data):
 
 
 def _axis_name(endstop_name):
-    """The axis of an X/Y endstop name: QIDI's Klipper names the endstop "x",
-    Valve Oil's Klipper (v0.14) names it after the stepper, "stepper_x"."""
+    """The axis of an X/Y endstop, which Klipper names after its stepper."""
     name = str(endstop_name)
     return name[8:] if name.startswith("stepper_") else name
 
@@ -986,11 +985,11 @@ class HomedAxes:
 
     The Max 4's `_VO_PREP_XY_HOME` sets X and Y to 150 with
     SET_KINEMATIC_POSITION before homing them, and SET_KINEMATIC_POSITION
-    counts X, Y, and Z as homed, on QIDI's Klipper and Valve Oil's. An X/Y
+    counts X, Y, and Z as homed. An X/Y
     home then left Z counted as homed where Klipper last had it, even with
     the motors turned off since, and an X-only home did the same to Y. The
     Max 4's homing ends with this command for the axes it didn't home and
-    that weren't homed before. QIDI's Klipper has no command for it."""
+    that weren't homed before."""
 
     def __init__(self, printer):
         self.printer = printer
@@ -1005,21 +1004,7 @@ class HomedAxes:
         if not axes:
             return
         kin = self.printer.lookup_object("toolhead").get_kinematics()
-        if callable(getattr(kin, "clear_homing_state", None)):
-            # Valve Oil's Klipper (v0.14).
-            kin.clear_homing_state(axes)
-        elif isinstance(getattr(kin, "limits", None), list):
-            # QIDI's Klipper: an axis whose range is empty isn't homed, as
-            # its own note_z_not_homed() does for Z.
-            for index, axis in enumerate("xyz"):
-                if axis in axes:
-                    kin.limits[index] = (1.0, -1.0)
-        else:
-            # Homing runs this before it restores its acceleration, so it
-            # never raises for the Klipper it runs on.
-            logging.warning("vo_homing_guard: this Klipper can't count %s "
-                            "as not homed", axes.upper())
-            return
+        kin.clear_homing_state(axes)
         logging.info("vo_homing_guard: %s counted as not homed",
                      axes.upper())
 

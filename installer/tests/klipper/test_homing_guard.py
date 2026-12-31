@@ -1462,8 +1462,7 @@ class HomesLogTest(unittest.TestCase):
 
 
 class UnhomeTest(unittest.TestCase):
-    """_VO_UNHOME on QIDI's Klipper, whose kinematics keep an empty range for
-    an axis that isn't homed, and on Valve Oil's, which clears it itself."""
+    """_VO_UNHOME counts the axes it names, and no others, as not homed."""
 
     def unhome(self, kin, axes):
         commands = {}
@@ -1475,25 +1474,14 @@ class UnhomeTest(unittest.TestCase):
         homing_guard.HomedAxes(printer)
         commands["_VO_UNHOME"](ShiftGcmd(AXES=axes))
 
-    def test_qidis_klipper_empties_the_axes_ranges(self):
-        kin = types.SimpleNamespace(limits=[(0., 392.), (0., 410.), (0., 342.)])
-        self.unhome(kin, "YZ")
-        self.assertEqual(kin.limits, [(0., 392.), (1.0, -1.0), (1.0, -1.0)])
-
-    def test_valve_oils_klipper_clears_them_itself(self):
+    def test_the_axes_are_cleared(self):
         cleared = []
-        kin = types.SimpleNamespace(clear_homing_state=cleared.append, limits=[(0., 1.)] * 3)
-        self.unhome(kin, "Z")
-        self.assertEqual(cleared, ["z"])
+        self.unhome(types.SimpleNamespace(clear_homing_state=cleared.append), "YZ")
+        self.assertEqual(cleared, ["yz"])
 
     def test_other_axes_are_refused(self):
         with self.assertRaises(CommandError):
-            self.unhome(types.SimpleNamespace(limits=[(0., 1.)] * 3), "E")
-
-    def test_a_klipper_that_cant_only_logs(self):
-        """Homing restores its acceleration after this, so it never raises for the kinematics."""
-        with self.assertLogs(level="WARNING"):
-            self.unhome(types.SimpleNamespace(), "Z")
+            self.unhome(types.SimpleNamespace(), "E")
 
 
 # ------------------------------------------------------- Z second home

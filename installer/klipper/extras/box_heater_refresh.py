@@ -1,15 +1,14 @@
 # QIDI Box heater refresh for Valve Oil.
 #
 # A heater's MCU turns it off and shuts down when it gets no new output within
-# the heater's limit: 5 s in QIDI's Klipper, 3 s in Valve Oil's (upstream's
-# MAX_HEAT_TIME), with an unchanged output resent every three quarters of it.
+# the heater's limit: 3 s (upstream's MAX_HEAT_TIME; 5 s in QIDI's), with an unchanged output resent every three quarters of it.
 # A QIDI Box heater reads its AHT20 sensor from Klipper's main loop, so while
 # that loop is busy (at print start and end it stalls for over two seconds) the
 # heater gets no updates at all. A Box heater holding a steady output, such as
 # full power while heating, can then run out its limit and shut the Box down.
 #
-# This module gives each Box heater QIDI's 5 s limit on either Klipper and makes
-# it resend an unchanged output every second, so it survives stalls of about
+# This module gives each Box heater QIDI's 5 s limit and makes it
+# resend an unchanged output every second, so it survives stalls of about
 # three seconds. Other heaters, and every other heater limit and safety check,
 # are unchanged.
 #
@@ -80,10 +79,9 @@ MIN_CYCLE_TIME = 0.01
 STOCK_CYCLE_TIME = 0.1
 # How often an off Box heater reads its sensor.
 IDLE_READ_TIME = 10.
-# How old a heater's last reading is when Klipper reads the heater as 0 C:
-# Valve Oil's Klipper, and QIDI's with vo_klipper_fixes. QIDI's own is 5 s.
+# How old a heater's last reading is when Klipper reads the heater as 0 C.
 STALE_TIME = 7.
-# What an off Box heater's reads go by, on QIDI's Klipper and Valve Oil's.
+# What an off Box heater's reads go by.
 IDLE_READ_ATTRS = ("target_temp", "last_pwm_value", "last_temp_time",
                    "smoothed_temp", "lock", "mcu_pwm", "set_temp", "get_temp")
 

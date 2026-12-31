@@ -1606,25 +1606,17 @@ class _Gcmd:
 
 
 class KlipperStatusTest(unittest.TestCase):
-    """VO_KLIPPER says which Klipper runs, its version, and what no longer matches what was installed; a Klipper the
-    launcher started tells it once it is ready."""
+    """VO_KLIPPER says Klipper's version and what no longer matches what was installed; a Klipper the launcher started
+    tells it once it is ready."""
 
-    def start(self, *, tree="valve_oil", launch_id=None, stays_ready=True):
+    def start(self, *, launch_id=None, stays_ready=True):
         data = temp_path("vo-klipper-")
         (data / "config").mkdir()
-        vo_tree = data / "vo-klipper"
-        (vo_tree / "klippy").mkdir(parents=True)
-        patches = [
-            mock.patch.object(klipper_switch, "TREE_ROOT", str(vo_tree)),
-            mock.patch.object(klipper_switch, "klipper_root",
-                              lambda: str(vo_tree) if tree == "valve_oil" else str(data / "klipper")),
-            mock.patch.dict(os.environ, {"VO_KLIPPER_LAUNCH_ID": launch_id} if launch_id else {}, clear=False),
-        ]
+        environ = mock.patch.dict(os.environ, {"VO_KLIPPER_LAUNCH_ID": launch_id} if launch_id else {}, clear=False)
         if not launch_id:
             os.environ.pop("VO_KLIPPER_LAUNCH_ID", None)
-        for patch in patches:
-            patch.start()
-            self.addCleanup(patch.stop)
+        environ.start()
+        self.addCleanup(environ.stop)
         sim = types.SimpleNamespace(handlers={}, commands={}, reactor=Reactor(), data=data)
         gcode = types.SimpleNamespace(
             register_command=lambda name, handler, desc=None: sim.commands.__setitem__(name, handler))
@@ -1654,13 +1646,13 @@ class KlipperStatusTest(unittest.TestCase):
         sim = self.start(launch_id="launch-7")
         self.assertEqual(json.loads((sim.data / klipper_switch.READY_FILE).read_text()), {"launch_id": "launch-7"})
         self.assertEqual([path.name for path in sim.data.iterdir() if path.name.endswith(".tmp")], [])
-        sim = self.start(tree="qidi")
+        sim = self.start()
         self.assertFalse((sim.data / klipper_switch.READY_FILE).exists())
         # A later ready handler stopped Klipper: the start doesn't count as ready.
         sim = self.start(launch_id="launch-9", stays_ready=False)
         self.assertFalse((sim.data / klipper_switch.READY_FILE).exists())
 
-    def test_vo_klipper_says_which_klipper_runs_and_what_changed(self) -> None:
+    def test_vo_klipper_says_the_version_and_what_changed(self) -> None:
         changed = "QIDI's firmware changed since Valve Oil's Klipper was installed."
         sim = self.start(launch_id="launch-8")
         (sim.data / klipper_switch.STATUS_FILE).write_text(json.dumps(
@@ -1674,11 +1666,6 @@ class KlipperStatusTest(unittest.TestCase):
             {"running": "valve_oil", "launch_id": "launch-1", "version": "v0.14.0-vo2", "problem": changed}))
         self.assertIsNone(sim.status.problem())
         self.assertEqual(self.command(sim), ["Valve Oil's Klipper v0.14.0-vo1 is running."])
-        # QIDI's Klipper runs only when Klipper didn't start through the launcher.
-        sim = self.start(tree="qidi")
-        self.assertIsNone(sim.status.problem())
-        self.assertEqual(self.command(sim), ["QIDI's Klipper is running, because Klipper didn't start through Valve "
-                                             f"Oil's launcher. {klipper_switch.REPAIR}"])
 
 
 class Q2OverlayTest(unittest.TestCase):

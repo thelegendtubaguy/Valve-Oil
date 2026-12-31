@@ -17,9 +17,8 @@
 # so they leave no config save pending, and the mesh loaded before the test
 # is loaded again at the end. The vo_bed_soak/stop endpoint stops the test
 # and turns its heaters off at once, and the probing in progress ends before
-# its next probe sample: every probe sample, on QIDI's Klipper and Valve
-# Oil's, is a homing module probing_move, which raises while a stop is
-# pending.
+# its next probe sample: every probe sample is a homing module
+# probing_move, which raises while a stop is pending.
 #
 # Problem points: points the probe retried (from vo_probe_report), points
 # whose change since the previous mesh is out of line with the points around

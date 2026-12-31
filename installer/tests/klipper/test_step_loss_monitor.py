@@ -235,7 +235,7 @@ class Printer:
         self.objects = {
             "gcode": self.gcode,
             "toolhead": self.toolhead,
-            "motion_report": Status(trapqs={"toolhead": self.trapq}),
+            "motion_report": Status(dtrapqs={"toolhead": self.trapq}),
             "mcu": Status(estimated_print_time=lambda t: t),
             "print_stats": self.print_stats,
             "print_stats_manager": self.status_manager,

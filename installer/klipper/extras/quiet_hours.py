@@ -204,13 +204,7 @@ class QuietHours:
 
     def _set_accel(self, accel):
         toolhead = self.toolhead
-        setter = getattr(toolhead, "set_max_velocities", None)
-        if setter is not None:
-            setter(None, accel, None, None)
-        else:
-            # QIDI's Klipper sets the limits in SET_VELOCITY_LIMIT itself.
-            toolhead.max_accel = accel
-            toolhead._calc_junction_deviation()
+        toolhead.set_max_velocities(None, accel, None, None)
         self.accel_set = toolhead.max_accel
 
     def _slow(self, slowing):

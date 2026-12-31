@@ -90,11 +90,11 @@ class _Gcrq:
 
 
 class BeeperPin:
-    """QIDI's beeper pin as Valve Oil drives it: [pwm_cycle_time beeper] (pwm), or [output_pin beeper] as Klipper 0.14
-    has it (v014, through gcrq) or as QIDI's older Klipper does (old). sent holds each change as (print time, value,
+    """QIDI's beeper pin as Valve Oil drives it: [pwm_cycle_time beeper] (pwm), or [output_pin beeper]
+    (on_off, through gcrq). sent holds each change as (print time, value,
     print time the host was at), and cycles each change's cycle time, None on an on/off pin."""
 
-    PWM, V014, OLD = "pwm", "v014", "old"
+    PWM, ON_OFF = "pwm", "on_off"
 
     def __init__(self, reactor, kind=PWM):
         self.reactor, self.kind = reactor, kind
@@ -103,7 +103,7 @@ class BeeperPin:
         self.sent, self.cycles = [], []
         if kind == self.PWM:
             self.last_cycle_time = 0.1
-        elif kind == self.V014:
+        else:
             self.gcrq = _Gcrq(self)
 
     def record(self, print_time, value, cycle=None):
@@ -116,8 +116,6 @@ class BeeperPin:
                 self.last_cycle_time = cycle_time
                 self.record(print_time, value, cycle_time)
             return set_pin
-        if name == "_set_pin" and self.kind == self.OLD:
-            return lambda print_time, value: self.record(print_time, value)
         raise AttributeError(name)
 
 
@@ -136,6 +134,10 @@ class Reactor:
         self.timers = []
         self.callbacks = []
         self.on_pause = None
+        self._idle_callback = lambda eventtime, start_busy_time: False
+
+    def set_idle_notifier(self, callback):
+        self._idle_callback = callback
 
     def mutex(self):
         return contextlib.nullcontext()

@@ -21,8 +21,6 @@ class VelocityLimit:
         self.printer.register_event_handler("klippy:connect", self._connect)
 
     def _connect(self):
-        # Klipper 0.14 moved the handler from ToolHead to a helper object, so
-        # take whatever handler is registered.
         self.original = self.gcode.register_command("SET_VELOCITY_LIMIT", None)
         if self.original is None:
             logging.info("vo_velocity_limit: SET_VELOCITY_LIMIT not found")

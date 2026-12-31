@@ -39,8 +39,8 @@ class Template:
 class Printer:
     command_error = CommandError
 
-    def __init__(self, gcode=None):
-        self.gcode = gcode or Gcode()
+    def __init__(self):
+        self.gcode = Gcode()
         self.touches = []
         self.homing = types.SimpleNamespace(probing_move=self._probing_move)
         self.print_stats = types.SimpleNamespace(state="printing")
@@ -119,16 +119,6 @@ class CancelProbingTest(unittest.TestCase):
         self.assertEqual(on_error.render(), "")
         printer.print_stats.state = "error"
         self.assertEqual(on_error.render(), "VO_CANCEL_PRINT_ON_ERROR")
-
-    def test_klipper_without_qidis_abort_counter_is_left_as_it_was(self):
-        gcode = types.SimpleNamespace(_process_commands=lambda commands, need_ack=True: None)
-        printer = Printer(gcode)
-        probing_move, process_commands, template = (
-            printer.homing.probing_move, gcode._process_commands, printer.sdcard.on_error_gcode)
-        connected(printer)
-        self.assertIs(printer.homing.probing_move, probing_move)
-        self.assertIs(gcode._process_commands, process_commands)
-        self.assertIs(printer.sdcard.on_error_gcode, template)
 
 
 if __name__ == "__main__":

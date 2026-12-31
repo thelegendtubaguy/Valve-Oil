@@ -58,7 +58,7 @@ class Extruder:
     def get_heater(self):
         return self.heater
 
-    def check_move(self, move):
+    def check_move(self, move, ea_index):
         if not self.heater.can_extrude:
             raise CommandError("Extrude below minimum temp")
 
@@ -111,7 +111,7 @@ class Printer:
         self.objects = dict(statuses, gcode=GCode())
 
     def move(self, e):
-        self.extruder.check_move(types.SimpleNamespace(axes_d=[0., 0., 0., e]))
+        self.extruder.check_move(types.SimpleNamespace(axes_d=[0., 0., 0., e]), 3)
         self.moves.append(e)
         self.last_move_time += 1.
 

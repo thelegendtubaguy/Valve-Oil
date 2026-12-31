@@ -130,8 +130,6 @@
 # as QIDI's.
 
 import contextlib
-import hashlib
-import inspect
 import json
 import logging
 import os
@@ -170,15 +168,6 @@ LIFT_SCRIPT = ("SAVE_GCODE_STATE NAME=%s\nG91\nG1 Z0.01 F1200\nG1 Z-0.01\n"
 CHUTE_SCRIPT = ("SAVE_GCODE_STATE NAME=vo_resume_chute\n"
                 "G91\nG1 Z3 F1200\nG90\n_VO_MOVE_TO_TRASH_MOTION\n"
                 "RESTORE_GCODE_STATE NAME=vo_resume_chute")
-# SHA-256 of the source, line endings removed, of QIDI's power-loss resume
-# methods this was written for: Max 4 01.01.06.05 and 01.01.07.01, Plus 5
-# and Smart 5 01.01.02.01.
-POWER_LOSS_RESUME = {
-    "_set_printer_state_internal":
-        "29ac1b6742add751d9afe4ec25ac93487ae9b58d0bc3ebce0f91ef5c0c9bd6ff",
-    "cmd_SDCARD_POWER_OFF_CONTINUES_PINT_FILE":
-        "b3485fd88961ac598812c08f673d938594739751ff8dc155aab6a125d00fde7f",
-}
 # The resume record's toolhead position, which Valve Oil's print-state
 # recorder writes beside QIDI's fields.
 TOOLHEAD_KEY = "vo_toolhead_position"
@@ -207,14 +196,6 @@ def _slot_number(slot):
             and slot[4:].isdigit():
         return int(slot[4:])
     return None
-
-
-def source_hash(func):
-    try:
-        source = inspect.getsource(func)
-    except (OSError, TypeError):
-        return None
-    return hashlib.sha256(source.replace("\r", "").encode()).hexdigest()
 
 
 def marks_before(fd, pos, pause):
@@ -469,14 +450,6 @@ class BoxFlowRecovery:
             return
         # Z counts as homed for the move only, where Klipper last had it when
         # that leaves room for the move inside the range Klipper checks.
-        if callable(getattr(kin, "clear_homing_state", None)):
-            clear = lambda: kin.clear_homing_state("z")
-        elif callable(getattr(kin, "note_z_not_homed", None)):
-            clear = kin.note_z_not_homed
-        else:
-            raise self.printer.command_error(
-                "Unload not run: Z isn't homed and this Klipper can't move "
-                "the bed down without homing it. Home Z first.")
         low, high = status["axis_minimum"][2], status["axis_maximum"][2]
         start = max(low, min(pos[2], high - distance))
         toolhead.set_position(pos[:2] + [start] + pos[3:], homing_axes=(2,))
@@ -484,7 +457,7 @@ class BoxFlowRecovery:
             toolhead.manual_move([None, None, start + distance],
                                  BED_DROP_SPEED)
         finally:
-            clear()
+            kin.clear_homing_state("z")
         logging.info("vo_box_flow_recovery: bed dropped %.1f mm before the "
                      "unload, Z not homed", distance)
 
@@ -616,12 +589,6 @@ class BoxFlowRecovery:
         set_state = getattr(sdcard, "_set_printer_state_internal", None)
         if not callable(set_state):
             return
-        for name, expected in POWER_LOSS_RESUME.items():
-            if source_hash(getattr(type(sdcard), name, None)) != expected:
-                logging.info("vo_box_flow_recovery: power-loss resume left "
-                             "as QIDI's: its %s differs from the version "
-                             "this was written for", name)
-                return
 
         def set_printer_state(*args, **kwargs):
             set_state(*args, **kwargs)

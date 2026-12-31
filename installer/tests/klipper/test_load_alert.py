@@ -348,14 +348,12 @@ class LoadAlertTest(unittest.TestCase):
         self.assert_safe(printer)
 
     def test_an_on_off_beeper_plays_the_rhythm(self):
-        for pin in (BeeperPin.V014, BeeperPin.OLD):
-            with self.subTest(pin=pin):
-                printer = Printer(pin=pin, variables={"vo_load_alert_tune": "waltz"})
-                printer.wait_for_filament()
-                printer.run(105.)
-                self.assertEqual(len(printer.ons()), notes_of("waltz", "call"))
-                self.assertEqual({value for _, value, _ in printer.beeper.sent}, {0., 1.})
-                self.assert_safe(printer)
+        printer = Printer(pin=BeeperPin.ON_OFF, variables={"vo_load_alert_tune": "waltz"})
+        printer.wait_for_filament()
+        printer.run(105.)
+        self.assertEqual(len(printer.ons()), notes_of("waltz", "call"))
+        self.assertEqual({value for _, value, _ in printer.beeper.sent}, {0., 1.})
+        self.assert_safe(printer)
 
     def test_a_host_stall_moves_the_rest_of_the_tune_later(self):
         printer = Printer(variables={"vo_load_alert_tune": "arcade"})
