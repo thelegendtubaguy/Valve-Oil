@@ -2,7 +2,7 @@
 //! Box 1 holds slots 0 to 3 (1A to 1D), Box 2 slots 4 to 7, and so on; slot 16 is the external spool.
 
 use super::printer::Printer;
-use crate::gfx::color::Color;
+use crate::gfx::color::{Color, Look};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 
@@ -17,7 +17,7 @@ pub struct Slot {
     pub name: Option<String>,
     pub kind: Option<String>,
     pub vendor: Option<String>,
-    pub color: Option<Color>,
+    pub look: Look,
     /// The saved filament ID: a QF ID from the filament library, or whatever an earlier firmware saved, such as a
     /// number from QIDI's numbered list, which the library doesn't have.
     pub filament_id: Option<String>,
@@ -86,17 +86,28 @@ pub fn color(value: &Value) -> Option<Color> {
     }
 }
 
-/// Every color of a saved `color_slotN` (a list on a multicolor spool), up to the four a tag holds
-/// (`savedTagColors`). Empty when none is a color.
-pub fn colors(value: &Value) -> Vec<Color> {
+/// Every color of a list, or of text with commas between them, without what isn't one (`qidiColors`).
+pub fn colors(value: &Value) -> Look {
     match value {
-        Value::Array(a) => a.iter().filter_map(hex_color).take(4).collect(),
-        v => hex_color(v).into_iter().collect(),
+        Value::Array(a) => Look::new(a.iter().filter_map(hex_color), false),
+        v => Look::new(v.as_str().unwrap_or("").split(',').filter_map(hex_text), false),
     }
 }
 
+/// A slot's look: `colors`, which blend while they are the ones `vo_gradient_slotN` has, Valve Oil's own
+/// (`spool_library.py`).
+fn look(p: &Printer, index: usize, found: &Value) -> Look {
+    let look = colors(found);
+    let blended = colors(p.variable(&format!("vo_gradient_slot{index}")));
+    Look::new(look.colors().iter().copied(), look == blended)
+}
+
 fn hex_color(v: &Value) -> Option<Color> {
-    let s = v.as_str()?.trim();
+    hex_text(v.as_str()?)
+}
+
+fn hex_text(s: &str) -> Option<Color> {
+    let s = s.trim();
     let hex = s.strip_prefix('#').unwrap_or(s);
     if hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         Color::parse(&format!("#{hex}"))
@@ -175,7 +186,7 @@ fn saved(p: &Printer, index: usize) -> Info {
         name: None,
         kind: None,
         vendor: None,
-        color: color(p.variable(&format!("color_slot{index}"))),
+        look: look(p, index, p.variable(&format!("color_slot{index}"))),
         filament_id: id_text(p.variable(&format!("filament_slot{index}"))),
         min_temp: None,
         max_temp: None,
@@ -188,7 +199,7 @@ struct Info {
     name: Option<String>,
     kind: Option<String>,
     vendor: Option<String>,
-    color: Option<Color>,
+    look: Look,
     filament_id: Option<String>,
     min_temp: Option<f64>,
     max_temp: Option<f64>,
@@ -236,7 +247,7 @@ pub fn derive(p: &Printer) -> BoxState {
                     name: text(info.get("filament_str")),
                     kind: text(info.get("filament_type")),
                     vendor: text(info.get("vendor_str")),
-                    color: color(info.get("color_rgb_str")),
+                    look: look(p, index, info.get("color_rgb_str")),
                     filament_id: id_text(info.get("filament_id")),
                     min_temp: number(info.get("min_temp")),
                     max_temp: number(info.get("max_temp")),
@@ -251,7 +262,7 @@ pub fn derive(p: &Printer) -> BoxState {
                 name: info.name,
                 kind: info.kind,
                 vendor: info.vendor,
-                color: info.color,
+                look: info.look,
                 filament_id: info.filament_id,
                 min_temp: info.min_temp,
                 max_temp: info.max_temp,
@@ -363,7 +374,7 @@ mod tests {
         assert_eq!(b.slots.len(), 5);
         assert_eq!(b.slots[1].label, "1B");
         assert_eq!(b.slots[1].name.as_deref(), Some("QIDI PLA Matte"));
-        assert_eq!(b.slots[1].color, Some(Color::hex(0xf2f2f2)));
+        assert_eq!(b.slots[1].look, Color::hex(0xf2f2f2).into());
         assert!(b.slots[1].present && !b.slots[2].present);
         assert_eq!(b.slots[4].label, "Ext");
         assert_eq!(b.loaded, Some(1));
@@ -398,6 +409,23 @@ mod tests {
     }
 
     #[test]
+    fn a_slot_has_every_color_which_blend_only_while_they_are_the_ones_saved_as_blending() {
+        let look = |colors: Value, blended: Value| {
+            let mut p = Printer::default();
+            p.merge(&json!({"save_variables": {"variables":
+                {"box_count": 1, "filament_slot0": "QFZ27", "color_slot0": colors, "vo_gradient_slot0": blended}}}));
+            derive(&p).slots[0].look
+        };
+        let three = json!(["000000", "A34342", "FFFFFF"]);
+        let colors = [Color::hex(0), Color::hex(0xa34342), Color::hex(0xffffff)];
+        assert_eq!(look(three.clone(), json!(null)), Look::new(colors, false));
+        assert_eq!(look(three.clone(), three.clone()), Look::new(colors, true));
+        // A tag read since gave the slot other colors.
+        assert_eq!(look(json!(["000000", "A34342"]), three), Look::new(colors[..2].to_vec(), false));
+        assert!(!look(json!(["000000"]), json!(["000000"])).gradient());
+    }
+
+    #[test]
     fn a_numeric_saved_id_has_no_name_and_keeps_a_saved_color() {
         let p = printer(json!({"save_variables": {"variables": {
             "box_count": 1, "filament_slot0": 3, "color_slot0": 5, "vendor_slot0": 1,
@@ -406,7 +434,7 @@ mod tests {
         let b = derive(&p);
         let s = &b.slots[0];
         assert_eq!((s.name.as_deref(), s.kind.as_deref(), s.vendor.as_deref()), (None, None, None));
-        assert_eq!((s.filament_id.as_deref(), s.color), (Some("3"), None));
-        assert_eq!((b.slots[1].filament_id.as_deref(), b.slots[1].color), (Some("QFA00"), Some(Color::hex(0xff8000))));
+        assert_eq!((s.filament_id.as_deref(), s.look), (Some("3"), Look::default()));
+        assert_eq!((b.slots[1].filament_id.as_deref(), b.slots[1].look), (Some("QFA00"), Color::hex(0xff8000).into()));
     }
 }

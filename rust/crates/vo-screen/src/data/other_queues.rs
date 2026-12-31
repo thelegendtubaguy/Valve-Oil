@@ -52,7 +52,7 @@ impl OtherPrint {
         let tool = |(tool, f): (&u32, &Filament)| {
             let own = file.iter().find(|t| t.tool == *tool);
             let kind = if f.kind.is_empty() { own.map(|t| t.kind.clone()).unwrap_or_default() } else { f.kind.clone() };
-            FileTool { tool: *tool, kind, color: f.color.or(own.and_then(|t| t.color)) }
+            FileTool { tool: *tool, kind, color: f.look.first().or(own.and_then(|t| t.color)) }
         };
         self.filaments.iter().map(tool).collect()
     }
@@ -60,9 +60,9 @@ impl OtherPrint {
     /// Whether a slot holds the very filament the tool had, in its color.
     fn holds(&self, slot: &Slot, tool: u32) -> bool {
         let text = |s: &Option<String>| s.clone().unwrap_or_default();
-        self.filaments
-            .get(&tool)
-            .is_some_and(|f| text(&slot.name) == f.name && text(&slot.vendor) == f.vendor && slot.color == f.color)
+        self.filaments.get(&tool).is_some_and(|f| {
+            text(&slot.name) == f.name && text(&slot.vendor) == f.vendor && slot.look.same_colors(&f.look)
+        })
     }
 
     /// The slots it opens with. The very filament in its color comes first, then its type in that color. Another color is
@@ -75,8 +75,7 @@ impl OtherPrint {
         }
         let mut out: BTreeMap<u32, usize> = BTreeMap::new();
         let colored = |slot: &Slot, tool: u32| {
-            let color = self.filaments.get(&tool).and_then(|f| f.color);
-            color.is_some() && slot.color == color
+            self.filaments.get(&tool).is_some_and(|f| !f.look.is_empty() && slot.look.same_colors(&f.look))
         };
         for fits in [&|slot: &Slot, tool| self.holds(slot, tool), &colored as &dyn Fn(&Slot, u32) -> bool] {
             for tool in &tools {
@@ -170,7 +169,7 @@ pub fn take(from: &From, choices: Choices, plate: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gfx::color::Color;
+    use crate::gfx::color::{Color, Look};
 
     fn print(filaments: Value) -> OtherPrint {
         let metadata = json!({"filament_type": "PLA;PLA;PETG", "filament_colors": ["#FF0000", "#00FF00", "#0000FF"]});
@@ -194,7 +193,10 @@ mod tests {
             kind: text(kind),
             vendor: text(vendor),
             name: text(name),
-            color: Color::parse(color),
+            look: color
+                .split(',')
+                .filter_map(Color::parse)
+                .fold(Look::default(), |look, c| Look::new(look.colors().iter().copied().chain([c]), false)),
             ..Slot::default()
         }
     }

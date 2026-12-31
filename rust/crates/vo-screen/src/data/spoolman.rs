@@ -7,7 +7,7 @@ use super::format::parse_time;
 use super::printer::Printer;
 use super::spool_library::Place;
 use crate::data::qbox::EXTERNAL_SLOT;
-use crate::gfx::color::Color;
+use crate::gfx::color::{Color, Look};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::cmp::Ordering;
@@ -30,10 +30,9 @@ pub struct Spool {
     pub filament: Option<String>,
     pub vendor: Option<String>,
     pub material: Option<String>,
-    pub color: Option<Color>,
-    /// Every color, and the filament's ID in the filament library, of the printer's own spools only
-    /// (`Spool::of_library`). A Spoolman server keeps IDs of its own there.
-    pub colors: Vec<Color>,
+    pub look: Look,
+    /// The filament's ID in the filament library, of the printer's own spools only (`Spool::of_library`). A Spoolman
+    /// server keeps IDs of its own there.
     pub filament_id: Option<String>,
     pub comment: Option<String>,
     pub location: Option<String>,
@@ -86,13 +85,12 @@ impl Spool {
         let filament = text(&f["name"]);
         let vendor = text(&f["vendor"]["name"]);
         let name = [vendor.clone(), filament.clone()].into_iter().flatten().collect::<Vec<_>>().join(" - ");
-        let hex = f["multi_color_hexes"]
-            .as_str()
-            .and_then(|m| m.split(',').next())
-            .filter(|h| !h.is_empty())
-            .or_else(|| f["color_hex"].as_str());
-        // Spoolman allows RRGGBBAA; the spool shades by the opaque color.
-        let color = hex.and_then(|h| Color::parse(&format!("#{}", h.get(..6).unwrap_or(h))));
+        let hexes = f["multi_color_hexes"].as_str().filter(|h| !h.is_empty()).or_else(|| f["color_hex"].as_str());
+        // Spoolman allows RRGGBBAA; the spool shades by the opaque color. It calls colors along the filament
+        // longitudinal.
+        let color = |h: &str| Color::parse(&format!("#{}", h.get(..6).unwrap_or(h)));
+        let look =
+            Look::new(hexes.unwrap_or("").split(',').filter_map(color), f["multi_color_direction"] == "longitudinal");
         let remaining_weight = num(&v["remaining_weight"]);
         let initial_weight = num(&v["initial_weight"]).or_else(|| num(&f["weight"])).filter(|w| *w > 0.0);
         let length = |w: Option<f64>| weight_to_length(w?, num(&f["density"])?, num(&f["diameter"])?);
@@ -102,8 +100,7 @@ impl Spool {
             filament,
             vendor,
             material: text(&f["material"]),
-            color,
-            colors: Vec::new(),
+            look,
             filament_id: None,
             comment: text(&v["comment"]),
             location: text(&v["location"]),
@@ -564,7 +561,7 @@ mod tests {
         let s = Spool::parse(&v).unwrap();
         assert_eq!(s.name, "QIDI - PLA Matte White");
         assert_eq!(s.initial_weight, Some(1000.0));
-        assert_eq!(s.color, Color::parse("#f2f2f2"));
+        assert_eq!(s.look, Color::parse("#f2f2f2").into());
         assert!((s.left().unwrap() - 0.412).abs() < 1e-9);
         assert!(
             (s.remaining_length.unwrap() - 412.0 / 1.24 / (std::f64::consts::PI / 4.0 * 1.75 * 1.75) * 1000.0).abs()
@@ -577,7 +574,11 @@ mod tests {
         assert!(!bare.weighable());
         let multi =
             Spool::parse(&json!({"id": 1, "filament": {"multi_color_hexes": "ff0000,00ff00", "color_hex": "0000ff"}}));
-        assert_eq!(multi.unwrap().color, Color::parse("#ff0000"));
+        let look = |v: Value| Spool::parse(&json!({"id": 1, "filament": v})).unwrap().look;
+        let two = [Color::hex(0xff0000), Color::hex(0x00ff00)];
+        assert_eq!(multi.unwrap().look, Look::new(two, false));
+        let along = json!({"multi_color_hexes": "ff0000,00ff0080", "multi_color_direction": "longitudinal"});
+        assert_eq!(look(along), Look::new(two, true));
     }
 
     #[test]

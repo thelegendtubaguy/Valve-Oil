@@ -27,6 +27,8 @@ export type RawFilament = {
   settings_bed_temp?: number
   color_hex?: string
   multi_color_hexes?: string
+  /** `longitudinal` for colors that change along the filament, `coaxial` for colors side by side. */
+  multi_color_direction?: string
   /** In the printer's library, the filament library's ID. A Spoolman server puts IDs of its own there. */
   external_id?: string
 }

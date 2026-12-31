@@ -6,6 +6,7 @@ use super::i18n::{fill, Language};
 use super::printer::{Klippy, Printer};
 use super::qbox::{self, slot_label, slot_number, BoxState, Climate, Slot, EXTERNAL_SLOT};
 use super::state::State;
+use crate::gfx::color::Look;
 use crate::screens::qbox::BoxAction;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -88,6 +89,8 @@ pub struct BoxModel {
     pub hub_slot: Option<usize>,
     pub toolhead_filament: Option<bool>,
     pub external_at_toolhead: bool,
+    /// The slot that ran out whose rest is still in the toolhead, outside a print ([`run_out`]).
+    pub run_out: Option<usize>,
     pub task: Option<Task>,
     pub task_text: Option<String>,
     /// While a running step heats the nozzle, its temperature and target as `187 / 240 °C`.
@@ -248,12 +251,20 @@ pub fn sent_runs(p: &Printer, sent: &BoxAction) -> bool {
     match sent {
         BoxAction::StopFlow => task.is_none(),
         BoxAction::Retry => task.is_none_or(|t| !t.paused),
-        BoxAction::Load(slot) | BoxAction::Unload(slot) | BoxAction::Eject(slot) => {
+        BoxAction::Load(slot) | BoxAction::Unload(slot) | BoxAction::Eject(slot) | BoxAction::PurgeRest(slot) => {
             let active = p.get(MOTION, "task").get("active_slot").and_then(Value::as_u64);
             task.is_some_and(|t| !t.paused) && active == Some(*slot as u64)
         }
         _ => false,
     }
+}
+
+/// `runOutRest`: the Box slot that ran out whose rest is still in the toolhead, outside a print, where the Box can't pull
+/// it back, and whether to ask what to do with it (`vo_box_motion.run_out`).
+pub fn run_out(p: &Printer) -> Option<(usize, bool)> {
+    let rest = p.get(MOTION, "run_out");
+    let slot = rest.get("slot").and_then(Value::as_u64).and_then(|n| usize::try_from(n).ok())?;
+    Some((slot, rest.get("ask").and_then(Value::as_bool) == Some(true)))
 }
 
 fn toolhead(p: &Printer) -> Option<bool> {
@@ -273,6 +284,7 @@ fn step_info(step: &str) -> Option<(&'static str, Option<&'static str>)> {
         "BOX_LOAD" => ("load", Some("active")),
         "BOX_WIPE" => ("wipe", None),
         "BOX_EJECT" => ("eject", Some("active")),
+        "BOX_PURGE" => ("purge_rest", None),
         "EXT_HEAT" => ("heat", Some("external")),
         "EXT_CUT" => ("cut", None),
         "EXT_UNLOAD" => ("unload", Some("external")),
@@ -329,6 +341,10 @@ fn step_text(p: &Printer, t: &Task, language: Language, target: Option<f64>) -> 
             };
         }
         Some("wipe") if !t.paused && wiping == Some(false) => say!(language, "box.step.purge").to_string(),
+        Some("purge_rest") => {
+            let purged = p.get(MOTION, "task").get("purged").and_then(Value::as_f64).unwrap_or(0.0);
+            say!(language, "box.step.purge_rest", mm = purged.round())
+        }
         Some(step @ ("heat" | "load" | "unload" | "eject")) => {
             let temp = target.filter(|_| step == "heat").map_or("", |_| "_temp");
             let place = if external { "_external" } else { slot.as_ref().map_or("", |_| "_slot") };
@@ -486,25 +502,21 @@ fn filament_type(kind: Option<&str>) -> Option<String> {
 }
 
 /// Loaded Box slots a runout continues between under `mode`: the same filament type, and for
-/// [`RunoutMode::TypeColor`] the same color.
+/// [`RunoutMode::TypeColor`] the same colors, in any order.
 fn runout_groups(slots: &[Slot], mode: RunoutMode) -> HashMap<usize, Vec<usize>> {
     if mode == RunoutMode::Pause {
         return HashMap::new();
     }
-    let mut keys: Vec<((String, Option<crate::gfx::color::Color>), Vec<usize>)> = Vec::new();
+    let mut keys: Vec<((String, Look), Vec<usize>)> = Vec::new();
     for s in slots.iter().filter(|s| s.index != EXTERNAL_SLOT && s.present) {
         let Some(kind) = filament_type(s.kind.as_deref()) else { continue };
-        let color = match mode {
-            RunoutMode::TypeColor => match s.color {
-                Some(c) => Some(c),
-                None => continue,
-            },
-            _ => None,
-        };
-        let key = (kind, color);
-        match keys.iter_mut().find(|(k, _)| *k == key) {
+        let look = if mode == RunoutMode::TypeColor { s.look } else { Look::default() };
+        if mode == RunoutMode::TypeColor && look.is_empty() {
+            continue;
+        }
+        match keys.iter_mut().find(|((k, l), _)| *k == kind && l.same_colors(&look)) {
             Some((_, m)) => m.push(s.index),
-            None => keys.push((key, vec![s.index])),
+            None => keys.push(((kind, look), vec![s.index])),
         }
     }
     let mut groups = HashMap::new();
@@ -557,7 +569,8 @@ pub fn derive(s: &State) -> BoxModel {
         && !motion_busy
         && t.as_ref().is_none_or(|t| t.paused)
         && stranded;
-    let external_at_toolhead = toolhead_filament == Some(true) && hub.is_some_and(|h| h != 0.0) && out_of_print(p);
+    let external_at_toolhead =
+        toolhead_filament == Some(true) && hub.is_some_and(|h| h != 0.0) && out_of_print(p) && run_out(p).is_none();
     let flow_paused = t.as_ref().is_some_and(|t| t.paused);
     let jog_free = ready && print_state != "printing" && !motion_busy && (t.is_none() || flow_paused);
     let last = if flow_paused { error_text(p, &s.console) } else { None };
@@ -623,6 +636,7 @@ pub fn derive(s: &State) -> BoxModel {
         hub_slot,
         toolhead_filament,
         external_at_toolhead,
+        run_out: run_out(p).map(|(slot, _)| slot),
         task: t,
         task_text,
         nozzle_reading,
@@ -813,6 +827,8 @@ pub struct SlotActions {
     pub edit: bool,
     pub write_tag: bool,
     pub cut: bool,
+    /// Purge the rest of the slot, which ran out.
+    pub purge: bool,
     /// Move the slot's filament by hand.
     pub jog: bool,
     /// The slot is marked Tangled, and `VO_BOX_TANGLE_CLEAR` clears the mark.
@@ -843,6 +859,7 @@ pub fn slot_actions(b: &BoxModel, slot: &Slot) -> SlotActions {
         edit: false,
         write_tag: false,
         cut: false,
+        purge: false,
         jog: false,
         ..a
     }
@@ -877,9 +894,14 @@ pub fn fitting_actions(b: &BoxModel, slot: &Slot) -> SlotActions {
     if b.spare_eject.contains(&slot.index) {
         eject = true;
     }
+    // Nothing pulls back the rest of a slot that ran out.
+    let rest = is_box && b.run_out == Some(slot.index);
+    if rest {
+        (unload, eject) = (false, false);
+    }
     SlotActions {
         // Klipper refuses to load a Tangled slot.
-        load: (base && b.enabled && !at_hub_loaded && !tangled && !left_out)
+        load: (base && b.enabled && (!at_hub_loaded || rest) && !tangled && !left_out)
             || (external && b.toolhead_filament == Some(false))
             || external_load_with_box,
         unload,
@@ -890,6 +912,7 @@ pub fn fitting_actions(b: &BoxModel, slot: &Slot) -> SlotActions {
         // A spool on an empty slot's rollers can be tagged before its filament is fed.
         write_tag: b.can_write_tag && is_box && !b.busy && !left_out,
         cut: b.can_cut && !b.mapping_locked,
+        purge: rest && !b.busy,
         jog: b.can_jog && is_box && b.jog_free,
         clear_tangled: tangled && b.ready,
         left_out,
@@ -898,6 +921,9 @@ pub fn fitting_actions(b: &BoxModel, slot: &Slot) -> SlotActions {
 }
 
 pub fn rfid_hint(b: &BoxModel, language: Language) -> String {
+    if let Some(slot) = b.run_out {
+        return say!(language, "box.slot.purge_to_read", slot = slot_label(slot));
+    }
     let loaded = b.base.loaded.filter(|&i| i < EXTERNAL_SLOT).or(b.hub_slot).map(slot_label);
     match loaded {
         Some(slot) => say!(language, "box.slot.unload_to_read_slot", slot = slot),
@@ -920,11 +946,13 @@ pub struct Shown {
     pub unload: bool,
     pub eject: bool,
     pub cut: bool,
+    pub purge: bool,
 }
 
 /// The buttons that fit where the slot's filament is, as VO UI's `shownButtons`: Unload and Eject once it's at the
 /// toolhead, Load and Eject while it's at its slot, and Cut only for the filament at the toolhead. An empty slot has
-/// none of them. With no Box, the external spool shows Load or Unload as the toolhead sensor says, and both when it
+/// none of them. A slot that ran out with its rest in the toolhead shows Purge the rest, and Load once it has new
+/// filament. With no Box, the external spool shows Load or Unload as the toolhead sensor says, and both when it
 /// says nothing.
 pub fn shown_buttons(b: &BoxModel, slot: &Slot) -> Shown {
     let a = fitting_actions(b, slot);
@@ -936,14 +964,19 @@ pub fn shown_buttons(b: &BoxModel, slot: &Slot) -> Shown {
                 Some(false) => (true, false),
                 None => (true, true),
             };
-            return Shown { load, unload, eject: false, cut: b.can_cut && loaded };
+            return Shown { load, unload, eject: false, cut: b.can_cut && loaded, purge: false };
         }
         return Shown {
             load: external_spool_loads_with_box(b),
-            unload: b.toolhead_filament != Some(false) && external_spool_unloads_with_box(b),
+            unload: b.toolhead_filament != Some(false) && external_spool_unloads_with_box(b) && b.run_out.is_none(),
             eject: false,
             cut: b.can_cut && loaded,
+            purge: false,
         };
+    }
+    if b.run_out == Some(slot.index) {
+        let tangled = b.tangled.contains(&slot.index);
+        return Shown { load: slot.present && b.enabled && !tangled && !a.left_out, purge: true, ..Shown::default() };
     }
     if !slot.present {
         return Shown::default();
@@ -959,6 +992,7 @@ pub fn shown_buttons(b: &BoxModel, slot: &Slot) -> Shown {
         unload: at_toolhead,
         eject: true,
         cut: b.can_cut && at_toolhead,
+        purge: false,
     }
 }
 
@@ -1268,6 +1302,10 @@ pub mod cmd {
         format!("VO_BOX_RFID_WRITE SLOT={slot} FILAMENT={filament} COLORS={}{format}", self::colors(colors))
     }
 
+    /// Purge the rest of the slot that ran out at the chute, or stop asking about it.
+    pub const PURGE_REST: &str = "VO_BOX_PURGE_REST";
+    pub const LEAVE_REST: &str = "VO_BOX_PURGE_REST LEAVE=1";
+
     /// The answer to a slot's blank spool tag: the slot is set to the filament and colors at once, and the tag is
     /// written the next time it comes past the reader.
     pub fn blank_tag(slot: usize, filament: &str, colors: &[crate::gfx::color::Color]) -> String {
@@ -1346,7 +1384,7 @@ mod tests {
     }
 
     fn loaded(index: usize, kind: Option<&str>, color: Option<crate::gfx::color::Color>) -> Slot {
-        Slot { index, present: true, kind: kind.map(String::from), color, ..Slot::default() }
+        Slot { index, present: true, kind: kind.map(String::from), look: color.into(), ..Slot::default() }
     }
 
     #[test]
@@ -1358,7 +1396,7 @@ mod tests {
             loaded(1, Some(" pla "), blue),
             loaded(2, Some("PLA"), red),
             loaded(3, Some("PETG"), red),
-            Slot { index: 4, kind: Some("PLA".into()), color: red, ..Slot::default() },
+            Slot { index: 4, kind: Some("PLA".into()), look: red.into(), ..Slot::default() },
             loaded(5, None, red),
             loaded(6, Some("PLA"), None),
             loaded(EXTERNAL_SLOT, Some("PLA"), red),
@@ -1372,6 +1410,13 @@ mod tests {
         assert_eq!(by_color.get(&0), Some(&vec![0, 2]));
         assert_eq!(by_color.get(&1), None, "no other blue PLA");
         assert_eq!(by_color.get(&6), None, "no color");
+        // A red and blue spool goes only with another, whichever color comes first.
+        let two = |index, colors: [Option<Color>; 2]| Slot {
+            look: Look::new(colors.into_iter().flatten(), false),
+            ..loaded(index, Some("PLA"), None)
+        };
+        let slots = [loaded(0, Some("PLA"), red), two(1, [red, blue]), two(2, [blue, red])];
+        assert_eq!(runout_groups(&slots, RunoutMode::TypeColor), HashMap::from([(1, vec![1, 2]), (2, vec![1, 2])]));
     }
 
     #[test]
@@ -1485,13 +1530,19 @@ mod tests {
         assert_eq!(cmd::eject(&b, 0), "EJECT_FILAMENT_CONTROL SLOT=0 COLD=1");
         // Only the buttons that fit where the filament is: Unload, Eject, and Cut at the toolhead; Load and Eject at
         // the slot; none for an empty slot.
-        assert_eq!(shown_buttons(&b, loaded), Shown { load: false, unload: true, eject: true, cut: true });
-        assert_eq!(shown_buttons(&b, b.slot(0).unwrap()), Shown { load: true, unload: false, eject: true, cut: false });
+        assert_eq!(
+            shown_buttons(&b, loaded),
+            Shown { load: false, unload: true, eject: true, cut: true, purge: false }
+        );
+        assert_eq!(
+            shown_buttons(&b, b.slot(0).unwrap()),
+            Shown { load: true, unload: false, eject: true, cut: false, purge: false }
+        );
         assert!(slot_actions(&b, b.slot(0).unwrap()).eject);
         assert_eq!(shown_buttons(&b, b.slot(2).unwrap()), Shown::default());
         // The external spool with a Box: no Load, Unload only for filament at the toolhead with the hub clear.
         let ext = b.slot(EXTERNAL_SLOT).unwrap();
-        assert_eq!(shown_buttons(&b, ext), Shown { load: false, unload: true, eject: false, cut: false });
+        assert_eq!(shown_buttons(&b, ext), Shown { load: false, unload: true, eject: false, cut: false, purge: false });
         assert!(!slot_actions(&b, ext).unload);
 
         // During a print nothing loads, and Klipper not ready disables everything.
@@ -1544,7 +1595,10 @@ mod tests {
         assert!(a.eject && a.edit, "{a:?}");
         assert!(!a.load && !a.unload && !a.rfid && !a.write_tag && !a.cut, "everything else keeps its lock: {a:?}");
         assert_eq!(cmd::eject(&b, 2), "VO_BOX_SLOT_EJECT SLOT=2");
-        assert_eq!(shown_buttons(&b, unused), Shown { load: true, unload: false, eject: true, cut: false });
+        assert_eq!(
+            shown_buttons(&b, unused),
+            Shown { load: true, unload: false, eject: true, cut: false, purge: false }
+        );
         // A slot in the print stays locked, and so do the loaded slot and the external spool.
         let in_print = slot_actions(&b, b.slot(0).unwrap());
         assert!(!in_print.eject && !in_print.edit);
@@ -1627,11 +1681,17 @@ mod tests {
         assert!(!b.enabled);
         let waiting = b.slot(0).unwrap();
         assert!(!slot_actions(&b, waiting).load && slot_actions(&b, waiting).eject);
-        assert_eq!(shown_buttons(&b, waiting), Shown { load: false, unload: false, eject: true, cut: false });
+        assert_eq!(
+            shown_buttons(&b, waiting),
+            Shown { load: false, unload: false, eject: true, cut: false, purge: false }
+        );
         let loaded = b.slot(1).unwrap();
         let a = slot_actions(&b, loaded);
         assert!(a.unload && a.eject && a.cut);
-        assert_eq!(shown_buttons(&b, loaded), Shown { load: false, unload: true, eject: true, cut: true });
+        assert_eq!(
+            shown_buttons(&b, loaded),
+            Shown { load: false, unload: true, eject: true, cut: true, purge: false }
+        );
     }
 
     #[test]
@@ -1646,7 +1706,10 @@ mod tests {
             let b = derive(&state(v, &["VO_CUT_FILAMENT"]));
             let ext = b.slot(EXTERNAL_SLOT).unwrap();
             assert!(slot_actions(&b, ext).load);
-            assert_eq!(shown_buttons(&b, ext), Shown { load: true, unload: false, eject: false, cut: false });
+            assert_eq!(
+                shown_buttons(&b, ext),
+                Shown { load: true, unload: false, eject: false, cut: false, purge: false }
+            );
             assert_eq!(cmd::load(&b, EXTERNAL_SLOT), "LOAD_FILAMENT_CONTROL SLOT=16");
         }
         // Filament at the toolhead, through the hub, or a print: no Load.
@@ -1700,7 +1763,7 @@ mod tests {
         let b = derive(&state(none, &[]));
         let ext = b.slot(EXTERNAL_SLOT).unwrap();
         // No Box: the toolhead sensor sees nothing, so Load only.
-        assert_eq!(shown_buttons(&b, ext), Shown { load: true, unload: false, eject: false, cut: false });
+        assert_eq!(shown_buttons(&b, ext), Shown { load: true, unload: false, eject: false, cut: false, purge: false });
         let a = slot_actions(&b, ext);
         assert!(a.load && !a.unload);
         assert_eq!(overline(&b, ext, Language::English), "Not loaded");

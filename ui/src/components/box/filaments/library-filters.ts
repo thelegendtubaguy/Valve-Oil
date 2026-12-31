@@ -32,7 +32,7 @@ export function libraryRows(filaments: readonly VoFilament[], slots: readonly Qi
   return filaments.map((f) => {
     const d = draftOf(f.name, f.entry)
     const held = holding.filter((s) => s.filamentId === f.id)
-    const colors = [...new Set([...held.map((s) => s.color), ...(spools?.get(f.id) ?? [])].filter((c) => c != null).map((c) => `#${c.replace(/^#/, '').toUpperCase()}`))]
+    const colors = [...new Set([...held.flatMap((s) => s.colors), ...(spools?.get(f.id) ?? [])].map((c) => `#${c.replace(/^#/, '').toUpperCase()}`))]
     const family = familyOf(d.type)
     const show: Record<Show, boolean> = {
       spool: spools != null && (held.length > 0 || spools.has(f.id)),

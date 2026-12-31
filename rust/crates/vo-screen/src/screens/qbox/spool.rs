@@ -712,7 +712,15 @@ pub fn grams_ink<A: Clone + PartialEq>(ui: &Ui<A>, spool: &Spool, ink: Color) ->
 pub fn spool_icon(ui: &mut Ui<Action>, cx: f32, cy: f32, size: f32, spool: Option<&Spool>) {
     let left = spool.and_then(Spool::left).map(|left| left as f32);
     // The glyph keeps 3 px round it for the loaded slot's ring, less the rim's own width.
-    widgets::spool_left(ui, (cx, cy), size + 4.0, spool.and_then(|sp| sp.color), spool.is_some(), false, left);
+    widgets::spool_left(
+        ui,
+        (cx, cy),
+        size + 4.0,
+        spool.map(|sp| sp.look).unwrap_or_default(),
+        spool.is_some(),
+        false,
+        left,
+    );
 }
 
 // ---- drawing ------------------------------------------------------------------------------------------------------

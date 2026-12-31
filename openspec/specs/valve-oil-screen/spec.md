@@ -107,6 +107,10 @@ The VO screen SHALL list print files with their time and filaments, start a chos
 - **WHEN** no print is running or paused
 - **THEN** the top bar offers no emergency stop, so a stray touch between prints can't shut Klipper down
 
+#### Scenario: Emergency stop told apart from Cancel
+- **WHEN** a print runs or is paused, on the VO screen or in VO UI
+- **THEN** the emergency stop shows a warning triangle and a label that names an emergency stop in the operator's language, and Cancel keeps its X
+
 #### Scenario: The active file clears after a slip
 - **WHEN** a motor loses steps during preparation and the printer cancels the job and clears the file
 - **THEN** the operator sees the filename, motor, loss of position, why the print cannot resume and how to check the path and home X and Y before moving

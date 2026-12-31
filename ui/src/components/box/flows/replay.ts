@@ -16,7 +16,7 @@ const SHORT = 8
 /** Behind the hub where a record doesn't say. */
 const PARKED = 260
 
-export type MoveName = 'to_hub' | 'fast_push' | 'approach' | 'retry_push' | 'feed' | 'purge' | 'cut' | 'pull_out' | 'back_to_hub' | 'park' | 'eject' | 'push' | 'pull'
+export type MoveName = 'to_hub' | 'fast_push' | 'approach' | 'retry_push' | 'feed' | 'purge' | 'cut' | 'pull_out' | 'back_to_hub' | 'park' | 'read_tag' | 'eject' | 'push' | 'pull'
 
 /**
  * One or more moves the replay steps over at once. `speed` is in mm/s: the one the Box ran the move at, or the average of
@@ -83,7 +83,7 @@ export function replayOf(flow: FlowRecord): Replay {
   const pulled = flow.marks.findLast((m) => m.name === 'measured' && m.what === 'pull')?.mm
   const cutter = Math.min(TOOLHEAD_MM - 15, typeof pulled === 'number' && pulled > 15 ? pulled : CUTTER_MM)
   const parked = flow.lengths.park_length ?? PARKED
-  const toHub = flow.moves.filter((m) => m.by === 'slot' && ((m.sensor === 'hub' && m.moved > 0) || m.sensor === 'inlet')).map((m) => Math.abs(m.moved))
+  const toHub = flow.moves.filter((m) => m.by === 'slot' && ((m.sensor === 'hub' && m.moved > 0) || m.sensor === 'inlet' || m.sensor === 'tag')).map((m) => Math.abs(m.moved))
   const behind = Math.max(parked * 1.2, ...toHub)
   const nozzle = tube + TOOLHEAD_MM
 
@@ -141,13 +141,16 @@ function nameOf(flow: FlowRecord, move: FlowMove, pushed: number): MoveName {
   if (flow.marks.some((m) => m.name === 'purge' && Math.abs(m.t - move.t) < 0.05)) return 'purge'
   if (move.moved < 0) {
     if (move.sensor === 'inlet') return 'eject'
+    if (move.sensor === 'tag') return 'read_tag'
     if (move.sensor === 'toolhead') return 'pull_out'
     if (move.sensor === 'hub') return 'back_to_hub'
     return move.by === 'slot' ? 'park' : 'pull'
   }
   if (move.sensor === 'hub') return 'to_hub'
   if (move.sensor === 'toolhead') return pushed === 0 ? 'fast_push' : pushed === 1 ? 'approach' : 'retry_push'
-  return move.by === 'slot' ? 'push' : 'feed'
+  // A tag read goes further back than the slot parks, and comes forward to it.
+  if (move.by === 'slot') return flow.kind === 'hub' ? 'park' : 'push'
+  return 'feed'
 }
 
 /** A move too short to reach the speed it was set to got to twice its average at most, as it sped up the whole way. */

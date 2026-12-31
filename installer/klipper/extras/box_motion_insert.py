@@ -44,9 +44,14 @@
 # so the spool turns past it and vo_box_rfid can tell its tag from the other
 # slot's on the reader, and waits for the read to end, about 30 s for a
 # spool without a tag, as QIDI's slot read did. A run that reads a tag goes at
-# most READ_SPEED to the hub and back. The other slot's tag, standing at the
-# reader, drowns out the slot's own (issue 933), so a parked slot beside the
-# one read first goes CLEAR_LENGTH back when that takes a tag off the reader:
+# most READ_SPEED to the hub. A parked slot turns its spool only part of a turn
+# on the way, so from the hub it goes back at READ_BACK_SPEED until the read
+# ends, up to a full turn, READ_TURN, and parks from there (issue 1060). It
+# goes back no further than the shortest run to the hub a grabbed slot made,
+# which leaves the filament 50 mm in the slot. The other slot's tag, standing
+# at the reader, drowns out the slot's own (issue 933), so a parked slot beside
+# the one read first goes CLEAR_LENGTH back when that takes a tag off the
+# reader:
 # - READ_RFID SLOT=<n>, with the slot's filament at its inlet, the hub clear,
 #   and no print running or paused;
 # - the start-up read (_VO_BOX_START_UP): with auto_init_detect on and the hub
@@ -81,17 +86,30 @@ EMPTY, PARKED, AT_INLET, SLOT_FAILED = 0, 1, 3, -1
 FILAMENT = 0
 EXTERNAL = "slot16"
 HUB = "hub"
+# vo_box_motion's RUN distance (box_motion.py), and what a flow's record names
+# as the end of the move back that reads a tag.
+RUN, TAG = "run", "tag"
 # How far a run to the hub goes at most, mm, as QIDI's does.
 HUB_REACH = 3000.
 HUB_RECORD = "vo_box_hub_slot"
 HUB_MISSED = ("QDE_004_001", "Slot loading failure, please check the "
               "trigger, please reload %s.")
+LEFT_INLET = ("%s's filament left its inlet while its tag was read, so it's "
+              "out of the feeder. Push it back into the inlet.")
 # QIDI's tag read polls every 0.3 s for up to 30 s.
 READ_WAIT, READ_POLL = 32., .3
 # The fastest a run that reads a tag turns the spool, mm/s: 18 mm between two
 # polls. A tag passes the reader in 10 to 30 mm of a turn, and at 150 mm/s the
 # spool turns 45 mm between polls, so its tag can go by unseen.
 READ_SPEED = 60.
+# How fast it goes back from the hub, 9 mm between two polls, since a tag has
+# to be read twice.
+READ_BACK_SPEED = 30.
+# How far back from the hub a read goes at most, mm: a little over one turn,
+# 450 to 650 mm (Plus 5, 2026-11-16). At READ_BACK_SPEED it ends within QIDI's
+# 30 s. A slot whose distance to the hub is shorter goes back less, and until
+# its Box measured one, CLEAR_LENGTH past where it parks.
+READ_TURN = 700.
 # How far back a parked slot goes, mm, to take its tag off the reader before
 # the slot beside it is read. A Bambu Lab tag answered over 65 mm of a Plus 5
 # slot's motion (2026-12-26).
@@ -235,6 +253,11 @@ class InsertMotion:
         self.idle_inserts.discard(slot)
         if slot in self.hub_runs:
             self.hub_runs.remove(slot)
+        try:
+            self.box.prints.note_run_out(slot)
+        except Exception:
+            logging.exception("vo_box_motion: recording that %s ran out "
+                              "failed", label)
         if print_state == "printing" and self.engine.loaded_slot() == slot:
             try:
                 self.box.prints.on_inlet_runout(slot)
@@ -405,10 +428,10 @@ class InsertMotion:
 
     def hub_run(self, slot, read=False):
         """Run SLOT's filament to the hub and park it PARK_LENGTH back,
-        reading its tag on the way with READ, at READ_SPEED at most. True
-        once parked and saved 1; False when the hub didn't detect it, with the
-        slot parked, saved -1, and QDE_004_001 reported. Run from a G-code command, with _refusal()
-        None."""
+        reading its tag on the way with READ. True once parked and saved 1;
+        False when the hub didn't detect it, with the slot parked, saved -1,
+        and QDE_004_001 reported, or when the filament left its inlet. Run
+        from a G-code command, with _refusal() None."""
         engine = self.engine
         label = engine.slot_label(slot)
         obj = self.box.motion.hardware.box_stepper(slot)
@@ -419,6 +442,9 @@ class InsertMotion:
         if reader is not None:
             hub_speed = min(hub_speed, READ_SPEED)
             park_speed = min(park_speed, READ_SPEED)
+        back_speed = min(park_speed, READ_BACK_SPEED)
+        grabbed = self._variables().get("slot%d" % (slot,)) == AT_INLET
+        out = False
         self.running = slot
         self.box.recorder.begin("hub", slot)
         try:
@@ -429,21 +455,35 @@ class InsertMotion:
                 reader.start_rfid_read(obj)
             if rfid is not None:
                 rfid.spool_turns(slot, (hub_speed, values["hub_accel"]),
-                                 (park_speed, values["park_accel"]))
+                                 (back_speed, values["park_accel"]))
             logging.info("vo_box_motion: running %s to the hub%s", label,
                          ", reading its tag" if reader is not None else "")
             with self.box.motion.borrow(slot) as rail:
-                reached = rail.home(HUB, HUB_REACH, hub_speed,
-                                    values["hub_accel"]).triggered
+                run = rail.home(HUB, HUB_REACH, hub_speed,
+                                values["hub_accel"])
+                reached, back = run.triggered, 0.
                 if reached:
                     engine.save(HUB_RECORD, "slot%d" % (slot,))
+                    if grabbed and run.moved > values["park_length"]:
+                        self.box.measure(RUN, slot, run.moved)
                 self._check_up()
-                rail.move(-values["park_length"], park_speed,
-                          values["park_accel"])
+                if reached and self._reading(reader):
+                    back = self._read_back(rail, slot, reader, back_speed,
+                                           values["park_accel"])
+                    out = not self._inlet(slot)
+                if not self._reading(reader):
+                    park_speed = values["park_speed"]
+                if not out:
+                    rail.move(back - values["park_length"], park_speed,
+                              values["park_accel"])
             if not reached:
                 self.box.recorder.paused(None, dict(
                     zip(("code", "message"),
                         (HUB_MISSED[0], HUB_MISSED[1] % (label,)))))
+                self.box.recorder.end("failed")
+            elif out:
+                self.box.recorder.paused(None, {"message": LEFT_INLET
+                                                % (label,)})
                 self.box.recorder.end("failed")
             self.box.recorder.finished()
         except Exception:
@@ -457,6 +497,10 @@ class InsertMotion:
                 self._wake()
         if self._variables().get(HUB_RECORD) == "slot%d" % (slot,):
             engine.save(HUB_RECORD, "")
+        if out:
+            # Its inlet clearing saved it empty.
+            self.gcode.respond_raw("!! " + LEFT_INLET % (label,))
+            return False
         if not reached:
             self._save_slot(slot, SLOT_FAILED)
             code, message = HUB_MISSED
@@ -469,11 +513,32 @@ class InsertMotion:
             engine.save_none_loaded()
         logging.info("vo_box_motion: %s parked %s mm behind the hub", label,
                      values["park_length"])
-        if reader is not None:
-            while getattr(reader, "read_rfid_timer", None) is not None \
-                    and self.reactor.monotonic() < started + READ_WAIT:
-                engine.wait(READ_POLL)
+        while self._reading(reader) \
+                and self.reactor.monotonic() < started + READ_WAIT:
+            engine.wait(READ_POLL)
         return True
+
+    @staticmethod
+    def _reading(reader):
+        """Whether READER's slot read still runs."""
+        return getattr(reader, "read_rfid_timer", None) is not None
+
+    def _read_back(self, rail, slot, reader, speed, accel):
+        """Pull SLOT back from the hub until READER's read ends, up to a full
+        turn of the spool or as far as the slot still holds the filament. It
+        also stops if the inlet clears. Returns how far it went."""
+        room = self.box.behind_hub(slot)
+        if room is None:
+            room = self.box.values(slot)["park_length"] + CLEAR_LENGTH
+        limit = min(READ_TURN, room)
+        back = rail.back(limit, speed, accel,
+                         lambda: not self._reading(reader)
+                         or not self._inlet(slot), TAG)
+        logging.info("vo_box_motion: %s went %.0f of %.0f mm back from the "
+                     "hub for its tag; the read %s",
+                     self.engine.slot_label(slot), back, limit,
+                     "still runs" if self._reading(reader) else "has ended")
+        return back
 
     # --------------------------------------------------------- tag reads
     def read_tag(self, slot):

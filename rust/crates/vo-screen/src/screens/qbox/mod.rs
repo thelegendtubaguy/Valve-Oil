@@ -24,7 +24,7 @@ use crate::data::filaments;
 use crate::data::i18n::Language;
 use crate::data::qbox::{self, EXTERNAL_SLOT};
 use crate::data::state::State;
-use crate::gfx::color::Color;
+use crate::gfx::color::{Color, Look};
 use crate::gfx::geom::Rect;
 use crate::gfx::text::TextStyle;
 use crate::ui::frame::Ui;
@@ -93,6 +93,8 @@ pub enum BoxAction {
     Unload(usize),
     /// Out of the Box altogether, from the toolhead or the slot.
     Eject(usize),
+    /// Purge the rest of a slot that ran out from the toolhead.
+    PurgeRest(usize),
     /// Clear a slot's Tangled mark.
     ClearTangled(usize),
     /// Have the Box feed the loaded slot again.
@@ -124,7 +126,14 @@ pub enum BoxAction {
     Step(Step),
     /// A material, brand, or filament on one of those pages.
     Pick(edit::PickAct),
+    /// The color for the picked one of the filament's.
     Color(Color),
+    /// One of the filament's colors to change.
+    ColorAt(usize),
+    AddColor,
+    RemoveColor(usize),
+    /// Whether the colors blend along the filament, rather than running side by side.
+    Gradient(bool),
     /// Same as: another slot's filament and color.
     SameAs(usize),
     Save,
@@ -415,6 +424,11 @@ pub fn act(view: &mut View, s: &mut State, a: BoxAction) -> Vec<Effect> {
                 return vec![boxed(a, cmd::eject(&b, i))];
             }
         }
+        BoxAction::PurgeRest(i) => {
+            if slot_of(i).is_some_and(|sl| model::slot_actions(&b, &sl).purge) {
+                return vec![boxed(a, cmd::PURGE_REST.into())];
+            }
+        }
         BoxAction::FeedAgain => {
             if b.ready && b.feed_stopped.is_some() {
                 return vec![gcode(cmd::feed_again())];
@@ -484,17 +498,17 @@ pub fn act(view: &mut View, s: &mut State, a: BoxAction) -> Vec<Effect> {
         BoxAction::BlankTagSet => {
             let Page::Edit(e) = &v.page else { return Vec::new() };
             let (slot, Some(tag)) = (e.slot, e.blank.clone()) else { return Vec::new() };
-            let Some((filament, color)) = e.complete() else { return Vec::new() };
+            let Some((filament, look)) = e.complete() else { return Vec::new() };
+            let look = filaments::saved_look(&look);
             let Some(sl) = slot_of(slot).filter(|sl| b.can_answer_blank_tag && model::edit_free(&b, sl)) else {
                 return Vec::new();
             };
-            // A multicolor spool's saved colors, while the picked color is still its first, as VO UI starts from.
-            let saved = qbox::colors(s.printer.variable(&format!("color_slot{slot}")));
-            let colors = if sl.color == Some(color) && saved.first() == Some(&color) { saved } else { vec![color] };
+            let blends = filaments::gradient_line(slot, &look, &sl.look);
+            let answer = cmd::blank_tag(slot, &filament, look.colors());
             // Back to the slots, as Save goes; a question answered elsewhere meanwhile sends nothing.
             v.page = Page::Slots;
             if model::blank_tags(&s.printer).iter().any(|t| t.slot == slot && t.tag == tag && t.open()) {
-                let call = Call::gcode(cmd::blank_tag(slot, &filament, &colors));
+                let call = Call::gcode(blends.into_iter().chain([answer]).collect::<Vec<_>>().join("\n"));
                 return vec![Effect::BlankTag(slot, tag, call)];
             }
         }
@@ -518,12 +532,11 @@ pub fn act(view: &mut View, s: &mut State, a: BoxAction) -> Vec<Effect> {
                 Some(_) => return Vec::new(),
                 None => {}
             }
-            let Some(color) = e.color else { return Vec::new() };
             e.tag = Some(tag::TagRun {
                 slot: e.slot,
                 after: 0,
                 filament: edit::picked_name(s, &b, e),
-                color,
+                look: edit::tag_look(&e.look),
                 turns: tag::turns(&s.printer, e.slot),
                 format: None,
                 phase: tag::Phase::Ready,
@@ -629,7 +642,14 @@ pub fn act(view: &mut View, s: &mut State, a: BoxAction) -> Vec<Effect> {
             v.page = Page::Slots;
             return vec![gcode(format!("VO_BOX_BACKUPS SLOT={source} ORDER={order}"))];
         }
-        a @ (BoxAction::Step(_) | BoxAction::Pick(_) | BoxAction::Color(_) | BoxAction::SameAs(_)) => {
+        a @ (BoxAction::Step(_)
+        | BoxAction::Pick(_)
+        | BoxAction::Color(_)
+        | BoxAction::ColorAt(_)
+        | BoxAction::AddColor
+        | BoxAction::RemoveColor(_)
+        | BoxAction::Gradient(_)
+        | BoxAction::SameAs(_)) => {
             if let Page::Edit(e) = &mut v.page {
                 if b.slot(e.slot).is_some_and(|sl| model::edit_free(&b, sl)) {
                     e.apply(s, &b, a);
@@ -703,22 +723,24 @@ pub fn drag(view: &mut View, ui: &Ui<Action>, s: &State, from: (f32, f32), to: (
 /// the last written.
 fn start_tag_write(s: &State, b: &BoxModel, e: &mut Edit, format: crate::data::box_model::TagFormat) -> Vec<Effect> {
     let Some(sl) = b.slot(e.slot).cloned() else { return Vec::new() };
-    let Some((filament, color)) = e.complete() else { return Vec::new() };
+    let Some((filament, look)) = e.complete() else { return Vec::new() };
+    let look = edit::tag_look(&look);
     let save = filaments::save_script(&sl, &e.picked());
     e.tag = Some(tag::TagRun {
         slot: e.slot,
         after: tag::job(&s.printer).map_or(0, |j| j.run),
         filament: edit::picked_name(s, b, e),
-        color,
+        look,
         turns: tag::turns(&s.printer, e.slot),
         format: Some(format),
         phase: tag::Phase::Running,
     });
-    let write = Call::gcode(cmd::write_tag(e.slot, &filament, &[color], format));
+    let write = Call::gcode(cmd::write_tag(e.slot, &filament, look.colors(), format));
     save.map(gcode).into_iter().chain([Effect::SaveTagFormat(format), Effect::TagWrite(write)]).collect()
 }
 
-/// Picks the filament page's choices from a fixture: `{"page": "edit", "slot": 1, "color": "#rrggbb"}`, with
+/// Picks the filament page's choices from a fixture: `{"page": "edit", "slot": 1, "color": "#rrggbb"}`, or for several
+/// `"colors"`, a list, with `"gradient": true` when they blend and `"color_at"` the one to change, with
 /// `"blank": true` to answer the slot's blank spool tag, `"filament"` (an ID), `"step"` (`"material"`, `"brand"`, `"filament"`, or `"color"`), and the scroll offsets
 /// `"same_as_x"`, `"in_use_x"`, and `"list_y"` when given, `{"page": "heater", "box": 1, "temp": 45, "hours": 4}`
 /// (`"hours": "never"` for Never), or `{"page": "spool", "slot": 1}`, without a slot for the Spools tab's, with `"material"`, `"search"`, `"list_y"`,
@@ -746,8 +768,13 @@ pub fn view_from_json(v: &Value, s: &State) -> BoxView {
                     Edit::open(s, &b, &sl)
                 };
                 if let Some(c) = v["color"].as_str().and_then(Color::parse) {
-                    e.color = Some(c);
+                    e.look = c.into();
                 }
+                if let Some(colors) = v["colors"].as_array() {
+                    let colors = colors.iter().filter_map(|c| Color::parse(c.as_str()?));
+                    e.look = Look::new(colors, v["gradient"].as_bool().unwrap_or(false));
+                }
+                e.color_at = v["color_at"].as_u64().unwrap_or(0) as usize;
                 if let Some(id) = v["filament"].as_str() {
                     e.pick.filament = Some(id.to_string());
                 }
@@ -762,8 +789,8 @@ pub fn view_from_json(v: &Value, s: &State) -> BoxView {
                 e.in_use_x = v["in_use_x"].as_f64().unwrap_or(0.0) as f32;
                 e.pick.list_y = v["list_y"].as_f64().unwrap_or(0.0) as f32;
                 let name = edit::picked_name(s, &b, &e);
-                let color = e.color.unwrap_or(Color::WHITE);
-                e.tag = tag::from_fixture(&v["tag"], i, name, color);
+                let look = edit::tag_look(&e.look.or(Color::WHITE.into()));
+                e.tag = tag::from_fixture(&v["tag"], i, name, look);
                 view.page = Page::Edit(e);
             }
         }

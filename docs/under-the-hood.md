@@ -38,7 +38,7 @@ Each step that would end a print asks Klipper again right before it runs. Those 
 |---|---|---|
 | `klippy/extras/vo_*.py` | Valve Oil's Klipper modules, behind the features in [Print start and end](print-start.md), [QIDI Box](qidi-box.md), the [spool library](qidi-box.md#the-spool-library), [Spoolman](spoolman.md), [Fixes](fixes.md), and [Tools](tools.md), the [earlier command names](settings.md#commands), and the printer warnings in Fluidd's warning banner. | Klipper |
 | [Shake&Tune](tools.md#shaketune) installed by hand | Removed: its folder, its link in QIDI's `klippy/extras`, its `[update_manager]` section in `moonraker.conf`, its links and `[include]` lines in the config folder, and the `[shaketune]` section. Earlier results stay. Uninstall doesn't put it back. | Klipper, and Moonraker when its section is removed |
-| `klippy/extras/homing.py` | QIDI's own is put back where a release up to 26.12.28.5 replaced it. | None |
+| `klippy/extras/homing.py` | QIDI's own is put back where a release up to 26.12.30.1 replaced it. | None |
 | `klippy/extras/print_stats_manager.py` | Keeps the [real shutdown reason](fixes.md#the-real-error-instead-of-mcu-shutdown) on screen. | Klipper, once |
 | `klippy/extras/box_config.py` | Lets Fluidd set Box heater targets, capped at 65 °C. | Klipper, once |
 | `klippy/chelper/c_helper.so` | Replaced with Klipper's C code built with [later upstream fixes](fixes.md#fixes-in-klippers-c-code). QIDI's source files beside it are unchanged. | Klipper, once |

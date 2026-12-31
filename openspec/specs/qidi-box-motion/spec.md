@@ -33,7 +33,7 @@ Box flows SHALL run the same steps, sensor checks, retries, errors, and settings
 - **THEN** both retry from two toolhead positions and shake the toolhead in the same pattern, extruding the same amounts at the same speed and acceleration, each scaled to its own bed
 
 ### Requirement: Inserted filament runs to the hub and parks
-When filament is inserted at a slot's inlet, Valve Oil SHALL grab it 50 mm into the slot. Between prints, with tag reads on insertion on and the hub sensor clear, it SHALL then run each inserted slot to the hub at the hub speed and acceleration until the hub sensor detects it once, park it the park length behind the hub at the park speed and acceleration, read its tag, and save it parked. Every run that reads a tag SHALL go at most 60 mm/s to the hub and back.
+When filament is inserted at a slot's inlet, Valve Oil SHALL grab it 50 mm into the slot. Between prints, with tag reads on insertion on and the hub sensor clear, it SHALL then run each inserted slot to the hub at the hub speed and acceleration until the hub sensor detects it once, park it the park length behind the hub at the park speed and acceleration, read its tag, and save it parked. Every run that reads a tag SHALL go at most 60 mm/s to the hub.
 
 #### Scenario: Filament inserted between prints
 - **WHEN** filament is inserted at one or more slots between prints, with tag reads on insertion on and the hub sensor clear
@@ -529,6 +529,39 @@ When another slot loads after the loaded slot ran out, with QIDI's `auto_reload_
 - **WHEN** the operator pulls the rest out of the toolhead after that pause and resumes, with the slot that ran out still empty
 - **THEN** the print's new slot loads without another purge, the empty slot's tools move to its backup slot, and the print resumes
 
+### Requirement: The rest of a slot that ran out is purged between prints
+When the loaded slot's inlet clears with its filament at the toolhead, Valve Oil SHALL remember that the slot ran out until the toolhead sensor clears, across Klipper restarts. Between prints `VO_BOX_PURGE_REST` SHALL purge the rest at the chute as a runout reload does, and Valve Oil UI and the VO screen SHALL offer it on the slot. Nothing SHALL try to pull the rest back.
+
+#### Scenario: A print ends on a slot that ran out
+- **WHEN** a print completes or is cancelled with the rest of a slot that ran out at the toolhead, and no queued print can start
+- **THEN** Valve Oil UI and the VO screen ask whether to purge the rest or leave it, and nothing heats or moves until the operator answers
+- **AND** leaving it on either closes the question on both, and the slot keeps **Purge the rest**
+
+#### Scenario: Purging the rest
+- **WHEN** the operator purges the rest
+- **THEN** the nozzle heats and the rest is purged at the chute until the toolhead sensor clears, with the nozzle wiped and the waste dropped after every 100 mm, both screens show how much came out, and the heater goes off
+- **AND** no slot is recorded as loaded, and new filament waiting in the slot is grabbed
+
+#### Scenario: The purge is stopped
+- **WHEN** the operator stops the purge
+- **THEN** it ends within one 100 mm purge with the heater off, and the slot can still be purged
+
+#### Scenario: Loading with the rest at the toolhead
+- **WHEN** a slot with filament at its inlet, or the external spool, is loaded between prints
+- **THEN** the rest is purged first, and then it loads
+
+#### Scenario: Unloading or ejecting the slot that ran out
+- **WHEN** an unload, or an eject of that slot, is sent
+- **THEN** nothing moves, and the console says to purge the rest
+
+#### Scenario: The rest is past the hub, or the slot has a new spool
+- **WHEN** the hub sensor is clear, or the slot's inlet detects filament again, while the rest is at the toolhead
+- **THEN** it's still offered as that slot's, not as the external spool's or as a loaded slot's
+
+#### Scenario: The rest is taken out by hand
+- **WHEN** the toolhead sensor clears
+- **THEN** the slot is forgotten, and filament fed in afterwards is never purged as its rest
+
 ### Requirement: Manual QIDI Box slot jog
 Valve Oil SHALL provide a console command that moves one Box slot's filament a requested distance toward the toolhead or back toward the spool regardless of the sensors and saved Box state, and SHALL refuse it while a print is printing or a Box flow is moving. It SHALL run while a print is paused and while a flow is paused at a failed step.
 
@@ -596,6 +629,19 @@ A tag read of a Box slot, `READ_RFID` or the start-up read, SHALL run the slot's
 #### Scenario: The start-up read
 - **WHEN** Klipper becomes ready with filament at several slots' inlets and the hub clear
 - **THEN** each of those slots runs to the hub, is read, and parks, one after another
+
+#### Scenario: The tag comes past on the way to the hub
+- **WHEN** a slot's tag is read before its filament reaches the hub
+- **THEN** the slot parks from the hub without turning its spool further
+
+#### Scenario: The tag is on another part of the turn
+- **WHEN** a slot's tag hasn't been read once its filament is at the hub
+- **THEN** the slot goes back from the hub at 30 mm/s at most until the read ends, no more than 700 mm, and then to its parking place
+- **AND** it goes back no further than the shortest distance grabbed filament ran to the hub in the slot's last 10, or while it has none, its Box's shortest less 200 mm, or while that has none, 120 mm past its parking place
+
+#### Scenario: Filament that leaves its inlet during a read
+- **WHEN** a slot's inlet sensor clears while the slot goes back for its tag
+- **THEN** the slot stops and is saved empty, and the console says to push the filament back in
 
 #### Scenario: Filament at the hub
 - **WHEN** a read is asked for with filament at the hub, or while a print is running or paused

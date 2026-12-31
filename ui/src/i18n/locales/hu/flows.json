@@ -92,6 +92,7 @@
       "pull_out": "Az extruder kihúzza",
       "back_to_hub": "Vissza az elosztóhoz",
       "park": "Parkolás",
+      "read_tag": "Címkeolvasás",
       "eject": "Kiadás",
       "push": "Tolás",
       "pull": "Az extruder visszahúz"

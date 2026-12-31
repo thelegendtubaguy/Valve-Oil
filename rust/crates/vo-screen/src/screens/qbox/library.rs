@@ -128,7 +128,7 @@ pub fn header(ui: &mut Ui<Action>, s: &State, p: &SpoolPage, r: Rect, spool: Opt
     let slot = p.slot.and_then(|slot| b.slot(slot));
     let x = icon.right() + 16.0;
     // Nothing counted yet is a full spool with nothing used.
-    let uncounted = slot.filter(|sl| sl.present).map(|sl| Spool { color: sl.color, ..Spool::default() });
+    let uncounted = slot.filter(|sl| sl.present).map(|sl| Spool { look: sl.look, ..Spool::default() });
     let counted = spool.or(uncounted.as_ref());
     spool::spool_icon(ui, icon.center_x(), icon.center_y(), icon.h, counted);
     let (name, sub) = match spool {

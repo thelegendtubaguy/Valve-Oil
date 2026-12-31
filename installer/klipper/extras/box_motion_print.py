@@ -62,6 +62,13 @@
 # (vo_box_runout_continue's move_tools), for when the print next needs them,
 # also on that resume.
 #
+# A print that ends with the rest still at the toolhead leaves it there. The
+# slot is kept in RUN_OUT until the toolhead sensor clears, and run_out in
+# vo_box_motion's status names it between prints, with whether to ask the
+# operator about it. VO_BOX_PURGE_REST purges it (step BOX_PURGE), a load
+# purges it first, and an unload, or an eject of that slot, is refused, since
+# its slot motor has nothing to pull. LEAVE=1 stops the question.
+#
 # TOOL_CHANGE_START F=<from> T=<to> and TOOL_CHANGE_END wrap a print's
 # filament change. Between them vo_box_motion's tool_change is on, and Valve
 # Oil UI and the VO screen hide spare-slot ejects. For a change between two
@@ -118,6 +125,9 @@ CODE_PURGE = "QDE_004_017"
 # QIDI pushes once the sensor clears, wiped and dropped too, since the change
 # that follows neither cuts nor wipes.
 PURGE_LENGTH = 100.
+# Saved variable: {"slot": the loaded slot that ran out, "leave": 1 once the
+# operator leaves its rest in}, until the toolhead sensor clears.
+RUN_OUT = "vo_box_run_out"
 PURGES = 40
 PURGE_WIPE = ("M106 S255\nM400\nG4 P5000\nVO_WIPE_NOZZLE_DROP\n"
               "RESTORE_GCODE_STATE NAME=vo_runout_purge")
@@ -207,6 +217,24 @@ class PrintFlows:
         self.printer.register_event_handler("virtual_sdcard:reset_file",
                                             self._reset_file)
 
+        self.engine.step("BOX_PURGE", self.box_purge)
+        self.gcode.register_command("VO_BOX_PURGE_REST", self.cmd_PURGE_REST,
+                                    desc=self.cmd_PURGE_REST_help)
+        # vo-actor: Klipper start; follows the toolhead sensor, to forget the
+        # slot that ran out once its rest is gone. It only saves a variable.
+        self.printer.register_event_handler("klippy:ready", self._ready)
+
+    def _ready(self):
+        helper = getattr(self.printer.lookup_object(TOOLHEAD_SENSOR, None),
+                         "runout_helper", None)
+        noted = getattr(helper, "note_filament_present", None)
+        if noted is not None:
+            def note(eventtime, present, *args, **kwargs):
+                if not present:
+                    self._forget_run_out()
+                return noted(eventtime, present, *args, **kwargs)
+            helper.note_filament_present = note
+
     # ------------------------------------------------------------- state
     def _variables(self):
         return self.engine.variables()
@@ -275,6 +303,91 @@ class PrintFlows:
             == "1" \
             and self._inlet_filament(loaded) is False \
             and (self.engine.toolhead_filament() or self.unpurged == loaded)
+
+    # ------------------------------------------- the rest of a slot that ran out
+    def _run_out_record(self):
+        saved = self._variables().get(RUN_OUT)
+        return saved if isinstance(saved, dict) else {}
+
+    def note_run_out(self, slot):
+        """Remember that SLOT, the loaded slot, ran out: its inlet cleared with
+        its filament at the toolhead. Once the tail is past the hub, or new
+        filament is in the slot, no sensor tells its rest from another's."""
+        if self.engine.loaded_slot() == slot \
+                and self.engine.toolhead_filament():
+            self.engine.save(RUN_OUT, {"slot": slot})
+
+    def _forget_run_out(self):
+        if self._variables().get(RUN_OUT) is None:
+            return
+        try:
+            self.engine.save(RUN_OUT, None)
+        except Exception:
+            logging.exception("vo_box_motion: forgetting the slot that ran "
+                              "out failed")
+
+    def run_out(self):
+        """The slot that ran out whose rest is at the toolhead, where the Box
+        can't pull it back; or None."""
+        engine = self.engine
+        loaded = engine.loaded_slot()
+        if loaded not in self._slots() or not engine.toolhead_filament():
+            return None
+        if self._run_out_record().get("slot") == loaded or (
+                engine.hub_filament()
+                and self._inlet_filament(loaded) is False):
+            return loaded
+        return None
+
+    def run_out_status(self):
+        """Between prints, the slot whose rest can be purged, and whether to
+        ask about it: until the operator leaves it, and unless a queued print
+        that can start purges it first."""
+        slot = None if self.engine.printing() else self.run_out()
+        if slot is None:
+            return None
+        queue = self.printer.lookup_object("vo_print_queue", None)
+        waits = (getattr(queue, "status", None) or {}).get("next") is not None
+        return {"slot": slot, "ask": self.engine.flow is None and not waits
+                and not self._run_out_record().get("leave")}
+
+    def box_purge(self, flow):
+        """BOX_PURGE: the rest of the slot that ran out, purged at the chute,
+        and the slot no longer loaded. New filament in the slot is then
+        grabbed."""
+        slot = flow.data.setdefault("rest", self.run_out())
+        if slot is None:
+            return True
+        feed = self.box.feed
+        if feed is not None and feed.armed is not None:
+            feed.stop(feed.armed[1])
+        if not self._purge_rest(slot, flow):
+            return False
+        self.engine.save_none_loaded()
+        self.box.loads.record_hub(slot, True)
+        loads_it = flow.flow_id == self.engine.PURGE_LOAD_FLOW \
+            and flow.slot == slot
+        if self._inlet_filament(slot) and not loads_it:
+            self.box.inserts.grab(slot, idle=not self.engine.printing())
+        return True
+
+    cmd_PURGE_REST_help = ("Purge the rest of a QIDI Box slot that ran out at "
+                           "the chute, or LEAVE=1 to stop being asked")
+
+    def cmd_PURGE_REST(self, gcmd):
+        engine = self.engine
+        if engine.printing():
+            raise gcmd.error("VO_BOX_PURGE_REST not run: a print is %s. The "
+                             "print purges the rest itself before it uses "
+                             "another slot." % (engine.print_state(),))
+        slot = self.run_out()
+        if slot is None:
+            raise gcmd.error("VO_BOX_PURGE_REST not run: no filament of a Box "
+                             "slot that ran out is in the toolhead.")
+        if gcmd.get_int("LEAVE", 0, minval=0, maxval=1):
+            engine.save(RUN_OUT, {"slot": slot, "leave": 1})
+            return
+        self.box.loads.purge_run_out(slot)
 
     def _arm(self, slot):
         if self.box.feed is not None:
@@ -442,25 +555,34 @@ class PrintFlows:
         self._arm(target)
         return True
 
-    def _purge_rest(self, slot):
+    def _purge_rest(self, slot, flow=None):
         """Purge the rest of SLOT's filament at the chute until the toolhead
-        sensor clears; False, with QDE_004_017, if it never does."""
+        sensor clears; False, with QDE_004_017, if it never does, or once
+        FLOW, the flow it's a step of, was stopped."""
         label = self._label(slot)
         limit = PURGES * PURGE_LENGTH
         logging.info("vo_box_motion: %s ran out with its tail at the "
                      "toolhead; purging it, up to %.0f mm", label, limit)
         self.gcode.respond_info(
-            "%s ran out. Purging the rest of its filament at the chute before "
-            "the next slot loads." % (label,))
+            "%s ran out. Purging the rest of its filament at the chute%s."
+            % (label, "" if flow is not None and flow.flow_id
+               == self.engine.PURGE_FLOW else " before the next slot loads"))
         purged = 0.
         with self._part_fan_kept(), self.box.recorder.extruding():
             self.engine.run_gcode("MOVE_TO_TRASH")
             while self.engine.toolhead_filament():
+                if flow is not None:
+                    if self.engine.flow is not flow:
+                        return False
+                    flow.data["purged"] = purged
+                    self.engine._publish()
                 if purged >= limit:
                     return self.engine.fail(
                         "The rest of %s's filament didn't clear the toolhead "
                         "sensor after %.0f mm of purging. Pull it out of the "
-                        "toolhead, then resume." % (label, purged), CODE_PURGE)
+                        "toolhead, then %s." % (
+                            label, purged, "resume" if flow is None
+                            else "retry"), CODE_PURGE)
                 self.engine.run_gcode(PURGE_SCRIPT)
                 purged += PURGE_LENGTH
             self.engine.run_gcode(PURGE_END)

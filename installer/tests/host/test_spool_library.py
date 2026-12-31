@@ -198,8 +198,13 @@ class SpoolLibraryTests(unittest.IsolatedAsyncioTestCase):
         for action, spool, tag, filament, answer, expected in (
                 ("find", 4, UID, FILAMENT, {"spool": {"id": 17}}, "SPOOL=17"),
                 ("find", None, UID, None, {"spool": None}, "SPOOL=0"),
-                ("start", None, None, dict(FILAMENT, library=None, colors=["FF0000", "00FF00"]), {"spool": {"id": 18}},
-                 "SPOOL=18")):
+                ("find", None, UID, None, {"spool": {"id": 17, "filament": {
+                    "multi_color_hexes": "000000,A34342", "multi_color_direction": "longitudinal"}}},
+                 "SPOOL=17 COLORS=000000,A34342 GRADIENT=1"),
+                ("find", None, UID, None, {"spool": {"id": 17, "filament": {"multi_color_hexes": "x SPOOL=3"}}},
+                 "SPOOL=17"),
+                ("start", None, None, dict(FILAMENT, library=None, colors=["FF0000", "00FF00"], gradient=True),
+                 {"spool": {"id": 18}}, "SPOOL=18")):
             with self.subTest(action=action):
                 server.requests.clear()
                 server.answer = Response(body=answer)

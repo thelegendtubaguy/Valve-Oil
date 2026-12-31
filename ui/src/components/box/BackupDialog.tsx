@@ -5,6 +5,7 @@ import { t } from '../../i18n'
 import { qidiBoxSlotLabel, type BoxState, type QidiBoxSlot } from '../../state/box'
 import { backupCommand, moveBackup } from '../../state/runout'
 import { slotText } from './BoxTools'
+import { lookBackground } from './filament-choices'
 import { send } from '../control/common'
 
 type Props = { box: BoxState; slot: QidiBoxSlot; order: number[]; candidates: number[] | null }
@@ -39,7 +40,7 @@ function BackupDialog({ box, slot, order: live, candidates: liveCandidates, onCl
     const spool = box.slots.find((s) => s.index === n)
     if (!spool || !candidates.includes(n)) return <span className="text-warn">{qidiBoxSlotLabel(n)} · {t('box.backups.unavailable')}</span>
     return <span className="flex min-w-0 items-center gap-2 text-left">
-      <span className="size-4 shrink-0 rounded-full border border-line" style={{ backgroundColor: spool.color ?? undefined }} />
+      <span className="size-4 shrink-0 rounded-full border border-line" style={{ background: lookBackground(spool) }} />
       <span className="break-words min-w-0">{slotText(spool)}</span>
     </span>
   }

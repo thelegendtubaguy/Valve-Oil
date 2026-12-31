@@ -70,8 +70,8 @@
 # What happens when a Box slot runs out is one setting, the saved variable
 # vo_box_runout: "pause", "type" (another loaded slot with the same filament
 # type, PLA to PLA, not PLA-CF or PLA-S, in any color and from any vendor) or
-# "type_color" (the same type and the same color). A slot's saved backup order
-# (below) comes before it. Until it's saved it follows the two settings it
+# "type_color" (the same type and the same color, or for a spool of several
+# the same colors in any order). A slot's saved backup order (below) comes before it. Until it's saved it follows the two settings it
 # replaced: vo_box_runout_auto_continue 1 is "type", QIDI's auto_reload_detect
 # 1 "type_color", else "pause"; Klipper's first start saves it.
 #
@@ -197,6 +197,19 @@ def same_type(a, b):
     """Whether two filament types are the same, ignoring case and spacing."""
     a = re.sub(r"\s+", " ", str(a or "")).strip().upper()
     return bool(a) and a == re.sub(r"\s+", " ", str(b or "")).strip().upper()
+
+
+def _colors(value):
+    """A slot's saved or resolved colors as text, joined by commas. A spool
+    of several has a list."""
+    values = value if isinstance(value, (list, tuple)) else [value]
+    return ",".join(filter(None, (_text(color).upper() for color in values)))
+
+
+def same_colors(a, b):
+    """Whether two slots' colors, as filament() gives them, are the same ones
+    in any order. A black and red spool isn't a black one."""
+    return bool(a) and set(a.split(",")) == set(b.split(","))
 
 
 def _truthy(value):
@@ -485,8 +498,8 @@ class BoxRunoutContinue:
                 queue.slots_in_use(eventtime) if queue is not None else ()):
             if number == ran or not same_type(available.get(number), kind):
                 continue
-            if mode == "type_color" and (not color or self.filament(
-                    number, eventtime, resolved)[3] != color):
+            if mode == "type_color" and not same_colors(
+                    color, self.filament(number, eventtime, resolved)[3]):
                 continue
             return number, None, ""
         if mode == "type_color":
@@ -499,9 +512,14 @@ class BoxRunoutContinue:
         and color as `ran` first, and among equals those no queued print
         (vo_print_queue) uses."""
         ran_out = filament(ran)
-        known = ran_out[1] and ran_out[3]
+
+        def other(number):
+            theirs = filament(number)
+            return theirs[1:3] != ran_out[1:3] \
+                or not same_colors(ran_out[3], theirs[3])
+        known = bool(ran_out[1] and ran_out[3])
         return sorted(range(self.box_count() * 4), key=lambda n: (
-            bool(known) and filament(n)[1:] != ran_out[1:], n in queued))
+            known and other(n), n in queued))
 
     def takes_over(self, slots, eventtime, queued):
         """For each slot, the Box slots a print that starts on it goes on to
@@ -529,8 +547,8 @@ class BoxRunoutContinue:
                                     if order is None else order)
                         if n != slot and n not in chain
                         and same_type(available.get(n), kind)
-                        and (order is not None or mode == "type" or color
-                             and filament(n)[3] == color)]
+                        and (order is not None or mode == "type"
+                             or same_colors(color, filament(n)[3]))]
                 if not left:
                     return chain
                 ran = left[0]
@@ -834,7 +852,8 @@ class BoxRunoutContinue:
     def filament(self, number, eventtime, resolved=None):
         """(type, filament, vendor, color) of a slot's filament, each "" when
         unknown: the filament library's entry for the ID QIDI saved, else
-        QIDI's own. The color is always QIDI's."""
+        QIDI's own. The color is always QIDI's, with commas between a
+        spool's several."""
         qidi = self._qidi_filament(number, eventtime, resolved)
         library = self.printer.lookup_object("vo_filament_library", None)
         found = library.by_id(_text(saved_variables(self.printer).get(
@@ -869,12 +888,10 @@ class BoxRunoutContinue:
         # QIDI types an external spool's filament it doesn't know "Unknown".
         if hasattr(info, "get") and _text(
                 info.get("filament_type")) not in ("", "Unknown"):
-            color = info.get("color_rgb_str")
-            if isinstance(color, list):
-                color = color[0] if color else ""
             return (_text(info.get("filament_type")),
                     _text(info.get("filament_str")),
-                    _text(info.get("vendor_str")), _text(color).upper())
+                    _text(info.get("vendor_str")),
+                    _colors(info.get("color_rgb_str")))
         variables = saved_variables(self.printer)
         filament_id = _text(variables.get("filament_slot%d" % (number,)))
         listed = self._filament_list()
@@ -882,10 +899,7 @@ class BoxRunoutContinue:
             if filament_id.isdigit() else None
         entry = entry or {}
         vendor = _text(variables.get("vendor_slot%d" % (number,)))
-        color = variables.get("color_slot%d" % (number,))
-        if isinstance(color, list):
-            color = color[0] if color else ""
-        color = _text(color)
+        color = _colors(variables.get("color_slot%d" % (number,)))
         return (_text(entry.get("type")),
                 _text(entry.get("filament")) or filament_id,
                 listed.get("vendor_list", {}).get(vendor, vendor),

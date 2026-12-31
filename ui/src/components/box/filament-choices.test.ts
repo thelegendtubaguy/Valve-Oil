@@ -97,7 +97,8 @@ const slot = (index: number, filamentId: string | null, color: string | null, pr
   name: null,
   type: null,
   vendor: null,
-  color,
+  colors: color ? [color.toUpperCase()] : [],
+  gradient: false,
   minTemp: null,
   maxTemp: null,
   boxMaxTemp: null,
@@ -126,20 +127,38 @@ describe('Same as', () => {
   it("saves the source slot's filament and color", () => {
     const source = SLOTS[0]
     const edited = SLOTS[1]
-    const lines = slotSaveLines(1, { filament: source.filamentId, color: source.color }, { filament: edited.filamentId, color: edited.color })
+    const lines = slotSaveLines(1, { filament: source.filamentId, look: source }, { filament: edited.filamentId, look: edited })
     expect(lines).toEqual([`SAVE_VARIABLE VARIABLE=filament_slot1 VALUE='"QFA01"'`, `SAVE_VARIABLE VARIABLE=color_slot1 VALUE="['33373D']"`])
   })
 })
 
+const one = (color: string) => ({ colors: [color], gradient: false })
+
 describe('saving', () => {
+  it('saves every color, and whether they blend before them, so no other look shows between the two', () => {
+    const saved = { filament: 'QFA05', look: one('#000000') }
+    const blended = { colors: ['#000000', '#a34342', '#A34342', '#FFFFFF'], gradient: true }
+    expect(slotSaveLines(2, { filament: 'QFA05', look: blended }, saved)).toEqual([
+      `SAVE_VARIABLE VARIABLE=vo_gradient_slot2 VALUE="['000000','A34342','FFFFFF']"`,
+      `SAVE_VARIABLE VARIABLE=color_slot2 VALUE="['000000','A34342','FFFFFF']"`,
+    ])
+    const look = { colors: ['#000000', '#A34342', '#FFFFFF'], gradient: true }
+    expect(slotSaveLines(2, { filament: 'QFA05', look: blended }, { filament: 'QFA05', look })).toEqual([])
+    expect(slotSaveLines(2, { filament: 'QFA05', look: { ...look, gradient: false } }, { filament: 'QFA05', look })).toEqual([`SAVE_VARIABLE VARIABLE=vo_gradient_slot2 VALUE="[]"`])
+    expect(slotSaveLines(2, { filament: 'QFA05', look: one('#000000') }, { filament: 'QFA05', look })).toEqual([
+      `SAVE_VARIABLE VARIABLE=vo_gradient_slot2 VALUE="[]"`,
+      `SAVE_VARIABLE VARIABLE=color_slot2 VALUE="['000000']"`,
+    ])
+  })
+
   it('sends nothing when nothing changed, and leaves a removed color as it was', () => {
-    const saved = { filament: 'QFA00', color: '#F2EFE8' }
-    expect(slotSaveLines(3, { ...saved, color: '#f2efe8' }, saved)).toEqual([])
+    const saved = { filament: 'QFA00', look: one('#F2EFE8') }
+    expect(slotSaveLines(3, { ...saved, look: one('#f2efe8') }, saved)).toEqual([])
   })
 
   it('sends only what changed', () => {
-    expect(slotSaveLines(3, { filament: 'QFA00', color: '#8B1E2B' }, { filament: 'QFA00', color: '#000000' })).toEqual([`SAVE_VARIABLE VARIABLE=color_slot3 VALUE="['8B1E2B']"`])
-    expect(slotSaveLines(QIDI_BOX_EXTERNAL_SLOT, { filament: 'QFA01', color: '#000000' }, { filament: 'QFA00', color: '#000000' })).toEqual([`SAVE_VARIABLE VARIABLE=filament_slot16 VALUE='"QFA01"'`])
+    expect(slotSaveLines(3, { filament: 'QFA00', look: one('#8B1E2B') }, { filament: 'QFA00', look: one('#000000') })).toEqual([`SAVE_VARIABLE VARIABLE=color_slot3 VALUE="['8B1E2B']"`])
+    expect(slotSaveLines(QIDI_BOX_EXTERNAL_SLOT, { filament: 'QFA01', look: one('#000000') }, { filament: 'QFA00', look: one('#000000') })).toEqual([`SAVE_VARIABLE VARIABLE=filament_slot16 VALUE='"QFA01"'`])
   })
 })
 
@@ -155,9 +174,9 @@ describe('In use', () => {
     expect(used.find((c) => c.hex === '#FFFFFF')?.slots).toEqual(['2A'])
   })
 
-  it('groups colors whatever their case', () => {
-    const slots = [slot(0, 'QFA00', '#e5484d'), slot(1, 'QFA00', '#E5484D')]
-    expect(inUseColors(slots, 0)).toEqual([{ hex: '#E5484D', slots: ['1A', '1B'] }])
+  it('has each color of a spool of several', () => {
+    const slots = [slot(0, 'QFA00', '#E5484D'), { ...slot(1, 'QFA00', null), colors: ['#000000', '#E5484D'] }]
+    expect(inUseColors(slots, 0)).toEqual([{ hex: '#E5484D', slots: ['1A', '1B'] }, { hex: '#000000', slots: ['1B'] }])
   })
 })
 
@@ -211,7 +230,7 @@ describe('a slot holding a legacy numeric ID', () => {
   it("is offered in Same as and In use, and saving a library filament over it writes the QF ID", () => {
     expect(sameAsSlots([legacy, SLOTS[1]], 1).map((s) => s.label)).toEqual(['1A'])
     expect(inUseColors([legacy], 1)).toEqual([{ hex: '#E5484D', slots: ['1A'] }])
-    expect(slotSaveLines(0, { filament: 'QFA00', color: '#E5484D' }, { filament: legacy.filamentId, color: legacy.color })).toEqual([`SAVE_VARIABLE VARIABLE=filament_slot0 VALUE='"QFA00"'`])
+    expect(slotSaveLines(0, { filament: 'QFA00', look: one('#E5484D') }, { filament: legacy.filamentId, look: legacy })).toEqual([`SAVE_VARIABLE VARIABLE=filament_slot0 VALUE='"QFA00"'`])
   })
 })
 
@@ -255,23 +274,24 @@ describe("a Spoolman spool's filament", () => {
     expect(spoolFilament(LIB, slot, spool(undefined, 'QIDI'))).toBeNull()
   })
 
-  it("takes the spool's color, the first of several, without Spoolman's alpha", () => {
-    expect(spoolFilament(LIB, slot, spool('PETG', 'Polymaker'))).toEqual({ filament: 'QFB12', color: '#1E88E5' })
-    expect(spoolFilament(LIB, slot, spool('PETG', 'Polymaker', undefined, { multi_color_hexes: 'D93A3A,2F6BFF' }))?.color).toBe('#D93A3A')
-    expect(spoolFilament(LIB, slot, spool('PETG', 'Polymaker', undefined, { color_hex: 'D93A3A80' }))?.color).toBe('#D93A3A')
-    expect(spoolFilament(LIB, slot, spool('PETG', 'Polymaker', undefined, {}))?.color).toBeNull()
+  it("takes all the spool's colors and whether they blend, without Spoolman's alpha", () => {
+    expect(spoolFilament(LIB, slot, spool('PETG', 'Polymaker'))).toEqual({ filament: 'QFB12', look: one('#1E88E5') })
+    expect(spoolFilament(LIB, slot, spool('PETG', 'Polymaker', undefined, { multi_color_hexes: 'D93A3A,2F6BFF' }))?.look).toEqual({ colors: ['#D93A3A', '#2F6BFF'], gradient: false })
+    expect(spoolFilament(LIB, slot, spool('PETG', 'Polymaker', undefined, { multi_color_hexes: 'D93A3A,2F6BFF', multi_color_direction: 'longitudinal' }))?.look.gradient).toBe(true)
+    expect(spoolFilament(LIB, slot, spool('PETG', 'Polymaker', undefined, { color_hex: 'D93A3A80' }))?.look).toEqual(one('#D93A3A'))
+    expect(spoolFilament(LIB, slot, spool('PETG', 'Polymaker', undefined, {}))?.look.colors).toEqual([])
   })
 
   it("goes by the filament's ID for a spool of the printer's library alone, and by the rest once that filament is gone", () => {
     const renamed = spool('PLA', 'Fennec', 'Fennec PETG', { external_id: 'QFB12', color_hex: '1BAF7A' })
-    expect(spoolFilament(LIB, slot, renamed, true)).toEqual({ filament: 'QFB12', color: '#1BAF7A' })
+    expect(spoolFilament(LIB, slot, renamed, true)).toEqual({ filament: 'QFB12', look: one('#1BAF7A') })
     // A Spoolman server puts its own IDs there.
     expect(spoolFilament(LIB, slot, renamed)?.filament).toBe('QFA01')
     expect(spoolFilament(LIB, slot, spool('PETG', 'Polymaker', undefined, { external_id: 'QFZ99' }), true)?.filament).toBe('QFB12')
   })
 
   describe('the lines a choice adds', () => {
-    const s1: QidiBoxSlot = { index: 1, label: '1B', present: true, filamentId: 'QFA01', color: '#F2F2F2' } as QidiBoxSlot
+    const s1: QidiBoxSlot = { index: 1, label: '1B', present: true, filamentId: 'QFA01', colors: ['#F2F2F2'], gradient: false } as unknown as QidiBoxSlot
     const box = (over: Partial<BoxState> = {}) => ({ slots: [s1], canEditFilament: true, busy: false, spareSlots: [], ...over }) as BoxState
 
     it("save the slot's filament and color, as its Save would", () => {
@@ -282,9 +302,11 @@ describe("a Spoolman spool's filament", () => {
       expect(spoolSlotLines(box(), LIB, 1, spool('PLA', 'QIDI', undefined, { color_hex: 'f2f2f2' }))).toEqual([])
     })
 
-    it("save all the colors of a spool of the printer's library, which takes the slot's colors back", () => {
+    it("save all the colors of a spool, here or on a Spoolman server", () => {
       const two = spool('PETG', 'Polymaker', undefined, { external_id: 'QFB12', multi_color_hexes: 'D93A3A,2F6BFF' })
-      expect(spoolSlotLines(box(), LIB, 1, two, true)).toEqual([`SAVE_VARIABLE VARIABLE=filament_slot1 VALUE='"QFB12"'`, `SAVE_VARIABLE VARIABLE=color_slot1 VALUE="['D93A3A','2F6BFF']"`])
+      const lines = [`SAVE_VARIABLE VARIABLE=filament_slot1 VALUE='"QFB12"'`, `SAVE_VARIABLE VARIABLE=color_slot1 VALUE="['D93A3A','2F6BFF']"`]
+      expect(spoolSlotLines(box(), LIB, 1, two, true)).toEqual(lines)
+      expect(spoolSlotLines(box(), LIB, 1, two)).toEqual(lines)
     })
 
     it('are none for a slot a print may use, no slot, no spool, or no library', () => {

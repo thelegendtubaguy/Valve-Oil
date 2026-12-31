@@ -114,6 +114,7 @@
     "accent_color": "アクセントカラー",
     "actual_toolhead_shift_unknown": "ツールヘッドの実際のずれは不明です。",
     "add_backup": "バックアップを追加",
+    "add_color": "色を追加",
     "adjust_in_print_tune_during_a": "印刷中に「印刷 → チューン」で調整",
     "all_fans_off": "すべてのファンをオフ",
     "am": "午前",

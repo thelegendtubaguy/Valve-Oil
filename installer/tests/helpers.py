@@ -78,7 +78,7 @@ def earlier_homing_bytes(firmware: str) -> bytes:
 
 
 def patch_homing_as_earlier_releases(paths, *, recorded: bool = True) -> None:
-    """Give an installed printer the homing.py releases up to 26.12.28.5 put over QIDI's, recorded in its state, or not,
+    """Give an installed printer the homing.py releases up to 26.12.30.1 put over QIDI's, recorded in its state, or not,
     as after a power cut stopped the install that patched it."""
     homing = paths.managed_klipper_root / "klippy/extras/homing.py"
     stock = homing.read_bytes()
