@@ -781,7 +781,7 @@ fn external_choice(
 fn slot_choice(ui: &mut Ui<Action>, r: Rect, slot: &Slot, left: Option<f32>, on: bool, action: Action, enabled: bool) {
     let t = ui.theme;
     let kind = if on { ButtonKind::On } else { ButtonKind::Plain };
-    widgets::button(ui, r, kind, Label::new(ui.tr(""), 16.0), action, enabled);
+    widgets::blank_button(ui, r, kind, action, enabled);
     let fade = |c: Color| if enabled { c } else { c.with_alpha(0.45) };
     let (label_ink, name_ink) = (fade(if on { t.accent_ink } else { t.ink }), fade(t.ink_2));
     widgets::spool_left(ui, (r.x + 10.0 + 18.0, r.center_y()), 30.0, slot.color, slot.present, false, left);
@@ -823,7 +823,7 @@ fn options_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, r: Rect
     let w = (12.0 + ui.measure(&mesh_label, &style) + 7.0 + 18.0 + 12.0).clamp(240.0, label_room);
     let b = Rect::new(right - w, r.y + (OPTION_ROW - 48.0) / 2.0, w, 48.0);
     let enabled = !setup.starting;
-    widgets::button(ui, b, ButtonKind::Plain, Label::new("", 17.0), act(FilesAction::MeshMenu), enabled);
+    widgets::blank_button(ui, b, ButtonKind::Plain, act(FilesAction::MeshMenu), enabled);
     let text = ui.fit(&mesh_label, &style, b.w - 12.0 - 7.0 - 18.0 - 12.0);
     widgets::text(ui, b.x + 12.0, b.center_y() - lh(16.0) / 2.0, lh(16.0), &text, style, ink);
     widgets::icon(ui, Icon::ChevronDown, (b.right() - 12.0 - 18.0, b.center_y()), 18.0, ink);

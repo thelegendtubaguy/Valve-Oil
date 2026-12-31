@@ -805,7 +805,6 @@ fn registration_picker(ui: &mut Ui<Action>, s: &State, screen: Rect) {
             body,
             &Label::new(ui.tr("Spool settings unavailable"), 17.0),
             SEMIBOLD,
-            0.0,
             ui.theme.ink_2,
         );
         return;
@@ -970,7 +969,7 @@ fn empty(ui: &mut Ui<Action>, s: &State, p: &SpoolPage, v: Rect) {
         spool_icon(ui, v.center_x(), y + 28.0, 56.0, None);
     }
     let title = Rect::new(v.x, y + above, v.w, line);
-    widgets::centered_label(ui, title, &Label::new(ui.tr(message), 21.0), SEMIBOLD, 0.0, ui.theme.ink);
+    widgets::centered_label(ui, title, &Label::new(ui.tr(message), 21.0), SEMIBOLD, ui.theme.ink);
     for (i, text) in detail.iter().enumerate() {
         let y = title.bottom() + 6.0 + i as f32 * lh(15.0);
         widgets::text_center(ui, (v.center_x(), y), lh(15.0), text, detail_style, ui.theme.ink_2);
@@ -1011,7 +1010,7 @@ fn list(ui: &mut Ui<Action>, s: &State, p: &SpoolPage, v: Rect) {
         let Some(sp) = spool else {
             // Its page is on its way.
             widgets::rounded(ui, r, 12.0, ui.theme.inset);
-            widgets::centered_label(ui, r, &Label::new(ui.tr("Loading…"), 15.0), REGULAR, 0.0, ui.theme.ink_3);
+            widgets::centered_label(ui, r, &Label::new(ui.tr("Loading…"), 15.0), REGULAR, ui.theme.ink_3);
             continue;
         };
         let here = Some(sp.id) == current;
@@ -1178,11 +1177,11 @@ pub fn over(ui: &mut Ui<Action>, s: &State, p: &SpoolPage) {
         if let Some(check) = left.first() {
             let (title, cancel, go) = (ui.tr("Confirm"), ui.tr("Cancel"), ui.tr("Continue"));
             let body = ui.tr(check.text());
-            widgets::confirm_body(
+            widgets::confirm(
                 ui,
                 screen,
                 title,
-                body,
+                Some(body),
                 Label::new(cancel, 17.0),
                 (Label::new(go, 17.0), ButtonKind::Primary),
                 SpoolAct::Answer(false).into(),

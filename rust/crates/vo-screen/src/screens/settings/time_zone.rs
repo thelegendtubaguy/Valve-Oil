@@ -65,7 +65,7 @@ pub fn row(ui: &mut Ui<Action>, s: &State, r: Rect) {
     let (name_w, clock_w) = (ui.measure(&name, &style), ui.measure(&clock, &clock_style));
     let w = 16.0 + name_w + 12.0 + clock_w + 12.0 + 18.0 + 16.0;
     let b = Rect::new(inner.right() - w, r.center_y() - 24.0, w, 48.0);
-    widgets::button(ui, b, ButtonKind::Plain, Label::new(ui.tr(""), 17.0), Action::Settings(Act::TimeZone), true);
+    widgets::blank_button(ui, b, ButtonKind::Plain, Action::Settings(Act::TimeZone), true);
     let top = b.center_y() - lh(17.0) / 2.0;
     let mut x = b.x + 16.0;
     x += widgets::text(ui, x, top, lh(17.0), &name, style, ink) + 12.0;

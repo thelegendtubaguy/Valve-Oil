@@ -704,7 +704,16 @@ fn ask_unpair(ui: &mut Ui<Action>, peers: &Peers, id: &str) {
     let (keep, act) = (Label::new(ui.tr("Cancel"), 17.0), Label::new(ui.tr("Unpair"), 17.0));
     let (on_keep, on_act) = (Act::UnpairAnswer(false).into(), Act::UnpairAnswer(true).into());
     let screen = crate::screens::frame::screen();
-    widgets::confirm_body(ui, screen, &question, ui.tr(UNPAIR_KEEPS), keep, (act, ButtonKind::Danger), on_keep, on_act);
+    widgets::confirm(
+        ui,
+        screen,
+        &question,
+        Some(ui.tr(UNPAIR_KEEPS)),
+        keep,
+        (act, ButtonKind::Danger),
+        on_keep,
+        on_act,
+    );
 }
 
 // ---- items that look the same ----------------------------------------------------------------------------------------

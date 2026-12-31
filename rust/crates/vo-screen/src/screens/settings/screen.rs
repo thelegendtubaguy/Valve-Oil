@@ -169,7 +169,7 @@ pub fn choices(ui: &mut Ui<Action>, s: &State, choose: Option<Choose>) {
 /// The name as a `.btn` with the pencil at its right (`justify-between`).
 fn name_button(ui: &mut Ui<Action>, b: Rect, name: &str) {
     let (ink, ink_3) = (ui.theme.ink, ui.theme.ink_3);
-    widgets::button(ui, b, ButtonKind::Plain, Label::new("", 17.0), Action::Settings(Act::EditName), true);
+    widgets::blank_button(ui, b, ButtonKind::Plain, Action::Settings(Act::EditName), true);
     let style = TextStyle::new(17.0, CONTROL);
     let lh = widgets::lh(17.0);
     widgets::text_fit(ui, b.x + 16.0, b.center_y() - lh / 2.0, lh, name, style, ink, b.w - 16.0 - 12.0 - 17.0 - 16.0);

@@ -333,7 +333,6 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, r: &Runout) {
             Rect::new(x + 44.0, y, 50.0, 44.0),
             &Label::new(&format!("{}/{}", page + 1, pages), 15.0),
             CONTROL,
-            0.0,
             t.ink,
         );
     }
@@ -404,7 +403,7 @@ fn choice(ui: &mut Ui<Action>, s: &State, rect: Rect, slot: &Slot, r: &Runout) {
     let suggested = r.suggested == Some(slot.index);
     let action = Action::Print(PrintAction::Continue(slot.index));
     let kind = if suggested && !ui.is_pressed(&action) { ButtonKind::On } else { ButtonKind::Plain };
-    widgets::button(ui, rect, kind, Label::new("", 16.0), action, true);
+    widgets::blank_button(ui, rect, kind, action, true);
     let t = ui.theme;
     let external = slot.index == EXTERNAL_SLOT;
     let (at, present) = ((rect.x + 32.0, rect.center_y()), !external && slot.present);

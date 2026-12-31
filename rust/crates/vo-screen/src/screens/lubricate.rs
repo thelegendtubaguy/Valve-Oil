@@ -219,7 +219,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, page: &Page, sent: bool) {
     let style = TextStyle::new(15.0, CONTROL);
     let text_w = ui.measure(&every, &style);
     let r = Rect::new(reminder.right() - text_w - 54.0, reminder.y, text_w + 54.0, reminder.h);
-    widgets::button(ui, r, ButtonKind::Plain, Label::new("", 15.0), act_of(Act::Choose(true)), ready);
+    widgets::blank_button(ui, r, ButtonKind::Plain, act_of(Act::Choose(true)), ready);
     let color = if ready { ink } else { ink.with_alpha(0.45) };
     widgets::text(ui, r.x + 16.0, r.center_y() - lh(15.0) / 2.0, lh(15.0), &every, style, color);
     let chevron = r.right() - 14.0 - 16.0;
@@ -314,7 +314,7 @@ pub fn ask(ui: &mut Ui<Action>, s: &State) {
     let size = |ui: &Ui<Action>, text: &str| widgets::fitting(ui, text, TextStyle::new(17.0, CONTROL), 170.0).size;
     let (no, yes) = (Label::new(&no, size(ui, &no)), Label::new(&yes, size(ui, &yes)));
     let confirm = act_of(Act::Confirm);
-    widgets::confirm(ui, screen(), &question, no, (yes, ButtonKind::Primary), Action::Dismiss, confirm);
+    widgets::confirm(ui, screen(), &question, None, no, (yes, ButtonKind::Primary), Action::Dismiss, confirm);
 }
 
 /// The job Home reminds of. It gives way while Home asks about an interrupted print or a queued one.

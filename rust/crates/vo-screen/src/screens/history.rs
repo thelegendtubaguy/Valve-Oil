@@ -137,7 +137,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &HistoryView) {
     let last = row(s.history.jobs.len());
     if !s.history.end && last.y < v.bottom() {
         let text = ui.tr("Loading…");
-        widgets::centered_label(ui, last, &Label::new(text, 15.0), SEMIBOLD, 0.0, ink_3);
+        widgets::centered_label(ui, last, &Label::new(text, 15.0), SEMIBOLD, ink_3);
     }
     scroll::clip(ui, card, hits, RAIL);
     ui.push(Step::Box { r: card, radius: 14.0, fill: Color::TRANSPARENT, ring: Some(Ring::outset(line, 1.0)) });
@@ -355,11 +355,11 @@ pub fn over(ui: &mut Ui<Action>, s: &State, item: &Item) {
     let question = say!(language, "history.job.delete_title");
     let body = say!(language, "history.job.delete_body", name = name, time = time);
     let (keep, delete) = (Label::new(ui.tr("Cancel"), 17.0), Label::new(ui.tr("Delete"), 17.0));
-    widgets::confirm_body(
+    widgets::confirm(
         ui,
         crate::screens::frame::screen(),
         &question,
-        &body,
+        Some(&body),
         keep,
         (delete, ButtonKind::Danger),
         act(HistoryAct::DeleteAnswer(false)),

@@ -51,6 +51,6 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, b: &BoxModel, slot: &Slot) {
         let label = Label::new(&label, 20.0).icon(icon, 24.0);
         widgets::button(ui, r, ButtonKind::Plain, label, BoxAction::Jog(slot.index, distance).into(), on);
         let line = Rect::new(r.x, r.bottom() + 6.0, r.w, lh(15.0));
-        widgets::centered_label(ui, line, &Label::new(ui.tr(toward), 15.0), REGULAR, 0.0, t.ink_2);
+        widgets::centered_label(ui, line, &Label::new(ui.tr(toward), 15.0), REGULAR, t.ink_2);
     }
 }

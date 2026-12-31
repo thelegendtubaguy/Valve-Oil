@@ -119,7 +119,7 @@ fn tile_button(
     enabled: bool,
     size: f32,
 ) {
-    widgets::button(ui, tile, kind, Label::new(ui.tr(""), 16.0), action, enabled);
+    widgets::blank_button(ui, tile, kind, action, enabled);
     let ink = match (kind, enabled) {
         (_, false) => ui.theme.ink_3,
         (ButtonKind::Primary, _) => ui.theme.on_accent,

@@ -343,6 +343,7 @@ pub fn ask_dialog(ui: &mut Ui<Action>, screen: Rect, name: &str) {
         ui,
         screen,
         &say!(ui.locale(), "screen.leave_out_of_the_print", name = label(name)),
+        None,
         Label::new(ui.tr("Keep it"), 17.0),
         (Label::new(ui.tr("Leave out"), 17.0).icon(Icon::X, 20.0), ButtonKind::Danger),
         Action::Print(PrintAction::Close),

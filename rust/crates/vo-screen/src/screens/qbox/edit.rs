@@ -520,7 +520,7 @@ fn same_as_card(
 ) {
     let copied = sl.filament_id == e.pick.filament && sl.color == e.color;
     let kind = if copied { ButtonKind::On } else { ButtonKind::Plain };
-    widgets::button(ui, r, kind, Label::new("", 15.0), BoxAction::SameAs(sl.index).into(), enabled);
+    widgets::blank_button(ui, r, kind, BoxAction::SameAs(sl.index).into(), enabled);
     parts::slot_spool(ui, (r.x + 8.0 + 19.0, r.center_y()), 38.0, sl, false, true, left);
     let id = sl.filament_id.as_deref().unwrap_or_default();
     let (name, brand) = match db.and_then(|db| db.iter().find(|f| f.id == id)) {

@@ -43,7 +43,7 @@ use crate::data::state::State;
 use crate::gfx::color::Color;
 use crate::gfx::geom::Rect;
 use crate::gfx::icons::Icon;
-use crate::gfx::text::{baseline, TextStyle};
+use crate::gfx::text::TextStyle;
 use crate::ui::frame::Ui;
 use crate::ui::keypad::{self, Key, KeypadLook};
 use crate::ui::segments::{self, Segment};
@@ -800,87 +800,30 @@ fn ui_act(a: Act) -> Action {
     Action::Control(a)
 }
 
-/// The text color of a `.btn` of `kind`, faded when disabled, as [`widgets::button`] colors its label.
-fn ink_of(ui: &Ui<Action>, kind: ButtonKind, enabled: bool) -> Color {
-    let t = ui.theme;
-    let ink = match kind {
-        ButtonKind::Plain => t.ink,
-        ButtonKind::Primary => t.on_accent,
-        ButtonKind::Danger => t.bad,
-        ButtonKind::On => t.accent_ink,
-        ButtonKind::Hot => t.bad,
-        ButtonKind::DangerOn => t.surface,
-    };
-    if enabled {
-        ink
-    } else {
-        ink.with_alpha(0.45)
-    }
-}
-
 /// The mockups' `J` stacked: the icon over the text, 2 px apart, centred.
 fn jog_button(
     ui: &mut Ui<Action>,
     r: Rect,
     kind: ButtonKind,
     icon: Icon,
-    icon_size: f32,
-    text: &str,
     size: f32,
+    text: &str,
     a: Act,
     enabled: bool,
 ) {
-    let text = ui.locale().text(text);
-    widgets::button(ui, r, kind, Label::new(ui.tr(""), size), ui_act(a), enabled);
-    let ink = ink_of(ui, kind, enabled);
-    let h = icon_size + 2.0 + lh(size);
-    let top = r.center_y() - h / 2.0;
-    ui.push(Step::Icon { icon, x: r.center_x() - icon_size / 2.0, y: top, size: icon_size, color: ink });
-    let style = TextStyle::new(size, CONTROL);
-    let w = ui.measure(text, &style);
-    let line_top = top + icon_size + 2.0;
-    ui.push(Step::Text {
-        x: r.center_x() - w / 2.0,
-        baseline: baseline(line_top, lh(size), size),
-        text: text.into(),
-        style,
-        color: ink,
-    });
+    let ink = widgets::blank_button(ui, r, kind, ui_act(a), enabled);
+    let top = r.center_y() - (size + 2.0 + lh(14.0)) / 2.0;
+    ui.push(Step::Icon { icon, x: r.center_x() - size / 2.0, y: top, size, color: ink });
+    let style = TextStyle::new(14.0, CONTROL);
+    widgets::text_center(ui, (r.center_x(), top + size + 2.0), lh(14.0), text, style, ink);
 }
 
 /// The bed's buttons: the icon and text in a row from 12 px in, so the icons line up.
 fn bed_button(ui: &mut Ui<Action>, r: Rect, kind: ButtonKind, icon: Icon, text: &str, a: Act, enabled: bool) {
-    let text = ui.locale().text(text);
-    widgets::button(ui, r, kind, Label::new(ui.tr(""), 15.0), ui_act(a), enabled);
-    let ink = ink_of(ui, kind, enabled);
-    ui.push(Step::Icon { icon, x: r.x + 12.0, y: r.center_y() - 10.0, size: 20.0, color: ink });
-    let top = r.center_y() - lh(15.0) / 2.0;
+    let ink = widgets::blank_button(ui, r, kind, ui_act(a), enabled);
+    widgets::icon(ui, icon, (r.x + 12.0, r.center_y()), 20.0, ink);
+    let (top, text) = (r.center_y() - lh(15.0) / 2.0, ui.locale().text(text));
     widgets::text(ui, r.x + 12.0 + 20.0 + 8.0, top, lh(15.0), text, TextStyle::new(15.0, CONTROL), ink);
-}
-
-/// A button with an icon and text in a row, `gap` apart.
-fn row_button(
-    ui: &mut Ui<Action>,
-    r: Rect,
-    kind: ButtonKind,
-    icon: Icon,
-    icon_size: f32,
-    text: &str,
-    size: f32,
-    gap: f32,
-    a: Act,
-    enabled: bool,
-) {
-    let text = ui.locale().text(text);
-    widgets::button(ui, r, kind, Label::new(ui.tr(""), size), ui_act(a), enabled);
-    let ink = ink_of(ui, kind, enabled);
-    widgets::centered_label(ui, r, &Label::new(text, size).icon(icon, icon_size), CONTROL, gap, ink);
-}
-
-/// The width of a `.btn` with an icon and text and `side` padding.
-fn row_button_width(ui: &Ui<Action>, text: &str, size: f32, icon: f32, side: f32) -> f32 {
-    let text = ui.locale().text(text);
-    2.0 * side + icon + 7.0 + ui.measure(text, &TextStyle::new(size, CONTROL))
 }
 
 fn draw_move(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
@@ -918,7 +861,8 @@ fn draw_move(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
     let heading_w = ui.measure(&heading.to_uppercase(), &widgets::SECTION_LABEL).max(52.0);
     widgets::section_label(ui, row.x, row.center_y() - lh(12.5) / 2.0, heading);
     let mut x = row.x + heading_w + 12.0;
-    let all_w = if show_unhomed { 52.0 } else { row_button_width(ui, "All", 16.0, 18.0, 12.0).max(96.0) };
+    let all_label = Label::new(ui.tr("All"), 16.0).icon(Icon::House, 18.0);
+    let all_w = if show_unhomed { 52.0 } else { all_label.width(ui).max(96.0) };
     let axis_w = if show_unhomed { 48.0 } else { (64.0 - (heading_w - 52.0 + all_w - 96.0) / 3.0).max(44.0) };
     let gap = if show_unhomed { 4.0 } else { 8.0 };
     for (axis, cmd) in [("X", "G28 X"), ("Y", "G28 Y"), ("Z", "G28 Z")] {
@@ -930,15 +874,20 @@ fn draw_move(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
     if show_unhomed {
         widgets::button(ui, all, ButtonKind::Primary, Label::new("XYZ", 17.0), ui_act(Act::Home("G28")), !busy);
     } else {
-        row_button(ui, all, ButtonKind::Primary, Icon::House, 18.0, "All", 16.0, 6.0, Act::Home("G28"), !busy);
+        widgets::button(ui, all, ButtonKind::Primary, all_label.gap(6.0), ui_act(Act::Home("G28")), !busy);
     }
     // Motors off is hidden while moving without homing, which turns the motors off after each move.
     let mut right = row.right();
     if !free {
+        let motors_label = if show_unhomed {
+            Label::new(ui.tr("Motors off"), 16.0).stacked()
+        } else {
+            Label::new(ui.tr("Motors off"), 15.0).icon(Icon::Power, 18.0)
+        };
         let mw = if show_unhomed {
             32.0 + ui.measure(ui.tr("Motors off"), &TextStyle::new(16.0, CONTROL))
         } else {
-            row_button_width(ui, "Motors off", 15.0, 18.0, 16.0)
+            motors_label.width(ui) + 8.0
         };
         let unhomed_w = if show_unhomed {
             32.0 + ui.measure(ui.tr("No homing"), &TextStyle::new(16.0, CONTROL)) + 8.0
@@ -948,29 +897,7 @@ fn draw_move(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
         let mw = mw.min(right - all.right() - 8.0 - unhomed_w);
         let motors = Rect::new(right - mw, row.y, mw, 52.0);
         let can_off = !busy && control::steppers_on(p);
-        if show_unhomed {
-            widgets::button(
-                ui,
-                motors,
-                ButtonKind::Plain,
-                Label::new(ui.tr("Motors off"), 16.0).stacked(),
-                ui_act(Act::MotorsOff),
-                can_off,
-            );
-        } else {
-            row_button(
-                ui,
-                motors,
-                ButtonKind::Plain,
-                Icon::Power,
-                18.0,
-                "Motors off",
-                15.0,
-                7.0,
-                Act::MotorsOff,
-                can_off,
-            );
-        }
+        widgets::button(ui, motors, ButtonKind::Plain, motors_label, ui_act(Act::MotorsOff), can_off);
         right = motors.x - 8.0;
     }
     // VO UI's "Move without homing" switch, beside Motors off while an axis isn't homed.
@@ -1010,11 +937,11 @@ fn draw_move(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
     let jogs = |axis: char| !printing && (th.homed(axis) || free);
     let kind = |axis: char| if free && !th.homed(axis) { ButtonKind::Hot } else { ButtonKind::Plain };
     let (xk, yk) = (kind('X'), kind('Y'));
-    jog_button(ui, at(1.0, 0.0), yk, Icon::ArrowUp, 26.0, "Y+", 14.0, Act::Jog('Y', 1), jogs('Y'));
-    jog_button(ui, at(0.0, 1.0), xk, Icon::ArrowLeft, 26.0, "X−", 14.0, Act::Jog('X', -1), jogs('X'));
-    jog_button(ui, at(1.0, 1.0), ButtonKind::Primary, Icon::House, 24.0, "XY", 14.0, Act::Home("G28 X Y"), !busy);
-    jog_button(ui, at(2.0, 1.0), xk, Icon::ArrowRight, 26.0, "X+", 14.0, Act::Jog('X', 1), jogs('X'));
-    jog_button(ui, at(1.0, 2.0), yk, Icon::ArrowDown, 26.0, "Y−", 14.0, Act::Jog('Y', -1), jogs('Y'));
+    jog_button(ui, at(1.0, 0.0), yk, Icon::ArrowUp, 26.0, "Y+", Act::Jog('Y', 1), jogs('Y'));
+    jog_button(ui, at(0.0, 1.0), xk, Icon::ArrowLeft, 26.0, "X−", Act::Jog('X', -1), jogs('X'));
+    jog_button(ui, at(1.0, 1.0), ButtonKind::Primary, Icon::House, 24.0, "XY", Act::Home("G28 X Y"), !busy);
+    jog_button(ui, at(2.0, 1.0), xk, Icon::ArrowRight, 26.0, "X+", Act::Jog('X', 1), jogs('X'));
+    jog_button(ui, at(1.0, 2.0), yk, Icon::ArrowDown, 26.0, "Y−", Act::Jog('Y', -1), jogs('Y'));
 
     // Up brings the bed toward the nozzle (Z−), Down takes it away (Z+). Top and Bottom need Z homed.
     let z = !printing && th.homed('Z');
@@ -1083,7 +1010,8 @@ fn draw_extruder(ui: &mut Ui<Action>, s: &State, view: &ControlView, r: Rect) {
     ui.push(Step::Icon { icon, x, y: temp.center_y() - 7.5, size: 15.0, color: icon_ink });
     widgets::text(ui, x + 19.0, temp.center_y() - lh(17.0) / 2.0, lh(17.0), &now, style, text_ink);
 
-    row_button(ui, retract, ButtonKind::Plain, Icon::ArrowUp, 20.0, "Retract", 16.0, 8.0, Act::Extrude(false), ok);
+    let label = Label::new(ui.tr("Retract"), 16.0).icon(Icon::ArrowUp, 20.0).gap(8.0);
+    widgets::button(ui, retract, ButtonKind::Plain, label, ui_act(Act::Extrude(false)), ok);
 
     // VO UI's lengths, sharing the row evenly.
     let t = ui.theme;
@@ -1105,11 +1033,12 @@ fn draw_extruder(ui: &mut Ui<Action>, s: &State, view: &ControlView, r: Rect) {
             ui.hit(b, action);
             t.ink_2
         };
-        widgets::centered_label(ui, b, &Label::new(&label, 16.0), CONTROL, 6.0, color);
+        widgets::centered_label(ui, b, &Label::new(&label, 16.0), CONTROL, color);
     }
 
     let kind = if ok { ButtonKind::Primary } else { ButtonKind::Plain };
-    row_button(ui, extrude, kind, Icon::ArrowDown, 20.0, "Extrude", 16.0, 8.0, Act::Extrude(true), ok);
+    let label = Label::new(ui.tr("Extrude"), 16.0).icon(Icon::ArrowDown, 20.0).gap(8.0);
+    widgets::button(ui, extrude, kind, label, ui_act(Act::Extrude(true)), ok);
 
     if hot {
         // "at [speed] mm/s", right-aligned, the speed opening its keypad.
@@ -1177,10 +1106,11 @@ fn draw_heat(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
     let (bar, card) = content().split_top(48.0, 12.0);
 
     // Presets, then Cool down at the right.
-    let cw = row_button_width(ui, "Cool down", 15.0, 18.0, 13.0);
+    let cool_label = Label::new(ui.tr("Cool down"), 15.0).icon(Icon::Snowflake, 18.0);
+    let cw = cool_label.width(ui) + 2.0;
     let cool = Rect::new(bar.right() - cw, bar.y, cw, 48.0);
     let ready = p.ready();
-    row_button(ui, cool, ButtonKind::Plain, Icon::Snowflake, 18.0, "Cool down", 15.0, 7.0, Act::CoolDown, ready);
+    widgets::button(ui, cool, ButtonKind::Plain, cool_label, ui_act(Act::CoolDown), ready);
     let lw = widgets::section_label(ui, bar.x, bar.center_y() - lh(12.5) / 2.0, ui.tr("Presets"));
     let mut x = bar.x + lw + 4.0 + 8.0;
     if s.presets.is_empty() {
@@ -1308,41 +1238,14 @@ fn cool_down_ask(ui: &mut Ui<Action>, screen: Rect) {
     ask(ui, screen, "Turn off the heaters?", body, cool, Act::CoolDownNow);
 }
 
-/// A question with a body, Cancel, and a danger button for `yes`, in a card 440 wide over the whole screen.
+/// A question with a body, Cancel, and a danger button for `yes`, in a card 600 wide over the whole screen. Touching
+/// the card does nothing.
 fn ask(ui: &mut Ui<Action>, screen: Rect, title: &str, body: &str, yes: Label, on_yes: Act) {
-    let title = ui.locale().text(title);
-    let body = ui.locale().text(body);
-    widgets::dim(ui, screen);
-    ui.hit(screen, ui_act(Act::Dismiss));
-    let body_style = TextStyle::new(16.0, 400);
-    let lines = widgets::wrap(ui, body, &body_style, 560.0, 6);
-    let h = 20.0 + lh(21.0) + 8.0 + lines.len() as f32 * lh(16.0) + 20.0 + 56.0 + 20.0;
-    let r = screen.center(600.0, h);
-    widgets::card(ui, r);
-    ui.hit(r, ui_act(Act::Key(Key::Card)));
-    let inner = r.inset(20.0);
-    let t = ui.theme;
-    let (ink, ink_2) = (t.ink, t.ink_2);
-    widgets::text(ui, inner.x, inner.y, lh(21.0), title, TextStyle::new(21.0, BOLD), ink);
-    widgets::lines(ui, (inner.x, inner.y + lh(21.0) + 8.0), lh(16.0), &lines, body_style, ink_2);
-    let row = Rect::new(inner.x, inner.bottom() - 56.0, inner.w, 56.0);
-    let half = (row.w - 12.0) / 2.0;
-    widgets::button(
-        ui,
-        Rect::new(row.x, row.y, half, 56.0),
-        ButtonKind::Plain,
-        Label::new(ui.tr("Cancel"), 17.0),
-        ui_act(Act::Dismiss),
-        true,
-    );
-    widgets::button(
-        ui,
-        Rect::new(row.x + half + 12.0, row.y, half, 56.0),
-        ButtonKind::Danger,
-        yes,
-        ui_act(on_yes),
-        true,
-    );
+    let (title, body) = (ui.locale().text(title), ui.locale().text(body));
+    let cancel = Label::new(ui.tr("Cancel"), 17.0);
+    let keep = (ui_act(Act::Dismiss), ui_act(Act::Key(Key::Card)));
+    let yes = (yes, ButtonKind::Danger);
+    widgets::confirm_sized(ui, screen, (600.0, 6), title, Some(body), cancel, yes, keep, ui_act(on_yes));
 }
 
 fn draw_fans(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
@@ -1485,7 +1388,7 @@ fn effect_row_button(ui: &mut Ui<Action>, s: &State, st: LightState, right: f32,
     let w = 8.0 + strip_w + 12.0 + ui.measure(label, &style) + 10.0 + 18.0 + 10.0;
     let b = Rect::new(right - w, cy - 21.0, w, 42.0);
     let (ink, ink_3) = (ui.theme.ink, ui.theme.ink_3);
-    widgets::button(ui, b, ButtonKind::Plain, Label::new("", 17.0), ui_act(Act::RgbPicker(true)), true);
+    widgets::blank_button(ui, b, ButtonKind::Plain, ui_act(Act::RgbPicker(true)), true);
     draw_led_strip(ui, s, Rect::new(b.x + 8.0, b.center_y() - 10.0, strip_w, 20.0), st.effect, st);
     let x = b.x + 8.0 + strip_w + 12.0;
     widgets::text(ui, x, b.center_y() - lh(16.0) / 2.0, lh(16.0), label, style, ink);

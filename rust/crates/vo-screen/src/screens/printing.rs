@@ -157,7 +157,7 @@ fn objects_runs<'a>(ui: &Ui<Action>, label: &'a str, n: &'a str) -> [(&'a str, T
 fn objects_button(ui: &mut Ui<Action>, inner: Rect, right: f32, w: f32, label: &str, n: &str) {
     let r = Rect::new(right - w, inner.y + 1.0, w, 44.0);
     let action = Action::Print(PrintAction::Objects);
-    widgets::button(ui, r, ButtonKind::Plain, Label::new("", 16.0), action, true);
+    widgets::blank_button(ui, r, ButtonKind::Plain, action, true);
     let ink = ui.theme.ink;
     ui.push(Step::Icon { icon: Icon::Shapes, x: r.x + 12.0, y: r.center_y() - 9.0, size: 18.0, color: ink });
     let runs = objects_runs(ui, label, n);

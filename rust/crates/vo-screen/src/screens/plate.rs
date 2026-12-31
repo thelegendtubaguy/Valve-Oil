@@ -1112,7 +1112,7 @@ fn clear_start(ui: &mut Ui<Action>, s: &State, view: &PlateView, entry: &Queued,
         let icon = sending(view, &entry.id, Icon::Play);
         return answer(ui, r, ButtonKind::Primary, (icon, 18.0), &words, 16.0, action, enabled);
     }
-    widgets::button(ui, r, ButtonKind::Primary, Label::new("", 17.0), action, enabled);
+    widgets::blank_button(ui, r, ButtonKind::Primary, action, enabled);
     let ink = ui.theme.on_accent;
     let ink = if enabled { ink } else { ink.with_alpha(0.45) };
     let room = r.w - 24.0;

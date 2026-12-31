@@ -736,7 +736,7 @@ fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
 
 /// VO UI's hold button: `label` with a smaller "hold" after it, filled from the left as far as it's been held (0 to 1).
 fn hold_button(ui: &mut Ui<Action>, r: Rect, label: &str, action: Action, held: f32) {
-    widgets::button(ui, r, ButtonKind::Danger, Label::new("", 17.0), action, true);
+    widgets::blank_button(ui, r, ButtonKind::Danger, action, true);
     let bad = ui.theme.bad;
     if held > 0.0 {
         let radius = 10.0;

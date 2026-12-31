@@ -40,6 +40,7 @@ use crate::data::printer::Klippy;
 use crate::data::state::{Identity, State};
 use crate::gfx::color::{Color, Theme};
 use crate::gfx::geom::Rect;
+use crate::gfx::icons::Icon;
 use crate::gfx::image::{image_id, Image};
 use crate::gfx::text::Fonts;
 use crate::ui::frame::{Frame, Ui};
@@ -433,140 +434,89 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
     }
     hotend::draw(&mut ui, s, &view.hotend);
     let screen = crate::screens::frame::screen();
+    let language = ui.locale();
+    let tr = |text: &'static str| language.text(text);
+    // A question, what's under it, the answer that keeps things as they are, and the one that acts.
+    let ask = |ui: &mut Ui<Action>, question: &str, body: Option<&str>, keep, act: (Label, ButtonKind), on_act| {
+        widgets::confirm(ui, screen, question, body, Label::new(keep, 17.0), act, Action::Dismiss, on_act);
+    };
+    let label = |text| Label::new(text, 17.0);
     match view.dialog {
         Some(Dialog::Estop) => {
-            let (question, keep, stop) =
-                (ui.tr("Stop the printer now?"), ui.tr("Keep going"), say!(ui.locale(), "app.topbar.estop_short"));
-            widgets::confirm(
+            let stop = label(say!(language, "app.topbar.estop_short")).icon(Icon::OctagonX, 20.0);
+            ask(
                 &mut ui,
-                screen,
-                question,
-                Label::new(keep, 17.0),
-                (Label::new(stop, 17.0).icon(crate::gfx::icons::Icon::OctagonX, 20.0), ButtonKind::Danger),
-                Action::Dismiss,
+                tr("Stop the printer now?"),
+                None,
+                tr("Keep going"),
+                (stop, ButtonKind::Danger),
                 Action::StopNow,
-            )
+            );
         }
         Some(Dialog::Cancel) => {
-            let (question, keep, cancel) = (ui.tr("Cancel this print?"), ui.tr("Keep printing"), ui.tr("Cancel print"));
-            widgets::confirm(
+            let cancel = label(tr("Cancel print")).icon(Icon::X, 20.0);
+            ask(
                 &mut ui,
-                screen,
-                question,
-                Label::new(keep, 17.0),
-                (Label::new(cancel, 17.0).icon(crate::gfx::icons::Icon::X, 20.0), ButtonKind::Danger),
-                Action::Dismiss,
+                tr("Cancel this print?"),
+                None,
+                tr("Keep printing"),
+                (cancel, ButtonKind::Danger),
                 Action::CancelNow,
-            )
+            );
         }
         Some(Dialog::Calibration(step)) => {
             let (question, detail) = calibration::question(step);
-            let (question, detail, back, start) = (ui.tr(question), ui.tr(detail), ui.tr("Back"), ui.tr("Start"));
-            widgets::confirm_body(
-                &mut ui,
-                screen,
-                question,
-                detail,
-                Label::new(back, 17.0),
-                (Label::new(start, 17.0), ButtonKind::Primary),
-                Action::Dismiss,
-                Action::Calibration(calibration::Act::ConfirmRun),
-            )
+            let start = (label(tr("Start")), ButtonKind::Primary);
+            let confirm = Action::Calibration(calibration::Act::ConfirmRun);
+            ask(&mut ui, tr(question), Some(tr(detail)), tr("Back"), start, confirm);
         }
-        Some(Dialog::BedScrews(ask)) => {
-            let (question, detail) = bed_screws::question(s, ask);
-            let (question, detail, back, start) = (ui.tr(question), ui.tr(detail), ui.tr("Back"), ui.tr("Start"));
-            let confirm = match ask {
-                bed_screws::Ask::Check => bed_screws::Act::ConfirmCheck,
-            };
-            widgets::confirm_body(
-                &mut ui,
-                screen,
-                question,
-                detail,
-                Label::new(back, 17.0),
-                (Label::new(start, 17.0), ButtonKind::Primary),
-                Action::Dismiss,
-                Action::BedScrews(confirm),
-            )
+        Some(Dialog::BedScrews(about @ bed_screws::Ask::Check)) => {
+            let (question, detail) = bed_screws::question(s, about);
+            let start = (label(tr("Start")), ButtonKind::Primary);
+            let confirm = Action::BedScrews(bed_screws::Act::ConfirmCheck);
+            ask(&mut ui, tr(question), Some(tr(detail)), tr("Back"), start, confirm);
         }
-        Some(Dialog::FilamentMeasure(ask)) => {
-            let (question, detail, confirm) = filament_measure::question(s, &view.settings.filament_measure, ask);
-            let (back, confirm) = (ui.tr("Back"), ui.tr(confirm));
-            let kind = match ask {
+        Some(Dialog::FilamentMeasure(about)) => {
+            let (question, detail, confirm) = filament_measure::question(s, &view.settings.filament_measure, about);
+            let kind = match about {
                 filament_measure::Ask::Measure(_) => ButtonKind::Primary,
                 filament_measure::Ask::Remove => ButtonKind::Danger,
             };
-            widgets::confirm_body(
-                &mut ui,
-                screen,
-                &question,
-                &detail,
-                Label::new(back, 17.0),
-                (Label::new(confirm, 17.0), kind),
-                Action::Dismiss,
-                Action::FilamentMeasure(filament_measure::Act::Confirm(ask)),
-            )
+            let on_confirm = Action::FilamentMeasure(filament_measure::Act::Confirm(about));
+            ask(&mut ui, &question, Some(&detail), tr("Back"), (label(tr(confirm)), kind), on_confirm);
         }
         Some(Dialog::RemoveHotend(ref name)) => {
-            let question = say!(ui.locale(), "control.macros.remove_title", name = name);
-            let (body, back, remove) =
-                (ui.tr("Everything measured with it is removed too."), ui.tr("Back"), ui.tr("Remove"));
-            widgets::confirm_body(
-                &mut ui,
-                screen,
-                &question,
-                body,
-                Label::new(back, 17.0),
-                (Label::new(remove, 17.0), ButtonKind::Danger),
-                Action::Dismiss,
-                Action::Hotend(hotend::Act::Remove(name.clone())),
-            )
+            let question = say!(language, "control.macros.remove_title", name = name);
+            let remove = (label(tr("Remove")), ButtonKind::Danger);
+            let body = tr("Everything measured with it is removed too.");
+            ask(&mut ui, &question, Some(body), tr("Back"), remove, Action::Hotend(hotend::Act::Remove(name.clone())));
         }
         // VO UI's confirmations for the power-loss resume; Resume keeps VO UI's safety check.
         Some(Dialog::ResumePrint) => {
-            let (question, back, resume) = (ui.tr("Resume this print?"), ui.tr("Back"), ui.tr("Resume print"));
-            let check = ui.tr(RESUME_CHECK);
             // The icon goes when the label wouldn't keep 16 px each side in its half of the card (`width` holds 12 of
             // them), as in Russian.
-            let iconed = Label::new(resume, 17.0).icon(crate::gfx::icons::Icon::Play, 20.0);
+            let text = label(tr("Resume print"));
+            let iconed = text.icon(Icon::Play, 20.0);
             let half = (440.0 - 40.0 - 12.0) / 2.0;
-            let resume_label = if iconed.width(&ui) + 8.0 <= half { iconed } else { Label::new(resume, 17.0) };
-            widgets::confirm_body(
+            let resume = if iconed.width(&ui) + 8.0 <= half { iconed } else { text };
+            let action = Action::PowerLoss(home::PowerLossAct::Resume);
+            ask(
                 &mut ui,
-                screen,
-                question,
-                check,
-                Label::new(back, 17.0),
-                (resume_label, ButtonKind::Primary),
-                Action::Dismiss,
-                Action::PowerLoss(home::PowerLossAct::Resume),
-            )
+                tr("Resume this print?"),
+                Some(tr(RESUME_CHECK)),
+                tr("Back"),
+                (resume, ButtonKind::Primary),
+                action,
+            );
         }
         Some(Dialog::DiscardPrint) => {
-            let (question, back, discard) = (ui.tr("Discard this print?"), ui.tr("Back"), ui.tr("Discard"));
-            widgets::confirm(
-                &mut ui,
-                screen,
-                question,
-                Label::new(back, 17.0),
-                (Label::new(discard, 17.0).icon(crate::gfx::icons::Icon::X, 20.0), ButtonKind::Danger),
-                Action::Dismiss,
-                Action::PowerLoss(home::PowerLossAct::Discard),
-            )
+            let discard = (label(tr("Discard")).icon(Icon::X, 20.0), ButtonKind::Danger);
+            let action = Action::PowerLoss(home::PowerLossAct::Discard);
+            ask(&mut ui, tr("Discard this print?"), None, tr("Back"), discard, action);
         }
         Some(Dialog::DryBed) => {
-            let (question, back) = (ui.tr("Make sure the bed is empty."), ui.tr("Back"));
-            let start = say!(ui.locale(), "tune.full.start");
-            widgets::confirm(
-                &mut ui,
-                screen,
-                question,
-                Label::new(back, 17.0),
-                (Label::new(start, 17.0), ButtonKind::Primary),
-                Action::Dismiss,
-                Action::Dry(dry::Act::Confirm),
-            )
+            let start = (label(say!(language, "tune.full.start")), ButtonKind::Primary);
+            ask(&mut ui, tr("Make sure the bed is empty."), None, tr("Back"), start, Action::Dry(dry::Act::Confirm));
         }
         Some(Dialog::Lubricate) => lubricate::ask(&mut ui, s),
         None => {}

@@ -15,7 +15,7 @@ use crate::screens::frame::content;
 use crate::screens::Action;
 use crate::ui::frame::Ui;
 use crate::ui::step::{Ring, Step};
-use crate::ui::widgets::{self, lh, ButtonKind, Label, CONTROL, SEMIBOLD};
+use crate::ui::widgets::{self, lh, ButtonKind, CONTROL, SEMIBOLD};
 use std::rc::Rc;
 
 /// The picker's cards: four across.
@@ -84,7 +84,7 @@ pub fn row_button(ui: &mut Ui<Action>, s: &State, right: f32, cy: f32) {
     let w = 6.0 + 60.0 + 12.0 + ui.measure(label, &style) + 12.0 + 18.0 + 12.0;
     let b = Rect::new(right - w, cy - 24.0, w, 48.0);
     let (ink, ink_3) = (ui.theme.ink, ui.theme.ink_3);
-    widgets::button(ui, b, ButtonKind::Plain, Label::new("", 17.0), Action::Settings(Act::SaverPicker(true)), true);
+    widgets::blank_button(ui, b, ButtonKind::Plain, Action::Settings(Act::SaverPicker(true)), true);
     let (pw, ph) = (ROW_PREVIEW.0 as f32, ROW_PREVIEW.1 as f32);
     small(ui, Rect::new(b.x + 6.0, b.center_y() - ph / 2.0, pw, ph), row_preview(s, saver), 6.0);
     let x = b.x + 6.0 + 60.0 + 12.0;

@@ -278,13 +278,13 @@ fn presets(ui: &mut Ui<Action>, s: &State, page: &Preheat, r: Rect) {
         let (middle, next) = rest.split_right(back.w, 0.0);
         screen::page_arrows(ui, back, next, shown, pages, |to| ui_act(Act::Page(to)));
         let count = format!("{}/{pages}", shown + 1);
-        widgets::centered_label(ui, middle, &Label::new(&count, 17.0), widgets::CONTROL, 0.0, ink_2);
+        widgets::centered_label(ui, middle, &Label::new(&count, 17.0), widgets::CONTROL, ink_2);
     }
     for (row, (i, preset)) in s.presets.iter().enumerate().skip(shown * per_page).take(per_page).enumerate() {
         let b = place(row);
         let on = page.preset == Some(i);
         let kind = if on { ButtonKind::On } else { ButtonKind::Plain };
-        widgets::button(ui, b, kind, Label::new(ui.tr(""), 17.0), ui_act(Act::Preset(i)), true);
+        widgets::blank_button(ui, b, kind, ui_act(Act::Preset(i)), true);
         let name_h = lh(19.0);
         let line_h = lh(14.0);
         let y = b.center_y() - (name_h + line_h) / 2.0;

@@ -344,7 +344,7 @@ fn curve_row(ui: &mut Ui<Action>, r: Rect, filament: &str, curve: Option<&Curve>
 
 /// A 56 tall button with its name in 15 px over a 12 px line in the third ink.
 fn two_line_button(ui: &mut Ui<Action>, r: Rect, title: &str, sub: &str, action: Action) {
-    widgets::button(ui, r, ButtonKind::Plain, Label::new(ui.tr(""), 16.0), action, true);
+    widgets::blank_button(ui, r, ButtonKind::Plain, action, true);
     let t = ui.theme;
     let (ink, ink_3) = (t.ink, t.ink_3);
     let (title_style, sub_style) = (TextStyle::new(16.0, CONTROL), TextStyle::new(13.5, CONTROL));

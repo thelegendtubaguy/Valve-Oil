@@ -924,7 +924,7 @@ pub fn entry(ui: &mut Ui<Action>, x: f32, bottom: f32) -> f32 {
     let style = TextStyle::new(16.0, CONTROL);
     let w = 16.0 + 18.0 + 8.0 + ui.measure(text, &style) + 8.0 + 18.0 + 14.0;
     let r = Rect::new(x, bottom - 48.0, w, 48.0);
-    widgets::button(ui, r, ButtonKind::Plain, Label::new("", 16.0), action(Act::Open), true);
+    widgets::blank_button(ui, r, ButtonKind::Plain, action(Act::Open), true);
     ui.push(Step::Icon { icon: Icon::Scale, x: r.x + 16.0, y: r.center_y() - 9.0, size: 18.0, color: ink });
     let tx = r.x + 16.0 + 18.0 + 8.0;
     widgets::text(ui, tx, r.center_y() - lh(16.0) / 2.0, lh(16.0), text, style, ink);
