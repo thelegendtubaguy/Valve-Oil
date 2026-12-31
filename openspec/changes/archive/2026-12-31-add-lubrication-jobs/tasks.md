@@ -26,7 +26,7 @@
 ## 4. Delivery
 
 - [x] 4.1 Add a CHANGELOG.md line for the two jobs and the reminder. Verify with `python3 scripts/check_docs.py`.
-- [ ] 4.2 Run `python3 scripts/check_changed.py` and fix what it finds. Verify that it passes.
+- [x] 4.2 Run `python3 scripts/check_changed.py` and fix what it finds. Verify that it passes.
 
 ## Workflow follow-up
 
