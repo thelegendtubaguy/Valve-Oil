@@ -252,6 +252,17 @@ class Sessions(SshConsole):
         client.send_json({"type": "attach", "session": key, "cols": 80, "rows": 24})
         self.assertEqual(client.next_json(), {"type": "unknown_session"})
 
+    def test_a_shell_ends_while_its_program_leaves_a_large_paste_unread(self) -> None:
+        # Linux takes no more input for a terminal once too much waits, and writing it held up the page's messages.
+        self.start()
+        client, _ = self.signed_in()
+        client.type("sleep 600\r")
+        client.wait_output(b"sleep 600\r\n")
+        for _ in range(4):
+            client.type("a line of the paste\r" * 3000)
+        client.send_json({"type": "end"})
+        self.assertEqual(client.next_json(), {"type": "ended", "reason": "end"})
+
     def test_a_shell_that_exits_reports_its_status(self) -> None:
         self.start()
         client, _ = self.signed_in()
