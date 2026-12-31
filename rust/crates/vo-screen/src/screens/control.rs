@@ -96,6 +96,8 @@ pub enum Act {
     UnhomedNow,
     /// Apply a preset (an index into the state's presets).
     Preset(usize),
+    /// Show another page of presets.
+    PresetPage(usize),
     CoolDown,
     CoolDownNow,
     /// Close the keypad or the question.
@@ -154,6 +156,8 @@ pub struct Keypad {
 pub struct ControlView {
     pub sub: Sub,
     pub step: usize,
+    /// The presets shown, when they don't all fit beside Cool down.
+    pub preset_page: usize,
     pub keypad: Option<Keypad>,
     /// Asking whether to cool down during a print.
     pub ask_cool_down: bool,
@@ -197,6 +201,7 @@ impl Default for ControlView {
         ControlView {
             sub: Sub::Move,
             step: DEFAULT_STEP,
+            preset_page: 0,
             keypad: None,
             ask_cool_down: false,
             unhomed: false,
@@ -292,7 +297,11 @@ impl ControlView {
         // A target tapped before Klipper went away waits for it to be ready again.
         let ready = p.ready();
         for d in self.drafts.iter_mut() {
-            if ready && d.due.is_some_and(|due| due <= now) {
+            if !ready && d.due.is_some_and(|due| due <= now) {
+                // Looked at again later, not on every turn of the loop.
+                d.due = Some(now + SEND_AFTER);
+            }
+            if d.due.is_some_and(|due| due <= now) {
                 d.due = None;
                 if klipper_target(p, &d.object) != d.value {
                     calls.push(Call::gcode(heaters::heater_gcode(&d.object, d.value)));
@@ -410,12 +419,13 @@ fn keypad_value(p: &Printer, k: &Keypad) -> Option<f64> {
 }
 
 /// Whether a Control action acts on the printer, or on its status, so it waits for Klipper to be ready. The tabs, step
-/// sizes, extrude lengths and speed, closing a question or keypad, typing in a keypad, the effect picker, and the
-/// screen's own case light setting don't. `heater_keypad` says Set would send a heater's target.
+/// sizes, extrude lengths and speed, the presets' pages, closing a question or keypad, typing in a keypad, the effect
+/// picker, and the screen's own case light setting don't. `heater_keypad` says Set would send a heater's target.
 fn acts_on_printer(a: &Act, heater_keypad: bool) -> bool {
     match a {
         Act::Sub(_)
         | Act::Step(_)
+        | Act::PresetPage(_)
         | Act::Dismiss
         | Act::CaselightSleep(_)
         | Act::RgbSleep(_)
@@ -506,6 +516,7 @@ pub fn act(view: &mut ControlView, s: &State, a: Act, now: Instant) -> Vec<Call>
                 return gcode(script);
             }
         }
+        Act::PresetPage(page) => view.preset_page = page,
         // VO UI asks before turning the heaters off during a print.
         Act::CoolDown if busy => view.ask_cool_down = true,
         Act::CoolDown | Act::CoolDownNow => {
@@ -1207,6 +1218,40 @@ fn draw_extruder(ui: &mut Ui<Action>, s: &State, view: &ControlView, r: Rect) {
     }
 }
 
+/// Which presets each page shows: as many as fit in `room`, 8 px apart, and at least one.
+fn preset_pages(widths: &[f32], room: f32) -> Vec<std::ops::Range<usize>> {
+    let mut pages = Vec::new();
+    let (mut start, mut used) = (0, 0.0);
+    for (i, w) in widths.iter().enumerate() {
+        if i > start && used + w > room {
+            pages.push(start..i);
+            (start, used) = (i, 0.0);
+        }
+        used += w + 8.0;
+    }
+    if start < widths.len() {
+        pages.push(start..widths.len());
+    }
+    pages
+}
+
+/// The arrows to the page before and after `shown`, each only where there is one.
+pub(super) fn page_arrows(
+    ui: &mut Ui<Action>,
+    back: Rect,
+    next: Rect,
+    shown: usize,
+    pages: usize,
+    act: impl Fn(usize) -> Action,
+) {
+    let next_page = (shown + 1 < pages).then_some(shown + 1);
+    for (r, icon, to) in [(back, Icon::ArrowLeft, shown.checked_sub(1)), (next, Icon::ArrowRight, next_page)] {
+        if let Some(to) = to {
+            widgets::button(ui, r, ButtonKind::Plain, Label::new("", 17.0).icon(icon, 20.0), act(to), true);
+        }
+    }
+}
+
 fn draw_heat(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
     let p = &s.printer;
     let t = ui.theme;
@@ -1225,19 +1270,24 @@ fn draw_heat(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
         let style = TextStyle::new(15.0, 400);
         widgets::text_fit(ui, x, bar.center_y() - lh(15.0) / 2.0, lh(15.0), msg, style, ink_3, cool.x - 8.0 - x);
     }
-    for (i, preset) in s.presets.iter().enumerate() {
-        let w = 40.0 + ui.measure(&preset.name, &TextStyle::new(17.0, CONTROL));
-        if x + w > cool.x - 8.0 {
-            break;
-        }
-        widgets::button(
-            ui,
-            Rect::new(x, bar.y, w, 48.0),
-            ButtonKind::Plain,
-            Label::new(&preset.name, 17.0),
-            ui_act(Act::Preset(i)),
-            ready,
-        );
+    let style = TextStyle::new(17.0, CONTROL);
+    let widths: Vec<f32> = s.presets.iter().map(|preset| 40.0 + ui.measure(&preset.name, &style)).collect();
+    let mut room = cool.x - 8.0 - x;
+    let mut pages = preset_pages(&widths, room);
+    if pages.len() > 1 {
+        // The arrows to the other presets stand beside Cool down.
+        let next = Rect::new(cool.x - 8.0 - 48.0, bar.y, 48.0, 48.0);
+        let back = Rect::new(next.x - 8.0 - 48.0, bar.y, 48.0, 48.0);
+        room = back.x - 8.0 - x;
+        pages = preset_pages(&widths, room);
+        let shown = view.preset_page.min(pages.len() - 1);
+        page_arrows(ui, back, next, shown, pages.len(), |to| ui_act(Act::PresetPage(to)));
+    }
+    for i in pages.get(view.preset_page).or(pages.last()).cloned().unwrap_or_default() {
+        let w = widths[i].min(room);
+        let name = ui.fit(&s.presets[i].name, &style, w - 24.0);
+        let r = Rect::new(x, bar.y, w, 48.0);
+        widgets::button(ui, r, ButtonKind::Plain, Label::new(&name, 17.0), ui_act(Act::Preset(i)), ready);
         x += w + 8.0;
     }
 
@@ -1853,8 +1903,8 @@ fn draw_light_picker(ui: &mut Ui<Action>, s: &State) {
 }
 
 /// Control's view from a fixture's `view.control`: `{"tab": "heat", "step": 2, "keypad": {"heater": "...",
-/// "entry": "6"}}`, with `ask_cool_down`, `unhomed` ("Move without homing" on), and `ask_unhomed`. The keypad's heater
-/// `"extrude speed"` is the speed keypad.
+/// "entry": "6"}}`, with `preset_page`, `ask_cool_down`, `unhomed` ("Move without homing" on), and `ask_unhomed`. The
+/// keypad's heater `"extrude speed"` is the speed keypad.
 pub fn from_fixture(v: &Value) -> ControlView {
     let mut view = ControlView {
         sub: match v["tab"].as_str() {
@@ -1871,6 +1921,7 @@ pub fn from_fixture(v: &Value) -> ControlView {
     if let Some(step) = v["step"].as_u64() {
         view.step = step as usize;
     }
+    view.preset_page = v["preset_page"].as_u64().unwrap_or(0) as usize;
     if let Some(object) = v["keypad"]["heater"].as_str() {
         view.keypad = Some(Keypad {
             object: object.to_string(),
@@ -2319,5 +2370,55 @@ mod tests {
         assert_eq!((v.keypad.is_none(), v.e_speed), (true, 12.0));
         assert_eq!(speed_value("999"), Some(999.0));
         assert_eq!(speed_value("0"), None);
+    }
+
+    #[test]
+    fn every_preset_can_be_reached_beside_cool_down() {
+        assert_eq!(preset_pages(&[100.0; 3], 316.0).len(), 1, "8 px between them, and none after the last");
+        assert_eq!(preset_pages(&[100.0; 3], 315.0), [0..2, 2..3]);
+        assert_eq!(preset_pages(&[500.0, 50.0], 300.0), [0..1, 1..2], "one too wide has a page of its own");
+        assert!(preset_pages(&[], 300.0).is_empty());
+
+        let mut s = max4();
+        let names = ["PLA", "PETG", "ABS and ASA", "A name far too long to stand beside Cool down on any page", "TPU"];
+        let presets: Vec<Value> = names.iter().cycle().take(12).map(|n| json!({"name": n, "values": {}})).collect();
+        s.presets = control::Preset::list(&json!(presets));
+        let (fonts, theme) = (crate::gfx::text::Fonts::new(), crate::gfx::color::Theme::dark(None));
+        let mut v = ControlView { sub: Sub::Heat, ..ControlView::default() };
+        let mut seen = Vec::new();
+        loop {
+            let mut ui: Ui<Action> = Ui::new(&fonts, &theme, None);
+            draw_heat(&mut ui, &s, &v);
+            let hits = ui.finish().hits;
+            let cool = hits.iter().find(|(_, a)| *a == ui_act(Act::CoolDown)).unwrap().0;
+            for (r, a) in &hits {
+                match a {
+                    Action::Control(Act::Preset(i)) => seen.push(*i),
+                    Action::Control(Act::PresetPage(_)) => {}
+                    _ => continue,
+                }
+                assert!(r.right() <= cool.x - 8.0 + 0.1, "{a:?} runs into Cool down");
+            }
+            if !hits.iter().any(|(_, a)| *a == ui_act(Act::PresetPage(v.preset_page + 1))) {
+                break;
+            }
+            let next = Act::PresetPage(v.preset_page + 1);
+            act(&mut v, &s, next, Instant::now());
+        }
+        assert_eq!(seen, (0..12).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_target_waiting_for_klipper_doesnt_keep_the_loop_awake() {
+        let mut s = max4();
+        let mut v = ControlView::default();
+        let now = Instant::now();
+        act(&mut v, &s, Act::Target("heater_bed".into(), true), now);
+        s.printer.unanswered = true;
+        let due = v.due().unwrap();
+        assert!(v.flush(&s.printer, due).0.is_empty());
+        assert_eq!(v.due(), Some(due + SEND_AFTER));
+        s.printer.unanswered = false;
+        assert_eq!(v.flush(&s.printer, due + SEND_AFTER).0.len(), 1, "sent once Klipper is back");
     }
 }

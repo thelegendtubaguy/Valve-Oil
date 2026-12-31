@@ -357,9 +357,9 @@ fn files_fixture(s: &mut State, v: &Value, dir: &Path) -> (FilesView, Option<Set
     let f = &v["files"];
     if f["listing"].is_object() {
         let path = f["listing"]["path"].as_str().unwrap_or("");
-        s.files.listing = Some(files::parse_listing(path, &f["listing"]));
+        s.files.set_listing(files::parse_listing(path, &f["listing"]));
     }
-    s.files.usb = f["usb"] == true;
+    s.files.usb |= f["usb"] == true;
     s.share = crate::data::shares::Share::parse(&v["share"]);
     s.files.error = f["error"].as_str().filter(|e| !e.is_empty()).map(String::from);
     s.files.history =

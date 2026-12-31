@@ -823,9 +823,15 @@ fn card_height(ui: &Ui<Action>, s: &State, card: Card, quiet: Option<[u32; 2]>) 
 const HEADING: f32 = 26.0;
 const HEADING_ABOVE: f32 = 8.0;
 
-/// What scrolls, each with its top from the first's: the headings of the sections with a card, and the cards. Then the
-/// height of it all.
-fn layout(ui: &Ui<Action>, s: &State, quiet: Option<[u32; 2]>) -> (Vec<(Section, f32)>, Vec<(Card, f32)>, f32) {
+/// What scrolls, each with its top from the first's: the headings of the sections with a card, and the cards with their
+/// heights. Then the height of it all.
+struct Layout {
+    headings: Vec<(Section, f32)>,
+    cards: Vec<(Card, f32, f32)>,
+    height: f32,
+}
+
+fn layout(ui: &Ui<Action>, s: &State, quiet: Option<[u32; 2]>) -> Layout {
     let (mut headings, mut cards, mut y) = (Vec::new(), Vec::new(), 0.0);
     for section in Section::ALL {
         let shown: Vec<Card> = section.cards().iter().copied().filter(|card| shows(s, *card)).collect();
@@ -838,11 +844,12 @@ fn layout(ui: &Ui<Action>, s: &State, quiet: Option<[u32; 2]>) -> (Vec<(Section,
         headings.push((section, y));
         y += HEADING;
         for card in shown {
-            cards.push((card, y));
-            y += card_height(ui, s, card, quiet) + GAP;
+            let h = card_height(ui, s, card, quiet);
+            cards.push((card, y, h));
+            y += h + GAP;
         }
     }
-    (headings, cards, (y - GAP).max(0.0))
+    Layout { headings, cards, height: (y - GAP).max(0.0) }
 }
 
 /// The part of Settings → Printer that scrolls.
@@ -852,27 +859,29 @@ pub fn viewport() -> Rect {
 
 /// How far Settings → Printer's rows overflow its viewport.
 pub fn max_scroll(ui: &Ui<Action>, s: &State, quiet: Option<[u32; 2]>) -> f32 {
-    let (_, _, content) = layout(ui, s, quiet);
-    scroll::overflow(content, viewport().h)
+    scroll::overflow(layout(ui, s, quiet).height, viewport().h)
 }
 
 /// Draw Settings → Printer scrolled by `scroll` and clipped to its viewport, so off-screen controls cannot be tapped.
 /// `quiet` is Quiet hours' start and end picked equal and not saved.
 pub fn draw(ui: &mut Ui<Action>, s: &State, scroll: f32, quiet: Option<[u32; 2]>) {
-    let scroll = scroll.clamp(0.0, max_scroll(ui, s, quiet));
+    let rows = layout(ui, s, quiet);
+    let scroll = scroll.clamp(0.0, scroll::overflow(rows.height, viewport().h));
     let hits = ui.hit_count();
-    draw_rows(ui, s, viewport().y - scroll, quiet);
+    draw_rows(ui, s, &rows, viewport().y - scroll, quiet, viewport());
     scroll::clip(ui, viewport(), hits, RAIL);
 }
 
-fn draw_rows(ui: &mut Ui<Action>, s: &State, top: f32, quiet: Option<[u32; 2]>) {
-    let (headings, cards, _) = layout(ui, s, quiet);
-    for (section, y) in headings {
+/// Draws the rows with the first at `top`, leaving out those wholly above or below `visible`.
+fn draw_rows(ui: &mut Ui<Action>, s: &State, rows: &Layout, top: f32, quiet: Option<[u32; 2]>, visible: Rect) {
+    // A card's ring is drawn a pixel outside it.
+    let shows = |y: f32, h: f32| top + y + h + 2.0 > visible.y && top + y - 2.0 < visible.bottom();
+    for (section, y) in rows.headings.iter().filter(|(_, y)| shows(*y, HEADING)) {
         let title = section.title(ui);
         widgets::section_label(ui, viewport().x + 4.0, top + y, title);
     }
-    for (card, y) in cards {
-        draw_card(ui, s, card, top + y, quiet);
+    for (card, y, h) in rows.cards.iter().filter(|(_, y, h)| shows(*y, *h)) {
+        draw_card(ui, s, *card, top + y, *h, quiet);
     }
 }
 
@@ -885,11 +894,11 @@ fn switch_row(ui: &mut Ui<Action>, s: &State, at: Rect, title: &'static str, sub
     toggle::toggle(ui, tx, ty, on, at, Action::Settings(act), s.printer.ready());
 }
 
-fn draw_card(ui: &mut Ui<Action>, s: &State, card: Card, y: f32, quiet: Option<[u32; 2]>) {
+fn draw_card(ui: &mut Ui<Action>, s: &State, card: Card, y: f32, h: f32, quiet: Option<[u32; 2]>) {
     let c = viewport();
     let p = &s.printer;
     let ready = p.ready();
-    let at = Rect::new(c.x, y, c.w, card_height(ui, s, card, quiet));
+    let at = Rect::new(c.x, y, c.w, h);
     match card {
         Card::QuietHours => return quiet_card(ui, s, quiet, y),
         Card::Runout => {
@@ -1292,7 +1301,8 @@ mod tests {
         let look = crate::screens::Look::new(&s.identity);
         let fonts = crate::gfx::text::Fonts::new();
         let ui = Ui::new(&fonts, &look.theme, None);
-        let headings = |s: &State| layout(&ui, s, None).0.into_iter().map(|(section, _)| section).collect::<Vec<_>>();
+        let headings =
+            |s: &State| layout(&ui, s, None).headings.into_iter().map(|(section, _)| section).collect::<Vec<_>>();
         assert_eq!(headings(&s), Section::ALL);
         s.printer.set_objects(&json!({"objects": ["save_variables", "vo_motors_off"]}));
         s.timelapse.present = false;
@@ -1430,5 +1440,35 @@ mod tests {
         assert!(runout_row(&p));
         p.set_objects(&json!({"objects": ["save_variables"]}));
         assert!(!runout_row(&p), "no vo_box_runout_continue");
+    }
+
+    #[test]
+    fn rows_off_the_screen_are_left_out_and_nothing_on_it_changes() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/settings-printer.json");
+        let (s, _) = crate::fixture::load(&path).unwrap();
+        let (fonts, theme) = (crate::gfx::text::Fonts::new(), crate::gfx::color::Theme::dark(None));
+        let v = viewport();
+        let everything = Rect::new(0.0, -10_000.0, 800.0, 20_000.0);
+        let drawn = |scroll: f32, visible: Rect| {
+            let mut ui: Ui<Action> = Ui::new(&fonts, &theme, None);
+            let rows = layout(&ui, &s, None);
+            draw_rows(&mut ui, &s, &rows, v.y - scroll, None, visible);
+            ui.clip_hits(0, v);
+            ui.finish()
+        };
+        let area = crate::gfx::geom::IRect::new(v.x as i32, v.y as i32, v.w as i32, v.h as i32);
+        let max = max_scroll(&Ui::new(&fonts, &theme, None), &s, None);
+        let mut left_out = 0;
+        for scroll in (0..=max as usize).step_by(7) {
+            let (all, shown) = (drawn(scroll as f32, everything), drawn(scroll as f32, v));
+            assert_eq!(all.hits, shown.hits, "at {scroll}");
+            left_out += all.items.len() - shown.items.len();
+            let on_screen = |frame: crate::ui::frame::Frame<Action>| {
+                let items = frame.items.into_iter().filter(|item| item.bounds.intersects(&area));
+                items.map(|item| format!("{:?}", item.step)).collect::<Vec<_>>()
+            };
+            assert_eq!(on_screen(all), on_screen(shown), "at {scroll}");
+        }
+        assert!(left_out > 0);
     }
 }

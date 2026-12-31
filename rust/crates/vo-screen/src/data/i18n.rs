@@ -731,9 +731,6 @@ pub fn text(language: Language, source: &str) -> &str {
         "The share couldn’t be used." => "Не удалось использовать сетевую папку.",
         "The copy stopped because the printer started something else." => "Копирование остановлено: принтер начал другую работу.",
         "No matching filament is loaded in the Box." => "В Box не загружен подходящий филамент.",
-        "No presets yet. Add them in Valve Oil UI’s Temperatures card." => {
-            "Профилей ещё нет. Добавьте их в карточке «Температуры» интерфейса Valve Oil."
-        }
         "No tag came past the reader." => "Метка не прошла мимо считывателя.",
         "Off only" => "Только выключение",
         "Push its filament in when the nozzle is hot" => "Вставьте филамент после нагрева сопла",
@@ -1626,7 +1623,6 @@ fn hungarian(source: &str) -> &str {
         "The share couldn’t be used." => "A megosztást nem sikerült használni.",
         "The copy stopped because the printer started something else." => "A másolás leállt, mert a nyomtató másba kezdett.",
         "No matching filament is loaded in the Box." => "Nincs megfelelő szál a Boxban.",
-        "No presets yet. Add them in Valve Oil UI’s Temperatures card." => "Nincs profil. A Valve Oil UI Hőmérsékletek kártyáján adhatsz hozzá.",
         "No tag came past the reader." => "Nem haladt el címke az olvasónál.",
         "Off only" => "Csak kikapcsolva",
         "Push its filament in when the nozzle is hot" => "Forró fúvókánál told be a szálat",

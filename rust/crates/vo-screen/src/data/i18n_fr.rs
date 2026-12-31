@@ -434,7 +434,6 @@ pub fn french(source: &str) -> &str {
         "No matching spools" => "Aucune bobine correspondante",
         "No networks found" => "Aucun réseau trouvé",
         "No presets yet. Add them in VO UI's Settings." => "Pas encore de préréglage. Ajoutez-en dans les Paramètres de VO UI.",
-        "No presets yet. Add them in Valve Oil UI’s Temperatures card." => "Pas encore de préréglage. Ajoutez-en dans la carte Températures de Valve Oil UI.",
         "No prints yet" => "Pas encore d’impression",
         "No spool" => "Pas de bobine",
         "No spools found" => "Aucune bobine trouvée",

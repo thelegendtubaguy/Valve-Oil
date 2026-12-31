@@ -279,7 +279,10 @@ fn title(slot: usize, language: Language) -> String {
 
 /// How many spools the operator can choose from, before the search and material filter.
 pub fn available(s: &State) -> usize {
-    sm::filtered(s.spool_list.spools(), "", None).count()
+    match &s.spool_list {
+        SpoolList::Loaded(list) => list.available(),
+        _ => 0,
+    }
 }
 
 /// The top bar has the list's search.
@@ -670,10 +673,13 @@ fn material_label(ui: &Ui<Action>, m: Option<&str>) -> String {
 }
 
 /// The materials to filter by.
-fn materials(s: &State) -> Vec<String> {
+fn materials(s: &State) -> Rc<[String]> {
     match &s.library.pages {
-        Some(e) if s.own_spools() => e.materials.clone().unwrap_or_default(),
-        _ => sm::materials(s.spool_list.spools()),
+        Some(e) if s.own_spools() => e.materials.as_deref().unwrap_or_default().into(),
+        _ => match &s.spool_list {
+            SpoolList::Loaded(list) => list.materials(),
+            _ => Rc::new([]),
+        },
     }
 }
 
@@ -1182,7 +1188,7 @@ pub fn over(ui: &mut Ui<Action>, s: &State, p: &SpoolPage) {
             Picker::Material => {
                 let mats = materials(s);
                 let labels: Vec<(Option<String>, String)> = std::iter::once(None)
-                    .chain(mats.into_iter().map(Some))
+                    .chain(mats.iter().cloned().map(Some))
                     .map(|m| (m.clone(), material_label(ui, m.as_deref())))
                     .collect();
                 let choices: Vec<Choice<Action>> = labels

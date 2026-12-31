@@ -261,6 +261,7 @@ pub fn blocked(s: &State, step: Step) -> Option<&'static str> {
     {
         return Some("Wait for the current printer operation to finish.");
     }
+    // A Box can keep heating, as in VO UI.
     if step == Step::InputShaper
         && s.printer.heaters(false).iter().any(|h| s.printer.num(&h.object, "target").unwrap_or(0.0) > 0.0)
     {
@@ -807,5 +808,20 @@ mod tests {
         let s = idle(json!({"vo_chopper_tuning":{"phase":"moving", "stage":"search"}}));
         assert!(blocked(&s, Step::Bed).is_some());
         assert!(!can_run(&s, &CalibrationView::default(), Step::InputShaper));
+    }
+
+    #[test]
+    fn input_shaper_waits_for_the_printers_heaters_and_not_a_box() {
+        let heaters = ["extruder", "heater_bed", "heater_generic chamber", "heater_generic heater_box1"];
+        for heater in heaters {
+            let mut s = idle(json!({}));
+            let mut objects = s.printer.objects.clone();
+            objects.extend(heaters.map(String::from));
+            s.printer.set_objects(&json!({"objects": objects}));
+            assert_eq!(blocked(&s, Step::InputShaper), None);
+            s.printer.merge(&json!({heater: {"target": 55.0}}));
+            assert_eq!(blocked(&s, Step::InputShaper).is_some(), !heater.contains("box"), "{heater}");
+            assert_eq!(blocked(&s, Step::Bed), None, "{heater}");
+        }
     }
 }
