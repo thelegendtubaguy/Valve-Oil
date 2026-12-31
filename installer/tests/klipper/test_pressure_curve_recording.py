@@ -35,9 +35,11 @@ class Queue:
 
 
 package.bulk_sensor = types.SimpleNamespace(BulkDataQueue=Queue)
-measure = load_source("extras.vo_measure_z_offset", EXTRAS / "measure_z_offset.py")
+shared = {"extras": package,
+          "extras.vo_printer_state": load_source("extras.vo_printer_state", EXTRAS / "printer_state.py")}
+measure = load_source("extras.vo_measure_z_offset", EXTRAS / "measure_z_offset.py", stand_ins=shared)
 module = load_source("extras.vo_pressure_curve", EXTRAS / "pressure_curve.py",
-                     stand_ins={"extras": package, "extras.vo_measure_z_offset": measure,
+                     stand_ins={**shared, "extras.vo_measure_z_offset": measure,
                                 "extras.vo_save_variables_fast": load_source(
                                     "extras.vo_save_variables_fast", EXTRAS / "save_variables_fast.py"),
                                 # Klipper's, which only an edit uses
