@@ -18,6 +18,7 @@ import datetime
 import itertools
 import json
 import logging
+import math
 import os
 import queue
 import subprocess
@@ -30,6 +31,9 @@ TAIL_SECONDS = 2.
 # Records waiting for the disk, 2 s of an accelerometer's batches. A disk
 # slower than that holds Klipper's main loop until it catches up.
 QUEUED_RECORDS = 20
+FALSE_WORDS = ("0", "false", "no", "off", "disable", "disabled", "")
+# Parameters that set how much acceleration a resonance test needs.
+ACCEL_PARAMS = ("ACCEL_PER_HZ", "SWEEPING_ACCEL", "FREQ_END")
 
 
 def remove(path):
@@ -51,6 +55,44 @@ def require_homed(printer, gcmd):
             or getattr(macro, 'variables', {}).get(
                 'homing_positions_unknown'):
         raise gcmd.error("Home X, Y and Z first.")
+
+
+def sweep_enabled(printer):
+    """Whether resonance tests sweep: the saved variable vo_resonance_sweep,
+    on unless it's saved off."""
+    value = printer.lookup_object('save_variables').allVariables.get(
+        "vo_resonance_sweep", True)
+    if isinstance(value, str):
+        return value.strip().lower() not in FALSE_WORDS
+    return bool(value)
+
+
+def fit_accel_per_hz(printer, gcmd, accel_per_hz, top_freq, sweeping_accel):
+    """ACCEL_PER_HZ lowered so a resonance test's fastest shake, with the
+    sweep's acceleration on top, fits max_accel, and a sweeping run the
+    printer profile's limit too. A command that sets how much acceleration
+    it needs is refused instead."""
+    cap = printer.lookup_object('toolhead').max_accel_cap
+    cap_name = "max_accel"
+    profile = printer.lookup_object('gcode_macro _vo_printer', None)
+    limit = float(getattr(profile, 'variables', {}).get(
+        "resonance_sweep_max_accel", 0.))
+    if sweeping_accel and 0. < limit < cap:
+        cap, cap_name = limit, "this printer's sweeping limit"
+    needed = accel_per_hz * top_freq + sweeping_accel
+    if needed <= cap:
+        return accel_per_hz
+    fitted = math.floor((cap - sweeping_accel) / top_freq)
+    if fitted < 1. or any(gcmd.get(name, None) is not None
+                          for name in ACCEL_PARAMS):
+        raise gcmd.error(
+            "The test needs %.0f mm/s^2, above %s %.0f. Lower ACCEL_PER_HZ,"
+            " SWEEPING_ACCEL, or FREQ_END." % (needed, cap_name, cap))
+    gcmd.respond_info(
+        "ACCEL_PER_HZ lowered from %g to %g, since the test would need %.0f"
+        " mm/s^2, above %s %.0f"
+        % (accel_per_hz, fitted, needed, cap_name, cap))
+    return float(fitted)
 
 
 def wait_for_analysis(reactor, process, timeout):
@@ -207,17 +249,8 @@ class Stream:
         self.done = False
         self.finishing = False
         self.counts = {}
-        self.helper = self.timer = None
     def start(self):
-        bulk = getattr(self.chip, 'batch_bulk', None)
-        if bulk is not None and hasattr(bulk, 'add_client'):
-            bulk.add_client(self._client)
-        else:
-            # An accelerometer without Klipper's bulk helper gets its own
-            # client, drained to the file every 100 ms.
-            self.helper = self.chip.start_internal_client()
-            self.timer = self.reactor.register_timer(
-                self._drain, self.reactor.monotonic() + .1)
+        self.chip.batch_bulk.add_client(self._client)
     def begin(self, name):
         self.windows.append(
             [name, self.toolhead.get_last_move_time(), None])
@@ -229,17 +262,6 @@ class Stream:
             return False
         self._take(msg)
         return not self.done
-    def _drain(self, eventtime):
-        msgs, self.helper.msgs = self.helper.msgs, []
-        for msg in msgs:
-            if self.done:
-                break
-            self._take(msg)
-        if self.done:
-            # stop() unregisters the timer.
-            self.helper.is_finished = True
-            return self.reactor.NEVER
-        return eventtime + .1
     def _take(self, msg):
         if not isinstance(msg, dict):
             return
@@ -328,11 +350,6 @@ class Stream:
     def stop(self):
         """Stop recording: the client unregisters on the next batch."""
         self.done = True
-        if self.helper is not None:
-            self.helper.is_finished = True
-            if self.timer is not None:
-                self.reactor.unregister_timer(self.timer)
-                self.timer = None
 
 
 class Limits:

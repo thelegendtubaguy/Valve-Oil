@@ -10,7 +10,7 @@ When Klipper stopped on an error, such as a heater or fan fault or a lost Box co
 
 ## QIDI Box disconnects
 
-Boxes dropped with `Lost communication with MCU 'mcu_boxN'`, most often at print start or end with the Box heater on. Klipper was too busy to keep the Box heater checked in, and QIDI's Box firmware restarts the Box instead of reporting that. Valve Oil gives each Box heater QIDI's 5-second limit with either Klipper and has it check in every second, takes the slow work out of print start and end, makes `SAVE_VARIABLE` skip saves that change nothing, and stops reading Box heater sensors after a shutdown. A power cut during a save can no longer leave `saved_variables.cfg` empty or half written.
+Boxes dropped with `Lost communication with MCU 'mcu_boxN'`, most often at print start or end with the Box heater on. Klipper was too busy to keep the Box heater checked in, and QIDI's Box firmware restarts the Box instead of reporting that. Valve Oil gives each Box heater QIDI's 5-second limit and has it check in every second, takes the slow work out of print start and end, makes `SAVE_VARIABLE` skip saves that change nothing, and stops reading Box heater sensors after a shutdown. A power cut during a save can no longer leave `saved_variables.cfg` empty or half written.
 
 For a Box that still drops, the [Valve Oil Box firmware](firmware.md#qidi-box-firmware) keeps it connected so Klipper shows why, keeps it running when a spool tag reader stops answering, keeps its filament feeding from filling its move queue, and the [Box link monitor](troubleshooting.md#box-link-monitor) records what happened.
 

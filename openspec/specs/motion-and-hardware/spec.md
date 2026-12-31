@@ -136,7 +136,7 @@ The X/Y step-loss monitor SHALL be on unless its saved variable turns it off whi
 #### Scenario: Slip during a resonance test
 - **WHEN** the same slip occurs while `SHAPER_CALIBRATE` or `TEST_RESONANCES` runs
 - **THEN** the console also names the axis under test and says the toolhead is off position until X and Y are homed
-- **AND** when Valve Oil's resonance test runs, on either Klipper, it names the test frequencies between the motor's last read within the threshold and its first read over it, and says the test's results above the lower of those frequencies may be wrong
+- **AND** when a resonance test runs, it names the test frequencies between the motor's last read within the threshold and its first read over it, and says the test's results above the lower of those frequencies may be wrong
 - **AND** when QIDI's own resonance test runs because sweeping is off, it says the test's results may be wrong
 - **AND** the test carries on
 
@@ -361,7 +361,7 @@ On printers with QIDI's closed-loop X/Y drivers, while the X/Y homing guard is o
 - **THEN** homing fails before the toolhead moves, with an error saying a motor firmware upgrade is running
 
 ### Requirement: G28 with several X/Y axes homes each
-On Valve Oil's Klipper, a CoreXY `G28` that names several axes SHALL home each of them in turn, X, then Y, then Z, as upstream Klipper does. QIDI's Z homing retries SHALL apply to Z only. QIDI's Klipper keeps its own behavior, where only the last axis given homes.
+On Valve Oil's Klipper, a CoreXY `G28` that names several axes SHALL home each of them in turn, X, then Y, then Z, as upstream Klipper does. QIDI's Z homing retries SHALL apply to Z only.
 
 #### Scenario: G28 X Y
 - **WHEN** `G28 X Y` runs on Valve Oil's Klipper on a CoreXY printer, with no homing macro splitting the axes
