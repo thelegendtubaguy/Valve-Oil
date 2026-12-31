@@ -21,19 +21,58 @@ index 6d26884..cd94574 100644
      move_reset();
  }
  
+diff --git a/src/generic/armcm_boot.c b/src/generic/armcm_boot.c
+index 9d2ce0b..7b1ef25 100644
+--- a/src/generic/armcm_boot.c
++++ b/src/generic/armcm_boot.c
+@@ -109,9 +109,11 @@ ResetHandler(void)
+ {
+     __disable_irq();
+ 
+-    // Explicitly load the stack pointer, jump to stage two
+-    asm volatile("mov sp, %0\n bx %1"
+-                 : : "r"(&_stack_end), "r"(reset_handler_stage_two));
++    // Explicitly load the stack pointer, jump to stage two. Two of QIDI's
++    // bootloaders use the FPU, and until CONTROL is cleared each interrupt
++    // then takes 72 more bytes of stack for its registers.
++    asm volatile("msr control, %2\n isb\n mov sp, %0\n bx %1"
++                 : : "r"(&_stack_end), "r"(reset_handler_stage_two), "r"(0));
+ }
+ DECL_ARMCM_IRQ(ResetHandler, -15);
+ 
 diff --git a/src/generic/armcm_timer.c b/src/generic/armcm_timer.c
-index ef38680..51f9c13 100644
+index ef38680..a8f23df 100644
 --- a/src/generic/armcm_timer.c
 +++ b/src/generic/armcm_timer.c
-@@ -136,7 +136,7 @@ timer_dispatch_many(void)
+@@ -112,10 +112,10 @@ timer_init(void)
+ DECL_INIT(timer_init);
+ 
+ static uint32_t timer_repeat_until;
+-#define TIMER_IDLE_REPEAT_TICKS timer_from_us(500)
++// Upstream's commit 3a700a5f6 has this take TIMER_IDLE_REPEAT_TICKS's place
+ #define TIMER_REPEAT_TICKS timer_from_us(100)
+ 
+-#define TIMER_MIN_TRY_TICKS timer_from_us(2)
++#define TIMER_MIN_TRY_TICKS 90 // Upstream's commit a6a6b21e4
+ #define TIMER_DEFER_REPEAT_TICKS timer_from_us(5)
+ 
+ // Invoke timers
+@@ -136,12 +136,12 @@ timer_dispatch_many(void)
          if (unlikely(timer_is_before(tru, now))) {
              // Check if there are too many repeat timers
              if (diff < (int32_t)(-timer_from_us(1000)))
 -                try_shutdown("Rescheduled timer in the past");
+-            if (sched_tasks_busy()) {
 +                qidi_thr_late_timer(-diff, 0);
-             if (sched_tasks_busy()) {
++            if (sched_check_set_tasks_busy()) {
                  timer_repeat_until = now + TIMER_REPEAT_TICKS;
                  return TIMER_DEFER_REPEAT_TICKS;
+             }
+-            timer_repeat_until = tru = now + TIMER_IDLE_REPEAT_TICKS;
++            timer_repeat_until = tru = now + TIMER_REPEAT_TICKS;
+         }
+ 
+         // Next timer in the past or near future - wait for it to be ready
 diff --git a/src/generic/serial_irq.c b/src/generic/serial_irq.c
 index 9891073..42fe97f 100644
 --- a/src/generic/serial_irq.c
@@ -48,9 +87,18 @@ index 9891073..42fe97f 100644
  DECL_CONSTANT("SERIAL_BAUD", CONFIG_SERIAL_BAUD);
  DECL_CONSTANT("RECEIVE_WINDOW", RX_BUFFER_SIZE);
 diff --git a/src/sched.c b/src/sched.c
-index 44cce55..6b51653 100644
+index 44cce55..bf57bcd 100644
 --- a/src/sched.c
 +++ b/src/sched.c
+@@ -19,7 +19,7 @@ static struct timer periodic_timer, sentinel_timer, deleted_timer;
+ 
+ static struct {
+     struct timer *timer_list, *last_insert;
+-    int8_t tasks_status;
++    int8_t tasks_status, tasks_busy;
+     uint8_t shutdown_status, shutdown_reason;
+ } SchedStatus = {.timer_list = &periodic_timer, .last_insert = &periodic_timer};
+ 
 @@ -90,8 +90,9 @@ sched_add_timer(struct timer *add)
      struct timer *tl = SchedStatus.timer_list;
      if (unlikely(timer_is_before(waketime, tl->waketime))) {
@@ -63,11 +111,40 @@ index 44cce55..6b51653 100644
          if (tl == &deleted_timer)
              add->next = deleted_timer.next;
          else
+@@ -205,11 +206,16 @@ sched_wake_tasks(void)
+     SchedStatus.tasks_status = TS_REQUESTED;
+ }
+ 
+-// Check if tasks need to be run
++// Check if tasks busy (called from low-level timer dispatch code), as in
++// upstream's commit ea546c789
+ uint8_t
+-sched_tasks_busy(void)
++sched_check_set_tasks_busy(void)
+ {
+-    return SchedStatus.tasks_status >= TS_REQUESTED;
++    // Return busy if tasks never idle between two consecutive calls
++    if (SchedStatus.tasks_busy >= TS_REQUESTED)
++        return 1;
++    SchedStatus.tasks_busy = SchedStatus.tasks_status;
++    return 0;
+ }
+ 
+ // Note that a task is ready to run
+@@ -243,7 +249,7 @@ run_tasks(void)
+             irq_disable();
+             if (SchedStatus.tasks_status != TS_REQUESTED) {
+                 // Sleep processor (only run timers) until tasks woken
+-                SchedStatus.tasks_status = TS_IDLE;
++                SchedStatus.tasks_status = SchedStatus.tasks_busy = TS_IDLE;
+                 do {
+                     irq_wait();
+                 } while (SchedStatus.tasks_status != TS_REQUESTED);
 diff --git a/src/sched.h b/src/sched.h
-index 0a2bdc4..0496268 100644
+index 0a2bdc4..0f5cfe8 100644
 --- a/src/sched.h
 +++ b/src/sched.h
-@@ -27,6 +27,7 @@ struct task_wake {
+@@ -27,11 +27,12 @@ struct task_wake {
  
  // sched.c
  void sched_add_timer(struct timer*);
@@ -75,6 +152,12 @@ index 0a2bdc4..0496268 100644
  void sched_del_timer(struct timer *del);
  unsigned int sched_timer_dispatch(void);
  void sched_timer_reset(void);
+ void sched_wake_tasks(void);
+-uint8_t sched_tasks_busy(void);
++uint8_t sched_check_set_tasks_busy(void);
+ void sched_wake_task(struct task_wake *w);
+ uint8_t sched_check_wake(struct task_wake *w);
+ uint8_t sched_is_shutdown(void);
 diff --git a/src/sensor_lis2dw.c b/src/sensor_lis2dw.c
 index 8392200..29788e6 100644
 --- a/src/sensor_lis2dw.c
@@ -88,6 +171,45 @@ index 8392200..29788e6 100644
      fifo_ovrn = fifo[1]&0x40;
  
      d[0] = msg[1]; // x low bits
+diff --git a/src/spi_software.c b/src/spi_software.c
+index 54b75dc..415184a 100644
+--- a/src/spi_software.c
++++ b/src/spi_software.c
+@@ -5,6 +5,7 @@
+ // This file may be distributed under the terms of the GNU GPLv3 license.
+ 
+ #include "board/gpio.h" // gpio_out_setup
++#include "board/internal.h" // GPIO
+ #include "basecmd.h" // oid_alloc
+ #include "command.h" // DECL_COMMAND
+ #include "sched.h" // sched_shutdown
+@@ -23,6 +24,14 @@ command_spi_set_software_bus(uint32_t *args)
+     if (mode > 3)
+         shutdown("Invalid spi config");
+ 
++    if (args[1] == GPIO('A', 6) && args[2] == GPIO('A', 7)
++        && args[3] == GPIO('A', 5)) {
++        // The THR's accelerometer is on the pins of the chip's own SPI1, which
++        // is bus 1 in stm32/spi.c
++        command_spi_set_bus((uint32_t[]){ args[0], 1, mode, args[5] });
++        return;
++    }
++
+     struct spidev_s *spi = spidev_oid_lookup(args[0]);
+     struct spi_software *ss = alloc_chunk(sizeof(*ss));
+     ss->miso = gpio_in_setup(args[1], 1);
+diff --git a/src/spicmds.h b/src/spicmds.h
+index f7cf83f..3ad25b1 100644
+--- a/src/spicmds.h
++++ b/src/spicmds.h
+@@ -3,6 +3,7 @@
+ 
+ #include <stdint.h> // uint8_t
+ 
++void command_spi_set_bus(uint32_t *args);
+ struct spidev_s *spidev_oid_lookup(uint8_t oid);
+ struct spi_software;
+ void spidev_set_software_bus(struct spidev_s *spi, struct spi_software *ss);
 diff --git a/src/stepper.c b/src/stepper.c
 index 00a8ff0..f3c3081 100644
 --- a/src/stepper.c
@@ -102,7 +224,7 @@ index 00a8ff0..f3c3081 100644
      s->time.waketime = min_next_time;
      return SF_RESCHEDULE;
 diff --git a/src/stm32/Kconfig b/src/stm32/Kconfig
-index 037e37b..f288612 100644
+index 037e37b..aafc5fe 100644
 --- a/src/stm32/Kconfig
 +++ b/src/stm32/Kconfig
 @@ -15,7 +15,7 @@ config STM32_SELECT
@@ -123,11 +245,32 @@ index 037e37b..f288612 100644
      default 0x8000 if MACH_STM32G431
      default 0x20000 if MACH_STM32G474
      default 0xa000 if MACH_STM32L412
+@@ -251,7 +251,7 @@ config RAM_SIZE
+ 
+ config STACK_SIZE
+     int
+-    default 512
++    default 1024
+ 
+ config STM32F103GD_DISABLE_SWD
+     bool "Disable SWD at startup (for GigaDevice stm32f103 clones)"
 diff --git a/src/stm32/adc.c b/src/stm32/adc.c
-index 39d4f64..51e71fe 100644
+index 39d4f64..fefd598 100644
 --- a/src/stm32/adc.c
 +++ b/src/stm32/adc.c
-@@ -120,6 +120,12 @@ gpio_adc_setup(uint32_t pin)
+@@ -97,8 +97,10 @@ gpio_adc_setup(uint32_t pin)
+         enable_pclock(adc_base);
+         adc_calibrate(adc);
+         uint32_t aticks = 4; // 4-12us sample time (depending on stm32 chip)
++        // Channel 16 is the chip's temperature, which the GD32F303 needs 17us
++        // to sample, so it gets the longest time, 239.5 ADC clocks
+         adc->SMPR1 = (aticks | (aticks << 3) | (aticks << 6) | (aticks << 9)
+-                      | (aticks << 12) | (aticks << 15) | (aticks << 18)
++                      | (aticks << 12) | (aticks << 15) | (7 << 18)
+                       | (aticks << 21)
+                       | (CONFIG_MACH_STM32F4 ? aticks << 24 : 0));
+         adc->SMPR2 = (aticks | (aticks << 3) | (aticks << 6) | (aticks << 9)
+@@ -120,6 +122,12 @@ gpio_adc_setup(uint32_t pin)
      return (struct gpio_adc){ .adc = adc, .chan = chan };
  }
  
@@ -140,7 +283,7 @@ index 39d4f64..51e71fe 100644
  // Try to sample a value. Returns zero if sample ready, otherwise
  // returns the number of clock ticks the caller should wait before
  // retrying this function.
-@@ -133,7 +139,10 @@ gpio_adc_sample(struct gpio_adc g)
+@@ -133,7 +141,10 @@ gpio_adc_sample(struct gpio_adc g)
              // Conversion still in progress or busy on another channel
              goto need_delay;
          // Conversion ready
@@ -152,7 +295,7 @@ index 39d4f64..51e71fe 100644
      }
      // Start sample
      adc->SQR3 = g.chan;
-@@ -149,7 +158,12 @@ gpio_adc_read(struct gpio_adc g)
+@@ -149,7 +160,12 @@ gpio_adc_read(struct gpio_adc g)
  {
      ADC_TypeDef *adc = g.adc;
      adc->SR = ~ADC_SR_STRT;
@@ -189,6 +332,71 @@ index 648e9bc..67788d6 100644
      { SPI1, GPIO('A', 6), GPIO('A', 7), GPIO('A', 5), SPI_FUNCTION_ALL },
      { SPI1, GPIO('B', 4), GPIO('B', 5), GPIO('B', 3), SPI_FUNCTION_ALL },
  #if CONFIG_MACH_STM32G4
+diff --git a/src/stm32/stm32f1.c b/src/stm32/stm32f1.c
+index 9d3c3b9..82374c1 100644
+--- a/src/stm32/stm32f1.c
++++ b/src/stm32/stm32f1.c
+@@ -51,6 +51,37 @@ gpio_clock_enable(GPIO_TypeDef *regs)
+     RCC->APB2ENR;
+ }
+ 
++// The THR's chip is a GD32F303. GigaDevice's note AN250 has its bus clock go
++// up and down by halves with a short wait between, not from 120MHz to 8MHz at
++// once.
++static void
++ahb_divide(uint32_t hpre)
++{
++    for (volatile uint32_t i = 0x50; i; i--)
++        ;
++    RCC->CFGR = (RCC->CFGR & ~RCC_CFGR_HPRE_Msk) | hpre;
++    for (volatile uint32_t i = 0x50; i; i--)
++        ;
++}
++
++// QIDI's bootloader leaves the chip on its PLL at 120MHz, and the PLL can only
++// be turned off once it isn't the clock
++static void
++clock_step_down(void)
++{
++    if ((RCC->CFGR & RCC_CFGR_SWS_Msk) != RCC_CFGR_SWS_PLL)
++        return;
++    ahb_divide(RCC_CFGR_HPRE_DIV2);
++    ahb_divide(RCC_CFGR_HPRE_DIV4);
++    ahb_divide(RCC_CFGR_HPRE_DIV8);
++    RCC->CR |= RCC_CR_HSION;
++    while (!(RCC->CR & RCC_CR_HSIRDY))
++        ;
++    RCC->CFGR &= ~RCC_CFGR_SW_Msk;
++    while ((RCC->CFGR & RCC_CFGR_SWS_Msk) != RCC_CFGR_SWS_HSI)
++        ;
++}
++
+ // Main clock setup called at chip startup
+ static void
+ clock_setup(void)
+@@ -85,9 +116,12 @@ clock_setup(void)
+         ;
+ 
+     // Switch system clock to PLL
+-    RCC->CFGR = cfgr | RCC_CFGR_SW_PLL;
++    RCC->CFGR = cfgr | RCC_CFGR_HPRE_DIV8 | RCC_CFGR_SW_PLL;
+     while ((RCC->CFGR & RCC_CFGR_SWS_Msk) != RCC_CFGR_SWS_PLL)
+         ;
++    ahb_divide(RCC_CFGR_HPRE_DIV4);
++    ahb_divide(RCC_CFGR_HPRE_DIV2);
++    ahb_divide(RCC_CFGR_HPRE_DIV1);
+ }
+ 
+ 
+@@ -260,6 +294,8 @@ bootloader_request(void)
+ void
+ armcm_main(void)
+ {
++    clock_step_down();
++
+     // Run SystemInit() and then restore VTOR
+     SystemInit();
+     SCB->VTOR = (uint32_t)VectorTable;
 diff --git a/src/trsync.c b/src/trsync.c
 index 3bf7aa6..a58be97 100644
 --- a/src/trsync.c
