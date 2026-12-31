@@ -81,8 +81,7 @@ def load_module(name, ffi):
     chelper.get_ffi = lambda: (ffi, ffi)
     stand_ins = {"extras": extras, "extras.force_move": force_move, "chelper": chelper,
                  "extras.homing": types.ModuleType("extras.homing"),
-                 # Klipper before 0.14, without motion_queuing, even after a flow test imported Klipper's.
-                 "extras.motion_queuing": None, "greenlet": types.SimpleNamespace(getcurrent=lambda: None)}
+                 "greenlet": types.SimpleNamespace(getcurrent=lambda: None)}
     # vo_box_motion's parts, which it imports from beside it as Klipper installs them.
     for part in sorted((*EXTRAS_ROOT.glob("box_motion_*.py"), EXTRAS_ROOT / "box_flow_record.py")):
         stand_ins["extras.vo_" + part.stem] = load_extra(part.stem, "extras.vo_" + part.stem)
@@ -423,7 +422,9 @@ class Box:
         objects["vo_box_motion"] = types.SimpleNamespace(
             motion=self.motion, get_status=lambda eventtime: {"task": self.flow})
         for name in modules:
-            objects["vo_" + name] = load_module(name, Ffi(self)).load_config(Config(self.printer))
+            ffi = Ffi(self)
+            self.printer.load_object = lambda config, name, ffi=ffi: {"motion_queuing": MotionQueuing(ffi)}[name]
+            objects["vo_" + name] = load_module(name, ffi).load_config(Config(self.printer))
         self.jog = objects.get("vo_box_slot_jog")
         self.printer.send_event("klippy:ready")
 

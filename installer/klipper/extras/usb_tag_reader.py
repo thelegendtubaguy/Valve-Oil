@@ -33,12 +33,8 @@
 import logging
 import threading
 
-try:
-    from . import vo_usb_ccid as usb_ccid
-    from . import vo_box_rfid as box_rfid
-except ImportError:  # imported outside Klipper's extras package
-    import usb_ccid
-    import box_rfid
+from . import vo_box_rfid as box_rfid
+from . import vo_usb_ccid as usb_ccid
 
 SLOT = 16
 SEARCH_INTERVAL = 2.0

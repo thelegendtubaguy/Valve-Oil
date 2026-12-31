@@ -6,24 +6,18 @@ import json
 import operator
 import random
 import shutil
-import sys
 import tempfile
 import types
 import unittest
 from unittest import mock
 from pathlib import Path
 
-from installer.tests.klipper_fakes import EXTRAS_ROOT, CommandError, load_extra
+from installer.tests.klipper_fakes import CommandError, load_extra
 
-# box_rfid imports its filament catalog from beside itself, as it does under Klipper, and vo_box_spool_roll's
-# box_busy, which these tests answer from the printer's box_busy.
-sys.path.insert(0, str(EXTRAS_ROOT))
-_spool_roll = types.ModuleType("box_spool_roll")
+# vo_box_spool_roll's box_busy, which these tests answer from the printer's box_busy.
+_spool_roll = types.ModuleType("vo_box_spool_roll")
 _spool_roll.box_busy = lambda printer, eventtime: printer.box_busy
-try:
-    box_rfid = load_extra("box_rfid", stand_ins={"box_spool_roll": _spool_roll})
-finally:
-    sys.path.remove(str(EXTRAS_ROOT))
+box_rfid = load_extra("box_rfid", stand_ins={"vo_extras.vo_box_spool_roll": _spool_roll})
 
 # Real tags read through a Max 4 Box (first 9 bytes, the UID, replaced): pages 0..44.
 ANYCUBIC = bytes.fromhex(

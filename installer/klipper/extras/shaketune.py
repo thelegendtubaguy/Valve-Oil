@@ -49,7 +49,6 @@
 # which Valve Oil UI reads. See docs/tools.md.
 
 import bisect
-import importlib.util
 import json
 import logging
 import math
@@ -57,8 +56,9 @@ import os
 import socket
 import struct
 import subprocess
-import sys
 import time
+
+from . import vo_accel_capture as accel_capture
 
 try:
     # Valve Oil's Klipper's Rust library, which packs the live view's samples
@@ -67,26 +67,6 @@ except ImportError:
     vo_klippy = None
 
 
-def _shared(name):
-    """Valve Oil's shared module installed beside this one as vo_<name>.py:
-    extras.vo_<name> in Klipper, else the source file next to this one (the
-    tests load this file on its own)."""
-    if __package__:
-        return importlib.import_module("%s.vo_%s" % (__package__, name))
-    key = "vo_" + name
-    if key not in sys.modules:
-        folder = os.path.dirname(os.path.abspath(__file__))
-        path = os.path.join(folder, key + ".py")
-        if not os.path.exists(path):
-            path = os.path.join(folder, name + ".py")
-        spec = importlib.util.spec_from_file_location(key, path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        sys.modules[key] = module
-    return sys.modules[key]
-
-
-accel_capture = _shared("accel_capture")
 Stream = accel_capture.Stream
 _remove = accel_capture.remove
 

@@ -45,29 +45,11 @@
 # false and recovery is off. On printers without QIDI's closed-loop drivers it
 # does nothing.
 
-import importlib
-import importlib.util
 import logging
 import os
-import sys
 import time
 
-
-def _shared(name):
-    """Valve Oil's shared module installed beside this one as vo_<name>.py:
-    extras.vo_<name> in Klipper, else the source file next to this one (the
-    tests load this file on its own)."""
-    if __package__:
-        return importlib.import_module("%s.vo_%s" % (__package__, name))
-    key = "vo_" + name
-    if key not in sys.modules:
-        folder = os.path.dirname(os.path.abspath(__file__))
-        spec = importlib.util.spec_from_file_location(
-            key, os.path.join(folder, name + ".py"))
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        sys.modules[key] = module
-    return sys.modules[key]
+from . import vo_mainboard_ram as mainboard_ram
 
 ENABLE_VARIABLE = "vo_step_loss_monitor"
 RECOVERY_VARIABLE = "vo_step_loss_recovery"
@@ -171,7 +153,7 @@ class MainboardDetector:
     def read(self, name):
         """(position error in counts, moves the motor didn't turn for)"""
         if self.ram is None:
-            ram = _shared("mainboard_ram").reader(self.printer, self.mcu)
+            ram = mainboard_ram.reader(self.printer, self.mcu)
             if (ram.word(self.STATE), ram.word(self.STATE + 4)) != (
                     self.MAGIC, self.VERSION):
                 raise ValueError("no step loss counts in the mainboard")

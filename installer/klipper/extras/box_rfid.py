@@ -131,14 +131,9 @@ import math
 import os
 import time
 
-try:
-    from .vo_filament_catalog import CATALOG
-    from .vo_box_spool_roll import box_busy
-    from .vo_save_variables_fast import with_percent, without_percent
-except ImportError:  # imported outside Klipper's extras package
-    from filament_catalog import CATALOG
-    from box_spool_roll import box_busy
-    from save_variables_fast import with_percent, without_percent
+from .vo_box_spool_roll import box_busy
+from .vo_filament_catalog import CATALOG
+from .vo_save_variables_fast import with_percent, without_percent
 
 DATABASE_DIR = "/home/qidi/QIDI_Client/resource/filament_config"  # QIDI's list, while the library is unreadable
 SKIP_INIT_READ = ".vo_skip_box_rfid_read"  # in printer_data; installer/runtime/startup_rfid_skip.py

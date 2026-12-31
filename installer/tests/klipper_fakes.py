@@ -4,6 +4,7 @@ their tests."""
 from __future__ import annotations
 
 import contextlib
+import importlib.abc
 import importlib.util
 import sys
 import types
@@ -15,15 +16,33 @@ KLIPPY = REPO_ROOT / "klipper/klippy"
 NEVER = 9999999999999999.
 
 
+class _Extras(importlib.abc.MetaPathFinder):
+    """Valve Oil's modules in Klipper's extras package, and in vo_extras, which holds nothing else, so a module finds
+    the ones it shares code with as it does on the printer."""
+
+    def find_spec(self, name, path, target=None):
+        package, _, module = name.rpartition(".vo_")
+        file = EXTRAS_ROOT / f"{module}.py"
+        if package in ("vo_extras", "extras") and file.is_file():
+            return importlib.util.spec_from_file_location(name, file)
+        return None
+
+
+sys.meta_path.append(_Extras())
+sys.modules["vo_extras"] = types.ModuleType("vo_extras")
+sys.modules["vo_extras"].__path__ = []
+
+
 def load_extra(name: str, module_name: str | None = None, *, stand_ins: dict | None = None):
-    """Import Valve Oil's Klipper module installer/klipper/extras/<name>.py, as vo_<name> unless named. It finds
-    Klipper's own configfile, whether or not a test before it in the same process put Klipper's folder on sys.path."""
+    """Import Valve Oil's Klipper module installer/klipper/extras/<name>.py, as vo_extras.vo_<name> unless named. It
+    finds Klipper's own configfile, whether or not a test before it in the same process put Klipper's folder on
+    sys.path."""
     stand_ins = dict(stand_ins or {})
     if "configfile" not in stand_ins:
         stand_ins["configfile"] = (sys.modules.get("configfile") or sys.modules.get("vo_test_configfile")
                                    or load_source("vo_test_configfile", KLIPPY / "configfile.py"))
         sys.modules.setdefault("vo_test_configfile", stand_ins["configfile"])
-    return load_source(module_name or f"vo_{name}", EXTRAS_ROOT / f"{name}.py", stand_ins=stand_ins)
+    return load_source(module_name or f"vo_extras.vo_{name}", EXTRAS_ROOT / f"{name}.py", stand_ins=stand_ins)
 
 
 def load_heaters(package: str):

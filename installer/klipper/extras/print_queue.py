@@ -109,9 +109,11 @@
 # the filament is back or the entry is edited, so a Klipper restart, after
 # which nothing is new, reports none.
 
-import importlib.util
 import logging
 import os
+
+from . import vo_print_starter as print_starter
+from . import vo_save_variables_fast as saves
 
 VARIABLE = "vo_print_queue"
 LAST_VARIABLE = "vo_print_queue_last"
@@ -146,22 +148,6 @@ PROBLEMS = {
 FILAMENT_KEYS = ("filament", "vendor", "color")
 # A slot's filament for showing: its type, name, vendor, and color.
 NO_FILAMENT = ("", "", "", "")
-
-
-def _load(name):
-    """A module that is vo_<name> on the printer and <name>.py here."""
-    if __package__:
-        return importlib.import_module("%s.vo_%s" % (__package__, name))
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                        name + ".py")
-    spec = importlib.util.spec_from_file_location("vo_" + name, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-_starter = _load("print_starter")
-_saves = _load("save_variables_fast")
 
 
 def _is_int(value, low, high):
@@ -224,7 +210,7 @@ class PrintQueue:
         self.printer = config.get_printer()
         self.reactor = self.printer.get_reactor()
         self.gcode = self.printer.lookup_object("gcode")
-        self.starter = _starter.PrintStarter(self.printer)
+        self.starter = print_starter.PrintStarter(self.printer)
         self.entries = []
         # The copies set aside for paired printers, entries with `away`.
         self.away = []
@@ -302,7 +288,7 @@ class PrintQueue:
                        "allVariables", None) or {}
 
     def _saved(self, name):
-        return _saves.with_percent(self._variables().get(name))
+        return saves.with_percent(self._variables().get(name))
 
     def _save(self, name, value):
         save_vars = self.printer.lookup_object("save_variables", None)
@@ -310,7 +296,7 @@ class PrintQueue:
             save_vars.cmd_SAVE_VARIABLE(self.gcode.create_gcode_command(
                 "SAVE_VARIABLE", "SAVE_VARIABLE",
                 {"VARIABLE": name,
-                 "VALUE": repr(_saves.without_percent(value))}))
+                 "VALUE": repr(saves.without_percent(value))}))
 
     def _replace(self, entries, away=None):
         """Save the queue as `entries`, which it then is, and what is set aside
@@ -590,7 +576,7 @@ class PrintQueue:
             "mtime": stamp[1], "copies": 1, "tools": tools,
             "mesh_profile": choice.get("mesh_profile"),
             "polar_cooler": choice.get("polar_cooler"), "plateindex": None}
-        plates = _starter.plates(self.starter.source(filename))
+        plates = print_starter.plates(self.starter.source(filename))
         index = str(print_stats.get("plateindex"))
         if index in [str(other) for other, _ in plates]:
             self.started["plateindex"] = int(index)
@@ -614,7 +600,7 @@ class PrintQueue:
         place, or the entry alone when it names its plate or has just one."""
         if entry["plateindex"] is not None:
             return [entry]
-        plates = _starter.plates(self.starter.source(entry["file"]))
+        plates = print_starter.plates(self.starter.source(entry["file"]))
         return [dict(self._on_plate(entry, index, tools),
                      id="%s-%d" % (entry["id"], index) if place
                      else entry["id"])
@@ -817,7 +803,7 @@ class PrintQueue:
                 entry = self._choices(web_request, entry)
                 if stamp != (entry["size"], entry["mtime"]):
                     # The file sent since may not have its plate.
-                    plates = [plate for plate, _ in _starter.plates(
+                    plates = [plate for plate, _ in print_starter.plates(
                         self.starter.source(entry["file"]))]
                     if entry["plateindex"] not in plates:
                         entry["plateindex"] = plates[0] if plates else None

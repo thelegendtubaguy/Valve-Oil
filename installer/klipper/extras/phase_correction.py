@@ -47,7 +47,6 @@
 # Results are in the config folder's vo_phase_correction folder, which Valve
 # Oil UI reads. See docs/tools.md.
 
-import importlib.util
 import json
 import logging
 import math
@@ -56,31 +55,11 @@ import re
 import shutil
 import struct
 import subprocess
-import sys
 import time
 
+from . import vo_accel_capture as accel_capture
+from . import vo_mainboard_ram as mainboard_ram
 
-def _shared(name):
-    """Valve Oil's shared module installed beside this one as vo_<name>.py:
-    extras.vo_<name> in Klipper, else the source file next to this one (the
-    tests load this file on its own)."""
-    if __package__:
-        return importlib.import_module("%s.vo_%s" % (__package__, name))
-    key = "vo_" + name
-    if key not in sys.modules:
-        folder = os.path.dirname(os.path.abspath(__file__))
-        path = os.path.join(folder, key + ".py")
-        if not os.path.exists(path):
-            path = os.path.join(folder, name + ".py")
-        spec = importlib.util.spec_from_file_location(key, path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        sys.modules[key] = module
-    return sys.modules[key]
-
-
-accel_capture = _shared("accel_capture")
-mainboard_ram = _shared("mainboard_ram")
 
 ANALYZER = "/usr/local/lib/valve-oil/vo-services"
 RESULTS_FOLDER = "vo_phase_correction"

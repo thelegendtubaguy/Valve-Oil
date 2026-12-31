@@ -15,10 +15,9 @@ from pathlib import Path
 from unittest import mock
 
 from installer.tests.helpers import temp_path
-from installer.tests.klipper.test_shaketune import Chip, CommandError, GCmd, Printer, ResonanceTestExecutor, shaketune
+from installer.tests.klipper.test_resonance_sweep import resonance_tester
+from installer.tests.klipper.test_shaketune import Chip, CommandError, GCmd, Printer, shaketune
 
-module_globals = ResonanceTestExecutor.__init__.__globals__
-ResonanceTester = module_globals["ResonanceTester"]
 LINES = ["Fitted shaper 'mzv' frequency = 54.2 Hz (vibrations = 1.2%, smoothing ~= 0.071)",
          "To avoid too much smoothing with 'mzv', suggested max_accel <= 8300 mm/sec^2"]
 
@@ -86,7 +85,7 @@ class ShaperCalibrateTests(unittest.TestCase):
         analyzer.touch(mode=0o755)
         self.analyzer, self.recordings = str(analyzer), self.folder / "cache/resonance-test"
         capture = shaketune.accel_capture
-        patches = [mock.patch.dict(module_globals, ANALYZER=self.analyzer, RECORDINGS_FOLDER=str(self.recordings)),
+        patches = [mock.patch.dict(vars(resonance_tester), ANALYZER=self.analyzer, RECORDINGS_FOLDER=str(self.recordings)),
                    mock.patch.dict(sys.modules, {"extras.vo_accel_capture": capture}),
                    mock.patch.object(capture.run_program, "__defaults__", (self.program,))]
         for patch in patches:
@@ -97,7 +96,7 @@ class ShaperCalibrateTests(unittest.TestCase):
         self.commands = self.printer.commands
 
     def add_tester(self, **options):
-        tester = ResonanceTester(Config(self.printer, **options))
+        tester = resonance_tester.ResonanceTester(Config(self.printer, **options))
         self.printer.objects["resonance_tester"] = tester
         tester.connect()
 
@@ -144,8 +143,7 @@ class ShaperCalibrateTests(unittest.TestCase):
     def test_klipper_keeps_no_samples(self):
         self.add_tester()
         self.run_command("SHAPER_CALIBRATE", AXIS="X")
-        # Stock's client keeps every batch until the analysis
-        self.assertEqual(self.printer.chip.helpers, [])
+        # The fake accelerometer refuses stock's client, which keeps every batch until the analysis.
         self.assertGreater(sum(r.get("n", 0) for r in self.program.calls[0][2]), 4000)
 
     def test_command_parameters_reach_the_analysis(self):

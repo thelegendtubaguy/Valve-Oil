@@ -44,10 +44,12 @@
 # epoch ("" and None without one), whether it joins the queue then, and the
 # notice or None.
 
-import importlib.util
 import logging
 import os
 import time
+
+from . import vo_print_starter as print_starter
+from . import vo_save_variables_fast as saves
 
 # How far ahead a print may be scheduled, seconds.
 MAX_AHEAD = 7 * 24 * 3600.
@@ -63,22 +65,6 @@ EXTERNAL_SLOT = 16
 RUNNING = ("printing", "paused", "extracting")
 # print_stats states a print leaves when it starts.
 IDLE = ("standby", "complete", "cancelled", "error")
-
-
-def _load(name):
-    """A module that is vo_<name> on the printer and <name>.py here."""
-    if __package__:
-        return importlib.import_module("%s.vo_%s" % (__package__, name))
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                        name + ".py")
-    spec = importlib.util.spec_from_file_location("vo_" + name, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-_starter = _load("print_starter")
-_saves = _load("save_variables_fast")
 
 
 def _file(name):
@@ -133,7 +119,7 @@ class PrintSchedule:
         self.notice = None
         # While the schedule's own start runs.
         self.starting = False
-        self.starter = _starter.PrintStarter(self.printer)
+        self.starter = print_starter.PrintStarter(self.printer)
         self.last_error = ""
         # vo-actor: the scheduled start time, with no print running, paused,
         # or extracting since any print start sends the schedule to the queue;
@@ -152,9 +138,9 @@ class PrintSchedule:
 
     def _ready(self):
         variables = self._variables()
-        self.notice = _saves.with_percent(
+        self.notice = saves.with_percent(
             variables.get(NOTICE_VARIABLE)) or None
-        saved = _saves.with_percent(variables.get(VARIABLE))
+        saved = saves.with_percent(variables.get(VARIABLE))
         self.schedule = _schedule(saved)
         if saved and self.schedule is None:
             logging.info("vo_print_schedule: dropped unreadable %r", saved)
@@ -174,7 +160,7 @@ class PrintSchedule:
 
     def _save(self, name, value):
         save_vars = self.printer.lookup_object("save_variables", None)
-        value = _saves.without_percent(value)
+        value = saves.without_percent(value)
         if save_vars is None or self._variables().get(name) == value:
             return
         save_vars.cmd_SAVE_VARIABLE(self.gcode.create_gcode_command(

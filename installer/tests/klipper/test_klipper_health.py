@@ -659,6 +659,7 @@ class CommandStallTest(unittest.TestCase):
         health.reactor.monotonic = lambda: test.now[0]
         health.samples = collections.deque(maxlen=klipper_health.HISTORY)
         health.sync_summary = None
+        health.block_watcher = types.SimpleNamespace(history=())  # reports nothing here
         self.messages = []
         health.gcode = types.SimpleNamespace(respond_info=self.messages.append)
         health._ready()
