@@ -414,7 +414,7 @@ impl Service {
             own: own::Printer::new(web.clone()),
             carrier,
             stats,
-            hub: Hub::default(),
+            hub: Hub::new(),
             finder: Finder::default(),
             trust: access::Trust::new(web.clone()),
             web,

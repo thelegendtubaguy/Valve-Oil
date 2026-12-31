@@ -17,11 +17,11 @@ use std::time::Duration;
 
 use rusqlite::{params, Connection, ErrorCode, OpenFlags, OptionalExtension, Row, Transaction, TransactionBehavior};
 use serde_json::{json, Map, Value};
-use vo_common::jobs::utc;
-use vo_common::lock;
+use vo_common::jobs::{now_utc, utc};
+use vo_common::{lock, pyjson};
+use vo_http::websocket::Hub;
 
 use super::density;
-use super::events::Hub;
 use super::shared::{self, Filaments, Rows};
 use super::there;
 use super::Answer;
@@ -157,6 +157,7 @@ pub struct Store {
     entered: Mutex<Option<Group>>,
     /// This printer and those it is paired with.
     group: Box<dyn Fn() -> Group + Send + Sync>,
+    /// The `spool` WebSocket's clients, Moonraker, told of every change to a spool as Spoolman does.
     pub hub: Hub,
 }
 
@@ -194,7 +195,8 @@ impl Store {
             slots: Log::default(),
             entered: Mutex::default(),
             group: Box::new(group),
-            hub: Hub::default(),
+            // Moonraker sends pings of its own.
+            hub: Hub::new(usize::MAX, Duration::MAX),
         }
     }
 
@@ -221,7 +223,10 @@ impl Store {
             _ => {
                 state.failing = false;
                 for (kind, spool) in events {
-                    self.hub.send(kind, spool);
+                    self.hub.send(|| {
+                        let date = now_utc();
+                        pyjson::dumps(&json!({"type": kind, "resource": "spool", "date": date, "payload": spool}))
+                    });
                 }
             }
         }

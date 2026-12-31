@@ -5,8 +5,13 @@
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
-use std::net::TcpStream;
+use std::net::{Shutdown, TcpStream};
+use std::sync::mpsc::{sync_channel, RecvTimeoutError, SyncSender};
+use std::sync::{Arc, Mutex};
+use std::thread;
 use std::time::{Duration, Instant};
+
+use vo_common::lock;
 
 pub const OP_TEXT: u8 = 0x1;
 pub const OP_BINARY: u8 = 0x2;
@@ -131,6 +136,110 @@ impl Connection {
             *byte ^= mask[index % 4];
         }
         Ok((opcode, payload))
+    }
+}
+
+/// How long a client may take no bytes before it is dropped.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+/// The messages a client may fall behind by before it is dropped.
+pub const WAITING: usize = 64;
+/// The longest message a client of a [`Hub`] may send. It sends only pings, pongs, and a close.
+const MAX_MESSAGE: u64 = 4096;
+
+struct Client {
+    id: u64,
+    messages: SyncSender<Arc<Vec<u8>>>,
+    stream: TcpStream,
+}
+
+/// The clients of a route that tells all of them the same. A thread of its own writes to each, so none waits for another.
+pub struct Hub {
+    clients: Mutex<(Vec<Client>, u64)>,
+    most: usize,
+    ping: Duration,
+}
+
+impl Hub {
+    /// A hub for `most` clients at once, each of which gets a ping when it was told nothing for `ping`.
+    pub fn new(most: usize, ping: Duration) -> Hub {
+        Hub {
+            clients: Mutex::default(),
+            most,
+            ping,
+        }
+    }
+
+    /// Send every client the text `message` makes, without waiting for any. One too far behind is dropped.
+    pub fn send(&self, message: impl FnOnce() -> String) {
+        let clients = &mut lock(&self.clients).0;
+        if clients.is_empty() {
+            return;
+        }
+        let frame = Arc::new(frame(OP_TEXT, message().as_bytes()));
+        clients.retain(|client| {
+            let kept = client.messages.try_send(Arc::clone(&frame)).is_ok();
+            if !kept {
+                let _ = client.stream.shutdown(Shutdown::Both);
+            }
+            kept
+        });
+    }
+
+    /// Serve a client until it leaves, starting with the texts in `first` and answering its pings. `joined` runs once it
+    /// gets what [`Hub::send`] sends.
+    pub fn serve(&self, mut connection: Connection, first: Vec<String>, joined: impl FnOnce()) {
+        let (Ok(mut writer), Ok(stream)) = (connection.stream.try_clone(), connection.stream.try_clone()) else {
+            return;
+        };
+        let _ = writer.set_write_timeout(Some(WRITE_TIMEOUT));
+        let (messages, waiting) = sync_channel::<Arc<Vec<u8>>>(WAITING);
+        for message in first {
+            let _ = messages.try_send(Arc::new(frame(OP_TEXT, message.as_bytes())));
+        }
+        let id = {
+            let (clients, next) = &mut *lock(&self.clients);
+            if clients.len() >= self.most {
+                return;
+            }
+            *next += 1;
+            clients.push(Client {
+                id: *next,
+                messages: messages.clone(),
+                stream,
+            });
+            *next
+        };
+        joined();
+        let ping = self.ping;
+        let writing = thread::spawn(move || {
+            loop {
+                let message = match waiting.recv_timeout(ping) {
+                    Ok(message) => message,
+                    Err(RecvTimeoutError::Timeout) => Arc::new(frame(OP_PING, b"")),
+                    Err(RecvTimeoutError::Disconnected) => break,
+                };
+                if writer.write_all(&message).is_err() {
+                    break;
+                }
+            }
+            // Ends the reading too.
+            let _ = writer.shutdown(Shutdown::Both);
+        });
+        while let Ok((opcode, payload)) = connection.read_message(MAX_MESSAGE) {
+            let answer = match opcode {
+                OP_PING => OP_PONG,
+                OP_CLOSE => OP_CLOSE,
+                _ => continue,
+            };
+            let sent = messages.try_send(Arc::new(frame(answer, &payload)));
+            if sent.is_err() || opcode == OP_CLOSE {
+                break;
+            }
+        }
+        lock(&self.clients).0.retain(|client| client.id != id);
+        // The writer sends what is left, such as the answer to a close, and ends.
+        drop(messages);
+        let _ = writing.join();
     }
 }
 

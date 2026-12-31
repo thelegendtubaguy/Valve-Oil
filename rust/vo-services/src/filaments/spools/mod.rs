@@ -17,7 +17,6 @@
 //! be sent to the loopback address itself.
 
 mod density;
-mod events;
 mod shared;
 mod store;
 mod there;
@@ -98,7 +97,7 @@ impl Spools {
                 return request.respond(unsaved(&error));
             }
             if let Some(connection) = request.websocket() {
-                self.store.hub.serve(connection);
+                self.store.hub.serve(connection, Vec::new(), || ());
             }
             return;
         }
@@ -1020,10 +1019,10 @@ mod tests {
         let mut stalled = Listener::connect(&served);
         let mut reading = Listener::connect(&served);
         // Far more than the sockets and the waiting messages hold.
-        let spool = json!({"name": "x".repeat(60_000)});
+        let event = json!({"type": "updated", "resource": "spool", "payload": {"name": "x".repeat(60_000)}});
         for _ in 0..1000 {
-            served.spools.store.hub.send("updated", spool.clone());
-            assert_eq!(reading.change().1, spool);
+            served.spools.store.hub.send(|| event.to_string());
+            assert_eq!(reading.change().1, event["payload"]);
         }
         let mut rest = Vec::new();
         // Ends, with or without a reset, instead of waiting for more.
