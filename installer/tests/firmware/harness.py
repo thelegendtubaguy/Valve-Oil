@@ -236,8 +236,8 @@ def synthetic_manifest(name):
         spec["maker"] = [{**spec["maker"][0], "size": len(maker), "sha256": hashlib.sha256(maker).hexdigest()}]
     boot = bytearray(range(256)) * 128
     if "bootloaders" in manifest:
-        # The stand-in keeps the inert bytes the manifest's first build declares, holding the build's own values.
-        inert = manifest["bootloaders"][0].get("inert_bytes", [])
+        # The stand-in keeps the inert bytes the manifest's first build with any declares, holding the build's own values.
+        inert = next((entry["inert_bytes"] for entry in manifest["bootloaders"] if entry.get("inert_bytes")), [])
         for entry in inert:
             boot[int(entry["offset"], 0)] = bytes.fromhex(entry["value"])[0]
         manifest["bootloaders"] = [{"sha256": hashlib.sha256(boot).hexdigest(), "identity_reply": "0112",

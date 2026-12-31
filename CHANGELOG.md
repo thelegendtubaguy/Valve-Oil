@@ -3,6 +3,9 @@
 ## 26.12.30.1
 - When **Update now** copies a release from a paired printer, Valve Oil UI and the VO screen now say which printer it copies from.
 
+## 26.12.28.4
+- Valve Oil now installs on a printer whose QIDI Box has one more bootloader version, first seen on a Q2C. It stopped with `Box 1: its bootloader is not supported yet`. See [issue #1047](https://github.com/thelegendtubaguy/valve-oil/issues/1047).
+
 ## 26.12.28.3
 - **Retry** after a failed filament change in a paused print now heats the nozzle first. The pause had turned it off, so the load ended with `Extrude below minimum temp`. The nozzle turns off again after, and **Resume** carries on with the print.
 - When a QIDI Box load stops with the filament at the toolhead but not yet in the extruder, **Resume** and the next print now finish the load. They took the slot for loaded, and could print with no filament in the extruder.
