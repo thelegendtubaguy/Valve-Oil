@@ -204,5 +204,19 @@ class ErrorList(AgentCase):
         self.moonraker.status_update({"mcu THR": {"mcu_version": "V1.0.9-20261120"}})
         self.assertEqual(self.events(2)[1][0], "remove")
 
+    def test_valve_oils_board_firmware_is_not_listed_as_outdated(self) -> None:
+        self.printer.write(MANIFEST, manifest(mcu="02.01.01.12", thr="02.02.01.08"))
+        self.status.update({"mcu": {"mcu_version": "02.01.01.12-valve-oil.1"},
+                            "mcu THR": {"mcu_version": "02.02.01.07-valve-oil.2"}})
+        self.start()
+        self.assertEqual([(event, entry["error_code"]) for event, entry in self.events(1)],
+                         [("add", "QDC_100_005_005_001")])
+        self.moonraker.status_update({"mcu THR": {"mcu_version": "open-valve-oil.7"}})
+        self.assertEqual(self.events(2)[1][0], "remove")
+        self.assertEqual(self.listed(), [])
+        # The open THR firmware doesn't hide a mainboard behind QIDI's manifest.
+        self.moonraker.status_update({"mcu": {"mcu_version": "02.01.01.11"}})
+        self.assertEqual(self.events(3)[2][0], "add")
+
 
 for_each_implementation("qidi-agent", globals(), ErrorList)
