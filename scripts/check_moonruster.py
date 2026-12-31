@@ -229,7 +229,7 @@ class Check:
         assert item == {"name": last}, item
         time.sleep(2)  # it goes over its files once it has started
         assert read_files() == self.seen, "read again: " + str(sorted(read_files().items() ^ self.seen.items()))
-        print(f"{server} has {len(self.prints)} prints, the settings, and the power-loss record", flush=True)
+        print(f"{server} has {len(self.prints)} prints, the settings, the power-loss record, and what it knows of files", flush=True)
 
     def run(self) -> None:
         answers = self.clients("qidi")  # its prints end the record of one the power ended
@@ -238,7 +238,6 @@ class Check:
         moonruster("on")
         self.read("moonruster")
         assert "is on and runs" in moonruster("status")
-        # A power loss ends the server, and the record is still there at the next start.
         self.write("moonruster")
         moonruster("off")
         self.read("qidi")
