@@ -12,7 +12,7 @@ from unittest import mock
 
 from installer.tests.helpers import REPO_ROOT, load_source, temp_path
 from installer.tests.klipper.test_pressure_curve import GCmd
-from installer.tests.klipper_fakes import Reactor
+from installer.tests.klipper_fakes import PrintStats, Reactor
 
 EXTRAS = REPO_ROOT / "installer/klipper/extras"
 FREQUENCY, OID, REST = 72e6, 7, -900000
@@ -182,7 +182,7 @@ class SavedResultsTests(unittest.TestCase):
             module.VARIABLE: {"QFA01": dict(curve, name="PLA Basic", temp=220), "QFB02": dict(curve, name="PETG", temp=250)},
             module.FLOW_VARIABLE: {"QFA01": dict(flow, name="PLA Basic", temp=225),
                                    "QFA01@tungsten-0.4": dict(flow, name="PLA Basic", temp=230, flow=26)}}
-        self.stats = {"state": "standby", "filename": ""}
+        self.stats = PrintStats("standby", filename="")
         self.objects_printed = []
         self.stepper = types.SimpleNamespace(curve=None)
         self.stepper.cmd_SET_PRESSURE_CURVE = lambda params: setattr(
@@ -196,7 +196,7 @@ class SavedResultsTests(unittest.TestCase):
             "webhooks": types.SimpleNamespace(register_endpoint=lambda *args: None),
             "save_variables": types.SimpleNamespace(allVariables=self.variables, cmd_SAVE_VARIABLE=self.save),
             "extruder": self.extruder, "vo_filament_library": self.library,
-            "print_stats": types.SimpleNamespace(get_status=lambda eventtime: dict(self.stats)),
+            "print_stats": self.stats,
             "exclude_object": types.SimpleNamespace(get_status=lambda eventtime: {"objects": self.objects_printed})}
         self.printer = types.SimpleNamespace(
             get_reactor=Reactor, lookup_object=lambda name, default=None: self.objects.get(name, default),
@@ -220,7 +220,7 @@ class SavedResultsTests(unittest.TestCase):
 
         def printing(filename, *objects):
             def change():
-                self.stats = {"state": "printing", "filename": filename}
+                self.stats.state, self.stats.status = "printing", {"filename": filename}
                 self.objects_printed = [{"name": name} for name in objects]
             return change
         run, names = self.curves, dict(self.library.names)

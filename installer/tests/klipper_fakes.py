@@ -4,6 +4,7 @@ their tests."""
 from __future__ import annotations
 
 import contextlib
+import importlib.abc
 import importlib.util
 import sys
 import types
@@ -15,15 +16,36 @@ KLIPPY = REPO_ROOT / "klipper/klippy"
 NEVER = 9999999999999999.
 
 
+class _Extras(importlib.abc.MetaPathFinder):
+    """Valve Oil's modules in Klipper's extras package, and in vo_extras, which holds nothing else, so a module finds
+    the ones it shares code with as it does on the printer."""
+
+    def find_spec(self, name, path, target=None):
+        package, _, module = name.rpartition(".vo_")
+        file = EXTRAS_ROOT / f"{module}.py"
+        if package in ("vo_extras", "extras") and file.is_file():
+            return importlib.util.spec_from_file_location(name, file)
+        return None
+
+
+sys.meta_path.append(_Extras())
+sys.modules["vo_extras"] = types.ModuleType("vo_extras")
+sys.modules["vo_extras"].__path__ = []
+
+
 def load_extra(name: str, module_name: str | None = None, *, stand_ins: dict | None = None):
-    """Import Valve Oil's Klipper module installer/klipper/extras/<name>.py, as vo_<name> unless named. It finds
-    Klipper's own configfile, whether or not a test before it in the same process put Klipper's folder on sys.path."""
+    """Import Valve Oil's Klipper module installer/klipper/extras/<name>.py, as vo_extras.vo_<name> unless named. It
+    finds Klipper's own configfile, whether or not a test before it in the same process put Klipper's folder on
+    sys.path."""
     stand_ins = dict(stand_ins or {})
     if "configfile" not in stand_ins:
         stand_ins["configfile"] = (sys.modules.get("configfile") or sys.modules.get("vo_test_configfile")
                                    or load_source("vo_test_configfile", KLIPPY / "configfile.py"))
         sys.modules.setdefault("vo_test_configfile", stand_ins["configfile"])
-    return load_source(module_name or f"vo_{name}", EXTRAS_ROOT / f"{name}.py", stand_ins=stand_ins)
+    if (module_name or "").startswith("extras.") and "extras" not in {*stand_ins, *sys.modules}:
+        stand_ins["extras"] = types.ModuleType("extras")
+        stand_ins["extras"].__path__ = []
+    return load_source(module_name or f"vo_extras.vo_{name}", EXTRAS_ROOT / f"{name}.py", stand_ins=stand_ins)
 
 
 def load_heaters(package: str):
@@ -64,6 +86,24 @@ class ConfigError(Exception):
     """Klipper's printer.config_error."""
 
 
+class PrintStats:
+    """print_stats in a state, or in the one a function gives, with the rest of its status."""
+
+    def __init__(self, state="standby", **status):
+        self._state, self.status = state, status
+
+    @property
+    def state(self):
+        return self._state() if callable(self._state) else self._state
+
+    @state.setter
+    def state(self, state):
+        self._state = state
+
+    def get_status(self, eventtime=None):
+        return dict(self.status, state=self.state)
+
+
 class BeeperMcu:
     """The beeper's MCU, its print time a fixed offset from the host's clock."""
 
@@ -90,11 +130,11 @@ class _Gcrq:
 
 
 class BeeperPin:
-    """QIDI's beeper pin as Valve Oil drives it: [pwm_cycle_time beeper] (pwm), or [output_pin beeper] as Klipper 0.14
-    has it (v014, through gcrq) or as QIDI's older Klipper does (old). sent holds each change as (print time, value,
+    """QIDI's beeper pin as Valve Oil drives it: [pwm_cycle_time beeper] (pwm), or [output_pin beeper]
+    (on_off, through gcrq). sent holds each change as (print time, value,
     print time the host was at), and cycles each change's cycle time, None on an on/off pin."""
 
-    PWM, V014, OLD = "pwm", "v014", "old"
+    PWM, ON_OFF = "pwm", "on_off"
 
     def __init__(self, reactor, kind=PWM):
         self.reactor, self.kind = reactor, kind
@@ -103,7 +143,7 @@ class BeeperPin:
         self.sent, self.cycles = [], []
         if kind == self.PWM:
             self.last_cycle_time = 0.1
-        elif kind == self.V014:
+        else:
             self.gcrq = _Gcrq(self)
 
     def record(self, print_time, value, cycle=None):
@@ -116,8 +156,6 @@ class BeeperPin:
                 self.last_cycle_time = cycle_time
                 self.record(print_time, value, cycle_time)
             return set_pin
-        if name == "_set_pin" and self.kind == self.OLD:
-            return lambda print_time, value: self.record(print_time, value)
         raise AttributeError(name)
 
 
@@ -136,6 +174,10 @@ class Reactor:
         self.timers = []
         self.callbacks = []
         self.on_pause = None
+        self._idle_callback = lambda eventtime, start_busy_time: False
+
+    def set_idle_notifier(self, callback):
+        self._idle_callback = callback
 
     def mutex(self):
         return contextlib.nullcontext()

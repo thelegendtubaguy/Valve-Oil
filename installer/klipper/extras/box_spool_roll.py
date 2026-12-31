@@ -23,7 +23,9 @@
 
 import logging
 
-from .vo_box_motion import SlotMover, slot_label, toolhead_timing
+from .vo_box_motion import SlotMover, toolhead_timing
+from .vo_printer_state import (status_of, print_state, saved_variables,
+                               slot_label)
 
 ROLL_INTERVAL = 300.
 # Half QIDI's 50 mm drying roll, in the same direction, at a gentler speed.
@@ -35,21 +37,11 @@ EMPTY_STATE = 0
 SENSOR_EMPTY = 1
 
 
-def status(printer, name, eventtime):
-    """An object's status, or {} when it has none."""
-    obj = printer.lookup_object(name, None)
-    if obj is None or not hasattr(obj, "get_status"):
-        return {}
-    result = obj.get_status(eventtime)
-    return result if hasattr(result, "get") else {}
-
-
 def box_busy(printer, eventtime, paused_print=True):
     """Whether a Box flow or the operator may be using the Box: a paused
     print (unless not PAUSED_PRINT), a Box flow running or paused, or a tool
     change."""
-    if paused_print and status(printer, "print_stats",
-                               eventtime).get("state") == "paused":
+    if paused_print and print_state(printer) == "paused":
         return True
     motion = printer.lookup_object("vo_box_motion", None)
     engine = getattr(motion, "engine", None)
@@ -102,12 +94,11 @@ class BoxSpoolRoll:
     def _heated_boxes(self, eventtime):
         """Box numbers (0-based) whose heater has a target."""
         return set(box for box in set(slot // 4 for slot in self.slots)
-                   if status(self.printer, "heater_generic heater_box%d"
-                             % (box + 1), eventtime).get("target"))
+                   if status_of(self.printer, "heater_generic heater_box%d"
+                                % (box + 1), eventtime).get("target"))
 
     def _slot_empty(self, slot):
-        variables = getattr(self.printer.lookup_object("save_variables", None),
-                            "allVariables", None) or {}
+        variables = saved_variables(self.printer)
         name = "slot%d" % slot
         if variables.get(name) != EMPTY_STATE \
                 or name in (variables.get("slot_sync"),
@@ -167,8 +158,7 @@ class BoxSpoolRoll:
             return
         # Between prints the roll may run alongside vo_box_spare_slots'
         # grabs, as their own take turns together then.
-        together = status(self.printer, "print_stats",
-                          eventtime).get("state") != "printing"
+        together = print_state(self.printer) != "printing"
         start = self.mover.take(slot, obj,
                                 self.mover.earliest_start(obj, eventtime),
                                 together)

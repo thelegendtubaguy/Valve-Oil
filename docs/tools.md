@@ -124,8 +124,8 @@ Input shaper calibration, from `SHAPER_CALIBRATE` in the console or the printer'
 
 - The toolhead wanders up to about 20 mm either side of the test point along the axis being tested. The test takes as long as before, about two minutes per axis.
 - The console says which test ran.
-- With [Valve Oil's Klipper](klipper.md), a test along X or Y that would take the toolhead past the axis limits stops before it moves. If Klipper falls so far behind during the test that the motors would run out of steps, the toolhead slows to a stop and the console says `Klipper fell behind during the resonance test, so it stopped the toolhead. The test can be run again.` Run it again.
-- With [Valve Oil's Klipper](klipper.md), the console names the fans running when the test starts, for example `Fans running: cooling_fan, hotend_fan.` Their vibration can show up in the result. Turn them off, or let the nozzle cool for the hotend fan, and run the test again. Fans that run whenever the motors are on, such as the mainboard fan, aren't named.
+- A test along X or Y that would take the toolhead past the axis limits stops before it moves. If Klipper falls so far behind during the test that the motors would run out of steps, the toolhead slows to a stop and the console says `Klipper fell behind during the resonance test, so it stopped the toolhead. The test can be run again.` Run it again.
+- The console names the fans running when the test starts, for example `Fans running: cooling_fan, hotend_fan.` Their vibration can show up in the result. Turn them off, or let the nozzle cool for the hotend fan, and run the test again. Fans that run whenever the motors are on, such as the mainboard fan, aren't named.
 - On the Plus 5 and Smart 5 the newer test shakes a little less hard, to stay within what the printer's motors can do. The console says `ACCEL_PER_HZ lowered from 150 to 147` on the Plus 5 or `ACCEL_PER_HZ lowered from 150 to 94` on the Smart 5.
 - On the Q2, `SHAPER_CALIBRATE` keeps QIDI's 20 to 150 Hz range and shakes at 130 mm/s² per Hz instead of QIDI's 150, with either test, so the newer test stays within the Q2's `max_accel` of 20000: at 150 it would need 22900 mm/s². A `FREQ_END=` or `ACCEL_PER_HZ=` you add applies instead, and a newer test it takes above `max_accel` stops before the toolhead moves, as on the other printers. `TEST_RESONANCES` lowers it to 147, as on the Plus 5.
 
@@ -149,7 +149,7 @@ If you set `ACCEL_PER_HZ`, `SWEEPING_ACCEL`, or `FREQ_END` so high that the test
 
 ## Shake&Tune
 
-Valve Oil includes [Shake&Tune](https://github.com/Frix-x/klippain-shaketune)'s tools, on QIDI's Klipper and [Valve Oil's](klipper.md). Run them from Valve Oil UI's Tune → **Motion** tab, which also lists past results and draws them, or from the console under Shake&Tune's own command names. From the console, home the printer first. Motion homes it for you. Each tool moves the toolhead, then analyzes for up to a minute or two while the console waits. Motion shows on printers with a `[resonance_tester]` section.
+Valve Oil includes [Shake&Tune](https://github.com/Frix-x/klippain-shaketune)'s tools. Run them from Valve Oil UI's Tune → **Motion** tab, which also lists past results and draws them, or from the console under Shake&Tune's own command names. From the console, home the printer first. Motion homes it for you. Each tool moves the toolhead, then analyzes for up to a minute or two while the console waits. Motion shows on printers with a `[resonance_tester]` section.
 
 | Command | What it measures | Takes about |
 |---|---|---|
@@ -444,7 +444,7 @@ heater_power: 60
 
 ## Saving without a restart
 
-`SAVE_CONFIG RESTART=0` saves calibration results to `printer.cfg`, as `SAVE_CONFIG` does, without restarting Klipper. It works with either Klipper. Input shaper and bed mesh results are already in use. Values Klipper reads only when it starts, such as PID values from `PID_CALIBRATE`, take effect at the next restart, and the console says so. With nothing to save, it says `Nothing to save.`
+`SAVE_CONFIG RESTART=0` saves calibration results to `printer.cfg`, as `SAVE_CONFIG` does, without restarting Klipper. Input shaper and bed mesh results are already in use. Values Klipper reads only when it starts, such as PID values from `PID_CALIBRATE`, take effect at the next restart, and the console says so. With nothing to save, it says `Nothing to save.`
 
 ## Reloading macros
 

@@ -24,13 +24,13 @@
 
 import logging
 
+from .vo_printer_state import status_of, paused, print_active, saved_variables
+
 MINUTES_VARIABLE = "vo_motors_off_minutes"
 DEFAULT_MINUTES = 5.
 # What Valve Oil UI and the VO screen offer; 0 never turns the motors off.
 MINUTE_CHOICES = (0., 5., 10., 30., 60.)
 RETRY_TIME = 2.
-# Klipper's print_stats states with a print in progress.
-PRINT_STATES = ("printing", "paused")
 
 
 class MotorsOff:
@@ -54,8 +54,7 @@ class MotorsOff:
         self.timer = self.reactor.register_timer(self._check)
 
     def _saved_minutes(self):
-        variables = getattr(self.printer.lookup_object("save_variables", None),
-                            "allVariables", None) or {}
+        variables = saved_variables(self.printer)
         value = variables.get(MINUTES_VARIABLE, DEFAULT_MINUTES)
         try:
             minutes = float(value)
@@ -82,37 +81,22 @@ class MotorsOff:
         if self.timer is not None:
             self.reactor.update_timer(self.timer, self.reactor.NEVER)
 
-    def _status(self, name, eventtime):
-        obj = self.printer.lookup_object(name, None)
-        if obj is None or not hasattr(obj, "get_status"):
-            return {}
-        status = obj.get_status(eventtime)
-        return status if hasattr(status, "get") else {}
-
-    def _print_in_progress(self, eventtime):
-        if self._status("print_stats", eventtime).get("state") \
-                in PRINT_STATES:
-            return True
-        if getattr(self.printer.lookup_object("pause_resume", None),
-                   "is_paused", False):
-            return True
-        sdcard = self.printer.lookup_object("virtual_sdcard", None)
-        return sdcard is not None and sdcard.is_active()
-
     def _busy(self, eventtime):
         """Whether something may still need the motors on shortly."""
         if self.gcode.get_mutex().test():
             return True
-        if self._status("manual_probe", eventtime).get("is_active"):
+        if status_of(self.printer, "manual_probe", eventtime).get("is_active"):
             return True
-        motion = self._status("vo_box_motion", eventtime)
+        motion = status_of(self.printer, "vo_box_motion", eventtime)
         task = motion.get("task")
         if motion.get("busy") or motion.get("tool_change") \
                 or hasattr(task, "get") and task.get("flow_id") is not None:
             return True
-        if self._status("vo_box_spool_roll", eventtime).get("rolling"):
+        if status_of(self.printer, "vo_box_spool_roll",
+                     eventtime).get("rolling"):
             return True
-        if self._status("vo_box_spare_slots", eventtime).get("moving"):
+        if status_of(self.printer, "vo_box_spare_slots",
+                     eventtime).get("moving"):
             return True
         lubricate = self.printer.lookup_object("vo_lubricate", None)
         if lubricate is not None and lubricate.holding(eventtime):
@@ -131,10 +115,12 @@ class MotorsOff:
             return self.reactor.NEVER
         # Printing means something ran since; Idle means QIDI's idle timeout
         # has run, and its M84 with it. Both wait for the next Ready.
-        if self._status("idle_timeout", eventtime).get("state") != "Ready" \
-                or self._print_in_progress(eventtime):
+        idle = status_of(self.printer, "idle_timeout", eventtime)
+        if idle.get("state") != "Ready" \
+                or print_active(self.printer) or paused(self.printer):
             return self.reactor.NEVER
-        steppers = self._status("stepper_enable", eventtime).get("steppers")
+        steppers = status_of(self.printer, "stepper_enable",
+                             eventtime).get("steppers")
         if not hasattr(steppers, "values") or not any(steppers.values()):
             return self.reactor.NEVER
         if self._busy(eventtime):

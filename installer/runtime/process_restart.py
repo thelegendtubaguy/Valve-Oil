@@ -43,9 +43,8 @@ def server_info_url(moonraker_url: str) -> str:
 
 
 def restart_entries(manifest) -> dict[str, str]:
-    """Every Klipper source a restart marker may name: patched QIDI sources and the package's own modules."""
-    install = manifest.install
-    return {entry.id: entry.destination for entry in (*install.source_patches, *install.extra_modules)}
+    """Every Klipper source a restart marker may name, the package's own modules."""
+    return {module.id: module.destination for module in manifest.install.extra_modules}
 
 
 def read_printer_info(moonraker_url: str, *, urlopen=urllib.request.urlopen) -> tuple[int, str]:

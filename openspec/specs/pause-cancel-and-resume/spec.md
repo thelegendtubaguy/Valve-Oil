@@ -90,7 +90,7 @@ Valve Oil's cut, purge, cooldown, cleaning, calibration, and cancel helpers MUST
 - **AND** the park never homes, cuts, wipes, purges, or extrudes
 
 #### Scenario: Operator cancellation ends probing in progress
-- **WHEN** the operator cancels a print through Klipper's `pause_resume/cancel` endpoint, as Fluidd and Valve Oil UI do, while print start probes the bed, on QIDI's Klipper or Valve Oil's
+- **WHEN** the operator cancels a print through Klipper's `pause_resume/cancel` endpoint, as Fluidd and Valve Oil UI do, while print start probes the bed
 - **THEN** the probing ends before its next probe touch, with an error, and `CANCEL_PRINT` runs
 - **AND** the print stays recorded as cancelled, and the error that ended the probing does not run the error cancellation
 - **AND** scripts started after the cancel, `CANCEL_PRINT` and the next print's mesh included, probe as before

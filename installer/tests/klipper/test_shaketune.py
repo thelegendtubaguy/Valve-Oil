@@ -1,10 +1,9 @@
-"""vo_shaketune (installer/klipper/extras/shaketune.py): Shake&Tune's tools on both Klippers.
+"""vo_shaketune (installer/klipper/extras/shaketune.py): Shake&Tune's tools.
 
 Upstream Shake&Tune keeps every accelerometer sample in Klipper's process until a test ends, which stalled the host
 (its issues 238 and 285), can set the toolhead's acceleration to 0 (issue 271), and leaves acceleration and input
-shaping changed when a test fails. These tests run the tools through Valve Oil's Klipper's own resonance test executor
-and through vo_resonance_sweep on QIDI's, and check what reaches the capture file, what the printer is left with, and
-what is refused before any motion."""
+shaping changed when a test fails. These tests run the tools through Klipper's own resonance test, and check what
+reaches the capture file, what the printer is left with, and what is refused before any motion."""
 from __future__ import annotations
 
 import array
@@ -13,7 +12,6 @@ import json
 import math
 import socket
 import struct
-import sys
 import tracemalloc
 import types
 import unittest
@@ -21,6 +19,7 @@ from pathlib import Path
 from unittest import mock
 
 from installer.tests.helpers import REPO_ROOT, load_source, temp_path
+from installer.tests.klipper.test_resonance_sweep import resonance_tester
 from installer.tests.klipper_fakes import CommandError, Reactor, load_extra, vo_klippy_without_library
 
 shaketune = load_extra("shaketune")
@@ -28,42 +27,6 @@ bulk_sensor = load_source("vo_test_shaketune_bulk_sensor", REPO_ROOT / "klipper/
                           stand_ins={"chelper": types.ModuleType("chelper"), "vo_klippy": types.ModuleType("vo_klippy")})
 
 SAMPLE_RATE = 400.
-
-
-def _klipper_executor():
-    """Valve Oil's Klipper's ResonanceTestExecutor, from the repository's v0.14 tree."""
-    package = types.ModuleType("extras")
-    package.__path__ = []
-    module = load_source("extras.resonance_tester", REPO_ROOT / "klipper/klippy/extras/resonance_tester.py",
-                         stand_ins={"extras": package, "extras.shaper_calibrate": types.ModuleType("shaper_calibrate"),
-                                    "chelper": types.ModuleType("chelper"), "toolhead": types.ModuleType("toolhead"),
-                                    "vo_klippy": vo_klippy_without_library()})
-    return module.ResonanceTestExecutor
-
-
-class QidiMove:
-    def calc_junction(self, prev_move):
-        return "qidi"
-
-
-class QidiToolHeadClass:
-    def cmd_M204(self, gcmd):
-        return "qidi"
-
-
-def _resonance_sweep():
-    """vo_resonance_sweep with stand-ins for the QIDI code it checks, as test_resonance_sweep loads it."""
-    package = types.ModuleType("extras")
-    package.__path__ = []
-    package.resonance_tester = types.SimpleNamespace(VibrationPulseTest=object, ResonanceTester=object)
-    package.shaper_calibrate = types.SimpleNamespace(CalibrationData=object, MIN_FREQ=5.)
-    package.vo_accel_capture = load_extra("accel_capture")
-    return load_extra("resonance_sweep", "extras.vo_resonance_sweep", stand_ins={
-        "toolhead": types.SimpleNamespace(Move=QidiMove, ToolHead=QidiToolHeadClass), "extras": package})
-
-
-ResonanceTestExecutor = _klipper_executor()
-resonance_sweep = _resonance_sweep()
 
 
 class GCmd:
@@ -104,7 +67,7 @@ class ToolHead:
     """Print time advances with each move and dwell, each move from rest to rest at the acceleration set. Records
     every move with the acceleration it ran at, and the print times it ran between."""
 
-    def __init__(self, printer, max_accel_cap=None):
+    def __init__(self, printer, max_accel_cap):
         self.printer = printer
         self.print_time = 10.
         self.position = [195., 195., 10., 0.]
@@ -115,9 +78,7 @@ class ToolHead:
         self.minimum_cruise_ratio, self.square_corner_velocity = .5, 8.
         self.homed_axes = "xyz"
         self.fail_after = None
-        if max_accel_cap is not None:
-            self.max_accel_cap = max_accel_cap
-        self.lookahead = types.SimpleNamespace(get_last=lambda: None)
+        self.max_accel_cap = max_accel_cap
 
     def get_status(self, eventtime):
         return {"max_velocity": self.max_velocity, "max_accel": self.max_accel,
@@ -171,24 +132,19 @@ class ToolHead:
     def limit_next_junction_speed(self, speed):
         pass
 
-    def cmd_M204(self, params):
-        self.max_accel = min(params["S"], getattr(self, "max_accel_cap", params["S"]))
-
 
 class Chip:
     """An accelerometer streaming SAMPLE_RATE samples a second of print time, in batches."""
 
-    def __init__(self, printer, bulk=True, native=False):
+    def __init__(self, printer, native=False):
         self.printer = printer
         self.native = native
         self.name = "lis2dw"
         self.clients = []
-        self.helpers = []
         self.next_time = None
         self.batches = []
         self.stock = []
-        if bulk:
-            self.batch_bulk = types.SimpleNamespace(add_client=self._add_client)
+        self.batch_bulk = types.SimpleNamespace(add_client=self._add_client)
 
     def _add_client(self, callback):
         self.clients.append(callback)
@@ -196,14 +152,11 @@ class Chip:
             self.next_time = self.printer.toolhead.print_time
 
     def start_internal_client(self):
-        helper = types.SimpleNamespace(msgs=[], is_finished=False)
-        self.helpers.append(helper)
-        self.next_time = self.printer.toolhead.print_time
-        return helper
+        raise AssertionError("Klipper's own client keeps every sample")
 
     @property
     def running(self):
-        return bool(self.clients) or any(not h.is_finished for h in self.helpers)
+        return bool(self.clients)
 
     def deliver(self, until):
         if not self.running or self.next_time is None:
@@ -226,9 +179,6 @@ class Chip:
         for callback in list(self.clients):
             if not callback(msg):
                 self.clients.remove(callback)
-        for helper in self.helpers:
-            if not helper.is_finished:
-                helper.msgs.append(msg)
         if not self.running:
             self.next_time = None
 
@@ -388,13 +338,12 @@ class PrintStats:
 
 
 class Printer:
-    def __init__(self, *, klipper="v0.14", kinematics="corexy", bulk=True, native=False, max_accel_cap=None,
-                 options=None, objects=None, recognized=True):
+    def __init__(self, *, kinematics="corexy", native=False, max_accel_cap=30000., options=None, objects=None):
         self.config_dir = temp_path("vo-shaketune-")
         self.comms = temp_path("vo-comms-")
         self.reactor = TestReactor(self)
         self.toolhead = ToolHead(self, max_accel_cap)
-        self.chip = Chip(self, bulk, native)
+        self.chip = Chip(self, native)
         self.input_shaper = InputShaper()
         self.configfile = ConfigFile(kinematics)
         self.scripts = []
@@ -413,23 +362,14 @@ class Printer:
         self.schedule = []
         self.objects = {"toolhead": self.toolhead, "gcode": self.gcode, "configfile": self.configfile,
                         "input_shaper": self.input_shaper, "lis2dw": self.chip, "webhooks": self.webhooks,
-                        "print_stats": self.print_stats, "mcu": Mcu()}
+                        "print_stats": self.print_stats, "mcu": Mcu(),
+                        "save_variables": types.SimpleNamespace(allVariables={})}
         self.command_error = CommandError
-        if klipper == "v0.14":
-            config = types.SimpleNamespace(get_printer=lambda: self)
-            self.objects["resonance_tester"] = types.SimpleNamespace(
-                generator=types.SimpleNamespace(
-                    vibration_generator=types.SimpleNamespace(min_freq=5., max_freq=133.33, accel_per_hz=150.),
-                    sweeping_accel=400., sweeping_period=1.2),
-                executor=ResonanceTestExecutor(config), probe_points=[(195., 195., 10.)],
-                accel_chip_names=[("xy", "lis2dw")])
-        elif klipper == "qidi":
-            stock = types.SimpleNamespace(min_freq=5., max_freq=133.33, accel_per_hz=150., hz_per_sec=1.,
-                                          get_start_test_points=lambda: [(195., 195., 10.)])
-            test = resonance_sweep.SweepingTest(self, stock) if recognized else stock
-            if not recognized:
-                stock.accel_per_hz = 150.
-            self.objects["resonance_tester"] = types.SimpleNamespace(test=test, accel_chip_names=[("xy", "lis2dw")])
+        config = Config(self, {"max_freq": 133.33, "accel_per_hz": 150.})
+        self.objects["resonance_tester"] = types.SimpleNamespace(
+            generator=resonance_tester.SweepingVibrationsTestGenerator(config),
+            executor=resonance_tester.ResonanceTestExecutor(config), probe_points=[(195., 195., 10.)],
+            accel_chip_names=[("xy", "lis2dw")])
         self.objects.update(objects or {})
         self.module = shaketune.ShakeTune(Config(self, dict({"analyzer": "/fake/vo-services"}, **(options or {}))))
         self.module.popen = lambda argv, **kw: self._process(argv, **kw)
@@ -550,7 +490,7 @@ class ShakeTuneToolsTest(unittest.TestCase):
         self.assertTrue(printer.input_shaper.enabled)
         self.assertFalse(printer.chip.running)
 
-    def test_belts_on_valve_oils_klipper(self) -> None:
+    def test_belts(self) -> None:
         printer = Printer()
         gcmd = printer.run("COMPARE_BELTS_RESPONSES", FREQ_START=5, FREQ_END=15)
         header, measurements, ended = parse_capture(printer.captures[0])
@@ -575,10 +515,8 @@ class ShakeTuneToolsTest(unittest.TestCase):
         self.assertIn("Recommended shaper: mzv @ 52.4 Hz", gcmd.messages)
         self.assertFalse(printer.module.status["active"])
 
-    def test_input_shaper_on_qidis_klipper(self) -> None:
-        printer = Printer(klipper="qidi")
-        sys.modules["extras.vo_resonance_sweep"] = resonance_sweep
-        self.addCleanup(sys.modules.pop, "extras.vo_resonance_sweep", None)
+    def test_input_shaper(self) -> None:
+        printer = Printer()
         printer.run("AXES_SHAPER_CALIBRATION", FREQ_START=5, FREQ_END=12)
         self.assertEqual(printer.files("input_shaper"), sorted(printer.files("input_shaper")))
         self.assertEqual(len(printer.files("input_shaper")), 2)
@@ -589,20 +527,6 @@ class ShakeTuneToolsTest(unittest.TestCase):
             self.assertEqual(list(measurements), [axis.upper()])
         self.assertGreater(min(accel for _, _, accel in printer.toolhead.moves), 0.)
         self.assert_restored(printer)
-
-    def test_qidis_resonance_test_without_the_sweep_is_refused(self) -> None:
-        # Every resonance test stays still. Only where vo_resonance_sweep loaded has klippy.log a reason to point
-        # at; a printer without it keeps QIDI's test.
-        cases = [({"vo_resonance_sweep": object()},
-                  r"vo_resonance_sweep didn't recognize QIDI's resonance test code\. See klippy\.log\."),
-                 ({}, "keeps QIDI's resonance test")]
-        for objects, message in cases:
-            for command in ("AXES_SHAPER_CALIBRATION", "COMPARE_BELTS_RESPONSES", "EXCITATE_AXIS_AT_FREQ"):
-                with self.subTest(command=command, objects=list(objects)):
-                    printer = Printer(klipper="qidi", recognized=False, objects=objects)
-                    with self.assertRaisesRegex(CommandError, message):
-                        printer.run(command)
-                    self.assertEqual(printer.toolhead.moves, [])
 
     def test_refused_before_any_motion(self) -> None:
         cases = [
@@ -690,18 +614,14 @@ class ShakeTuneToolsTest(unittest.TestCase):
         self.assertEqual(len(printer.files("belts")), 2)
         self.assertEqual(len(printer.files("static_freq")), 1)
 
-    def test_accelerometer_without_bulk_helper(self) -> None:
-        printer = Printer(bulk=False)
+    def test_axes_map(self) -> None:
+        printer = Printer()
         printer.run("AXES_MAP_CALIBRATION")
         header, measurements, ended = parse_capture(printer.captures[0])
         self.assertEqual(list(measurements), ["axesmap_X", "axesmap_Y", "axesmap_Z"])
         self.assertEqual(header["params"]["current_axes_map"], "y,z,-x")
         self.assertEqual(header["params"]["speed"], 80.0)
         self.assertTrue(ended)
-        helper = printer.chip.helpers[0]
-        self.assertTrue(helper.is_finished)
-        self.assertEqual(helper.msgs, [])
-        self.assertEqual(printer.reactor.timers, [])
         self.assert_restored(printer)
 
     def test_vibrations_profile(self) -> None:
@@ -851,19 +771,12 @@ def idle(printer, seconds, step=.1, renew_every=None):
                 timer.waketime = timer.callback(reactor.now)
 
 
-KLIPPERS = (("v0.14", True), ("qidi", False))
-
-
 class LiveStreamTest(unittest.TestCase):
     """The live view (live-accelerometer): a lease-held stream of the accelerometer to vo-status that never waits on
-    it, never runs during a print, and never touches a test's own recording. Valve Oil's Klipper hands it bulk
-    batches; QIDI's chip is polled every 100 ms."""
+    it, never runs during a print, and never touches a test's own recording."""
 
-    def printer(self, klipper, bulk, **kwargs):
-        printer = Printer(klipper=klipper, bulk=bulk, **kwargs)
-        if klipper == "qidi":
-            sys.modules["extras.vo_resonance_sweep"] = resonance_sweep
-            self.addCleanup(sys.modules.pop, "extras.vo_resonance_sweep", None)
+    def printer(self, **kwargs):
+        printer = Printer(**kwargs)
         self.addCleanup(printer.call, "vo_shaketune/live", lease=0)
         return printer
 
@@ -873,16 +786,14 @@ class LiveStreamTest(unittest.TestCase):
         return receiver
 
     def test_each_batch_is_one_datagram(self) -> None:
-        for klipper, bulk in KLIPPERS:
-            with self.subTest(klipper=klipper):
-                printer = self.printer(klipper, bulk)
-                receiver = self.receiver(printer)
-                self.assertEqual(printer.call("vo_shaketune/live", lease=5), {"streaming": True})
-                self.assertTrue(printer.module.get_status(printer.reactor.now)["live"])
-                idle(printer, 1.)
-                expected = [datagram(i, NAN, 3, 1, "", msg["data"]) for i, msg in enumerate(printer.chip.batches)]
-                self.assertGreaterEqual(len(expected), 9)
-                self.assertEqual(receiver.read(), expected)
+        printer = self.printer()
+        receiver = self.receiver(printer)
+        self.assertEqual(printer.call("vo_shaketune/live", lease=5), {"streaming": True})
+        self.assertTrue(printer.module.get_status(printer.reactor.now)["live"])
+        idle(printer, 1.)
+        expected = [datagram(i, NAN, 3, 1, "", msg["data"]) for i, msg in enumerate(printer.chip.batches)]
+        self.assertGreaterEqual(len(expected), 9)
+        self.assertEqual(receiver.read(), expected)
 
     def test_a_native_batch_is_sent_from_its_samples(self) -> None:
         """On Valve Oil's Klipper an LIS2DW's batch is packed from its array, by vo_klippy.so or, without it, in
@@ -896,7 +807,7 @@ class LiveStreamTest(unittest.TestCase):
         library.pack_live = pack_live
         for name, module in (("library", library), ("python", vo_klippy_without_library()), ("none", None)):
             with self.subTest(vo_klippy=name), mock.patch.object(shaketune, "vo_klippy", module):
-                printer = self.printer("v0.14", True, native=True)
+                printer = self.printer(native=True)
                 receiver = self.receiver(printer)
                 printer.call("vo_shaketune/live", lease=5)
                 idle(printer, 1.)
@@ -916,137 +827,125 @@ class LiveStreamTest(unittest.TestCase):
                 self.assertTrue(parse_capture(printer.captures[0])[2])
 
     def test_lease_runs_out_or_ends(self) -> None:
-        for klipper, bulk in KLIPPERS:
-            with self.subTest(klipper=klipper):
-                printer = self.printer(klipper, bulk)
-                receiver = self.receiver(printer)
-                printer.call("vo_shaketune/live", lease=5)
-                idle(printer, 4.)
-                printer.call("vo_shaketune/live", lease=5)  # renewed until 109
-                idle(printer, 4.)
-                self.assertTrue(printer.chip.running)
-                idle(printer, 1.5)
-                # The first batch after 109 unregisters the client, and the chip stops.
-                self.assertFalse(printer.chip.running)
-                self.assertEqual(printer.reactor.timers, [])
-                self.assertFalse(printer.module.get_status(printer.reactor.now)["live"])
-                last = max(parse_datagram(raw)["samples"][-1][0] for raw in receiver.read())
-                self.assertLessEqual(last, 109. - 90. + .1)
-                # A lease of 0 ends the stream at the next batch.
-                self.assertEqual(printer.call("vo_shaketune/live", lease=5), {"streaming": True})
-                idle(printer, .5)
-                self.assertEqual(printer.call("vo_shaketune/live", lease=0), {"streaming": False})
-                idle(printer, .2)
-                self.assertFalse(printer.chip.running)
-                self.assertEqual(printer.reactor.timers, [])
+        printer = self.printer()
+        receiver = self.receiver(printer)
+        printer.call("vo_shaketune/live", lease=5)
+        idle(printer, 4.)
+        printer.call("vo_shaketune/live", lease=5)  # renewed until 109
+        idle(printer, 4.)
+        self.assertTrue(printer.chip.running)
+        idle(printer, 1.5)
+        # The first batch after 109 unregisters the client, and the chip stops.
+        self.assertFalse(printer.chip.running)
+        self.assertEqual(printer.reactor.timers, [])
+        self.assertFalse(printer.module.get_status(printer.reactor.now)["live"])
+        last = max(parse_datagram(raw)["samples"][-1][0] for raw in receiver.read())
+        self.assertLessEqual(last, 109. - 90. + .1)
+        # A lease of 0 ends the stream at the next batch.
+        self.assertEqual(printer.call("vo_shaketune/live", lease=5), {"streaming": True})
+        idle(printer, .5)
+        self.assertEqual(printer.call("vo_shaketune/live", lease=0), {"streaming": False})
+        idle(printer, .2)
+        self.assertFalse(printer.chip.running)
+        self.assertEqual(printer.reactor.timers, [])
 
     def test_a_missing_or_full_socket_drops_batches(self) -> None:
-        for klipper, bulk in KLIPPERS:
-            with self.subTest(klipper=klipper):
-                printer = self.printer(klipper, bulk)
-                printer.call("vo_shaketune/live", lease=5)
-                idle(printer, 2.)  # nothing listens: 20 batches dropped
-                receiver = self.receiver(printer, rcvbuf=4096)
-                idle(printer, .1)
-                first = parse_datagram(receiver.read()[0])
-                self.assertEqual(first["sequence"], 20)
-                # vo-status stalls: its socket fills, and Klipper holds nothing it couldn't send.
-                tracemalloc.start()
-                self.addCleanup(tracemalloc.stop)
-                only_module = [tracemalloc.Filter(True, shaketune.__file__)]
-                idle(printer, 10., renew_every=2.)
-                before = tracemalloc.take_snapshot().filter_traces(only_module)
-                idle(printer, 30., renew_every=2.)
-                after = tracemalloc.take_snapshot().filter_traces(only_module)
-                growth = sum(stat.size_diff for stat in after.compare_to(before, "filename"))
-                self.assertLess(growth, 8192)
-                received = receiver.read()
-                self.assertLess(len(received), 400)
-                # It resumes, with the dropped batches as a gap in the sequence.
-                idle(printer, .1, renew_every=.1)
-                self.assertEqual(parse_datagram(receiver.read()[-1])["sequence"], len(printer.chip.batches) - 1)
+        printer = self.printer()
+        printer.call("vo_shaketune/live", lease=5)
+        idle(printer, 2.)  # nothing listens: 20 batches dropped
+        receiver = self.receiver(printer, rcvbuf=4096)
+        idle(printer, .1)
+        first = parse_datagram(receiver.read()[0])
+        self.assertEqual(first["sequence"], 20)
+        # vo-status stalls: its socket fills, and Klipper holds nothing it couldn't send.
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        only_module = [tracemalloc.Filter(True, shaketune.__file__)]
+        idle(printer, 10., renew_every=2.)
+        before = tracemalloc.take_snapshot().filter_traces(only_module)
+        idle(printer, 30., renew_every=2.)
+        after = tracemalloc.take_snapshot().filter_traces(only_module)
+        growth = sum(stat.size_diff for stat in after.compare_to(before, "filename"))
+        self.assertLess(growth, 8192)
+        received = receiver.read()
+        self.assertLess(len(received), 400)
+        # It resumes, with the dropped batches as a gap in the sequence.
+        idle(printer, .1, renew_every=.1)
+        self.assertEqual(parse_datagram(receiver.read()[-1])["sequence"], len(printer.chip.batches) - 1)
 
     def test_a_print_stops_the_stream_and_refuses_it(self) -> None:
-        for klipper, bulk in KLIPPERS:
-            for state in ("printing", "paused"):
-                with self.subTest(klipper=klipper, state=state):
-                    printer = self.printer(klipper, bulk)
-                    receiver = self.receiver(printer)
+        for state in ("printing", "paused"):
+            with self.subTest(state=state):
+                printer = self.printer()
+                receiver = self.receiver(printer)
+                printer.call("vo_shaketune/live", lease=5)
+                idle(printer, 1.)
+                self.assertTrue(receiver.read())
+                printer.print_stats.state = state
+                idle(printer, .5)
+                self.assertFalse(printer.chip.running)
+                self.assertEqual(receiver.read(), [])
+                self.assertFalse(printer.module.get_status(printer.reactor.now)["live"])
+                with self.assertRaisesRegex(CommandError, "waits for the print to end"):
                     printer.call("vo_shaketune/live", lease=5)
-                    idle(printer, 1.)
-                    self.assertTrue(receiver.read())
-                    printer.print_stats.state = state
-                    idle(printer, .5)
-                    self.assertFalse(printer.chip.running)
-                    self.assertEqual(receiver.read(), [])
-                    self.assertFalse(printer.module.get_status(printer.reactor.now)["live"])
-                    with self.assertRaisesRegex(CommandError, "waits for the print to end"):
-                        printer.call("vo_shaketune/live", lease=5)
-                    self.assertFalse(printer.chip.running)
+                self.assertFalse(printer.chip.running)
         printer = Printer(objects={"resonance_tester": None})
         with self.assertRaisesRegex(CommandError, "no accelerometer"):
             printer.call("vo_shaketune/live", lease=5)
 
     def test_a_running_test_keeps_its_recording_when_the_stream_ends(self) -> None:
-        for klipper, bulk in KLIPPERS:
-            with self.subTest(klipper=klipper):
-                reference = self.printer(klipper, bulk)
-                reference.run("COMPARE_BELTS_RESPONSES", FREQ_START=5, FREQ_END=15)
-                printer = self.printer(klipper, bulk)
-                receiver = self.receiver(printer)
-                # vo-status stops renewing a moment into the test.
-                printer.call("vo_shaketune/live", lease=.15)
-                printer.run("COMPARE_BELTS_RESPONSES", FREQ_START=5, FREQ_END=15)
-                self.assertTrue(receiver.read())
-                header, measurements, ended = parse_capture(printer.captures[0])
-                self.assertTrue(ended)
-                self.assertEqual(measurements, parse_capture(reference.captures[0])[1])
-                self.assertFalse(printer.chip.running)
-                self.assertEqual(printer.reactor.timers, [])
-                self.assertEqual(printer.files("belts")[0][-5:], ".json")
+        reference = self.printer()
+        reference.run("COMPARE_BELTS_RESPONSES", FREQ_START=5, FREQ_END=15)
+        printer = self.printer()
+        receiver = self.receiver(printer)
+        # vo-status stops renewing a moment into the test.
+        printer.call("vo_shaketune/live", lease=.15)
+        printer.run("COMPARE_BELTS_RESPONSES", FREQ_START=5, FREQ_END=15)
+        self.assertTrue(receiver.read())
+        header, measurements, ended = parse_capture(printer.captures[0])
+        self.assertTrue(ended)
+        self.assertEqual(measurements, parse_capture(reference.captures[0])[1])
+        self.assertFalse(printer.chip.running)
+        self.assertEqual(printer.reactor.timers, [])
+        self.assertEqual(printer.files("belts")[0][-5:], ".json")
 
     def test_a_sweep_is_tagged_with_its_frequency(self) -> None:
-        for klipper, bulk in KLIPPERS:
-            with self.subTest(klipper=klipper):
-                printer = self.printer(klipper, bulk)
-                receiver = self.receiver(printer)
-                printer.call("vo_shaketune/live", lease=5)
-                for when in range(102, 200, 2):  # vo-status renews every 2 s
-                    printer.at(when, lambda: printer.call("vo_shaketune/live", lease=5))
-                printer.run("AXES_SHAPER_CALIBRATION", AXIS="x", FREQ_START=5, FREQ_END=12)
-                params = parse_capture(printer.captures[0])[0]["params"]["test_params"]
-                seq = shaketune.sweeping_test(
-                    shaketune.pulse_test(params["min_freq"], params["max_freq"], params["accel_per_hz"],
-                                         params["hz_per_sec"]),
-                    params["sweeping_accel"], params["sweeping_period"])
-                times = [t for t, _, _ in seq]
-                # The sequence starts with the first move after the travel to the test point.
-                self.assertEqual(printer.toolhead.moves[0][0][:3], (195., 195., 10.))
-                start = printer.toolhead.spans[1][0]
-                datagrams = [parse_datagram(raw) for raw in receiver.read()]
-                tagged = [d for d in datagrams if d["phase"] == "X"]
-                self.assertGreater(len(tagged), 5)
-                swept = []
-                for d in tagged:
-                    tau = d["samples"][-1][0] - start
-                    if 0. <= tau <= times[-1]:
-                        index = next(i for i, t in enumerate(times) if t >= tau)
-                        self.assertEqual(d["freq"], seq[index][2])
-                        swept.append(d["freq"])
-                    else:
-                        self.assertTrue(math.isnan(d["freq"]))
-                self.assertGreater(len(set(swept)), 3)
-                self.assertEqual(swept, sorted(swept))
-                self.assertTrue(all(math.isnan(d["freq"]) for d in datagrams if d["phase"] == ""))
-                self.assertEqual({d["phase"] for d in datagrams} - {"", "X"}, set())
+        printer = self.printer()
+        receiver = self.receiver(printer)
+        printer.call("vo_shaketune/live", lease=5)
+        for when in range(102, 200, 2):  # vo-status renews every 2 s
+            printer.at(when, lambda: printer.call("vo_shaketune/live", lease=5))
+        printer.run("AXES_SHAPER_CALIBRATION", AXIS="x", FREQ_START=5, FREQ_END=12)
+        params = parse_capture(printer.captures[0])[0]["params"]["test_params"]
+        generator = printer.objects["resonance_tester"].generator
+        self.assertEqual((params["min_freq"], params["max_freq"], params["sweeping_period"]), (5., 12., 1.2))
+        seq = generator.gen_test()
+        times = [t for t, _, _ in seq]
+        # The sequence starts with the first move after the travel to the test point.
+        self.assertEqual(printer.toolhead.moves[0][0][:3], (195., 195., 10.))
+        start = printer.toolhead.spans[1][0]
+        datagrams = [parse_datagram(raw) for raw in receiver.read()]
+        tagged = [d for d in datagrams if d["phase"] == "X"]
+        self.assertGreater(len(tagged), 5)
+        swept = []
+        for d in tagged:
+            tau = d["samples"][-1][0] - start
+            if 0. <= tau <= times[-1]:
+                index = next(i for i, t in enumerate(times) if t >= tau)
+                self.assertEqual(d["freq"], seq[index][2])
+                swept.append(d["freq"])
+            else:
+                self.assertTrue(math.isnan(d["freq"]))
+        self.assertGreater(len(set(swept)), 3)
+        self.assertEqual(swept, sorted(swept))
+        self.assertTrue(all(math.isnan(d["freq"]) for d in datagrams if d["phase"] == ""))
+        self.assertEqual({d["phase"] for d in datagrams} - {"", "X"}, set())
 
     def test_a_finished_test_lets_go_of_its_sequence(self) -> None:
         """Only the live view reads the phases, and a sweep's sequence is the largest thing Klipper keeps."""
-        for klipper, bulk in KLIPPERS:
-            with self.subTest(klipper=klipper):
-                printer = self.printer(klipper, bulk)
-                printer.run("AXES_SHAPER_CALIBRATION", AXIS="x", FREQ_START=5, FREQ_END=12)
-                self.assertEqual(printer.module.timeline, [])
+        printer = self.printer()
+        printer.run("AXES_SHAPER_CALIBRATION", AXIS="x", FREQ_START=5, FREQ_END=12)
+        self.assertEqual(printer.module.timeline, [])
 
     def test_a_frequency_is_the_entrys_its_time_falls_in(self) -> None:
         seq = [(.125, 5., 5.), (.25, -5., 6.), (.25, 5., 7.), (.375, 5., 8.)]

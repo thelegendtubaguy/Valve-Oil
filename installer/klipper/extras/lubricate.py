@@ -40,6 +40,9 @@
 import logging
 import time
 
+from .vo_printer_state import (status_of, paused, print_active,
+                               saved_variables, save_variable)
+
 VARIABLE = "vo_lubrication"
 JOBS = ("rods", "screws")
 # What Valve Oil UI and the VO screen offer, days; 0 never reminds.
@@ -128,8 +131,7 @@ class Lubricate:
 
     # ------------------------------------------------------------ the dates
     def _ready(self):
-        save_vars = self.printer.lookup_object("save_variables", None)
-        saved = (getattr(save_vars, "allVariables", None) or {}).get(VARIABLE)
+        saved = saved_variables(self.printer).get(VARIABLE)
         saved = saved if isinstance(saved, dict) else {}
         self.since = saved["since"] if _number(saved.get("since")) else None
         self.jobs = {name: _job(name, saved.get(name)) for name in JOBS}
@@ -141,13 +143,8 @@ class Lubricate:
             self._save()
 
     def _save(self):
-        save_vars = self.printer.lookup_object("save_variables", None)
-        if save_vars is None:
-            return
-        value = dict(self.jobs, since=self.since)
-        save_vars.cmd_SAVE_VARIABLE(self.gcode.create_gcode_command(
-            "SAVE_VARIABLE", "SAVE_VARIABLE",
-            {"VARIABLE": VARIABLE, "VALUE": repr(value)}))
+        save_variable(self.printer, VARIABLE,
+                      dict(self.jobs, since=self.since))
 
     def _print_state(self, old, new):
         if new not in STARTED or old not in IDLE:
@@ -295,25 +292,14 @@ class Lubricate:
             if self.ready is not None:
                 self.ready_until = self.reactor.monotonic() + READY_TIME
 
-    def _status(self, name):
-        obj = self.printer.lookup_object(name, None)
-        if obj is None or not hasattr(obj, "get_status"):
-            return {}
-        status = obj.get_status(self.reactor.monotonic())
-        return status if hasattr(status, "get") else {}
-
     def _blocker(self):
         """Why nothing may move now, or None."""
-        sdcard = self.printer.lookup_object("virtual_sdcard", None)
-        if self._status("print_stats").get("state") in ("printing", "paused") \
-                or getattr(self.printer.lookup_object("pause_resume", None),
-                           "is_paused", False) \
-                or (sdcard is not None and sdcard.is_active()):
+        if print_active(self.printer) or paused(self.printer):
             return "a print is printing or paused"
         dry = self.printer.lookup_object("vo_bed_dry", None)
         if dry is not None and dry.drying():
             return "filament dries on the bed"
-        motion = self._status("vo_box_motion")
+        motion = status_of(self.printer, "vo_box_motion")
         task = motion.get("task")
         if motion.get("busy") or motion.get("tool_change") \
                 or hasattr(task, "get") and task.get("flow_id") is not None:
@@ -327,7 +313,8 @@ class Lubricate:
     def _homed(self):
         """Whether every axis is where Klipper says. A stopped home can leave
         made-up positions that Klipper still counts as homed."""
-        return set("xyz") <= set(self._status("toolhead")["homed_axes"]) \
+        homed = status_of(self.printer, "toolhead")["homed_axes"]
+        return set("xyz") <= set(homed) \
             and not self._profile().get("homing_positions_unknown")
 
     def _check_stop(self):
@@ -376,7 +363,7 @@ class Lubricate:
         toolhead = self.printer.lookup_object("toolhead")
         self._unready()
         self.covered = {}
-        homed = self._status("toolhead")["homed_axes"]
+        homed = status_of(self.printer, "toolhead")["homed_axes"]
         if self._profile().get("homing_positions_unknown"):
             homed = ""
         if "x" not in homed or "y" not in homed:
@@ -400,7 +387,8 @@ class Lubricate:
         self._set_ready(job, "spread" if job == "rods" else "down")
 
     def _bed_bottom(self):
-        return self._status("toolhead")["axis_maximum"][2] - BED_BOTTOM_MARGIN
+        return status_of(self.printer, "toolhead")["axis_maximum"][2] \
+            - BED_BOTTOM_MARGIN
 
     def _move_bed(self, move):
         toolhead = self.printer.lookup_object("toolhead")
@@ -417,7 +405,7 @@ class Lubricate:
 
     def _sweeps(self):
         """((lowest X, highest X), (lowest Y, highest Y)) to sweep between."""
-        profile, status = self._profile(), self._status("toolhead")
+        profile, status = self._profile(), status_of(self.printer, "toolhead")
         low, high = status["axis_minimum"], status["axis_maximum"]
         guard = float(profile["cutter_guard_x"])
         x = [low[0] + END_MARGIN, high[0] - END_MARGIN]

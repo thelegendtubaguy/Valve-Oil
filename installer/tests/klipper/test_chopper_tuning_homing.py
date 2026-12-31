@@ -104,6 +104,8 @@ class Tree(steps_test.Tree):
         extras = root / "klippy/extras"
         shutil.copy(EXTRAS / "chopper_tuning.py", extras / "vo_chopper_tuning.py")
         shutil.copy(EXTRAS / "accel_capture.py", extras / "vo_accel_capture.py")
+        for name in ("tuning_session", "printer_state"):
+            shutil.copy(EXTRAS / f"{name}.py", extras / f"vo_{name}.py")
         shutil.copy(PROBE, extras / PROBE.name)
         (root / "mcu.dict").write_text(json.dumps(make_dictionary()))
 

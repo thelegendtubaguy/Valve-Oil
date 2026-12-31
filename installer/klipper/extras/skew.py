@@ -32,6 +32,8 @@
 import logging
 import math
 
+from .vo_printer_state import printing, saved_variables, save_variable
+
 PROFILES = "vo_skew_profiles"
 CHOSEN = "vo_skew_profile"
 PLANES = ("XY", "XZ", "YZ")
@@ -102,7 +104,7 @@ class Skew:
         self.own_section = config.has_section("skew_correction")
         self.skew = self.printer.load_object(config, "skew_correction")
         self.skew.held = self._held
-        self.print_stats = self.recovery = None
+        self.recovery = None
         # The name of the profile the running print was given, "" for none,
         # and None before its prime line ends or with no print.
         self.print_profile = None
@@ -123,7 +125,6 @@ class Skew:
             desc="Save, remove, or choose the skew profile prints use")
 
     def _connect(self):
-        self.print_stats = self.printer.lookup_object("print_stats", None)
         if not self.own_section:
             self.gcode.register_command("SKEW_PROFILE", None)
 
@@ -140,21 +141,9 @@ class Skew:
             and self.recovery.off_the_part()
 
     # ----------------------------------------------------------- profiles
-    def _variables(self):
-        return getattr(self.printer.lookup_object("save_variables", None),
-                       "allVariables", None) or {}
-
-    def _save(self, name, value):
-        if self._variables().get(name) == value:
-            return
-        save_vars = self.printer.lookup_object("save_variables")
-        save_vars.cmd_SAVE_VARIABLE(self.gcode.create_gcode_command(
-            "SAVE_VARIABLE", "SAVE_VARIABLE",
-            {"VARIABLE": name, "VALUE": repr(value)}))
-
     def _saved(self):
         """The profiles saved here, {name: factors}."""
-        saved = self._variables().get(PROFILES)
+        saved = saved_variables(self.printer).get(PROFILES)
         if not isinstance(saved, dict):
             return {}
         profiles = {name: saved_factors(value)
@@ -174,12 +163,12 @@ class Skew:
         return profiles
 
     def _chosen(self, profiles):
-        name = self._variables().get(CHOSEN)
+        name = saved_variables(self.printer).get(CHOSEN)
         return name if isinstance(name, str) and name in profiles else ""
 
     # -------------------------------------------------------------- print
     def _prime_line_ended(self):
-        if getattr(self.print_stats, "state", None) not in RUNNING:
+        if not printing(self.printer):
             return
         try:
             profiles = self._profiles()
@@ -256,18 +245,18 @@ class Skew:
             chosen = self._chosen(self._profiles())
             del saved[name]
             if chosen == name:
-                self._save(CHOSEN, "")
-            self._save(PROFILES, {key: list(factors)
-                                  for key, factors in saved.items()})
+                save_variable(self.printer, CHOSEN, "")
+            save_variable(self.printer, PROFILES, {
+                key: list(factors) for key, factors in saved.items()})
             return
         name = gcmd.get("USE", None)
         if name is not None:
             if name not in self._profiles():
                 raise gcmd.error("No skew profile named %s." % (name,))
-            self._save(CHOSEN, name)
+            save_variable(self.printer, CHOSEN, name)
             return
         if gcmd.get_int("OFF", 0):
-            self._save(CHOSEN, "")
+            save_variable(self.printer, CHOSEN, "")
             return
         raise gcmd.error("VO_SKEW_PROFILE needs SAVE=, REMOVE=, USE=, or "
                          "OFF=1.")
@@ -289,8 +278,8 @@ class Skew:
             raise gcmd.error(str(e))
         saved = {key: list(value) for key, value in self._saved().items()}
         saved[name] = factors
-        self._save(PROFILES, saved)
-        self._save(CHOSEN, name)
+        save_variable(self.printer, PROFILES, saved)
+        save_variable(self.printer, CHOSEN, name)
 
 
 def load_config(config):

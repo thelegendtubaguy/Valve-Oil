@@ -87,6 +87,8 @@ import logging
 import os
 import re
 
+from .vo_printer_state import saved_variables, save_variable, slot_number
+
 AUTO_VARIABLE = "vo_spoolman_auto_create"
 LOCATIONS_VARIABLE = "vo_spoolman_locations"
 SPOOLS_VARIABLE = "vo_spoolman_spools"
@@ -127,15 +129,6 @@ def slot_label(slot):
     if slot == EXTERNAL_SLOT:
         return "External spool"
     return "%d%s" % (slot // 4 + 1, "ABCD"[slot % 4])
-
-
-def _slot_number(value):
-    if isinstance(value, str) and value.startswith("slot") \
-            and value[4:].isdigit():
-        number = int(value[4:])
-        if 0 <= number <= EXTERNAL_SLOT:
-            return number
-    return None
 
 
 def _spool_id(value):
@@ -189,13 +182,13 @@ class LibrarySlots:
     def saved(self):
         """(spool by slot number, its tag's hash by slot number). A spool of 0
         is a slot the operator left without one."""
-        variables = self.owner._variables()
+        variables = saved_variables(self.owner.printer)
         found = []
         for name, kind in ((LIBRARY_SPOOLS_VARIABLE, int), (LIBRARY_TAGS_VARIABLE, str)):
             values = variables.get(name)
             values = values if isinstance(values, dict) else {}
-            found.append({_slot_number(key): value for key, value in values.items()
-                          if _slot_number(key) is not None and type(value) is kind})
+            found.append({slot_number(key): value for key, value in values.items()
+                          if slot_number(key) is not None and type(value) is kind})
         spools = {slot: spool for slot, spool in found[0].items() if spool >= 0}
         return spools, {slot: tag for slot, tag in found[1].items() if tag and slot in spools}
 
@@ -204,14 +197,14 @@ class LibrarySlots:
 
     def _given(self):
         """The slots saved as empty with a spool, for what goes in next."""
-        saved = self.owner._variables().get(LIBRARY_TAGS_VARIABLE)
+        saved = saved_variables(self.owner.printer).get(LIBRARY_TAGS_VARIABLE)
         given = saved.get("given") if isinstance(saved, dict) else None
-        return {_slot_number(key) for key in given} - {None} if isinstance(given, list) else set()
+        return {slot_number(key) for key in given} - {None} if isinstance(given, list) else set()
 
     def owed(self):
         """The spool each tag, by hash, goes to at its next read, or 0 for a
         new one, as the spool it was to go to was deleted."""
-        saved = self.owner._variables().get(LIBRARY_TAGS_VARIABLE)
+        saved = saved_variables(self.owner.printer).get(LIBRARY_TAGS_VARIABLE)
         owed = saved.get("owed") if isinstance(saved, dict) else None
         return {tag: spool for tag, spool in owed.items()
                 if isinstance(tag, str) and type(spool) is int and spool >= 0} if isinstance(owed, dict) else {}
@@ -241,10 +234,10 @@ class LibrarySlots:
             saves.reverse()
         for name, value, changed in saves:
             if changed:
-                self.owner._save_variable(name, value)
+                save_variable(self.owner.printer, name, value)
 
     def _saved_filament(self, slot):
-        variables = self.owner._variables()
+        variables = saved_variables(self.owner.printer)
         return variables.get("filament_slot%d" % slot), variables.get("color_slot%d" % slot)
 
     def _filament(self, slot):
@@ -274,7 +267,7 @@ class LibrarySlots:
         """Take the spool off each Box slot whose filament was taken out."""
         spools, tags = self.saved()
         seen = dict(self.seen)
-        loaded = _slot_number(self.owner._variables().get("last_load_slot"))
+        loaded = slot_number(saved_variables(self.owner.printer).get("last_load_slot"))
         for slot in range(EXTERNAL_SLOT):
             filled = self.owner._slot_filled(slot)
             if filled is None:
@@ -538,17 +531,13 @@ class SpoolLibrary:
             self.unsaid.append(message)
 
     # ----------------------------------------------------------------- state
-    def _variables(self):
-        save_vars = self.printer.lookup_object("save_variables", None)
-        return getattr(save_vars, "allVariables", None) or {}
-
     def spools(self):
         """Saved spools by slot number, ignoring anything malformed."""
-        saved = self._variables().get(SPOOLS_VARIABLE)
+        saved = saved_variables(self.printer).get(SPOOLS_VARIABLE)
         spools = {}
         if isinstance(saved, dict):
             for key, spool in saved.items():
-                slot = _slot_number(key)
+                slot = slot_number(key)
                 if slot is not None and _spool_id(spool):
                     spools[slot] = spool
         return spools
@@ -556,7 +545,7 @@ class SpoolLibrary:
     def tags(self):
         """(spool by tag, tag by slot number) from the saved tags. A slot's
         tag is "" after a read that found none."""
-        saved = self._variables().get(TAGS_VARIABLE)
+        saved = saved_variables(self.printer).get(TAGS_VARIABLE)
         saved = saved if isinstance(saved, dict) else {}
         links, slots = {}, {}
         if isinstance(saved.get("links"), dict):
@@ -565,7 +554,7 @@ class SpoolLibrary:
                     links[tag] = spool
         if isinstance(saved.get("slots"), dict):
             for key, tag in saved["slots"].items():
-                slot = _slot_number(key)
+                slot = slot_number(key)
                 if slot is not None and isinstance(tag, str):
                     slots[slot] = tag
         return links, slots
@@ -573,18 +562,18 @@ class SpoolLibrary:
     def untracked(self):
         """The new tag each slot was set to go without a spool for, by
         number. A slot reading another tag asks for a spool again."""
-        saved = self._variables().get(UNTRACKED_VARIABLE)
+        saved = saved_variables(self.printer).get(UNTRACKED_VARIABLE)
         untracked = {}
         if isinstance(saved, dict):
             for key, tag in saved.items():
-                slot = _slot_number(key)
+                slot = slot_number(key)
                 if slot is not None and isinstance(tag, str) and tag:
                     untracked[slot] = tag
         return untracked
 
     def _save_untracked(self, untracked):
         if untracked != self.untracked():
-            self._save_variable(UNTRACKED_VARIABLE, dict(
+            save_variable(self.printer, UNTRACKED_VARIABLE, dict(
                 ("slot%d" % slot, tag) for slot, tag in sorted(untracked.items())))
 
     def filament(self):
@@ -592,18 +581,18 @@ class SpoolLibrary:
         EMPTY, RAN_OUT for a slot that went empty while loaded, or GIVEN or
         GIVEN_FILLED for a slot given its spool while empty and not read
         since it filled."""
-        saved = self._variables().get(FILAMENT_VARIABLE)
+        saved = saved_variables(self.printer).get(FILAMENT_VARIABLE)
         seen = {}
         if isinstance(saved, dict):
             for key, state in saved.items():
-                slot = _slot_number(key)
+                slot = slot_number(key)
                 if slot is not None and slot != EXTERNAL_SLOT and state in (FILLED, EMPTY, RAN_OUT, GIVEN, GIVEN_FILLED):
                     seen[slot] = state
         return seen
 
     def _clear_active(self):
         """Whether Spoolman's active spool is one no slot has any more."""
-        saved = self._variables().get(FILAMENT_VARIABLE)
+        saved = saved_variables(self.printer).get(FILAMENT_VARIABLE)
         return isinstance(saved, dict) and saved.get(CLEAR_ACTIVE) is True
 
     def _save_filament(self, seen, clear=None):
@@ -613,12 +602,12 @@ class SpoolLibrary:
             saved = dict(("slot%d" % slot, state) for slot, state in sorted(seen.items()))
             if clear:
                 saved[CLEAR_ACTIVE] = True
-            self._save_variable(FILAMENT_VARIABLE, saved)
+            save_variable(self.printer, FILAMENT_VARIABLE, saved)
 
     def _slot_filled(self, slot):
         """Whether QIDI records SLOT as holding filament, or None when it
         records nothing for it."""
-        state = self._variables().get("slot%d" % (slot,))
+        state = saved_variables(self.printer).get("slot%d" % (slot,))
         return state != 0 if type(state) is int else None
 
     def _awaiting_tag(self, slot):
@@ -679,7 +668,7 @@ class SpoolLibrary:
             return
         # The slot charged while loaded. QIDI leaves slot_sync naming a slot
         # after unloading it, so it doesn't count.
-        loaded = _slot_number(self._variables().get("last_load_slot"))
+        loaded = slot_number(saved_variables(self.printer).get("last_load_slot"))
         untracked = self.untracked()
         now = {}
         cleared = []
@@ -709,13 +698,6 @@ class SpoolLibrary:
             self._say(message)
             logging.info("vo_spool_library: %s", message)
 
-    def _save_variable(self, name, value):
-        save_vars = self.printer.lookup_object("save_variables")
-        gcmd = self.gcode.create_gcode_command(
-            "SAVE_VARIABLE", "SAVE_VARIABLE",
-            {"VARIABLE": name, "VALUE": repr(value)})
-        save_vars.cmd_SAVE_VARIABLE(gcmd)
-
     def _save(self, spools, tags=None):
         old_spools = self.spools()
         old_links = self.tags()[0]
@@ -725,19 +707,19 @@ class SpoolLibrary:
             # alone after a restart.
             self._save_filament(self.filament(), clear=True)
         if spools != old_spools:
-            self._save_variable(SPOOLS_VARIABLE, dict(
+            save_variable(self.printer, SPOOLS_VARIABLE, dict(
                 ("slot%d" % slot, spool) for slot, spool in sorted(spools.items())))
             if self._locations():
                 self._update_locations()
         if tags is not None and tags != self.tags():
             links, slots = tags
-            self._save_variable(TAGS_VARIABLE, {
+            save_variable(self.printer, TAGS_VARIABLE, {
                 "links": dict(sorted(links.items())),
                 "slots": dict(("slot%d" % slot, tag) for slot, tag in sorted(slots.items()))})
 
     def _locations(self):
         """Whether each slot's spool shows the slot as its location."""
-        return self._variables().get(LOCATIONS_VARIABLE) is True
+        return saved_variables(self.printer).get(LOCATIONS_VARIABLE) is True
 
     def _update_locations(self):
         try:
@@ -747,7 +729,7 @@ class SpoolLibrary:
 
     def loaded_slot(self):
         """The slot QIDI records as feeding the toolhead, or None."""
-        variables = self._variables()
+        variables = saved_variables(self.printer)
         if variables.get("enable_box") != 1:
             return EXTERNAL_SLOT
         if self.printer.lookup_object("box_extras", None) is None:
@@ -755,7 +737,7 @@ class SpoolLibrary:
         # box_extras reports the saved last_load_slot as loaded_slot; read
         # it directly instead of building box_extras' whole status twice a
         # second.
-        return _slot_number(variables.get("last_load_slot", "slot16"))
+        return slot_number(variables.get("last_load_slot", "slot16"))
 
     def needs_spool(self, spools=None, tags=None):
         """Slots holding a tag that belongs to no spool, with no spool given
@@ -788,7 +770,7 @@ class SpoolLibrary:
                     self.gcode.respond_info(message)
         try:
             self._follow_place()
-            if self.settled is None or self.settled is not self._variables() or eventtime >= self.library.due:
+            if self.settled is None or self.settled is not saved_variables(self.printer) or eventtime >= self.library.due:
                 self.sync()
         except Exception:
             logging.exception("vo_spool_library: spool sync failed")
@@ -807,7 +789,7 @@ class SpoolLibrary:
         except Exception:
             logging.exception("vo_spool_library: following the library's slots failed")
             self.library.due = self.reactor.monotonic() + ASK_AGAIN_SECONDS
-        variables = self.settled = self._variables()
+        variables = self.settled = saved_variables(self.printer)
         if self.place is None:
             return  # _follow_place syncs again once Moonraker connects
         library = self.place == LIBRARY
@@ -902,7 +884,7 @@ class SpoolLibrary:
     def _registration(self):
         """(whether new spools are created, the starting weight in grams or 0 for
         the catalog's), the weight kept while creation is off."""
-        saved = self._variables().get(AUTO_VARIABLE)
+        saved = saved_variables(self.printer).get(AUTO_VARIABLE)
         saved = saved if isinstance(saved, dict) else {}
         weight = saved.get("weight")
         return saved.get("on") is True, weight if type(weight) is int and 0 <= weight <= 100000 else 0
@@ -1059,7 +1041,7 @@ class SpoolLibrary:
             return
         locations = gcmd.get_int("LOCATIONS", None, minval=0, maxval=1)
         if locations is not None:
-            self._save_variable(LOCATIONS_VARIABLE, locations == 1)
+            save_variable(self.printer, LOCATIONS_VARIABLE, locations == 1)
             self._update_locations()
             gcmd.respond_info("Spoolman: %s." % (
                 "each slot's spool has the slot as its location" if locations
@@ -1069,7 +1051,7 @@ class SpoolLibrary:
         weight = gcmd.get_int("WEIGHT", None, minval=0, maxval=100000)
         if auto is not None:
             saved = self._registration()[1] if weight is None else weight
-            self._save_variable(AUTO_VARIABLE, {"on": auto == 1, "weight": saved})
+            save_variable(self.printer, AUTO_VARIABLE, {"on": auto == 1, "weight": saved})
             self.requests.clear()
             self.finding.clear()
             self.reads.clear()

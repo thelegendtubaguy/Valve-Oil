@@ -96,10 +96,11 @@ from .models import (
 from .path_safety import ensure_install_paths_safe
 from .source_patches import (
     SourcePatchError,
+    backup_files,
     changed_extra_module_sha256,
-    classify_install_source_patch,
-    deploy_source_patch,
     install_extra_module,
+    patched_sources,
+    restore_source_patch,
     validate_source_state,
 )
 from .fs_atomic import atomic_delete
@@ -306,17 +307,12 @@ def _run_install(
         try:
             validate_source_state(
                 prior_state,
-                manifest.install.source_patches,
                 upgrade_sources=compatibility,
                 expected_firmware=detected_firmware,
             )
         except (CompatibilityValidationError, SourcePatchError) as exc:
             raise PreviousPackageValidationError() from exc
-    source_results = tuple(
-        classify_install_source_patch(paths=paths, patch=patch, firmware=detected_firmware, prior_state=prior_state,
-                                     upgrade_sources=compatibility)
-        for patch in manifest.install.source_patches
-    )
+    patched = patched_sources(paths=paths, state=prior_state, firmware=detected_firmware, upgrade_sources=compatibility)
     started_at = utc_now()
     backup_label = build_install_backup_label(
         label_prefix=manifest.backup.label_prefix,
@@ -364,10 +360,7 @@ def _run_install(
             printer_data_root=paths.printer_data_root,
             source_directory=manifest.backup.source_directory,
             backup_label=backup_label,
-            external_files=tuple(
-                (patch.id, patch.destination, paths.managed_klipper_root / patch.destination)
-                for patch in manifest.install.source_patches
-            ),
+            external_files=backup_files(paths, compatibility),
             external_firmware=detected_firmware,
             # Valve Oil's filament library, and QIDI's filament files as found until an install puts them back to
             # stock (filament_library.py).
@@ -435,7 +428,7 @@ def _run_install(
         urlopen=urlopen,
         environ=env,
         system_options=system_options,
-        source_results=source_results,
+        patched=patched,
         config_changes=config_changes,
         auto_updates=auto_updates,
         run=run,
@@ -523,7 +516,7 @@ def _execute_install(
     urlopen,
     environ: dict[str, str],
     system_options: SystemOptimizationCliOptions,
-    source_results=(),
+    patched=(),
     config_changes=(),
     auto_updates: bool | None = None,
     run=subprocess.run,
@@ -558,8 +551,8 @@ def _execute_install(
         for touched in touched_files:
             journal.track_file(touched)
         journal.track_tree(paths.printer_data_root / manifest.managed_tree.destination)
-        for result in source_results:
-            journal.track_file(paths.managed_klipper_root / result.destination)
+        for entry in patched:
+            journal.track_file(paths.managed_klipper_root / entry.destination)
         reporter.debug(
             event="install.rollback.tracking",
             tracked_files=len(touched_files),
@@ -597,14 +590,9 @@ def _execute_install(
             install_counters["ensure_directories"][0] += 1
         reporter.emit_install_counters(**_freeze_counters(install_counters))
 
-        source_changes = tuple(result for result in source_results if result.classification != "noop_desired")
-        # Klipper keeps imported Python for the life of its process, so changed sources and
-        # modules run only after the Klipper service restarts.
+        # Klipper keeps imported Python for the life of its process, so changed modules run only after the Klipper
+        # service restarts.
         restart_targets = tuple(
-            (entry.id, entry.destination, entry.desired_sha256)
-            for result in source_changes
-            if (entry := result.original) is not None
-        ) + tuple(
             (module.id, module.destination, sha256)
             for module in manifest.install.extra_modules
             if (sha256 := changed_extra_module_sha256(paths=paths, module=module)) is not None
@@ -622,10 +610,9 @@ def _execute_install(
                 operation="install",
                 process_id=process_id,
             )
-        for patch, result in zip(manifest.install.source_patches, source_results):
-            if result.classification != "noop_desired":
-                journal.note_write()
-                deploy_source_patch(paths=paths, patch=patch, firmware=detected_firmware, result=result)
+        for entry in patched:
+            journal.note_write()
+            restore_source_patch(paths=paths, entry=entry)
 
         for module in manifest.install.extra_modules:
             install_extra_module(
@@ -686,11 +673,6 @@ def _execute_install(
                     install_result=result.classification,
                 )
                 for result in patch_results
-            ),
-            source_patches=tuple(
-                result.original
-                for result in source_results
-                if result.original is not None
             ),
             # A QIDI update from a USB drive, the touchscreen, or a firmware zip deleted the state file but left
             # most host changes; what the ledger lost is taken back from the copy kept beside it or the config

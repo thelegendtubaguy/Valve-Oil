@@ -3,8 +3,8 @@ in exactly the order Klipper's list scan ran them, at the same times, with the s
 
 Klipper code depends on that order. A pause(NOW) in a timer callback resumes only after every other timer already due
 has run. Upstream's toolhead yields that way so a long run of moves can't starve heaters and MCU traffic, and so do
-Valve Oil's print-file yield (virtual_sdcard) and move slices (vo_klipper_fixes). An earlier heap prototype resumed
-the yield first, and its check compared sorted timer logs, so it couldn't see that.
+Valve Oil's print-file yield (virtual_sdcard). An earlier heap prototype resumed the yield first, and its check compared
+sorted timer logs, so it couldn't see that.
 
 ListScanReactor below is the timer code as it was before the heap, upstream v0.14 with Valve Oil's local wake-time fold.
 Each test runs the same script on both reactors with a fake clock and records, in firing order, every timer run (timer,
@@ -20,7 +20,6 @@ import types
 import unittest
 
 from installer.tests.helpers import REPO_ROOT, load_source
-from installer.tests.klipper.test_klipper_fixes import klipper_fixes
 
 KLIPPY = REPO_ROOT / "klipper/klippy"
 
@@ -239,8 +238,8 @@ class TimerOrderTest(unittest.TestCase):
         self.assertEqual(runs(log)[:5], ["long", "a", "b", "c", "d"])
 
     def test_pause_now_resumes_after_every_timer_already_due(self):
-        # Toolhead's yield (toolhead.py, "May be falling behind - yield to avoid starving other tasks"), Valve Oil's
-        # print-file yield (virtual_sdcard) and move slices (vo_klipper_fixes) all pause until NOW from a timer.
+        # Toolhead's yield (toolhead.py, "May be falling behind - yield to avoid starving other tasks") and Valve
+        # Oil's print-file yield (virtual_sdcard) both pause until NOW from a timer.
         def script(loop):
             r = loop.reactor
 
@@ -248,8 +247,6 @@ class TimerOrderTest(unittest.TestCase):
                 loop.log.append(("work", "first move"))
                 r.pause(r.NOW)
                 loop.log.append(("work", "after toolhead yield"))
-                klipper_fixes._yield_slice(r)
-                loop.log.append(("work", "after move slice"))
                 return NEVER
             loop.timer("work", work, 1000.)
             for i in range(1, 6):
@@ -259,7 +256,7 @@ class TimerOrderTest(unittest.TestCase):
         order = [e[1] for e in log if e[0] in ("run", "work") and e[1] != "end"]
         # anon0 is the paused callback's timer.
         self.assertEqual(order, ["work", "first move", "timer1", "timer2", "timer3", "timer4", "timer5", "anon0",
-                                 "after toolhead yield", "anon0", "after move slice"])
+                                 "after toolhead yield"])
 
     def test_timers_changed_from_a_callback(self):
         def script(loop):

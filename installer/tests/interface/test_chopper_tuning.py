@@ -112,6 +112,10 @@ class ChopperTuning:
         self.write_setup(VERIFY, sim.setup("verify", "20261218-145500", motors=("stepper_x",),
                                            registers={"stepper_x": best}, previous={"stepper_x": sim.STOCK},
                                            speeds={"stepper_x": [104.0, 64.0]}))
+        older = ["verify-202612%02d-080000.json" % day for day in range(1, 8)] + ["verify-20261207-0%d0000.json" % hour
+                                                                                  for hour in range(1, 5)]
+        for name in older:
+            self.printer.write(f"{RESULTS}/{name}", "{}")
         actions = self.drive(VERIFY)
         done = actions[-1]
         self.assertEqual(done["action"], "done", done)
@@ -124,6 +128,9 @@ class ChopperTuning:
         self.assertEqual(firsts, [False, True, True, False])
         self.assertEqual([strokes[k]["speed"] for k in range(0, 32, 8)], [64.0, 104.0, 64.0, 104.0])
         self.assertEqual((done["save"], done["kept"]), (None, ["stepper_x"]))
+        # the newest ten verification reports stay
+        self.assertEqual(sorted(path.name for path in self.printer.path(RESULTS).glob("verify-*.json")),
+                         sorted([*older, "verify-20261218-145500.json"])[-10:])
         report = json.loads(self.printer.read(f"{RESULTS}/verify-20261218-145500.json"))
         self.assertEqual(report["format"], "vo-chopper-tuning-verify")
         motor = report["motors"]["stepper_x"]

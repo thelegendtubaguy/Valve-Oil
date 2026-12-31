@@ -56,6 +56,8 @@ from .vo_box_motion_feed import BoxFeed
 from .vo_box_motion_insert import InsertMotion
 from .vo_box_motion_load import LoadFlows
 from .vo_box_motion_print import PrintFlows
+from .vo_printer_state import (print_state, paused, saved_variables,
+                               slot_label, slot_number)
 
 PROFILE_SECTION = "gcode_macro _vo_printer"
 ACCEL_UNIT = "mm/s²"
@@ -160,11 +162,6 @@ RELEASE_MARGIN = 0.25
 # long after its full length the sensor may still say so, s.
 PULL_POLL = 0.010
 PULL_SETTLE = 0.100
-
-
-def slot_label(slot):
-    """Name a slot the way the QIDI Box card does, so slot 5 is 2B."""
-    return "%d%s" % (slot // 4 + 1, "ABCD"[slot % 4])
 
 
 def _whole(value):
@@ -1168,14 +1165,6 @@ TOOL_CHANGE_FLOW = 13
 PRINTING = ("printing", "paused")
 
 
-def slot_number(value):
-    """QIDI's saved slot name ("slot5", "slot16") as its number, or None."""
-    if isinstance(value, str) and value.startswith("slot") \
-            and value[4:].isdigit():
-        return int(value[4:])
-    return None
-
-
 def flow_for(action, slot, toolhead, hub, loaded):
     """QIDI's flow for ACTION (LOAD, UNLOAD, or EJECT) of SLOT, EXTERNAL_SLOT
     being the external spool: from whether the toolhead and hub sensors
@@ -1399,23 +1388,14 @@ class FlowEngine:
                          "started" if value else "ended")
 
     def print_state(self):
-        """print_stats' state, or None without print_stats."""
-        print_stats = self.printer.lookup_object("print_stats", None)
-        if print_stats is None:
-            return None
-        state = getattr(print_stats, "state", None)
-        if isinstance(state, str):
-            return state
-        return print_stats.get_status(self.reactor.monotonic()).get("state")
+        return print_state(self.printer)
 
     def printing(self):
         """Whether a print is running or paused."""
         return self.print_state() in PRINTING
 
     def print_paused(self):
-        # print_stats says "printing" until a pause's last move ends.
-        return bool(getattr(self.printer.lookup_object("pause_resume", None),
-                            "is_paused", False))
+        return paused(self.printer)
 
     def print_running(self):
         return self.print_state() == "printing" and not self.print_paused()
@@ -1460,7 +1440,7 @@ class FlowEngine:
         self.printer.lookup_object("toolhead").wait_moves()
 
     def variables(self):
-        return self.box._variables()
+        return saved_variables(self.printer)
 
     def save(self, name, value):
         """Save NAME as Klipper's SAVE_VARIABLE does (design D9: slotN,
@@ -2034,7 +2014,7 @@ class BoxMotion:
         self._status_cache = None
         logging.info("vo_box_motion: %d QIDI Box slots", len(slots))
         if slots:
-            self._report(self.settings.status(self._variables(),
+            self._report(self.settings.status(saved_variables(self.printer),
                                               sorted(slots))["problems"])
 
     def cmd_RESUME(self, gcmd):
@@ -2043,13 +2023,6 @@ class BoxMotion:
         return self.resume(gcmd)
 
     # ------------------------------------------------------------- settings
-    def _raw_variables(self):
-        return getattr(self.printer.lookup_object("save_variables", None),
-                       "allVariables", None)
-
-    def _variables(self):
-        return self._raw_variables() or {}
-
     def _slots(self):
         return sorted(self.motion.hardware.slots)
 
@@ -2063,7 +2036,8 @@ class BoxMotion:
     def values(self, slot=None):
         """{key: value} SLOT's next moves use, or all slots' without SLOT.
         An invalid saved value is reported on the console once."""
-        values, problems = self.settings.resolve(self._variables(), slot)
+        values, problems = self.settings.resolve(
+            saved_variables(self.printer), slot)
         self._report(problems)
         return values
 
@@ -2075,8 +2049,8 @@ class BoxMotion:
         """Save a PUSH or PULL distance of SLOT's. An error is only logged,
         since the flow that measured it goes on either way."""
         try:
-            measured = self.settings.with_distance(self._variables(), kind,
-                                                   slot, distance)
+            measured = self.settings.with_distance(
+                saved_variables(self.printer), kind, slot, distance)
             if measured is None:
                 return
             self.recorder.mark("measured", what=kind, mm=round(distance, 1))
@@ -2096,10 +2070,10 @@ class BoxMotion:
     def get_status(self, eventtime=None):
         # SAVE_VARIABLE replaces allVariables on every save, so an unchanged
         # dict object means unchanged settings.
-        raw = self._raw_variables()
+        raw = saved_variables(self.printer)
         cache = self._status_cache
         if cache is None or cache[0] is not raw:
-            status = self.settings.status(raw or {}, self._slots())
+            status = self.settings.status(raw, self._slots())
             cache = self._status_cache = (raw, status)
         # Busy while a Valve Oil slot move runs outside a flow's steps, such
         # as a jog, a spool turn, an insert's grab or run to the hub, a tag
@@ -2129,7 +2103,7 @@ class BoxMotion:
                              "are %s" % (", ".join(unknown), ", ".join(
                                  key.upper() for key in FIELDS)))
         slot = self._slot_param(gcmd) if "SLOT" in params else None
-        variables = self._variables()
+        variables = saved_variables(self.printer)
         changes = {}
         if gcmd.get_int("RESET", 0, minval=0, maxval=1):
             if variables.get(MEASURED) is not None:
@@ -2199,7 +2173,7 @@ class BoxMotion:
             {"VARIABLE": name, "VALUE": repr(value)}))
 
     def _describe(self, slot):
-        variables = self._variables()
+        variables = saved_variables(self.printer)
         settings = self.settings
         values, problems = settings.resolve(variables, slot)
         measured = {} if slot is None else settings.measured(variables, slot)

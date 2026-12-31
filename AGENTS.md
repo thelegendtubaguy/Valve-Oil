@@ -75,4 +75,4 @@ Install a checkout with `scripts/build_copy_dry_run.sh --host <printer-ip> --ins
 
 ## Versions
 
-`python3 scripts/bump_installer_version.py <version>` sets the version, and `CHANGELOG.md` gets a section for it listing what changes for operators. A change operators can't see gets no changelog line. An unreleased version can be renumbered or folded, since the installer admits state from any version of this package. Edit `installer/supported_upgrade_sources.yaml` by hand when adding a guarded patch target or source-patch provenance.
+`python3 scripts/bump_installer_version.py <version>` sets the version, and `CHANGELOG.md` gets a section for it listing what changes for operators. A change operators can't see gets no changelog line. An unreleased version can be renumbered or folded, since the installer admits state from any version of this package. Edit `installer/supported_upgrade_sources.yaml` by hand when adding a guarded patch target.

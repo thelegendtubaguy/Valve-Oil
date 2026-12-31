@@ -22,6 +22,7 @@ import sys
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from installer.tests.helpers import REPO_ROOT, temp_path
 from installer.tests.klipper import test_phase_correction as pcfakes
@@ -892,6 +893,34 @@ class ChopperTuningTest(unittest.TestCase):
                     # What a later SAVE_CONFIG would write is what the drivers hold.
                     self.assertEqual(printer.configfile.pending["tmc2240 stepper_x"]["driver_toff"], "3")
 
+    def test_a_klipper_shutdown_mid_session_ends_it(self) -> None:
+        printer = new_printer(phase_profile=True)
+        printer.home("x")
+        printer.plan = script(lambda s: stroke(s, 1, registers=OTHER), lambda s: stroke(s, 2, registers=TUNED))
+        message = "Lost communication with MCU 'mcu'"
+
+        def shut_down(move):
+            if move.speed not in TRAVEL:
+                printer.toolhead.wait_moves = printer.gcode.run_script_from_command = mock.Mock(
+                    side_effect=CommandError(message))
+                for driver in printer.drivers.values():
+                    driver.mcu_tmc.set_register = printer.toolhead.wait_moves
+        printer.on_move = shut_down
+        with self.assertLogs(level="ERROR"), self.assertRaisesRegex(CommandError, message):
+            printer.run("CALIBRATE")
+        printer.chip.deliver(printer.toolhead.print_time + 1.)
+        self.assertFalse(printer.chip.running)
+        self.assertTrue(printer.input_shaper.enabled)
+        self.assertIn("SET_VELOCITY_LIMIT VELOCITY=600.000", str(printer.gcode.run_script_from_command.mock_calls))
+        # Klipper's cache, which a FIRMWARE_RESTART's driver setup starts from, has them back. The driver couldn't be
+        # told.
+        self.assertEqual(printer.cache("stepper_x"), STOCK)
+        self.assertRegex(printer.status()["last_error"], r"registers of stepper_x \(Lost communication.*Restart Klipper")
+        self.assertIsNone(printer.status()["phase"])
+        self.assertEqual(printer.phase.suspended, set())
+        self.assertEqual([os.path.exists(folder) for folder in printer.session_dirs], [False])
+        self.assertEqual(printer.run("STOP").messages, ["No chopper tuning is running."])
+
     # ---------------------------------------------------------------------------------- saved results
     def tuned_printer(self, **kw):
         results = {"stepper_x": {"stock": STOCK, "previous": OTHER, "saved": {
@@ -972,21 +1001,6 @@ class ChopperTuningTest(unittest.TestCase):
         printer.drivers["stepper_x"].fields.set_field("hend", 3)
         self.assertEqual(states()["stepper_x"], "changed")
         self.assertEqual(printer.status()["motors"]["stepper_x"]["registers"], dict(TUNED, hend=3))
-
-    def test_reports_beyond_the_newest_ten_of_each_kind_are_removed(self) -> None:
-        printer = new_printer()
-        results = printer.config_dir / "vo_chopper_tuning"
-        results.mkdir()
-        for i in range(12):
-            (results / ("tune-20261201-%06d.json" % i)).write_text("{}")
-            (results / ("verify-20261201-%06d.json" % i)).write_text("{}")
-        printer.plan = script(lambda s: done(s))
-        printer.run("CALIBRATE")
-        tunes = sorted(p.name for p in results.glob("tune-*.json"))
-        self.assertEqual(len(tunes), 10)
-        self.assertIn("tune-%s.json" % printer.setup["session"], tunes)
-        self.assertEqual(len(list(results.glob("verify-*.json"))), 10)
-        self.assertTrue((results / "registers.json").exists())
 
     # --------------------------------------------------------------------------- homing on stock registers
     def test_sensorless_homes_run_on_the_stock_registers(self) -> None:

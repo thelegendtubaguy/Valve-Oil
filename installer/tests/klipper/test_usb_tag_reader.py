@@ -16,7 +16,7 @@ from installer.tests.klipper.test_box_rfid import (ANYCUBIC, BAMBU_BLOCKS, BLANK
                                                    QIDI_SPOOL_FF, SNAPMAKER_BLOCKS, TIGERTAG, Library, Query, Tag,
                                                    entry, ntag215, opentag3d)
 from installer.tests.klipper.test_usb_ccid import FakeCcid, add_device, usb_ccid
-from installer.tests.klipper_fakes import load_extra
+from installer.tests.klipper_fakes import PrintStats, load_extra
 
 box_rfid = box_tests.box_rfid
 extras = types.ModuleType("extras")
@@ -137,7 +137,7 @@ class Printer:
                                 "Creality Hyper PLA": entry("QFW27", "Creality"),
                                 "Snapmaker PLA SnapSpeed": entry("QFV00", "Snapmaker")})
         self.box = Box(self)
-        self.stats = types.SimpleNamespace(get_status=lambda eventtime: {"state": self.state})
+        self.stats = PrintStats(lambda: self.state)
 
     def get_reactor(self):
         return self.reactor

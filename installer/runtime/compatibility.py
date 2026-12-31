@@ -104,24 +104,6 @@ def validate_manifest_compatibility(
             "Current manifest patch targets are missing from the cumulative envelope."
         )
 
-    allowed_sources = source_patch_provenance(upgrade_sources)
-    manifest_sources = {
-        (
-            patch.id,
-            patch.destination,
-            variant.firmware,
-            variant.expected_sha256,
-            variant.desired_sha256,
-        )
-        for patch in manifest.install.source_patches
-        for variant in patch.variants
-    }
-    missing_sources = manifest_sources - allowed_sources
-    if missing_sources:
-        raise CompatibilityValidationError(
-            "Current manifest source-patch baselines are missing from the cumulative envelope."
-        )
-
 
 def validate_installed_state_identity(state, manifest: Manifest) -> None:
     if state.package_id != manifest.package.id:
@@ -139,21 +121,6 @@ def validate_patch_ledger(state, upgrade_sources: UpgradeSources) -> None:
             raise CompatibilityValidationError(
                 "Ledger patch target is not allowed by the cumulative envelope."
             )
-
-
-def source_patch_provenance(
-    upgrade_sources: UpgradeSources,
-) -> set[tuple[str, str, str, str, str]]:
-    return {
-        (
-            item.id,
-            item.destination,
-            item.firmware,
-            item.original_sha256,
-            item.desired_sha256,
-        )
-        for item in upgrade_sources.source_patches
-    }
 
 
 def _parse_source_patches(raw: dict[str, Any]) -> tuple[UpgradeSourcePatch, ...]:

@@ -239,13 +239,7 @@ def build_uninstall_preflight_report(
 def estimate_install_free_bytes(
     *, paths: RuntimePaths, manifest: Manifest, managed_tree_files: tuple[Path, ...]
 ) -> int:
-    external_paths = tuple(
-        paths.managed_klipper_root / patch.destination
-        for patch in manifest.install.source_patches
-    )
-    backup_reserve = safety.total_tree_size(paths.config_root) + sum(
-        safety.file_size(path) for path in external_paths
-    )
+    backup_reserve = safety.total_tree_size(paths.config_root)
     rollback_paths = _install_rollup_paths(paths=paths, manifest=manifest)
     rollback_reserve = sum(safety.file_size(path) for path in rollback_paths)
     managed_tree_write = sum(safety.file_size(path) for path in managed_tree_files)
@@ -257,17 +251,10 @@ def estimate_install_free_bytes(
         safety.file_size(paths.printer_data_root / patch.file)
         for patch in (*manifest.patches.set_options, *manifest.patches.delete_sections)
     )
-    source_writes = sum(
-        max(
-            safety.file_size(paths.installer_root / variant.source)
-            for variant in patch.variants
-        )
-        for patch in manifest.install.source_patches
-    )
-    state_write = 8 * 1024 + sum(safety.file_size(path) for path in external_paths)
-    write_reserve = managed_tree_write + config_writes + patch_writes + source_writes + state_write
+    state_write = 8 * 1024
+    write_reserve = managed_tree_write + config_writes + patch_writes + state_write
     # Same-directory atomic replacement needs room for the new file and rollback copy.
-    write_reserve += managed_tree_write + config_writes + patch_writes + source_writes + state_write
+    write_reserve += managed_tree_write + config_writes + patch_writes + state_write
     return safety.required_free_bytes(
         backup_reserve=backup_reserve,
         rollback_reserve=rollback_reserve,
@@ -314,7 +301,6 @@ def estimate_uninstall_free_bytes(
 def _install_rollup_paths(*, paths: RuntimePaths, manifest: Manifest) -> set[Path]:
     rollup = {*state_paths(paths.printer_data_root / manifest.state_file), paths.restart_marker_path}
     rollup.update(paths.printer_data_root / spec.file for spec in manifest.install.ensure_lines)
-    rollup.update(paths.managed_klipper_root / patch.destination for patch in manifest.install.source_patches)
     rollup.update(
         paths.printer_data_root / patch.file
         for patch in (*manifest.patches.set_options, *manifest.patches.delete_sections)

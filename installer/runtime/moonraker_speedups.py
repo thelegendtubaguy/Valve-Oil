@@ -34,7 +34,7 @@ RESTART_SERVICE = "moonraker.service"
 # Package-created path files start with a marker line so later package versions replace earlier ones.
 PATH_MARKER = "# vo:moonraker-speedups\n"
 PATH_CONTENT = PATH_MARKER + f"{DESTINATION}\n"
-# Klipper's vo_klipper_fixes encodes the status it sends Moonraker with msgspec when it can import it. A second path
+# Valve Oil's Klipper encodes the status it sends Moonraker with msgspec when it can import it. A second path
 # file adds the same directory to QIDI's Klipper virtualenv, also Python 3.9; Klipper doesn't use uvloop.
 KLIPPER_PATH_OPERATION = "klipper_speedups_path"
 KLIPPER_SITE_PACKAGES = "/home/qidi/klippy-env/lib/python3.9/site-packages"

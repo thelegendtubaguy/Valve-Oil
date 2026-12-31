@@ -7,9 +7,9 @@ import unittest
 
 from installer.runtime import diagnostics
 from installer.tests.helpers import temp_path
-from installer.tests.klipper_fakes import Reactor, load_extra
+from installer.tests.klipper_fakes import PrintStats, Reactor, load_extra
 
-box_watch = load_extra("box_watch", "vo_box_watch")
+box_watch = load_extra("box_watch")
 
 FREQ = 84000000
 BOX = "mcu_box1"
@@ -134,7 +134,7 @@ class Printer:
             "box_stepper slot1": types.SimpleNamespace(stepper=self.steppers[SLOT_1B]),
             "vo_box_motion": self.motion,
             "stepper_enable": types.SimpleNamespace(lookup_enable=self.enables.__getitem__),
-            "print_stats": types.SimpleNamespace(get_status=lambda eventtime: {"state": self.print_state}),
+            "print_stats": PrintStats(lambda: self.print_state),
         }
         self.events = {}
 

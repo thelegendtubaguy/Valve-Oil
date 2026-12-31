@@ -53,6 +53,8 @@ from .fs_atomic import atomic_delete
 from .mirror import detect_uninstall_managed_tree_drift, remove_tree
 from .path_safety import ensure_uninstall_paths_safe
 from .source_patches import (
+    backup_files,
+    patched_sources,
     remove_extra_module,
     restore_source_patch,
     validate_source_state,
@@ -196,6 +198,8 @@ def run_uninstall(
                                        backup_zip_path=None, dry_run=True)
             return _uninstall_host_changes(
                 paths=paths, manifest=manifest, ledger=host_ledger or {}, config_changes=config_changes,
+                patched=patched_sources(paths=paths, state=None, firmware=current_firmware,
+                                        upgrade_sources=compatibility),
                 reporter=reporter,
                 input_stream=input_stream, urlopen=urlopen, environ=env, system_options=system_options, run=run,
             )
@@ -240,10 +244,11 @@ def run_uninstall(
         state = replace(state, system_ledger=recovered)
     validate_source_state(
         state,
-        manifest.install.source_patches,
         upgrade_sources=compatibility,
         expected_firmware=current_firmware,
     )
+    state = dataclasses.replace(state, source_patches=patched_sources(
+        paths=paths, state=state, firmware=current_firmware, upgrade_sources=compatibility))
 
     reporter.status(messages.PERFORMING_UNINSTALL_PREFLIGHT_CHECKS)
     run_uninstall_preflight(
@@ -336,14 +341,7 @@ def run_uninstall(
             printer_data_root=paths.printer_data_root,
             source_directory=manifest.backup.source_directory,
             backup_label=backup_label,
-            external_files=tuple(
-                (
-                    entry.id,
-                    entry.destination,
-                    paths.managed_klipper_root / entry.destination,
-                )
-                for entry in state.source_patches
-            ),
+            external_files=backup_files(paths, compatibility),
             external_firmware=state.runtime_firmware,
             # Uninstall doesn't stop for a damaged library: its file goes in as it is.
             extra_members=filament_library.backup_members(paths.printer_data_root, env, keep_damaged=True),
@@ -485,8 +483,7 @@ def _execute_uninstall(
             tracked_trees=1,
         )
 
-        source_restores = tuple(entry for entry in state.source_patches if (paths.managed_klipper_root / entry.destination).is_file() and (paths.managed_klipper_root / entry.destination).read_bytes() != entry.original_bytes)
-        if source_restores:
+        if state.source_patches:
             pid, _ = read_printer_info(paths.moonraker_url, urlopen=urlopen)
             journal.track_file(paths.restart_marker_path)
             journal.note_write()
@@ -494,12 +491,12 @@ def _execute_uninstall(
                 paths,
                 tuple(
                     (entry.id, entry.destination, entry.original_sha256)
-                    for entry in source_restores
+                    for entry in state.source_patches
                 ),
                 operation="uninstall",
                 process_id=pid,
             )
-            for entry in source_restores:
+            for entry in state.source_patches:
                 journal.note_write()
                 restore_source_patch(paths=paths, entry=entry)
 
@@ -694,7 +691,7 @@ def _kept_patch_changes(*, paths: RuntimePaths, manifest: Manifest, patch_ledger
         return ()
 
 
-def _uninstall_host_changes(*, paths: RuntimePaths, manifest: Manifest, ledger: dict, config_changes, reporter,
+def _uninstall_host_changes(*, paths: RuntimePaths, manifest: Manifest, ledger: dict, config_changes, patched, reporter,
                             input_stream, urlopen, environ: dict[str, str],
                             system_options: SystemOptimizationCliOptions, run) -> UninstallResult:
     """Uninstall with no installed state or macros left: the config patches the kept record names that are still in
@@ -734,6 +731,8 @@ def _uninstall_host_changes(*, paths: RuntimePaths, manifest: Manifest, ledger: 
             if journal.write_started:
                 journal.rollback_or_raise(exc, backup_label=None, backup_zip_path=None)
             raise
+    for entry in patched:
+        restore_source_patch(paths=paths, entry=entry)
     _remove_extra_modules(paths=paths, manifest=manifest, reporter=reporter, journal=None)
     _undo_host_changes(paths=paths, manifest=manifest, ledger=ledger, reporter=reporter, input_stream=input_stream,
                        environ=environ, restore_system=restore_system, run=run, urlopen=urlopen, journal=None)

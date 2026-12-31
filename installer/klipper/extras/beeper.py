@@ -107,11 +107,8 @@ class Beeper:
                                                 self.cycle)
             pin._set_pin(print_time, DUTY if hz else 0., cycle)
             self.cycle = cycle
-        elif hasattr(pin, "gcrq"):
-            # Klipper 0.14 and later
-            pin.gcrq.send_async_request(hz, print_time)
         else:
-            pin._set_pin(print_time, hz)
+            pin.gcrq.send_async_request(hz, print_time)
         self.hz = hz
         self.last = print_time
         return print_time

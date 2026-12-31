@@ -129,6 +129,8 @@ from urllib.parse import quote
 
 import greenlet
 
+from .vo_printer_state import paused, print_active, saved_variables
+
 PRINT_COMMANDS = ("SDCARD_PRINT_FILE", "SDCARD_POWER_OFF_CONTINUES_PINT_FILE",
                   "M24")
 # Klipper's and Valve Oil's commands that measure or calibrate the printer.
@@ -278,26 +280,13 @@ class PrintGuard:
         endpoints["gcode/script"] = self._operator_script(
             endpoints["gcode/script"])
 
-    def _print_active(self):
-        print_stats = self.printer.lookup_object("print_stats", None)
-        sd = self.printer.lookup_object("virtual_sdcard", None)
-        # print_stats' state, not its status, which also works out the
-        # filament used.
-        return ((print_stats is not None and print_stats.state
-                 in ("printing", "paused", "extracting"))
-                or (sd is not None and sd.is_active()))
-
-    def _paused(self):
-        pause_resume = self.printer.lookup_object("pause_resume", None)
-        return bool(getattr(pause_resume, "is_paused", False))
-
     def _goes_on(self):
         """Whether the print is paused only for its timelapse."""
         pauses = self.printer.lookup_object("vo_pause_timeout", None)
         return pauses is not None and pauses.print_goes_on()
 
     def _motor_off(self, *args):
-        self.motors_went_off = self.motors_went_off or self._print_active()
+        self.motors_went_off = self.motors_went_off or print_active(self.printer)
 
     def _reset_file(self):
         self.motors_went_off = False
@@ -324,7 +313,7 @@ class PrintGuard:
     def position_lost(self):
         """Whether the motors went off during the print, running or paused,
         and Z hasn't been homed since."""
-        if not self.motors_went_off or not self._print_active():
+        if not self.motors_went_off or not print_active(self.printer):
             return False
         homed = self.printer.lookup_object("toolhead").get_status(
             self.printer.get_reactor().monotonic())["homed_axes"]
@@ -335,7 +324,7 @@ class PrintGuard:
             if self.failed_loop not in (None, greenlet.getcurrent()):
                 gcmd.respond_info("Print not in progress")
                 return
-            if (not self._paused() or self._goes_on()) \
+            if (not paused(self.printer) or self._goes_on()) \
                     and self.position_lost():
                 logging.info("vo_print_guard: PAUSE refused: the motors went "
                              "off during the print")
@@ -349,7 +338,7 @@ class PrintGuard:
                 script = web_request.get_str("script")
             except Exception:
                 script = None
-            if isinstance(script, str) and self._print_active():
+            if isinstance(script, str) and print_active(self.printer):
                 refused = self._refused(script)
                 if refused is not None:
                     logging.info("vo_print_guard: refused the operator's %s "
@@ -362,7 +351,7 @@ class PrintGuard:
     def _refused(self, script):
         """(command, message) for the first line of an operator's script
         that can't run during the print, or None."""
-        running = not self._paused()
+        running = not paused(self.printer)
         user_macros = self.printer.lookup_object("vo_user_macros", None)
         for line in script.split("\n"):
             line = line.strip()
@@ -412,8 +401,7 @@ class PrintGuard:
         the toolhead, as Valve Oil's RESUME checks."""
         if not self._toolhead_empty():
             return False
-        save_vars = self.printer.lookup_object("save_variables", None)
-        variables = getattr(save_vars, "allVariables", None) or {}
+        variables = saved_variables(self.printer)
         sensor = self.printer.lookup_object("gcode_macro VO_FILAMENT_SENSOR",
                                             None)
         checks = getattr(sensor, "variables", {}).get("pause_enabled", 1)
@@ -431,7 +419,7 @@ class PrintGuard:
 
     def _keeping_print(self, name, original):
         def handler(gcmd):
-            if self._print_active():
+            if print_active(self.printer):
                 logging.info("vo_print_guard: %s refused: a print is in progress", name)
                 raise gcmd.error("%s can't run while a print is running or paused. "
                                  "Cancel the print first." % (name,))
@@ -478,7 +466,7 @@ class PrintGuard:
 
     def _guarded(self, name, original):
         def handler(gcmd):
-            if self._print_active():
+            if print_active(self.printer):
                 return original(gcmd)
             try:
                 handle = os.open(self.lock_path, os.O_RDONLY | os.O_CREAT | os.O_CLOEXEC, 0o644)

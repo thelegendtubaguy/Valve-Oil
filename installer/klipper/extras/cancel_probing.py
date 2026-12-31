@@ -11,9 +11,8 @@
 # still touching down on the bed.
 #
 # This module makes the probing stop too. It notes the abort counter when
-# each greenlet's outermost G-code script starts, and every probe touch, on
-# QIDI's Klipper and Valve Oil's a homing module probing_move, raises a
-# command error once the counter has moved on since then. So a cancel during
+# each greenlet's outermost G-code script starts, and every probe touch, a
+# homing module probing_move, raises a command error once the counter has moved on since then. So a cancel during
 # a mesh ends it before its next probe touch, and CANCEL_PRINT runs. Scripts
 # started after the cancel, CANCEL_PRINT's own included, probe as before.
 #
@@ -23,8 +22,6 @@
 # on_error_gcode runs nothing for a cancelled print. Otherwise it said the
 # print failed and its M107 turned the part fan off while the cancel cooled
 # the nozzle with it.
-#
-# Klipper without QIDI's abort counter leaves both as they were.
 #
 # CANCEL_PRINT and PRINT_END stop with "No active print" unless the file
 # print is active, the print is paused, or idle_timeout says Printing. The
@@ -87,13 +84,7 @@ class CancelProbing:
 
     def _connect(self):
         gcode = self.gcode
-        homing = self.printer.lookup_object("homing", None)
-        if not hasattr(gcode, "abort_epoch") or \
-                not hasattr(gcode, "_process_commands") or \
-                not hasattr(homing, "probing_move"):
-            logging.info("vo_cancel_probing: no G-code abort counter or"
-                         " probing_move; a cancel waits for probing to end")
-            return
+        homing = self.printer.lookup_object("homing")
         process_commands = gcode._process_commands
         epochs = self.script_epochs
 

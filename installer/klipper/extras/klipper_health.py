@@ -110,8 +110,7 @@
 # it hasn't for BLOCK_SAMPLE_AFTER seconds, samples the main thread's Python
 # stack every BLOCK_SAMPLE_INTERVAL. A block of BLOCK_REPORT seconds or more
 # then goes to klippy.log with the stacks it spent its time in, most
-# frequent first. This needs a Klipper that records when its loop last went
-# round (Valve Oil's, upstream v0.14); on QIDI's it does nothing.
+# frequent first.
 #
 # Memory lock: when another program takes most of the host's memory, the
 # kernel swaps out memory Klipper isn't touching at that moment and drops its
@@ -236,8 +235,8 @@ USB_DEVICES = "/sys/bus/usb/devices"
 # sampled, how often it is sampled then, how often the loop is checked
 # otherwise, and the shortest block reported. Upstream Klipper v0.14 flushes
 # steps when 0.45 s of them are left, so a block from about 0.45 s on can run
-# the motion queue dry; Valve Oil's Klipper keeps 1.95 s and QIDI's 2 s or
-# more, and a block this long still shows what holds the loop.
+# the motion queue dry; Valve Oil's keeps 1.95 s, and a block this long still
+# shows what holds the loop.
 BLOCK_SAMPLE_AFTER = 0.1
 BLOCK_SAMPLE_INTERVAL = 0.02
 BLOCK_CHECK_INTERVAL = 0.05
@@ -376,10 +375,6 @@ def _wrap_trsync(cls):
         return result
 
     handle_report._vo_klipper_health = True
-    # Lets vo_klipper_fixes find its homing fix under this wrapper.
-    start_sync.__wrapped__ = start
-    handle_report.__wrapped__ = handle
-    stop_sync.__wrapped__ = stop
     cls.start = start_sync
     cls._handle_trsync_state = handle_report
     cls.stop = stop_sync
@@ -917,7 +912,7 @@ def watch_command(mcu, command, msgformat):
             if ahead < margin or ahead >= MAX_AHEAD_TICKS:
                 _late_command(mcu, name, ahead / freq,
                               MAX_AHEAD_TICKS / freq)
-        # Klipper 0.14's query commands also take retry=.
+        # Query commands also take retry=.
         return send(data, minclock, reqclock, **kw)
     command.send = send_checked
     return True
@@ -1448,10 +1443,6 @@ class LoopBlockWatcher:
         self.stop = threading.Event()
         self.thread = None
 
-    @staticmethod
-    def supported(reactor):
-        return isinstance(getattr(reactor, "_recent_eventtime", None), float)
-
     def start(self):
         self.thread = threading.Thread(target=self._run, daemon=True,
                                        name="vo-loop-block-watcher")
@@ -1623,14 +1614,9 @@ class KlipperHealth:
             self.lost_boards.watch(mcu.get_name(), serial)
         self.reactor.register_timer(self._sample, self._waketime)
         if self.block_watcher is None:
-            if LoopBlockWatcher.supported(self.reactor):
-                self.block_watcher = LoopBlockWatcher(
-                    self.reactor, threading.get_ident())
-                self.block_watcher.start()
-            else:
-                logging.info("vo_klipper_health: this Klipper doesn't record"
-                             " its main loop's passes; long blocks are not"
-                             " sampled")
+            self.block_watcher = LoopBlockWatcher(self.reactor,
+                                                  threading.get_ident())
+            self.block_watcher.start()
 
     def _log_path(self, name):
         """The path of `name` beside klippy.log, or None without one."""

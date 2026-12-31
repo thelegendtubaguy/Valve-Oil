@@ -44,8 +44,8 @@ from installer.tests.helpers import (
     copy_base_runtime,
     fake_host_run,
     fake_system_root,
-    homing_fixture_bytes,
     moonraker_urlopen,
+    patch_homing_as_earlier_releases,
     stock_printer_data,
     temp_path,
 )
@@ -170,9 +170,25 @@ class PowerCutRecoveryTests(unittest.TestCase):
                 self._uninstall(paths, env, root)
                 self._assert_stock(paths, stock_homing)
 
+    def test_a_power_cut_after_an_update_put_qidis_homing_py_back_leaves_it(self):
+        # The earlier release's state still says homing.py is patched.
+        for name in ("install", "uninstall"):
+            with self.subTest(then=name):
+                paths, env, root = self._printer()
+                homing = paths.managed_klipper_root / "klippy/extras/homing.py"
+                stock_homing = homing.read_bytes()
+                self._install(paths, env, root)
+                patch_homing_as_earlier_releases(paths)
+                self._cut(lambda: self._install(paths, env, root), _written("homing.py"))
+                self.assertEqual(homing.read_bytes(), stock_homing)
+                if name == "install":
+                    self._install(paths, env, root)
+                self._uninstall(paths, env, root)
+                self._assert_stock(paths, stock_homing)
+
     def _mesh_printer(self, firmware: str, name: str):
         """A stock printer without the host changes, and its file holding QIDI's adaptive mesh."""
-        printer_root = stock_printer_data(MANIFEST, firmware, homing=homing_fixture_bytes("01.01.06.04"))
+        printer_root = stock_printer_data(MANIFEST, firmware)
         paths = resolve_runtime_paths(bundle_root=REPO_ROOT,
                                       environ=build_env(printer_root, moonraker_url="http://moonraker.invalid"))
         return paths, paths.config_root / "klipper-macros-qd" / name

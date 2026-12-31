@@ -5,7 +5,7 @@
 # machine limit straight to it. On the Max 4, a diagonal move turns one CoreXY
 # motor at up to 1.41 times the toolhead speed, and at 800 mm/s that motor
 # lost steps. This module holds SET_VELOCITY_LIMIT to printer.cfg's
-# max_velocity the way QIDI's Klipper already holds ACCEL to max_accel: a
+# max_velocity the way QIDI's change already holds ACCEL to max_accel: a
 # higher VELOCITY is lowered to it and the console says so.
 
 import logging
@@ -21,8 +21,6 @@ class VelocityLimit:
         self.printer.register_event_handler("klippy:connect", self._connect)
 
     def _connect(self):
-        # Klipper 0.14 moved the handler from ToolHead to a helper object, so
-        # take whatever handler is registered.
         self.original = self.gcode.register_command("SET_VELOCITY_LIMIT", None)
         if self.original is None:
             logging.info("vo_velocity_limit: SET_VELOCITY_LIMIT not found")
