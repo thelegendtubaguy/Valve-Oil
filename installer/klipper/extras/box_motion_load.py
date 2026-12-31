@@ -1143,6 +1143,9 @@ class LoadFlows:
                     "Box load of %s not run: %s. %s"
                     % (self._label(slot), refusal,
                        self.box.feed.remedy(slot)))
+        rest = self.box.prints.run_out()
+        if rest is not None and self._rest_of_run_out(action, slot, rest):
+            return
         if action == engine.EJECT and engine.print_state() == "printing":
             engine.fail("%s isn't ejected while a print is printing."
                         % (self._label(slot),), EJECT_PRINTING)
@@ -1192,6 +1195,37 @@ class LoadFlows:
         engine.run(flow_id, slot, unloading_slot=unloading, cold=bool(cold),
                    temperature=temperature, on_complete=self._complete,
                    scope=self._scope, kind=KINDS[action])
+
+    def purge_run_out(self, slot):
+        """Purge the rest of SLOT, which ran out, from the toolhead."""
+        self.engine.run(self.engine.PURGE_FLOW, slot,
+                        temperature=self._top(slot),
+                        on_complete=self._complete, scope=self._scope,
+                        kind="unload")
+
+    def _rest_of_run_out(self, action, slot, rest):
+        """ACTION of SLOT with the rest of REST, a slot that ran out, at the
+        toolhead: a load purges it first, and nothing pulls it back, since
+        it's out of REST's feeder. False for an eject of another slot, which
+        moves only that slot."""
+        engine = self.engine
+        if action == engine.EJECT and slot != rest:
+            return False
+        if action != engine.LOAD:
+            self._refuse(action, slot,
+                         "%s ran out, and the Box can't pull the rest of its "
+                         "filament back. Purge it with VO_BOX_PURGE_REST"
+                         % (self._label(rest),))
+            return True
+        external = slot == engine.EXTERNAL_SLOT
+        if not external and not self._inlet(slot):
+            self._refuse(action, slot, "it has no filament at its inlet")
+            return True
+        engine.run(engine.PURGE_EXTERNAL_FLOW if external
+                   else engine.PURGE_LOAD_FLOW, slot,
+                   temperature=max(self._top(slot), self._top(rest)),
+                   on_complete=self._complete, scope=self._scope, kind="load")
+        return True
 
     def _why_nothing(self, action, slot, unknown):
         engine = self.engine

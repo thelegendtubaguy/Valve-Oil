@@ -36,6 +36,7 @@ const STEPS: Record<string, { action: string, slot: 'active' | 'unloading' | 'ex
   BOX_LOAD: { action: 'load', slot: 'active' },
   BOX_WIPE: { action: 'wipe', slot: null },
   BOX_EJECT: { action: 'eject', slot: 'active' },
+  BOX_PURGE: { action: 'purge_rest', slot: null },
   EXT_HEAT: { action: 'heat', slot: 'external' },
   EXT_CUT: { action: 'cut', slot: null },
   EXT_UNLOAD: { action: 'unload', slot: 'external' },
@@ -133,6 +134,9 @@ export const qidiBoxTaskText = (printer: Status): QidiBoxStepText | null => {
   const label = slot != null ? qidiBoxSlotLabel(slot) : null
   const target = Number(printer.extruder?.target)
   const text = qidiBoxStepText(task.step, label, Number.isFinite(target) && target > 0 ? Math.round(target) : null)
+
+  // Valve Oil's purge of a slot that ran out counts what came out.
+  if (text.key === 'purge_rest') text.params.mm = num(flowTask(printer).purged) ?? 0
 
   // The wipe step purges at the chute before it wipes, and wipe_started says when the first chute wipe starts.
   if (text.key === 'wipe' && !task.paused && flowTask(printer).wipe_started === false) return { key: 'purge', params: {} }

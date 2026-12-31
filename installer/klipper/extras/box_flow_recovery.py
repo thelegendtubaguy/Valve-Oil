@@ -141,7 +141,8 @@ EXTERNAL_SLOT = "slot16"
 HUB_SLOT_VARIABLE = "vo_box_hub_slot"
 # Steps that take filament out of the toolhead; a flow with one drops the bed
 # first between prints.
-UNLOAD_STEPS = ("BOX_CUT", "BOX_UNLOAD", "EXT_CUT", "EXT_UNLOAD")
+UNLOAD_STEPS = ("BOX_CUT", "BOX_UNLOAD", "EXT_CUT", "EXT_UNLOAD",
+                "BOX_PURGE")
 # Before such a flow: the least Z with Z homed, and how far the bed drops with
 # Z not homed, mm; and how fast it moves, mm/s.
 UNLOAD_MIN_Z = 10.

@@ -529,6 +529,39 @@ When another slot loads after the loaded slot ran out, with QIDI's `auto_reload_
 - **WHEN** the operator pulls the rest out of the toolhead after that pause and resumes, with the slot that ran out still empty
 - **THEN** the print's new slot loads without another purge, the empty slot's tools move to its backup slot, and the print resumes
 
+### Requirement: The rest of a slot that ran out is purged between prints
+When the loaded slot's inlet clears with its filament at the toolhead, Valve Oil SHALL remember that the slot ran out until the toolhead sensor clears, across Klipper restarts. Between prints `VO_BOX_PURGE_REST` SHALL purge the rest at the chute as a runout reload does, and Valve Oil UI and the VO screen SHALL offer it on the slot. Nothing SHALL try to pull the rest back.
+
+#### Scenario: A print ends on a slot that ran out
+- **WHEN** a print completes or is cancelled with the rest of a slot that ran out at the toolhead, and no queued print can start
+- **THEN** Valve Oil UI and the VO screen ask whether to purge the rest or leave it, and nothing heats or moves until the operator answers
+- **AND** leaving it on either closes the question on both, and the slot keeps **Purge the rest**
+
+#### Scenario: Purging the rest
+- **WHEN** the operator purges the rest
+- **THEN** the nozzle heats and the rest is purged at the chute until the toolhead sensor clears, with the nozzle wiped and the waste dropped after every 100 mm, both screens show how much came out, and the heater goes off
+- **AND** no slot is recorded as loaded, and new filament waiting in the slot is grabbed
+
+#### Scenario: The purge is stopped
+- **WHEN** the operator stops the purge
+- **THEN** it ends within one 100 mm purge with the heater off, and the slot can still be purged
+
+#### Scenario: Loading with the rest at the toolhead
+- **WHEN** a slot with filament at its inlet, or the external spool, is loaded between prints
+- **THEN** the rest is purged first, and then it loads
+
+#### Scenario: Unloading or ejecting the slot that ran out
+- **WHEN** an unload, or an eject of that slot, is sent
+- **THEN** nothing moves, and the console says to purge the rest
+
+#### Scenario: The rest is past the hub, or the slot has a new spool
+- **WHEN** the hub sensor is clear, or the slot's inlet detects filament again, while the rest is at the toolhead
+- **THEN** it's still offered as that slot's, not as the external spool's or as a loaded slot's
+
+#### Scenario: The rest is taken out by hand
+- **WHEN** the toolhead sensor clears
+- **THEN** the slot is forgotten, and filament fed in afterwards is never purged as its rest
+
 ### Requirement: Manual QIDI Box slot jog
 Valve Oil SHALL provide a console command that moves one Box slot's filament a requested distance toward the toolhead or back toward the spool regardless of the sensors and saved Box state, and SHALL refuse it while a print is printing or a Box flow is moving. It SHALL run while a print is paused and while a flow is paused at a failed step.
 

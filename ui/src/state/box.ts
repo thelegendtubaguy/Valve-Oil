@@ -8,7 +8,7 @@ import { session } from '../lib/page'
 import { ensureFilamentLists, filamentLists } from './filament-library'
 import { QIDI_BOX_EXTERNAL_SLOT, qidiBoxSlotLabel, type QidiBoxSlot } from '../qidi/qidi-box'
 import { qidiBoxSlotMoving, qidiBoxTask } from '../qidi/qidi-box-task'
-import { blankTagQuestion, blankTagQuestions, deriveBox, heatLeft, sentRuns, TAG_FORMAT_KEY, tagFormat, type BlankTagQuestion, type BoxClimate, type BoxSent, type BoxState, type Lists } from './box-model'
+import { blankTagQuestion, blankTagQuestions, deriveBox, heatLeft, runOutRest, sentRuns, TAG_FORMAT_KEY, tagFormat, type BlankTagQuestion, type BoxClimate, type BoxSent, type BoxState, type Lists } from './box-model'
 import { useCheckedItem } from './database'
 import { record, strings } from '../lib/json'
 
@@ -114,6 +114,13 @@ export function blankTagNotNow(key: string) {
     // Private browsing can refuse storage; this page still remembers.
   }
 }
+
+/** The slot that ran out with its rest in the toolhead, while the operator hasn't said what to do with it, or null. */
+export const useRunOutQuestion = (): number | null =>
+  usePrinter((s) => {
+    const rest = s.conn === 'open' && s.klippy === 'ready' ? runOutRest(s.status) : null
+    return rest?.ask ? rest.slot : null
+  })
 
 /** The blank spool tag question to ask now, or null. The Box is derived only while Klipper has a question open. */
 export function useBlankTagQuestion(): BlankTagQuestion | null {

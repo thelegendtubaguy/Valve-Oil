@@ -29,6 +29,7 @@ pub mod printing;
 pub mod probe_notice;
 pub mod qbox;
 pub mod queue;
+pub mod run_out;
 pub mod saver;
 pub(crate) mod scroll;
 pub mod settings;
@@ -179,6 +180,8 @@ pub enum Action {
     ProbeNotice(probe_notice::Act),
     /// On the blank spool tag question, over the content.
     BlankTag(blank_tag::Act),
+    /// On the question about a slot that ran out, over the content.
+    RunOut(run_out::Act),
     /// On Settings → Network → Paired printers, a pairing's question, or the offer to pair.
     Peers(peers::Act),
     /// Home's resume of an interrupted print.
@@ -656,6 +659,9 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
     // Over the content, under a toast, which may say Klipper refused the answer.
     if let Some(question) = blank_tag::shown(s, view) {
         blank_tag::draw(&mut ui, &question);
+    }
+    if let Some(slot) = run_out::shown(s, view) {
+        run_out::draw(&mut ui, slot);
     }
     if let Some(shown) = peers::shown(s, view) {
         peers::draw_over(&mut ui, s, shown);

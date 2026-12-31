@@ -16,6 +16,7 @@
 - A new install no longer stops on a QIDI Box Valve Oil doesn't support yet. It asks whether to install without that Box, which you then can't use until a release supports it. See [Boards Valve Oil doesn't support yet](docs/install.md#boards-valve-oil-doesnt-support-yet).
 - A QIDI Box or mainboard whose bootloader differs from a supported one only in bytes it never uses now gets Valve Oil's firmware. Before, each such difference stopped a new install until a release added it, as in [issue #1047](https://github.com/thelegendtubaguy/valve-oil/issues/1047).
 - Valve Oil UI's sidebar no longer has a link to Fluidd. Fluidd is still installed at `http://<your printer's ip>/fluidd/`, and **Settings → About** still links to it.
+- When a print ends after a QIDI Box slot ran out, with the rest of its filament still in the toolhead, Valve Oil UI and the VO screen now ask whether to purge it at the waste chute or leave it. **Purge the rest** stays on the slot until it's out, and loading another slot purges it first. Before, the slot had no buttons, and loading or unloading tried to pull back filament the Box no longer held. See [A print that ends after a slot ran out](docs/qidi-box.md#a-print-that-ends-after-a-slot-ran-out).
 
 ## 26.12.28.5
 - A print whose file name has a `%` can now be queued, scheduled, and printed again with **Print more**. Adding one to the queue from Valve Oil UI or the VO screen shut Klipper down, and a print that was running failed. A `%` in the name of a saved bed mesh, or of the filament chosen for a blank spool tag, did the same.

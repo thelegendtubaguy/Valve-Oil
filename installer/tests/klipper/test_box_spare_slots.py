@@ -442,6 +442,7 @@ class Printer:
             takeover=Takeover(self.gcode), recorder=mock.Mock(),
             feed=types.SimpleNamespace(usable=lambda slot: True, refusal=lambda slot: None,
                                        armed=("mcu_box1", 0)),
+            prints=mock.Mock(),
             _variables=lambda: self.variables, _save=self.variables.__setitem__,
             values=lambda slot: dict(self.box_motion.DEFAULTS))
         box.engine = self.box_motion.FlowEngine(box)
