@@ -42,7 +42,7 @@ const GAP: u64 = 1 << 20;
 /// This printer's UUID, the group's printers, and what is shared, which vo-peers writes.
 pub const GROUP: &str = "/home/qidi/printer_data/valve_oil/group.json";
 /// Where vo-peers hears of a change made on this printer, to tell the others at once.
-const NEWS: &str = "http://127.0.0.1:7140/share/v1/news";
+const PEERS: &str = "http://127.0.0.1:7140";
 
 /// One item's last change, as printers send it.
 #[derive(Clone, Debug, PartialEq)]
@@ -414,7 +414,8 @@ pub fn news(kind: &str) {
     }
     let body = json!({ "kind": kind });
     let tell = move || {
-        let _ = Client::new(&vo_common::net::local(NEWS)).post_json("", Some(&body), Duration::from_secs(2));
+        let peers = Client::new(&vo_common::net::local(PEERS));
+        let _ = peers.post_json("/share/v1/news", Some(&body), Duration::from_secs(2));
     };
     let _ = std::thread::Builder::new().name("news".into()).spawn(tell);
 }

@@ -325,7 +325,7 @@ impl World {
         self.next_item += 1;
         self.printers[number].owner.add(self.next_item);
         if let Some(service) = &self.printers[number].service {
-            service.changed();
+            service.changed(Kind::Filaments);
         }
         self.next_item
     }
@@ -625,7 +625,18 @@ fn a_printers_requests_dont_grow_with_the_group() {
                     inner.gossip.as_mut().unwrap().publish(Topic::Doing, doing, now);
                 }
             });
-            (idle, printing)
+            // Moonraker charges the spool of each printer that prints once a minute, and the change goes to all.
+            let item = std::cell::Cell::new(1_000_000);
+            let charging = world.requests(10, || {
+                for number in 0..size {
+                    if world.random(2) == 0 {
+                        item.set(item.get() + 1);
+                        world.printers[number].owner.add(item.get());
+                        world.service(number).changed(Kind::Filaments);
+                    }
+                }
+            });
+            (idle, printing, charging)
         };
         let (few, many) = (of(5), of(16));
         assert!(
@@ -634,7 +645,36 @@ fn a_printers_requests_dont_grow_with_the_group() {
         );
         // The pace of the probes and the gossip and one question to each of 3 others, however much there is to tell.
         assert!(few.0 <= 10 && few.1 <= 23 && many.1 <= 23, "{few:?} {many:?} a minute");
+        // Every printer reads each charge and passes it on, so this grows with how many print, though more slowly.
+        assert!(few.2 <= 45 && many.2 <= 80, "{few:?} {many:?} a minute");
     });
+}
+
+#[test]
+fn a_change_asks_about_its_own_kind_alone_and_one_nobody_told_of_is_found_within_the_minute() {
+    let mut world = World::new("kinds", 2, 1);
+    *world.wires.loses.lock().unwrap() = 0;
+    world.all_agree(REACHES);
+    world.pass(120);
+    let looks = |world: &World| {
+        let looks = &world.printers[0].owner.looks;
+        looks.load(std::sync::atomic::Ordering::SeqCst)
+    };
+    let before = looks(&world);
+    world.change(0);
+    world.pass(3);
+    assert!(looks(&world) > before);
+    // The call that told of this one was lost, and another kind changes more often than every minute.
+    world.next_item += 1;
+    let item = world.next_item;
+    world.printers[0].owner.add(item);
+    let before = looks(&world);
+    for _ in 0..13 {
+        world.service(0).changed(Kind::Stats);
+        world.pass(5);
+    }
+    assert!(world.have(item), "{}", world.shown());
+    assert!(looks(&world) - before <= 2);
 }
 
 #[test]

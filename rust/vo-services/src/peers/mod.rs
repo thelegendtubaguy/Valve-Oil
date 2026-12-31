@@ -68,7 +68,7 @@ mod stats;
 mod upkeep;
 mod web;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
@@ -190,6 +190,11 @@ impl Kind {
 
     fn has_switch(self) -> bool {
         !matches!(self, Kind::Slots | Kind::Stats)
+    }
+
+    /// Whether an operator may be asked if two of its items are one.
+    fn has_questions(self) -> bool {
+        !matches!(self, Kind::Spools | Kind::Slots | Kind::Stats)
     }
 
     /// The kind whose switch this one goes by. One without any is always on.
@@ -539,9 +544,9 @@ impl Service {
         self.push();
     }
 
-    /// Ask the owners how many questions they have for the operator.
-    fn ask_questions(&self) {
-        for kind in Kind::CARRIED {
+    /// Ask the owners of these kinds how many questions they have for the operator.
+    fn ask_questions(&self, kinds: &BTreeSet<Kind>) {
+        for kind in kinds.iter().copied().filter(|kind| kind.has_questions()) {
             let answer = match (self.shares(kind), self.carrier.owner(kind)) {
                 (true, Some(owner)) => owner.questions(),
                 _ => Err(Refused::new(409, "")),
@@ -614,19 +619,19 @@ impl Service {
             .ok()
             .and_then(|body| serde_json::from_slice(&body).ok())
             .unwrap_or_default();
-        if body["kind"].as_str().and_then(Kind::from_name).is_none() {
+        let Some(kind) = body["kind"].as_str().and_then(Kind::from_name) else {
             return Refusal::new(400, "Unknown kind.").reply();
-        }
-        self.changed();
+        };
+        self.changed(kind);
         Reply::json(200, &json!({}))
     }
 
-    /// Tell the others of a change to an item, and look at the questions again.
-    fn changed(&self) {
+    /// Tell the others of a change to an item of this kind, and look at its questions again.
+    fn changed(&self, kind: Kind) {
         let now = self.now();
         let mut inner = self.lock();
         if inner.gossip.is_some() {
-            inner.work.look_soon(now);
+            inner.work.look_at(kind, now);
         }
         drop(inner);
         self.wake();
@@ -808,7 +813,7 @@ impl Service {
         let owner = owner.ok_or_else(|| Refusal::new(409, "These aren't shared any more."))?;
         let answer = owner.answer(body);
         // Also when it was refused, as the pages show what the owner has now.
-        self.changed();
+        self.changed(kind);
         Ok(answer?)
     }
 
