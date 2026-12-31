@@ -122,33 +122,21 @@ impl Client {
         body: Option<&Value>,
         timeout: Duration,
     ) -> Result<(u16, Vec<u8>), ureq::Error> {
-        let url = format!("{}{}", self.base, path);
+        let body = match body {
+            Some(body) => ureq::SendBody::from_json(body)?,
+            None => ureq::SendBody::none(),
+        };
         let request = ureq::http::Request::builder()
             .method(method)
-            .uri(url)
-            .header(header, value);
-        let mut response = match body {
-            Some(body) => {
-                let request = request
-                    .header("Content-Type", "application/json")
-                    .body(body.to_string())?;
-                self.agent.run(
-                    self.agent
-                        .configure_request(request)
-                        .timeout_global(Some(timeout))
-                        .build(),
-                )?
-            }
-            None => {
-                let request = request.body(())?;
-                self.agent.run(
-                    self.agent
-                        .configure_request(request)
-                        .timeout_global(Some(timeout))
-                        .build(),
-                )?
-            }
-        };
+            .uri(format!("{}{}", self.base, path))
+            .header(header, value)
+            .body(body)?;
+        let request = self
+            .agent
+            .configure_request(request)
+            .timeout_global(Some(timeout))
+            .build();
+        let mut response = self.agent.run(request)?;
         Ok((response.status().as_u16(), response.body_mut().read_to_vec()?))
     }
 }
