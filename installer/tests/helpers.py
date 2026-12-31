@@ -20,6 +20,8 @@ FIXTURES_ROOT = Path(__file__).resolve().parent / "fixtures"
 BASE_RUNTIME_FIXTURE = FIXTURES_ROOT / "runtime" / "base"
 from installer.runtime import box_config, klipper_chelper, touchscreen_files
 from installer.runtime.manifest import load_manifest
+from installer.runtime.models import SourcePatchState
+from installer.runtime.state_file import load_installed_state, write_installed_state
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MOONRAKER_QUERY_URL = "http://moonraker.invalid/printer/objects/query?print_stats"
@@ -48,47 +50,46 @@ EARLIER_AUTO_UPDATE_UNITS = {
 
 
 def homing_fixture_bytes(firmware: str) -> bytes:
-    if firmware not in {"01.01.06.03", "01.01.06.04", "01.01.06.05", "01.01.07.01", "01.01.07.02"}:
-        raise ValueError(f"Unsupported homing fixture firmware: {firmware}")
-    if firmware in {"01.01.06.05", "01.01.07.01", "01.01.07.02"}:
-        return homing_sync_reset_fixture_bytes()
-    value = (FIXTURES_ROOT / "source-patches/01.01.06.04/homing.py").read_bytes()
-    if firmware == "01.01.06.03":
-        value = value.replace(
-            b"G4 P200\\nSET_HOMING_MODE STEPPER=y VALUE=2",
-            b"G4 P200SET_HOMING_MODE STEPPER=y VALUE=2",
-        )
-    return value
+    """QIDI's homing.py on `firmware`. The Max 4's 01.01.06.04 shipped two. This is the first, which the Q2 and Q2C
+    ship too. The second is the later firmwares'."""
+    start = ("9c2d0a47" if firmware.startswith("smart5-") else "89428b46" if firmware == "01.01.06.03"
+             else "ff0439f8" if firmware == "01.01.06.04" or firmware.startswith(("q2-", "q2c-")) else "0310d9ed")
+    (path,) = (REPO_ROOT / "installer/klipper/qidi/stock").glob(f"homing-{start}*.py")
+    return path.read_bytes()
 
 
-def homing_smart5_fixture_bytes() -> bytes:
-    """QIDI's Smart 5 homing.py."""
-    return (
-        REPO_ROOT / "installer/klipper/qidi/stock/"
-        "homing-9c2d0a479f0fc43e1ec2234e1357e6a19b9d9dadff7fcbd3f85a0d2bf3f9b00f.py"
-    ).read_bytes()
-
-
-def homing_sync_reset_fixture_bytes() -> bytes:
-    return (
-        FIXTURES_ROOT
-        / "source-patches/01.01.06.04/homing-sync-reset.py"
-    ).read_bytes()
-
-
-def homing_sync_reset_26_11_18_1_bytes() -> bytes:
-    """homing.py as Valve Oil 26.11.18.1 patched QIDI's sync-reset file, rebuilt from QIDI's copy."""
-    value = homing_sync_reset_fixture_bytes()
+def earlier_homing_bytes(firmware: str) -> bytes:
+    """homing.py as Valve Oil 26.11.18.1 patched it on `firmware`, rebuilt from QIDI's. Its 01.01.06.03 and 01.01.06.04
+    printers got the same file. (The Smart 5's first is 26.11.18.2's.)"""
+    value = homing_fixture_bytes("01.01.06.04" if firmware == "01.01.06.03" else firmware)
     for script, dwell in ((b'x_script = "', b"P100"), (b'y_script = "', b"P100"),
                           (b'x_recover_script = "', b"P50"), (b'y_recover_script = "', b"P50")):
-        start = value.index(script)
-        end = value.index(b"\n", start)
-        value = value[:start] + value[start:end].replace(b"P200", dwell) + value[end:]
+        if script in value:
+            start = value.index(script)
+            end = value.index(b"\n", start)
+            value = value[:start] + value[start:end].replace(b"P200", dwell) + value[end:]
     first_home = b"rail.get_endstops()]\r\n        self.toolhead.dwell(1)"
+    if first_home not in value:
+        first_home = first_home.replace(b"\r\n", b"\n")
     assert value.count(first_home) == 1
-    return value.replace(first_home, (
-        b'rail.get_endstops()]\r\n        self.toolhead.dwell(\r\n            .25 if rails[0].get_name() in '
-        b'("stepper_x", "stepper_y")\r\n            else 1)'))
+    patched = (b'rail.get_endstops()]\n        self.toolhead.dwell(\n            .25 if rails[0].get_name() in '
+               b'("stepper_x", "stepper_y")\n            else 1)')
+    return value.replace(first_home, patched.replace(b"\n", b"\r\n") if b"\r\n" in first_home else patched)
+
+
+def patch_homing_as_earlier_releases(paths, *, recorded: bool = True) -> None:
+    """Give an installed printer the homing.py releases up to 26.12.28.5 put over QIDI's, recorded in its state, or not,
+    as after a power cut stopped the install that patched it."""
+    homing = paths.managed_klipper_root / "klippy/extras/homing.py"
+    stock = homing.read_bytes()
+    state_file = paths.config_root / "vo_state.yaml"
+    state = load_installed_state(state_file)
+    patched = earlier_homing_bytes(state.runtime_firmware)
+    homing.write_bytes(patched)
+    if recorded:
+        write_installed_state(state_file, dataclasses.replace(state, source_patches=(SourcePatchState(
+            "qidi_homing", "klippy/extras/homing.py", state.runtime_firmware, hashlib.sha256(stock).hexdigest(),
+            hashlib.sha256(patched).hexdigest(), 0o644, stock, "applied"),)))
 
 
 def load_source(module_name: str, path: Path, *, stand_ins: dict | None = None):
@@ -135,21 +136,14 @@ atexit.register(_cleanup_temp_roots)
 
 
 
-def copy_base_runtime(*, homing_patched: bool = False) -> Path:
-    """A Max 4 01.01.06.03 printer_data, in a home of its own where the installer keeps its caches beside it.
-
-    homing_patched: Klipper's homing.py already carries Valve Oil's patch, so an install has no source patch to apply
-    or restore. For tests about other parts of an install: with QIDI's homing.py every state write carries its
-    40 KB original, which makes up most of an install's time here. test_source_patch_lifecycle_matrix covers the patch.
-    """
+def copy_base_runtime() -> Path:
+    """A Max 4 01.01.06.03 printer_data, in a home of its own where the installer keeps its caches beside it."""
     temp_root = temp_path("installer-runtime-") / "printer_data"
     shutil.copytree(BASE_RUNTIME_FIXTURE / "config", temp_root / "config")
     shutil.copy2(BASE_RUNTIME_FIXTURE / "firmware_manifest.json", temp_root / "firmware_manifest.json")
     target = temp_root / "klipper/klippy/extras"
     target.mkdir(parents=True, exist_ok=True)
-    homing = (REPO_ROOT / "installer/klipper/qidi/homing.py").read_bytes() if homing_patched else (
-        homing_fixture_bytes("01.01.06.03"))
-    (target / "homing.py").write_bytes(homing)
+    (target / "homing.py").write_bytes(homing_fixture_bytes("01.01.06.03"))
     return temp_root
 
 
@@ -175,10 +169,7 @@ def stock_printer_data(manifest, firmware: str, *, homing: bytes | None = None) 
                             "version": printer.soc_version(firmware)}}),
         encoding="utf-8",
     )
-    if homing is not None:
-        (printer_root / "klipper/klippy/extras/homing.py").write_bytes(homing)
-    elif firmware != "01.01.06.03":
-        (printer_root / "klipper/klippy/extras/homing.py").write_bytes(homing_fixture_bytes(firmware))
+    (printer_root / "klipper/klippy/extras/homing.py").write_bytes(homing or homing_fixture_bytes(firmware))
     return printer_root
 
 

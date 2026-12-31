@@ -28,13 +28,14 @@ from .backup import (
 )
 from .board_firmware import existing_installation
 from .board_guard import critical_window, detached
+from .compatibility import load_supported_upgrade_sources
 from .firmware import detect_firmware, firmware_key, supported_printer
-from .manifest import source_patch_variants_for_firmware
-from .models import InstalledState, Manifest, RuntimePaths
+from .models import InstalledState, Manifest, RuntimePaths, UpgradeSources
 from .path_safety import ensure_external_path_has_no_symlink_components
 from .process_restart import read_printer_info, write_restart_marker
 from .interaction import maybe_restart_pending_service
 from .rollback import RollbackJournal
+from .source_patches import known_destinations
 from .state_file import (
     StateValidationError,
     load_installed_state,
@@ -128,7 +129,8 @@ def run_restore_helper(
         package_version=parsed.package_version if parsed is not None else None,
         state_declares_source_patches=state_declares_sources,
     )
-    allowed = {patch.id: patch.destination for patch in manifest.install.source_patches}
+    upgrade_sources = load_supported_upgrade_sources(paths.installer_root / "supported_upgrade_sources.yaml")
+    allowed = known_destinations(upgrade_sources)
     external_firmware, external = load_external_backup_entries(
         backup_zip_path=selection.path,
         allowed_entries=allowed,
@@ -149,7 +151,7 @@ def run_restore_helper(
     )
     _validate_external_restore_targets(
         paths=paths,
-        manifest=manifest,
+        upgrade_sources=upgrade_sources,
         external=external,
         firmware=restore_firmware,
     )
@@ -465,14 +467,13 @@ def _validate_external_restore_firmware(
 def _validate_external_restore_targets(
     *,
     paths: RuntimePaths,
-    manifest: Manifest,
+    upgrade_sources: UpgradeSources,
     external: tuple[tuple[str, str, bytes, int], ...],
     firmware: str | None,
 ) -> None:
     if not external:
         return
     assert firmware is not None
-    patches = {patch.id: patch for patch in manifest.install.source_patches}
     for patch_id, destination, archived_bytes, _ in external:
         target = paths.managed_klipper_root / destination
         ensure_external_path_has_no_symlink_components(
@@ -482,14 +483,12 @@ def _validate_external_restore_targets(
             raise RestoreHelperError(
                 f"External restore target is not a regular file: {destination}"
             )
-        variants = source_patch_variants_for_firmware(
-            patches[patch_id], firmware
-        )
         archived_hash = hashlib.sha256(archived_bytes).hexdigest()
         accepted_hashes = {
             value
-            for variant in variants
-            for value in (variant.expected_sha256, variant.desired_sha256)
+            for known in upgrade_sources.source_patches
+            if (known.id, known.firmware) == (patch_id, firmware)
+            for value in (known.original_sha256, known.desired_sha256)
         }
         if archived_hash not in accepted_hashes:
             raise RestoreHelperError(

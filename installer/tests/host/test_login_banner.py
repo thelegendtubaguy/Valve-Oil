@@ -74,7 +74,7 @@ class LoginHeaderTests(unittest.TestCase):
 @without_klipper_tree_refusal
 class LoginHeaderInstallTests(unittest.TestCase):
     def _host_context(self):
-        printer_root = copy_base_runtime(homing_patched=True)
+        printer_root = copy_base_runtime()
         root = fake_system_root()
         env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
         env[SYSTEM_ROOT_ENV] = str(root)

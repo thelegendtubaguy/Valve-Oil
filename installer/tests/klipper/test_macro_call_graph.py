@@ -12,7 +12,6 @@ from installer.runtime.klipper_cfg import set_option_value
 from installer.runtime.manifest import (
     patch_applies_to_firmware,
     select_patch_variant,
-    source_patch_variants_for_firmware,
 )
 from installer.tests.helpers import REPO_ROOT
 from scripts.check_slicer_macros import iter_commands as iter_slicer_commands
@@ -185,7 +184,7 @@ class MacroCallGraphTests(unittest.TestCase):
                 calls = [
                     call
                     for firmware in printer.firmware
-                    for call in unresolved_module_calls(installed_tree(printer.id, firmware), firmware, known)
+                    for call in unresolved_module_calls(installed_tree(printer.id, firmware), known)
                     if call.name not in exceptions
                 ]
                 self.assertEqual(sorted({f"{relative(c.path)}:{c.line_number}: {c.name}" for c in calls}), [])
@@ -197,7 +196,7 @@ class MacroCallGraphTests(unittest.TestCase):
         files, deleted, texts = stock_and_installed_files("q2", firmware)
         motion = (REPO_ROOT / "installer/klipper/macros/cold_cut.cfg").resolve()
         tree = build_macro_tree(files, deleted | {(motion, "gcode_macro _vo_cutter_strike_motion")}, texts)
-        calls = unresolved_module_calls(tree, firmware, known_names())
+        calls = unresolved_module_calls(tree, known_names())
         self.assertEqual({call.name for call in calls} - set(BUILT_IN_COMMANDS["q2"]), {"_VO_CUTTER_STRIKE_MOTION"})
 
     def test_q2_motors_off_is_valve_oils_alone(self):
@@ -632,18 +631,12 @@ def module_script_calls(module: Path) -> tuple[tuple[int, str], ...]:
     }))
 
 
-def unresolved_module_calls(tree: MacroTree, firmware: str, judged) -> list[UnresolvedName]:
-    """Judged names that the tree's modules, and the source patches installed on the firmware, send but the tree
-    does not define."""
-    patches = {
-        REPO_ROOT / "installer" / variant.source
-        for patch in load_package_manifest().install.source_patches
-        for variant in source_patch_variants_for_firmware(patch, firmware)
-    }
+def unresolved_module_calls(tree: MacroTree, judged) -> list[UnresolvedName]:
+    """Judged names that the tree's modules and Klipper's homing.py send but the tree does not define."""
     judged = JudgedNames(name.upper() for name in judged)
     return [
         UnresolvedName(name, module, line_number)
-        for module in sorted(tree.modules | patches)
+        for module in sorted(tree.modules | {REPO_ROOT / "klipper/klippy/extras/homing.py"})
         for line_number, name in module_script_calls(module)
         if name in judged and name not in tree.defined
     ]

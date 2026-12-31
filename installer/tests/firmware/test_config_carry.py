@@ -22,7 +22,7 @@ from installer.runtime.klipper_cfg import AUTOSAVE_HEADER, option_value
 from installer.runtime.manifest import load_manifest
 from installer.runtime.reporter import PlainReporter
 from installer.runtime.runner import run_install
-from installer.tests.helpers import (REPO_ROOT, build_env, homing_sync_reset_fixture_bytes, moonraker_urlopen,
+from installer.tests.helpers import (REPO_ROOT, build_env, moonraker_urlopen,
                                      stock_printer_data)
 
 MANIFEST = load_manifest(REPO_ROOT / "installer/package.yaml")
@@ -263,7 +263,7 @@ class AnotherPrintersValuesTests(unittest.TestCase):
     def update(self, printer_id, old, new, max_velocity):
         printer = MANIFEST.printer_for_firmware(old)
         self.assertEqual(printer.id, printer_id)
-        root = stock_printer_data(MANIFEST, old, homing=homing_sync_reset_fixture_bytes())
+        root = stock_printer_data(MANIFEST, old)
         paths = resolve_runtime_paths(bundle_root=REPO_ROOT, environ=build_env(
             root, moonraker_url="http://moonraker.invalid/printer/objects/query?print_stats"))
         config = paths.config_root
@@ -304,7 +304,7 @@ class BedMeshSettingsTests(unittest.TestCase):
 
     def test_they_survive_a_qidi_update_and_valve_oils_install_after_it(self):
         printer = MANIFEST.printer_for_firmware("01.01.02.01")
-        root = stock_printer_data(MANIFEST, "01.01.02.01", homing=homing_sync_reset_fixture_bytes())
+        root = stock_printer_data(MANIFEST, "01.01.02.01")
         paths = resolve_runtime_paths(bundle_root=REPO_ROOT, environ=build_env(
             root, moonraker_url="http://moonraker.invalid/printer/objects/query?print_stats"))
         config = paths.config_root

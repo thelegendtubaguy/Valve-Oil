@@ -13,11 +13,7 @@ from installer.tests.klipper_fakes import NEVER, CommandError, Reactor, load_ext
 
 
 homing_guard = load_extra("homing_guard", "vo_homing_guard")
-# Both Max 4 variants of Valve Oil's QIDI homing.py carry the same touch loop.
-# Valve Oil's Klipper (v0.14) carries the same loop in its own homing.py.
-HOMING_SOURCES = ("installer/klipper/qidi/homing.py",
-                  "installer/klipper/qidi/homing-sync-reset.py",
-                  "klipper/klippy/extras/homing.py")
+HOMING = "klipper/klippy/extras/homing.py"
 
 ADDRS = {"x": 1, "y": 3}
 CYCLE = 1024
@@ -718,10 +714,10 @@ AXES = {
 }
 
 
-def home(source, outcomes, axis="x", guard=True, fail_recover=False,
+def home(outcomes, axis="x", guard=True, fail_recover=False,
          setup=None):
     a = AXES[axis]
-    module = load_source("qidi_homing", REPO_ROOT / source)
+    module = load_source("vo_test_homing", REPO_ROOT / HOMING)
     module.HomingMove = HomingMove
     HomingMove.outcomes = list(outcomes)
     HomingMove.touches = []
@@ -756,77 +752,64 @@ def home(source, outcomes, axis="x", guard=True, fail_recover=False,
 
 class GuardedHomingTest(unittest.TestCase):
     def test_touches_drive_no_further_than_the_axis(self) -> None:
-        for source in HOMING_SOURCES:
-            with self.subTest(source=source):
-                printer = home(source, [150, 20])
-                lengths = [end - start for start, end in printer.touches]
-                self.assertEqual(lengths, [400., 400.])
+        printer = home([150, 20])
+        lengths = [end - start for start, end in printer.touches]
+        self.assertEqual(lengths, [400., 400.])
 
     def test_touch_ended_early_by_the_driver_is_homed_again(self) -> None:
         # Seen on a Max 4 with QIDI's homing: the driver ends the first touch
         # in the middle of the bed, and the next touch has to reach the frame
         # for the check to send it round again.
-        for source in HOMING_SOURCES:
-            with self.subTest(source=source):
-                printer = home(source, [25, 369, 20, 20])
-                self.assertEqual(len(printer.touches), 4)
+        printer = home([25, 369, 20, 20])
+        self.assertEqual(len(printer.touches), 4)
 
     def test_stopped_touch_backs_off_and_homes_again(self) -> None:
-        for source in HOMING_SOURCES:
-            with self.subTest(source=source):
-                printer = home(source, ["guard", 20, 20])
-                self.assertEqual(len(printer.touches), 3)
-                # Backed off 20 mm from the end of the axis, then touched again.
-                self.assertEqual(printer.toolhead.moves[0], (392., 372.))
-                self.assertEqual(
-                    sum("SET_HOMING_MODE STEPPER=x VALUE=1" in script
-                        for script in printer.gcode.scripts), 3)
-                self.assertTrue(any("Backing off and homing X again" in line
-                                    for line in printer.gcode.console))
+        printer = home(["guard", 20, 20])
+        self.assertEqual(len(printer.touches), 3)
+        # Backed off 20 mm from the end of the axis, then touched again.
+        self.assertEqual(printer.toolhead.moves[0], (392., 372.))
+        self.assertEqual(
+            sum("SET_HOMING_MODE STEPPER=x VALUE=1" in script
+                for script in printer.gcode.scripts), 3)
+        self.assertTrue(any("Backing off and homing X again" in line
+                            for line in printer.gcode.console))
 
     def test_silent_drivers_fail_homing_without_another_touch(self) -> None:
-        for source in HOMING_SOURCES:
-            with self.subTest(source=source):
-                with self.assertRaisesRegex(CommandError, "because silent"):
-                    home(source, [150, "silent"])
-                self.assertEqual(len(HomingMove.touches), 2)
+        with self.assertRaisesRegex(CommandError, "because silent"):
+            home([150, "silent"])
+        self.assertEqual(len(HomingMove.touches), 2)
 
     def test_second_stop_fails_homing(self) -> None:
-        for source in HOMING_SOURCES:
-            with self.subTest(source=source):
-                with self.assertRaisesRegex(CommandError, "happened twice"):
-                    home(source, [150, "guard", "guard"])
+        with self.assertRaisesRegex(CommandError, "happened twice"):
+            home([150, "guard", "guard"])
 
     def test_y_stopped_twice_homes_x_then_y_again(self) -> None:
         # Seen on a Max 4: Y homing from the front left runs into the
         # filament cutter, and moving the toolhead to the right clears it.
-        for source in HOMING_SOURCES:
-            with self.subTest(source=source):
-                printer = home(source, ["guard", "guard", 20, 20], axis="y")
-                self.assertEqual(len(printer.touches), 4)
-                # X homed once, after Y backed off from what stopped it.
-                [(axes, at)] = printer.toolhead.x_homes
-                self.assertEqual(axes, [0])
-                self.assertEqual(at[1], 19.)
-                # Y touched from the full axis length again, and X kept the
-                # position homing X gave it.
-                start, end = printer.touches[2]
-                self.assertEqual(start - end, 421.)
-                self.assertEqual(printer.toolhead.position[:2], [392., -1.])
-                self.assertTrue(any("homing X" in line
-                                    for line in printer.gcode.console))
+        printer = home(["guard", "guard", 20, 20], axis="y")
+        self.assertEqual(len(printer.touches), 4)
+        # X homed once, after Y backed off from what stopped it.
+        [(axes, at)] = printer.toolhead.x_homes
+        self.assertEqual(axes, [0])
+        self.assertEqual(at[1], 19.)
+        # Y touched from the full axis length again, and X kept the
+        # position homing X gave it.
+        start, end = printer.touches[2]
+        self.assertEqual(start - end, 421.)
+        self.assertEqual(printer.toolhead.position[:2], [392., -1.])
+        self.assertTrue(any("homing X" in line
+                            for line in printer.gcode.console))
 
     def test_homing_x_clears_y_only_once(self) -> None:
         cases = (
             (["guard", "guard", "guard"], "again after homing X"),
             (["guard", "guard", 20, "guard", "guard"], "happened twice"),
         )
-        for source in HOMING_SOURCES:
-            for outcomes, error in cases:
-                with self.subTest(source=source, outcomes=outcomes):
-                    with self.assertRaisesRegex(CommandError, error):
-                        home(source, outcomes, axis="y")
-                    self.assertEqual(len(HomingMove.touches), len(outcomes))
+        for outcomes, error in cases:
+            with self.subTest(outcomes=outcomes):
+                with self.assertRaisesRegex(CommandError, error):
+                    home(outcomes, axis="y")
+                self.assertEqual(len(HomingMove.touches), len(outcomes))
 
     def test_every_touch_leaves_the_drivers_in_working_mode(self) -> None:
         # QIDI's homing arms the drivers before each touch and sets them back
@@ -841,60 +824,54 @@ class GuardedHomingTest(unittest.TestCase):
             ("x", [150, "guard", "guard"]),
             ("y", ["guard", "guard", "guard"]),
         )
-        for source in HOMING_SOURCES:
-            for axis, outcomes in cases:
-                with self.subTest(source=source, axis=axis, outcomes=outcomes):
-                    try:
-                        home(source, outcomes, axis=axis)
-                    except CommandError:
-                        pass
-                    self.assertEqual(len(HomingMove.touches), len(outcomes))
-                    # Each arm is followed by exactly one recover, whether the
-                    # touch succeeded or raised.
-                    scripts = HomingMove.printer.gcode.homing_scripts()
-                    self.assertEqual(scripts,
-                                     ["arm", "recover"] * len(outcomes))
+        for axis, outcomes in cases:
+            with self.subTest(axis=axis, outcomes=outcomes):
+                try:
+                    home(outcomes, axis=axis)
+                except CommandError:
+                    pass
+                self.assertEqual(len(HomingMove.touches), len(outcomes))
+                # Each arm is followed by exactly one recover, whether the
+                # touch succeeded or raised.
+                scripts = HomingMove.printer.gcode.homing_scripts()
+                self.assertEqual(scripts,
+                                 ["arm", "recover"] * len(outcomes))
 
     def test_every_arm_goes_through_the_guard(self) -> None:
         cases = (("x", [150, 20]), ("x", ["guard", 20, 20]),
                  ("y", ["guard", "guard", 20, 20]))
-        for source in HOMING_SOURCES:
-            for axis, outcomes in cases:
-                with self.subTest(source=source, axis=axis, outcomes=outcomes):
-                    printer = home(source, outcomes, axis=axis)
-                    self.assertEqual(printer.guard.arms,
-                                     [axis] * len(outcomes))
+        for axis, outcomes in cases:
+            with self.subTest(axis=axis, outcomes=outcomes):
+                printer = home(outcomes, axis=axis)
+                self.assertEqual(printer.guard.arms,
+                                 [axis] * len(outcomes))
 
     def test_unconfirmed_arm_stops_homing_before_the_touch(self) -> None:
-        for source in HOMING_SOURCES:
-            for fail_arm in (1, 2, 3):
-                with self.subTest(source=source, fail_arm=fail_arm):
-                    def setup(printer, fail_arm=fail_arm):
-                        printer.guard.fail_arm = fail_arm
-                    with self.assertRaisesRegex(CommandError,
-                                                "didn't confirm homing mode"):
-                        home(source, ["guard", 20, 20], setup=setup)
-                    # The touch after the failed arm never started, and the
-                    # drivers went back to working mode.
-                    self.assertEqual(len(HomingMove.touches), fail_arm - 1)
-                    scripts = HomingMove.printer.gcode.homing_scripts()
-                    self.assertEqual(scripts[-1], "recover")
+        for fail_arm in (1, 2, 3):
+            with self.subTest(fail_arm=fail_arm):
+                def setup(printer, fail_arm=fail_arm):
+                    printer.guard.fail_arm = fail_arm
+                with self.assertRaisesRegex(CommandError,
+                                            "didn't confirm homing mode"):
+                    home(["guard", 20, 20], setup=setup)
+                # The touch after the failed arm never started, and the
+                # drivers went back to working mode.
+                self.assertEqual(len(HomingMove.touches), fail_arm - 1)
+                scripts = HomingMove.printer.gcode.homing_scripts()
+                self.assertEqual(scripts[-1], "recover")
 
     def test_recover_failure_keeps_the_touch_error(self) -> None:
-        for source in HOMING_SOURCES:
-            with self.subTest(source=source):
-                with self.assertRaisesRegex(CommandError,
-                                            "Communication timeout"), \
-                        self.assertLogs(level="ERROR"):
-                    home(source, ["error"], fail_recover=True)
+        with self.assertRaisesRegex(CommandError,
+                                    "Communication timeout"), \
+                self.assertLogs(level="ERROR"):
+            home(["error"], fail_recover=True)
 
     def test_other_homing_errors_are_unchanged(self) -> None:
-        for source in HOMING_SOURCES:
-            for guard in (True, False):
-                with self.subTest(source=source, guard=guard):
-                    with self.assertRaisesRegex(CommandError,
-                                                "Communication timeout"):
-                        home(source, ["error"], guard=guard)
+        for guard in (True, False):
+            with self.subTest(guard=guard):
+                with self.assertRaisesRegex(CommandError,
+                                            "Communication timeout"):
+                    home(["error"], guard=guard)
 
 
 if __name__ == "__main__":
@@ -1485,11 +1462,10 @@ class UnhomeTest(unittest.TestCase):
 
 
 # ------------------------------------------------------- Z second home
-# QIDI's Z homing touches the bed twice and compares the touches. Every copy of
-# that loop, both QIDI Klipper variants and the Smart 5's, and Valve Oil's
-# Klipper and its Smart 5 tree, stops after VO_Z_CHECKS pairs that disagree.
-Z_SOURCES = HOMING_SOURCES + ("installer/klipper/qidi/homing-smart5.py",
-                              "klipper/printers/smart5/klippy/extras/homing.py")
+# QIDI's Z homing touches the bed twice and compares the touches. That loop, in
+# Valve Oil's Klipper and in its Smart 5 tree, stops after VO_Z_CHECKS pairs
+# that disagree.
+Z_SOURCES = (HOMING, "klipper/printers/smart5/klippy/extras/homing.py")
 
 
 class ZToolhead:
@@ -1538,7 +1514,7 @@ class ZEndstop:
 
 
 def home_z(source, touches):
-    module = load_source("qidi_homing_z", REPO_ROOT / source)
+    module = load_source("vo_test_homing_z", REPO_ROOT / source)
     module.HomingMove = ZProbe
     toolhead = ZToolhead()
     printer = types.SimpleNamespace(

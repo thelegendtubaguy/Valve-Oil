@@ -68,7 +68,9 @@ from installer.tests.helpers import (
     fake_host_run,
     fake_klipper_tree,
     fake_system_root,
+    homing_fixture_bytes,
     moonraker_urlopen,
+    patch_homing_as_earlier_releases,
     snapshot_tree,
     temp_path,
 )
@@ -198,7 +200,7 @@ class FailedRunOneReleaseTests(unittest.TestCase):
     def _printer(self, *, earlier_module: bool = False):
         """earlier_module: the earlier release also has a Klipper module the later one dropped, and a section in its
         macros that loads it."""
-        printer_root = copy_base_runtime(homing_patched=True)
+        printer_root = copy_base_runtime()
         root = fake_system_root(include_moonraker_cache=True, include_fluidd_bundle=True, include_filament_config=True,
                                 include_klipper_box_config=True, include_klipper_print_stats_manager=True,
                                 include_klipper_chelper=True, include_nginx_site=True, include_moonraker_asvc=True,
@@ -347,6 +349,7 @@ class FailedRunOneReleaseTests(unittest.TestCase):
         earlier_launcher = klipper_tree.launcher_source() + "# the earlier release's launcher\n"
         with mock.patch.object(klipper_tree, "launcher_source", return_value=earlier_launcher):
             self._install(paths, env, root, earlier, klipper)
+        patch_homing_as_earlier_releases(paths)
         as_earlier_releases_wrote_state(paths.printer_data_root / MANIFEST.state_file)
         operator_file.write_text("earlier\n", encoding="utf-8")
         klipper.start()
@@ -391,6 +394,8 @@ class FailedRunOneReleaseTests(unittest.TestCase):
         self.assertTrue(klipper.starts())
         self.assertNotIn(EARLIER_SECTION, klipper.sections())
         self.assertEqual((paths.config_root / "operator.cfg").read_text(encoding="utf-8"), "earlier\n")
+        self.assertEqual((paths.managed_klipper_root / "klippy/extras/homing.py").read_bytes(),
+                         homing_fixture_bytes("01.01.06.03"))
         self.assertEqual(load_installed_state(paths.printer_data_root / MANIFEST.state_file).package_version, LATER)
 
     def test_a_restore_across_an_update_records_the_host_files_that_are_there(self):
@@ -435,7 +440,10 @@ class FailedRunOneReleaseTests(unittest.TestCase):
                 mock.patch("installer.runtime.restore_helper.maybe_restart_pending_service", return_value=False):
             self.assertEqual(self._restore(paths, env, root, later, klipper, backup), 0)
         install.assert_not_called()
-        self.assertTrue(clear_recovery_sentinel(paths.recovery_sentinel_path, printer_data_root=paths.printer_data_root))
+        self.assertTrue(clear_recovery_sentinel(
+            paths.recovery_sentinel_path, printer_data_root=paths.printer_data_root,
+            external_root=paths.managed_klipper_root,
+            allowed_external_entries={"qidi_homing": "klippy/extras/homing.py"}))
 
     def _stale(self, *, middle: str | None = None):
         """What a restore by a release before 26.12.06.1 left on the Smart 5: the earlier release installed, with its

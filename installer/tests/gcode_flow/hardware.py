@@ -1338,7 +1338,7 @@ class Homing:
 
     @property
     def module(self):
-        """The homing.py the printer's Klipper runs: the one Valve Oil installs over QIDI's, or Klipper's own."""
+        """The homing.py the printer's Klipper runs."""
         return homing_module(self.printer)
 
     def manual_home(self, toolhead, endstops, pos, speed, *args, **kwargs):
@@ -1398,20 +1398,21 @@ _HOMING_MODULES: dict = {}
 
 
 def homing_module(printer):
-    """The printer's homing.py, as its Klipper imports it: the copy Valve Oil installed into its Klipper's extras, or
-    Klipper's own (klipper/klippy/extras/homing.py) where it installs none. Each file is loaded once."""
+    """The homing.py the printer's Klipper runs, from klipper/printers/<printer>/ where the printer has its own. Each
+    file is loaded once."""
     import importlib.util
     from pathlib import Path
 
-    installed = Path(printer.extras) / "homing.py"
-    path = installed if installed.exists() else Path(__file__).resolve().parents[3] / "klipper/klippy/extras/homing.py"
-    text = path.read_bytes()
-    if text not in _HOMING_MODULES:
+    klipper = Path(__file__).resolve().parents[3] / "klipper"
+    path = klipper / "printers" / printer.printer_id / "klippy/extras/homing.py"
+    if not path.exists():
+        path = klipper / "klippy/extras/homing.py"
+    if path not in _HOMING_MODULES:
         spec = importlib.util.spec_from_file_location("vo_harness_homing_%d" % (len(_HOMING_MODULES),), path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        _HOMING_MODULES[text] = module
-    return _HOMING_MODULES[text]
+        _HOMING_MODULES[path] = module
+    return _HOMING_MODULES[path]
 
 
 class StepperEnable:

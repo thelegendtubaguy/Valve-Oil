@@ -112,25 +112,6 @@ def check_bundle(archive_path: Path, workspace: Path) -> None:
     if "T_MANAGER T=15" not in firmware_0701_filament:
         raise SystemExit("bundle 07.01 stock filament.cfg is missing T_MANAGER tool macros")
     package_manifest = load_manifest(bundle_root / "installer/package.yaml")
-    for patch in package_manifest.install.source_patches:
-        for variant in patch.variants:
-            payload = bundle_root / "installer" / variant.source
-            if not payload.is_file() or payload.is_symlink():
-                raise SystemExit(
-                    f"bundle smoke test is missing source payload: {variant.source}"
-                )
-            payload_bytes = payload.read_bytes()
-            try:
-                compile(payload_bytes, str(payload), "exec")
-            except SyntaxError as exc:
-                raise SystemExit(
-                    f"bundle source payload does not compile: {variant.source}: {exc}"
-                ) from exc
-            if hashlib.sha256(payload_bytes).hexdigest() != variant.desired_sha256:
-                raise SystemExit(
-                    "bundle source payload hash does not match package manifest: "
-                    f"{variant.source}"
-                )
     ui = package_manifest.system_optimizations.valve_oil_ui
     if ui.sha256 is None:
         raise SystemExit("bundled package.yaml does not pin the Valve Oil UI archive")

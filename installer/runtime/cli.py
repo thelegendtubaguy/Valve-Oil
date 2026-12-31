@@ -63,6 +63,7 @@ from .rollback import clear_recovery_sentinel
 from .runner import ensure_klipper_ready_for_new_install, run_install
 from .safety import ensure_no_recovery_sentinel
 from .state_file import StateValidationError
+from .source_patches import known_destinations
 from .system_optimizations import (
     TREE_REFUSAL_FIRMWARE,
     klipper_tree_refusal,
@@ -570,10 +571,8 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
                     paths.recovery_sentinel_path,
                     printer_data_root=paths.printer_data_root,
                     external_root=paths.managed_klipper_root,
-                    allowed_external_entries={
-                        patch.id: patch.destination
-                        for patch in manifest.install.source_patches
-                    },
+                    allowed_external_entries=known_destinations(
+                        load_supported_upgrade_sources(paths.installer_root / "supported_upgrade_sources.yaml")),
                     install_label_prefix=manifest.backup.label_prefix,
                 )
                 reporter.emit_clear_recovery_sentinel(removed)

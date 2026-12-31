@@ -8,27 +8,23 @@ time.
 ## Requirements
 
 ### Requirement: Managed Klipper source activation
-The installer SHALL deploy firmware-scoped Klipper source only from validated provenance and consider a source change active only after a replacement Klipper process is verified ready.
+Normal install and update SHALL leave QIDI's own files in `~/klipper/klippy/extras` as QIDI ships them, since QIDI's Klipper runs only after an uninstall, and SHALL put back QIDI's `homing.py` where an earlier release replaced it. The installer SHALL consider a change to its modules there active only after a replacement Klipper process is verified ready.
 
-#### Scenario: Managed source deployment is provenance-bound
-- **WHEN** a managed source target matches selected stock content or valid prior-managed state
-- **THEN** its original bytes and metadata are retained before atomic deployment
-- **AND** the payload is verified against the selected release before installed state commits
-- **AND** unknown, escaped, symlinked, tampered, or cross-firmware provenance fails before mutation
+#### Scenario: A printer an earlier release patched
+- **WHEN** install, update, or uninstall finds an earlier release's `homing.py`, recorded in installed state or not, as after a power cut stopped the install that wrote it
+- **THEN** it puts back QIDI's file for that firmware, from installed state or from the release's hash-checked copy, before installed state commits without a record of it
+- **AND** an install that fails puts the earlier release's file back with its configuration and its state
 
-#### Scenario: Unrecorded managed source is taken over
-- **WHEN** a managed source target holds this release's payload or an earlier release's recorded payload for the detected firmware, and installed state has no entry for it, as after a power cut stopped the install that wrote it
-- **THEN** the install proceeds as over recorded prior-managed source, retaining as its original QIDI's file for that firmware from the release's hash-checked copy
-- **AND** uninstall restores that original
+#### Scenario: A file that is neither QIDI's nor an earlier release's
+- **WHEN** install, update, or uninstall finds any other `homing.py`
+- **THEN** it leaves the file alone and goes on
 
-#### Scenario: Source restoration preserves drift
-- **WHEN** rollback, restore, or uninstall processes managed source
-- **THEN** unchanged installer-owned content may return to its retained preimage
-- **AND** content already at the preimage is unchanged
-- **AND** any other live content is preserved and reported as drift
+#### Scenario: An earlier release's restore reads a newer backup
+- **WHEN** an update fails and the operator runs the `restore.sh` of the release still installed on the backup the update made
+- **THEN** the backup holds `homing.py` as that release needs it to
 
 #### Scenario: Activation requires a replacement process
-- **WHEN** managed source changes or pending source activation exists
+- **WHEN** Valve Oil's modules in QIDI's Klipper change or pending source activation exists
 - **THEN** activation remains pending until Klipper becomes ready under a different valid process identity
 - **AND** source-changing install and uninstall operations automatically restart Klipper after a fresh idle-state check without requesting separate confirmation
 - **AND** restart verification allows at least 60 seconds for Klipper to become ready under the replacement process identity
@@ -86,7 +82,7 @@ Install and update SHALL place each bundled package-owned Klipper extra module, 
 
 #### Scenario: Changed module code needs a replacement process
 - **WHEN** install or update, including a `--yes` install and an automatic update, adds an extra module or changes an installed module's code
-- **THEN** the change is a managed source change under Managed Klipper source activation, because Klipper keeps an imported module until its process ends
+- **THEN** the change is a source change under Managed Klipper source activation, because Klipper keeps an imported module until its process ends
 - **AND** the install restarts the Klipper service after a fresh idle-state check without asking, and the change is active once Klipper is ready under a different process
 
 #### Scenario: Earlier host ownership of the probe helper is retired

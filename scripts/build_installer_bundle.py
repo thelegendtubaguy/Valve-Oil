@@ -74,6 +74,7 @@ ALLOWED_DIRECTORIES = [
     "installer/runtime",
     "installer/klipper/macros",
     "installer/klipper/printers",
+    # QIDI's own homing.py for each firmware, for a printer an earlier release patched.
     "installer/klipper/qidi",
     "installer/klipper/extras",
     "installer/stock",
@@ -117,7 +118,6 @@ def main(argv: list[str] | None = None) -> int:
         REPO_ROOT / "installer/supported_upgrade_sources.yaml"
     )
     validate_manifest_compatibility(manifest, compatibility)
-    validate_source_payloads(manifest)
     validate_printer_macro_trees(manifest)
     programs = build_vo_services.builds()
     fluidd_archive = fetch_fluidd_build(manifest)
@@ -252,25 +252,6 @@ def compile_runtime(bundle_root: Path, python: str | None) -> None:
                     *(str(bundle_root / directory) for directory in COMPILED_DIRECTORIES)], check=True)
     if not any((bundle_root / COMPILED_DIRECTORIES[0]).rglob("*.cpython-39.pyc")):
         raise SystemExit(f"{interpreter} compiled nothing in the bundle.")
-
-
-def validate_source_payloads(manifest) -> None:
-    for patch in manifest.install.source_patches:
-        for variant in patch.variants:
-            payload = REPO_ROOT / "installer" / variant.source
-            if payload.is_symlink() or not payload.is_file():
-                raise ValueError(
-                    f"Source patch payload is not a regular file: {payload}"
-                )
-            value = payload.read_bytes()
-            compile(value, str(payload), "exec")
-            digest = hashlib.sha256(value).hexdigest()
-            if digest != variant.desired_sha256:
-                raise ValueError(
-                    "Source patch payload hash does not match "
-                    f"{patch.id} for {variant.firmware} stock "
-                    f"{variant.expected_sha256}"
-                )
 
 
 # A printer's compatibility file supplies stock macros its own firmware lacks, so its sections are that printer's only.

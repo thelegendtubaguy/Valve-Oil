@@ -261,8 +261,8 @@ def create_config_backup(
                     archive.write(item, name)
                 else:
                     archive.writestr(_link_member(name), os.fsencode(link.target))
-            if external_files:
-                if not isinstance(external_firmware, str) or not external_firmware:
+            if external_firmware is not None:
+                if not external_firmware:
                     raise BackupArchiveError(
                         "External source backups require detected firmware provenance."
                     )
@@ -372,8 +372,6 @@ def load_external_backup_entries(
                 entries.append((patch_id, destination, value, mode))
             if {name for name in names if name.startswith("external/")} != members:
                 raise BackupArchiveError("External backup members do not match metadata.")
-            if require_manifest and (ids != set(allowed_entries) or destinations != set(allowed_entries.values())):
-                raise BackupArchiveError("External source metadata is incomplete.")
             return firmware, tuple(entries)
     except (OSError, zipfile.BadZipFile, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise BackupArchiveError("Could not validate external backup metadata.") from exc
