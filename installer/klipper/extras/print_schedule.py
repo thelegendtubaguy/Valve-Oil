@@ -78,6 +78,7 @@ def _load(name):
 
 
 _starter = _load("print_starter")
+_saves = _load("save_variables_fast")
 
 
 def _file(name):
@@ -151,8 +152,9 @@ class PrintSchedule:
 
     def _ready(self):
         variables = self._variables()
-        self.notice = variables.get(NOTICE_VARIABLE) or None
-        saved = variables.get(VARIABLE)
+        self.notice = _saves.with_percent(
+            variables.get(NOTICE_VARIABLE)) or None
+        saved = _saves.with_percent(variables.get(VARIABLE))
         self.schedule = _schedule(saved)
         if saved and self.schedule is None:
             logging.info("vo_print_schedule: dropped unreadable %r", saved)
@@ -172,6 +174,7 @@ class PrintSchedule:
 
     def _save(self, name, value):
         save_vars = self.printer.lookup_object("save_variables", None)
+        value = _saves.without_percent(value)
         if save_vars is None or self._variables().get(name) == value:
             return
         save_vars.cmd_SAVE_VARIABLE(self.gcode.create_gcode_command(

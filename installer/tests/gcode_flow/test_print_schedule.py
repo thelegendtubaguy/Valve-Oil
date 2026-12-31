@@ -56,7 +56,8 @@ class ScheduledPrintTests(checks.FlowTestCase):
     def test_an_uploaded_file_starts_at_its_time(self):
         """Issue #977: the file had been uploaded and never started, so .cache held only the last print's."""
         for printer_id in PRINTERS:
-            for name in ("parts/cube.gcode", "cube.gcode.3mf"):
+            # Klipper's saved variables can't hold a "%", and scheduling a file with one shut Klipper down.
+            for name in ("parts/cube.gcode", "cube.gcode.3mf", "cube 15%.gcode"):
                 with self.subTest(printer=printer_id, file=name):
                     printer = self.printer(printer_id)
                     (self.cache / "last print.gcode").write_text("M118 printed the last one\n")

@@ -15,7 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 from installer.tests.helpers import load_source
-from installer.tests.klipper_fakes import CommandError, Reactor, load_extra
+from installer.tests.klipper_fakes import KLIPPY, CommandError, Reactor, load_extra
 
 
 save_variables_fast = load_extra("save_variables_fast")
@@ -220,6 +220,49 @@ class SaveVariableCommandTest(unittest.TestCase):
             fast.cmd_SAVE_VARIABLE(Command({"VARIABLE": name, "VALUE": value}))
             BoxExtras(qidi_vars).save_variable(name, ast.literal_eval(value))
             self.assertEqual(state(save_vars), state(qidi_vars))
+
+
+class FailedSaveTest(unittest.TestCase):
+    """Klipper shuts down on any error that isn't a command error. A save that fails is one, and leaves a file that
+    Klipper can still start with."""
+
+    REFUSED = ("'50%'", "'%(size)s'", "{'file': 'Benchy 15% infill.gcode'}", "two words", "1e999")
+
+    def setUp(self):
+        self.path = Path(tempfile.mkdtemp()) / "saved_variables.cfg"
+        self.addCleanup(lambda: [self.path.unlink(), self.path.parent.rmdir()])
+        self.path.write_text(INITIAL, encoding="utf-8")
+        self.module = load_source("vo_test_save_variables", KLIPPY / "extras/save_variables.py")
+
+    def start(self):
+        printer = types.SimpleNamespace(command_error=CommandError, lookup_object=lambda name: types.SimpleNamespace(
+            register_command=lambda *args, **kwargs: None))
+        return self.module.load_config(types.SimpleNamespace(
+            get_printer=lambda: printer, get=lambda name: str(self.path), error=Exception))
+
+    def test_a_failed_save_is_a_command_error_and_changes_nothing(self) -> None:
+        save_vars = self.start()
+        fast = object.__new__(save_variables_fast.SaveVariablesFast)
+        fast.save_vars, fast.original = save_vars, save_vars.cmd_SAVE_VARIABLE
+        before = dict(save_vars.allVariables)
+        for save in (save_vars.cmd_SAVE_VARIABLE, fast.cmd_SAVE_VARIABLE):
+            for value in self.REFUSED:
+                with self.subTest(value=value, save=save.__self__.__class__.__name__):
+                    params = {"VARIABLE": "odd", "VALUE": value}
+                    with self.assertRaises(CommandError):
+                        save(types.SimpleNamespace(get=params.get, error=CommandError))
+                    self.assertEqual(self.path.read_text(encoding="utf-8"), INITIAL)
+                    self.assertEqual((save_vars.allVariables, self.start().allVariables), (before, before))
+
+    def test_text_with_a_percent_sign_is_saved_and_reads_back(self) -> None:
+        save_vars = self.start()
+        value = {"file": "%(size)s 100%% 5\u2030.gcode", "tools": {0: {"filament": ("PLA", "15% CF")}}, "at": [1.5, None]}
+        params = {"VARIABLE": "vo_test", "VALUE": repr(save_variables_fast.without_percent(value))}
+        save_vars.cmd_SAVE_VARIABLE(types.SimpleNamespace(get=params.get, error=CommandError))
+        self.assertNotIn("%", self.path.read_text(encoding="utf-8"))
+        self.assertEqual(save_variables_fast.with_percent(self.start().allVariables["vo_test"]), value)
+        # Saved by a release that had no placeholder.
+        self.assertEqual(save_variables_fast.with_percent({"file": "5\u2030.gcode"}), {"file": "5\u2030.gcode"})
 
 
 QIDI_SAVE_VARIABLES = os.environ.get("VO_QIDI_SAVE_VARIABLES", "")

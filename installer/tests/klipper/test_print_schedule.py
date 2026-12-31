@@ -58,6 +58,8 @@ class _SaveVariables:
         self.allVariables = dict(variables or {})
 
     def cmd_SAVE_VARIABLE(self, gcmd):
+        if "%" in gcmd.params["VALUE"]:
+            raise CommandError("Unable to save variable")
         self.allVariables[gcmd.params["VARIABLE"]] = ast.literal_eval(gcmd.params["VALUE"])
 
 
@@ -250,6 +252,24 @@ class PrintScheduleTest(unittest.TestCase):
                 entry = self.printer.objects["vo_print_queue"].entries[0]
                 self.assertEqual(entry["tools"][0]["slot"], None if saved_before_the_queue else 3)
                 self.assertEqual(self.printer.scripts, [])
+
+    def test_a_name_with_a_percent_sign_is_kept_through_a_restart(self) -> None:
+        name = "Benchy 15% infill.gcode"
+        with open(os.path.join(self.gcodes, name), "w"):
+            pass
+        self.schedule(FILE=name, AT=self.clock + 3600)
+        self.boot(self.saved())
+        self.assertEqual(self.status()["file"], name)
+        self.printer.refusal = "Unable to open file"
+        self.advance(3600 + print_schedule.GRACE + print_schedule.RETRY)
+        self.boot(self.saved())
+        self.assertEqual((self.status()["file"], self.status()["notice"]["file"]), ("", name))
+
+        self.schedule(FILE=name, AT=self.clock + 3600)
+        self.printer.set_state("printing")
+        self.boot(self.saved())
+        self.advance(3601)
+        self.assertEqual(self.queued(), [name])
 
     def test_a_queue_that_cannot_be_saved_is_tried_again(self) -> None:
         self.schedule(FILE="cube.gcode", AT=self.clock + 60)

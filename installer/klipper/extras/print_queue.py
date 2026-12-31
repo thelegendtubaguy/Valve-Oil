@@ -161,6 +161,7 @@ def _load(name):
 
 
 _starter = _load("print_starter")
+_saves = _load("save_variables_fast")
 
 
 def _is_int(value, low, high):
@@ -278,8 +279,8 @@ class PrintQueue:
             "vo_box_runout_continue:start_slot", self._start_slot)
 
     def _ready(self):
-        self.last = _saved_entry(self._variables().get(LAST_VARIABLE))
-        saved = self._variables().get(VARIABLE)
+        self.last = _saved_entry(self._saved(LAST_VARIABLE))
+        saved = self._saved(VARIABLE)
         saved = saved if isinstance(saved, list) else []
         # One that is set aside and can't be read doesn't become a queued one,
         # since another printer may print it.
@@ -300,12 +301,16 @@ class PrintQueue:
         return getattr(self.printer.lookup_object("save_variables", None),
                        "allVariables", None) or {}
 
+    def _saved(self, name):
+        return _saves.with_percent(self._variables().get(name))
+
     def _save(self, name, value):
         save_vars = self.printer.lookup_object("save_variables", None)
         if save_vars is not None:
             save_vars.cmd_SAVE_VARIABLE(self.gcode.create_gcode_command(
                 "SAVE_VARIABLE", "SAVE_VARIABLE",
-                {"VARIABLE": name, "VALUE": repr(value)}))
+                {"VARIABLE": name,
+                 "VALUE": repr(_saves.without_percent(value))}))
 
     def _replace(self, entries, away=None):
         """Save the queue as `entries`, which it then is, and what is set aside
@@ -941,7 +946,7 @@ class PrintQueue:
             waits = False
         if waits or self.taking == take:
             state = "starting"
-        elif self._variables().get(TAKE_VARIABLE) == take:
+        elif self._saved(TAKE_VARIABLE) == take:
             state = "started"
         else:
             state = "none"
@@ -1013,7 +1018,7 @@ class PrintQueue:
         take = self._take_id(web_request)
         if self.taking is not None:
             raise web_request.error("Another print is starting.")
-        if take in self.ended or self._variables().get(TAKE_VARIABLE) == take:
+        if take in self.ended or self._saved(TAKE_VARIABLE) == take:
             raise web_request.error("This print was already given back.")
         # Said from here on, as the start may wait for the G-code lock.
         self.taking = take
