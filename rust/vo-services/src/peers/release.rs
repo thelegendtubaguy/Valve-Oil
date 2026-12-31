@@ -122,34 +122,38 @@ impl Drop for Sending {
     }
 }
 
-/// An archive as it goes to another printer: the answer's random bytes, the sealed [`Has`], and the sealed pieces.
-struct Sealing {
-    file: File,
+/// A file read in pieces, each of which `next` puts in the buffer it is given: its length in the file, and whether it is
+/// the last.
+struct InPieces<F> {
     left: u64,
-    pieces: Pieces,
     ready: Vec<u8>,
     at: usize,
-    looked: Instant,
-    sending: Sending,
+    next: F,
 }
 
-impl Read for Sealing {
+/// Read what `start` holds, then the pieces of a file of `size` bytes.
+pub fn in_pieces(
+    start: Vec<u8>,
+    size: u64,
+    next: impl FnMut(&mut Vec<u8>, usize, bool) -> io::Result<()> + Send,
+) -> impl Read + Send {
+    InPieces {
+        left: size,
+        ready: start,
+        at: 0,
+        next,
+    }
+}
+
+impl<F: FnMut(&mut Vec<u8>, usize, bool) -> io::Result<()>> Read for InPieces<F> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         if self.at == self.ready.len() {
             if self.left == 0 {
                 return Ok(0);
             }
-            if self.looked.elapsed() >= clock::seconds(LOOK) {
-                if !self.sending.0.own.idle() {
-                    return Err(io::Error::other("a print started"));
-                }
-                self.looked = Instant::now();
-            }
             let length = self.left.min(PIECE as u64);
             self.left -= length;
-            self.ready.resize(length as usize, 0);
-            self.file.read_exact(&mut self.ready)?;
-            self.pieces.seal(&mut self.ready, self.left == 0);
+            (self.next)(&mut self.ready, length as usize, self.left == 0)?;
             self.at = 0;
         }
         let count = buffer.len().min(self.ready.len() - self.at);
@@ -164,47 +168,15 @@ pub fn sealed_length(size: u64) -> u64 {
     size + size.div_ceil(PIECE as u64) * TAG as u64
 }
 
-/// An archive or a file as it comes from another printer.
-pub struct Opening {
-    body: Body,
-    left: u64,
-    pieces: Pieces,
-    ready: Vec<u8>,
-    at: usize,
-}
-
-impl Opening {
-    pub fn new(body: Body, size: u64, pieces: Pieces) -> Opening {
-        Opening {
-            body,
-            left: size,
-            pieces,
-            ready: Vec::new(),
-            at: 0,
-        }
-    }
-}
-
-impl Read for Opening {
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        if self.at == self.ready.len() {
-            if self.left == 0 {
-                return Ok(0);
-            }
-            let length = self.left.min(PIECE as u64);
-            self.left -= length;
-            self.ready.resize(length as usize + TAG, 0);
-            self.body.read_exact(&mut self.ready)?;
-            self.pieces
-                .open(&mut self.ready, self.left == 0)
-                .ok_or_else(|| io::Error::other("a piece wasn't the printer's"))?;
-            self.at = 0;
-        }
-        let count = buffer.len().min(self.ready.len() - self.at);
-        buffer[..count].copy_from_slice(&self.ready[self.at..self.at + count]);
-        self.at += count;
-        Ok(count)
-    }
+/// An archive or a file of `size` bytes as it comes from another printer.
+pub fn opening(mut body: Body, size: u64, mut pieces: Pieces) -> impl Read + Send {
+    in_pieces(Vec::new(), size, move |ready, length, last| {
+        ready.resize(length + TAG, 0);
+        body.read_exact(ready)?;
+        pieces
+            .open(ready, last)
+            .ok_or_else(|| io::Error::other("a piece wasn't the printer's"))
+    })
 }
 
 /// The start of an answer: the random bytes, the length of the sealed [`Has`], and that.
@@ -242,21 +214,25 @@ impl Service {
         let checksum = ask["checksum"].as_str().filter(|text| is_checksum(text)).unwrap_or("");
         let (has, file) = self.has_release(head.from, checksum);
         let last = matches!(has, Has::None | Has::Soon);
-        let (start, pieces) = answer_head(secret, Use::Release, head, &has.json(), last);
+        let (start, mut pieces) = answer_head(secret, Use::Release, head, &has.json(), last);
         let kind = "application/octet-stream";
         match (has, file) {
-            (Has::Here(size), Some((file, sending))) => {
+            (Has::Here(size), Some((mut file, sending))) => {
                 log(&format!("Sending a release to {}", head.from));
                 let length = start.len() as u64 + sealed_length(size);
-                let body = Sealing {
-                    file,
-                    left: size,
-                    pieces,
-                    ready: start,
-                    at: 0,
-                    looked: Instant::now(),
-                    sending,
-                };
+                let mut looked = Instant::now();
+                let body = in_pieces(start, size, move |ready, length, last| {
+                    if looked.elapsed() >= clock::seconds(LOOK) {
+                        if !sending.0.own.idle() {
+                            return Err(io::Error::other("a print started"));
+                        }
+                        looked = Instant::now();
+                    }
+                    ready.resize(length, 0);
+                    file.read_exact(ready)?;
+                    pieces.seal(ready, last);
+                    Ok(())
+                });
                 Reply::stream(200, kind, Box::new(body), length as usize)
             }
             _ => Reply::bytes(200, kind, start),
@@ -295,13 +271,13 @@ impl Service {
     }
 
     /// Ask a printer for an archive.
-    fn ask_release(&self, id: Id, checksum: &str) -> Option<(Has, Option<Opening>)> {
+    fn ask_release(&self, id: Id, checksum: &str) -> Option<(Has, Option<impl Read + Send + use<>>)> {
         let ask = json!({"checksum": checksum});
         let mut answer = self.request_stream(id, Use::Release, "release", &ask, PRINTER_WAIT)?;
         let (said, pieces) = read_head(&mut answer, Use::Release)?;
         let has = Has::parse(&said)?;
         match (has, pieces) {
-            (Has::Here(size), Some(pieces)) => Some((has, Some(Opening::new(answer.body, size, pieces)))),
+            (Has::Here(size), Some(pieces)) => Some((has, Some(opening(answer.body, size, pieces)))),
             (Has::Here(_), None) => None,
             _ => Some((has, None)),
         }

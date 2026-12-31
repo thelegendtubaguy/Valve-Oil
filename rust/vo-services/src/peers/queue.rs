@@ -37,8 +37,8 @@ use vo_http::Reply;
 use crate::status::live::quote;
 
 use super::link::{WAIT, WAIT_SHORT};
-use super::release::{answer_head, read_head, sealed_length, Opening, PIECE};
-use super::seal::{Head, Id, Pieces, Secret, Use};
+use super::release::{answer_head, in_pieces, opening, read_head, sealed_length, PIECE};
+use super::seal::{Head, Id, Secret, Use};
 use super::upkeep::Job;
 use super::web::{Error, Web};
 use super::{group, log, Kind, Refusal, Service};
@@ -445,50 +445,6 @@ impl Pace {
     }
 }
 
-/// A queued print's file as it goes to the printer that takes it.
-struct Giving {
-    service: std::sync::Arc<Service>,
-    file: File,
-    sent: u64,
-    size: u64,
-    pieces: Pieces,
-    ready: Vec<u8>,
-    at: usize,
-    looked: Option<Instant>,
-    idle: bool,
-}
-
-impl Read for Giving {
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        if self.at == self.ready.len() {
-            if self.sent == self.size {
-                return Ok(0);
-            }
-            if self
-                .looked
-                .is_none_or(|looked| looked.elapsed() >= clock::seconds(LOOK))
-            {
-                self.idle = self.service.desk.idle();
-                self.looked = Some(Instant::now());
-            }
-            let length = (self.size - self.sent).min(PIECE as u64);
-            if !self.idle {
-                self.service.pace.wait(length as usize);
-            }
-            self.ready.resize(length as usize, 0);
-            self.file.read_exact(&mut self.ready)?;
-            forget(&self.file, self.sent, length);
-            self.sent += length;
-            self.pieces.seal(&mut self.ready, self.sent == self.size);
-            self.at = 0;
-        }
-        let count = buffer.len().min(self.ready.len() - self.at);
-        buffer[..count].copy_from_slice(&self.ready[self.at..self.at + count]);
-        self.at += count;
-        Ok(count)
-    }
-}
-
 impl Service {
     // ---- The printer whose queue it is ----
 
@@ -608,20 +564,26 @@ impl Service {
             Ok((_, size)) => json!({"size": size}),
             Err(reason) => json!({"reason": reason}),
         };
-        let (start, pieces) = answer_head(secret, Use::File, head, &said, found.is_err());
-        let body = found.ok().map(|(file, size)| {
+        let (start, mut pieces) = answer_head(secret, Use::File, head, &said, found.is_err());
+        let body = found.ok().map(|(mut file, size)| {
             log(&format!("Sending a queued print to {}", head.from));
-            let giving = Giving {
-                service: self.handle(),
-                file,
-                sent: 0,
-                size,
-                pieces,
-                ready: Vec::new(),
-                at: 0,
-                looked: None,
-                idle: false,
-            };
+            let service = self.handle();
+            let (mut sent, mut looked, mut idle) = (0, None::<Instant>, false);
+            let giving = in_pieces(Vec::new(), size, move |ready, length, last| {
+                if looked.is_none_or(|looked| looked.elapsed() >= clock::seconds(LOOK)) {
+                    idle = service.desk.idle();
+                    looked = Some(Instant::now());
+                }
+                if !idle {
+                    service.pace.wait(length);
+                }
+                ready.resize(length, 0);
+                file.read_exact(ready)?;
+                forget(&file, sent, length as u64);
+                sent += length as u64;
+                pieces.seal(ready, last);
+                Ok(())
+            });
             (giving, sealed_length(size))
         });
         (start, body)
@@ -877,7 +839,7 @@ impl Service {
         {
             return Err(Failed::new("full"));
         }
-        let mut body = Opening::new(answer.body, size, pieces);
+        let mut body = opening(answer.body, size, pieces);
         let mut to = File::create(part).map_err(not_saved)?;
         let (mut buffer, mut done) = (vec![0u8; PIECE], 0);
         let mut looked = Instant::now();
