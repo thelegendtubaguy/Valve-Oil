@@ -50,6 +50,7 @@ import time
 
 from . import vo_print_starter as print_starter
 from . import vo_save_variables_fast as saves
+from .vo_printer_state import print_state, saved_variables, save_variable
 
 # How far ahead a print may be scheduled, seconds.
 MAX_AHEAD = 7 * 24 * 3600.
@@ -114,7 +115,6 @@ class PrintSchedule:
         self.printer = config.get_printer()
         self.reactor = self.printer.get_reactor()
         self.gcode = self.printer.lookup_object("gcode")
-        self.print_stats = None
         self.schedule = None
         self.notice = None
         # While the schedule's own start runs.
@@ -125,7 +125,6 @@ class PrintSchedule:
         # or extracting since any print start sends the schedule to the queue;
         # starts the print through vo_print_guard as the print dialog does.
         self.timer = self.reactor.register_timer(self._check)
-        self.printer.register_event_handler("klippy:connect", self._connect)
         self.printer.register_event_handler("klippy:ready", self._ready)
         self.printer.register_event_handler(
             "print_stats:printer_stats_changed", self._print_state)
@@ -133,11 +132,8 @@ class PrintSchedule:
             "VO_PRINT_SCHEDULE", self.cmd_VO_PRINT_SCHEDULE,
             desc="Schedule a print to start at a set time")
 
-    def _connect(self):
-        self.print_stats = self.printer.lookup_object("print_stats", None)
-
     def _ready(self):
-        variables = self._variables()
+        variables = saved_variables(self.printer)
         self.notice = saves.with_percent(
             variables.get(NOTICE_VARIABLE)) or None
         saved = saves.with_percent(variables.get(VARIABLE))
@@ -154,24 +150,8 @@ class PrintSchedule:
         self.reactor.update_timer(self.timer, self.reactor.NOW)
 
     # ------------------------------------------------------------- state
-    def _variables(self):
-        return getattr(self.printer.lookup_object("save_variables", None),
-                       "allVariables", None) or {}
-
     def _save(self, name, value):
-        save_vars = self.printer.lookup_object("save_variables", None)
-        value = saves.without_percent(value)
-        if save_vars is None or self._variables().get(name) == value:
-            return
-        save_vars.cmd_SAVE_VARIABLE(self.gcode.create_gcode_command(
-            "SAVE_VARIABLE", "SAVE_VARIABLE",
-            {"VARIABLE": name, "VALUE": repr(value)}))
-
-    def _state(self):
-        if self.print_stats is None:
-            return None
-        return self.print_stats.get_status(
-            self.reactor.monotonic()).get("state")
+        save_variable(self.printer, name, saves.without_percent(value))
 
     def _set_notice(self, notice):
         self.notice = notice
@@ -223,7 +203,8 @@ class PrintSchedule:
         while its file is copied, since the G-code lock is held. False when
         the schedule or the printer changed while this waited for the lock."""
         with self.gcode.get_mutex():
-            if self.schedule is not schedule or self._state() in RUNNING:
+            if self.schedule is not schedule \
+                    or print_state(self.printer) in RUNNING:
                 return False
             self.starting = True
             try:
@@ -262,7 +243,7 @@ class PrintSchedule:
             else:
                 self._drop("missed")
             return self.reactor.NEVER
-        if self.printer.is_shutdown() or self._state() in RUNNING:
+        if self.printer.is_shutdown() or print_state(self.printer) in RUNNING:
             return eventtime + RETRY
         logging.info("vo_print_schedule: starting %s", schedule["file"])
         try:
@@ -274,7 +255,7 @@ class PrintSchedule:
             error = ""
         # A 3MF reads as extracting before it's opened, so only a print that
         # still runs counts as started.
-        if not error or self._state() in RUNNING:
+        if not error or print_state(self.printer) in RUNNING:
             if self.notice is not None:
                 self._set_notice(None)
             self._clear()
@@ -310,7 +291,7 @@ class PrintSchedule:
             raise gcmd.error("That time has passed. Choose a later one.")
         if at > now + MAX_AHEAD:
             raise gcmd.error("A print can be scheduled up to 7 days ahead.")
-        if self._state() in RUNNING:
+        if print_state(self.printer) in RUNNING:
             raise gcmd.error("A print is running. Schedule the next one "
                              "when it has ended.")
         sdcard = self.printer.lookup_object("virtual_sdcard", None)

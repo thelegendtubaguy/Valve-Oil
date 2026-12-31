@@ -16,39 +16,15 @@
 
 import logging
 
+from .vo_printer_state import saved_variables, save_variable, slot_label
+
 HUB_SLOT_VARIABLE = "vo_box_hub_slot"
-
-
-def _slot_number(slot):
-    if isinstance(slot, str) and slot.startswith("slot") \
-            and slot[4:].isdigit():
-        return int(slot[4:])
-    return None
-
-
-def slot_label(slot):
-    """Name a slot the way the QIDI Box card does: slot5 is 2B."""
-    number = _slot_number(slot)
-    if number is None:
-        return str(slot)
-    return "%d%s" % (number // 4 + 1, "ABCD"[number % 4])
 
 
 class BoxLoadedSlot:
     def __init__(self, config):
         self.printer = config.get_printer()
         self.gcode = self.printer.lookup_object("gcode")
-
-    def variables(self):
-        save_vars = self.printer.lookup_object("save_variables", None)
-        return getattr(save_vars, "allVariables", None) or {}
-
-    def save(self, name, value):
-        save_vars = self.printer.lookup_object("save_variables")
-        gcmd = self.gcode.create_gcode_command(
-            "SAVE_VARIABLE", "SAVE_VARIABLE",
-            {"VARIABLE": name, "VALUE": repr(value)})
-        save_vars.cmd_SAVE_VARIABLE(gcmd)
 
     def hub_occupied(self):
         # QIDI's Box adapter reads the hub filament sensor from box_extras;
@@ -72,9 +48,9 @@ class BoxLoadedSlot:
             value = ""
         else:
             return
-        if self.variables().get(HUB_SLOT_VARIABLE, "") == value:
+        if saved_variables(self.printer).get(HUB_SLOT_VARIABLE, "") == value:
             return
-        self.save(HUB_SLOT_VARIABLE, value)
+        save_variable(self.printer, HUB_SLOT_VARIABLE, value)
         if value:
             logging.info("vo_box_loaded_slot: %s (%s) fed filament to the "
                          "Box hub", slot, slot_label(slot))

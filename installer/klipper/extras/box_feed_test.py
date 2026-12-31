@@ -50,6 +50,7 @@ import time
 
 import chelper
 from . import force_move
+from .vo_printer_state import status_of, print_state
 
 CSV_NAME = "vo_box_feed_test.csv"
 SENSOR_NAME = "filament_switch_sensor filament_switch_sensor"
@@ -144,27 +145,13 @@ class BoxFeedTest:
     def _filament_at_toolhead(self):
         return bool(self._sensor().filament_present)
 
-    def _status(self, name):
-        obj = self.printer.lookup_object(name, None)
-        if obj is None or not hasattr(obj, "get_status"):
-            return {}
-        try:
-            status = obj.get_status(self.reactor.monotonic())
-        except Exception:
-            logging.exception("vo_box_feed_test: %s get_status failed", name)
-            return {}
-        return status if hasattr(status, "get") else {}
-
     def _hub(self):
         return getattr(self.printer.lookup_object("box_extras", None),
                        "b_endstop_state", None)
 
     def _flow_id(self):
-        task = self._status("vo_box_motion").get("task") or {}
+        task = status_of(self.printer, "vo_box_motion").get("task") or {}
         return task.get("flow_id")
-
-    def _print_state(self):
-        return self._status("print_stats").get("state")
 
     def _mcu_drift(self, stepper):
         # Raw MCU step count minus the host's commanded count. Constant unless
@@ -211,7 +198,7 @@ class BoxFeedTest:
     # Preconditions
     def _blockers(self, slot, obj, stepper):
         blockers = []
-        state = self._print_state()
+        state = print_state(self.printer)
         if state in ("printing", "paused"):
             blockers.append("print_stats state is %s" % state)
         if self.session is not None and self.session.get("slot") != slot:
@@ -228,7 +215,8 @@ class BoxFeedTest:
         flow = self._flow_id()
         if flow is not None:
             blockers.append("Box flow %s is active" % flow)
-        runout = self._status("box_stepper slot%d" % slot).get("runout_button")
+        runout = status_of(self.printer, "box_stepper slot%d" % slot).get(
+            "runout_button")
         if runout != 0:
             blockers.append("slot%d runout_button=%s (0 means filament "
                             "present)" % (slot, runout))
@@ -332,7 +320,7 @@ class BoxFeedTest:
         flow = self._flow_id()
         if flow is not None:
             raise Interference("Box flow %s started" % flow)
-        state = self._print_state()
+        state = print_state(self.printer)
         if state in ("printing", "paused"):
             raise Interference("print_stats state became %s" % state)
 
@@ -546,9 +534,10 @@ class BoxFeedTest:
                else "disabled"),
             "runout_button=%s toolhead_filament=%s hub(b_endstop_state)=%s "
             "flow_id=%s print=%s mcu_drift=%d"
-            % (self._status("box_stepper slot%d" % slot).get("runout_button"),
+            % (status_of(self.printer, "box_stepper slot%d" % slot).get(
+                "runout_button"),
                self._filament_at_toolhead(), self._hub(), self._flow_id(),
-               self._print_state(), self._mcu_drift(stepper)),
+               print_state(self.printer), self._mcu_drift(stepper)),
         ]
         trip = self.trips.get(slot)
         lines.append("known trip: %s" % ("none" if trip is None

@@ -5,7 +5,7 @@ import types
 import unittest
 
 from installer.tests.klipper.test_box_motion import load_module
-from installer.tests.klipper_fakes import CommandError, load_extra
+from installer.tests.klipper_fakes import CommandError, PrintStats, load_extra
 
 cold_cut = load_extra("cold_cut")
 box_flow_recovery = load_extra("box_flow_recovery")
@@ -85,7 +85,7 @@ class Printer:
         )
         statuses = {
             "toolhead": toolhead,
-            "print_stats": types.SimpleNamespace(get_status=lambda e: {"state": print_state}),
+            "print_stats": PrintStats(print_state),
             "vo_box_motion": types.SimpleNamespace(
                 get_status=lambda e: {"task": task or {"flow_id": None, "current_queue": [],
                                                        "current_step": None, "is_paused": False}}),

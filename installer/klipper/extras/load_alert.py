@@ -47,6 +47,8 @@
 import logging
 import time
 
+from .vo_printer_state import status_of, printing, paused, saved_variables
+
 TUNE_VARIABLE = "vo_load_alert_tune"
 LIGHT_VARIABLE = "vo_load_alert_light"
 DEFAULT_TUNE = "fanfare"
@@ -138,7 +140,6 @@ PAUSE_SETTLE = 1.0
 # Console scripts that are the operator's own pause.
 OPERATOR_SCRIPTS = ("PAUSE", "M601", "M25")
 OPERATOR_ENDPOINTS = ("pause_resume/pause",)
-PRINT_STATES = ("printing", "paused")
 SPOOL_CHOICE = "gcode_macro _VO_START_SPOOL_CHOICE"
 LOAD_RETRY = "gcode_macro _VO_START_LOAD_RETRY"
 RETRY_COMMAND = "_VO_START_LOAD_RETRY"
@@ -189,7 +190,6 @@ class LoadAlert:
         self.last_answer = None
         self.light_lit = False
         self.restore_at = None
-        self.pause_resume = None
         self.vendor_pause = None
         # Nonzero while the operator's own pause request runs.
         self.operator = 0
@@ -238,11 +238,11 @@ class LoadAlert:
         self._wrap_retry()
 
     def _wrap_pause(self):
-        self.pause_resume = self.printer.lookup_object("pause_resume", None)
         # QIDI's PAUSE macro takes the PAUSE name at klippy:connect, and
         # vo_pause_timeout wraps it at klippy:ready, before or after this.
         pause = self.gcode.register_command("PAUSE", None)
-        if self.pause_resume is None or pause is None:
+        if self.printer.lookup_object("pause_resume", None) is None \
+                or pause is None:
             if pause is not None:
                 self.gcode.register_command("PAUSE", pause)
             logging.info("vo_load_alert: no PAUSE; pauses don't alert")
@@ -313,20 +313,16 @@ class LoadAlert:
         return handle
 
     # -------------------------------------------------------------- settings
-    def _variables(self):
-        return getattr(self.printer.lookup_object("save_variables", None),
-                       "allVariables", None) or {}
-
     def _tune(self):
-        tune = str(self._variables().get(TUNE_VARIABLE, DEFAULT_TUNE)
-                   ).strip().lower()
+        tune = str(saved_variables(self.printer).get(
+            TUNE_VARIABLE, DEFAULT_TUNE)).strip().lower()
         return tune if tune in TUNES else None
 
     def _light_on(self):
         quiet = self.printer.lookup_object("vo_quiet_hours", None)
         if quiet is not None and quiet.lights_dark():
             return False
-        raw = self._variables().get(LIGHT_VARIABLE, 1)
+        raw = saved_variables(self.printer).get(LIGHT_VARIABLE, 1)
         if isinstance(raw, str):
             return raw.strip().lower() in TRUE_WORDS
         try:
@@ -335,24 +331,12 @@ class LoadAlert:
             return True
 
     # ----------------------------------------------------------------- state
-    def _status(self, name, eventtime):
-        obj = self.printer.lookup_object(name, None)
-        if obj is None or not hasattr(obj, "get_status"):
-            return {}
-        status = obj.get_status(eventtime)
-        return status if hasattr(status, "get") else {}
-
     def _detected(self, eventtime):
-        return self._status(SENSOR, eventtime).get("filament_detected")
-
-    def _paused(self):
-        return bool(getattr(self.pause_resume, "is_paused", False))
-
-    def _print_state(self, eventtime):
-        return self._status("print_stats", eventtime).get("state")
+        return status_of(self.printer, SENSOR, eventtime).get(
+            "filament_detected")
 
     def _waiting_step(self, eventtime):
-        task = self._status("vo_box_motion", eventtime).get("task")
+        task = status_of(self.printer, "vo_box_motion", eventtime).get("task")
         return hasattr(task, "get") and task.get("current_step") in WAIT_STEPS
 
     # ----------------------------------------------------------------- timer
@@ -462,7 +446,7 @@ class LoadAlert:
         self.pauses += 1
         # PAUSE pauses a print that is paused only for its timelapse.
         pauses = self.printer.lookup_object("vo_pause_timeout", None)
-        was_paused = self._paused() and not (
+        was_paused = paused(self.printer) and not (
             pauses is not None and pauses.print_goes_on())
         operator = self.operator > 0
         step_loss = getattr(self.printer.lookup_object(STEP_LOSS, None),
@@ -471,8 +455,8 @@ class LoadAlert:
             self.vendor_pause(gcmd)
         finally:
             # A load retry can end in a pause of its own, for the Z offset.
-            if self._paused() and (not was_paused
-                                   or self._pending(UNMEASURED)):
+            if paused(self.printer) and (
+                    not was_paused or self._pending(UNMEASURED)):
                 self._paused_now(operator, step_loss)
 
     def _paused_now(self, operator, step_loss):
@@ -481,7 +465,7 @@ class LoadAlert:
             self.pause_wait = None
             logging.info("vo_load_alert: the operator paused the print")
             return
-        if self._print_state(eventtime) not in PRINT_STATES:
+        if not printing(self.printer):
             return
         self.pause_wait = {"since": time.time(), "free_since": None,
                            "step_loss": step_loss, "reason": None,
@@ -493,8 +477,7 @@ class LoadAlert:
 
     def _watch_pause(self, eventtime):
         wait = self.pause_wait
-        if not self._paused() \
-                or self._print_state(eventtime) not in PRINT_STATES:
+        if not paused(self.printer) or not printing(self.printer):
             self._end_pause()
             return
         if wait["reason"] is None:
@@ -544,15 +527,16 @@ class LoadAlert:
             return "spool_choice", ""
         if self._pending(UNMEASURED):
             return "z_offset", ""
-        runout = self._status("vo_box_runout_continue", eventtime)
+        runout = status_of(self.printer, "vo_box_runout_continue", eventtime)
         if runout.get("cause") in ("no_slot", "tangled"):
             return runout["cause"], ""
         if self._pending(LOAD_RETRY):
             return "box_step", "BOX_LOAD"
-        sub = self._status("print_stats_manager", eventtime).get("sub_status")
+        sub = status_of(self.printer, "print_stats_manager",
+                        eventtime).get("sub_status")
         if sub in SUB_STATUS_REASONS:
             return SUB_STATUS_REASONS[sub], ""
-        task = self._status("vo_box_motion", eventtime).get("task")
+        task = status_of(self.printer, "vo_box_motion", eventtime).get("task")
         if hasattr(task, "get") and task.get("is_paused"):
             return "box_step", str(task.get("current_step") or "")
         if wait["step_loss"]:

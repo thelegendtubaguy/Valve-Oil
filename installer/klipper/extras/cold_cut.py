@@ -40,6 +40,9 @@ import contextlib
 import logging
 import time
 
+from .vo_printer_state import (status_of, print_state, saved_variables,
+                               save_variable)
+
 CUT_STATE = "vo_cut_filament"
 CUT_MACRO = "_VO_CUT_FILAMENT_MOTION"
 STRIKE_MACRO = "_VO_CUTTER_STRIKE_MOTION"
@@ -71,17 +74,6 @@ class ColdCut:
             "VO_BLADE_REPLACED", self.cmd_VO_BLADE_REPLACED,
             desc="Start counting the filament cutter's cuts again for a new "
                  "blade")
-
-    def _status(self, name):
-        obj = self.printer.lookup_object(name, None)
-        if obj is None or not hasattr(obj, "get_status"):
-            return {}
-        try:
-            status = obj.get_status(self.reactor.monotonic())
-        except Exception:
-            logging.exception("vo_cold_cut: %s get_status failed", name)
-            return {}
-        return status if hasattr(status, "get") else {}
 
     # ------------------------------------------------------- cold retracts
     @contextlib.contextmanager
@@ -128,10 +120,10 @@ class ColdCut:
     # ----------------------------------------------------------------- cut
     def blocker(self):
         """Why a cut outside a print can't run now, or None."""
-        state = self._status("print_stats").get("state")
+        state = print_state(self.printer)
         if state in ("printing", "paused"):
             return "a print is %s" % state
-        task = self._status("vo_box_motion").get("task")
+        task = status_of(self.printer, "vo_box_motion").get("task")
         if hasattr(task, "get") and task.get("is_paused"):
             return ("a QIDI Box flow is paused at %s. FLOW_RETRY tries that "
                     "step again and FLOW_STOP ends the flow"
@@ -166,8 +158,7 @@ class ColdCut:
     # ---------------------------------------------------------------- count
     def cuts(self):
         """The saved counts, with 0 for any that can't be read."""
-        saved = getattr(self.printer.lookup_object("save_variables", None),
-                        "allVariables", {}).get(CUTS)
+        saved = saved_variables(self.printer).get(CUTS)
         saved = saved if isinstance(saved, dict) else {}
 
         def whole(name, default):
@@ -176,12 +167,6 @@ class ColdCut:
         return {"total": whole("total", 0), "blade": whole("blade", 0),
                 "since": whole("since", None),
                 "replaced": whole("replaced", None)}
-
-    def _save_cuts(self, cuts):
-        self.printer.lookup_object("save_variables").cmd_SAVE_VARIABLE(
-            self.gcode.create_gcode_command(
-                "SAVE_VARIABLE", "SAVE_VARIABLE",
-                {"VARIABLE": CUTS, "VALUE": repr(cuts)}))
 
     def _count_cut(self):
         """Count a press. An error here only loses it."""
@@ -193,7 +178,7 @@ class ColdCut:
             cuts["blade"] += 1
             if cuts["since"] is None:
                 cuts["since"] = int(time.time())
-            self._save_cuts(cuts)
+            save_variable(self.printer, CUTS, cuts)
         except Exception:
             logging.exception("vo_cold_cut: counting the cut failed")
 
@@ -201,7 +186,7 @@ class ColdCut:
         cuts = self.cuts()
         before = cuts["blade"]
         cuts["blade"], cuts["replaced"] = 0, int(time.time())
-        self._save_cuts(cuts)
+        save_variable(self.printer, CUTS, cuts)
         gcmd.respond_info("Counting cuts for the new blade. The last one made "
                           "%d, and the printer has made %d in all."
                           % (before, cuts["total"]))
@@ -224,7 +209,7 @@ class ColdCut:
         blocker = self.blocker()
         if blocker is not None:
             raise gcmd.error("VO_CUT_FILAMENT not run: %s." % (blocker,))
-        accel = self._status("toolhead").get("max_accel")
+        accel = status_of(self.printer, "toolhead").get("max_accel")
         self.gcode.run_script_from_command("SAVE_GCODE_STATE NAME=%s"
                                            % (CUT_STATE,))
         try:

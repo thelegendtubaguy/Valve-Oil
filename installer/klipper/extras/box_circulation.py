@@ -29,6 +29,8 @@
 import logging
 import re
 
+from .vo_printer_state import saved_variables
+
 THRESHOLD_VARIABLE = "vo_box_fan_threshold"
 HYSTERESIS_VARIABLE = "vo_box_fan_hysteresis"
 THRESHOLD_RANGE = (35., 45.)
@@ -147,8 +149,7 @@ class BoxCirculation:
         return number
 
     def _update(self, eventtime):
-        variables = getattr(self.printer.lookup_object("save_variables", None),
-                            "allVariables", None) or {}
+        variables = saved_variables(self.printer)
         threshold = self._saved(variables, THRESHOLD_VARIABLE, *THRESHOLD_RANGE)
         hysteresis = self._saved(variables, HYSTERESIS_VARIABLE,
                                  *HYSTERESIS_RANGE)

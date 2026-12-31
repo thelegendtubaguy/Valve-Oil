@@ -8,7 +8,7 @@ import types
 import unittest
 from unittest import mock
 
-from installer.tests.klipper_fakes import Reactor, load_extra
+from installer.tests.klipper_fakes import PrintStats, Reactor, load_extra
 
 FEED = load_extra("box_motion_feed")
 # Every Box slot motor: rotation_distance 13.6 at 3200 steps a turn.
@@ -101,14 +101,6 @@ class Takeover:
         self.cuts.append((trigger, handler))
 
 
-class PrintStats:
-    def __init__(self):
-        self.state = "standby"
-
-    def get_status(self, eventtime):
-        return {"state": self.state}
-
-
 class Printer:
     """A printer with two USB Boxes of four slots each, Box 2 on FIRMWARE."""
 
@@ -132,6 +124,7 @@ class Printer:
                                             hub_filament=lambda: self.hub)
         self.objects = {
             "box_autofeed": self.autofeed, "print_stats": self.print_stats,
+            "save_variables": types.SimpleNamespace(allVariables=self.variables),
             "vo_box_runout_continue": types.SimpleNamespace(inlet_filament=lambda slot: self.inlet.get(slot, True),
                                                             spool_tangled=self.tangled.append),
         }
@@ -146,8 +139,7 @@ class Printer:
             printer=self, gcode=self.gcode, takeover=self.takeover, engine=self.engine,
             motion=types.SimpleNamespace(hardware=hardware, geared=lambda slot: slot in self.geared,
                                          queue=types.SimpleNamespace(busy=lambda: self.busy)),
-            values=lambda slot: dict({"feed_speed": 26, "feed_accel": 40, "feed_length": 18}, **self.slot_values.get(slot, {})),
-            _variables=lambda: self.variables)
+            values=lambda slot: dict({"feed_speed": 26, "feed_accel": 40, "feed_length": 18}, **self.slot_values.get(slot, {})))
         self.slot_values = {}
         self.feed = FEED.BoxFeed(self.owner)
 

@@ -74,8 +74,10 @@
 import logging
 import re
 
-from .vo_box_motion import SlotMover, slot_label, toolhead_timing
-from .vo_box_spool_roll import box_busy, status
+from .vo_box_motion import SlotMover, toolhead_timing
+from .vo_box_spool_roll import box_busy
+from .vo_printer_state import (print_state, saved_variables, save_variable,
+                               slot_number, slot_label)
 
 GRAB_DISTANCE = 50.
 GRAB_SPEED = 80.
@@ -121,13 +123,6 @@ TOOL_LINES = (
     ("filament_type", re.compile(rb"^;\s*filament_type\s*=\s*(.*)$")),
     ("filament_colour", re.compile(rb"^;\s*filament_colour\s*=\s*(.*)$")),
 )
-
-
-def _slot_number(value):
-    value = str(value if value is not None else "").strip().strip("'\"")
-    if value.startswith("slot") and value[4:].isdigit():
-        return int(value[4:])
-    return None
 
 
 def _text(value):
@@ -294,7 +289,7 @@ class BoxSpareSlots:
     def _connect(self):
         slots = {}
         for name, obj in self.printer.lookup_objects("box_stepper"):
-            number = _slot_number(name.split()[-1])
+            number = slot_number(name.split()[-1])
             if number is None or number > 15 or not hasattr(
                     getattr(obj, "stepper", None), "set_stepper_kinematics"):
                 continue
@@ -401,30 +396,16 @@ class BoxSpareSlots:
             return False
         obj.r_endstop_state = state
         eject["clear"] = True
-        self._save("slot%d" % slot, EMPTY)
+        save_variable(self.printer, "slot%d" % slot, EMPTY)
         logging.info("vo_box_spare_slots: %s's inlet cleared",
                      slot_label(slot))
         self._wake()
         return True
 
     # ----------------------------------------------------------------- state
-    def _variables(self):
-        return getattr(self.printer.lookup_object("save_variables", None),
-                       "allVariables", None) or {}
-
-    def _save(self, name, value):
-        save_vars = self.printer.lookup_object("save_variables")
-        gcmd = self.gcode.create_gcode_command(
-            "SAVE_VARIABLE", "SAVE_VARIABLE",
-            {"VARIABLE": name, "VALUE": repr(value)})
-        save_vars.cmd_SAVE_VARIABLE(gcmd)
-
     def _wake(self):
         if self.timer is not None:
             self.reactor.update_timer(self.timer, self.reactor.NOW)
-
-    def _state(self, eventtime):
-        return status(self.printer, "print_stats", eventtime).get("state")
 
     def _inlet(self, slot):
         """The slot's inlet sensor: True with filament, None if unknown."""
@@ -437,12 +418,12 @@ class BoxSpareSlots:
     def _held_slots(self):
         """Slots whose filament is loaded or at the hub: slot_sync,
         last_load_slot, the hub's, and the one the Box feeds."""
-        variables = self._variables()
+        variables = saved_variables(self.printer)
         held = set()
         for name in ("slot_sync", "last_load_slot"):
-            held.add(_slot_number(variables.get(name)))
+            held.add(slot_number(variables.get(name)))
         if not self._hub_clear():
-            held.add(_slot_number(variables.get("vo_box_hub_slot")))
+            held.add(slot_number(variables.get("vo_box_hub_slot")))
         held.add(self._fed_slot())
         held.discard(None)
         return held
@@ -482,7 +463,7 @@ class BoxSpareSlots:
 
     # ---------------------------------------------------------- print slots
     def _tool_slot(self, tool, variables):
-        number = _slot_number(variables.get("value_t%d" % tool))
+        number = slot_number(variables.get("value_t%d" % tool))
         if number is None and not _text(variables.get("value_t%d" % tool)) \
                 and self.printer.lookup_object("multi_color_controller",
                                                None) is not None:
@@ -493,7 +474,7 @@ class BoxSpareSlots:
         """(type, filament, vendor, color) for each slot, as
         vo_box_runout_continue compares them."""
         runout = self.printer.lookup_object("vo_box_runout_continue", None)
-        variables = self._variables()
+        variables = saved_variables(self.printer)
         result = {}
         resolved = None
         if runout is not None and hasattr(runout, "filament"):
@@ -522,9 +503,9 @@ class BoxSpareSlots:
         return result
 
     def compute_print_slots(self, eventtime):
-        if self._state(eventtime) not in PRINT_STATES:
+        if print_state(self.printer) not in PRINT_STATES:
             return None
-        variables = self._variables()
+        variables = saved_variables(self.printer)
         # Until the file's tools are known, any tool may be used.
         tools = self.file_tools if self.file_tools is not None \
             else range(16)
@@ -559,7 +540,7 @@ class BoxSpareSlots:
         return sorted(used)
 
     def _print_slots_key(self):
-        variables = self._variables()
+        variables = saved_variables(self.printer)
         names = [name for name in variables if name.startswith((
             "value_t", "filament_slot", "color_slot", "vendor_slot"))]
         runout = self.printer.lookup_object("vo_box_runout_continue", None)
@@ -578,7 +559,7 @@ class BoxSpareSlots:
                 self._hub_clear(), self._fed_slot())
 
     def _update_print(self, eventtime):
-        state = self._state(eventtime)
+        state = print_state(self.printer)
         sdcard = self.printer.lookup_object("virtual_sdcard", None)
         path = None
         if state in PRINT_STATES:
@@ -682,7 +663,7 @@ class BoxSpareSlots:
         ejects = not self._eject_waits(eventtime)
         # While printing each move takes its turn alone, so none starts
         # while another, a spool roll included, holds one.
-        together = self._state(eventtime) != "printing"
+        together = print_state(self.printer) != "printing"
         for slot in list(self.order):
             if slot in self.active:
                 continue
@@ -709,7 +690,7 @@ class BoxSpareSlots:
         if slot == self._fed_slot() or slot in self._held_slots() and (
                 engine.toolhead_filament() or engine.hub_filament()):
             return "its filament is loaded or at the hub"
-        state = self._variables().get("slot%d" % slot)
+        state = saved_variables(self.printer).get("slot%d" % slot)
         if state in (PARKED, LOADED, LOAD_FAILED):
             return "its filament is past the slot"
         return None
@@ -726,8 +707,8 @@ class BoxSpareSlots:
         self.last_start = start
         mover.queue_move(begin, GRAB_DISTANCE, GRAB_SPEED, GRAB_ACCEL)
         self.active[slot] = "grab"
-        if self._variables().get("slot%d" % slot) != AT_INLET:
-            self._save("slot%d" % slot, AT_INLET)
+        if saved_variables(self.printer).get("slot%d" % slot) != AT_INLET:
+            save_variable(self.printer, "slot%d" % slot, AT_INLET)
         logging.info("vo_box_spare_slots: grabbing %s", slot_label(slot))
 
     def _mover(self, slot):
@@ -743,7 +724,7 @@ class BoxSpareSlots:
             raise gcmd.error("VO_BOX_SLOT_EJECT: no QIDI Box slot %s."
                              % (label,))
         eventtime = self.reactor.monotonic()
-        if self._state(eventtime) != "printing":
+        if print_state(self.printer) != "printing":
             raise gcmd.error(
                 "VO_BOX_SLOT_EJECT runs only while a print is printing. "
                 "Otherwise eject with EJECT_FILAMENT_CONTROL SLOT=%d."
@@ -836,7 +817,7 @@ class BoxSpareSlots:
         start = self.last_start = begin
         obj.slot_not_unload = False
         if not eject["clear"]:
-            self._save("slot%d" % slot, AT_INLET)
+            save_variable(self.printer, "slot%d" % slot, AT_INLET)
         left = EJECT_LIMIT - eject["moved"]
         if eject["clear"]:
             eject["free"] = True
@@ -881,7 +862,7 @@ class BoxSpareSlots:
         self.slots[slot].slot_not_unload = True
         label = slot_label(slot)
         if eject["failed"]:
-            self._save("slot%d" % slot, SLOT_FAILED)
+            save_variable(self.printer, "slot%d" % slot, SLOT_FAILED)
             message = ("Box slot %s eject stopped after %.0f mm with "
                        "filament still at its inlet sensor."
                        % (label, EJECT_LIMIT))
@@ -890,8 +871,8 @@ class BoxSpareSlots:
             self._record_eject(slot, eject, message)
             return
         self._record_eject(slot, eject)
-        if self._variables().get("slot%d" % slot) != EMPTY:
-            self._save("slot%d" % slot, EMPTY)
+        if saved_variables(self.printer).get("slot%d" % slot) != EMPTY:
+            save_variable(self.printer, "slot%d" % slot, EMPTY)
         logging.info("vo_box_spare_slots: %s ejected", label)
         self.gcode.respond_info("Box slot %s ejected." % (label,))
 

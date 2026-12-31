@@ -28,6 +28,8 @@
 import logging
 import math
 
+from .vo_printer_state import saved_variables
+
 FADE_END_VARIABLE = "vo_bed_mesh_fade_end"
 DEFAULT_FADE_END = 10.
 MIN_FADE_END = 5.
@@ -52,8 +54,7 @@ class BedMeshFade:
 
     def fade_end(self):
         """The fade_end to use, in mm; 0 for none."""
-        variables = getattr(self.printer.lookup_object("save_variables", None),
-                            "allVariables", None) or {}
+        variables = saved_variables(self.printer)
         if FADE_END_VARIABLE not in variables:
             return DEFAULT_FADE_END
         value = variables[FADE_END_VARIABLE]

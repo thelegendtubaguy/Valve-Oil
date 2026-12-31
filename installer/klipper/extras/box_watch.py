@@ -62,6 +62,8 @@
 
 import logging
 
+from .vo_printer_state import print_state, slot_label
+
 # QIDI box_autofeed's feed states in `MCB_STATE`: 1 armed, 2 a feed running.
 ARMED = 1
 FEEDING = 2
@@ -84,15 +86,6 @@ HISTORY_LOOKBACK = 4
 # How long after the Box switches a slot motor off Klipper may still have it
 # on before that counts.
 MOTOR_OFF_GRACE = 2.
-
-
-def slot_label(slot):
-    """Name a slot the way the QIDI Box card does: slot5 is 2B."""
-    if isinstance(slot, str) and slot.startswith("slot") \
-            and slot[4:].isdigit() and int(slot[4:]) < 16:
-        number = int(slot[4:])
-        return "%d%s" % (number // 4 + 1, "ABCD"[number % 4])
-    return str(slot)
 
 
 def signed32(value):
@@ -489,11 +482,7 @@ class BoxWatch:
         return eventtime + STEP_CHECK
 
     def _check_print(self, eventtime):
-        print_stats = self.printer.lookup_object("print_stats", None)
-        try:
-            state = print_stats.get_status(eventtime).get("state")
-        except Exception:
-            state = None
+        state = print_state(self.printer)
         if self._print_state in PRINTING and state not in PRINTING:
             self._log_unhandled()
         self._print_state = state

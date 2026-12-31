@@ -17,7 +17,8 @@
 
 import logging
 
-from .vo_box_motion import slot_label
+from .vo_printer_state import status_of, print_state, slot_label
+
 
 ACCEL = 100.
 DEFAULT_SPEED = 20.
@@ -35,26 +36,15 @@ class BoxSlotJog:
             desc="Move a QIDI Box slot's filament toward the toolhead (+) or "
                  "back toward the spool (-) by DISTANCE mm")
 
-    def _status(self, name):
-        obj = self.printer.lookup_object(name, None)
-        if obj is None or not hasattr(obj, "get_status"):
-            return {}
-        try:
-            status = obj.get_status(self.reactor.monotonic())
-        except Exception:
-            logging.exception("vo_box_slot_jog: %s get_status failed", name)
-            return {}
-        return status if hasattr(status, "get") else {}
-
     def blocker(self):
         """Why a slot can't move now, or None."""
-        state = self._status("print_stats").get("state")
+        state = print_state(self.printer)
         if state == "printing":
             return "a print is printing"
-        if self._status("vo_box_spare_slots").get("moving"):
+        if status_of(self.printer, "vo_box_spare_slots").get("moving"):
             return "a Box slot is moving"
         # A flow paused on a failed step moves nothing.
-        task = self._status("vo_box_motion").get("task") or {}
+        task = status_of(self.printer, "vo_box_motion").get("task") or {}
         if task.get("flow_id") is not None and not task.get("is_paused"):
             return "a Box flow is running"
         return None

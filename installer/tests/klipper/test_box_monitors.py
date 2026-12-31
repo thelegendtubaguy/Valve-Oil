@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from installer.tests.klipper_fakes import NEVER, Reactor, load_extra
+from installer.tests.klipper_fakes import NEVER, PrintStats, Reactor, load_extra
 
 
 # Invented identifiers. None belongs to real hardware. Klipper names a board on USB after its chip id, whose length
@@ -1003,7 +1003,7 @@ class LinkPrinter:
         self.box1, self.box2 = Mcu("mcu_box1"), Mcu("mcu_box2")
         self.mcus = [self.mainboard, self.thr, self.box1, self.box2]
         objects = {"mcu": self.mainboard, "mcu THR": self.thr, "mcu mcu_box1": self.box1, "mcu mcu_box2": self.box2,
-                   "print_stats": Status(state="printing")}
+                   "print_stats": PrintStats("printing")}
         self.variables = variables
         if variables is not None:
             objects["save_variables"] = self.save_variables = SaveVariables(variables)

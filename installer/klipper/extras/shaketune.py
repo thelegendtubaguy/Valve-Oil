@@ -59,6 +59,7 @@ import subprocess
 import time
 
 from . import vo_accel_capture as accel_capture
+from .vo_printer_state import printing
 
 try:
     # Valve Oil's Klipper's Rust library, which packs the live view's samples
@@ -95,7 +96,6 @@ TRINAMIC_DRIVERS = ("tmc2130", "tmc2208", "tmc2209", "tmc2240", "tmc2660",
 RELEVANT_TMC_REGISTERS = ("CHOPCONF", "PWMCONF", "COOLCONF", "TPWMTHRS",
                           "TCOOLTHRS")
 SHAPERS = ("zv", "mzv", "zvd", "ei", "2hump_ei", "3hump_ei")
-PRINTING_STATES = ("printing", "paused")
 # The live view: vo-status's datagram socket in Klipper's comms folder, and
 # the longest lease it may take.
 LIVE_SOCKET = "vo_accel.sock"
@@ -282,7 +282,7 @@ class LiveStream:
         return not self.stopped and now <= self.lease_until
     def _wanted(self):
         now = self.reactor.monotonic()
-        return self.active(now) and not self.module._printing(now)
+        return self.active(now) and not printing(self.module.printer)
     def _client(self, msg):
         if not self._wanted():
             self.stop()
@@ -653,7 +653,7 @@ class ShakeTune:
         now = self.reactor.monotonic()
         if self.status["active"] or self.hold is not None:
             raise gcmd.error("Another Shake&Tune tool is running.")
-        if self._printing(now):
+        if printing(self.printer):
             raise gcmd.error("A frequency can't be held during a print.")
         # Fitted to the highest frequency the hold may be moved to.
         accel_per_hz = accel_capture.fit_accel_per_hz(
@@ -1031,16 +1031,6 @@ class ShakeTune:
             raise
 
     # ----------------------------------------------------------- live view
-    def _printing(self, eventtime):
-        stats = self.printer.lookup_object('print_stats', None)
-        if stats is None:
-            return False
-        try:
-            state = stats.get_status(eventtime).get('state')
-        except Exception:
-            return False
-        return state in PRINTING_STATES
-
     def _live_chip(self):
         tester = self.printer.lookup_object('resonance_tester', None)
         if tester is None:
@@ -1102,7 +1092,7 @@ class ShakeTune:
             web_request.send({"streaming": False})
             return
         now = self.reactor.monotonic()
-        if self._printing(now):
+        if printing(self.printer):
             self._stop_live()
             raise web_request.error("The live view waits for the print to"
                                     " end.")

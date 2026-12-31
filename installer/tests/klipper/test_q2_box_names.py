@@ -81,12 +81,12 @@ HOOKS = {
     },
     "box_humidity": {
         "status": ("aht20_f heater_box1.humidity", "aht20_f heater_box1.temperature",
-                   "box_extras.boxes.filament_info.index", "box_extras.boxes.filament_info.filament_type",
-                   "box_extras.boxes.filament_info.vendor_str", "box_extras.boxes.filament_info.filament_str",
                    "save_variables.variables.box_count", "print_stats.state"),
     },
     "box_runout_continue": {
         "status": ("box_stepper slot0.runout_button", "pause_resume.is_paused", "print_stats.state",
+                   "box_extras.boxes.filament_info.index", "box_extras.boxes.filament_info.filament_type",
+                   "box_extras.boxes.filament_info.vendor_str", "box_extras.boxes.filament_info.filament_str",
                    "save_variables.variables.extrude_state", "save_variables.variables.box_count"),
         "unproven": ("current_sub_status",),
     },

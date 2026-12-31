@@ -4,7 +4,7 @@ import math
 import types
 import unittest
 
-from installer.tests.klipper_fakes import EXTRAS_ROOT, load_extra
+from installer.tests.klipper_fakes import EXTRAS_ROOT, PrintStats, load_extra
 
 
 
@@ -245,7 +245,7 @@ class Box:
             "stepper_enable": self.stepper_enable,
             "save_variables": types.SimpleNamespace(allVariables=self.variables),
             "heater_generic heater_box1": self.heater,
-            "print_stats": Status({"state": print_state}),
+            "print_stats": PrintStats(print_state),
             "extruder": types.SimpleNamespace(get_trapq=lambda: "extruder-tq"),
         }
         self.printer = Printer(objects)

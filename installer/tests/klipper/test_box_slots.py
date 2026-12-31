@@ -11,7 +11,7 @@ import types
 import unittest
 from pathlib import Path
 
-from installer.tests.klipper_fakes import EXTRAS_ROOT, NEVER, CommandError, Reactor, load_extra
+from installer.tests.klipper_fakes import CommandError, EXTRAS_ROOT, NEVER, PrintStats, Reactor, load_extra
 
 # Feed distance from a slot's parked filament to each sensor, in mm. Neither is a whole number of test moves.
 HUB_AT = 35.
@@ -401,7 +401,7 @@ class Box:
         self.runout = RunoutHelper(self)
         self.extras = BoxExtras(self)
         self.variables = SaveVariables(variables or {})
-        self.print_stats = Status({"state": "standby"})
+        self.print_stats = PrintStats("standby")
         self.gcode = GCode()
         objects = {
             "gcode": self.gcode,
@@ -471,8 +471,8 @@ class Box:
 
 QIDIS_MOTOR_1 = ("qidi-tq-1", "qidi-sk-1", False)
 BUSY = {
-    "printing": lambda box: box.print_stats.status.update(state="printing"),
-    "print paused": lambda box: box.print_stats.status.update(state="paused"),
+    "printing": lambda box: setattr(box.print_stats, "state", "printing"),
+    "print paused": lambda box: setattr(box.print_stats, "state", "paused"),
     "Box flow running": lambda box: box.flow.update(flow_id=13),
 }
 

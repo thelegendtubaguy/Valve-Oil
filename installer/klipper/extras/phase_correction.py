@@ -53,6 +53,7 @@ import struct
 from . import vo_accel_capture as accel_capture
 from . import vo_mainboard_ram as mainboard_ram
 from . import vo_tuning_session as tuning_session
+from .vo_printer_state import saved_variables
 from .vo_tuning_session import SessionError, finite, read_json, write_atomic
 
 
@@ -1114,9 +1115,7 @@ class PhaseCorrection(tuning_session.TuningSession):
         self._update_status()
 
     def _saved_choice(self):
-        variables = getattr(self.printer.lookup_object('save_variables',
-                                                       None),
-                            'allVariables', None) or {}
+        variables = saved_variables(self.printer)
         value = variables.get(VARIABLE)
         if isinstance(value, str):
             return value.strip().lower() not in FALSE_WORDS

@@ -83,6 +83,8 @@
 import logging
 import re
 
+from .vo_printer_state import print_state, saved_variables, slot_label
+
 # The Valve Oil Box firmware's version, `<QIDI's version>-valve-oil.<n>`, and
 # the first revision with the auto-feed fixes the feed relies on
 # (firmware/BOX_FIRMWARE.md): a feed starts only once the slot motor has no
@@ -126,10 +128,6 @@ BUFFER, AUTO_FEED, SLOT_SYNC = "buffer", "auto_feed", "slot_sync"
 RETRACT_STATE = "_vo_retract"
 BOX_MCU = re.compile(r"^mcu_box(\d+)$")
 SLOT_NAME = re.compile(r"^slot(\d+)$")
-
-
-def slot_label(slot):
-    return "%d%s" % (slot // 4 + 1, "ABCD"[slot % 4])
 
 
 class FeedDevice:
@@ -384,7 +382,8 @@ class BoxFeed:
     def _cant_plan(self, device, slot, push):
         """No push near the one set works, so SLOT isn't fed."""
         label = slot_label(slot)
-        printing = self._state() == "printing" and not self.stopping
+        printing = print_state(self.printer) == "printing" \
+            and not self.stopping
         line = ("Box %d can't feed %s with its feed settings, %s. Put its "
                 "feed speed, accel, and length back to their defaults in the "
                 "Box settings." % (device.number, label, push))
@@ -408,7 +407,8 @@ class BoxFeed:
         label = slot_label(slot)
         self.stop(slot)
         self.gave_up = slot
-        printing = self._state() == "printing" and not self.stopping
+        printing = print_state(self.printer) == "printing" \
+            and not self.stopping
         runout = self.printer.lookup_object("vo_box_runout_continue", None)
         inlet = runout.inlet_filament(slot) if runout is not None else None
         if not printing:
@@ -449,12 +449,6 @@ class BoxFeed:
                           "can't feed, failed: %s", label, e)
 
     # ------------------------------------------------------ print state
-    def _state(self):
-        print_stats = self.printer.lookup_object("print_stats", None)
-        if print_stats is None:
-            return None
-        return print_stats.get_status(self.reactor.monotonic()).get("state")
-
     def _print_changed(self, old, new):
         self.stopping = False
         if new == "printing":
@@ -472,7 +466,8 @@ class BoxFeed:
             if slot != self.stuck:
                 self.stuck = None
             if slot is None:
-                if self.armed is not None and self._state() != "printing" \
+                if self.armed is not None \
+                        and print_state(self.printer) != "printing" \
                         and self._free(self.armed[1]):
                     logging.info("vo_box_motion: %s has left the toolhead; "
                                  "stopping its feed",
@@ -494,7 +489,7 @@ class BoxFeed:
     def loaded_slot(self):
         """The Box slot loaded to the toolhead, or None."""
         engine = self.owner.engine
-        variables = self.owner._variables()
+        variables = saved_variables(self.printer)
         match = SLOT_NAME.match(str(variables.get("last_load_slot", "")))
         if match is None or not engine.toolhead_filament():
             return None
@@ -502,7 +497,7 @@ class BoxFeed:
         # spool's. A print from the Box keeps feeding with a hub sensor that
         # sees nothing.
         if not engine.hub_filament() and not (
-                self._state() == "printing"
+                print_state(self.printer) == "printing"
                 and str(variables.get("enable_box", 0)).strip() == "1"):
             return None
         slot = int(match.group(1))
@@ -518,7 +513,7 @@ class BoxFeed:
 
     def _retract_slot(self):
         """The slot a retract by hand pulls back too, or None."""
-        if self._state() == "printing":
+        if print_state(self.printer) == "printing":
             return None
         flow = self.owner.engine.flow
         if flow is not None and not flow.paused:

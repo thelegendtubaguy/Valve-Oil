@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 from installer.tests.helpers import REPO_ROOT
-from installer.tests.klipper_fakes import CommandError, load_extra
+from installer.tests.klipper_fakes import CommandError, PrintStats, load_extra
 
 
 bed_soak = load_extra("bed_soak")
@@ -121,7 +121,7 @@ class Printer:
             "gcode": self.gcode, "webhooks": self.webhooks, "heaters": self.pheaters,
             "bed_mesh": self.bed_mesh, "probe": self.probe, "z_tilt": types.SimpleNamespace(),
             "homing": self.homing,
-            "print_stats": types.SimpleNamespace(get_status=lambda e: {"state": printer.state}),
+            "print_stats": PrintStats(lambda: printer.state),
             "virtual_sdcard": types.SimpleNamespace(is_active=lambda: False),
             "gcode_macro _km_globals": types.SimpleNamespace(
                 variables={"start_extruder_probing_temp": 140}),

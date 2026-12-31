@@ -12,7 +12,7 @@ import unittest
 from unittest import mock
 
 from installer.tests.helpers import REPO_ROOT, temp_path
-from installer.tests.klipper_fakes import CommandError, Reactor, load_extra
+from installer.tests.klipper_fakes import CommandError, PrintStats, Reactor, load_extra
 
 macro_status = load_extra("macro_status")
 
@@ -25,20 +25,6 @@ class _Status:
 
     def get_status(self, eventtime):
         self.calls += 1
-        return self.status
-
-
-class _PrintStats:
-    """print_stats, whose state attribute Valve Oil's modules read, as its status reports it."""
-
-    def __init__(self, state):
-        self.status = {"state": state}
-
-    @property
-    def state(self):
-        return self.status["state"]
-
-    def get_status(self, eventtime=None):
         return self.status
 
 
@@ -594,13 +580,13 @@ class ChamberExhaustGuardTest(unittest.TestCase):
                 sim.messages.append(message)
 
         guard_obj = object.__new__(chamber_exhaust_guard.ChamberExhaustGuard)
-        guard_obj.printer = types.SimpleNamespace(is_shutdown=lambda: False)
+        objects = {"print_stats": PrintStats(lambda: sim.state)}
+        guard_obj.printer = types.SimpleNamespace(is_shutdown=lambda: False, lookup_object=objects.get)
         guard_obj.reactor = Reactor()
         guard_obj.gcode = GCode()
         guard_obj.check = check
         guard_obj.heater = types.SimpleNamespace(get_temp=lambda e: (sim.temp, target))
         guard_obj.fan = types.SimpleNamespace(get_status=lambda e: {"speed": sim.fan})
-        guard_obj.print_stats = type("PrintStats", (), {"state": property(lambda stats: sim.state)})()
         guard_obj.sdcard = types.SimpleNamespace(is_cmd_from_sd=lambda: sim.from_file)
         guard_obj.quiet = None
         guard_obj.stopped = guard_obj.stopping = False
@@ -1118,7 +1104,7 @@ class UpdateLightsTest(unittest.TestCase):
                 self.assertEqual(self.start_klipper(held, caselight=caselight)[0], [])
 
 
-prime_handoff = load_extra("prime_handoff", "vo_prime_handoff")
+prime_handoff = load_extra("prime_handoff")
 
 
 class _Move:
@@ -1156,7 +1142,7 @@ class PrimeHandoffTest(unittest.TestCase):
 
         gcode = types.SimpleNamespace(register_command=register_command, gcode_help={},
                                       run_script_from_command=run_script_from_command)
-        print_stats = _PrintStats(state)
+        print_stats = PrintStats(state)
         objects = {
             "gcode": gcode,
             "print_stats": print_stats,
@@ -1197,7 +1183,7 @@ class PrimeHandoffTest(unittest.TestCase):
 
     def test_a_print_that_ends_first_puts_nothing_back(self) -> None:
         run, ran, handlers, klipper, print_stats = self.arm()
-        print_stats.status["state"] = "cancelled"
+        print_stats.state = "cancelled"
         run("G1 E10 F300")
         self.assertEqual(ran, [-0.8, "G1 E10 F300"])
         self.assertIs(handlers["G1"], klipper["G1"])
@@ -1239,7 +1225,7 @@ class PrimeLineTest(unittest.TestCase):
             "gcode": types.SimpleNamespace(register_command=lambda name, func, desc=None: handlers.__setitem__(
                 name, func), run_script_from_command=ran.append),
             "gcode_move": types.SimpleNamespace(),
-            "print_stats": _PrintStats(state),
+            "print_stats": PrintStats(state),
             "virtual_sdcard": types.SimpleNamespace(current_file=handle, file_position=0),
         }
         events, reactor = {}, Reactor()

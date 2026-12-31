@@ -12,7 +12,7 @@ import tempfile
 import threading
 import unittest
 
-from installer.tests.klipper_fakes import Reactor, load_extra
+from installer.tests.klipper_fakes import PrintStats, Reactor, load_extra
 
 finish = load_extra("finish_light")
 
@@ -126,7 +126,7 @@ class Printer:
         self.reactor = Reactor()
         self.macro = Macro()
         self.gcode = GCode(self.macro, light)
-        self.print_stats = Status({"state": "standby"})
+        self.print_stats = PrintStats("standby")
         self.light = Light()
         self.objects = {
             "gcode": self.gcode,
@@ -180,7 +180,7 @@ class Printer:
             timer.waketime = timer.callback(reactor.now)
 
     def state(self, state, at):
-        self.print_stats.status["state"] = state
+        self.print_stats.state = state
         self.run(at)
 
     def print_through(self, at, end="complete"):
@@ -272,7 +272,7 @@ class FinishLightTest(unittest.TestCase):
 
     def test_klipper_ready_on_a_completed_print_doesnt_light(self):
         printer = self.printer()
-        printer.print_stats.status["state"] = "complete"
+        printer.print_stats.state = "complete"
         printer.handlers["klippy:ready"]()
         printer.run(200.)
         self.assertEqual(printer.gcode.scripts, [])
@@ -333,10 +333,10 @@ class FinishLightTest(unittest.TestCase):
     def test_a_print_started_before_moonraker_answers_stays_on_the_status_light(self):
         printer = self.printer()
         printer.state("printing", 110.)
-        printer.print_stats.status["state"] = "complete"
+        printer.print_stats.state = "complete"
         printer.reactor.now = 121.
         printer.module._tick(121.)
-        printer.print_stats.status["state"] = "printing"
+        printer.print_stats.state = "printing"
         printer.module._tick(122.)
         printer.run(130.)
         self.assertEqual(printer.gcode.scripts, [])

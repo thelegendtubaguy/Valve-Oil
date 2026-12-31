@@ -577,6 +577,9 @@ install:
     - id: accel_capture
       source: "klipper/extras/accel_capture.py"
       destination: "klippy/extras/vo_accel_capture.py"
+    - id: printer_state
+      source: "klipper/extras/printer_state.py"
+      destination: "klippy/extras/vo_printer_state.py"
     - id: tuning_session
       source: "klipper/extras/tuning_session.py"
       destination: "klippy/extras/vo_tuning_session.py"

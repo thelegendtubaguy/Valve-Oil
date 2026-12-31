@@ -13,7 +13,7 @@ import unittest
 import zipfile
 from unittest import mock
 
-from installer.tests.klipper_fakes import EXTRAS_ROOT, CommandError, load_extra
+from installer.tests.klipper_fakes import CommandError, EXTRAS_ROOT, PrintStats, load_extra
 
 NEVER = 9999999999999999.
 
@@ -423,7 +423,7 @@ class Printer:
             "toolhead": self.toolhead,
             "stepper_enable": self.stepper_enable,
             "save_variables": SaveVariables(self.variables),
-            "print_stats": types.SimpleNamespace(get_status=lambda e: {"state": self.print_state}),
+            "print_stats": PrintStats(lambda: self.print_state),
             "multi_color_controller": types.SimpleNamespace(),
             "box_extras": self.box_extras,
             "extruder": types.SimpleNamespace(get_trapq=lambda: "extruder-tq"),

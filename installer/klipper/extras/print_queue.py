@@ -114,6 +114,8 @@ import os
 
 from . import vo_print_starter as print_starter
 from . import vo_save_variables_fast as saves
+from .vo_printer_state import (print_state, saved_variables, save_variable,
+                               slot_number)
 
 VARIABLE = "vo_print_queue"
 LAST_VARIABLE = "vo_print_queue_last"
@@ -283,20 +285,11 @@ class PrintQueue:
                          saved)
 
     # ------------------------------------------------------------- state
-    def _variables(self):
-        return getattr(self.printer.lookup_object("save_variables", None),
-                       "allVariables", None) or {}
-
     def _saved(self, name):
-        return saves.with_percent(self._variables().get(name))
+        return saves.with_percent(saved_variables(self.printer).get(name))
 
     def _save(self, name, value):
-        save_vars = self.printer.lookup_object("save_variables", None)
-        if save_vars is not None:
-            save_vars.cmd_SAVE_VARIABLE(self.gcode.create_gcode_command(
-                "SAVE_VARIABLE", "SAVE_VARIABLE",
-                {"VARIABLE": name,
-                 "VALUE": repr(saves.without_percent(value))}))
+        save_variable(self.printer, name, saves.without_percent(value))
 
     def _replace(self, entries, away=None):
         """Save the queue as `entries`, which it then is, and what is set aside
@@ -308,11 +301,6 @@ class PrintQueue:
         self.entries = entries
         self.away = away
         self.files_read = None
-
-    def _state(self):
-        print_stats = self.printer.lookup_object("print_stats", None)
-        return None if print_stats is None else print_stats.get_status(
-            self.reactor.monotonic()).get("state")
 
     def _index(self, entry_id):
         for index, entry in enumerate(self.entries):
@@ -351,7 +339,7 @@ class PrintQueue:
         box = self.printer.lookup_object("vo_box_runout_continue", None)
         if box is None or not box.box_count():
             return False
-        variables = self._variables()
+        variables = saved_variables(self.printer)
 
         def on(name):
             return str(variables.get(name, 0)).strip() in ("1", "True")
@@ -361,7 +349,7 @@ class PrintQueue:
 
     def _held(self, slot):
         """The IDs QIDI saved for the slot's filament, vendor, and color."""
-        variables = self._variables()
+        variables = saved_variables(self.printer)
         return tuple(str(variables.get("%s_slot%d" % (key, slot), ""))
                      for key in FILAMENT_KEYS)
 
@@ -474,9 +462,9 @@ class PrintQueue:
         clears only at the end of its spool, a while before the print goes on
         to another slot."""
         slot = next((slot for slot in before if slot not in loaded
-                     and str(self._variables().get("last_load_slot"))
-                     == "slot%d" % (slot,)), None)
-        if slot is None or self._state() != "printing" \
+                     and slot_number(saved_variables(self.printer).get(
+                         "last_load_slot")) == slot), None)
+        if slot is None or print_state(self.printer) != "printing" \
                 or self.printer.lookup_object(
                     "vo_box_runout_continue").inlet_filament(slot) \
                 is not False:
@@ -827,7 +815,7 @@ class PrintQueue:
     def _more(self, web_request, entries):
         """Copies of the running print put first in `entries`, with those of
         it that already are."""
-        if self._state() not in RUNNING or self.last is None:
+        if print_state(self.printer) not in RUNNING or self.last is None:
             raise web_request.error("No print is running to print more of.")
         copies = web_request.get("copies")
         first = entries[0] if entries else None
@@ -1063,7 +1051,7 @@ class PrintQueue:
     def _startable(self, entry_id, new):
         """The entry to start, or raises why it can't be."""
         error = self.printer.command_error
-        if self._state() in RUNNING:
+        if print_state(self.printer) in RUNNING:
             raise error("A print is already running.")
         if entry_id == LAST and self.last is None:
             raise error("There is no print to run again.")
@@ -1142,7 +1130,7 @@ class PrintQueue:
         except Exception as e:
             # A 3MF reads as extracting before it's opened, so only a print
             # that still runs counts as started.
-            if self._state() in RUNNING:
+            if print_state(self.printer) in RUNNING:
                 logging.exception("vo_print_queue: after the start")
                 return
             if entry["mesh_profile"] is not None \

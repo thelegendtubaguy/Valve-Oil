@@ -135,6 +135,9 @@ import logging
 import os
 import re
 
+from .vo_printer_state import (print_state, printing, paused, slot_label,
+                               slot_number)
+
 EXTERNAL_SLOT = "slot16"
 HUB_SLOT_VARIABLE = "vo_box_hub_slot"
 # Steps that take filament out of the toolhead; a flow with one drops the bed
@@ -189,13 +192,6 @@ LAYER_LINE = re.compile(
 # While a command holding the G-code lock runs, how often the resume looks
 # again, in seconds; the print loop's own wait is 0.05 to 0.1 s.
 LOCK_POLL = .05
-
-
-def _slot_number(slot):
-    if isinstance(slot, str) and slot.startswith("slot") \
-            and slot[4:].isdigit():
-        return int(slot[4:])
-    return None
 
 
 def marks_before(fd, pos, pause):
@@ -273,14 +269,6 @@ def first_layer_after(fd, restart, recorded, pause):
         carry, lo = data[end:], lo + len(chunk)
         pause()
     return None
-
-
-def slot_label(slot):
-    """Name a slot the way the QIDI Box card does: slot5 is 2B."""
-    number = _slot_number(slot)
-    if number is None or number >= 16:
-        return "the external spool" if slot == EXTERNAL_SLOT else str(slot)
-    return "%d%s" % (number // 4 + 1, "ABCD"[number % 4])
 
 
 def _mm(value):
@@ -411,25 +399,13 @@ class BoxFlowRecovery:
                                     desc=self.gcode.gcode_help.get(name))
         return True
 
-    # ------------------------------------------------------------------ state
-    def _print_state(self):
-        print_stats = self.printer.lookup_object("print_stats", None)
-        if print_stats is None:
-            return None
-        # The state get_status reports, without building the rest of the
-        # status. This runs for each move dropped in a cancelled part.
-        state = getattr(print_stats, "state", None)
-        if isinstance(state, str):
-            return state
-        return print_stats.get_status(self.reactor.monotonic()).get("state")
-
     # ------------------------------------------------- bed drop on unload
     def drop_bed_before(self, steps):
         """Drops the bed before a flow of STEPS when it cuts or unloads and
         no print is running or paused."""
         if not steps or not any(step in UNLOAD_STEPS for step in steps):
             return
-        if self._print_state() in ("printing", "paused"):
+        if printing(self.printer):
             return
         self._drop_bed(UNLOAD_MIN_Z, UNLOAD_BED_DROP)
 
@@ -807,10 +783,9 @@ class BoxFlowRecovery:
         # pause_resume is paused from the start of PAUSE, so the pause's own
         # retract, lift, and park go through; print_stats says paused only
         # once the PAUSE line has finished.
-        pause_resume = self.printer.lookup_object("pause_resume", None)
         return self._filament_change or self._tool_change \
-            or bool(getattr(pause_resume, "is_paused", False)) \
-            or self._print_state() == "paused"
+            or paused(self.printer) \
+            or print_state(self.printer) == "paused"
 
     def _drops_moves(self):
         """Whether a move now would be dropped in a cancelled part."""
@@ -885,7 +860,7 @@ class BoxFlowRecovery:
         asked = gcmd.get_int("COLD", None, minval=0, maxval=1)
         if asked == 0:
             return None
-        state = self._print_state()
+        state = print_state(self.printer)
         printing = state in ("printing", "paused")
         cold_cut = self.printer.lookup_object("vo_cold_cut", None) is not None
         if asked is None:
@@ -900,7 +875,7 @@ class BoxFlowRecovery:
         return "asked"
 
     def _absolute_positioning(self):
-        if self._print_state() in ("printing", "paused"):
+        if printing(self.printer):
             return
         gcode_move = self.printer.lookup_object("gcode_move", None)
         if gcode_move is None or getattr(gcode_move, "absolute_coord", True):
@@ -996,7 +971,7 @@ class BoxFlowRecovery:
         nozzle = self._nozzle()
         if self._cooldown_timer is not None and nozzle is not None \
                 and nozzle[0] >= FAN_OFF_BELOW and not nozzle[1] \
-                and self._print_state() not in ("printing", "paused"):
+                and not printing(self.printer):
             # Full until the nozzle has cooled, also where the flow's own
             # steps turned it off.
             if abs((self._part_fan_speed() or 0.) - 1.) > .005:
@@ -1028,7 +1003,7 @@ class BoxFlowRecovery:
             return False
         nozzle = self._nozzle()
         if nozzle is None or nozzle[0] < FAN_OFF_BELOW or nozzle[1] \
-                or self._print_state() in ("printing", "paused"):
+                or printing(self.printer):
             return True
         return None
 
@@ -1112,7 +1087,7 @@ class BoxFlowRecovery:
         it can't be told. INLETS is each connected slot's inlet sensor, True
         with filament and None if unknown."""
         with_filament = sorted((s for s, present in inlets.items()
-                                if present), key=_slot_number)
+                                if present), key=slot_number)
         recorded = variables.get(HUB_SLOT_VARIABLE, "")
         last = variables.get("last_load_slot", EXTERNAL_SLOT)
         named = []

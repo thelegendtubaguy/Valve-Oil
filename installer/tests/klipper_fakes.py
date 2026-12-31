@@ -42,6 +42,9 @@ def load_extra(name: str, module_name: str | None = None, *, stand_ins: dict | N
         stand_ins["configfile"] = (sys.modules.get("configfile") or sys.modules.get("vo_test_configfile")
                                    or load_source("vo_test_configfile", KLIPPY / "configfile.py"))
         sys.modules.setdefault("vo_test_configfile", stand_ins["configfile"])
+    if (module_name or "").startswith("extras.") and "extras" not in {*stand_ins, *sys.modules}:
+        stand_ins["extras"] = types.ModuleType("extras")
+        stand_ins["extras"].__path__ = []
     return load_source(module_name or f"vo_extras.vo_{name}", EXTRAS_ROOT / f"{name}.py", stand_ins=stand_ins)
 
 
@@ -81,6 +84,24 @@ class CommandError(Exception):
 
 class ConfigError(Exception):
     """Klipper's printer.config_error."""
+
+
+class PrintStats:
+    """print_stats in a state, or in the one a function gives, with the rest of its status."""
+
+    def __init__(self, state="standby", **status):
+        self._state, self.status = state, status
+
+    @property
+    def state(self):
+        return self._state() if callable(self._state) else self._state
+
+    @state.setter
+    def state(self, state):
+        self._state = state
+
+    def get_status(self, eventtime=None):
+        return dict(self.status, state=self.state)
 
 
 class BeeperMcu:

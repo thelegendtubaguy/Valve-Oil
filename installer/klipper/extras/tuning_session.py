@@ -21,6 +21,7 @@ import subprocess
 import time
 
 from . import vo_accel_capture as accel_capture
+from .vo_printer_state import printing, paused
 
 ANALYZER = "/usr/local/lib/valve-oil/vo-services"
 # Outside the config folder, which Moonraker serves.
@@ -141,13 +142,7 @@ class TuningSession:
         return None, None
 
     def _printing(self):
-        stats = self.printer.lookup_object('print_stats', None)
-        # print_stats' state, not its status, which also works out the
-        # filament used.
-        if stats is not None and stats.state in ('printing', 'paused'):
-            return True
-        pause = self.printer.lookup_object('pause_resume', None)
-        return bool(getattr(pause, 'is_paused', False))
+        return printing(self.printer) or paused(self.printer)
 
     def _motors_param(self, gcmd):
         name = gcmd.get('STEPPER', None)

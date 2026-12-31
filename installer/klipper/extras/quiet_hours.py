@@ -39,6 +39,8 @@
 import logging
 import time
 
+from .vo_printer_state import print_state, saved_variables
+
 CHECK = 1.0
 # How often the printer's time zone is read again, as the update window or
 # the operator can change it while Klipper runs.
@@ -114,7 +116,7 @@ class QuietHours:
         self.printer = config.get_printer()
         self.reactor = self.printer.get_reactor()
         self.gcode = self.printer.lookup_object("gcode")
-        self.toolhead = self.print_stats = None
+        self.toolhead = None
         self.next_transform = None
         # The share of its speed a move along X or Y runs at; 1 outside.
         self.scale = 1.
@@ -158,7 +160,6 @@ class QuietHours:
                 name, handler, desc=self.gcode.gcode_help.get(name))
 
     def _ready(self):
-        self.print_stats = self.printer.lookup_object("print_stats", None)
         # vo-actor: the clock entering or leaving quiet hours, a print
         # starting or stopping inside them, or their settings changing;
         # changes only the toolhead's acceleration, the share of speed
@@ -222,7 +223,7 @@ class QuietHours:
 
     # -------------------------------------------------------- exhaust fan
     def _limit(self):
-        variables = self._variables()
+        variables = saved_variables(self.printer)
         return read_setting(variables, "vo_quiet_hours_exhaust") / 100.
 
     def exhaust_speed(self, speed):
@@ -309,10 +310,6 @@ class QuietHours:
         return self.muted
 
     # -------------------------------------------------------------- timer
-    def _variables(self):
-        return getattr(self.printer.lookup_object("save_variables", None),
-                       "allVariables", None) or {}
-
     def _hour(self, eventtime):
         if eventtime >= self.zone_at:
             self.zone_at = eventtime + ZONE_EVERY
@@ -321,11 +318,6 @@ class QuietHours:
             except AttributeError:
                 pass
         return self.local_hour()
-
-    def _print_state(self, eventtime):
-        if self.print_stats is None:
-            return None
-        return self.print_stats.get_status(eventtime).get("state")
 
     def _tick(self, eventtime):
         if self.printer.is_shutdown():
@@ -337,12 +329,12 @@ class QuietHours:
         return eventtime + CHECK
 
     def _update(self, eventtime):
-        variables = self._variables()
+        variables = saved_variables(self.printer)
         setting = lambda name: read_setting(variables, name)
         active = bool(setting("vo_quiet_hours")) and in_window(
             self._hour(eventtime), setting("vo_quiet_hours_start"),
             setting("vo_quiet_hours_end"))
-        state = self._print_state(eventtime)
+        state = print_state(self.printer)
         speed = setting("vo_quiet_hours_speed")
         slowing = active and state == "printing" and speed < 100
         if slowing != self.slowing or (slowing and speed != self.speed):

@@ -58,6 +58,8 @@ import logging
 import math
 import re
 
+from .vo_printer_state import saved_variables
+
 REFRESH_TIME = 1.0
 # QIDI's MAX_HEAT_TIME, the limit the Box heaters ship with.
 BOX_HEAT_TIME = 5.0
@@ -116,8 +118,7 @@ class BoxHeaterRefresh:
                          name, BOX_HEAT_TIME)
 
     def _cycle_time(self):
-        variables = getattr(self.printer.lookup_object("save_variables", None),
-                            "allVariables", None) or {}
+        variables = saved_variables(self.printer)
         if CYCLE_TIME_VARIABLE not in variables:
             return None
         value = variables[CYCLE_TIME_VARIABLE]
