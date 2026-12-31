@@ -104,7 +104,7 @@ A print changes Moonraker's database about once a second, so each of the service
 | Vibrations | 4.05 s | 1.50 s | 40 MB |
 | Axes map | 0.36 s | 0.27 s | 14 MB |
 
-`shaketune resonances` does the shaper search of Klipper's own `SHAPER_CALIBRATE` with the same code. It hasn't been timed on a printer.
+`shaketune resonances` does the shaper search of Klipper's own `SHAPER_CALIBRATE` with the same code, and `pressure-curve` works out a filament's pressure curve (`vo-services/src/pressure_curve.rs`). Neither has been timed on a printer.
 
 ### What an answer costs
 
