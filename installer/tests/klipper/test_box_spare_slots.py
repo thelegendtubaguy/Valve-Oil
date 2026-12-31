@@ -353,11 +353,16 @@ class Runout:
 
     def __init__(self, printer, mode):
         self.printer, self.runout_mode = printer, mode
+        self.reads = 0
+
+    def resolved(self, eventtime):
+        self.reads += 1
+        return None, None
 
     def mode(self):
         return self.runout_mode
 
-    def filament(self, slot, eventtime):
+    def filament(self, slot, eventtime, resolved):
         variables = self.printer.variables
         return (str(variables.get("type_slot%d" % slot, "")), str(variables.get("filament_slot%d" % slot, "")), "",
                 str(variables.get("color_slot%d" % slot, "")))
