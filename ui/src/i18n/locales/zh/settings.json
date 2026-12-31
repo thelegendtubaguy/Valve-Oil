@@ -6,8 +6,11 @@
       "box_runout": "耗材用完 缺料 断料 空料盘",
       "quiet_hours": "夜间模式 静音模式",
       "probe_count": "热床调平 探测点 测量网格",
-      "network": "Wi-Fi 无线网络 以太网 IP 地址",
-      "updates": "自动更新 固件升级"
+      "network": "Wi-Fi 无线网络 以太网 IP 地址 SSH NAS SMB",
+      "updates": "自动更新 固件升级 版本 关于 卸载",
+      "filament": "AMS 多色 材料 预热 spoolman 断料",
+      "alerts": "通知 ntfy discord telegram 蜂鸣器 声音",
+      "addons": "插件 tailscale zerotier octoeverywhere obico VPN AI 故障检测"
     }
   },
   "general": {
@@ -49,60 +52,28 @@
     "theme_dark": "深色",
     "theme_light": "浅色",
     "confirm_estop": "急停需要确认",
-    "warn_cpu": "检测到 CPU 降频时发出警告",
-    "warn_cpu_sub": "CPU 降频可能导致打印失败。",
-    "warn_drivers": "步进电机驱动过热时发出警告",
     "reset": "重置 Valve Oil UI 偏好设置",
-    "reset_confirm": "将 Valve Oil UI 的偏好设置恢复为默认值（此浏览器和打印机上）？"
+    "reset_confirm": "将 Valve Oil UI 的偏好设置恢复为默认值（此浏览器和打印机上）？",
+    "this_printer": "此打印机",
+    "this_browser": "此浏览器"
   },
   "sections": {
     "general": {
       "label": "常规",
-      "sub": "名称、时区、主题、警告"
-    },
-    "printer": {
-      "label": "打印机",
-      "sub": "打印开始、安全检查、QIDI Box"
+      "sub": "名称、颜色、语言、时间"
     },
     "toolhead": {
-      "label": "工具头",
-      "sub": "点动距离、速度、轴"
-    },
-    "cameras": {
-      "label": "摄像头",
-      "sub": "添加、编辑和移除摄像头"
-    },
-    "presets": {
-      "label": "温度预设",
-      "sub": "每种材料的目标温度"
-    },
-    "files": {
-      "label": "文件和编辑器",
-      "sub": "排序、拖放、编辑器"
+      "label": "工具头"
     },
     "share": {
-      "label": "网络共享",
-      "sub": "服务器上的打印文件"
-    },
-    "gcode_preview": {
-      "label": "G-code 预览",
-      "sub": "线宽、翻转、自动加载"
+      "label": "网络共享"
     },
     "timelapse": {
-      "label": "延时摄影",
-      "sub": "摄像头、停靠、渲染"
-    },
-    "notifications": {
-      "label": "通知",
-      "sub": "打印相关消息"
-    },
-    "addons": {
-      "label": "附加组件",
-      "sub": "远程访问与网络"
+      "label": "延时摄影"
     },
     "network": {
       "label": "网络",
-      "sub": "Wi-Fi 与以太网"
+      "sub": "Wi-Fi、网络共享、密码"
     },
     "printers": {
       "label": "已配对的打印机",
@@ -113,25 +84,44 @@
       "sub": "亮度、休眠和屏保"
     },
     "password": {
-      "label": "密码",
       "sub": "打印机的 qidi 密码"
     },
-    "about": {
-      "label": "关于",
-      "sub": "版本"
+    "cameras": {
+      "label": "摄像头"
+    },
+    "presets": {
+      "label": "温度预设"
+    },
+    "printing": {
+      "label": "打印",
+      "sub": "打印开始、热床网格、暂停"
+    },
+    "filament": {
+      "label": "耗材与 Box",
+      "sub": "耗材用尽、湿度、预设、料盘"
+    },
+    "hardware": {
+      "label": "硬件",
+      "sub": "热端、电机、风扇"
+    },
+    "camera": {
+      "label": "摄像头与延时摄影",
+      "sub": "画面与视频"
+    },
+    "alerts": {
+      "label": "提醒",
+      "sub": "消息、声音、灯光、安静时段"
+    },
+    "addons": {
+      "label": "附加组件",
+      "sub": "远程访问与监控"
     }
   },
   "screen": {
     "back": "返回设置",
     "sections": "设置分区",
     "waiting": "正在等待 Moonraker…",
-    "valve_oil_sub": "更新与自动更新",
-    "summary_release": "Valve Oil {{release}}",
-    "summary_release_auto_on": "Valve Oil {{release}}，自动更新已开启",
-    "summary_release_auto_off": "Valve Oil {{release}}，自动更新已关闭",
-    "summary_auto_on": "自动更新已开启",
-    "summary_auto_off": "自动更新已关闭",
-    "update_waiting": "等待更新"
+    "valve_oil_sub": "更新与自动更新"
   },
   "common": {
     "managed_by_config": "由你的 Moonraker 配置管理",
@@ -139,44 +129,15 @@
     "add_to": "添加到 {{label}}"
   },
   "toolhead": {
-    "moves": "移动",
-    "distances": "工具头距离值",
-    "distances_sub": "可选的点击步进，单位 mm，最多六项。",
-    "distances_label": "工具头距离值",
-    "move_length": "默认工具头移动距离",
-    "xy_speed": "默认工具头 XY 速度",
-    "z_speed": "默认工具头 Z 速度",
-    "gcode_coords": "使用 G-code 坐标",
-    "gcode_coords_sub": "显示 G-code 位置而不是工具头位置。",
-    "invert_x": "反转 X 控制",
-    "invert_y": "反转 Y 控制",
     "invert_z": "反转 Z 控制",
-    "extrude_length": "默认挤出长度",
-    "extrude_speed": "默认挤出速度",
     "z_adjust": "Z 偏移调整值",
     "z_adjust_sub": "调整 Z 偏移的步进，单位 mm，最多六项。",
-    "confirmations": "确认与辅助",
     "force_move": "激活 FORCE_MOVE 时需要确认",
     "manual_probe": "自动显示手动探针对话框",
     "manual_probe_sub": "手动探测运行时显示辅助窗口。",
     "bed_screws": "自动显示床螺丝调整对话框",
     "bed_screws_sub": "BED_SCREWS_ADJUST 运行时显示辅助窗口。",
-    "screws_tilt": "自动显示螺丝倾斜调整对话框",
-    "screws_tilt_sub": "SCREWS_TILT_CALCULATE 后显示辅助窗口。"
-  },
-  "files": {
-    "browser": "文件浏览器",
-    "sort_order": "文本排序顺序",
-    "sort_order_sub": "文件名的排序方式：按文本、按开头的数字或按版本号。",
-    "sort_default": "默认",
-    "sort_numeric": "数字前缀",
-    "sort_version": "版本",
-    "drag_drop": "文件和文件夹的拖放",
-    "drag_drop_sub": "将文件拖到文件夹上来移动。",
-    "editor": "文件编辑器",
-    "confirm_close": "关闭有未保存更改的编辑器时需要确认",
-    "auto_edit": "自动以编辑模式打开的扩展名",
-    "add_extension": "添加扩展名"
+    "options": "工具头选项"
   },
   "gcode_preview": {
     "extrusion_width": "挤出线宽",
@@ -187,11 +148,9 @@
     "flip_v": "垂直翻转",
     "draw_origin": "绘制原点",
     "draw_background": "绘制背景",
-    "show_animations": "显示动画",
-    "auto_load": "打印开始时自动加载文件",
-    "auto_load_mobile": "在移动设备上自动加载文件",
     "auto_follow": "加载文件时自动跟随进度",
-    "hide_bounding_box": "打印单个零件时隐藏零件包围盒"
+    "hide_bounding_box": "打印单个零件时隐藏零件包围盒",
+    "options": "预览选项"
   },
   "cameras": {
     "add": "添加摄像头",
@@ -305,12 +264,7 @@
     }
   },
   "about": {
-    "title": "版本信息",
-    "dev_build": "开发版",
-    "dev_build_n": "开发版 {{n}}",
     "qidi_klipper": "QIDI 的 Klipper",
-    "host_name": "主机名",
-    "updates": "Valve Oil 更新",
     "github": "GitHub 上的 Valve Oil"
   },
   "notifications": {
@@ -567,7 +521,6 @@
     "scanning": "正在查找网络…",
     "not_scanned": "扫描以查看打印机可访问的网络。",
     "none_found": "打印机没有找到任何 Wi-Fi 网络。",
-    "wifi_off": "Wi-Fi 已关闭。",
     "scan_failed": "扫描未完成：{{error}}",
     "moved": "Wi-Fi 已关闭。Valve Oil UI 在以太网上的地址为 {{address}}。",
     "current": "已连接",
@@ -633,16 +586,20 @@
     }
   },
   "printer": {
-    "intro": "Valve Oil 的设置保存在打印机上。它们适用于所有浏览器和触摸屏，除另有说明外会立即生效。",
     "groups": {
-      "print": "打印开始与结束",
+      "print": "打印开始",
+      "idle": "暂停与空闲",
+      "filament": "耗材",
+      "humidity": "Box 湿度",
+      "box_advanced": "高级",
+      "parts": "已安装的部件",
       "motion": "电机",
       "fans": "风扇",
-      "box": "QIDI Box",
-      "alerts": "提醒",
+      "hardware_advanced": "高级",
+      "alerts": "声音与灯光",
       "quiet": "安静时段",
       "calibration": "校准",
-      "diagnostics": "诊断"
+      "diagnostics": "Box 连接"
     },
     "more": "此项的作用",
     "reset": "重置为 {{value}}",
@@ -754,6 +711,8 @@
     "password": "密码",
     "saved": "网络共享已设置",
     "remove_title": "移除网络共享？",
-    "remove_body": "从共享复制的文件会保留在打印机上。"
+    "remove_body": "从共享复制的文件会保留在打印机上。",
+    "about": "打印网络文件夹中的文件。",
+    "set_up": "设置"
   }
 }

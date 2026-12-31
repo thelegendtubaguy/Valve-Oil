@@ -54,6 +54,13 @@ export function TimelapseSettingsSection() {
     <StepperRow {...props(k, row)} value={Number(s[k]) || 0} onChange={(v) => save(k, v)} disabled={blocked(k)} step={opts.step ?? 1} min={opts.min ?? 0} max={opts.max} digits={opts.digits ?? 0} unit={opts.unit} />
   )
 
+  if (!has.on)
+    return (
+      <SettingsCard title={t('settings.sections.timelapse.label')} icon={<Film size={14} />}>
+        {bool('enabled', TIMELAPSE_ROWS.enabled)}
+      </SettingsCard>
+    )
+
   return (
     <>
       <SettingsCard title={t('settings.sections.timelapse.label')} icon={<Film size={14} />}>

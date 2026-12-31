@@ -161,7 +161,7 @@ def check_settings(settings_md: str, klipper: str) -> None:
                         "\"Saved settings\". Add one with its default and what it does, linking its page")
     for name in sorted(documented - offered):
         problems.append(f"ui/src/state/vo-settings.ts: docs/settings.md lists the setting {name}, which Valve Oil "
-                        "UI's Settings → Printer doesn't offer. Add it to VO_SETTINGS")
+                        "UI's settings don't offer. Add it to VO_SETTINGS")
     read = (set(re.findall(r"save_variables\.variables\.(vo_\w+)", klipper))
             | set(re.findall(r"variables\.get\(\s*[\"'](vo_\w+)", klipper))
             | set(re.findall(r"_VARIABLE\s*=\s*[\"'](vo_\w+)[\"']", klipper)))

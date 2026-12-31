@@ -5,7 +5,7 @@ import { voAddonActions, type VoAddon, type VoAddonAction, type VoAddonJob, type
 import { actionsDisabled, dismissJob, hasStatusPanel, installBlocked, jobFor, runAddonAction, useAddons, watchAddons } from '../../state/addons'
 import { ObicoPanel, OctoEverywherePanel, TailscalePanel, ZerotierPanel } from './AddonPanels'
 import { SpoolmanSettings } from './SpoolmanSettings'
-import { WaitingCard } from './common'
+import { SettingsCard, WaitingCard } from './common'
 import { JobView, RunningBox } from './job-view'
 import { t, type MessageKey } from '../../i18n'
 
@@ -24,28 +24,36 @@ function versionText(addon: VoAddon) {
   return available ? t('settings.addons.version', { version: available }) : ''
 }
 
+/** Where spools are kept, which waits while an add-on changes. */
+export function SpoolPlaceSettings() {
+  useEffect(watchAddons, [])
+  const s = useAddons()
+  return <SpoolmanSettings addonBusy={s.list?.busy === true || s.pendingAction !== null} />
+}
+
 export function AddonsSettings() {
   useEffect(watchAddons, [])
   const s = useAddons()
   const addons = s.list?.addons ?? []
-
+  const title = t('settings.sections.addons.label')
+  if (!addons.length)
+    return (
+      <WaitingCard title={title} icon={<Puzzle size={14} />} waiting={!s.list && !s.unavailable}>
+        {!s.list ? (s.unavailable ? t('settings.addons.unavailable') : t('settings.addons.loading')) : t('settings.addons.none')}
+      </WaitingCard>
+    )
   return (
-    <>
-      <SpoolmanSettings addonBusy={s.list?.busy === true || s.pendingAction !== null} />
-      {addons.length > 0 && heldByPrinter(s.list) && <p className="m-0 text-ink-2">{t('settings.addons.printer_busy')}</p>}
-      {addons.length > 0 ? addons.map((addon) => <AddonCard key={addon.id} addon={addon} />) : (
-        <WaitingCard title={t('settings.sections.addons.label')} icon={<Puzzle size={14} />} waiting={!s.list && !s.unavailable}>
-          {!s.list ? (s.unavailable ? t('settings.addons.unavailable') : t('settings.addons.loading')) : t('settings.addons.none')}
-        </WaitingCard>
-      )}
-    </>
+    <SettingsCard title={title} icon={<Puzzle size={14} />}>
+      {heldByPrinter(s.list) && <p className="m-0 pb-3 text-ink-2">{t('settings.addons.printer_busy')}</p>}
+      {addons.map((addon) => <AddonRow key={addon.id} addon={addon} />)}
+    </SettingsCard>
   )
 }
 
 /** Whether a print or calibration keeps add-ons from being changed. A running add-on change explains itself. */
 const heldByPrinter = (list: VoAddonsList | null) => list != null && list.printer_busy && !list.busy
 
-function AddonCard({ addon }: { addon: VoAddon }) {
+function AddonRow({ addon }: { addon: VoAddon }) {
   const s = useAddons()
   const disabled = actionsDisabled(s)
   const actions = voAddonActions(addon)
@@ -64,20 +72,20 @@ function AddonCard({ addon }: { addon: VoAddon }) {
   }
 
   return (
-    <section className="card">
+    <section className="py-3.5 first:pt-0 last:pb-0">
       <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
         <div className="min-w-[min(260px,100%)] flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="m-0 text-[15px] font-bold">{addon.name}</h3>
+            <h4 className="m-0 text-[14px] font-semibold">{addon.name}</h4>
             {addon.homepage && (
               <a href={addon.homepage} target="_blank" rel="noopener noreferrer" className="text-ink-3 hover:text-accent-ink" aria-label={t('settings.addons.website', { name: addon.name })} title={addon.homepage}>
                 <ExternalLink size={14} />
               </a>
             )}
-            <span className={`pill ${TONE[addon.state]} pill-sm`}>{stateLabel(addon.state)}</span>
+            {addon.state !== 'not_installed' && <span className={`pill ${TONE[addon.state]} pill-sm`}>{stateLabel(addon.state)}</span>}
           </div>
-          {addon.description && <div className="mt-1 text-ink-2">{addon.description}</div>}
-          {version && <div className="mt-0.5 text-[12.5px] text-ink-3">{version}</div>}
+          {addon.description && <div className="mt-0.5 text-[12.5px] text-ink-3">{addon.description}</div>}
+          {version && addon.state !== 'not_installed' && <div className="mt-0.5 text-[12.5px] text-ink-3">{version}</div>}
           {blocked && <div className="mt-1 text-[12.5px] text-ink-3">{t('settings.addons.blocked', { names: addon.blocked_by.join(', ') })}</div>}
         </div>
         {!held && (actions.remove || primary) && (
@@ -88,7 +96,7 @@ function AddonCard({ addon }: { addon: VoAddon }) {
               </button>
             )}
             {primary && (
-              <button className={`btn btn-sm ${primary === 'remove' ? 'btn-danger' : 'btn-primary'}`} disabled={disabled} onClick={() => run(primary)}>
+              <button className={`btn btn-sm ${primary === 'remove' ? 'btn-danger' : primary === 'install' ? '' : 'btn-primary'}`} disabled={disabled} onClick={() => run(primary)}>
                 {pending && <Spinner size={12} />}
                 {buttonLabel(primary)}
               </button>

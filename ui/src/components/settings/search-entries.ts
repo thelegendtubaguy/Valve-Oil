@@ -7,25 +7,27 @@ import { valveOil } from '../../state/valve-oil'
 import type { TimelapseSettings } from '../history/logic'
 import type { SearchEntry } from './search-settings'
 import {
-  FILES_ROWS, GENERAL_ROWS, PASSWORD_ROWS, PREVIEW_ROWS, TIMELAPSE_ROWS, TOOLHEAD_ROWS, TOUCHSCREEN_ROWS,
-  hasRgbLight, hasTrinamicDrivers, timelapseAvailability, toolheadAvailability, type SettingSearchRow,
+  GENERAL_ROWS, PASSWORD_ROWS, PREVIEW_ROWS, TIMELAPSE_ROWS, TOOLHEAD_ROWS, TOUCHSCREEN_ROWS,
+  hasRgbLight, timelapseAvailability, toolheadAvailability, type SettingSearchRow,
 } from './search-rows'
 
 const entries = (section: string, rows: readonly SettingSearchRow[]): SearchEntry[] =>
   rows.map(([id, sub]) => ({ section, id, title: t(id), description: sub && t(sub) }))
 
-const { clock, warnDrivers, ...general } = GENERAL_ROWS
-const { forceMove, bedScrews, screwsTilt, ...toolhead } = TOOLHEAD_ROWS
+const { clock, ...general } = GENERAL_ROWS
+const { forceMove, bedScrews, ...toolhead } = TOOLHEAD_ROWS
 const { rgbSleep, ...touchscreen } = TOUCHSCREEN_ROWS
 const {
-  hyperlapseCycle, parkPosition, parkX, parkY, parkZHop, parkSpeed, parkTime, fwRetract,
+  enabled, hyperlapseCycle, parkPosition, parkX, parkY, parkZHop, parkSpeed, parkTime, fwRetract,
   retractDistance, retractSpeed, extrudeDistance, extrudeSpeed, targetLength, minFps, maxFps, outputFps, ...timelapse
 } = TIMELAPSE_ROWS
 
 function timelapseRows(s: TimelapseSettings | null): SettingSearchRow[] {
   if (!s) return []
   const has = timelapseAvailability(s)
+  if (!has.on) return [enabled]
   return [
+    enabled,
     ...Object.values(timelapse),
     ...(has.hyperlapse ? [hyperlapseCycle] : []),
     ...(has.park ? [parkPosition, parkZHop, parkSpeed, parkTime, fwRetract] : []),
@@ -36,7 +38,6 @@ function timelapseRows(s: TimelapseSettings | null): SettingSearchRow[] {
 }
 
 export function useSearchEntries(): SearchEntry[] {
-  const trinamic = usePrinter(hasTrinamicDrivers)
   const rgb = usePrinter(hasRgbLight)
   const toolheadHas = usePrinter(toolheadAvailability)
   const hasClock = useStore(printerClock, (s) => s != null)
@@ -44,17 +45,15 @@ export function useSearchEntries(): SearchEntry[] {
   const timelapseSettings = useTimelapse((s) => s.settings)
 
   return [
-    ...entries('general', [...Object.values(general), ...(hasClock ? [clock] : []), ...(trinamic ? [warnDrivers] : [])]),
+    ...entries('general', [...Object.values(general), ...(hasClock ? [clock] : [])]),
     ...entries('toolhead', [
       ...Object.values(toolhead),
       ...(toolheadHas.forceMove ? [forceMove] : []),
       ...(toolheadHas.bedScrews ? [bedScrews] : []),
-      ...(toolheadHas.screwsTilt ? [screwsTilt] : []),
-    ]),
-    ...entries('files', Object.values(FILES_ROWS)),
-    ...entries('gcode-preview', Object.values(PREVIEW_ROWS)),
-    ...entries('password', Object.values(PASSWORD_ROWS)),
+    ]).map((entry) => ({ ...entry, dialog: 'toolhead' as const })),
+    ...entries('gcode-preview', Object.values(PREVIEW_ROWS)).map((entry) => ({ ...entry, dialog: 'preview' as const })),
+    ...entries('network', Object.values(PASSWORD_ROWS)),
     ...entries('touchscreen', hasScreen ? [...Object.values(touchscreen), ...(rgb ? [rgbSleep] : [])] : []),
-    ...entries('timelapse', timelapseRows(timelapseSettings)),
+    ...entries('camera', timelapseRows(timelapseSettings)),
   ]
 }

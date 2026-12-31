@@ -3,7 +3,7 @@ import { t, type MessageKey } from '../../i18n'
 import { record } from '../../lib/json'
 import { useBoxPresent } from '../../state/box'
 import { usePrinter } from '../../state/printer'
-import { boxFansSlowed, meshGridStatus, VO_SETTINGS, type VoSetting, type VoSettingContext } from '../../state/vo-settings'
+import { boxFansSlowed, meshGridStatus, voSettingPage, voSettingValue, VO_SETTINGS, type VoSetting, type VoSettingContext } from '../../state/vo-settings'
 import type { SearchEntry } from './search-settings'
 
 const ALIASES: Readonly<Record<string, MessageKey>> = {
@@ -37,12 +37,18 @@ export function printerSettingTitle(setting: VoSetting) {
 export const printerSettingDescription = (setting: VoSetting) =>
   setting.bare ? undefined : t(`settings.printer.${setting.name}_sub` as MessageKey)
 
-export function printerSearchEntry(setting: VoSetting): SearchEntry {
+/** A setting whose switch is off isn't shown, so its result leads to the switch. */
+export function printerSearchEntry(setting: VoSetting, variables: Record<string, unknown>): SearchEntry {
+  const needs = setting.needs && !setting.forces ? VO_SETTINGS.find((s) => s.name === setting.needs) : undefined
+  const hidden = needs?.kind === 'switch' && voSettingValue(needs, variables, {}) === false
+  const id = hidden ? needs.name : setting.name
+  const page = voSettingPage(setting.group)
   const alias = ALIASES[setting.name]
   const group = t(`settings.printer.groups.${setting.group}` as MessageKey)
   return {
-    section: 'printer',
-    id: setting.name,
+    section: page,
+    id,
+    route: page === 'motion' ? ['tune', 'motion', id] : page === 'diagnostics' ? ['system', 'diagnostics', id] : undefined,
     title: printerSettingTitle(setting),
     description: printerSettingDescription(setting),
     aliases: alias ? `${group} ${t(alias)}` : group,

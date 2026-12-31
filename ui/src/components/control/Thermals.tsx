@@ -59,7 +59,7 @@ export function TempsActions({ presets: showPresets = true, children }: { preset
           items={presets.map((p) => ({ label: p.name, onSelect: () => void attempt(() => applyPreset(p)), disabled: !ready }))}
         />
       ) : (
-        <button type="button" className="btn btn-sm in-[.card]:px-2! in-[.card]:py-0.5! in-[.card]:text-[11.5px] max-sm:px-2! max-sm:text-[11.5px]" aria-label={`${t('control.temps.presets')}: ${t('control.temps.no_presets')}`} onClick={() => navigate('settings', 'presets')}>
+        <button type="button" className="btn btn-sm in-[.card]:px-2! in-[.card]:py-0.5! in-[.card]:text-[11.5px] max-sm:px-2! max-sm:text-[11.5px]" aria-label={`${t('control.temps.presets')}: ${t('control.temps.no_presets')}`} onClick={() => navigate('settings', 'filament')}>
           {t('control.temps.presets')}
         </button>
       )}

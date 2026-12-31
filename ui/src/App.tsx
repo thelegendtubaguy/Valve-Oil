@@ -13,14 +13,13 @@ import {
   Moon,
   Move,
   Printer3d,
-  RefreshCw,
   SlidersHorizontal,
   SquareTerminal,
   Sun,
   TriangleAlert,
   X,
 } from 'lucide-react'
-import { href, useRoute, useSubPath, type Route } from './lib/router'
+import { href, useOnUpdates, useRoute, useSubPath, type Route } from './lib/router'
 import { homeEditing } from './lib/home-interaction'
 import type { DashboardRoutes } from './dashboard/model'
 import { client, usePrinter } from './state/printer'
@@ -46,7 +45,7 @@ import { CaseLightButton } from './components/CaseLightButton'
 import { HealthButton } from './components/Panels'
 import { useUiSetting } from './components/settings/fluidd'
 
-import { useUpdateRunning, valveOil } from './state/valve-oil'
+import { useUpdateRunning, useValveOilView, valveOil } from './state/valve-oil'
 import { useUninstallShown } from './state/uninstall'
 import { UninstallScreen } from './components/updates/Uninstall'
 import { useMedia } from './lib/browser'
@@ -66,7 +65,6 @@ import { LoadBoundary } from './lib/load-recovery'
 // Every route loads its own screen when first opened.
 const HomeScreen = lazy(() => import('./screens/Home').then((m) => ({ default: m.HomeScreen })))
 const PrintersScreen = lazy(() => import('./screens/Printers').then((m) => ({ default: m.PrintersScreen })))
-const UpdatesScreen = lazy(() => import('./screens/Updates').then((m) => ({ default: m.UpdatesScreen })))
 const FilesScreen = lazy(() => import('./screens/Files').then((m) => ({ default: m.FilesScreen })))
 const ControlScreen = lazy(() => import('./screens/Control').then((m) => ({ default: m.ControlScreen })))
 const ConsoleScreen = lazy(() => import('./screens/Console').then((m) => ({ default: m.ConsoleScreen })))
@@ -97,13 +95,12 @@ const NAV: NavItem[] = [
 ]
 const NAV_END: NavItem[] = [
   { route: 'settings', labelKey: 'app.nav.settings', icon: <SlidersHorizontal size={I} /> },
-  { route: 'updates', labelKey: 'app.nav.updates', icon: <RefreshCw size={I} /> },
 ]
 
 const SCREENS: DashboardRoutes = {
   home: HomeScreen, printers: PrintersScreen, files: FilesScreen, filaments: FilamentsScreen,
   control: ControlScreen, console: ConsoleScreen, tune: TuneScreen,
-  history: HistoryScreen, system: SystemScreen, settings: SettingsScreen, updates: UpdatesScreen,
+  history: HistoryScreen, system: SystemScreen, settings: SettingsScreen,
 }
 
 /** Where an entry leads. Printers is the first printer's page, whichever printer is shown. */
@@ -141,7 +138,8 @@ export function App() {
   let body: ReactNode
   // Updates talks to Valve Oil's status service, not Moonraker, so it stays up while an update restarts Moonraker.
   // Printers is about all the paired printers, so it stays up whatever the shown one does.
-  const waits = route !== 'updates' && route !== 'printers'
+  const onUpdates = useOnUpdates()
+  const waits = !onUpdates && route !== 'printers'
   if (waits && conn !== 'open' && !keepScreens) body = <NotReady connecting={conn === 'connecting'} />
   // On a fresh page, wait for Klipper's first answer, so the screen doesn't draw empty and then rearrange itself.
   else if (waits && klippy === 'unknown' && !hadKlipper) body = <Loading className="py-16" size={24} />
@@ -176,8 +174,8 @@ export function App() {
           <div>
             <UpdateBanner />
             <Warnings />
-            {klippy !== 'ready' && klippy !== 'unknown' && conn === 'open' && route !== 'updates' && <KlippyStrip />}
-            {conn !== 'open' && connLost && (keepScreens || route === 'printers') && route !== 'updates' && <ConnStrip />}
+            {klippy !== 'ready' && klippy !== 'unknown' && conn === 'open' && !onUpdates && <KlippyStrip />}
+            {conn !== 'open' && connLost && (keepScreens || route === 'printers') && !onUpdates && <ConnStrip />}
             <OfferStrip />
             <SameItemsStrip />
           </div>
@@ -316,7 +314,7 @@ export function RailItem({ item, on }: { item: NavItem; on: boolean }) {
     <a href={navHref(item)} className={`rail-item ${on ? 'on' : ''}`} aria-current={on ? 'page' : undefined}>
       {item.icon}
       {t(item.labelKey)}
-      {item.route === 'updates' && <UpdatingBadge />}
+      {item.route === 'system' && <UpdatingBadge />}
     </a>
   )
 }
@@ -351,6 +349,7 @@ function MobileNav({ nav, route }: { nav: NavItem[]; route: Route }) {
               <a key={n.route} href={navHref(n)} className={`rail-item ${route === n.route ? 'on' : ''}`} onClick={() => setMore(false)}>
                 {n.icon}
                 {t(n.labelKey)}
+                {n.route === 'system' && <UpdatingBadge />}
               </a>
             ))}
             <button className={`rail-item ${screenOpen ? 'on' : ''}`} aria-pressed={screenOpen} onClick={() => (setMore(false), toggleScreenWindow())}>
@@ -393,23 +392,25 @@ function MobileNav({ nav, route }: { nav: NavItem[]; route: Route }) {
 }
 
 function UpdatingBadge() {
-  return useUpdateRunning() ? <span className="badge" title={t('app.nav.updating')} /> : null
+  const running = useUpdateRunning()
+  const waiting = (useValveOilView()?.waiting.length ?? 0) > 0
+  return running || waiting ? <span className="badge" title={t(running ? 'app.nav.updating' : 'updates.card.waiting')} /> : null
 }
 
 /** While Valve Oil updates the printer, on every screen, and through Moonraker and Klipper restarting for it. */
 function UpdateBanner() {
   const running = useUpdateRunning()
-  const route = useRoute()
+  const onUpdates = useOnUpdates()
   const install = useStore(valveOil, (s) => (s.status?.progress?.state === 'running' ? s.status.progress : null))
-  // The Updates screen says the same in its own card.
-  if (!running || route === 'updates') return null
+  // System → Updates says the same in its own card.
+  if (!running || onUpdates) return null
   return (
     <Strip>
       <Notice
         tone="warn"
         icon={<LoaderCircle size={16} className="spin" />}
         action={
-          <a href={href('updates')} className="flex-none font-semibold text-accent-ink">
+          <a href={href('system', 'updates')} className="flex-none font-semibold text-accent-ink">
             {t('app.details')}
           </a>
         }
@@ -674,7 +675,7 @@ function WarningLinks({ warning: w }: { warning: VoPrinterWarning }) {
       {w.url && more(w.url, t('app.warnings.support_issue'), true)}
       {canCalibrate && shaperWarning(w.id) && (route !== 'tune' || (sub && sub !== 'full')) && more(href('tune', 'full'), t('app.warnings.calibrate'))}
       {/* Valve Oil's update warnings, and a board it can't support yet, whose Boards entry says what to report. */}
-      {(w.id.startsWith('valve_oil_') || w.id.includes('_firmware_unsupported')) && route !== 'updates' && more(href('updates'), t('app.details'))}
+      {(w.id.startsWith('valve_oil_') || w.id.includes('_firmware_unsupported')) && !(route === 'system' && sub === 'updates') && more(href('system', 'updates'), t('app.details'))}
     </>
   )
 }

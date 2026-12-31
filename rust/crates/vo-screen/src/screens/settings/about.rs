@@ -1,4 +1,4 @@
-//! Settings → About: the printer's time zone and clock (`time_zone`), then the versions VO UI's Settings → About lists that the
+//! Settings → About: the printer's time zone and clock (`time_zone`), then the versions VO UI's System → Updates lists that the
 //! printer reports, Valve Oil's release (with its dev build) and the QIDI firmware from the status service, and
 //! Klipper's, Moonraker's, and the host name from Moonraker.
 

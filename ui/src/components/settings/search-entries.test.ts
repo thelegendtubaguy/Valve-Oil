@@ -37,12 +37,11 @@ describe('row search visibility', () => {
     const ids = listed()
     expect(ids()).toContain('settings.general.language')
     expect(ids()).not.toContain('settings.general.clock')
-    expect(ids()).not.toContain('settings.general.warn_drivers')
     expect(ids()).not.toContain('settings.toolhead.bed_screws')
     expect(ids()).not.toContain('settings.touchscreen.sleep')
 
     act(() => {
-      printer.set((s) => ({ ...s, objects: ['tmc2209 stepper_x'], settings: { bed_screws: {} } }))
+      printer.set((s) => ({ ...s, settings: { bed_screws: {} } }))
       printerClock.set({ hours: 24, follows_zone: true, country: null, zone_hours: 24 })
       valveOil.set((s) => ({
         ...s,
@@ -50,7 +49,6 @@ describe('row search visibility', () => {
       }))
     })
     expect(ids()).toContain('settings.general.clock')
-    expect(ids()).toContain('settings.general.warn_drivers')
     expect(ids()).toContain('settings.toolhead.bed_screws')
     expect(ids()).toContain('settings.touchscreen.sleep')
     expect(ids()).not.toContain('settings.touchscreen.rgb_sleep')

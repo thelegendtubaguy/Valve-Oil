@@ -1,7 +1,7 @@
 // Mockup B's toolhead card: one position line, then Move, Extrude, and Tune sections that fold to a one-line summary.
 // Which sections start open depends on whether a print is running; a section the user opens or closes stays that way.
 import { useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpToLine, ChevronRight, ChevronsDown, ChevronsUp, Ellipsis, House, Move3d, Lock, LockOpen, Pipette, Power, SlidersHorizontal, Snowflake } from 'lucide-react'
+import { ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpToLine, ChevronRight, ChevronsDown, ChevronsUp, Ellipsis, House, Move3d, Lock, LockOpen, Pipette, Power, Settings2, SlidersHorizontal, Snowflake } from 'lucide-react'
 import { Card, MenuButton, Stepper, confirm } from '../ui'
 import { NumberInput, Slider, homing, jog as jogAxis, send, sendHome, useHomedAxes, usePercent, useZOffset } from '../control/common'
 import { useBedDryHome, useJobActive, usePrinting } from '../../state/job'
@@ -11,6 +11,7 @@ import { Z_SPEED, Z_STEPS, axisSpeed, useClientMacro, useExtrudeGcode, useSteppe
 import { BoxTools } from '../box/BoxTools'
 import { printer, useHasCommand, useKlippyReady, usePrinter } from '../../state/printer'
 import { useUiSetting } from '../settings/fluidd'
+import { ToolheadOptions } from '../settings/Toolhead'
 import { useBoxSelect } from '../box/use-box-select'
 import { toast } from '../toast'
 import { readLocal, saveLocal, useStored } from '../../lib/browser'
@@ -55,9 +56,15 @@ export function ToolheadCard({ grouped = false }: { grouped?: boolean }) {
 
 /** The toolhead tools (clean, park, calibrations) behind one button; homing has its own buttons on the card. */
 function MoreMenu() {
-  const items = useToolItems()
-  if (!items.some(Boolean)) return null
-  return <MenuButton label={t('home.toolhead.more')} button={<Ellipsis size={16} />} items={items} />
+  const tools = useToolItems()
+  const [options, setOptions] = useState(false)
+  const items = [...tools, tools.some(Boolean) && null, { label: t('settings.toolhead.options'), icon: <Settings2 size={15} />, onSelect: () => setOptions(true) }]
+  return (
+    <>
+      <MenuButton label={t('home.toolhead.more')} button={<Ellipsis size={16} />} items={items} />
+      {options && <ToolheadOptions onClose={() => setOptions(false)} />}
+    </>
+  )
 }
 
 /** One number per axis: the live position, which you can click and type over to move there. An axis that isn't homed shows in amber. */

@@ -1,3 +1,5 @@
+import type { Route } from '../../lib/router'
+
 export type SearchEntry = {
   section: string
   /** The row's stable ID, omitted for results that open a section. */
@@ -5,6 +7,10 @@ export type SearchEntry = {
   title: string
   description?: string
   aliases?: string
+  /** The result's page when it isn't a section of Settings. */
+  route?: [Route, ...string[]]
+  /** The options dialog the row is in, which opens over Settings. */
+  dialog?: 'toolhead' | 'preview'
 }
 
 function normalize(text: string, language: string) {

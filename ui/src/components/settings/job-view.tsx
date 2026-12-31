@@ -1,4 +1,4 @@
-// A job's progress and log, shared by Settings → Add-ons and the Updates screen. Apart from Add-ons so the Updates
+// A job's progress and log, shared by Settings → Add-ons and System → Updates. Apart from Add-ons so the Updates
 // screen, which loads with the first page, doesn't bring the add-ons' settings with it.
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown } from 'lucide-react'

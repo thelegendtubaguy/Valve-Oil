@@ -1,10 +1,10 @@
 import { createContext, useContext, useEffect, useState, type ComponentProps, type ReactNode } from 'react'
-import { LoaderCircle, Plus, X } from 'lucide-react'
+import { ChevronDown, LoaderCircle, Plus, X } from 'lucide-react'
 import { Card, Spinner, Stepper, Toggle } from '../ui'
 import { useUiSetting, type UI_DEFAULTS, type UiSettingPath } from './fluidd'
 import { t } from '../../i18n'
 
-// Building blocks for the Settings sections and the Updates screen: a card of rows, each a title with an optional
+// Building blocks for Settings and System → Updates: a card of rows, each a title with an optional
 // explanation on the left and its control on the right, stacking on phones.
 
 export const SettingsRowTarget = createContext<string | undefined>(undefined)
@@ -34,6 +34,25 @@ export function SettingsCard({ title, icon, aside, children, footer }: { title: 
       <div className="@container grid grid-cols-1 divide-y divide-line">{children}</div>
       {footer && <CardFooter>{footer}</CardFooter>}
     </Card>
+  )
+}
+
+/** A card closed until it's asked for, for settings most people never change. Closed, it says what's inside. */
+export function FoldedCard({ title, icon, about, open = false, children }: { title: string; icon?: ReactNode; about: string; open?: boolean; children: ReactNode }) {
+  const [shown, setShown] = useState(open)
+  return (
+    <section className="card">
+      <button type="button" className="flex w-full items-center gap-3 border-0 bg-transparent p-0 text-left text-ink" aria-expanded={shown} onClick={() => setShown(!shown)}>
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="flex items-center gap-2 font-semibold">
+            <span className="text-accent-ink">{icon}</span> {title}
+          </span>
+          {!shown && <span className="truncate text-[12.5px] text-ink-3">{about}</span>}
+        </span>
+        <ChevronDown size={16} className={`flex-none text-ink-3 ${shown ? 'rotate-180' : ''}`} />
+      </button>
+      {shown && <div className="@container mt-4 grid grid-cols-1 divide-y divide-line">{children}</div>}
+    </section>
   )
 }
 

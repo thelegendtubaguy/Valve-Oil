@@ -14,15 +14,14 @@ The screens are along the left, or along the bottom on a phone with the rest und
   - <a id="the-rgb-light"></a>**The Fans and lights card** has the printer's switches and lights, a slider for each fan, and each light's color and brightness. On the Max 4, Plus 5, and Smart 5, **Light control** also picks the RGB light's effect (Solid, Breathe, Flow, Rainbow, Comet, Spread, or Flash), or **Printer status**, QIDI's own light that follows the print's progress. Any other effect lasts until Klipper restarts or you pick **Printer status** again. Slicer G-code can set the same effects with [`VO_LIGHT_EFFECT`](settings.md#commands). The lamp button in the top bar turns the case light on and off from any page.
 - **Printers**, while printers are paired, shows [all of them at once](paired-printers.md#see-every-printer-at-once) with their cameras, and their print statistics.
 - **Files** has the G-code files and the printer's configuration, with the editor and the G-code preview. Tick several files, or use **Select all**, to download, move, or delete them together, or to add them to the [print queue](print-start.md#queue-prints). With a [network share](network-shares.md) set up, it has its files too. Starting a print with a QIDI Box connected first matches each filament in the file to a loaded slot, or prints every filament from the external spool for that print.
-- **Library** has every spool the printer or your [Spoolman server](spoolman.md#browsing-your-spools) knows, with what's left on each, and the [filament library](qidi-box.md#the-filament-library). It has only the filaments while [**Keep spools**](spoolman.md#where-spools-are-kept) is **Off**.
+- **Library** has every spool the printer or your [Spoolman server](spoolman.md#browsing-your-spools) knows, with what's left on each, and the [filament library](qidi-box.md#the-filament-library).
 - **Control** has the toolhead, heaters, fans, lights, macros, and the speed and acceleration limits. The nozzle, bed, and chamber go no higher than the temperatures QIDI advertises for the printer, here, in temperature presets, and on the VO screen. That's a 370 °C nozzle, a 120 °C bed, and a 65 °C chamber on the Max 4, Plus 5, Q2, and Q2C, and a 300 °C nozzle and an 80 °C bed on the Smart 5. Klipper shuts the printer down a few degrees above them. A higher target from the console, a macro, or a print file heats to the same limit, and the console says so.
 - **Console** sends G-code and shows Klipper's replies. It works while Klipper is stopped, to read why. **Flip layout** puts the newest line at the top, and search, filters, **Copy**, **Clear**, and the command list are there too. Home's console has the same controls.
 - **Tune** starts with **Full calibration**. It guides you through input shaper, optional [chopper tuning](tools.md#chopper-tuning) and phase correction where the printer has them, a full bed mesh, and the print Z offset, in that order, with the camera beside it. A warning after the toolhead firmware is flashed links straight to it. **Bed**, **Probe**, **Motion**, **Filament**, and **Skew** keep the individual tools below. **Bed** shows and calibrates the bed mesh, runs the [bed soak test](tools.md#bed-soak-test), and levels the bed, with the [bed screws](tools.md#bed-screws) check and its dial at each screw. **Probe** runs probe accuracy and charts each sample, and has the [load-cell check](tools.md#nozzle-load-cell-check) and the endstops. **Motion** runs [Shake&Tune](tools.md#shaketune), [chopper tuning](tools.md#chopper-tuning), and [phase correction](tools.md#phase-correction), and shows the toolhead's accelerometer live, on printers with a `[resonance_tester]` section. **Filament** measures the loaded filament's [pressure advance](tools.md#pressure-advance) and [max flow](tools.md#max-flow). **Skew** has the [skew profiles](tools.md#skew-correction) that correct slanted prints. **Bed** and **Probe** show the camera beside their calibrations. The mesh's corners are named as you face the printer, and X0 Y0 is the front left on every supported printer.
 - **History**, **Queue**, and **Timelapse** are past prints, the [prints waiting to start](print-start.md#queue-prints), and timelapse videos. Select several timelapses, or all of them, to download them as one zip or delete them. With a QIDI Box, **Box** shows [what the Box did](#what-the-box-did).
-- **System** shows the printer's load, each board's firmware, services, logs, and [Diagnostics](#diagnostics).
+- **System** shows the printer's load, each board's firmware, [Updates](#updates), services, logs, and [Diagnostics](#diagnostics). A dot marks it while an update waits or runs.
 - **The printer menu** switches between your [paired printers](paired-printers.md) at the same address.
-- **Settings** has the printer's name, color, and icon, the language, theme, [Printer settings](#printer-settings), cameras, temperature presets, which can also set the auxiliary fan's speed, [Paired printers](paired-printers.md), [Add-ons](addons.md), and [Network](#network).
-- **Updates** is covered [below](#updates).
+- **Settings** is covered [below](#settings).
 
 ### Arrange Home
 
@@ -65,19 +64,38 @@ Each printer is added on its own. The icon opens the address it was added from, 
 
 Browsers don't offer to install it as an app, because the printer serves it over plain HTTP.
 
+## Settings
+
+| Page | What's there |
+|---|---|
+| **General** | The printer's name, color, icon, [time zone](#time-zone), and [clock](#clock), and this browser's [language](#language) and theme |
+| **Add-ons** | [Remote access and AI failure detection](addons.md) |
+| **Alerts** | [Notifications](notifications.md), the [load alert](qidi-box.md#load-alert)'s tune and light, the [finished print light](print-start.md#finished-print-light), and [quiet hours](settings.md#quiet-hours) |
+| **Camera and timelapse** | Cameras, and timelapse videos |
+| **Filament and Box** | What happens [when a spool runs out](qidi-box.md#when-a-spool-runs-out), the [humidity warning](qidi-box.md#box-humidity), temperature presets, which can also set the auxiliary fan's speed, [where spools are kept](spoolman.md#where-spools-are-kept), and the QIDI Box's fans under **Advanced** |
+| **Hardware** | The fitted [hotend](tools.md#hotends) and [polar cooler](print-start.md#polar-cooler), step loss, and fans, with the bed mesh's area under **Advanced** |
+| **Network** | [Wi-Fi and Ethernet](#network), the [network share](network-shares.md), and the [password](#password) |
+| **Paired printers** | [Pairing, and what the printers share](paired-printers.md) |
+| **Printing** | [Print start](print-start.md), long pauses, and when the motors turn off |
+| **Touchscreen** | Brightness, sleep, and the screensaver |
+
+**Toolhead options**, such as the Z direction and the Z offset steps, are in the menu of Home's toolhead card and behind the gear in **Control → Move**. The G-code preview has its own options beside it.
+
 ## Time zone
 
 **Settings → General → Time zone** sets the printer's [time zone](settings.md#time-zone), which the printer's clock, the VO screen, and the update window use. It shows the printer's time, and offers your browser's zone when the printer is on another. Valve Oil UI itself shows times in your browser's zone.
 
 ## Find a setting
 
-**Search settings** matches setting names, descriptions, and common terms in the language Valve Oil UI is showing. For example, in English, try **out of filament** to find what your QIDI Box does when a spool runs out. Choose a result to open its section. When a result names a setting, the page scrolls to it and briefly flashes an outline around its row. Results follow the settings available on your printer.
+**Search settings** matches setting names, descriptions, and common terms in the language Valve Oil UI is showing. For example, in English, try **out of filament** to find what your QIDI Box does when a spool runs out. Choose a result to open its page. When a result names a setting, the page scrolls to it and outlines its row. Toolhead and G-code preview options open in place. Results follow the settings available on your printer.
 
 ## Printer settings
 
-**Settings → Printer** has every Valve Oil [saved setting](settings.md#saved-settings), grouped as **Print start and end**, **Motors**, **Fans**, **QIDI Box**, **Alerts**, **Quiet hours**, **Calibration**, and **Diagnostics**. Each is saved on the printer as soon as you change it, as `SAVE_VARIABLE` does, so it applies to every browser and the touchscreen. It takes effect at once unless it says it waits for Klipper to restart.
+Valve Oil's [saved settings](settings.md#saved-settings) are in **Settings**, on **Printing**, **Filament and Box**, **Hardware**, and **Alerts**. The sweeping resonance test is in **Tune → Motion**, and the Box link monitor is in **System → Diagnostics**. Each is saved on the printer as soon as you change it, as `SAVE_VARIABLE` does, so it applies to every browser and the touchscreen. It takes effect at once unless it says it waits for Klipper to restart.
 
 - Settings the printer has no use for aren't shown. The X/Y homing guard, step-loss, and [hotend and mainboard fan](tools.md#max-4-fans) settings are only on the Max 4, and the QIDI Box settings need a Box. The circulation fan and heater switching settings need a USB Box, and the fans' heating plate temperatures show once a fan is set below 100%.
+- A setting that does nothing while another is off shows once that one is on, such as the hours of **Quiet hours**.
+- Settings few people need are under **Advanced**. Press it to open them.
 - Turning on **Correct the position after a slip** turns the step-loss monitor on too, and the monitor stays on until it's turned off.
 - The **?** beside each setting opens its section of these docs.
 
@@ -94,7 +112,7 @@ Browsers don't offer to install it as an app, because the printer serves it over
 
 ## Password
 
-**Settings → Password** changes the printer's `qidi` password, after you enter the current one. The new one needs at least 8 characters, can't be QIDI's default, and can't have a colon. See [The `qidi` password](install.md#the-qidi-password).
+**Change password** in **Settings → Network** changes the printer's `qidi` password, after you enter the current one. The new one needs at least 8 characters, can't be QIDI's default, and can't have a colon. See [The `qidi` password](install.md#the-qidi-password).
 
 ## Printer screen
 
@@ -148,15 +166,15 @@ Corrections and new languages are welcome as pull requests. See [`ui/README.md`]
 
 ## Updates
 
-The **Updates** screen has everything the **Valve Oil** section of Fluidd's Settings has, plus each install's steps as it runs, the installer's logs, and **Check now**. It shows the installed release, the QIDI firmware, each board's firmware, and what's waiting, with **Update now**, the **Automatic updates** and **Receive experimental updates** switches, **Check for updates**, and the **Update window**. See [Updating](install.md#updating) for how updates work.
+**System → Updates** has everything the **Valve Oil** section of Fluidd's Settings has, plus each install's steps as it runs and **Check now**. The installer's logs are in **System → Logs**. It shows the installed release, the QIDI firmware, each board's firmware, and what's waiting, with **Update now**, the **Automatic updates** and **Receive experimental updates** switches, **Check for updates**, and the **Update window**. See [Updating](install.md#updating) for how updates work.
 
 - **Check now** checks for updates straight away and installs nothing, whether or not automatic updates are on. See [Automatic updates](install.md#automatic-updates).
 - **Check for updates** sets how often the printer asks GitHub for a new release, every 6 hours unless you change it.
-- If you changed Valve Oil's files on purpose, close the warning **Valve Oil needs to be installed again.** with its **X**. **Updates** still says it, and the warning comes back after an update if the files are changed again. With automatic updates on, closing it doesn't stop Valve Oil from being installed again.
+- If you changed Valve Oil's files on purpose, close the warning **Valve Oil needs to be installed again.** with its **X**. **System → Updates** still says it, and the warning comes back after an update if the files are changed again. With automatic updates on, closing it doesn't stop Valve Oil from being installed again.
 - A waiting release lists what changed in each release since the one installed, with a link to each change on GitHub.
 
 - While an update runs, a banner on every screen says not to turn the printer off. The page reconnects by itself when the printer's services come back.
-- **Report a problem** has **Download support bundle**, and **Open an issue**, which has you download the bundle before it opens a GitHub bug report. See [Reporting a problem](troubleshooting.md#reporting-a-problem).
+- After an update that failed or stopped part way, **Report a problem** has **Download support bundle**, and **Open an issue**, which has you download the bundle before it opens a GitHub bug report. Both are always in [**System → Diagnostics**](#diagnostics). See [Reporting a problem](troubleshooting.md#reporting-a-problem).
 - **Uninstall** runs the same [uninstall](install.md#uninstall) as the installer, without the questions, and puts QIDI's firmware back on the boards. Fluidd's **Valve Oil** settings don't have it.
 - A QIDI firmware update that stopped part way says where, with **Continue the update**.
 - A board Valve Oil doesn't support yet has **Open a support issue** and **Download the report**. See [Boards Valve Oil doesn't support yet](install.md#boards-valve-oil-doesnt-support-yet).
@@ -165,7 +183,7 @@ The **Updates** screen has everything the **Valve Oil** section of Fluidd's Sett
 
 **System → Diagnostics → Fault check** reads the printer's logs for faults Valve Oil knows of, and says for each one what happened and what to do. Pick how far back to look (**Since Klipper started**, **Last 24 hours**, or **Whole log**), then press **Check the logs**. It runs at low priority, so it doesn't slow a print.
 
-**Download report** saves what it found, to attach to an issue. **Download support bundle** downloads the printer's logs with that report, and **Open an issue** opens a bug report for it, as on the Updates screen. What each finding means is in [Diagnostics](troubleshooting.md#diagnostics).
+**Download report** saves what it found, to attach to an issue. **Download support bundle** downloads the printer's logs with that report, and **Open an issue** opens a bug report for it. What each finding means is in [Diagnostics](troubleshooting.md#diagnostics).
 
 On the Max 4, **Stored driver faults** lists the faults the X and Y motor drivers remember. See [Faults stored in the motor drivers](troubleshooting.md#faults-stored-in-the-motor-drivers).
 
@@ -175,4 +193,4 @@ The installer puts Valve Oil UI in `~/vo-valve-oil-ui` and serves it beside [thi
 
 ## Undoing it
 
-Uninstalling, over SSH or with **Uninstall** on the [Updates](#updates) screen, removes Valve Oil UI and puts QIDI's Fluidd back.
+Uninstalling, over SSH or with **Uninstall** in [System → Updates](#updates), removes Valve Oil UI and puts QIDI's Fluidd back.

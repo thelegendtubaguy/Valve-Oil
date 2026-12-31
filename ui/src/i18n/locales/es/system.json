@@ -1,6 +1,7 @@
 {
   "tabs": {
     "overview": "Resumen",
+    "updates": "Actualizaciones",
     "services": "Servicios",
     "logs": "Registros",
     "ssh": "Consola SSH",
@@ -27,7 +28,6 @@
       "os": "Sistema operativo",
       "distribution": "Distribución",
       "distribution_like": "Distribución similar a",
-      "codename": "Nombre en clave",
       "kernel": "Kernel",
       "virtualization": "Virtualización"
     },
@@ -67,13 +67,8 @@
     "title": "MCU {{name}}",
     "info_title": "Información de la MCU {{name}}",
     "details": "Detalles",
-    "klipper_name": "Nombre en Klipper",
-    "micro_controller": "Microcontrolador",
     "version": "Versión",
-    "application": "Aplicación",
-    "non_critical": "Conexión no crítica",
     "disconnected": "Desconectada",
-    "connected": "Conectada",
     "awake": "Activa",
     "constants": "Constantes",
     "last_stats": "Últimas estadísticas",
@@ -241,7 +236,7 @@
       "running": "Comprobando los registros de la impresora. Puede tardar un minuto.",
       "failed": "La comprobación no pudo terminar.",
       "unreadable": "La respuesta de la impresora no es una que esta página pueda leer.",
-      "needs_newer": "La comprobación de fallos necesita una versión más reciente de Valve Oil. Actualiza Valve Oil en la pantalla Actualizaciones para usarla.",
+      "needs_newer": "La comprobación de fallos necesita una versión más reciente de Valve Oil. Actualiza Valve Oil en Sistema → Actualizaciones para usarla.",
       "not_run": "Todavía no se ha hecho ninguna comprobación.",
       "none_found": "No se encontraron fallos conocidos.",
       "found_one": "Se encontró {{count}} problema conocido.",

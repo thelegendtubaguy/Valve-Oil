@@ -14,34 +14,15 @@ export const GENERAL_ROWS = {
   clock: ['settings.general.clock'],
   theme: ['settings.general.theme'],
   confirmEstop: ['settings.general.confirm_estop'],
-  warnCpu: ['settings.general.warn_cpu', 'settings.general.warn_cpu_sub'],
-  warnDrivers: ['settings.general.warn_drivers'],
   reset: ['settings.general.reset'],
 } as const satisfies Record<string, SettingSearchRow>
 
 export const TOOLHEAD_ROWS = {
-  distances: ['settings.toolhead.distances', 'settings.toolhead.distances_sub'],
-  moveLength: ['settings.toolhead.move_length'],
-  xySpeed: ['settings.toolhead.xy_speed'],
-  zSpeed: ['settings.toolhead.z_speed'],
-  gcodeCoords: ['settings.toolhead.gcode_coords', 'settings.toolhead.gcode_coords_sub'],
-  invertX: ['settings.toolhead.invert_x'],
-  invertY: ['settings.toolhead.invert_y'],
   invertZ: ['settings.toolhead.invert_z'],
-  extrudeLength: ['settings.toolhead.extrude_length'],
-  extrudeSpeed: ['settings.toolhead.extrude_speed'],
   zAdjust: ['settings.toolhead.z_adjust', 'settings.toolhead.z_adjust_sub'],
   manualProbe: ['settings.toolhead.manual_probe', 'settings.toolhead.manual_probe_sub'],
   forceMove: ['settings.toolhead.force_move'],
   bedScrews: ['settings.toolhead.bed_screws', 'settings.toolhead.bed_screws_sub'],
-  screwsTilt: ['settings.toolhead.screws_tilt', 'settings.toolhead.screws_tilt_sub'],
-} as const satisfies Record<string, SettingSearchRow>
-
-export const FILES_ROWS = {
-  sortOrder: ['settings.files.sort_order', 'settings.files.sort_order_sub'],
-  dragDrop: ['settings.files.drag_drop', 'settings.files.drag_drop_sub'],
-  confirmClose: ['settings.files.confirm_close'],
-  autoEdit: ['settings.files.auto_edit'],
 } as const satisfies Record<string, SettingSearchRow>
 
 export const PREVIEW_ROWS = {
@@ -53,9 +34,6 @@ export const PREVIEW_ROWS = {
   flipV: ['settings.gcode_preview.flip_v'],
   drawOrigin: ['settings.gcode_preview.draw_origin'],
   drawBackground: ['settings.gcode_preview.draw_background'],
-  showAnimations: ['settings.gcode_preview.show_animations'],
-  autoLoad: ['settings.gcode_preview.auto_load'],
-  autoLoadMobile: ['settings.gcode_preview.auto_load_mobile'],
   autoFollow: ['settings.gcode_preview.auto_follow'],
   hideBoundingBox: ['settings.gcode_preview.hide_bounding_box'],
 } as const satisfies Record<string, SettingSearchRow>
@@ -110,17 +88,15 @@ export function searchRowProps([key, sub]: SettingSearchRow) {
   return { id: settingAnchor(key), title: t(key), sub: sub && t(sub) }
 }
 
-// Only Trinamic drivers report overheating.
-export const hasTrinamicDrivers = (s: PrinterState) => s.objects.some((object) => /^tmc\d+ /.test(object))
 export const hasRgbLight = (s: PrinterState) => s.objects.includes('neopixel RGB')
 
 export const toolheadAvailability = (s: PrinterState) => ({
   bedScrews: !!s.settings.bed_screws,
-  screwsTilt: !!s.settings.screws_tilt_adjust,
   forceMove: !!s.settings.force_move?.enable_force_move,
 })
 
 export const timelapseAvailability = (s: TimelapseSettings) => ({
+  on: s.enabled === true,
   hyperlapse: s.mode === 'hyperlapse',
   park: s.parkhead === true,
   customPark: s.parkpos === 'custom',

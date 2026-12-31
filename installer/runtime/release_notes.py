@@ -1,5 +1,5 @@
 """What changed in the releases after the installed one, from the "What's Changed" section of each GitHub release, for
-the Updates page in Valve Oil UI and on the VO screen.
+Valve Oil UI and the VO screen.
 
 prefetch() runs before the update check takes the installer lock, as the release checksum fetch does, and only when
 that check asked GitHub for the latest release and found one newer than the installed release. It reads GitHub's release

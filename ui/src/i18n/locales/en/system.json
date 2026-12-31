@@ -1,6 +1,7 @@
 {
   "tabs": {
     "overview": "Overview",
+    "updates": "Updates",
     "services": "Services",
     "logs": "Logs",
     "ssh": "SSH console",
@@ -27,7 +28,6 @@
       "os": "Operating system",
       "distribution": "Distribution",
       "distribution_like": "Distribution like",
-      "codename": "Codename",
       "kernel": "Kernel",
       "virtualization": "Virtualization"
     },
@@ -67,13 +67,8 @@
     "title": "{{name}} MCU",
     "info_title": "{{name}} MCU information",
     "details": "Details",
-    "klipper_name": "Klipper name",
-    "micro_controller": "Micro-controller",
     "version": "Version",
-    "application": "Application",
-    "non_critical": "Non-critical connection",
     "disconnected": "Disconnected",
-    "connected": "Connected",
     "awake": "Awake",
     "constants": "Constants",
     "last_stats": "Last stats",
@@ -241,7 +236,7 @@
       "running": "Checking the printer's logs. This can take a minute.",
       "failed": "The check couldn't finish.",
       "unreadable": "The printer's answer isn't one this page can read.",
-      "needs_newer": "The fault check needs a newer Valve Oil. Update Valve Oil on the Updates screen to use it.",
+      "needs_newer": "The fault check needs a newer Valve Oil. Update Valve Oil in System → Updates to use it.",
       "not_run": "No check has run yet.",
       "none_found": "No known faults found.",
       "found_one": "Found {{count}} known problem.",

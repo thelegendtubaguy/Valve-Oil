@@ -5,7 +5,7 @@
 //! WebSocket: JSON text messages with a `type` for control, binary messages for what the terminal shows and what the
 //! operator types (openspec/changes/archive/2026-12-08-add-ssh-console/design.md has the messages).
 //!
-//! A page signs in with the user's password, checked as Settings → Password checks it. While
+//! A page signs in with the user's password, checked as Settings → Network's password card checks it. While
 //! the password is still QIDI's default, `ready` says so and a page signs in without one; the service checks the
 //! default when the first page connects and again at each such sign-in. A signed-in page gets a new shell on a
 //! pseudo-terminal with a key that attaches it again from the same browser. A shell keeps running while no page shows
@@ -655,7 +655,7 @@ fn dimension(value: Option<&Value>) -> Option<u16> {
         .map(|count| count.min(1000) as u16)
 }
 
-/// Whether `password` is this user's, as Settings → Password checks it.
+/// Whether `password` is this user's, as Settings → Network's password card checks it.
 fn password_accepted(password: &str) -> bool {
     !password.is_empty()
         && password.len() <= PASSWORD_MAX

@@ -1,59 +1,87 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Bell, Camera, ChevronLeft, ChevronRight, Film, Folder, FolderSync, Info, KeyRound, Layers, Link2, Move, Printer, Puzzle, RefreshCw, SlidersHorizontal, Tablet, Thermometer, Wifi } from 'lucide-react'
+import { Bell, Camera, ChevronLeft, ChevronRight, Disc3, Link2, Play, Puzzle, SlidersHorizontal, Tablet, Wifi, Wrench } from 'lucide-react'
 import { Spinner } from '../components/ui'
 import { DashboardPage, regionPage, type Placement } from '../dashboard'
 import { useMedia } from '../lib/browser'
-import { href, useSubPath } from '../lib/router'
+import { href, navigate, useSubPath } from '../lib/router'
 import { useConnected, usePrinter } from '../state/printer'
-import { readValveOilOnce, useValveOilView, valveOil } from '../state/valve-oil'
-import { useStore } from '../lib/store'
-import { t, type MessageKey } from '../i18n'
+import { readValveOilOnce } from '../state/valve-oil'
+import { VO_SETTING_PAGES } from '../state/vo-settings'
+import { locale, t, type MessageKey } from '../i18n'
 import { GeneralSettings } from '../components/settings/General'
-import { ToolheadSettings } from '../components/settings/Toolhead'
 import { CameraSettings } from '../components/settings/Cameras'
 import { PresetSettings } from '../components/settings/Presets'
-import { FilesSettings } from '../components/settings/FilesSettings'
-import { GcodePreviewSettings } from '../components/settings/GcodePreviewSettings'
 import { TimelapseSettingsSection } from '../components/settings/Timelapse'
 import { NotificationSettings } from '../components/settings/Notifications'
 import { NetworkShareSettings } from '../components/settings/NetworkShare'
-import { AddonsSettings } from '../components/settings/Addons'
+import { AddonsSettings, SpoolPlaceSettings } from '../components/settings/Addons'
 import { TouchscreenSettings } from '../components/settings/Touchscreen'
 import { NetworkSettings } from '../components/settings/Network'
 import { PairedPrinterSettings } from '../components/settings/PairedPrinters'
 import { PasswordSettings } from '../components/settings/Password'
-import { PrinterSettings } from '../components/settings/PrinterSettings'
-import { AboutSettings } from '../components/settings/About'
+import { VoSettingCards } from '../components/settings/PrinterSettings'
 import { SettingsRowTarget } from '../components/settings/common'
 import { SettingsSearch } from '../components/settings/SettingsSearch'
 import type { SearchEntry } from '../components/settings/search-settings'
 
 // Settings, one section per sub-route (#/settings/cameras). Wide screens show the list of sections beside the open one;
-// phones show the list on #/settings and each section on its own page. The Valve Oil section of the Fluidd fork's
-// settings is the Updates screen here, which the list links to.
+// phones show the list on #/settings and each section on its own page. Updates and
+// versions are System's Updates tab.
 
 // `key` names the section's label and description in the settings messages (settings.sections.<key>).
-type Section = { id: string; key: string; icon: ReactNode; body: () => ReactNode; when?: (components: string[]) => boolean }
+type Section = { id: string; key: string; icon: ReactNode; body: () => ReactNode; alias?: MessageKey }
+
+function CameraAndTimelapse() {
+  const timelapse = usePrinter((s) => s.server?.components?.includes('timelapse') === true)
+  return (
+    <>
+      <CameraSettings />
+      {timelapse && <TimelapseSettingsSection />}
+    </>
+  )
+}
 
 const I = 17
 const SECTIONS: Section[] = [
   { id: 'general', key: 'general', icon: <SlidersHorizontal size={I} />, body: () => <GeneralSettings /> },
-  { id: 'printer', key: 'printer', icon: <Printer size={I} />, body: () => <PrinterSettings /> },
-  { id: 'toolhead', key: 'toolhead', icon: <Move size={I} />, body: () => <ToolheadSettings /> },
-  { id: 'cameras', key: 'cameras', icon: <Camera size={I} />, body: () => <CameraSettings /> },
-  { id: 'presets', key: 'presets', icon: <Thermometer size={I} />, body: () => <PresetSettings /> },
-  { id: 'files', key: 'files', icon: <Folder size={I} />, body: () => <FilesSettings /> },
-  { id: 'share', key: 'share', icon: <FolderSync size={I} />, body: () => <NetworkShareSettings /> },
-  { id: 'gcode-preview', key: 'gcode_preview', icon: <Layers size={I} />, body: () => <GcodePreviewSettings /> },
-  { id: 'timelapse', key: 'timelapse', icon: <Film size={I} />, body: () => <TimelapseSettingsSection />, when: (c) => c.includes('timelapse') },
-  { id: 'notifications', key: 'notifications', icon: <Bell size={I} />, body: () => <NotificationSettings /> },
-  { id: 'addons', key: 'addons', icon: <Puzzle size={I} />, body: () => <AddonsSettings /> },
-  { id: 'network', key: 'network', icon: <Wifi size={I} />, body: () => <NetworkSettings /> },
-  { id: 'printers', key: 'printers', icon: <Link2 size={I} />, body: () => <PairedPrinterSettings /> },
   { id: 'touchscreen', key: 'touchscreen', icon: <Tablet size={I} />, body: () => <TouchscreenSettings /> },
-  { id: 'password', key: 'password', icon: <KeyRound size={I} />, body: () => <PasswordSettings /> },
-  { id: 'about', key: 'about', icon: <Info size={I} />, body: () => <AboutSettings /> },
+  { id: 'printing', key: 'printing', icon: <Play size={I} />, body: () => <VoSettingCards groups={VO_SETTING_PAGES.printing} /> },
+  { id: 'filament', key: 'filament', icon: <Disc3 size={I} />, alias: 'settings.search.alias.filament', body: () => (
+    <>
+      <VoSettingCards groups={['filament', 'humidity']} />
+      <PresetSettings />
+      <SpoolPlaceSettings />
+      <VoSettingCards groups={['box_advanced']} />
+    </>
+  ) },
+  { id: 'hardware', key: 'hardware', icon: <Wrench size={I} />, body: () => <VoSettingCards groups={VO_SETTING_PAGES.hardware} /> },
+  { id: 'camera', key: 'camera', icon: <Camera size={I} />, body: () => <CameraAndTimelapse /> },
+  { id: 'alerts', key: 'alerts', icon: <Bell size={I} />, alias: 'settings.search.alias.alerts', body: () => (
+    <>
+      <NotificationSettings />
+      <VoSettingCards groups={VO_SETTING_PAGES.alerts} />
+    </>
+  ) },
+  { id: 'network', key: 'network', icon: <Wifi size={I} />, alias: 'settings.search.alias.network', body: () => (
+    <>
+      <NetworkSettings />
+      <NetworkShareSettings />
+      <PasswordSettings />
+    </>
+  ) },
+  { id: 'addons', key: 'addons', icon: <Puzzle size={I} />, alias: 'settings.search.alias.addons', body: () => <AddonsSettings /> },
+  { id: 'printers', key: 'printers', icon: <Link2 size={I} />, body: () => <PairedPrinterSettings /> },
 ]
+// Where the sections people have links to went.
+const MOVED: Record<string, string> = {
+  printer: 'printing', presets: 'filament', cameras: 'camera', timelapse: 'camera', notifications: 'alerts',
+  share: 'network', password: 'network',
+}
+/** General first, as the page Settings opens on, then the rest by name in the language shown. */
+const inOrder = () => {
+  const [general, ...rest] = SECTIONS
+  return [general, ...rest.sort((a, b) => sectionLabel(a).localeCompare(sectionLabel(b), locale()))]
+}
 const sectionLabel = (s: Section) => t(`settings.sections.${s.key}.label` as MessageKey)
 const sectionSub = (s: Section) => t(`settings.sections.${s.key}.sub` as MessageKey)
 const VALVE_OIL_NAME = 'Valve Oil'
@@ -61,10 +89,13 @@ const VALVE_OIL_NAME = 'Valve Oil'
 export function SettingsScreen() {
   useEffect(readValveOilOnce, [])
   const [sub, setting] = useSubPath()
-  const components = usePrinter((s) => s.server?.components ?? [])
   const open = useConnected()
-  const sections = SECTIONS.filter((s) => !s.when || s.when(components))
-  const current = sections.find((s) => s.id === sub)
+  const sections = inOrder()
+  const current = sections.find((s) => s.id === (MOVED[sub] ?? sub))
+  useEffect(() => {
+    if (sub === 'about') navigate('system', 'updates')
+    if (sub === 'toolhead') navigate('control', 'move')
+  }, [sub])
   const wide = useMedia('(min-width: 1024px)')
   const showNavigation = wide || !current
   const showSection = wide || !!current
@@ -77,9 +108,9 @@ export function SettingsScreen() {
       section: s.id,
       title: sectionLabel(s),
       description: sectionSub(s),
-      aliases: s.id === 'network' ? t('settings.search.alias.network') : undefined,
+      aliases: s.alias && t(s.alias),
     })),
-    { section: 'updates', title: t('updates.title'), description: t('settings.screen.valve_oil_sub'), aliases: `${VALVE_OIL_NAME} ${t('settings.search.alias.updates')}` },
+    { section: 'updates', route: ['system', 'updates'], title: t('updates.title'), description: t('settings.screen.valve_oil_sub'), aliases: `${VALVE_OIL_NAME} ${t('settings.search.alias.updates')}` },
   ]
   const definition = regionPage({
     route: 'settings',
@@ -97,9 +128,8 @@ export function SettingsScreen() {
         <SectionList beside={wide} open={current?.id}>
           <SettingsSearch sections={searchSections} connected={open}>
             {sections.map((s) => (
-              <NavRow key={s.id} href={href('settings', s.id)} icon={s.icon} title={sectionLabel(s)} sub={wide ? undefined : sectionSub(s)} on={(current ?? (sub ? undefined : sections[0]))?.id === s.id} />
+              <NavRow key={s.id} href={href('settings', s.id)} icon={s.icon} title={sectionLabel(s)} sub={sectionSub(s)} on={(current ?? (sub ? undefined : sections[0]))?.id === s.id} />
             ))}
-            <UpdatesLink beside={wide} />
           </SettingsSearch>
         </SectionList>
       ),
@@ -180,26 +210,4 @@ function NavRow({ href, icon, title, sub, subClass = 'text-ink-3', on }: { href:
       <ChevronRight size={16} className={`flex-none text-ink-3 ${on == null ? '' : 'lg:hidden'}`} />
     </a>
   )
-}
-
-/**
- * Valve Oil's own settings live on the Updates screen, as the fork's Valve Oil section does in Fluidd. The row reads the
- * status once when Settings opens; the page reads it again when Valve Oil's printer warnings change, which is how a
- * waiting update shows up. Beside a section it says only that an update waits.
- */
-function UpdatesLink({ beside }: { beside: boolean }) {
-  const auto = useStore(valveOil, (s) => s.status?.auto_update.enabled)
-  const view = useValveOilView()
-  const release = view?.release
-  const waiting = !!view && view.waiting.length > 0
-  const summary = !view
-    ? t('settings.screen.valve_oil_sub')
-    : release
-      ? auto == null
-        ? t('settings.screen.summary_release', { release })
-        : t(auto ? 'settings.screen.summary_release_auto_on' : 'settings.screen.summary_release_auto_off', { release })
-      : auto == null
-        ? ''
-        : t(auto ? 'settings.screen.summary_auto_on' : 'settings.screen.summary_auto_off')
-  return <NavRow href={href('updates')} icon={<RefreshCw size={I} />} title={VALVE_OIL_NAME} sub={waiting ? t('settings.screen.update_waiting') : beside ? undefined : summary} subClass={waiting ? 'font-semibold text-accent-ink' : undefined} />
 }

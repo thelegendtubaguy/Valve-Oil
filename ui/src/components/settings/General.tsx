@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Globe, Monitor, Moon, RotateCcw, SlidersHorizontal, Sun, TriangleAlert, Upload, X } from 'lucide-react'
+import { Globe, Monitor, Moon, Printer, RotateCcw, Sun, Upload, X } from 'lucide-react'
 import { confirm, Segmented } from '../ui'
 import { attempt, toast } from '../toast'
 import { setTheme, useThemePreference } from '../../lib/theme'
@@ -19,26 +19,28 @@ import { pickClock, printerClock } from '../../state/printer-clock'
 import { ICON_MAX_BYTES, iconFileProblem, iconHref, isSvgIcon, PALETTE } from '../../lib/identity'
 import { previewColor as showPreview, useAccentColor, useCurrentIcon, useIcon } from '../../state/identity'
 import { fmtSize } from '../../lib/format'
-import { usePrinter } from '../../state/printer'
-import { GENERAL_ROWS, hasTrinamicDrivers, searchRowProps } from './search-rows'
+import { GENERAL_ROWS, searchRowProps } from './search-rows'
 
 export function GeneralSettings() {
   const theme = useThemePreference()
   const [name, setName] = useUiSetting('general.instanceName')
   const model = useStore(valveOil, (s) => s.status?.printer.name ?? '')
-  const trinamic = usePrinter(hasTrinamicDrivers)
 
   return (
     <>
-      <SettingsCard title={t('settings.sections.general.label')} icon={<SlidersHorizontal size={14} />}>
+      <SettingsCard title={t('settings.general.this_printer')} icon={<Printer size={14} />}>
         <Row {...searchRowProps(GENERAL_ROWS.printerName)} wide>
           <TextField value={name} onSave={setName} placeholder={model} label={t('settings.general.printer_name')} />
         </Row>
-        <TimeZoneRow />
         <ColorRow />
         <IconRow />
-        <LanguageRow />
+        <TimeZoneRow />
         <ClockRow />
+        <UiToggleRow path="general.confirmOnEstop" {...searchRowProps(GENERAL_ROWS.confirmEstop)} />
+      </SettingsCard>
+
+      <SettingsCard title={t('settings.general.this_browser')} icon={<Monitor size={14} />}>
+        <LanguageRow />
         <Row {...searchRowProps(GENERAL_ROWS.theme)}>
           <Segmented
             label={t('settings.general.theme')}
@@ -51,15 +53,6 @@ export function GeneralSettings() {
             ]}
           />
         </Row>
-        <UiToggleRow path="general.confirmOnEstop" {...searchRowProps(GENERAL_ROWS.confirmEstop)} />
-      </SettingsCard>
-
-      <SettingsCard title={t('system.overview.warnings.title')} icon={<TriangleAlert size={14} />}>
-        <UiToggleRow path="warnings.warnOnCpuThrottled" {...searchRowProps(GENERAL_ROWS.warnCpu)} />
-        {trinamic && <UiToggleRow path="warnings.warnOnStepperDriverOverheating" {...searchRowProps(GENERAL_ROWS.warnDrivers)} />}
-      </SettingsCard>
-
-      <SettingsCard title="Valve Oil UI" icon={<RotateCcw size={14} />}>
         <Row {...searchRowProps(GENERAL_ROWS.reset)}>
           <button className="btn btn-sm btn-danger" onClick={resetPreferences}>
             <RotateCcw size={13} /> {t('common.reset')}
@@ -121,7 +114,7 @@ function TimeZoneRow() {
     try {
       const parsed = parseTimeZone(await statusRequest('/time-zone', 'POST', undefined, { zone }))
       if (parsed) setStatus(parsed)
-      // The Updates screen reads its window in this zone.
+      // System → Updates reads its window in this zone.
       void poll()
     } catch (e) {
       toast(t('settings.general.time_zone_error', { error: errorText(e) }), 'error')

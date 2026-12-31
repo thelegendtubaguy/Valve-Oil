@@ -14,6 +14,9 @@ import { measureShown } from '../components/tune/filament-measure'
 import { tuneTab, tuneTabs, type TuneTab } from '../components/tune/tabs'
 import { DashboardPage, regionPage, type GridDefinition } from '../dashboard'
 import { useMedia } from '../lib/browser'
+import { SettingsRowTarget } from '../components/settings/common'
+import { VoSettingCards } from '../components/settings/PrinterSettings'
+import { VO_SETTING_PAGES } from '../state/vo-settings'
 import { t } from '../i18n'
 // Klipper's replies, which Tune reads its probe results, sweeps, and mesh points from, arrive through the console's store.
 import '../components/console/store'
@@ -40,7 +43,7 @@ export function layout(regions: Region[], columns: number): GridDefinition {
 }
 
 export function TuneScreen() {
-  const sub = useSubPath()[0]
+  const [sub, row] = useSubPath()
   const has = { full: usePrinter(supportsCalibration), bed: useHasBed(), motion: usePrinter((s) => !!s.settings.resonance_tester), filament: usePrinter((s) => measureShown(s.status.vo_pressure_curve)), skew: usePrinter((s) => 'vo_skew' in s.status) }
   const tab = tuneTab(sub, has)
   const phaseSupported = useObject('vo_phase_correction').supported !== false
@@ -96,7 +99,7 @@ export function TuneScreen() {
       ...(accuracy ? [{ id: 'accuracy', node: pending(<ProbeAccuracyCard />), x: 0 }] : []),
       ...(loadCell ? [{ id: 'load-cell', node: pending(<LoadCellCard />), x: 0 }] : []),
       { id: 'endstops', node: pending(<EndstopsCard />), x: 0 },
-    ] : tab === 'motion' ? [{ id: 'motion', node: pending(<MotionPanel phase={phase} chopper={chopper} />), span: 2 }]
+    ] : tab === 'motion' ? [{ id: 'motion', node: pending(<MotionPanel phase={phase} chopper={chopper} />), span: 2 }, { id: 'sweep', node: <SettingsRowTarget.Provider value={row}><VoSettingCards groups={VO_SETTING_PAGES.motion} /></SettingsRowTarget.Provider>, span: 2 }]
       : tab === 'filament' ? [{ id: 'filament', node: pending(<FilamentCards />), span: 2 }]
       : [{ id: 'skew', node: pending(<SkewCard />), span: 2 }]),
   ]

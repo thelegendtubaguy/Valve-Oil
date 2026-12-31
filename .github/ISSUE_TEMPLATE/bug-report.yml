@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting this. The quickest way in is **Report a problem → Open an issue** in Valve Oil UI (**Updates**) or Fluidd (**Settings → Valve Oil**). It fills in this form and downloads the support bundle to attach below.
+        Thanks for reporting this. The quickest way in is **Open an issue** in Valve Oil UI (**System → Diagnostics**) or **Report a problem → Open an issue** in Fluidd (**Settings → Valve Oil**). It fills in this form and downloads the support bundle to attach below.
         Testing a dev prerelease? Report what failed here, and pick **Dev prerelease** under how you installed.
 
   - type: checkboxes
@@ -37,7 +37,7 @@ body:
     id: printer_details
     attributes:
       label: Printer details
-      description: Filled in by **Report a problem**. Otherwise, run the block in [Printer details](https://github.com/thelegendtubaguy/valve-oil/blob/main/docs/troubleshooting.md#printer-details) over SSH and paste everything it prints. It only reads files.
+      description: Filled in by **Open an issue**. Otherwise, run the block in [Printer details](https://github.com/thelegendtubaguy/valve-oil/blob/main/docs/troubleshooting.md#printer-details) over SSH and paste everything it prints. It only reads files.
       render: text
       placeholder: |
         Valve Oil: 26.11.05.1 installed 2026-11-05T07:21:35Z
@@ -160,7 +160,7 @@ body:
       label: Logs and files
       description: |
         Drag files in here. See [Logs](https://github.com/thelegendtubaguy/valve-oil/blob/main/docs/troubleshooting.md#logs) for where to find them.
-        - **Best: the support bundle.** **Report a problem → Open an issue** downloads `valve-oil-support-….zip` to your browser's downloads folder, with `klippy.log`, `moonraker.log`, and Valve Oil's reports.
+        - **Best: the support bundle.** **Open an issue** downloads `valve-oil-support-….zip` to your browser's downloads folder, with `klippy.log`, `moonraker.log`, and Valve Oil's reports.
         - **Printing, Klipper, or QIDI Box problems without the bundle:** `klippy.log`, taken right after the problem, before restarting Klipper. With RS-485 Box hardware, add `vo_box485_report.json`, written by `VO_RS_BOX_REPORT`.
         - **Install, update, or uninstall problems:** the full installer output, or `journalctl -u vo-auto-update.service` for automatic updates (`tltg-optimized-auto-update.service` for an update from a release before 26.11.22.3).
         - **Print problems:** the sliced `.gcode` or `.gcode.3mf`, zipped.

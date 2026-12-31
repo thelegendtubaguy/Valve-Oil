@@ -2,7 +2,7 @@
 
 [← Back to the README](../README.md)
 
-Every setting this project adds, in one place. Run these from Fluidd's console. Valve Oil UI's [Settings → Printer](valve-oil-ui.md#printer-settings) sets the saved settings too.
+Every setting this project adds, in one place. Run these from Fluidd's console. Valve Oil UI's [Settings](valve-oil-ui.md#printer-settings) sets the saved settings too.
 
 ## Saved settings
 
@@ -129,7 +129,7 @@ Valve Oil's earlier `TLTG_` command names, and the earlier `OPTIMIZED_` names of
 
 ## Updates
 
-Fluidd's Settings page has a **Valve Oil** section, and Valve Oil UI an [Updates](valve-oil-ui.md#updates) screen, with the **Automatic updates** switch, the **Update window**, and **Update now**. Valve Oil UI and the VO screen also have **Check for updates**, how often the printer asks GitHub for a new release, every 6 hours unless you change it. Valve Oil UI also has **Receive experimental updates**, off by default, which installs development builds instead of releases. See [Experimental updates](install.md#experimental-updates). Over SSH:
+Fluidd's Settings page has a **Valve Oil** section, and Valve Oil UI has [System → Updates](valve-oil-ui.md#updates), with the **Automatic updates** switch, the **Update window**, and **Update now**. Valve Oil UI and the VO screen also have **Check for updates**, how often the printer asks GitHub for a new release, every 6 hours unless you change it. Valve Oil UI also has **Receive experimental updates**, off by default, which installs development builds instead of releases. See [Experimental updates](install.md#experimental-updates). Over SSH:
 
 | Command | What it does |
 |---|---|
@@ -147,7 +147,7 @@ See [Installing, updating, and uninstalling](install.md) for the dry run and the
 
 ## Quiet hours
 
-Quiet hours make the printer quieter every night between two hours, for a long print you leave running while people sleep nearby. Turn them on and set them in Valve Oil UI's **Settings → Printer** or on the VO screen's **Settings → Printer**. They start at `vo_quiet_hours_start` and end at `vo_quiet_hours_end` on the printer's clock, in its [time zone](#time-zone), so 22 to 8 runs from 22:00 to 08:00 the next morning. During them:
+Quiet hours make the printer quieter every night between two hours, for a long print you leave running while people sleep nearby. Turn them on and set them in Valve Oil UI's **Settings → Alerts** or on the VO screen's **Settings → Printer**. They start at `vo_quiet_hours_start` and end at `vo_quiet_hours_end` on the printer's clock, in its [time zone](#time-zone), so 22 to 8 runs from 22:00 to 08:00 the next morning. During them:
 
 - A running print moves at the share of its speed and acceleration set in **Print speed**, from 50% to 100%. Retracts, purges, and QIDI Box loads keep their speed. The print's own speed and acceleration commands can't raise it, and **Speed** in the print's Tune panel stays yours to change on top of it. A paused print, calibrations, and moves you make between prints aren't slowed.
 - The exhaust fan runs no faster than **Exhaust fan limit**, whatever the print or you ask for. The part cooling, auxiliary, hotend, and board fans aren't changed, since a print needs them.

@@ -1,4 +1,4 @@
-// The network share's service (vo-services shares) at /vo-shares/api, as Files' Share tab and Settings → Network share
+// The network share's service (vo-services shares) at /vo-shares/api, as Files' Share tab and Settings → Network
 // use it: GET state, and POST save, remove, list, copy, and cancel, each with `X-Valve-Oil: shares`. No server is
 // contacted. A copy takes about 5 seconds, then the file is among the printer's G-code files in Share/. Saving a server
 // with "off" in its name fails as one that doesn't answer, and the password "wrong" as one it refuses.

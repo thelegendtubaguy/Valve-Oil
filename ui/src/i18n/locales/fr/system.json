@@ -1,6 +1,7 @@
 {
   "tabs": {
     "overview": "Vue d’ensemble",
+    "updates": "Mises à jour",
     "services": "Services",
     "logs": "Journaux",
     "ssh": "Console SSH",
@@ -27,7 +28,6 @@
       "os": "Système d’exploitation",
       "distribution": "Distribution",
       "distribution_like": "Distribution apparentée",
-      "codename": "Nom de code",
       "kernel": "Noyau",
       "virtualization": "Virtualisation"
     },
@@ -67,13 +67,8 @@
     "title": "MCU {{name}}",
     "info_title": "Informations du MCU {{name}}",
     "details": "Détails",
-    "klipper_name": "Nom dans Klipper",
-    "micro_controller": "Microcontrôleur",
     "version": "Version",
-    "application": "Application",
-    "non_critical": "Connexion non critique",
     "disconnected": "Déconnecté",
-    "connected": "Connecté",
     "awake": "Actif",
     "constants": "Constantes",
     "last_stats": "Dernières statistiques",
@@ -241,7 +236,7 @@
       "running": "Vérification des journaux de l’imprimante. Cela peut prendre une minute.",
       "failed": "La vérification n’a pas pu aboutir.",
       "unreadable": "La réponse de l’imprimante n’est pas lisible par cette page.",
-      "needs_newer": "La recherche de pannes demande une version plus récente de Valve Oil. Mettez Valve Oil à jour depuis l’écran Mises à jour pour l’utiliser.",
+      "needs_newer": "La recherche de pannes demande une version plus récente de Valve Oil. Mettez Valve Oil à jour dans Système → Mises à jour pour l’utiliser.",
       "not_run": "Aucune vérification lancée pour l’instant.",
       "none_found": "Aucune panne connue trouvée.",
       "found_one": "{{count}} problème connu trouvé.",
