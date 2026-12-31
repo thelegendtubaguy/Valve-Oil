@@ -49,6 +49,8 @@
     "cut_failed": "Cutting filament failed",
     "purge": "Purging",
     "purge_failed": "Purging failed",
+    "purge_rest": "Purging the rest, {{mm}} mm so far",
+    "purge_rest_failed": "Purging the rest failed",
     "wipe": "Wiping nozzle",
     "wipe_failed": "Wiping nozzle failed",
     "bite": "Gripping the external spool's filament",
@@ -191,6 +193,7 @@
     "ends": "ends {{time}}"
   },
   "slot": {
+    "purge_to_read": "Purge the rest of {{slot}} to read the tag.",
     "unload_to_read": "Unload filament to read the tag.",
     "unload_to_read_slot": "Unload {{slot}} to read the tag.",
     "read_rfid": "Read RFID",
@@ -385,6 +388,12 @@
     "written_toast": "{{slot}}’s spool tag now holds {{filament}}.",
     "written_no_match_toast": "{{slot}}’s spool tag was written, but no filament in the library matches it.",
     "failed_toast": "{{slot}}’s spool tag wasn’t written."
+  },
+  "run_out": {
+    "title": "{{slot}} ran out",
+    "text": "The rest of its filament is still in the toolhead, and the Box can’t pull it back. Purging pushes it out at the waste chute. That can take 15 minutes.",
+    "purge": "Purge the rest",
+    "leave": "Leave it"
   },
   "blank_tag": {
     "title": "{{slot}}’s spool has a blank tag",

@@ -92,6 +92,8 @@ pub enum BoxAction {
     Unload(usize),
     /// Out of the Box altogether, from the toolhead or the slot.
     Eject(usize),
+    /// Purge the rest of a slot that ran out from the toolhead.
+    PurgeRest(usize),
     /// Clear a slot's Tangled mark.
     ClearTangled(usize),
     /// Have the Box feed the loaded slot again.
@@ -485,6 +487,11 @@ pub fn act(view: &mut View, s: &mut State, a: BoxAction) -> Vec<Effect> {
         BoxAction::Eject(i) => {
             if slot_of(i).is_some_and(|sl| model::slot_actions(&b, &sl).eject) {
                 return vec![boxed(a, cmd::eject(&b, i))];
+            }
+        }
+        BoxAction::PurgeRest(i) => {
+            if slot_of(i).is_some_and(|sl| model::slot_actions(&b, &sl).purge) {
+                return vec![boxed(a, cmd::PURGE_REST.into())];
             }
         }
         BoxAction::FeedAgain => {

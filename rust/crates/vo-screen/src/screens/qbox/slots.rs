@@ -402,6 +402,9 @@ fn slot_buttons(s: &State, b: &BoxModel, slot: &Slot) -> Vec<(&'static str, Icon
     if shown.eject {
         out.push(("Eject", Icon::Eject, BoxAction::Eject(slot.index), a.eject));
     }
+    if shown.purge {
+        out.push(("Purge the rest", Icon::Droplets, BoxAction::PurgeRest(slot.index), a.purge));
+    }
     if shown.cut {
         out.push(("Cut", Icon::Scissors, BoxAction::Cut, a.cut));
     }
@@ -751,7 +754,9 @@ fn operation(ui: &mut Ui<Action>, r: Rect, b: &BoxModel, slot: &Slot) {
     } else {
         // What the panel was showing, or the slot the command waiting is for, so the operator sees which slot.
         let slot = match &b.sent {
-            Some(BoxAction::Load(i) | BoxAction::Unload(i) | BoxAction::Eject(i)) if waiting => {
+            Some(BoxAction::Load(i) | BoxAction::Unload(i) | BoxAction::Eject(i) | BoxAction::PurgeRest(i))
+                if waiting =>
+            {
                 b.slot(*i).unwrap_or(slot)
             }
             _ => slot,
