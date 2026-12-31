@@ -197,6 +197,7 @@ pub fn text(language: Language, source: &str) -> &str {
         "Wait for Klipper to be ready." => "Дождитесь готовности Klipper.",
         "Finish or cancel the print before calibration." => "Завершите или отмените печать перед калибровкой.",
         "Wait for the current printer operation to finish." => "Дождитесь завершения текущей операции принтера.",
+        "Wait for the printer to finish the last command." => "Дождитесь, пока принтер выполнит последнюю команду.",
         "Set every printer heater target to 0°C first." => "Сначала задайте 0°C для всех нагревателей принтера.",
         "Input shaper calibration is unavailable on this printer." => "Калибровка входного шейпера недоступна на этом принтере.",
         "Save or discard pending configuration changes first." => "Сначала сохраните или отмените несохранённые изменения конфигурации.",
@@ -1860,6 +1861,7 @@ fn hungarian(source: &str) -> &str {
         "Make sure the toolhead path is clear." => "Ellenőrizd, hogy a fej útja szabad.",
         "Then home X and Y together." => "Ezután együtt nullázd az X és Y tengelyt.",
         "Details" => "Részletek",
+        "Wait for the printer to finish the last command." => "Várd meg az utolsó parancs befejezését.",
         "Wait for the printer to stop." => "Várd meg a gép leállását.",
         "Check the printer" => "Gép ellenőrzése",
         "Back up your configuration" => "Beállítások mentése",
@@ -2034,6 +2036,14 @@ mod tests {
         assert_eq!(text(lang, "Case light"), "ケースライト");
         assert_eq!(text(lang, "Cool down"), "クールダウン");
         assert_eq!(text(lang, "プリンター_42.gcode"), "プリンター_42.gcode");
+    }
+
+    #[test]
+    fn a_move_still_running_is_said_in_every_language() {
+        use Language::{Chinese, French, Hungarian, Japanese, Russian};
+        for lang in [Russian, Hungarian, Chinese, Japanese, French] {
+            assert_ne!(text(lang, crate::screens::control::WAIT), crate::screens::control::WAIT, "{lang:?}");
+        }
     }
 
     #[test]
