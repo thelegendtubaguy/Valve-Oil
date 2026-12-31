@@ -130,9 +130,9 @@ RUST_GUARDS = {
 }
 # (file, function): why what it builds can't end a print. An entry that no longer matches fails the check.
 RUST_EXCEPTIONS = {
-    ("rust/vo-services/src/qidi_agent/resume.rs", "resume"):
-        "QIDI's power-loss resume sends FIRMWARE_RESTART only to a Klipper it has just read in error or shutdown, "
-        "which can't be printing, before the resumed print starts.",
+    ("rust/vo-services/src/qidi_agent/resume.rs", "restart"):
+        "Sends FIRMWARE_RESTART only to a Klipper it has just read in error or shutdown, which can't be printing, so "
+        "the resume of the print that error ended can be offered.",
     ("rust/vo-services/src/qidi_block.rs", "stop_frp"):
         "Stops QIDI's frpc remote-access client, which no print uses.",
     ("rust/crates/vo-screen/src/data/commands.rs", "firmware_restart"):

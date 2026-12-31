@@ -702,11 +702,15 @@ A firmware update SHALL put back what the operator changed in `printer_data/conf
 - **THEN** it carries back the config from the backup taken before QIDI's package first ran, never files QIDI's package installed
 
 ### Requirement: How often the update check runs
-The update check SHALL run, and ask GitHub for the selected feed's latest release, only as often as the operator chose in Valve Oil UI or on the VO screen, every hour, 6 hours, 12 hours, day, week, or 30 days, and every 6 hours by default, which installs and updates keep. It SHALL also run 5 minutes after the printer starts, and within the hour after an install or a changed update setting. Between checks the timer SHALL find that none is due without starting Python. Check now SHALL always run and ask, and a paired printer's word of a release this printer hasn't seen SHALL make it ask once.
+The update check SHALL run, and ask GitHub for the selected feed's latest release, only as often as the operator chose in Valve Oil UI or on the VO screen, every hour, 6 hours, 12 hours, day, week, or 30 days, and every 6 hours by default, which installs and updates keep. It SHALL also run 5 minutes after the printer starts, and within the hour after an install or a changed update setting.
 
 #### Scenario: Between checks
 - **WHEN** the last check went through, nothing it found waits to be installed by itself, and the chosen time isn't up
-- **THEN** no check runs, and the waiting release and Last checked stay as the last check left them
+- **THEN** no check runs and Python isn't started, and the waiting release and Last checked stay as the last check left them
+
+#### Scenario: Check now
+- **WHEN** the operator presses Check now
+- **THEN** a check runs and asks GitHub, whatever the chosen time
 
 #### Scenario: An update waits for its window or an idle printer
 - **WHEN** automatic updates are on and the last check left an update, a reboot, or its look at the host's files for later
