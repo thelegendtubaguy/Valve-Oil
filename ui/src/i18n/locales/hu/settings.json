@@ -685,6 +685,7 @@
     "vo_step_loss_monitor_sub": "X vagy Y motor lépésvesztésekor szünetelteti a nyomtatást, indítás közben megszakítja.",
     "vo_step_loss_recovery": "Helyzet korrekciója lépésvesztés után",
     "vo_step_loss_recovery_sub": "Nyomtatásonként egyszer szünet helyett az eltéréssel korrigálja a Klipper helyzetét és folytatja a nyomtatást.",
+    "vo_quiet_z_motors": "Halk Z-motorok nyomtatás közben",
     "vo_hotend_fan_pin": "Hotendventilátor kivezetése",
     "vo_hotend_fan_pin_thr:pa15": "THR:PA15",
     "vo_hotend_fan_pin_thr:pb10": "THR:PB10",

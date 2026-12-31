@@ -685,6 +685,7 @@
     "vo_step_loss_monitor_sub": "Pauses the print when an X or Y motor slips, and cancels it during print start.",
     "vo_step_loss_recovery": "Correct the position after a slip",
     "vo_step_loss_recovery_sub": "Instead of pausing, moves Klipper's position by the slip and keeps printing, once per print.",
+    "vo_quiet_z_motors": "Quiet Z motors while printing",
     "vo_hotend_fan_pin": "Hotend fan pin",
     "vo_hotend_fan_pin_thr:pa15": "THR:PA15",
     "vo_hotend_fan_pin_thr:pb10": "THR:PB10",

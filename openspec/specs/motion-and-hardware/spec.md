@@ -542,7 +542,7 @@ On the Max 4, Valve Oil's configuration SHALL let the saved variable `vo_board_f
 - **THEN** the fan goes back to `printer.cfg`'s speed
 
 ### Requirement: Max 4 Z motors stay quiet while printing
-On the Max 4, both Z motor drivers SHALL stay in the quiet StealthChop mode `printer.cfg` sets while a print runs, where QIDI switches them to the louder SpreadCycle. The saved variable `vo_quiet_z_motors` set to `0` SHALL bring QIDI's switch back, taking effect at the next print start or resume. Both drivers SHALL always be in the same mode.
+On the Max 4, both Z motor drivers SHALL stay in the quiet StealthChop mode `printer.cfg` sets while a print runs, where QIDI switches them to the louder SpreadCycle. The saved variable `vo_quiet_z_motors` set to `0` SHALL bring QIDI's switch back, taking effect at the next print start or resume. Both drivers SHALL always be in the same mode. Valve Oil UI's Settings and the VO screen's Settings → Printer SHALL show the setting on the Max 4 only, on while nothing is saved.
 
 #### Scenario: Unset
 - **WHEN** a Max 4 print starts, pauses, and resumes with `vo_quiet_z_motors` unset

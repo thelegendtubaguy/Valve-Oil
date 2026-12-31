@@ -685,6 +685,7 @@
     "vo_step_loss_monitor_sub": "X または Y のモーターが脱調すると印刷を一時停止し、印刷開始中であればキャンセルします。",
     "vo_step_loss_recovery": "脱調後に位置を補正",
     "vo_step_loss_recovery_sub": "一時停止する代わりに、Klipper の位置を脱調分だけずらして印刷を続けます（1回の印刷につき1度まで）。",
+    "vo_quiet_z_motors": "印刷中は Z モーターを静音化",
     "vo_hotend_fan_pin": "ホットエンドファンのピン",
     "vo_hotend_fan_pin_thr:pa15": "THR:PA15",
     "vo_hotend_fan_pin_thr:pb10": "THR:PB10",

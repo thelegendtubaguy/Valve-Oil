@@ -505,6 +505,7 @@ pub fn japanese(source: &str) -> &str {
         "Play" => "再生",
         "Polar cooler" => "Polar cooler",
         "Polar cooler attached" => "Polar cooler を装着",
+        "Quiet Z motors while printing" => "印刷中は Z モーターを静音化",
         "Preheat" => "予熱",
         "Preparing to resume" => "再開の準備中",
         "Presets" => "プリセット",

@@ -114,6 +114,7 @@ export const VO_SETTINGS: VoSetting[] = [
   { name: 'vo_homing_guard', group: 'motion', kind: 'switch', default: true, bare: true, when: (c) => c.closedLoop, doc: 'fixes.md#xy-homing-grinding-into-the-frame' },
   { name: 'vo_step_loss_monitor', group: 'motion', kind: 'switch', default: true, inUse: ['vo_step_loss_monitor', 'enabled'], when: (c) => c.closedLoop || !!c.stepLoss, doc: 'tools.md#xy-step-loss-monitor' },
   { name: 'vo_step_loss_recovery', group: 'motion', kind: 'switch', default: false, needs: 'vo_step_loss_monitor', forces: true, when: (c) => c.closedLoop || !!c.stepLoss, doc: 'tools.md#correcting-the-position-after-a-slip' },
+  { name: 'vo_quiet_z_motors', group: 'motion', kind: 'switch', default: true, bare: true, when: (c) => c.closedLoop, doc: 'tools.md#max-4-z-motors' },
 
   { name: 'vo_hotend_fan_pin', group: 'hardware_advanced', kind: 'choice', default: 'thr:pa15', options: HOTEND_FAN_PINS, restart: true, bare: true, inUse: ['vo_max4_fans', 'hotend_fan_pin'], when: has('vo_max4_fans'), doc: 'tools.md#max-4-fans' },
   { name: 'vo_board_fan_speed', group: 'fans', kind: 'number', default: 60, min: 60, max: 100, step: 5, digits: 0, unit: '%', bare: true, when: has('vo_max4_fans'), doc: 'tools.md#max-4-fans' },

@@ -685,6 +685,7 @@
     "vo_step_loss_monitor_sub": "当 X 或 Y 电机丢步时暂停打印，在打印开始阶段则取消打印。",
     "vo_step_loss_recovery": "丢步后修正位置",
     "vo_step_loss_recovery_sub": "不暂停，而是按丢步量移动 Klipper 的位置并继续打印，每次打印仅一次。",
+    "vo_quiet_z_motors": "打印时 Z 电机静音",
     "vo_hotend_fan_pin": "热端风扇引脚",
     "vo_hotend_fan_pin_thr:pa15": "THR:PA15",
     "vo_hotend_fan_pin_thr:pb10": "THR:PB10",
