@@ -38,4 +38,4 @@ If you get two messages for each event, [OctoEverywhere or Obico](addons.md) may
 
 ## Where your tokens are kept
 
-The address of a service holds its token or password. It stays on the printer, in a file only the printer's own user can read, and Valve Oil UI never shows it again. [Paired printers](paired-printers.md) that share notification services send it to each other encrypted. It isn't in the support bundle. Uninstalling leaves the file, so the services are still set up if you install again. To delete them, remove each service first.
+The address of a service holds its token or password. It stays on the printer, in a file only the printer's own user can read, and Valve Oil UI never shows it again. [Paired printers](paired-printers.md) that share notification services send it to each other encrypted. It isn't in the support bundle, which only names the kind of service and why its last message failed. Uninstalling leaves the file, so the services are still set up if you install again. To delete them, remove each service first.

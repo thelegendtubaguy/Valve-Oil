@@ -1,6 +1,6 @@
 //! What the support bundle holds beside the logs and records [`super::support`] adds: the board firmware tools' reports
 //! from their newest runs, the printer's Klipper config, its cameras' settings, Valve Oil's filament library, the last
-//! print's slicer settings, and the printer's services, uptime, and free disk space. Each part that can't be read is left out and logged; none stops the bundle.
+//! print's slicer settings, how the last notifications went, and the printer's services, uptime, and free disk space. Each part that can't be read is left out and logged; none stops the bundle.
 
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
@@ -9,7 +9,9 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags};
-use vo_common::{command, pyjson};
+use serde_json::{json, Value};
+use vo_common::{command, net, pyjson};
+use vo_moonraker::http::Client;
 
 use super::support::add_capped;
 use super::util::{host, log, plain_file};
@@ -44,6 +46,9 @@ const CONFIG_FOLDERS: [&str; 2] = ["vo-macros", "klipper-macros-qd"];
 const CAMERA_CONFIG: &str = "crowsnest.conf";
 const CONFIG_FILE_BYTES: u64 = 1024 * 1024;
 
+/// The notification service (`LISTEN` in ../notify/mod.rs).
+const NOTIFY: &str = "http://127.0.0.1:7136";
+
 const ANSWER: Duration = Duration::from_secs(2);
 /// The start of a G-code file, with the slicer's header and its first moves.
 const GCODE_HEAD_BYTES: u64 = 64 * 1024;
@@ -75,6 +80,7 @@ pub fn add(archive: &mut ZipWriter) -> io::Result<()> {
     filament_library(archive, &host(FILAMENT_LIBRARY), &host(FILAMENT_COPY))?;
     database(archive, "valve-oil/box_flows.db", &host(BOX_FLOWS))?;
     last_print(archive)?;
+    notifications(archive)?;
     archive.add_bytes("system.txt", system().as_bytes())
 }
 
@@ -195,6 +201,29 @@ fn cameras(archive: &mut ZipWriter) -> io::Result<()> {
     archive.add_bytes(
         "cameras.json",
         (pyjson::dumps_indented(cameras, 2, false) + "\n").as_bytes(),
+    )
+}
+
+/// The services set up for notifications, as `notifications.json`: each one's kind, the events it gets, and when the
+/// last message to it went and why it failed, which vo-notify gives without tokens. A bundle is posted in public, so
+/// the name the operator gave it and its address, which can be an email address, are left out.
+fn notifications(archive: &mut ZipWriter) -> io::Result<()> {
+    let Ok(answer) = Client::new(&net::local(NOTIFY)).get_json("/api/destinations", ANSWER) else {
+        return Ok(());
+    };
+    let Some(destinations) = answer["destinations"].as_array() else {
+        return Ok(());
+    };
+    let shown: Vec<Value> = destinations
+        .iter()
+        .map(|each| {
+            json!({"service": each["service"], "events": each["events"], "photo": each["photo"],
+                   "last": each["last"]})
+        })
+        .collect();
+    archive.add_bytes(
+        "notifications.json",
+        (pyjson::dumps_indented(&json!(shown), 2, false) + "\n").as_bytes(),
     )
 }
 
