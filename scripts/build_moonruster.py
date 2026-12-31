@@ -11,6 +11,7 @@ GitHub does. To change the program, push the fork, set COMMIT, and run `scripts/
 """
 from __future__ import annotations
 
+import fcntl
 import os
 import shutil
 import subprocess
@@ -57,6 +58,13 @@ def container(*arguments: str, **options) -> subprocess.CompletedProcess:
 def build() -> Path:
     """The program built from COMMIT, now when this machine doesn't have it."""
     program = KEPT / COMMIT / PROGRAM
+    KEPT.mkdir(parents=True, exist_ok=True)
+    with (KEPT / "lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # checks that need it run side by side
+        return _built(program)
+
+
+def _built(program: Path) -> Path:
     if not program.is_file():
         print("Building Moonruster, which takes a few minutes", file=sys.stderr, flush=True)
         container("fetch", stdout=sys.stderr)

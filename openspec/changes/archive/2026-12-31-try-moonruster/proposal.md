@@ -2,7 +2,7 @@
 
 ## Why
 
-The printers' boards have about 200 MB of memory free. QIDI's Moonraker with Valve Oil's changes takes about 52 MB of it and 4% of a core, measured, and Moonruster, a Moonraker server in Rust, is estimated to save about 30 MB and 1.5% of a core. Moonruster needs more printers to show that it can be relied on, so testers need a way to turn it on and to get back.
+The printers' boards have about 200 MB of memory free. On a Smart 5 between prints, measured on 2026-12-31, QIDI's Moonraker with Valve Oil's changes took 44 MB and 2.5% of a core, and 9.0% with every object's updates sent. Moonruster took 12 MB, 0.5%, and 3.5%. Moonruster needs more printers to show that it can be relied on, so testers need a way to turn it on and to get back.
 
 ## What Changes
 

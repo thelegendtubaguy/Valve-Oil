@@ -9,7 +9,7 @@ clients the same answers (scripts/moonruster_clients.py). Moonruster is then sto
 to give way to QIDI's Moonraker by itself. It also checks Moonruster's memory against the limit the launcher gives it, and that the license
 notices are for the pinned source (scripts/rust_licenses.py).
 
-Needs Docker, and takes seven minutes once Moonruster (scripts/build_moonruster.py) and the image are built, most of it
+Needs Docker, and takes about five minutes once Moonruster (scripts/build_moonruster.py) and the image are built, most of it
 waiting for systemd's watchdog.
 """
 from __future__ import annotations
