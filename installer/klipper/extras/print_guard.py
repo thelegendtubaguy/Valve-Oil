@@ -17,6 +17,15 @@
 # Commands not listed are seen by the installer's idle check
 # (installer/runtime/safety.py command_running) once they move.
 #
+# A start also deletes the power-loss record of the print before it, which
+# QIDI's Moonraker keeps when that print failed or the power went off during
+# it. QIDI's resume prints whichever file is in ~/printer_data/.cache from the
+# record's layer and position, so an earlier print's record would drive the
+# nozzle into the new one. Klipper deletes it from Moonraker's database, which
+# QIDI's own Klipper module (extras/database.py) opens too, so it goes whether
+# or not Moonraker answers. Moonraker's start (moonraker_klippy_apis.py) and
+# vo_print_starter delete it before they put the new file in .cache.
+#
 # A QIDI firmware update restarts the services and the host and doesn't hold
 # the lock in between, so its pending record also stops a start.
 #
@@ -114,6 +123,9 @@ import fcntl
 import logging
 import os
 import re
+import sqlite3
+import threading
+from urllib.parse import quote
 
 import greenlet
 
@@ -141,6 +153,11 @@ RESUME_COMMAND = "SDCARD_POWER_OFF_CONTINUES_PINT_FILE"
 TOOLHEAD_SENSOR = "filament_switch_sensor filament_switch_sensor"
 INSTALLER_LOCK = ".vo_installer.lock"
 FIRMWARE_UPDATE_RECORD = ".vo_firmware_update_pending.json"
+MOONRAKER_DATABASE = os.path.join("database", "moonraker-sql.db")
+FORGET_RECORD = "DELETE FROM config WHERE section = 'print_state'"
+# How long Moonraker may hold its database before a start goes on without it.
+DATABASE_TIMEOUT = 5.
+WAIT_INTERVAL = .01
 # The operator's commands refused while a print runs or is paused: homing,
 # probing, leveling, and calibrations that home. MOVE_SCREW is QIDI's
 # move_screw1 to 4. QIDI's TRY_INTO_EXTRUDER and FILAMENT_IN_OUT_HOTEND are
@@ -214,6 +231,7 @@ class PrintGuard:
         data = os.path.dirname(os.path.dirname(os.path.abspath(config_file)))
         self.lock_path = os.path.join(data, INSTALLER_LOCK)
         self.record_path = os.path.join(data, FIRMWARE_UPDATE_RECORD)
+        self.database_path = os.path.join(data, MOONRAKER_DATABASE)
         # Whether the motors went off since the print started.
         self.motors_went_off = False
         # The print loop's greenlet, once a line of its file has failed.
@@ -420,6 +438,44 @@ class PrintGuard:
             return original(gcmd)
         return handler
 
+    def forget_record(self):
+        """Delete the power-loss record of the print before this one, whole
+        or not at all. The disk write runs in a thread. One that fails is
+        logged and the print starts, and vo-qidi-agent deletes the record
+        before it writes the new print's."""
+        if not os.path.isfile(self.database_path):
+            logging.info("vo_print_guard: no %s, so no power-loss record to "
+                         "delete", self.database_path)
+            return
+
+        def forget():
+            try:
+                connection = sqlite3.connect(
+                    "file:%s?mode=rw" % (quote(self.database_path),),
+                    uri=True, timeout=DATABASE_TIMEOUT)
+                try:
+                    with connection:
+                        connection.execute(FORGET_RECORD)
+                finally:
+                    connection.close()
+            except sqlite3.Error:
+                logging.exception("vo_print_guard: deleting the last print's "
+                                  "power-loss record failed")
+        thread = threading.Thread(target=forget, name="vo-forget-record")
+        thread.start()
+        reactor = self.printer.get_reactor()
+        while thread.is_alive():
+            reactor.pause(reactor.monotonic() + WAIT_INTERVAL)
+
+    def _starts_print(self, name):
+        """Whether the command starts a print other than one resumed after a
+        power cut, which goes on with its record. QIDI's resume names its file
+        by its whole path, and a print's own name never starts with a /."""
+        if name != "M24":
+            return name == "SDCARD_PRINT_FILE"
+        filename = self.printer.lookup_object("print_stats").filename
+        return bool(filename) and not filename.startswith("/")
+
     def _guarded(self, name, original):
         def handler(gcmd):
             if self._print_active():
@@ -454,6 +510,8 @@ class PrintGuard:
                 if name == RESUME_COMMAND and self._toolhead_empty():
                     logging.info("vo_print_guard: %s refused: no filament at the toolhead", name)
                     raise gcmd.error(NO_FILAMENT)
+                if self._starts_print(name):
+                    self.forget_record()
                 return original(gcmd)
             finally:
                 os.close(handle)

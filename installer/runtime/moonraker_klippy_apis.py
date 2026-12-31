@@ -78,9 +78,31 @@ WEB_STOCK = ("        need_extract: bool = web_request.get_boolean('need_extract
 WEB_PATCHED = WEB_STOCK + ("        await self._vo_refuse_start_during_print()",)
 CACHE_STOCK = ('        homedir = os.path.expanduser("~")', "        if(need_extract) :")
 CACHE_PATCHED = ("        await self._vo_refuse_start_during_print()",) + CACHE_STOCK
+# QIDI's Moonraker keeps the power-loss record of a print that failed or that the power cut off, also once another
+# print starts, and the resume prints the file in .cache from the record's layer and position. So the record goes
+# before .cache is emptied for another file. Klipper deletes it too as it starts a print (print_guard.py), so a failure
+# here doesn't stop the start.
+FORGET_HELPER_STOCK = ("    async def _gcode_restart(self, web_request: WebRequest) -> str:",)
+FORGET_HELPER_PATCHED = (
+    "    async def _vo_forget_print_record(self) -> None:",
+    "        # vo: the last print's power-loss record goes before its file in .cache does",
+    "        try:",
+    '            await self.server.lookup_component("database").delete_value_from_config("print_state", None)',
+    "        except Exception:",
+    '            logging.exception("Unable to delete the last print\'s power-loss record")',
+    "",
+) + FORGET_HELPER_STOCK
+FORGET_START_STOCK = ("                os.makedirs(cache_path, exist_ok=True)",)
+FORGET_START_PATCHED = ("                await self._vo_forget_print_record()",) + FORGET_START_STOCK
+FORGET_DOWNLOAD_STOCK = ("            # 4. 清空目录内部（不删除目录本身）",)
+FORGET_DOWNLOAD_PATCHED = ("            await self._vo_forget_print_record()",) + FORGET_DOWNLOAD_STOCK
 # Patched by releases before 26.12.15.1, which let a start during a print empty .cache.
-PREVIOUS_BLOCKS = ((REQUEST_STOCK, REQUEST_PATCHED), (CLOUD_STOCK, CLOUD_PATCHED), (START_STOCK, START_PATCHED))
-BLOCKS = PREVIOUS_BLOCKS + ((HELPER_STOCK, HELPER_PATCHED), (WEB_STOCK, WEB_PATCHED), (CACHE_STOCK, CACHE_PATCHED))
+FIRST_BLOCKS = ((REQUEST_STOCK, REQUEST_PATCHED), (CLOUD_STOCK, CLOUD_PATCHED), (START_STOCK, START_PATCHED))
+# Patched by releases from 26.12.15.1, which kept the last print's power-loss record.
+PREVIOUS_BLOCKS = FIRST_BLOCKS + ((HELPER_STOCK, HELPER_PATCHED), (WEB_STOCK, WEB_PATCHED),
+                                  (CACHE_STOCK, CACHE_PATCHED))
+BLOCKS = PREVIOUS_BLOCKS + ((FORGET_HELPER_STOCK, FORGET_HELPER_PATCHED), (FORGET_START_STOCK, FORGET_START_PATCHED),
+                            (FORGET_DOWNLOAD_STOCK, FORGET_DOWNLOAD_PATCHED))
 
 
 class MoonrakerKlippyApisError(InstallerError):
@@ -99,7 +121,7 @@ def patch_klippy_apis(text: str) -> str:
 
     recognized = "class KlippyAPI(APITransport):" in text and "import zipfile" in text
     # A current install, one from an earlier release, or QIDI's own file.
-    for boundary in (len(BLOCKS), len(PREVIOUS_BLOCKS), 0):
+    for boundary in (len(BLOCKS), len(PREVIOUS_BLOCKS), len(FIRST_BLOCKS), 0):
         if recognized and all((is_patched if i < boundary else is_stock)(*block)
                               for i, block in enumerate(blocks)):
             result = text

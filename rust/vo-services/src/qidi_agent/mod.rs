@@ -449,7 +449,8 @@ type Row = (&'static str, String);
 /// The print_state rows waiting to be written, in the order they were first asked for, with one value per key: a row
 /// asked for again before it was written is written once, with its newest value. When Moonraker keeps up, each record's
 /// rows are written as they come; after Moonraker stalled (issue #489), the rows asked for meanwhile go once each, not
-/// every value they held in turn. Rows whose write failed wait again.
+/// every value they held in turn. Rows whose write failed wait again. A new print's rows wait until the last one's
+/// record is deleted.
 #[derive(Default)]
 struct Writes {
     waiting: Mutex<Waiting>,
@@ -458,6 +459,8 @@ struct Writes {
 
 #[derive(Default)]
 struct Waiting {
+    /// The saved record is of an earlier print and has to go first.
+    delete: bool,
     rows: Vec<Row>,
     /// Counts the prints, so a failed write of one doesn't reach the next.
     print: u64,
@@ -479,29 +482,36 @@ impl Writes {
         self.news.notify_one();
     }
 
-    /// Every row waiting to be written, waiting for one, and the print they are of.
-    fn take(&self) -> (u64, Vec<Row>) {
+    /// What waits to be written, waiting for something, and the print it is of.
+    fn take(&self) -> (u64, bool, Vec<Row>) {
         let mut waiting = self.lock();
-        while waiting.rows.is_empty() {
+        while waiting.rows.is_empty() && !waiting.delete {
             waiting = self.news.wait(waiting).unwrap_or_else(|poisoned| poisoned.into_inner());
         }
-        (waiting.print, std::mem::take(&mut waiting.rows))
+        (
+            waiting.print,
+            std::mem::take(&mut waiting.delete),
+            std::mem::take(&mut waiting.rows),
+        )
     }
 
-    /// Rows of `print` whose write failed wait again, except those with a newer value.
-    fn put_back(&self, print: u64, mut rows: Vec<Row>) {
+    /// What failed of `print` waits again, except rows with a newer value.
+    fn put_back(&self, print: u64, delete: bool, mut rows: Vec<Row>) {
         let mut waiting = self.lock();
         if waiting.print == print {
+            waiting.delete |= delete;
             rows.retain(|(key, _)| !waiting.rows.iter().any(|(waiting, _)| waiting == key));
             waiting.rows.splice(..0, rows);
         }
     }
 
-    /// Drop the rows of the print that is over.
-    fn forget(&self) {
+    /// Drop the rows of the print that is over, and `delete` its record when another print started.
+    fn forget(&self, delete: bool) {
         let mut waiting = self.lock();
         waiting.rows.clear();
+        waiting.delete = delete;
         waiting.print += 1;
+        self.news.notify_one();
     }
 
     fn lock(&self) -> MutexGuard<'_, Waiting> {
@@ -522,14 +532,23 @@ fn saved(answer: Result<Value, String>) -> Result<(), String> {
 /// Writes the rows that wait in one call, which QIDI's Moonraker saves in one transaction: a print saves a record about
 /// once a second, of three or four rows, and each transaction flushes the database to the eMMC. A Moonraker without
 /// that call gets them one at a time. Rows that fail are written again with the next, as a print sends most of them once.
+/// Nothing is written while an earlier print's record can't be deleted.
 fn writer(agent: Arc<Agent>) {
     let mut batches = true;
     let mut failing = false;
     loop {
-        let (print, mut rows) = agent.writes.take();
+        let (print, mut delete, mut rows) = agent.writes.take();
         let item = |(key, value): &Row| json!({"section": "print_state", "key": key, "value": value});
         let mut failure = None;
-        if batches {
+        if delete {
+            match saved(agent.call("server.database.config.delete", Some(json!({"section": "print_state"})))) {
+                Err(error) if !error.starts_with(METHOD_NOT_FOUND) => failure = Some(error),
+                _ => delete = false,
+            }
+        }
+        if delete || rows.is_empty() {
+            // Nothing to write, or not yet.
+        } else if batches {
             let items: Vec<Value> = rows.iter().map(item).collect();
             match saved(agent.call("server.database.config.update_batch", Some(json!({"items": items})))) {
                 Err(error) if error.starts_with(METHOD_NOT_FOUND) => batches = false,
@@ -537,7 +556,7 @@ fn writer(agent: Arc<Agent>) {
                 Ok(_) => rows.clear(),
             }
         }
-        if !batches {
+        if !delete && !batches {
             rows.retain(
                 |row| match saved(agent.call("server.database.config.update", Some(item(row)))) {
                     Err(error) => {
@@ -553,7 +572,7 @@ fn writer(agent: Arc<Agent>) {
             if !failing {
                 log(&format!("writing print_state failed, trying again: {error}"));
             }
-            agent.writes.put_back(print, rows);
+            agent.writes.put_back(print, delete, rows);
             thread::sleep(clock::seconds(RECONNECT_SECONDS));
         }
         failing = failed;
@@ -663,16 +682,20 @@ mod tests {
         let writes = Writes::default();
         let row = |key: &'static str, value: &str| (key, value.to_string());
         writes.push(vec![row("plate_index", "2"), row("file_position", "2000")]);
-        let (print, failed) = writes.take();
+        let (print, delete, failed) = writes.take();
         writes.push(vec![row("file_position", "3100")]);
-        writes.put_back(print, failed);
-        let (print, failed) = writes.take();
+        writes.put_back(print, delete, failed);
+        let (print, _, failed) = writes.take();
         assert_eq!(failed, [row("plate_index", "2"), row("file_position", "3100")]);
-        // The next print doesn't get them.
-        writes.forget();
-        writes.put_back(print, failed);
+        // The next print doesn't get them, and its own wait with the delete of this record while that fails.
+        writes.forget(true);
+        writes.put_back(print, false, failed);
         writes.push(vec![row("file_position", "1500")]);
-        assert_eq!(writes.take().1, [row("file_position", "1500")]);
+        let (print, delete, rows) = writes.take();
+        assert!(delete);
+        assert_eq!(rows, [row("file_position", "1500")]);
+        writes.put_back(print, delete, rows);
+        assert!(writes.take().1);
     }
 
     #[test]
