@@ -1,4 +1,5 @@
-# Cancelling a print stops its probing, for Valve Oil.
+# Cancelling a print stops its probing, and always runs CANCEL_PRINT, for
+# Valve Oil.
 #
 # Fluidd's, Valve Oil UI's, and Moonraker's cancel go through Klipper's
 # pause_resume/cancel endpoint. QIDI's endpoint calls virtual_sdcard's
@@ -24,6 +25,18 @@
 # the nozzle with it.
 #
 # Klipper without QIDI's abort counter leaves both as they were.
+#
+# CANCEL_PRINT and PRINT_END stop with "No active print" unless the file
+# print is active, the print is paused, or idle_timeout says Printing. The
+# endpoint has ended the file print by then, so an unpaused print's cancel
+# went by idle_timeout alone, and that leaves Printing once nothing has moved
+# for a while. Klipper skips every move of a cancelled part, so a cancel
+# there did nothing more, and the nozzle and bed stayed at the print's
+# temperatures. When a print is cancelled with idle_timeout not at Printing,
+# this module starts the toolhead's print time again, as any move does, which
+# puts it back to Printing. It stays there while CANCEL_PRINT runs. While
+# idle_timeout says Printing this does nothing, since a home or a probe can
+# be moving then.
 
 import logging
 
@@ -62,6 +75,15 @@ class CancelProbing:
         # The abort counter when each greenlet's outermost script started.
         self.script_epochs = {}
         self.printer.register_event_handler("klippy:connect", self._connect)
+        self.printer.register_event_handler(
+            "print_stats:printer_stats_changed", self._print_changed)
+
+    def _print_changed(self, old, new):
+        if new != "cancelled":
+            return
+        idle_timeout = self.printer.lookup_object("idle_timeout")
+        if idle_timeout.state != "Printing":
+            self.printer.lookup_object("toolhead").get_last_move_time()
 
     def _connect(self):
         gcode = self.gcode

@@ -72,6 +72,7 @@
 - For such a file, Valve Oil UI, its G-code preview, and the VO screen now show the picture, time left, and filament of the plate that prints. Before, they showed the first plate's.
 - A print no longer stops with `ADC out of range` when the toolhead board's own temperature sensor, **Toolhead MCU**, reads over 100 °C. On one Q2 it read about 60 °C higher than on other printers. See [issue #1023](https://github.com/thelegendtubaguy/valve-oil/issues/1023).
 - **Diagnostics** in Valve Oil UI now says when the toolhead board's 3.3 V supply reads high, which can make its temperature readings wrong. The support bundle includes the voltage. See [The toolhead board's 3.3 V supply reads high](docs/troubleshooting.md#the-toolhead-boards-33-v-supply-reads-high).
+- Cancelling a print while Klipper skips the rest of an excluded object now turns the nozzle and bed off and parks the toolhead, as any other cancel does. Before, it could stop with `No active print` and leave both heating.
 - QIDI Studio no longer says `New MCU or THR firmware available` each time you open a printer whose toolhead board has Valve Oil's firmware. See [issue #1032](https://github.com/thelegendtubaguy/valve-oil/issues/1032).
 
 ## 26.12.27.4
