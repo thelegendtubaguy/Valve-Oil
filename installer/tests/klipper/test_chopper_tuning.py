@@ -260,9 +260,12 @@ def done(setup, save=None, kept=(), peak=64., checkpoints=(104.,), outcomes=None
     mode = setup["mode"]
     report = Path(setup["results_dir"]) / ("%s-%s.json" % (mode, setup["session"]))
     outcomes = outcomes or {}
+    # As vo-services writes them: the peak and the further resonances, in order of speed.
+    points = [{"speed": int(speed), "reason": "peak (40% prominence)", "uncertain": False}
+              for speed in sorted((peak, *checkpoints))] if peak is not None else []
     report.write_text(json.dumps({"format": "vo-chopper-tuning-" + mode, "motors": {
         m["name"]: {"outcome": outcomes.get(m["name"], "saved" if m["name"] in (save or {}) else "kept"),
-                    "scan": {"peak": peak, "checkpoints": list(checkpoints)}} for m in setup["motors"]}}),
+                    "scan": {"peak": peak, "checkpoints": points}} for m in setup["motors"]}}),
         encoding="utf-8")
     return {"action": "done", "report": str(report), "save": save, "kept": list(kept),
             "summary": ["stepper_x: -31 %"], "messages": [], "progress": {"done": 6, "total": 6, "eta_s": 0}}

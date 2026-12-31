@@ -999,10 +999,12 @@ class ChopperTuning:
                 peak = scan.get("peak")
                 if not _finite(peak):
                     continue
+                # The checkpoints have the peak too.
                 speeds[name] = [float(peak)] + [
-                    float(v) for v in scan.get("checkpoints") or ()
-                    if _finite(v)]
-        except (OSError, ValueError, AttributeError, TypeError) as e:
+                    float(point["speed"])
+                    for point in scan.get("checkpoints") or ()
+                    if _finite(point["speed"]) and point["speed"] != peak]
+        except (OSError, ValueError, AttributeError, KeyError, TypeError) as e:
             logging.warning("vo_chopper_tuning: reading %s: %s", path, e)
         return speeds, outcomes
 
