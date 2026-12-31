@@ -266,7 +266,7 @@ Turn automatic updates on or off with the **Automatic updates** switch in Fluidd
 
 Automatic updates don't need the `qidi` password, so they keep working after you [change it](#the-qidi-password).
 
-[Paired printers](paired-printers.md#choose-what-to-share) tell each other about a new release and copy it from the first one that downloaded it. If the copy can't be had or doesn't match GitHub's checksum, the printer downloads it from GitHub.
+[Paired printers](paired-printers.md#choose-what-to-share) tell each other about a new release and copy it from the first one that downloaded it. During **Update now**, the Updates screens name the printer it's copied from. If the copy can't be had or doesn't match GitHub's checksum, the printer downloads it from GitHub.
 
 #### Experimental updates
 

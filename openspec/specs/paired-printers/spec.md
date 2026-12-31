@@ -369,6 +369,7 @@ While printers share update downloads, one that sees a new release SHALL tell th
 #### Scenario: The second printer updates
 - **WHEN** the Max 4 has downloaded a release and the Plus 5 installs it
 - **THEN** the Plus 5 copies it from the Max 4 and checks it against GitHub's checksum
+- **AND** when **Update now** started it, Valve Oil UI and the VO screen say that it copies from the Max 4
 
 #### Scenario: Both update at once
 - **WHEN** the Plus 5 starts to install a release the Max 4 is still downloading

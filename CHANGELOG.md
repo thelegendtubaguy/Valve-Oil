@@ -1,5 +1,8 @@
 # Changelog
 
+## 26.12.30.1
+- When **Update now** copies a release from a paired printer, Valve Oil UI and the VO screen now say which printer it copies from.
+
 ## 26.12.28.1
 - Prints can now wait in a queue, each with its own QIDI Box slots, bed mesh, polar cooler, and number of copies. Add them before or during a print, in Valve Oil UI's print dialog or the VO screen's print options. When a print ends, Valve Oil UI and the VO screen ask whether the build plate is clear, and the next print starts only once you say it is. See [Queue prints](docs/print-start.md#queue-prints).
 - The question also offers to print the last one again, after a cancelled or failed print too.
