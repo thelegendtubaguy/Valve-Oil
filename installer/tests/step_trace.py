@@ -29,13 +29,15 @@ from installer.tests.helpers import FIXTURES_ROOT, REPO_ROOT
 
 SEND_BATCH = "// Add a batch of messages to the given command_queue\n"
 SENT = "    if (! len)\n        return;\n    qm = list_first_entry(msgs, struct queue_message, node);\n"
-# What differs in the log of two equal runs: times, addresses, the host's statistics, and the copy's first build.
+# What differs in the log of two equal runs: times, addresses, the host's statistics and slow moments, and the
+# copy's first build.
 MASKS = [(re.compile(pattern, re.M), text) for pattern, text in (
     (r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d - ", ""),
     (r"^(Start printer at|Linux system has run) .*$", r"\1 <time>"),
     (r"\b\d{10}\.\d+\b", "<time>"),
     (r"\b0x[0-9a-f]{6,}\b", "<address>"),
     (r"^(Stats \d+\.\d+: .*|Building C code module .*)$", "<host>"),
+    (r"^Reactor \d+\.\d+ busy for .*(\n- .*)*$", "<host>"),
 )]
 
 
