@@ -313,7 +313,11 @@ A higher flow has to push the filament further ahead than a lower one, so a poin
 **When it can't measure:**
 
 - **It needs Valve Oil's toolhead firmware.** The page shows only on a printer whose toolhead runs `open-valve-oil.7` or later. See [Firmware](firmware.md).
-- **The extruder slips or presses too hard.** The filament can't be pushed fast enough at that temperature. Check for a partly clogged nozzle, or measure hotter if you also print hotter.
+- **The nozzle may be partly blocked or colder than it reads.** The filament pressed too hard, or its force didn't rise with the flow as it does in a clear nozzle. Clean the nozzle, for example with a cold pull, then measure again. If you print the filament hotter than you measured it, measure at that temperature. If a clean nozzle changes nothing, check that the hotend and its temperature sensor are seated properly.
+- **The extruder slips.** The force stopped following the extruder. Clean the nozzle, then check the extruder's gears for ground filament.
+- **The nozzle felt the wipe but no filament.** The load cell works, but nothing was pushed through the nozzle. Load the filament again and check that some comes out.
+- **The load cell felt neither the filament nor the wipe.** Load the filament again first. If the message comes back while filament comes out of the nozzle, the load cell or its wiring is probably faulty.
+- **The load cell sent no readings, stopped answering, or its readings have gaps.** Measure again. If it keeps happening, check the toolhead's cable.
 - **The force didn't repeat or didn't follow the extruder.** Look at the nozzle for a clump of filament that presses on something, clear it, and measure again.
 
 From the console:

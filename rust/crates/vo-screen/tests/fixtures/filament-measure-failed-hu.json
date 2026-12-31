@@ -77,7 +77,7 @@
    "progress": 0,
    "result": {
     "filament": "QFY10",
-    "problem": "The pressure advance wasn't measured, because the extruder slips or presses too hard above 2 mm3/s"
+    "problem": "The pressure advance wasn't measured, because the extruder slips above 2 mm3/s. The nozzle may be partly blocked, or the extruder may not grip the filament."
    },
    "filament": {
     "id": "QFY10",

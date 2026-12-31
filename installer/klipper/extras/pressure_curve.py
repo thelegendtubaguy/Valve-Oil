@@ -121,6 +121,14 @@ LEAD_TIME = 2.5
 MIN_FLOWS = 4
 # The force grows by less than this power of the flow
 FORCE_POWER = .8
+# A gripped filament presses harder on nearly every faster leg. Those in PLA,
+# PETG and ASA added 6 % of the force and more, and with nothing in the
+# toolhead under 200 counts, on as many legs as not.
+LEG_END, FOLLOW_LEGS = .06, .8
+FOLLOW_SHARE, FOLLOW_FORCE = .02, 1000.
+# Below this the nozzle feels no filament, nor a wipe
+FELT_FORCE = 10000.
+BLOCKED = "The nozzle may be partly blocked or colder than it reads."
 # X travel for each mm of filament, and the extruder's acceleration (mm/s2)
 CREEP = 1. / 31.4
 CREEP_ROOM = 5.  # mm of X, more than a flow's longest move creeps
@@ -251,7 +259,7 @@ class Recording:
                                                self.oid)
         self.rest, self.start_values = None, []
         self.level, self.began, self.ended = [], None, None
-        self.over = False
+        self.over = self.felt = False
         self.failed = None
         # Written in 1 MB pieces, so the disk rarely holds Klipper's main loop
         self.file = open(path, "w", buffering=1 << 20)
@@ -312,6 +320,8 @@ class Recording:
         timed = [(start + ((clock - base) & 0xffffffff) * rate, value)
                  for clock, value in readings]
         self.level = (self.level + timed)[-15000:]
+        if sum(abs(value - self.rest) > FELT_FORCE for _, value in timed) > 2:
+            self.felt = True
         # Three of them, so that a stray reading doesn't stop a test. Only
         # while a block runs, since the wipe between two presses the nozzle
         # sideways, which isn't the filament's force.
@@ -345,6 +355,37 @@ class Recording:
         if self.ended is None:
             raise NotMeasured("the load cell's readings have gaps")
         return self._force(self.ended - 1., self.ended - .05)
+
+    def follows(self, leg):
+        """Whether the force followed the extruder's steps in the last block,
+        whose legs last LEG. It doesn't when the extruder slips. With too few
+        readings to tell, it's taken to."""
+        if self.began is None or self.ended is None:
+            raise NotMeasured("the load cell's readings have gaps")
+        legs = 2 * CYCLES + 1
+        # The moves take a little longer than asked
+        stretch = (self.ended - self.began) / (LEAD_TIME + legs * leg)
+        ends = [[] for _ in range(legs)]
+        for when, value in self.level:
+            left = (self.ended - when) / stretch
+            index = legs - 1 - int(left // leg)
+            if left > 0. and index >= 0 and left % leg < LEG_END:
+                ends[index].append(value)
+        ends = [sorted(values)[len(values) // 2] - self.rest
+                if len(values) >= 20 else None for values in ends]
+        read = sorted(value for value in ends if value is not None)
+        if len(read) < legs - 2:
+            return True
+        level = read[len(read) // 2]
+        side = 1. if level > 0. else -1.
+        # Each faster leg against the slower ones beside it, which leaves out
+        # a slow drift
+        more = sorted(side * (ends[i] - (ends[i - 1] + ends[i + 1]) / 2.)
+                      for i in range(1, legs, 2)
+                      if None not in ends[i - 1:i + 2])
+        return sum(each > 0. for each in more) >= FOLLOW_LEGS * len(more) \
+            and more[len(more) // 2] > max(FOLLOW_FORCE,
+                                           FOLLOW_SHARE * abs(level))
 
     def early_force(self):
         """The force soon after a block began."""
@@ -999,7 +1040,16 @@ class PressureCurve:
         self._script("M400")
         # The readings arrive up to POLL_TIME late
         self._pause(2 * POLL_TIME)
-        return self.recording.force()
+        return self.recording.force(), self.recording.follows(leg)
+
+    def _nothing_felt(self):
+        """Why the nozzle felt no filament. A wipe came before every flow."""
+        if self.recording.felt:
+            return NotMeasured("the nozzle felt the wipe but no filament."
+                               " Check that it's loaded and that the extruder"
+                               " pushes it.")
+        return NotMeasured("the load cell felt neither the filament nor the"
+                           " wipe. Check the filament, then the load cell.")
 
     def _hold(self, flow, area):
         """(force soon after the start, force at the end) of a steady flow."""
@@ -1047,6 +1097,8 @@ class PressureCurve:
                 self._step(flow, early, force)
                 if keeps or self.recording.over:
                     break
+            if not held and not self.recording.over and force < FELT_FORCE:
+                raise self._nothing_felt()
             if not keeps:
                 least = self.recording.over
                 break
@@ -1055,8 +1107,9 @@ class PressureCurve:
         self.recording.mark(PHASE="end")
         self._script("G1 E-%g F2100" % RETRACT, "M400")
         if not held:
-            raise NotMeasured("the filament didn't flow steadily at %d mm3/s"
-                              % (MAX_FLOWS[0],))
+            raise NotMeasured("the filament %s at %d mm3/s. %s" % (
+                "presses too hard" if self.recording.over
+                else "didn't flow steadily", MAX_FLOWS[0], BLOCKED))
         return held, least
 
     def _measure_curve(self, area):
@@ -1068,21 +1121,29 @@ class PressureCurve:
             self._script(*(self._creep([(speed * 5., speed)]) + ["M400"]))
             self.waste += speed * 5.
         self.stage = "measuring"
-        flows, last = [], None
+        flows, last, slipped = [], None, False
         for turn in range(PASSES):
             for flow in (FLOWS if not turn else list(flows)):
                 if not turn and last is not None and FORCE_LIMIT < \
                         last[1] * (flow * (1. + STEP_SHARE) / last[0]) \
                         ** FORCE_POWER:
                     break
-                force = self._block(flow, area)
+                force, follows = self._block(flow, area)
                 self._step(flow, None, force)
-                if recording.over or (not turn and last is not None
-                                      and force < last[1]):
-                    # Too much force, or a slipping extruder
-                    recording.over = False
+                # The force can also fall while the extruder grips, as it
+                # settles slowly in a nozzle that is partly blocked
+                lost = not turn and last is not None and not follows and (
+                    force < last[1] or force < FELT_FORCE)
+                if recording.over or lost:
                     logging.info("vo_pressure_curve: stopped at %.0f mm3/s,"
-                                 " %.0f counts", flow, force)
+                                 " %.0f counts, %s", flow, force,
+                                 "too much force" if recording.over
+                                 else "not following the extruder")
+                    if not recording.over:
+                        if max(force, last[1]) < FELT_FORCE:
+                            raise self._nothing_felt()
+                        slipped = True
+                    recording.over = False
                     flows = [each for each in flows if each < flow]
                     break
                 if not turn:
@@ -1090,8 +1151,14 @@ class PressureCurve:
                     last = flow, force
                 self.progress = (turn + (flow / FLOWS[-1]) ** .5) / PASSES
             if len(flows) < MIN_FLOWS:
-                raise NotMeasured("the extruder slips or presses too hard"
-                                  " above %g mm3/s" % (max(flows or [0.]),))
+                above = max(flows or [0.])
+                if slipped:
+                    raise NotMeasured(
+                        "the extruder slips above %g mm3/s. The nozzle may be"
+                        " partly blocked, or the extruder may not grip the"
+                        " filament." % (above,))
+                raise NotMeasured("the filament presses too hard above %g"
+                                  " mm3/s. %s" % (above, BLOCKED))
         recording.mark(PHASE="end")
         self._script("G1 E-%g F2100" % RETRACT, "M400")
         self._pause(TAIL_TIME)
