@@ -379,6 +379,7 @@ def parse_capture(path):
             header = record
         elif record.get("end"):
             ended = True
+            header["params"] = record.get("params", header["params"])
         else:
             size = record["n"] * 32
             values = struct.unpack("<%dd" % (record["n"] * 4), raw[offset:offset + size])
@@ -854,6 +855,11 @@ class PhaseCorrectionTest(unittest.TestCase):
         def homed_xy(printer):
             printer.toolhead.homed_axes = "xy"
 
+        def stopped_home(printer):
+            # The Q2 sets made-up X, Y and Z positions before it homes, and Klipper counts them as homed.
+            printer.objects["gcode_macro _vo_printer"] = types.SimpleNamespace(
+                variables={"homing_positions_unknown": "yz"})
+
         def printing(printer):
             printer.print_state = "printing"
 
@@ -864,6 +870,7 @@ class PhaseCorrectionTest(unittest.TestCase):
             ("no driver it can use", {"drivers": False}, None, "no microstep counter"),
             ("print running", {}, printing, "while a print is running"),
             ("not homed", {}, homed_xy, "Home X, Y and Z"),
+            ("home stopped partway", {}, stopped_home, "Home X, Y and Z"),
             ("unreadable counter", {}, unreadable, "stepper_y's microstep counter can't be read"),
         ]
         for label, kwargs, prepare, message in cases:
@@ -872,8 +879,10 @@ class PhaseCorrectionTest(unittest.TestCase):
                 printer.plan = script(stroke)
                 if prepare is not None:
                     prepare(printer)
-                with self.assertRaisesRegex(CommandError, message):
-                    printer.run("CALIBRATE")
+                # A verification of a motor that isn't calibrated is refused before its counter is read.
+                for command in ("CALIBRATE",) if label.startswith("unreadable") else ("CALIBRATE", "VERIFY"):
+                    with self.assertRaisesRegex(CommandError, message):
+                        printer.run(command)
                 self.assertEqual(printer.toolhead.moves, [])
                 self.assertEqual(printer.scripts, [])
                 self.assertEqual(printer.analyses, [])

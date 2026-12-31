@@ -147,7 +147,16 @@
     ],
     "peak": 64.0,
     "checkpoints": [
-     104.0
+     {
+      "speed": 64,
+      "reason": "tuning speed, peak (50% prominence)",
+      "uncertain": false
+     },
+     {
+      "speed": 104,
+      "reason": "peak (30% prominence)",
+      "uncertain": false
+     }
     ],
     "loudest": 64.0,
     "extended": false,
@@ -1027,7 +1036,13 @@
      282.4
     ],
     "peak": 72.0,
-    "checkpoints": [],
+    "checkpoints": [
+     {
+      "speed": 72,
+      "reason": "tuning speed, peak (54% prominence)",
+      "uncertain": false
+     }
+    ],
     "loudest": 72.0,
     "extended": false,
     "skipped": [

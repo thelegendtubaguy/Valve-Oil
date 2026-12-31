@@ -132,10 +132,12 @@ class SimulatedPrinter:
         norm = math.hypot(ux, uy)
         ex, ey = ux / norm, uy / norm
         header = {"format": "vo-phase-correction-capture", "version": 1, "tool": "phase_correction",
-                  "created": "2026-12-08T01:00:00", "params": dict({
-                      "run": action["run"], "motor": motor, "speed": v, "dir": sgn, "cruise": [t0, t1],
-                      "angle0": angle0, "angle_rate": rate,
-                      "tx_bytes": int(4000 + 10 * v + (3000 if action.get("tables") else 0))}, **(params or {}))}
+                  "created": "2026-12-08T01:00:00", "params": {}}
+        # Known once the run has moved, so Klipper writes them last.
+        known = dict({
+            "run": action["run"], "motor": motor, "speed": v, "dir": sgn, "cruise": [t0, t1],
+            "angle0": angle0, "angle_rate": rate,
+            "tx_bytes": int(4000 + 10 * v + (3000 if action.get("tables") else 0))}, **(params or {}))
         out = bytearray(json.dumps(header, separators=(",", ":")).encode() + b"\n")
         n = int((stop - self.clock) * FS)
         gauss = self.random.gauss
@@ -153,7 +155,7 @@ class SimulatedPrinter:
                 out += struct.pack("<4d", t, along * ex - across * ey, along * ey + across * ex,
                                    9810.0 + 0.5 * self.noise * gauss(0.0, 1.0))
         if end:
-            out += b'{"end":true}\n'
+            out += json.dumps({"end": True, "params": known}).encode() + b"\n"
         self.clock = stop + 0.2
         return bytes(out)
 

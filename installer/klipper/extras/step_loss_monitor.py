@@ -89,6 +89,10 @@ POLL_INTERVAL = 0.25
 CONFIRM_GAP = 0.1
 REPLY_TIMEOUT = 0.5
 IDLE_INTERVAL = 1.0
+# While the monitor is off, the mainboard's counts are only logged and are
+# read this often, as each read holds Klipper's main loop until the answer
+# comes. The mainboard keeps the counts, so no slip is missed.
+OFF_INTERVAL = 1.0
 # How long VO_STEP_LOSS_CORRECT waits, once the toolhead stops, for
 # CONFIRM_READS fresh reads of each motor.
 SETTLE_TIMEOUT = 5.0
@@ -208,6 +212,8 @@ class StepLossMonitor:
         self.stopped = set()
         # Whether the mainboard's last read got no answer.
         self.unread = False
+        # When the mainboard is read next while the monitor is off.
+        self.off_read = 0.
         self.over = {}
         # Send times of each motor's last read within the threshold and of
         # its first read over it.
@@ -515,6 +521,12 @@ class StepLossMonitor:
     def _poll_detector(self, eventtime):
         self.underrun_reads = []
         baseline = self.baseline
+        # A new baseline is read right away, and so are the counts once the
+        # monitor is turned on.
+        if eventtime < self.off_read and len(baseline) == len(STEPPERS) \
+                and not self._enabled():
+            return eventtime + POLL_INTERVAL
+        self.off_read = eventtime + OFF_INTERVAL
         for name in STEPPERS:
             sent = self.reactor.monotonic()
             try:

@@ -155,10 +155,11 @@ Klipper restores everything and reports `message`.
 ## Capture (written by Klipper, one per run)
 
 Shake&Tune's record format (`../shaketune/README.md`), with `format` `vo-phase-correction-capture`, version 1:
-- first record: `{"format": "vo-phase-correction-capture", "version": 1, "tool": "phase_correction", "created": ..., "params": {...}}`
+- first record: `{"format": "vo-phase-correction-capture", "version": 1, "tool": "phase_correction", "created": ..., "params": {}}`
 - sample records: `{"m": "run", "n": <count>}` and `count` × (time, x, y, z) as little-endian f64. Time is print time
   in seconds and x, y, z are the accelerometer's mm/s² after its `axes_map`.
-- last record: `{"end": true}`. A capture without it is refused.
+- last record: `{"end": true, "params": {...}}`, as the parameters are known only once the run has moved. A capture
+  without it is refused.
 
 | `params` | Meaning |
 |---|---|

@@ -469,13 +469,19 @@ class StockSaveInThread:
 
     def test_qidis_save_without_restart_runs_beside_klippers_main_loop(self):
         self.config.set("probe", "z_offset", "0.250")
-        synced = []
+        synced, flushed = [], []
+        flush = self.module._fsync_saved
         # The save holds until the command has paused once, so the thread is still running when the command first
         # looks, however fast the host.
         with mock.patch.object(os, "system", side_effect=lambda command: self.printer.paused.wait(5) and synced.append(
-                (command, threading.current_thread()))):
+                (command, threading.current_thread()))), mock.patch.object(
+                    self.module, "_fsync_saved", side_effect=lambda path: flush(path) or flushed.append(
+                        threading.current_thread())):
             self.printer.run("SAVE_CONFIG_QD")
             self.assertEqual(self.disk()["probe"]["z_offset"], "0.250")
+            # Flushing can take as long as the save, and is done by the time the command ends too.
+            self.assertEqual(len(flushed), 1)
+            self.assertNotIn(threading.current_thread(), flushed)
         self.assertEqual([command for command, _thread in synced], ["sync"])
         self.assertNotIn(threading.current_thread(), [thread for _command, thread in synced])
         self.assertTrue(self.printer.pauses)

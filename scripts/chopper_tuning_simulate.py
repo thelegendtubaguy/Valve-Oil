@@ -139,11 +139,13 @@ class SimulatedPrinter:
         t_end = start + duration
         stop = t_end + post
         header = {"format": "vo-chopper-tuning-capture", "version": 1, "tool": "chopper_tuning",
-                  "created": "2026-12-18T14:15:00", "params": dict({
-                      "run": action["run"], "motor": action["motor"], "speed": action["speed"],
-                      "dir": action["dir"], "stage": action["stage"], "kind": action["kind"],
-                      "move": [start, t_end], "registers": registers or action["registers"],
-                      "driver": {"temperature": 41.0, "flags": []}}, **(params or {}))}
+                  "created": "2026-12-18T14:15:00", "params": {}}
+        # Known once the run has moved, so Klipper writes them last.
+        known = dict({
+            "run": action["run"], "motor": action["motor"], "speed": action["speed"],
+            "dir": action["dir"], "stage": action["stage"], "kind": action["kind"],
+            "move": [start, t_end], "registers": registers or action["registers"],
+            "driver": {"temperature": 41.0, "flags": []}}, **(params or {}))
         out = bytearray(json.dumps(header, separators=(",", ":")).encode() + b"\n")
         n = int((stop - self.clock) * FS)
         click_at = int((start + 0.02 - self.clock) * FS)
@@ -162,7 +164,7 @@ class SimulatedPrinter:
                     x += 40.0 * level
                 out += struct.pack("<4d", t, x, y, 9810.0 + 0.05 * m * gauss(0.0, 1.0))
         if end:
-            out += b'{"end":true}\n'
+            out += json.dumps({"end": True, "params": known}).encode() + b"\n"
         self.clock = stop + 0.3
         return bytes(out)
 

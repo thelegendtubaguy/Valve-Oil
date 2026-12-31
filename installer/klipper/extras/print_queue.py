@@ -379,16 +379,17 @@ class PrintQueue:
         return tuple(str(variables.get("%s_slot%d" % (key, slot), ""))
                      for key in FILAMENT_KEYS)
 
-    def _tool(self, slot):
+    def _tool(self, slot, resolved=None):
         """What an entry keeps for a tool that prints from `slot`, None for
-        one still to be chosen."""
+        one still to be chosen. `resolved` is vo_box_runout_continue's, read
+        once for several tools."""
         if slot is None:
             return {"slot": None, "held": ("",) * len(FILAMENT_KEYS),
                     "filament": NO_FILAMENT}
         box = self.printer.lookup_object("vo_box_runout_continue", None)
         return {"slot": slot, "held": self._held(slot),
                 "filament": NO_FILAMENT if box is None else tuple(
-                    box.filament(slot, self.reactor.monotonic()))}
+                    box.filament(slot, self.reactor.monotonic(), resolved))}
 
     def _loaded(self):
         """{slot: its filament's IDs} for the Box slots with filament."""
@@ -469,9 +470,10 @@ class PrintQueue:
                            "last": self._entry_status(self.last, loaded)
                            if self.last else None}
             # Last, since a runout looks at the queue's slots above.
-            self.status["takes_over"] = {} if box is None else {
-                str(slot): box.takes_over(slot, eventtime)
-                for slot in sorted(loaded)}
+            self.status["takes_over"] = {} if box is None or not loaded else {
+                str(slot): slots for slot, slots in box.takes_over(
+                    sorted(loaded), eventtime,
+                    self._used_slots(entries)).items()}
         waiting = self.waiting
         return dict(self.status, error=self.error, plate=self.plate,
                     saving=(self.saving[0] if self._saving(eventtime)
@@ -708,7 +710,11 @@ class PrintQueue:
     def slots_in_use(self, eventtime):
         """The Box slots queued prints would start from now. A runout leaves
         them for those prints when another slot is as good."""
-        return {slot for entry in self.get_status(eventtime)["entries"]
+        return self._used_slots(self.get_status(eventtime)["entries"])
+
+    @staticmethod
+    def _used_slots(entries):
+        return {slot for entry in entries
                 for tool, slot in entry["slots"].items()
                 if tool not in entry["missing"]}
 
@@ -716,9 +722,12 @@ class PrintQueue:
         """An entry for the file with {tool: slot}, holding what the file and
         the slots are now."""
         size, mtime = self._stamp(filename) or (0, 0)
+        box = self.printer.lookup_object("vo_box_runout_continue", None)
+        resolved = box.resolved(self.reactor.monotonic()) \
+            if box is not None and slots else None
         return {"id": os.urandom(4).hex(), "file": filename, "size": size,
                 "mtime": mtime, "copies": 1,
-                "tools": {tool: self._tool(slot)
+                "tools": {tool: self._tool(slot, resolved)
                           for tool, slot in slots.items()},
                 "mesh_profile": mesh, "polar_cooler": polar,
                 "plateindex": None}

@@ -19,16 +19,15 @@ import json
 import logging
 import os
 import queue
-import shutil
 import sys
 import threading
 
 # How long to wait after the last move for the accelerometer's batch that
-# covers it; batches come every 0.5 s.
+# covers it; batches come every 0.1 s.
 TAIL_SECONDS = 2.
-# Records waiting for the disk, 2 s of an LIS2DW's batches. A disk slower
-# than that holds Klipper's main loop until it catches up.
-QUEUED_RECORDS = 4
+# Records waiting for the disk, 2 s of an accelerometer's batches. A disk
+# slower than that holds Klipper's main loop until it catches up.
+QUEUED_RECORDS = 20
 
 
 def remove(path):
@@ -36,6 +35,35 @@ def remove(path):
         os.remove(path)
     except OSError:
         pass
+
+
+def require_homed(printer, gcmd):
+    """Refuses a command that moves the toolhead for a measurement unless X,
+    Y and Z are where Klipper has them. A home stopped partway can leave
+    made-up positions that Klipper still counts as homed, which
+    homing_positions_unknown names."""
+    status = printer.lookup_object('toolhead').get_status(
+        printer.get_reactor().monotonic())
+    macro = printer.lookup_object('gcode_macro _vo_printer', None)
+    if not all(axis in status.get('homed_axes', '') for axis in 'xyz') \
+            or getattr(macro, 'variables', {}).get(
+                'homing_positions_unknown'):
+        raise gcmd.error("Home X, Y and Z first.")
+
+
+def wait_for_analysis(reactor, process, timeout):
+    """Waits for a run's analysis to end, and ends it after TIMEOUT seconds.
+    Whether it ended by itself. A session has hundreds of runs, each waiting
+    for a short analysis, so it's looked at often at first."""
+    start = reactor.monotonic()
+    while process.poll() is None:
+        now = reactor.monotonic()
+        if now >= start + timeout:
+            process.kill()
+            process.wait()
+            return False
+        reactor.pause(now + (.02 if now < start + .5 else .2))
+    return True
 
 
 def _encode(header, payload=b""):
@@ -134,7 +162,8 @@ class _Writer:
 
 class Capture:
     """A capture file whose first record, with the parameters, is written
-    when it is opened."""
+    when it is opened. Parameters known only after the samples, such as the
+    bytes a move sent, go to finish(), which writes them in the last."""
     def __init__(self, path, tool, params, fmt, version):
         self.path = path
         self.writer = _Writer(path)
@@ -149,43 +178,14 @@ class Capture:
         """An axes map move's rest windows before and after it."""
         self.writer.write(_encode({"m": name,
                                    "rest": [list(w) for w in windows]}))
-    def finish(self):
-        self.writer.write(_encode({"end": True}))
+    def finish(self, params=None):
+        self.writer.write(_encode(
+            {"end": True} if params is None
+            else {"end": True, "params": params}))
         self.writer.close()
         self.finished = True
     def discard(self):
         self.writer.abandon()
-        remove(self.path)
-
-
-class SpooledCapture:
-    """A capture file whose parameters are known only after its samples,
-    such as the bytes a move sent. The samples are spooled to a hidden file
-    beside it, and finish() writes the file with its parameters first."""
-    def __init__(self, path, tool, fmt, version):
-        self.path = path
-        self.tool, self.fmt, self.version = tool, fmt, version
-        folder, name = os.path.split(path)
-        self.spool_path = os.path.join(folder, "." + name + ".spool")
-        self.writer = _Writer(self.spool_path)
-        self.finished = False
-    def samples(self, name, values):
-        self.writer.samples(name, values)
-    def finish(self, params):
-        try:
-            self.writer.close()
-            with open(self.path, "wb") as out:
-                out.write(_encode(_header(self.fmt, self.version, self.tool,
-                                          params)))
-                with open(self.spool_path, "rb") as spool:
-                    shutil.copyfileobj(spool, out)
-                out.write(_encode({"end": True}))
-        finally:
-            remove(self.spool_path)
-        self.finished = True
-    def discard(self):
-        self.writer.abandon()
-        remove(self.spool_path)
         remove(self.path)
 
 

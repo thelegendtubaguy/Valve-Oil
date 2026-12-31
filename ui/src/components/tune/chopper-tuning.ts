@@ -129,7 +129,10 @@ function parseScan(v: Json): ScanCurve | null {
   if (!isRecord(v)) return null
   const speeds = nums(v.speeds)
   if (!speeds.length) return null
-  return { speeds, magnitude: nums(v.magnitude), smoothed: nums(v.smoothed), peak: num(v.peak), checkpoints: nums(v.checkpoints).filter(Number.isFinite) }
+  // progress.json lists the other checkpoints' speeds, and a report a record for each checkpoint, the peak included.
+  const peak = num(v.peak)
+  const checkpoints = nums((Array.isArray(v.checkpoints) ? v.checkpoints : []).map((c) => (isRecord(c) ? c.speed : c))).filter((c) => Number.isFinite(c) && c !== peak)
+  return { speeds, magnitude: nums(v.magnitude), smoothed: nums(v.smoothed), peak, checkpoints }
 }
 
 function parseCandidates(v: Json): Candidate[] {

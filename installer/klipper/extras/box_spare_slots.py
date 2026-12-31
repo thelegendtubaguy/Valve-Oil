@@ -495,11 +495,19 @@ class BoxSpareSlots:
         runout = self.printer.lookup_object("vo_box_runout_continue", None)
         variables = self._variables()
         result = {}
+        resolved = None
+        if runout is not None and hasattr(runout, "filament"):
+            # Read once here, as QIDI's Box status takes milliseconds and
+            # each filament() without it reads it again.
+            try:
+                resolved = runout.resolved(eventtime)
+            except Exception:
+                logging.exception("vo_box_spare_slots: the Boxes' filaments")
         for slot in self.slots:
             info = None
-            if runout is not None and hasattr(runout, "filament"):
+            if resolved is not None:
                 try:
-                    info = runout.filament(slot, eventtime)
+                    info = runout.filament(slot, eventtime, resolved)
                 except Exception:
                     logging.exception("vo_box_spare_slots: filament of %s",
                                       slot_label(slot))

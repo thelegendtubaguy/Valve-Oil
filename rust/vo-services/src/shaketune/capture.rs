@@ -7,7 +7,8 @@
 //!   record per pass
 //! - an axes map move's rest windows before and after it, in print time:
 //!   `{"m": "<measurement>", "rest": [[t0, t1], [t2, t3]]}`
-//! - last: `{"end": true}`
+//! - last: `{"end": true}`. Phase correction and chopper tuning know a run's parameters only once it has moved, so
+//!   their last record has them, as `{"end": true, "params": {...}}`.
 //!
 //! A capture without cruise or rest records analyzes as captures did before they existed.
 //!
@@ -109,17 +110,17 @@ impl Capture {
             .ok_or("The capture names no tool.")?
             .to_string();
         let created = header.get("created").and_then(Value::as_str).unwrap_or("").to_string();
-        let params = header
+        let mut params = header
             .get("params")
             .cloned()
             .unwrap_or(Value::Object(Default::default()));
-        if !params.is_object() {
-            return Err("The capture's parameters aren't an object.".into());
-        }
         let mut measurements: Vec<Measurement> = Vec::new();
         let mut ended = false;
         while let Some(record) = read_line(&mut reader, &mut offset, MAX_RECORD)? {
             if record.get("end").and_then(Value::as_bool) == Some(true) {
+                if let Some(last) = record.get("params") {
+                    params = last.clone();
+                }
                 ended = true;
                 break;
             }
@@ -163,6 +164,9 @@ impl Capture {
         }
         if !ended {
             return Err("The capture is incomplete: its recording stopped partway.".into());
+        }
+        if !params.is_object() {
+            return Err("The capture's parameters aren't an object.".into());
         }
         Ok(Capture {
             tool,
@@ -342,6 +346,19 @@ mod tests {
         let b = capture.load("B").unwrap();
         assert_eq!(b.x, [100., 101., 102.]);
         assert_eq!(capture.load("A").unwrap().y, [0., -1., -2., -3., -4.]);
+    }
+
+    #[test]
+    fn takes_the_parameters_from_the_last_record_when_it_has_them() {
+        let open = |last: &[u8]| {
+            let mut bytes = write("t", &serde_json::json!({}), &[("run".into(), samples(5, 0.))], false);
+            bytes.extend_from_slice(last);
+            Capture::open(Box::new(Cursor::new(bytes)))
+        };
+        let mut capture = open(b"{\"end\":true,\"params\":{\"run\":3}}\n").unwrap();
+        assert_eq!(capture.params, serde_json::json!({"run": 3}));
+        assert_eq!(capture.load("run").unwrap().len(), 5);
+        assert!(open(b"{\"end\":true,\"params\":3}\n").is_err());
     }
 
     #[test]

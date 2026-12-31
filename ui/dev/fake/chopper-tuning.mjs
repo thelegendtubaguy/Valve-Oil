@@ -154,7 +154,7 @@ export function install(fake) {
           s.magnitude.push(m.scan.magnitude[r.scan])
           if (r.scan === m.scan.speeds.length - 1) {
             s.peak = m.scan.peak
-            s.checkpoints = m.scan.checkpoints
+            s.checkpoints = m.scan.checkpoints.map((c) => c.speed).filter((v) => v !== m.scan.peak)
             pushConsole(`// ${r.motor}: resonance at ${m.scan.peak ?? '-'} mm/s`)
           }
         }

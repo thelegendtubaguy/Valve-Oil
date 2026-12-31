@@ -482,7 +482,7 @@ class BoxRunoutContinue:
         """(the slot to continue from after `ran` ran out, or None; the
         order's rest when the order picked it, else None; why nothing was
         picked). An order, even one used up, comes before the setting."""
-        resolved = self._resolved(eventtime)
+        resolved = self.resolved(eventtime)
         kind, _, _, color = self.filament(ran, eventtime, resolved)
         orders = self.orders()
         order = self.order_for(tool, ran, orders) if tool is not None \
@@ -500,7 +500,10 @@ class BoxRunoutContinue:
         if not kind:
             return None, None, ("%s has no filament set, so no slot holds the"
                                 " same filament type." % slot_label(ran))
-        for number in self._match_first(ran, eventtime, resolved):
+        queue = self.printer.lookup_object("vo_print_queue", None)
+        for number in self._match_first(
+                ran, lambda n: self.filament(n, eventtime, resolved),
+                queue.slots_in_use(eventtime) if queue is not None else ()):
             if number == ran or not same_type(available.get(number), kind):
                 continue
             if mode == "type_color" and (not color or self.filament(
@@ -512,43 +515,50 @@ class BoxRunoutContinue:
                                 % (kind,))
         return None, None, "No other loaded slot holds %s." % (kind,)
 
-    def _match_first(self, ran, eventtime, resolved):
+    def _match_first(self, ran, filament, queued):
         """Box slots in order, with any holding the same filament, vendor,
         and color as `ran` first, and among equals those no queued print
         (vo_print_queue) uses."""
-        ran_out = self.filament(ran, eventtime, resolved)
+        ran_out = filament(ran)
         known = ran_out[1] and ran_out[3]
-        queue = self.printer.lookup_object("vo_print_queue", None)
-        queued = queue.slots_in_use(eventtime) if queue is not None else ()
         return sorted(range(self.box_count() * 4), key=lambda n: (
-            bool(known) and self.filament(
-                n, eventtime, resolved)[1:] != ran_out[1:], n in queued))
+            bool(known) and filament(n)[1:] != ran_out[1:], n in queued))
 
-    def takes_over(self, slot, eventtime):
-        """The Box slots a print that starts on `slot` goes on to by itself,
-        one runout after another, as pick() would choose them."""
-        resolved = self._resolved(eventtime)
+    def takes_over(self, slots, eventtime, queued):
+        """For each slot, the Box slots a print that starts on it goes on to
+        by itself, one runout after another, as pick() would choose them when
+        queued prints use the slots `queued`. What they compare is read once
+        for every slot, as four Boxes make over a hundred comparisons."""
+        resolved = self.resolved(eventtime)
         available = self.available_types(eventtime)
         orders, mode = self.orders(), self.mode()
-        chain, ran, order = [], slot, None
-        while True:
-            kind, _, _, color = self.filament(ran, eventtime, resolved)
-            order = orders.get(str(ran)) if order is None else order
-            if order is None and mode == "pause" or not kind:
-                return chain
-            left = [n for n in (self._match_first(ran, eventtime, resolved)
-                                if order is None else order)
-                    if n != slot and n not in chain
-                    and same_type(available.get(n), kind)
-                    and (order is not None or mode == "type" or color
-                         and self.filament(n, eventtime, resolved)[3]
-                         == color)]
-            if not left:
-                return chain
-            ran = left[0]
-            chain.append(ran)
-            if order is not None:
-                order = order[order.index(ran) + 1:]
+        filaments = {}
+
+        def filament(n):
+            if n not in filaments:
+                filaments[n] = self.filament(n, eventtime, resolved)
+            return filaments[n]
+
+        def chain_of(slot):
+            chain, ran, order = [], slot, None
+            while True:
+                kind, _, _, color = filament(ran)
+                order = orders.get(str(ran)) if order is None else order
+                if order is None and mode == "pause" or not kind:
+                    return chain
+                left = [n for n in (self._match_first(ran, filament, queued)
+                                    if order is None else order)
+                        if n != slot and n not in chain
+                        and same_type(available.get(n), kind)
+                        and (order is not None or mode == "type" or color
+                             and filament(n)[3] == color)]
+                if not left:
+                    return chain
+                ran = left[0]
+                chain.append(ran)
+                if order is not None:
+                    order = order[order.index(ran) + 1:]
+        return {slot: chain_of(slot) for slot in slots}
 
     def orders(self):
         saved = self.variables().get(BACKUPS, {})
@@ -599,7 +609,7 @@ class BoxRunoutContinue:
 
     def available_types(self, eventtime):
         busy = self.moving(eventtime)
-        resolved = self._resolved(eventtime)
+        resolved = self.resolved(eventtime)
         tangled = self.tangled()
         types = {}
         for n in range(self.box_count() * 4):
@@ -622,7 +632,7 @@ class BoxRunoutContinue:
             stamp = (info.st_mtime_ns, info.st_size)
         except (OSError, TypeError):
             stamp = None
-        boxes, external = self._resolved(eventtime)
+        boxes, external = self.resolved(eventtime)
         if isinstance(boxes, list):
             boxes = [box.get("filament_info") if hasattr(box, "get") else None
                      for box in boxes]
@@ -846,7 +856,7 @@ class BoxRunoutContinue:
             self.list_stamp, self.list_sections = stamp, sections
         return self.list_sections
 
-    def _resolved(self, eventtime):
+    def resolved(self, eventtime):
         """QIDI's resolved filaments, 01.01.07.01 on: (the Boxes', the
         external spool's), read once for every slot."""
         # The controller's extra is its external spool adapter's status. The
@@ -882,7 +892,7 @@ class BoxRunoutContinue:
         """(type, filament, vendor, color) QIDI has for a slot: the resolved
         filament of 01.01.07.01 on, else the IDs saved by earlier firmware
         through QIDI's filament list."""
-        boxes, external = resolved or self._resolved(eventtime)
+        boxes, external = resolved or self.resolved(eventtime)
         info = None
         if number == EXTERNAL_SLOT:
             info = external
@@ -925,7 +935,7 @@ class BoxRunoutContinue:
     def choices(self, source, eventtime):
         """(slots offered in order, the one the runout setting or the order
         would pick or None, the family that ran out)."""
-        resolved = self._resolved(eventtime)
+        resolved = self.resolved(eventtime)
         no_slot = self.tool_without_slot()
         ran_slot = None if no_slot is not None else self.runout_slot(source)
         ran_out = self._file_filament(no_slot) if no_slot is not None \

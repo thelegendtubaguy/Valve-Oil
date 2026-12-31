@@ -24,13 +24,14 @@ import json
 import os
 import random
 import struct
+import threading
 import types
 import unittest
 from collections import deque
 from unittest import mock
 
 from installer.tests.helpers import REPO_ROOT, load_source, temp_path
-from installer.tests.klipper_fakes import load_extra, load_vo_klippy
+from installer.tests.klipper_fakes import Reactor, load_extra, load_vo_klippy
 
 KLIPPY = REPO_ROOT / "klipper/klippy"
 
@@ -708,61 +709,92 @@ class CaptureFileTests(unittest.TestCase):
         self.assertEqual(rest, expected)
         self.assertTrue(capture.finished)
 
-    def test_a_spooled_capture_puts_its_parameters_first(self):
+    def test_parameters_known_after_the_samples_go_in_the_last_record(self):
+        """The samples are written once, as they come, and never read back on Klipper's main loop to put the parameters
+        before them."""
         path = temp_path("vo-capture-") / "run.vopc"
-        capture = accel_capture.SpooledCapture(str(path), "tool", "fmt", 1)
+        capture = accel_capture.Capture(str(path), "tool", {}, "fmt", 1)
         expected = b""
         for name, values in self.batches():
             capture.samples(name, values)
             expected += _record({"m": name, "n": len(values) // 4}, values.tobytes())
-        capture.finish({"run": 1})
-        first, rest = path.read_bytes().split(b"\n", 1)
-        self.assertEqual(json.loads(first)["params"], {"run": 1})
-        self.assertEqual(rest, expected + _record({"end": True}))
+        with mock.patch("builtins.open", side_effect=AssertionError("a file was opened on the main loop")):
+            capture.finish({"run": 1})
+        self.assertEqual(path.read_bytes().split(b"\n", 1)[1],
+                         expected + _record({"end": True, "params": {"run": 1}}))
         self.assertEqual(os.listdir(path.parent), ["run.vopc"])
+
+    def test_two_seconds_of_batches_wait_for_the_disk_without_holding_the_main_loop(self):
+        """An accelerometer gives a batch every 0.1 s, and Klipper has about 2 s of steps queued during a test."""
+        release = threading.Event()
+        path = temp_path("vo-capture-") / "a.vost"
+        capture = accel_capture.Capture(str(path), "tool", {}, "fmt", 1)
+        self.addCleanup(capture.discard)
+        self.addCleanup(release.set)
+        write = capture.writer.file.write
+
+        class Stalled:
+            def write(self, data):
+                release.wait(10)
+                return write(data)
+
+            def close(self, close=capture.writer.file.close):
+                close()
+        capture.writer.file = Stalled()
+
+        def record():
+            for _ in range(20):
+                capture.samples("x", array.array("d", [0.] * 640))
+        thread = threading.Thread(target=record, daemon=True)
+        thread.start()
+        thread.join(5)
+        self.assertFalse(thread.is_alive(), "Klipper's main loop waited for the disk")
+
+    def test_an_analysis_that_ends_soon_is_seen_soon_and_one_that_hangs_is_ended(self):
+        """A calibration waits for hundreds of analyses, and each wait past an analysis's end is lost time."""
+        for lasts, seen, ended in ((.05, .07, True), (.3, .32, True), (3., 3.2, True), (100., 30.2, False)):
+            with self.subTest(lasts=lasts):
+                reactor = Reactor()
+                reactor.on_pause = lambda waketime: setattr(reactor, "now", waketime)
+                start, killed = reactor.now, []
+                process = types.SimpleNamespace(poll=lambda: 0 if reactor.now >= start + lasts else None,
+                                                kill=lambda: killed.append(1), wait=lambda: None)
+                self.assertEqual(accel_capture.wait_for_analysis(reactor, process, 30.), ended)
+                self.assertLessEqual(reactor.now - start, seen + 1e-6)
+                self.assertEqual(len(killed), 0 if ended else 1)
 
     def test_a_write_error_fails_the_capture_when_it_finishes(self):
         """The disk filling mid-measurement fails the test at its end, and the capture is removed."""
-        for spooled in (False, True):
-            with self.subTest(spooled=spooled):
-                path = temp_path("vo-capture-") / "a.vost"
-                if spooled:
-                    capture = accel_capture.SpooledCapture(str(path), "tool", "fmt", 1)
-                else:
-                    capture = accel_capture.Capture(str(path), "tool", {}, "fmt", 1)
-                real = capture.writer.file
-                writes = []
+        path = temp_path("vo-capture-") / "a.vost"
+        capture = accel_capture.Capture(str(path), "tool", {}, "fmt", 1)
+        real = capture.writer.file
+        writes = []
 
-                class Full:
-                    def write(self, data):
-                        writes.append(data)
-                        raise OSError(28, "No space left on device")
+        class Full:
+            def write(self, data):
+                writes.append(data)
+                raise OSError(28, "No space left on device")
 
-                    def close(self):
-                        real.close()
+            def close(self):
+                real.close()
 
-                capture.writer.file = Full()
-                for name, values in self.batches():
-                    capture.samples(name, values)
-                with self.assertRaisesRegex(OSError, "No space"):
-                    capture.finish({}) if spooled else capture.finish()
-                self.assertEqual(len(writes), 1)
-                capture.discard()
-                self.assertEqual(os.listdir(path.parent), [])
+        capture.writer.file = Full()
+        for name, values in self.batches():
+            capture.samples(name, values)
+        with self.assertRaisesRegex(OSError, "No space"):
+            capture.finish()
+        self.assertEqual(len(writes), 1)
+        capture.discard()
+        self.assertEqual(os.listdir(path.parent), [])
 
     def test_discarding_closes_and_removes_the_capture(self):
-        for spooled in (False, True):
-            with self.subTest(spooled=spooled):
-                path = temp_path("vo-capture-") / "a.vost"
-                if spooled:
-                    capture = accel_capture.SpooledCapture(str(path), "tool", "fmt", 1)
-                else:
-                    capture = accel_capture.Capture(str(path), "tool", {}, "fmt", 1)
-                for name, values in self.batches():
-                    capture.samples(name, values)
-                capture.discard()
-                self.assertTrue(capture.writer.file.closed)
-                self.assertEqual(os.listdir(path.parent), [])
+        path = temp_path("vo-capture-") / "a.vost"
+        capture = accel_capture.Capture(str(path), "tool", {}, "fmt", 1)
+        for name, values in self.batches():
+            capture.samples(name, values)
+        capture.discard()
+        self.assertTrue(capture.writer.file.closed)
+        self.assertEqual(os.listdir(path.parent), [])
 
 
 if __name__ == "__main__":

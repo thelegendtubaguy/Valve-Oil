@@ -76,7 +76,6 @@ REGISTERS_FILE = "registers.json"
 REPORT_PREFIXES = ("tune-", "verify-")
 REPORTS_KEPT = 10
 STEPPERS = ("stepper_x", "stepper_y")
-POLL_SECONDS = .2
 TRAVEL_SPEED = 150.
 Z_SPEED = 10.
 # A standstill recording that measures the accelerometer's sample rate.
@@ -556,16 +555,6 @@ class ChopperTuning:
                                            None) is not None:
             raise gcmd.error("A Shake&Tune test is running.")
 
-    def _require_homed(self, gcmd, status):
-        macro = self.printer.lookup_object("gcode_macro _vo_printer", None)
-        # A stopped home leaves made-up positions that Klipper still counts
-        # as homed.
-        unknown = getattr(macro, "variables", {}).get(
-            "homing_positions_unknown")
-        if not all(axis in status.get('homed_axes', '') for axis in 'xyz') \
-                or unknown:
-            raise gcmd.error("Home X, Y and Z first.")
-
     # ------------------------------------------------- homing on stock
     def _sensorless(self, hmove):
         """The motors a homing move drives on a TMC virtual endstop."""
@@ -772,8 +761,8 @@ class ChopperTuning:
         self._require_available(gcmd)
         self._require_idle(gcmd)
         motors = self._motors_param(gcmd)
+        accel_capture.require_homed(self.printer, gcmd)
         status = self.toolhead.get_status(self.reactor.monotonic())
-        self._require_homed(gcmd, status)
         if mode == "verify":
             plan = self._verify_motors(gcmd, motors)
         else:
@@ -1009,10 +998,12 @@ class ChopperTuning:
                 peak = scan.get("peak")
                 if not _finite(peak):
                     continue
+                # The checkpoints have the peak too.
                 speeds[name] = [float(peak)] + [
-                    float(v) for v in scan.get("checkpoints") or ()
-                    if _finite(v)]
-        except (OSError, ValueError, AttributeError, TypeError) as e:
+                    float(point["speed"])
+                    for point in scan.get("checkpoints") or ()
+                    if _finite(point["speed"]) and point["speed"] != peak]
+        except (OSError, ValueError, AttributeError, KeyError, TypeError) as e:
             logging.warning("vo_chopper_tuning: reading %s: %s", path, e)
         return speeds, outcomes
 
@@ -1065,15 +1056,10 @@ class ChopperTuning:
         except OSError as e:
             raise gcmd.error("Valve Oil's analysis program couldn't start"
                              " (%s)." % (e,))
-        deadline = self.reactor.monotonic() + self.timeout
-        while proc.poll() is None:
-            now = self.reactor.monotonic()
-            if now >= deadline:
-                proc.kill()
-                proc.wait()
-                raise gcmd.error("The analysis didn't finish within %.0f s."
-                                 % (self.timeout,))
-            self.reactor.pause(now + POLL_SECONDS)
+        if not accel_capture.wait_for_analysis(self.reactor, proc,
+                                               self.timeout):
+            raise gcmd.error("The analysis didn't finish within %.0f s."
+                             % (self.timeout,))
 
         def last_line(path):
             try:
@@ -1257,8 +1243,8 @@ class ChopperTuning:
         toolhead.wait_moves()
         path = os.path.join(session["folder"],
                             "run-%d.vocc" % (action["run"],))
-        capture = accel_capture.SpooledCapture(
-            path, "chopper_tuning", CAPTURE_FORMAT, VERSION)
+        capture = accel_capture.Capture(
+            path, "chopper_tuning", {}, CAPTURE_FORMAT, VERSION)
         stream = accel_capture.Stream(self.printer, self.chip, capture)
         stream.start()
         try:
