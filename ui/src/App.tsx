@@ -132,7 +132,6 @@ export function App() {
   // Uninstalling removes Valve Oil UI itself, so nothing else on the page is used until it ends.
   const uninstalling = useUninstallShown()
   useApplyIdentity()
-  const origin = usePrinterOrigin()
   const railRef = useMoreBelow<HTMLElement>()
   const nav = useNav()
   const stripsRef = useMoreBelow<HTMLDivElement>()
@@ -162,12 +161,6 @@ export function App() {
         {NAV_END.map((n) => (
           <RailItem key={n.route} item={n} on={route === n.route} />
         ))}
-        {origin && (
-          <a href={fluiddUrl(origin)} className="rail-item" title={t('app.nav.open_fluidd')}>
-            <ExternalLink size={18} />
-            Fluidd
-          </a>
-        )}
       </aside>
       <main className="flex min-w-0 flex-1 flex-col">
         <TopBar />
