@@ -49,6 +49,7 @@ Some modules don't work with Valve Oil's Klipper:
 
 - **A compiled module,** a `.so` file, built for QIDI's Klipper may not load. The printer warning says `QIDI's Klipper modules changed since Valve Oil's Klipper was installed.` Remove the file and restart Klipper.
 - **A module with the name of one of Valve Oil's Klipper's own modules** isn't loaded. Valve Oil's Klipper uses its own module of that name.
+- **QIDI's own `[motion_accuracy_calibration]`, `[heater_feng]`, and `[heater_air]`,** which no printer uses as shipped, aren't in Valve Oil's Klipper. An install or update refuses a config that has one and says which file it's in.
 - **A project that changes Klipper's own files,** rather than adding a module, changes only QIDI's Klipper, which doesn't run.
 - **A module written for an older Klipper** may not work with v0.14. Its error shows in Valve Oil UI when Klipper starts.
 

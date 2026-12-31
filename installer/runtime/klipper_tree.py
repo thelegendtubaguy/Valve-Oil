@@ -11,13 +11,13 @@ printer's files from klipper/printers/<printer>/klippy over it, Valve Oil's own 
 them, QIDI's compiled modules copied from the printer's ~/klipper/klippy, the prebuilt c_helper.so and vo_klippy.so,
 klippy/.version, and config/ and docs/ for Moonraker, each with only a README.
 Other compiled modules in QIDI's klippy/ are passed over when the tree has its own Python module of that name, such as
-closed_loop.so, which the tree's closed_loop.py replaces, or a compiled heater_feng an earlier QIDI image left beside
-heater_feng.py: Valve Oil's Klipper imports only its own tree, so they never reach it. Any other compiled module the
-tree doesn't have keeps Valve Oil's Klipper, and so Valve Oil, from being installed, since the printer's configuration
-may need it. A marker written last records what went in, so the launcher (installer/system/vo_klipper_launch.py) can
-record at every Klipper start whether the tree is whole and still matches the printer's firmware and QIDI's modules.
-QIDI's ~/klipper is never changed. While Valve Oil is installed, Klipper always runs Valve Oil's tree, and an install
-refuses where it can't install it (system_optimizations.klipper_tree_refusal).
+closed_loop.so, which the tree's closed_loop.py replaces, and so are the ones no printer uses (UNUSED_MODULES). Valve
+Oil's Klipper imports only its own tree, so they never reach it. Any other compiled module the tree doesn't have keeps
+Valve Oil's Klipper, and so Valve Oil, from being installed, since the printer's configuration may need it. A marker
+written last records what went in, so the launcher (installer/system/vo_klipper_launch.py) can record at every Klipper
+start whether the tree is whole and still matches the printer's firmware and QIDI's modules. QIDI's ~/klipper is never
+changed. While Valve Oil is installed, Klipper always runs Valve Oil's tree, and an install refuses where it can't
+install it (system_optimizations.klipper_tree_refusal).
 """
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import Iterable
 
-from . import file_digest
+from . import file_digest, klipper_cfg
 from .errors import InstallerError
 from .fs_atomic import fsync_directory
 from .models import ImagePin
@@ -44,7 +44,7 @@ TREE_ROOT = "/home/qidi/vo-klipper"
 CHELPER_PAYLOAD_SUBDIR = "system/klipper_tree"
 CHELPER_PAYLOAD = Path(__file__).resolve().parents[1] / CHELPER_PAYLOAD_SUBDIR / "c_helper.so"
 # klipper/klippy/chelper's sources and the library scripts/build_klipper_chelper.py builds from them.
-CHELPER_SOURCES_SHA256 = "4550b6eb896d81dcfd1380b32e0353c84225d87cb74dda54606e27246624f40a"
+CHELPER_SOURCES_SHA256 = "a832b8ea68cc0bf8f8b19345ee6a99a462097274c1137a6be4a24e588cbe5d9b"
 CHELPER_SHA256 = "00e42c1f4e3f81199c9ff1102b58a45bdc29323236575084397650bf7f94abcd"
 CHELPER_SIZE = 461768
 # Valve Oil's Rust library for Klipper, which scripts/build_vo_services.py builds from rust/crates/vo-klippy for the
@@ -65,6 +65,13 @@ MARKER = ".vo-klipper.json"
 MARKER_SCHEMA = 1
 QIDI_KLIPPY = "/home/qidi/klipper/klippy"
 QIDI_CHELPER = "chelper/c_helper.so"
+# QIDI's modules that no stock config, macro, or other module of QIDI's uses, by import path under klippy/. The tree
+# has none of them, whatever build the printer has. heater_feng is compiled only on Max 4s an earlier QIDI image left
+# it on.
+UNUSED_MODULES = frozenset({"extras/box_detect", "extras/heater_air", "extras/heater_air_core", "extras/heater_feng",
+                            "extras/motion_accuracy_calibration"})
+# The config sections those modules served. An operator who added one needs QIDI's Klipper for it.
+UNUSED_SECTIONS = frozenset({"heater_air", "heater_feng", "motion_accuracy_calibration"})
 # What differs where QIDI's compiled modules aren't the ones the tree was checked with, in Klipper's log folder for the
 # operator to attach to an issue (system_optimizations._publish_klipper_modules_report).
 MODULES_REPORT = "vo_klipper_modules.json"
@@ -162,9 +169,10 @@ class Plan:
     def version(self) -> str:
         return f"{KLIPPER_VERSION}-valve-oil-{self.package_version}"
 
-    def own_modules(self) -> frozenset[str]:
-        """The Python modules the tree has of its own, by import path under klippy/."""
-        return own_modules(relative for relative, _ in self.files)
+    def passed_over(self) -> frozenset[str]:
+        """The modules whose compiled files in QIDI's klippy/ are passed over: the tree's own Python modules and the
+        ones no printer uses."""
+        return own_modules(relative for relative, _ in self.files) | UNUSED_MODULES
 
     def expected(self) -> dict[str, str]:
         """Every file the tree holds, with its sha256. The package's files are hashed once per plan, since a run checks
@@ -243,21 +251,33 @@ def own_modules(tree_files: Iterable[str]) -> frozenset[str]:
                      if relative.startswith("klippy/") and relative.endswith(".py"))
 
 
-def qidi_modules_match(qidi_klippy: Path, pins: dict[str, ImagePin], own: frozenset[str] = frozenset()) -> bool:
-    """Whether QIDI's klippy/ has exactly these compiled modules (its c_helper.so aside), besides compiled modules of
-    the tree's own Python modules (`own`), which never reach Valve Oil's Klipper."""
-    return _counted(_live_modules(qidi_klippy), pins, own) == set(pins) and all(
+def used_unused_section(printer_cfg: Path) -> tuple[str, Path] | None:
+    """The first section of UNUSED_SECTIONS in the config Klipper reads and the file it's in, or None. Valve Oil's
+    Klipper wouldn't start with it."""
+    for path in klipper_cfg.config_files(printer_cfg):
+        with suppress(OSError, UnicodeDecodeError):
+            text = klipper_cfg.read_text(path)
+            for section in sorted(UNUSED_SECTIONS):
+                if klipper_cfg.has_section(text, section):
+                    return section, path
+    return None
+
+
+def qidi_modules_match(qidi_klippy: Path, pins: dict[str, ImagePin], passed_over: frozenset[str] = frozenset()) -> bool:
+    """Whether QIDI's klippy/ has exactly these compiled modules (its c_helper.so aside), besides the ones that never
+    reach Valve Oil's Klipper (`passed_over`, Plan.passed_over)."""
+    return _counted(_live_modules(qidi_klippy), pins, passed_over) == set(pins) and all(
         _matches_pin(qidi_klippy / path, pin) for path, pin in pins.items())
 
 
-def _counted(live: set[str], pins: dict[str, ImagePin], own: frozenset[str]) -> set[str]:
-    """QIDI's compiled modules less the unpinned ones the tree has its own Python module for."""
-    return {relative for relative in live if relative in pins or module_name(relative) not in own}
+def _counted(live: set[str], pins: dict[str, ImagePin], passed_over: frozenset[str]) -> set[str]:
+    """QIDI's compiled modules less the unpinned ones passed over."""
+    return {relative for relative in live if relative in pins or module_name(relative) not in passed_over}
 
 
-def module_differences(qidi_klippy: Path, pins: dict[str, ImagePin], own: frozenset[str] = frozenset()) -> dict:
+def module_differences(qidi_klippy: Path, pins: dict[str, ImagePin], passed_over: frozenset[str] = frozenset()) -> dict:
     """How QIDI's klippy/ differs from the modules Valve Oil's Klipper was checked with, for the report an operator
-    attaches to an issue: pinned modules missing or changed, compiled modules neither pinned nor the tree's own, and
+    attaches to an issue: pinned modules missing or changed, compiled modules neither pinned nor passed over, and
     every module found, so a QIDI build can be pinned from the report alone."""
     found = {}
     for relative in sorted(_live_modules(qidi_klippy)):
@@ -277,7 +297,7 @@ def module_differences(qidi_klippy: Path, pins: dict[str, ImagePin], own: frozen
     return {
         "missing": sorted(set(pins) - set(found)),
         "changed": changed,
-        "extra": [entry for relative, entry in found.items() if relative not in pins and module_name(relative) not in own],
+        "extra": [entry for relative, entry in found.items() if relative not in pins and module_name(relative) not in passed_over],
         "modules": list(found.values()),
     }
 
@@ -406,6 +426,7 @@ def stage(tree: Plan, target: Path, *, qidi_klippy: Path, soc: dict, chelper: Pa
         "soc": {"version": soc.get("version"), "file": soc.get("file")},
         "klipper_version": tree.version,
         "qidi_modules": qidi,
+        "unused_modules": sorted(UNUSED_MODULES),
         "files": files,
     }
     marker_path = target / MARKER

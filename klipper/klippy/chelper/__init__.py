@@ -301,6 +301,24 @@ defs_vo_klippy = """
     int32_t vo_bulk_pack_live(const double *samples, uint64_t count
         , uint8_t *out);
 
+    struct vo_aht20_out {
+        int32_t event;
+        int32_t humidity;
+        double temperature;
+        const char *fault;
+        double wait;
+        int32_t off;
+        int32_t write_len;
+        uint8_t write[4];
+        int32_t read_len;
+    };
+    size_t vo_aht20_bytes(void);
+    int32_t vo_aht20_init(void *state, size_t bytes, uint32_t prefix_len);
+    void vo_aht20_sink(void *state, double eventtime, uint8_t *data
+        , int32_t len);
+    int32_t vo_aht20_step(void *state, double now, double report_wait
+        , int32_t off, struct vo_aht20_out *out);
+
     typedef void (*vo_trapq_append_fn)(void *tq, double print_time
         , double accel_t, double cruise_t, double decel_t
         , double start_pos_x, double start_pos_y, double start_pos_z

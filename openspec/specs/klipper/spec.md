@@ -166,15 +166,20 @@ Normal install and update SHALL install the package's Klipper tree (`klipper/`, 
 - **WHEN** install or update finds `~/printer_data/.vo_klipper.json`, which earlier releases wrote for the operator's choice
 - **THEN** it removes the file, and when the file chose QIDI's Klipper, or couldn't be read, its output says that Valve Oil's Klipper runs from the next Klipper start
 
-#### Scenario: Compiled copies of the tree's own modules are passed over
-- **WHEN** QIDI's `~/klipper/klippy` also holds an unlisted compiled module whose import name the tree has its own Python module for, such as `extras/heater_feng.cpython-39-aarch64-linux-gnu.so` beside the tree's `extras/heater_feng.py`
+#### Scenario: Compiled copies of the tree's own modules and unused modules are passed over
+- **WHEN** QIDI's `~/klipper/klippy` also holds an unlisted compiled module whose import name the tree has its own Python module for, such as `extras/closed_loop.so` or `extras/aht20_f.so` beside the tree's `extras/closed_loop.py` and `extras/aht20_f.py`, or one that no stock config, macro, or other QIDI module uses, such as `extras/box_detect.so`
 - **THEN** install, update, and the launcher's record of each start treat QIDI's modules as matching, whatever that file holds, and it isn't copied into the tree or named as not listed in the report
-- **AND** an unlisted compiled module the tree has no module of its own for still counts as a difference
+- **AND** any other unlisted compiled module still counts as a difference
 
 #### Scenario: Install refuses where Valve Oil's Klipper can't be installed
 - **WHEN** install or update, an automatic one included, starts on firmware with no module list, with QIDI's live modules differing from the list, with `~/vo-klipper` existing without the package marker, or with `klipper.service` not starting Klipper as `~/klippy-env/bin/python $KLIPPER_ARGS`
 - **THEN** it installs nothing, says why, and leaves the printer running what it ran
 - **AND** it stops before it reads a board or backs up the configuration, except on an older firmware this release updates from, where the QIDI firmware update is started first as before and the install refuses only when that update doesn't start
+
+#### Scenario: The config uses a QIDI module Valve Oil's Klipper leaves out
+- **WHEN** install or update, an automatic one included, starts with `[motion_accuracy_calibration]`, `[heater_feng]`, or `[heater_air]` active in `printer.cfg` or a file it includes, which Klipper wouldn't start with
+- **THEN** it installs nothing, starts no QIDI firmware update, and leaves the printer running what it ran
+- **AND** it names the section, its file, and what to do, and an automatic update or **Update now** reports that as the reason it failed
 
 #### Scenario: An automatic run's reconcile finds Valve Oil's Klipper can't be installed
 - **WHEN** the reconcile of an installation finds the firmware without a module list, QIDI's live modules differing from it, or `klipper.service` changed

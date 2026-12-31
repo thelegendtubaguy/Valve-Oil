@@ -14,7 +14,8 @@ problem when the tree no longer matches what the installer put there:
   - the tree has no installer marker;
   - the marker wasn't made for the firmware ~/update/firmware_manifest.json names now;
   - QIDI's ~/klipper/klippy doesn't have the compiled modules the installer copied from it, or has others besides
-    compiled copies of modules the tree has its own Python module for, which Valve Oil's Klipper never imports;
+    compiled copies of modules the tree has its own Python module for and the ones no printer uses, which Valve Oil's
+    Klipper never imports;
   - a file the installer put in the tree changed, or c_helper.so isn't the newest file in its folder.
 Valve Oil's Klipper turns a problem into a printer warning, and an install puts the tree back. An installer run reads
 the unacknowledged starts to tell a Klipper that never became ready from one that may be printing.
@@ -94,10 +95,11 @@ def _module_name(relative):
     return directory + "/" + stem if directory else stem
 
 
-def _qidi_modules_match(qidi_klippy, recorded, tree_files):
+def _qidi_modules_match(qidi_klippy, recorded, tree_files, unused):
     # The tree's own Python modules, checked against the marker by _tree_matches.
     own = {_module_name(relative[len("klippy/"):]) for relative in (tree_files if isinstance(tree_files, dict) else ())
            if relative.startswith("klippy/") and relative.endswith(".py")}
+    own.update(unused if isinstance(unused, list) else ())
     recorded = recorded if isinstance(recorded, dict) else {}
     found = set()
     for directory, dirnames, filenames in os.walk(qidi_klippy):
@@ -106,7 +108,7 @@ def _qidi_modules_match(qidi_klippy, recorded, tree_files):
             relative = os.path.relpath(os.path.join(directory, name), qidi_klippy).replace(os.sep, "/")
             if not name.endswith(".so") or relative == QIDI_CHELPER:
                 continue
-            # Valve Oil's Klipper imports its own module of this name, never QIDI's compiled one.
+            # Valve Oil's Klipper imports its own module of this name or none, never QIDI's compiled one.
             if relative not in recorded and _module_name(relative) in own:
                 continue
             found.add(relative)
@@ -155,7 +157,7 @@ def problem(paths, marker, soc):
         ("not_installed", lambda: marker is None),
         ("firmware_changed", lambda: soc is None or marker.get("soc") != soc),
         ("qidi_modules_changed", lambda: not _qidi_modules_match(paths["qidi_klippy"], marker.get("qidi_modules"),
-                                                                 marker.get("files"))),
+                                                                 marker.get("files"), marker.get("unused_modules"))),
         ("tree_changed", lambda: not _tree_matches(paths["tree_root"], marker.get("files"))),
     ):
         if failed():
