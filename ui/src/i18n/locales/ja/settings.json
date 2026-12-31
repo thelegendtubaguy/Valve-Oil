@@ -1,4 +1,15 @@
 {
+  "search": {
+    "label": "設定を検索",
+    "no_match": "一致する設定がありません",
+    "alias": {
+      "box_runout": "フィラメント切れ 材料切れ 空のスプール",
+      "quiet_hours": "夜間モード サイレントモード",
+      "probe_count": "ベッドレベリング 測定点 プローブ グリッド",
+      "network": "Wi-Fi 無線 LAN 有線 LAN IP アドレス",
+      "updates": "自動アップデート 自動更新 ファームウェア"
+    }
+  },
   "general": {
     "printer_name": "プリンター名",
     "printer_name_sub": "上部バーとこのプリンターのブラウザータブに表示され、プリンターを見分けるのに使います。",

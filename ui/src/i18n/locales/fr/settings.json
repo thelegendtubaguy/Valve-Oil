@@ -1,4 +1,15 @@
 {
+  "search": {
+    "label": "Rechercher dans les paramètres",
+    "no_match": "Aucun paramètre correspondant",
+    "alias": {
+      "box_runout": "plus de filament fin de filament bobine vide",
+      "quiet_hours": "mode nuit mode silencieux",
+      "probe_count": "nivellement du plateau points de palpage grille",
+      "network": "wifi sans fil ethernet adresse IP",
+      "updates": "mises à jour automatiques micrologiciel firmware"
+    }
+  },
   "general": {
     "printer_name": "Nom de l’imprimante",
     "printer_name_sub": "Affiché dans la barre du haut et sur les onglets du navigateur de cette imprimante, pour distinguer les imprimantes.",

@@ -3,15 +3,14 @@ import { Activity, Bell, Box, CircleHelp, Fan, Gauge, Moon, Play, RotateCcw, Shi
 import { Stepper, Toggle } from '../ui'
 import { gcode } from '../control/gcode'
 import { usePrinter, useKlippyReady } from '../../state/printer'
-import { useBoxPresent } from '../../state/box'
-import { VO_SETTING_GROUPS, VO_SETTINGS, boxFansSlowed, meshGridCommand, meshGridRange, meshGridStatus, meshGridValues, voDocUrl, voSettingSave, voSettingValue, voWindowCommand, voWindowValid, voWindowValue, type MeshGridStatus, type Pair, type VoChoice, type VoHourWindow, type VoMeshGrid, type VoSettingContext, type VoSettingGroup, type VoValueSetting } from '../../state/vo-settings'
-import { HourSelect, Row, SettingsCard } from './common'
+import { VO_SETTING_GROUPS, VO_SETTINGS, meshGridCommand, meshGridRange, meshGridValues, voDocUrl, voSettingSave, voSettingValue, voWindowCommand, voWindowValid, voWindowValue, type MeshGridStatus, type Pair, type VoChoice, type VoHourWindow, type VoMeshGrid, type VoSettingGroup, type VoValueSetting } from '../../state/vo-settings'
+import { HourSelect, Row, SettingsCard, settingAnchor } from './common'
 import { t, type MessageKey } from '../../i18n'
 import { HotendButton } from '../tune/HotendChoice'
 import { useMeasuredHere } from '../tune/use-measured'
 import { Slider, send } from '../control/common'
-import { record } from '../../lib/json'
 import { fmtHour } from '../../lib/format'
+import { printerSettingDescription, printerSettingTitle, usePrinterSettingRows } from './printer-setting-rows'
 
 // Valve Oil's saved settings, the ones docs/settings.md lists, grouped as cards. Each is saved on the printer with
 // SAVE_VARIABLE and takes effect at once unless it says otherwise. A printer without the hardware a setting is for
@@ -32,11 +31,7 @@ const GROUP_ICONS: Record<VoSettingGroup, ReactNode> = {
 }
 
 export function PrinterSettings() {
-  const objects = usePrinter((s) => s.objects)
-  const closedLoop = usePrinter((s) => !!s.settings['closed_loop x'])
-  const stepLoss = usePrinter((s) => s.status.vo_step_loss_monitor?.available === true)
-  const box = useBoxPresent()
-  const variables = usePrinter((s) => record(s.status.save_variables?.variables))
+  const { shown, grid, variables } = usePrinterSettingRows()
   const inUseValues = usePrinter((s) => IN_USE.map(([object, field]) => s.status[object]?.[field]))
   const status = useMemo(() => {
     const out: Record<string, Record<string, unknown>> = {}
@@ -44,13 +39,7 @@ export function PrinterSettings() {
     return out
   }, [inUseValues])
   const ready = useKlippyReady()
-  const gridStatus = usePrinter((s) => s.status.vo_bed_mesh_grid)
-  const grid = useMemo(() => meshGridStatus(gridStatus), [gridStatus])
   const { known } = useMeasuredHere()
-  const measuresFilament = usePrinter((s) => s.status.vo_pressure_curve?.supported === true)
-  const context: VoSettingContext = { objects, closedLoop, stepLoss, box, meshGrid: !!grid, measuresFilament }
-  context.boxFanSlowed = boxFansSlowed(context, variables)
-  const shown = VO_SETTINGS.filter((s) => !s.when || s.when(context))
   const value = (name: string) => {
     const setting = VO_SETTINGS.find((s) => s.name === name)
     return setting && setting.kind !== 'grid' && setting.kind !== 'window' ? voSettingValue(setting, variables, status) : undefined
@@ -110,24 +99,24 @@ function ResetButton({ value, disabled, onClick }: { value: string; disabled: bo
 }
 
 function SettingRow({ setting, value, disabled, inactive, locked }: { setting: VoValueSetting; value: boolean | number | string; disabled: boolean; inactive: boolean; locked: boolean }) {
-  const name = setting.boxTitle ? t(`settings.printer.${setting.boxTitle.key}` as MessageKey, { n: setting.boxTitle.n }) : t(`settings.printer.${setting.name}` as MessageKey)
+  const name = printerSettingTitle(setting)
   const save = (v: boolean | number | string) => send(voSettingSave(setting, v))
   const title = <SettingTitle name={name} doc={setting.doc} />
   const sub = (!setting.bare || setting.restart) && (
     <>
-      {!setting.bare && <>{t(`settings.printer.${setting.name}_sub` as MessageKey)} </>}
+      {!setting.bare && <>{printerSettingDescription(setting)} </>}
       {setting.restart && t('settings.printer.restart')}
     </>
   )
   const className = inactive ? 'opacity-55' : ''
   if (setting.kind === 'switch')
     return (
-      <Row title={title} sub={sub} beside className={className}>
+      <Row id={settingAnchor(setting.name)} title={title} sub={sub} beside className={className}>
         <Toggle checked={value as boolean} disabled={disabled || locked} label={name} onChange={save} />
       </Row>
     )
   return (
-    <Row title={title} sub={sub} wide className={className}>
+    <Row id={settingAnchor(setting.name)} title={title} sub={sub} wide className={className}>
       {setting.kind === 'number' && setting.slider ? (
         <Slider label={name} value={value as number} onCommit={save} min={setting.min} max={setting.max} step={setting.step} format={(v) => `${v}${setting.unit}`} disabled={disabled} />
       ) : setting.kind === 'number' ? (
@@ -146,7 +135,7 @@ function SettingRow({ setting, value, disabled, inactive, locked }: { setting: V
  * Reset goes back to printer.cfg's value, which the mesh uses while nothing is saved.
  */
 function MeshGridRow({ setting, status, variables, disabled }: { setting: VoMeshGrid; status: MeshGridStatus; variables: Record<string, unknown>; disabled: boolean }) {
-  const name = t(`settings.printer.${setting.name}` as MessageKey)
+  const name = printerSettingTitle(setting)
   const values = meshGridValues(variables, status)
   const value = values[setting.option]
   const configured = status[setting.option]
@@ -160,7 +149,7 @@ function MeshGridRow({ setting, status, variables, disabled }: { setting: VoMesh
     </>
   )
   return (
-    <Row title={<SettingTitle name={name} doc={setting.doc} />} sub={sub} wide>
+    <Row id={settingAnchor(setting.name)} title={<SettingTitle name={name} doc={setting.doc} />} sub={sub} wide>
       <div className="grid gap-1.5">
         {([0, 1] as const).map((axis) => {
           const [min, max] = meshGridRange(setting.option, axis, values, status)
@@ -182,7 +171,7 @@ function MeshGridRow({ setting, status, variables, disabled }: { setting: VoMesh
 /** A start and an end hour, saved together. Equal hours make no window, so they're kept here, unsaved, until one
  * changes. */
 function WindowRow({ setting, variables, disabled, inactive }: { setting: VoHourWindow; variables: Record<string, unknown>; disabled: boolean; inactive: boolean }) {
-  const name = t(`settings.printer.${setting.name}` as MessageKey)
+  const name = printerSettingTitle(setting)
   const [draft, setDraft] = useState<Pair | null>(null)
   const [start, end] = draft ?? voWindowValue(setting, variables)
   const change = (hours: Pair) => {
@@ -191,7 +180,7 @@ function WindowRow({ setting, variables, disabled, inactive }: { setting: VoHour
     if (valid) send(voWindowCommand(setting, hours))
   }
   return (
-    <Row title={<SettingTitle name={name} doc={setting.doc} />} wide className={inactive ? 'opacity-55' : ''}>
+    <Row id={settingAnchor(setting.name)} title={<SettingTitle name={name} doc={setting.doc} />} wide className={inactive ? 'opacity-55' : ''}>
       <div className="flex flex-wrap items-center justify-end gap-2">
         <HourSelect value={start} label={t('updates.window.start_hour')} disabled={disabled} format={fmtHour} onChange={(hour) => change([hour, end])} />
         <span className="text-ink-2">{t('updates.window.to')}</span>

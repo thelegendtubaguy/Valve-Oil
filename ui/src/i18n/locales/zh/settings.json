@@ -1,4 +1,15 @@
 {
+  "search": {
+    "label": "搜索设置",
+    "no_match": "没有匹配的设置",
+    "alias": {
+      "box_runout": "耗材用完 缺料 断料 空料盘",
+      "quiet_hours": "夜间模式 静音模式",
+      "probe_count": "热床调平 探测点 测量网格",
+      "network": "Wi-Fi 无线网络 以太网 IP 地址",
+      "updates": "自动更新 固件升级"
+    }
+  },
   "general": {
     "printer_name": "打印机名称",
     "printer_name_sub": "显示在顶栏和这台打印机的浏览器标签页上，用来区分不同打印机。",

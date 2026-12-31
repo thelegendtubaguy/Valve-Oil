@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState } from 'react'
 import { Clapperboard, Film, ParkingSquare } from 'lucide-react'
 import { Choices, Loading } from '../ui'
 import { attempt } from '../toast'
@@ -8,6 +8,7 @@ import type { TimelapseSettings } from '../history/logic'
 import { Row, SettingsCard, StepperRow, ToggleRow } from './common'
 import { useWebcams } from './Cameras'
 import { t, type MessageKey } from '../../i18n'
+import { TIMELAPSE_ROWS, searchRowProps, timelapseAvailability, type SettingSearchRow } from './search-rows'
 
 // moonraker-timelapse's settings (machine.timelapse.*), as Fluidd's Timelapse settings and render settings show them,
 // with Fluidd's labels. Settings the printer's moonraker.conf sets are locked there and shown read-only.
@@ -35,24 +36,29 @@ export function TimelapseSettingsSection() {
       </SettingsCard>
     )
 
+  const has = timelapseAvailability(s)
   const blocked = (k: string) => s.blockedsettings?.includes(k) === true
+  const props = (key: string, row: SettingSearchRow) => {
+    const setting = searchRowProps(row)
+    return { ...setting, sub: blocked(key) ? t('settings.common.managed_by_config') : setting.sub }
+  }
   const save = (k: string, v: unknown) =>
     attempt(async () => {
       timelapse.set((cur) => (cur.settings ? { ...cur, settings: { ...cur.settings, [k]: v } } : cur))
       await postTimelapseSettings({ [k]: v })
     })
-  const bool = (k: string, title: string, sub?: string) => (
-    <ToggleRow title={title} sub={blocked(k) ? t('settings.common.managed_by_config') : sub} checked={s[k] === true} disabled={blocked(k)} onChange={(v) => save(k, v)} />
+  const bool = (k: string, row: SettingSearchRow) => (
+    <ToggleRow {...props(k, row)} checked={s[k] === true} disabled={blocked(k)} onChange={(v) => save(k, v)} />
   )
-  const num = (k: string, title: string, opts: { step?: number; min?: number; max?: number; digits?: number; unit?: string; sub?: ReactNode }) => (
-    <StepperRow title={title} sub={blocked(k) ? t('settings.common.managed_by_config') : opts.sub} value={Number(s[k]) || 0} onChange={(v) => save(k, v)} disabled={blocked(k)} step={opts.step ?? 1} min={opts.min ?? 0} max={opts.max} digits={opts.digits ?? 0} unit={opts.unit} />
+  const num = (k: string, row: SettingSearchRow, opts: { step?: number; min?: number; max?: number; digits?: number; unit?: string }) => (
+    <StepperRow {...props(k, row)} value={Number(s[k]) || 0} onChange={(v) => save(k, v)} disabled={blocked(k)} step={opts.step ?? 1} min={opts.min ?? 0} max={opts.max} digits={opts.digits ?? 0} unit={opts.unit} />
   )
 
   return (
     <>
       <SettingsCard title={t('settings.sections.timelapse.label')} icon={<Film size={14} />}>
-        {bool('enabled', t('settings.timelapse.enabled'))}
-        <Row title={t('home.camera.camera')} sub={blocked('camera') ? t('settings.common.managed_by_config') : undefined} wide>
+        {bool('enabled', TIMELAPSE_ROWS.enabled)}
+        <Row {...props('camera', TIMELAPSE_ROWS.camera)} wide>
           <select className="field" value={String(s.camera ?? '')} disabled={blocked('camera')} onChange={(e) => save('camera', e.target.value)} aria-label={t('home.camera.camera')}>
             {!(cams ?? []).some((c) => c.uid === s.camera) && <option value={String(s.camera ?? '')}>{s.camera ? String(s.camera) : t('settings.timelapse.default_camera')}</option>}
             {(cams ?? []).map((c) => (
@@ -62,7 +68,7 @@ export function TimelapseSettingsSection() {
             ))}
           </select>
         </Row>
-        <Row title={t('settings.timelapse.mode')} sub={blocked('mode') ? t('settings.common.managed_by_config') : t('settings.timelapse.mode_sub')}>
+        <Row {...props('mode', TIMELAPSE_ROWS.mode)}>
           <Choices
             value={String(s.mode)}
             disabled={blocked('mode')}
@@ -73,54 +79,54 @@ export function TimelapseSettingsSection() {
             ]}
           />
         </Row>
-        {s.mode === 'hyperlapse' && num('hyperlapse_cycle', t('settings.timelapse.hyperlapse_cycle'), { min: 1, unit: 's' })}
-        {num('stream_delay_compensation', t('settings.timelapse.delay_compensation'), { step: 0.01, digits: 2, unit: 's', sub: t('settings.timelapse.delay_compensation_sub') })}
-        {bool('gcode_verbose', t('settings.timelapse.verbose_gcode'))}
-        {bool('parkhead', t('settings.timelapse.park_head'))}
+        {has.hyperlapse && num('hyperlapse_cycle', TIMELAPSE_ROWS.hyperlapseCycle, { min: 1, unit: 's' })}
+        {num('stream_delay_compensation', TIMELAPSE_ROWS.delayCompensation, { step: 0.01, digits: 2, unit: 's' })}
+        {bool('gcode_verbose', TIMELAPSE_ROWS.verboseGcode)}
+        {bool('parkhead', TIMELAPSE_ROWS.parkHead)}
       </SettingsCard>
 
-      {s.parkhead === true && (
+      {has.park && (
         <SettingsCard title={t('settings.timelapse.parking')} icon={<ParkingSquare size={14} />}>
-          <Row title={t('settings.timelapse.park_position')} sub={blocked('parkpos') ? t('settings.common.managed_by_config') : undefined}>
+          <Row {...props('parkpos', TIMELAPSE_ROWS.parkPosition)}>
             <Choices value={String(s.parkpos)} disabled={blocked('parkpos')} onChange={(v) => save('parkpos', v)} options={parkPositions()} />
           </Row>
-          {s.parkpos === 'custom' && (
+          {has.customPark && (
             <>
-              {num('park_custom_pos_x', t('settings.timelapse.park_x'), { step: 5, unit: 'mm' })}
-              {num('park_custom_pos_y', t('settings.timelapse.park_y'), { step: 5, unit: 'mm' })}
+              {num('park_custom_pos_x', TIMELAPSE_ROWS.parkX, { step: 5, unit: 'mm' })}
+              {num('park_custom_pos_y', TIMELAPSE_ROWS.parkY, { step: 5, unit: 'mm' })}
             </>
           )}
-          {num('park_custom_pos_dz', t('settings.timelapse.park_z_hop'), { step: 0.1, digits: 1, unit: 'mm' })}
-          {num('park_travel_speed', t('settings.timelapse.park_speed'), { step: 10, min: 1, unit: 'mm/s' })}
-          {num('park_time', t('settings.timelapse.park_time'), { step: 0.1, digits: 1, unit: 's' })}
-          {bool('fw_retract', t('settings.timelapse.fw_retract'))}
-          {s.fw_retract !== true && (
+          {num('park_custom_pos_dz', TIMELAPSE_ROWS.parkZHop, { step: 0.1, digits: 1, unit: 'mm' })}
+          {num('park_travel_speed', TIMELAPSE_ROWS.parkSpeed, { step: 10, min: 1, unit: 'mm/s' })}
+          {num('park_time', TIMELAPSE_ROWS.parkTime, { step: 0.1, digits: 1, unit: 's' })}
+          {bool('fw_retract', TIMELAPSE_ROWS.fwRetract)}
+          {has.manualRetract && (
             <>
-              {num('park_retract_distance', t('settings.timelapse.retract_distance'), { step: 0.1, digits: 1, unit: 'mm' })}
-              {num('park_retract_speed', t('settings.timelapse.retract_speed'), { step: 1, min: 1, unit: 'mm/s' })}
-              {num('park_extrude_distance', t('settings.timelapse.extrude_distance'), { step: 0.1, digits: 1, unit: 'mm' })}
-              {num('park_extrude_speed', t('settings.timelapse.extrude_speed'), { step: 1, min: 1, unit: 'mm/s' })}
+              {num('park_retract_distance', TIMELAPSE_ROWS.retractDistance, { step: 0.1, digits: 1, unit: 'mm' })}
+              {num('park_retract_speed', TIMELAPSE_ROWS.retractSpeed, { step: 1, min: 1, unit: 'mm/s' })}
+              {num('park_extrude_distance', TIMELAPSE_ROWS.extrudeDistance, { step: 0.1, digits: 1, unit: 'mm' })}
+              {num('park_extrude_speed', TIMELAPSE_ROWS.extrudeSpeed, { step: 1, min: 1, unit: 'mm/s' })}
             </>
           )}
         </SettingsCard>
       )}
 
       <SettingsCard title={t('settings.timelapse.render')} icon={<Clapperboard size={14} />}>
-        {bool('autorender', t('settings.timelapse.autorender'), t('settings.timelapse.autorender_sub'))}
-        {bool('variable_fps', t('settings.timelapse.variable_fps'), t('settings.timelapse.variable_fps_sub'))}
-        {s.variable_fps === true ? (
+        {bool('autorender', TIMELAPSE_ROWS.autorender)}
+        {bool('variable_fps', TIMELAPSE_ROWS.variableFps)}
+        {has.variableFps ? (
           <>
-            {num('targetlength', t('settings.timelapse.target_length'), { min: 1, unit: 's' })}
-            {num('variable_fps_min', t('settings.timelapse.min_fps'), { min: 1, unit: 'fps' })}
-            {num('variable_fps_max', t('settings.timelapse.max_fps'), { min: 1, unit: 'fps' })}
+            {num('targetlength', TIMELAPSE_ROWS.targetLength, { min: 1, unit: 's' })}
+            {num('variable_fps_min', TIMELAPSE_ROWS.minFps, { min: 1, unit: 'fps' })}
+            {num('variable_fps_max', TIMELAPSE_ROWS.maxFps, { min: 1, unit: 'fps' })}
           </>
         ) : (
-          num('output_framerate', t('settings.timelapse.output_fps'), { min: 1, unit: 'fps' })
+          num('output_framerate', TIMELAPSE_ROWS.outputFps, { min: 1, unit: 'fps' })
         )}
-        {num('constant_rate_factor', t('settings.timelapse.crf'), { min: 0, max: 51, sub: t('settings.timelapse.crf_sub') })}
-        {num('duplicatelastframe', t('settings.timelapse.duplicate_frames'), { min: 0 })}
-        {bool('previewimage', t('settings.timelapse.thumbnail'))}
-        {bool('saveframes', t('settings.timelapse.save_frames'), t('settings.timelapse.save_frames_sub'))}
+        {num('constant_rate_factor', TIMELAPSE_ROWS.crf, { min: 0, max: 51 })}
+        {num('duplicatelastframe', TIMELAPSE_ROWS.duplicateFrames, { min: 0 })}
+        {bool('previewimage', TIMELAPSE_ROWS.thumbnail)}
+        {bool('saveframes', TIMELAPSE_ROWS.saveFrames)}
       </SettingsCard>
     </>
   )

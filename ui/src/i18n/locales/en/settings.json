@@ -1,4 +1,15 @@
 {
+  "search": {
+    "label": "Search settings",
+    "no_match": "No matching settings",
+    "alias": {
+      "box_runout": "out of filament empty spool filament runout",
+      "quiet_hours": "night mode silent schedule",
+      "probe_count": "bed leveling mesh points probe grid",
+      "network": "wifi wireless ethernet IP address",
+      "updates": "automatic updates auto update firmware"
+    }
+  },
   "general": {
     "printer_name": "Printer name",
     "printer_name_sub": "Shown in the top bar and on this printer's browser tabs, to tell printers apart.",

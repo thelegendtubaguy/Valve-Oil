@@ -1,4 +1,15 @@
 {
+  "search": {
+    "label": "Buscar en los ajustes",
+    "no_match": "No se encontraron ajustes",
+    "alias": {
+      "box_runout": "sin filamento fin del filamento bobina vacía",
+      "quiet_hours": "modo nocturno modo silencioso",
+      "probe_count": "nivelación de la cama puntos de sondeo cuadrícula",
+      "network": "wifi inalámbrico ethernet dirección IP",
+      "updates": "actualizaciones automáticas firmware"
+    }
+  },
   "general": {
     "printer_name": "Nombre de la impresora",
     "printer_name_sub": "Se muestra en la barra superior y en las pestañas del navegador de esta impresora, para distinguir las impresoras.",

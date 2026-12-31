@@ -24,6 +24,9 @@ import { PairedPrinterSettings } from '../components/settings/PairedPrinters'
 import { PasswordSettings } from '../components/settings/Password'
 import { PrinterSettings } from '../components/settings/PrinterSettings'
 import { AboutSettings } from '../components/settings/About'
+import { SettingsRowTarget } from '../components/settings/common'
+import { SettingsSearch } from '../components/settings/SettingsSearch'
+import type { SearchEntry } from '../components/settings/search-settings'
 
 // Settings, one section per sub-route (#/settings/cameras). Wide screens show the list of sections beside the open one;
 // phones show the list on #/settings and each section on its own page. The Valve Oil section of the Fluidd fork's
@@ -53,10 +56,11 @@ const SECTIONS: Section[] = [
 ]
 const sectionLabel = (s: Section) => t(`settings.sections.${s.key}.label` as MessageKey)
 const sectionSub = (s: Section) => t(`settings.sections.${s.key}.sub` as MessageKey)
+const VALVE_OIL_NAME = 'Valve Oil'
 
 export function SettingsScreen() {
   useEffect(readValveOilOnce, [])
-  const [sub] = useSubPath()
+  const [sub, setting] = useSubPath()
   const components = usePrinter((s) => s.server?.components ?? [])
   const open = useConnected()
   const sections = SECTIONS.filter((s) => !s.when || s.when(components))
@@ -67,6 +71,15 @@ export function SettingsScreen() {
   const placements: Placement[] = [
     ...(showNavigation ? [{ id: 'navigation', x: 0, y: 0, width: 1, sizing: 'intrinsic' as const, sticky: wide }] : []),
     ...(showSection ? [{ id: 'section', x: wide ? 1 : 0, y: wide ? 0 : 1, width: wide ? 3 : 1, sizing: 'intrinsic' as const }] : []),
+  ]
+  const searchSections: SearchEntry[] = [
+    ...sections.map((s) => ({
+      section: s.id,
+      title: sectionLabel(s),
+      description: sectionSub(s),
+      aliases: s.id === 'network' ? t('settings.search.alias.network') : undefined,
+    })),
+    { section: 'updates', title: t('updates.title'), description: t('settings.screen.valve_oil_sub'), aliases: `${VALVE_OIL_NAME} ${t('settings.search.alias.updates')}` },
   ]
   const definition = regionPage({
     route: 'settings',
@@ -82,16 +95,22 @@ export function SettingsScreen() {
     regions: {
       navigation: () => (
         <SectionList beside={wide} open={current?.id}>
-          {sections.map((s) => (
-            <NavRow key={s.id} href={href('settings', s.id)} icon={s.icon} title={sectionLabel(s)} sub={wide ? undefined : sectionSub(s)} on={(current ?? (sub ? undefined : sections[0]))?.id === s.id} />
-          ))}
-          <UpdatesLink beside={wide} />
+          <SettingsSearch sections={searchSections} connected={open}>
+            {sections.map((s) => (
+              <NavRow key={s.id} href={href('settings', s.id)} icon={s.icon} title={sectionLabel(s)} sub={wide ? undefined : sectionSub(s)} on={(current ?? (sub ? undefined : sections[0]))?.id === s.id} />
+            ))}
+            <UpdatesLink beside={wide} />
+          </SettingsSearch>
         </SectionList>
       ),
       section: () => (
         <div className="grid min-w-0 grid-cols-1 content-start gap-3.5">
           {/* The database is read on mount, so the sections wait for Moonraker to answer. */}
-          {open ? (current ?? sections[0]).body() : (
+          {open ? (
+            <SettingsRowTarget.Provider value={current ? setting : undefined}>
+              {(current ?? sections[0]).body()}
+            </SettingsRowTarget.Provider>
+          ) : (
             <div className="card flex items-center gap-2.5 text-ink-2">
               <Spinner size={14} /> {t('settings.screen.waiting')}
             </div>
@@ -182,5 +201,5 @@ function UpdatesLink({ beside }: { beside: boolean }) {
       : auto == null
         ? ''
         : t(auto ? 'settings.screen.summary_auto_on' : 'settings.screen.summary_auto_off')
-  return <NavRow href={href('updates')} icon={<RefreshCw size={I} />} title="Valve Oil" sub={waiting ? t('settings.screen.update_waiting') : beside ? undefined : summary} subClass={waiting ? 'font-semibold text-accent-ink' : undefined} />
+  return <NavRow href={href('updates')} icon={<RefreshCw size={I} />} title={VALVE_OIL_NAME} sub={waiting ? t('settings.screen.update_waiting') : beside ? undefined : summary} subClass={waiting ? 'font-semibold text-accent-ink' : undefined} />
 }

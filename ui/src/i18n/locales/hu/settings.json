@@ -1,4 +1,15 @@
 {
+  "search": {
+    "label": "Keresés a beállításokban",
+    "no_match": "Nincs találat",
+    "alias": {
+      "box_runout": "elfogyott a filament üres tekercs szálkifogyás",
+      "quiet_hours": "éjszakai mód halk mód",
+      "probe_count": "asztalszintezés mérési pontok mérőrács",
+      "network": "wifi vezeték nélküli ethernet IP-cím",
+      "updates": "automatikus frissítés firmware"
+    }
+  },
   "general": {
     "printer_name": "Nyomtató neve",
     "printer_name_sub": "A felső sávban és a böngészőlapokon segít megkülönböztetni a nyomtatókat.",

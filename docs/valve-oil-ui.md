@@ -69,6 +69,10 @@ Browsers don't offer to install it as an app, because the printer serves it over
 
 **Settings → General → Time zone** sets the printer's [time zone](settings.md#time-zone), which the printer's clock, the VO screen, and the update window use. It shows the printer's time, and offers your browser's zone when the printer is on another. Valve Oil UI itself shows times in your browser's zone.
 
+## Find a setting
+
+**Search settings** matches setting names, descriptions, and common terms in the language Valve Oil UI is showing. For example, in English, try **out of filament** to find what your QIDI Box does when a spool runs out. Choose a result to open its section. When a result names a setting, the page scrolls to it and briefly flashes an outline around its row. Results follow the settings available on your printer.
+
 ## Printer settings
 
 **Settings → Printer** has every Valve Oil [saved setting](settings.md#saved-settings), grouped as **Print start and end**, **Motors**, **Fans**, **QIDI Box**, **Alerts**, **Quiet hours**, **Calibration**, and **Diagnostics**. Each is saved on the printer as soon as you change it, as `SAVE_VARIABLE` does, so it applies to every browser and the touchscreen. It takes effect at once unless it says it waits for Klipper to restart.

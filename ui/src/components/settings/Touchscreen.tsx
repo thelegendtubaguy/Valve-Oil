@@ -12,6 +12,7 @@ import { clearScreenError, retryScreen, screenRetryDisabled, screenRetrying, use
 import { VO_SCREEN_RETRY_BLOCKERS, voSentence, type VoStatusBlocker } from '../../qidi/vo-status'
 import { t, type MessageKey } from '../../i18n'
 import { ProgramState, Row, ToggleRow, WaitingCard } from './common'
+import { TOUCHSCREEN_ROWS, hasRgbLight, searchRowProps } from './search-rows'
 
 // The printer's touchscreen. The VO screen, Valve Oil's own app, is the only app on it while it's installed. When it
 // keeps stopping, or can't draw on the panel, a fallback screen says so until the printer restarts, and Try again starts
@@ -54,7 +55,7 @@ function DisplaySettings() {
   const [saver, setSaver, saverLoaded] = useVoScreenSaver()
   const [caselightSleep, setCaselightSleep, caselightSleepLoaded] = useVoScreenCaselightSleep()
   const [rgbSleep, setRgbSleep, rgbSleepLoaded] = useVoScreenRgbSleep()
-  const rgb = usePrinter((s) => s.objects.includes('neopixel RGB'))
+  const rgb = usePrinter(hasRgbLight)
   // Spools shows the Box's spools, so it's offered only with a Box, as the VO screen offers it.
   const boxes = useBoxPresent()
   // Custom image is offered here even before there's a picture, since this is where the picture is chosen. Choosing it
@@ -65,7 +66,7 @@ function DisplaySettings() {
   })
   return (
     <div className="grid divide-y divide-line border-t border-line pt-3">
-      <Row title={t('control.outputs.brightness')} wide>
+      <Row {...searchRowProps(TOUCHSCREEN_ROWS.brightness)} wide>
         <Slider
           value={level}
           min={BRIGHTNESS_MIN}
@@ -77,7 +78,7 @@ function DisplaySettings() {
           onCommit={(v) => void saveDisplay(setLevel, v)}
         />
       </Row>
-      <Row title={t('settings.touchscreen.sleep')}>
+      <Row {...searchRowProps(TOUCHSCREEN_ROWS.sleep)}>
         <Choices
           value={sleepLoaded ? sleep : null}
           disabled={!sleepLoaded}
@@ -89,12 +90,12 @@ function DisplaySettings() {
         />
       </Row>
       <ToggleRow
-        title={t('settings.touchscreen.sleep_during_print')}
+        {...searchRowProps(TOUCHSCREEN_ROWS.sleepDuringPrint)}
         checked={sleepDuringPrint}
         disabled={!sleepDuringPrintLoaded}
         onChange={(v) => void saveDisplay(setSleepDuringPrint, v)}
       />
-      <Row title={t('settings.touchscreen.screensaver')} sub={t('settings.touchscreen.screensaver_sub')}>
+      <Row {...searchRowProps(TOUCHSCREEN_ROWS.screensaver)}>
         <Choices
           value={saverLoaded ? saver : null}
           disabled={!saverLoaded}
@@ -115,15 +116,14 @@ function DisplaySettings() {
       )}
       {picker.element}
       <ToggleRow
-        title={t('settings.touchscreen.caselight_sleep')}
-        sub={t('settings.touchscreen.caselight_sleep_sub')}
+        {...searchRowProps(TOUCHSCREEN_ROWS.caseLightSleep)}
         checked={caselightSleep}
         disabled={!caselightSleepLoaded}
         onChange={(v) => void saveDisplay(setCaselightSleep, v)}
       />
       {rgb && (
         <ToggleRow
-          title={t('settings.touchscreen.rgb_sleep')}
+          {...searchRowProps(TOUCHSCREEN_ROWS.rgbSleep)}
           checked={rgbSleep}
           disabled={!rgbSleepLoaded}
           onChange={(v) => void saveDisplay(setRgbSleep, v)}
