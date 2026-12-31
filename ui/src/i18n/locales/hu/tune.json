@@ -52,7 +52,7 @@
     "block_offline": "Várd meg a Klipper újracsatlakozását.",
     "block_printing": "Nyomtatás befejezése vagy megszakítása után érhető el.",
     "block_busy": "Várd meg a folyamatban lévő parancs végét.",
-    "block_heating": "Rezgéskompenzáció kalibrálása előtt kapcsolj ki minden fűtést.",
+    "block_heating": "Rezgéskompenzáció kalibrálása előtt kapcsold ki a nyomtató fűtéseit.",
     "block_pending": "Előbb mentsd vagy vesd el a függő módosításokat. A kalibrálás minden függő értéket ment.",
     "done": "Kész",
     "not_confirmed_short": "Nincs jóváhagyva",

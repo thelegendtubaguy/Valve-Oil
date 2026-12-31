@@ -52,7 +52,7 @@
     "block_offline": "Espera a que Klipper se reconecte.",
     "block_printing": "Disponible al terminar o cancelar la impresión.",
     "block_busy": "Espera a que termine el comando actual.",
-    "block_heating": "Apaga todos los calentadores antes de calibrar vibraciones.",
+    "block_heating": "Apaga los calentadores de la impresora antes de calibrar vibraciones.",
     "block_pending": "Guarda o descarta primero los cambios pendientes. La calibración guardará todos los valores pendientes.",
     "done": "Hecho",
     "not_confirmed_short": "Sin confirmar",

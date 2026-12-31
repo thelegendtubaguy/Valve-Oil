@@ -67,7 +67,11 @@ describe('full printer calibration', () => {
     expect(calibrationBlock({ ...ready(), klippy: 'startup' }, true)).toBe('offline')
     expect(calibrationBlock(ready({ print_stats: { state: 'paused' } }), false)).toBe('printing')
     expect(calibrationBlock(ready({ idle_timeout: { state: 'Printing' } }), false)).toBe('busy')
-    expect(calibrationBlock(ready({ 'heater_generic chamber': { target: 45 } }), true)).toBe('heating')
+    for (const heater of ['extruder', 'heater_bed', 'heater_generic chamber']) expect(calibrationBlock(ready({ [heater]: { target: 45 } }), true)).toBe('heating')
+    // A Box can dry filament meanwhile, but doesn't hide a printer heater that's on.
+    const drying = { 'heater_generic heater_box1': { target: 55 }, 'heater_generic heater_box2': { target: 65 } }
+    expect(calibrationBlock(ready(drying), true)).toBe(null)
+    expect(calibrationBlock(ready({ ...drying, heater_bed: { target: 60 } }), true)).toBe('heating')
     expect(calibrationBlock(ready({ heater_bed: { target: 60 } }), false)).toBe(null)
     expect(calibrationBlock(ready({ configfile: { save_config_pending: true } }), false)).toBe('pending')
     expect(calibrationBlock(ready({ idle_timeout: { state: 'Ready' } }), true)).toBe(null)

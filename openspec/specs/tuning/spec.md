@@ -578,8 +578,12 @@ The path on either interface SHALL refuse to start a calibration while a print i
 - **THEN** the ordered path remains visible, but its moving actions cannot start and say why
 
 #### Scenario: Heater still on before shaper
-- **WHEN** a heater has a nonzero target before input shaper calibration
+- **WHEN** the nozzle, bed, or chamber heater has a nonzero target before input shaper calibration
 - **THEN** the action cannot start until heating is stopped
+
+#### Scenario: Box heater on before shaper
+- **WHEN** a Box heater has a nonzero target before input shaper calibration, and the printer's own heaters are off
+- **THEN** the Box heater doesn't hold the calibration back, in Valve Oil UI or on the VO screen
 
 #### Scenario: A step asks first
 - **WHEN** the operator starts a step on an idle printer
