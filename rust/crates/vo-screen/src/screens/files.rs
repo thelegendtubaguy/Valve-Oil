@@ -176,15 +176,10 @@ fn folder_icon(path: &str) -> Icon {
     }
 }
 
-/// Whether a USB drive is in: the gcodes root lists QIDI's `USB` folder, or the operator is in it.
+/// Whether a USB drive is in: the gcodes root listed QIDI's `USB` folder when it was last read, or the operator is in
+/// it.
 pub fn usb_present(s: &State, view: &FilesView) -> bool {
-    if view.path == USB || view.path.starts_with("USB/") {
-        return true;
-    }
-    if view.tab == FilesTab::Share {
-        return s.files.usb;
-    }
-    s.files.listing.as_ref().filter(|l| l.path.is_empty()).is_some_and(|l| l.dirs.iter().any(|d| d.path == USB))
+    view.path == USB || view.path.starts_with("USB/") || s.files.usb
 }
 
 /// Whether Files offers the network share: one is set up and the printer has nothing under way, no print that runs or is
@@ -798,7 +793,7 @@ mod tests {
             modified: i as f64,
             ..Entry::default()
         };
-        s.files.listing = Some(Listing {
+        s.files.set_listing(Listing {
             path: String::new(),
             dirs: vec![
                 Entry { name: "USB".into(), path: "USB".into(), ..Entry::default() },
@@ -883,7 +878,10 @@ mod tests {
         assert_eq!(names, vec!["dir Calibration"]);
         assert!(usb_present(&s, &view));
         let mut no_usb = state(3);
-        no_usb.files.listing.as_mut().unwrap().dirs.remove(0);
+        let mut root = no_usb.files.listing.take().unwrap();
+        assert!(usb_present(&no_usb, &view), "the tab stays while the root is read again");
+        root.dirs.remove(0);
+        no_usb.files.set_listing(root);
         assert!(!usb_present(&no_usb, &view), "USB hides with no drive in");
     }
 
