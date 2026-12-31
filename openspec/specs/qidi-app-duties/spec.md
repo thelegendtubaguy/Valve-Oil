@@ -95,10 +95,6 @@ While a print runs, Valve Oil SHALL record the print state QIDI's Moonraker resu
 - **WHEN** Klipper stops with `Lost communication with MCU` during a print past its first layer, while printing
 - **THEN** Klipper's firmware is restarted and the print resumes as with the stock app
 
-#### Scenario: A lost mainboard stops the print as a bed fault
-- **WHEN** the mainboard's connection ends during a print and Klipper stops with `Heater heater_bed not heating at expected rate`
-- **THEN** Klipper is left stopped and the print is not resumed without an operator
-
 #### Scenario: Klipper loses a board during a pause
 - **WHEN** Klipper stops with `Lost communication with MCU` while the print is paused past the first layer
 - **THEN** Klipper's firmware is restarted, the print is not resumed, and the touchscreen and VO UI offer to resume it
