@@ -65,6 +65,7 @@ CHECKS = (
                  "scripts/check_safety.py",
                  "scripts/klipper_macro_source.py", "scripts/bump_installer_version.py", "scripts/build_*_firmware.py",
                  "scripts/flash_*_firmware.py", "scripts/check_klippy_log.py", "scripts/generate_filament_catalog.py",
+                 "scripts/filament_catalog.json",
                  "scripts/klipper_debug_read.py", "scripts/capture_board_firmware.py",
                  "scripts/printer_survey/")),
     # Each command that can end a print checks for one first, in the installer and in Valve Oil's services (installer-core,
