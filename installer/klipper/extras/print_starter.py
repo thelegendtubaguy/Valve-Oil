@@ -7,7 +7,8 @@
 # name, never from gcodes. For Start, Moonraker empties .cache, copies the file
 # there, and names a 3MF's plate (moonraker_klippy_apis.py), so this does the
 # same first. Without it the file isn't there, or an older one of that name
-# prints.
+# prints. The last print's power-loss record goes before its file does, since
+# QIDI's resume would print the new file from it (vo_print_guard).
 #
 # The choices are {"file", "slots": {tool: slot}, "mesh_profile",
 # "polar_cooler"}, with None for a mesh or polar cooler left to the printer's
@@ -108,6 +109,9 @@ class PrintStarter:
             if (cached.st_size, cached.st_mtime_ns) == copied[1:]:
                 return
         self.copied = None
+        guard = self.printer.lookup_object("vo_print_guard", None)
+        if guard is not None:
+            guard.forget_record()
         for name in os.listdir(cache):
             path = os.path.join(cache, name)
             if os.path.isdir(path) and not os.path.islink(path):

@@ -95,9 +95,21 @@ class MoonrakerKlippyApisTests(unittest.TestCase):
         (home / "printer_data/.cache/printing.gcode").write_text("G1 X1\n")
         (home / "printer_data/gcodes/other.gcode").write_text("G1 X2\n")
         api = self.component.KlippyAPI.__new__(self.component.KlippyAPI)
+        # What each delete of the power-loss record found in .cache.
+        api.forgotten = []
+
+        class Database:
+            async def delete_value_from_config(self, section, key):
+                assert (section, key) == ("print_state", None)
+                api.forgotten.append(sorted(os.listdir(home / "printer_data/.cache")))
+                if api.database_error:
+                    raise api.database_error
+        api.database_error = None
         api.events = []
-        api.server = types.SimpleNamespace(error=ServerError, send_event=lambda *args: api.events.append(
-            (threading.current_thread() is threading.main_thread(), *args)))
+        api.server = types.SimpleNamespace(
+            error=ServerError, lookup_component={"database": Database()}.__getitem__,
+            send_event=lambda *args: api.events.append(
+                (threading.current_thread() is threading.main_thread(), *args)))
         api.eventloop, api._vo_start_lock = Loop(), asyncio.Lock()
         api.fm = types.SimpleNamespace(gcode_metadata=types.SimpleNamespace(metadata={}))
         api.gcode = []
@@ -130,6 +142,7 @@ class MoonrakerKlippyApisTests(unittest.TestCase):
                             asyncio.run(start())
                 self.assertEqual(self.cache(home), ["printing.gcode"])
                 self.assertEqual(api.gcode, [])
+                self.assertEqual(api.forgotten, [])
 
     def test_a_start_between_prints_replaces_the_cache(self):
         for state in ("standby", "complete", "cancelled", "error", None):
@@ -139,6 +152,28 @@ class MoonrakerKlippyApisTests(unittest.TestCase):
                     asyncio.run(api.start_print("other.gcode"))
                 self.assertEqual(self.cache(home), ["other.gcode"])
                 self.assertEqual(api.gcode, ['SDCARD_PRINT_FILE FILENAME="other.gcode" PLATEINDEX="1" UID="native"'])
+                # The last print's record goes while its own file is still the one a resume would print.
+                self.assertEqual(api.forgotten, [["printing.gcode"]])
+
+    def test_a_download_deletes_the_last_prints_record_before_its_file(self):
+        api, home = self.api("error")
+        source = moonraker_klippy_apis.patch_klippy_apis(STOCK).replace("/home/qidi", str(home))
+        component = load(source)
+
+        # Without a client the download itself fails, after .cache is emptied.
+        with mock.patch.dict(sys.modules, {"aiohttp": types.ModuleType("aiohttp")}), self.assertLogs(level="ERROR"):
+            asyncio.run(component.KlippyAPI._async_download_and_start_print(
+                api, "https://example.invalid/other.gcode", "other.gcode"))
+        self.assertEqual(api.forgotten, [["printing.gcode"]])
+        self.assertEqual(self.cache(home), [])
+
+    def test_a_record_that_cant_be_deleted_doesnt_stop_the_start(self):
+        api, home = self.api("standby")
+        api.database_error = RuntimeError("database is locked")
+        with mock.patch.dict(os.environ, {"HOME": str(home)}), self.assertLogs(level="ERROR"):
+            asyncio.run(api.start_print("other.gcode"))
+        self.assertEqual(self.cache(home), ["other.gcode"])
+        self.assertEqual(len(api.gcode), 1)
 
     def slow_copy(self):
         """A copy that takes a while, as a large file on the printer's eMMC does."""
@@ -193,6 +228,7 @@ class MoonrakerKlippyApisTests(unittest.TestCase):
             self.assertEqual(first, "ok")
             self.assertEqual(len(api.gcode), 1)
             self.assertEqual(self.cache(home), ["other.gcode"])
+            self.assertEqual(api.forgotten, [["printing.gcode"]])  # by the first, and not of the print it started
             if other is None:  # the download reports its refusal to the cloud
                 self.assertEqual(api.events[-1][2]["failCause"], REFUSAL)
             else:

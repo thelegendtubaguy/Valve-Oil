@@ -237,6 +237,197 @@ class PrintStateWithoutBatches(AgentCase):
         self.assertEqual(len(self.moonraker.called("server.database.config.update_batch")), 1)
 
 
+COPY = "/home/qidi/printer_data/.cache/part.gcode"
+# The record of a print the power cut off at layer 53, as the agent and QIDI's app write it.
+EARLIER = {"current_layer": "53", "file_position": "900000", "gcode_position": "[10.0,20.0,10.6,5.0]",
+           "extruder_target": "250", "chamber_target": "60", "plate_index": "2",
+           "vo_toolhead_position": "[10.0,20.0,10.6,5.0]", "vo_skew_factors": "[0.001,0.0,0.0]"}
+
+
+class PrintRecord(AgentCase):
+    """Which print's record a power cut would find. QIDI's Moonraker keeps the record of a print that failed or that the
+    power cut off, and its resume prints the file of the newest start from it. Klipper deletes it as a print starts
+    (installer/tests/klipper/test_print_record.py), and the agent again before it writes the new print's."""
+
+    time_scale = 0.05
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.saved = dict(EARLIER)
+        self.failing: set[str] = set()
+
+    def methods(self) -> dict:
+        def answer(name, change):
+            if name in self.failing:
+                return {"status": "error", "message": f"Failed to {name} config item: database is locked"}
+            change()
+            return {"status": "success"}
+
+        def update(params):
+            return answer("update", lambda: self.saved.update({item["key"]: item["value"] for item in params["items"]}))
+
+        def delete(params):
+            self.assertEqual(params, {"section": "print_state"})
+            return answer("delete", self.saved.clear)
+
+        return {**super().methods(), "server.database.config.update_batch": update,
+                "server.database.config.delete": delete}
+
+    def again(self) -> None:
+        self.doCleanups()
+        self.setUp()
+
+    def settled(self, update: dict) -> None:
+        self.moonraker.status_update(update)
+        self.result("get_all_error_list")
+
+    def begin(self, filename: str = "next.gcode", *, state: str = "standby", position: int = 0, **status) -> None:
+        """The agent runs, and then a print starts."""
+        self.status.update({
+            "print_stats": {"state": state, "filename": "", "info": {"current_layer": None}},
+            "extruder": {"target": 0.0}, "heater_generic chamber": {"target": 0.0},
+            "toolhead": {"position": [0.0, 0.0, 0.0, 0.0], "homed_axes": ""},
+            "gcode_move": {"gcode_position": [0.0, 0.0, 0.0, 0.0]}, "vo_skew": {"print_factors": []},
+            "virtual_sdcard": {"file_position": 0, "plate_index": "1"}, **status})
+        self.start()
+        self.printing(filename, position)
+
+    def printing(self, filename: str, position: int) -> None:
+        self.settled({"print_stats": {"state": "printing", "filename": filename},
+                      "virtual_sdcard": {"file_position": position}})
+
+    def wait_saved(self, **rows: str) -> None:
+        self.moonraker.wait_until(lambda: rows.items() <= self.saved.items(), message=f"{rows} in {self.saved}")
+
+    def assert_new_record(self) -> None:
+        """The next record is the new print's alone."""
+        self.settled({"extruder": {"target": 210.0}, "virtual_sdcard": {"file_position": 2000}})
+        self.wait_saved(file_position="2000", extruder_target="210")
+        for key in ("current_layer", "chamber_target", "vo_skew_factors"):
+            self.assertNotIn(key, self.saved)
+
+    def test_a_new_print_ends_the_last_ones_record_however_it_ended(self) -> None:
+        for state in ("standby", "error", "cancelled", "complete"):
+            with self.subTest(state):
+                self.again()
+                self.begin(state=state)
+                self.moonraker.wait_until(lambda: not self.saved, message="the record deleted")
+                self.assert_new_record()
+
+    def test_a_3mf_ends_it_too(self) -> None:
+        self.status["print_stats"] = {"state": "standby", "filename": ""}
+        self.start()
+        self.settled({"print_stats": {"state": "extracting"}})
+        self.settled({"toolhead": {"position": [0.0, 0.0, 0.0, 0.0], "homed_axes": ""}})
+        self.assertEqual(self.saved, EARLIER)
+        self.printing("next.gcode.3mf", 0)
+        self.moonraker.wait_until(lambda: not self.saved, message="the record deleted")
+        self.assert_new_record()
+
+    def test_the_offer_stays_until_another_print_starts(self) -> None:
+        for update in ({"print_stats": {"state": "error"}}, {"print_stats": {"state": "standby"}},
+                       {"heater_bed": {"target": 60.0}, "toolhead": {"position": [5.0, 5.0, 5.0, 0.0]}}):
+            with self.subTest(update=update):
+                self.again()
+                self.start()
+                self.settled(update)
+                time.sleep(0.2)
+                self.assertEqual(self.saved, EARLIER)
+
+    def test_an_agent_that_starts_during_a_print_keeps_its_record(self) -> None:
+        self.status["print_stats"] = {"state": "printing", "filename": "part.gcode", "info": {"current_layer": 54}}
+        self.status["virtual_sdcard"] = {"file_position": 910000}
+        self.start()
+        self.wait_saved(file_position="910000", current_layer="54")
+        self.assertEqual(self.moonraker.called("server.database.config.delete"), [])
+
+    def test_nothing_is_written_beside_a_record_that_cant_be_deleted(self) -> None:
+        self.failing = {"delete"}
+        self.begin()
+        self.settled({"extruder": {"target": 210.0}, "virtual_sdcard": {"file_position": 2000}})
+        self.moonraker.wait_for("server.database.config.delete", 3)
+        self.assertEqual(self.saved, EARLIER)
+        self.assertEqual(self.moonraker.called("server.database.config.update_batch"), [])
+        self.failing.clear()
+        self.wait_saved(file_position="2000", extruder_target="210")
+        self.assertNotIn("current_layer", self.saved)
+
+    def test_a_record_that_cant_be_written_leaves_none_of_the_last_one(self) -> None:
+        self.failing = {"update"}
+        self.begin()
+        self.settled({"extruder": {"target": 210.0}, "virtual_sdcard": {"file_position": 2000}})
+        self.moonraker.wait_for("server.database.config.update_batch", 2)
+        self.assertEqual(self.saved, {})
+        self.failing.clear()
+        self.wait_saved(file_position="2000", extruder_target="210", plate_index="1")
+
+    def test_a_print_that_starts_while_moonraker_is_away_is_told_from_the_last(self) -> None:
+        # Klipper went on without Moonraker: the first print failed or was cancelled, and another one runs by the time
+        # the agent is connected again, so both states it sees are "printing".
+        for name, filename, position in (("another file", "next.gcode", 5000), ("the same file", "part.gcode", 1500)):
+            with self.subTest(name):
+                self.again()
+                self.begin("part.gcode")
+                self.settled({"heater_generic chamber": {"target": 60.0}, "virtual_sdcard": {"file_position": 3000}})
+                self.wait_saved(file_position="3000", chamber_target="60")
+                self.status.update({
+                    "print_stats": {"state": "printing", "filename": filename, "info": {"current_layer": None}},
+                    "virtual_sdcard": {"file_position": position, "plate_index": "1"},
+                    "extruder": {"target": 210.0}, "heater_bed": {"target": 55.0}})
+                self.moonraker.disconnect()
+                self.wait_saved(file_position=str(position), extruder_target="210", heater_bed_target="55")
+                self.assertNotIn("chamber_target", self.saved)
+
+    def test_a_reconnect_during_a_print_keeps_its_record(self) -> None:
+        self.begin("part.gcode")
+        self.settled({"heater_generic chamber": {"target": 60.0}, "virtual_sdcard": {"file_position": 3000}})
+        self.wait_saved(file_position="3000", chamber_target="60")
+        self.status.update({"print_stats": {"state": "printing", "filename": "part.gcode"},
+                            "heater_generic chamber": {"target": 60.0}, "virtual_sdcard": {"file_position": 5000}})
+        self.moonraker.disconnect()
+        self.wait_saved(file_position="5000", chamber_target="60")
+        self.assertEqual(len(self.moonraker.called("server.database.config.delete")), 1)
+
+    def test_a_resumed_print_keeps_its_record_until_it_is_past_it(self) -> None:
+        # QIDI's resume starts 4096 bytes before the record, and Klipper reads as printing at Z 0 with cold heaters
+        # until the restore has heated and homed.
+        self.begin(COPY, position=900000 - 4096)
+        self.settled({"extruder": {"target": 250.0}, "heater_generic chamber": {"target": 60.0}})
+        # Valve Oil's resume starts at the first layer when that is later.
+        self.settled({"virtual_sdcard": {"file_position": 899000}})
+        self.assertEqual(self.saved, EARLIER)
+        # The restore says where the toolhead is and lifts it. A second power cut would leave it up there.
+        self.settled({"toolhead": {"position": [10.0, 20.0, 10.6, 5.0], "homed_axes": "xyz"}})
+        self.settled({"toolhead": {"position": [10.0, 20.0, 15.6, 5.0]}})
+        self.wait_saved(vo_toolhead_position="[10.0,20.0,15.6,5.0]")
+        self.settled({"toolhead": {"position": [10.0, 20.0, 10.6, 5.0]}})
+        self.wait_saved(vo_toolhead_position="[10.0,20.0,10.6,5.0]")
+        self.settled({"gcode_move": {"gcode_position": [11.0, 21.0, 10.6, 6.0]},
+                      "virtual_sdcard": {"file_position": 900500}})
+        self.assertEqual(self.saved, EARLIER)
+        # Past it, one call replaces it, and the layer stays, since Klipper gives a resumed print none. What the print
+        # no longer has, a chamber target and a skew correction here, goes too.
+        self.settled({"heater_generic chamber": {"target": 0.0}})
+        before = len(self.moonraker.called("server.database.config.update_batch"))
+        self.settled({"virtual_sdcard": {"file_position": 902000}})
+        self.wait_saved(file_position="902000", gcode_position="[11.0,21.0,10.6,6.0]", current_layer="53",
+                        extruder_target="250", chamber_target="0", vo_skew_factors="[]")
+        self.assertEqual(len(self.moonraker.called("server.database.config.update_batch")), before + 1)
+        self.assertEqual(self.moonraker.called("server.database.config.delete"), [])
+        # From there it is recorded as any print is.
+        self.settled({"virtual_sdcard": {"file_position": 903100}})
+        self.wait_saved(file_position="903100")
+
+    def test_a_resumed_print_paused_before_its_record_keeps_it(self) -> None:
+        self.begin(COPY, position=900000 - 4096)
+        self.settled({"print_stats": {"state": "paused"}})
+        self.settled({"toolhead": {"position": [135.0, 403.0, 20.6, 5.0], "homed_axes": "xyz"}})
+        self.wait_saved(vo_toolhead_position="[135.0,403.0,20.6,5.0]")
+        self.settled({"print_stats": {"state": "printing"}})
+        self.settled({"virtual_sdcard": {"file_position": 899900}})
+        self.assertEqual(self.saved, {**EARLIER, "vo_toolhead_position": "[135.0,403.0,20.6,5.0]"})
+
+
 RESUME = "printer.print.power_off_print"
 MARK = "server.history.update.one_job_id"
 RESUME_ERRORS = ("Lost communication with MCU 'mcu'", "Heater extruder not heating at expected rate",
@@ -443,5 +634,7 @@ for_each_implementation("qidi-agent", globals(), Agent)
 for_each_implementation("qidi-agent", globals(), PrintState)
 for_each_implementation("qidi-agent", globals(), PrintStateBacklog)
 for_each_implementation("qidi-agent", globals(), PrintStateRetry)
+for_each_implementation("qidi-agent", globals(), PrintStateWithoutBatches)
+for_each_implementation("qidi-agent", globals(), PrintRecord)
 for_each_implementation("qidi-agent", globals(), ErrorResume)
 for_each_implementation("qidi-agent", globals(), BoxCount)
