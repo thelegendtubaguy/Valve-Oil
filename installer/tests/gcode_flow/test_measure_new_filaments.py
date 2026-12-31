@@ -213,7 +213,7 @@ class NewFilamentTests(checks.FlowTestCase):
                 self.assert_printed(printer)
                 self.assertEqual([run[:2] for run in self.runs if run[1] == "advance"],
                                  [(PLA, "advance"), (OTHER, "advance")])
-                self.assertIn("slips or presses too hard", "\n".join(printer.responses.lines))
+                self.assertIn("the extruder slips above 2 mm3/s", "\n".join(printer.responses.lines))
                 failed = printer.variables()["vo_unmeasured_filaments"]
                 self.assertEqual({key: "advance" in each["kinds"] for key, each in failed.items()},
                                  {PLA: True, OTHER: True})

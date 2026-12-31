@@ -7,12 +7,14 @@ import importlib.util
 import json
 import subprocess
 import unittest
+from pathlib import Path
 
 from installer.tests.gcode_flow import checks
 from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter
 from installer.tests.gcode_flow.qidi import BoxSetup
 from installer.tests.gcode_flow.test_box_flows import LOADED
 
+FIELD = Path(__file__).parents[1] / "fixtures/pressure_curve/q2_flows.json"
 HAS_NUMPY = importlib.util.find_spec("numpy") is not None
 PLA, OTHER = "QFA00", "QFL20"
 NAMES = {PLA: "QIDI PLA Basic", OTHER: "Polymaker PLA"}
@@ -36,6 +38,7 @@ class HotEnd:
     STORED, POWER, FORCE = 1.3e-6, .62, 100000.
     slips_at = None  # mm/s, where the extruder slips
     melts_to = None  # mm3/s, above which the force goes on growing
+    felt = True  # whether the load cell answered to anything, the wipe included
 
     def __init__(self, owner, path):
         self.owner, self.path = owner, path
@@ -73,6 +76,9 @@ class HotEnd:
         if self.melts_to and self.speed * 2.4053 > self.melts_to:
             force *= 1.4
         return force * .5 if self.slips_at and self.speed > self.slips_at else force
+
+    def follows(self, leg):
+        return not (self.slips_at and self.speed > self.slips_at)
 
     def close(self):
         if self.path is None:
@@ -469,7 +475,9 @@ class PressureCurveTests(checks.FlowTestCase):
 
     def calibrate(self, printer, command="VO_PRESSURE_CURVE_CALIBRATE TEMP=220", hot_end=HotEnd):
         module = printer.lookup_object("vo_pressure_curve")
-        module._refusal.__func__.__globals__["Recording"] = hot_end
+        names = module._refusal.__func__.__globals__
+        names.setdefault("ModulesRecording", names["Recording"])
+        names["Recording"] = hot_end
         module.load_cell = (None, 0, None)
 
         def analysis(*args, **options):
@@ -517,13 +525,88 @@ class PressureCurveTests(checks.FlowTestCase):
         class Slipping(HotEnd):
             slips_at = 1.
         limits = printer.status("toolhead")["max_accel"]
-        with self.assertRaisesRegex(printer.command_error, "slips or presses too hard"):
+        with self.assertRaisesRegex(printer.command_error, "slips above 2 mm3/s"):
             self.calibrate(printer, hot_end=Slipping)
         self.assertEqual(printer.status("toolhead")["max_accel"], limits)
         self.assertEqual(printer.status("extruder")["target"], 0.)
         self.assertEqual(printer.variables()["vo_pressure_curves"], VARIABLES["vo_pressure_curves"])
         self.settle(printer)
         self.assertEqual(self.in_use(printer), NAMES[PLA])
+
+    def field(self, name):
+        """The module's own Recording after each flow a Q2 measured, with what its load cell read."""
+        names = self.printer().lookup_object("vo_pressure_curve")._refusal.__func__.__globals__
+        recording = names.get("ModulesRecording", names["Recording"])
+        for block in json.loads(FIELD.read_text())[name]:
+            read = recording.__new__(recording)
+            read.rest, read.began, read.ended = -750000, 100., 100. + block["seconds"]
+            # The load cell reads 1250 times a second, and the file has every 25th
+            read.level = [(100. + (index * 25 + each) * .0008, read.rest + force)
+                          for index, force in enumerate(block["force"]) for each in range(25)]
+            yield block, read
+
+    def test_a_force_that_sinks_while_the_extruder_grips_isnt_slipping(self):
+        flows = list(self.field("loaded"))
+        self.assertGreater(flows[0][1].force(), flows[1][1].force())
+        self.assertEqual([read.follows(block["leg"]) for block, read in flows], [True, True])
+        self.assertEqual([read.follows(block["leg"]) for block, read in self.field("empty")], [False, False])
+        for block, read in self.field("empty"):
+            read.level = read.level[::40]
+            self.assertTrue(read.follows(block["leg"]), "too few readings to tell")
+
+        class Settling(HotEnd):
+            def force(self):
+                return super().force() * (2.5 if self.speed < .5 else 1.)
+        module = self.calibrate_flows(Settling)
+        self.assertEqual(sorted({flow for flow, _, _ in module.steps}), [1., 2., 4., 6., 8., 12., 16., 20.])
+
+    def calibrate_flows(self, hot_end):
+        """The module after a measurement whose maths, which needs numpy, isn't run."""
+        printer = self.printer()
+        module = printer.lookup_object("vo_pressure_curve")
+        curve = saved("")
+        module._analyze = lambda path: {key: curve[key] for key in ("highest", "flow", "extra")} | {"points": []}
+        return self.calibrate(printer, hot_end=hot_end)
+
+    def test_a_measurement_that_fails_says_what_to_check(self):
+        class Limited(HotEnd):
+            """Presses past the force limit above `most` mm3/s."""
+            most = 2.5
+
+            def begin_block(self):
+                super().begin_block()
+                self.over = self.speed * 2.4053 > self.most
+
+        class Unfelt(HotEnd):
+            def pressure(self, speed):
+                return 400. / speed
+
+            def follows(self, leg):
+                return False
+        curve, flow = "VO_PRESSURE_CURVE_CALIBRATE", "VO_MAX_FLOW_CALIBRATE"
+        blocked = "The nozzle may be partly blocked or colder than it reads"
+        for command, hot_end, reasons in (
+                (curve, Limited, ("presses too hard above 2 mm3/s", blocked)),
+                (flow, Limited, ("presses too hard at 4 mm3/s", blocked)),
+                (flow, type("Melted", (HotEnd,), {"melts_to": 2.}), ("didn't flow steadily at 4 mm3/s", blocked)),
+                *((each, Unfelt, ("felt the wipe but no filament", "Check that it's loaded")) for each in (curve, flow)),
+                *((each, type("Dead", (Unfelt,), {"felt": False}), ("felt neither", "then the load cell"))
+                  for each in (curve, flow))):
+            with self.subTest(command, hot_end=hot_end.__name__):
+                printer = self.printer()
+                with self.assertRaises(printer.command_error) as raised:
+                    self.calibrate(printer, f"{command} TEMP=220", hot_end)
+                for reason in reasons:
+                    self.assertIn(reason, str(raised.exception))
+                self.assertEqual(printer.status("vo_pressure_curve")["result"]["problem"], str(raised.exception))
+                self.assertEqual(printer.status("extruder")["target"], 0.)
+                self.assertEqual(printer.variables()["vo_pressure_curves"], VARIABLES["vo_pressure_curves"])
+
+    @unittest.skipUnless(HAS_NUMPY, "needs numpy")
+    def test_a_force_that_barely_rises_with_the_flow_points_at_the_nozzle(self):
+        printer = self.printer()
+        with self.assertRaisesRegex(printer.command_error, "didn't rise with the flow. The nozzle may be partly"):
+            self.calibrate(printer, hot_end=type("Blocked", (HotEnd,), {"POWER": .2, "FORCE": 250000.}))
 
     def test_nothing_at_the_toolhead_is_refused_after_a_box_unload(self):
         for printer_id in (*FIRMWARE, "q2"):
