@@ -871,6 +871,10 @@ A measurement SHALL extrude only at the waste chute, home only X and Y, never mo
 - **WHEN** a measurement a print makes ends, however it ends
 - **THEN** the toolhead is at the chute at the height it had, and the nozzle's target, the part fan, the speed limits, the print file's pressure advance, and the G-code state are as they were
 
+#### Scenario: A wipe presses hard on the nozzle
+- **WHEN** wiping the nozzle between two flows presses it past the force limit
+- **THEN** the measurement goes on, since only the force while filament flows counts toward the limit
+
 #### Scenario: The force limit ends a max flow measurement
 - **WHEN** the filament presses as hard as allowed while the hotend still keeps up
 - **THEN** the result is the highest flow that held, marked as at least that much
