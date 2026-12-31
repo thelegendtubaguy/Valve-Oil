@@ -3,6 +3,7 @@
 
 use std::io::{self, Read};
 use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
@@ -23,6 +24,18 @@ impl Output {
     pub fn success(&self) -> bool {
         self.status == Some(0)
     }
+}
+
+/// Start `command` in a session of its own, so it outlives the service that starts it.
+pub fn spawn_in_session(command: &mut Command) -> io::Result<Child> {
+    // SAFETY: setsid(2) is async-signal-safe and touches no memory.
+    unsafe {
+        command.pre_exec(|| match libc::setsid() {
+            -1 => Err(io::Error::last_os_error()),
+            _ => Ok(()),
+        });
+    }
+    command.spawn()
 }
 
 /// Run `program` with `args`, no standard input, and its output captured, killing it after `timeout`.

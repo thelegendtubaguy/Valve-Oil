@@ -412,16 +412,7 @@ fn tailscale_login() -> Result<Value, Refusal> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    // SAFETY: setsid(2) is async-signal-safe and touches no memory.
-    unsafe {
-        login.pre_exec(|| {
-            if libc::setsid() < 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-    let mut child = login.spawn().map_err(|_| Refusal::status(502, TAILSCALE_UNAVAILABLE))?;
+    let mut child = command::spawn_in_session(&mut login).map_err(|_| Refusal::status(502, TAILSCALE_UNAVAILABLE))?;
     thread::spawn(move || child.wait());
     let deadline = Instant::now() + clock::seconds(TAILSCALE_LOGIN_WAIT);
     while Instant::now() < deadline {

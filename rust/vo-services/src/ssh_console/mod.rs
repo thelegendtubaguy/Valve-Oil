@@ -15,7 +15,7 @@
 
 mod peer;
 mod session;
-mod shell;
+pub mod shell;
 
 use std::fs::File;
 use std::io::Read;

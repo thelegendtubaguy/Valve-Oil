@@ -80,7 +80,7 @@ impl ActionCheck {
         let length = match headers.content_length.filter(|value| !value.is_empty()) {
             None => 0,
             Some(value) => {
-                python_int(value).ok_or_else(|| HttpError::new(self.bad_length_status, "Expected a JSON request."))?
+                parse_int(value).ok_or_else(|| HttpError::new(self.bad_length_status, "Expected a JSON request."))?
             }
         };
         if length < 0 || length as u128 > self.max_body as u128 {
@@ -108,25 +108,6 @@ struct Headers<'a> {
     host: Option<&'a str>,
     transfer_encoding: Option<&'a str>,
     content_length: Option<&'a str>,
-}
-
-/// A number as Python's `int()` reads a header: surrounding spaces, a sign, and `_` between digits allowed.
-fn python_int(text: &str) -> Option<i128> {
-    let text = text.trim();
-    let (negative, digits) = match text.as_bytes().first()? {
-        b'-' => (true, &text[1..]),
-        b'+' => (false, &text[1..]),
-        _ => (false, text),
-    };
-    if digits.is_empty() || digits.starts_with('_') || digits.ends_with('_') || digits.contains("__") {
-        return None;
-    }
-    let cleaned: String = digits.chars().filter(|character| *character != '_').collect();
-    if !cleaned.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    let value: i128 = cleaned.parse().ok()?;
-    Some(if negative { -value } else { value })
 }
 
 #[cfg(test)]

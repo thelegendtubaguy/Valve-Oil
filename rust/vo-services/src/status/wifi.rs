@@ -884,23 +884,7 @@ pub(crate) fn current_password_accepted(password: &str) -> bool {
 
 /// This process's user's name, as `pwd.getpwuid(os.getuid()).pw_name`.
 fn user_name() -> String {
-    // SAFETY: getpwuid_r(3) fills the passwd entry from the buffer it is given, which outlives the read of its name.
-    unsafe {
-        let mut entry: libc::passwd = std::mem::zeroed();
-        let mut found: *mut libc::passwd = std::ptr::null_mut();
-        let mut buffer = vec![0 as libc::c_char; 4096];
-        let status = libc::getpwuid_r(
-            libc::getuid(),
-            &mut entry,
-            buffer.as_mut_ptr(),
-            buffer.len(),
-            &mut found,
-        );
-        if status == 0 && !found.is_null() && !entry.pw_name.is_null() {
-            return std::ffi::CStr::from_ptr(entry.pw_name).to_string_lossy().into_owned();
-        }
-    }
-    "qidi".into()
+    crate::ssh_console::shell::getpwuid().map_or("qidi".into(), |(name, ..)| name)
 }
 
 #[cfg(test)]

@@ -4,7 +4,6 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{mpsc, Arc, Mutex};
@@ -96,19 +95,6 @@ fn this_boot(record: &Object) -> bool {
 fn write_record(path: &Path, record: &Object) -> io::Result<()> {
     fs::create_dir_all(state_dir())?;
     vo_common::jobs::write_json(path, &Value::Object(record.clone()))
-}
-
-fn spawn_in_session(command: &mut Command) -> io::Result<Child> {
-    // SAFETY: setsid(2) is async-signal-safe and touches no memory.
-    unsafe {
-        command.pre_exec(|| {
-            if libc::setsid() < 0 {
-                return Err(io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-    command.spawn()
 }
 
 /// Stop a process this service started in its own session, and anything it started.
@@ -568,7 +554,7 @@ impl CheckNow {
                     .stdout(output.try_clone()?)
                     .stderr(output)
                     .env("PYTHONUNBUFFERED", "1");
-                spawn_in_session(&mut command)
+                command::spawn_in_session(&mut command)
             });
             let child = match child {
                 Ok(child) => child,

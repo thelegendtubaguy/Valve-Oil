@@ -7,7 +7,6 @@
 
 use std::fs::{self, File};
 use std::io::{self, Read};
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
@@ -82,16 +81,7 @@ impl JobFiles {
         for (name, value) in env {
             shell.env(name, value);
         }
-        // SAFETY: setsid(2) is async-signal-safe and touches no memory.
-        unsafe {
-            shell.pre_exec(|| {
-                if libc::setsid() < 0 {
-                    return Err(io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
-        shell.spawn()
+        crate::command::spawn_in_session(&mut shell)
     }
 
     /// The last `lines` lines of the job's output.
