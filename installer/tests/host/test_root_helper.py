@@ -238,7 +238,7 @@ class OldQidiFirmwareTests(unittest.TestCase):
 
 
 class InstallPriorityTests(unittest.TestCase):
-    """The hourly update check's unit runs it at nice 10 on CPUs 0 and 3. The root helper it forks, and so every install
+    """The update check's unit runs it at nice 10 on CPUs 0 and 3. The root helper it forks, and so every install
     and board tool it runs, gets nice 0 on every CPU back, as before; a run started otherwise, such as Valve Oil UI's
     Check now at nice 19, keeps the priority it was given."""
 

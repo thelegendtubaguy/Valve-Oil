@@ -4,10 +4,11 @@
 //! no page open asks nothing.
 
 use std::net::Ipv4Addr;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
+use vo_common::lock;
 use vo_common::paths::host;
 use vo_common::{clock, jobs, net};
 
@@ -84,23 +85,19 @@ impl Printer {
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, Known> {
-        self.known.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
     /// What was last read.
     pub fn last(&self) -> Own {
-        self.lock().own.clone()
+        lock(&self.known).own.clone()
     }
 
     #[cfg(test)]
     pub fn set_model(&self, model: &str) {
-        self.lock().own.model = model.into();
+        lock(&self.known).own.model = model.into();
     }
 
     #[cfg(test)]
     pub fn set_state(&self, state: &'static str) {
-        self.lock().own.state = Some(state);
+        lock(&self.known).own.state = Some(state);
     }
 
     /// Read again what has served long enough.
@@ -109,9 +106,9 @@ impl Printer {
         if self.web.net.is_some() {
             return self.last();
         }
-        let _asking = self.asking.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _asking = lock(&self.asking);
         let (mut own, named, seen) = {
-            let known = self.lock();
+            let known = lock(&self.known);
             (known.own.clone(), known.named, known.seen)
         };
         let (names, doing) = (stale(named, NAMES_SERVE), stale(seen, DOING_SERVES));
@@ -121,7 +118,7 @@ impl Printer {
         if doing {
             (own.state, own.progress, own.queue) = self.doing();
         }
-        let mut known = self.lock();
+        let mut known = lock(&self.known);
         known.own = own.clone();
         if names {
             known.named = Some(Instant::now());
@@ -138,7 +135,7 @@ impl Printer {
         if let Some(net) = &self.web.net {
             return vec![net.address()];
         }
-        let mut known = self.lock();
+        let mut known = lock(&self.known);
         if stale(known.looked, DOING_SERVES) {
             known.addresses = addresses();
             known.looked = Some(Instant::now());

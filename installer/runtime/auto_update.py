@@ -1,12 +1,13 @@
-"""The hourly update check and automatic updates.
+"""The update check and automatic updates.
 
 Every install schedules the check (vo-auto-update.timer and its service), as a guarded host change in
-system_optimizations.py, and only uninstall removes it. Each run finds what is waiting for the printer (a newer release,
+system_optimizations.py, and only uninstall removes it. The timer runs every hour, and auto-update.sh starts a check only
+when one is due (update_due.py). Each run finds what is waiting for the printer (a newer release,
 the release's QIDI firmware update, boards not on their pinned firmware) and publishes it to the status file
 (update_check.py). The enrollment marker in printer_data is the only switch: without it a run only checks and
 publishes; with it, a run on an idle printer installs the newer release, or starts the waiting firmware update, or
-flashes the boards that need it. Switching writes or removes the marker, without sudo, and takes effect at the next
-check. An update window (update_window.py) limits the hours an enrolled run acts in; outside it the run only checks and
+flashes the boards that need it. Switching writes or removes the marker, without sudo, and takes effect at the timer's
+next run. An update window (update_window.py) limits the hours an enrolled run acts in; outside it the run only checks and
 publishes, and the work waits for the window. A run about to change the printer while the chamber light is off keeps it
 off through the Klipper starts that follow.
 
@@ -122,12 +123,15 @@ TIMER_FILE = str(SYSTEMD_DIR / TIMER_NAME)
 INSTALLED_BUNDLE = Path("/home/qidi") / BUNDLE_ROOT_NAME
 SERVICE_MARKER = "# vo:auto-update-service\n"
 TIMER_MARKER = "# vo:auto-update-timer\n"
-# The hourly check's 15 to 25 s of Python on the printer runs where Valve Oil's other services do, off Klipper's CPUs
+# The check's seconds of Python on the printer runs where Valve Oil's other services do, off Klipper's CPUs
 # 1 and 2 (service_priority.py). An install, board flash, or firmware update it starts gets the priority it had before
 # (bootstrap.restore_install_priority), since the board tools have timing windows.
 CHECK_NICE = 10
 CHECK_CPU_AFFINITY = "0 3"
 INSTALL_NICE = 0
+# Set for the timer's runs, so auto-update.sh starts a check only when one is due. An auto-update.sh from before it, as
+# after an install that was undone, ignores it and checks every hour.
+IF_DUE_ENV = "VO_CHECK_IF_DUE"
 SERVICE_CONTENT = SERVICE_MARKER + f"""\
 # Valve Oil's update check: shows what is waiting, and installs it only when automatic updates are on. Installed by
 # Valve Oil.
@@ -141,6 +145,8 @@ ConditionPathExists={INSTALLED_BUNDLE}/auto-update.sh
 Type=oneshot
 WorkingDirectory={INSTALLED_BUNDLE}
 UnsetEnvironment={' '.join(URL_OVERRIDE_ENVIRONMENT)}
+# Started every hour. auto-update.sh ends at once unless a check is due.
+Environment={IF_DUE_ENV}=1
 # The check runs at low priority off Klipper's CPUs. What it starts, an install, board reads and flashes, or QIDI's
 # firmware update, runs at nice {INSTALL_NICE} on every CPU, as before; LimitNICE lets the check get back to it.
 Nice={CHECK_NICE}
@@ -150,11 +156,12 @@ Environment={INSTALL_NICE_ENV}={INSTALL_NICE}
 ExecStart={INSTALLED_BUNDLE}/auto-update.sh --run
 """
 TIMER_CONTENT = TIMER_MARKER + """\
-# Runs Valve Oil's update check 5 minutes after the printer starts or Valve Oil is installed, and then hourly.
+# Runs Valve Oil's update check 5 minutes after the printer starts or Valve Oil is installed, and then looks every hour
+# whether the next one is due.
 # OnActiveSec, not OnBootSec: a timer started later than OnBootSec after boot, with a run recorded from an earlier
 # boot, would not run its service again until the next boot. Installed by Valve Oil.
 [Unit]
-Description=Run Valve Oil's update check hourly
+Description=Run Valve Oil's update check when it is due
 
 [Timer]
 OnActiveSec=5min
@@ -692,8 +699,8 @@ def prefetch_latest_release(environ: Mapping[str, str], *, channel: UpdateChanne
         return exc
 
 
-# A run this long before the chosen interval is up still asks GitHub, since the hourly timer's runs drift by seconds and
-# a check every 6 hours would otherwise wait 7.
+# A run this long before the chosen interval is up is due and asks GitHub, since the hourly timer's runs drift by seconds
+# and a check every 6 hours would otherwise wait 7.
 DUE_SLACK_SECONDS = 10 * 60
 # GitHub's last answer, under the printer user's home: only a cache, so losing it means the next run asks.
 LATEST_RELEASE_CACHE = f"{CACHE_DIRECTORY}/latest-release.json"
@@ -1299,7 +1306,7 @@ def write_state(paths: RuntimePaths, checksum: str, *, channel: str = "release")
 
 
 def _write_state_text(path: Path, text: str) -> None:
-    """Write the state unless the file already holds exactly this text, as on most hourly checks."""
+    """Write the state unless the file already holds exactly this text, as on most checks."""
     try:
         if not path.is_symlink() and path.is_file() and path.read_bytes() == text.encode("utf-8"):
             return

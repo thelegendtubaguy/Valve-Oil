@@ -17,10 +17,11 @@ use std::time::Duration;
 
 use rusqlite::{params, Connection, ErrorCode, OpenFlags, OptionalExtension, Row, Transaction, TransactionBehavior};
 use serde_json::{json, Map, Value};
-use vo_common::jobs::utc;
+use vo_common::jobs::{now_utc, utc};
+use vo_common::{lock, pyjson};
+use vo_http::websocket::Hub;
 
 use super::density;
-use super::events::Hub;
 use super::shared::{self, Filaments, Rows};
 use super::there;
 use super::Answer;
@@ -156,6 +157,7 @@ pub struct Store {
     entered: Mutex<Option<Group>>,
     /// This printer and those it is paired with.
     group: Box<dyn Fn() -> Group + Send + Sync>,
+    /// The `spool` WebSocket's clients, Moonraker, told of every change to a spool as Spoolman does.
     pub hub: Hub,
 }
 
@@ -193,13 +195,14 @@ impl Store {
             slots: Log::default(),
             entered: Mutex::default(),
             group: Box::new(group),
-            hub: Hub::default(),
+            // Moonraker sends pings of its own.
+            hub: Hub::new(usize::MAX, Duration::MAX),
         }
     }
 
     /// Run `work` on the open database and send the changes it made, one call at a time.
     fn with<T>(&self, work: impl FnOnce(&mut Connection, &mut Events) -> Result<T, Failed>) -> Result<T, Failed> {
-        let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = lock(&self.state);
         let mut events = Events::new();
         let result = (|| {
             if state.connection.is_none() {
@@ -220,7 +223,10 @@ impl Store {
             _ => {
                 state.failing = false;
                 for (kind, spool) in events {
-                    self.hub.send(kind, spool);
+                    self.hub.send(|| {
+                        let date = now_utc();
+                        pyjson::dumps(&json!({"type": kind, "resource": "spool", "date": date, "payload": spool}))
+                    });
                 }
             }
         }
@@ -242,7 +248,7 @@ impl Store {
     }
 
     fn entered(&self) -> MutexGuard<'_, Option<Group>> {
-        self.entered.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.entered)
     }
 
     /// Make the file follow the group, which costs something for each printer and so is done only once the group is
@@ -255,12 +261,12 @@ impl Store {
         Ok(())
     }
 
-    /// Save a change made here, and tell the other printers there is one.
-    fn finish(&self, work: Work) -> Result<(), Failed> {
+    /// Save a change made here, and tell the other printers there is one, of each of the `kinds`.
+    fn finish(&self, work: Work, kinds: &[&str]) -> Result<(), Failed> {
         let sent = work.sent.get();
         work.transaction.commit()?;
         if sent {
-            share::news(super::KIND);
+            kinds.iter().for_each(|kind| share::news(kind));
         }
         Ok(())
     }
@@ -272,7 +278,8 @@ impl Store {
             let result = (|| {
                 let transaction = self.work(connection)?;
                 let answer = work(&transaction, events)?;
-                self.finish(transaction)?;
+                // A spool may have come to a slot or gone from one with it.
+                self.finish(transaction, &[super::KIND, super::SLOTS_KIND])?;
                 Ok(answer)
             })();
             if result.is_err() {
@@ -305,7 +312,7 @@ impl Store {
                 self.unsaved.store(true, Ordering::Relaxed);
             }
             let spool = spool(&transaction, id)?;
-            self.finish(transaction)?;
+            self.finish(transaction, &[super::KIND])?;
             if used > 0 {
                 events.push(("updated", spool.clone()));
             }
@@ -539,13 +546,11 @@ impl Store {
                     Err(failed) => return Err(failed),
                 }
             }
-            let state = there::state(work)?;
-            Ok(json!({"taken": taken, "waiting": 0, "log": state.log, "last": state.last}))
+            Ok(json!({"taken": taken, "waiting": 0}))
         })
     }
 
-    /// Take changes from another printer, returning how many had anything new, and where the log is then. One that
-    /// can't be read is left out.
+    /// Take changes from another printer, returning how many had anything new. One that can't be read is left out.
     pub fn take(&self, changes: &[Change], filaments: &dyn Filaments) -> Result<Value, Failed> {
         self.sharing(filaments, |work, _, events| {
             let mut taken = 0;
@@ -558,8 +563,7 @@ impl Store {
             }
             // The others ask this printer in their own time.
             work.sent.set(false);
-            let state = share::Table::state(&Rows(work))?;
-            Ok(json!({"taken": taken, "waiting": 0, "log": state.log, "last": state.last}))
+            Ok(json!({"taken": taken, "waiting": 0}))
         })
     }
 
@@ -601,6 +605,8 @@ fn open(path: &Path) -> Result<Connection, rusqlite::Error> {
     let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let connection = Connection::open_with_flags(path, flags)?;
     connection.busy_timeout(Duration::from_millis(5000))?;
+    // A charge of a shared spool has more statements than the 16 that are kept otherwise.
+    connection.set_prepared_statement_cache_capacity(48);
     // Read first, so a damaged file is refused before anything writes to it.
     let tables: i64 = connection.query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0))?;
     connection.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;

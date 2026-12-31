@@ -5,10 +5,9 @@
 # klipper.service starts it at every Klipper start and records the start in
 # .vo_klipper_status.json, with a problem when its files, the firmware, or
 # QIDI's compiled modules no longer match what was installed, which
-# printer_warnings.py turns into a printer warning. This module runs in both
-# trees:
+# printer_warnings.py turns into a printer warning.
 #
-#   VO_KLIPPER   says which Klipper runs, its version, and any problem
+#   VO_KLIPPER   says Klipper's version and any problem
 #
 # When Klipper is ready it writes .vo_klipper_ready.json with the launch id
 # the launcher passes in VO_KLIPPER_LAUNCH_ID, so the launcher and the
@@ -23,21 +22,9 @@ import threading
 STATUS_FILE = ".vo_klipper_status.json"
 READY_FILE = ".vo_klipper_ready.json"
 LAUNCH_ID_ENV = "VO_KLIPPER_LAUNCH_ID"
-TREE_ROOT = "/home/qidi/vo-klipper"
 MAX_BYTES = 8192
 MAX_TEXT = 300
 REPAIR = "Install Valve Oil again to put it back."
-
-
-def klipper_root():
-    """The Klipper tree this module runs in: klippy/extras/<this> -> tree."""
-    return os.path.dirname(os.path.dirname(os.path.dirname(
-        os.path.abspath(__file__))))
-
-
-def tree_of(path):
-    return ("valve_oil" if path == TREE_ROOT
-            or path.startswith(TREE_ROOT + "/") else "qidi")
 
 
 def _read(path):
@@ -67,7 +54,6 @@ class KlipperStatus:
         # printer_data/config/printer.cfg -> printer_data
         self.data_dir = (os.path.dirname(os.path.dirname(
             os.path.abspath(config_file))) if config_file else None)
-        self.running = tree_of(klipper_root())
         self.launch_id = os.environ.get(LAUNCH_ID_ENV) or None
         self.software_version = _text(start_args.get("software_version"))
         self.ready_writer = None
@@ -76,7 +62,7 @@ class KlipperStatus:
         gcode = self.printer.lookup_object("gcode")
         gcode.register_command(
             "VO_KLIPPER", self.cmd_VO_KLIPPER,
-            desc="Say which Klipper runs, its version, and any problem")
+            desc="Say Klipper's version and any problem with its files")
 
     def _path(self, name):
         return os.path.join(self.data_dir, name)
@@ -129,10 +115,8 @@ class KlipperStatus:
             launch = _read(self._path(STATUS_FILE))
             if launch.get("launch_id") != self.launch_id:
                 launch = {}
-        version = _text(launch.get("version"))
-        if version is None and self.running == "valve_oil":
-            version = self.software_version
-        self.state = {"running": self.running, "version": version,
+        self.state = {"version": (_text(launch.get("version"))
+                                  or self.software_version),
                       "problem": _text(launch.get("problem"))}
         return self.state
 
@@ -143,9 +127,6 @@ class KlipperStatus:
     # ---------------------------------------------------------- command
     def _report(self):
         state = self._status()
-        if state["running"] != "valve_oil":
-            return ("QIDI's Klipper is running, because Klipper didn't start"
-                    " through Valve Oil's launcher. %s" % REPAIR)
         report = "Valve Oil's Klipper%s is running." % (
             " " + state["version"] if state["version"] else "")
         if state["problem"]:

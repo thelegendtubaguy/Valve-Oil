@@ -137,7 +137,7 @@ Fluidd's Settings page has a **Valve Oil** section, and Valve Oil UI has [System
 | Command | What it does |
 |---|---|
 | [`~/valve-oil/install.sh`](install.md#updating) | Installs or updates Valve Oil, with the [QIDI firmware update](install.md#qidi-firmware-updates) when one is waiting, and follows, continues, or reports a firmware update already started. `--dry-run` shows what it would do; `--yes` runs without questions, and starts a waiting firmware update without asking. |
-| [`~/valve-oil/auto-update.sh --enable`, `--disable`](install.md#automatic-updates) | Turns automatic updates on or off, without a password. The hourly update check runs either way. |
+| [`~/valve-oil/auto-update.sh --enable`, `--disable`](install.md#automatic-updates) | Turns automatic updates on or off, without a password. The update check runs either way. |
 | [`~/valve-oil/auto-update.sh --status`](install.md#automatic-updates) | Says whether automatic updates are on, the update window, how often the check asks GitHub for a new release, when it last asked, and what's waiting. |
 | [`~/valve-oil/auto-update.sh --window 2-5`, `--window any`](install.md#update-window) | Sets the hours automatic updates start in, or any hour. |
 | [`~/valve-oil/auto-update.sh --timezone America/Chicago`](#time-zone) | Sets the printer's time zone, which the update window is read in. |

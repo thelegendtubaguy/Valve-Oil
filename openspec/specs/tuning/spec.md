@@ -8,7 +8,7 @@ sweeps, a filament's pressure advance and max flow, and the Tune page.
 ## Requirements
 
 ### Requirement: A hand-installed Shake&Tune is removed
-Install and update SHALL remove Shake&Tune that the operator installed by hand into QIDI's Klipper, after the config backup, because Valve Oil's own Shake&Tune replaces it on both Klippers. The removal SHALL take only what belongs to that install, and SHALL leave earlier Shake&Tune results in place. Uninstall SHALL NOT put it back.
+Install and update SHALL remove Shake&Tune that the operator installed by hand into QIDI's Klipper, after the config backup, because Valve Oil's own Shake&Tune replaces it. The removal SHALL take only what belongs to that install, and SHALL leave earlier Shake&Tune results in place. Uninstall SHALL NOT put it back.
 
 #### Scenario: Install finds a hand install
 - **WHEN** install or update finds `klippy/extras/shaketune` in QIDI's Klipper as a link into an upstream Shake&Tune checkout
@@ -98,7 +98,7 @@ Motion SHALL hold no connection to the live stream while a print is printing or 
 - **THEN** Motion holds no connection until the operator presses Resume, which streams again
 
 ### Requirement: Phase correction is available where it can work
-Phase correction SHALL be available only under Valve Oil's Klipper, with a configured accelerometer, on printers whose X and Y motors are driven in one of three ways:
+Phase correction SHALL be available only with a configured accelerometer, on printers whose X and Y motors are driven in one of three ways:
 - Trinamic drivers with a readable microstep counter.
 - The Max 4's closed-loop drivers, in a setup whose angle read is known.
 - The Smart 5's mainboard, on a firmware and microsteps whose angle read is known.
@@ -106,7 +106,7 @@ Phase correction SHALL be available only under Valve Oil's Klipper, with a confi
 Elsewhere, its commands SHALL refuse without motion, and its status SHALL name the reason.
 
 #### Scenario: Printer that can't use it
-- **WHEN** the printer runs QIDI's Klipper, or its X or Y motor is driven in none of these ways, or a Max 4 closed-loop driver reports another firmware, work mode or step filter, or the Smart 5's mainboard another firmware or microsteps
+- **WHEN** the printer has no accelerometer, or its X or Y motor is driven in none of these ways, or a Max 4 closed-loop driver reports another firmware, work mode or step filter, or the Smart 5's mainboard another firmware or microsteps
 - **THEN** every phase correction command fails before any motion with a message naming the reason
 - **AND** the status reports phase correction as unavailable with that reason
 
@@ -243,7 +243,7 @@ Tune → Motion SHALL list Phase correction as a tool when it is configured and 
 - **AND** when it ends, the new calibration report shows in its place, and the row says the correction is on
 
 #### Scenario: Unavailable printer
-- **WHEN** phase correction is unavailable on a printer whose X and Y drivers it can use, such as under QIDI's Klipper
+- **WHEN** phase correction is unavailable on a printer whose X and Y drivers it can use, such as without an accelerometer
 - **THEN** Phase correction shows the reason and offers no action
 
 #### Scenario: Printer without drivers it can use
@@ -284,22 +284,18 @@ On the Max 4's closed-loop drivers, calibration, verification and the correction
 - **THEN** the correction applies after the first home, with no measurement
 
 ### Requirement: Sweeping resonance test
-Valve Oil's configuration SHALL run upstream Klipper's sweeping resonance test for `SHAPER_CALIBRATE` and `TEST_RESONANCES` unless the saved variable `vo_resonance_sweep` is false or the command passes `SWEEPING_PERIOD=0`, in which case the vendor test SHALL run unchanged.
-
-#### Scenario: Changed vendor Klipper
-- **WHEN** the vendor resonance tester, junction calculation, `M204`, or calibration-data normalization differs from the original this was written for
-- **THEN** the vendor test stays in place and `klippy.log` says which code differs
+Valve Oil's configuration SHALL run upstream Klipper's sweeping resonance test for `SHAPER_CALIBRATE` and `TEST_RESONANCES` unless the saved variable `vo_resonance_sweep` is false or the command passes `SWEEPING_PERIOD=0`, in which case the test SHALL run without the sweep, as QIDI's does.
 
 #### Scenario: Default calibration
 - **WHEN** `SHAPER_CALIBRATE` runs with no sweeping parameters and `vo_resonance_sweep` absent or true
-- **THEN** the vendor vibration sweep runs with a slow 400 mm/s² back-and-forth of 1.2 s period added, along the tested axis only
-- **AND** each move starts at the speed the previous one was planned to end at, with junctions planned as upstream does, for that run only
-- **AND** that run's calibration data fades out below 10 Hz instead of being zeroed below 5 Hz
+- **THEN** QIDI's vibration test runs with a slow 400 mm/s² back-and-forth of 1.2 s period added, along the tested axis only
+- **AND** each move starts at the speed the previous one was planned to end at, with junctions planned as upstream does
+- **AND** the calibration data fades out below 10 Hz instead of being zeroed below 5 Hz
 - **AND** the console names the test and its `ACCEL_PER_HZ`, `SWEEPING_PERIOD`, and `SWEEPING_ACCEL`
 
 #### Scenario: Sweeping off
 - **WHEN** `vo_resonance_sweep` is false, or the command passes `SWEEPING_PERIOD=0`
-- **THEN** the vendor test runs with its own moves and calibration data, at the command's `ACCEL_PER_HZ` when given
+- **THEN** the test shakes the toolhead about the test point without the sweep, at the command's `ACCEL_PER_HZ` when given, and the console names it and its `ACCEL_PER_HZ`
 
 #### Scenario: Default test beyond the acceleration limit
 - **WHEN** a sweeping test needs more acceleration than `max_accel` and its command sets none of `ACCEL_PER_HZ`, `SWEEPING_ACCEL`, and `FREQ_END`
@@ -310,16 +306,12 @@ Valve Oil's configuration SHALL run upstream Klipper's sweeping resonance test f
 - **WHEN** a sweeping test needs more acceleration than `max_accel` and its command sets `ACCEL_PER_HZ`, `SWEEPING_ACCEL`, or `FREQ_END`
 - **THEN** the command fails before any move and before the accelerometer starts measuring
 
-#### Scenario: Failed run
-- **WHEN** a move fails during a sweeping run
-- **THEN** later moves are planned with the vendor junction calculation
-
 #### Scenario: Q2 input shaper calibration
 - **WHEN** `SHAPER_CALIBRATE` runs on a Q2
 - **THEN** QIDI's Q2 range of 20 to 150 Hz runs at an `ACCEL_PER_HZ` of 130 instead of QIDI's 150, sweeping or not, which a sweeping run fits within `max_accel` 20000
 - **AND** the command's own parameters are passed on, and its `FREQ_START`, `FREQ_END`, or `ACCEL_PER_HZ` replaces the Q2's
 - **AND** uninstall puts back QIDI's Q2 `SHAPER_CALIBRATE`
-- **AND** after a stopped home, `SHAPER_CALIBRATE` fails with "Home X, Y and Z first." before any move, and so does `TEST_RESONANCES` where the sweeping test is installed
+- **AND** after a stopped home, `SHAPER_CALIBRATE` fails with "Home X, Y and Z first." before any move, and so does `TEST_RESONANCES`
 
 ### Requirement: Klipper's own calibration doesn't burden Klipper
 `SHAPER_CALIBRATE` and `TEST_RESONANCES` SHALL write each accelerometer batch to a file as it arrives, keep no samples in Klipper, and have a low-priority process of its own work out the results. They SHALL recommend the shapers and frequencies Klipper's own `shaper_calibrate.py` gives for the same recording, with its console lines and files.
@@ -341,7 +333,7 @@ Valve Oil's configuration SHALL run upstream Klipper's sweeping resonance test f
 - **THEN** the command fails with the reason, Klipper keeps running, and the axis keeps the shaper it had
 
 ### Requirement: Shake&Tune's tools run in Valve Oil
-Valve Oil SHALL provide Shake&Tune's five tools on both Klippers under their upstream command names and parameters: input shaper per axis, belt comparison, vibrations profile, accelerometer axes map, and holding one excitation frequency. A tool SHALL refuse to start, before any motion, when the printer lacks what it needs. A tool SHALL never set the toolhead's acceleration to zero.
+Valve Oil SHALL provide Shake&Tune's five tools under their upstream command names and parameters: input shaper per axis, belt comparison, vibrations profile, accelerometer axes map, and holding one excitation frequency. A tool SHALL refuse to start, before any motion, when the printer lacks what it needs. A tool SHALL never set the toolhead's acceleration to zero.
 
 #### Scenario: A tool runs and reports
 - **WHEN** the operator runs one of the tools from the console, a macro or Valve Oil UI on a homed printer

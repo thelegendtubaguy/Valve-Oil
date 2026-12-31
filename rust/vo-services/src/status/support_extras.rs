@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Value};
-use vo_common::{command, net, pyjson};
-use vo_moonraker::http::Client;
+use vo_common::{command, files, net, pyjson};
+use vo_moonraker::http::{moonraker, Client};
 
 use super::support::add_capped;
 use super::util::{host, log, plain_file};
@@ -191,7 +191,7 @@ fn config(archive: &mut ZipWriter) {
 /// The cameras Moonraker lists, as `cameras.json`. Each has its stream type, FPS targets, and addresses, which say how
 /// Valve Oil UI shows it. crowsnest.conf has none of them.
 fn cameras(archive: &mut ZipWriter) -> io::Result<()> {
-    let answer = match super::live::moonraker().get_json("/server/webcams/list", ANSWER) {
+    let answer = match moonraker().get_json("/server/webcams/list", ANSWER) {
         Ok(answer) => answer,
         Err(_) => return Ok(()),
     };
@@ -263,7 +263,7 @@ fn snapshot(database: &Path, dir: &Path) -> Result<File, String> {
     let path = dir.join(format!(
         "tmp-database-{}-{}.db",
         std::process::id(),
-        super::jobs::uuid4()
+        vo_common::random::uuid4_hex()
     ));
     let target = path.to_str().ok_or("the temporary path isn't text")?;
     let made = connection
@@ -298,7 +298,7 @@ fn copy_details(copy: &Path) -> String {
 /// The last print in Moonraker's history as `last-print/job.json`, and the slicer settings of its file: a .gcode.3mf's
 /// project settings and slice info, or a G-code file's start and the config block the slicer writes at its end.
 fn last_print(archive: &mut ZipWriter) -> io::Result<()> {
-    let answer = match super::live::moonraker().get_json("/server/history/list?limit=1&order=desc", ANSWER) {
+    let answer = match moonraker().get_json("/server/history/list?limit=1&order=desc", ANSWER) {
         Ok(answer) => answer,
         Err(_) => return Ok(()),
     };
@@ -418,13 +418,13 @@ fn system() -> String {
             continue;
         }
         seen.push(device);
-        lines.push(match free_space(&path) {
-            Some((free, total)) => format!(
+        lines.push(match files::free_space(&path) {
+            Ok((free, total)) => format!(
                 "Disk {label}: {} MB free of {} MB",
                 free / (1024 * 1024),
                 total / (1024 * 1024)
             ),
-            None => format!("Disk {label}: unknown"),
+            Err(_) => format!("Disk {label}: unknown"),
         });
     }
     lines.push(String::new());
@@ -489,19 +489,6 @@ fn usb_devices(root: &Path) -> Vec<String> {
         lines.push(format!("Over-current counts: {}", over.join(", ")));
     }
     lines
-}
-
-/// Bytes free to a user and in all, on the filesystem that holds `path`.
-fn free_space(path: &Path) -> Option<(u64, u64)> {
-    use std::os::unix::ffi::OsStrExt;
-    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
-    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
-    // SAFETY: `path` is a NUL-terminated string and `stat` is a statvfs the call fills in.
-    if unsafe { libc::statvfs(path.as_ptr(), &mut stat) } != 0 {
-        return None;
-    }
-    let block = stat.f_frsize as u64;
-    Some((stat.f_bavail as u64 * block, stat.f_blocks as u64 * block))
 }
 
 #[cfg(test)]

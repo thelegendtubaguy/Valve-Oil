@@ -5,10 +5,11 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
+use vo_common::lock;
 use vo_common::{clock, command, files, jobs, net, paths::host};
 
 use super::log;
@@ -59,10 +60,6 @@ pub struct Courier {
     /// When the pause the print waits in now began.
     pause: Mutex<Option<f64>>,
     last: Mutex<HashMap<u64, Last>>,
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 impl Courier {

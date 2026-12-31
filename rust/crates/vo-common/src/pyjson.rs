@@ -214,10 +214,68 @@ pub fn float_repr(value: f64) -> String {
     }
 }
 
+/// `str(value)`, but that a list or an object has its texts in double quotes.
+pub fn text(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Null => "None".into(),
+        Value::Bool(true) => "True".into(),
+        Value::Bool(false) => "False".into(),
+        other => dumps(other),
+    }
+}
+
+/// `bool(value)`.
+pub fn truthy(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(flag) => *flag,
+        Value::Number(number) => number.as_f64() != Some(0.0),
+        Value::String(text) => !text.is_empty(),
+        Value::Array(items) => !items.is_empty(),
+        Value::Object(items) => !items.is_empty(),
+    }
+}
+
+/// `"%f" % value`.
+pub fn percent_f(value: f64) -> String {
+    if value.is_finite() {
+        format!("{value:.6}")
+    } else if value.is_nan() {
+        "nan".into()
+    } else {
+        if value > 0.0 { "inf" } else { "-inf" }.into()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn values_are_text_and_true_as_pythons() {
+        for (value, written, is_true) in [
+            (json!(null), "None", false),
+            (json!(true), "True", true),
+            (json!(false), "False", false),
+            (json!(0), "0", false),
+            (json!(12345), "12345", true),
+            (json!(u64::MAX), "18446744073709551615", true),
+            (json!(1.0), "1.0", true),
+            (json!(1e-7), "1e-07", true),
+            (json!("x"), "x", true),
+            (json!(""), "", false),
+            (json!([]), "[]", false),
+            (json!([1, 2]), "[1, 2]", true),
+        ] {
+            assert_eq!(text(&value), written);
+            assert_eq!(truthy(&value), is_true, "{value}");
+        }
+        for (value, written) in [(1.0 / 60.0, "0.016667"), (f64::NAN, "nan"), (f64::NEG_INFINITY, "-inf")] {
+            assert_eq!(percent_f(value), written);
+        }
+    }
 
     #[test]
     fn objects_read_as_pythons() {

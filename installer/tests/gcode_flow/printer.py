@@ -28,9 +28,6 @@ from pathlib import Path
 from installer.tests.helpers import (
     REPO_ROOT,
     build_env,
-    homing_fixture_bytes,
-    homing_smart5_fixture_bytes,
-    homing_sync_reset_fixture_bytes,
     moonraker_urlopen,
     stock_printer_data,
     temp_path,
@@ -131,8 +128,6 @@ IGNORED_SECTIONS = {
 VO_NOT_LOADED = {
     "vo_klipper_health": "locks the process's memory in RAM and wraps Klipper's MCU classes for every printer in the "
                          "process; it only logs",
-    "vo_klipper_fixes": "patches Klipper's own modules for every printer in the process, and its reactor and MCU "
-                        "internals, which the harness stands in for",
     "vo_background_save_config": "runs SAVE_CONFIG's write on a thread and waits for it in reactor pauses, so the "
                                  "clock would follow the host's disk; VO_SAVE_CONFIG_QD is a stand-in here",
 }
@@ -144,12 +139,8 @@ def stock_printer(printer_id: str) -> Path:
     """A new copy of the printer's newest stock printer_data, as QIDI ships it and an uninstall leaves it."""
     from installer.runtime.manifest import load_manifest
 
-    homing = (homing_smart5_fixture_bytes() if printer_id == "smart5"
-              # The Q2 ships the Max 4 01.01.06.04 homing.py.
-              else homing_fixture_bytes("01.01.06.04") if printer_id == "q2"
-              else homing_sync_reset_fixture_bytes())
     return stock_printer_data(load_manifest(REPO_ROOT / "installer/package.yaml"),
-                              {**FIRMWARE, "q2": Q2_FIRMWARE}[printer_id], homing=homing)
+                              {**FIRMWARE, "q2": Q2_FIRMWARE}[printer_id])
 
 
 @lru_cache(maxsize=None)
@@ -166,6 +157,8 @@ def installed_printer_data(printer_id: str) -> Path:
         root, moonraker_url="http://moonraker.invalid/printer/objects/query?print_stats"))
     run_install(paths, manifest, PlainReporter(io.StringIO()),
                 urlopen=moonraker_urlopen(saved_variables_path=paths.config_root / "saved_variables.cfg"))
+    # QIDI's homing.py. Valve Oil's Klipper loads its own.
+    (root / "klipper/klippy/extras/homing.py").unlink()
     # The boards' serial numbers, which printer.cfg includes; this repository keeps none.
     mcu_ids = root / "config/MCU_ID.cfg"
     if not mcu_ids.exists():

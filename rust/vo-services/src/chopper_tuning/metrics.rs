@@ -9,6 +9,7 @@
 //! over the whole move.
 
 use crate::phase_correction::num::{median, pyround, sum};
+use crate::shaketune::dsp::percentile;
 
 /// Real audible clicks peak at 22-69x the move's median, threshold-noise events stay below about 13x (upstream's
 /// docs/SCIENCE.md, the clicks case).
@@ -55,27 +56,6 @@ fn magnitudes(rows: &[Row]) -> (Vec<f64>, Vec<[f64; 3]>) {
         .map(|a| (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt())
         .collect();
     (norm, centred)
-}
-
-/// `np.percentile(values, q)` with numpy's linear method.
-pub fn percentile(values: &[f64], q: f64) -> f64 {
-    let mut v = values.to_vec();
-    let n = v.len();
-    if n == 0 {
-        return f64::NAN;
-    }
-    let virtual_index = (n - 1) as f64 * (q / 100.0);
-    let previous = virtual_index.floor();
-    let gamma = virtual_index - previous;
-    let i = (previous as usize).min(n - 1);
-    let (_, &mut a, above) = v.select_nth_unstable_by(i, f64::total_cmp);
-    let b = above.iter().copied().min_by(f64::total_cmp).unwrap_or(a);
-    let diff = b - a;
-    if gamma >= 0.5 {
-        b - diff * (1.0 - gamma)
-    } else {
-        a + diff * gamma
-    }
 }
 
 /// `vibration_score(rows, 0.0)`: the median, 95th percentile and RMS of the vector norm of the acceleration less its

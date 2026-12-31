@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{json, Map, Value};
+use vo_common::lock;
 
 use super::super::queue::Desk;
 use super::super::seal::Id;
@@ -452,7 +453,7 @@ fn a_print_is_made_once_wherever_a_printer_goes_off() {
                         (1, 0),
                         "{case}: {count} printed, {waits} queued"
                     );
-                    assert!(!world.service(1).lock().takes.has_words(), "{case}");
+                    assert!(!lock(&world.service(1).inner).takes.has_words(), "{case}");
                     made += count;
                     kept += waits;
                 }
@@ -492,8 +493,7 @@ fn only_printers_of_the_same_model_that_share_their_queue_show_it() {
     world.service(1).own.set_model("max4");
     let off = |number: usize, on: bool| {
         let service = world.service(number);
-        service
-            .lock()
+        lock(&service.inner)
             .book
             .change(|group| group.set_share(Kind::Queue, on))
             .unwrap();

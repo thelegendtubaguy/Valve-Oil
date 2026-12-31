@@ -47,9 +47,6 @@ from installer.tests.helpers import (
     change_touchscreen_app,
     fake_klipper_tree,
     fake_system_root,
-    homing_fixture_bytes,
-    homing_smart5_fixture_bytes,
-    homing_sync_reset_fixture_bytes,
     recognize_touchscreen_changes,
     stock_printer_data,
     temp_path,
@@ -433,11 +430,7 @@ def _build_stock_tree(root: Path, fix: Fixture) -> None:
     add_merged_usr(system)
     shutil.copytree(system, root, symlinks=True, dirs_exist_ok=True)
     shutil.copytree(fix.templates["_qidi_klipper"], root, symlinks=True, dirs_exist_ok=True)
-    homing = (homing_smart5_fixture_bytes() if fix.printer == "smart5"
-              # The Q2 ships the Max 4 01.01.06.04 homing.py.
-              else homing_fixture_bytes("01.01.06.04") if fix.printer == "q2"
-              else homing_sync_reset_fixture_bytes())
-    data = stock_printer_data(load_manifest(REPO_ROOT / "installer/package.yaml"), fix.firmware, homing=homing)
+    data = stock_printer_data(load_manifest(REPO_ROOT / "installer/package.yaml"), fix.firmware)
     printer_data = root / PRINTER_DATA
     shutil.copytree(data, printer_data, symlinks=True, dirs_exist_ok=True)
     # Klipper lives beside printer_data, and QIDI's firmware manifest in ~/update, as on the printer.

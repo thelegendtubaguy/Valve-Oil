@@ -23,7 +23,7 @@ import unittest
 from unittest import mock
 
 from installer.tests.helpers import FIXTURES_ROOT, load_source, temp_path
-from installer.tests.klipper_fakes import KLIPPY, NEVER, CommandError, load_extra
+from installer.tests.klipper_fakes import CommandError, KLIPPY, NEVER, PrintStats, load_extra
 
 try:
     import cffi
@@ -575,7 +575,7 @@ class BoxPullTest(unittest.TestCase):
         printer.box.r_endstop_state = 0
         printer.objects.update({
             "save_variables": types.SimpleNamespace(allVariables=variables, cmd_SAVE_VARIABLE=save),
-            "print_stats": types.SimpleNamespace(get_status=lambda eventtime: {"state": "printing"}),
+            "print_stats": PrintStats("printing"),
             "box_extras": types.SimpleNamespace(b_endstop_state=0),
             "vo_box_motion": types.SimpleNamespace(
                 motion=printer.motion, inserts=None, feed=types.SimpleNamespace(armed=("mcu_box1", 0)),

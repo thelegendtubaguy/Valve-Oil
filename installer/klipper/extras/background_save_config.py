@@ -53,21 +53,17 @@ class BackgroundSaveConfig:
         self.printer = config.get_printer()
         self.reactor = self.printer.get_reactor()
         self.gcode = self.printer.lookup_object("gcode")
-        self.pconfig = self.printer.lookup_object("configfile")
-        self.pending_owner = (self.pconfig.autosave
-                              if hasattr(configfile, "ConfigAutoSave")
-                              else self.pconfig)
-        # Legacy Klipper populates status only after loading all extras.
+        self.autosave = self.printer.lookup_object("configfile").autosave
         loaded = config.fileconfig
         self.saved_values = {s: dict(loaded.items(s)) for s in loaded.sections()}
-        autosave = self.pconfig.autosave.fileconfig
+        autosave = self.autosave.fileconfig
         self.saved_autosave = {s: set(autosave.options(s))
                                for s in autosave.sections()}
         self.save_serial = self.finished_serial = 0
         self.persistence_uncertain = False
         for name in ("set", "remove_section"):
-            setattr(self.pending_owner, name,
-                    self._track_changes(getattr(self.pending_owner, name)))
+            setattr(self.autosave, name,
+                    self._track_changes(getattr(self.autosave, name)))
         self._refresh_pending()
         handlers = {}
         for name in ("SAVE_CONFIG_QD", "SAVE_CONFIG"):
@@ -93,7 +89,7 @@ class BackgroundSaveConfig:
             if save_without_restart is None:
                 raise gcmd.error("SAVE_CONFIG RESTART=0 needs SAVE_CONFIG_QD,"
                                  " which this Klipper doesn't have")
-            if not self.pending_owner.save_config_pending:
+            if not self.autosave.save_config_pending:
                 gcmd.respond_info("Nothing to save.")
                 return None
             result = save_without_restart(gcmd)
@@ -116,7 +112,7 @@ class BackgroundSaveConfig:
         # configparser strips continuation lines, so compare them that way.
         # A saved autosave option missing from the current section counts
         # too, since saving would drop it from printer.cfg.
-        current = self.pconfig.autosave.fileconfig
+        current = self.autosave.fileconfig
         pending = {}
         for section in set(self.saved_autosave).difference(current.sections()):
             pending[section] = None
@@ -128,20 +124,21 @@ class BackgroundSaveConfig:
             dropped = self.saved_autosave.get(section, set()).difference(values)
             if changed or dropped:
                 pending[section] = values if dropped else changed
-        self.pending_owner.status_save_pending = pending
-        self.pending_owner.save_config_pending = (
+        self.autosave.status_save_pending = pending
+        self.autosave.save_config_pending = (
             bool(pending) or self.persistence_uncertain)
 
     def _next_save(self):
         self.save_serial += 1
         return self.save_serial
 
-    def _read_saved(self, pconfig, cfgname):
-        api = _config_api(pconfig)
-        regular, autosave = api.find_autosave(api.read(cfgname))
-        saved = api.parse(regular, cfgname)
+    def _read_saved(self, cfgname):
+        reader = configfile.ConfigFileReader()
+        regular, autosave = self.autosave._find_autosave_data(
+            reader.read_config_file(cfgname))
+        saved = reader.build_fileconfig_with_includes(regular, cfgname)
         values = {s: dict(saved.items(s)) for s in saved.sections()}
-        autosave = api.parse(autosave, cfgname)
+        autosave = reader.build_fileconfig(autosave, cfgname)
         for section in autosave.sections():
             values.setdefault(section, {}).update(autosave.items(section))
         return values, {s: set(autosave.options(s))
@@ -159,20 +156,13 @@ class BackgroundSaveConfig:
 
     def _stock_save_qd(self, name, handler):
         """Whether handler is Klipper's own SAVE_CONFIG_QD, which reads the
-        config and writes files only, and so can run in a thread. It is the
-        configfile's cmd_SAVE_CONFIG_QD (on PrinterConfig in QIDI's Klipper,
-        on ConfigAutoSave in Valve Oil's), as register_command keeps it.
-        Another module's wrapper stays on the main loop."""
-        if name != "SAVE_CONFIG_QD":
-            return False
-        registered = _registered_handler(handler)
-        for owner in (self.pconfig, getattr(self.pconfig, "autosave", None)):
-            stock = getattr(owner, "cmd_SAVE_CONFIG_QD", None)
-            # A bound method is made anew on each lookup; equal ones share
-            # the function and the object.
-            if stock is not None and registered == stock:
-                return True
-        return False
+        config and writes files only, and so can run in a thread. It is
+        ConfigAutoSave's, as register_command keeps it. Another module's
+        wrapper stays on the main loop."""
+        # A bound method is made anew on each lookup; equal ones share the
+        # function and the object.
+        return (name == "SAVE_CONFIG_QD" and _registered_handler(handler)
+                == self.autosave.cmd_SAVE_CONFIG_QD)
 
     def _off_main_loop(self, call, value):
         """Run call(value) in the save thread and wait for it with reactor
@@ -231,7 +221,7 @@ class BackgroundSaveConfig:
                 # Klipper restarts after this and reads printer.cfg again,
                 # so holding the main loop to read it back costs no print.
                 try:
-                    saved = self._read_saved(self.pconfig, cfgname)
+                    saved = self._read_saved(cfgname)
                 except Exception as e:
                     self._finish_save(serial, None)
                     self._confirm_failed(gcmd.respond_raw, cfgname, e)
@@ -252,10 +242,9 @@ class BackgroundSaveConfig:
         # printer.cfg, so the read-back runs in the save thread, which every
         # later save waits for.
         global _save_thread
-        pconfig = self.pconfig
         def confirm():
             try:
-                saved = self._read_saved(pconfig, cfgname)
+                saved = self._read_saved(cfgname)
             except Exception as e:
                 error = e
                 def failed(eventtime):
@@ -277,23 +266,23 @@ class BackgroundSaveConfig:
     def cmd_VO_SAVE_CONFIG_QD(self, gcmd):
         global _save_thread
         self._wait_for_save()
-        pconfig = self.printer.lookup_object("configfile")
-        if (not pconfig.autosave.fileconfig.sections()
-                and not self.pending_owner.save_config_pending):
+        if (not self.autosave.fileconfig.sections()
+                and not self.autosave.save_config_pending):
             return
-        autosave_text = _config_api(pconfig).to_text(pconfig.autosave)
+        autosave_text = configfile.ConfigFileReader().build_config_string(
+            self.autosave.fileconfig)
         cfgname = self.printer.get_start_args()["config_file"]
         serial = self._next_save()
         _save_thread = threading.Thread(
-            target=self._save, args=(pconfig, autosave_text, cfgname, serial),
+            target=self._save, args=(autosave_text, cfgname, serial),
             name="vo-save-config")
         _save_thread.start()
 
-    def _save(self, pconfig, autosave_text, cfgname, serial):
+    def _save(self, autosave_text, cfgname, serial):
         start = time.monotonic()
         try:
-            self._write(pconfig, autosave_text, cfgname)
-            saved = self._read_saved(pconfig, cfgname)
+            self._write(autosave_text, cfgname)
+            saved = self._read_saved(cfgname)
         except Exception as e:
             logging.exception("VO_SAVE_CONFIG_QD failed")
             msg = "!! VO_SAVE_CONFIG_QD: unable to save config: %s" % (e,)
@@ -307,20 +296,19 @@ class BackgroundSaveConfig:
         logging.info("VO_SAVE_CONFIG_QD: saved '%s' in %.3f s",
                      cfgname, time.monotonic() - start)
 
-    def _write(self, pconfig, autosave_text, cfgname):
+    def _write(self, autosave_text, cfgname):
         # Same file contents and checks as QIDI's SAVE_CONFIG_QD, against a
         # snapshot of the pending values taken when the command ran.
         lines = [("#*# " + l).strip() for l in autosave_text.split("\n")]
         lines.insert(0, "\n" + configfile.AUTOSAVE_HEADER.rstrip())
         lines.append("")
         autosave_data = "\n".join(lines)
-        api = _config_api(pconfig)
-        data = api.read(cfgname)
-        regular_data, _old_autosave = api.find_autosave(data)
-        api.parse(regular_data, cfgname)
-        autosave = api.parse(autosave_text, cfgname)
-        regular_data = api.strip_duplicates(regular_data, autosave)
-        included = api.parse(regular_data, cfgname)
+        reader = configfile.ConfigFileReader()
+        data = reader.read_config_file(cfgname)
+        regular_data, _old_autosave = self.autosave._find_autosave_data(data)
+        autosave = reader.build_fileconfig(autosave_text, cfgname)
+        regular_data = self.autosave._strip_duplicates(regular_data, autosave)
+        included = reader.build_fileconfig_with_includes(regular_data, cfgname)
         for section in autosave.sections():
             for option in autosave.options(section):
                 if included.has_option(section, option):
@@ -347,63 +335,20 @@ class BackgroundSaveConfig:
         _fsync_path(os.path.dirname(os.path.abspath(cfgname)))
 
 
-class _config_api:
-    """PrinterConfig's save helpers, on both Klipper layouts: 0.14 moved them
-    to ConfigFileReader and ConfigAutoSave and works on fileconfigs, older
-    Klipper keeps them on PrinterConfig and works on ConfigWrappers. Parsed
-    configs come back as fileconfigs either way."""
-
-    def __init__(self, pconfig):
-        reader_cls = getattr(configfile, "ConfigFileReader", None)
-        if reader_cls is not None:
-            reader, autosave = reader_cls(), pconfig.autosave
-            self.to_text = lambda wrapper: reader.build_config_string(
-                wrapper.fileconfig)
-            self.read = reader.read_config_file
-            self.find_autosave = autosave._find_autosave_data
-            self.parse = reader.build_fileconfig_with_includes
-            self.strip_duplicates = autosave._strip_duplicates
-        else:
-            self.to_text = pconfig._build_config_string
-            self.read = pconfig._read_config_file
-            self.find_autosave = pconfig._find_autosave_data
-            self.parse = lambda data, filename: pconfig._build_config_wrapper(
-                data, filename).fileconfig
-            self.strip_duplicates = lambda data, fileconfig: \
-                pconfig._strip_duplicates(data, _Wrapped(fileconfig))
-
-
-class _Wrapped:
-    def __init__(self, fileconfig):
-        self.fileconfig = fileconfig
-
-
 def _hold_idle_gc(reactor):
     """Keep Klipper's idle garbage collection from running until the
     returned function is called. Klipper collects when its main loop is idle
     and enough objects were made; while QIDI's save makes them in the save
     thread, the waiting command leaves the loop idle, and a full collection
     then holds it, as on the Plus 5, for 0.3 s. Held, the collection waits
-    for the end of the save, as it did when the save held the main loop.
-    QIDI's Klipper reads reactor._check_gc; Valve Oil's runs it from the
-    reactor's idle notifier."""
-    if hasattr(reactor, "_check_gc"):
-        checking = reactor._check_gc
-        reactor._check_gc = False
-        def resume():
-            reactor._check_gc = checking
-        return resume
-    notifier = getattr(reactor, "_idle_callback", None)
-    if notifier is not None and hasattr(reactor, "set_idle_notifier"):
-        reactor.set_idle_notifier(lambda eventtime, start_busy_time: False)
-        def resume():
-            reactor.set_idle_notifier(notifier)
-        return resume
-    return lambda: None
+    for the end of the save, as it did when the save held the main loop."""
+    notifier = reactor._idle_callback
+    reactor.set_idle_notifier(lambda eventtime, start_busy_time: False)
+    return lambda: reactor.set_idle_notifier(notifier)
 
 
 def _registered_handler(handler):
-    """The handler given to Klipper's register_command. Both Klippers keep a
+    """The handler given to Klipper's register_command, which keeps a
     command such as SAVE_CONFIG_QD, which isn't a letter and a number, in a
     lambda that parses its parameters first:
         origfunc = func

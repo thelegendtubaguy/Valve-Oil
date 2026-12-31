@@ -3,7 +3,6 @@ from __future__ import annotations
 import ast
 import configparser
 import copy
-import io
 import logging
 import os
 import random
@@ -508,8 +507,6 @@ AUTOSAVE_HEADER = (
 )
 OPERATORS_CONFIG = "[printer]\nkinematics = corexy\n\n[probe]\npin = PB1\n"
 PRINTER_CFG = OPERATORS_CONFIG + AUTOSAVE_HEADER + "#*# [probe]\n#*# z_offset = 0.100\n"
-PENDING = "[probe]\nz_offset = 0.250\n"
-
 
 class ConfigError(Exception):
     """Klipper's configfile.error."""
@@ -538,74 +535,30 @@ def split_autosave(data):
     return regular, "\n".join(line[4:] for line in lines)
 
 
-class PrinterConfig:
-    """Klipper's configfile as SAVE_CONFIG uses it. It notes each thread that reads or parses the config, and a
-    held read keeps a background save in progress until the test lets it go."""
+def load_configfile():
+    """Valve Oil's Klipper's configfile, with its errors as ConfigError."""
+    module = load_source("vo_test_save_configfile", KLIPPY / "configfile.py")
+    module.error = ConfigError
+    return module
 
-    def __init__(self, pending, folder):
-        self.autosave = parse_config(pending, folder)
-        regular, saved = split_autosave((folder / "printer.cfg").read_text(encoding="utf-8"))
-        loaded = parse_config(regular + "\n" + saved, folder).fileconfig
-        self.loaded_fileconfig = loaded
-        self.status_raw_config = {s: dict(loaded.items(s)) for s in loaded.sections()}
-        self.status_save_pending = {s: dict(self.autosave.fileconfig.items(s)) for s in self.autosave.fileconfig.sections()}
-        self.save_config_pending = bool(self.status_save_pending)
-        self.klipper_thread = threading.current_thread()
+
+class Reads:
+    """Each thread that reads printer.cfg, and a held read, which keeps a background save in progress until the test
+    lets it go."""
+
+    def __init__(self, configfile, klipper_thread):
         self.threads = set()
-        self.reading = threading.Event()
-        self.release = threading.Event()
+        self.reading, self.release = threading.Event(), threading.Event()
         self.release.set()
+        read_config_file = configfile.ConfigFileReader.read_config_file
 
-    # The pending-state API on pre-split Klipper PrinterConfig (v0.12.0).
-    def get_status(self, eventtime):
-        return {"config": self.status_raw_config,
-                "save_config_pending": self.save_config_pending,
-                "save_config_pending_items": self.status_save_pending}
-
-    def set(self, section, option, value):
-        if not self.autosave.fileconfig.has_section(section):
-            self.autosave.fileconfig.add_section(section)
-        self.autosave.fileconfig.set(section, option, str(value))
-        pending = dict(self.status_save_pending)
-        values = dict(pending.get(section) or {})
-        values[option] = str(value)
-        pending[section] = values
-        self.status_save_pending = pending
-        self.save_config_pending = True
-
-    def remove_section(self, section):
-        if self.autosave.fileconfig.has_section(section):
-            self.autosave.fileconfig.remove_section(section)
-            self.status_save_pending = dict(self.status_save_pending, **{section: None})
-            self.save_config_pending = True
-
-    def _read_config_file(self, filename):
-        self.threads.add(threading.current_thread())
-        self.reading.set()
-        if threading.current_thread() is not self.klipper_thread:
-            self.release.wait(5)
-        return Path(filename).read_text(encoding="utf-8")
-
-    def _find_autosave_data(self, data):
-        return split_autosave(data)
-
-    def _build_config_wrapper(self, data, filename):
-        self.threads.add(threading.current_thread())
-        return parse_config(data, Path(filename).parent)
-
-    def _strip_duplicates(self, data, config):
-        lines, section = data.split("\n"), None
-        for number, line in enumerate(lines):
-            if line.startswith("["):
-                section = line[1:-1].strip()
-            elif config.fileconfig.has_option(section, line.split("=")[0].strip()):
-                lines[number] = "#" + line
-        return "\n".join(lines)
-
-    def _build_config_string(self, config):
-        text = io.StringIO()
-        config.fileconfig.write(text)
-        return text.getvalue().strip()
+        def read(reader, filename):
+            self.threads.add(threading.current_thread())
+            self.reading.set()
+            if threading.current_thread() is not klipper_thread:
+                self.release.wait(5)
+            return read_config_file(reader, filename)
+        configfile.ConfigFileReader.read_config_file = read
 
 
 class SaveCommand:
@@ -635,16 +588,23 @@ class Klipper:
     """Klipper's config, printer, and G-code objects as background_save_config uses them, with QIDI's SAVE_CONFIG
     and SAVE_CONFIG_QD registered and a probe offset waiting to be saved."""
 
+    command_error = ConfigError
+
     def __init__(self, module, cfg):
         self.cfg = cfg
         self.reactor = Reactor()
-        self.configfile = PrinterConfig(PENDING, cfg.parent)
-        self.fileconfig = self.configfile.loaded_fileconfig
+        self.commands = {}
+        configfile = load_configfile()
+        module.configfile = configfile
+        self.configfile = configfile.PrinterConfig(self)
+        self.fileconfig = self.configfile.read_main_config().fileconfig
+        self.reads = Reads(configfile, threading.current_thread())
         self.console = []
         self.saving = lambda: False
         self.qidi_saves_during_a_background_save = []
         self.commands = {"SAVE_CONFIG": self.qidi_save, "SAVE_CONFIG_QD": self.qidi_save}
         module.load_config(self)
+        self.configfile.set("probe", "z_offset", "0.250")
 
     def get_printer(self):
         return self
@@ -656,7 +616,7 @@ class Klipper:
         return {"config_file": str(self.cfg)}
 
     def lookup_object(self, name):
-        return {"gcode": self, "configfile": self.configfile}[name]
+        return self if name == "gcode" else self.configfile
 
     def register_command(self, name, handler, desc=None):
         previous = self.commands.pop(name, None)
@@ -679,8 +639,8 @@ class Klipper:
         self.commands[command](SaveCommand(self, params))
 
     def finish_saves(self):
-        self.configfile.release.set()
-        for thread in self.configfile.threads - {threading.current_thread()}:
+        self.reads.release.set()
+        for thread in self.reads.threads - {threading.current_thread()}:
             thread.join(5)
 
 
@@ -695,9 +655,7 @@ class BackgroundSaveConfigTest(unittest.TestCase):
         self.folder = Path(folder.name)
         self.cfg = self.folder / "printer.cfg"
         self.cfg.write_text(PRINTER_CFG, encoding="utf-8")
-        configfile = types.ModuleType("configfile")
-        configfile.AUTOSAVE_HEADER, configfile.error = AUTOSAVE_HEADER, ConfigError
-        self.module = load_extra("background_save_config", stand_ins={"configfile": configfile})
+        self.module = load_extra("background_save_config")
 
     def klipper(self):
         klipper = Klipper(self.module, self.cfg)
@@ -706,11 +664,11 @@ class BackgroundSaveConfigTest(unittest.TestCase):
 
     def start_held_save(self, klipper):
         """Start a background save and hold it where it first reads printer.cfg."""
-        klipper.configfile.release.clear()
+        klipper.reads.release.clear()
         klipper.run("VO_SAVE_CONFIG_QD")
-        self.assertTrue(klipper.configfile.reading.wait(5))
-        self.assertNotIn(threading.current_thread(), klipper.configfile.threads)
-        (thread,) = klipper.configfile.threads
+        self.assertTrue(klipper.reads.reading.wait(5))
+        self.assertNotIn(threading.current_thread(), klipper.reads.threads)
+        (thread,) = klipper.reads.threads
         return thread
 
     def files(self):
@@ -725,7 +683,7 @@ class BackgroundSaveConfigTest(unittest.TestCase):
 
         klipper.finish_saves()
 
-        self.assertNotIn(threading.current_thread(), klipper.configfile.threads)
+        self.assertNotIn(threading.current_thread(), klipper.reads.threads)
         files = self.files()
         regular, saved = split_autosave(files.pop("printer.cfg"))
         self.assertEqual(regular.rstrip(), OPERATORS_CONFIG.rstrip())

@@ -15,6 +15,7 @@ import threading
 import time
 import types
 import unittest
+import zipfile
 from unittest import mock
 
 from installer.runtime import moonraker_fixes
@@ -407,8 +408,9 @@ class FfmpegPriorityTests(unittest.TestCase):
         lowest = 19 if sys.platform.startswith("linux") else 20
         self.assertEqual(nice, min(os.getpriority(os.PRIO_PROCESS, 0) + fixes.FFMPEG_NICE_STEPS, lowest))
         self.assertEqual(arguments, shlex.split(render)[1:])
-        # Frame captures and the metadata extractor are left as they are.
-        for other in ("wget -q --timeout=2 http://localhost/webcam/?action=snapshot -O /tmp/timelapse/frame000001.jpg",
+        # Another camera's frame captures and the metadata extractor are left as they are.
+        for other in ("wget http://192.168.1.9/webcam/?action=snapshot -O /tmp/timelapse/frame000001.jpg",
+                      "wget http://localhost:8081/?action=snapshot -O /tmp/timelapse/frame000001.jpg",
                       f"{sys.executable} /home/qidi/moonraker/scripts/extract_metadata.py -p /g -f \"cube.gcode\""):
             self.assertEqual(factory.build_shell_command(other), shlex.split(other))
         # Patching twice wraps Moonraker's method once.
@@ -416,6 +418,51 @@ class FfmpegPriorityTests(unittest.TestCase):
         self.assertTrue(fixes.apply_shell_command(types.SimpleNamespace(ShellCommandFactory=ShellCommandFactory)))
         self.assertIs(ShellCommandFactory.build_shell_command, build)
         self.assertFalse(fixes.apply_shell_command(types.SimpleNamespace()))
+
+
+class TimelapseFrameTests(unittest.TestCase):
+    """The camera captures about a frame a second with nobody watching, so the streamer's snapshot can be from before the
+    toolhead was parked."""
+
+    FRESH = "http://127.0.0.1:7141/?action=snapshot&fresh=1"
+
+    def frame(self, url, results):
+        """What a frame of the camera at `url` runs and answers, with what each command that runs does."""
+        ran = []
+
+        class Command:
+            def __init__(self, cmd):
+                self.cmd = shlex.split(cmd)
+
+            async def run(self, timeout=2., verbose=True, log_complete=True):
+                ran.append((self.cmd, timeout, log_complete))
+                result = results.pop(0)
+                if isinstance(result, Exception):
+                    raise result
+                return result
+
+        class ShellCommandFactory:
+            def build_shell_command(self, cmd, callback=None):
+                return Command(cmd)
+        fixes = load_payload()
+        self.assertTrue(fixes.apply_shell_command(types.SimpleNamespace(ShellCommandFactory=ShellCommandFactory)))
+        command = ShellCommandFactory().build_shell_command(
+            f"wget --no-check-certificate {url} -O /tmp/timelapse/printer/frame000007.jpg", None)
+        return asyncio.run(command.run(timeout=2., verbose=False)), ran
+
+    def test_a_frame_of_the_printers_camera_comes_from_the_camera_service(self):
+        def wget(url):
+            return ["wget", "--no-check-certificate", url, "-O", "/tmp/timelapse/printer/frame000007.jpg"]
+        for url in ("http://localhost/webcam/?action=snapshot", "http://localhost:8080/?action=snapshot"):
+            with self.subTest(url=url):
+                self.assertEqual(self.frame(url, [True]), (True, [(wget(self.FRESH), 1.5, False)]))
+                for failed in (False, OSError()):
+                    # The camera service isn't there, or doesn't answer.
+                    self.assertEqual(self.frame(url, [failed, True]), (
+                        True, [(wget(self.FRESH), 1.5, False), (wget(url), 2., True)]))
+                self.assertFalse(self.frame(url, [False, False])[0])
+        other = "http://192.168.1.9/webcam/?action=snapshot"
+        self.assertEqual(self.frame(other, [True]), (True, [(wget(other), 2., True)]))
 
 
 class TimelapseTests(unittest.TestCase):
@@ -529,6 +576,33 @@ class TimelapseTests(unittest.TestCase):
         self.assertEqual(self.percents(), [0, None])
         self.assertEqual(len(list(self.videos.iterdir())), 2)
 
+    def test_moonraker_answers_while_the_frames_zip_is_written(self):
+        component = self.component("")
+        threads = []
+
+        class SlowZip(zipfile.ZipFile):
+            def write(self, *args):
+                threads.append(threading.current_thread())
+                time.sleep(.05)
+                super().write(*args)
+
+        async def saved():
+            ticks = 0
+            zipped = asyncio.ensure_future(component.saveFramesZip())
+            while not zipped.done():
+                ticks += 1
+                await asyncio.sleep(.01)
+            return zipped.result(), ticks
+        with mock.patch.object(self.module, "ZipFile", SlowZip):
+            result, ticks = asyncio.run(saved())
+        self.assertNotIn(threading.main_thread(), threads)
+        self.assertGreater(ticks, 5)
+        self.assertEqual(result["status"], "finished")
+        self.assertFalse(component.saveisrunning)
+        with zipfile.ZipFile(self.videos / result["zipfile"]) as written:
+            self.assertEqual(written.namelist(), ["frame%06d.jpg" % number for number in range(1, 4)])
+            self.assertIsNone(written.testzip())
+
     def test_a_video_given_up_ends_at_once_and_leaves_nothing_behind(self):
         component = self.component("echo part > \"$video\"\nexec sleep 30\n")
 
@@ -548,14 +622,41 @@ class TimelapseTests(unittest.TestCase):
         with mock.patch.object(component.klippy_apis, "_send_klippy_request", side_effect=OSError):
             self.assertEqual(asyncio.run(component.render())["status"], "success")
 
+    def test_the_camera_wakes_only_for_a_frame_of_its_own(self):
+        component = self.component("")
+        asked = []
+
+        async def answer(reader, writer):
+            asked.append(await reader.readline())
+            writer.write(b"HTTP/1.0 204 No Content\r\n\r\n")
+            writer.close()
+
+        async def wake(**config):
+            server = await asyncio.start_server(answer, "127.0.0.1", 0)
+            self.fixes.CAMERA_SERVICE = server.sockets[0].getsockname()
+            component.config.update(config)
+            await self.methods["vo_timelapse_wake"]()
+            server.close()
+            await server.wait_closed()
+        own = "http://localhost/webcam/?action=snapshot"
+        asyncio.run(wake(enabled=True, snapshoturl=own))
+        self.assertEqual(asked, [b"GET /?action=wake HTTP/1.0\r\n"])
+        asyncio.run(wake(enabled=False))
+        asyncio.run(wake(enabled=True, snapshoturl="http://192.168.1.9/?action=snapshot"))
+        self.assertEqual(len(asked), 1)
+        # Without the camera service, nothing is asked and nothing fails.
+        component.config.update(snapshoturl=own)
+        asyncio.run(self.methods["vo_timelapse_wake"]())
+        self.assertEqual(len(asked), 1)
+
     def test_another_timelapse_component_is_left_as_it_is(self):
         self.assertFalse(self.fixes.apply_timelapse(types.SimpleNamespace(Timelapse=type("Timelapse", (), {}))))
         self.assertTrue(self.fixes.apply_timelapse(self.module))
 
 
 class HistoryTimelapseTests(TimelapseTests):
-    """The newer component on the Max 4, Plus 5, and Smart 5, which makes the video itself when Moonraker's history says
-    the print ended, and names it after that print."""
+    """The newer component, on every printer's current firmware, which makes the video itself when Moonraker's history
+    says the print ended, and names it after that print."""
 
     COMPONENT = "moonraker_timelapse_history.py"
 

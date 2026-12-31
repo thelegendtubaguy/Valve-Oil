@@ -47,7 +47,7 @@ QUESTIONS = {
     AUTO_UPDATES: Question(
         AUTO_UPDATES,
         "Keep Valve Oil updated?",
-        "The printer checks for a new release every hour and installs it by itself. It never updates during a "
+        "The printer checks for a new release every 6 hours and installs it by itself. It never updates during a "
         "print, while a print is paused, or while a heater is on. You can turn this off later.",
         "Yes, update automatically",
         "No, I'll update by hand",

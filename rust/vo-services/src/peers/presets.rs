@@ -8,21 +8,21 @@
 //! database, new with each change, tells it from the one this copy goes with.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::os::unix::fs::MetadataExt;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use serde_json::{json, Map, Value};
+use vo_common::lock;
 use vo_common::paths::host;
-use vo_moonraker::http::{Client, Error};
+use vo_common::random::uuid_bytes;
+use vo_moonraker::http::{moonraker, Client, Error};
+use vo_moonraker::klipper_start;
 use vo_screen::data::control::{preset_heater_object, Preset, PresetValue};
 use vo_screen::data::heaters::{advertised_max, target_range};
 
-use super::owner::{Answer, Owner, Refused};
 use crate::share;
 use crate::share::list::{Entry, List, Settled};
 use crate::share::shelf::{Home, Shelf};
-use crate::share::Owner as _;
 
 /// What paired printers share of the presets, those this printer can't use included.
 const SHARED: &str = "/home/qidi/printer_data/valve_oil/presets-shared.json";
@@ -32,50 +32,18 @@ const MARK: [&str; 2] = ["valve_oil_ui", "paired_presets"];
 const DATABASE: &str = "/server/database/item";
 /// What this printer has, for [`Printer`].
 const PRINTER: &str = "/printer/objects/query?webhooks=state&gcode=commands&configfile=settings";
-/// Klipper's API socket, which it makes again at each start, when its commands and settings can change.
-const KLIPPER_SOCKET: &str = "/home/qidi/printer_data/comms/klippy.sock";
 /// How many of the lists that others' changes replaced are kept, for a page that writes one back.
 const EARLIER: usize = 8;
 const WAIT: Duration = Duration::from_secs(5);
 
 /// The presets' owner, as vo-peers asks it.
-pub struct Presets(Shelf<Database>);
-
-impl Presets {
-    pub fn new() -> Presets {
-        let database = Database {
-            moonraker: Client::new(&vo_common::net::local(vo_moonraker::URL)),
-            read: Mutex::default(),
-            printer: Mutex::default(),
-        };
-        Presets(Shelf::new(database, host(SHARED)))
-    }
-}
-
-fn answer(answer: share::Answer) -> Answer {
-    answer.map_err(|share::Refused(status, message)| Refused::new(status, message))
-}
-
-impl Owner for Presets {
-    fn changes(&self, log: Option<&str>, after: u64, limit: usize) -> Answer {
-        answer(self.0.changes(&share::Ask {
-            log: log.unwrap_or("").to_string(),
-            after: i64::try_from(after).unwrap_or(i64::MAX),
-            limit: Some(limit),
-        }))
-    }
-
-    fn take(&self, from: &str, changes: Value) -> Answer {
-        answer(self.0.take_sent(from, &changes))
-    }
-
-    fn questions(&self) -> Answer {
-        answer(self.0.questions())
-    }
-
-    fn answer(&self, body: &Value) -> Answer {
-        answer(self.0.answer_sent(body))
-    }
+pub fn owner() -> Shelf<Database> {
+    let database = Database {
+        moonraker: moonraker(),
+        read: Mutex::default(),
+        printer: Mutex::default(),
+    };
+    Shelf::new(database, host(SHARED))
 }
 
 /// The list as last read from Moonraker.
@@ -88,7 +56,7 @@ struct Read {
     mark: Option<String>,
 }
 
-struct Database {
+pub struct Database {
     moonraker: Client,
     read: Mutex<Read>,
     /// What the printer has, with the start of Klipper's that said it.
@@ -96,15 +64,6 @@ struct Database {
 }
 
 type Start = (u64, i64, i64);
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-fn klipper_start() -> Option<Start> {
-    let socket = std::fs::metadata(host(KLIPPER_SOCKET)).ok()?;
-    Some((socket.ino(), socket.ctime(), socket.ctime_nsec()))
-}
 
 impl Database {
     /// A value of Moonraker's database, null when it has none, or None without an answer.
@@ -139,7 +98,7 @@ impl Database {
 /// `ids` keeps which one each got, as a page that still has the number can write it back. Answers whether any did.
 fn name(presets: &mut [Value], ids: &mut Map<String, Value>) -> bool {
     let own = |preset: &Value| {
-        let id = preset["id"].as_str().filter(|id| share::uuid_bytes(id).is_some());
+        let id = preset["id"].as_str().filter(|id| uuid_bytes(id).is_some());
         id.map(str::to_string)
     };
     let mut taken: BTreeSet<String> = presets.iter().filter_map(own).collect();
@@ -500,7 +459,7 @@ mod tests {
         assert!(name(&mut first, &mut ids));
         let given: BTreeSet<&str> = first.iter().map(|preset| preset["id"].as_str().unwrap()).collect();
         assert_eq!(given.len(), 5);
-        assert!(given.iter().all(|id| share::uuid_bytes(id).is_some()));
+        assert!(given.iter().all(|id| uuid_bytes(id).is_some()));
         assert_eq!(first[1]["id"], json!(own));
         assert!(!name(&mut first.clone(), &mut ids), "nothing is left to name");
         // A page that read the list before writes the numbers back.

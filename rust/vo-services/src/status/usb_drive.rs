@@ -24,6 +24,7 @@ use std::sync::Mutex;
 use std::thread;
 
 use serde_json::{json, Value};
+use vo_common::lock;
 
 use super::body::{blocker, compare_versions, version_key, Holds, INSTALLER_MISSING};
 use super::live;
@@ -194,7 +195,7 @@ static MEMBERS_READ: Mutex<Vec<(PathBuf, ZipKey, Option<Members>)>> = Mutex::new
 /// [`read_members`] of the zip at `path`, read again only when the zip changed.
 fn kept_members(path: &Path, info: &fs::Metadata) -> Option<Members> {
     let key = (info.dev(), info.ino(), info.len(), info.mtime(), info.mtime_nsec());
-    let mut kept = MEMBERS_READ.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut kept = lock(&MEMBERS_READ);
     if let Some((_, _, members)) = kept
         .iter()
         .find(|(kept_path, kept_key, _)| kept_path == path && *kept_key == key)
@@ -293,7 +294,7 @@ fn bundle_key(drive: &Path, device: &str) -> Option<BundleKey> {
 /// The bundle's SHA-256 when it is known for `key`; otherwise starts hashing it, when `may_hash`, and says None.
 /// The second value says whether a hash is under way.
 fn bundle_sha256(drive: &Path, key: &BundleKey, may_hash: bool) -> (Option<String>, bool) {
-    let mut held = HASH.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut held = lock(&HASH);
     match held.as_ref() {
         Some(Hash::Done(done, sha256)) if done == key => return (sha256.clone(), false),
         Some(Hash::Running(running)) if running == key => return (None, true),
@@ -307,7 +308,7 @@ fn bundle_sha256(drive: &Path, key: &BundleKey, may_hash: bool) -> (Option<Strin
     let key = key.clone();
     thread::spawn(move || {
         let sha256 = hash(&path);
-        let mut held = HASH.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut held = lock(&HASH);
         if matches!(held.as_ref(), Some(Hash::Running(running)) if *running == key) {
             *held = Some(Hash::Done(key, sha256));
         }

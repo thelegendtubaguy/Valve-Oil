@@ -25,7 +25,6 @@ NOT_RUN = frozenset((
     "clear_nozzle",
     "max4_fans",
     "phase_correction",
-    "resonance_sweep",
     "shaketune",
     "step_loss_monitor",
     "update_lights",

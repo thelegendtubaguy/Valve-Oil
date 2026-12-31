@@ -8,8 +8,9 @@ auto-update.sh --timezone. Before that, the file kept a zone of its own (`timezo
 that moves it to the printer removes it. The status service (rust/vo-services/src/status/settings.rs) reads and writes
 the same file.
 
-The same file holds how often the update check asks GitHub for a new release (`check_hours`, CHECK_HOURS). The check
-itself still runs hourly; a run before that time reuses what GitHub last answered (auto_update.release_check_due).
+The same file holds how often the update check runs and asks GitHub for a new release (`check_hours`, CHECK_HOURS;
+update_due.py). A run before that time, as for an update that waits, reuses what GitHub last answered
+(auto_update.release_check_due).
 
 The light hold: an automatic run that is about to restart Klipper, install, or start a firmware update while the
 chamber light is off writes LIGHTS_HOLD_FILE, and until it expires vo_update_lights (installer/klipper/extras/
@@ -38,7 +39,7 @@ LIGHTS_HOLD_FILE = ".vo_update_lights_hold.json"
 LIGHTS_HOLD_SECONDS = 3 * 3600
 # The printer's zone and where it came from (printer_time_zone.SOURCES).
 zone = printer_time_zone.zone
-# How often a run may ask GitHub for a new release, in hours: every hour, 6 hours, 12 hours, a day, a week, or 30 days.
+# How often the check runs and asks GitHub for a new release, in hours: every hour, 6 hours, 12 hours, a day, a week, or 30 days.
 CHECK_HOURS = (1, 6, 12, 24, 168, 720)
 DEFAULT_CHECK_HOURS = 6
 _WINDOW_ARGUMENT = re.compile(r"^(\d{1,2})(?::00)?-(\d{1,2})(?::00)?$")

@@ -186,6 +186,50 @@ shaper_xyz_calc_position(struct stepper_kinematics *sk, struct move *m
     return is->orig_sk->calc_position_cb(is->orig_sk, &is->m, DUMMY_T);
 }
 
+// Valve Oil: shaper_xyz_calc_position() for a CoreXY stepper, whose position
+// is the sum or difference of the two axes' positions. The same additions
+// on the same values, so the same steps, without the unshaped position of a
+// shaped axis, the dummy move, and the call through the stepper's own
+// callback, for every guess of every step.
+static inline double
+shaper_corexy_axis(struct input_shaper *is, struct move *m, int axis
+                   , double move_time)
+{
+    struct shaper_pulses *sp = &is->sp[axis - 'x'];
+    if (sp->num_pulses)
+        return calc_position(m, axis, move_time, sp);
+    return get_axis_position(m, axis, move_time);
+}
+
+static double
+shaper_corexy_plus_calc_position(struct stepper_kinematics *sk, struct move *m
+                                 , double move_time)
+{
+    struct input_shaper *is = container_of(sk, struct input_shaper, sk);
+    return (shaper_corexy_axis(is, m, 'x', move_time)
+            + shaper_corexy_axis(is, m, 'y', move_time));
+}
+
+static double
+shaper_corexy_minus_calc_position(struct stepper_kinematics *sk, struct move *m
+                                  , double move_time)
+{
+    struct input_shaper *is = container_of(sk, struct input_shaper, sk);
+    return (shaper_corexy_axis(is, m, 'x', move_time)
+            - shaper_corexy_axis(is, m, 'y', move_time));
+}
+
+// The calc_position of a stepper that more than one axis moves
+static sk_calc_callback
+shaper_multi_axis_calc_position(struct stepper_kinematics *orig_sk)
+{
+    int y_sign = corexy_stepper_y_sign(orig_sk);
+    if (!y_sign)
+        return shaper_xyz_calc_position;
+    return (y_sign > 0 ? shaper_corexy_plus_calc_position
+            : shaper_corexy_minus_calc_position);
+}
+
 // A callback that forwards post_cb call to the original kinematics
 static void
 shaper_commanded_pos_post_fixup(struct stepper_kinematics *sk)
@@ -235,7 +279,7 @@ input_shaper_update_sk(struct stepper_kinematics *sk)
     else if (kin_flags == AF_Z)
         is->sk.calc_position_cb = shaper_z_calc_position;
     else
-        is->sk.calc_position_cb = shaper_xyz_calc_position;
+        is->sk.calc_position_cb = shaper_multi_axis_calc_position(is->orig_sk);
     is->sk.active_flags = is->orig_sk->active_flags;
     shaper_note_generation_time(is);
 }
@@ -252,7 +296,7 @@ input_shaper_set_sk(struct stepper_kinematics *sk
     else if (orig_sk->active_flags == AF_Z)
         is->sk.calc_position_cb = shaper_z_calc_position;
     else if (orig_sk->active_flags & (AF_X | AF_Y | AF_Z))
-        is->sk.calc_position_cb = shaper_xyz_calc_position;
+        is->sk.calc_position_cb = shaper_multi_axis_calc_position(orig_sk);
     else
         return -1;
     is->sk.active_flags = orig_sk->active_flags;

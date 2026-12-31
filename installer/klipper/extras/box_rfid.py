@@ -131,14 +131,11 @@ import math
 import os
 import time
 
-try:
-    from .vo_filament_catalog import CATALOG
-    from .vo_box_spool_roll import box_busy
-    from .vo_save_variables_fast import with_percent, without_percent
-except ImportError:  # imported outside Klipper's extras package
-    from filament_catalog import CATALOG
-    from box_spool_roll import box_busy
-    from save_variables_fast import with_percent, without_percent
+from .vo_box_spool_roll import box_busy
+from .vo_filament_catalog import CATALOG
+from .vo_printer_state import (print_state, printing, saved_variables,
+                               save_variable, slot_label)
+from .vo_save_variables_fast import with_percent, without_percent
 
 DATABASE_DIR = "/home/qidi/QIDI_Client/resource/filament_config"  # QIDI's list, while the library is unreadable
 SKIP_INIT_READ = ".vo_skip_box_rfid_read"  # in printer_data; installer/runtime/startup_rfid_skip.py
@@ -1474,10 +1471,6 @@ def ident_for(uid, sak):
     return atqa + body.ljust(15, b"\0") + saks.ljust(3, b"\0")
 
 
-def slot_label(slot):
-    return "%d%s" % (slot // 4 + 1, "ABCD"[slot % 4])
-
-
 def moved_blank_tag(polls, quiet=BLANK_MOVED_POLLS):
     """The blank tag that came past the reader in a slot read's POLLS, (tag, blank) for each poll: one away from the
     reader for the first or the last QUIET polls, and for at least half the polls. The other slot's spool doesn't
@@ -1600,27 +1593,16 @@ class BoxRfid:
             desc="Test tool: scan a QIDI Box reader's tags, or write a filament to a tag")
 
     # ------------------------------------------------- start-up read of untagged slots
-    def _variables(self):
-        return getattr(self.printer.lookup_object("save_variables", None), "allVariables", None) or {}
-
     def _tagless_reads(self):
-        reads = self._variables().get(TAGLESS_READS)
+        reads = saved_variables(self.printer).get(TAGLESS_READS)
         if not isinstance(reads, dict):
             return {}
         return {slot: count for slot, count in reads.items()
                 if isinstance(slot, int) and 0 <= slot < 16 and isinstance(count, int) and count > 0}
 
-    def _save_variable(self, name, value):
-        save_vars = self.printer.lookup_object("save_variables", None)
-        if save_vars is None or self._variables().get(name) == value:
-            return
-        gcode = self.printer.lookup_object("gcode")
-        save_vars.cmd_SAVE_VARIABLE(gcode.create_gcode_command(
-            "SAVE_VARIABLE", "SAVE_VARIABLE", {"VARIABLE": name, "VALUE": repr(value)}))
-
     def _save_tagless_reads(self, reads):
         if reads != self._tagless_reads():
-            self._save_variable(TAGLESS_READS, dict(sorted(reads.items())))
+            save_variable(self.printer, TAGLESS_READS, dict(sorted(reads.items())))
 
     def _inlet(self, slot):
         """The slot's inlet sensor (QIDI's r_endstop_state: 0 with filament), or None without one."""
@@ -1684,7 +1666,7 @@ class BoxRfid:
     def _load_slot_tags(self):
         """The marks kept from before the restart. Only a followed slot's mark is kept, since no other slot's reads
         are seen to update it."""
-        saved = self._variables().get(TAGGED_SLOTS)
+        saved = saved_variables(self.printer).get(TAGGED_SLOTS)
         marks = {}
         for slot, mark in (saved.items() if isinstance(saved, dict) else ()):
             if isinstance(slot, int) and 0 <= slot < 16 and self._followed(slot) and isinstance(mark, dict) \
@@ -1705,7 +1687,7 @@ class BoxRfid:
         self._save_slot_tags()
 
     def _save_slot_tags(self):
-        self._save_variable(TAGGED_SLOTS, {slot: dict(mark) for slot, mark in sorted(self.slot_tags.items())})
+        save_variable(self.printer, TAGGED_SLOTS, {slot: dict(mark) for slot, mark in sorted(self.slot_tags.items())})
 
     def _watch_slot_tags(self):
         """A marked slot whose filament has been in loses its mark once its inlet clears, as when the filament ran out
@@ -1991,7 +1973,7 @@ class BoxRfid:
         slot = gcmd.get_int("SLOT", minval=0, maxval=15)
         label = slot_label(slot)
         reader = self._slot_reader(gcmd, slot, label)
-        variables = getattr(self.printer.lookup_object("save_variables", None), "allVariables", None) or {}
+        variables = saved_variables(self.printer)
         filament_id = gcmd.get("FILAMENT", "") or variables.get("filament_slot%d" % (slot,), "")
         colors = gcmd.get("COLORS", "")
         colors = colors.split(",") if colors else variables.get("color_slot%d" % (slot,))
@@ -2003,7 +1985,7 @@ class BoxRfid:
                   turn=-WRITE_TURN if jog else 0., jog=jog)
 
     def _load_blank_tags(self):
-        variables = self._variables()
+        variables = saved_variables(self.printer)
         saved = with_percent(variables.get(BLANK_TAGS))
         if isinstance(saved, dict):
             for key, entry in saved.items():
@@ -2017,9 +1999,9 @@ class BoxRfid:
 
     def _save_blank_tags(self):
         # An answered one has its filament's name, which can have a "%".
-        self._save_variable(BLANK_TAGS, without_percent(
+        save_variable(self.printer, BLANK_TAGS, without_percent(
             {str(slot): entry for slot, entry in sorted(self.blank_tags.items())}))
-        self._save_variable(IGNORED_BLANK_TAGS, list(self.ignored_blank_tags))
+        save_variable(self.printer, IGNORED_BLANK_TAGS, list(self.ignored_blank_tags))
         self._watch_blank_tags()
 
     def _drop_blank_tag(self, slot, why):
@@ -2137,15 +2119,11 @@ class BoxRfid:
         """Read SLOT's tag as a read from the slot does."""
         self.printer.lookup_object("vo_box_motion").inserts.read_tag(slot)
 
-    def _print_state(self):
-        stats = self.printer.lookup_object("print_stats", None)
-        return stats.get_status(self.reactor.monotonic()).get("state") if stats is not None else None
-
     def _read_now_blocker(self, slot):
         """Why SLOT's read can't start now, or None."""
-        if self._print_state() in ("printing", "paused"):
+        if printing(self.printer):
             return "a print is running"
-        variables = self._variables()
+        variables = saved_variables(self.printer)
         loaded = [name for name in (variables.get("slot_sync"), variables.get("last_load_slot"))
                   if isinstance(name, str) and name.startswith("slot") and name[4:].isdigit() and int(name[4:]) < 16]
         if "slot%d" % (slot,) in loaded:
@@ -2172,7 +2150,7 @@ class BoxRfid:
             gcmd.respond_info("Slot %s's blank spool tag won't be asked about again. VO_BOX_RFID_WRITE SLOT=%d "
                               "FILAMENT=<ID> writes it." % (label, slot))
             return
-        if self._print_state() == "printing":
+        if print_state(self.printer) == "printing":
             spare = self.printer.lookup_object("vo_box_spare_slots", None)
             used = spare.compute_print_slots(self.reactor.monotonic()) if spare is not None else None
             if used is None or slot in used:
@@ -2181,8 +2159,8 @@ class BoxRfid:
         area = self._tag_area(gcmd, gcmd.get("FILAMENT"), gcmd.get("COLORS").split(","), True)
         block = area.data[:16]
         filament_id, colors = block_id(block), block_colors(block)
-        self._save_variable("filament_slot%d" % (slot,), filament_id)
-        self._save_variable("color_slot%d" % (slot,), colors)
+        save_variable(self.printer, "filament_slot%d" % (slot,), filament_id)
+        save_variable(self.printer, "color_slot%d" % (slot,), colors)
         self.blank_tags[slot] = dict(entry, filament=filament_id, colors=colors, name=area.name)
         self._save_blank_tags()
         self.rereads.pop(slot, None)
@@ -2215,7 +2193,7 @@ class BoxRfid:
             raise gcmd.error("Slot %s's spool tag came past the reader, but the Box can't read a filament from it. "
                              "If it's a blank tag, VO_BOX_RFID_WRITE SLOT=%d FILAMENT=<ID> writes one to it." % (
                                  label, slot))
-        variables = getattr(self.printer.lookup_object("save_variables", None), "allVariables", None) or {}
+        variables = saved_variables(self.printer)
         filament = variables.get("filament_slot%d" % (slot,))
         gcmd.respond_info("Slot %s's spool tag reads as %s." % (
             label, self.database.name_for(filament) or filament if filament else "a filament"))
@@ -2349,7 +2327,7 @@ class BoxRfid:
     def _slot_empty(self, slot):
         """QIDI counts the slot empty and its inlet sensor sees no filament,
         as vo_box_spool_roll requires before turning a spool."""
-        variables = getattr(self.printer.lookup_object("save_variables", None), "allVariables", None) or {}
+        variables = saved_variables(self.printer)
         name = "slot%d" % (slot,)
         if variables.get(name) != 0 or name in (variables.get("slot_sync"), variables.get("last_load_slot")):
             return False

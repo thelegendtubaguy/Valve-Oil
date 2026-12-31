@@ -521,7 +521,7 @@ def step_auto_update(boot: Boot) -> None:
             run=HostCommands(boot.printer.root), enrolled=True, latest=("0" * 64, version), act=False)
         boot.report.log.append(f"auto-update: one check, {result.action}")
     except Exception as exc:  # noqa: BLE001 - the timer's run fails; the next boot runs it again
-        boot.report.problem("S1.5", f"the hourly update check failed: {type(exc).__name__}: {exc}")
+        boot.report.problem("S1.5", f"the update check failed: {type(exc).__name__}: {exc}")
 
 
 STEPS: list[tuple[str, Callable[[Boot], None]]] = [

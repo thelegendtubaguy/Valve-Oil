@@ -13,36 +13,31 @@
 //! the page's `end` or when it exits. With no page connected, no shell, and no sign-in wait, the
 //! service exits after EXIT_AFTER, and systemd starts it again on the next connection.
 
-mod peer;
 mod session;
-mod shell;
+pub mod shell;
 
 use std::fs::File;
-use std::io::Read;
-use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::Child;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
+use vo_common::lock;
+use vo_common::random::{hex, random};
 use vo_common::{clock, listen, notify, signals::Stop};
 
-use peer::Peer;
+use crate::peers::seal::same;
 use session::{Reason, Session};
 use shell::Account;
-use vo_http::websocket::{self, Connection, Ended, OP_BINARY, OP_CLOSE, OP_PING, OP_PONG, OP_TEXT};
+use vo_http::websocket::{self, Connection, Ended, Handshake, Peer, OP_BINARY, OP_CLOSE, OP_PING, OP_PONG, OP_TEXT};
 
 const LISTEN: &str = "127.0.0.1:7134";
 const MAX_SESSIONS: usize = 4;
 /// Pages connected at once: one per shell, and as many again signing in or locked out.
 const MAX_PEERS: usize = 2 * MAX_SESSIONS;
 const MAX_MESSAGE: u64 = 64 * 1024;
-const HEADER_LIMIT: usize = 16384;
-const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
-/// A page that stops reading is dropped rather than holding a shell's output forever.
-const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
 const PASSWORD_MAX: usize = 128;
 /// QIDI's password for `qidi`, which anyone can look up, so a console on a printer that still has it doesn't ask.
 const QIDI_DEFAULT_PASSWORD: &str = "qiditech";
@@ -84,12 +79,7 @@ pub fn main(args: &[String]) -> u8 {
     };
     let server = Arc::new(Server::new());
     let accepting = Arc::clone(&server);
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            let server = Arc::clone(&accepting);
-            std::thread::spawn(move || server.handle(stream));
-        }
-    });
+    websocket::listen(listener, move |handshake| Arc::clone(&accepting).handle(handshake));
     log(&format!("listening on {LISTEN}"));
     notify::ready();
     let mut last_ping = Instant::now();
@@ -160,63 +150,22 @@ impl Server {
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
-    fn handle(self: Arc<Self>, stream: TcpStream) {
-        let _ = stream.set_nodelay(true);
-        let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
-        let mut connection = Connection::new(stream);
-        let Some(head) = connection.read_head(HEADER_LIMIT, HEADER_TIMEOUT) else {
+    fn handle(self: Arc<Self>, handshake: Handshake) {
+        let Ok(peer) = handshake.peer(self.next_id.fetch_add(1, Ordering::Relaxed)) else {
             return;
         };
-        let Some(request) = websocket::parse_head(&head) else {
-            return;
-        };
-        let stream = &mut connection.stream;
-        if request.method != "GET" || websocket::split_url(&request.target).1 != "/ws" {
-            return websocket::reject(stream, 404, "Not Found");
-        }
-        let key = request.header("sec-websocket-key");
-        if request.header("upgrade").to_lowercase() != "websocket"
-            || !request
-                .header("connection")
-                .to_lowercase()
-                .split(',')
-                .any(|item| item.trim() == "upgrade")
-            || request.header("sec-websocket-version") != "13"
-            || key.is_empty()
-            || !key.is_ascii()
+        let peer = Arc::new(peer);
         {
-            return websocket::reject(stream, 400, "Bad Request");
-        }
-        // Browsers always send Origin; refusing other origins keeps other sites' pages from reaching a shell.
-        let origin = request.header("origin");
-        if !origin.is_empty() && websocket::split_url(origin).0.to_lowercase() != request.header("host").to_lowercase()
-        {
-            return websocket::reject(stream, 403, "Forbidden");
-        }
-        let (Ok(socket), Ok(writer)) = (connection.stream.try_clone(), connection.stream.try_clone()) else {
-            return;
-        };
-        let peer = Arc::new(Peer::new(self.next_id.fetch_add(1, Ordering::Relaxed), socket, writer));
-        {
-            let mut state = self.lock();
+            let mut state = lock(&self.state);
             if state.peers.len() >= MAX_PEERS {
                 drop(state);
-                return websocket::reject(&mut connection.stream, 503, "Service Unavailable");
+                return handshake.refuse();
             }
             state.peers.push(Arc::clone(&peer));
             state.idle_since = None;
         }
-        let accepted = format!(
-            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
-             Sec-WebSocket-Accept: {}\r\n\r\n",
-            websocket::accept_key(key)
-        );
         let mut page = Page { peer, session: None };
-        if page.peer.write(accepted.as_bytes()).is_ok() {
+        if let Ok(mut connection) = handshake.accept() {
             let wait = self.wait_left();
             let ready = json!({"type": "ready", "wait": wait, "default_password": self.default_password(false)});
             if page.peer.send_json(&ready).is_ok() {
@@ -228,7 +177,6 @@ impl Server {
     }
 
     fn receive_loop(self: &Arc<Self>, page: &mut Page, connection: &mut Connection) -> Result<(), Ended> {
-        connection.stream.set_read_timeout(None)?;
         loop {
             let (opcode, payload) = connection.read_message(MAX_MESSAGE)?;
             match opcode {
@@ -283,7 +231,7 @@ impl Server {
             return;
         };
         {
-            let mut inner = session.lock();
+            let mut inner = lock(&session.inner);
             let shown_here = inner.peer.as_ref().is_some_and(|peer| peer.id == page.peer.id);
             if inner.locked || !shown_here {
                 return;
@@ -295,10 +243,7 @@ impl Server {
 
     /// Whether the password is QIDI's default: as last checked, or checked again with `again`.
     fn default_password(&self, again: bool) -> bool {
-        let mut known = self
-            .default_password
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut known = lock(&self.default_password);
         if again || known.is_none() {
             *known = Some(password_accepted(QIDI_DEFAULT_PASSWORD));
         }
@@ -315,7 +260,7 @@ impl Server {
         key: Option<&str>,
         size: (Option<u16>, Option<u16>),
     ) -> Result<(), Ended> {
-        let _held = self.signing_in.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _held = lock(&self.signing_in);
         let Some(password) = password else {
             if self.default_password(true) {
                 log("signed in with QIDI's default password");
@@ -332,7 +277,7 @@ impl Server {
         }
         if !password_accepted(password) {
             let wait = {
-                let mut state = self.lock();
+                let mut state = lock(&self.state);
                 state.wrong += 1;
                 if state.wrong >= WRONG_LIMIT {
                     state.wrong = 0;
@@ -355,10 +300,10 @@ impl Server {
         key: Option<&str>,
         size: (Option<u16>, Option<u16>),
     ) -> Result<(), Ended> {
-        self.lock().wrong = 0;
+        lock(&self.state).wrong = 0;
         if let Some(session) = key.and_then(|key| self.find(key)) {
             {
-                let mut inner = session.lock();
+                let mut inner = lock(&session.inner);
                 inner.locked = false;
                 inner.last_input = Instant::now();
             }
@@ -367,7 +312,7 @@ impl Server {
             return Ok(());
         }
         let started = {
-            let mut state = self.lock();
+            let mut state = lock(&self.state);
             if state.sessions.len() >= MAX_SESSIONS {
                 None
             } else {
@@ -435,7 +380,7 @@ impl Server {
             // No output comes between what is replayed and what follows it.
             let _sending = session.sending();
             let (other, told) = {
-                let mut inner = session.lock();
+                let mut inner = lock(&session.inner);
                 // A shell that exited between `find` and here: the page is told it ended, as its own page was.
                 if let Some(reason) = inner.ended {
                     (None, Told::Ended(reason))
@@ -466,7 +411,7 @@ impl Server {
                 Told::Attached(replay) => {
                     let attached = json!({"type": "attached", "session": session.key, "history": history});
                     if page.peer.send_json(&attached).is_ok() && !replay.is_empty() {
-                        let _ = page.peer.send_binary(&replay);
+                        let _ = page.peer.send(OP_BINARY, &replay);
                     }
                 }
             }
@@ -478,7 +423,7 @@ impl Server {
     }
 
     fn detach(&self, session: &Session, peer_id: u64) {
-        let mut inner = session.lock();
+        let mut inner = lock(&session.inner);
         if inner.peer.as_ref().is_some_and(|peer| peer.id == peer_id) {
             inner.peer = None;
             inner.detached_since = Some(Instant::now());
@@ -489,24 +434,24 @@ impl Server {
         if let Some(session) = &page.session {
             self.detach(session, page.peer.id);
         }
-        let mut state = self.lock();
+        let mut state = lock(&self.state);
         state.peers.retain(|peer| peer.id != page.peer.id);
         self.note_idle(&mut state);
     }
 
     fn find(&self, key: &str) -> Option<Arc<Session>> {
         // Keys are compared in full whatever they hold, so timing says nothing about a key.
-        self.lock()
+        lock(&self.state)
             .sessions
             .iter()
-            .find(|session| constant_time_eq(session.key.as_bytes(), key.as_bytes()))
+            .find(|session| same(session.key.as_bytes(), key.as_bytes()))
             .cloned()
     }
 
     /// Hang up a shell, and kill what is left of it after HANG_UP_GRACE.
     fn end(self: &Arc<Self>, session: &Arc<Session>, reason: Reason) {
         {
-            let mut inner = session.lock();
+            let mut inner = lock(&session.inner);
             if inner.ending.is_some() {
                 return;
             }
@@ -529,13 +474,13 @@ impl Server {
         session.hang_up(libc::SIGHUP);
         // Forgotten before the page hears, so a page told its shell ended can't attach to it again.
         {
-            let mut state = self.lock();
+            let mut state = lock(&self.state);
             state.sessions.retain(|other| !Arc::ptr_eq(other, session));
             log(&format!("a shell ended ({} running)", state.sessions.len()));
             self.note_idle(&mut state);
         }
         let (peer, reason) = {
-            let mut inner = session.lock();
+            let mut inner = lock(&session.inner);
             let reason = inner.ending.unwrap_or(Reason::Exit(code));
             inner.ended = Some(reason);
             (inner.peer.take(), reason)
@@ -546,7 +491,10 @@ impl Server {
     }
 
     fn running(&self, session: &Arc<Session>) -> bool {
-        self.lock().sessions.iter().any(|other| Arc::ptr_eq(other, session))
+        lock(&self.state)
+            .sessions
+            .iter()
+            .any(|other| Arc::ptr_eq(other, session))
     }
 
     fn note_idle(&self, state: &mut State) {
@@ -560,7 +508,7 @@ impl Server {
 
     /// Whole seconds left of the sign-in wait, 0 when there is none.
     fn wait_left(&self) -> u64 {
-        let mut state = self.lock();
+        let mut state = lock(&self.state);
         match state.wait_until {
             Some(until) if until > Instant::now() => {
                 let left = until.saturating_duration_since(Instant::now()).as_secs_f64();
@@ -578,7 +526,7 @@ impl Server {
     }
 
     fn ping(&self) {
-        let peers = self.lock().peers.clone();
+        let peers = lock(&self.state).peers.clone();
         for peer in peers {
             peer.ping();
         }
@@ -587,10 +535,10 @@ impl Server {
     /// The timers. Returns whether the service has had nothing to do for EXIT_AFTER and should exit.
     fn tick(self: &Arc<Self>) -> bool {
         self.wait_left();
-        let sessions = self.lock().sessions.clone();
+        let sessions = lock(&self.state).sessions.clone();
         for session in &sessions {
             let (detached_too_long, lock_now) = {
-                let inner = session.lock();
+                let inner = lock(&session.inner);
                 let detached = inner
                     .detached_since
                     .is_some_and(|since| since.elapsed() >= clock::seconds(DETACHED_LIMIT));
@@ -602,7 +550,7 @@ impl Server {
                 self.end(session, Reason::Detached);
             } else if lock_now {
                 let peer = {
-                    let mut inner = session.lock();
+                    let mut inner = lock(&session.inner);
                     inner.locked = true;
                     inner.peer.clone()
                 };
@@ -615,7 +563,7 @@ impl Server {
                 log("a shell locked after 30 minutes without typing");
             }
         }
-        let mut state = self.lock();
+        let mut state = lock(&self.state);
         self.note_idle(&mut state);
         state
             .idle_since
@@ -624,15 +572,15 @@ impl Server {
 
     /// The service is stopping: hang up every shell and give them a moment to go.
     fn stop(self: &Arc<Self>) {
-        let sessions = self.lock().sessions.clone();
+        let sessions = lock(&self.state).sessions.clone();
         for session in &sessions {
             self.end(session, Reason::Stopping);
         }
         let deadline = Instant::now() + clock::seconds(HANG_UP_GRACE);
-        while !self.lock().sessions.is_empty() && Instant::now() < deadline {
+        while !lock(&self.state).sessions.is_empty() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(20));
         }
-        for session in &self.lock().sessions {
+        for session in &lock(&self.state).sessions {
             session.hang_up(libc::SIGKILL);
         }
     }
@@ -665,18 +613,7 @@ fn password_accepted(password: &str) -> bool {
 
 /// 32 random bytes as hex.
 fn new_key() -> String {
-    let mut bytes = [0u8; 32];
-    File::open("/dev/urandom")
-        .and_then(|mut random| random.read_exact(&mut bytes))
-        .expect("the kernel's random source is readable");
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    a.iter().zip(b).fold(0u8, |diff, (x, y)| diff | (x ^ y)) == 0
+    hex(&random::<32>())
 }
 
 #[cfg(test)]
@@ -706,8 +643,8 @@ mod tests {
         assert_eq!(a.len(), 64);
         assert!(a.bytes().all(|byte| byte.is_ascii_hexdigit()));
         assert_ne!(a, b);
-        assert!(constant_time_eq(a.as_bytes(), a.as_bytes()));
-        assert!(!constant_time_eq(a.as_bytes(), b.as_bytes()));
-        assert!(!constant_time_eq(b"ab", b"abc"));
+        assert!(same(a.as_bytes(), a.as_bytes()));
+        assert!(!same(a.as_bytes(), b.as_bytes()));
+        assert!(!same(b"ab", b"abc"));
     }
 }

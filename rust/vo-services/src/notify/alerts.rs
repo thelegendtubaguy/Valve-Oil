@@ -5,11 +5,12 @@
 //! follow a printer without a destination. An alert keeps its ID through a restart, in the same file as what was told,
 //! so a page shows it once.
 
-use std::sync::{Condvar, Mutex, MutexGuard};
+use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use vo_common::clock;
+use vo_common::lock;
 
 use super::watch::{Seen, What};
 
@@ -130,13 +131,9 @@ impl Alerts {
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
     /// How long the printer is still followed for alerts; None when no paired printer shares them.
     pub fn asked(&self) -> Option<Duration> {
-        self.lock()
+        lock(&self.state)
             .until?
             .checked_duration_since(Instant::now())
             .filter(|left| !left.is_zero())
@@ -144,14 +141,14 @@ impl Alerts {
 
     /// vo-peers asks, which keeps the printer followed.
     pub fn ask(&self) {
-        self.lock().until = Some(Instant::now() + clock::seconds(ASKED));
+        lock(&self.state).until = Some(Instant::now() + clock::seconds(ASKED));
     }
 
     /// The alerts that hold. With the token of the last answer it waits until they change.
     pub fn answer(&self, since: Option<&str>) -> Value {
         let state = self
             .changed
-            .wait_timeout_while(self.lock(), clock::seconds(WAIT), |state| {
+            .wait_timeout_while(lock(&self.state), clock::seconds(WAIT), |state| {
                 since == Some(state.token.as_str())
             })
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -161,14 +158,14 @@ impl Alerts {
 
     /// The alerts with `new` ones, without those that are over.
     pub fn with(&self, new: Vec<Alert>, seen: &Seen, file: Option<&str>) -> Vec<Alert> {
-        let mut alerts = self.lock().alerts.clone();
+        let mut alerts = lock(&self.state).alerts.clone();
         alerts.extend(new);
         alerts.retain(|alert| alert.still(seen, file));
         alerts
     }
 
     pub fn set(&self, alerts: Vec<Alert>) {
-        let mut state = self.lock();
+        let mut state = lock(&self.state);
         if state.alerts != alerts {
             state.alerts = alerts;
             state.token = crate::share::uuid();
@@ -244,7 +241,7 @@ mod tests {
         alerts.set(held.clone());
         let kept: Value = serde_json::from_str(&saved(&held).to_string()).unwrap();
         let again = Alerts::new(Some(&kept));
-        assert_eq!(again.lock().alerts, held);
+        assert_eq!(lock(&again.state).alerts, held);
         assert!(again.asked().is_some(), "followed until vo-peers asks again");
         assert_eq!(again.answer(None)["alerts"], alerts.answer(None)["alerts"]);
         assert_eq!(

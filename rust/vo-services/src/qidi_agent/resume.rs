@@ -7,8 +7,8 @@
 //! chooses it. The app resumes the print by itself, which starts the printer moving and heating while an operator may be
 //! at it, as when a Box drops off USB as filament goes into it during a runout pause. Nothing here ever does.
 //! Klipper gives no layer in a print resumed after a power cut, as the resume skips the start G-code that sets the
-//! total. Then the recorded layer of the print it goes on with decides. For any other print without a layer the record can
-//! be an earlier print's, since QIDI's Moonraker keeps one that ended with an error, so it doesn't count.
+//! total. Then the recorded layer of the print it goes on with decides. Any other print without a
+//! layer hasn't recorded one, and a record that couldn't be deleted as it started is an earlier print's, so none counts.
 //! Unlike the app, when Klipper comes back stopped with "Failed automated reset of MCU", as it does when a board whose
 //! USB link dropped without losing power still holds Klipper's configuration, it sends FIRMWARE_RESTART once more, as
 //! that error asks. A wait that runs past its limit gives up, so Klipper left stopped or never ready again is left as it

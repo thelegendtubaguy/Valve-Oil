@@ -300,7 +300,7 @@ QIDI's `Can not find 485 device` SHALL reach `klippy.log` at most once an hour, 
 - **THEN** `klippy.log` gains one `Can not find 485 device` line an hour, the later ones with a repeat count
 
 ### Requirement: QIDI Box heater refresh
-Valve Oil's configuration SHALL give each USB QIDI Box heater QIDI's 5 s heater limit on the Box MCU, with QIDI's Klipper or Valve Oil's, and SHALL make it resend an unchanged output at most about one second after the last one it sent, so that a Klipper main-loop stall of up to about three seconds does not let that limit expire. Other heaters, their limits, and heater verification SHALL be unchanged.
+Valve Oil's configuration SHALL give each USB QIDI Box heater QIDI's 5 s heater limit on the Box MCU, and SHALL make it resend an unchanged output at most about one second after the last one it sent, so that a Klipper main-loop stall of up to about three seconds does not let that limit expire. Other heaters, their limits, and heater verification SHALL be unchanged.
 
 #### Scenario: Steady Box heater through a host stall
 - **WHEN** a Box heater holds a steady output, including full power, and Klipper's main loop stalls for up to about three seconds
@@ -315,7 +315,7 @@ Valve Oil's configuration SHALL give each USB QIDI Box heater QIDI's 5 s heater 
 - **THEN** it is resent on Klipper's normal schedule
 
 ### Requirement: QIDI Box heating plate limit
-While either NTC sensor on a USB QIDI Box's heating plate reads above 110 °C, Valve Oil's configuration SHALL hold that Box heater's output to at most the share left between the hotter reading and 120 °C, out of the 10 °C from 110 °C, with QIDI's Klipper or Valve Oil's, and SHALL publish a printer warning naming the Box until 60 s after the last output it held back. Up to 110 °C the output SHALL be unchanged, and the heater's target and checks SHALL be unchanged.
+While either NTC sensor on a USB QIDI Box's heating plate reads above 110 °C, Valve Oil's configuration SHALL hold that Box heater's output to at most the share left between the hotter reading and 120 °C, out of the 10 °C from 110 °C, and SHALL publish a printer warning naming the Box until 60 s after the last output it held back. Up to 110 °C the output SHALL be unchanged, and the heater's target and checks SHALL be unchanged.
 
 #### Scenario: Normal heat
 - **WHEN** a Box heats to 45 °C and its plate stays below 110 °C
@@ -334,7 +334,7 @@ While either NTC sensor on a USB QIDI Box's heating plate reads above 110 °C, V
 - **THEN** the Box heat ends with `QDE_005_001` and the printer and any print carry on
 
 ### Requirement: Off QIDI Box heaters read their sensor every 10 s
-While a USB QIDI Box heater's target is 0 and its output is 0, Valve Oil's configuration SHALL read that Box's AHT20 every 10 s instead of at QIDI's rate, with QIDI's Klipper or Valve Oil's. A heater whose target drops to 0 SHALL keep QIDI's rate until its output is 0. A target above 0, from any command, SHALL read the sensor at once and return to QIDI's rate. Between the slower reads the Box heater's temperature SHALL be its last reading, not 0.
+While a USB QIDI Box heater's target is 0 and its output is 0, Valve Oil's configuration SHALL read that Box's AHT20 every 10 s instead of at QIDI's rate. A heater whose target drops to 0 SHALL keep QIDI's rate until its output is 0. A target above 0, from any command, SHALL read the sensor at once and return to QIDI's rate. Between the slower reads the Box heater's temperature SHALL be its last reading, not 0.
 
 #### Scenario: Box heater off
 - **WHEN** a Box heater has no target and no output, between prints or during one

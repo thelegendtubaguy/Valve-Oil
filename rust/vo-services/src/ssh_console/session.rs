@@ -12,8 +12,9 @@ use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::Instant;
 
-use super::peer::Peer;
 use super::shell::Account;
+use vo_common::lock;
+use vo_http::websocket::{Peer, OP_BINARY};
 
 /// How much of a shell's output is kept for a page that attaches.
 pub const KEPT_OUTPUT: usize = 256 * 1024;
@@ -43,7 +44,7 @@ pub struct Session {
     typed: mpsc::Sender<Vec<u8>>,
     /// The bytes `typed` holds.
     waiting: Arc<AtomicUsize>,
-    inner: Mutex<Inner>,
+    pub inner: Mutex<Inner>,
     /// Held while output is kept and passed to the page, and while a page attaches and is sent what was kept, so each
     /// piece of output reaches a page once and in order. The page is written outside `inner`, so a page that stops
     /// reading holds up only this shell's output, not the service's timers or other pages.
@@ -136,20 +137,16 @@ impl Session {
         Ok((session, child, reader))
     }
 
-    pub fn lock(&self) -> MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
     /// Hold the order of output and attaching ([`Session::sending`]).
     pub fn sending(&self) -> MutexGuard<'_, ()> {
-        self.sending.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.sending)
     }
 
     /// Keep output and pass it to the page, unless the session is locked.
     pub fn output(&self, data: &[u8]) {
         let _sending = self.sending();
         let peer = {
-            let mut inner = self.lock();
+            let mut inner = lock(&self.inner);
             inner.keep(data);
             if inner.locked {
                 return;
@@ -157,7 +154,7 @@ impl Session {
             inner.peer.clone()
         };
         if let Some(peer) = peer {
-            if peer.send_binary(data).is_err() {
+            if peer.send(OP_BINARY, data).is_err() {
                 peer.close();
             }
         }

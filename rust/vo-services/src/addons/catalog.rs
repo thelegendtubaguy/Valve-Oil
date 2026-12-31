@@ -14,7 +14,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
-use vo_common::{command, paths, pytext};
+use vo_common::{command, lock, paths, pytext};
 
 use super::{log, ADDONS_ROOT, ADDONS_SH};
 
@@ -82,7 +82,7 @@ impl Catalog {
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.state)
     }
 
     /// The add-ons, and the error to show when the list couldn't be read. Waits for the first load; afterwards a
@@ -106,7 +106,7 @@ impl Catalog {
     /// Load the list if what it reads changed, or always with `force`. A list that can't be read leaves the one before
     /// it in place, with the error.
     pub fn reload(&self, force: bool) {
-        let _loading = self.loading.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _loading = lock(&self.loading);
         let signature = signature();
         {
             let mut state = self.state();
@@ -243,13 +243,13 @@ static SERVICE_STATES: Mutex<KeptStates> = Mutex::new(None);
 
 /// Forget the kept service states, after something may have started or stopped a service.
 pub fn forget_service_states() {
-    *SERVICE_STATES.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    *lock(&SERVICE_STATES) = None;
 }
 
 /// `systemctl is-active` for `units`, one line each, or as kept from a read of the same units within
 /// [`SERVICE_STATES_SECONDS`].
 fn unit_states(units: Vec<String>) -> Vec<String> {
-    let mut kept = SERVICE_STATES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut kept = lock(&SERVICE_STATES);
     if let Some((asked, at, states)) = kept.as_ref() {
         if *asked == units && at.elapsed() < vo_common::clock::seconds(SERVICE_STATES_SECONDS) {
             return states.clone();

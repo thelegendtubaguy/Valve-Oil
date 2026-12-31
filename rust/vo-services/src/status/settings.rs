@@ -7,10 +7,10 @@ use std::io;
 use std::os::unix::fs::OpenOptionsExt;
 
 use serde_json::{json, Map, Value};
-use vo_common::{files, pyjson};
+use vo_common::{clock, files, pyjson};
 
 use super::time_zone;
-use super::util::{host, plain_file, read_json, replace_file, text, unix_time, Object, MAX_BODY, MAX_STATUS_BYTES};
+use super::util::{host, plain_file, read_json, replace_file, text, Object, MAX_BODY, MAX_STATUS_BYTES};
 use vo_common::tz;
 
 pub const ENROLLMENT_FILE: &str = "/home/qidi/printer_data/.vo_auto_update_enrolled";
@@ -194,7 +194,7 @@ impl UpdateSettings {
         let Some((start, end)) = self.window else {
             return true;
         };
-        let now = unix_time().floor() as i64;
+        let now = clock::unix().floor() as i64;
         let hour = match self.timezone.as_deref().and_then(tz::zone) {
             Some(zone) => i64::from(zone.hour(now)),
             None => now.rem_euclid(86_400) / 3600,

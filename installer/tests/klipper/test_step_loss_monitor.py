@@ -235,7 +235,7 @@ class Printer:
         self.objects = {
             "gcode": self.gcode,
             "toolhead": self.toolhead,
-            "motion_report": Status(trapqs={"toolhead": self.trapq}),
+            "motion_report": Status(dtrapqs={"toolhead": self.trapq}),
             "mcu": Status(estimated_print_time=lambda t: t),
             "print_stats": self.print_stats,
             "print_stats_manager": self.status_manager,
@@ -652,6 +652,15 @@ class MainboardDetectorTest(unittest.TestCase):
         printer.mainboard.count("x", -6, 2)
         printer.mainboard.count("y", 1)
         return printer
+
+    def test_every_build_of_the_mainboards_firmware_is_read(self) -> None:
+        for build in (1, 2):
+            with self.subTest(build=build):
+                printer = self.printer(version="02.01.01.110-valve-oil.%d" % build, enabled=True)
+                printer.reads(None, 2)
+                printer.mainboard.count("x", -9, 2)
+                printer.read(None)
+                self.assertEqual(printer.gcode.scripts, ["PAUSE"])
 
     def test_a_slip_is_only_logged_until_the_monitor_is_turned_on(self) -> None:
         printer = self.printer()

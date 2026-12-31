@@ -2,40 +2,27 @@ from __future__ import annotations
 
 import hashlib
 import stat
-from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
 
 from .fs_atomic import atomic_write_bytes
-from .manifest import source_patch_variants_for_firmware
 from .models import (
     ExtraModuleSpec,
     InstalledState,
     RuntimePaths,
-    SourcePatchSpec,
     SourcePatchState,
-    SourcePatchVariantSpec,
     UpgradeSources,
 )
 from .path_safety import ensure_external_path_has_no_symlink_components
 
 
 EXTRA_MODULE_MODE = 0o644
-# QIDI's own copies of patched sources, named <stem>-<sha256><suffix>, under the installer root.
+# QIDI's own copies of the sources earlier releases patched, named <stem>-<sha256><suffix>, under the installer root.
 STOCK_SOURCE_DIR = "klipper/qidi/stock"
 
 
 class SourcePatchError(ValueError):
     pass
-
-
-@dataclass(frozen=True)
-class SourcePatchResult:
-    id: str
-    destination: str
-    classification: str
-    variant: SourcePatchVariantSpec
-    original: SourcePatchState | None
 
 
 def sha256_bytes(value: bytes) -> str:
@@ -52,26 +39,8 @@ def destination_path(paths: RuntimePaths, destination: str) -> Path:
     return paths.managed_klipper_root / PurePosixPath(destination)
 
 
-def validate_payload(
-    paths: RuntimePaths,
-    patch: SourcePatchSpec,
-    variant: SourcePatchVariantSpec,
-) -> bytes:
-    source = paths.installer_root / variant.source
-    if source.is_symlink() or not source.is_file():
-        raise SourcePatchError(f"Source patch payload is not a regular file: {source}")
-    value = source.read_bytes()
-    if sha256_bytes(value) != variant.desired_sha256:
-        raise SourcePatchError(
-            f"Source patch payload hash does not match manifest: {patch.id}"
-        )
-    _check_python_syntax(value, str(source))
-    return value
-
-
 def validate_source_state(
     state: InstalledState,
-    patches: tuple[SourcePatchSpec, ...],
     *,
     upgrade_sources: UpgradeSources,
     expected_firmware: str | None,
@@ -90,10 +59,8 @@ def validate_source_state(
         )
         for entry in upgrade_sources.source_patches
     }
-    specs = {patch.id: patch for patch in patches}
     seen_destinations: set[str] = set()
     for entry in state.source_patches:
-        spec = specs.get(entry.id)
         key = (
             entry.id,
             entry.destination,
@@ -102,9 +69,7 @@ def validate_source_state(
             entry.desired_sha256,
         )
         if (
-            spec is None
-            or entry.firmware != state.runtime_firmware
-            or entry.destination != spec.destination
+            entry.firmware != state.runtime_firmware
             or entry.destination in seen_destinations
             or key not in stored_entries
         ):
@@ -114,168 +79,62 @@ def validate_source_state(
         seen_destinations.add(entry.destination)
 
 
-def classify_install_source_patch(
+def known_destinations(upgrade_sources: UpgradeSources) -> dict[str, str]:
+    """The files in QIDI's Klipper earlier releases patched, by the id their states and backups name them with."""
+    return {known.id: known.destination for known in upgrade_sources.source_patches}
+
+
+def backup_files(paths: RuntimePaths, upgrade_sources: UpgradeSources) -> tuple[tuple[str, str, Path], ...]:
+    """The files in QIDI's Klipper a config backup holds, patched or not. An earlier release's restore.sh, which a
+    printer still has after an update that failed, takes no backup without them."""
+    return tuple(
+        (patch_id, destination, target)
+        for patch_id, destination in known_destinations(upgrade_sources).items()
+        if (target := destination_path(paths, destination)).is_file() and not target.is_symlink()
+    )
+
+
+def patched_sources(
     *,
     paths: RuntimePaths,
-    patch: SourcePatchSpec,
+    state: InstalledState | None,
     firmware: str,
-    prior_state: InstalledState | None,
     upgrade_sources: UpgradeSources,
-) -> SourcePatchResult:
-    variants = source_patch_variants_for_firmware(patch, firmware)
-    for variant in variants:
-        validate_payload(paths, patch, variant)
+) -> tuple[SourcePatchState, ...]:
+    """The files in QIDI's Klipper that an earlier release's version still replaces, each with QIDI's own to put back.
 
-    target = destination_path(paths, patch.destination)
-    ensure_external_path_has_no_symlink_components(
-        root=paths.managed_klipper_root, target=target
-    )
-    if target.is_symlink() or not target.is_file():
-        raise SourcePatchError(
-            f"Source patch destination is not a regular file: {target}"
-        )
-
-    live = target.read_bytes()
-    live_hash = sha256_bytes(live)
-    prior = _prior_entry(prior_state, patch.id)
-    prior_variant = _variant_for_original(variants, prior)
-
-    desired_matches = tuple(
-        variant for variant in variants if live_hash == variant.desired_sha256
-    )
-    if desired_matches:
-        variant = (
-            prior_variant
-            if prior_variant is not None
-            and prior_variant.desired_sha256 == live_hash
-            else desired_matches[0]
-        )
-        retained = None
-        if prior is not None and prior_variant == variant:
-            retained = replace(
-                prior,
-                firmware=firmware,
-                destination=patch.destination,
-                desired_sha256=variant.desired_sha256,
-                install_result="noop_desired",
-            )
-        elif prior is None and len(desired_matches) == 1:
-            # Patched by an install that never recorded it, such as one a power cut stopped; record QIDI's file
-            # so uninstall and later versions can still restore it.
-            retained = _bundled_original(
-                paths, patch, variant, firmware=firmware, mode=stat.S_IMODE(target.stat().st_mode),
-                install_result="noop_desired",
-            )
-        return SourcePatchResult(
-            patch.id, patch.destination, "noop_desired", variant, retained
-        )
-
-    expected_matches = tuple(
-        variant for variant in variants if live_hash == variant.expected_sha256
-    )
-    if expected_matches:
-        variant = expected_matches[0]
-        original = SourcePatchState(
-            patch.id,
-            patch.destination,
-            firmware,
-            live_hash,
-            variant.desired_sha256,
-            stat.S_IMODE(target.stat().st_mode),
-            live,
-            "applied",
-        )
-        return SourcePatchResult(
-            patch.id, patch.destination, "applied", variant, original
-        )
-
-    if (
-        prior is not None
-        and prior_variant is not None
-        and prior.firmware == firmware
-        and prior.destination == patch.destination
-        and prior.desired_sha256 == live_hash
-    ):
-        original = SourcePatchState(
-            patch.id,
-            patch.destination,
-            firmware,
-            prior.original_sha256,
-            prior_variant.desired_sha256,
-            prior.original_mode,
-            prior.original_bytes,
-            "prior_managed",
-        )
-        return SourcePatchResult(
-            patch.id,
-            patch.destination,
-            "prior_managed",
-            prior_variant,
-            original,
-        )
-
-    if prior is None:
-        adopted = _adopt_unrecorded_earlier_output(
-            paths, patch, variants, firmware=firmware, live_hash=live_hash,
-            mode=stat.S_IMODE(target.stat().st_mode), upgrade_sources=upgrade_sources,
-        )
-        if adopted is not None:
-            return adopted
-
-    accepted = sorted(
-        {
-            value
-            for variant in variants
-            for value in (variant.expected_sha256, variant.desired_sha256)
+    Valve Oil's own Klipper is the only one that runs while Valve Oil is installed, so nothing patches QIDI's any more.
+    QIDI's file comes from the install state, or from the bundle's copy when the state has none, as after a power cut
+    stopped the install that patched it. A file that is neither QIDI's nor an earlier release's is the operator's and
+    stays."""
+    recorded = {entry.id: entry for entry in (state.source_patches if state is not None else ())}
+    found = []
+    for patch_id, destination in known_destinations(upgrade_sources).items():
+        target = destination_path(paths, destination)
+        ensure_external_path_has_no_symlink_components(root=paths.managed_klipper_root, target=target)
+        if target.is_symlink() or not target.is_file():
+            continue
+        live = sha256_bytes(target.read_bytes())
+        entry = recorded.get(patch_id)
+        if entry is not None and entry.desired_sha256 == live:
+            found.append(entry)
+            continue
+        originals = {
+            known.original_sha256 for known in upgrade_sources.source_patches
+            if (known.id, known.firmware, known.desired_sha256) == (patch_id, firmware, live)
         }
-    )
-    raise SourcePatchError(
-        "Unsupported drift at managed source destination: "
-        f"{patch.destination} (firmware {firmware}, live SHA-256 {live_hash}; "
-        f"accepted SHA-256: {', '.join(accepted)})"
-    )
+        if originals:
+            # The firmware tells apart QIDI's files that were patched to the same bytes.
+            (original,) = originals
+            found.append(SourcePatchState(
+                patch_id, destination, firmware, original, live, stat.S_IMODE(target.stat().st_mode),
+                _bundled_original(paths, destination, original), "prior_managed"))
+    return tuple(found)
 
 
-def deploy_source_patch(
-    *,
-    paths: RuntimePaths,
-    patch: SourcePatchSpec,
-    firmware: str,
-    result: SourcePatchResult,
-) -> SourcePatchState | None:
-    if result.classification == "noop_desired":
-        return result.original
-    if result.variant.firmware != firmware:
-        raise SourcePatchError(
-            f"Source patch variant firmware does not match runtime: {patch.id}"
-        )
-    payload = validate_payload(paths, patch, result.variant)
-    target = destination_path(paths, patch.destination)
-    assert result.original is not None
-    atomic_write_bytes(
-        target, payload, mode=result.original.original_mode, force_mode=True
-    )
-    if sha256_bytes(target.read_bytes()) != result.variant.desired_sha256:
-        raise SourcePatchError(
-            f"Source patch post-write hash verification failed: {patch.destination}"
-        )
-    return result.original
-
-
-def restore_source_patch(*, paths: RuntimePaths, entry: SourcePatchState) -> bool:
+def restore_source_patch(*, paths: RuntimePaths, entry: SourcePatchState) -> None:
+    """Put QIDI's own file back over a patched one patched_sources found."""
     target = destination_path(paths, entry.destination)
-    ensure_external_path_has_no_symlink_components(
-        root=paths.managed_klipper_root, target=target
-    )
-    if target.is_symlink() or not target.is_file():
-        raise SourcePatchError(
-            f"Source patch destination is not a regular file: {target}"
-        )
-    current = sha256_bytes(target.read_bytes())
-    if current == entry.original_sha256:
-        return False
-    if current != entry.desired_sha256:
-        raise SourcePatchError(f"Managed source has drifted: {entry.destination}")
     atomic_write_bytes(
         target, entry.original_bytes, mode=entry.original_mode, force_mode=True
     )
@@ -283,99 +142,19 @@ def restore_source_patch(*, paths: RuntimePaths, entry: SourcePatchState) -> boo
         raise SourcePatchError(
             f"Source restore hash verification failed: {entry.destination}"
         )
-    return True
 
 
-def _variant_for_original(
-    variants: tuple[SourcePatchVariantSpec, ...],
-    prior: SourcePatchState | None,
-) -> SourcePatchVariantSpec | None:
-    if prior is None:
-        return None
-    return next(
-        (
-            variant
-            for variant in variants
-            if variant.expected_sha256 == prior.original_sha256
-        ),
-        None,
-    )
-
-
-def _bundled_original(
-    paths: RuntimePaths,
-    patch: SourcePatchSpec,
-    variant: SourcePatchVariantSpec,
-    *,
-    firmware: str,
-    mode: int,
-    install_result: str,
-) -> SourcePatchState | None:
-    """QIDI's file that `variant` patches, from the copy the bundle ships under its SHA-256, if it ships one."""
-    destination = PurePosixPath(patch.destination)
-    source = (
-        paths.installer_root
-        / STOCK_SOURCE_DIR
-        / f"{destination.stem}-{variant.expected_sha256}{destination.suffix}"
-    )
-    if source.is_symlink() or not source.is_file():
-        return None
-    original = source.read_bytes()
-    if sha256_bytes(original) != variant.expected_sha256:
+def _bundled_original(paths: RuntimePaths, destination: str, sha256: str) -> bytes:
+    """QIDI's file from the copy the bundle ships under its SHA-256."""
+    name = PurePosixPath(destination)
+    source = paths.installer_root / STOCK_SOURCE_DIR / f"{name.stem}-{sha256}{name.suffix}"
+    try:
+        original = source.read_bytes()
+    except OSError as exc:
+        raise SourcePatchError(f"Bundled QIDI source can't be read: {source.name}") from exc
+    if sha256_bytes(original) != sha256:
         raise SourcePatchError(f"Bundled QIDI source hash does not match: {source.name}")
-    return SourcePatchState(
-        patch.id,
-        patch.destination,
-        firmware,
-        variant.expected_sha256,
-        variant.desired_sha256,
-        mode,
-        original,
-        install_result,
-    )
-
-
-def _adopt_unrecorded_earlier_output(
-    paths: RuntimePaths,
-    patch: SourcePatchSpec,
-    variants: tuple[SourcePatchVariantSpec, ...],
-    *,
-    firmware: str,
-    live_hash: str,
-    mode: int,
-    upgrade_sources: UpgradeSources,
-) -> SourcePatchResult | None:
-    """An earlier Valve Oil's patched file with no install state behind it, such as after a power cut stopped
-    that install: replace it like a recorded one, with QIDI's file from the bundle as its original."""
-    stock_hashes = {
-        entry.original_sha256
-        for entry in upgrade_sources.source_patches
-        if entry.id == patch.id
-        and entry.destination == patch.destination
-        and entry.firmware == firmware
-        and entry.desired_sha256 == live_hash
-    }
-    candidates = [variant for variant in variants if variant.expected_sha256 in stock_hashes]
-    # Two QIDI files patched to the same bytes leave nothing to tell which one to restore.
-    if len({variant.expected_sha256 for variant in candidates}) != 1:
-        return None
-    variant = candidates[0]
-    original = _bundled_original(
-        paths, patch, variant, firmware=firmware, mode=mode, install_result="prior_managed"
-    )
-    if original is None:
-        return None
-    return SourcePatchResult(patch.id, patch.destination, "prior_managed", variant, original)
-
-
-def _prior_entry(
-    state: InstalledState | None, patch_id: str
-) -> SourcePatchState | None:
-    if state is None:
-        return None
-    return next(
-        (entry for entry in state.source_patches if entry.id == patch_id), None
-    )
+    return original
 
 
 def changed_extra_module_sha256(*, paths: RuntimePaths, module: ExtraModuleSpec) -> str | None:

@@ -17,9 +17,8 @@
 # so they leave no config save pending, and the mesh loaded before the test
 # is loaded again at the end. The vo_bed_soak/stop endpoint stops the test
 # and turns its heaters off at once, and the probing in progress ends before
-# its next probe sample: every probe sample, on QIDI's Klipper and Valve
-# Oil's, is a homing module probing_move, which raises while a stop is
-# pending.
+# its next probe sample: every probe sample is a homing module
+# probing_move, which raises while a stop is pending.
 #
 # Problem points: points the probe retried (from vo_probe_report), points
 # whose change since the previous mesh is out of line with the points around
@@ -36,9 +35,10 @@ import os
 import statistics
 import time
 
+from .vo_printer_state import print_active
+
 PROFILE = "vo_bed_soak"
 RUN_FOLDER = "vo_bed_soak"
-CHAMBER_HEATER = "heater_generic chamber"
 DEFAULT_NOZZLE = 140.
 # Stopped-moving limit (mm/min) and the meshes it must hold for.
 SPEED_LIMIT = 0.002
@@ -326,13 +326,6 @@ class BedSoak:
         return self.status
 
     # ---------------------------------------------------------- commands
-    def _printing(self, eventtime):
-        stats = self.printer.lookup_object("print_stats", None)
-        sdcard = self.printer.lookup_object("virtual_sdcard", None)
-        state = stats.get_status(eventtime).get("state") if stats else ""
-        return (state in ("printing", "paused")
-                or bool(sdcard and sdcard.is_active()))
-
     def _target_arg(self, gcmd, name, heater, required):
         value = gcmd.get_float(name, None)
         if value is None or (not required and value <= 0.):
@@ -350,7 +343,7 @@ class BedSoak:
         eventtime = self.reactor.monotonic()
         if self.state == "running":
             raise gcmd.error("A bed soak test is already running")
-        if self._printing(eventtime):
+        if print_active(self.printer):
             raise gcmd.error("A bed soak test can't run during a print")
         # It turns the bed off before it homes, which would end the dry and
         # let the home run with spools on the bed.
@@ -456,7 +449,7 @@ class BedSoak:
     def _check_takeover(self, eventtime):
         if self.end is not None:
             return
-        if self._printing(eventtime):
+        if print_active(self.printer):
             self.end = _End("failed", "A print started", True)
             return
         changed = [name for name, target in self.expected.items()
@@ -812,10 +805,10 @@ class BedSoak:
                 if not keep:
                     self._heaters_off([n for n in ("bed", "chamber")
                                        if n not in left])
-            if not self._printing(self.reactor.monotonic()):
+            if not print_active(self.printer):
                 try:
                     with self.gcode.get_mutex():
-                        if not self._printing(self.reactor.monotonic()):
+                        if not print_active(self.printer):
                             self.bed_mesh.set_mesh(self.prev_mesh)
                 except Exception:
                     logging.exception("vo_bed_soak: restoring the mesh")

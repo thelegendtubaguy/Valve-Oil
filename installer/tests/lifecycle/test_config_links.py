@@ -33,7 +33,6 @@ from installer.runtime.uninstall import run_uninstall
 from installer.tests.helpers import (
     REPO_ROOT,
     build_env,
-    homing_fixture_bytes,
     moonraker_urlopen,
     stock_printer_data,
     temp_path,
@@ -159,7 +158,7 @@ class ConfigLinkTests(unittest.TestCase):
 class InstallWithConfigLinksTests(unittest.TestCase):
     def test_install_and_uninstall_run_with_links_in_the_config_folder_and_keep_them(self):
         manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
-        printer_root = stock_printer_data(manifest, FIRMWARE, homing=homing_fixture_bytes(FIRMWARE))
+        printer_root = stock_printer_data(manifest, FIRMWARE)
         paths = resolve_runtime_paths(bundle_root=REPO_ROOT, environ=build_env(
             printer_root, moonraker_url="http://moonraker.invalid/printer/objects/query?print_stats"))
         macros = printer_root.parent / "my_macros"

@@ -919,7 +919,7 @@ mod tests {
         paint(&mut after, stride, 30, 50, 4, 4, [255, 0, 0, 0]);
         let rects = damage(geometry, stride, &mut before.clone(), &after, 0, 1);
         let payload = Encoder::new().unwrap().rects_payload(layout, &after, &rects).unwrap();
-        let hex: String = payload.iter().map(|byte| format!("{byte:02x}")).collect();
+        let hex = vo_common::random::hex(&payload);
         let decoded: Vec<serde_json::Value> = parts(&payload)
             .iter()
             .map(|(x, y, jpeg)| serde_json::json!({"x": x, "y": y, "length": jpeg.len()}))

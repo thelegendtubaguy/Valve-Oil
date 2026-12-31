@@ -87,7 +87,7 @@ class SharedFilaments:
         return body
 
     def give(self, *changes):
-        status, body = self.call("POST", "/share/v1/filaments/changes", {"from": OTHER, "changes": list(changes)})
+        status, body = self.call("POST", "/share/v1/filaments/changes", {"changes": list(changes)})
         self.assertEqual(status, 200, body)
         return body["taken"], body["waiting"]
 
@@ -200,12 +200,12 @@ class SharedFilaments:
         self.start()
         path = "/share/v1/filaments/changes"
         for headers in ({"Host": "printer.local"}, {"Host": "127.0.0.1"}, {"Origin": "http://elsewhere"}):
-            for method, body in (("GET", None), ("POST", {"from": OTHER, "changes": [change(5)]})):
+            for method, body in (("GET", None), ("POST", {"changes": [change(5)]})):
                 self.assertEqual(self.call(method, path, body, **headers)[0], 403, headers)
         for method, bad in (("GET", "/share/v1/spoons/changes"), ("GET", "/share/v1/filaments"),
                             ("DELETE", path), ("GET", "/share/v1/filaments/nothing")):
             self.assertEqual(self.call(method, bad)[0], 404, bad)
-        for body in ("", "[]", {"from": "someone", "changes": []}, {"from": OTHER}):
+        for body in ("", "[]", {}):
             self.assertEqual(self.call("POST", path, body)[0], 400, body)
         self.assertEqual(self.call("GET", f"{path}?after=x")[0], 400)
         self.assertEqual(self.call("POST", "/share/v1/filaments/questions", {"answers": [{"id": "x"}]})[0], 400)

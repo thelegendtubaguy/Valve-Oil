@@ -23,6 +23,7 @@ use std::collections::HashMap;
 
 use rusqlite::{params, Connection, Error, OptionalExtension, Row};
 use serde_json::{json, Map, Value};
+use vo_common::random::uuid_bytes;
 
 use super::store::{
     drop_spool, exists, filament_row, spool, Events, Failed, Filament, Work, DROP_ELSEWHERE, DROP_UNUSED_FILAMENT,
@@ -183,7 +184,7 @@ impl Table for Rows<'_> {
 /// Share the spools from now on, as this printer. It's enough once for each group.
 pub fn begin(transaction: &Work, group: &Group) -> Result<(), Failed> {
     let now = printer(transaction, &group.me)?;
-    for (id, name) in group.names.iter().filter(|(id, _)| share::uuid_bytes(id).is_some()) {
+    for (id, name) in group.names.iter().filter(|(id, _)| uuid_bytes(id).is_some()) {
         transaction.execute(
             "INSERT INTO printer (uuid, name) VALUES (?1, ?2) ON CONFLICT (uuid) DO UPDATE SET name = excluded.name \
              WHERE name IS NOT excluded.name",
@@ -704,7 +705,7 @@ struct IncomingPart {
 
 /// A UUID as text, None for any other text.
 fn uuid(text: &str) -> Option<String> {
-    share::uuid_bytes(text).map(|_| text.to_string())
+    uuid_bytes(text).map(|_| text.to_string())
 }
 
 pub fn whole(value: &Value) -> Option<i64> {
@@ -1011,6 +1012,7 @@ fn take_spool(
             .max()
             .unwrap_or(0),
     };
+    let had: Vec<i64> = versions.iter().filter_map(|version| version.filament).collect();
     let version = versions
         .into_iter()
         .chain([theirs])
@@ -1033,7 +1035,6 @@ fn take_spool(
             new |= note_tag(transaction, id, tag)? || taken;
         }
     }
-    let was: i64 = transaction.query_row("SELECT filament FROM spool WHERE id = ?1", [id], |row| row.get(0))?;
     new |= (version.order, &version.by) != (before.order, &before.by);
     if !new {
         return Ok(false);
@@ -1051,9 +1052,9 @@ fn take_spool(
             incoming.first
         ],
     )?;
-    if filament != was {
-        transaction.execute(DROP_UNUSED_FILAMENT, [was])?;
-        transaction.execute(DROP_ELSEWHERE, [was])?;
+    for had in had.into_iter().filter(|had| *had != filament) {
+        transaction.execute(DROP_UNUSED_FILAMENT, [had])?;
+        transaction.execute(DROP_ELSEWHERE, [had])?;
     }
     // The change's order is one this printer has seen, also when its own comes after it.
     let stored = store(transaction, change)?;

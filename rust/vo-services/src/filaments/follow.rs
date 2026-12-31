@@ -7,21 +7,18 @@
 //! socket it is read every 5 minutes. Until it is known the copy holds every filament, so the VO screen always has a list.
 
 use std::collections::BTreeSet;
-use std::fs::{self, File};
-use std::io::{self, Write};
-use std::os::unix::fs::MetadataExt;
+use std::fs;
+use std::io;
 use std::path::Path;
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use vo_moonraker::http::Client;
+use vo_common::{files, lock};
+use vo_moonraker::http::moonraker;
 
 const SETTINGS: &str = "/printer/objects/query?configfile=settings";
 /// How often an unwritten copy and the slots' filaments are looked at again.
 const RETRY_SECONDS: f64 = 30.0;
-/// Klipper's API socket, which it removes and makes again at each start, a RESTART or FIRMWARE_RESTART among them
-/// (`webhooks.py`).
-const KLIPPER_SOCKET: &str = "/home/qidi/printer_data/comms/klippy.sock";
 /// How often a known `max_temp` is read again when Klipper's socket can't tell its starts apart. Klipper writes its
 /// whole settings for it, on the thread that runs the print, so not every round.
 const SETTINGS_SECONDS: f64 = 300.0;
@@ -50,33 +47,25 @@ pub fn write_copy(path: &Path, text: &str) -> io::Result<()> {
     if fs::read(path).is_ok_and(|bytes| bytes == text.as_bytes()) {
         return Ok(());
     }
-    let temporary = path.with_extension("json.tmp");
-    let mut file = File::create(&temporary)?;
-    file.write_all(text.as_bytes())?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(&temporary, path)
+    files::swap(path, text.as_bytes(), 0o644)
 }
 
 /// What the copy's inputs ask of the printer.
 pub trait Printer: Send + Sync {
     /// The extruder's `max_temp` from Klipper's settings, or why it couldn't be read.
     fn max_temp(&self) -> Result<f64, String>;
-    /// What tells Klipper's starts apart: its socket's inode and change time. None without one.
+    /// [`vo_moonraker::klipper_start`].
     fn klipper_start(&self) -> Option<Start>;
 }
 
 type Start = (u64, i64, i64);
 
 /// The printer as the service runs on it.
-pub struct Host {
-    pub moonraker: Client,
-}
+pub struct Host;
 
 impl Printer for Host {
     fn max_temp(&self) -> Result<f64, String> {
-        let answer = self
-            .moonraker
+        let answer = moonraker()
             .get_json(SETTINGS, Duration::from_secs(10))
             .map_err(|error| error.to_string())?;
         answer["result"]["status"]["configfile"]["settings"]["extruder"]["max_temp"]
@@ -85,8 +74,7 @@ impl Printer for Host {
     }
 
     fn klipper_start(&self) -> Option<Start> {
-        let socket = fs::metadata(vo_common::paths::host(KLIPPER_SOCKET)).ok()?;
-        Some((socket.ino(), socket.ctime(), socket.ctime_nsec()))
+        vo_moonraker::klipper_start()
     }
 }
 
@@ -132,25 +120,21 @@ impl Follower {
         }
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Pending> {
-        self.pending.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
     /// The extruder's `max_temp` as last read, for a copy written after a change.
     pub fn max_temp(&self) -> Option<f64> {
-        self.lock().inputs.max_temp
+        lock(&self.pending).inputs.max_temp
     }
 
     /// Stand in for a `max_temp` read from Moonraker.
     #[cfg(test)]
     pub fn assume_max_temp(&self, max_temp: f64) {
-        self.lock().inputs.max_temp = Some(max_temp);
+        lock(&self.pending).inputs.max_temp = Some(max_temp);
     }
 
     /// After a change's write of the copy, which is tried again when it failed.
     pub fn copy_written(&self, wrote: &io::Result<()>) {
         if wrote.is_err() {
-            let mut pending = self.lock();
+            let mut pending = lock(&self.pending);
             pending.copy = true;
             pending.woken = true;
             drop(pending);
@@ -164,7 +148,7 @@ impl Follower {
         // Looked at before the settings are read, so a start meanwhile shows in the next round.
         let start = printer.klipper_start();
         let due = {
-            let pending = self.lock();
+            let pending = lock(&self.pending);
             pending.inputs.max_temp.is_none()
                 || match start {
                     Some(_) => start != pending.settings_from,
@@ -172,7 +156,7 @@ impl Follower {
                 }
         };
         let read = if due { printer.max_temp().ok() } else { None };
-        let mut pending = self.lock();
+        let mut pending = lock(&self.pending);
         if read.is_some() {
             pending.settings_at = Some(Instant::now());
             pending.settings_from = start;
@@ -193,12 +177,12 @@ impl Follower {
     /// One round: read the inputs, then write the copy if it needs it. Answers whether that failed.
     fn round(&self, library: &dyn Library, printer: &dyn Printer) -> bool {
         self.refresh(library, printer);
-        let mut pending = self.lock();
+        let mut pending = lock(&self.pending);
         if pending.copy {
             let inputs = pending.inputs.clone();
             drop(pending);
             let wrote = library.write_copy(&inputs);
-            pending = self.lock();
+            pending = lock(&self.pending);
             pending.copy = wrote.is_err();
             let failure = wrote
                 .err()
@@ -216,7 +200,7 @@ impl Follower {
         loop {
             library.settle();
             self.round(library, printer);
-            let mut pending = self.lock();
+            let mut pending = lock(&self.pending);
             if !pending.woken {
                 pending = self
                     .wake
@@ -233,6 +217,7 @@ impl Follower {
 mod tests {
     use super::*;
     use std::cell::Cell;
+    use std::os::unix::fs::MetadataExt;
     use std::sync::Mutex as StdMutex;
 
     struct Fake {
@@ -346,7 +331,7 @@ mod tests {
         assert_eq!(*fake.settings_reads.lock().unwrap(), reads);
         assert_eq!(write.writes(), 2);
         // Moonraker going away keeps the limit known.
-        follower.lock().settings_at = None;
+        lock(&follower.pending).settings_at = None;
         *fake.max_temp.lock().unwrap() = Err("Connection refused".into());
         follower.round(&write, &fake);
         assert_eq!(write.writes(), 2);
@@ -418,6 +403,6 @@ mod tests {
         assert_eq!(fs::metadata(&path).unwrap().ino(), first);
         write_copy(&path, "{\"a\": {}}\n").unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "{\"a\": {}}\n");
-        assert!(!dir.join("qidi-filaments.json.tmp").exists());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
     }
 }

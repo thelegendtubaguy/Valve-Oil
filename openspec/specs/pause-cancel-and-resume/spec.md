@@ -90,7 +90,7 @@ Valve Oil's cut, purge, cooldown, cleaning, calibration, and cancel helpers MUST
 - **AND** the park never homes, cuts, wipes, purges, or extrudes
 
 #### Scenario: Operator cancellation ends probing in progress
-- **WHEN** the operator cancels a print through Klipper's `pause_resume/cancel` endpoint, as Fluidd and Valve Oil UI do, while print start probes the bed, on QIDI's Klipper or Valve Oil's
+- **WHEN** the operator cancels a print through Klipper's `pause_resume/cancel` endpoint, as Fluidd and Valve Oil UI do, while print start probes the bed
 - **THEN** the probing ends before its next probe touch, with an error, and `CANCEL_PRINT` runs
 - **AND** the print stays recorded as cancelled, and the error that ended the probing does not run the error cancellation
 - **AND** scripts started after the cancel, `CANCEL_PRINT` and the next print's mesh included, probe as before
@@ -390,7 +390,7 @@ The retry the external spool's load sends from a timer SHALL wait for Klipper's 
 - **THEN** nothing moves or heats, and the console says to continue from the external spool after a runout instead
 
 ### Requirement: A timelapse resumes only the pause it made
-The delayed G-code of `TIMELAPSE_RENDER` and `TIMELAPSE_TAKE_FRAME` SHALL resume the print only while the pause that macro made lasts. While a print is paused, `TIMELAPSE_TAKE_FRAME` with Park Head on SHALL take no picture and move nothing.
+The delayed G-code of `TIMELAPSE_RENDER` and `TIMELAPSE_TAKE_FRAME` SHALL resume the print only while the pause that macro made lasts. While a print is paused, `TIMELAPSE_TAKE_FRAME` with Park Head on SHALL take no picture and move nothing. A parked picture SHALL hold the print no longer than 15 seconds past Park Time.
 
 #### Scenario: A hyperlapse during a paused print
 - **WHEN** a print with a hyperlapse and Park Head on is paused past the hyperlapse's cycle
@@ -399,6 +399,11 @@ The delayed G-code of `TIMELAPSE_RENDER` and `TIMELAPSE_TAKE_FRAME` SHALL resume
 #### Scenario: A cancelled print's video
 - **WHEN** a print waiting for `TIMELAPSE_RENDER` is cancelled, and the next print is paused when the video is done
 - **THEN** that print stays paused
+
+#### Scenario: Moonraker doesn't answer for a parked picture
+- **WHEN** the toolhead is parked for a picture and Moonraker doesn't answer within 15 seconds past Park Time, however long the camera itself takes
+- **THEN** the console says so, and the print goes on without that picture
+- **AND** while Moonraker isn't connected, a print doesn't park for pictures
 
 ### Requirement: The operator can pause, resume, and cancel during a timelapse's pause
 While a print is paused only for a timelapse, `RESUME` SHALL go on from where the print stopped. `PAUSE`, a filament runout, and a motor slip SHALL pause the print as they do while it prints, and a cancel SHALL end it without an error. `RESUME` with the nozzle since turned off or cold, or with no filament where a resume checks for it, SHALL pause the print first and then resume as after any pause.

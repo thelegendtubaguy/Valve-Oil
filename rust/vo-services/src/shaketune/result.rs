@@ -1,11 +1,10 @@
 //! The result file: the analysis's data at 5 significant digits, with spectrograms max-pooled to at most 300 × 300
 //! cells and the axes map's time series cut to at most 1000 points each.
 
-use std::fs;
-use std::io::Write;
 use std::path::Path;
 
 use serde_json::{json, Value};
+use vo_common::files;
 
 use super::capture::Capture;
 use super::Output;
@@ -55,23 +54,9 @@ pub fn head(document: &Value) -> Value {
 }
 
 pub fn write(path: &Path, document: &Value) -> Result<(), String> {
-    let text = serde_json::to_string(document).map_err(|e| e.to_string())?;
-    let file_name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .ok_or("The result's path has no file name.")?;
-    let temporary = path.with_file_name(format!(".{file_name}.tmp"));
-    let written = (|| {
-        let mut file = fs::File::create(&temporary)?;
-        file.write_all(text.as_bytes())?;
-        file.write_all(b"\n")?;
-        file.sync_all()?;
-        fs::rename(&temporary, path)
-    })();
-    written.map_err(|e| {
-        let _ = fs::remove_file(&temporary);
-        format!("Can't write the result {}: {e}", path.display())
-    })
+    let mut text = serde_json::to_string(document).map_err(|e| e.to_string())?;
+    text.push('\n');
+    files::swap(path, text.as_bytes(), 0o644).map_err(|e| format!("Can't write the result {}: {e}", path.display()))
 }
 
 /// Pools and cuts the tool's large arrays in place.

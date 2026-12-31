@@ -5,13 +5,14 @@
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::os::unix::net::UnixStream;
-use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
+use vo_common::lock;
+use vo_common::pyjson::{self, truthy};
 use vo_common::{clock, command, paths, pytext};
 use vo_moonraker::http::Client;
 
@@ -68,13 +69,13 @@ pub fn status(addon: &str) -> Option<Value> {
 fn kept(addon: &'static str, read: fn() -> Value) -> Value {
     let now = Instant::now();
     {
-        let cache = CLI_STATUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let cache = lock(&CLI_STATUS);
         if let Some((_, _, value)) = cache.iter().find(|(name, until, _)| *name == addon && now < *until) {
             return value.clone();
         }
     }
     let value = read();
-    let mut cache = CLI_STATUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut cache = lock(&CLI_STATUS);
     cache.retain(|(name, _, _)| *name != addon);
     cache.push((
         addon,
@@ -86,10 +87,7 @@ fn kept(addon: &'static str, read: fn() -> Value) -> Value {
 
 /// Forget the kept state, after something changed it: an add-on's action, or an add-on change.
 pub fn forget() {
-    CLI_STATUS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clear();
+    lock(&CLI_STATUS).clear();
     super::catalog::forget_service_states();
 }
 
@@ -129,33 +127,12 @@ fn local_json(mut stream: impl Read + Write, path: &str, header: &str) -> Option
 
 // ---- Python's view of JSON values -----------------------------------------------------------------------------------
 
-/// Python's truth of a JSON value.
-fn truthy(value: Option<&Value>) -> bool {
-    match value {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(value)) => *value,
-        Some(Value::Number(number)) => number.as_f64() != Some(0.0),
-        Some(Value::String(text)) => !text.is_empty(),
-        Some(Value::Array(items)) => !items.is_empty(),
-        Some(Value::Object(map)) => !map.is_empty(),
-    }
-}
-
-/// Python's `str()` of a JSON value.
-fn python_str(value: &Value) -> String {
-    match value {
-        Value::Null => "None".into(),
-        Value::Bool(true) => "True".into(),
-        Value::Bool(false) => "False".into(),
-        Value::String(text) => text.clone(),
-        Value::Number(number) => match (number.as_i64(), number.as_u64(), number.as_f64()) {
-            (Some(value), _, _) => value.to_string(),
-            (_, Some(value), _) => value.to_string(),
-            (_, _, Some(value)) => vo_common::pyjson::float_repr(value),
-            _ => number.to_string(),
-        },
-        other => vo_common::pyjson::dumps(other),
-    }
+/// `str(value or "")`.
+fn text(value: Option<&Value>) -> String {
+    value
+        .filter(|value| truthy(value))
+        .map(pyjson::text)
+        .unwrap_or_default()
 }
 
 /// The strings among what Python's `for item in value or []` goes through.
@@ -188,7 +165,7 @@ fn link() -> &'static Mutex<Link> {
 }
 
 fn linked(printer_id: &str) -> bool {
-    let mut link = link().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut link = lock(link());
     if link.printer_id.as_deref() != Some(printer_id) {
         *link = Link {
             printer_id: Some(printer_id.to_string()),
@@ -227,7 +204,7 @@ fn check_link(printer_id: String) {
             None
         }
     };
-    let mut link = link().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut link = lock(link());
     if link.printer_id.as_deref() == Some(printer_id.as_str()) {
         if let Some(linked) = linked {
             link.linked = linked;
@@ -242,13 +219,13 @@ fn octoeverywhere_status() -> Value {
     let Some(data) = answer.ok().and_then(|data| data.as_object().cloned()) else {
         return json!({"unavailable": OCTOEVERYWHERE_UNAVAILABLE});
     };
-    let Some(printer_id) = data.get("PluginId").map(python_str) else {
+    let Some(printer_id) = data.get("PluginId").map(pyjson::text) else {
         return json!({"unavailable": OCTOEVERYWHERE_UNAVAILABLE});
     };
-    let account_linked = truthy(data.get("IsAccountLinked")) || linked(&printer_id);
+    let account_linked = data.get("IsAccountLinked").is_some_and(truthy) || linked(&printer_id);
     json!({
-        "connected": truthy(data.get("IsConnectedToOctoEverywhere")),
-        "printer_connected": truthy(data.get("IsConnectedToPrinter")),
+        "connected": data.get("IsConnectedToOctoEverywhere").is_some_and(truthy),
+        "printer_connected": data.get("IsConnectedToPrinter").is_some_and(truthy),
         "linked": account_linked,
         "printer_id": printer_id,
         "link_url": format!("{OCTOEVERYWHERE_LINK_URL}{printer_id}"),
@@ -272,7 +249,7 @@ fn octoeverywhere_link_code() -> Result<Value, Refusal> {
         no_code()
     })?;
     let result = answer.get("Result").and_then(Value::as_object).ok_or_else(no_code)?;
-    let code = result.get("Code").map(python_str).ok_or_else(no_code)?;
+    let code = result.get("Code").map(pyjson::text).ok_or_else(no_code)?;
     let expires = match result.get("ValidForSeconds") {
         Some(Value::String(text)) => pytext::parse_int(text),
         Some(Value::Bool(value)) => Some(i128::from(*value)),
@@ -353,13 +330,6 @@ fn tailscale_answer(data: &Map<String, Value>) -> Value {
     let empty = Map::new();
     let node = data.get("Self").and_then(Value::as_object).unwrap_or(&empty);
     let tailnet = data.get("CurrentTailnet").and_then(Value::as_object).unwrap_or(&empty);
-    let text = |value: Option<&Value>| {
-        if truthy(value) {
-            python_str(value.unwrap())
-        } else {
-            String::new()
-        }
-    };
     let problems: Vec<Value> = if state == "Running" {
         strings(data.get("Health")).into_iter().take(5).collect()
     } else {
@@ -414,16 +384,7 @@ fn tailscale_login() -> Result<Value, Refusal> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    // SAFETY: setsid(2) is async-signal-safe and touches no memory.
-    unsafe {
-        login.pre_exec(|| {
-            if libc::setsid() < 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-    let mut child = login.spawn().map_err(|_| Refusal::status(502, TAILSCALE_UNAVAILABLE))?;
+    let mut child = command::spawn_in_session(&mut login).map_err(|_| Refusal::status(502, TAILSCALE_UNAVAILABLE))?;
     thread::spawn(move || child.wait());
     let deadline = Instant::now() + clock::seconds(TAILSCALE_LOGIN_WAIT);
     while Instant::now() < deadline {
@@ -504,13 +465,6 @@ fn zerotier_status() -> Value {
     ) else {
         return json!({"unavailable": ZEROTIER_UNAVAILABLE});
     };
-    let text = |value: Option<&Value>| {
-        if truthy(value) {
-            python_str(value.unwrap())
-        } else {
-            String::new()
-        }
-    };
     let mut listed = Vec::new();
     for network in networks.iter().filter_map(Value::as_object) {
         if !network_id(&text(network.get("id"))) {
@@ -580,12 +534,6 @@ mod tests {
 
     #[test]
     fn values_read_as_python_reads_them() {
-        assert!(!truthy(Some(&json!(0))));
-        assert!(truthy(Some(&json!("x"))));
-        assert!(!truthy(Some(&json!([]))));
-        assert_eq!(python_str(&json!(null)), "None");
-        assert_eq!(python_str(&json!(12345)), "12345");
-        assert_eq!(python_str(&json!(1.0)), "1.0");
         assert_eq!(strings(Some(&json!(["a", 7, "b"]))), [json!("a"), json!("b")]);
     }
 

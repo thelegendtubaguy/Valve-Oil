@@ -33,8 +33,6 @@ from .models import (
     PrinterSpec,
     RestoreSet,
     SectionSpec,
-    SourcePatchSpec,
-    SourcePatchVariantSpec,
     StateSpec,
     SystemAppriseSpec,
     SystemAptSourcesSpec,
@@ -167,15 +165,7 @@ def parse_manifest(raw: Any) -> Manifest:
         raise ManifestValidationError(
             "Manifest must define exactly one install.ensure_lines entry."
         )
-    source_patches = _parse_source_patches(install_raw, firmware)
     extra_modules = _parse_extra_modules(install_raw)
-    # A Klipper restart marker names both kinds by id and destination.
-    if {patch.id for patch in source_patches} & {module.id for module in extra_modules} or (
-        {patch.destination for patch in source_patches} & {module.destination for module in extra_modules}
-    ):
-        raise ManifestValidationError(
-            "install.source_patches and install.extra_modules must not share an id or destination."
-        )
     install = InstallSpec(
         ensure_directories=tuple(
             _validate_relative_path(item, allowed_roots=("config",))
@@ -196,7 +186,6 @@ def parse_manifest(raw: Any) -> Manifest:
             ),
         ),
         ensure_lines=ensure_lines,
-        source_patches=source_patches,
         extra_modules=extra_modules,
     )
 
@@ -623,72 +612,6 @@ def _parse_extra_modules(install_raw: dict[str, Any]) -> tuple[ExtraModuleSpec, 
             )
         )
     return tuple(modules)
-
-
-def _parse_source_patches(install_raw: dict[str, Any], firmware: FirmwareSpec) -> tuple[SourcePatchSpec, ...]:
-    entries = install_raw.get("source_patches", [])
-    if not isinstance(entries, list):
-        raise ManifestValidationError("Expected list at install.source_patches.")
-    patches: list[SourcePatchSpec] = []
-    ids: set[str] = set()
-    destinations: set[str] = set()
-    for item in entries:
-        if not isinstance(item, dict):
-            raise ManifestValidationError("Source patch entries must be mappings.")
-        patch_id = _require_str(item, "id")
-        source = _validate_relative_path(_require_str(item, "source"), allowed_roots=("klipper",))
-        destination = _validate_relative_path(_require_str(item, "destination"), allowed_roots=("klippy",))
-        if not destination.startswith("klippy/extras/"):
-            raise ManifestValidationError("Source patch destinations must stay under klippy/extras/.")
-        if patch_id in ids or destination in destinations:
-            raise ManifestValidationError("Source patch IDs and destinations must be unique.")
-        ids.add(patch_id)
-        destinations.add(destination)
-        variants = tuple(
-            SourcePatchVariantSpec(
-                firmware=_require_str(variant, "firmware"),
-                source=_validate_relative_path(
-                    variant.get("source", source), allowed_roots=("klipper",)
-                ),
-                expected_sha256=_require_sha256(variant, "expected_sha256"),
-                desired_sha256=_require_sha256(variant, "desired_sha256"),
-            )
-            for variant in _require_list_of_mapping(item, "variants")
-        )
-        covered_firmwares = {variant.firmware for variant in variants}
-        if covered_firmwares != set(firmware.supported):
-            raise ManifestValidationError(
-                f"Source patch {patch_id} must define at least one variant per supported firmware."
-            )
-        expected_keys = {
-            (variant.firmware, variant.expected_sha256) for variant in variants
-        }
-        desired_keys = {
-            (variant.firmware, variant.desired_sha256) for variant in variants
-        }
-        if len(expected_keys) != len(variants):
-            raise ManifestValidationError(
-                f"Source patch {patch_id} has duplicate firmware stock hashes."
-            )
-        if len(desired_keys) != len(variants):
-            raise ManifestValidationError(
-                f"Source patch {patch_id} has duplicate firmware desired hashes."
-            )
-        patches.append(SourcePatchSpec(id=patch_id, source=source, destination=destination, variants=variants))
-    return tuple(patches)
-
-
-def source_patch_variants_for_firmware(
-    patch: SourcePatchSpec, firmware_version: str
-) -> tuple[SourcePatchVariantSpec, ...]:
-    matches = tuple(
-        variant for variant in patch.variants if variant.firmware == firmware_version
-    )
-    if not matches:
-        raise ManifestValidationError(
-            f"Source patch {patch.id} does not support firmware {firmware_version}."
-        )
-    return matches
 
 
 # Add-on ids name directories, systemd units, and URL paths.

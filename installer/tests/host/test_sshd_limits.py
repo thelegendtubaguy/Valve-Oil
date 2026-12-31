@@ -33,7 +33,7 @@ class SshdLimitsTests(unittest.TestCase):
     out of SSH, so the limits go in only where sshd reads them and accepts them, and leave open sessions running."""
 
     def _host_context(self, **root_options):
-        printer_root = copy_base_runtime(homing_patched=True)
+        printer_root = copy_base_runtime()
         root = fake_system_root(**root_options)
         env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
         env[SYSTEM_ROOT_ENV] = str(root)

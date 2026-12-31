@@ -15,7 +15,7 @@ from installer.runtime.cli import resolve_runtime_paths
 from installer.runtime.manifest import load_manifest
 from installer.runtime.reporter import PlainReporter
 from installer.runtime.runner import run_install
-from installer.tests.helpers import (REPO_ROOT, build_env, homing_smart5_fixture_bytes, homing_sync_reset_fixture_bytes,
+from installer.tests.helpers import (REPO_ROOT, build_env, 
                                      moonraker_urlopen, stock_printer_data)
 
 MANIFEST = load_manifest(REPO_ROOT / "installer/package.yaml")
@@ -106,8 +106,7 @@ class InstallTests(unittest.TestCase):
         return out.getvalue()
 
     def printer_data(self, firmware: str, printer_id: str):
-        homing = homing_smart5_fixture_bytes() if printer_id == "smart5" else homing_sync_reset_fixture_bytes()
-        return stock_printer_data(MANIFEST, firmware, homing=homing)
+        return stock_printer_data(MANIFEST, firmware)
 
     def test_install_resets_a_changed_offset_once_and_records_it(self) -> None:
         firmware, printer_id = "01.01.07.02", "max4"

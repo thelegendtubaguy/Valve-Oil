@@ -5,7 +5,7 @@ import types
 import unittest
 
 from installer.tests.klipper.test_box_motion import load_module
-from installer.tests.klipper_fakes import CommandError, load_extra
+from installer.tests.klipper_fakes import CommandError, PrintStats, load_extra
 
 cold_cut = load_extra("cold_cut")
 box_flow_recovery = load_extra("box_flow_recovery")
@@ -58,7 +58,7 @@ class Extruder:
     def get_heater(self):
         return self.heater
 
-    def check_move(self, move):
+    def check_move(self, move, ea_index):
         if not self.heater.can_extrude:
             raise CommandError("Extrude below minimum temp")
 
@@ -85,7 +85,7 @@ class Printer:
         )
         statuses = {
             "toolhead": toolhead,
-            "print_stats": types.SimpleNamespace(get_status=lambda e: {"state": print_state}),
+            "print_stats": PrintStats(print_state),
             "vo_box_motion": types.SimpleNamespace(
                 get_status=lambda e: {"task": task or {"flow_id": None, "current_queue": [],
                                                        "current_step": None, "is_paused": False}}),
@@ -111,7 +111,7 @@ class Printer:
         self.objects = dict(statuses, gcode=GCode())
 
     def move(self, e):
-        self.extruder.check_move(types.SimpleNamespace(axes_d=[0., 0., 0., e]))
+        self.extruder.check_move(types.SimpleNamespace(axes_d=[0., 0., 0., e]), 3)
         self.moves.append(e)
         self.last_move_time += 1.
 

@@ -8,6 +8,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use vo_common::lock;
 use vo_common::{clock, command};
 
 use super::util::is_file;
@@ -64,13 +65,13 @@ pub fn any_state<const N: usize>(wanted: [&str; N], states: &[&str]) -> [bool; N
 
 /// Forget the kept states, after an action that can start or stop a unit.
 pub fn forget() {
-    STATES.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).until = None;
+    lock(&STATES).until = None;
 }
 
 /// Each unit's `ActiveState`, in the order of `units`; None for each when systemd couldn't be asked. A read for the
 /// same units within [`CACHE_SECONDS`] of the last is answered from it.
 fn active_states(units: &[&'static str]) -> Vec<Option<String>> {
-    let mut cache = STATES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut cache = lock(&STATES);
     let now = Instant::now();
     if cache.units == units && cache.until.is_some_and(|until| now < until) {
         return cache.states.clone();

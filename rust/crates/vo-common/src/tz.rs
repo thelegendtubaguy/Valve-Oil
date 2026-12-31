@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::lock;
 use crate::paths::host;
 
 pub const ZONEINFO: &str = "/usr/share/zoneinfo";
@@ -86,7 +87,7 @@ pub fn printer_zone_name() -> Option<String> {
         fs::metadata(&localtime).ok().map(identity),
         fs::metadata(&timezone).ok().map(identity),
     );
-    let mut kept = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut kept = lock(&KEPT);
     if let Some((kept_key, name)) = kept.as_ref() {
         if *kept_key == key {
             return name.clone();
@@ -169,7 +170,7 @@ pub fn country(name: &str) -> Option<String> {
     let root = host(ZONEINFO);
     let modified = |table: &str| fs::metadata(root.join(table)).and_then(|info| info.modified()).ok();
     let key: Key = (name.to_string(), modified("zone.tab"), modified("zone1970.tab"));
-    let mut kept = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut kept = lock(&KEPT);
     if let Some((kept_key, country)) = kept.as_ref() {
         if *kept_key == key {
             return country.clone();
@@ -464,7 +465,7 @@ impl Rule {
         let Some((daylight, start, start_time, end, end_time)) = self.daylight else {
             return self.standard;
         };
-        let year = year_of(time + self.standard);
+        let year = civil(time + self.standard).0;
         let begins = start.day(year) * 86_400 + start_time - self.standard;
         let ends = end.day(year) * 86_400 + end_time - daylight;
         let summer = if begins < ends {
@@ -583,7 +584,7 @@ fn leap(year: i64) -> bool {
 }
 
 /// Days since 1970-01-01 (Howard Hinnant's days_from_civil).
-fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+pub fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     let year = if month <= 2 { year - 1 } else { year };
     let era = year.div_euclid(400);
     let yoe = year - era * 400;
@@ -591,18 +592,6 @@ fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     let doy = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + i64::from(day) - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     era * 146_097 + doe - 719_468
-}
-
-fn year_of(time: i64) -> i64 {
-    let days = time.div_euclid(86_400);
-    // Hinnant's civil_from_days, the year only.
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    yoe + era * 400 + i64::from(mp >= 10)
 }
 
 #[cfg(test)]

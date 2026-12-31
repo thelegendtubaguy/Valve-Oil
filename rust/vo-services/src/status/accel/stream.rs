@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use crate::shaketune::dsp::{kaiser, PowerFft};
+use crate::shaketune::dsp::{kaiser, median, PowerFft};
 
 pub const MAGIC: &[u8; 4] = b"VOA1";
 /// Frame types, the first byte of each binary frame.
@@ -343,17 +343,6 @@ pub fn peaks_json(peaks: &[Peak]) -> Value {
     Value::Array(peaks.iter().map(Peak::json).collect())
 }
 
-/// The median of at least one value, which it reorders, as [`crate::shaketune::dsp::median`] gives it by sorting them
-/// all.
-fn median(values: &mut [f64]) -> f64 {
-    let odd = values.len() % 2 == 1;
-    let (below, middle, _) = values.select_nth_unstable_by(values.len() / 2, f64::total_cmp);
-    match below.iter().copied().max_by(f64::total_cmp) {
-        Some(before) if !odd => (before + *middle) / 2.,
-        _ => *middle,
-    }
-}
-
 /// Up to `limit` resonances of the spectra of x, y and z (bins `bin_width` apart from 0 Hz) between `low` and
 /// `high` Hz, the strongest first: local maxima above 12 × the median of their axis in that range. Each must also
 /// fall to half its power on both sides before rising above it, and have at least 1% of the strongest one's power,
@@ -367,8 +356,7 @@ pub fn find_peaks(spectra: [&[f64]; 3], bin_width: f64, (low, high): (f64, f64),
         if last < first + 2 {
             continue;
         }
-        let mut range = psd[first..=last].to_vec();
-        let threshold = PEAK_THRESHOLD * median(&mut range);
+        let threshold = PEAK_THRESHOLD * median(&psd[first..=last]);
         for index in first..=last {
             let power = psd[index];
             if power > threshold
@@ -862,8 +850,9 @@ impl Analyzer {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::shaketune::dsp::{self, psd};
+    use crate::shaketune::dsp::psd;
     use vo_common::pyjson;
+    use vo_common::random::hex;
 
     /// A deterministic noise source: xorshift and Box–Muller.
     pub struct Noise(u64);
@@ -911,16 +900,6 @@ pub mod tests {
                     .collect(),
             })
             .collect()
-    }
-
-    #[test]
-    fn the_median_is_the_sorted_one() {
-        let mut noise = Noise::new(5);
-        for count in [1, 2, 3, 8, 249, 250] {
-            let mut values: Vec<f64> = (0..count).map(|_| noise.gaussian()).collect();
-            let sorted = dsp::median(&values);
-            assert_eq!(median(&mut values), sorted, "{count} values");
-        }
     }
 
     #[test]
@@ -1248,10 +1227,6 @@ pub mod tests {
     }
 
     const FIXTURE: &str = "src/status/accel/testdata/live-frames.json";
-
-    fn hex(bytes: &[u8]) -> String {
-        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-    }
 
     /// Frames as vo-status sends them, each with what it decodes to, for Valve Oil UI's decoder tests
     /// (`ui/src/components/tune/motion/live-protocol.ts`). A frequency that isn't set decodes to null.

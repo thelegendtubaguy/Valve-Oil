@@ -109,9 +109,13 @@
 # the filament is back or the entry is edited, so a Klipper restart, after
 # which nothing is new, reports none.
 
-import importlib.util
 import logging
 import os
+
+from . import vo_print_starter as print_starter
+from . import vo_save_variables_fast as saves
+from .vo_printer_state import (print_state, saved_variables, save_variable,
+                               slot_number)
 
 VARIABLE = "vo_print_queue"
 LAST_VARIABLE = "vo_print_queue_last"
@@ -146,22 +150,6 @@ PROBLEMS = {
 FILAMENT_KEYS = ("filament", "vendor", "color")
 # A slot's filament for showing: its type, name, vendor, and color.
 NO_FILAMENT = ("", "", "", "")
-
-
-def _load(name):
-    """A module that is vo_<name> on the printer and <name>.py here."""
-    if __package__:
-        return importlib.import_module("%s.vo_%s" % (__package__, name))
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                        name + ".py")
-    spec = importlib.util.spec_from_file_location("vo_" + name, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-_starter = _load("print_starter")
-_saves = _load("save_variables_fast")
 
 
 def _is_int(value, low, high):
@@ -224,7 +212,7 @@ class PrintQueue:
         self.printer = config.get_printer()
         self.reactor = self.printer.get_reactor()
         self.gcode = self.printer.lookup_object("gcode")
-        self.starter = _starter.PrintStarter(self.printer)
+        self.starter = print_starter.PrintStarter(self.printer)
         self.entries = []
         # The copies set aside for paired printers, entries with `away`.
         self.away = []
@@ -297,20 +285,11 @@ class PrintQueue:
                          saved)
 
     # ------------------------------------------------------------- state
-    def _variables(self):
-        return getattr(self.printer.lookup_object("save_variables", None),
-                       "allVariables", None) or {}
-
     def _saved(self, name):
-        return _saves.with_percent(self._variables().get(name))
+        return saves.with_percent(saved_variables(self.printer).get(name))
 
     def _save(self, name, value):
-        save_vars = self.printer.lookup_object("save_variables", None)
-        if save_vars is not None:
-            save_vars.cmd_SAVE_VARIABLE(self.gcode.create_gcode_command(
-                "SAVE_VARIABLE", "SAVE_VARIABLE",
-                {"VARIABLE": name,
-                 "VALUE": repr(_saves.without_percent(value))}))
+        save_variable(self.printer, name, saves.without_percent(value))
 
     def _replace(self, entries, away=None):
         """Save the queue as `entries`, which it then is, and what is set aside
@@ -322,11 +301,6 @@ class PrintQueue:
         self.entries = entries
         self.away = away
         self.files_read = None
-
-    def _state(self):
-        print_stats = self.printer.lookup_object("print_stats", None)
-        return None if print_stats is None else print_stats.get_status(
-            self.reactor.monotonic()).get("state")
 
     def _index(self, entry_id):
         for index, entry in enumerate(self.entries):
@@ -365,7 +339,7 @@ class PrintQueue:
         box = self.printer.lookup_object("vo_box_runout_continue", None)
         if box is None or not box.box_count():
             return False
-        variables = self._variables()
+        variables = saved_variables(self.printer)
 
         def on(name):
             return str(variables.get(name, 0)).strip() in ("1", "True")
@@ -375,7 +349,7 @@ class PrintQueue:
 
     def _held(self, slot):
         """The IDs QIDI saved for the slot's filament, vendor, and color."""
-        variables = self._variables()
+        variables = saved_variables(self.printer)
         return tuple(str(variables.get("%s_slot%d" % (key, slot), ""))
                      for key in FILAMENT_KEYS)
 
@@ -488,9 +462,9 @@ class PrintQueue:
         clears only at the end of its spool, a while before the print goes on
         to another slot."""
         slot = next((slot for slot in before if slot not in loaded
-                     and str(self._variables().get("last_load_slot"))
-                     == "slot%d" % (slot,)), None)
-        if slot is None or self._state() != "printing" \
+                     and slot_number(saved_variables(self.printer).get(
+                         "last_load_slot")) == slot), None)
+        if slot is None or print_state(self.printer) != "printing" \
                 or self.printer.lookup_object(
                     "vo_box_runout_continue").inlet_filament(slot) \
                 is not False:
@@ -590,7 +564,7 @@ class PrintQueue:
             "mtime": stamp[1], "copies": 1, "tools": tools,
             "mesh_profile": choice.get("mesh_profile"),
             "polar_cooler": choice.get("polar_cooler"), "plateindex": None}
-        plates = _starter.plates(self.starter.source(filename))
+        plates = print_starter.plates(self.starter.source(filename))
         index = str(print_stats.get("plateindex"))
         if index in [str(other) for other, _ in plates]:
             self.started["plateindex"] = int(index)
@@ -614,7 +588,7 @@ class PrintQueue:
         place, or the entry alone when it names its plate or has just one."""
         if entry["plateindex"] is not None:
             return [entry]
-        plates = _starter.plates(self.starter.source(entry["file"]))
+        plates = print_starter.plates(self.starter.source(entry["file"]))
         return [dict(self._on_plate(entry, index, tools),
                      id="%s-%d" % (entry["id"], index) if place
                      else entry["id"])
@@ -817,7 +791,7 @@ class PrintQueue:
                 entry = self._choices(web_request, entry)
                 if stamp != (entry["size"], entry["mtime"]):
                     # The file sent since may not have its plate.
-                    plates = [plate for plate, _ in _starter.plates(
+                    plates = [plate for plate, _ in print_starter.plates(
                         self.starter.source(entry["file"]))]
                     if entry["plateindex"] not in plates:
                         entry["plateindex"] = plates[0] if plates else None
@@ -841,7 +815,7 @@ class PrintQueue:
     def _more(self, web_request, entries):
         """Copies of the running print put first in `entries`, with those of
         it that already are."""
-        if self._state() not in RUNNING or self.last is None:
+        if print_state(self.printer) not in RUNNING or self.last is None:
             raise web_request.error("No print is running to print more of.")
         copies = web_request.get("copies")
         first = entries[0] if entries else None
@@ -1077,7 +1051,7 @@ class PrintQueue:
     def _startable(self, entry_id, new):
         """The entry to start, or raises why it can't be."""
         error = self.printer.command_error
-        if self._state() in RUNNING:
+        if print_state(self.printer) in RUNNING:
             raise error("A print is already running.")
         if entry_id == LAST and self.last is None:
             raise error("There is no print to run again.")
@@ -1156,7 +1130,7 @@ class PrintQueue:
         except Exception as e:
             # A 3MF reads as extracting before it's opened, so only a print
             # that still runs counts as started.
-            if self._state() in RUNNING:
+            if print_state(self.printer) in RUNNING:
                 logging.exception("vo_print_queue: after the start")
                 return
             if entry["mesh_profile"] is not None \

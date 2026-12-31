@@ -10,7 +10,6 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Map, Value};
-use vo_common::paths;
 
 use super::calibrate::{self, Lock, MotorPlan, MotorResult, Record, Request, Step};
 use super::check;
@@ -22,14 +21,12 @@ use super::profiles::{self, tables_json};
 use super::report;
 use super::setup::{Mode, Setup};
 use super::verify::{self, PlannedRun};
-use super::write_atomic;
 use crate::shaketune::capture::Capture;
+use crate::tuning::{self, bits, from_bits, Outcome};
 
 pub const CAPTURE_FORMAT: &str = "vo-phase-correction-capture";
 pub const STATE_FORMAT: &str = "vo-phase-correction-state";
 pub const PROGRESS_FORMAT: &str = "vo-phase-correction-progress";
-const MAX_SETUP: u64 = 4 << 20;
-const MAX_STATE: u64 = 64 << 20;
 
 /// The session's private state: what was asked and measured so far.
 #[derive(Debug, Default)]
@@ -53,14 +50,6 @@ pub struct State {
     pub emitted: usize,
     pub warned: usize,
     pub rates: Vec<f64>,
-}
-
-fn bits(x: f64) -> Value {
-    json!(x.to_bits())
-}
-
-fn from_bits(v: &Value) -> Option<f64> {
-    v.as_u64().map(f64::from_bits)
 }
 
 impl State {
@@ -200,83 +189,63 @@ pub struct Session {
     pub checks: Vec<Vec<(f64, f64)>>,
 }
 
-fn read_json(path: &Path, limit: u64, what: &str) -> Result<Value, String> {
-    let meta = std::fs::metadata(path).map_err(|e| format!("Can't read {what} {}: {e}", path.display()))?;
-    if meta.len() > limit {
-        return Err(format!("{what} {} is too large.", path.display()));
-    }
-    let bytes = std::fs::read(path).map_err(|e| format!("Can't read {what} {}: {e}", path.display()))?;
-    serde_json::from_slice(&bytes).map_err(|_| format!("{what} {} isn't JSON.", path.display()))
-}
-
 /// An action's failure that ends the session.
 pub struct Failure(pub String);
 
 /// Something went wrong outside the measurement (exit 1).
 pub struct Fatal(pub String);
 
-pub enum Outcome {
-    Action(Value),
-    Fatal(String),
+fn plan_motors(setup: &Setup) -> Result<Vec<MotorPlan>, String> {
+    let plans = setup.plans()?;
+    Ok(setup
+        .motors
+        .iter()
+        .zip(plans)
+        .map(|(m, (plan, skipped))| MotorPlan {
+            geometry: setup.geometry(m),
+            plan,
+            skipped,
+            fingerprint: m.fingerprint.clone(),
+        })
+        .collect())
 }
 
 impl Session {
-    fn load_setup(dir: &Path) -> Result<Setup, Failure> {
-        let value = read_json(&dir.join("setup.json"), MAX_SETUP, "The setup").map_err(Failure)?;
-        Setup::parse(&value).map_err(Failure)
-    }
-
-    fn plan_motors(setup: &Setup) -> Result<Vec<MotorPlan>, Failure> {
-        let plans = setup.plans().map_err(Failure)?;
-        Ok(setup
-            .motors
-            .iter()
-            .zip(plans)
-            .map(|(m, (plan, skipped))| MotorPlan {
-                geometry: setup.geometry(m),
-                plan,
-                skipped,
-                fingerprint: m.fingerprint.clone(),
-            })
-            .collect())
-    }
-
-    fn results_path(&self, name: &str) -> PathBuf {
-        paths::host(&format!("{}/{name}", self.setup.results_dir.trim_end_matches('/')))
-    }
-
-    fn printer_path(&self, name: &str) -> String {
-        format!("{}/{name}", self.setup.results_dir.trim_end_matches('/'))
+    fn open(dir: &Path, state: State) -> Result<Session, Outcome> {
+        let refused = |message: String| {
+            let mut state = State {
+                ended: Some("fail".into()),
+                ..State::default()
+            };
+            tuning::fail_without_session(dir, &state.take_json(Mode::Calibrate), &message)
+        };
+        let setup = tuning::read_setup(dir)
+            .and_then(|v| Setup::parse(&v))
+            .map_err(refused)?;
+        let motors = plan_motors(&setup).map_err(refused)?;
+        Ok(Session {
+            dir: dir.to_path_buf(),
+            checks: check_speeds(&setup, &motors),
+            setup,
+            state,
+            motors,
+        })
     }
 
     fn save_state(&mut self) -> Result<(), Fatal> {
-        let text = serde_json::to_string(&self.state.take_json(self.setup.mode)).map_err(|e| Fatal(e.to_string()))?;
-        write_atomic(&self.dir.join("state.json"), &text).map_err(Fatal)
+        let state = self.state.take_json(self.setup.mode);
+        tuning::write(&self.dir.join("state.json"), &state).map_err(Fatal)
     }
 }
 
 /// `start <session-dir>`
 pub fn start(dir: &Path) -> Outcome {
-    let setup = match Session::load_setup(dir) {
-        Ok(s) => s,
-        Err(Failure(message)) => return fail_without_session(dir, &message),
+    let mut session = match Session::open(dir, State::default()) {
+        Ok(session) => session,
+        Err(outcome) => return outcome,
     };
-    let seed = setup.seed.unwrap_or_else(random_seed);
-    let motors = match Session::plan_motors(&setup) {
-        Ok(m) => m,
-        Err(Failure(message)) => return fail_without_session(dir, &message),
-    };
-    let checks = check_speeds(&setup, &motors);
-    let mut session = Session {
-        dir: dir.to_path_buf(),
-        setup,
-        state: State {
-            seed,
-            ..State::default()
-        },
-        motors,
-        checks,
-    };
+    let seed = session.setup.seed;
+    session.state.seed = seed.unwrap_or_else(|| u64::from_le_bytes(vo_common::random::random()));
     if session.setup.mode == Mode::Verify {
         for m in &session.setup.motors {
             match session.setup.profile_tables(&m.name) {
@@ -286,39 +255,18 @@ pub fn start(dir: &Path) -> Outcome {
             }
         }
     }
-    if let Err(e) = std::fs::create_dir_all(paths::host(&session.setup.results_dir)) {
-        return Outcome::Fatal(format!("Can't create {}: {e}", session.setup.results_dir));
+    if let Err(e) = session.setup.common.create_results() {
+        return Outcome::Fatal(e);
     }
     session.advance()
 }
 
 /// `next <session-dir> <capture>`
 pub fn next(dir: &Path, capture: &Path) -> Outcome {
-    let state_value = match read_json(&dir.join("state.json"), MAX_STATE, "The session's state") {
-        Ok(v) => v,
-        Err(e) => return Outcome::Fatal(e),
-    };
-    let Some(state) = State::from_json(state_value) else {
-        return Outcome::Fatal("The session's state isn't readable.".into());
-    };
-    if state.ended.is_some() {
-        return Outcome::Action(json!({"action": "fail", "message": "The session has ended.", "messages": []}));
-    }
-    let setup = match Session::load_setup(dir) {
-        Ok(s) => s,
-        Err(Failure(message)) => return fail_without_session(dir, &message),
-    };
-    let motors = match Session::plan_motors(&setup) {
-        Ok(m) => m,
-        Err(Failure(message)) => return fail_without_session(dir, &message),
-    };
-    let checks = check_speeds(&setup, &motors);
-    let mut session = Session {
-        dir: dir.to_path_buf(),
-        setup,
-        state,
-        motors,
-        checks,
+    let session = tuning::read_state(dir, State::from_json).and_then(|state| Session::open(dir, state));
+    let mut session = match session {
+        Ok(session) => session,
+        Err(outcome) => return outcome,
     };
     let analysed = session.analyse(capture);
     let _ = std::fs::remove_file(capture);
@@ -333,34 +281,6 @@ fn check_speeds(setup: &Setup, motors: &[MotorPlan]) -> Vec<Vec<(f64, f64)>> {
         return Vec::new();
     }
     motors.iter().map(|m| check::speeds(&m.geometry, &m.plan)).collect()
-}
-
-fn random_seed() -> u64 {
-    let mut seed = [0u8; 8];
-    if File::open("/dev/urandom")
-        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut seed))
-        .is_ok()
-    {
-        return u64::from_le_bytes(seed);
-    }
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0);
-    now ^ (std::process::id() as u64) << 32
-}
-
-/// A failure before the session's state exists: an ended state, so `next` refuses too.
-fn fail_without_session(dir: &Path, message: &str) -> Outcome {
-    let mut state = State {
-        ended: Some("fail".into()),
-        ..State::default()
-    };
-    let text = serde_json::to_string(&state.take_json(Mode::Calibrate)).unwrap_or_default();
-    if let Err(e) = write_atomic(&dir.join("state.json"), &text) {
-        return Outcome::Fatal(e);
-    }
-    Outcome::Action(json!({"action": "fail", "message": message, "messages": []}))
 }
 
 /// The constant tables of a calibration run: `[[0.0, |c|, arg c]]` per harmonic with a correction, both directions.
@@ -389,8 +309,7 @@ impl Session {
         if let Err(Fatal(e)) = self.save_state() {
             return Outcome::Fatal(e);
         }
-        let messages = self.state.warnings.clone();
-        Outcome::Action(json!({"action": "fail", "message": message, "messages": messages}))
+        tuning::failed(message, &self.state.warnings)
     }
 
     /// The run the session waits for: (motor, speed index, direction, kind, arm, request).
@@ -531,7 +450,7 @@ impl Session {
         let rows: Vec<[f64; 4]> = (0..samples.len())
             .map(|i| [samples.t[i], samples.x[i], samples.y[i], samples.z[i]])
             .collect();
-        let cruise = Cruise::new(rows, m.u, window, angle0, rate, &self.setup.accel_chip).map_err(Failure)?;
+        let cruise = Cruise::new(rows, m.u, window, angle0, rate, &self.setup.common.accel_chip).map_err(Failure)?;
         self.state.rates.push(cruise.fs);
         let (gap, med) = cruise.gap();
         if med > 0.0 && gap > (10.0 * med).max(0.005) && !self.state.gap_warned.contains(&m.name) {
@@ -540,7 +459,7 @@ impl Session {
                 "{}: accelerometer [{}] dropped data during a stroke (first at {} mm/s: {:.1} ms gap, samples every \
                  {:.2} ms) - check its wiring / bus load",
                 m.name,
-                self.setup.accel_chip,
+                self.setup.common.accel_chip,
                 fmt_g(v),
                 1000.0 * gap,
                 1000.0 * med
@@ -739,8 +658,8 @@ impl Session {
             },
             speeds.join(", "),
             hs.join(", "),
-            self.setup.center[0],
-            self.setup.center[1]
+            self.setup.common.center[0],
+            self.setup.common.center[1]
         ));
         lines
     }
@@ -901,17 +820,13 @@ impl Session {
         } else {
             Value::Null
         };
-        let mut progress = json!({"format": PROGRESS_FORMAT, "version": 1, "session": self.setup.session,
+        let mut progress = json!({"format": PROGRESS_FORMAT, "version": 1, "session": self.setup.common.session,
             "mode": self.setup.mode.name(), "done": done, "total": total, "current": current,
             "points": null, "runs": null});
         // Moved in, as json! copies what it is given
-        progress["points"] = report::rounded(Value::Array(points));
-        progress["runs"] = report::rounded(Value::Array(runs));
-        let text = serde_json::to_string(&progress).map_err(|e| Failure(e.to_string()))?;
-        write_atomic(&self.results_path("progress.json"), &text).map_err(Failure)
-    }
-
-    pub fn results_file(&self, name: &str) -> (PathBuf, String) {
-        (self.results_path(name), self.printer_path(name))
+        progress["points"] = Value::Array(points);
+        progress["runs"] = Value::Array(runs);
+        tuning::round(&mut progress);
+        self.setup.common.write_progress(&progress).map_err(Failure)
     }
 }

@@ -942,7 +942,7 @@ class Boards(harness.Host):
 
     Each board is (bootloader, application): bootloader "admitted", "inert" (an admitted build with an inert byte
     changed, which the tool names by the build it matched), or "unknown"; application "stock", "patched",
-    "unknown", or a QIDI version string: the manifest's predecessor or carried image of that version, or an image the
+    "unknown", or a version string: the manifest's predecessor, carried, or earlier image of that version, or an image the
     manifests don't have ("<version>+modified", or a version without either).
     """
 
@@ -979,7 +979,8 @@ class Boards(harness.Host):
                 **({"bootloader_build": bootloaders[0]} if boot == "inert" else {}),
                 "supported_bootloader": boot in ("admitted", "inert"),
                 "application_sha256": spec.get(app + "_sha256") or next(
-                    (entry["sha256"] for entry in (*spec.get("predecessors", ()), *spec.get("carried", ()))
+                    (entry["sha256"] for entry in (*spec.get("predecessors", ()), *spec.get("carried", ()),
+                                                   *spec.get("superseded", ()))
                      if entry["version"] == app),
                     next((entry["sha256"] for entry in spec.get("maker", ()) if entry["reports"] == app), UNKNOWN)),
                 # A firmware someone built themselves names the build machine in its version and build strings.
@@ -1330,6 +1331,14 @@ class BoardAdmissionTests(unittest.TestCase):
         calls, delivery = self.deliver(paths, printer, reporter, board_printer, admission)
         self.assertEqual(calls, [("thr", None, specs["thr"]["patched_sha256"]), ("mcu", True, "patched"), ("box", (1,), None)])
         self.assertEqual({status.state for status in delivery.admission.boards}, {board_firmware.CURRENT})
+        # A mainboard on the build before this one is updated too, also by automatic updates.
+        paths, printer, reporter, specs = self.smart5(("admitted", specs["mcu"]["superseded"][0]["version"]), existing=True)
+        printer.boards["thr"] = ("admitted", "patched")
+        board_printer, admission = self.preflight(paths, printer, reporter, environ={LOCK_HELD_ENV: "1"})
+        self.assertEqual((admission.board("mcu").state, admission.board("mcu").application),
+                         (board_firmware.NEEDS_IMAGE, "superseded"))
+        calls, _ = self.deliver(paths, printer, reporter, board_printer, admission)
+        self.assertIn(("mcu", True, "patched"), calls)
 
     def test_a_smart5_mainboard_this_release_doesnt_know_keeps_its_firmware_and_stops_nothing_else(self):
         for mcu in (("unknown", "stock"), ("admitted", "unknown")):

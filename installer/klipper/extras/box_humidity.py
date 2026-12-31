@@ -30,8 +30,10 @@
 # It never starts QIDI's Box drying itself.
 
 import logging
-import os
 import re
+
+from .vo_printer_state import (status_of, print_active, saved_variables,
+                               slot_label)
 
 WARNING_VARIABLE = "vo_box_humidity_warning"
 ALL_TYPES_VARIABLE = "vo_box_humidity_all_types"
@@ -42,9 +44,6 @@ MAX_THRESHOLD = 90.
 CHECK_TIME = 5.
 MAX_BOXES = 4
 SLOTS_PER_BOX = 4
-SLOT_LETTERS = "ABCD"
-FILAMENT_LIST = "officiall_filas_list.cfg"
-PRINT_STATES = ("printing", "paused", "extracting")
 # Filament types that take up moisture from the air, by the part of QIDI's
 # type before its first dash or space: PETG-CF counts as PETG, PA12-CF as
 # PA12, TPU-AERO 64D as TPU, PC-ABS-FR as PC.
@@ -56,11 +55,6 @@ SENSITIVE_TYPES = frozenset((
     "PC",
     "PPS",
 ))
-
-
-def slot_label(slot):
-    """Name a slot the way the QIDI Box card does, so slot 5 is 2B."""
-    return "%d%s" % (slot // SLOTS_PER_BOX + 1, SLOT_LETTERS[slot % SLOTS_PER_BOX])
 
 
 def type_family(filament_type):
@@ -80,12 +74,6 @@ def _number(value):
         return None
 
 
-def _text(value):
-    if value is None:
-        return ""
-    return str(value).strip().strip("'\"").strip()
-
-
 def _join(items):
     if len(items) < 3:
         return " and ".join(items)
@@ -97,12 +85,6 @@ class BoxHumidity:
         self.printer = config.get_printer()
         self.reactor = self.printer.get_reactor()
         self.gcode = self.printer.lookup_object("gcode")
-        config_file = self.printer.get_start_args().get("config_file")
-        self.list_path = (os.path.join(os.path.dirname(config_file),
-                                       FILAMENT_LIST)
-                          if config_file else None)
-        self.list_stamp = None
-        self.list_sections = {}
         self.in_print = False
         self.checked = set()
         self.alerts = {}
@@ -120,36 +102,20 @@ class BoxHumidity:
         self.reactor.register_timer(self._tick, self.reactor.NOW)
         logging.info("vo_box_humidity: active")
 
-    def _variables(self):
-        return getattr(self.printer.lookup_object("save_variables", None),
-                       "allVariables", None) or {}
-
     def warning_enabled(self):
-        value = self._variables().get(WARNING_VARIABLE, 1)
+        value = saved_variables(self.printer).get(WARNING_VARIABLE, 1)
         number = _number(value)
         return bool(value) if number is None else number != 0.
 
     def all_types(self):
-        return _number(self._variables().get(ALL_TYPES_VARIABLE)) == 1.
+        return _number(
+            saved_variables(self.printer).get(ALL_TYPES_VARIABLE)) == 1.
 
     def threshold(self):
-        value = _number(self._variables().get(THRESHOLD_VARIABLE))
+        value = _number(saved_variables(self.printer).get(THRESHOLD_VARIABLE))
         if value is None or not MIN_THRESHOLD <= value <= MAX_THRESHOLD:
             return DEFAULT_THRESHOLD
         return value
-
-    def _status(self, name, eventtime):
-        obj = self.printer.lookup_object(name, None)
-        if obj is None or not hasattr(obj, "get_status"):
-            return {}
-        status = obj.get_status(eventtime)
-        return status if hasattr(status, "get") else {}
-
-    def _printing(self, eventtime):
-        if self._status("print_stats", eventtime).get("state") in PRINT_STATES:
-            return True
-        sd = self.printer.lookup_object("virtual_sdcard", None)
-        return sd is not None and bool(sd.is_active())
 
     def _reading(self, box, eventtime):
         """(humidity, temperature) of a Box, None for a value it doesn't
@@ -157,7 +123,7 @@ class BoxHumidity:
         name = "aht20_f heater_box%d" % box
         if self.printer.lookup_object(name, None) is None:
             return None
-        status = self._status(name, eventtime)
+        status = status_of(self.printer, name, eventtime)
         humidity = _number(status.get("humidity"))
         if humidity is not None and not 0. <= humidity <= 100.:
             humidity = None
@@ -165,82 +131,17 @@ class BoxHumidity:
 
     def _drying(self, box, eventtime):
         """Whether the Box heats on a timer (vo_box_heat), as drying does."""
-        ends = self._status("vo_box_heat", eventtime).get("end_times")
+        ends = status_of(self.printer, "vo_box_heat",
+                         eventtime).get("end_times")
         return isinstance(ends, list) and box <= len(ends) \
             and ends[box - 1] is not None
-
-    def _filament_list(self):
-        """QIDI's officiall_filas_list.cfg as {section: {key: value}}, read
-        again when it changes."""
-        try:
-            info = os.stat(self.list_path)
-            stamp = (info.st_mtime_ns, info.st_size)
-        except (OSError, TypeError):
-            return {}
-        if stamp != self.list_stamp:
-            sections, section = {}, None
-            try:
-                with open(self.list_path, encoding="utf-8",
-                          errors="replace") as handle:
-                    for raw in handle:
-                        line = raw.strip()
-                        if not line or line.startswith(("#", ";")):
-                            continue
-                        header = re.match(r"^\[(.+)\]$", line)
-                        if header:
-                            section = sections.setdefault(
-                                header.group(1).strip(), {})
-                        elif section is not None and "=" in line:
-                            key, value = line.split("=", 1)
-                            section[key.strip()] = _text(value)
-            except OSError:
-                return {}
-            self.list_stamp, self.list_sections = stamp, sections
-        return self.list_sections
-
-    def _filament(self, slot, eventtime):
-        """{"type", "name"} of a slot's filament, or None: the filament
-        library's entry for the ID QIDI saved, else what QIDI has."""
-        library = self.printer.lookup_object("vo_filament_library", None)
-        found = library.by_id(_text(self._variables().get(
-            "filament_slot%d" % slot))) if library is not None else None
-        if found and _text(found["entry"].get("type")):
-            return {"type": _text(found["entry"]["type"]),
-                    "name": found["name"]}
-        boxes = self._status("box_extras", eventtime).get("boxes")
-        box = slot // SLOTS_PER_BOX
-        infos = boxes[box].get("filament_info") if isinstance(boxes, list) \
-            and box < len(boxes) and hasattr(boxes[box], "get") else None
-        if isinstance(infos, list):
-            # QIDI firmware that resolves each slot's filament (Max 4
-            # 01.01.07.01 on).
-            index = slot % SLOTS_PER_BOX
-            found = [info for info in infos if hasattr(info, "get")
-                     and info.get("index") == index]
-            info = found[0] if found else (
-                infos[index] if index < len(infos) else None)
-            if not hasattr(info, "get"):
-                return None
-            kind = _text(info.get("filament_type"))
-            name = " ".join(part for part in (_text(info.get("vendor_str")),
-                                              _text(info.get("filament_str")))
-                            if part)
-            return {"type": kind, "name": name or kind} if kind else None
-        # Earlier firmware saves a numeric ID from QIDI's filament list.
-        filament_id = _text(self._variables().get("filament_slot%d" % slot))
-        entry = self._filament_list().get("fila" + filament_id) \
-            if filament_id.isdigit() else None
-        if not entry or not entry.get("type"):
-            return None
-        return {"type": entry["type"],
-                "name": entry.get("filament") or entry["type"]}
 
     def slot_taken(self, slot, new_print):
         """A print takes SLOT, at its start when NEW_PRINT or at a tool
         change. The external spool and a slot on no connected Box aren't
         checked."""
         eventtime = self.reactor.monotonic()
-        if not self._printing(eventtime):
+        if not print_active(self.printer):
             return
         if new_print or not self.in_print:
             self.checked = set()
@@ -249,8 +150,8 @@ class BoxHumidity:
             self._publish(eventtime)
         if not self.warning_enabled():
             return
-        box_count = min(_number(self._variables().get("box_count")) or 0.,
-                        MAX_BOXES)
+        box_count = _number(saved_variables(self.printer).get("box_count"))
+        box_count = min(box_count or 0., MAX_BOXES)
         if slot >= int(box_count) * SLOTS_PER_BOX or slot in self.checked:
             return
         self.checked.add(slot)
@@ -276,12 +177,14 @@ class BoxHumidity:
         if reading is None or reading[0] is None \
                 or reading[0] < self.threshold():
             return None
-        filament = self._filament(slot, eventtime)
-        if filament is None or not (
-                self.all_types() or moisture_sensitive(filament["type"])):
+        runouts = self.printer.lookup_object("vo_box_runout_continue", None)
+        kind, name, vendor, _ = runouts.filament(slot, eventtime) \
+            if runouts is not None else ("", "", "", "")
+        if not kind or not (self.all_types() or moisture_sensitive(kind)):
             return None
         return {"box": box, "slot": slot_label(slot),
-                "filament": filament["name"], "type": filament["type"],
+                "filament": ("%s %s" % (vendor, name)).strip() or kind,
+                "type": kind,
                 "humidity": round(reading[0])}
 
     def printer_warnings(self):
@@ -331,7 +234,7 @@ class BoxHumidity:
         return eventtime + CHECK_TIME
 
     def _refresh(self, eventtime):
-        if not self._printing(eventtime):
+        if not print_active(self.printer):
             self.in_print = False
         threshold = self.threshold()
         humid = {}

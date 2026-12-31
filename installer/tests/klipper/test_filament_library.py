@@ -3,6 +3,7 @@ library can't be read or QIDI's database isn't the one Valve Oil knows. QIDI's d
 own QIDI module."""
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import sqlite3
@@ -10,6 +11,7 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter
 from installer.tests.gcode_flow.qidi import BoxSetup, filament_database
@@ -286,6 +288,52 @@ class FilamentLibraryTests(unittest.TestCase):
         self.assertEqual(qidi.get_max_temp_by_single_id("QFJ01"), 300)
         self.assertEqual(qidi.get_max_temp_by_single_id("QFJ00"), 270)
         self.assertEqual(list(qidi.material_data)[-2:], ["MyBrand PETG HT", "MyBrand PA"])
+        self.assertEqual(printer.gcode.responses, [])
+
+    def test_a_commit_that_changes_no_filament_parses_none(self):
+        """Parsing every entry runs on the thread that prints, and a paired printer's edit is saved in the same file
+        during a print without changing the library yet. Whatever does change is taken at the next check, a tag's
+        name, a filament's name, and the order included, and so is a library put back in the file's place."""
+        writer = self.database()
+        writer.execute("CREATE TABLE tag_names (tag_id, tag_name, id, own)")
+        writer.commit()
+        printer, library, qidi = self.start()
+
+        def check(statement=None):
+            """How many entries the next check parses, and whether QIDI's Box code has another list after it."""
+            before = qidi.material_data
+            if statement:
+                writer.execute(statement)
+                writer.commit()
+            with mock.patch.object(library_module.json, "loads", wraps=json.loads) as loads:
+                printer.tick(library_module.CHECK_TIME)
+            self.assertIs(library.given, qidi.material_data)
+            self.assertEqual(list(qidi.material_data), list(library.entries()))
+            return loads.call_count, qidi.material_data is not before
+
+        count = len(QIDI) + 1
+        self.assertEqual(check("INSERT INTO meta VALUES ('shared', 'an edit that waits')"), (0, False))
+        self.assertEqual(check("INSERT INTO tag_names VALUES ('QFJ07', 'Elsewhere', 'QFJ00', 0)"), (count, True))
+        self.assertEqual(library.tag_filament("QFJ07", "Elsewhere"), "QFJ00")
+        self.assertEqual(check("UPDATE operator SET name = 'MyBrand PETG'"), (count, True))
+        self.assertEqual(library.by_id("QFJ00")["name"], "MyBrand PETG")
+        self.assertEqual(check("UPDATE shipped SET position = 9 WHERE id = 'QFA00'"), (count, True))
+        self.assertEqual(check("UPDATE meta SET value = 'another'"), (0, False))
+        # QIDI's list is put back under the library while nothing is read.
+        qidi.material_data = dict(QIDI)
+        self.assertEqual(check(), (0, True))
+        self.assertEqual(qidi.get_max_temp_id("QFJ00", "QFA00"), 285)
+        # The same library in another file, and then another one. What this one's log has isn't theirs.
+        writer.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        for own, changed in ((None, (0, False)), ("DELETE FROM operator", (len(QIDI), True))):
+            copy = self.root / "copy.db"
+            with contextlib.closing(sqlite3.connect(str(copy))) as other:
+                writer.backup(other)
+                if own:
+                    other.execute(own)
+                    other.commit()
+            copy.replace(self.path)
+            self.assertEqual(check(), changed)
         self.assertEqual(printer.gcode.responses, [])
 
 

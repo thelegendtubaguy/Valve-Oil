@@ -9,6 +9,7 @@ rust-version.workspace = true
 
 [dependencies]
 bytes.workspace = true
+crc32fast.workspace = true
 foca.workspace = true
 libc.workspace = true
 miniz_oxide.workspace = true
@@ -18,6 +19,7 @@ roxmltree.workspace = true
 rusqlite.workspace = true
 rustfft.workspace = true
 rustls.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 sha1_smol.workspace = true
 turbojpeg.workspace = true

@@ -29,7 +29,7 @@ The installer SHALL identify the printer from its detected supported firmware, s
 #### Scenario: Printers sharing a SOC version are told apart by the SOC file name
 - **WHEN** two printers ship the same SOC version and the firmware manifest's SOC file name carries one printer's model prefix
 - **THEN** the installer uses that printer's firmware key, baseline, and macro folder
-- **AND** installed state, backups, and source-patch records carry that key
+- **AND** installed state, backups, and the backed-up QIDI sources' records carry that key
 
 #### Scenario: A known printer on firmware the release doesn't list
 - **WHEN** the firmware manifest's SOC file name carries a printer's model prefix and its version is one that printer doesn't list
@@ -117,7 +117,7 @@ Install, reinstall, restore, and uninstall SHALL execute as serialized, idle-pri
 - **WHEN** Update now races another installer or automatic update for the installer lock
 - **THEN** only the lock owner creates or finishes its update run and clears its pending release
 - **AND** the losing request reports the lock conflict without replacing the active run
-- **AND** the status API blocks mutations while an exclusive kernel lock is held, even before a run record exists, without claiming a shared print-admission lock or an unenrolled hourly check is an update
+- **AND** the status API blocks mutations while an exclusive kernel lock is held, even before a run record exists, without claiming a shared print-admission lock or an unenrolled update check is an update
 
 #### Scenario: Mutation begins only after complete preflight
 - **WHEN** a mutating operation starts
@@ -381,7 +381,7 @@ The package SHALL let the operator install, update, and remove the add-ons pinne
 - **AND** while a file from an earlier boot remains, ZeroTier is not started, and its service log names the file to delete to try again
 
 ### Requirement: QIDI Plus 5 support
-The installer SHALL admit QIDI Plus 5 firmware `01.01.02.01` as the Plus 5, with its own stock snapshot, guarded-patch variants, source-patch expectations, and macro folder. It SHALL apply Max 4 firmware and host fixes to a Plus 5 only where that Plus 5's hardware, bootloader, or kernel is recognized for them.
+The installer SHALL admit QIDI Plus 5 firmware `01.01.02.01` as the Plus 5, with its own stock snapshot, guarded-patch variants, and macro folder. It SHALL apply Max 4 firmware and host fixes to a Plus 5 only where that Plus 5's hardware, bootloader, or kernel is recognized for them.
 
 #### Scenario: Plus 5 firmware selects the Plus 5 baseline
 - **WHEN** installation starts on firmware `01.01.02.01` whose firmware manifest SOC file starts with `QD_PLUS5_SOC_`
@@ -440,7 +440,7 @@ The installed bundle SHALL be the `valve-oil` folder in the printer user's home.
 - **AND** an update check running from the earlier folder, left by an install that stopped first, still installs the release
 
 ### Requirement: QIDI Smart 5 support
-The installer SHALL admit QIDI Smart 5 firmware `01.01.02.01` as the Smart 5, under firmware key `smart5-01.01.02.01`, with its own stock snapshot, guarded-patch variants, source-patch expectations, and macro folder. It SHALL apply firmware and host fixes built for other printers to a Smart 5 only where that Smart 5's hardware, firmware image, bootloader, or kernel is recognized for them.
+The installer SHALL admit QIDI Smart 5 firmware `01.01.02.01` as the Smart 5, under firmware key `smart5-01.01.02.01`, with its own stock snapshot, guarded-patch variants, and macro folder. It SHALL apply firmware and host fixes built for other printers to a Smart 5 only where that Smart 5's hardware, firmware image, bootloader, or kernel is recognized for them.
 
 #### Scenario: Smart 5 firmware selects the Smart 5 baseline
 - **WHEN** installation starts on firmware `01.01.02.01` whose firmware manifest SOC file starts with `S5_SOC_`
@@ -492,9 +492,9 @@ Valve Oil SHALL record its installed state as JSON in the file `installer/packag
 - **AND** `scripts/check_release_manifest_loads.py` fails when a published release's own code reads a state this release writes differently, by the name the new package description gives or, from 26.11.22.3 on, by its own
 
 ### Requirement: A run reads the installed state once and writes it only when it changes
-An installer run, including the hourly update check, SHALL parse the installed state at most once while neither of its files changes, and SHALL NOT write either file, or the copy of the system ledger kept beside the config folder, when what it would write is already there.
+An installer run, including the update check, SHALL parse the installed state at most once while neither of its files changes, and SHALL NOT write either file, or the copy of the system ledger kept beside the config folder, when what it would write is already there.
 
-#### Scenario: The hourly check on an idle printer
+#### Scenario: The update check on an idle printer
 - **WHEN** the update check runs, and on an enrolled idle printer whose release is current goes on to reconcile the system changes, which change nothing
 - **THEN** it parses the installed state once, and neither state file nor the ledger's copy is written
 
@@ -535,17 +535,17 @@ The add-ons page SHALL poll the add-on list every 30 seconds, every 10 seconds w
 - **THEN** the add-ons page shows the add-on signed in or linked within about 10 seconds
 
 ### Requirement: QIDI Q2 support
-The installer SHALL admit QIDI Q2 firmware `01.01.03.04` under firmware key `q2-01.01.03.04`, and the Q2C, a Q2 without the chamber heater, on firmware `01.01.03.04` under `q2c-01.01.03.04`, each with its stock snapshot, source-patch expectations, guarded-patch variants, and the Q2's macro folder. It SHALL apply firmware and host fixes built for other printers to a Q2 only where that Q2's hardware, firmware image, bootloader, or kernel is recognized for them.
+The installer SHALL admit QIDI Q2 firmware `01.01.03.04` under firmware key `q2-01.01.03.04`, and the Q2C, a Q2 without the chamber heater, on firmware `01.01.03.04` under `q2c-01.01.03.04`, each with its stock snapshot, guarded-patch variants, and the Q2's macro folder. It SHALL apply firmware and host fixes built for other printers to a Q2 only where that Q2's hardware, firmware image, bootloader, or kernel is recognized for them.
 
 #### Scenario: Q2 firmware selects the Q2 baseline
 - **WHEN** installation starts on firmware `01.01.03.04` whose firmware manifest SOC file starts with `QD_Q2_SOC_`
-- **THEN** the Q2 stock snapshot, the Q2 variant of every guarded patch, the Q2 `homing.py` source patch, and `installer/klipper/printers/q2/` are used
+- **THEN** the Q2 stock snapshot, the Q2 variant of every guarded patch, and `installer/klipper/printers/q2/` are used
 - **AND** a guarded patch with no Q2 variant leaves the Q2's value unchanged
 - **AND** QIDI's Q2 `RESUME`, `PAUSE`, `CANCEL_PRINT`, `CUT_FILAMENT_1`, `MOVE_TO_TRASH`, `M106`, `M107`, `M84`, `homing_override`, `_lazy_home_inner`, `save_zoffset`, `set_zoffset`, `SHAPER_CALIBRATE`, `M603`, and `M604` are removed from `gcode_macro.cfg` by guarded deletions and provided by Valve Oil's macros and the Q2 compatibility file, its `M204` is removed by a guarded deletion so Klipper's own `M204` runs as on the other printers, its `filament_switch_sensor` is removed from `printer.cfg` as on the other printers, and uninstall puts them back
 
 #### Scenario: Q2C firmware selects the Q2C baseline
 - **WHEN** installation starts on firmware `01.01.03.04` whose firmware manifest SOC file starts with `QD_Q2C_SOC_`
-- **THEN** the installer names the printer the QIDI Q2C, says it is community-supported, and uses the Q2C stock snapshot, the Q2C variant of every guarded patch, the Q2's `homing.py` source patch, and `installer/klipper/printers/q2/`
+- **THEN** the installer names the printer the QIDI Q2C, says it is community-supported, and uses the Q2C stock snapshot, the Q2C variant of every guarded patch, and `installer/klipper/printers/q2/`
 - **AND** the same QIDI macros and sensor are removed as on a Q2, and uninstall puts back the Q2C's own text
 - **AND** its USB Boxes get `box.cfg` in the Q2's layout, and its THR and Boxes get the Q2's images
 - **AND** what these specs require of the Q2 they require of the Q2C, except where it needs the chamber heater

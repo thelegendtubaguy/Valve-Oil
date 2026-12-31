@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Offline checks for the Smart 5 mainboard firmware with the step loss detector.
+"""Offline checks for the Smart 5 mainboard firmware with the step loss detector and the `stats` fix.
 
 - The changes apply only to the pinned stock image, touch only the bytes the manifest names, and undo to QIDI's image.
 - QIDI's start-up code, run in emulation on both images, leaves the same data, the same fast code, and the detector
   behind it.
 - The data dictionary served by `identify`, run in emulation, differs from stock only in its version.
+- Klipper's `stats` message, run in emulation from many places on the 32-bit clock and across its wraps, goes out on
+  every pass of the task loop with QIDI's image, and once in 5 s with this one, with the right totals.
 - The detector, run in emulation on a simulated motor, counts nothing while the motor follows, is at rest, reverses, or
   is first switched on, and counts the cycles a motor loses, with their direction, when it is pushed out of step.
 
@@ -17,6 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import random
 import struct
 import sys
 import zlib
@@ -25,7 +28,7 @@ from pathlib import Path
 
 from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_MCLASS, UC_MODE_THUMB, Uc
 from unicorn.arm_const import (UC_ARM_REG_FPEXC, UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2,
-                               UC_ARM_REG_R3, UC_ARM_REG_SP, UC_CPU_ARM_CORTEX_M7)
+                               UC_ARM_REG_R3, UC_ARM_REG_R12, UC_ARM_REG_SP, UC_CPU_ARM_CORTEX_M7)
 
 from build_mcu_firmware import SMART5_MANIFEST, load_manifest, patch_mcu
 from flash_thr_firmware import stock_from_patched
@@ -35,6 +38,8 @@ BASE = 0x60020000
 FAST_CODE, FAST_CODE_SIZE = 0xCBFC, 0x3650
 RESET, STARTED = BASE + 0x22A1, BASE + 0x6A6C  # the reset handler, and main once the memory is set up
 IDENTIFY, SENDF = 0x1705, 0x35E0
+STATS_UPDATE, STATS_PERIOD = 0x1F1, 5 * 600_000_000
+STATS_COUNT, STATS_SEND_TIME, STATS_WRAPS = 0x20002674, 0x20008228, 0x2000822C  # then its sum and sum of squares
 CONTROL_STEP, CONTROL_STEP_POINTER = 0x2D40, 0x7C54
 STATE, MAGIC = 0x3650, 0x504C5356
 MOTORS = {"y": (0x200020A8, STATE + 8), "x": (0x200021DC, STATE + 80)}
@@ -133,6 +138,88 @@ def check_image(stock: bytes, manifest: dict) -> bytes:
     require({**new, "version": None} == {**old, "version": None}, "the dictionary differs beyond the version")
     print(f"image: {len(allowed)} bytes changed in place, start-up, dictionary, and QIDI's image rebuilt OK")
     return patched
+
+
+class Stats:
+    """The board's stats_update, called as its task loop does."""
+
+    def __init__(self, image: bytes):
+        self.uc, self.sent = started(image), []
+        self.uc.hook_add(UC_HOOK_CODE, self.sendf, begin=SENDF, end=SENDF)
+
+    def sendf(self, uc, address, size, user) -> None:
+        self.sent.append(tuple(uc.reg_read(register) for register in (UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3)))
+        for register in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_R12):
+            uc.reg_write(register, 0xDEADBEEF)  # a call may change these
+        uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+
+    def reset(self, clock: int) -> None:
+        """As after a message at `clock`."""
+        self.sent.clear()
+        self.uc.mem_write(STATS_COUNT, bytes(4))
+        self.uc.mem_write(STATS_SEND_TIME, struct.pack("<IIII", clock & 0xFFFFFFFF, 0, 0, 0))
+
+    def update(self, clock: int, busy: int) -> list[tuple[int, int, int]]:
+        """One pass of the task loop that ends at `clock` and was awake for `busy` ticks; returns what it sent."""
+        self.sent.clear()
+        for register, value in ((UC_ARM_REG_R0, clock - busy), (UC_ARM_REG_R1, clock)):
+            self.uc.reg_write(register, value & 0xFFFFFFFF)
+        self.uc.reg_write(UC_ARM_REG_SP, STACK)
+        self.uc.reg_write(UC_ARM_REG_LR, END | 1)
+        self.uc.emu_start(STATS_UPDATE, END, count=200)
+        require(self.uc.reg_read(UC_ARM_REG_PC) == END and self.uc.reg_read(UC_ARM_REG_SP) == STACK,
+                "stats_update didn't return")
+        return list(self.sent)
+
+    def wraps(self) -> int:
+        return struct.unpack("<I", self.uc.mem_read(STATS_WRAPS, 4))[0]
+
+
+def squares(total: int, busy: int) -> int:
+    """Klipper's sum of squares, in units of 256 ticks^2, which stays at its highest value once it reaches it."""
+    if busy > 0xFFFFF:
+        return 0xFFFFFFFF
+    add = (busy * busy + 255) // 256 if busy <= 0xFFFF else (busy + 255) // 256 * busy
+    return min(total + add, 0xFFFFFFFF)
+
+
+def check_stats(stock: bytes, patched: bytes) -> None:
+    seconds, phases = 44, 16  # the clock wraps every 7.16 s
+    messages = {}
+    for name, image, period in (("stock", stock, 0), ("patched", patched, STATS_PERIOD)):
+        board, passes, messages[name] = Stats(image), 0, 0
+        for phase in range(phases):
+            begin = phase * (1 << 32) // phases
+            loop = random.Random(phase)
+            board.reset(begin)
+            clock = last = begin
+            count = total = square = 0
+            while clock < begin + seconds * 600_000_000:
+                clock += loop.randrange(300_000, 15_000_000)  # 0.5 to 25 ms
+                busy = loop.choice((900, 2_500, 40_000, 90_000) if loop.random() < 0.999 else (1_200_000,))
+                count, total, square = count + 1, total + busy, squares(square, busy)
+                passes += 1
+                sent = board.update(clock, busy)
+                if clock - last < period:
+                    require(not sent, f"{name}: sent stats {clock - last} ticks after the last at clock {clock:#x}")
+                    continue
+                require(sent == [(count, total, square)],
+                        f"{name}: sent {sent} instead of {(count, total, square)} at clock {clock:#x}")
+                require(board.wraps() == clock >> 32, f"{name}: counted {board.wraps()} wraps at clock {clock:#x}")
+                messages[name] += 1
+                last, count, total, square = clock, 0, 0, 0
+        require(messages[name] == passes if not period else messages[name] == phases * (seconds // 5),
+                f"{name}: {messages[name]} stats messages in {phases} runs of {seconds} s and {passes} passes")
+    # The first tick a message may go out at, and the last one before the clock is back where the last message was.
+    edges = {step << 20 for step in range(1 << 12)} | {(edge + near) & 0xFFFFFFFF for near in range(-2, 3)
+                                                      for edge in (0, 1 << 31, STATS_PERIOD, -STATS_PERIOD)}
+    for begin in sorted(edges):
+        for after in (1, STATS_PERIOD - 1, STATS_PERIOD, (1 << 32) - 1):
+            board.reset(begin)
+            require(len(board.update(begin + after, 1)) == (after >= STATS_PERIOD),
+                    f"patched: wrong {after} ticks after a message at clock {begin:#x}")
+    print(f"stats: in {phases} runs of {seconds} s, QIDI's image sent {messages['stock']} messages, one a pass, and "
+          f"this one {messages['patched']}, one a period, with the right totals; {len(edges)} places on the clock OK")
 
 
 class Motor:
@@ -258,6 +345,7 @@ def main() -> int:
     stock = args.stock_image.read_bytes()
     try:
         patched = check_image(stock, manifest)
+        check_stats(stock, patched)
         check_detector(patched)
     except CheckFailed as error:
         print(f"FAILED: {error}", file=sys.stderr)

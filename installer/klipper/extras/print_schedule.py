@@ -44,10 +44,13 @@
 # epoch ("" and None without one), whether it joins the queue then, and the
 # notice or None.
 
-import importlib.util
 import logging
 import os
 import time
+
+from . import vo_print_starter as print_starter
+from . import vo_save_variables_fast as saves
+from .vo_printer_state import print_state, saved_variables, save_variable
 
 # How far ahead a print may be scheduled, seconds.
 MAX_AHEAD = 7 * 24 * 3600.
@@ -63,22 +66,6 @@ EXTERNAL_SLOT = 16
 RUNNING = ("printing", "paused", "extracting")
 # print_stats states a print leaves when it starts.
 IDLE = ("standby", "complete", "cancelled", "error")
-
-
-def _load(name):
-    """A module that is vo_<name> on the printer and <name>.py here."""
-    if __package__:
-        return importlib.import_module("%s.vo_%s" % (__package__, name))
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                        name + ".py")
-    spec = importlib.util.spec_from_file_location("vo_" + name, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-_starter = _load("print_starter")
-_saves = _load("save_variables_fast")
 
 
 def _file(name):
@@ -128,18 +115,16 @@ class PrintSchedule:
         self.printer = config.get_printer()
         self.reactor = self.printer.get_reactor()
         self.gcode = self.printer.lookup_object("gcode")
-        self.print_stats = None
         self.schedule = None
         self.notice = None
         # While the schedule's own start runs.
         self.starting = False
-        self.starter = _starter.PrintStarter(self.printer)
+        self.starter = print_starter.PrintStarter(self.printer)
         self.last_error = ""
         # vo-actor: the scheduled start time, with no print running, paused,
         # or extracting since any print start sends the schedule to the queue;
         # starts the print through vo_print_guard as the print dialog does.
         self.timer = self.reactor.register_timer(self._check)
-        self.printer.register_event_handler("klippy:connect", self._connect)
         self.printer.register_event_handler("klippy:ready", self._ready)
         self.printer.register_event_handler(
             "print_stats:printer_stats_changed", self._print_state)
@@ -147,14 +132,11 @@ class PrintSchedule:
             "VO_PRINT_SCHEDULE", self.cmd_VO_PRINT_SCHEDULE,
             desc="Schedule a print to start at a set time")
 
-    def _connect(self):
-        self.print_stats = self.printer.lookup_object("print_stats", None)
-
     def _ready(self):
-        variables = self._variables()
-        self.notice = _saves.with_percent(
+        variables = saved_variables(self.printer)
+        self.notice = saves.with_percent(
             variables.get(NOTICE_VARIABLE)) or None
-        saved = _saves.with_percent(variables.get(VARIABLE))
+        saved = saves.with_percent(variables.get(VARIABLE))
         self.schedule = _schedule(saved)
         if saved and self.schedule is None:
             logging.info("vo_print_schedule: dropped unreadable %r", saved)
@@ -168,24 +150,8 @@ class PrintSchedule:
         self.reactor.update_timer(self.timer, self.reactor.NOW)
 
     # ------------------------------------------------------------- state
-    def _variables(self):
-        return getattr(self.printer.lookup_object("save_variables", None),
-                       "allVariables", None) or {}
-
     def _save(self, name, value):
-        save_vars = self.printer.lookup_object("save_variables", None)
-        value = _saves.without_percent(value)
-        if save_vars is None or self._variables().get(name) == value:
-            return
-        save_vars.cmd_SAVE_VARIABLE(self.gcode.create_gcode_command(
-            "SAVE_VARIABLE", "SAVE_VARIABLE",
-            {"VARIABLE": name, "VALUE": repr(value)}))
-
-    def _state(self):
-        if self.print_stats is None:
-            return None
-        return self.print_stats.get_status(
-            self.reactor.monotonic()).get("state")
+        save_variable(self.printer, name, saves.without_percent(value))
 
     def _set_notice(self, notice):
         self.notice = notice
@@ -237,7 +203,8 @@ class PrintSchedule:
         while its file is copied, since the G-code lock is held. False when
         the schedule or the printer changed while this waited for the lock."""
         with self.gcode.get_mutex():
-            if self.schedule is not schedule or self._state() in RUNNING:
+            if self.schedule is not schedule \
+                    or print_state(self.printer) in RUNNING:
                 return False
             self.starting = True
             try:
@@ -276,7 +243,7 @@ class PrintSchedule:
             else:
                 self._drop("missed")
             return self.reactor.NEVER
-        if self.printer.is_shutdown() or self._state() in RUNNING:
+        if self.printer.is_shutdown() or print_state(self.printer) in RUNNING:
             return eventtime + RETRY
         logging.info("vo_print_schedule: starting %s", schedule["file"])
         try:
@@ -288,7 +255,7 @@ class PrintSchedule:
             error = ""
         # A 3MF reads as extracting before it's opened, so only a print that
         # still runs counts as started.
-        if not error or self._state() in RUNNING:
+        if not error or print_state(self.printer) in RUNNING:
             if self.notice is not None:
                 self._set_notice(None)
             self._clear()
@@ -324,7 +291,7 @@ class PrintSchedule:
             raise gcmd.error("That time has passed. Choose a later one.")
         if at > now + MAX_AHEAD:
             raise gcmd.error("A print can be scheduled up to 7 days ahead.")
-        if self._state() in RUNNING:
+        if print_state(self.printer) in RUNNING:
             raise gcmd.error("A print is running. Schedule the next one "
                              "when it has ended.")
         sdcard = self.printer.lookup_object("virtual_sdcard", None)
@@ -339,15 +306,18 @@ class PrintSchedule:
         choice = self.printer.lookup_object("vo_print_choice", None)
         if choice is not None:
             choice.check(self.reactor.monotonic(), mesh, polar, gcmd.error)
-        self.schedule = {
+        schedule = {
             "file": filename, "at": at, "slots": slots, "mesh_profile": mesh,
             "polar_cooler": polar, "queued": False,
             "entry": self.printer.lookup_object("vo_print_queue").entry(
                 filename, slots, mesh, polar)}
+        # Nothing changes when saving fails, so what the UIs show, and what
+        # starts, is what a restart brings back.
+        self._save(VARIABLE, schedule)
+        self.schedule = schedule
         self.last_error = ""
-        self._save(VARIABLE, self.schedule)
-        self._set_notice(None)
         self.reactor.update_timer(self.timer, self.reactor.NOW)
+        self._set_notice(None)
         logging.info("vo_print_schedule: %s at %s", filename, at)
         gcmd.respond_info("%s will start at %s." % (filename, time.strftime(
             "%Y-%m-%d %H:%M", time.localtime(at))))

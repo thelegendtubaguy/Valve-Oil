@@ -34,6 +34,8 @@ import os
 import socket
 import threading
 
+from .vo_printer_state import print_state, saved_variables
+
 VARIABLE = "vo_finish_light"
 MACRO = "gcode_macro VO_LIGHT_EFFECT"
 LIGHT_COMMANDS = ("NEOPIXEL_ENABLE", "NEOPIXEL_MODE", "VO_LIGHT_EFFECT")
@@ -123,7 +125,7 @@ class FinishLight:
                 or self.printer.lookup_object(MACRO, None) is None:
             logging.info("vo_finish_light: inactive: no RGB light")
             return
-        self.last_state = self._print_state(self.reactor.monotonic())
+        self.last_state = print_state(self.printer)
         # vo-actor: a print reaching complete, a print starting, or a running
         # print's progress; sends only the RGB light commands, which move
         # nothing.
@@ -131,8 +133,7 @@ class FinishLight:
 
     # ----------------------------------------------------------------- state
     def _on(self):
-        variables = getattr(self.printer.lookup_object("save_variables", None),
-                            "allVariables", None) or {}
+        variables = saved_variables(self.printer)
         raw = variables.get(VARIABLE, 1)
         if isinstance(raw, str):
             return raw.strip().lower() in TRUE_WORDS
@@ -140,12 +141,6 @@ class FinishLight:
             return float(raw) != 0
         except (TypeError, ValueError):
             return True
-
-    def _print_state(self, eventtime):
-        stats = self.printer.lookup_object("print_stats", None)
-        if stats is None:
-            return None
-        return stats.get_status(eventtime).get("state")
 
     def _effect(self):
         """VO_LIGHT_EFFECT's effect and color now."""
@@ -164,7 +159,7 @@ class FinishLight:
         if self.printer.is_shutdown():
             return self.reactor.NEVER
         try:
-            state = self._print_state(eventtime)
+            state = print_state(self.printer)
             if state != self.last_state:
                 if state == "complete" and self.last_state in ACTIVE:
                     self._finished()
@@ -215,7 +210,7 @@ class FinishLight:
     def _light(self, accent):
         eventtime = self.reactor.monotonic()
         effect, before = self._effect()
-        if self._print_state(eventtime) != "complete" or not self._on() \
+        if print_state(self.printer) != "complete" or not self._on() \
                 or effect != "status":
             return
         color = accent or DEFAULT_COLOR
