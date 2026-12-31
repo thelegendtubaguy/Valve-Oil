@@ -325,8 +325,9 @@ pub struct App {
     listing_ready: bool,
     /// The subscription Moonraker has from this screen, once Klipper's objects are subscribed.
     subscribed: Option<Value>,
-    /// The subscription wanted, and what it was worked out from: Move, Calibration, the page's extras, and standby.
-    want: Option<((bool, bool, usize, Option<Asleep>, usize), Value)>,
+    /// The subscription wanted, and what it was worked out from: Move, Calibration, Files' share, the page's extras, and
+    /// standby.
+    want: Option<(([bool; 3], usize, Option<Asleep>, usize), Value)>,
     /// When a subscription that leaves something out was first wanted ([`NARROW_AFTER`]).
     narrow_since: Option<Instant>,
     /// Fluidd's general settings and temperature presets as last read, each its own key.
@@ -360,6 +361,30 @@ pub struct App {
     slot_spool_ids: std::collections::BTreeSet<u64>,
     /// The last list of the library's spools read.
     library_run: u64,
+}
+
+/// Has [`crate::data::printer::Printer::subscription`] take in what the page on show reads.
+fn watch(state: &mut State, view: &View) {
+    let standby = view.standby;
+    let printer = &mut state.printer;
+    // Move is hidden while the bed dries.
+    let control = view.tab == Tab::Control && !crate::data::bed_dry::drying(printer);
+    printer.watch_moves = !standby && view.control.watching_moves(control);
+    printer.watch_share = !standby && view.tab == Tab::Files && state.share.set;
+    printer.watch_calibration =
+        !standby && view.tab == Tab::Settings && view.settings.pane == crate::screens::settings::Pane::Calibration;
+    printer.asleep = standby.then_some(match state.system.prefs.screensaver {
+        crate::data::system::Saver::Logo => Asleep::Status,
+        crate::data::system::Saver::Spools => Asleep::Boxes,
+        _ => Asleep::Readings,
+    });
+}
+
+/// Leaves of a state read from a file what Moonraker would send for the page on show.
+pub(crate) fn as_subscribed(state: &mut State, view: &View) {
+    watch(state, view);
+    print_flow::watch_objects(state, view);
+    state.printer.keep_subscribed();
 }
 
 impl App {
@@ -481,6 +506,7 @@ impl App {
             if self.trim_at.is_some_and(|at| now >= at) {
                 // A screen left behind, or every screen drawn once: what it ran no longer needs to stay mapped.
                 self.trim_at = None;
+                self.renderer.icons.layers.borrow_mut().clear();
                 let kb = self.trim();
                 self.note(format_args!("dropped {kb} kB of the program's pages"));
             }
@@ -765,7 +791,17 @@ impl App {
     }
 
     fn send(&mut self, call: Call) {
+        let saves = call.method == "server.database.post_item";
         self.request(call.method, call.params, Req::Action);
+        if saves {
+            // Settings asked for before this change would put the old value back: asked again instead.
+            let asked = self.pending.len();
+            let settings = |why: &Req| matches!(why, Req::Fluidd | Req::FluiddPresets | Req::Identity | Req::Screen);
+            self.pending.retain(|_, why| !settings(why));
+            if self.pending.len() < asked {
+                self.request_identity();
+            }
+        }
     }
 
     fn handle(&mut self, event: Event) {
@@ -901,17 +937,17 @@ impl App {
                 self.files_drag_end();
             }
             Gesture::Tap(x, y) => {
-                self.pressed = None;
                 self.dirty = true;
-                if self.slide((x, y), (x, y), true) {
-                    return;
-                }
-                if let Some(action) = hit(&self.hits, x, y) {
-                    self.act(action);
+                match self.tapped(x, y) {
+                    Some(Action::Settings(screens::settings::Act::Brightness)) => {
+                        self.slide((x, y), (x, y), true);
+                    }
+                    Some(action) => self.act(action),
+                    None => {}
                 }
             }
             Gesture::Hold(x, y) => {
-                if let Some(action) = hit(&self.hits, x, y) {
+                if let Some(action) = hit(&self.hits, x, y).filter(|action| self.pressed.as_ref() == Some(action)) {
                     self.held(action);
                 }
             }
@@ -949,6 +985,16 @@ impl App {
                 self.files_drag_end();
             }
         }
+    }
+
+    /// What a tap at (x, y) acts on: what the finger went down on, while it's still there. A page that changed under the
+    /// finger does nothing, so a tap never starts another print or presses another button than the one touched. A switch
+    /// names the state it turns to, so one that the printer turned meanwhile still takes the state the operator asked for.
+    pub(super) fn tapped(&mut self, x: f32, y: f32) -> Option<Action> {
+        let pressed = self.pressed.take()?;
+        let (_, there) = self.hits.iter().rev().find(|(r, _)| r.contains(x, y))?;
+        let switch = |a: &Action| format!("{a:?}").replace("true", "false");
+        (*there == pressed || switch(there) == switch(&pressed)).then_some(pressed)
     }
 
     /// The press decides which Box list, strip or backup handle owns a drag.
@@ -1126,27 +1172,15 @@ impl App {
     /// print's Objects page shows it, and while the screen sleeps, only what the sleeping screen reads. More is
     /// subscribed at once; less after [`NARROW_AFTER`], and twice ([`data_printer::narrows`]).
     pub(super) fn subscription_tick(&mut self, now: Instant) {
-        let standby = self.view.standby;
-        let printer = &mut self.state.printer;
-        // Move is hidden while the bed dries.
-        let control = self.view.tab == Tab::Control && !crate::data::bed_dry::drying(printer);
-        printer.watch_moves = !standby && self.view.control.watching_moves(control);
-        printer.watch_calibration = !standby
-            && self.view.tab == Tab::Settings
-            && self.view.settings.pane == crate::screens::settings::Pane::Calibration;
-        printer.asleep = standby.then_some(match self.state.system.prefs.screensaver {
-            crate::data::system::Saver::Logo => Asleep::Status,
-            crate::data::system::Saver::Spools => Asleep::Boxes,
-            _ => Asleep::Readings,
-        });
+        watch(&mut self.state, &self.view);
+        let printer = &self.state.printer;
         let ready = self.state.connected && self.listing && printer.klippy == Klippy::Ready;
         let Some(sent) = self.subscribed.as_ref().filter(|_| ready && !printer.objects.is_empty()) else {
             self.narrow_since = None;
             return;
         };
         let inputs = (
-            printer.watch_moves,
-            printer.watch_calibration,
+            [printer.watch_moves, printer.watch_calibration, printer.watch_share],
             printer.extra.len(),
             printer.asleep,
             printer.objects.len(),
@@ -1228,6 +1262,18 @@ impl App {
                 }
                 Effect::BlankTag(slot, tag, call) => self.blank_tag_send(slot, tag, call),
             }
+        }
+    }
+
+    /// Moonraker's active spool, or null for none: its details are read from Spoolman.
+    fn active_spool(&mut self, id: &Value) {
+        match id.as_u64() {
+            Some(id) => self.request(
+                "server.spoolman.proxy",
+                json!({"request_method": "GET", "path": format!("/v1/spool/{id}"), "use_v2_response": true}),
+                Req::Spool,
+            ),
+            None => self.state.spool = None,
         }
     }
 
@@ -1390,6 +1436,8 @@ impl App {
         self.loading.retain(|k| !k.starts_with("meta:") && !k.starts_with("spool:") && k != "box-settings");
         self.state.power_loss.sending = false;
         self.state.box_sent = None;
+        // An answer that Klipper may not have got: its status says whether the question still stands.
+        self.view.blank_tag.sent.clear();
         self.saver_requests_lost();
     }
 
@@ -1620,14 +1668,7 @@ impl App {
                 self.load_last_thumbnail();
                 self.queue_fetch();
             }
-            Req::SpoolId => match v["spool_id"].as_u64() {
-                Some(id) => self.request(
-                    "server.spoolman.proxy",
-                    json!({"request_method": "GET", "path": format!("/v1/spool/{id}"), "use_v2_response": true}),
-                    Req::Spool,
-                ),
-                None => self.state.spool = None,
-            },
+            Req::SpoolId => self.active_spool(&v["spool_id"]),
             Req::Spool => {
                 self.state.spool = Spool::parse(&v["response"]);
             }
@@ -1944,6 +1985,9 @@ impl App {
                     Some(job) => self.last_job(Some(job)),
                     None => self.request("server.history.list", json!({"limit": 1, "order": "desc"}), Req::History),
                 }
+                if change["action"] == "finished" {
+                    self.saver_stale();
+                }
             }
             "notify_filelist_changed" => {
                 // A file whose metadata was refused is asked for again once Moonraker says it changed.
@@ -1991,7 +2035,10 @@ impl App {
                     self.spool_page_opened();
                 }
             }
-            "notify_active_spool_set" => self.request("server.spoolman.get_spool_id", Value::Null, Req::SpoolId),
+            "notify_active_spool_set" => {
+                self.dirty = true;
+                self.active_spool(&params[0]["spool_id"]);
+            }
             // A timelapse setting changed in VO UI or Fluidd. Its frames and renders come here too, and change nothing.
             "notify_timelapse_event" => self.dirty |= self.state.timelapse.changed(&params[0]),
             // Console lines, for a failed Box step's error; the next frame shows it.
@@ -2214,6 +2261,94 @@ mod tests {
 
     fn metadata_asked(app: &App) -> usize {
         app.pending.values().filter(|r| matches!(r, Req::Meta(_))).count()
+    }
+
+    #[test]
+    fn a_tap_acts_only_on_what_the_finger_went_down_on() {
+        use crate::screens::plate::PlateAct;
+        use crate::screens::settings::Act;
+        let r = Rect::new(100.0, 100.0, 80.0, 56.0);
+        let tap = |app: &mut App, down: Action, up: Action| {
+            app.hits = vec![(r, down)];
+            app.gesture(Gesture::Press(120.0, 120.0));
+            app.hits = vec![(r, up)];
+            app.gesture(Gesture::Tap(120.0, 120.0));
+        };
+        let mut app = app();
+        tap(&mut app, Action::Tab(Tab::Files), Action::Tab(Tab::Settings));
+        assert_eq!(app.view.tab, Tab::Home, "the page changed under the finger");
+        let start = |id: &str| Action::Plate(PlateAct::Start(id.into()));
+        app.hits = vec![(r, start("1"))];
+        app.gesture(Gesture::Press(120.0, 120.0));
+        app.hits = vec![(r, start("2"))];
+        assert_eq!(app.tapped(120.0, 120.0), None, "another print is next now");
+        app.gesture(Gesture::Tap(120.0, 120.0));
+        assert_eq!(app.view.tab, Tab::Home, "and a tap with nothing pressed does nothing");
+        tap(&mut app, Action::Tab(Tab::Files), Action::Tab(Tab::Files));
+        assert_eq!(app.view.tab, Tab::Files);
+        // A switch that turned meanwhile takes the state asked for.
+        let during = |on| Action::Settings(Act::SleepDuringPrint(on));
+        tap(&mut app, during(true), during(false));
+        assert!(app.state.system.prefs.sleep_during_print);
+        // Cancel that comes up under a held finger isn't held.
+        app.hits = vec![(r, Action::Tune)];
+        app.gesture(Gesture::Press(120.0, 120.0));
+        app.hits = vec![(r, Action::Cancel)];
+        app.gesture(Gesture::Hold(120.0, 120.0));
+        assert_eq!(app.view.print.cancel_hold, None);
+        app.gesture(Gesture::Press(120.0, 120.0));
+        app.gesture(Gesture::Hold(120.0, 120.0));
+        assert!(app.view.print.cancel_hold.is_some());
+    }
+
+    #[test]
+    fn a_settings_read_sent_before_a_change_doesnt_undo_it() {
+        let mut app = app();
+        let asked = |app: &App| -> Vec<u64> {
+            let ids = app.pending.iter().filter(|(_, r)| matches!(r, Req::Screen)).map(|(id, _)| *id);
+            ids.collect()
+        };
+        app.request_identity();
+        let before = asked(&app)[0];
+        app.settings_act(crate::screens::settings::Act::Sleep(30));
+        assert_eq!(app.state.system.prefs.sleep_minutes, 30);
+        app.moonraker(Incoming::Reply { id: before, result: Ok(json!({"value": {"sleep_minutes": 5}})) });
+        assert_eq!(app.state.system.prefs.sleep_minutes, 30, "the old value came after the change");
+        let after = asked(&app);
+        assert!(after.len() == 1 && after[0] != before, "asked again");
+        app.moonraker(Incoming::Reply { id: after[0], result: Ok(json!({"value": {"sleep_minutes": 30}})) });
+        app.pending.clear();
+        app.settings_act(crate::screens::settings::Act::Sleep(10));
+        assert_eq!(asked(&app).len(), 0, "a change with no read on its way asks nothing");
+    }
+
+    #[test]
+    fn the_share_waits_for_what_klipper_runs_now() {
+        let mut app = app();
+        app.state.printer.set_objects(&json!({"objects": ["webhooks", "print_stats", "idle_timeout"]}));
+        let idle = |app: &mut App| {
+            watch(&mut app.state, &app.view);
+            app.state.printer.subscription()["objects"]["idle_timeout"].clone()
+        };
+        app.view.tab = Tab::Files;
+        assert_eq!(idle(&mut app), Value::Null, "no share");
+        app.state.share.set = true;
+        assert_eq!(idle(&mut app), json!(["state"]));
+        app.view.tab = Tab::Home;
+        assert_eq!(idle(&mut app), Value::Null);
+    }
+
+    #[test]
+    fn a_new_active_spool_is_read_with_one_request() {
+        let mut app = app();
+        app.state.place = Some(Place::Spoolman);
+        app.pending.clear();
+        app.notify("notify_active_spool_set", json!([{"spool_id": 7}]));
+        let asked: Vec<bool> = app.pending.values().map(|r| matches!(r, Req::Spool)).collect();
+        assert_eq!(asked, [true]);
+        app.state.spool = Some(Spool { id: 7, ..Spool::default() });
+        app.notify("notify_active_spool_set", json!([{"spool_id": null}]));
+        assert_eq!((app.state.spool.is_none(), app.pending.len()), (true, 1));
     }
 
     #[test]

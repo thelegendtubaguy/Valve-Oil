@@ -121,7 +121,7 @@ pub fn key(s: &State, look: &Look) -> u64 {
         Saver::Logo => (s.identity.title(), status_line(s)).hash(&mut h),
         Saver::Stats => {
             s.saver.totals.map(|t| (t.jobs, t.print_time.to_bits(), t.filament.to_bits())).hash(&mut h);
-            s.saver.week.map(|w| w.map(f64::to_bits)).hash(&mut h);
+            s.saver.week.map(|w| (w.day, w.secs.map(f64::to_bits))).hash(&mut h);
         }
         Saver::Image => s.saver.image().map(|img| img.id).hash(&mut h),
         // Each frame of these differs from the last; the Gallery's also when a picture comes or goes.
@@ -558,13 +558,13 @@ fn stats<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
         widgets::text(ui, cx - ww / 2.0, nums_top + 66.0 + 8.0, lh(17.0), what, ws, t.ink_3);
     }
 
-    let Some(week) = s.saver.week else { return };
+    let today = saver::local_day(s.now);
+    let Some(week) = s.saver.week.map(|week| week.until(today)) else { return };
     let max = week.iter().cloned().fold(0.0, f64::max).max(1.0);
     let bars_w = 360.0;
     let side_w = 150.0;
     let left = 400.0 - (bars_w + 16.0 + side_w) / 2.0 + dx;
     let bw = (bars_w - 6.0 * 10.0) / 7.0;
-    let today = saver::local_day(s.now);
     for (i, secs) in week.iter().enumerate() {
         let x = left + i as f32 * (bw + 10.0);
         let h = ((secs / max) * 62.0).max(3.0) as f32;
@@ -704,6 +704,31 @@ mod tests {
         assert_eq!(shown(&s), Saver::Image, "black while it's read");
         s.saver.image_file = None;
         assert_eq!(shown(&s), Saver::Clock);
+    }
+
+    #[test]
+    fn stats_puts_the_hours_under_their_days_after_midnight() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/saver-stats.json");
+        let (mut s, _) = crate::fixture::load(&path).unwrap();
+        let look = Look::new(&s.identity);
+        let fonts = crate::gfx::text::Fonts::new();
+        let day = saver::local_day(s.now);
+        s.saver.week = Some(saver::Week { day, secs: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 21_600.0] });
+        // Each bar's height, and today's in the accent.
+        let bars = |s: &State| -> Vec<(i32, bool)> {
+            let mut ui: Ui<crate::screens::Action> = Ui::new(&fonts, &look.theme, None);
+            draw_as(&mut ui, s, &look, Saver::Stats);
+            let accent = look.theme.accent;
+            let boxes = ui.finish().items.into_iter().filter_map(|item| match item.step {
+                Step::Box { r, radius: 5.0, fill, .. } => Some((r.h as i32, fill == accent)),
+                _ => None,
+            });
+            boxes.collect()
+        };
+        let empty = (3, false);
+        assert_eq!(bars(&s), [empty, empty, empty, empty, empty, empty, (62, true)]);
+        s.now += 86_400.0;
+        assert_eq!(bars(&s), [empty, empty, empty, empty, empty, (62, false), (3, true)]);
     }
 
     #[test]

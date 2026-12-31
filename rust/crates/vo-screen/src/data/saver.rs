@@ -72,6 +72,21 @@ pub struct Totals {
     pub filament: f64,
 }
 
+/// Seconds printed on each of seven local days, `day` last.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Week {
+    pub day: i64,
+    pub secs: [f64; 7],
+}
+
+impl Week {
+    /// The seven days up to `today`: those since it was read have nothing printed yet.
+    pub fn until(&self, today: i64) -> [f64; 7] {
+        let at = |i: usize| usize::try_from(i as i64 + today - self.day).ok();
+        std::array::from_fn(|i| at(i).and_then(|i| self.secs.get(i)).copied().unwrap_or(0.0))
+    }
+}
+
 /// The lines Rain lets fall and the file they come from.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rain {
@@ -88,8 +103,7 @@ pub struct SaverData {
     pub totals: Option<Totals>,
     /// When the first print in the history started.
     pub since: Option<f64>,
-    /// Seconds printed on each of the last seven local days, today last.
-    pub week: Option<[f64; 7]>,
+    pub week: Option<Week>,
     pub rain: Option<Rain>,
     /// Screensavers drawn small for Settings' screensaver page, and smaller for its row on Settings → Screen, while
     /// Settings shows them.
@@ -236,7 +250,7 @@ pub fn weekday_letter(day: i64, language: Language) -> &'static str {
 
 /// Seconds printed on each of the seven local days up to `now`'s, today last, from `server.history.list` (each job's
 /// print time counts on the day it started).
-pub fn week(result: &Value, now: f64) -> [f64; 7] {
+pub fn week(result: &Value, now: f64) -> Week {
     let today = local_day(now);
     let mut out = [0.0; 7];
     for j in result.get("jobs").and_then(Value::as_array).into_iter().flatten() {
@@ -246,7 +260,7 @@ pub fn week(result: &Value, now: f64) -> [f64; 7] {
             out[6 - back as usize] += secs.max(0.0);
         }
     }
-    out
+    Week { day: today, secs: out }
 }
 
 /// The month and year an epoch time falls in: "March 2026".
@@ -613,6 +627,15 @@ mod tests {
         let long = format!("x\nG1 X{}", "1".repeat(60));
         assert_eq!(rain_lines(&long)[0], "G1");
         assert_eq!(rain_lines("x\nG1 X243.834 Y165.531 E.05034"), ["G1 X243.834 Y165.531"]);
+    }
+
+    #[test]
+    fn the_week_moves_on_at_midnight() {
+        let week = Week { day: 100, secs: [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0] };
+        assert_eq!(week.until(100), week.secs);
+        assert_eq!(week.until(102), [3.0, 4.0, 5.0, 6.0, 7.0, 0.0, 0.0]);
+        assert_eq!(week.until(200), [0.0; 7]);
+        assert_eq!(week.until(99), [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0], "a clock set back");
     }
 
     #[test]

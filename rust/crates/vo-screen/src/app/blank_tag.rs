@@ -27,9 +27,8 @@ impl App {
         let hit = self.hits.iter().rev().find(|(r, _)| r.contains(at.0, at.1)).map(|(_, a)| a.clone());
         match g {
             Gesture::Press(..) => self.pressed = hit,
-            Gesture::Tap(..) => {
-                self.pressed = None;
-                if let Some(action @ (Action::BlankTag(_) | Action::DismissToast)) = hit {
+            Gesture::Tap(x, y) => {
+                if let Some(action @ (Action::BlankTag(_) | Action::DismissToast)) = self.tapped(*x, *y) {
                     self.act(action);
                 }
             }
@@ -166,6 +165,17 @@ mod tests {
         app.moonraker(Incoming::Reply { id: asked[0].0, result: Err((400, "Slot 1A has no blank spool tag".into())) });
         assert_eq!(question(&app), Some(0), "asked again");
         assert!(app.view.toast.as_ref().is_some_and(|t| t.text.contains("no blank spool tag")));
+    }
+
+    #[test]
+    fn an_answer_lost_with_the_connection_is_asked_again() {
+        let mut app = blank_app();
+        tap_on(&mut app, Action::BlankTag(Act::Ignore(0, "a1b2c3d4".into())));
+        assert_eq!(question(&app), None);
+        app.moonraker(Incoming::Disconnected);
+        app.state.connected = true;
+        app.state.printer.unanswered = false;
+        assert_eq!(question(&app), Some(0), "Klipper still asks");
     }
 
     #[test]

@@ -607,7 +607,7 @@ pub fn command(p: &Printer, knob: &Knob, value: f64, base: f64) -> Option<String
         Knob::Heater(o) => heaters::heater_gcode(o, value.round()),
         Knob::Speed => cmd::speed(value),
         Knob::Flow => cmd::flow(value),
-        Knob::ZOffset => cmd::z_adjust(value - base),
+        Knob::ZOffset => cmd::z_adjust(p, value - base),
         Knob::PressureAdvance => cmd::pressure_advance(value),
         Knob::Fan(o) => cmd::fan(tune_fans(p).into_iter().find(|f| f.object == *o)?.p, value),
     })
@@ -666,6 +666,7 @@ mod tests {
             "print_stats": {"state": "printing", "filename": "a.gcode"},
             "extruder": {"target": 250.0},
             "gcode_move": {"speed_factor": 1.0, "extrude_factor": 0.98, "homing_origin": [0.0, 0.0, -0.02, 0.0]},
+            "toolhead": {"homed_axes": "xyz"},
             "fan_generic cooling_fan": {"speed": 0.8},
         }));
         s.printer.set_settings(&json!({"extruder": {"min_temp": 0, "max_temp": 360}}));

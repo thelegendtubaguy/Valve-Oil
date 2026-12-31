@@ -5,6 +5,7 @@
 use crate::gfx::hash::{FxBuild, FxHashMap};
 use crate::ui::widgets::SparkMemo;
 use serde_json::{json, Map, Value};
+use std::cell::OnceCell;
 use std::collections::{HashMap, VecDeque};
 
 /// Samples kept per heater: ten minutes at Moonraker's one a second.
@@ -93,10 +94,14 @@ pub struct Printer {
     pub extra: Map<String, Value>,
     /// Control's Move tab or a lubrication job is showing, so the toolhead's position and steppers are subscribed.
     pub watch_moves: bool,
+    /// Files is showing with a network share set up, so `idle_timeout` says whether the share can copy.
+    pub watch_share: bool,
     /// Calibration is showing, so `idle_timeout` says whether another G-code operation runs.
     pub watch_calibration: bool,
     /// The screen sleeps: only what wakes it, what standby acts on, and what the screensaver shows is subscribed.
     pub asleep: Option<Asleep>,
+    /// The print queue as read from `status`, until Klipper reports a change to it ([`super::print_queue::queue`]).
+    pub(super) queue: OnceCell<Option<super::print_queue::Queue>>,
     /// `objects` as a set, for [`Printer::has`].
     names: std::collections::HashSet<String, FxBuild>,
 }
@@ -159,13 +164,31 @@ const SUBSCRIBE_FIELDS: &[(&str, &[&str])] = &[
     ("fan", &["speed"]),
     ("motion_report", &["live_velocity", "live_extruder_velocity"]),
     // What was measured of each filament, which prints, Tune, spools, and Filament's page show, and a measurement's
-    // progress.
+    // progress; the hotends it was measured with and the fitted one; and the print's max flow limit.
     (
         super::measured::OBJECT,
-        &["supported", "running", "kind", "stage", "progress", "steps", "result", "filament", "curves", "flows"],
+        &[
+            "supported",
+            "running",
+            "kind",
+            "stage",
+            "progress",
+            "steps",
+            "result",
+            "filament",
+            "curves",
+            "flows",
+            "hotend",
+            "hotends",
+            "limit",
+            "unlimited",
+            "slowing",
+        ],
     ),
     // The print's speed, flow, and Z offset, not the positions that change with every move.
     ("gcode_move", &["speed_factor", "extrude_factor", "homing_origin"]),
+    // Whether Z is homed, for Tune's Z offset, not the position that changes with every move.
+    ("toolhead", &["homed_axes"]),
     // Whether a file prints and how far through it is, not the file position that changes with every line.
     ("virtual_sdcard", &["is_active", "progress"]),
     ("display_status", &["progress"]),
@@ -186,8 +209,8 @@ const SUBSCRIBE_FIELDS: &[(&str, &[&str])] = &[
     // Valve Oil's setup warnings: Calibration's input shaper warning, and the Box tab's Boxes left out of box.cfg.
     // They change only when a warning comes or goes.
     ("vo_printer_warnings", &["warnings"]),
-    // The slots a print uses and the slots being moved, not the slots waiting their turn.
-    ("vo_box_spare_slots", &["print_slots", "moving"]),
+    // The slots a print uses, the slots being moved, and those waiting their turn, which offer no Eject.
+    ("vo_box_spare_slots", &["print_slots", "moving", "queued"]),
     // Each Box slot's Spoolman spool, the slots whose new tag needs one, and the loaded slot.
     (super::spoolman::OBJECT, super::spoolman::FIELDS),
     // Klipper's by-hand bed screws helper, which opens Bed screws when it starts; it changes only while it runs.
@@ -220,8 +243,10 @@ const ASLEEP: &[(&str, Option<&[&str]>)] = &[
     // progress, which changes every few seconds.
     (super::print_queue::OBJECT, Some(&["entries", "next", "last", "waiting", "error", "takes_over"])),
 ];
-/// Configuration sections kept from `configfile.settings`: heater limits, the bed's size, and its screws.
+/// Configuration sections kept from `configfile.settings`: heater limits, the maximums QIDI advertises, the bed's size,
+/// and its screws.
 const SETTINGS: &[&str] = &[
+    super::heaters::PROFILE,
     "extruder",
     "heater_bed",
     "stepper_x",
@@ -275,6 +300,26 @@ pub fn narrows(old: &Value, new: &Value) -> bool {
     })
 }
 
+/// Two subscriptions to one object as one: None for nothing, null for every field.
+fn join(a: Option<Value>, b: Option<Value>) -> Option<Value> {
+    match (a, b) {
+        (None, one) | (one, None) => one,
+        (Some(Value::Array(mut a)), Some(Value::Array(b))) => {
+            a.extend(b.into_iter().filter(|field| !a.contains(field)).collect::<Vec<_>>());
+            Some(Value::Array(a))
+        }
+        _ => Some(Value::Null),
+    }
+}
+
+/// Leaves only the subscribed fields of an object's status. False for an object that isn't subscribed.
+fn keep(status: &mut Value, sent: Option<&Value>) -> bool {
+    if let (Some(fields), Some(Value::Array(sent))) = (status.as_object_mut(), sent) {
+        fields.retain(|field, _| sent.iter().any(|f| f == field));
+    }
+    sent.is_some()
+}
+
 impl Printer {
     /// The `printer.objects.subscribe` objects for what this printer has: what the screens read and nothing else, and
     /// while the screen sleeps, only what it reads asleep. Add an object here when a screen needs one; each subscribed
@@ -304,7 +349,8 @@ impl Printer {
         if asleep.is_none() {
             for (name, fields) in &self.extra {
                 if self.has(name) {
-                    objects.insert(name.clone(), fields.clone());
+                    let joined = join(objects.remove(name), Some(fields.clone())).unwrap_or_default();
+                    objects.insert(name.clone(), joined);
                 }
             }
         }
@@ -314,6 +360,15 @@ impl Printer {
     /// What of `name` the screen reads awake: None for nothing, null for every field. A page's own objects (Move's)
     /// only with `pages`.
     fn awake_fields(&self, name: &str, pages: bool) -> Option<Value> {
+        let fields = self.fields(name, pages && self.watch_moves, pages && self.watch_calibration);
+        if pages && self.watch_share && name == "idle_timeout" {
+            return join(fields, Some(json!(["state"])));
+        }
+        fields
+    }
+
+    /// [`Printer::awake_fields`] with Move's or Calibration's own objects.
+    fn fields(&self, name: &str, moves: bool, calibration: bool) -> Option<Value> {
         if box_heater_number(name).is_some() {
             return Some(json!(HEATER_FIELDS));
         }
@@ -323,13 +378,16 @@ impl Printer {
         if SUBSCRIBE.contains(&name) || SUBSCRIBE_TYPES.iter().any(|t| name.starts_with(t)) || name == BOX_EXTRAS {
             return Some(Value::Null);
         }
-        let fields = SUBSCRIBE_TYPE_FIELDS
-            .iter()
-            .find(|(t, _)| name.starts_with(t))
-            .or_else(|| SUBSCRIBE_FIELDS.iter().find(|(o, _)| *o == name))
-            .or_else(|| SUBSCRIBE_MOVES.iter().find(|(o, _)| pages && self.watch_moves && *o == name))
-            .or_else(|| SUBSCRIBE_CALIBRATION.iter().find(|(o, _)| pages && self.watch_calibration && *o == name));
-        fields.map(|(_, f)| json!(f))
+        let named = |list: &[(&str, &[&str])]| list.iter().find(|(o, _)| *o == name).map(|(_, f)| json!(f));
+        let fan = SUBSCRIBE_TYPE_FIELDS.iter().find(|(t, _)| name.starts_with(t)).map(|(_, f)| json!(f));
+        let mut fields = join(fan, named(SUBSCRIBE_FIELDS));
+        if moves {
+            fields = join(fields, named(SUBSCRIBE_MOVES));
+        }
+        if calibration {
+            fields = join(fields, named(SUBSCRIBE_CALIBRATION));
+        }
+        fields
     }
 
     /// What of `name` a sleeping screen reads: [`ASLEEP`], the heaters' readings, and with `status` whether a Box slot
@@ -364,13 +422,32 @@ impl Printer {
         self.status.retain(|k, _| self.names.contains(k) || k == "webhooks");
     }
 
-    /// Merges a status (`printer.objects.subscribe`'s `status`, or a `notify_status_update`'s first param), as
-    /// [`vo_moonraker::status::merge_fields`] does: whole fields, but `multi_color_controller`'s changes merged in.
+    /// [`Printer::merge_owned`] for a status written by hand, in a test or a fixture file, without what no page
+    /// subscribes to, so a screen that reads a field missing from the lists above fails its test. The Boxes' filament is
+    /// written in `box_extras.boxes` and comes in `multi_color_controller.box`, where a printer with that has it.
     pub fn merge(&mut self, status: &Value) {
-        self.merge_owned(status.clone());
+        let mut status = status.as_object().cloned().unwrap_or_default();
+        let boxes = status.get("box_extras").and_then(|extras| extras.get("boxes"));
+        if let Some(mut flat) = boxes.filter(|_| self.has("multi_color_controller")).map(super::qbox::flattened) {
+            let controller = status.entry("multi_color_controller").or_insert_with(|| json!({}));
+            flat.extend(controller["box"].as_object().cloned().unwrap_or_default());
+            controller["box"] = Value::Object(flat);
+        }
+        status.retain(|name, fields| {
+            let page = crate::screens::print_flow::objects::subscription().into_iter().find(|(o, _)| *o == name);
+            keep(fields, join(self.fields(name, true, true), page.map(|(_, f)| f)).as_ref())
+        });
+        self.merge_owned(Value::Object(status));
     }
 
-    /// [`Printer::merge`] for a status the caller is done with: its fields are moved in rather than copied.
+    /// Drops from the status what the subscription for the page on show leaves out, for a state from a file.
+    pub fn keep_subscribed(&mut self) {
+        let sub = self.awake_subscription();
+        self.status.retain(|name, fields| keep(fields, sub["objects"].get(name)));
+    }
+
+    /// Merges a status (`printer.objects.subscribe`'s `status`, or a `notify_status_update`'s first param), as
+    /// [`vo_moonraker::status::merge_fields`] does: whole fields, but `multi_color_controller`'s changes merged in.
     pub fn merge_owned(&mut self, status: Value) {
         let Value::Object(objects) = status else { return };
         for (name, fields) in objects {
@@ -386,6 +463,9 @@ impl Printer {
                 if let Some(message) = fields.get("state_message").and_then(Value::as_str) {
                     self.klippy_message = message.to_string();
                 }
+            }
+            if name == super::print_queue::OBJECT {
+                self.queue.take();
             }
             // Looked up first: the name is cloned only for an object not seen before.
             if let Some(target) = self.status.get_mut(&name).and_then(Value::as_object_mut) {
@@ -706,13 +786,14 @@ mod tests {
         assert_eq!(objects["motion_report"], json!(["live_velocity", "live_extruder_velocity"]));
         assert_eq!(objects["gcode_move"], json!(["speed_factor", "extrude_factor", "homing_origin"]));
         assert_eq!(objects["virtual_sdcard"], json!(["is_active", "progress"]));
-        assert!(!objects.contains_key("gcode_macro T0") && !objects.contains_key("toolhead"));
+        assert!(!objects.contains_key("gcode_macro T0"));
+        assert_eq!(objects["toolhead"], json!(["homed_axes"]), "not the position");
         assert!(!objects.contains_key("idle_timeout"));
         assert!(!objects.contains_key("print_stats"), "only objects the printer has");
         let mut moving = max4();
         moving.watch_moves = true;
         let sub = moving.subscription();
-        assert_eq!(sub["objects"]["toolhead"], json!(["position", "homed_axes", "axis_minimum", "axis_maximum"]));
+        assert_eq!(sub["objects"]["toolhead"], json!(["homed_axes", "position", "axis_minimum", "axis_maximum"]));
         assert_eq!(sub["objects"]["idle_timeout"], json!(["state"]));
         let mut calibrating = max4();
         calibrating.watch_calibration = true;
@@ -740,22 +821,36 @@ mod tests {
     }
 
     #[test]
+    fn a_status_written_by_hand_loses_what_no_page_subscribes_to() {
+        let mut p = max4();
+        p.merge(&json!({"toolhead": {"homed_axes": "xy", "position": [1, 2], "print_time": 3.0}, "mcu": {"load": 1}}));
+        assert_eq!(p.status["toolhead"], json!({"homed_axes": "xy", "position": [1, 2]}), "Move and Objects read it");
+        assert!(!p.status.contains_key("mcu"));
+        p.keep_subscribed();
+        assert_eq!(p.status["toolhead"], json!({"homed_axes": "xy"}), "not with another page on show");
+    }
+
+    #[test]
     fn page_objects_join_the_subscription_while_shown() {
         let mut p = max4();
         p.set_objects(&json!({"objects": ["exclude_object", "toolhead", "extruder"]}));
         let sub = p.subscription();
         assert_eq!(sub["objects"]["exclude_object"], json!(["objects", "excluded_objects"]));
-        assert!(sub["objects"].get("toolhead").is_none());
+        assert_eq!(sub["objects"]["toolhead"], json!(["homed_axes"]));
         p.extra.insert("toolhead".into(), json!(["position"]));
         p.extra.insert("exclude_object".into(), Value::Null);
         let sub = p.subscription();
-        assert_eq!(sub["objects"]["toolhead"], json!(["position"]));
+        assert_eq!(sub["objects"]["toolhead"], json!(["homed_axes", "position"]));
         assert_eq!(sub["objects"]["exclude_object"], Value::Null);
     }
 
     #[test]
     fn keeps_only_the_settings_screens_read() {
         let mut p = max4();
+        let profile = json!({"variable_advertised_bed_max_temp": "120"});
+        p.set_settings(&json!({"gcode_macro _vo_printer": profile, "gcode_macro PRINT_START": {}}));
+        assert_eq!(crate::data::heaters::advertised_max(&p.settings, "heater_bed"), Some(120.0));
+        assert!(!p.settings.contains_key("gcode_macro PRINT_START"));
         p.set_settings(&json!({"extruder": {"max_temp": 370}, "heater_generic chamber": {"max_temp": 70}, "printer": {"kinematics": "corexy"}}));
         assert_eq!(p.max_temp("extruder"), Some(370.0));
         assert_eq!(p.max_temp("heater_generic chamber"), Some(70.0));
@@ -840,8 +935,13 @@ mod tests {
         assert_eq!(sub["objects"]["box_extras"], json!(["b_endstop_state"]));
         assert_eq!(sub["objects"]["fan"], json!(["speed"]));
         assert_eq!(sub["objects"]["vo_box_rfid"], json!(["job", "slot_tags", "blank_tags"]));
-        p.set_objects(&json!({"objects": ["vo_box_spare_slots"]}));
-        assert_eq!(p.subscription()["objects"]["vo_box_spare_slots"], json!(["print_slots", "moving"]));
+        let measured = crate::data::measured::OBJECT;
+        p.set_objects(&json!({"objects": ["vo_box_spare_slots", measured]}));
+        let fields = p.subscription()["objects"][measured].clone();
+        for field in ["curves", "flows", "hotend", "hotends", "limit", "unlimited", "slowing"] {
+            assert!(fields.as_array().unwrap().contains(&json!(field)), "{field}");
+        }
+        assert_eq!(p.subscription()["objects"]["vo_box_spare_slots"], json!(["print_slots", "moving", "queued"]));
     }
 
     #[test]
@@ -877,7 +977,7 @@ mod tests {
         assert!(p.subscription()["objects"].get("box_extras").is_none());
         p.asleep = Some(Asleep::Boxes);
         let boxes = p.subscription();
-        assert!(boxes["objects"].get("multi_color_controller").is_some() && boxes["objects"].get("toolhead").is_none());
+        assert!(boxes["objects"].get("multi_color_controller").is_some());
         assert_eq!(boxes, awake, "Spools reads all the screen does but a page's own objects");
         assert!(narrows(&awake, &readings) && !narrows(&readings, &awake) && !narrows(&awake, &awake));
         p.extra = Map::from_iter([("toolhead".to_string(), json!(["position"]))]);

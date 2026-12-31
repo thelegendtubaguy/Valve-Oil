@@ -10,13 +10,14 @@ use crate::data::commands::print as cmd;
 use crate::data::commands::{self, Call};
 use crate::data::job::Job;
 use crate::data::printer::Klippy;
+use crate::data::state::State;
 use crate::screens::print_flow::{
     self as pf, chart, objects, pause_layer, runout, Knob, Overlay, Page, PrintAction, Screen, BUSY_AT_MOST,
     HOLD_TO_ACT, SHOW_SENT,
 };
-use crate::screens::Action;
+use crate::screens::{Action, View};
 use crate::ui::keypad::{self, Key};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::time::Instant;
 
 /// The least time between moves of the toolhead marker on Objects. Klipper reports the toolhead once a second, so the
@@ -27,6 +28,13 @@ const TOOLHEAD_EVERY: std::time::Duration = std::time::Duration::from_millis(500
 pub enum Reply {
     Resume,
     Runout(Instant),
+}
+
+/// Subscribes to what Objects shows while it shows.
+pub(super) fn watch_objects(state: &mut State, view: &View) {
+    let showing = pf::screen(state, &view.print, &Job::read(&state.printer)) == Some(Screen::Objects);
+    let subscription = showing.then(objects::subscription).into_iter().flatten();
+    state.printer.extra = subscription.map(|(k, v)| (k.to_string(), v)).collect();
 }
 
 impl App {
@@ -130,15 +138,13 @@ impl App {
         }
         self.read_outlines(showing);
         // The subscription follows `extra` at the end of the loop's pass (App::subscription_tick).
-        if showing == !self.state.printer.extra.is_empty() {
-            return;
+        if !showing && !self.state.printer.extra.is_empty() {
+            if let Some(Value::Object(toolhead)) = self.state.printer.status.get_mut("toolhead") {
+                toolhead.retain(|field, _| field == "homed_axes");
+            }
         }
-        let printer = &mut self.state.printer;
-        if showing {
-            printer.extra = objects::subscription().into_iter().map(|(k, v)| (k.to_string(), v)).collect();
-        } else {
-            printer.extra = Map::new();
-            printer.status.remove("toolhead");
+        if showing == self.state.printer.extra.is_empty() {
+            watch_objects(&mut self.state, &self.view);
         }
     }
 

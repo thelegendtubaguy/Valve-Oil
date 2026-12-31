@@ -113,6 +113,15 @@ impl App {
         *waiting = waiting.saturating_sub(1);
     }
 
+    /// A print finished: what was read of the history and the last print's file is out of date. A screen that sleeps
+    /// through prints reads it again now, and any other the next time it sleeps.
+    pub(super) fn saver_stale(&mut self) {
+        self.state.saver.read_at = Default::default();
+        if self.view.standby {
+            self.saver_load(false);
+        }
+    }
+
     /// Requests lost with Moonraker's connection are asked again the next time they're wanted.
     pub(super) fn saver_requests_lost(&mut self) {
         self.state.saver.waiting[Part::Gallery as usize] = 0;
@@ -133,7 +142,7 @@ impl App {
             }
             SaverReq::Totals => data.totals = saver::totals(&v),
             SaverReq::First => data.since = saver::first_start(&v),
-            SaverReq::Week => data.week = Some(saver::week(&v, self.state.now)),
+            SaverReq::Week => data.week = Some(saver::week(&v, now)),
         }
         self.saver_changed();
     }
@@ -602,6 +611,29 @@ mod tests {
             app.pending.values().filter_map(|r| if let Req::Saver(r) = r { Some(*r) } else { None }).collect();
         asked.sort_by_key(|r| *r as u8);
         asked
+    }
+
+    #[test]
+    fn a_print_that_ends_while_the_screen_sleeps_is_read() {
+        let mut app = app("tests/fixtures/saver-stats.json");
+        app.state.connected = true;
+        app.view.standby = true;
+        app.state.system.prefs.screensaver = Saver::Stats;
+        app.state.saver.read_at = [Some(app.state.now); Part::COUNT];
+        let job = json!({"filename": "a.gcode", "job_id": "1", "status": "completed", "end_time": 1.0, "metadata": {}});
+        app.notify("notify_history_changed", json!([{"action": "added", "job": job}]));
+        assert!(saver_asked(&app).is_empty(), "a print that starts changes nothing yet");
+        app.notify("notify_history_changed", json!([{"action": "finished", "job": job}]));
+        assert_eq!(saver_asked(&app), [SaverReq::Totals, SaverReq::First, SaverReq::Week]);
+        // Awake, it's read the next time the screen sleeps.
+        app.pending.clear();
+        app.state.saver.waiting = Default::default();
+        app.view.standby = false;
+        app.state.saver.read_at = [Some(app.state.now); Part::COUNT];
+        app.notify("notify_history_changed", json!([{"action": "finished", "job": job}]));
+        assert!(saver_asked(&app).is_empty());
+        app.saver_load(false);
+        assert_eq!(saver_asked(&app).len(), 3);
     }
 
     #[test]

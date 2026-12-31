@@ -15,6 +15,7 @@ use super::state::State;
 use crate::gfx::color::Color;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 pub const OBJECT: &str = "vo_print_queue";
 /// The start's `id` for the print that started last.
@@ -186,9 +187,30 @@ pub struct Away {
     pub place: usize,
 }
 
+/// The queued prints, shared by every copy of the [`Queue`] they were read into.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Entries(Rc<Vec<Queued>>);
+
+impl std::ops::Deref for Entries {
+    type Target = Vec<Queued>;
+
+    fn deref(&self) -> &Vec<Queued> {
+        &self.0
+    }
+}
+
+impl IntoIterator for Entries {
+    type Item = Queued;
+    type IntoIter = std::vec::IntoIter<Queued>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        Rc::unwrap_or_clone(self.0).into_iter()
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Queue {
-    pub entries: Vec<Queued>,
+    pub entries: Entries,
     pub away: Vec<Away>,
     /// Changes with every print that starts, so an answer that the plate is clear holds until the next one.
     pub plate: String,
@@ -205,12 +227,16 @@ pub struct Queue {
     pub takes_over: BTreeMap<usize, Vec<usize>>,
 }
 
-/// The queue, or None on a printer without it.
+/// The queue, or None on a printer without it. It's read from the status once for each change Klipper reports.
 pub fn queue(p: &Printer) -> Option<Queue> {
     let status = p.status.get(OBJECT)?;
+    p.queue.get_or_init(|| read(status)).clone()
+}
+
+fn read(status: &Value) -> Option<Queue> {
     let entries = status["entries"].as_array()?;
     Some(Queue {
-        entries: entries.iter().filter_map(Queued::parse).collect(),
+        entries: Entries(Rc::new(entries.iter().filter_map(Queued::parse).collect())),
         away: status["away"].as_array().into_iter().flatten().filter_map(Away::parse).collect(),
         plate: status["plate"].as_str().unwrap_or("").to_string(),
         next: status["next"].as_str().map(String::from),
@@ -522,6 +548,24 @@ pub fn stop_waiting() -> Call {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_queue_is_read_once_for_each_change() {
+        let mut p = Printer::default();
+        assert_eq!(queue(&p), None);
+        let entry = |id: &str| json!({"id": id, "file": "a.gcode"});
+        p.merge(&json!({OBJECT: {"entries": [entry("1")]}}));
+        let first = queue(&p).unwrap();
+        p.merge(&json!({"extruder": {"temperature": 25.0}}));
+        assert!(Rc::ptr_eq(&first.entries.0, &queue(&p).unwrap().entries.0), "not read again");
+        p.merge(&json!({OBJECT: {"entries": [entry("1"), entry("2")], "error": "gone"}}));
+        let next = queue(&p).unwrap();
+        assert_eq!((next.entries.len(), next.error.as_str()), (2, "gone"));
+        p.merge(&json!({OBJECT: {"next": "2"}}));
+        assert_eq!(queue(&p).unwrap().next.as_deref(), Some("2"));
+        p.set_objects(&json!({"objects": ["webhooks"]}));
+        assert_eq!(queue(&p), None, "Klipper started without it");
+    }
 
     /// The bodies `queueCommands` sends in VO UI's `state/print-queue.ts`.
     #[test]

@@ -3,7 +3,7 @@
 
 use super::printer::Printer;
 use crate::gfx::color::Color;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::collections::HashMap;
 
 pub const EXTERNAL_SLOT: usize = 16;
@@ -153,6 +153,19 @@ pub(crate) fn resolved(p: &Printer, index: usize) -> Option<Resolved<'_>> {
         .find(|i| i.get("index").and_then(Value::as_u64) == Some(slot))
         .or_else(|| infos.get(index % 4))
         .map(Resolved::Whole)
+}
+
+/// `multi_color_controller.box`'s keys for `box_extras.boxes`' filament, as QIDI's controller flattens them.
+pub(super) fn flattened(boxes: &Value) -> Map<String, Value> {
+    let mut flat = Map::new();
+    for (b, bx) in boxes.as_array().into_iter().flatten().enumerate() {
+        for (i, info) in bx["filament_info"].as_array().into_iter().flatten().enumerate() {
+            for (k, v) in info.as_object().into_iter().flatten() {
+                flat.insert(format!("box{b}_filament_info_{i}_{k}"), v.clone());
+            }
+        }
+    }
+    flat
 }
 
 /// What a slot's saved variables say without the firmware's resolved filament: the saved ID and a color saved as one.

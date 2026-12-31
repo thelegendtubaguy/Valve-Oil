@@ -66,6 +66,8 @@ that changes costs the printer a message, and the screen a frame, though Klipper
 update makes one frame, with the charts' sample (`src/app/pace.rs`), while a touch's comes at once. An object only one page needs, such as the
 toolhead's position on Objects, goes in `Printer::extra` while that page shows and comes out after. While the screen
 sleeps, `Printer::asleep` keeps only what wakes it, what standby acts on, and what its screensaver shows (`ASLEEP`).
+A fixture, and a test that uses `Printer::merge` or `set_settings`, drops what isn't in these lists or in `SETTINGS`, the
+configuration sections kept, so a missing field fails its test.
 `App::subscription_tick` sends a subscription that adds objects at once, and one that drops some after a second and
 twice, since QIDI's Moonraker builds Klipper's subscription with this connection's previous one still in it.
 
