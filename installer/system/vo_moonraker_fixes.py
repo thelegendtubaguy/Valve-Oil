@@ -78,6 +78,14 @@
 # starts the print without the video, Klipper calls vo_timelapse_stop, which
 # ends that ffmpeg. The video and the frames are saved as before.
 #
+# Moonraker reads its own memory use once a second from
+# /proc/self/smaps_rollup, for which the kernel walks every page Moonraker
+# has. Measured on a Plus 5 that read takes 7.9 ms, of 14.3 ms of CPU for all
+# the once-a-second statistics. Here the same number comes from
+# /proc/self/statm, which takes 0.34 ms, and the files the statistics come
+# from stay open. The kernel counts statm's pages for each thread in batches of
+# up to 64, so it can differ by some hundred kB.
+#
 # Moonraker loads the printer's own spool library (vo_spool_library.py, beside
 # this module) after its core components, without a section for it in
 # moonraker.conf. It isn't loaded when moonraker.conf has a [spoolman] section,
@@ -91,8 +99,8 @@
 # moonraker.components.extensions, moonraker.components.dbus_manager,
 # moonraker.components.file_manager.file_manager,
 # moonraker.components.moonraker_status_update,
-# moonraker.components.shell_command, and moonraker.components.timelapse, and
-# the modules the fixes use are
+# moonraker.components.shell_command, moonraker.components.timelapse,
+# and moonraker.components.proc_stats, and the modules the fixes use are
 # imported when Moonraker loads those components.
 
 import sys
@@ -107,6 +115,14 @@ FILE_MANAGER_MODULE = "moonraker.components.file_manager.file_manager"
 STATUS_UPDATE_MODULE = "moonraker.components.moonraker_status_update"
 SHELL_COMMAND_MODULE = "moonraker.components.shell_command"
 TIMELAPSE_MODULE = "moonraker.components.timelapse"
+PROC_STATS_MODULE = "moonraker.components.proc_stats"
+# QIDI's files these fixes were reviewed with, by sha256 with LF line endings:
+# the same in Max 4 01.01.07.01 and 01.01.07.02, Plus 5 01.01.02.01 and
+# 01.01.02.02, Smart 5 01.01.02.01, and Q2 01.01.03.04.
+REVIEWED_SHA256 = {
+    PROC_STATS_MODULE:
+        "30d4df123a54ecd1124f520d0d2168fc136d534b9459728bd4c8d40c5dcc2268",
+}
 # vo_print_queue's endpoint for the timelapse, told at least this often, in
 # seconds, as it stops waiting for a Moonraker it no longer hears.
 TIMELAPSE_ENDPOINT = "vo_print_queue/timelapse"
@@ -173,6 +189,41 @@ def _imports():
     import math
     import os
     import time
+
+
+def _reviewed_source(module):
+    """The module's source with LF line endings, when it is the file
+    REVIEWED_SHA256 lists for it."""
+    import hashlib
+    try:
+        with open(module.__file__, "rb") as file:
+            source = file.read().replace(b"\r\n", b"\n")
+    except Exception:
+        return None
+    if hashlib.sha256(source).hexdigest() != REVIEWED_SHA256[module.__name__]:
+        logging.info("vo_moonraker_fixes: %s left as it is; it differs from "
+                     "the version this fix is for", module.__name__)
+        return None
+    return source.decode()
+
+
+def _edit(module, source, owner, name, edits):
+    """Replace a method with the same source, edited. Each edit names text
+    that is in the method once, and what takes its place."""
+    import __future__
+    import textwrap
+    first = vars(owner)[name].__code__.co_firstlineno
+    lines = source.splitlines(True)[first - 1:]
+    method = textwrap.dedent("".join(inspect.getblock(lines)))
+    for before, after in edits:
+        if method.count(before) != 1:
+            raise ValueError("%s has changed" % (name,))
+        method = method.replace(before, after)
+    names = {}
+    exec(compile(method, "<%s, edited by Valve Oil>" % (module.__name__,),
+                 "exec", __future__.annotations.compiler_flag),
+         vars(module), names)
+    setattr(owner, name, names[name])
 
 
 # ---- MQTT -------------------------------------------------------------------
@@ -498,6 +549,65 @@ def apply_status_update(module):
     module.copy = _StatusCopies(copy.deepcopy)
     logging.info("vo_moonraker_fixes: Moonraker's status copied only when "
                  "it changes")
+    return True
+
+
+# ---- Statistics -------------------------------------------------------------
+
+class _KeptOpen:
+    """Stands in for the pathlib.Path QIDI's code reads a /proc or /sys file
+    from, and keeps the file open between reads."""
+
+    def __init__(self, path):
+        self.path = str(path)
+        self.file = None
+
+    def read_text(self):
+        file = self.file
+        if file is None:
+            file = self.file = open(self.path, "rb", buffering=0)
+        data = b""
+        try:
+            while True:
+                part = os.pread(file.fileno(), 16384, len(data))
+                if not part:
+                    return data.decode()
+                data += part
+        except OSError:
+            # Opened again for the next read.
+            self.file = None
+            raise
+
+
+class _OwnMemory(_KeptOpen):
+    """/proc/self/statm, in the words of smaps_rollup."""
+
+    def read_text(self):
+        pages = int(super().read_text().split()[1])
+        return "Rss: %d kB" % (pages * os.sysconf("SC_PAGE_SIZE") // 1024,)
+
+
+def apply_proc_stats(module):
+    """Patch Moonraker's moonraker.components.proc_stats after it is
+    imported."""
+    _imports()
+    source = _reviewed_source(module)
+    if source is None:
+        return False
+    stats = module.ProcStats
+    init = stats.__init__
+    if hasattr(init, "_vo_kept_open"):
+        return True
+
+    def __init__(self, *args, **kwargs):
+        init(self, *args, **kwargs)
+        self.smaps = _OwnMemory("/proc/self/statm")
+        for name in ("temp_file", "netdev_file", "cpu_stats_file",
+                     "meminfo_file"):
+            setattr(self, name, _KeptOpen(getattr(self, name)))
+
+    __init__._vo_kept_open = init
+    stats.__init__ = __init__
     return True
 
 
@@ -1278,6 +1388,7 @@ def install():
                                (STATUS_UPDATE_MODULE, apply_status_update),
                                (SHELL_COMMAND_MODULE, apply_shell_command),
                                (TIMELAPSE_MODULE, apply_timelapse),
+                               (PROC_STATS_MODULE, apply_proc_stats),
                                (SERVER_MODULE, apply_server)):
         if module_name not in installed:
             sys.meta_path.insert(0, _Finder(module_name, patch))
