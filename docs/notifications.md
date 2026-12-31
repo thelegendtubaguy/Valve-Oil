@@ -34,6 +34,8 @@ Messages carry the [printer's name](valve-oil-ui.md#telling-printers-apart) and 
 
 **Settings → Notifications** shows why the last message to a service failed. The printer tries a failed message again for about 20 minutes, so one sent while Wi-Fi was away still arrives. The printer needs to reach the service, so most of them need an internet connection.
 
+If Telegram says `chat not found`, open your bot in Telegram and send it any message, since a bot can't write to you first. Then check that the chat ID is yours and not the bot's. For a group, add the bot to it and use the group's ID, with its minus sign.
+
 If you get two messages for each event, [OctoEverywhere or Obico](addons.md) may be sending its own. Turn the event off in one of them.
 
 ## Where your tokens are kept

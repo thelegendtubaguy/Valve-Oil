@@ -3,6 +3,10 @@
 ## 26.12.30.1
 - When **Update now** copies a release from a paired printer, Valve Oil UI and the VO screen now say which printer it copies from.
 
+## 26.12.28.3
+- Pressure advance and max flow are no longer measured with nothing in the toolhead. After a Box unload the measurement still ran, and ended with `the extruder slips or presses too hard above 1 mm3/s`. It now asks you to load the filament first.
+- The Spoolman card in Valve Oil UI now also lists Box slots that have filament and no spool, so you can give one its spool before it loads. With nothing loaded, **Change spool** could only choose the external spool's.
+
 ## 26.12.28.2
 - The force of wiping the nozzle no longer counts toward the limit when a filament's pressure advance or max flow is measured. On a Q2, it could end the measurement with `the extruder slips or presses too hard above 4 mm3/s` while the filament itself stayed under the limit.
 - Telegram no longer refuses a notification because a file name, the printer's name, or an error has a `<` in it. In emails, such text and line breaks now show as they should.
