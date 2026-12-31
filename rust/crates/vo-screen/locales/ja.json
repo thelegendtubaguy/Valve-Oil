@@ -476,9 +476,6 @@
         }
       },
       "scan_failed": "スキャンが完了しませんでした：{{error}}"
-    },
-    "presets": {
-      "target_named": "{{name}} の目標温度"
     }
   },
   "spoolman": {

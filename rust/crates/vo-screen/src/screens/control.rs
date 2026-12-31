@@ -34,7 +34,7 @@ use crate::data::control::{
     self, Fan, Toolhead, DEFAULT_E_LENGTH, DEFAULT_STEP, E_LENGTHS, E_SPEED, FORCE_MOVE_COMMAND, STEPS, Z_SPEED,
     Z_STEP_MAX,
 };
-use crate::data::heaters::{self, TargetRange, TARGET_STEP};
+use crate::data::heaters::{self, TARGET_STEP};
 use crate::data::i18n::Language;
 use crate::data::lights::{self, Effect, LightChange, LightState, Speed};
 use crate::data::lubricate;
@@ -394,29 +394,11 @@ pub fn heaters(p: &Printer) -> Vec<Heater> {
     p.heaters(false)
 }
 
-pub(crate) fn range_of(p: &Printer, object: &str, target: f64) -> TargetRange {
-    // Box heaters, whose limit comes from their filaments, are on the Box screen.
-    let config = p.settings.get(&object.to_lowercase()).unwrap_or(&Value::Null);
-    heaters::target_range(Some(config), heaters::advertised_max(&p.settings, object), target)
-}
-
 /// What − and + would set a heater's target to.
 fn steps_for(view: &ControlView, p: &Printer, object: &str) -> (Option<f64>, Option<f64>) {
     let cur = view.target(p, object);
-    let range = range_of(p, object, klipper_target(p, object));
+    let range = heaters::range(p, object);
     heaters::target_steps(cur, range, TARGET_STEP, heaters::start_target(object))
-}
-
-/// The keypad's range: the lowest and highest targets besides off.
-fn keypad_range(range: TargetRange) -> (f64, f64) {
-    (range.min.ceil().max(0.0), range.max.floor())
-}
-
-/// The keypad's entry as a target, when Set may send it.
-fn keypad_value(p: &Printer, k: &Keypad) -> Option<f64> {
-    let v: f64 = k.entry.parse().ok()?;
-    let range = range_of(p, &k.object, klipper_target(p, &k.object));
-    heaters::target_ok(v, range).then_some(v)
 }
 
 /// Whether a Control action acts on the printer, or on its status, so it waits for Klipper to be ready. The tabs, step
@@ -527,7 +509,7 @@ pub fn act(view: &mut ControlView, s: &State, a: Act, now: Instant) -> Vec<Call>
         }
         Act::Keypad(object) => {
             let cur = view.target(p, &object);
-            let range = range_of(p, &object, klipper_target(p, &object));
+            let range = heaters::range(p, &object);
             if !(range.locked && cur == 0.0) {
                 view.keypad = Some(Keypad { object, entry: format!("{}", heaters::js_round(cur)), fresh: true });
             }
@@ -604,65 +586,41 @@ fn speed_value(entry: &str) -> Option<f64> {
 
 fn keypad_key(view: &mut ControlView, p: &Printer, language: Language, key: Key, now: Instant) -> Vec<Call> {
     let Some(k) = view.keypad.as_mut() else { return Vec::new() };
-    if k.object == SPEED_KEYPAD {
-        match key {
-            Key::Cancel => view.keypad = None,
-            Key::Set => {
-                if let Some(v) = speed_value(&k.entry) {
-                    view.e_speed = v;
-                    view.keypad = None;
-                }
-            }
-            // The speed keypad has no Off.
-            Key::Off | Key::Card => {}
-            Key::Digit(_) | Key::Delete => {
-                let from = if k.fresh { "" } else { k.entry.as_str() };
-                k.entry = keypad::press(from, key);
-                k.fresh = false;
-            }
-        }
-        return Vec::new();
-    }
+    let speed = k.object == SPEED_KEYPAD;
     match key {
-        Key::Digit(d) => {
-            if k.fresh || k.entry == "0" {
-                k.entry.clear();
-            }
+        Key::Cancel => view.keypad = None,
+        Key::Digit(_) | Key::Delete => {
+            let from = if k.fresh { "" } else { k.entry.as_str() };
+            k.entry = keypad::press(from, key);
             k.fresh = false;
-            if k.entry.len() < 3 {
-                k.entry.push(char::from(b'0' + d));
-            }
         }
-        Key::Off => {
+        Key::Off if !speed => {
             k.entry = "0".into();
             k.fresh = false;
         }
-        Key::Delete => {
-            if k.fresh {
-                k.entry.clear();
-            } else {
-                k.entry.pop();
-            }
-            k.fresh = false;
-        }
-        Key::Cancel => view.keypad = None,
-        Key::Card => {}
-        Key::Set => {
-            if let Some(v) = keypad_value(p, k) {
-                let object = k.object.clone();
+        // The speed keypad has no Off.
+        Key::Off | Key::Card => {}
+        Key::Set if speed => {
+            if let Some(v) = speed_value(&k.entry) {
+                view.e_speed = v;
                 view.keypad = None;
-                if klipper_target(p, &object) == v {
-                    view.drafts.retain(|d| d.object != object);
-                    return Vec::new();
-                }
-                view.set_draft(&object, v, None, Some(now));
-                return vec![Call::gcode(heaters::heater_gcode(&object, v))];
             }
+        }
+        Key::Set => {
+            let Ok(v) = k.entry.parse::<f64>() else { return Vec::new() };
             // Set takes any entry and says why one can't be set, as VO UI's target field does.
-            if let Ok(v) = k.entry.parse::<f64>() {
-                let range = range_of(p, &k.object, klipper_target(p, &k.object));
-                view.say = heaters::target_error(v, range, language);
+            view.say = heaters::target_error(v, heaters::range(p, &k.object), language);
+            if view.say.is_some() {
+                return Vec::new();
             }
+            let object = k.object.clone();
+            view.keypad = None;
+            if klipper_target(p, &object) == v {
+                view.drafts.retain(|d| d.object != object);
+                return Vec::new();
+            }
+            view.set_draft(&object, v, None, Some(now));
+            return vec![Call::gcode(heaters::heater_gcode(&object, v))];
         }
     }
     Vec::new()
@@ -1342,7 +1300,7 @@ fn draw_heat(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
             style,
             if on { ink } else { ink_3 },
         );
-        let range = range_of(p, object, klipper_target(p, object));
+        let range = heaters::range(p, object);
         if !(range.locked && !on) {
             ui.hit(value, ui_act(Act::Keypad(heater.object.clone())));
         }
@@ -1350,16 +1308,12 @@ fn draw_heat(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
 
     let screen = crate::screens::frame::screen();
     if let Some(k) = view.keypad.as_ref().filter(|k| k.object != SPEED_KEYPAD) {
-        let name = crate::data::printer::heater_label(&k.object, s.language());
-        let range = range_of(p, &k.object, klipper_target(p, &k.object));
-        let (lo, hi) = keypad_range(range);
-        let title = say!(s.language(), "settings.presets.target_named", name = name);
-        let range_text = say!(s.language(), "screen.range_c", min = lo, max = hi);
+        let (title, range) = heaters::keypad_text(p, &k.object, s.language());
         let entry = if k.entry == "0" { ui.tr("Off").to_string() } else { k.entry.clone() };
         let look = KeypadLook {
             hint: "",
             title: &title,
-            range: &range_text,
+            range: &range,
             entry: &entry,
             selected: k.fresh,
             error: false,
@@ -2117,7 +2071,7 @@ mod tests {
         }
         let k = v.keypad.as_ref().unwrap();
         assert_eq!(k.entry, "25");
-        assert!(keypad_value(&s.printer, k).is_none(), "below the chamber's 30");
+        assert!(!heaters::target_ok(25.0, heaters::range(&s.printer, &k.object)), "below the chamber's 30");
         assert!(act(&mut v, &s, Act::Key(Key::Set), now).is_empty());
         act(&mut v, &s, Act::Key(Key::Delete), now);
         act(&mut v, &s, Act::Key(Key::Digit(0)), now);

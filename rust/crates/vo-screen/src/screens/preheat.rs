@@ -146,7 +146,7 @@ fn steps(s: &State, object: &str, cur: f64) -> (Option<f64>, Option<f64>) {
         let up = (cur < 100.0).then(|| ((cur + AUX_STEP) / AUX_STEP).floor().min(10.0) * AUX_STEP);
         return (down, up);
     }
-    let range = screen::range_of(&s.printer, object, s.printer.num(object, "target").unwrap_or(0.0));
+    let range = heaters::range(&s.printer, object);
     heaters::target_steps(cur, range, TARGET_STEP, heaters::start_target(object))
 }
 

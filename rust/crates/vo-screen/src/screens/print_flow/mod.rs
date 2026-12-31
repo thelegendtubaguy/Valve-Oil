@@ -21,7 +21,7 @@ use super::plate::{self, PlateView};
 use super::Action;
 use crate::data::commands::print::{self as cmd, tune_fans};
 use crate::data::format;
-use crate::data::heaters::{self, TargetRange};
+use crate::data::heaters;
 use crate::data::job::{Job, JobState};
 use crate::data::printer::{Klippy, Printer};
 use crate::data::qbox::EXTERNAL_SLOT;
@@ -491,11 +491,6 @@ pub fn shown(s: &State, view: &PrintView, knob: &Knob) -> f64 {
     view.pending.iter().find(|p| p.knob == *knob).map_or_else(|| reported(&s.printer, knob), |p| p.value)
 }
 
-/// A heater's targets from its configuration and its advertised maximum.
-pub fn heater_range(p: &Printer, object: &str, target: f64) -> TargetRange {
-    heaters::target_range(p.settings.get(object), heaters::advertised_max(&p.settings, object), target)
-}
-
 /// Where − (`up` false) or + takes a knob from what's shown, or None when it does nothing there, as before Klipper is
 /// ready.
 pub fn next(s: &State, view: &PrintView, knob: &Knob, up: bool) -> Option<f64> {
@@ -512,7 +507,7 @@ pub fn next(s: &State, view: &PrintView, knob: &Knob, up: bool) -> Option<f64> {
     };
     match knob {
         Knob::Heater(o) => {
-            let range = heater_range(&s.printer, o, v);
+            let range = heaters::range(&s.printer, o);
             let (down, upward) = heaters::target_steps(v, range, TEMP_STEP, heaters::start_target(o));
             if up {
                 upward

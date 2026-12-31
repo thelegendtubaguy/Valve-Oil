@@ -426,9 +426,6 @@
         }
       }
     },
-    "presets": {
-      "target_named": "{{name}} 目标温度"
-    },
     "timelapse": {
       "duplicate_frames": "复制最后几帧"
     }

@@ -5,6 +5,7 @@
 
 use super::gcode;
 use super::i18n::Language;
+use super::printer::{heater_label, Printer};
 use serde_json::{Map, Value};
 
 /// The targets a heater accepts besides 0 (off).
@@ -29,6 +30,25 @@ pub fn target_range(config: Option<&Value>, limit: Option<f64>, target: f64) -> 
     let min = min_temp.max(field("target_min_temp").unwrap_or(min_temp));
     let max = max_temp.min(target_max.unwrap_or(max_temp));
     TargetRange { min, max, locked: target_max == Some(0.0) && target == 0.0 }
+}
+
+/// The targets a heater on this printer accepts now.
+pub fn range(p: &Printer, object: &str) -> TargetRange {
+    // Klipper names its settings' sections in lower case.
+    let config = p.settings.get(&object.to_lowercase());
+    target_range(config, advertised_max(&p.settings, object), p.num(object, "target").unwrap_or(0.0))
+}
+
+/// The title and accepted range of a heater's keypad.
+pub fn keypad_text(p: &Printer, object: &str, language: Language) -> (String, String) {
+    let title = say!(language, "control.target_stepper.target", name = heater_label(object, language));
+    let range = range(p, object);
+    let text = if range.locked || range.max <= 0.0 {
+        language.text("Off only").into()
+    } else {
+        say!(language, "screen.range_c", min = range.min.ceil().max(0.0), max = range.max.floor())
+    };
+    (title, text)
 }
 
 /// The printer profile's section in `configfile.settings`.
@@ -291,5 +311,17 @@ mod tests {
         assert_eq!(start_target("heater_generic heater_box1"), 45.0);
         assert_eq!(start_target("heater_generic chamber"), 40.0);
         assert_eq!(target_range(None, None, 0.0), r(0.0, 500.0, false));
+    }
+
+    #[test]
+    fn keypad_says_what_a_heater_takes() {
+        let mut p = Printer::default();
+        p.set_objects(&json!({"objects": ["heater_generic chamber"]}));
+        let settings = |max| json!({"heater_generic chamber": {"target_min_temp": 30, "target_max_temp": max}});
+        p.set_settings(&settings(68));
+        let text = |p: &Printer| keypad_text(p, "heater_generic chamber", Language::English);
+        assert_eq!(text(&p), ("Chamber target".into(), "30 to 68 °C".into()));
+        p.set_settings(&settings(0));
+        assert_eq!(text(&p).1, "Off only");
     }
 }

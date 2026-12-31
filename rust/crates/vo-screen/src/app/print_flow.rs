@@ -8,12 +8,13 @@ mod tests;
 use super::{App, Req};
 use crate::data::commands::print as cmd;
 use crate::data::commands::{self, Call};
+use crate::data::heaters;
 use crate::data::job::Job;
 use crate::data::printer::Klippy;
 use crate::data::state::State;
 use crate::screens::print_flow::{
-    self as pf, chart, objects, pause_layer, runout, Knob, Overlay, Page, PrintAction, Screen, BUSY_AT_MOST,
-    HOLD_TO_ACT, SHOW_SENT,
+    self as pf, objects, pause_layer, runout, Knob, Overlay, Page, PrintAction, Screen, BUSY_AT_MOST, HOLD_TO_ACT,
+    SHOW_SENT,
 };
 use crate::screens::{Action, View};
 use crate::ui::keypad::{self, Key};
@@ -331,21 +332,14 @@ impl App {
             Key::Cancel => self.view.print.overlay = Some(Overlay::Temps),
             Key::Off => set(self, 0.0),
             Key::Set => {
-                let (_, _, _, can_set) = chart::keypad_state(&self.state, &heater, &entry);
-                match entry.parse::<f64>() {
-                    Ok(v) if can_set => set(self, v.round()),
-                    _ if entry.is_empty() => {}
-                    _ => {
-                        // The range in red, and why in VO UI's error toast.
-                        if let Ok(v) = entry.parse::<f64>() {
-                            let target = self.state.printer.num(&heater, "target").unwrap_or(0.0);
-                            let range = pf::heater_range(&self.state.printer, &heater, target);
-                            if let Some(why) = crate::data::heaters::target_error(v, range, self.state.language()) {
-                                self.toast(crate::ui::toast::Toast::error(why, now));
-                            }
-                        }
-                        self.view.print.overlay = Some(Overlay::Keypad { heater, entry, refused: true });
-                    }
+                let Ok(target) = entry.parse::<f64>() else { return };
+                let range = heaters::range(&self.state.printer, &heater);
+                // The range in red, and why in VO UI's error toast.
+                if let Some(why) = heaters::target_error(target, range, self.state.language()) {
+                    self.toast(crate::ui::toast::Toast::error(why, now));
+                    self.view.print.overlay = Some(Overlay::Keypad { heater, entry, refused: true });
+                } else {
+                    set(self, target);
                 }
             }
             key => {
