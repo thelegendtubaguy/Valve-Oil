@@ -124,7 +124,7 @@ The splitter can't be close to the ACE. On insertion each unit feeds a new spool
 - Finding the unit without a setting was rejected. The ACE 2 Pro's adapter is a common USB chip, and opening an unknown device's port at every start isn't safe.
 - An ACE Pro is known by its USB name. A `1a86:55d3` adapter is taken only once the unit answers the ACE 2 Pro's discovery.
 - A QIDI Box in `box.cfg` wins over the setting, so a wrong setting can't take a working Box away.
-- QIDI's RS-485 adapter is `usb-1a86_USB_Serial-if00-port0`, a different name, so QIDI's code doesn't open the ACE's port. `box485_monitor.py` counts any USB serial adapter that isn't Klipper's as RS-485 hardware, so it has to skip the ACE's.
+- QIDI's RS-485 adapter is `usb-1a86_USB_Serial-if00-port0`, a different name, so QIDI's code doesn't open the ACE's port. `box485_monitor.py` counts only a device that answers QIDI's software as an RS-485 Box.
 
 ### D9. Saved state
 

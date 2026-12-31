@@ -232,22 +232,8 @@ describe('Box tag, jog, tool, setting, and heater commands', () => {
 
   it('saves a Box setting as 1 or 0', () => {
     expect(boxCommands.setting('enable_box', true)).toBe('SAVE_VARIABLE VARIABLE=enable_box VALUE=1')
+    expect(boxCommands.setting('auto_read_rfid', true)).toBe('SAVE_VARIABLE VARIABLE=auto_read_rfid VALUE=1')
     expect(boxCommands.setting('auto_init_detect', false)).toBe('SAVE_VARIABLE VARIABLE=auto_init_detect VALUE=0')
-  })
-
-  it("sends detection on insertion through QIDI's command, which also reaches RS-485 Boxes, only where box485 is configured", () => {
-    const rs485 = box({ commands: ['SET_ENABLE_RFID_READ'], objects: ['multi_color_controller', 'box485'] })
-    expect(boxCommands.setting('auto_read_rfid', true, rs485)).toBe('SET_ENABLE_RFID_READ ENABLE=1')
-    expect(boxCommands.setting('auto_read_rfid', false, rs485)).toBe('SET_ENABLE_RFID_READ ENABLE=0')
-    // QIDI's commands for the other toggles only save the variable.
-    expect(boxCommands.setting('auto_init_detect', true, rs485)).toBe('SAVE_VARIABLE VARIABLE=auto_init_detect VALUE=1')
-    // Without box485, QIDI's command would stop Klipper looking it up; before 01.01.07.01 there is no such command.
-    for (const b of [
-      box({ commands: ['SET_ENABLE_RFID_READ'], objects: ['multi_color_controller'] }),
-      box({ controller: false, objects: ['box485'] }),
-    ]) {
-      expect(boxCommands.setting('auto_read_rfid', true, b)).toBe('SAVE_VARIABLE VARIABLE=auto_read_rfid VALUE=1')
-    }
   })
 
   it('selects a tool by its number', () => {
@@ -734,8 +720,8 @@ describe('Use QIDI Box on the Box card', () => {
   })
 
   it('saves enable_box for every later print', () => {
-    expect(boxCommands.setting('enable_box', false, box())).toBe('SAVE_VARIABLE VARIABLE=enable_box VALUE=0')
-    expect(boxCommands.setting('enable_box', true, box())).toBe('SAVE_VARIABLE VARIABLE=enable_box VALUE=1')
+    expect(boxCommands.setting('enable_box', false)).toBe('SAVE_VARIABLE VARIABLE=enable_box VALUE=0')
+    expect(boxCommands.setting('enable_box', true)).toBe('SAVE_VARIABLE VARIABLE=enable_box VALUE=1')
   })
 })
 

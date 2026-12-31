@@ -80,7 +80,7 @@ export function BoxDeck() {
       </Card>
       {/* Built only while open. Closed, their rows would still be built on every render of the card. */}
       {mapOpen && <ToolMapDialog box={box} open onClose={() => setMapOpen(false)} />}
-      {settingsOpen && <BoxSettingsDialog box={box} open onClose={() => setSettingsOpen(false)} />}
+      {settingsOpen && <BoxSettingsDialog open onClose={() => setSettingsOpen(false)} />}
       {heater != null && <HeaterDialog box={box} boxNumber={heater} onClose={() => setHeater(null)} />}
     </>
   )
@@ -110,7 +110,7 @@ function UseBoxSwitch({ box }: { box: BoxState }) {
         <span className="h-5 w-px" />
         <span>{label}</span>
       </span>
-      <Toggle checked={box.enabled} label={label} disabled={locked} onChange={(v) => send(boxCommands.setting('enable_box', v, box))} />
+      <Toggle checked={box.enabled} label={label} disabled={locked} onChange={(v) => send(boxCommands.setting('enable_box', v))} />
     </label>
   )
 }

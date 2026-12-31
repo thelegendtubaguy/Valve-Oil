@@ -257,33 +257,32 @@ The optional QIDI Box link monitor SHALL stay inert until its saved variable ena
 - **WHEN** the monitor's saved variable is absent or false
 - **THEN** no monitor log is written and printing is unaffected
 
-### Requirement: QIDI RS-485 device evidence
-Valve Oil's configuration SHALL detect QIDI RS-485 Boxes, buffers, and racks without changing how QIDI's code talks to them. Once detected, it SHALL record RS-485 frames in both directions, QIDI's RS-485 log lines, and status changes outside `klippy.log`, keep a shareable report current, and ask once per Klipper start for an issue. Chip ids and USB serial numbers SHALL be salted hashes. `VO_RS_BOX_REPORT` SHALL write the report on demand.
+### Requirement: QIDI's RS-485 Box isn't supported
+Valve Oil SHALL treat a printer whose only QIDI Box connects through an RS-485 adapter as one with no Box. Klipper starts, and prints use the external spool. Once an RS-485 Box, buffer, or filament rack answers QIDI's software, a printer warning SHALL say it isn't supported and how to report it. A USB serial adapter that nothing answers on SHALL NOT raise the warning, since other USB devices have the same chip.
 
-#### Scenario: Printer without RS-485 hardware
-- **WHEN** no RS-485 adapter, device, or non-Klipper USB serial adapter is present
-- **THEN** no RS-485 log, report, or salt file is written unless `VO_RS_BOX_REPORT` runs
-- **AND** QIDI's code retries its missing adapter every 30 s instead of every 2 s, and detection runs every minute instead of every 10 s, until RS-485 hardware is seen
+#### Scenario: Print with only an RS-485 Box
+- **WHEN** a print starts with **Use QIDI Box** on and the only Box is an RS-485 one
+- **THEN** the console says no USB QIDI Box is attached, **Use QIDI Box** turns off, and the print uses the external spool
 
-#### Scenario: RS-485 hardware is attached
-- **WHEN** QIDI's RS-485 code opens its adapter, an RS-485 device registers or sends traffic, or a non-Klipper USB serial adapter appears
-- **THEN** every frame in both directions is recorded with its time, address, command, and payload, identical repeats are counted rather than repeated, and the console asks once for an issue with the report and log
+#### Scenario: An RS-485 Box answers
+- **WHEN** an RS-485 Box answers QIDI's software after Klipper starts, or is connected later
+- **THEN** Valve Oil UI, the VO screen, and Fluidd show the warning until it is gone and Klipper has restarted
+- **AND** a USB Box on the same printer works as it does without it
 
-#### Scenario: Only saved RS-485 Box ids or leases
-- **WHEN** saved variables hold RS-485 Box ids or address leases and nothing else points to RS-485 hardware
-- **THEN** nothing is recorded and the console asks for nothing, and a report written by `VO_RS_BOX_REPORT` lists them with the ids as salted hashes
+#### Scenario: An RS-485 Box drops off during a print
+- **WHEN** an RS-485 Box that answered is unplugged while a print uses the external spool
+- **THEN** Klipper keeps running, and if QIDI's software pauses the print, **Resume** finishes it
 
-### Requirement: RS-485 report keeps Klipper's main loop free
-Keeping the RS-485 report current, and writing it for `VO_RS_BOX_REPORT`, SHALL hold Klipper's main loop only to read the printer's state. Hashing QIDI's modules, reading the kernel log, and writing the report SHALL happen outside it, and the hashes and kernel log SHALL be read again only when the modules or the USB serial devices change.
+#### Scenario: Automatic update on a printer with an RS-485 Box
+- **WHEN** an automatic update runs on a printer whose Valve Oil or QIDI software has an RS-485 Box connected
+- **THEN** the update installs, Klipper starts, and the warning says the Box isn't used
 
-#### Scenario: Report rewritten while recording
-- **WHEN** RS-485 hardware is being recorded and the report is due
-- **THEN** Klipper's main loop reads the printer's state and moves on, and the report file is written without holding it
+### Requirement: A new install asks about an RS-485 Box
+On a printer with an RS-485 Box, a new install SHALL ask whether to go on without the Box before it reads a board or changes anything. It SHALL install nothing when the operator says no or it can't ask. An update SHALL go ahead without asking.
 
-#### Scenario: Report asked for
-- **WHEN** `VO_RS_BOX_REPORT` runs, while printing or not
-- **THEN** it reads the kernel log again and writes the report outside Klipper's main loop, and answers once the report is written
-- **AND** the report at shutdown reads the kernel log again and is written before Klipper goes on
+#### Scenario: New install on a printer with an RS-485 Box
+- **WHEN** a new install finds that QIDI's software counts an RS-485 Box
+- **THEN** it says the Box won't be used and asks `Install without the RS-485 Box?`, and a run that can't ask installs nothing
 
 ### Requirement: QIDI RS-485 code stays off Klipper MCU ports
 Valve Oil's configuration SHALL keep QIDI's RS-485 code from opening a serial port that belongs to a Klipper MCU, and SHALL say in the console how to fix `[box485] serial_port`.

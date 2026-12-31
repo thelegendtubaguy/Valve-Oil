@@ -48,6 +48,10 @@
 # USB Box it leaves out of box.cfg because Klipper can't start with its
 # firmware, by its number and USB product, and each gets a warning.
 #
+# Also says when QIDI's RS-485 Box is connected, which Valve Oil doesn't
+# support, from vo_box485_monitor (installer/klipper/extras/
+# box485_monitor.py).
+#
 # Also says when a Box in box.cfg isn't on the Valve Oil Box firmware, so
 # Valve Oil leaves it out of loads and feeding, from vo_box_motion
 # (installer/klipper/extras/box_motion_feed.py), and when box.cfg sets up no
@@ -459,6 +463,22 @@ class PrinterWarnings:
         return warnings({number for number, _, _ in self.box_reports}) \
             if callable(warnings) else []
 
+    def _rs485_box(self):
+        monitor = self.printer.lookup_object("vo_box485_monitor", None)
+        if monitor is None or not monitor.connected():
+            return []
+        return [{
+            "id": "rs485_box_unsupported",
+            "level": "warning",
+            "title": "Your RS-485 QIDI Box isn't supported.",
+            "message": "Valve Oil can't use a QIDI Box, buffer, or filament"
+                       " rack that connects through an RS-485 adapter. Prints"
+                       " use the external spool, or a USB Box if you have one."
+                       " To help get it supported, open an issue at "
+                       + SUPPORT_ISSUE_URL + " and attach a support bundle"
+                       " from Valve Oil UI's System screen.",
+        }]
+
     def _klipper(self, eventtime):
         status = self.printer.lookup_object("vo_klipper", None)
         problem = status.problem(eventtime) if status is not None else None
@@ -810,6 +830,7 @@ class PrinterWarnings:
                 self.settled_next = (eventtime or 0.) + SETTLED_POLL
                 self.settled_warnings = (
                     self._input_shaper() + self._box_firmware()
+                    + self._rs485_box()
                     + self._klipper(eventtime) + self._moonruster())
             warnings = (self._probe_offset() + self._mesh_macro()
                         + self._step_loss()

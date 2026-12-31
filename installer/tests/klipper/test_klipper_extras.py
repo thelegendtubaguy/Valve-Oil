@@ -46,20 +46,15 @@ class MacroStatusTest(unittest.TestCase):
         status.status_failed = set()
         return status.get_status(1.)
 
-    def test_box_available_for_each_box_transport(self) -> None:
-        def controller(count):
-            return _Status({"box_count": count, "box": {"loaded_slot": "slot2"}})
-
+    def test_only_a_usb_box_counts_as_a_box(self) -> None:
+        """QIDI's software counts an RS-485 Box too, which Valve Oil doesn't support, so a print start with only that
+        one prints from the external spool, as with no Box."""
+        counted = _Status({"box_count": 1, "box": {"loaded_slot": "slot2"}})
         cases = [
             ("USB Box", {"box_extras": _Status()}, (), True),
-            ("RS-485 Box", {"box485": _Status({"box_count": 1}), "multi_color_controller": controller(0)},
-             ("T_MANAGER",), True),
-            ("controller Box", {"box485": _Status({"box_count": 0}), "multi_color_controller": controller(2)},
-             ("T_MANAGER",), True),
-            ("counted Box without QIDI's tool change", {"box485": _Status({"box_count": 1})}, (), False),
-            ("no Box", {"box485": _Status({"box_count": 0}), "multi_color_controller": controller(0)},
-             ("T_MANAGER",), False),
-            ("unreadable count", {"box485": _Status({"box_count": "x"})}, ("T_MANAGER",), False),
+            ("RS-485 Box", {"box485": _Status({"box_count": 1}), "multi_color_controller": counted}, ("T_MANAGER",),
+             False),
+            ("no Box", {}, ("T_MANAGER",), False),
         ]
         for label, objects, commands, expected in cases:
             with self.subTest(label):
@@ -79,27 +74,27 @@ class MacroStatusTest(unittest.TestCase):
         save_variables.allVariables = {}
         self.assertEqual(self.status(objects)["loaded_slot"], "slot16")
 
-        rs485 = _Status({"box": {"loaded_slot": "slot9"}}, _initialized=True, box_adapter=_Status())
-        self.assertEqual(self.status({"multi_color_controller": rs485})["loaded_slot"], "slot9")
+        no_usb_box = _Status({"box": {"loaded_slot": "slot9"}}, _initialized=True, box_adapter=_Status())
+        self.assertEqual(self.status({"multi_color_controller": no_usb_box})["loaded_slot"], "slot9")
         self.assertEqual(self.status({})["loaded_slot"], "")
         self.assertEqual(self.status({})["max_accel"], 20000.)
 
     def test_in_klippers_status_pass_qidis_controller_isnt_read_again(self) -> None:
-        """Its status takes milliseconds of Klipper's main loop. On a printer with no USB Box two answers come from it,
-        and the pass that asks for them every second reads it for the interfaces anyway."""
-        answers = {"box_count": 1, "box": {"loaded_slot": "slot9"}}
+        """Its status takes milliseconds of Klipper's main loop. On a printer with no USB Box the loaded slot comes from
+        it, and the pass that asks for it every second reads it for the interfaces anyway."""
+        answers = {"box": {"loaded_slot": "slot9"}}
         controller = _Status(answers)
         objects = {"multi_color_controller": controller}
-        alone = self.status(objects, ("T_MANAGER",))
-        self.assertEqual((alone["box_available"], alone["loaded_slot"], controller.calls), (True, "slot9", 2))
-        webhooks = types.SimpleNamespace(status_pass=(1., {"multi_color_controller": answers, "box485": {}}.__getitem__))
+        alone = self.status(objects)
+        self.assertEqual((alone["loaded_slot"], controller.calls), ("slot9", 1))
+        webhooks = types.SimpleNamespace(status_pass=(1., {"multi_color_controller": answers}.__getitem__))
         with mock.patch.dict(sys.modules, {"webhooks": webhooks}):
-            self.assertEqual(self.status(objects, ("T_MANAGER",)), alone)
-            self.assertEqual(controller.calls, 2)
+            self.assertEqual(self.status(objects), alone)
+            self.assertEqual(controller.calls, 1)
             # A macro that asks at another time than the pass's gets the status of its own time.
             webhooks.status_pass = (2., {}.__getitem__)
-            self.assertEqual(self.status(objects, ("T_MANAGER",)), alone)
-            self.assertEqual(controller.calls, 4)
+            self.assertEqual(self.status(objects), alone)
+            self.assertEqual(controller.calls, 2)
 
     def test_hub_clear_only_when_a_usb_box_hub_reads_no_filament(self) -> None:
         cases = [

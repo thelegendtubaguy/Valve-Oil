@@ -210,6 +210,8 @@ COMMUNITY_PRINTER_NOTICE = "The {printer} is a community-supported printer, not 
 COMMUNITY_PRINTER_SUMMARY = "Community-supported, releases may ship untested"
 WITHOUT_BOXES_PROMPT = "Install without {boxes}?"
 WITHOUT_BOXES_PROMPT_INSTRUCTION = "Type Y/YES to install, or N/NO to quit without changing anything."
+RS485_BOX_NOT_INSTALLED = ("Valve Oil doesn't support QIDI's RS-485 Box, so nothing was installed. Run the installer again and "
+                           "answer yes to install without that Box, or unplug its USB adapter and restart Klipper first.")
 INSTALL_SUMMARY_HEADER = "Ready to install:"
 INSTALL_SUMMARY_PROMPT = "Install now?"
 INSTALL_SUMMARY_PROMPT_INSTRUCTION = "Type Y/YES to install. Nothing needs you after this until it finishes. Type N/NO to quit without changing anything."

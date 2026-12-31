@@ -41,6 +41,7 @@
 - A QIDI Box whose temperature sensor stops answering no longer shuts Klipper down and ends the print. The Box's heater turns off within about a second, and if the sensor doesn't come back within a few seconds, the heat ends and the console says why.
 - An update now refuses a config with QIDI's `[motion_accuracy_calibration]`, `[heater_feng]`, or `[heater_air]`, which no printer uses as shipped and Valve Oil's Klipper no longer has. Remove that section, then update again.
 - When an automatic update or **Update now** can't install Valve Oil's Klipper, Valve Oil UI now says why.
+- QIDI's RS-485 Box, which connects through a USB adapter, isn't supported, and Valve Oil now says so. A new install asks before it goes on without it, prints use the external spool, and a printer warning and the support bundle say when one is connected. `VO_RS_BOX_REPORT` and the RS-485 Box log are gone. See [RS-485 Boxes](docs/qidi-box.md#rs-485-boxes).
 - A Wi-Fi scan that gets stuck no longer blocks later ones, and **Disconnect** works in the SSH console after a large paste.
 - A notification keeps its photo when a test message is sent at the same time.
 - Paired printers in groups of five or more now see each other's slots and statistics on time.

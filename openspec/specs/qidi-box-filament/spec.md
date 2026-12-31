@@ -8,7 +8,7 @@ flow, the external spool, and the Box configuration Valve Oil writes.
 ## Requirements
 
 ### Requirement: Non-owning QIDI Box reconciliation
-The installer SHALL keep an available QIDI Box usable without claiming ownership of vendor saved variables or silently replacing existing non-empty tool mappings. Box availability SHALL be recognized for every supported firmware's Box transport, including the legacy USB Box configuration and the RS-485 Box stack.
+The installer SHALL keep an available QIDI Box usable without claiming ownership of vendor saved variables or silently replacing existing non-empty tool mappings. Only a USB Box in `box.cfg` SHALL count as an available Box.
 
 #### Scenario: Optional Box state is reconciled conservatively
 - **WHEN** the Box stack is available
@@ -16,10 +16,10 @@ The installer SHALL keep an available QIDI Box usable without claiming ownership
 - **AND** missing active mappings are created as identity mappings
 - **AND** existing non-empty mappings are left as they are, and no run asks about them
 
-#### Scenario: Box availability is transport-independent
-- **WHEN** a QIDI Box is attached through either the legacy USB configuration or the RS-485 Box stack
+#### Scenario: Only a USB Box is available
+- **WHEN** `box.cfg` sets up a USB Box
 - **THEN** Box enablement and tool-mapping reconciliation treat the Box as available
-- **AND** a printer with no attached Box is not treated as Box-capable solely because firmware always loads Box controller objects
+- **AND** a printer with no USB Box is not treated as Box-capable because QIDI's software loads its Box controller or counts an RS-485 Box
 
 #### Scenario: Automatic reconciliation preserves vendor state
 - **WHEN** noninteractive install or update observes Box topology while the printer is idle
@@ -30,12 +30,12 @@ The installer SHALL keep an available QIDI Box usable without claiming ownership
 - **AND** saved-variable changes are excluded from installer ownership and uninstall
 
 ### Requirement: Filament and QIDI Box state lifecycle
-Valve Oil's macros SHALL keep external-spool runout policy independent from Box runout handling, retain filament only when the saved preference equals `1` and physical Box state is provable, and normalize tool mappings only at safe lifecycle boundaries. Box-dependent behavior SHALL use one transport-independent Box-availability definition.
+Valve Oil's macros SHALL keep external-spool runout policy independent from Box runout handling, retain filament only when the saved preference equals `1` and physical Box state is provable, and normalize tool mappings only at safe lifecycle boundaries. Box-dependent behavior SHALL use one definition of an available Box, a USB Box in `box.cfg`.
 
-#### Scenario: Box availability is transport-independent
-- **WHEN** a QIDI Box is attached through either the legacy USB configuration or the RS-485 Box stack
+#### Scenario: Only a USB Box takes the Box branches
+- **WHEN** `box.cfg` sets up a USB Box
 - **THEN** Valve Oil start, retention, unload, cleanup, runout, and resume paths take their Box branches
-- **AND** with no attached Box they take their non-Box branches even though firmware always loads Box controller objects
+- **AND** with no USB Box they take their non-Box branches, although QIDI's software always loads its Box controller and may count an RS-485 Box
 
 #### Scenario: External runout pause is independently switchable
 - **WHEN** automatic external-spool pause is disabled
