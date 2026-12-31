@@ -15,7 +15,7 @@ use vo_common::jobs::{alive, boot_id, parse_utc, JobFiles};
 use vo_common::lock;
 use vo_common::random::uuid4_hex;
 use vo_common::root::AsRoot;
-use vo_common::{clock, pytext};
+use vo_common::{clock, command, pytext};
 
 use super::body::{self, blocker, BUNDLE, CHECK_RUNNING, INSTALLER_MISSING, RUN_IN_PROGRESS, STATUS_FILE};
 use super::support;

@@ -16,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime};
 use serde_json::{json, Value};
 use vo_common::paths::host;
 use vo_common::random::unhex;
-use vo_common::{files, clock, jobs, net, pyjson};
+use vo_common::{clock, files, jobs, net, pyjson};
 use vo_http::Reply;
 
 use super::seal::{self, Head, Id, Pieces, Secret, Use, SALT, TAG};

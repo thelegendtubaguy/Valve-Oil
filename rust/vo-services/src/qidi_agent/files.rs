@@ -28,7 +28,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
-use vo_common::lock;
+use vo_common::{lock, pyjson};
 
 fn log(message: &str) {
     println!("vo_qidi_files: {message}");
@@ -195,41 +195,6 @@ fn grams(value: Option<&str>) -> String {
     match value.and_then(parse_float).filter(|value| value.is_finite()) {
         Some(weight) => format!("{}g", weight as i64),
         None => String::new(),
-    }
-}
-
-/// Python's "%f".
-fn percent_f(value: f64) -> String {
-    if value.is_nan() {
-        return "nan".into();
-    }
-    if value.is_infinite() {
-        return if value > 0.0 { "inf" } else { "-inf" }.into();
-    }
-    format!("{value:.6}")
-}
-
-/// Python's str() of a JSON value.
-fn python_str(value: &Value) -> String {
-    match value {
-        Value::String(text) => text.clone(),
-        Value::Bool(true) => "True".into(),
-        Value::Bool(false) => "False".into(),
-        Value::Null => "None".into(),
-        Value::Number(number) if number.is_f64() => vo_common::pyjson::float_repr(number.as_f64().unwrap_or(0.0)),
-        other => other.to_string(),
-    }
-}
-
-/// Python's truth of a JSON value.
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64() != Some(0.0),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(items) => !items.is_empty(),
-        Value::Object(items) => !items.is_empty(),
     }
 }
 
@@ -572,10 +537,10 @@ fn read_3mf(
         let filaments: Vec<_> = xml_children(plate, "filament").collect();
         let nozzle = match nozzle {
             None => String::new(),
-            Some(Value::Number(value)) => percent_f(value.as_f64().unwrap_or(0.0)),
-            Some(Value::Bool(flag)) => percent_f(f64::from(u8::from(flag))),
+            Some(Value::Number(value)) => pyjson::percent_f(value.as_f64().unwrap_or(0.0)),
+            Some(Value::Bool(flag)) => pyjson::percent_f(f64::from(u8::from(flag))),
             Some(Value::String(text)) => match parse_float(&text) {
-                Some(value) => percent_f(value),
+                Some(value) => pyjson::percent_f(value),
                 None => return Err(format!("could not convert string to float: '{text}'")),
             },
             Some(other) => return Err(format!("float() argument must be a string or a number, not {other}")),
@@ -583,8 +548,8 @@ fn read_3mf(
         plates.push(Plate {
             bed_type: details
                 .get("bed_type")
-                .filter(|value| truthy(value))
-                .map(python_str)
+                .filter(|value| pyjson::truthy(value))
+                .map(pyjson::text)
                 .unwrap_or_default(),
             colours: filaments
                 .iter()

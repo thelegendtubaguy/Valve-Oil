@@ -868,7 +868,9 @@ impl Service {
         let (Some(size), Some(pieces)) = (said["size"].as_u64(), pieces) else {
             return Err(Failed::said(&said));
         };
-        if size > MAX_FILE || files::free_space(&self.desk.gcodes()).is_ok_and(|(free, _)| free < size.saturating_mul(2) + FREE) {
+        if size > MAX_FILE
+            || files::free_space(&self.desk.gcodes()).is_ok_and(|(free, _)| free < size.saturating_mul(2) + FREE)
+        {
             return Err(Failed::new("full"));
         }
         let mut body = Opening::new(answer.body, size, pieces);
