@@ -111,7 +111,7 @@ function SlotActions({ box, slot }: { box: BoxState; slot: QidiBoxSlot }) {
   const shown = shownButtons(box, slot)
   const loads = shown.load || shown.unload
   const jogs = box.canJog && isBox && box.printState !== 'printing'
-  const row = loads || shown.eject || shown.cut || jogs
+  const row = loads || shown.eject || shown.cut || shown.purge || jogs
   return (
     <div className={a.rfidHint ? 'mt-1' : row ? 'mt-3.5' : ''}>
       {a.rfidHint && <div role="status" className="mb-1.5 text-[12.5px] text-ink-2">{a.rfidHint}</div>}
@@ -124,6 +124,11 @@ function SlotActions({ box, slot }: { box: BoxState; slot: QidiBoxSlot }) {
                   {label}
                 </BoxButton>
               ),
+          )}
+          {shown.purge && (
+            <BoxButton box={box} sent={{ action: 'purge', slot: slot.index }} gcode={boxCommands.purgeRest()} on={a.purge} primary={!shown.load}>
+              {t('box.run_out.purge')}
+            </BoxButton>
           )}
           {shown.cut && (
             <BoxButton box={box} sent={{ action: 'cut' }} gcode={boxCommands.cut()} on={a.cut} title={t('box.slot.cut_title')}>

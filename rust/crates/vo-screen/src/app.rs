@@ -1009,7 +1009,9 @@ impl App {
             // any failure are.
             Action::Slot(a) => {
                 let slot = match a {
-                    BoxAction::Load(i) | BoxAction::Unload(i) | BoxAction::Eject(i) => Some(i),
+                    BoxAction::Load(i) | BoxAction::Unload(i) | BoxAction::Eject(i) | BoxAction::PurgeRest(i) => {
+                        Some(i)
+                    }
                     _ => None,
                 };
                 let mut effects = qbox::act(&mut self.view, &mut self.state, a);
@@ -1105,6 +1107,7 @@ impl App {
             Action::Settings(a) => self.settings_act(a),
             Action::ProbeNotice(a) => self.probe_notice_act(a),
             Action::BlankTag(a) => self.blank_tag_act(a),
+            Action::RunOut(a) => self.run_out_act(a),
             Action::Peers(a) => self.peers_act(a),
             Action::PowerLoss(a) => self.power_loss_act(a),
             // As VO UI's `attempt`: a refusal shows as a toast.

@@ -640,6 +640,9 @@ fn loaded_card(ui: &mut Ui<Action>, r: Rect, s: &State, model: &crate::data::box
         if shown.eject {
             buttons.push(("Eject", Icon::Eject, BoxAction::Eject(sl.index), a.eject));
         }
+        if shown.purge {
+            buttons.push(("Purge the rest", Icon::Droplets, BoxAction::PurgeRest(sl.index), a.purge));
+        }
     }
     if buttons.is_empty() {
         if b.box_count > 0 {

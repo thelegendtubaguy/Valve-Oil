@@ -49,6 +49,8 @@
     "cut_failed": "No se pudo cortar el filamento",
     "purge": "Purgando",
     "purge_failed": "No se pudo purgar",
+    "purge_rest": "Purgando el resto, {{mm}} mm hasta ahora",
+    "purge_rest_failed": "Error al purgar el resto",
     "wipe": "Limpiando la boquilla",
     "wipe_failed": "No se pudo limpiar la boquilla",
     "bite": "Sujetando el filamento de la bobina externa",
@@ -196,6 +198,7 @@
     "ends": "termina a las {{time}}"
   },
   "slot": {
+    "purge_to_read": "Purga el resto de {{slot}} para leer la etiqueta.",
     "unload_to_read": "Descarga el filamento para leer la etiqueta.",
     "unload_to_read_slot": "Descarga {{slot}} para leer la etiqueta.",
     "read_rfid": "Leer RFID",
@@ -392,6 +395,12 @@
     "written_toast": "La etiqueta de la bobina de {{slot}} ahora contiene {{filament}}.",
     "written_no_match_toast": "Se escribió la etiqueta de la bobina de {{slot}}, pero ningún filamento de la biblioteca coincide con ella.",
     "failed_toast": "No se escribió la etiqueta de la bobina de {{slot}}."
+  },
+  "run_out": {
+    "title": "{{slot}} se ha agotado",
+    "text": "El resto del filamento sigue en el cabezal y la Box no puede retirarlo. La purga lo expulsa por el conducto de residuos. Puede tardar 15 minutos.",
+    "purge": "Purgar el resto",
+    "leave": "Dejarlo"
   },
   "blank_tag": {
     "title": "La bobina de {{slot}} tiene una etiqueta en blanco",

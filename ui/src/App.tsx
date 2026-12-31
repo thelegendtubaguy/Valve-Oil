@@ -25,7 +25,7 @@ import type { DashboardRoutes } from './dashboard/model'
 import { client, usePrinter } from './state/printer'
 import { overviewHref, useAwayPrinter, useHasOverview, useMenu, usePrinterOrigin } from './state/peers'
 import { useJobActive, useResuming, jobProgress } from './state/job'
-import { blankTagKey, useBlankTagQuestion, useBoxBusy } from './state/box'
+import { blankTagKey, useBlankTagQuestion, useBoxBusy, useRunOutQuestion } from './state/box'
 import { dismissReinstall, useWarnings } from './state/warnings'
 import type { VoPrinterWarning } from './qidi/vo-printer-warnings'
 import { shaperWarning, supportsCalibration } from './components/tune/full-calibration'
@@ -80,6 +80,7 @@ const ScreenWindowHost = lazy(() => import('./components/system/ScreenWindow'))
 // The dialog of a lubrication job, once one is opened.
 const LubricateHost = lazy(() => import('./components/lubricate/Lubricate').then((m) => ({ default: m.LubricateHost })))
 // The question about a QIDI Box spool with a blank tag, once there is one.
+const RunOutDialog = lazy(() => import('./components/box/RunOutDialog').then((m) => ({ default: m.RunOutDialog })))
 const BlankTagDialog = lazy(() => import('./components/box/BlankTagDialog').then((m) => ({ default: m.BlankTagDialog })))
 
 // Labels are message keys, looked up while rendering.
@@ -202,6 +203,7 @@ export function App() {
       {/* A spool with a blank tag asks which filament it is wherever the operator is. */}
       <LubricateJobHost />
       <BlankTagHost />
+      <RunOutHost />
       {/* So does another printer that wants to pair. */}
       <PairingHost />
       <AskHost />
@@ -290,6 +292,17 @@ function BlankTagHost() {
   return (
     <Quiet>
       <BlankTagDialog key={blankTagKey(question)} question={question} />
+    </Quiet>
+  )
+}
+
+/** The question about a Box slot that ran out, its rest still in the toolhead once the print has ended. */
+function RunOutHost() {
+  const slot = useRunOutQuestion()
+  if (slot == null) return null
+  return (
+    <Quiet>
+      <RunOutDialog slot={slot} />
     </Quiet>
   )
 }

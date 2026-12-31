@@ -584,6 +584,15 @@ The empty slot's tools move to the slot its [backups](#choosing-backups) or [Whe
 
 If the toolhead sensor still detects the filament after 4 m, the print pauses with `QDE_004_017`. Pull the filament out of the toolhead, then **Resume**.
 
+### A print that ends after a slot ran out
+
+If a slot runs out near the end of a print, the print can finish or be cancelled with the rest of that filament still in the toolhead. The Box can't pull it back, since its end is past the slot. Valve Oil UI and the VO screen then ask what to do:
+
+- **Purge the rest** heats the nozzle and pushes the filament out at the waste chute, wiping the nozzle and dropping the waste after every 100 mm. With the whole tube to empty it can take a quarter of an hour. **Stop** ends it.
+- **Leave it** keeps the filament where it is. **Purge the rest** stays on the slot until the filament is out.
+
+Loading another slot purges the rest first, and so does the next print that uses another slot. From the console, use `VO_BOX_PURGE_REST`.
+
 ### Filament stopped between the hub and the toolhead
 
 A load that gets filament to the Box hub but not to the toolhead, for example because the tube is longer than `FAST_LENGTH` allows for, leaves it in the tube. QIDI's Unload then did nothing but report success, and its Eject heated the nozzle first.

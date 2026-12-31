@@ -175,8 +175,8 @@ const SUBSCRIBE_FIELDS: &[(&str, &[&str])] = &[
     // The Box's slots' filament (flattened in `box`) and its warnings, not the controller's settings.
     ("multi_color_controller", &["box", "extra", "box_warning_info"]),
     // The running or paused Box flow (its steps, slot, purge or wipe, last error, and why it paused the print), a slot
-    // move outside a flow, and a tool change, not the motion settings.
-    (crate::data::box_model::MOTION, &["task", "busy", "tool_change", "feed_stopped"]),
+    // move outside a flow, a tool change, and a slot that ran out, not the motion settings.
+    (crate::data::box_model::MOTION, &["task", "busy", "tool_change", "feed_stopped", "run_out"]),
     // The tag write under way, the slots read from a tag, and the blank spool tags to ask about, not each reader's
     // last poll.
     ("vo_box_rfid", &["job", "slot_tags", "blank_tags"]),
@@ -835,7 +835,7 @@ mod tests {
             &json!({"objects": ["vo_box_motion", "multi_color_controller", "box_extras", "fan", "vo_box_rfid"]}),
         );
         let sub = p.subscription();
-        assert_eq!(sub["objects"]["vo_box_motion"], json!(["task", "busy", "tool_change", "feed_stopped"]));
+        assert_eq!(sub["objects"]["vo_box_motion"], json!(["task", "busy", "tool_change", "feed_stopped", "run_out"]));
         assert_eq!(sub["objects"]["multi_color_controller"], json!(["box", "extra", "box_warning_info"]));
         assert_eq!(sub["objects"]["box_extras"], json!(["b_endstop_state"]));
         assert_eq!(sub["objects"]["fan"], json!(["speed"]));

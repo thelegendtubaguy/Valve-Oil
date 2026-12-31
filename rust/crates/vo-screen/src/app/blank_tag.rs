@@ -8,12 +8,13 @@ use crate::data::commands::Call;
 use crate::panel::touch::Gesture;
 use crate::screens::blank_tag::{self, Act};
 use crate::screens::qbox::{self, BoxAction};
+use crate::screens::run_out;
 use crate::screens::{Action, Tab};
 use crate::ui::toast::Toast;
 use std::time::Instant;
 
 impl App {
-    /// A touch on the question's card. Taps act only on the card's buttons and a toast over it; everything else on the
+    /// A touch on the question's card, or on the one about a slot that ran out. Taps act only on the card's buttons and a toast over it; everything else on the
     /// card does nothing. Touches on the rail and the top bar go on as usual. Returns whether the card took it.
     pub(super) fn blank_tag_gesture(&mut self, g: &Gesture) -> bool {
         let at = match *g {
@@ -21,7 +22,10 @@ impl App {
             Gesture::Drag { from, .. } => from,
             Gesture::Release => return false,
         };
-        if !blank_tag::area().contains(at.0, at.1) || blank_tag::shown(&self.state, &self.view).is_none() {
+        if !blank_tag::area().contains(at.0, at.1)
+            || (blank_tag::shown(&self.state, &self.view).is_none()
+                && run_out::shown(&self.state, &self.view).is_none())
+        {
             return false;
         }
         let hit = self.hits.iter().rev().find(|(r, _)| r.contains(at.0, at.1)).map(|(_, a)| a.clone());
@@ -29,7 +33,7 @@ impl App {
             Gesture::Press(..) => self.pressed = hit,
             Gesture::Tap(..) => {
                 self.pressed = None;
-                if let Some(action @ (Action::BlankTag(_) | Action::DismissToast)) = hit {
+                if let Some(action @ (Action::BlankTag(_) | Action::RunOut(_) | Action::DismissToast)) = hit {
                     self.act(action);
                 }
             }
@@ -37,6 +41,15 @@ impl App {
         }
         self.dirty = true;
         true
+    }
+
+    /// An answer about the rest of a slot that ran out: purge it, on the Box tab, or leave it, which Klipper keeps.
+    pub(super) fn run_out_act(&mut self, act: run_out::Act) {
+        match act {
+            run_out::Act::Purge(slot) => self.act(Action::Slot(BoxAction::PurgeRest(slot))),
+            run_out::Act::Leave => self.send(Call::gcode(cmd::LEAVE_REST.into())),
+            run_out::Act::Covered => {}
+        }
     }
 
     pub(super) fn blank_tag_act(&mut self, act: Act) {

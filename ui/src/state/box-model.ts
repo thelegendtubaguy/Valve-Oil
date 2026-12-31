@@ -27,7 +27,7 @@ export type BoxClimate = { box: number; humidity: number | null; temperature: nu
 export type SpoolRoll = { rolling: string | null }
 
 /** A Box button's command from the press until the printer runs it (box.ts's sendBox). Retry and Stop name no slot. */
-export type BoxSent = { action: 'load' | 'unload' | 'eject' | 'cut' | 'retry' | 'stop'; slot?: number }
+export type BoxSent = { action: 'load' | 'unload' | 'eject' | 'purge' | 'cut' | 'retry' | 'stop'; slot?: number }
 
 export type BoxState = {
   boxCount: number
@@ -54,6 +54,11 @@ export type BoxState = {
   /** Slot whose filament reaches the toolhead. */
   toolheadSlot: number | null
   toolheadFilament: boolean | null
+  /**
+   * The Box slot that ran out whose rest is still in the toolhead, outside a print, and whether to ask what to do with
+   * it (vo_box_motion's run_out). The Box can't pull it back, so it's purged at the chute.
+   */
+  runOut: RunOut | null
   /** Filament at the toolhead with the Box hub clear, outside a print: the external spool's. */
   externalAtToolhead: boolean
   task: QidiBoxTask | null
@@ -217,7 +222,8 @@ export function deriveBox(s: PrinterState, lists: Lists): BoxState {
     hubSlot,
     toolheadSlot: toolheadFilament ? loadedSlot : null,
     toolheadFilament,
-    externalAtToolhead: qidiBoxExternalAtToolhead(st),
+    runOut: runOutRest(st),
+    externalAtToolhead: qidiBoxExternalAtToolhead(st) && runOutRest(st) == null,
     task,
     taskText: text ? stepText(text, task?.paused ?? false) : null,
     heatingNozzle,
@@ -254,7 +260,7 @@ export function deriveBox(s: PrinterState, lists: Lists): BoxState {
 }
 
 // Every step key qidiBoxStepText gives, each with a whole message for the running and the failed step.
-const STEP_KEYS = new Set(['heat', 'heat_slot', 'heat_external', 'heat_temp', 'heat_temp_slot', 'heat_temp_external', 'cut', 'purge', 'wipe', 'bite', 'load', 'load_slot', 'load_external', 'unload', 'unload_slot', 'unload_external', 'eject', 'eject_slot', 'working'])
+const STEP_KEYS = new Set(['purge_rest', 'heat', 'heat_slot', 'heat_external', 'heat_temp', 'heat_temp_slot', 'heat_temp_external', 'cut', 'purge', 'wipe', 'bite', 'load', 'load_slot', 'load_external', 'unload', 'unload_slot', 'unload_external', 'eject', 'eject_slot', 'working'])
 
 function withoutTarget(s: QidiBoxStepText): QidiBoxStepText {
   const params = { ...s.params }
@@ -264,7 +270,7 @@ function withoutTarget(s: QidiBoxStepText): QidiBoxStepText {
 
 function stepText(s: QidiBoxStepText, failed: boolean): string {
   const key = STEP_KEYS.has(s.key) ? s.key : 'working'
-  const vars = { slot: String(s.params.slot ?? ''), temp: String(s.params.temp ?? '') }
+  const vars = { slot: String(s.params.slot ?? ''), temp: String(s.params.temp ?? ''), mm: String(s.params.mm ?? '') }
   if (!failed) return t(`box.step.${key}` as MessageKey, vars)
   return s.key === QIDI_BOX_STEP_UNKNOWN ? t('box.step.unknown_failed') : t(`box.step.${key}_failed` as MessageKey, vars)
 }
@@ -274,7 +280,14 @@ function stepText(s: QidiBoxStepText, failed: boolean): string {
 /** The loaded Box slot whose feed stopped with no print running, until VO_BOX_FEED_RETRY or a full buffer. */
 export const feedStoppedSlot = (st: PrinterState['status']) => num(record(st.vo_box_motion).feed_stopped)
 
-export type SlotActions = { load: boolean; unload: boolean; eject: boolean; rfid: boolean; rfidHint: string | null; edit: boolean; writeTag: boolean; jog: boolean; cut: boolean; hint: string | null; tangled: boolean; leftOut: boolean }
+export type RunOut = { slot: number; ask: boolean }
+
+export function runOutRest(st: PrinterState['status']): RunOut | null {
+  const { slot, ask } = record(record(st.vo_box_motion).run_out)
+  return typeof slot === 'number' && Number.isInteger(slot) ? { slot, ask: ask === true } : null
+}
+
+export type SlotActions = { load: boolean; unload: boolean; eject: boolean; rfid: boolean; rfidHint: string | null; edit: boolean; writeTag: boolean; jog: boolean; cut: boolean; purge: boolean; hint: string | null; tangled: boolean; leftOut: boolean }
 
 /**
  * With no Box connected, the external spool loads and unloads through QIDI's controller, as from the touchscreen:
@@ -310,7 +323,7 @@ export const externalIdle = (box: BoxState, slot: QidiBoxSlot) =>
  */
 export function slotActions(box: BoxState, slot: QidiBoxSlot): SlotActions {
   const a = fittingActions(box, slot)
-  return box.sent ? { ...a, load: false, unload: false, eject: false, rfid: false, edit: false, writeTag: false, jog: false, cut: false } : a
+  return box.sent ? { ...a, load: false, unload: false, eject: false, rfid: false, edit: false, writeTag: false, jog: false, cut: false, purge: false } : a
 }
 
 /** The actions that fit where the slot's filament is, whatever was sent, so a pressed button stays in its place. */
@@ -342,13 +355,16 @@ function fittingActions(box: BoxState, slot: QidiBoxSlot): SlotActions {
   // While printing, a slot the print doesn't use ejects with Valve Oil's VO_BOX_SLOT_EJECT, which doesn't hold the
   // print, and its filament can be edited.
   if (box.spareEject.includes(slot.index)) eject = true
+  // Nothing pulls back the rest of a slot that ran out.
+  const rest = isBox && box.runOut?.slot === slot.index
+  if (rest) unload = eject = false
   const spare = box.spareSlots.includes(slot.index)
   return {
-    load: (base && box.enabled && !atHubLoaded && !tangled && !leftOut) || (external && box.toolheadFilament === false) || externalLoadWithBox,
+    load: (base && box.enabled && (!atHubLoaded || rest) && !tangled && !leftOut) || (external && box.toolheadFilament === false) || externalLoadWithBox,
     unload,
     eject,
     rfid: base && !needsUnload && !leftOut,
-    rfidHint: !needsUnload ? null : loaded != null && loaded < QIDI_BOX_EXTERNAL_SLOT
+    rfidHint: !needsUnload ? null : box.runOut ? t('box.slot.purge_to_read', { slot: qidiBoxSlotLabel(box.runOut.slot) }) : loaded != null && loaded < QIDI_BOX_EXTERNAL_SLOT
       ? t('box.slot.unload_to_read_slot', { slot: qidiBoxSlotLabel(loaded) })
       : t('box.slot.unload_to_read'),
     edit: (!box.busy || spare) && slot.present && box.canEditFilament,
@@ -356,34 +372,37 @@ function fittingActions(box: BoxState, slot: QidiBoxSlot): SlotActions {
     writeTag: box.canWriteTag && isBox && !box.busy && !leftOut,
     jog: box.canJog && isBox && box.jogFree,
     cut: box.canCut && !box.mappingLocked,
+    purge: rest && !box.busy,
     hint: box.strandedRecovery ? strandedHint(box, slot) : null,
     tangled,
     leftOut,
   }
 }
 
-export type ShownButtons = { load: boolean; unload: boolean; eject: boolean; cut: boolean }
+export type ShownButtons = { load: boolean; unload: boolean; eject: boolean; cut: boolean; purge: boolean }
 
 /**
- * Which of Load, Unload, Eject, and Cut a slot shows: only those that fit where its filament is. Unload and Eject once
+ * Which of Load, Unload, Eject, Cut, and Purge the rest a slot shows: only those that fit where its filament is. Unload and Eject once
  * it's at the toolhead, Load and Eject while it's at its slot (Eject alone with Use QIDI Box off), and Cut only for
  * the filament at the toolhead. An empty
- * slot has none of them. With no Box, the external spool shows Load or Unload as the toolhead sensor says, and both
+ * slot has none of them. A slot that ran out with its rest in the toolhead shows Purge the rest, and Load once it has
+ * new filament. With no Box, the external spool shows Load or Unload as the toolhead sensor says, and both
  * when it says nothing. A Tangled slot, and one on a Box left out until it's flashed, don't show Load. The VO screen's `shown_buttons` is the same.
  */
 export function shownButtons(box: BoxState, slot: QidiBoxSlot): ShownButtons {
   const a = fittingActions(box, slot)
   if (slot.index === QIDI_BOX_EXTERNAL_SLOT) {
     const cut = box.canCut && box.loadedSlot === slot.index
-    if (externalSpoolLoads(box)) return { load: box.toolheadFilament !== true, unload: box.toolheadFilament !== false, eject: false, cut }
-    return { load: externalSpoolLoadsWithBox(box), unload: box.toolheadFilament !== false && externalSpoolUnloadsWithBox(box), eject: false, cut }
+    if (externalSpoolLoads(box)) return { load: box.toolheadFilament !== true, unload: box.toolheadFilament !== false, eject: false, cut, purge: false }
+    return { load: externalSpoolLoadsWithBox(box), unload: box.toolheadFilament !== false && externalSpoolUnloadsWithBox(box) && !box.runOut, eject: false, cut, purge: false }
   }
-  if (!slot.present) return { load: false, unload: false, eject: false, cut: false }
+  if (box.runOut?.slot === slot.index) return { load: slot.present && box.enabled && !a.tangled && !a.leftOut, unload: false, eject: false, cut: false, purge: true }
+  if (!slot.present) return { load: false, unload: false, eject: false, cut: false, purge: false }
   // At the toolhead: the hub sensor has it from this slot, stranded filament from it, or QIDI's loaded slot.
   const atToolhead = a.unload || (!a.load && box.loadedSlot === slot.index)
   // With Use QIDI Box off the Box loads nothing (vo_box_motion refuses it), so Load is hidden. Unload and
   // Eject stay, for a slot loaded before the switch was turned off.
-  return { load: !atToolhead && box.enabled && !a.tangled && !a.leftOut, unload: atToolhead, eject: true, cut: box.canCut && atToolhead }
+  return { load: !atToolhead && box.enabled && !a.tangled && !a.leftOut, unload: atToolhead, eject: true, cut: box.canCut && atToolhead, purge: false }
 }
 
 /** Whether Klipper's status shows the flow `sent` asked for: its slot's, the failed step running again, or none left. */
@@ -597,6 +616,9 @@ export const boxCommands = {
   blankTag: (slot: number, filamentId: string, colors: string[]) => gcode`VO_BOX_RFID_BLANK_TAG SLOT=${slot} FILAMENT=${filamentId} COLORS=${tagColors(colors)}`,
   /** Never asks about the slot's blank tag again. */
   ignoreBlankTag: (slot: number) => gcode`VO_BOX_RFID_BLANK_TAG SLOT=${slot} IGNORE=1`,
+  /** Purges the rest of the slot that ran out at the chute, or stops asking about it. */
+  purgeRest: () => 'VO_BOX_PURGE_REST',
+  leaveRest: () => 'VO_BOX_PURGE_REST LEAVE=1',
   cut: () => 'VO_CUT_FILAMENT',
   bladeReplaced: () => 'VO_BLADE_REPLACED',
   jog: (slot: number, mm: number) => gcode`VO_BOX_SLOT_JOG SLOT=${slot} DISTANCE=${mm}`,
