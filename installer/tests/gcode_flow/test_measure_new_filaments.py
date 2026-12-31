@@ -40,7 +40,10 @@ class NewFilamentTests(checks.FlowTestCase):
             "filament_slot0": PLA, "filament_slot1": OTHER, "vo_measure_new_filaments": on, **variables},
             filament_detected=not box.boxes or box.current_tool >= 0)
         module = printer.lookup_object("vo_pressure_curve")
-        module._refusal.__func__.__globals__["Recording"] = hot_end
+        names = module._refusal.__func__.__globals__
+        # test_pressure_curve reads the module's own from here, in whichever order the tests run
+        names.setdefault("ModulesRecording", names["Recording"])
+        names["Recording"] = hot_end
         module.load_cell = (None, 0, None)
         # The maths has tests of its own (test_pressure_curve.py), and needs numpy
         curve = saved("")
