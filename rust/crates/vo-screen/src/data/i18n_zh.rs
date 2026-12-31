@@ -444,7 +444,6 @@ pub fn chinese(source: &str) -> &str {
         "No matching spools" => "没有匹配的料盘",
         "No networks found" => "未找到网络",
         "No presets yet. Add them in VO UI's Settings." => "还没有预设。请在 VO UI 的设置中添加。",
-        "No presets yet. Add them in Valve Oil UI’s Temperatures card." => "还没有预设。请在 Valve Oil UI 的“温度”卡片中添加。",
         "No prints yet" => "还没有打印记录",
         "No spool" => "无料盘",
         "No spools found" => "未找到料盘",

@@ -444,7 +444,6 @@ pub fn japanese(source: &str) -> &str {
         "No matching spools" => "一致するスプールはありません",
         "No networks found" => "ネットワークが見つかりません",
         "No presets yet. Add them in VO UI's Settings." => "プリセットはまだありません。VO UI の「設定」で追加してください。",
-        "No presets yet. Add them in Valve Oil UI’s Temperatures card." => "プリセットはまだありません。Valve Oil UI の「温度」カードで追加してください。",
         "No prints yet" => "まだ印刷履歴がありません",
         "No spool" => "スプールなし",
         "No spools found" => "スプールが見つかりません",

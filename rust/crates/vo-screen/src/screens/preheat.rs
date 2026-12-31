@@ -22,7 +22,7 @@ use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD, SEMIBOLD};
 const AUX_OBJECT: &str = "fan_generic auxiliary_cooling_fan";
 /// The auxiliary fan's − and + step, in percent.
 const AUX_STEP: f64 = 10.0;
-/// The most presets the column has room for.
+/// The most presets the column shows at once. With more, the last one's place has the arrows to the others.
 const MAX_PRESETS: usize = 5;
 const GAP: f32 = 12.0;
 const COLUMN: f32 = 236.0;
@@ -31,6 +31,8 @@ const COLUMN: f32 = 236.0;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Preheat {
     pub preset: Option<usize>,
+    /// The presets shown, when there are more than the column holds.
+    pub page: usize,
     pub values: Vec<(String, f64)>,
 }
 
@@ -40,6 +42,8 @@ pub enum Act {
     Open,
     Back,
     Preset(usize),
+    /// Show another page of presets.
+    Page(usize),
     /// − (false) or + (true) on a target.
     Step(String, bool),
     Heat,
@@ -86,9 +90,10 @@ impl Preheat {
     /// The page as it opens: the first preset picked, or Klipper's targets when there are no presets.
     pub fn open(s: &State) -> Preheat {
         match s.presets.first() {
-            Some(first) => Preheat { preset: Some(0), values: values_of(&s.printer, first) },
+            Some(first) => Preheat { preset: Some(0), page: 0, values: values_of(&s.printer, first) },
             None => Preheat {
                 preset: None,
+                page: 0,
                 values: objects(&s.printer)
                     .into_iter()
                     .map(|o| {
@@ -157,6 +162,11 @@ pub fn act(page: &mut Option<Preheat>, s: &State, a: Act) -> Vec<Call> {
             if let (Some(p), Some(preset)) = (page.as_mut(), s.presets.get(i)) {
                 p.preset = Some(i);
                 p.values = values_of(&s.printer, preset);
+            }
+        }
+        Act::Page(page_shown) => {
+            if let Some(p) = page.as_mut() {
+                p.page = page_shown;
             }
         }
         Act::Step(object, up) => {
@@ -239,22 +249,31 @@ fn presets(ui: &mut Ui<Action>, s: &State, page: &Preheat, r: Rect) {
     let (ink, ink_2, ink_3, accent_ink) = (t.ink, t.ink_2, t.ink_3, t.accent_ink);
     widgets::section_label(ui, r.x, r.y, ui.tr("Presets"));
     let top = r.y + lh(12.5) + 8.0;
-    let list: Vec<&Preset> = s.presets.iter().take(MAX_PRESETS).collect();
-    if list.is_empty() {
+    if s.presets.is_empty() {
         let style = TextStyle::new(15.0, 400);
         let mut y = top;
-        for line in
-            widgets::wrap(ui, ui.tr("No presets yet. Add them in Valve Oil UI’s Temperatures card."), &style, r.w, 4)
-        {
+        for line in widgets::wrap(ui, ui.tr("No presets yet. Add them in VO UI's Settings."), &style, r.w, 4) {
             widgets::text(ui, r.x, y, lh(15.0), &line, style, ink_3);
             y += lh(15.0);
         }
         return;
     }
-    let n = list.len().max(4) as f32;
+    let n = s.presets.len().clamp(4, MAX_PRESETS) as f32;
     let h = ((r.bottom() - top) - 8.0 * (n - 1.0)) / n;
-    for (i, preset) in list.iter().enumerate() {
-        let b = Rect::new(r.x, top + i as f32 * (h + 8.0), r.w, h);
+    let place = |row: usize| Rect::new(r.x, top + row as f32 * (h + 8.0), r.w, h);
+    let per_page = if s.presets.len() > MAX_PRESETS { MAX_PRESETS - 1 } else { MAX_PRESETS };
+    let pages = s.presets.len().div_ceil(per_page);
+    let shown = page.page.min(pages - 1);
+    if pages > 1 {
+        let at = place(MAX_PRESETS - 1);
+        let (back, rest) = at.split_left((at.w - 60.0) / 2.0, 0.0);
+        let (middle, next) = rest.split_right(back.w, 0.0);
+        screen::page_arrows(ui, back, next, shown, pages, |to| ui_act(Act::Page(to)));
+        let count = format!("{}/{pages}", shown + 1);
+        widgets::centered_label(ui, middle, &Label::new(&count, 17.0), widgets::CONTROL, 0.0, ink_2);
+    }
+    for (row, (i, preset)) in s.presets.iter().enumerate().skip(shown * per_page).take(per_page).enumerate() {
+        let b = place(row);
         let on = page.preset == Some(i);
         let kind = if on { ButtonKind::On } else { ButtonKind::Plain };
         widgets::button(ui, b, kind, Label::new(ui.tr(""), 17.0), ui_act(Act::Preset(i)), true);
@@ -325,12 +344,14 @@ fn targets(ui: &mut Ui<Action>, s: &State, page: &Preheat, r: Rect) {
     }
 }
 
-/// The page from a fixture's `view.preheat`: `{"preset": 1}`, or `{"preset": null, "values": {"extruder": 230}}`.
+/// The page from a fixture's `view.preheat`: `{"preset": 1, "page": 0}`, or `{"preset": null, "values": {"extruder":
+/// 230}}`.
 pub fn from_fixture(v: &serde_json::Value, s: &State) -> Option<Preheat> {
     if !v.is_object() {
         return None;
     }
     let mut p = Preheat::open(s);
+    p.page = v["page"].as_u64().unwrap_or(0) as usize;
     if let Some(i) = v["preset"].as_u64().map(|i| i as usize) {
         if let Some(preset) = s.presets.get(i) {
             p.preset = Some(i);
@@ -434,5 +455,40 @@ mod tests {
         let mut page = None;
         act(&mut page, &s, Act::Open);
         assert!(page.is_none(), "Preheat doesn't open during a print");
+    }
+
+    fn offered(s: &State, page: &Preheat) -> Vec<Action> {
+        let (fonts, theme) = (crate::gfx::text::Fonts::new(), crate::gfx::color::Theme::dark(None));
+        let mut ui: Ui<Action> = Ui::new(&fonts, &theme, None);
+        draw(&mut ui, s, page);
+        ui.finish().hits.into_iter().map(|(_, a)| a).collect()
+    }
+
+    #[test]
+    fn every_preset_can_be_reached() {
+        let mut s = state();
+        let one = s.presets[0].clone();
+        for (count, pages) in [(5, vec![5]), (6, vec![4, 2]), (9, vec![4, 4, 1])] {
+            s.presets = vec![one.clone(); count];
+            let mut page = None;
+            act(&mut page, &s, Act::Open);
+            let mut seen = Vec::new();
+            for (n, len) in pages.iter().enumerate() {
+                let hits = offered(&s, page.as_ref().unwrap());
+                let shown: Vec<usize> = hits
+                    .iter()
+                    .filter_map(|a| if let Action::Preheat(Act::Preset(i)) = a { Some(*i) } else { None })
+                    .collect();
+                assert_eq!(shown.len(), *len, "page {n} of {count} presets");
+                seen.extend(shown);
+                assert_eq!(hits.contains(&ui_act(Act::Page(n + 1))), n + 1 < pages.len());
+                assert_eq!(n > 0 && hits.contains(&ui_act(Act::Page(n - 1))), n > 0);
+                act(&mut page, &s, Act::Page(n + 1));
+            }
+            assert_eq!(seen, (0..count).collect::<Vec<_>>());
+            // Presets deleted in VO UI meanwhile leave the last page that's left.
+            s.presets.truncate(2);
+            assert!(offered(&s, page.as_ref().unwrap()).contains(&ui_act(Act::Preset(1))));
+        }
     }
 }

@@ -73,6 +73,10 @@ The VO screen SHALL read and control the printer only through what VO UI uses, S
 - **WHEN** an operator applies a temperature preset made in VO UI from the VO screen
 - **THEN** the printer gets the same commands as when the preset is applied from VO UI
 
+#### Scenario: More presets than fit
+- **WHEN** there are more temperature presets than Preheat or Control → Temperatures shows at once
+- **THEN** arrows go to the others, so each preset can be applied from both
+
 ### Requirement: System actions go through Valve Oil's status service
 The VO screen SHALL offer Valve Oil updates, update checks, uninstall, Wi-Fi, and the USB installer only through status-service actions, with VO UI's refusals and progress. The VO screen SHALL run no system commands itself and SHALL NOT run as root. Settings SHALL stop asking the status service for Valve Oil's status once the VO screen has gone its sleep time without a touch, whether it slept or a print kept it lit, and SHALL ask again at the next touch.
 
