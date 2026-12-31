@@ -76,6 +76,64 @@ pub fn hash_of<T: std::hash::Hash + ?Sized>(value: &T) -> u64 {
     h.finish()
 }
 
+/// A cache kept in two generations. A hit in the older one moves to the newer, and when the newer reaches its limit
+/// it becomes the older and the older goes. What's been used since the last turn survives it, so a cache that fills
+/// with a print's passing numbers drops them a generation at a time, never the lines on screen all at once, and holds
+/// at most twice its limit and one value more.
+pub struct Gens<K, V> {
+    new: FxHashMap<K, V>,
+    old: FxHashMap<K, V>,
+    limit: usize,
+    /// What a value counts toward the limit, and what the newer generation's count.
+    size: fn(&V) -> usize,
+    held: usize,
+}
+
+impl<K: std::hash::Hash + Eq, V: Clone> Gens<K, V> {
+    /// At most `limit` values a generation.
+    pub fn new(limit: usize) -> Gens<K, V> {
+        Gens::sized(limit, |_| 1)
+    }
+
+    /// At most `limit` a generation of what `size` counts, such as bytes.
+    pub fn sized(limit: usize, size: fn(&V) -> usize) -> Gens<K, V> {
+        Gens { new: FxHashMap::default(), old: FxHashMap::default(), limit, size, held: 0 }
+    }
+
+    pub fn get(&mut self, key: K) -> Result<V, K> {
+        if let Some(v) = self.new.get(&key) {
+            return Ok(v.clone());
+        }
+        match self.old.remove(&key) {
+            Some(v) => {
+                self.insert(key, v.clone());
+                Ok(v)
+            }
+            None => Err(key),
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.new.clear();
+        self.old.clear();
+        self.held = 0;
+    }
+
+    pub fn insert(&mut self, key: K, value: V) {
+        if self.held >= self.limit {
+            self.old = std::mem::take(&mut self.new);
+            self.held = 0;
+        }
+        self.held += (self.size)(&value);
+        self.new.insert(key, value);
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.new.len() + self.old.len()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -86,6 +144,36 @@ mod tests {
         assert_ne!(hash_of("41°"), hash_of("42°"));
         assert_ne!(hash_of("ab"), hash_of("ab\0"));
         assert_ne!(hash_of(&(1u32, 2u32)), hash_of(&(2u32, 1u32)));
+    }
+
+    #[test]
+    fn caches_keep_what_was_used_since_the_last_turn() {
+        let mut c: Gens<u32, u32> = Gens::new(3);
+        for k in 0..3 {
+            c.insert(k, k);
+        }
+        // Full: the next one turns the generations, and 0..3 are kept in the older one.
+        c.insert(3, 3);
+        assert_eq!(c.get(1), Ok(1), "a hit in the older generation moves forward");
+        c.insert(4, 4);
+        // Turned again: 1 was used since the last turn and stays; 0 and 2 weren't and go.
+        c.insert(5, 5);
+        assert_eq!(c.get(1), Ok(1));
+        assert_eq!(c.get(0), Err(0));
+        assert_eq!(c.get(2), Err(2));
+        assert!(c.len() <= 6, "never more than two generations");
+    }
+
+    #[test]
+    fn a_cache_can_count_bytes() {
+        let mut c: Gens<u32, Vec<u8>> = Gens::sized(100, Vec::len);
+        for k in 0..20 {
+            c.insert(k, vec![0; 40]);
+            assert!(c.len() <= 6, "three of 40 bytes reach 100");
+        }
+        assert!(c.get(19).is_ok());
+        c.clear();
+        assert_eq!(c.len(), 0);
     }
 
     #[test]

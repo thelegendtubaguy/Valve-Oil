@@ -343,13 +343,27 @@ pub struct Mask {
 /// Rasterized icons by icon and size, the layers of steps that are slow to draw ([`crate::gfx::canvas::Canvas::layer`]),
 /// and the screensavers' still parts ([`crate::gfx::canvas::Canvas::still`]), which the app drops when they no
 /// longer show.
-#[derive(Default)]
 pub struct Icons {
     cache: RefCell<crate::gfx::hash::FxHashMap<(Icon, u32), Rc<Mask>>>,
-    pub layers: RefCell<crate::gfx::hash::FxHashMap<u64, Rc<crate::gfx::image::Image>>>,
+    pub layers: RefCell<crate::gfx::hash::Gens<u64, Rc<crate::gfx::image::Image>>>,
     pub stills: RefCell<crate::gfx::hash::FxHashMap<u64, Rc<crate::gfx::image::Image>>>,
     /// The coverage buffer circles and lines are worked out in, kept so each shape doesn't allocate its own.
     pub coverage: RefCell<Vec<f32>>,
+}
+
+/// The bytes of layers kept in each of the cache's two generations, about three times what the page with the most spools
+/// shows.
+const LAYERS_KEPT: usize = 256 * 1024;
+
+impl Default for Icons {
+    fn default() -> Self {
+        Icons {
+            cache: Default::default(),
+            layers: RefCell::new(crate::gfx::hash::Gens::sized(LAYERS_KEPT, |image| image.width * image.height * 4)),
+            stills: Default::default(),
+            coverage: Default::default(),
+        }
+    }
 }
 
 impl Icons {

@@ -11,8 +11,6 @@ use crate::gfx::image::Image;
 use crate::gfx::text::{Fonts, TextStyle};
 use std::rc::Rc;
 
-/// Cached layers kept at most; a screen has a few spools.
-const LAYER_LIMIT: usize = 48;
 /// Still pictures kept at most: the Spools screensaver shows eight spools at a time.
 const STILL_LIMIT: usize = 16;
 
@@ -805,10 +803,10 @@ impl<'a> Canvas<'a> {
         if bounds.is_empty() {
             return;
         }
-        let cached = self.icons.layers.borrow().get(&key).cloned();
+        let cached = self.icons.layers.borrow_mut().get(key);
         let image = match cached {
-            Some(image) => image,
-            None => {
+            Ok(image) => image,
+            Err(key) => {
                 let n = (bounds.w * bounds.h) as usize;
                 let (mut black, mut white) = (vec![0u32; n], vec![0u32; n]);
                 let at = IRect::new(0, 0, bounds.w, bounds.h);
@@ -826,11 +824,7 @@ impl<'a> Canvas<'a> {
                     bgra.extend_from_slice(&[b[0].min(alpha), b[1].min(alpha), b[2].min(alpha), alpha]);
                 }
                 let image = Rc::new(Image::from_bgra(key, bounds.w as usize, bounds.h as usize, bgra));
-                let mut layers = self.icons.layers.borrow_mut();
-                if layers.len() >= LAYER_LIMIT {
-                    layers.clear();
-                }
-                layers.insert(key, image.clone());
+                self.icons.layers.borrow_mut().insert(key, image.clone());
                 image
             }
         };

@@ -478,6 +478,7 @@ impl App {
             if self.trim_at.is_some_and(|at| now >= at) {
                 // A screen left behind, or every screen drawn once: what it ran no longer needs to stay mapped.
                 self.trim_at = None;
+                self.renderer.icons.layers.borrow_mut().clear();
                 let kb = self.trim();
                 self.note(format_args!("dropped {kb} kB of the program's pages"));
             }
