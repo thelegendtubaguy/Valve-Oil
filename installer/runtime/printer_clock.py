@@ -1,7 +1,7 @@
 """The printer's 12- or 24-hour clock at uninstall: Fluidd's time format (`uiSettings.general.timeFormat` in
 Moonraker's `fluidd` namespace), which Valve Oil's status service sets from the time zone while the clock follows it
 (rust/vo-services/src/status/clock.rs). Its record, RECORD_FILE, says whether the clock still follows the zone and what
-the service last wrote. Uninstall takes that value back when it is still there, and removes the record. A clock an
+the service last wrote or was writing. Uninstall takes that value back when it is still there, and removes the record. A clock an
 operator picked stays.
 """
 from __future__ import annotations
@@ -48,10 +48,12 @@ def restore_at_uninstall(paths, *, reporter, urlopen=urllib.request.urlopen) -> 
         record = json.loads(record_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         record = None
-    wrote = record.get("wrote") if isinstance(record, dict) and record.get("follows") is True else None
-    if isinstance(wrote, str):
+    follows = isinstance(record, dict) and record.get("follows") is True
+    # A write that wasn't confirmed can have been saved all the same.
+    ours = [value for value in (record.get("wrote"), record.get("writing")) if isinstance(value, str)] if follows else []
+    if ours:
         try:
-            if _value(paths, urlopen=urlopen) == wrote:
+            if _value(paths, urlopen=urlopen) in ours:
                 request = urllib.request.Request(_item_url(paths), method="DELETE")
                 with urlopen(request, timeout=TIMEOUT_SECONDS):
                     pass

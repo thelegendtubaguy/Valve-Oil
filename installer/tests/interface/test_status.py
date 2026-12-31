@@ -894,6 +894,28 @@ class StatusClockReads(StatusCase):
     # Moonraker's value is due to be read again 0.6 s after the last read, instead of 30 s.
     time_scale = 0.02
 
+    def test_a_clock_moonraker_saves_late_still_follows_the_zone(self) -> None:
+        # The service waits 3 s for the write, and Moonraker saves it all the same.
+        fluidd = self.fluidd_time_format()
+        save = self.moonraker.routes["POST /server/database/item"]
+
+        def late(body: bytes):
+            answer = save(body)
+            time.sleep(4)
+            return answer
+
+        self.moonraker.routes["POST /server/database/item"] = late
+        self.start()
+        self.post("/api/time-zone", {"zone": "America/Chicago"})
+        self.get("/api/clock")
+        self.assertEqual(fluidd["value"], "hours12")
+        # Each look at the clock settles it once a read is due.
+        self.wait_until(lambda: self.get("/api/clock")[0] == 200 and
+                        json.loads(self.printer.read(CLOCK_RECORD)) == {"follows": True, "wrote": "hours12"},
+                        "the late write taken for the service's own", timeout=10)
+        self.assertEqual(self.get("/api/clock")[1]["clock"],
+                         {"hours": 12, "follows_zone": True, "country": "US", "zone_hours": 12})
+
     def test_an_unchanged_moonraker_database_isnt_read_again(self) -> None:
         fluidd = self.fluidd_time_format()
         self.printer.write(DATABASE, "")
