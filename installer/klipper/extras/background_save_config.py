@@ -174,15 +174,15 @@ class BackgroundSaveConfig:
                 return True
         return False
 
-    def _off_main_loop(self, original, gcmd):
-        """Run original(gcmd) in the save thread and wait for it with
-        reactor pauses; its result, or its error raised here."""
+    def _off_main_loop(self, call, value):
+        """Run call(value) in the save thread and wait for it with reactor
+        pauses; its result, or its error raised here."""
         global _save_thread
         outcome = {}
 
         def save():
             try:
-                outcome["result"] = original(gcmd)
+                outcome["result"] = call(value)
             except Exception as e:
                 outcome["error"] = e
         _save_thread = threading.Thread(target=save,
@@ -219,7 +219,10 @@ class BackgroundSaveConfig:
                 # Nothing to save, as with no pending sections.
                 return result
             try:
-                _fsync_saved(cfgname)
+                if in_thread:
+                    self._off_main_loop(_fsync_saved, cfgname)
+                else:
+                    _fsync_saved(cfgname)
             except Exception as e:
                 self._finish_save(serial, None)
                 self._confirm_failed(gcmd.respond_raw, cfgname, e)
