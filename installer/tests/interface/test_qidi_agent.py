@@ -382,6 +382,25 @@ class BoxCount(AgentCase):
         self.moonraker.wait_for("printer.gcode.script")
         self.assertEqual(self.gcode(), ["SAVE_VARIABLE VARIABLE=box_count VALUE=1"])
 
+    def test_a_saved_count_is_not_saved_again_once_klipper_is_ready(self) -> None:
+        # At boot the agent connects before Klipper is ready, and has no saved count until its status comes.
+        self.boxes(2)
+        self.klippy_state, self.status = "startup", {}
+        self.start()
+        answer = self.subscribe
+        self.status = {"save_variables": {"variables": {"box_count": 2}}}
+
+        def slowly(params):
+            time.sleep(0.3)
+            return answer(params)
+
+        self.moonraker.methods["printer.objects.subscribe"] = slowly
+        self.klippy_state = "ready"
+        self.moonraker.notify("notify_klippy_ready")
+        self.moonraker.wait_for("printer.objects.subscribe", 2)
+        time.sleep(0.8)
+        self.assertEqual(self.gcode(), [])
+
     def test_nothing_is_saved_while_klipper_is_not_ready(self) -> None:
         self.boxes(1)
         self.klippy_state = "startup"

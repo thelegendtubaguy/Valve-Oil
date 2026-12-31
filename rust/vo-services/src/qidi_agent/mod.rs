@@ -269,11 +269,7 @@ impl Agent {
             }
             "notify_klippy_ready" => {
                 self.lock().klippy_state = Some("ready".into());
-                let agent = Arc::clone(self);
-                thread::spawn(move || agent.subscribe());
-                // box_count is saved with each Klipper start.
-                let agent = Arc::clone(self);
-                thread::spawn(move || agent.save_box_count());
+                self.subscribe();
             }
             "notify_klippy_shutdown" => self.lock().klippy_state = Some("shutdown".into()),
             "notify_klippy_disconnected" => self.lock().klippy_state = Some("disconnected".into()),
@@ -308,20 +304,41 @@ impl Agent {
         }
     }
 
-    fn subscribe(self: &Arc<Self>) {
+    /// Follow Klipper's status, then save box_count, whose saved value comes with it. The answer is taken on the
+    /// reader thread, in order with the updates after it. The receiver hears once it was taken, or that it won't be.
+    fn subscribe(self: &Arc<Self>) -> mpsc::Receiver<()> {
+        let (taken, done) = mpsc::channel();
+        let Some(connection) = self.connection() else {
+            return done;
+        };
+        let agent = Arc::clone(self);
         let objects = Value::Object(subscribed());
-        match self.call("printer.objects.subscribe", Some(json!({"objects": objects}))) {
-            Ok(result) => {
-                let status = match result.get("status") {
-                    Some(Value::Object(status)) => status.clone(),
+        let failed = |error| log(&format!("subscribing to Klipper's status failed: {error}"));
+        let asked = connection.call_then(
+            "printer.objects.subscribe",
+            Some(json!({"objects": objects})),
+            move |answer| {
+                let mut result = match answer {
+                    Ok(result) => result,
+                    Err(error) => return failed(error),
+                };
+                let status = match result.get_mut("status").map(Value::take) {
+                    Some(Value::Object(status)) => status,
                     _ => Map::new(),
                 };
-                let mut inner = self.lock();
-                inner.status = Map::new();
-                self.status_update(&mut inner, &status);
-            }
-            Err(error) => log(&format!("subscribing to Klipper's status failed: {error}")),
+                {
+                    let mut inner = agent.lock();
+                    inner.status = Map::new();
+                    agent.status_update(&mut inner, &status);
+                }
+                thread::spawn(move || agent.save_box_count());
+                let _ = taken.send(());
+            },
+        );
+        if let Err(error) = asked {
+            failed(error);
         }
+        done
     }
 
     fn klippy_state_now(&self) -> Option<String> {
@@ -333,8 +350,7 @@ impl Agent {
     fn on_connected(self: &Arc<Self>) {
         let state = self.klippy_state_now();
         self.lock().klippy_state = state;
-        self.subscribe();
-        self.save_box_count();
+        let _ = self.subscribe().recv_timeout(CALL_TIMEOUT);
         errors::query_klippy(self);
         {
             let mut inner = self.lock();
