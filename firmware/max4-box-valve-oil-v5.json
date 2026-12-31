@@ -225,7 +225,19 @@
     },
     {
       "sha256": "1e00811df777a8cf21098b1386319a440c90e04aa2a9ab0aeef11dc810891b1e",
-      "identity_reply": "01120103"
+      "identity_reply": "01120103",
+      "inert_bytes": [
+        {
+          "offset": "0x43",
+          "value": "08",
+          "description": "Top byte of the IRQ 0 (WWDG) vector, which points at the default handler; the bootloader enables only IRQ 67 and moves the vector table only to start the application."
+        }
+      ]
+    },
+    {
+      "sha256": "78a40301e48ba57c781a78c487ada67bce264aa34450c89c06daf4c972e3a51f",
+      "identity_reply": "01120103",
+      "description": "1e00811d with 0x20 at its inert byte 0x43 (issue #1047)."
     }
   ],
   "targets": {

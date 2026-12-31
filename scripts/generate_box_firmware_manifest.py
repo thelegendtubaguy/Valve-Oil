@@ -45,7 +45,13 @@ SUPERSEDED = [{"patch_id": "max4-box-valve-oil-v5", "version": "02.03.01.21-valv
                "sha256": "bbd5c025ba98956cd7c5ed83d52601d55db50e1f96be4fcf597376510c863a5d"}]
 BOOTLOADERS = [
     {"sha256": "64962da860449bd3af7ead7cc194ec01192493b0b3e7eedc70e384f61bf7b1e4", "identity_reply": "0112"},
-    {"sha256": "1e00811df777a8cf21098b1386319a440c90e04aa2a9ab0aeef11dc810891b1e", "identity_reply": "01120103"},
+    {"sha256": "1e00811df777a8cf21098b1386319a440c90e04aa2a9ab0aeef11dc810891b1e", "identity_reply": "01120103",
+     "inert_bytes": [{"offset": "0x43", "value": "08",
+                      "description": "Top byte of the IRQ 0 (WWDG) vector, which points at the default handler; the "
+                                     "bootloader enables only IRQ 67 and moves the vector table only to start the "
+                                     "application."}]},
+    {"sha256": "78a40301e48ba57c781a78c487ada67bce264aa34450c89c06daf4c972e3a51f", "identity_reply": "01120103",
+     "description": "1e00811d with 0x20 at its inert byte 0x43 (issue #1047)."},
 ]
 # The image a Box must end on for each printer's target QIDI firmware (installer/package.yaml).
 TARGETS = {"01.01.07.02": "patched", "01.01.02.02": "patched", "smart5-01.01.02.01": "patched",
