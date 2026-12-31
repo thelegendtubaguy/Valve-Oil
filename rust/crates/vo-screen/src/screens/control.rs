@@ -286,7 +286,11 @@ impl ControlView {
         // A target tapped before Klipper went away waits for it to be ready again.
         let ready = p.ready();
         for d in self.drafts.iter_mut() {
-            if ready && d.due.is_some_and(|due| due <= now) {
+            if !ready && d.due.is_some_and(|due| due <= now) {
+                // Looked at again later, not on every turn of the loop.
+                d.due = Some(now + SEND_AFTER);
+            }
+            if d.due.is_some_and(|due| due <= now) {
                 d.due = None;
                 if klipper_target(p, &d.object) != d.value {
                     calls.push(Call::gcode(heaters::heater_gcode(&d.object, d.value)));
@@ -2363,5 +2367,19 @@ mod tests {
             act(&mut v, &s, next, Instant::now());
         }
         assert_eq!(seen, (0..12).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_target_waiting_for_klipper_doesnt_keep_the_loop_awake() {
+        let mut s = max4();
+        let mut v = ControlView::default();
+        let now = Instant::now();
+        act(&mut v, &s, Act::Target("heater_bed".into(), true), now);
+        s.printer.unanswered = true;
+        let due = v.due().unwrap();
+        assert!(v.flush(&s.printer, due).0.is_empty());
+        assert_eq!(v.due(), Some(due + SEND_AFTER));
+        s.printer.unanswered = false;
+        assert_eq!(v.flush(&s.printer, due + SEND_AFTER).0.len(), 1, "sent once Klipper is back");
     }
 }
