@@ -49,8 +49,7 @@ class Run(NamedTuple):
 def copy_tree(klippy: Path, root: Path) -> None:
     """A test copy of a klippy folder with the trace, whose C helper builds on its first run."""
     shutil.copytree(klippy, root / "klippy", ignore=shutil.ignore_patterns("c_helper.so", "__pycache__"))
-    # klippy.py imports QIDI's compiled box_detect and pyudev, which batch mode doesn't use
-    (root / "klippy/extras/box_detect.py").write_text("")
+    # klippy.py imports pyudev, which batch mode doesn't use
     (root / "klippy/pyudev.py").write_text("")
     path = root / "klippy/chelper/serialqueue.c"
     source = path.read_text()

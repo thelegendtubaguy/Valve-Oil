@@ -52,11 +52,12 @@ def q2_builds() -> dict:
 @lru_cache(maxsize=None)
 def builds(firmware: str) -> dict:
     """{path under klippy/: sha256} of QIDI's compiled modules on a firmware."""
+    from installer.runtime.klipper_tree import UNUSED_MODULES, module_name
     from installer.runtime.manifest import load_manifest
 
     if firmware == Q2_FIRMWARE:
         return {"extras/" + name: sha256 for name, sha256 in q2_builds().items()
-                if name.endswith(".so") and name != "c_helper.so"}
+                if name.endswith(".so") and name != "c_helper.so" and module_name("extras/" + name) not in UNUSED_MODULES}
     manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
     for key, files in manifest.system_optimizations.klipper_tree.qidi_modules:
         if key == firmware:
@@ -117,8 +118,8 @@ class Modules:
                 raise RuntimeError(f"QIDI's modules aren't in {self.path}; run the flow tests with "
                                    "scripts/run_installer_core_tests.py, which fetches them")
             # The Box's. The rest need Python packages only the printers have, and box_hardware's objects stand for them.
-            self.names = sorted({path.name.split(".")[0] for path in self.path.glob("*.so")
-                                 if path.name.startswith(BOX_MODULES)} | set(IMPORTS_QIDIS))
+            self.names = sorted({path.split("/")[1].split(".")[0] for path in builds(firmware)
+                                 if path.split("/")[1].startswith(BOX_MODULES)} | set(IMPORTS_QIDIS))
             self.modules, self.original = {}, {}
         return cls._loaded[firmware]
 

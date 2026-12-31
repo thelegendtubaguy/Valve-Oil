@@ -4,7 +4,7 @@
 
 `config/` and `docs/` hold only a README pointing at upstream's example configs and documentation; they're there because Moonraker serves both to Fluidd and warns when they're missing.
 
-QIDI's closed modules (`klippy/extras/*.so`) aren't here. The installer copies them from the printer's own `~/klipper` for firmware whose modules were checked against this tree, and installs nothing on any other firmware.
+QIDI's closed modules (`klippy/extras/*.so`) aren't here. The installer copies them from the printer's own `~/klipper` for firmware whose modules were checked against this tree, and installs nothing on any other firmware. It leaves out the ones nothing on a printer uses (`klipper_tree.UNUSED_MODULES`), which are `box_detect.so`, `motion_accuracy_calibration.so`, `heater_air_core.so`, and QIDI's `heater_air.py` and `heater_feng.py` with it, and refuses a config that has a section of one.
 
 `klippy/extras/closed_loop.py` replaces one of them, QIDI's `closed_loop.so`, which serves the Max 4's `[closed_loop x]` and `[closed_loop y]`. Python loads a `.so` ahead of a `.py` of the same name, so a module this tree has in Python must not be in `installer/package.yaml`'s `klipper_tree.qidi_modules`, and the installer refuses a package that lists one. `cl_interface.so`, which owns the drivers' bus, and `upgrade_motor.so`, which sends their firmware, are still QIDI's.
 

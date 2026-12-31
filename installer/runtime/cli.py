@@ -751,7 +751,7 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
             message=getattr(exc, "message", str(exc)),
         )
         reporter.emit_error(exc)
-        if isinstance(exc, (UnsupportedFirmwareError, NotEnoughMemoryError)):
+        if isinstance(exc, (UnsupportedFirmwareError, NotEnoughMemoryError, KlipperTreeRefusedError)):
             # An automatic update or Update now that ran this install shows the owner what to do.
             record_installer_failure(paths, env, exc.message)
         _name_log(reporter)
