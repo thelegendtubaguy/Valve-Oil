@@ -5,6 +5,7 @@ temporary printer with a fake bootstrap.py in the bundle, a fake systemd-run tha
 repository's Diagnostics checker, and check the commands, the files, and the answers."""
 from __future__ import annotations
 
+import datetime
 import io
 import json
 import os
@@ -579,6 +580,10 @@ class Jobs(StatusCase):
         self.assertTrue(kernel[0].startswith("Kernel messages about USB devices"))
         self.assertRegex(kernel[1], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ \[28162\.856029\] usb 2-1\.3: USB disconnect, "
                                     r"device number 15$")
+        # By the clock the kernel stamps its messages with, which the network time service doesn't steer.
+        started = time.time() - time.clock_gettime(time.CLOCK_MONOTONIC_RAW)
+        stamp = datetime.datetime.strptime(kernel[1][:20], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+        self.assertAlmostEqual(stamp.timestamp(), started + 28162.856, delta=5)
         # Kernel warnings and errors, and messages about memory and serial ports: none in this log but the header.
         self.assertTrue(archive.read("logs/kernel-warnings.log").decode().startswith("Kernel warnings and errors"))
         system = archive.read("system.txt").decode()

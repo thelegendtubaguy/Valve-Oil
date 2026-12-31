@@ -944,7 +944,7 @@ class LostBoardTest(unittest.TestCase):
             return _open(path, flags, *args, **kwargs)
         reader, writer = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
         for sequence, age, message in self.kernel:
-            micros = int((time.monotonic() - age) * 1e6)
+            micros = int((time.clock_gettime(time.CLOCK_MONOTONIC_RAW) - age) * 1e6)
             writer.send(f"6,{sequence},{micros},-;{message}\n SUBSYSTEM=usb\n".encode())
         self.addCleanup(writer.close)
         reader.setblocking(False)
@@ -1008,6 +1008,10 @@ class LostBoardTest(unittest.TestCase):
                      "] usb 2-1.3: USB disconnect, device number 4\n"):
             self.assertIn(line, first)
         self.assertNotIn("an old message", text)
+        # Each at its time by the printer's clock, a second before the loss here.
+        stamp = re.search(r"(\d\d:\d\d:\d\d) \[[\d.]+\] usb 2-1\.3: USB disconnect", first).group(1)
+        late = (time.time() - time.mktime(time.strptime(time.strftime("%Y-%m-%d ") + stamp, "%Y-%m-%d %H:%M:%S")))
+        self.assertLess(abs(late % 86400 - 1), 10)
         # Read again after 5 s and 30 s, with the kernel's new messages only.
         self.assertEqual(self.sleeps, [5., 25.])
         self.assertIn(" 5 s after it lost mcu\n", second)
