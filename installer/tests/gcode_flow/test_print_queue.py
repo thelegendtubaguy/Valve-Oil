@@ -18,8 +18,9 @@ LOADED = filaments(slot0=(PLA_BASIC, WHITE), slot1=(PLA_BASIC, BLACK), slot2=(PE
 
 
 class PrintQueueCase(checks.FlowTestCase):
-    def printer(self, printer_id, variables=None, **setup):
-        printer = FlowPrinter(printer_id, box=box(**setup), variables=dict(LOADED, **(variables or {})))
+    def printer(self, printer_id, variables=None, saved_meshes=(), **setup):
+        printer = FlowPrinter(printer_id, box=box(**setup), variables=dict(LOADED, **(variables or {})),
+                              saved_meshes=saved_meshes)
         sdcard.point_at(printer)
         self.gcodes = printer.root / "gcodes"
         self.gcodes.mkdir(parents=True, exist_ok=True)
@@ -262,8 +263,8 @@ class PrintQueueTests(PrintQueueCase):
             self.change(printer, "add", file="two.gcode", slots={"0": 0})
         self.assertEqual(len(self.names(printer)), 50)
 
-    def run_three(self, printer_id, during, tools=(0,), ends="complete", **setup):
-        """A print of three.gcode started as a slicer starts it, with `during(printer)` run partway through, once its
+    def run_three(self, printer_id, during, tools=(0,), ends="complete", name="three", **setup):
+        """A print of NAME.gcode started as a slicer starts it, with `during(printer)` run partway through, once its
         tools have been read. The simulated clock runs a print to its end, so the checks are a line of it."""
         printer = self.printer(printer_id, **setup)
 
@@ -272,12 +273,13 @@ class PrintQueueTests(PrintQueueCase):
             during(printer)
         printer.gcode.register_command("TEST_PARTWAY", partway)
         used = ", ".join("10.0" if tool in tools else "0.0" for tool in range(4))
-        (self.gcodes / "three.gcode").write_text("TEST_PARTWAY\nM118 printed three\n; filament used [mm] = %s\n"
-                                                 "; filament_type = PLA;PLA;PLA;PLA\n" % used)
+        file = f"{name}.gcode"
+        (self.gcodes / file).write_text(f"TEST_PARTWAY\nM118 printed {name}\n; filament used [mm] = {used}\n"
+                                        "; filament_type = PLA;PLA;PLA;PLA\n")
         cache = printer.root / ".cache"
         cache.mkdir(exist_ok=True)
-        shutil.copy2(self.gcodes / "three.gcode", cache / "three.gcode")
-        printer.command('SDCARD_PRINT_FILE FILENAME="three.gcode"')
+        shutil.copy2(self.gcodes / file, cache / file)
+        printer.command(f'SDCARD_PRINT_FILE FILENAME="{file}"')
         checks.assert_no_errors(self, printer)
         self.assertEqual(printer.status("print_stats")["state"], ends)
         printer.gcode.register_command("TEST_PARTWAY", None)
@@ -306,6 +308,55 @@ class PrintQueueTests(PrintQueueCase):
                 self.start(printer, id="last")
                 self.assertEqual(self.printed(printer), ["three"])
                 self.assertEqual(self.names(printer), [("three", 3), ("one", 1)])
+
+    def test_a_percent_sign_in_a_name_is_kept(self):
+        """Klipper's saved variables can't hold one. Queueing such a file shut Klipper down, also during a print, and
+        Print more queued the print before it."""
+        name, mesh = "Benchy 15% infill", "PEI 50%"
+
+        def during(printer):
+            self.change(printer, "add", file=f"{name}.gcode", slots={"0": 0}, mesh_profile=mesh)
+            self.change(printer, "more", copies=2)
+            self.assertEqual(self.names(printer), [(name, 2), (name, 1)])
+
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = self.run_three(printer_id, during, name=name, saved_meshes=(mesh,))
+                self.assertFalse(printer.in_shutdown_state)
+                file = self.gcodes / f"{name}.gcode"
+                self.assertNotIn("%", (printer.config_root / "saved_variables.cfg").read_text(encoding="utf-8"))
+
+                again = self.printer(printer_id, {key: value for key, value in printer.variables().items()
+                                                  if key.startswith("vo_print_queue")}, saved_meshes=(mesh,))
+                shutil.copy2(file, self.gcodes / file.name)
+                status = self.queue(again)
+                self.assertEqual([(entry["file"], entry["mesh_profile"], entry["problem"])
+                                  for entry in (*status["entries"], status["last"])],
+                                 [(file.name, None, ""), (file.name, mesh, ""), (file.name, None, "")])
+                again.gcode.register_command("TEST_PARTWAY", lambda gcmd: None)
+                for entry in ("last", status["entries"][1]["id"]):
+                    self.start(again, id=entry)
+                    checks.assert_no_errors(self, again)
+                    self.assertEqual(self.printed(again), [name])
+                self.assertEqual(self.names(again), [(name, 2)])
+
+    def test_a_queue_that_cannot_be_saved_leaves_klipper_running(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = self.printer(printer_id)
+                one = self.change(printer, "add", file="one.gcode", slots={"0": 0})
+                variables = printer.lookup_object("save_variables").allVariables
+                variables["odd"] = "50%"
+                with self.assertRaisesRegex(printer.command_error, "Unable to save variable"):
+                    self.change(printer, "add", file="two.gcode", slots={"0": 1})
+                with self.assertRaisesRegex(printer.command_error, "Unable to save variable"):
+                    printer.operator("SAVE_VARIABLE VARIABLE=vo_start_bed_mesh_profile VALUE='\"PEI 50%\"'")
+                self.assertFalse(printer.in_shutdown_state)
+                self.assertEqual(self.names(printer), [("one", 1)])
+                del variables["odd"]
+                self.change(printer, "add", file="two.gcode", slots={"0": 1})
+                self.start(printer, id=one)
+                self.assertEqual((self.printed(printer), self.names(printer)), (["one"], [("two", 1)]))
 
     def test_a_cancelled_print_runs_again_and_nothing_follows_it_by_itself(self):
         def during(printer):

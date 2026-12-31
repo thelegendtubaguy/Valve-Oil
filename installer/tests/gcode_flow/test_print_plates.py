@@ -61,6 +61,13 @@ class PrintPlatesTests(PrintQueueCase):
                     self.assertEqual(printer.status("print_stats")["plateindex"], str(number))
                 self.assertEqual(self.names(printer), [("one", 1)])
 
+    def test_a_percent_sign_in_the_name_still_queues_the_other_plates(self):
+        printer = self.printer("max4")
+        self.slicer_start(printer, self.plates("toy 50%"), 2)
+        checks.assert_no_errors(self, printer)
+        self.assertEqual([(entry["file"], entry["plateindex"]) for entry in self.queue(printer)["entries"]],
+                         [("toy 50%.gcode.3mf", 1), ("toy 50%.gcode.3mf", 3)])
+
     def test_one_plate_queues_nothing(self):
         printer = self.printer("max4")
         self.slicer_start(printer, self.plates(numbers=((2, (1,)),)), 2)

@@ -366,6 +366,8 @@ class SaveVariables:
 
     def cmd_SAVE_VARIABLE(self, gcmd):
         import ast
+        if "%" in gcmd.get("VALUE"):
+            raise CommandError("Unable to save variable")
         name, value = gcmd.get("VARIABLE"), ast.literal_eval(gcmd.get("VALUE"))
         self.saves.append((name, value))
         self.allVariables = {**self.allVariables, name: value}
@@ -1108,6 +1110,18 @@ class BoxRfidTests(unittest.TestCase):
         self.assertEqual(bytes(tag.memory[16:32]), box_rfid.qidi_block("QFA00", ["0000FF"]))
         self.assertEqual(self.rfid.saved[-1], ("slot7", box_rfid.qidi_block("QFA00", ["0000FF"])))
         self.assertEqual(self.blank_tags(module), [])
+
+    def test_an_answer_with_a_percent_sign_in_the_filaments_name_is_kept_through_a_restart(self):
+        self.add_to_library(**{"Shop PLA 15% CF": entry("QFJ00", "Shop")})
+        module = self.ask()
+        self.printer.print_stats = types.SimpleNamespace(get_status=lambda eventtime: {"state": "printing"})
+        self.printer.spare_slots = types.SimpleNamespace(compute_print_slots=lambda eventtime: [0, 1])
+        self.printer.commands["VO_BOX_RFID_BLANK_TAG"](Gcmd(SLOT=7, FILAMENT="QFJ00", COLORS="0000FF"))
+        (answered,) = self.blank_tags(module)
+        self.assertEqual(answered["name"], "Shop PLA 15% CF")
+        restarted = box_rfid.load_config(Config(self.printer, self.database))
+        restarted._ready()
+        self.assertEqual(self.blank_tags(restarted), [answered])
 
     def test_a_blank_tag_question_ends_when_ignored_or_its_filament_leaves(self):
         """IGNORE=1 never asks about that tag again. Pulling the slot's filament out ends the question, and a slot

@@ -1,5 +1,9 @@
 # Changelog
 
+## 26.12.28.5
+- A print whose file name has a `%` can now be queued, scheduled, and printed again with **Print more**. Adding one to the queue from Valve Oil UI or the VO screen shut Klipper down, and a print that was running failed. A `%` in the name of a saved bed mesh, or of the filament chosen for a blank spool tag, did the same.
+- When Klipper can't save a setting, it now shows an error and keeps running. Some of these errors shut it down.
+
 ## 26.12.28.4
 - Valve Oil now installs on a printer whose QIDI Box has one more bootloader version, first seen on a Q2C. It stopped with `Box 1: its bootloader is not supported yet`. See [issue #1047](https://github.com/thelegendtubaguy/valve-oil/issues/1047).
 
