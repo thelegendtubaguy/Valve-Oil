@@ -5,7 +5,6 @@ use super::files::PrintChoice;
 use super::i18n::Language;
 pub mod print;
 
-use super::printer::Printer;
 use serde_json::{json, Value};
 
 /// A Moonraker method and its params.
@@ -69,20 +68,6 @@ pub fn delete_job(job_id: &str) -> Call {
 /// The probe Z offset notice's "I understand": Valve Oil's `VO_PROBE_OFFSET_ACKNOWLEDGE`, as VO UI and Fluidd send it.
 pub fn probe_offset_acknowledge() -> Call {
     Call::gcode(crate::screens::probe_notice::ACKNOWLEDGE.into())
-}
-
-/// A Box slot's unload (`state/box-model.ts` `boxCommands.unload`): QIDI's controller unloads with
-/// `UNLOAD_FILAMENT_CONTROL`, cold when Valve Oil can cut without heating and the print isn't paused, the external
-/// spool's too; a USB Box with `E_UNLOAD`.
-pub fn unload(p: &Printer, commands: &[String], slot: usize) -> Call {
-    let controller = p.status.contains_key("multi_color_controller") || p.has("multi_color_controller");
-    if !controller {
-        return Call::gcode(format!("E_UNLOAD slot={slot}"));
-    }
-    let can_cold = commands.iter().any(|c| c == "VO_CUT_FILAMENT");
-    let paused = p.text("print_stats", "state") == "paused";
-    let cold = if can_cold && !paused { " COLD=1" } else { "" };
-    Call::gcode(format!("UNLOAD_FILAMENT_CONTROL SLOT={slot}{cold}"))
 }
 
 /// A tool's source for the print (`state/box-model.ts` `boxCommands.mapTool`): a Box slot, or the external spool's
@@ -582,20 +567,6 @@ mod tests {
                 crate::data::system::ScreenPrefs::from_value(&json!({"language": call.params["value"].clone()}));
             assert_eq!(prefs.language, language);
         }
-    }
-
-    #[test]
-    fn unload_matches_vo_ui() {
-        let mut p = Printer::default();
-        p.set_objects(&json!({"objects": ["multi_color_controller", "print_stats"]}));
-        let cut = vec!["VO_CUT_FILAMENT".to_string()];
-        assert_eq!(unload(&p, &cut, 1), Call::gcode("UNLOAD_FILAMENT_CONTROL SLOT=1 COLD=1".into()));
-        assert_eq!(unload(&p, &cut, EXTERNAL_SLOT), Call::gcode("UNLOAD_FILAMENT_CONTROL SLOT=16 COLD=1".into()));
-        assert_eq!(unload(&p, &[], 1), Call::gcode("UNLOAD_FILAMENT_CONTROL SLOT=1".into()));
-        p.merge(&json!({"print_stats": {"state": "paused"}}));
-        assert_eq!(unload(&p, &cut, 1), Call::gcode("UNLOAD_FILAMENT_CONTROL SLOT=1".into()));
-        let usb = Printer::default();
-        assert_eq!(unload(&usb, &cut, 2), Call::gcode("E_UNLOAD slot=2".into()));
     }
 
     #[test]

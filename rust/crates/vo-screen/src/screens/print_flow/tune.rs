@@ -9,7 +9,7 @@ use super::super::frame::content;
 use super::super::measure_charts;
 use super::Z_STEPS;
 use super::{next, objects, pause_layer, shown, value_text, Knob, PrintAction, PrintView};
-use crate::data::commands::print::tune_fans;
+use crate::data::control;
 use crate::data::control::polar_cooler;
 use crate::data::i18n::Language;
 use crate::data::measured::{self, Curve, Hold};
@@ -71,7 +71,7 @@ fn quiet_notice(ui: &mut Ui<Action>, area: Rect, text: &str) -> f32 {
 
 pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView) {
     let p = &s.printer;
-    let fans = tune_fans(p);
+    let fans = control::fans(p);
     let polar = polar_cooler(p);
     let right_rows = fans.len() + polar.is_some() as usize;
     let buttons = layer_and_objects(s);

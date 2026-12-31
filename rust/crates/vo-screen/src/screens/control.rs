@@ -700,7 +700,7 @@ pub fn release(view: &mut ControlView, s: &State, now: Instant) -> Vec<Call> {
         }
         view.fans_sent.retain(|(o, _, _)| *o != fan.object);
         view.fans_sent.push((fan.object.clone(), v, now));
-        return vec![Call::gcode(control::fan_gcode(fan, v))];
+        return vec![Call::gcode(control::fan_gcode(fan.p, v))];
     }
     if let Some((start, v)) = view.dragging_rgb.take() {
         if v == start || !lights::has_rgb(&s.printer) {

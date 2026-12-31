@@ -108,7 +108,7 @@ pub fn length(mm: f64, language: Language) -> String {
 }
 
 /// A number to `digits` places, without the zeros at its end.
-fn trim(value: f64, digits: usize) -> String {
+pub fn trim(value: f64, digits: usize) -> String {
     let text = format!("{value:.digits$}");
     text.trim_end_matches('0').trim_end_matches('.').to_string()
 }
@@ -123,13 +123,13 @@ static LOCAL: std::sync::Mutex<Option<vo_common::tz::Local>> = std::sync::Mutex:
 
 /// The printer's offset from UTC in seconds at `time`.
 fn local_offset(time: i64) -> i64 {
-    let mut local = LOCAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut local = vo_common::lock(&LOCAL);
     local.get_or_insert_with(vo_common::tz::Local::new).offset(time)
 }
 
 /// Look at `/etc/localtime` again at the next local time, as after setting the zone.
 pub fn zone_changed() {
-    *LOCAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    *vo_common::lock(&LOCAL) = None;
 }
 
 /// Local (year, month, day, hour, minute) of an epoch time, by the printer's time zone (`/etc/localtime`).
@@ -145,6 +145,40 @@ pub fn local_epoch(day: i64, hour: u32, minute: u32) -> f64 {
     let local = day * 86400 + hour as i64 * 3600 + minute as i64 * 60;
     let guess = local - local_offset(local);
     (local - local_offset(guess)) as f64
+}
+
+/// Spoolman's and the services' times, ISO 8601 in UTC (`2026-12-01T10:22:33Z`, with fractions, another zone, or none),
+/// as seconds since the epoch.
+pub fn parse_time(s: &str) -> Option<f64> {
+    let s = s.trim();
+    let (date, time) = s.split_once(['T', ' '])?;
+    let mut d = date.splitn(3, '-').map(|p| p.parse::<i64>().ok());
+    let (y, m, day) = (d.next()??, d.next()??, d.next()??);
+    // The zone: Z, +HH:MM, -HH:MM, or none (UTC).
+    let (clock, offset) = match time.find(['Z', '+', '-']) {
+        Some(i) => {
+            let zone = &time[i..];
+            let off = if zone == "Z" {
+                0
+            } else {
+                let sign = if zone.starts_with('-') { -1 } else { 1 };
+                let digits: String = zone[1..].chars().filter(char::is_ascii_digit).collect();
+                let h: i64 = digits.get(..2)?.parse().ok()?;
+                let mm: i64 = digits.get(2..4).map_or(Some(0), |p| p.parse().ok())?;
+                sign * (h * 3600 + mm * 60)
+            };
+            (&time[..i], off)
+        }
+        None => (time, 0),
+    };
+    let mut c = clock.splitn(3, ':');
+    let (hh, mm) = (c.next()?.parse::<i64>().ok()?, c.next()?.parse::<i64>().ok()?);
+    let ss = c.next().map_or(Some(0.0), |p| p.parse::<f64>().ok())?;
+    if !(1..=12).contains(&m) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let days = vo_common::tz::days_from_civil(y, m as u32, day as u32);
+    Some((days * 86_400 + hh * 3600 + mm * 60 - offset) as f64 + ss)
 }
 
 /// The clock: "14:32" on a 24-hour printer, as the mockups show it, and "2:32 PM" on a 12-hour one.

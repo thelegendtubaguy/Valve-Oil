@@ -295,7 +295,7 @@ mod tests {
     #[test]
     fn times_read_on_the_printers_clock() {
         // 2026-12-21 was a Monday.
-        let day = super::super::saver::days_from_civil(2026, 12, 21);
+        let day = vo_common::tz::days_from_civil(2026, 12, 21);
         assert_eq!(day_text(day, Language::English), "Mon, Dec 21");
         assert_eq!(day_text(day, Language::Russian), "пн, 21 дек.");
         assert_eq!(day_text(day, Language::Hungarian), "dec. 21., H");

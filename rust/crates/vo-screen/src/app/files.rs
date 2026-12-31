@@ -719,17 +719,15 @@ impl App {
             want.push((setup.key(), print_setup::THUMB));
             let meta = setup.meta(&self.state).cloned();
             if let (false, Some(meta)) = (setup.matched, meta) {
-                if !self.loading.contains("filament-list") {
-                    let b = qbox::derive(&self.state.printer);
-                    let mapping = if b.box_count > 0 {
-                        match_slots(&files::file_tools(&meta).0, &b.slots)
-                    } else {
-                        Default::default()
-                    };
-                    if let Some(s) = self.view.setup.as_mut() {
-                        s.mapping = mapping;
-                        s.matched = true;
-                    }
+                let b = qbox::derive(&self.state.printer);
+                let mapping = if b.box_count > 0 {
+                    match_slots(&files::file_tools(&meta).0, &b.slots)
+                } else {
+                    Default::default()
+                };
+                if let Some(s) = self.view.setup.as_mut() {
+                    s.mapping = mapping;
+                    s.matched = true;
                 }
             }
         } else if let Some(file) = queued {

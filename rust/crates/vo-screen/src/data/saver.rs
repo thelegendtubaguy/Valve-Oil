@@ -15,6 +15,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::SystemTime;
+use vo_common::tz::days_from_civil;
 
 /// The most recent finished prints the Gallery goes through.
 pub const GALLERY_JOBS: usize = 12;
@@ -220,21 +221,10 @@ pub fn first_start(result: &Value) -> Option<f64> {
     result.get("jobs")?.as_array()?.first()?.get("start_time")?.as_f64()
 }
 
-/// Days since 1970-01-01 for a civil date (Howard Hinnant's `days_from_civil`).
-pub fn days_from_civil(y: i32, m: u32, d: u32) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y } as i64;
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let mp = (m as i64 + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d as i64 - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146097 + doe - 719468
-}
-
 /// The local day an epoch time falls on, as days since 1970-01-01.
 pub fn local_day(epoch: f64) -> i64 {
     let (y, m, d, _, _) = format::local_time(epoch);
-    days_from_civil(y, m, d)
+    days_from_civil(y.into(), m, d)
 }
 
 /// The weekday's letter for a day since 1970-01-01, a Thursday.
@@ -567,8 +557,6 @@ mod tests {
 
     #[test]
     fn days_and_letters() {
-        assert_eq!(days_from_civil(1970, 1, 1), 0);
-        assert_eq!(days_from_civil(2026, 12, 7), 20794);
         assert_eq!(weekday_letter(0, Language::English), "T");
         assert_eq!(weekday_letter(days_from_civil(2026, 12, 7), Language::English), "M");
         assert_eq!(weekday_letter(days_from_civil(2026, 12, 7), Language::Russian), "П");

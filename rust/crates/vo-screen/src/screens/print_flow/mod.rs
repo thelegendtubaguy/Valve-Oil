@@ -19,7 +19,8 @@ pub mod tune;
 use super::frame::Bar;
 use super::plate::{self, PlateView};
 use super::Action;
-use crate::data::commands::print::{self as cmd, tune_fans};
+use crate::data::commands::print as cmd;
+use crate::data::control;
 use crate::data::format;
 use crate::data::heaters;
 use crate::data::job::{Job, JobState};
@@ -539,7 +540,7 @@ pub fn command(p: &Printer, knob: &Knob, value: f64, base: f64) -> Option<String
         Knob::Flow => cmd::flow(value),
         Knob::ZOffset => cmd::z_adjust(p, value - base),
         Knob::PressureAdvance => cmd::pressure_advance(value),
-        Knob::Fan(o) => cmd::fan(tune_fans(p).into_iter().find(|f| f.object == *o)?.p, value),
+        Knob::Fan(o) => control::fan_gcode(control::fans(p).into_iter().find(|f| f.object == *o)?.p, value),
     })
 }
 

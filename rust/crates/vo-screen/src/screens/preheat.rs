@@ -7,7 +7,7 @@ use super::control as screen;
 use super::frame::content;
 use super::Action;
 use crate::data::commands::Call;
-use crate::data::control::{self, Fan, Preset, AUX_FAN};
+use crate::data::control::{self, Preset, AUX_FAN};
 use crate::data::heaters::{self, TARGET_STEP};
 use crate::data::printer::Printer;
 use crate::data::state::State;
@@ -122,13 +122,7 @@ impl Preheat {
         }
         self.values
             .iter()
-            .map(|(o, v)| {
-                if o == AUX_OBJECT {
-                    control::fan_gcode(&Fan { object: o.clone(), name: "Auxiliary fan", p: Some(2) }, *v)
-                } else {
-                    heaters::heater_gcode(o, *v)
-                }
-            })
+            .map(|(o, v)| if o == AUX_OBJECT { control::fan_gcode(Some(2), *v) } else { heaters::heater_gcode(o, *v) })
             .collect::<Vec<_>>()
             .join("\n")
     }

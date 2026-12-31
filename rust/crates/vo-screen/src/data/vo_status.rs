@@ -5,7 +5,9 @@
 //!
 //! The wording is VO UI's English (`ui/src/i18n/locales/en/updates.json` and `settings.json`).
 
+use super::format::parse_time;
 use super::i18n::{fill, Language};
+use super::wifi::opt_text;
 use serde_json::Value;
 
 /// The status schema VO UI understands; another means the status isn't available.
@@ -200,10 +202,6 @@ fn text(v: &Value) -> String {
     v.as_str().unwrap_or("").to_string()
 }
 
-fn opt_text(v: &Value) -> Option<String> {
-    v.as_str().filter(|s| !s.is_empty()).map(String::from)
-}
-
 fn opt_bool(v: &Value) -> Option<bool> {
     v.as_bool()
 }
@@ -379,35 +377,6 @@ pub fn parse(v: &Value) -> Option<Status> {
         usb_drive: parse_usb_drive(&v["usb_drive"]),
         clock: parse_clock(&v["clock"]),
     })
-}
-
-/// `2026-12-06T10:42:07Z`, with optional fractions and a `+HH:MM` offset, as seconds since the epoch.
-pub fn parse_time(s: &str) -> Option<f64> {
-    let s = s.trim();
-    let (date, rest) = s.split_once(['T', ' '])?;
-    let mut d = date.split('-');
-    let (y, mo, day): (i64, i64, i64) = (d.next()?.parse().ok()?, d.next()?.parse().ok()?, d.next()?.parse().ok()?);
-    let (clock, offset) = if let Some(c) = rest.strip_suffix('Z').or_else(|| rest.strip_suffix('z')) {
-        (c, 0)
-    } else if let Some(at) = rest.rfind(['+', '-']).filter(|at| *at >= 8) {
-        let (c, off) = rest.split_at(at);
-        let sign = if off.starts_with('-') { -1 } else { 1 };
-        let (oh, om) = off[1..].split_once(':').unwrap_or((&off[1..3.min(off.len())], "0"));
-        (c, sign * (oh.parse::<i64>().ok()? * 3600 + om.parse::<i64>().ok()? * 60))
-    } else {
-        (rest, 0)
-    };
-    let mut t = clock.split(':');
-    let (h, m): (i64, i64) = (t.next()?.parse().ok()?, t.next()?.parse().ok()?);
-    let sec: f64 = t.next().unwrap_or("0").parse().ok()?;
-    // Days from the civil date (Howard Hinnant's days_from_civil).
-    let yy = if mo <= 2 { y - 1 } else { y };
-    let era = if yy >= 0 { yy } else { yy - 399 } / 400;
-    let yoe = yy - era * 400;
-    let doy = (153 * (mo + if mo > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146097 + doe - 719468;
-    Some((days * 86400 + h * 3600 + m * 60 - offset) as f64 + sec)
 }
 
 // ---- what the screen shows ----
@@ -955,11 +924,7 @@ mod tests {
     }
 
     #[test]
-    fn times() {
-        assert_eq!(parse_time("1970-01-01T00:00:00Z"), Some(0.0));
-        assert_eq!(parse_time("2026-12-06T10:00:00+00:00"), Some(1796551200.0));
-        assert_eq!(parse_time("2026-12-06T11:00:00.5+01:00"), Some(1796551200.5));
-    }
+    fn times() {}
 
     #[test]
     fn update_now_continues_a_failed_firmware_update() {

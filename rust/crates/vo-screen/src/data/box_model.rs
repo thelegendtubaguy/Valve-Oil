@@ -256,31 +256,6 @@ pub fn sent_runs(p: &Printer, sent: &BoxAction) -> bool {
     }
 }
 
-/// `qidiBoxHubSensor`.
-pub fn hub_sensor(p: &Printer) -> Option<f64> {
-    p.num("box_extras", "b_endstop_state")
-        .or_else(|| p.get("multi_color_controller", "box").get("b_endstop_state").and_then(Value::as_f64))
-}
-
-fn box_slot(v: &Value) -> Option<usize> {
-    slot_number(v).filter(|s| *s != EXTERNAL_SLOT)
-}
-
-/// `qidiBoxHubSlot`.
-fn hub_pick(p: &Printer, slots: &[Slot]) -> Option<usize> {
-    let present: Vec<usize> = slots.iter().filter(|s| s.index != EXTERNAL_SLOT && s.present).map(|s| s.index).collect();
-    let mut named: Vec<usize> = [box_slot(p.variable("vo_box_hub_slot")), box_slot(p.variable("last_load_slot"))]
-        .into_iter()
-        .flatten()
-        .filter(|s| present.contains(s))
-        .collect();
-    named.dedup();
-    if !named.is_empty() {
-        return if named.len() == 1 { Some(named[0]) } else { None };
-    }
-    (present.len() == 1).then(|| present[0])
-}
-
 fn toolhead(p: &Printer) -> Option<bool> {
     p.get("filament_switch_sensor filament_switch_sensor", "filament_detected").as_bool()
 }
@@ -565,8 +540,8 @@ pub fn derive(s: &State) -> BoxModel {
     let motion_busy = p.get(MOTION, "busy").as_bool() == Some(true);
     let busy = !ready || print_state == "printing" || motion_busy || t.is_some();
     let toolhead_filament = toolhead(p);
-    let hub = hub_sensor(p);
-    let pick = hub_pick(p, &base.slots);
+    let hub = qbox::hub_sensor(p);
+    let pick = qbox::hub_slot(p, &base.slots);
     let hub_slot = if hub != Some(0.0) {
         None
     } else {

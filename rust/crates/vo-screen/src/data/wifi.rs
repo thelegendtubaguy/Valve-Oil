@@ -59,7 +59,7 @@ pub struct Wifi {
     pub blocked_by: Vec<Blocker>,
 }
 
-fn opt_text(v: &Value) -> Option<String> {
+pub(super) fn opt_text(v: &Value) -> Option<String> {
     v.as_str().filter(|s| !s.is_empty()).map(String::from)
 }
 
