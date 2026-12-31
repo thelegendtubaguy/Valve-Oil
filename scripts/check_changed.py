@@ -127,7 +127,7 @@ CHECKS = (
     Check("moonruster", (PY, "scripts/check_moonruster.py"),
           paths=("installer/system/vo_moonraker_launch.py", "installer/runtime/moonruster.py",
                  "installer/system/vo_moonraker_*.py", "installer/system/vo_spool_library.py",
-                 "installer/runtime/moonraker_*.py", "scripts/build_moonruster.py", "scripts/check_moonruster.py",
+                 "installer/runtime/moonraker_*.py", "scripts/build_moonruster.py", "scripts/check_moonruster.py", "scripts/moonruster_clients.py",
                  "scripts/rust_licenses.py", "LICENSES/moonruster-crates.txt"), real_time=True),
     Check("firmware", (FIRMWARE_PY, "scripts/check_firmware.py"),
           paths=("firmware/", "scripts/build_*_firmware.py", "scripts/check_*_firmware.py",

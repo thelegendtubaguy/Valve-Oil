@@ -24,7 +24,7 @@ if str(REPO_ROOT) not in sys.path:
 from scripts.vo_cache import cache_dir  # noqa: E402
 
 REPOSITORY = "https://github.com/thelegendtubaguy/moonruster"
-COMMIT = "cf8b537078d448ead5976410bbc90ba8a736910c"
+COMMIT = "754949c294dcef681a96e1b7d3c8e73175c8328b"
 PROGRAM = "moonruster"
 KEPT = cache_dir("moonruster-builds")
 # What tools/container.sh keeps between builds: the crates' downloads.

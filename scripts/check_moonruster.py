@@ -4,11 +4,12 @@ package with Valve Oil's changes, and the program and launcher `moonruster.sh` i
 printers' Debian and Python. Klipper is a stand-in on its socket.
 
 Each server writes a print's history, settings, and QIDI's record of a print for a power loss, and the other reads and
-changes them, on the one database. Moonruster is then stopped from answering and killed, and has to give way to QIDI's
-Moonraker by itself. It also checks Moonruster's memory against the limit the launcher gives it, and that the license
+changes them, on the one database, and reads no file again that the other has read. Each also has to give the printer's
+clients the same answers (scripts/moonruster_clients.py). Moonruster is then stopped from answering and killed, and has
+to give way to QIDI's Moonraker by itself. It also checks Moonruster's memory against the limit the launcher gives it, and that the license
 notices are for the pinned source (scripts/rust_licenses.py).
 
-Needs Docker, and takes four minutes once Moonruster (scripts/build_moonruster.py) and the image are built, most of it
+Needs Docker, and takes seven minutes once Moonruster (scripts/build_moonruster.py) and the image are built, most of it
 waiting for systemd's watchdog.
 """
 from __future__ import annotations
@@ -19,12 +20,11 @@ import json
 import os
 import pwd
 import shutil
-import socket
 import subprocess
 import sys
 import tarfile
-import threading
 import time
+import traceback
 import zipfile
 from io import BytesIO
 from pathlib import Path
@@ -34,6 +34,9 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.printer_python import BASE_IMAGE  # noqa: E402
+
+if sys.argv[1:] == ["--inside"]:
+    from scripts import moonruster_clients  # noqa: E402 - only the container has what it needs
 
 HOME = Path("/home/qidi")
 DATA = HOME / "printer_data"
@@ -48,7 +51,7 @@ RUN printf 'deb {ARCHIVE}/debian bullseye main\\ndeb {ARCHIVE}/debian-security b
       > /etc/apt/sources.list && rm -f /etc/apt/sources.list.d/* \\
     && apt-get -o Acquire::Check-Valid-Until=false update -qq \\
     && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \\
-      dbus gcc libc6-dev libsodium23 procps python3 sudo systemd >/dev/null
+      dbus ffmpeg gcc iproute2 libc6-dev libsodium23 nginx-light procps python3 sudo systemd wget >/dev/null
 RUN useradd --create-home --shell /bin/bash --groups sudo qidi && echo qidi:qiditech | chpasswd
 RUN python -m venv {HOME}/moonraker-env && {HOME}/moonraker-env/bin/pip install --no-cache-dir -q --prefer-binary \\
       tornado==6.3.3 pillow==9.5.0 distro==1.9.0 jinja2==3.1.4 msgspec==0.18.6 uvloop==0.19.0 aiohttp==3.9.5 \\
@@ -66,18 +69,13 @@ ExecStart={HOME}/moonraker-env/bin/python $MOONRAKER_ARGS
 Restart=always
 RestartSec=10
 """
-MOONRAKER_CONF = f"""[server]
-host: 0.0.0.0
-port: 7125
-klippy_uds_address: {DATA}/comms/klippy.sock
-[machine]
-provider: none
-[authorization]
-trusted_clients:
-    127.0.0.0/8
-[history]
-[octoprint_compat]
-"""
+# Valve Oil gives Moonraker some of the CPUs (vo-priority.conf), and a server mustn't count only those.
+CPUS = "[Service]\nCPUAffinity=0\n"
+NGINX = """map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+upstream apiserver { ip_hash; server 127.0.0.1:7125; }
+upstream mjpgstreamer1 { ip_hash; server 127.0.0.1:8080; }
+""" + "".join(f"upstream mjpgstreamer{number} {{ server 127.0.0.1:{8078 + number}; }}\n" for number in (2, 3, 4))
+SERVICE = "[Service]\nExecStart=/bin/sleep infinity\n"
 
 
 def qidi_moonraker() -> Path:
@@ -121,75 +119,13 @@ def outside() -> int:
          "-v", f"{REPO_ROOT}:/repo:ro", "-v", f"{program}:/moonruster:ro", "-v", f"{qidi_moonraker()}:/qidi:ro",
          tag, "/lib/systemd/systemd"], check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
     try:
-        return subprocess.run(["docker", "exec", container, "/usr/local/bin/python3", "-B",
-                               "/repo/scripts/check_moonruster.py", "--inside"], check=False).returncode
+        return subprocess.run(["docker", "exec", container, f"{HOME}/moonraker-env/bin/python", "-B",
+                               "/repo/scripts/check_moonruster.py", "--inside"], check=False, timeout=1200).returncode
     finally:
         subprocess.run(["docker", "kill", container], stdout=subprocess.DEVNULL, check=False)
 
 
 # ---- In the container ----
-
-class Klipper:
-    """Klipper's API socket, on a printer that is ready and has a print when print_stats says so."""
-
-    def __init__(self) -> None:
-        self.objects = {
-            "webhooks": {"state": "ready", "state_message": "Printer is ready"},
-            "print_stats": {"filename": "", "total_duration": 0.0, "print_duration": 0.0, "filament_used": 0.0,
-                            "state": "standby", "message": "", "info": {"total_layer": None, "current_layer": None}},
-            "virtual_sdcard": {"file_path": None, "progress": 0.0, "is_active": False, "file_position": 0},
-            "idle_timeout": {"state": "Idle", "printing_time": 0.0}, "pause_resume": {"is_paused": False}}
-        self.clients: list[socket.socket] = []
-        self.lock = threading.Lock()
-        path = DATA / "comms/klippy.sock"
-        listener = socket.socket(socket.AF_UNIX)
-        listener.bind(str(path))
-        path.chmod(0o777)
-        listener.listen()
-        threading.Thread(target=self.accept, args=(listener,), daemon=True).start()
-
-    def accept(self, listener: socket.socket) -> None:
-        while True:
-            client = listener.accept()[0]
-            self.clients.append(client)
-            threading.Thread(target=self.serve, args=(client,), daemon=True).start()
-
-    def send(self, client: socket.socket, message: dict) -> None:
-        try:
-            with self.lock:
-                client.sendall(json.dumps(message).encode() + b"\x03")
-        except OSError:
-            pass
-
-    def serve(self, client: socket.socket) -> None:
-        waiting = b""
-        while data := client.recv(65536):
-            *requests, waiting = (waiting + data).split(b"\x03")
-            for request in map(json.loads, requests):
-                self.send(client, {"id": request.get("id"), "result": self.result(request)})
-
-    def result(self, request: dict) -> object:
-        method, asked = request["method"], request.get("params", {}).get("objects", {})
-        if method == "info":
-            return {"state": "ready", "state_message": "Printer is ready", "software_version": "x", "hostname": "h",
-                    "klipper_path": "/tmp", "python_path": "/tmp/p", "log_file": "/tmp/k.log", "config_file": "/tmp/p.cfg"}
-        if method == "list_endpoints":
-            return {"endpoints": ["info", "gcode/script", "gcode/help", "objects/list", "objects/query",
-                                  "objects/subscribe", "register_remote_method", "query_endstops/status"]}
-        if method == "objects/list":
-            return {"objects": sorted(self.objects)}
-        if method in ("objects/query", "objects/subscribe"):
-            return {"eventtime": time.monotonic(), "status": {name: self.objects[name] for name in asked
-                                                              if name in self.objects}}
-        return "ok" if method == "gcode/script" else {}
-
-    def print(self, state: str, **changes) -> None:
-        self.objects["print_stats"].update(state=state, **changes)
-        for client in list(self.clients):
-            self.send(client, {"method": "process_status_update", "params": {
-                "eventtime": time.monotonic(), "status": {"print_stats": {"state": state, **changes}}}})
-        time.sleep(1)
-
 
 def request(method: str, path: str, body: dict | None = None) -> dict:
     connection = http.client.HTTPConnection("127.0.0.1", 7125, timeout=30)
@@ -247,19 +183,30 @@ def history() -> list[tuple]:
     return [(job["filename"], job["status"], job["total_duration"]) for job in jobs]
 
 
+def read_files() -> dict[str, str]:
+    """Each file whose metadata is known, with the id its last reading gave it."""
+    files = request("GET", "/server/files/directory?path=gcodes&extended=true")["result"]["files"]
+    return {file["filename"]: file["uuid"] for file in files if "uuid" in file}
+
+
 def setting(section: str, key: str) -> object:
     return request("POST", CONFIG + "select", {"section": section, "key": key})["result"]["result"][f"{section}.{key}"]
 
 
 class Check:
     def __init__(self) -> None:
-        self.klipper = Klipper()
+        self.klipper = moonruster_clients.stand_ins()
         self.prints: list[tuple] = []
+        self.seen: dict[str, str] = {}
 
     def write(self, server: str) -> None:
         """A finished print, two settings, and the record of a print the power ended, by this server."""
         until(f"{server} serving", lambda: serves(server), 60)
         name = f"{len(self.prints)} by {server}.gcode"
+        for file, data in ((name, b"G28\n"), (f"{name}.3mf", moonruster_clients.sliced())):
+            moonruster_clients.upload(file, data)
+        until("metadata", lambda: read_files() != {} and f"{name}.3mf" in read_files(), 30)
+        self.seen.update({file: ident for file, ident in read_files().items() if file not in self.seen})
         self.klipper.print("printing", filename=name, total_duration=1.0)
         self.klipper.print("complete", total_duration=9.0)
         self.klipper.print("standby", filename="")
@@ -280,9 +227,12 @@ class Check:
         assert record == RECORD, record
         item = request("GET", "/server/database/item?namespace=check&key=last")["result"]["value"]
         assert item == {"name": last}, item
+        time.sleep(2)  # it goes over its files once it has started
+        assert read_files() == self.seen, "read again: " + str(sorted(read_files().items() ^ self.seen.items()))
         print(f"{server} has {len(self.prints)} prints, the settings, and the power-loss record", flush=True)
 
     def run(self) -> None:
+        answers = self.clients("qidi")  # its prints end the record of one the power ended
         self.write("qidi")
         assert "Moonruster is off" in moonruster("status")
         moonruster("on")
@@ -295,6 +245,7 @@ class Check:
         assert not DROPIN.exists() and not NOTE.exists() and COPY.exists()
         self.write("qidi")
         moonruster("on")
+        self.clients("moonruster", answers)
         self.write("moonruster")
         self.memory()
         self.gives_way()
@@ -303,6 +254,17 @@ class Check:
         self.read("moonruster")
         moonruster("off")
         self.read("qidi")
+
+    def clients(self, server: str, expected: dict | None = None) -> dict:
+        """What the printer's clients get from this server, and whether it's `expected`."""
+        until(f"{server} serving", lambda: serves(server), 60)
+        answers = moonruster_clients.answers(self.klipper)
+        different = [what for what in answers if expected and answers[what] != expected[what]]
+        for what in different:
+            print(f"DIFFERENT {what}\n  QIDI's: {json.dumps(expected[what])[:1500]}\n  Moonruster: {json.dumps(answers[what])[:1500]}")
+        assert not different
+        print(f"{server} answered the printer's clients in {len(answers)} ways", flush=True)
+        return answers
 
     def memory(self) -> None:
         _, pid = running()
@@ -335,12 +297,16 @@ class Check:
 
 
 def prepare() -> None:
-    from installer.runtime import moonraker_file_manager, moonraker_fixes, moonraker_klippy_apis, moonraker_spoolman
+    from installer.runtime import (moonraker_file_manager, moonraker_fixes, moonraker_klippy_apis, moonraker_spoolman,
+                                   moonraker_used_extruders)
+    from installer.runtime.system_optimizations import _patched_moonraker_metadata_text
 
     shutil.copytree("/qidi", HOME / "moonraker")
     components = HOME / "moonraker/moonraker/components"
     for name, patch in (("klippy_apis.py", moonraker_klippy_apis.patch_klippy_apis),
                         ("file_manager/file_manager.py", moonraker_file_manager.patch_file_manager),
+                        ("file_manager/metadata.py", lambda text: moonraker_used_extruders.patch_used_extruders(
+                            _patched_moonraker_metadata_text(text))),
                         ("spoolman.py", moonraker_spoolman.patch_spoolman)):
         path = components / name
         path.write_bytes(patch(path.read_bytes().decode()).encode())  # QIDI's line endings kept
@@ -356,23 +322,40 @@ def prepare() -> None:
     shutil.copy("/moonruster", bundle / "installer/system/moonruster/moonruster")
     for name in ("config", "gcodes", "logs", "comms", "database", "misc"):
         (DATA / name).mkdir(parents=True, exist_ok=True)
-    (DATA / "config/moonraker.conf").write_text(MOONRAKER_CONF, encoding="utf-8")
+    shutil.copy("/repo/config/moonraker.conf", DATA / "config")
     account = pwd.getpwnam("qidi")
     for folder in (HOME / "moonraker", bundle, DATA):
         for path in (folder, *folder.rglob("*")):
             os.chown(path, account.pw_uid, account.pw_gid)
-    Path("/etc/systemd/system/moonraker.service").write_text(UNIT, encoding="utf-8")
+    units = Path("/etc/systemd/system")
+    (units / "moonraker.service.d").mkdir()
+    for name, content in (("moonraker.service", UNIT), ("moonraker.service.d/vo-priority.conf", CPUS),
+                          ("klipper.service", SERVICE)):
+        (units / name).write_text(content, encoding="utf-8")
+    Path("/etc/nginx/conf.d/qidi.conf").write_text(NGINX, encoding="utf-8")
+    shutil.copy("/repo/installer/tests/fixtures/nginx_fluidd_site.conf", "/etc/nginx/sites-enabled/default")
+    for address in (moonruster_clients.PRINTER, moonruster_clients.NEAR, moonruster_clients.FAR):
+        subprocess.run(["ip", "address", "add", f"{address}/32", "dev", "lo"], check=True)
 
 
 def inside() -> int:
     prepare()
     check = Check()
     subprocess.run(["systemctl", "daemon-reload"], check=True)
-    subprocess.run(["systemctl", "start", "moonraker.service"], check=True)
+    subprocess.run(["systemctl", "restart", "dbus.service", "nginx.service", "klipper.service", "moonraker.service"],
+                   check=True)
     check.run()
     print("Moonruster and QIDI's Moonraker each took over from the other.")
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(inside() if sys.argv[1:] == ["--inside"] else outside())
+    if sys.argv[1:] != ["--inside"]:
+        raise SystemExit(outside())
+    code = 1
+    try:
+        code = inside()
+    except Exception:  # noqa: BLE001 - said, and then ended with the stand-ins' threads
+        traceback.print_exc()
+    sys.stdout.flush()
+    os._exit(code)

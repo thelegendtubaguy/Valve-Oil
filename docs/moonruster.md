@@ -17,7 +17,7 @@ Each change restarts Moonraker, so Valve Oil UI and the touchscreen lose the pri
 
 ## What doesn't work
 
-If your `moonraker.conf` has a section Moonruster can't use, `on` lists it and asks before it changes anything. Those are:
+If your `moonraker.conf` has a section Moonruster can't use, `on` lists it and asks before it changes anything. QIDI's own `moonraker.conf` has none of them. They are:
 
 - `[update_manager]`. Valve Oil's own updates still work.
 - `[analysis]`
