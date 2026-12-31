@@ -192,24 +192,17 @@ pub fn now_utc() -> String {
 
 /// `seconds` since 1970 in UTC as `2026-12-06T10:00:00Z`.
 pub fn utc(seconds: i64) -> String {
-    let days = seconds.div_euclid(86_400);
-    let rest = seconds.rem_euclid(86_400);
-    // Howard Hinnant's days-to-civil.
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
-        rest / 3600,
-        rest % 3600 / 60,
-        rest % 60
-    )
+    let (year, month, day, hour, minute, _) = crate::tz::civil(seconds);
+    let second = seconds.rem_euclid(60);
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
+}
+
+/// Seconds since 1970 of a time [`utc`] wrote, and None for any other text.
+pub fn parse_utc(text: &str) -> Option<i64> {
+    let number = |at: std::ops::Range<usize>| text.get(at)?.parse::<u32>().ok();
+    let days = crate::tz::days_from_civil(number(0..4)?.into(), number(5..7)?, number(8..10)?);
+    let seconds = i64::from(number(11..13)?) * 3600 + i64::from(number(14..16)?) * 60 + i64::from(number(17..19)?);
+    Some(days * 86_400 + seconds).filter(|time| utc(*time) == text)
 }
 
 #[cfg(test)]
@@ -352,5 +345,10 @@ mod tests {
         assert_eq!(utc(0), "1970-01-01T00:00:00Z");
         assert_eq!(utc(1_796_558_400), "2026-12-06T12:00:00Z");
         assert_eq!(utc(951_782_400), "2000-02-29T00:00:00Z");
+        assert_eq!(parse_utc("2026-11-23T08:00:00Z"), Some(1_795_420_800));
+        assert_eq!(parse_utc("2026-12-06T12:00:09Z"), Some(1_796_558_409));
+        for other in ["None", "2026-02-30T08:00:00Z", "2026-00-10T08:00:00Z", "2026-02-10T24:00:00Z", "2026-02-10 08:00:00Z", "+026-02-10T08:00:00Z"] {
+            assert_eq!(parse_utc(other), None, "{other}");
+        }
     }
 }

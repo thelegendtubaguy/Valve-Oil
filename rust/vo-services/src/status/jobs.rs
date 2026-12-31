@@ -12,7 +12,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
-use vo_common::jobs::{alive, boot_id, JobFiles};
+use vo_common::jobs::{alive, boot_id, parse_utc, JobFiles};
 use vo_common::lock;
 use vo_common::random::uuid4_hex;
 use vo_common::root::AsRoot;
@@ -90,63 +90,6 @@ fn this_boot(record: &Object) -> bool {
         (Some(started), Some(uptime)) => started as f64 >= clock::unix() - uptime,
         _ => true,
     }
-}
-
-/// `%Y-%m-%dT%H:%M:%SZ` in UTC as seconds since 1970.
-fn parse_utc(text: &str) -> Option<i64> {
-    let bytes = text.as_bytes();
-    if bytes.len() != 20
-        || bytes[4] != b'-'
-        || bytes[7] != b'-'
-        || bytes[10] != b'T'
-        || bytes[13] != b':'
-        || bytes[16] != b':'
-        || bytes[19] != b'Z'
-    {
-        return None;
-    }
-    let number = |range: std::ops::Range<usize>| -> Option<i64> {
-        let part = &text[range];
-        part.bytes()
-            .all(|byte| byte.is_ascii_digit())
-            .then(|| part.parse().ok())
-            .flatten()
-    };
-    let (year, month, day) = (number(0..4)?, number(5..7)?, number(8..10)?);
-    let (hour, minute, second) = (number(11..13)?, number(14..16)?, number(17..19)?);
-    let days_in_month = [
-        31,
-        if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) {
-            29
-        } else {
-            28
-        },
-        31,
-        30,
-        31,
-        30,
-        31,
-        31,
-        30,
-        31,
-        30,
-        31,
-    ];
-    if !(1..=12).contains(&month)
-        || day < 1
-        || day > days_in_month[(month - 1) as usize]
-        || hour > 23
-        || minute > 59
-        || second > 61
-    {
-        return None;
-    }
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1;
-    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
-    Some(days * 86_400 + hour * 3600 + minute * 60 + second)
 }
 
 /// Write `record` through `<name>.tmp` and a rename, as Python's `json.dumps` writes it.
@@ -936,14 +879,6 @@ fn run_diagnostics(since: &str, installed: Option<&str>) -> Result<Object, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn times_read_back_as_written() {
-        assert_eq!(parse_utc("2026-11-23T08:00:00Z"), Some(1_795_420_800 - 28_800 + 28_800));
-        assert_eq!(parse_utc(&vo_common::jobs::utc(1_796_558_400)), Some(1_796_558_400));
-        assert_eq!(parse_utc("None"), None);
-        assert_eq!(parse_utc("2026-02-30T08:00:00Z"), None);
-    }
 
     #[test]
     fn commands_are_the_bundles() {
