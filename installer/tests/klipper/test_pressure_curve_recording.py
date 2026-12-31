@@ -1,9 +1,8 @@
-"""A pressure curve calibration's recording and maths (vo_pressure_curve and vo_pressure_curve_fit): the load cell's
-readings and the moves behind them are written as the maths reads them, too much force is seen whichever way the cell
-counts, and a recording that can't give a curve says why. The maths needs numpy, and its tests are skipped without it."""
+"""A pressure curve calibration's recording (vo_pressure_curve): the load cell's readings and the moves behind them are
+written as `vo-services pressure-curve` reads them, and too much force is seen whichever way the cell counts. The maths
+is tested in rust/vo-services/src/pressure_curve.rs and installer/tests/interface/test_pressure_curve.py."""
 from __future__ import annotations
 
-import importlib.util
 import json
 import types
 import unittest
@@ -12,7 +11,6 @@ from installer.tests.helpers import REPO_ROOT, load_source, temp_path
 from installer.tests.klipper_fakes import Reactor
 
 EXTRAS = REPO_ROOT / "installer/klipper/extras"
-HAS_NUMPY = importlib.util.find_spec("numpy") is not None
 FREQUENCY, OID, REST = 72e6, 7, -900000
 package = types.ModuleType("extras")
 package.__path__ = []
@@ -142,46 +140,6 @@ class RecordingTests(unittest.TestCase):
             self.assertEqual(self.printer.reactor.timers[0].callback(0.), self.printer.reactor.NEVER)
         self.assertTrue(self.recording.failed)
         self.assertEqual(self.printer.sent[-1], [OID, 0])
-
-
-@unittest.skipUnless(HAS_NUMPY, "needs numpy")
-class FitTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.fit = load_source("vo_pressure_curve_fit", EXTRAS / "pressure_curve_fit.py")
-
-    def blocks(self, power=.6, late=lambda speed: 1.):
-        """fit_block()'s answers for a hot end that stores 1.3e-6 mm for each count."""
-        found = {}
-        for flow in (1., 2., 4., 8., 16.):
-            speed = flow / 2.4053
-            gain = 100000. * power * speed ** (power - 1.)
-            found[speed] = [(REST - 100000. * speed ** power, 1.3e-6 * gain * late(speed), -gain, .95)] * 3
-        return found
-
-    def test_the_curve_follows_the_forces(self):
-        result = self.fit.curve(self.blocks(), REST)
-        self.assertEqual((result["highest"], result["flow"][-1], result["power"]), (16., 30., .6))
-        for flow, extra in zip(result["flow"], result["extra"]):
-            self.assertAlmostEqual(extra, .78 * 1.3e-6 * 100000. * (flow / 2.4053) ** .6, places=4)
-
-    def test_a_measurement_that_cannot_be_right_is_refused(self):
-        few = dict(list(self.blocks().items())[:3])
-        jumping = {speed: [(REST - 100000. * scale, .05, -50000., .95) for scale in (1., 2., 3.)]
-                   for speed in self.blocks()}
-        for found, problem in ((few, "only 3 flows"), (jumping, "didn't repeat"),
-                               (self.blocks(power=1.2), "didn't grow with the flow"),
-                               (self.blocks(late=lambda speed: 1. + speed), "didn't follow the extruder evenly"),
-                               (self.blocks(late=lambda speed: 20.), "didn't follow the extruder evenly")):
-            with self.subTest(problem), self.assertRaisesRegex(self.fit.BadMeasurement, problem):
-                self.fit.curve(found, REST)
-
-    def test_a_cut_off_or_empty_recording_says_so(self):
-        for text in ("", '{"force":[1,'):
-            path = temp_path("vo-pressure-curve-") / "last.jsonl"
-            path.write_text(text)
-            with self.assertRaises((self.fit.BadMeasurement, ValueError)):
-                self.fit.analyze(path.read_text().splitlines())
 
 
 if __name__ == "__main__":

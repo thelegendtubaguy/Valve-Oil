@@ -878,6 +878,7 @@ On a printer whose toolhead firmware sends every load cell reading, Valve Oil UI
 #### Scenario: Pressure advance measured
 - **WHEN** the operator measures the loaded filament and the force follows the extruder
 - **THEN** the pressure advance for each flow is saved for that filament, and both UIs draw it
+- **AND** the curve is worked out by a low-priority process of its own
 
 ### Requirement: Measuring a filament is safe and leaves the printer as it was
 A measurement SHALL extrude only at the waste chute, home only X and Y, never move Z, leave the bed and chamber heaters alone, and stop raising the flow at the force limit on the nozzle. One the operator starts SHALL be refused while a print runs or is paused, while filament dries on the bed, when the toolhead's filament sensor sees no filament, and when the printer doesn't know which filament is loaded.
