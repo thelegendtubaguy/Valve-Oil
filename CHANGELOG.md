@@ -2,6 +2,7 @@
 
 ## 26.12.30.1
 - When **Update now** copies a release from a paired printer, Valve Oil UI and the VO screen now say which printer it copies from.
+- A QIDI Box or mainboard whose bootloader differs from a supported one only in bytes it never uses now gets Valve Oil's firmware. Before, each such difference stopped a new install until a release added it, as in [issue #1047](https://github.com/thelegendtubaguy/valve-oil/issues/1047).
 
 ## 26.12.28.4
 - Valve Oil now installs on a printer whose QIDI Box has one more bootloader version, first seen on a Q2C. It stopped with `Box 1: its bootloader is not supported yet`. See [issue #1047](https://github.com/thelegendtubaguy/valve-oil/issues/1047).

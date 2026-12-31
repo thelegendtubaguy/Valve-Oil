@@ -195,9 +195,11 @@ class UsbBoardFlowCases:
         self.assertEqual(printer.states, printer.original)
 
     def test_a_bootloader_differing_from_an_admitted_build_only_in_an_inert_byte_is_flashed_and_rescued(self):
-        # Issues #424 (Max 4 mainboard) and #1047 (Q2C Box): a bootloader that is an admitted build with one byte of an
-        # unused interrupt vector changed. Any other changed byte still leaves the board as it is.
-        for offset, admitted in ((self.inert_byte, True), (self.inert_byte + 1, False), (0x200, False)):
+        # Issues #424 (Max 4 mainboard) and #1047 (Q2C Box): a bootloader that is an admitted build with a byte of an
+        # unused interrupt vector changed. A changed reset or fault vector, a vector the bootloader uses, or its code
+        # still leaves the board as it is.
+        for offset, admitted in ((0x43, True), (0xA2, True), (0x7FFF, True),
+                                 (0x04, False), (0x0C, False), (0x14D, False), (0x200, False)):
             with self.subTest(offset=hex(offset)):
                 paths, printer, reporter = self.one_board("stock", failure="transfer")
                 boot = bytearray(printer.boot)
@@ -315,7 +317,6 @@ class BoxFirmwareFlowTests(UsbBoardFlowCases, unittest.TestCase):
     backups = box_firmware.BACKUP_DIRECTORY
     board = "mcu_box1"  # the board the shared cases flash
     selection = {"boxes": [1]}  # how the operator names it to a rescue
-    inert_byte = 0x43  # in the vector of an interrupt its bootloader never enables
     rescue_command = "rescue --box 1"  # what a failed write tells the operator to run
     stock_file = "QD_MAX4_BOX_02.03.01.21_20260124.bin"  # QIDI's image, as a firmware package names it
 
@@ -777,7 +778,6 @@ class MainboardFirmwareFlowTests(UsbBoardFlowCases, unittest.TestCase):
     backups = mainboard_firmware.BACKUP_DIRECTORY
     board = "mcu"
     selection = {}
-    inert_byte = 0xA2
     rescue_command = "mainboard-firmware.sh rescue"
     stock_file = "QD_MAX4_MCU_02.01.01.12_20260609.bin"
 
