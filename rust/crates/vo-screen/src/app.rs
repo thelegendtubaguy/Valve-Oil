@@ -1960,6 +1960,9 @@ impl App {
                     Some(job) => self.last_job(Some(job)),
                     None => self.request("server.history.list", json!({"limit": 1, "order": "desc"}), Req::History),
                 }
+                if change["action"] == "finished" {
+                    self.saver_stale();
+                }
             }
             "notify_filelist_changed" => {
                 // A file whose metadata was refused is asked for again once Moonraker says it changed.
