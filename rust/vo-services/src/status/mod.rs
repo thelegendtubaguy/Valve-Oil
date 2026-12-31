@@ -32,6 +32,7 @@ mod jobs;
 mod klipper;
 pub mod live;
 mod memory;
+mod rs485;
 mod screen;
 mod settings;
 mod support;
