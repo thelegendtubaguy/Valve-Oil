@@ -27,7 +27,9 @@ impl Account {
     /// This process's user, as the password database names it: its entry in `/etc/passwd` when there is one, else
     /// getpwuid(3). The home folder is a printer path, moved under the test root in the interface tests.
     pub fn current() -> Account {
-        let (name, home, shell) = getpwuid();
+        // SAFETY: getuid(2) only reads this process's user.
+        let (name, home, shell) =
+            getpwuid().unwrap_or_else(|| (unsafe { libc::getuid() }.to_string(), "/".into(), "/bin/bash".into()));
         let passwd = fs::read_to_string(paths::host("/etc/passwd")).unwrap_or_default();
         let entry = passwd.lines().find_map(|line| {
             let fields: Vec<&str> = line.split(':').collect();
@@ -156,7 +158,8 @@ fn shell_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 
-fn getpwuid() -> (String, String, String) {
+/// This process's user in the password database: the name, the home folder, and the shell.
+pub fn getpwuid() -> Option<(String, String, String)> {
     // SAFETY: getpwuid_r(3) fills the entry from the buffer it is given, which outlives the reads of its strings.
     unsafe {
         let mut entry: libc::passwd = std::mem::zeroed();
@@ -170,7 +173,7 @@ fn getpwuid() -> (String, String, String) {
             &mut found,
         );
         if status != 0 || found.is_null() {
-            return (libc::getuid().to_string(), "/".into(), "/bin/bash".into());
+            return None;
         }
         let text = |pointer: *const libc::c_char| {
             if pointer.is_null() {
@@ -179,7 +182,7 @@ fn getpwuid() -> (String, String, String) {
                 CStr::from_ptr(pointer).to_string_lossy().into_owned()
             }
         };
-        (text(entry.pw_name), text(entry.pw_dir), text(entry.pw_shell))
+        Some((text(entry.pw_name), text(entry.pw_dir), text(entry.pw_shell)))
     }
 }
 

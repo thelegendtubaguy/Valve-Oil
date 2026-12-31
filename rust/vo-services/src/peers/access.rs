@@ -9,6 +9,7 @@ use std::net::IpAddr;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use vo_common::lock;
 use vo_common::{clock, net};
 
 use super::web::{Error, Web};
@@ -36,7 +37,7 @@ impl Trust {
 
     /// Whether Moonraker lets a browser at `address` in without a login, or None while it doesn't answer.
     pub fn lets_in(&self, address: IpAddr) -> Option<bool> {
-        let known = || self.known.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let known = || lock(&self.known);
         if let Some((good, at)) = known().get(&address) {
             if at.elapsed() < clock::seconds(SERVES) {
                 return Some(*good);

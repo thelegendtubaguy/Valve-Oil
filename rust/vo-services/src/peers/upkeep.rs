@@ -13,16 +13,17 @@ use std::net::Ipv4Addr;
 use std::time::Instant;
 
 use serde_json::{json, Map, Value};
-use vo_common::{clock, tz};
+use vo_common::random::hex;
+use vo_common::{clock, lock, tz};
 
 use super::carry::{self, Mark, Read};
 use super::gossip::{follows, Gossip, Topic, FOLLOWED};
 use super::link::{self, Peer, MAX_ALERTS, WAIT, WAIT_SHORT};
 use super::own::Own;
-use super::seal::{hex, Id};
+use super::seal::Id;
 use super::stats::{self, Printed};
 use super::web::Error;
-use super::{log, unix_time, Inner, Kind, Service, ALERTS_WAIT, NOTIFY_SERVICE};
+use super::{log, Inner, Kind, Service, ALERTS_WAIT, NOTIFY_SERVICE};
 
 /// How often the followed printers' logs are read whatever was heard, in seconds, and the least time between two reads.
 const READ: f64 = 60.0;
@@ -264,7 +265,7 @@ impl Service {
 
     /// Do what is due whenever it is, for as long as the service runs.
     pub fn keep_up(&self) {
-        let mut inner = self.lock();
+        let mut inner = lock(&self.inner);
         loop {
             let next = self.turn(&mut inner);
             let left = next.map(|at| at.saturating_duration_since(self.now()));
@@ -296,7 +297,7 @@ impl Service {
     /// Do the jobs, or send the gossip's packets, as they come.
     pub fn work(&self, packets: bool) {
         loop {
-            let mut inner = self.lock();
+            let mut inner = lock(&self.inner);
             if packets {
                 if let Some((to, packets)) = inner.work.take_packets() {
                     drop(inner);
@@ -315,11 +316,11 @@ impl Service {
     /// Do what is due and what waits, as the threads would. Returns whether there was any, and when the next is due.
     #[cfg(test)]
     pub fn step(&self) -> (bool, Option<Instant>) {
-        let next = self.turn(&mut self.lock());
+        let next = self.turn(&mut lock(&self.inner));
         let mut did = false;
         loop {
-            let packets = self.lock().work.take_packets();
-            let job = self.lock().work.take_job();
+            let packets = lock(&self.inner).work.take_packets();
+            let job = lock(&self.inner).work.take_job();
             if let Some((to, packets)) = &packets {
                 self.send_packets(*to, packets);
             }
@@ -342,7 +343,7 @@ impl Service {
                 #[cfg(test)]
                 if self.web.net.is_some() {
                     go_on();
-                    self.lock().work.done(job);
+                    lock(&self.inner).work.done(job);
                     return;
                 }
                 std::thread::spawn(go_on);
@@ -352,7 +353,7 @@ impl Service {
             Job::Doing => self.see_doing(),
             Job::History => {
                 if self.read_history().is_none() {
-                    self.lock().work.history = Some(self.now());
+                    lock(&self.inner).work.history = Some(self.now());
                 }
             }
             Job::Look { all } => self.look(*all),
@@ -364,7 +365,7 @@ impl Service {
                 let _ = self.call_at(*to, *address, &body, WAIT_SHORT);
             }
         }
-        self.lock().work.done(job);
+        lock(&self.inner).work.done(job);
         self.wake();
     }
 
@@ -375,7 +376,7 @@ impl Service {
         let body = json!({"call": "gossip", "packets": packets(list)});
         if let Ok(answer) = self.call(to, &body, WAIT_SHORT) {
             let now = self.now();
-            let mut inner = self.lock();
+            let mut inner = lock(&self.inner);
             let inner = &mut *inner;
             if let Some(gossip) = &mut inner.gossip {
                 for packet in read_packets(&answer["packets"]) {
@@ -390,7 +391,7 @@ impl Service {
     /// Take packets of another printer, and give those for it.
     pub fn gossip_from(&self, from: Id, list: &Value) -> Vec<String> {
         let now = self.now();
-        let mut inner = self.lock();
+        let mut inner = lock(&self.inner);
         let inner = &mut *inner;
         let Some(gossip) = &mut inner.gossip else {
             return Vec::new();
@@ -469,7 +470,7 @@ impl Service {
                 for (id, heard) in gone {
                     let ago = heard.map(|heard| now.saturating_duration_since(heard).as_secs());
                     if let (Some(member), Some(ago)) = (group.printer_mut(id), ago) {
-                        member.seen = Some(unix_time().saturating_sub(ago));
+                        member.seen = Some((clock::unix() as u64).saturating_sub(ago));
                     }
                 }
             });
@@ -481,7 +482,7 @@ impl Service {
 
     /// What `sync` answers: how far this printer's logs go, which news and list of printers it has, and who is there.
     pub fn synced(&self) -> Value {
-        let inner = self.lock();
+        let inner = lock(&self.inner);
         let list = inner.book.known().map(super::group::Group::digest);
         let news = inner.gossip.as_ref().map(Gossip::digest);
         let there: Vec<String> = inner
@@ -555,7 +556,7 @@ impl Service {
         let own = self.own.read();
         let now = self.now();
         {
-            let mut inner = self.lock();
+            let mut inner = lock(&self.inner);
             Self::tell_doing(&mut inner, &own, now);
             inner.seek(now);
             if inner.takes.has_words() {
@@ -570,7 +571,7 @@ impl Service {
     fn read_history(&self) -> Option<()> {
         let mut zone = tz::Local::new();
         let mut offset = |time: i64| zone.offset(time);
-        let today = stats::day(unix_time() as f64, &mut offset);
+        let today = stats::day(clock::unix(), &mut offset);
         let mut printed = Printed::default();
         for start in (0..).step_by(JOBS) {
             if self.own.read().prints() {
@@ -599,23 +600,23 @@ impl Service {
     /// Ask this printer's own services what is new: about every kind, and what this printer is, or about the kinds that
     /// changed. A spool changes about once a minute for each printer of the group that prints.
     fn look(&self, all: bool) {
-        let kinds = self.lock().work.kinds_to_look_at(all);
+        let kinds = lock(&self.inner).work.kinds_to_look_at(all);
         let own = all.then(|| (self.own.read(), self.look_at_releases()));
         for kind in &kinds {
             let head = self.shares(*kind).then(|| self.carrier.look(*kind));
             // Kept at once, as a change read from another printer may bring the next one meanwhile.
-            let mut inner = self.lock();
+            let mut inner = lock(&self.inner);
             let heads = &mut inner.heads;
             match head {
                 Some(Ok(mark)) => heads.insert(*kind, mark),
                 // What was known of one that's away stays until it's back.
-                Some(Err(why)) if why.status != 409 => None,
+                Some(Err(why)) if why.0 != 409 => None,
                 _ => heads.remove(kind),
             };
         }
         let now = self.now();
         {
-            let mut inner = self.lock();
+            let mut inner = lock(&self.inner);
             let inner = &mut *inner;
             if let Some((own, releases)) = &own {
                 inner.book.called(&own.name);
@@ -642,7 +643,7 @@ impl Service {
     pub fn group_changed(&self) {
         let now = self.now();
         let (ids, since) = {
-            let mut inner = self.lock();
+            let mut inner = lock(&self.inner);
             let inner = &mut *inner;
             let Some(group) = inner.book.known() else {
                 return;
@@ -664,7 +665,7 @@ impl Service {
             } else {
                 if inner.gossip.is_none() {
                     // Past any before, also when an earlier file was put back, unless the clock is wrong too.
-                    run = unix_time().max(run.saturating_add(1));
+                    run = (clock::unix() as u64).max(run.saturating_add(1));
                     if let Err(why) = inner.book.change(|group| group.run = run) {
                         log(&why);
                     }
@@ -692,7 +693,7 @@ impl Service {
     /// The printers whose logs of each kind this one reads.
     fn followed(&self) -> Vec<(Kind, Vec<Id>)> {
         let shared: Vec<Kind> = Kind::CARRIED.into_iter().filter(|kind| self.shares(*kind)).collect();
-        let inner = self.lock();
+        let inner = lock(&self.inner);
         let Some(me) = inner.book.known().map(|group| group.me) else {
             return Vec::new();
         };
@@ -712,7 +713,7 @@ impl Service {
     fn read_logs(&self, all: bool) {
         if all {
             let mut asked: BTreeSet<Id> = {
-                let inner = self.lock();
+                let inner = lock(&self.inner);
                 let there = inner.peers.iter().filter(|(_, peer)| peer.online());
                 let there = there.map(|(id, _)| *id).collect();
                 let me = inner.book.known().map(|group| group.me);
@@ -735,7 +736,7 @@ impl Service {
             more |= read.1;
         }
         let now = self.now();
-        let mut inner = self.lock();
+        let mut inner = lock(&self.inner);
         if !new.is_empty() {
             inner.work.add(Job::Show);
         }
@@ -758,7 +759,7 @@ impl Service {
         };
         let now = self.now();
         let have = {
-            let mut inner = self.lock();
+            let mut inner = lock(&self.inner);
             let inner = &mut *inner;
             let Some(peer) = inner.peers.get_mut(&id) else {
                 return false;
@@ -785,7 +786,7 @@ impl Service {
         };
         if let Ok(answer) = self.call(id, &json!({"call": "news", "have": have}), WAIT_SHORT) {
             let now = self.now();
-            let mut inner = self.lock();
+            let mut inner = lock(&self.inner);
             if let Some(gossip) = &mut inner.gossip {
                 gossip.learn(&answer["items"]);
                 self.settle(&mut inner, now);
@@ -798,7 +799,7 @@ impl Service {
     /// whether there is more to read.
     fn read_kind(&self, kind: Kind, from: Vec<Id>) -> (bool, bool) {
         let behind = |id: &Id| {
-            let head = self.lock().peers.get(id)?.told.heads.get(&kind).cloned();
+            let head = lock(&self.inner).peers.get(id)?.told.heads.get(&kind).cloned();
             head.filter(|head| self.carrier.read(*id, kind).as_ref() != Some(head))
         };
         let mut from: Vec<Id> = from.into_iter().filter(|id| behind(id).is_some()).collect();
@@ -823,7 +824,7 @@ impl Service {
                 };
                 if page.more {
                     from.push(printer);
-                } else if let Some(peer) = self.lock().peers.get_mut(&printer) {
+                } else if let Some(peer) = lock(&self.inner).peers.get_mut(&printer) {
                     // Read up to here, whatever it said before.
                     peer.told.heads.insert(kind, page.mark.clone());
                 }
@@ -840,8 +841,8 @@ impl Service {
                 Ok(false) => {}
                 Err(why) => {
                     // 409 is a kind that isn't kept here now, and 503 a service that's away. All are tried again.
-                    if why.status == 500 {
-                        log(&format!("Couldn't take shared {}: {}", kind.name(), why.message));
+                    if why.0 == 500 {
+                        log(&format!("Couldn't take shared {}: {}", kind.name(), why.1));
                     }
                     return (new, false);
                 }
@@ -856,7 +857,7 @@ impl Service {
             return;
         };
         let now = self.now();
-        let mut inner = self.lock();
+        let mut inner = lock(&self.inner);
         inner.heads.insert(kind, mark);
         self.tell(&mut inner, now);
         drop(inner);
@@ -871,7 +872,7 @@ impl Service {
         let mut since = String::new();
         loop {
             {
-                let mut inner = self.lock();
+                let mut inner = lock(&self.inner);
                 loop {
                     let shares = inner.book.known().is_some_and(|group| group.shares(Kind::Alerts));
                     if shares && inner.peers.values().any(|peer| peer.shares(Kind::Alerts)) {
@@ -892,7 +893,7 @@ impl Service {
                     let list = answer["alerts"].as_array().into_iter().flatten();
                     let alerts: Vec<Value> = list.filter_map(link::alert).take(MAX_ALERTS).collect();
                     let now = self.now();
-                    let mut inner = self.lock();
+                    let mut inner = lock(&self.inner);
                     inner.alerts = alerts;
                     self.tell(&mut inner, now);
                     drop(inner);
@@ -951,7 +952,7 @@ impl Inner {
 
     /// Save now and then when the printers that are there were, for after a restart.
     fn save_seen(&mut self, now: Instant) {
-        let time = unix_time();
+        let time = clock::unix() as u64;
         let Some(group) = self.book.known() else {
             return;
         };

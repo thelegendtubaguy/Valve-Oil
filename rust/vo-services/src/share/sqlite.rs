@@ -4,7 +4,9 @@
 use rusqlite::types::{Type, Value as Stored, ValueRef};
 use rusqlite::{params, Connection, Error, OptionalExtension, Row};
 
-use super::{uuid, uuid_bytes, uuid_text, Item, State, Table};
+use vo_common::random::{uuid_bytes, uuid_text};
+
+use super::{uuid, Item, State, Table};
 
 const SCHEMA: &str = "
 CREATE TABLE share_log (run INTEGER PRIMARY KEY, log BLOB NOT NULL, began INTEGER NOT NULL, ord INTEGER NOT NULL);
@@ -68,7 +70,7 @@ impl Rows<'_> {
 
 /// An ID as stored, a UUID as its bytes.
 pub fn stored(id: &str) -> Stored {
-    uuid_bytes(id).map_or_else(|| Stored::Text(id.to_string()), Stored::Blob)
+    uuid_bytes(id).map_or_else(|| Stored::Text(id.to_string()), |bytes| Stored::Blob(bytes.to_vec()))
 }
 
 /// The ID in a column.

@@ -30,9 +30,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use rusqlite::{Transaction, TransactionBehavior};
 use serde_json::{json, Map, Value};
+use vo_common::lock;
 use vo_common::paths::host;
 use vo_http::{ActionCheck, Reply, Request, Server};
-use vo_moonraker::http::Client;
 
 use flows::Flows;
 use follow::{Follower, Inputs};
@@ -40,7 +40,7 @@ use library::Refusal;
 use spools::Spools;
 
 use crate::share::sqlite::Rows;
-use crate::share::{self, Ask, Change, Group, Log, Owner, Table, Verdict};
+use crate::share::{self, Ask, Change, Group, Log, Owner, Verdict};
 
 const LISTEN: &str = "127.0.0.1:7135";
 const DATABASE: &str = "/home/qidi/printer_data/valve_oil/filaments.db";
@@ -123,10 +123,7 @@ pub fn main(args: &[String]) -> u8 {
     std::thread::Builder::new()
         .name("follow".into())
         .spawn(move || {
-            let printer = follow::Host {
-                moonraker: Client::new(&vo_common::net::local(vo_moonraker::URL)),
-            };
-            following.follower.run(&*following, &printer);
+            following.follower.run(&*following, &follow::Host);
         })
         .expect("a thread for the VO screen's copy");
     let flows = Arc::clone(&service.flows);
@@ -180,7 +177,7 @@ impl Service {
     /// in it.
     fn library(&self) -> spools::Library<MutexGuard<'_, ()>> {
         let connection = self.logged().ok();
-        let hold = self.writing.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let hold = lock(&self.writing);
         spools::Library {
             connection,
             _hold: hold,
@@ -190,7 +187,7 @@ impl Service {
     /// A filament's name, vendor, and type, with a hold on the library's changes, so its ID stays its own until the
     /// hold is dropped. A library that can't be read knows no filament.
     fn described(&self, id: &str) -> (Option<[Option<String>; 3]>, MutexGuard<'_, ()>) {
-        let writing = self.writing.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let writing = lock(&self.writing);
         let described = library::open(&self.paths.database).and_then(|connection| library::described(&connection, id));
         (described.ok().flatten(), writing)
     }
@@ -288,7 +285,7 @@ impl Service {
         let slots = Some(())
             .filter(|()| waited && !(self.busy)(&self.paths))
             .and_then(|()| self.saved_slots());
-        let _writing = self.writing.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _writing = lock(&self.writing);
         let mut connection = library::open(&self.paths.database)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let group = Group::read(&self.paths.group);
@@ -329,7 +326,7 @@ impl Service {
     }
 
     fn copied(&self) -> MutexGuard<'_, Option<Inputs>> {
-        self.copied.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.copied)
     }
 
     /// The VO screen's copy as it is now: the file, unless it was written for something else.
@@ -414,7 +411,7 @@ impl Owner for Service {
         self.log.page(&Rows(&view), &me, ask, value).map_err(shared::unsaved)
     }
 
-    fn take(&self, _from: &str, changes: &[Change]) -> share::Answer {
+    fn take(&self, changes: &[Change]) -> share::Answer {
         self.waiting.store(true, Ordering::Relaxed);
         let me = Group::read(&self.paths.group).me;
         let taken = self.change(false, |transaction| {
@@ -422,10 +419,8 @@ impl Owner for Service {
         });
         let (taken, _) = taken.map_err(shared::refused)?;
         let connection = library::open(&self.paths.database).map_err(shared::refused)?;
-        let rows = Rows(&connection);
-        let state = rows.state().map_err(shared::unsaved)?;
-        let waiting = rows.waiting().map_err(shared::unsaved)?.len();
-        Ok(json!({"taken": taken, "waiting": waiting, "log": state.log, "last": state.last}))
+        let waiting = Rows(&connection).waiting().map_err(shared::unsaved)?.len();
+        Ok(json!({"taken": taken, "waiting": waiting}))
     }
 
     fn questions(&self) -> share::Answer {
@@ -471,7 +466,7 @@ impl follow::Library for Service {
 
     /// The copy's write at start, after a failed one, or for new inputs, taken between changes.
     fn write_copy(&self, inputs: &Inputs) -> io::Result<()> {
-        let _writing = self.writing.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _writing = lock(&self.writing);
         let connection =
             library::open(&self.paths.database).map_err(|refusal| io::Error::other(format!("{refusal:?}")))?;
         Service::write_copy(self, &connection, inputs)
@@ -657,7 +652,7 @@ pub(crate) mod tests {
         assert_eq!(service.qidi_text().unwrap(), made());
         // A change whose copy couldn't be written.
         follow::Library::write_copy(&service, &service.inputs()).unwrap();
-        fs::create_dir(copy.with_extension("json.tmp")).unwrap();
+        fs::create_dir(copy.with_file_name(format!(".qidi-filaments.json.{}.tmp", std::process::id()))).unwrap();
         save("Another PLA");
         assert!(!fs::read_to_string(&copy).unwrap().contains("Another PLA"));
         assert!(made().contains("Another PLA"));

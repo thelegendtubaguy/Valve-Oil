@@ -24,9 +24,10 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
 use super::util::{host, log};
+use vo_common::{clock, lock};
 
 /// The snapshots, in Fluidd's and Moonraker's logs folder, and rotated to `vo_memory.log.1` at [`LOG_LIMIT`].
 pub const LOG: &str = "/home/qidi/printer_data/logs/vo_memory.log";
@@ -584,7 +585,7 @@ impl Watcher {
         let Some(info) = self.proc_fs.meminfo() else {
             return;
         };
-        let unix = unix_now();
+        let unix = clock::unix() as i64;
         self.text.clear();
         match self.detector.step(at, unix, info) {
             Step::Nothing => {}
@@ -897,7 +898,7 @@ impl Watcher {
     /// A snapshot now, for the support bundle, with the event under way if there is one.
     pub fn bundle_snapshot(&mut self) -> String {
         self.text.clear();
-        let unix = unix_now();
+        let unix = clock::unix() as i64;
         match self.proc_fs.meminfo() {
             Some(info) => {
                 let mut title = String::from("When this support bundle was made.");
@@ -937,13 +938,7 @@ fn megabytes(kilobytes: u64) -> String {
 }
 
 fn scaled(seconds: f64) -> f64 {
-    vo_common::clock::seconds(seconds).as_secs_f64()
-}
-
-fn unix_now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs() as i64)
+    clock::seconds(seconds).as_secs_f64()
 }
 
 /// `text` at the end of the log, which first moves to `<log>.1` when it would pass `limit`.
@@ -960,16 +955,13 @@ fn append(path: &Path, text: &str, limit: u64) -> io::Result<()> {
 
 fn watcher() -> MutexGuard<'static, Watcher> {
     static WATCHER: OnceLock<Mutex<Watcher>> = OnceLock::new();
-    WATCHER
-        .get_or_init(|| Mutex::new(Watcher::new(&host(PROC), host(LOG))))
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    lock(WATCHER.get_or_init(|| Mutex::new(Watcher::new(&host(PROC), host(LOG)))))
 }
 
 /// Start the watcher's thread.
 pub fn start() {
     let started = std::thread::Builder::new().name("memory".into()).spawn(|| {
-        let every = vo_common::clock::seconds(SAMPLE_SECONDS);
+        let every = clock::seconds(SAMPLE_SECONDS);
         loop {
             watcher().tick();
             std::thread::sleep(every);

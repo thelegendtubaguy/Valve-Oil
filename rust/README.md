@@ -4,10 +4,10 @@
 
 | Crate | What it is |
 |---|---|
-| `vo-services/` | The program. `main.rs` dispatches subcommands; each service is a module (`qidi_block.rs`, `remote_screen/`, `qidi_agent/`, `addons/`, `camera/`, `filaments/`, `notify/`, `peers/`, `shares/`, `status/`, `ssh_console/`). `websocket.rs` is the WebSocket the remote screen and the SSH console share. |
-| `crates/vo-common/` | What every service shares: host paths, test-scaled waits, device ioctls, interface addresses, signals, readiness, commands, the root helper, job files, Python-style JSON. |
-| `crates/vo-http/` | The HTTP server for the services that listen, and the `X-Valve-Oil` check. |
-| `crates/vo-moonraker/` | Moonraker's Unix socket (JSON-RPC) and its HTTP API. |
+| `vo-services/` | The program. `main.rs` dispatches subcommands; each service is a module (`qidi_block.rs`, `remote_screen/`, `qidi_agent/`, `addons/`, `camera/`, `filaments/`, `notify/`, `peers/`, `shares/`, `status/`, `ssh_console/`). `tuning.rs` is what phase correction and chopper tuning share. |
+| `crates/vo-common/` | What every service shares: host paths, test-scaled waits, device ioctls, interface addresses, signals, readiness, commands, the root helper, job files, files replaced whole, random IDs, UTC times, Python-style JSON and text. |
+| `crates/vo-http/` | The HTTP server for the services that listen, the `X-Valve-Oil` check, and WebSockets. |
+| `crates/vo-moonraker/` | Moonraker's Unix socket (JSON-RPC) and its HTTP API, and Klipper's API socket. |
 | `crates/vo-share/` | The SMB, NFS, and FTP clients for the network share, with `libsmb2` and `libnfs` built in (`vendor/README.md`). |
 | `crates/vo-screen/` | The VO screen, `vo-services screen` (read its `README.md`). |
 | `crates/vo-klippy/` | A library Klippy loads with cffi, which decodes accelerometer data and plans the resonance test's moves off Python's thread (read its `README.md`). |
@@ -130,6 +130,8 @@ A thread costs about 0.35 ms to start and end there, so `vo_http` keeps one wait
 ### `vo_common`
 
 - `paths::host("/etc/hosts") -> PathBuf`: a printer path, moved under the test root in the interface tests. Use it for every absolute path a service reads, writes, or runs.
+- `lock(&mutex)`: a mutex's guard, even after a thread panicked with it.
+- `clock::unix() -> f64`: the seconds since 1970.
 - `clock::seconds(40.0) -> Duration`: a wait the service makes of its own, its intervals, retries, and settling times. The interface tests scale it. Don't use it for how long to wait for an answer.
 - `net::ipv4_address("wlan0") -> io::Result<Ipv4Addr>`: an interface's address from `SIOCGIFADDR`, answered from `/sys/class/net/<interface>.ioctl-00008915` under the test root in the interface tests.
 - `net::local("127.0.0.1:7133")`: a fixed local address or URL, its port moved by `VO_SERVICES_TEST_PORTS` in the interface tests. Wrap every fixed local port a service listens on or connects to.
@@ -138,11 +140,12 @@ A thread costs about 0.35 ms to start and end there, so `vo_http` keeps one wait
 - `listen::tcp(address) -> io::Result<TcpListener>`: the listening socket systemd passed a socket-activated service (`LISTEN_PID`, `LISTEN_FDS`), else `address` bound here, as in the interface tests.
 - `signals::Stop::install()`: catches SIGTERM and SIGINT. `stop.wait(duration)` sleeps until the timeout or a stop and returns whether a stop came; `stop.requested()`.
 - `notify::ready()`: sends `READY=1` for a `Type=notify` unit; does nothing outside one.
-- `command::run(program, args, timeout) -> io::Result<Output>`: runs to completion with output captured, killed after the timeout. `command::run_in(program, args, cwd, input, timeout)` also takes a folder and standard input, as `subprocess.run(..., cwd=..., input=...)`. `Output { status, stdout, stderr, timed_out }`. `command::run_merged` puts the error output among the rest in `stdout`, as `stderr=STDOUT` did.
+- `command::run(program, args, timeout) -> io::Result<Output>`: runs to completion with output captured, killed after the timeout. `command::run_in(program, args, cwd, input, timeout)` also takes a folder and standard input, as `subprocess.run(..., cwd=..., input=...)`. `Output { status, stdout, stderr, timed_out }`. `command::spawn_in_session(&mut command)` starts one in a session of its own, so it outlives the service's stop. `command::run_merged` puts the error output among the rest in `stdout`, as `stderr=STDOUT` did.
 - `root::AsRoot::new().cwd(dir).env(name, value).command(&argv)`: the `systemd-run --quiet --wait --pipe --collect --property=KillMode=process` command line, options in the order added. `root::refused(output)` tells a polkit refusal.
-- `files::replace(path, bytes, mode)`: replaces a file so a power cut keeps the old one or the new one whole. It writes `.<name>.<pid>.tmp` beside it, flushes it, renames it into place, and flushes the folder, as `installer/runtime/fs_atomic.py` does. `files::remove(path)` removes a file and flushes its folder, and `files::sync_folder(path)` flushes the folder a file is in. Use them for every file a service replaces or removes that something reads after a restart.
-- `jobs::JobFiles::new("/home/qidi/.cache/valve-oil/<service>")`: `job.json`, `job.log`, and `job.rc`. `read()`, `write(&value)` (through `files::replace`), `exit_status()`, `log_tail(n)`, and `start(&argv, cwd, rc_env, &env)`, which runs the command from a new session through `/bin/sh -c '"$@"; echo $? > "$<rc_env>"'` with its output in `job.log`. Also `alive(pid)`, `boot_id()`, `now_utc()`, `read_json(path, limit)`, `write_json`, `tail` (lines broken as Python's `splitlines` breaks them).
-- `pyjson::dumps(&value)` and `dumps_compact`: JSON as Python's `json.dumps` writes it (key order kept, non-ASCII escaped, Python's separators and float forms), so answers and files keep their bytes. `dumps_compact_sorted_unicode` is `separators=(",", ":"), ensure_ascii=False, sort_keys=True`, and `dumps_indented(value, indent, sort_keys)` is `json.dumps(value, indent=..., sort_keys=...)`. `serde_json` is built with `preserve_order`; remove a key with `shift_remove` to keep the others' order.
+- `files::replace(path, bytes, mode)`: replaces a file so a power cut keeps the old one or the new one whole. It writes `.<name>.<pid>.tmp` beside it, flushes it, renames it into place, and flushes the folder, as `installer/runtime/fs_atomic.py` does. `files::remove(path)` removes a file and flushes its folder, and `files::sync_folder(path)` flushes the folder a file is in. Use them for every file a service replaces or removes that something reads after a restart. `files::swap` is `replace` without the folder's flush, for a file whose old version after a power cut does no harm. `files::free_space(path)` is a file system's free and total bytes.
+- `jobs::JobFiles::new("/home/qidi/.cache/valve-oil/<service>")`: `job.json`, `job.log`, and `job.rc`. `read()`, `write(&value)` (through `files::replace`), `exit_status()`, `log_tail(n)`, and `start(&argv, cwd, rc_env, &env)`, which runs the command from a new session through `/bin/sh -c '"$@"; echo $? > "$<rc_env>"'` with its output in `job.log`. Also `alive(pid)`, `boot_id()`, `now_utc()`, `utc(seconds)`, `parse_utc(text)`, `read_json(path, limit)`, `write_json`, `tail` (lines broken as Python's `splitlines` breaks them).
+- `random::random::<16>()`: random bytes from the kernel. `random::uuid4_hex()`, `uuid4`, `uuid_text`, and `uuid_bytes` make and read UUIDs, and `random::hex` and `unhex` any bytes.
+- `pyjson::dumps(&value)` and `dumps_compact`: JSON as Python's `json.dumps` writes it (key order kept, non-ASCII escaped, Python's separators and float forms), so answers and files keep their bytes. `dumps_compact_sorted_unicode` is `separators=(",", ":"), ensure_ascii=False, sort_keys=True`, and `dumps_indented(value, indent, sort_keys)` is `json.dumps(value, indent=..., sort_keys=...)`. `serde_json` is built with `preserve_order`; remove a key with `shift_remove` to keep the others' order. `pyjson::text`, `truthy`, and `percent_f` are a JSON value as Python's `str()`, `bool()`, and `%f` give it.
 - `pytext::strip`, `is_space`, `splitlines`, and `parse_int`: text as Python's `str.strip()`, `str.isspace()`, `str.splitlines()`, and `int()` read it.
 
 ### `vo_http`
@@ -152,13 +155,15 @@ A thread costs about 0.35 ms to start and end there, so `vo_http` keeps one wait
 - `Reply::json(status, &value)` (with `Cache-Control: no-store`; every reply of known length sends `Content-Length`, never chunked), `Reply::error(status, message)` for `{"error": message}`, `Reply::bytes`, `Reply::stream`, `Reply::empty`, `.header(name, value)`.
 - `ActionCheck { service: "status", max_body, refuse_transfer_encoding, bad_length_status }.check(&mut request)`: the POST check the Python services made, in their order, returning the JSON object or an `HttpError { status, message }`.
 - `request.websocket()`: a GET handshake from the same origin answered `101` and its `websocket::Connection` returned, or the request refused with 400 (403 for another origin) and None. The connection is a `TcpStream` of the socket, so one thread reads it while another writes a `try_clone` and timeouts work.
-- `websocket`: RFC 6455 for the services that serve one, `read_message`, `frame`, `accept_key`, `is_handshake`, and `same_origin`. The remote screen reads its own request heads with `Connection::read_head` and `parse_head`.
+- `websocket::Hub::new(most, ping)`: pages that hear of changes. `send(|| text)` tells each of them and makes the text only when there is one, and `serve(connection, first, joined)` holds a page's connection until it ends. A page that falls behind is dropped.
+- `websocket::listen(listener, |handshake| ...)`: for a service that is one WebSocket route and nothing else, as the remote screen and the SSH console are. It gives a handshake 10 s and 16384 bytes, answers 404 to another path and 400 to a malformed one, and 403 to one whose `Origin` is another site's. Then `handshake.refuse()` answers 503, and `accept()` gives the `Connection`. A `websocket::Peer` writes to it from any thread.
+- `websocket::frame`, `Connection::read_message(limit)`, and `same_origin(origin, host)`: RFC 6455's pieces for the rest.
 
 ### `vo_moonraker`
 
 - `rpc::Connection::connect(path, handler)`: a JSON-RPC connection with a reader thread. `call(method, params, timeout)`, `call_then(method, params, then)` for a caller that doesn't wait (`then` gets the result on the reader thread), `notify(method, params)`, `wait_closed()`, `close()`. A `Handler` answers Moonraker's requests (`request`, each on its own thread) and takes its notifications (`notification`). `NoHandler` makes calls only.
-- `rpc::request_once(path, method, params, timeout)`: one question on a socket, as vo-status asks Klipper's.
-- `http::Client::new(vo_moonraker::URL)`: `get_json(path, timeout)` and `post_json(path, body, timeout)`; a status outside 2xx is `Error::Status`, no answer `Error::Transport`, and an answer that isn't JSON `Error::Invalid`, as Python's `HTTPError`, `OSError`, and `ValueError` were told apart.
+- `rpc::KlipperLink::new(path, timeout)`: Klipper's API socket. `request(method, params)` asks over one connection, made again when Klipper closed it. `vo_moonraker::klipper_start()` tells one start of Klipper from another.
+- `http::moonraker()`: a client of the printer's Moonraker, `http::Client::new(url)` of another. `get_json(path, timeout)` and `post_json(path, body, timeout)`; a status outside 2xx is `Error::Status`, no answer `Error::Transport`, and an answer that isn't JSON `Error::Invalid`, as Python's `HTTPError`, `OSError`, and `ValueError` were told apart.
 
 HTTPS to anything else goes through `ureq` with `rustls` and ring, trusting the printer's `/etc/ssl/certs/ca-certificates.crt` (`vo-services/src/addons/web.rs`).
 

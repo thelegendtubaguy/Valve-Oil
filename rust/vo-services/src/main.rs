@@ -37,6 +37,7 @@ mod share;
 mod shares;
 mod ssh_console;
 mod status;
+mod tuning;
 
 use std::process::ExitCode;
 

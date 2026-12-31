@@ -4,22 +4,23 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{mpsc, Arc, Mutex, MutexGuard};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
-use vo_common::jobs::{alive, boot_id, JobFiles};
+use vo_common::jobs::{alive, boot_id, parse_utc, JobFiles};
+use vo_common::lock;
+use vo_common::random::uuid4_hex;
 use vo_common::root::AsRoot;
-use vo_common::{clock, pytext};
+use vo_common::{clock, command, pytext};
 
 use super::body::{self, blocker, BUNDLE, CHECK_RUNNING, INSTALLER_MISSING, RUN_IN_PROGRESS, STATUS_FILE};
 use super::support;
 use super::util::{
-    cut, host, is_file, log, now, py_equals, py_int, read_json, record, same_text, text, unix_time, Object, MAX_BODY,
+    cut, host, is_file, log, now, py_equals, py_int, read_json, record, same_text, text, Object, MAX_BODY,
 };
 use super::Refusal;
 
@@ -41,33 +42,12 @@ const DIAGNOSTICS_GRACE: u64 = 60;
 const MAX_DIAGNOSTICS_BYTES: usize = 2 * 1024 * 1024;
 pub const LOGS: &str = "/home/qidi/printer_data/logs";
 
-fn lock(mutex: &Mutex<()>) -> MutexGuard<'_, ()> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
 fn state_dir() -> PathBuf {
     host(STATE_DIR)
 }
 
 fn host_text(path: &str) -> String {
     host(path).to_string_lossy().into_owned()
-}
-
-/// A random UUID's 32 hexadecimal digits, as Python's `uuid.uuid4().hex`.
-pub fn uuid4() -> String {
-    let mut bytes = [0u8; 16];
-    let read = File::open("/dev/urandom").and_then(|mut random| io::Read::read_exact(&mut random, &mut bytes));
-    if read.is_err() {
-        let seed = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|elapsed| elapsed.as_nanos())
-            .unwrap_or(0)
-            ^ u128::from(std::process::id());
-        bytes = seed.to_le_bytes();
-    }
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// `nice -n 19` and `ionice -c 3`, as far as the printer has them on its PATH, for a check that runs at the lowest
@@ -106,85 +86,15 @@ fn this_boot(record: &Object) -> bool {
             .and_then(|first| first.parse::<f64>().ok())
     });
     match (started, uptime) {
-        (Some(started), Some(uptime)) => started as f64 >= unix_time() - uptime,
+        (Some(started), Some(uptime)) => started as f64 >= clock::unix() - uptime,
         _ => true,
     }
-}
-
-/// `%Y-%m-%dT%H:%M:%SZ` in UTC as seconds since 1970.
-fn parse_utc(text: &str) -> Option<i64> {
-    let bytes = text.as_bytes();
-    if bytes.len() != 20
-        || bytes[4] != b'-'
-        || bytes[7] != b'-'
-        || bytes[10] != b'T'
-        || bytes[13] != b':'
-        || bytes[16] != b':'
-        || bytes[19] != b'Z'
-    {
-        return None;
-    }
-    let number = |range: std::ops::Range<usize>| -> Option<i64> {
-        let part = &text[range];
-        part.bytes()
-            .all(|byte| byte.is_ascii_digit())
-            .then(|| part.parse().ok())
-            .flatten()
-    };
-    let (year, month, day) = (number(0..4)?, number(5..7)?, number(8..10)?);
-    let (hour, minute, second) = (number(11..13)?, number(14..16)?, number(17..19)?);
-    let days_in_month = [
-        31,
-        if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) {
-            29
-        } else {
-            28
-        },
-        31,
-        30,
-        31,
-        30,
-        31,
-        31,
-        30,
-        31,
-        30,
-        31,
-    ];
-    if !(1..=12).contains(&month)
-        || day < 1
-        || day > days_in_month[(month - 1) as usize]
-        || hour > 23
-        || minute > 59
-        || second > 61
-    {
-        return None;
-    }
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1;
-    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
-    Some(days * 86_400 + hour * 3600 + minute * 60 + second)
 }
 
 /// Write `record` through `<name>.tmp` and a rename, as Python's `json.dumps` writes it.
 fn write_record(path: &Path, record: &Object) -> io::Result<()> {
     fs::create_dir_all(state_dir())?;
     vo_common::jobs::write_json(path, &Value::Object(record.clone()))
-}
-
-fn spawn_in_session(command: &mut Command) -> io::Result<Child> {
-    // SAFETY: setsid(2) is async-signal-safe and touches no memory.
-    unsafe {
-        command.pre_exec(|| {
-            if libc::setsid() < 0 {
-                return Err(io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-    command.spawn()
 }
 
 /// Stop a process this service started in its own session, and anything it started.
@@ -407,7 +317,7 @@ impl Jobs {
             "finished_at".into(),
             job.get("finished_at").cloned().unwrap_or(Value::Null),
         );
-        let log = if log_wanted(&job, run, unix_time()) {
+        let log = if log_wanted(&job, run, clock::unix()) {
             json!(lines)
         } else {
             json!([])
@@ -421,7 +331,7 @@ impl Jobs {
     /// The log's last [`LOG_LINES`] lines, read again only when the log changed.
     fn log_tail(&self) -> Vec<String> {
         let key = log_key(&self.files.log);
-        let mut kept = self.tail.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut kept = lock(&self.tail);
         if let (Some(key), Some((kept_key, lines))) = (key, kept.as_ref()) {
             if key == *kept_key {
                 return lines.clone();
@@ -453,7 +363,7 @@ impl Jobs {
                 vec![blocker("run_in_progress", RUN_IN_PROGRESS)],
             ));
         }
-        let id = uuid4();
+        let id = uuid4_hex();
         let bundle = host(BUNDLE);
         let started = fs::create_dir_all(&self.files.dir).and_then(|_| {
             let command = AsRoot::new()
@@ -630,7 +540,7 @@ impl CheckNow {
             if !blocked.is_empty() {
                 return Err(Refusal::conflict("The update check can't start", blocked));
             }
-            let id = uuid4();
+            let id = uuid4_hex();
             let child = fs::create_dir_all(state_dir()).and_then(|_| {
                 let output = File::create(check_log())?;
                 let mut argv = low_priority();
@@ -644,7 +554,7 @@ impl CheckNow {
                     .stdout(output.try_clone()?)
                     .stderr(output)
                     .env("PYTHONUNBUFFERED", "1");
-                spawn_in_session(&mut command)
+                command::spawn_in_session(&mut command)
             });
             let child = match child {
                 Ok(child) => child,
@@ -657,7 +567,7 @@ impl CheckNow {
             check.insert("id".into(), json!(id));
             check.insert("state".into(), json!("running"));
             check.insert("started_at".into(), json!(now()));
-            check.insert("started".into(), json!(unix_time()));
+            check.insert("started".into(), json!(clock::unix()));
             check.insert("finished_at".into(), Value::Null);
             check.insert("error".into(), Value::Null);
             check.insert("pid".into(), json!(child.id()));
@@ -692,7 +602,7 @@ impl CheckNow {
     fn watch(&self, id: &Value, pid: i64, started: Option<f64>) {
         // A check started before this service restarted isn't its child; poll until its process is gone.
         while alive(pid) {
-            if started.is_some_and(|started| unix_time() - started > CHECK_TIME_LIMIT.as_secs_f64()) {
+            if started.is_some_and(|started| clock::unix() - started > CHECK_TIME_LIMIT.as_secs_f64()) {
                 stop_process_group(pid);
                 self.finish(id, Some(CHECK_TIMED_OUT));
                 return;
@@ -814,7 +724,7 @@ impl Diagnostics {
     /// [`Self::current`] as the JSON `GET api/diagnostics` sends, made again only when the record changed.
     pub fn current_json(&self) -> Arc<Vec<u8>> {
         let key = log_key(&diagnostics_file());
-        let mut answer = self.answer.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut answer = lock(&self.answer);
         if let Some((kept, body)) = answer.as_ref() {
             if key.is_some() && *kept == key {
                 return Arc::clone(body);
@@ -955,25 +865,6 @@ fn run_diagnostics(since: &str, installed: Option<&str>) -> Result<Object, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn times_read_back_as_written() {
-        assert_eq!(parse_utc("2026-11-23T08:00:00Z"), Some(1_795_420_800 - 28_800 + 28_800));
-        assert_eq!(parse_utc(&vo_common::jobs::utc(1_796_558_400)), Some(1_796_558_400));
-        assert_eq!(parse_utc("None"), None);
-        assert_eq!(parse_utc("2026-02-30T08:00:00Z"), None);
-    }
-
-    #[test]
-    fn ids_are_uuid4_hex() {
-        let id = uuid4();
-        assert_eq!(id.len(), 32);
-        assert!(id
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()));
-        assert_eq!(&id[12..13], "4");
-        assert_ne!(uuid4(), id);
-    }
 
     #[test]
     fn commands_are_the_bundles() {

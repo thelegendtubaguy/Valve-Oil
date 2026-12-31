@@ -253,12 +253,14 @@ fn thousands_of_printers_cost_little_to_keep_and_nothing_more_to_show() {
     });
     let mut told = Value::Null;
     timed("asked for everything, the first 200", &mut || told = here.tell(&[], 1));
-    let last = here.store.slots_take(&[], &NoFilaments).unwrap();
-    let ask = Ask {
+    let mut ask = Ask {
         log: told["log"].as_str().unwrap().into(),
-        after: last["last"].as_i64().unwrap(),
-        ..Ask::default()
+        after: 0,
+        limit: Some(0),
     };
+    let end = here.store.slots_changes(&ask, None, 2, &NoFilaments).unwrap();
+    ask.after = end["last"].as_i64().unwrap();
+    ask.limit = None;
     timed("asked for changes, none", &mut || {
         let answer = here
             .store

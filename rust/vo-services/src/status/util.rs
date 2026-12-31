@@ -92,14 +92,6 @@ pub fn now() -> String {
     vo_common::jobs::now_utc()
 }
 
-/// Seconds since 1970, as Python's `time.time()`.
-pub fn unix_time() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_secs_f64())
-        .unwrap_or(0.0)
-}
-
 pub fn is_file(path: &str) -> bool {
     host(path).is_file()
 }

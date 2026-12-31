@@ -49,6 +49,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
+use vo_common::lock;
 use vo_common::pyjson;
 use vo_http::{ActionCheck, HttpError, Reply, Request, Server};
 
@@ -146,7 +147,7 @@ struct Shared {
 
 impl Shared {
     fn fresh(&self, max_age: Duration) -> Option<Bytes> {
-        let last = self.last.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let last = lock(&self.last);
         let (at, generation, body) = last.as_ref()?;
         (*generation == self.generation.load(Ordering::SeqCst) && at.elapsed() < max_age).then(|| body.clone())
     }
@@ -156,14 +157,13 @@ impl Shared {
         if let Some(body) = self.fresh(max_age) {
             return body;
         }
-        let _making = self.making.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _making = lock(&self.making);
         if let Some(body) = self.fresh(max_age) {
             return body;
         }
         let generation = self.generation.load(Ordering::SeqCst);
         let body = Bytes(Arc::new(pyjson::dumps(&make()).into_bytes()));
-        *self.last.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
-            Some((Instant::now(), generation, body.clone()));
+        *lock(&self.last) = Some((Instant::now(), generation, body.clone()));
         body
     }
 

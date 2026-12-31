@@ -22,10 +22,11 @@ use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use vo_common::{pyjson, tz};
+use vo_common::{clock, lock, pyjson, tz};
+use vo_moonraker::http::{moonraker, Error};
 
-use super::live::{self, quote};
-use super::util::{host, log, read_json, replace_file, unix_time, Object, MAX_BODY};
+use super::live::quote;
+use super::util::{host, log, read_json, replace_file, Object, MAX_BODY};
 use super::Refusal;
 
 pub const RECORD_FILE: &str = "/home/qidi/printer_data/.vo_clock.json";
@@ -188,7 +189,7 @@ const SETTLING_WAIT: Duration = Duration::from_secs(2 * TIMEOUT.as_secs() + 1);
 static SETTLING: Mutex<()> = Mutex::new(());
 
 fn seen() -> std::sync::MutexGuard<'static, Seen> {
-    SEEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    lock(&SEEN)
 }
 
 fn item_path() -> String {
@@ -206,22 +207,22 @@ fn database() -> Option<Stamp> {
             .ok()
             .map(|info| (info.mtime(), info.mtime_nsec(), info.size(), info.ino()))
     });
-    let still = unix_time() - CHANGING_SECONDS;
+    let still = clock::unix() - CHANGING_SECONDS;
     (stamp[0].is_some() && stamp.iter().flatten().all(|(changed, ..)| (*changed as f64) < still)).then_some(stamp)
 }
 
 /// Fluidd's value: Some(None) when it has none, None when Moonraker didn't answer.
 fn read_value() -> Option<Option<String>> {
-    match live::moonraker().get_json(&item_path(), TIMEOUT) {
+    match moonraker().get_json(&item_path(), TIMEOUT) {
         Ok(answer) => Some(answer["result"]["value"].as_str().map(str::to_string)),
         // Moonraker answers 404 for a key it doesn't hold.
-        Err(vo_moonraker::http::Error::Status(404, _)) => Some(None),
+        Err(Error::Status(404, _)) => Some(None),
         Err(_) => None,
     }
 }
 
 fn apply(change: Change) -> bool {
-    let client = live::moonraker();
+    let client = moonraker();
     let done = match change {
         Some(value) => client
             .post_json(
@@ -231,7 +232,7 @@ fn apply(change: Change) -> bool {
             )
             .map(|_| ()),
         None => match client.delete_json(&item_path(), TIMEOUT) {
-            Err(vo_moonraker::http::Error::Status(404, _)) => Ok(()),
+            Err(Error::Status(404, _)) => Ok(()),
             other => other.map(|_| ()),
         },
     };
@@ -308,7 +309,7 @@ pub fn status() -> Value {
 
 /// Read Fluidd's value, and change it when the clock follows the zone and the zone gives another.
 fn settle(country: Option<&str>) {
-    let _settling = SETTLING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _settling = lock(&SETTLING);
     // Taken before the value is read, so a write meanwhile shows at the next settling.
     let database = database();
     {
@@ -370,7 +371,7 @@ pub fn post(body: &Object) -> Result<Value, Refusal> {
             ))
         }
     };
-    let _settling = SETTLING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _settling = lock(&SETTLING);
     let Some(value) = read_value() else {
         return Err(Refusal::request(503, NO_ANSWER));
     };

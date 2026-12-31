@@ -5,7 +5,7 @@
 //! change; what was there before is put back only when Moonraker kept answering as before, or refused the restart.
 
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::net::SocketAddr;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -14,10 +14,11 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{json, Map, Value};
+use vo_common::lock;
 use vo_common::{clock, files, net, paths, pytext};
-use vo_moonraker::http::Error as HttpError;
+use vo_moonraker::http::{moonraker, Error as HttpError};
 
-use super::{busy_state, log, moonraker, web, Refusal, MAX_SERVER_URL, MOONRAKER_PRINT_STATS};
+use super::{busy_state, log, web, Refusal, MAX_SERVER_URL, MOONRAKER_PRINT_STATS};
 
 const MOONRAKER_CONF: &str = "/home/qidi/printer_data/config/moonraker.conf";
 /// Moonraker's component for the spool library (`installer/runtime/`).
@@ -319,7 +320,7 @@ fn file_times(config: &Value) -> FileTimes {
 /// unchanged, as the page asks every few seconds.
 fn saved_now() -> Result<Option<String>, Refusal> {
     {
-        let kept = SAVED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let kept = lock(&SAVED);
         if let Some((at, times, server)) = kept.as_ref() {
             let unchanged = times
                 .iter()
@@ -331,13 +332,12 @@ fn saved_now() -> Result<Option<String>, Refusal> {
     }
     let config = self::config()?;
     let server = saved(&config);
-    *SAVED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
-        Some((Instant::now(), file_times(&config), server.clone()));
+    *lock(&SAVED) = Some((Instant::now(), file_times(&config), server.clone()));
     Ok(server)
 }
 
 fn forget_saved() {
-    *SAVED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    *lock(&SAVED) = None;
 }
 
 /// [`busy`] as the page is shown it, from a print state read at most a moment ago.
@@ -537,18 +537,7 @@ fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => 0o644,
         Err(error) => return Err(error),
     };
-    let folder = path.parent().unwrap_or(Path::new("/"));
-    let staged = folder.join(format!("tmp{}", std::process::id()));
-    let result = (|| {
-        let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&staged)?;
-        file.write_all(bytes)?;
-        file.set_permissions(fs::Permissions::from_mode(mode))?;
-        file.sync_all()?;
-        fs::rename(&staged, path)?;
-        files::sync_folder(path)
-    })();
-    let _ = fs::remove_file(&staged);
-    result
+    files::replace(path, bytes, mode)
 }
 
 /// The file a save changes, and what it held before.

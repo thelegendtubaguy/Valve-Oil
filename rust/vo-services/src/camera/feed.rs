@@ -3,10 +3,11 @@
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use vo_common::clock;
+use vo_common::lock;
 
 use super::crop::{self, Cropper};
 use super::zoom::Zoom;
@@ -22,10 +23,6 @@ const BOUNDARY: &str = "boundarydonotcross";
 const FRESH: Duration = Duration::from_millis(900);
 /// How long [`Feed::wake`] keeps the camera at its full rate, in seconds, unless a frame is taken before.
 const AWAKE: f64 = 10.0;
-
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
 
 /// A picture, the zoom it was cropped to, and when it was asked for.
 type Kept = Option<(Instant, Zoom, Arc<Vec<u8>>)>;
@@ -68,7 +65,7 @@ struct Watching<'a>(&'a Feed);
 
 impl Drop for Watching<'_> {
     fn drop(&mut self) {
-        locked(&self.0.state).watching -= 1;
+        lock(&self.0.state).watching -= 1;
     }
 }
 
@@ -182,11 +179,11 @@ impl Feed {
     }
 
     pub fn zoom(&self) -> Zoom {
-        *locked(&self.zoom)
+        *lock(&self.zoom)
     }
 
     pub fn set_zoom(&self, zoom: Zoom) {
-        *locked(&self.zoom) = zoom;
+        *lock(&self.zoom) = zoom;
     }
 
     /// Whether the camera gives a picture now.
@@ -198,12 +195,12 @@ impl Feed {
     /// having it lets the camera go back to about a frame a second.
     pub fn fresh(&self) -> io::Result<Arc<Vec<u8>>> {
         let taken = captured_after(clock::monotonic());
-        if let Some(until) = locked(&self.awake).as_mut() {
+        if let Some(until) = lock(&self.awake).as_mut() {
             *until = Instant::now();
         }
         match taken {
             Ok(frame) => {
-                let mut stills = locked(&self.stills);
+                let mut stills = lock(&self.stills);
                 Ok(Arc::new(cropped(&mut stills.cropper, self.zoom(), &frame)))
             }
             Err(error) => {
@@ -215,7 +212,7 @@ impl Feed {
 
     /// Have the camera capture every frame from now on, so [`Feed::fresh`] soon gets one.
     pub fn wake(self: &Arc<Self>) {
-        let mut awake = locked(&self.awake);
+        let mut awake = lock(&self.awake);
         if awake.replace(Instant::now() + clock::seconds(AWAKE)).is_none() {
             let feed = Arc::clone(self);
             std::thread::spawn(move || feed.hold());
@@ -230,7 +227,7 @@ impl Feed {
             let lost = !stream
                 .as_mut()
                 .is_ok_and(|stream| matches!(stream.read(&mut bytes), Ok(count) if count > 0));
-            let mut awake = locked(&self.awake);
+            let mut awake = lock(&self.awake);
             if lost || awake.is_none_or(|until| Instant::now() >= until) {
                 *awake = None;
                 return;
@@ -239,10 +236,10 @@ impl Feed {
     }
 
     pub fn still(&self) -> io::Result<Arc<Vec<u8>>> {
-        let mut stills = locked(&self.stills);
+        let mut stills = lock(&self.stills);
         let zoom = self.zoom();
         // The stream has it cropped already while someone watches that.
-        let streamed = recent(&locked(&self.state).frame, zoom);
+        let streamed = recent(&lock(&self.state).frame, zoom);
         if let Some(picture) = streamed.or_else(|| recent(&stills.last, zoom)) {
             return Ok(picture);
         }
@@ -257,9 +254,9 @@ impl Feed {
     /// sent yet.
     pub fn stream(self: &Arc<Self>, client: &mut dyn Write) -> io::Result<()> {
         // Dropped after `state`, whose lock it takes.
-        locked(&self.state).watching += 1;
+        lock(&self.state).watching += 1;
         let _watching = Watching(self);
-        let mut state = locked(&self.state);
+        let mut state = lock(&self.state);
         if !state.reading {
             state.reading = true;
             state.frame = None;
@@ -294,7 +291,7 @@ impl Feed {
             client.write_all(&frame)?;
             write!(client, "\r\n--{BOUNDARY}\r\n")?;
             client.flush()?;
-            state = locked(&self.state);
+            state = lock(&self.state);
         }
     }
 
@@ -303,7 +300,7 @@ impl Feed {
         // Once nobody watches, follow has cleared `reading` itself, and another reading may be on already.
         if let Err(error) = self.follow() {
             println!("the camera's stream ended: {error}");
-            locked(&self.state).reading = false;
+            lock(&self.state).reading = false;
             self.news.notify_all();
         }
     }
@@ -326,7 +323,7 @@ impl Feed {
             last = Some(at);
             let zoom = self.zoom();
             let shown = Arc::new(cropped(&mut cropper, zoom, &frame));
-            let mut state = locked(&self.state);
+            let mut state = lock(&self.state);
             if state.watching == 0 {
                 // Whoever comes next starts another reading, as this one is over once `reading` is cleared.
                 state.reading = false;

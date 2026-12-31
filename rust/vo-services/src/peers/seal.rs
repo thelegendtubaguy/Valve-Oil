@@ -17,8 +17,8 @@ use std::fmt;
 
 use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, CHACHA20_POLY1305, NONCE_LEN};
 use ring::hkdf;
-use ring::rand::{SecureRandom, SystemRandom};
 use ring::signature::{Ed25519KeyPair, KeyPair, UnparsedPublicKey, ED25519};
+use vo_common::random::{hex, random, unhex, uuid4, uuid_bytes, uuid_text};
 
 /// The random bytes a sealed body starts with.
 pub const SALT: usize = 32;
@@ -28,36 +28,10 @@ pub const TAG: usize = 16;
 pub const HEAD: usize = 1 + 16 + 16 + SALT;
 const FORMAT: u8 = 1;
 
-/// `N` random bytes from the system. The printer can't pair or send anything without them.
-pub fn random<const N: usize>() -> [u8; N] {
-    let mut bytes = [0u8; N];
-    SystemRandom::new()
-        .fill(&mut bytes)
-        .expect("random numbers from the system");
-    bytes
-}
-
 /// Whether two byte strings are the same, in a time that doesn't tell where they differ.
 pub fn same(one: &[u8], other: &[u8]) -> bool {
     let differ = one.iter().zip(other).fold(0u8, |differ, (a, b)| differ | (a ^ b));
     one.len() == other.len() && std::hint::black_box(differ) == 0
-}
-
-pub fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-/// Exactly `N` bytes of lower-case hexadecimal digits.
-pub fn unhex<const N: usize>(text: &str) -> Option<[u8; N]> {
-    let digits = text.as_bytes();
-    if digits.len() != N * 2 || !digits.iter().all(|digit| matches!(digit, b'0'..=b'9' | b'a'..=b'f')) {
-        return None;
-    }
-    let mut bytes = [0u8; N];
-    for (byte, pair) in bytes.iter_mut().zip(digits.chunks(2)) {
-        *byte = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
-    }
-    Some(bytes)
 }
 
 /// A printer's group identity, a random UUID (version 4).
@@ -66,20 +40,12 @@ pub struct Id(pub [u8; 16]);
 
 impl Id {
     pub fn new() -> Id {
-        let mut bytes = random::<16>();
-        bytes[6] = (bytes[6] & 0x0f) | 0x40;
-        bytes[8] = (bytes[8] & 0x3f) | 0x80;
-        Id(bytes)
+        Id(uuid4(random()))
     }
 
     /// A UUID as [`fmt::Display`] writes it, and no other way of writing one.
     pub fn parse(text: &str) -> Option<Id> {
-        let dashes = [8, 13, 18, 23];
-        if text.len() != 36 || dashes.iter().any(|at| text.as_bytes()[*at] != b'-') {
-            return None;
-        }
-        let id = Id(unhex(&text.replace('-', ""))?);
-        (id.to_string() == text).then_some(id)
+        uuid_bytes(text).map(Id)
     }
 }
 
@@ -91,16 +57,7 @@ impl Default for Id {
 
 impl fmt::Display for Id {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let text = hex(&self.0);
-        write!(
-            formatter,
-            "{}-{}-{}-{}-{}",
-            &text[..8],
-            &text[8..12],
-            &text[12..16],
-            &text[16..20],
-            &text[20..]
-        )
+        formatter.write_str(&uuid_text(&self.0))
     }
 }
 

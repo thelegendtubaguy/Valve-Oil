@@ -23,19 +23,19 @@
 mod stream;
 mod tap;
 
-use std::io::{self, Read, Write};
-use std::net::{Shutdown, TcpStream};
-use std::os::unix::net::{UnixDatagram, UnixStream};
+use std::io;
+use std::os::unix::net::UnixDatagram;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
+use vo_common::lock;
 use vo_common::{clock, pyjson};
-use vo_http::websocket::{self, Connection, Ended, OP_BINARY, OP_CLOSE, OP_PING, OP_PONG, OP_TEXT};
+use vo_http::websocket::{self, Connection, Ended, Peer, OP_BINARY, OP_CLOSE, OP_PING, OP_PONG, OP_TEXT};
 use vo_http::{Reply, Request};
-use vo_moonraker::rpc::{self, Error};
+use vo_moonraker::rpc::{Error, KlipperLink};
 
 use super::util::{host, log, record, text};
 use stream::{Analyzer, Frame, Playout, Sample};
@@ -83,7 +83,7 @@ fn hub() -> &'static Arc<Hub> {
 pub fn serve(request: Request) {
     let hub = hub();
     {
-        let mut shared = hub.lock();
+        let mut shared = lock(&hub.shared);
         if shared.viewers.len() + shared.joining >= MAX_VIEWERS {
             drop(shared);
             return request.respond(Reply::error(503, "Too many viewers."));
@@ -91,7 +91,7 @@ pub fn serve(request: Request) {
         shared.joining += 1;
     }
     let Some(connection) = request.websocket() else {
-        hub.lock().joining -= 1;
+        lock(&hub.shared).joining -= 1;
         return;
     };
     hub.viewer(connection);
@@ -155,10 +155,6 @@ struct Hub {
 }
 
 impl Hub {
-    fn lock(&self) -> MutexGuard<'_, Shared> {
-        self.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
     fn active(shared: &Shared, session: u64) -> bool {
         shared.session == session && !shared.viewers.is_empty()
     }
@@ -166,17 +162,18 @@ impl Hub {
     fn viewer(self: &Arc<Self>, mut connection: Connection) {
         let _ = connection.stream.set_nodelay(true);
         let _ = connection.stream.set_write_timeout(Some(Duration::from_secs(10)));
-        let (Ok(socket), Ok(writer)) = (connection.stream.try_clone(), connection.stream.try_clone()) else {
-            self.lock().joining -= 1;
+        let Ok(peer) = Peer::new(self.next_id.fetch_add(1, Ordering::Relaxed), &connection) else {
+            lock(&self.shared).joining -= 1;
             return;
         };
-        let viewer = Arc::new(Viewer::new(
-            self.next_id.fetch_add(1, Ordering::Relaxed),
-            socket,
-            writer,
-        ));
+        let viewer = Arc::new(Viewer {
+            peer,
+            outbox: Mutex::default(),
+            ready: Condvar::new(),
+            heard: Mutex::new(Instant::now()),
+        });
         {
-            let mut shared = self.lock();
+            let mut shared = lock(&self.shared);
             shared.joining -= 1;
             if let Some(state) = &shared.state {
                 viewer.send_json(&state.message());
@@ -197,17 +194,8 @@ impl Hub {
             std::thread::spawn(move || viewer.send_loop())
         };
         let ended = self.read_loop(&viewer, &mut connection);
-        if let Err(Ended::Io(error)) = &ended {
-            if !matches!(
-                error.kind(),
-                io::ErrorKind::UnexpectedEof
-                    | io::ErrorKind::ConnectionReset
-                    | io::ErrorKind::ConnectionAborted
-                    | io::ErrorKind::BrokenPipe
-                    | io::ErrorKind::NotConnected
-            ) {
-                log(&format!("Live viewer error: {error}"));
-            }
+        if let Some(error) = ended.err().as_ref().and_then(Ended::failure) {
+            log(&format!("Live viewer error: {error}"));
         }
         viewer.close();
         let _ = sender.join();
@@ -215,9 +203,9 @@ impl Hub {
     }
 
     fn leave(&self, viewer: &Arc<Viewer>) {
-        let mut shared = self.lock();
+        let mut shared = lock(&self.shared);
         shared.viewers.retain(|other| !Arc::ptr_eq(other, viewer));
-        if shared.hold.as_ref().is_some_and(|hold| hold.owner == viewer.id) {
+        if shared.hold.as_ref().is_some_and(|hold| hold.owner == viewer.peer.id) {
             shared.hold = None;
             shared.stop_hold = true;
             shared.kick = true;
@@ -238,7 +226,7 @@ impl Hub {
             viewer.heard();
             match opcode {
                 OP_CLOSE => {
-                    let _ = viewer.write(&websocket::frame(OP_CLOSE, &1000u16.to_be_bytes()));
+                    let _ = viewer.peer.send(OP_CLOSE, &1000u16.to_be_bytes());
                     return Ok(());
                 }
                 OP_PING => viewer.send(&[(OP_PONG, Arc::new(payload))]),
@@ -256,7 +244,7 @@ impl Hub {
 
     /// A viewer's message. Anything else is ignored.
     fn command(&self, viewer: &Viewer, message: &Value) {
-        let mut shared = self.lock();
+        let mut shared = lock(&self.shared);
         if message.get("tap") == Some(&Value::Bool(true)) {
             shared.tap_requested = true;
         }
@@ -266,7 +254,7 @@ impl Hub {
         }
         match message.get("hold") {
             Some(Value::Null) => {
-                if shared.hold.as_ref().is_some_and(|hold| hold.owner == viewer.id) {
+                if shared.hold.as_ref().is_some_and(|hold| hold.owner == viewer.peer.id) {
                     shared.hold = None;
                     shared.stop_hold = true;
                     shared.kick = true;
@@ -280,9 +268,9 @@ impl Hub {
                         let seen_running = shared
                             .hold
                             .as_ref()
-                            .is_some_and(|hold| hold.owner == viewer.id && hold.seen_running);
+                            .is_some_and(|hold| hold.owner == viewer.peer.id && hold.seen_running);
                         shared.hold = Some(Hold {
-                            owner: viewer.id,
+                            owner: viewer.peer.id,
                             target: Some((axis, freq)),
                             renewed: None,
                             seen_running,
@@ -299,7 +287,7 @@ impl Hub {
 
     /// Send the viewers `messages`, which wake each sender once.
     fn broadcast(&self, session: u64, messages: &[Message]) {
-        let shared = self.lock();
+        let shared = lock(&self.shared);
         if shared.session != session {
             return;
         }
@@ -314,20 +302,17 @@ impl Hub {
 
     /// The session's socket: bound while it lasts, each datagram analyzed and its frames sent, and tap tests run.
     fn receive(self: Arc<Self>, session: u64) {
-        let _one = self
-            .socket_thread
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _one = lock(&self.socket_thread);
         let path = host(SOCKET);
         let socket = loop {
-            if !Hub::active(&self.lock(), session) {
+            if !Hub::active(&lock(&self.shared), session) {
                 return;
             }
             match bind(&path) {
                 Ok(socket) => break socket,
                 Err(error) => {
                     log(&format!("Couldn't listen on {}: {error}", path.display()));
-                    let shared = self.lock();
+                    let shared = lock(&self.shared);
                     let _ = self.changed.wait_timeout(shared, Duration::from_secs(1));
                 }
             }
@@ -348,7 +333,7 @@ impl Hub {
         };
         loop {
             let (requested, streaming) = {
-                let mut shared = self.lock();
+                let mut shared = lock(&self.shared);
                 if !Hub::active(&shared, session) {
                     break;
                 }
@@ -403,7 +388,7 @@ impl Hub {
         }
         drop(socket);
         let _ = std::fs::remove_file(&path);
-        self.lock().tap_active = false;
+        lock(&self.shared).tap_active = false;
     }
 
     /// Feed a tap test samples, and tell the viewers when it hears a knock and what it found.
@@ -427,11 +412,8 @@ impl Hub {
 
     /// The session's Klipper side: the lease, the print check, the idle pause, and the hold.
     fn control(self: Arc<Self>, session: u64) {
-        let _one = self
-            .klipper_thread
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut link = KlipperLink::default();
+        let _one = lock(&self.klipper_thread);
+        let mut link = KlipperLink::new(&host(vo_moonraker::KLIPPER_SOCKET), ANSWER);
         let mut leased = false;
         let mut paused = false;
         let mut activity = Instant::now();
@@ -442,7 +424,7 @@ impl Hub {
         let mut missed = 0u32;
         loop {
             let (active, resume, stop_hold, hold) = {
-                let shared = self.lock();
+                let shared = lock(&self.shared);
                 // A hold is renewed every HOLD_RENEW_SECONDS; otherwise nothing is due before the next check.
                 let wait = if shared.hold.is_some() {
                     clock::seconds(HOLD_RENEW_SECONDS) / 2
@@ -483,7 +465,7 @@ impl Hub {
                     .request("vo_shaketune/hold", params)
                     .ok()
                     .and_then(|answer| answer.get("running").and_then(Value::as_bool));
-                let mut shared = self.lock();
+                let mut shared = lock(&self.shared);
                 if let Some(hold) = shared.hold.as_mut().filter(|hold| hold.owner == owner) {
                     match running {
                         Some(true) => hold.seen_running = true,
@@ -512,7 +494,7 @@ impl Hub {
             } else {
                 RENEW_SECONDS
             });
-            let mut shared = self.lock();
+            let mut shared = lock(&self.shared);
             if shared.session == session && shared.state.as_ref() != Some(&state) {
                 for viewer in &shared.viewers {
                     viewer.send_json(&state.message());
@@ -591,7 +573,7 @@ impl Hub {
         let testing = text(shaketune.get("phase")).is_some_and(|phase| !phase.is_empty());
         let holding = !matches!(shaketune.get("hold"), None | Some(Value::Null));
         let busy = {
-            let shared = self.lock();
+            let shared = lock(&self.shared);
             testing || holding || shared.hold.is_some() || shared.tap_active || shared.tap_requested
         };
         if busy {
@@ -619,83 +601,6 @@ impl Hub {
     }
 }
 
-/// The session's connection to Klipper's API socket, kept between requests and made again when one fails.
-#[derive(Default)]
-struct KlipperLink {
-    stream: Option<UnixStream>,
-    /// What was read past the last answer.
-    buffer: Vec<u8>,
-    next_id: u64,
-}
-
-impl KlipperLink {
-    /// Ask Klipper, as `rpc::request_once` does, on the kept connection. A kept connection Klipper closed since, as a
-    /// restart does, fails at once, and the request goes once more on a new one.
-    fn request(&mut self, method: &str, params: Value) -> Result<Value, Error> {
-        let kept = self.stream.is_some();
-        match self.send(method, &params) {
-            Err(Error::Closed | Error::Io(_)) if kept => self.send(method, &params),
-            answer => answer,
-        }
-    }
-
-    fn send(&mut self, method: &str, params: &Value) -> Result<Value, Error> {
-        let answer = self.exchange(method, params);
-        if !matches!(answer, Ok(_) | Err(Error::Rpc(_))) {
-            // What the connection holds now isn't known: the next request makes a new one.
-            self.stream = None;
-        }
-        answer
-    }
-
-    fn exchange(&mut self, method: &str, params: &Value) -> Result<Value, Error> {
-        let deadline = Instant::now() + ANSWER;
-        if self.stream.is_none() {
-            let stream = UnixStream::connect(host(vo_moonraker::KLIPPER_SOCKET))?;
-            stream.set_write_timeout(Some(ANSWER))?;
-            self.stream = Some(stream);
-            self.buffer.clear();
-        }
-        let stream = self.stream.as_mut().unwrap();
-        self.next_id += 1;
-        let id = json!(self.next_id);
-        let mut request = pyjson::dumps(&json!({"id": id, "method": method, "params": params})).into_bytes();
-        request.push(0x03);
-        stream.write_all(&request)?;
-        let mut chunk = [0u8; 16384];
-        loop {
-            while let Some(end) = self.buffer.iter().position(|byte| *byte == 0x03) {
-                let raw: Vec<u8> = self.buffer.drain(..=end).collect();
-                let message: Value = serde_json::from_slice(&raw[..raw.len() - 1])
-                    .map_err(|error| Error::Io(io::Error::new(io::ErrorKind::InvalidData, error)))?;
-                if message.get("id") != Some(&id) {
-                    continue;
-                }
-                if let Some(error) = message.get("error") {
-                    return Err(Error::Rpc(rpc::RpcError::new(
-                        error.get("code").and_then(Value::as_i64).unwrap_or(0),
-                        error.get("message").and_then(Value::as_str).unwrap_or(""),
-                    )));
-                }
-                return Ok(message.get("result").cloned().unwrap_or(Value::Null));
-            }
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Err(Error::Timeout);
-            }
-            stream.set_read_timeout(Some(left))?;
-            match stream.read(&mut chunk) {
-                Ok(0) => return Err(Error::Closed),
-                Ok(count) => self.buffer.extend_from_slice(&chunk[..count]),
-                Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
-                    return Err(Error::Timeout)
-                }
-                Err(error) => return Err(Error::Io(error)),
-            }
-        }
-    }
-}
-
 /// The datagram socket at `path`, in place of any left behind, with room for a few seconds of batches.
 fn bind(path: &PathBuf) -> io::Result<UnixDatagram> {
     let _ = std::fs::remove_file(path);
@@ -717,10 +622,7 @@ fn bind(path: &PathBuf) -> io::Result<UnixDatagram> {
 
 /// One viewer: its socket, the frames waiting for it, and when it was last heard from.
 struct Viewer {
-    id: u64,
-    /// The socket, apart from the writer's lock, so closing never waits on a blocked write.
-    socket: TcpStream,
-    writer: Mutex<TcpStream>,
+    peer: Peer,
     outbox: Mutex<Outbox>,
     ready: Condvar,
     heard: Mutex<Instant>,
@@ -740,23 +642,12 @@ struct Outbox {
 }
 
 impl Viewer {
-    fn new(id: u64, socket: TcpStream, writer: TcpStream) -> Viewer {
-        Viewer {
-            id,
-            socket,
-            writer: Mutex::new(writer),
-            outbox: Mutex::new(Outbox::default()),
-            ready: Condvar::new(),
-            heard: Mutex::new(Instant::now()),
-        }
-    }
-
     fn outbox(&self) -> MutexGuard<'_, Outbox> {
-        self.outbox.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.outbox)
     }
 
     fn heard(&self) {
-        *self.heard.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Instant::now();
+        *lock(&self.heard) = Instant::now();
     }
 
     /// Queue messages. A viewer that falls behind loses its oldest pictures, never a text message.
@@ -782,7 +673,7 @@ impl Viewer {
     fn close(&self) {
         self.outbox().closed = true;
         self.ready.notify_one();
-        let _ = self.socket.shutdown(Shutdown::Both);
+        self.peer.close();
     }
 
     /// Send what is queued, a ping every PING_INTERVAL, and drop a viewer silent for SILENCE.
@@ -806,7 +697,7 @@ impl Viewer {
             let count = outbox.messages.len().min(WRITTEN);
             messages.extend(outbox.messages.drain(..count));
             drop(outbox);
-            let heard = *self.heard.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let heard = *lock(&self.heard);
             if heard.elapsed() >= SILENCE {
                 self.close();
                 return;
@@ -819,17 +710,10 @@ impl Viewer {
             for (opcode, payload) in messages.drain(..) {
                 websocket::frame_into(&mut buffer, opcode, &payload);
             }
-            if !buffer.is_empty() && self.write(&buffer).is_err() {
+            if !buffer.is_empty() && self.peer.write(&buffer).is_err() {
                 self.close();
                 return;
             }
         }
-    }
-
-    fn write(&self, frames: &[u8]) -> io::Result<()> {
-        self.writer
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .write_all(frames)
     }
 }

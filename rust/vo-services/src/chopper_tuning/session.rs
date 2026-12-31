@@ -11,13 +11,11 @@ use super::plan::{self, TRIM};
 use super::report;
 use super::setup::Setup;
 use super::tmc::Chopper;
-use super::write_atomic;
 use crate::shaketune::capture::Capture;
+use crate::tuning::{self, bits, from_bits, Outcome};
 
 pub const CAPTURE_FORMAT: &str = "vo-chopper-tuning-capture";
 pub const STATE_FORMAT: &str = "vo-chopper-tuning-state";
-const MAX_SETUP: u64 = 4 << 20;
-const MAX_STATE: u64 = 64 << 20;
 /// `collect.THERMAL_FLAGS`: the driver flags that stop a run
 pub const THERMAL_FLAGS: [&str; 6] = ["otpw", "ot", "t120", "t143", "t150", "t157"];
 /// `collect.THERMAL_LIMIT_C`: a TMC2240's die temperature that stops a run, and the readings it can have at all
@@ -32,14 +30,6 @@ pub struct State {
     /// "done" or "fail" once the session has ended
     pub ended: Option<String>,
     pub records: Vec<Record>,
-}
-
-fn bits(x: f64) -> Value {
-    json!(x.to_bits())
-}
-
-fn from_bits(v: &Value) -> Option<f64> {
-    v.as_u64().map(f64::from_bits)
 }
 
 impl State {
@@ -115,39 +105,6 @@ impl State {
     }
 }
 
-fn read_json(path: &Path, limit: u64, what: &str) -> Result<Value, String> {
-    let meta = std::fs::metadata(path).map_err(|e| format!("Can't read {what} {}: {e}", path.display()))?;
-    if meta.len() > limit {
-        return Err(format!("{what} {} is too large.", path.display()));
-    }
-    let bytes = std::fs::read(path).map_err(|e| format!("Can't read {what} {}: {e}", path.display()))?;
-    serde_json::from_slice(&bytes).map_err(|_| format!("{what} {} isn't JSON.", path.display()))
-}
-
-pub enum Outcome {
-    Action(Value),
-    /// something went wrong outside the measurement (exit 1)
-    Fatal(String),
-}
-
-fn load_setup(dir: &Path) -> Result<Setup, String> {
-    let value = read_json(&dir.join("setup.json"), MAX_SETUP, "The setup")?;
-    Setup::parse(&value)
-}
-
-/// A failure before the session's state exists. It writes an ended state, so `next` refuses too.
-fn fail_without_session(dir: &Path, message: &str) -> Outcome {
-    let state = State {
-        ended: Some("fail".into()),
-        ..State::default()
-    };
-    let text = serde_json::to_string(&state.to_json()).unwrap_or_default();
-    if let Err(e) = write_atomic(&dir.join("state.json"), &text) {
-        return Outcome::Fatal(e);
-    }
-    Outcome::Action(json!({"action": "fail", "message": message, "messages": []}))
-}
-
 struct Session {
     dir: std::path::PathBuf,
     setup: Setup,
@@ -156,46 +113,24 @@ struct Session {
 
 /// `start <session-dir>`
 pub fn start(dir: &Path) -> Outcome {
-    let setup = match load_setup(dir) {
-        Ok(s) => s,
-        Err(message) => return fail_without_session(dir, &message),
+    let mut session = match Session::open(dir, State::default(), Engine::check) {
+        Ok(session) => session,
+        Err(outcome) => return outcome,
     };
-    if let Err(message) = Engine::check(&setup) {
-        return fail_without_session(dir, &message);
+    match session.setup.common.create_results() {
+        Ok(()) => session.advance(None),
+        Err(e) => Outcome::Fatal(e),
     }
-    if let Err(e) = std::fs::create_dir_all(report::results_path(&setup, "")) {
-        return Outcome::Fatal(format!("Can't create {}: {e}", setup.results_dir));
-    }
-    Session {
-        dir: dir.to_path_buf(),
-        setup,
-        state: State::default(),
-    }
-    .advance(None)
 }
 
 /// `next <session-dir> <capture>`
 pub fn next(dir: &Path, capture: &Path) -> Outcome {
-    let state = match read_json(&dir.join("state.json"), MAX_STATE, "The session's state") {
-        Ok(v) => v,
-        Err(e) => return Outcome::Fatal(e),
-    };
-    let Some(state) = State::from_json(&state) else {
-        return Outcome::Fatal("The session's state isn't readable.".into());
-    };
-    if state.ended.is_some() {
-        return Outcome::Action(json!({"action": "fail", "message": "The session has ended.", "messages": []}));
+    let session =
+        tuning::read_state(dir, |v| State::from_json(&v)).and_then(|state| Session::open(dir, state, |_| Ok(())));
+    match session {
+        Ok(mut session) => session.advance(Some(capture)),
+        Err(outcome) => outcome,
     }
-    let setup = match load_setup(dir) {
-        Ok(s) => s,
-        Err(message) => return fail_without_session(dir, &message),
-    };
-    Session {
-        dir: dir.to_path_buf(),
-        setup,
-        state,
-    }
-    .advance(Some(capture))
 }
 
 /// Why a driver's status stops the session, or None.
@@ -222,16 +157,31 @@ fn overheating(driver: &Value) -> Option<String> {
 }
 
 impl Session {
+    fn open(dir: &Path, state: State, check: impl Fn(&Setup) -> Result<(), String>) -> Result<Session, Outcome> {
+        let setup = tuning::read_setup(dir).and_then(|v| Setup::parse(&v));
+        let checked = setup.and_then(|setup| check(&setup).map(|()| setup));
+        let setup = checked.map_err(|message| {
+            let state = State {
+                ended: Some("fail".into()),
+                ..State::default()
+            };
+            tuning::fail_without_session(dir, &state.to_json(), &message)
+        })?;
+        Ok(Session {
+            dir: dir.to_path_buf(),
+            setup,
+            state,
+        })
+    }
+
     fn save_state(&self) -> Result<(), String> {
-        let text = serde_json::to_string(&self.state.to_json()).map_err(|e| e.to_string())?;
-        write_atomic(&self.dir.join("state.json"), &text)
+        tuning::write(&self.dir.join("state.json"), &self.state.to_json())
     }
 
     /// Writes `progress.json` and gives back what it holds.
     fn write_progress(&self, engine: &Engine, request: Option<&Request>, ended: Option<&str>) -> Result<Value, String> {
         let value = report::progress(engine, self.state.records.len(), request, ended);
-        let text = serde_json::to_string(&value).map_err(|e| e.to_string())?;
-        write_atomic(&report::results_path(&self.setup, "progress.json"), &text)?;
+        self.setup.common.write_progress(&value)?;
         Ok(value)
     }
 
@@ -242,7 +192,7 @@ impl Session {
         }
         let (engine, _) = engine::replay(&self.setup, &self.state.records);
         let _ = self.write_progress(&engine, None, Some("fail"));
-        Outcome::Action(json!({"action": "fail", "message": message, "messages": messages}))
+        tuning::failed(message, &messages)
     }
 
     /// Replays the session, scores the capture just made and removes it, and answers with the next action.
@@ -326,7 +276,7 @@ impl Session {
             }
             _ => json!({
                 "action": "run", "run": self.state.run, "motor": null, "stage": r.stage.name(), "kind": "rest",
-                "speed": null, "dir": null, "registers": null, "start": self.setup.center, "end": self.setup.center,
+                "speed": null, "dir": null, "registers": null, "start": self.setup.common.center, "end": self.setup.common.center,
                 "toolhead_speed": null, "accel": null, "dwell": r.cruise, "settle": settle, "progress": progress,
                 "messages": messages,
             }),

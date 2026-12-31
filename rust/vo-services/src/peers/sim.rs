@@ -11,6 +11,9 @@ use std::time::{Duration, Instant};
 use rand::rngs::SmallRng;
 use rand::{RngExt, SeedableRng};
 use serde_json::{json, Value};
+use vo_common::lock;
+
+use vo_common::random::hex;
 
 use super::carry::tests::Numbers;
 use super::carry::Carrier;
@@ -19,7 +22,7 @@ use super::group::tests::folder;
 use super::group::{Book, Entry};
 use super::link;
 use super::owner::Owner;
-use super::seal::{self, hex, Id, Secret, Signer, Use};
+use super::seal::{self, Id, Secret, Signer, Use};
 use super::stats::Stats;
 use super::web::{Body, Error, Net, Web};
 use super::{Kind, Service};
@@ -347,7 +350,7 @@ impl World {
 
     /// The printers one shows as there.
     fn there(&self, number: usize) -> BTreeSet<usize> {
-        let inner = self.service(number).lock();
+        let inner = lock(&self.service(number).inner);
         let online = |id: Id| inner.peers.get(&id).is_some_and(|peer| peer.online());
         (0..self.printers.len())
             .filter(|other| online(self.printers[*other].id))
@@ -357,7 +360,7 @@ impl World {
     /// What each printer has and shows, for a test that fails.
     fn shown(&self) -> String {
         let line = |number: usize| {
-            let inner = self.service(number).lock();
+            let inner = lock(&self.service(number).inner);
             let gossip = inner.gossip.as_ref().map(|gossip| gossip.there().len());
             let list = inner.book.known().unwrap().printers().count();
             let lacks: Vec<usize> = self
@@ -507,13 +510,13 @@ fn a_member_removed_while_its_messages_are_under_way_stays_out() {
         world.service(by).unpair(id).unwrap();
         let out = |world: &World| {
             (0..16).filter(|number| *number != gone).all(|number| {
-                let inner = world.service(number).lock();
+                let inner = lock(&world.service(number).inner);
                 let gossip = inner.gossip.as_ref().unwrap();
                 inner.book.known().unwrap().printer(id).is_none()
                     && !inner.peers.contains_key(&id)
                     && !gossip.there().contains(&id)
                     && gossip.have()[id.to_string()].is_null()
-            }) && !world.service(gone).lock().book.known().unwrap().is_paired()
+            }) && !lock(&world.service(gone).inner).book.known().unwrap().is_paired()
         };
         assert!(world.until(REACHES, out).0, "it isn't out everywhere");
         // Nothing brings it back.
@@ -545,10 +548,10 @@ fn a_member_removed_while_it_is_off_leaves_when_it_is_back() {
         world.pass(600);
         // Printers it never talked to as well as those it did.
         world.start(gone);
-        let left = |world: &World| !world.service(gone).lock().book.known().unwrap().is_paired();
+        let left = |world: &World| !lock(&world.service(gone).inner).book.known().unwrap().is_paired();
         assert!(world.until(REACHES, left).0);
         assert_eq!(
-            world.service(gone).lock().pairings.ended.as_ref().unwrap().0,
+            lock(&world.service(gone).inner).pairings.ended.as_ref().unwrap().0,
             "unpaired"
         );
     });
@@ -576,7 +579,7 @@ fn a_stranger_gets_nothing_and_changes_nothing() {
     world.pass(300);
     for number in 0..5 {
         assert_eq!(world.there(number).len(), 4);
-        let inner = world.service(number).lock();
+        let inner = lock(&world.service(number).inner);
         assert!(inner.gossip.as_ref().unwrap().have()[id.to_string()].is_null());
         assert!(!world.printers[number].owner.items().contains(&own));
     }
@@ -584,7 +587,7 @@ fn a_stranger_gets_nothing_and_changes_nothing() {
     assert!(!world.printers[5].owner.items().contains(&secret));
     // It sends what a member sent once more, and as another.
     let (to, from) = (world.printers[1].id, world.printers[0].id);
-    let key = world.service(0).lock().book.known().unwrap().keys(to)[0].clone();
+    let key = lock(&world.service(0).inner).book.known().unwrap().keys(to)[0].clone();
     let (body, _) = seal::request(&key, Use::Message, from, to, br#"{"call": "news", "have": {}}"#);
     let at = Ipv4Addr::new(192, 168, 1, 99);
     // Without a number the printer handed out, a message with the right key isn't taken either.
@@ -601,7 +604,7 @@ fn a_stranger_gets_nothing_and_changes_nothing() {
     ));
     // A member passes on what it says of a stranger, which goes nowhere.
     let news = json!([{"by": id.to_string(), "topic": "doing", "run": 9, "n": 9, "value": {"state": "printing"}}]);
-    world.service(1).lock().gossip.as_mut().unwrap().learn(&news);
+    lock(&world.service(1).inner).gossip.as_mut().unwrap().learn(&news);
     world.pass(120);
     assert!((0..5).all(|number| world.there(number).len() == 4));
 }
@@ -618,7 +621,7 @@ fn a_printers_requests_dont_grow_with_the_group() {
             // All print, and tell of their progress as often as they do.
             let printing = world.requests(10, || {
                 for number in 0..size {
-                    let mut inner = world.service(number).lock();
+                    let mut inner = lock(&world.service(number).inner);
                     let progress = world.random(100);
                     let doing = json!({"state": "printing", "progress": progress as f64 / 100.0});
                     let now = *world.wires.now.lock().unwrap();
@@ -693,7 +696,7 @@ fn a_new_member_is_known_to_all_though_one_is_off() {
     world.pass(300);
     let key = Secret::new();
     let mut entries: Vec<Entry> = {
-        let inner = world.service(0).lock();
+        let inner = lock(&world.service(0).inner);
         inner.book.known().unwrap().entries("Printer 0", "max4")
     };
     entries[0].address = Some(world.printers[0].address);
@@ -711,7 +714,7 @@ fn a_new_member_is_known_to_all_though_one_is_off() {
     for (number, other) in [(0, 5), (5, 0)] {
         let id = world.printers[other].id;
         let service = world.service(number);
-        let mut inner = service.lock();
+        let mut inner = lock(&service.inner);
         let joined = inner.book.change(|group| {
             let merged = group.join(&entries);
             group.pair(id, key.clone());
@@ -755,8 +758,15 @@ fn a_removed_printer_cant_come_back_through_one_that_hasnt_heard() {
         world.pass(60);
         world.start(0);
         let out = |world: &World| {
-            let listed = |number: usize| world.service(number).lock().book.known().unwrap().printer(id).is_some();
-            !(0..4).any(listed) && !world.service(4).lock().book.known().unwrap().is_paired()
+            let listed = |number: usize| {
+                lock(&world.service(number).inner)
+                    .book
+                    .known()
+                    .unwrap()
+                    .printer(id)
+                    .is_some()
+            };
+            !(0..4).any(listed) && !lock(&world.service(4).inner).book.known().unwrap().is_paired()
         };
         assert!(world.until(REACHES * 2, out).0, "it isn't out\n{}", world.shown());
         for _ in 0..10 {
@@ -779,9 +789,7 @@ fn printers_that_share_a_kind_in_different_ways_leave_it_until_both_can() {
         kinds["filaments"] = protocols;
         let share: Vec<&str> = Kind::ALL.iter().map(|kind| kind.name()).collect();
         let about = json!({"name": "Printer 1", "kinds": kinds, "share": share, "addresses": []});
-        world
-            .service(0)
-            .lock()
+        lock(&world.service(0).inner)
             .peers
             .get_mut(&other)
             .unwrap()
@@ -815,7 +823,7 @@ fn a_browser_waits_only_so_long_for_an_address_being_checked() {
     let (service, other) = (world.service(0), world.printers[1].id);
     assert_eq!(service.checked_address(other), Some(world.printers[1].address));
     // Another request checks it, and that one never ends.
-    let mut inner = service.lock();
+    let mut inner = lock(&service.inner);
     let peer = inner.peers.get_mut(&other).unwrap();
     (peer.checking, peer.heard) = (true, None);
     drop(inner);

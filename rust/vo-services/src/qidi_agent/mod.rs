@@ -34,7 +34,7 @@ use std::thread;
 use std::time::Duration;
 
 use serde_json::{json, Map, Value};
-use vo_common::{clock, paths, signals};
+use vo_common::{clock, lock, paths, signals};
 use vo_moonraker::rpc::{self, Connection, RpcError};
 
 const FIRMWARE_MANIFEST: &str = "/home/qidi/update/firmware_manifest.json";
@@ -173,14 +173,11 @@ impl std::fmt::Display for NotConnected {
 
 impl Agent {
     fn lock(&self) -> MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.inner)
     }
 
     fn connection(&self) -> Option<Connection> {
-        self.connection
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
+        lock(&self.connection).clone()
     }
 
     pub fn connected(&self) -> bool {
@@ -214,11 +211,7 @@ impl Agent {
 
     /// Send an error list event to every Moonraker client, after those before it.
     fn send_event(&self, event: &'static str, entry: Map<String, Value>) {
-        let _ = self
-            .events
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .send((event, entry));
+        let _ = lock(&self.events).send((event, entry));
     }
 
     /// Write a record's print_state rows, after those before them.
@@ -420,14 +413,14 @@ fn connect_once(agent: &Arc<Agent>, socket: &std::path::Path) -> Result<(), Stri
         connection.close();
         return Err(error.to_string());
     }
-    *agent.connection.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(connection.clone());
+    *lock(&agent.connection) = Some(connection.clone());
     log(&format!(
         "connected to Moonraker as agent {} {}",
         agent.name, agent.version
     ));
     agent.on_connected();
     connection.wait_closed();
-    *agent.connection.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    *lock(&agent.connection) = None;
     connection.close();
     Ok(())
 }
@@ -504,7 +497,7 @@ impl Writes {
     }
 
     fn lock(&self) -> MutexGuard<'_, Waiting> {
-        self.waiting.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.waiting)
     }
 }
 

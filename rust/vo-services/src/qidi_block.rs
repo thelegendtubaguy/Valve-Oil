@@ -19,16 +19,16 @@
 //! screen. `vo-services qidi-block clear` removes the block and the routes without running the service.
 
 use std::collections::{BTreeSet, HashMap};
-use std::fs::{self, File};
-use std::io::{self, Write};
+use std::fs;
+use std::io;
 use std::net::IpAddr;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use rusqlite::types::Value as SqlValue;
 use vo_common::command::{self, Output};
-use vo_common::{notify, paths, pyjson, signals};
+use vo_common::{files, notify, paths, pyjson, signals};
 
 const DATABASE: &str = "/home/qidi/printer_data/database/moonraker-sql.db";
 const HOSTS: &str = "/etc/hosts";
@@ -487,14 +487,7 @@ fn write_hosts(names: &[String], path: &Path) -> io::Result<bool> {
     if desired == current {
         return Ok(false);
     }
-    let temporary = path.parent().unwrap_or(Path::new("/")).join(".hosts.vo-qidi-block");
-    let mut file = File::create(&temporary)?;
-    file.write_all(&desired)?;
-    file.flush()?;
-    file.set_permissions(fs::Permissions::from_mode(0o644))?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(&temporary, path)?;
+    files::replace(path, &desired, 0o644)?;
     Ok(true)
 }
 

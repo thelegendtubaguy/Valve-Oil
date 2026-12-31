@@ -293,7 +293,7 @@ class NotifyCase:
 
     def give(self, *changes: dict) -> dict:
         """Take changes from the other printer, as vo-peers passes them on."""
-        status, answer = self.call("POST", "/share/v1/notifications/changes", {"from": OTHER, "changes": [
+        status, answer = self.call("POST", "/share/v1/notifications/changes", {"changes": [
             {"order": 1000, "by": OTHER, "deleted": False, **change} for change in changes]})
         self.assertEqual(status, 200, answer)
         return answer

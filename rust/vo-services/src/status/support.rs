@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{json, Value};
-use vo_common::pyjson;
+use vo_common::{clock, pyjson};
 
 use super::body::{firmware_manifest, FIRMWARE_MANIFEST, ISSUE_URL_PREFIX};
 use super::jobs::{diagnostics_report, LOGS, STATE_DIR};
@@ -416,7 +416,11 @@ impl Browser {
 pub fn bundle(status: &Value, browser: &Browser) -> io::Result<File> {
     let dir = host(STATE_DIR);
     fs::create_dir_all(&dir)?;
-    let path = dir.join(format!("tmp-bundle-{}-{}", std::process::id(), super::jobs::uuid4()));
+    let path = dir.join(format!(
+        "tmp-bundle-{}-{}",
+        std::process::id(),
+        vo_common::random::uuid4_hex()
+    ));
     let file = File::options().read(true).write(true).create_new(true).open(&path)?;
     fs::remove_file(&path)?;
     let mut archive = ZipWriter::new(file);
@@ -435,7 +439,7 @@ pub fn bundle(status: &Value, browser: &Browser) -> io::Result<File> {
             log(&format!("Support bundle left out {name}: {error}"));
         }
     }
-    if let Some(report) = dated_diagnostics(&diagnostics_report(), status, unix_now()) {
+    if let Some(report) = dated_diagnostics(&diagnostics_report(), status, clock::unix() as i64) {
         archive.add_bytes("valve-oil/diagnostics.txt", report.as_bytes())?;
     }
     match kernel_records() {
@@ -499,12 +503,6 @@ fn age_text(age: i64) -> String {
     format!("{count} {unit}")
 }
 
-fn unix_now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs() as i64)
-}
-
 /// The kernel's records since the printer started, as /dev/kmsg gives them, and when the printer started in seconds
 /// since 1970. None when the kernel's log can't be opened.
 fn kernel_records() -> io::Result<Option<(String, f64)>> {
@@ -531,10 +529,8 @@ fn kernel_records() -> io::Result<Option<(String, f64)>> {
         }
     }
     let since_boot = kernel_now();
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |elapsed| elapsed.as_secs_f64());
-    Ok(Some((String::from_utf8_lossy(&records).into_owned(), now - since_boot)))
+    let started = clock::unix() - since_boot;
+    Ok(Some((String::from_utf8_lossy(&records).into_owned(), started)))
 }
 
 /// The time in seconds by the clock the kernel stamps its messages with. The network time service steers

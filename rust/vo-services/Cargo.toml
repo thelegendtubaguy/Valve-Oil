@@ -9,6 +9,7 @@ rust-version.workspace = true
 
 [dependencies]
 bytes.workspace = true
+crc32fast.workspace = true
 foca.workspace = true
 libc.workspace = true
 miniz_oxide.workspace = true

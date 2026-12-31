@@ -25,8 +25,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Map, Value};
 use vo_common::files;
+use vo_common::random::{hex, unhex};
 
-use super::seal::{derive, hex, unhex, Id, Public, Secret, Signer};
+use super::seal::{derive, Id, Public, Secret, Signer};
 use super::{log, Kind};
 
 /// The most printers in a group. Nothing sent or kept depends on it.

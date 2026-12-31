@@ -17,14 +17,13 @@ pub mod sqlite;
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::Read;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use vo_common::{jobs, paths};
+use vo_common::random::{uuid4, uuid_bytes, uuid_text};
+use vo_common::{jobs, lock, paths};
 use vo_http::{websocket, Reply, Request};
 use vo_moonraker::http::Client;
 
@@ -177,7 +176,7 @@ pub struct Log {
 
 impl Log {
     fn wrote(&self) -> MutexGuard<'_, Option<(String, i64)>> {
-        self.wrote.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.wrote)
     }
 
     /// The log's state, in a numbering of this writer's own.
@@ -437,19 +436,16 @@ pub fn seeded(seed: &std::cell::Cell<Option<u64>>) -> Option<u64> {
 }
 
 fn random_bytes<const N: usize>() -> [u8; N] {
-    let mut bytes = [0; N];
     #[cfg(test)]
     if let Some(first) = SEED.with(seeded) {
+        let mut bytes = [0; N];
         for (at, chunk) in bytes.chunks_mut(8).enumerate() {
             let number = if at == 0 { first } else { SEED.with(seeded).unwrap() };
             chunk.copy_from_slice(&number.to_le_bytes()[..chunk.len()]);
         }
         return bytes;
     }
-    File::open("/dev/urandom")
-        .and_then(|mut random| random.read_exact(&mut bytes))
-        .expect("/dev/urandom");
-    bytes
+    vo_common::random::random()
 }
 
 fn random() -> u64 {
@@ -458,34 +454,7 @@ fn random() -> u64 {
 
 /// A new random UUID (version 4).
 pub fn uuid() -> String {
-    let mut bytes: [u8; 16] = random_bytes();
-    bytes[6] = bytes[6] & 0x0f | 0x40;
-    bytes[8] = bytes[8] & 0x3f | 0x80;
-    uuid_text(&bytes)
-}
-
-fn uuid_text(bytes: &[u8]) -> String {
-    let mut text = String::with_capacity(36);
-    for (at, byte) in bytes.iter().enumerate() {
-        if matches!(at, 4 | 6 | 8 | 10) {
-            text.push('-');
-        }
-        text.push_str(&format!("{byte:02x}"));
-    }
-    text
-}
-
-/// A UUID's 16 bytes, None for any other text, also one with capitals, so a UUID has one form.
-pub fn uuid_bytes(text: &str) -> Option<Vec<u8>> {
-    let digits: Vec<u8> = text.bytes().filter(|byte| *byte != b'-').collect();
-    if text.len() != 36 || digits.len() != 32 {
-        return None;
-    }
-    let bytes: Vec<u8> = digits
-        .chunks_exact(2)
-        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
-        .collect::<Option<_>>()?;
-    (uuid_text(&bytes) == text).then_some(bytes)
+    uuid_text(&uuid4(random_bytes()))
 }
 
 fn is_uuid(text: &str) -> bool {
@@ -493,7 +462,7 @@ fn is_uuid(text: &str) -> bool {
 }
 
 /// Why a call was refused: the status and the message.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Refused(pub u16, pub String);
 
 pub type Answer = Result<Value, Refused>;
@@ -530,8 +499,8 @@ pub fn outdated() -> Refused {
 pub trait Owner {
     /// The changes another printer doesn't have yet, from [`Log::page`].
     fn changes(&self, ask: &Ask) -> Answer;
-    /// Take changes from a printer: `{"taken", "waiting", "log", "last"}`, the last two as [`Log::page`] has them.
-    fn take(&self, from: &str, changes: &[Change]) -> Answer;
+    /// Take changes from a printer, as `{"taken", "waiting"}`. Taking one again changes nothing.
+    fn take(&self, changes: &[Change]) -> Answer;
     /// The items that look the same: `{"questions": [...]}`.
     fn questions(&self) -> Answer {
         Ok(json!({"questions": []}))
@@ -563,9 +532,31 @@ pub fn serve<'a>(mut request: Request, address: &str, owner: impl FnOnce(&str) -
     });
 }
 
+fn bad() -> Refused {
+    Refused(400, "The call can't be read.".into())
+}
+
+/// Have an owner take changes as a printer sends them.
+pub fn take(owner: &(impl Owner + ?Sized), changes: &Value) -> Answer {
+    // One that can't be right is left out, as the ones after it would never arrive otherwise.
+    let changes: Vec<Change> = changes
+        .as_array()
+        .ok_or_else(bad)?
+        .iter()
+        .filter_map(Change::parse)
+        .collect();
+    owner.take(&changes)
+}
+
+/// Have an owner take the operator's `{"answers": [...]}`.
+pub fn answer(owner: &(impl Owner + ?Sized), body: &Value) -> Answer {
+    let answers = body["answers"].as_array().ok_or_else(bad)?;
+    let answers: Option<Vec<_>> = answers.iter().map(verdict).collect();
+    owner.answer(&answers.ok_or_else(bad)?)
+}
+
 fn call<'a>(request: &mut Request, owner: impl FnOnce(&str) -> Option<&'a dyn Owner>) -> Answer {
     let missing = || Refused(404, "Not found.".into());
-    let bad = || Refused(400, "The call can't be read.".into());
     let path = request.path().strip_prefix(PREFIX).unwrap_or("").to_string();
     let (kind, name) = path.split_once('/').ok_or_else(missing)?;
     let owner = owner(kind).ok_or_else(missing)?;
@@ -575,16 +566,10 @@ fn call<'a>(request: &mut Request, owner: impl FnOnce(&str) -> Option<&'a dyn Ow
         ("POST", "changes" | "questions") => {
             let body = request.body(MAX_BODY).unwrap_or_default();
             let body: Value = serde_json::from_slice(&body).map_err(|_| bad())?;
-            if name == "questions" {
-                let answers = body["answers"].as_array().ok_or_else(bad)?;
-                let answers: Option<Vec<_>> = answers.iter().map(verdict).collect();
-                return owner.answer(&answers.ok_or_else(bad)?);
+            match name {
+                "changes" => take(owner, &body["changes"]),
+                _ => answer(owner, &body),
             }
-            let from = body["from"].as_str().filter(|from| is_uuid(from)).ok_or_else(bad)?;
-            let changes = body["changes"].as_array().ok_or_else(bad)?;
-            // One that can't be right is left out, as the ones after it would never arrive otherwise.
-            let changes: Vec<Change> = changes.iter().filter_map(Change::parse).collect();
-            owner.take(from, &changes)
         }
         _ => Err(missing()),
     }
