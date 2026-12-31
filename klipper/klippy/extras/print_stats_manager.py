@@ -85,12 +85,12 @@ class PrintStatusManager:
         return self.current_sub_status
 
     def _vo_quiet_z_motors(self):
-        # Valve Oil: vo_quiet_z_motors = 1 leaves the Z drivers in printer.cfg's
-        # StealthChop while printing. Read each time the status changes to
-        # printing, so a print start or a resume takes it up.
+        # Valve Oil: the Z drivers stay in printer.cfg's StealthChop while
+        # printing unless vo_quiet_z_motors is 0. Read each time the status
+        # changes to printing, so a print start or a resume takes it up.
         save_variables = self.printer.lookup_object('save_variables', None)
         variables = getattr(save_variables, 'allVariables', None) or {}
-        return variables.get('vo_quiet_z_motors', 0) == 1
+        return variables.get('vo_quiet_z_motors', 1) != 0
 
     def set_main_status(self, main_status, sub_status="", keep_sub=False):
         if main_status not in self.main_status_list:
