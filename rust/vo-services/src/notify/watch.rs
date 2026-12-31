@@ -172,12 +172,15 @@ impl Watch {
     }
 
     /// A status update's changes.
-    pub fn changed(&mut self, changes: &Map<String, Value>) {
+    pub fn changed(&mut self, changes: Map<String, Value>) {
         for (name, fields) in changes {
             let Value::Object(fields) = fields else { continue };
-            let known = self.status.entry(name.clone()).or_insert_with(|| json!({}));
-            if let Value::Object(known) = known {
-                vo_moonraker::status::merge_fields(name, known, fields);
+            match self.status.get_mut(&name) {
+                Some(Value::Object(known)) => vo_moonraker::status::merge_fields_owned(&name, known, fields),
+                Some(_) => {}
+                None => {
+                    self.status.insert(name, Value::Object(fields));
+                }
             }
         }
     }
@@ -186,7 +189,7 @@ impl Watch {
     pub fn shut_down(&mut self) {
         let mut changes = Map::new();
         changes.insert("webhooks".into(), json!({"state": "shutdown"}));
-        self.changed(&changes);
+        self.changed(changes);
     }
 
     /// Klipper's process ended, and any print with it.
@@ -446,7 +449,7 @@ mod tests {
     }
 
     fn change(watch: &mut Watch, now: f64, changes: Value) -> Vec<What> {
-        watch.changed(&map(changes));
+        watch.changed(map(changes));
         watch.look(now).into_iter().map(|event| event.what).collect()
     }
 
@@ -706,7 +709,7 @@ mod tests {
             []
         );
         // The print goes on from another spool, and never pauses here.
-        watch.changed(&map(queue(&[("clip", &["0", "1"]), ("hook", &["0"]), ("box", &[])])));
+        watch.changed(map(queue(&[("clip", &["0", "1"]), ("hook", &["0"]), ("box", &[])])));
         let events = watch.look(2.0);
         assert_eq!(
             runouts(&events),
@@ -718,7 +721,7 @@ mod tests {
             change(&mut watch, 4.0, queue(&[("clip", &[]), ("hook", &[]), ("box", &[])])),
             []
         );
-        watch.changed(&map(queue(&[("clip", &["1"]), ("box", &["0"])])));
+        watch.changed(map(queue(&[("clip", &["1"]), ("box", &["0"])])));
         assert_eq!(runouts(&watch.look(5.0)), [("box.gcode", "QIDI PLA Basic")]);
         assert_eq!(
             watch.seen().unwrap().runouts,
