@@ -1,0 +1,44 @@
+{
+  "tab": "Kenés",
+  "rods": {
+    "title": "Rudak olajozása",
+    "before": "A nyomtató nullázza a tengelyeket, a nyomtatófejet a hulladékcsúszdához viszi, és félig leengedi az asztalt.",
+    "how": "Takard le vagy vedd ki a tárgylemezt. Töröld le a rudakat egy ronggyal, vigyél fel rájuk végig vékony rétegben könnyű gépolajat, a nyomtató pedig eloszlatja.",
+    "last": "Utoljára olajozva: {{age}}",
+    "home": "Rudak utoljára olajozva: {{age}}",
+    "due": "A rudaknak olaj kellhet",
+    "already": "Már megolajoztam",
+    "spread": "Olaj eloszlatása"
+  },
+  "screws": {
+    "title": "Orsók zsírozása",
+    "before": "A nyomtató nullázza a tengelyeket, a nyomtatófejet a hulladékcsúszdához viszi, és teljesen felemeli az asztalt.",
+    "how": "Töröld le a régi zsírt a Z-orsókról, és vigyél fel vékony réteget, ahol eléred. Engedd le az asztalt, zsírozd meg a többit, majd emeld fel újra.",
+    "last": "Utoljára zsírozva: {{age}}",
+    "home": "Z-orsók utoljára zsírozva: {{age}}",
+    "due": "A Z-orsóknak zsír kellhet",
+    "already": "Már megzsíroztam",
+    "down": "Asztal leengedése",
+    "up": "Asztal felemelése"
+  },
+  "no_date": "Nincs rögzített dátum",
+  "get_ready": "Előkészítés",
+  "plate_yes": "Igen, előkészítés",
+  "hands": "Mozgás közben ne nyúlj be.",
+  "reminder": "Emlékeztető",
+  "every_weeks_one": "{{count}} hetente",
+  "every_weeks_other": "{{count}} hetente",
+  "every_months_one": "{{count}} havonta",
+  "every_months_other": "{{count}} havonta",
+  "skip": "Most nem",
+  "undo": "Visszavonás",
+  "hot_nozzle": "A fúvóka {{temp}} °C-os.",
+  "hot_bed": "Az asztal {{temp}} °C-os.",
+  "age": {
+    "today": "ma",
+    "days_one": "{{count}} napja",
+    "days_other": "{{count}} napja",
+    "weeks_one": "{{count}} hete",
+    "weeks_other": "{{count}} hete"
+  }
+}

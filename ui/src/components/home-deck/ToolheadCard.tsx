@@ -16,6 +16,7 @@ import { toast } from '../toast'
 import { readLocal, saveLocal, useStored } from '../../lib/browser'
 import { t } from '../../i18n'
 import { tr } from '../../i18n/rich'
+import { lubricateItems, useLubricateOffered } from '../lubricate/Lubricate'
 import { JogWheel, MODES, useMode, type Mode } from './Deck'
 import { useFold, usePhoneFold } from './fold'
 import './deck.css'
@@ -53,9 +54,11 @@ export function ToolheadCard({ grouped = false }: { grouped?: boolean }) {
   )
 }
 
-/** The toolhead tools (clean, park, calibrations) behind one button; homing has its own buttons on the card. */
+/** Oiling the rods and greasing the screws, and the toolhead tools (clean, park, calibrations) behind one button; homing has its own buttons on the card. */
 function MoreMenu() {
-  const items = useToolItems()
+  const lubricate = useLubricateOffered()
+  // The jobs come first, above Klipper's commands.
+  const items = [...(lubricate ? lubricateItems() : []), ...useToolItems()]
   if (!items.some(Boolean)) return null
   return <MenuButton label={t('home.toolhead.more')} button={<Ellipsis size={16} />} items={items} />
 }

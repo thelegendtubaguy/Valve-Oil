@@ -1,6 +1,7 @@
 # Changelog
 
 ## 26.12.30.1
+- **Control → Lubricate**, in Valve Oil UI and on the VO screen, helps you oil the X and Y rods and grease the Z screws. The printer homes, moves the toolhead and bed out of the way, and then spreads the oil or lowers and raises the bed when you say so. Home shows a line when it's time, which you can skip or turn off. See [Oiling the rods and greasing the screws](docs/tools.md#oiling-the-rods-and-greasing-the-screws).
 - When **Update now** copies a release from a paired printer, Valve Oil UI and the VO screen now say which printer it copies from.
 - A new install no longer stops on a QIDI Box Valve Oil doesn't support yet. It asks whether to install without that Box, which you then can't use until a release supports it. See [Boards Valve Oil doesn't support yet](docs/install.md#boards-valve-oil-doesnt-support-yet).
 - A QIDI Box or mainboard whose bootloader differs from a supported one only in bytes it never uses now gets Valve Oil's firmware. Before, each such difference stopped a new install until a release added it, as in [issue #1047](https://github.com/thelegendtubaguy/valve-oil/issues/1047).

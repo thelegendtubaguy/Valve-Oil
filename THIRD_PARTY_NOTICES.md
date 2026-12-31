@@ -367,7 +367,7 @@ Release bundles carry unmodified Python wheels from PyPI of [Apprise](https://gi
 - License: SIL Open Font License 1.1
 - License text: [`LICENSES/MPLUS1-OFL-1.1.txt`](LICENSES/MPLUS1-OFL-1.1.txt), also beside the subset as `scripts/fonts/OFL-MPLUS1.txt`
 - Paths:
-  - `scripts/fonts/MPLUS1-VF.ttf`, a subset made with fontTools 4.61.1 `pyftsubset` and its default options, variable `wght` kept, to build, not shipped on its own. It holds U+3000 to U+30FF, U+FF00 to U+FFEF, and every other CJK character in `rust/crates/vo-screen/src/` that M PLUS 1 has.
+  - `scripts/fonts/MPLUS1-VF.ttf`, a subset made with fontTools 4.61.1 `pyftsubset` and its default options, variable `wght` kept, to build, not shipped on its own. It holds U+3000 to U+30FF, U+FF00 to U+FFEF, and every other CJK character that M PLUS 1 has in `rust/crates/vo-screen/src/` and in VO UI's `queue.json`, `history.json`, and `lubricate.json` in `ui/src/i18n/locales/ja/`, whose text the VO screen shows.
   - `installer/system/vo_services/vo-services`, whose VO screen carries the subset and draws Japanese text from it while the screen is in Japanese
 
 ## VO screen

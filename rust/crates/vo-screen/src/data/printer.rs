@@ -91,7 +91,7 @@ pub struct Printer {
     /// Objects (and their fields, or null for all) a screen on show needs besides [`SUBSCRIBE`], such as the
     /// toolhead's position while Objects shows it.
     pub extra: Map<String, Value>,
-    /// Control's Move tab is showing, so the toolhead's position and steppers are subscribed.
+    /// Control's Move tab or a lubrication job is showing, so the toolhead's position and steppers are subscribed.
     pub watch_moves: bool,
     /// Calibration is showing, so `idle_timeout` says whether another G-code operation runs.
     pub watch_calibration: bool,
@@ -128,6 +128,8 @@ const SUBSCRIBE: &[&str] = &[
     // Settings → Printer's bed mesh area and probe points; it changes only when Klipper starts.
     super::mesh_grid::OBJECT,
     super::bed_dry::OBJECT,
+    // Oiling the rods and greasing the screws, which changes with each move, a job done, and once one is due.
+    super::lubricate::OBJECT,
     super::lights::CASELIGHT_PIN,
     super::control::POLAR_COOLER,
     super::lights::LIGHT_MACRO,
@@ -229,7 +231,7 @@ const SETTINGS: &[&str] = &[
     "screws_tilt_adjust",
     "bed_screws",
 ];
-/// Objects subscribed only while Control's Move tab shows them, since the toolhead's position changes with every move.
+/// Objects subscribed only while Control's Move tab or a lubrication job shows them, since the toolhead's position changes with every move.
 /// `idle_timeout` says whether Klipper is busy, which a move without homing waits out.
 const SUBSCRIBE_MOVES: &[(&str, &[&str])] = &[
     ("toolhead", &["position", "homed_axes", "axis_minimum", "axis_maximum"]),

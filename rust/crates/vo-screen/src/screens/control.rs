@@ -1,6 +1,6 @@
 //! Control (mockups `control-move`, `control-heat`, `control-heat-keypad`, and `control-fans`, approved 2026-12-06, and
 //! Move's `control-move-extrude`, `control-move-extrude-cold`, and `control-move-extrude-unhomed`, approved 2026-12-08),
-//! with its three tabs in the top bar.
+//! with its tabs in the top bar.
 //!
 //! - Move: the toolhead's X, Y, and Z; step sizes; the X and Y pad with Home XY; the bed's Top, Up, Down, and Bottom;
 //!   the extruder; homing, No homing, and Motors off. Up moves the bed toward the nozzle (Z−) and Down away (Z+)
@@ -20,6 +20,7 @@
 //!   taps; touching the target opens a keypad.
 //! - Fans: a slider for each fan Valve Oil sets (QIDI's part, auxiliary, and exhaust fans, or Klipper's part fan),
 //!   sent when the finger lifts, the polar cooler's switch where it is offered (as on Tune), and All fans off.
+//! - Lubricate: oiling the rods and greasing the screws, between prints (`screens::lubricate`).
 //!
 //! Until Klipper has answered the screen's subscription after a reconnect or a Klipper restart ([`Printer::ready`]),
 //! Control shows the last status it read with every control that acts on the printer off, as VO UI does.
@@ -35,6 +36,7 @@ use crate::data::control::{
 };
 use crate::data::heaters::{self, TargetRange, TARGET_STEP};
 use crate::data::lights::{self, Effect, LightChange, LightState, Speed};
+use crate::data::lubricate;
 use crate::data::printer::{Heater, Printer};
 use crate::data::state::State;
 use crate::gfx::color::Color;
@@ -72,6 +74,7 @@ pub enum Sub {
     Heat,
     Fans,
     Lights,
+    Lubricate,
 }
 
 /// What a touch on Control asks for.
@@ -184,6 +187,9 @@ pub struct ControlView {
     /// The extrude length (an index into [`E_LENGTHS`]) and speed in mm/s, kept as the step is.
     pub e_length: usize,
     pub e_speed: f64,
+    /// The lubrication job open under Lubricate, and whether its move was sent and Klipper hasn't answered.
+    pub lubricate: Option<super::lubricate::Page>,
+    pub lubricate_sent: bool,
 }
 
 impl Default for ControlView {
@@ -207,6 +213,8 @@ impl Default for ControlView {
             say: None,
             e_length: DEFAULT_E_LENGTH,
             e_speed: E_SPEED,
+            lubricate: None,
+            lubricate_sent: false,
         }
     }
 }
@@ -220,6 +228,9 @@ impl ControlView {
         self.dragging = None;
         self.light_picker = false;
         self.dragging_rgb = None;
+        if let Some(page) = self.lubricate.as_mut() {
+            page.choosing = false;
+        }
     }
 
     /// Turns "Move without homing" off, as when the operator leaves Move or the screen sleeps.
@@ -264,7 +275,7 @@ impl ControlView {
 
     /// Whether the toolhead's position needs to be subscribed: Move is showing.
     pub fn watching_moves(&self, on_control: bool) -> bool {
-        on_control && self.sub == Sub::Move
+        on_control && (self.sub == Sub::Move || (self.sub == Sub::Lubricate && self.lubricate.is_some()))
     }
 
     /// When the next target waiting for taps to stop is due.
@@ -435,6 +446,7 @@ pub fn act(view: &mut ControlView, s: &State, a: Act, now: Instant) -> Vec<Call>
             } else {
                 view.leave_move();
             }
+            view.lubricate = None;
             view.sub = sub;
         }
         Act::Step(i) if i < STEPS.len() => view.step = i,
@@ -774,12 +786,33 @@ pub fn title(ui: &mut Ui<Action>, s: &State, view: &ControlView, x: f32) {
     if lights::has_any(&s.printer) || view.sub == Sub::Lights {
         options.push(tab(Icon::Lightbulb, "Lights", Sub::Lights));
     }
-    segments::segments(ui, x, y, 38.0, 16.0, options);
+    let lubricate = lubricate::text(ui.locale(), "tab", &[]);
+    if lubricate::offered(&s.printer) {
+        options.push(Segment {
+            label: Label::new(&lubricate, 16.0).icon(Icon::Droplet, 17.0),
+            ..tab(Icon::Droplet, "", Sub::Lubricate)
+        });
+    }
+    // Five tabs stand closer where they'd reach the clock, then get smaller.
+    let room = super::frame::title_area(ui, s).w;
+    if segments::width(ui, &options, 8.0) > room {
+        for option in &mut options {
+            option.label.size = 15.0;
+            option.label.icon = None;
+        }
+    }
+    let pad = segments::pad_for(ui, &options, room, 6.0, 16.0);
+    segments::segments(ui, x, y, 38.0, pad, options);
 }
 
-/// The tab Control shows: Temperatures in place of Move while the bed dries, since Move is hidden then.
+/// The tab Control shows: Move in place of Lubricate while it isn't offered, and Temperatures in place of Move while
+/// the bed dries, since Move is hidden then.
 pub fn shown_sub(s: &State, view: &ControlView) -> Sub {
-    match view.sub {
+    let sub = match view.sub {
+        Sub::Lubricate if !lubricate::offered(&s.printer) => Sub::Move,
+        sub => sub,
+    };
+    match sub {
         Sub::Move if crate::data::bed_dry::drying(&s.printer) => Sub::Heat,
         sub => sub,
     }
@@ -793,6 +826,10 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
         Sub::Fans => draw_fans(ui, s, view),
         Sub::Lights if view.light_picker => draw_light_picker(ui, s),
         Sub::Lights => draw_lights(ui, s, view),
+        Sub::Lubricate => match super::lubricate::page(s, view) {
+            Some(page) => super::lubricate::draw(ui, s, page, view.lubricate_sent),
+            None => super::lubricate::draw_tab(ui, s),
+        },
     }
     // Until Klipper has answered this connection, the page shows the last status read and its controls are off. The
     // buttons are drawn off; this also takes the targets that aren't buttons, such as the color swatches.
@@ -1824,9 +1861,11 @@ pub fn from_fixture(v: &Value) -> ControlView {
             Some("heat") => Sub::Heat,
             Some("fans") => Sub::Fans,
             Some("lights") => Sub::Lights,
+            Some("lubricate") => Sub::Lubricate,
             _ => Sub::Move,
         },
         light_picker: v["light_picker"].as_bool().unwrap_or(false),
+        lubricate: super::lubricate::from_fixture(&v["lubricate"]),
         ..ControlView::default()
     };
     if let Some(step) = v["step"].as_u64() {
