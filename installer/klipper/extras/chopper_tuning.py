@@ -32,34 +32,19 @@
 
 import json
 import logging
-import math
 import os
 import re
-import shutil
-import subprocess
 import sys
-import time
 
 from . import vo_accel_capture as accel_capture
+from . import vo_tuning_session as tuning_session
+from .vo_tuning_session import SessionError, finite, read_json, write_atomic
 
-ANALYZER = "/usr/local/lib/valve-oil/vo-services"
 OWNER = "vo_chopper_tuning"
-RESULTS_FOLDER = "vo_chopper_tuning"
-# Outside the config folder, which Moonraker serves.
-SESSION_FOLDER = "~/.cache/valve-oil/chopper-tuning"
-SETUP_FORMAT = "vo-chopper-tuning-setup"
-CAPTURE_FORMAT = "vo-chopper-tuning-capture"
 REGISTERS_FORMAT = "vo-chopper-tuning-registers"
 VERSION = 1
 REGISTERS_FILE = "registers.json"
-REPORT_PREFIXES = ("tune-", "verify-")
-REPORTS_KEPT = 10
 STEPPERS = ("stepper_x", "stepper_y")
-TRAVEL_SPEED = 150.
-Z_SPEED = 10.
-# A standstill recording that measures the accelerometer's sample rate.
-RATE_SECONDS = 1.
-RATE_MIN_SAMPLES = 50
 # The longest still capture a run may ask for.
 MAX_DWELL = 30.
 # Drivers Klipper has chopper registers for, by their config section prefix.
@@ -77,31 +62,6 @@ DEFAULT_RE = re.compile(r'set_config_field\(\s*config\s*,\s*"(%s)"\s*,\s*'
 THERMAL_FLAGS = ("otpw", "ot", "t120", "t143", "t150", "t157")
 HOT_C = 100.
 FINGERPRINT_FIELDS = ("chm", "slope_control")
-STATES = ("stock", "tuned", "kept", "changed")
-
-
-class SessionError(Exception):
-    pass
-
-
-def _finite(x):
-    return isinstance(x, (int, float)) and not isinstance(x, bool) \
-        and math.isfinite(x)
-
-
-def _read_json(path):
-    with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)
-
-
-def _write_atomic(path, data):
-    tmp = os.path.join(os.path.dirname(path),
-                       "." + os.path.basename(path) + ".tmp")
-    with open(tmp, "wb") as f:
-        f.write(data)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
 
 
 def klipper_defaults(tmc):
@@ -267,42 +227,30 @@ class Motor:
         return fp
 
 
-class ChopperTuning:
+class ChopperTuning(tuning_session.TuningSession):
+    NAME = OWNER
+    PROGRAM = "chopper-tuning"
+    TOOL = "Chopper tuning"
+    NOT_RUNNING = "No chopper tuning is running."
+    STOPPED = "Chopper tuning stopped. The registers are as they were."
+
     def __init__(self, config):
-        self.printer = printer = config.get_printer()
-        self.reactor = printer.get_reactor()
-        self.gcode = printer.lookup_object('gcode')
-        self.analyzer = config.get('analyzer', ANALYZER)
-        self.timeout = config.getfloat('timeout', 300., above=0.)
-        self.session_root = os.path.expanduser(
-            config.get('session_folder', SESSION_FOLDER))
-        config_file = printer.get_start_args().get('config_file', '')
-        self.config_dir = os.path.dirname(os.path.abspath(config_file))
-        self.results_dir = os.path.join(self.config_dir, RESULTS_FOLDER)
-        self.popen = subprocess.Popen
-        self.toolhead = None
+        super().__init__(config)
+        printer = self.printer
         self.phase = None
-        self.motors = []
         # The X/Y motors homes put on the stock registers, found even where
         # there's no accelerometer, since registers saved earlier stay in
         # printer.cfg.
         self.home_motors = []
-        self.chip_name = self.chip = None
         self.ready = False
         # False where X or Y has no Trinamic driver or there's no
         # accelerometer. Valve Oil UI then shows no Chopper tuning.
         self.supported = True
         self.reason = "Klipper hasn't started yet."
         self.results = {}
-        self.session = None
-        self.stop_requested = False
         # Each motor's registers from before the sensorless homing move now
         # running put the stock ones in, by name.
         self.homing = {}
-        self.run_state = {"phase": None, "stage": None, "motor": None,
-                          "progress": None, "message": ""}
-        self.last_report = None
-        self.last_error = None
         printer.register_event_handler("klippy:connect", self._connect)
         printer.register_event_handler("klippy:ready", self._ready)
         # vo-actor: a sensorless X/Y homing move, which homing.py runs with
@@ -319,8 +267,6 @@ class ChopperTuning:
         # homing move that never reached its end left on stock.
         printer.register_event_handler("gcode:command_error",
                                        self._command_error)
-        printer.lookup_object('webhooks').register_endpoint(
-            "vo_chopper_tuning/stop", self._handle_stop)
         for name, handler, desc in (
                 ("VO_CHOPPER_TUNING_CALIBRATE", self.cmd_CALIBRATE,
                  "Tune the X/Y drivers' chopper registers and save a better"
@@ -370,12 +316,6 @@ class ChopperTuning:
         if live == motor.stock:
             return "stock"
         return "changed"
-
-    def _respond(self, text):
-        try:
-            self.gcode.respond_info(text)
-        except Exception:
-            logging.exception("vo_chopper_tuning: respond failed")
 
     # ------------------------------------------------------------- setup
     def _connect(self):
@@ -431,16 +371,6 @@ class ChopperTuning:
                                " in [resonance_tester].")
         self.motors = motors
 
-    def _find_chip(self):
-        tester = self.printer.lookup_object('resonance_tester', None)
-        for axis, name in getattr(tester, 'accel_chip_names', ()) or ():
-            if name and axis in ('xy', 'x'):
-                chip = self.printer.lookup_object(name, None)
-                if chip is not None and hasattr(chip,
-                                                'start_internal_client'):
-                    return name, chip
-        return None, None
-
     def _ready(self):
         self.ready = True
         self._load_results()
@@ -451,7 +381,7 @@ class ChopperTuning:
         if not os.path.exists(path):
             return
         try:
-            data = _read_json(path)
+            data = read_json(path)
             motors = data.get("motors") if isinstance(data, dict) else None
             if not isinstance(motors, dict):
                 raise ValueError("it has no motors")
@@ -465,7 +395,7 @@ class ChopperTuning:
         os.makedirs(self.results_dir, exist_ok=True)
         data = {"format": REGISTERS_FORMAT, "version": VERSION,
                 "motors": self.results}
-        _write_atomic(os.path.join(self.results_dir, REGISTERS_FILE),
+        write_atomic(os.path.join(self.results_dir, REGISTERS_FILE),
                       json.dumps(data, indent=1, sort_keys=True).encode())
 
     # ------------------------------------------------------ availability
@@ -509,16 +439,6 @@ class ChopperTuning:
         reason = self._reason()
         if reason is not None:
             raise gcmd.error(reason)
-
-    def _printing(self):
-        stats = self.printer.lookup_object('print_stats', None)
-        # print_stats' state, not its status, which also works out the
-        # filament used.
-        if stats is not None and stats.state in ('printing', 'paused'):
-            return True
-        pause = self.printer.lookup_object('pause_resume', None)
-        return bool(pause is not None and pause.get_status(
-            self.reactor.monotonic()).get('is_paused'))
 
     def _require_idle(self, gcmd):
         if self._printing():
@@ -596,16 +516,6 @@ class ChopperTuning:
             raise errors[0]
 
     # ------------------------------------------------------------ commands
-    def _motors_param(self, gcmd):
-        name = gcmd.get('STEPPER', None)
-        if name is None or not name.strip():
-            return list(self.motors)
-        for motor in self.motors:
-            if motor.name == name.strip().lower():
-                return [motor]
-        raise gcmd.error("STEPPER must be one of %s."
-                         % ", ".join(m.name for m in self.motors))
-
     def _motor_lines(self):
         lines = []
         for motor in self.motors:
@@ -622,19 +532,6 @@ class ChopperTuning:
             lines.append("Running: %s." % (self.run_state["message"]
                                            or self.session["mode"],))
         gcmd.respond_info("\n".join(lines))
-
-    def cmd_STOP(self, gcmd):
-        if self.session is None:
-            gcmd.respond_info("No chopper tuning is running.")
-            return
-        self.stop_requested = True
-        gcmd.respond_info("Chopper tuning stops after the current run.")
-
-    def _handle_stop(self, web_request):
-        running = self.session is not None
-        if running:
-            self.stop_requested = True
-        web_request.send({"stopping": running})
 
     def cmd_CALIBRATE(self, gcmd):
         self._measure(gcmd, "tune")
@@ -679,39 +576,6 @@ class ChopperTuning:
                               "\n".join(self._motor_lines())))
 
     # ------------------------------------------------------------ sessions
-    @staticmethod
-    def _inside(box, point):
-        lo, hi = box
-        return all(lo[i] - 1e-9 <= point[i] <= hi[i] + 1e-9 for i in (0, 1))
-
-    def _accel_rate(self, gcmd):
-        """The accelerometer's sample rate, recorded at standstill."""
-        class Counter:
-            n, first, last = 0, None, None
-
-            def samples(self, name, values):
-                count = len(values) // 4
-                if count:
-                    if self.first is None:
-                        self.first = values[0]
-                    self.last = values[4 * (count - 1)]
-                    self.n += count
-        counter = Counter()
-        stream = accel_capture.Stream(self.printer, self.chip, counter)
-        stream.start()
-        try:
-            stream.begin("rate")
-            self.toolhead.dwell(RATE_SECONDS)
-            stream.end()
-            stream.finish(gcmd)
-        except BaseException:
-            stream.stop()
-            raise
-        if counter.n < RATE_MIN_SAMPLES or counter.last <= counter.first:
-            raise gcmd.error("The accelerometer '%s' delivered too few"
-                             " samples." % (self.chip_name,))
-        return (counter.n - 1) / (counter.last - counter.first)
-
     def _verify_motors(self, gcmd, motors):
         """Each motor to verify with its previous registers and speeds."""
         named = gcmd.get('STEPPER', None)
@@ -723,7 +587,7 @@ class ChopperTuning:
             speeds = saved.get("speeds")
             usable = (self._state(motor) == "tuned" and previous is not None
                       and isinstance(speeds, list) and speeds
-                      and all(_finite(v) and v > 0. for v in speeds))
+                      and all(finite(v) and v > 0. for v in speeds))
             if usable:
                 out.append((motor, previous, [float(v) for v in speeds]))
             elif named:
@@ -747,107 +611,31 @@ class ChopperTuning:
         else:
             plan = [(m, None, None) for m in motors]
         try:
-            box, center, z = self.phase.calibration_place(status)
-            vectors = {m.name: self.phase.motor_vector(m.name, center, z)
+            place = self.phase.calibration_place(status)
+            vectors = {m.name: self.phase.motor_vector(m.name, *place[1:])
                        for m, _, _ in plan}
-        except Exception as e:
+        except SessionError as e:
             raise gcmd.error(str(e))
         self.toolhead.wait_moves()
-        accel_rate = self._accel_rate(gcmd)
-        area = getattr(self.phase, "area", None)
-        stamp = time.strftime("%Y%m%d-%H%M%S")
-        setup = {
-            "format": SETUP_FORMAT, "version": VERSION, "mode": mode,
-            "session": stamp, "results_dir": self.results_dir,
-            "motors": [{"name": m.name, "u": vectors[m.name],
-                        "driver": m.driver, "registers": m.live(),
-                        "stock": dict(m.stock), "previous": previous,
-                        "speeds": speeds, "fingerprint": m.fingerprint()}
-                       for m, previous, speeds in plan],
-            "max_velocity": status['max_velocity'],
-            "max_accel": status['max_accel'],
-            "accel_chip": self.chip_name, "accel_rate": accel_rate,
-            "center": [float(center[0]), float(center[1])],
-            "axis_minimum": list(status['axis_minimum'][:2]),
-            "axis_maximum": list(status['axis_maximum'][:2]),
-            "area": None if area is None else {
-                "min": list(area[:2]), "max": list(area[2:])},
-            "margin": getattr(self.phase, "margin", 0.),
-            "meta": {"software": self.printer.get_start_args().get(
-                         'software_version'),
-                     "kinematics": self._kinematics()},
-        }
-        self._run_session(gcmd, setup, [m for m, _, _ in plan], box,
-                          center, z)
-
-    def _kinematics(self):
-        configfile = self.printer.lookup_object('configfile')
-        raw = getattr(configfile, 'status_raw_config', None) or {}
-        return str(raw.get('printer', {}).get('kinematics', ''))
-
-    def _run_session(self, gcmd, setup, motors, box, center, z):
-        folder = os.path.join(self.session_root, setup["session"])
-        self.stop_requested = False
-        self.last_error = None
-        self.session = {
-            "mode": setup["mode"], "folder": folder, "box": box,
-            "center": center, "z": z, "run": 0,
-            "motors": {m.name: m for m in motors},
-            "fingerprints": {m["name"]: m["fingerprint"]
-                             for m in setup["motors"]},
+        setup = self._setup(
+            gcmd, mode, status, place[1], self.phase.area, self.phase.margin,
+            [{"name": m.name, "u": vectors[m.name], "driver": m.driver,
+              "registers": m.live(), "stock": dict(m.stock),
+              "previous": previous, "speeds": speeds,
+              "fingerprint": m.fingerprint()}
+             for m, previous, speeds in plan])
+        self._run_session(
+            gcmd, setup, [m for m, _, _ in plan], place,
+            fingerprints={m["name"]: m["fingerprint"]
+                          for m in setup["motors"]},
             # Every X/Y motor's registers before the session, which the
             # session ends with unless it saves.
-            "recorded": {m.name: m.live() for m in self.motors},
-            "saved": {}, "max_velocity": setup["max_velocity"],
-            "max_accel": setup["max_accel"], "placed": False,
-            "limits": None}
-        self.run_state = {"phase": "analyzing", "stage": None,
-                          "motor": None, "progress": None,
-                          "message": "Starting"}
-        finished = False
-        try:
-            if self.phase is not None:
-                self.phase.suspend(OWNER)
-            os.makedirs(self.results_dir, exist_ok=True)
-            shutil.rmtree(folder, ignore_errors=True)
-            os.makedirs(folder)
-            _write_atomic(os.path.join(folder, "setup.json"),
-                          json.dumps(setup).encode())
-            action = self._invoke(gcmd, ["start", folder])
-            while True:
-                self._take_progress(gcmd, action)
-                if action["action"] == "fail":
-                    raise gcmd.error("Chopper tuning failed. %s" % (
-                        action.get("message") or "The analysis gave no"
-                        " reason.",))
-                if action["action"] == "done":
-                    self._done(gcmd, action)
-                    finished = True
-                    break
-                if self.stop_requested:
-                    break
-                capture = self._run(gcmd, action)
-                if self.stop_requested:
-                    break
-                action = self._invoke(gcmd, ["next", folder, capture])
-            if not finished:
-                gcmd.respond_info("Chopper tuning stopped. The registers are"
-                                  " as they were.")
-        except Exception as e:
-            self.last_error = str(e)
-            if isinstance(e, OSError):
-                raise gcmd.error("Chopper tuning couldn't write its files"
-                                 " (%s)." % (e,))
-            raise
-        finally:
-            self._end_session()
+            recorded={m.name: m.live() for m in self.motors}, saved={})
 
-    def _end_session(self):
-        session = self.session
-        try:
-            self.toolhead.wait_moves()
-        except Exception:
-            logging.exception("vo_chopper_tuning: waiting for the moves")
+    def _begin(self):
+        self.phase.suspend(OWNER)
+
+    def _put_back(self, session):
         problems = []
         try:
             print_time = self.toolhead.get_last_move_time()
@@ -863,44 +651,17 @@ class ChopperTuning:
         except Exception as e:
             logging.exception("vo_chopper_tuning: restoring the registers")
             problems.append(str(e))
-        self.session = None
-        if session["limits"] is not None:
-            session["limits"].restore()
-        if self.phase is not None:
-            try:
-                self.phase.resume(OWNER)
-            except Exception:
-                logging.exception("vo_chopper_tuning: resuming phase"
-                                  " correction")
-        shutil.rmtree(session["folder"], ignore_errors=True)
-        self.stop_requested = False
-        self.run_state = {"phase": None, "stage": None, "motor": None,
-                          "progress": None, "message": ""}
         if problems:
             self.last_error = ("The chopper registers of %s couldn't be put"
                                " back. Restart Klipper to load the saved"
                                " ones." % ", ".join(problems))
             self._respond(self.last_error)
 
-    def _take_progress(self, gcmd, action):
-        if not isinstance(action, dict) or action.get("action") not in (
-                "run", "done", "fail"):
-            raise gcmd.error("The analysis answered with no action.")
-        messages = [str(m) for m in action.get("messages") or ()]
-        if messages:
-            gcmd.respond_info("\n".join(messages))
-        progress = action.get("progress")
-        if isinstance(progress, dict) and all(
-                isinstance(progress.get(k), int) for k in ("done", "total")):
-            eta = progress.get("eta_s")
-            self.run_state["progress"] = {
-                "done": progress["done"], "total": progress["total"],
-                "eta_s": eta if _finite(eta) else None}
-        if isinstance(action.get("stage"), str):
-            self.run_state["stage"] = action["stage"]
-        if action.get("action") == "run" and isinstance(
-                action.get("motor"), str):
-            self.run_state["motor"] = action["motor"]
+    def _ended(self):
+        try:
+            self.phase.resume(OWNER)
+        except Exception:
+            logging.exception("vo_chopper_tuning: resuming phase correction")
 
     def _done(self, gcmd, action):
         session = self.session
@@ -918,12 +679,8 @@ class ChopperTuning:
                 if problem:
                     raise gcmd.error("The analysis asked to save registers"
                                      " that can't be used (%s)." % (problem,))
-        report = action.get("report")
-        speeds, outcomes = {}, {}
-        if report:
-            self.last_report = os.path.relpath(
-                report, self.config_dir).replace(os.sep, "/")
-            speeds, outcomes = self._report_motors(report)
+        report = self._report_path(action)
+        speeds, outcomes = self._report_motors(report) if report else ({}, {})
         if checked:
             self._save_config(gcmd, checked, session["recorded"])
             session["saved"] = checked
@@ -962,26 +719,25 @@ class ChopperTuning:
                 name, describe(registers)))
         if lines:
             gcmd.respond_info("\n".join(lines))
-        self._prune()
 
     def _report_motors(self, path):
         """Each motor's tune speed and checkpoints, and its outcome, from a
         report."""
         speeds, outcomes = {}, {}
         try:
-            report = _read_json(path)
+            report = read_json(path)
             for name, motor in (report.get("motors") or {}).items():
                 if isinstance(motor.get("outcome"), str):
                     outcomes[name] = motor["outcome"]
                 scan = motor.get("scan") or {}
                 peak = scan.get("peak")
-                if not _finite(peak):
+                if not finite(peak):
                     continue
                 # The checkpoints have the peak too.
                 speeds[name] = [float(peak)] + [
                     float(point["speed"])
                     for point in scan.get("checkpoints") or ()
-                    if _finite(point["speed"]) and point["speed"] != peak]
+                    if finite(point["speed"]) and point["speed"] != peak]
         except (OSError, ValueError, AttributeError, KeyError, TypeError) as e:
             logging.warning("vo_chopper_tuning: reading %s: %s", path, e)
         return speeds, outcomes
@@ -1010,72 +766,6 @@ class ChopperTuning:
                              " printer.cfg (%s). The drivers keep the ones"
                              " they had." % (e,))
 
-    def _prune(self):
-        try:
-            names = os.listdir(self.results_dir)
-        except OSError:
-            return
-        for prefix in REPORT_PREFIXES:
-            reports = sorted(n for n in names if n.startswith(prefix)
-                             and n.endswith(".json"))
-            for name in reports[:-REPORTS_KEPT]:
-                accel_capture.remove(os.path.join(self.results_dir, name))
-
-    def _invoke(self, gcmd, args):
-        """Run vo-services chopper-tuning ARGS and return its action."""
-        folder = self.session["folder"]
-        out_path = os.path.join(folder, ".out")
-        err_path = os.path.join(folder, ".err")
-        argv = [self.analyzer, "chopper-tuning"] + args
-        self.run_state.update(phase="analyzing", message="Analyzing")
-        try:
-            with open(out_path, "wb") as out, open(err_path, "wb") as err:
-                proc = self.popen(argv, stdin=subprocess.DEVNULL, stdout=out,
-                                  stderr=err, close_fds=True)
-        except OSError as e:
-            raise gcmd.error("Valve Oil's analysis program couldn't start"
-                             " (%s)." % (e,))
-        if not accel_capture.wait_for_analysis(self.reactor, proc,
-                                               self.timeout):
-            raise gcmd.error("The analysis didn't finish within %.0f s."
-                             % (self.timeout,))
-
-        def last_line(path):
-            try:
-                with open(path, "rb") as f:
-                    lines = [line.strip() for line in f.read().decode(
-                        "utf-8", "replace").splitlines() if line.strip()]
-            except OSError:
-                return ""
-            return lines[-1] if lines else ""
-        if proc.returncode != 0:
-            message = last_line(err_path)
-            raise gcmd.error("The analysis failed%s" % (
-                ". " + message if message else "."))
-        try:
-            action = json.loads(last_line(out_path))
-        except ValueError:
-            action = None
-        if not isinstance(action, dict):
-            raise gcmd.error("The analysis answered with no action.")
-        return action
-
-    # ---------------------------------------------------------- one run
-    def _point(self, gcmd, value, name):
-        if not (isinstance(value, list) and len(value) == 2
-                and all(_finite(v) for v in value)):
-            raise gcmd.error("The analysis asked for a run with a bad %s."
-                             % (name,))
-        return [float(v) for v in value]
-
-    def _number(self, gcmd, action, name, high=None):
-        value = action.get(name)
-        if not _finite(value) or value <= 0. or (
-                high is not None and value > high):
-            raise gcmd.error("The analysis asked for a run with a bad %s."
-                             % (name,))
-        return float(value)
-
     def _check_run(self, gcmd, action):
         """The run the analysis asked for, checked before anything moves or
         any register changes."""
@@ -1092,17 +782,13 @@ class ChopperTuning:
                                   and action.get("registers") is None):
             raise gcmd.error("The analysis asked for a run of a motor not"
                              " being measured.")
-        run = action.get("run")
-        if not isinstance(run, int) or isinstance(run, bool) \
-                or run <= session["run"]:
-            raise gcmd.error("The analysis asked for a run out of order.")
+        self._next_run(gcmd, action)
         registers, problem = (None, None) if motor is None \
             else motor.check(action.get("registers"))
         if problem:
             raise gcmd.error("The analysis asked for registers that can't be"
                              " used (%s)." % (problem,))
-        start = self._point(gcmd, action.get("start"), "start")
-        end = self._point(gcmd, action.get("end"), "end")
+        start, end = self._ends(gcmd, action)
         accel = None
         if kind == "stroke" or action.get("accel") is not None:
             accel = self._number(gcmd, action, "accel",
@@ -1110,17 +796,7 @@ class ChopperTuning:
         settle = action.get("settle")
         if kind == "rest" and settle is None:
             settle = [0., 0., 0.]
-        if not (isinstance(settle, list) and len(settle) == 3
-                and all(_finite(s) and 0. <= s <= 5. for s in settle)):
-            raise gcmd.error("The analysis asked for a run with a bad"
-                             " settle.")
-        for point in (start, end):
-            if not self._inside(session["box"], point):
-                lo, hi = session["box"]
-                raise gcmd.error(
-                    "The analysis asked for a move to X%.2f Y%.2f, outside"
-                    " the calibration area X%.1f-%.1f Y%.1f-%.1f." % (
-                        point[0], point[1], lo[0], hi[0], lo[1], hi[1]))
+        self._settle_times(gcmd, settle)
         speed = head_speed = dwell = None
         if kind == "rest":
             dwell = self._number(gcmd, action, "dwell", high=MAX_DWELL)
@@ -1128,21 +804,7 @@ class ChopperTuning:
                 raise gcmd.error("The analysis asked for a rest that"
                                  " moves.")
         else:
-            if action.get("dir") not in (1, -1):
-                raise gcmd.error("The analysis asked for a run with a bad"
-                                 " dir.")
-            speed = self._number(gcmd, action, "speed")
-            head_speed = self._number(gcmd, action, "toolhead_speed",
-                                      high=session["max_velocity"])
-            z = session["z"]
-            moved = (motor.stepper.calc_position_from_coord(end + [z])
-                     - motor.stepper.calc_position_from_coord(start + [z]))
-            length = math.hypot(end[0] - start[0], end[1] - start[1])
-            if not length or (moved > 0.) != (action["dir"] > 0) or abs(
-                    head_speed * abs(moved) / length - speed) > 1e-3 * speed:
-                raise gcmd.error("The analysis asked for a stroke that"
-                                 " doesn't move %s at %g mm/s."
-                                 % (motor.name, speed))
+            speed, head_speed = self._stroke(gcmd, action, motor, start, end)
         return (motor, kind, registers, start, end, speed, head_speed, accel,
                 dwell, settle)
 
@@ -1179,12 +841,10 @@ class ChopperTuning:
         else:
             message = "%s at %g mm/s, %s" % (
                 motor.name, speed, "+" if action["dir"] > 0 else "-")
-        self.run_state.update(phase="moving", message=message)
+        self._show(phase="moving", message=message)
         toolhead.wait_moves()
         driver = self._thermal_guard(gcmd)
-        if session["limits"] is None:
-            session["limits"] = accel_capture.Limits(self.printer, True,
-                                                     OWNER)
+        limits = self._limits()
         # At a standstill: the run's registers on its motor, and the
         # session's starting ones on every other.
         print_time = toolhead.get_last_move_time()
@@ -1200,34 +860,9 @@ class ChopperTuning:
                                  % (motor.name, describe(read),
                                     describe(registers)))
         if accel is not None:
-            session["limits"].set(accel)
-        if not session["placed"]:
-            # To the calibration height, then to the centre, which is inside
-            # the area, before any run. From behind the area the toolhead
-            # first moves straight forward into it.
-            toolhead.manual_move([None, None, session["z"]], Z_SPEED)
-            rear = session["box"][1][1]
-            if toolhead.get_position()[1] > rear:
-                toolhead.manual_move([None, rear, None], min(
-                    TRAVEL_SPEED, session["max_velocity"]))
-            toolhead.manual_move(list(session["center"]) + [None],
-                                 min(TRAVEL_SPEED, session["max_velocity"]))
-            session["placed"] = True
-        position = toolhead.get_position()
-        if math.hypot(position[0] - start[0],
-                      position[1] - start[1]) > 1e-6:
-            toolhead.manual_move(start + [None],
-                                 min(TRAVEL_SPEED, session["max_velocity"]))
-        toolhead.dwell(settle[0])
-        toolhead.wait_moves()
-        path = os.path.join(session["folder"],
-                            "run-%d.vocc" % (action["run"],))
-        capture = accel_capture.Capture(
-            path, "chopper_tuning", {}, CAPTURE_FORMAT, VERSION)
-        stream = accel_capture.Stream(self.printer, self.chip, capture)
-        stream.start()
-        try:
-            stream.begin("run")
+            limits.set(accel)
+        self._travel(start, settle[0])
+        with self._capture(gcmd, action["run"], "vocc") as capture:
             if kind == "rest":
                 t_start = toolhead.get_last_move_time()
                 toolhead.dwell(dwell)
@@ -1238,12 +873,6 @@ class ChopperTuning:
                 toolhead.manual_move(end + [None], head_speed)
                 t_end = toolhead.get_last_move_time()
                 toolhead.dwell(settle[2])
-            stream.end()
-            stream.finish(gcmd)
-        except BaseException:
-            stream.stop()
-            capture.discard()
-            raise
         capture.finish({
             "run": action["run"],
             "motor": motor.name if motor is not None else None,
@@ -1253,7 +882,7 @@ class ChopperTuning:
             "move": [t_start, t_end], "registers": read,
             "driver": driver[motor.name] if motor is not None
             else {"temperature": None, "flags": []}})
-        return path
+        return capture.path
 
 
 def load_config(config):

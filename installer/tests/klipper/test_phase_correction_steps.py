@@ -46,6 +46,7 @@ class Tree(steps_test.Tree):
         extras = root / "klippy/extras"
         shutil.copy(EXTRAS / "phase_correction.py", extras / "vo_phase_correction.py")
         shutil.copy(EXTRAS / "accel_capture.py", extras / "vo_accel_capture.py")
+        shutil.copy(EXTRAS / "tuning_session.py", extras / "vo_tuning_session.py")
         shutil.copy(EXTRAS / "mainboard_ram.py", extras / "vo_mainboard_ram.py")
         shutil.copy(FAKES, extras / FAKES.name)
         (root / "vo_phase_correction").mkdir()

@@ -98,7 +98,7 @@ Motion SHALL hold no connection to the live stream while a print is printing or 
 - **THEN** Motion holds no connection until the operator presses Resume, which streams again
 
 ### Requirement: Phase correction is available where it can work
-Phase correction SHALL be available only under Valve Oil's Klipper, with a configured accelerometer, on printers whose X and Y motors are driven in one of three ways:
+Phase correction SHALL be available only with a configured accelerometer, on printers whose X and Y motors are driven in one of three ways:
 - Trinamic drivers with a readable microstep counter.
 - The Max 4's closed-loop drivers, in a setup whose angle read is known.
 - The Smart 5's mainboard, on a firmware and microsteps whose angle read is known.
@@ -106,7 +106,7 @@ Phase correction SHALL be available only under Valve Oil's Klipper, with a confi
 Elsewhere, its commands SHALL refuse without motion, and its status SHALL name the reason.
 
 #### Scenario: Printer that can't use it
-- **WHEN** the printer runs QIDI's Klipper, or its X or Y motor is driven in none of these ways, or a Max 4 closed-loop driver reports another firmware, work mode or step filter, or the Smart 5's mainboard another firmware or microsteps
+- **WHEN** the printer has no accelerometer, or its X or Y motor is driven in none of these ways, or a Max 4 closed-loop driver reports another firmware, work mode or step filter, or the Smart 5's mainboard another firmware or microsteps
 - **THEN** every phase correction command fails before any motion with a message naming the reason
 - **AND** the status reports phase correction as unavailable with that reason
 
@@ -243,7 +243,7 @@ Tune → Motion SHALL list Phase correction as a tool when it is configured and 
 - **AND** when it ends, the new calibration report shows in its place, and the row says the correction is on
 
 #### Scenario: Unavailable printer
-- **WHEN** phase correction is unavailable on a printer whose X and Y drivers it can use, such as under QIDI's Klipper
+- **WHEN** phase correction is unavailable on a printer whose X and Y drivers it can use, such as without an accelerometer
 - **THEN** Phase correction shows the reason and offers no action
 
 #### Scenario: Printer without drivers it can use

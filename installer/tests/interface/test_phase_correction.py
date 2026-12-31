@@ -110,6 +110,10 @@ class PhaseCorrection:
         profile = json.loads(before)
         self.write_setup(VERIFY, sim.setup("verify", "20261208-121500", motors=("stepper_x",), speeds=SPEEDS,
                                            profile=profile, seed=5, repeats=2))
+        older = ["verify-202612%02d-080000.json" % day for day in range(1, 8)] + ["verify-20261207-0%d0000.json" % hour
+                                                                                  for hour in range(1, 5)]
+        for name in older:
+            self.printer.write(f"{RESULTS}/{name}", "{}")
         actions = self.drive(VERIFY)
         done = actions[-1]
         self.assertEqual(done["action"], "done", done)
@@ -122,6 +126,9 @@ class PhaseCorrection:
             else:
                 self.assertEqual(a["tables"]["stepper_x"], profile["steppers"]["stepper_x"]["tables"])
         self.assertEqual(self.printer.read(f"{RESULTS}/profile.json"), before)
+        # the newest ten verification reports stay
+        self.assertEqual(sorted(path.name for path in self.printer.path(RESULTS).glob("verify-*.json")),
+                         sorted([*older, "verify-20261208-121500.json"])[-10:])
         report = json.loads(self.printer.read(f"{RESULTS}/verify-20261208-121500.json"))
         self.assertEqual((report["format"], report["arms"], report["repeats"]), ("vo-phase-correction-verify",
                                                                                  ["off", "on"], 2))

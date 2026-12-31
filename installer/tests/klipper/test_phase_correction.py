@@ -18,6 +18,7 @@ import struct
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from installer.tests.helpers import REPO_ROOT, temp_path
 from installer.tests.klipper import closed_loop_drivers
@@ -81,9 +82,6 @@ class Lib:
 
     def phase_shift_free(self, ps):
         pass
-
-    def phase_shift_limits(self, maxh, nspd):
-        maxh[0], nspd[0] = 8, 16
 
     def phase_shift_set_mute(self, ps, mute):
         ps.mute = mute
@@ -168,11 +166,6 @@ class Stepper:
 
     def set_max_error(self, seconds=None):
         self.max_error = seconds
-
-
-class QidiStepper(Stepper):
-    """QIDI's Klipper's MCU_stepper: no step filter."""
-    set_position_filter = set_max_error = property(lambda self: (_ for _ in ()).throw(AttributeError()))
 
 
 FIELD_REGISTERS = {"mscnt": "MSCNT", "mres": "CHOPCONF", "toff": "CHOPCONF", "tbl": "CHOPCONF", "intpol": "CHOPCONF",
@@ -557,7 +550,7 @@ class EnableLine:
 
 
 class Printer:
-    def __init__(self, *, klipper="valve-oil", drivers=True, saved=None, options=None, profile_for=None,
+    def __init__(self, *, drivers=True, saved=None, options=None, profile_for=None,
                  closed_loop=False, cuc=False, prepare=None):
         self.config_dir = temp_path("vo-phase-correction-")
         self.events = []
@@ -567,10 +560,9 @@ class Printer:
         self.reactor = TestReactor(self)
         self.toolhead = ToolHead(self)
         self.chip = Chip(self)
-        kind = QidiStepper if klipper == "qidi" else Stepper
-        self.steppers = [kind(self, "stepper_x", lambda c: c[0] + c[1]),
-                         kind(self, "stepper_y", lambda c: c[0] - c[1], inverted=True, offset=-.5),
-                         kind(self, "stepper_z", lambda c: c[2])]
+        self.steppers = [Stepper(self, "stepper_x", lambda c: c[0] + c[1]),
+                         Stepper(self, "stepper_y", lambda c: c[0] - c[1], inverted=True, offset=-.5),
+                         Stepper(self, "stepper_z", lambda c: c[2])]
         self.x, self.y = self.steppers[0], self.steppers[1]
         self.drivers = {s.name: Driver(self, s) for s in self.steppers[:2]}
         self.input_shaper = types.SimpleNamespace(enabled=True)
@@ -866,7 +858,6 @@ class PhaseCorrectionTest(unittest.TestCase):
         def unreadable(printer):
             printer.drivers["stepper_y"].unreadable = True
         cases = [
-            ("QIDI's Klipper", {"klipper": "qidi"}, None, "needs Valve Oil's Klipper"),
             ("no driver it can use", {"drivers": False}, None, "no microstep counter"),
             ("print running", {}, printing, "while a print is running"),
             ("not homed", {}, homed_xy, "Home X, Y and Z"),
@@ -887,11 +878,10 @@ class PhaseCorrectionTest(unittest.TestCase):
                 self.assertEqual(printer.scripts, [])
                 self.assertEqual(printer.analyses, [])
                 self.assertTrue(printer.input_shaper.enabled)
-                if "klipper" in kwargs or "drivers" in kwargs:
+                if "drivers" in kwargs:
                     status = printer.status()
                     self.assertFalse(status["available"])
-                    # Only drivers with no angle to read hide the card; QIDI's Klipper is something to change.
-                    self.assertEqual(status["supported"], "drivers" not in kwargs)
+                    self.assertFalse(status["supported"])
                     self.assertIn(message, status["reason"])
                     for command in ("VERIFY", "ENABLE", "DISABLE", "RESTORE", "STATUS"):
                         with self.assertRaisesRegex(CommandError, message):
@@ -948,13 +938,6 @@ class PhaseCorrectionTest(unittest.TestCase):
                     printer.run("CALIBRATE")
                 self.assertEqual(printer.toolhead.moves, [])
 
-    def test_smart5_mainboard_is_asked_nothing_without_valve_oils_klipper(self) -> None:
-        def silent(printer):
-            printer.mcu.get_status = printer.mcu.lookup_query_command = lambda *args: self.fail("asked the mainboard")
-        printer = Printer(cuc=True, klipper="qidi", prepare=silent)
-        self.assertFalse(printer.status()["available"])
-        self.assertIn("needs Valve Oil's Klipper", printer.status()["reason"])
-
     def test_move_outside_the_area_fails_the_session_before_it_is_queued(self) -> None:
         printer = Printer()
 
@@ -997,6 +980,27 @@ class PhaseCorrectionTest(unittest.TestCase):
                 self.assertIs(printer.x.filter, before)
                 self.assertEqual(printer.x.filter.tables[(1, 1)][0][0], 20.)
                 self.assertIn(message, printer.status()["last_error"])
+
+    def test_a_klipper_shutdown_mid_session_ends_it(self) -> None:
+        printer = Printer(profile_for=calibrated, saved={"vo_phase_correction": 1})
+        printer.home()
+        printer.plan = script(lambda s: stroke(s, 1), lambda s: stroke(s, 2))
+        message = "Lost communication with MCU 'mcu'"
+
+        def shut_down(move):
+            if move.speed not in (150., 10.):
+                printer.toolhead.wait_moves = printer.gcode.run_script_from_command = mock.Mock(
+                    side_effect=CommandError(message))
+        printer.on_move = shut_down
+        with self.assertLogs(level="ERROR"), self.assertRaisesRegex(CommandError, message):
+            printer.run("CALIBRATE")
+        printer.chip.deliver(printer.toolhead.print_time + 1.)
+        self.assertFalse(printer.chip.running)
+        self.assertTrue(printer.input_shaper.enabled)
+        self.assertIn("SET_VELOCITY_LIMIT VELOCITY=600.000", str(printer.gcode.run_script_from_command.mock_calls))
+        self.assertEqual((printer.status()["phase"], printer.status()["last_error"]), (None, message))
+        self.assertEqual([os.path.exists(folder) for folder in printer.session_dirs], [False])
+        self.assertEqual(printer.run("STOP").messages, ["No phase correction measurement is running."])
 
     def test_stop_ends_the_session_after_the_current_run(self) -> None:
         printer = Printer()
