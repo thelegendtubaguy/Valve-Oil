@@ -5,12 +5,14 @@ shutting down with a grab or run to the hub still queued. The Q2C runs the Q2's 
 from __future__ import annotations
 
 import dataclasses
+import math
 import shutil
 
 from installer.tests.gcode_flow import checks, printer as harness
 from installer.tests.gcode_flow.box_hardware import HOME_OVERSHOOT, INSERT_TIP, Path
 from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter
 from installer.tests.gcode_flow.qidi import EMPTY_SLOT, BoxSetup
+from installer.tests.klipper.test_box_rfid import QIDI_SPOOL, Reader, Tag
 
 PRINTERS = (*FIRMWARE, "q2")
 # QIDI's grab: 50 mm into the slot.
@@ -21,6 +23,12 @@ HUB_REACH = 3000.
 READ_TIME = 30.
 # The fastest a run that reads a tag goes, so the tag doesn't pass between two polls.
 READ_SPEED = 60.
+# How it goes back from the hub until the read ends, so a full turn of the spool passes the reader (issue 1060).
+READ_TURN, READ_BACK_SPEED = 700., 30.
+# How far back a read goes before the Box measured how far its slots are from the hub: 120 mm past where a slot parks.
+UNMEASURED = 380.
+# How far a spool's slot moves in one turn, and past how much of it the spool's tag answers, mm (Plus 5, 2026-11-16).
+TURN, TAG_LENGTH = 550., 20.
 MISSED = "!! Code:QDE_004_001; Message:Slot loading failure, please check the trigger, please reload %s."
 
 
@@ -71,12 +79,22 @@ def hub_run(printer, slot, grabbed=True):
     return [(round(move.distance, 6), move.speed, move.accel) for move in moves(printer, slot)[int(grabbed):]]
 
 
-def expected_hub_run(printer, slot, fastest=READ_SPEED):
-    """The run to the hub and the park with SLOT's settings, as (mm, speed, acceleration), at FASTEST at most, as one
-    that reads a tag goes."""
+def expected_hub_run(printer, slot, reads=True, turn=READ_TURN):
+    """The run to the hub with SLOT's settings and the move back from it, as (mm, speed, acceleration): the park, or with
+    READS the TURN that looks for a tag, whose park comes after it."""
     values = settings(printer, slot)
-    return [(HUB_REACH, min(values["hub_speed"], fastest), values["hub_accel"]),
-            (-values["park_length"], min(values["park_speed"], fastest), values["park_accel"])]
+    to_hub, back = (READ_SPEED, READ_BACK_SPEED) if reads else (math.inf, math.inf)
+    return [(HUB_REACH, min(values["hub_speed"], to_hub), values["hub_accel"]),
+            (-turn if reads else -values["park_length"], min(values["park_speed"], back), values["park_accel"])]
+
+
+def tag_on(printer, slot, at, length=TAG_LENGTH):
+    """Puts a QIDI tag on SLOT's spool, which answers for LENGTH mm of each turn, from AT mm past where SLOT parks."""
+    tag, reader = Tag("classic", **QIDI_SPOOL), Reader()
+    first = Path().hub - settings(printer, slot)["park_length"] + at
+    filaments = printer.vendor.hardware.filaments
+    reader.at = lambda: tag if slot in filaments and (filaments[slot].tip - first) % TURN < length else None
+    printer.vendor.hardware.card_reader = reader
 
 
 def homes_reached(printer):
@@ -105,7 +123,10 @@ class InsertTests(checks.FlowTestCase):
                 for slot in ("slot1", "slot3"):
                     grab = moves(printer, slot)[0]
                     self.assertAlmostEqual(grab.distance, GRAB)
-                    self.assert_hub_run(hub_run(printer, slot), expected_hub_run(printer, slot))
+                    # Without a tag it goes back from the hub until the read ends, and parks from there.
+                    got = hub_run(printer, slot)
+                    self.assertEqual(len(got), 3)
+                    self.assert_hub_run(got[:2], expected_hub_run(printer, slot))
                     park = settings(printer, slot)["park_length"]
                     self.assertAlmostEqual(hardware.filaments[slot].tip, Path().hub - park, delta=HOME_OVERSHOOT)
                 self.assertEqual(homes_reached(printer), [True] * 2)
@@ -127,7 +148,7 @@ class InsertTests(checks.FlowTestCase):
 
     def test_a_tag_read_knows_while_its_slots_spool_turns(self):
         """vo_box_rfid takes only a tag that turns with the slot's spool (issue 933), so each read says when the run
-        to the hub and back starts, at which speeds, and when it ends."""
+        to the hub and back starts, at which speeds it turns the spool, and when it ends."""
         for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):
                 printer = build(printer_id, {"auto_read_rfid": 1})
@@ -142,7 +163,7 @@ class InsertTests(checks.FlowTestCase):
                 _grab, home, *_rest, park = moves(printer, "slot1")
                 self.assertLessEqual(started, home.start)
                 self.assertGreaterEqual(stopped, park.end - 0.1)
-                self.assertLess(stopped, started + READ_TIME)
+                self.assertLess(stopped, started + READ_TIME + 10.)
                 checks.assert_no_errors(self, printer)
 
     def test_a_read_first_takes_a_parked_neighbors_tag_off_the_reader(self):
@@ -178,13 +199,119 @@ class InsertTests(checks.FlowTestCase):
     def test_a_tag_read_keeps_speeds_set_below_its_own(self):
         for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):
-                printer = build(printer_id, {"auto_read_rfid": 1, "vo_box_hub_speed": 40, "vo_box_park_speed": 30})
+                printer = build(printer_id, {"auto_read_rfid": 1, "vo_box_hub_speed": 40, "vo_box_park_speed": 20})
                 printer.vendor.hardware.insert("slot1")
                 run_for(printer, READ_TIME + 30.)
                 got = hub_run(printer, "slot1")
-                self.assertEqual([speed for _, speed, _ in expected_hub_run(printer, "slot1")], [40, 30])
-                self.assert_hub_run(got, expected_hub_run(printer, "slot1"))
-                self.assertAlmostEqual(got[1][1], 30)
+                self.assertEqual([speed for _, speed, _ in expected_hub_run(printer, "slot1")], [40, 20])
+                self.assert_hub_run(got[:2], expected_hub_run(printer, "slot1"))
+                self.assertAlmostEqual(got[1][1], 20)
+
+    def test_a_parked_slots_tag_is_read_anywhere_on_its_turn_and_its_spool_turns_no_further(self):
+        """Issue 1060: a parked slot ran 260 mm to the hub and back, half a turn, at 18 mm between two polls. A Max 4's
+        tags 13 and 197 mm behind where their slots parked weren't read, nor one 17 mm ahead."""
+        for printer_id in PRINTERS:
+            printer = build(printer_id, {"auto_read_rfid": 1})
+            printer.vendor.hardware.insert("slot1")
+            run_for(printer, READ_TIME + 40.)
+            park = settings(printer, "slot1")["park_length"]
+            for at in (*range(-275, 275, 50), -13, -197, 17):
+                with self.subTest(printer=printer_id, at=at):
+                    before = len(moves(printer, "slot1"))
+                    tag_on(printer, "slot1", at)
+                    start = printer.reactor.monotonic()
+                    printer.command("READ_RFID SLOT=1")
+                    self.assertIn(1, printer.variables()["vo_box_tagged_slots"])
+                    self.assertLess(printer.reactor.monotonic() - start, READ_TIME + 2.)
+                    tip = printer.vendor.hardware.filaments["slot1"].tip
+                    self.assertAlmostEqual(tip, Path().hub - park, delta=HOME_OVERSHOOT)
+                    # Back from the hub it reaches the tag, reads it twice, and QIDI's read takes the next answer.
+                    reaches = (park - at - TAG_LENGTH) % TURN
+                    back = moves(printer, "slot1")[before + 1]
+                    self.assertLessEqual(-back.moved, max(park, reaches + 3 * 9. + 5.))
+            checks.assert_no_errors(self, printer)
+
+    def test_a_tag_read_on_the_way_to_the_hub_turns_the_spool_no_further(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = build(printer_id, {"auto_read_rfid": 1})
+                # A Bambu Lab tag answered over 65 mm of a Plus 5 slot's motion (2026-12-26).
+                tag_on(printer, "slot1", 0., length=65.)
+                printer.vendor.hardware.insert("slot1")
+                run_for(printer, READ_TIME + 40.)
+                self.assertIn(1, printer.variables()["vo_box_tagged_slots"])
+                self.assertEqual([mm for mm, _, _ in hub_run(printer, "slot1")],
+                                 [HUB_REACH, -settings(printer, "slot1")["park_length"]])
+                checks.assert_no_errors(self, printer)
+
+    def test_a_read_goes_back_no_further_than_grabbed_filament_ran_to_the_hub(self):
+        """The grab leaves 50 mm in the slot, so as far back as the run went, it's still held. The shortest counts,
+        since a slot that slips reads long. A slot without its own goes by its Box's, less what slots differ by."""
+        cases = (({"slot1": [640, 600, 900]}, 600.), ({"slot3": [650]}, 450.), ({"slot3": [1110]}, READ_TURN),
+                 ({"slot4": [500]}, UNMEASURED), ({"slot1": [1110]}, READ_TURN), ({}, UNMEASURED))
+        for printer_id in PRINTERS:
+            for runs, expected in cases:
+                with self.subTest(printer=printer_id, runs=runs):
+                    printer = build(printer_id, {"auto_read_rfid": 1, "slot1": 1, "vo_box_measured": {"run": runs}},
+                                    inlets=frozenset({"slot1"}))
+                    printer.command("READ_RFID SLOT=1")
+                    self.assertAlmostEqual(moves(printer, "slot1")[1].distance, -expected)
+                    self.assertEqual(printer.variables()["vo_box_measured"], {"run": runs})
+                    checks.assert_no_errors(self, printer)
+
+    def test_a_slot_closer_to_the_hub_than_a_turn_keeps_its_filament(self):
+        for printer_id in PRINTERS:
+            for inserted in (True, False):
+                with self.subTest(printer=printer_id, inserted=inserted):
+                    printer = build(printer_id, {"auto_read_rfid": 1, "slot1": 0 if inserted else 1},
+                                    inlets=frozenset() if inserted else frozenset({"slot1"}))
+                    hardware = printer.vendor.hardware
+                    hardware.paths["slot1"] = dataclasses.replace(Path(), hub=500.)
+                    if inserted:
+                        hardware.insert("slot1")
+                        run_for(printer, READ_TIME + 40.)
+                    else:
+                        hardware.place("slot1", 240.)
+                    printer.command("READ_RFID SLOT=1")
+                    self.assertTrue(hardware.detects("inlet", "slot1"))
+                    self.assertAlmostEqual(hardware.filaments["slot1"].tip, 240., delta=HOME_OVERSHOOT)
+                    self.assertEqual(printer.variables()["slot1"], 1)
+                    self.assertGreaterEqual(500. + moves(printer, "slot1")[-2].distance, GRAB)
+                    checks.assert_no_errors(self, printer)
+
+    def test_grabbed_filaments_run_to_the_hub_is_measured_by_a_read_and_by_a_load(self):
+        run = Path().hub - INSERT_TIP - GRAB
+        for printer_id in PRINTERS:
+            for reads in (1, 0):
+                with self.subTest(printer=printer_id, reads=reads):
+                    printer = build(printer_id, {"auto_read_rfid": reads})
+                    printer.vendor.hardware.insert("slot1")
+                    run_for(printer, READ_TIME + 40.)
+                    if not reads:
+                        printer.command("LOAD_FILAMENT_CONTROL SLOT=1")
+                    (measured,) = printer.variables()["vo_box_measured"]["run"]["slot1"]
+                    self.assertAlmostEqual(measured, run, delta=HOME_OVERSHOOT + 1.)
+                    # A parked slot's run says only how far back it was parked.
+                    if reads:
+                        printer.command("READ_RFID SLOT=1")
+                        self.assertEqual(printer.variables()["vo_box_measured"]["run"]["slot1"], [measured])
+
+    def test_filament_that_leaves_its_inlet_during_a_read_stops_there(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = build(printer_id, {"auto_read_rfid": 1, "slot1": 1}, inlets=frozenset({"slot1"}))
+                hardware = printer.vendor.hardware
+                hardware.paths["slot1"] = dataclasses.replace(Path(), hub=350.)
+                hardware.place("slot1", 90.)
+                printer.command("READ_RFID SLOT=1")
+                self.assertEqual(len(moves(printer, "slot1")), 2)
+                self.assertAlmostEqual(hardware.filaments["slot1"].tip, 0., delta=5.)
+                self.assertEqual(printer.variables()["slot1"], 0)
+                self.assertEqual(printer.variables().get("vo_box_hub_slot", ""), "")
+                self.assertIn("!! 1B's filament left its inlet while its tag was read, so it's out of the feeder. Push "
+                              "it back into the inlet.", printer.responses.errors)
+                self.assertFalse(printer.status("vo_box_motion")["busy"])
+                self.assertFalse(printer.is_shutdown())
 
     def test_filament_put_back_after_an_eject_of_the_loaded_slot_runs_to_the_hub(self):
         """The Plus 5, 2026-12-23: slot_sync still named the ejected slot, so its next filament was never grabbed and
@@ -272,7 +399,7 @@ class InsertTests(checks.FlowTestCase):
                 printer.command("RELOAD_ALL")
 
                 for slot in ("slot1", "slot3"):
-                    self.assert_hub_run(hub_run(printer, slot), expected_hub_run(printer, slot, fastest=125.))
+                    self.assert_hub_run(hub_run(printer, slot), expected_hub_run(printer, slot, reads=False))
                     self.assertEqual(printer.variables()[slot], 1)
                 self.assertEqual((printer.vendor.slot_loads, printer.vendor.qidi_moves), ([], []))
                 checks.assert_no_errors(self, printer)
@@ -340,7 +467,8 @@ class InsertTests(checks.FlowTestCase):
                 self.assertEqual(moves(printer, "slot1"), [])
                 for slot in ("slot0", "slot3"):
                     # Nothing grabbed first: the filament was in the slot before Klipper started.
-                    self.assert_hub_run(hub_run(printer, slot, grabbed=False), expected_hub_run(printer, slot))
+                    self.assert_hub_run(hub_run(printer, slot, grabbed=False)[:2],
+                                        expected_hub_run(printer, slot, turn=UNMEASURED))
                     self.assertEqual(printer.variables()[slot], 1)
                 lines = "\n".join(printer.responses.lines)
                 self.assertIn("The start-up Box tag read leaves out 1B.", lines)

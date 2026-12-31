@@ -65,9 +65,7 @@
 # VO_BOX_RFID_SCAN finds and reads the tag of a spool on an empty slot's
 # rollers: the spool turns backward up to SCAN_TURN, a little over one full
 # turn, until a tag comes past, and QIDI's own slot read then reads it where
-# it stopped, so the slot is set as when filament is inserted. QIDI's read on
-# insert turns the spool only as far as the filament feeds, and reads no tag
-# that stays out of that arc. A tag already at the reader when the turn starts
+# it stopped, so the slot is set as when filament is inserted. A tag already at the reader when the turn starts
 # may be the other slot's, since a reader serves two, so it counts only once
 # it has left the reader for SCAN_PARKED_POLLS polls in a row. A spool's own
 # tag is gone for most of each turn, and the other slot's spool doesn't turn,

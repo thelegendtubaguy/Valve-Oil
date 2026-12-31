@@ -122,11 +122,17 @@ PROFILE_FALLBACK = {"box_fast_length": 720, "box_approach_length": 250}
 #   the pulls of a retried unload together. The longest is the extruder's
 #   retract length where it's over the default, up to PULL_MOST, since a
 #   shorter limit could only stop an unload that would have worked.
+# - run: how far filament grabbed at the inlet ran until the hub sensor
+#   detected it. The grab put it 50 mm into the slot, so pulled back that far
+#   from the hub it's still held. The shortest counts, since a slot that slips
+#   only reads long. A slot without its own goes by its Box's shortest less
+#   RUN_SPREAD: a Plus 5's slots differed by 150 mm (2026-12-30).
 MEASURED = "vo_box_measured"
 MEASURED_KEPT = 10
-PUSH, PULL = "push", "pull"
+PUSH, PULL, RUN = "push", "pull", "run"
 MEASURES = {"fast_length": PUSH, "unload_extruder_length": PULL}
 PUSH_LOADS, PUSH_MARGIN = 3, 25
+RUN_SPREAD = 200
 PULL_MOST = 120
 USE_GLOBAL = "global"
 USE_DEFAULT = "default"
@@ -213,7 +219,7 @@ class MotionSettings:
 
     @staticmethod
     def distances(variables, kind, slot):
-        """SLOT's saved PUSH or PULL distances, oldest first."""
+        """SLOT's saved PUSH, PULL, or RUN distances, oldest first."""
         saved = variables.get(MEASURED)
         kinds = saved.get(kind) if isinstance(saved, dict) else None
         found = kinds.get("slot%d" % (slot,)) if isinstance(kinds, dict) \
@@ -221,6 +227,17 @@ class MotionSettings:
         return [number for number in map(_whole, found)
                 if number is not None and number > 0][-MEASURED_KEPT:] \
             if isinstance(found, (list, tuple)) else []
+
+    def behind_hub(self, variables, slot):
+        """How far behind the hub SLOT's filament may go and still be held, or
+        None before a run to the hub was measured."""
+        runs = self.distances(variables, RUN, slot)
+        if runs:
+            return min(runs)
+        first = slot // 4 * 4
+        runs = [number for other in range(first, first + 4)
+                for number in self.distances(variables, RUN, other)]
+        return max(0, min(runs) - RUN_SPREAD) if runs else None
 
     def measured(self, variables, slot):
         """{key: {value, flows, shortest, longest}} of the lengths measured
@@ -260,7 +277,7 @@ class MotionSettings:
             return None
         saved = variables.get(MEASURED)
         saved = saved if isinstance(saved, dict) else {}
-        kinds = {name: dict(saved[name]) for name in (PUSH, PULL)
+        kinds = {name: dict(saved[name]) for name in (PUSH, PULL, RUN)
                  if isinstance(saved.get(name), dict)}
         kinds.setdefault(kind, {})["slot%d" % (slot,)] = (
             self.distances(variables, kind, slot)
@@ -2071,9 +2088,14 @@ class BoxMotion:
         """How far SLOT's load approach after its fast push may go, in mm."""
         return self.settings.approach_limit(self.values(slot)["fast_length"])
 
+    def behind_hub(self, slot):
+        """How far behind the hub SLOT's filament may go, or None if nothing
+        measured it."""
+        return self.settings.behind_hub(self._variables(), slot)
+
     def measure(self, kind, slot, distance):
-        """Save a PUSH or PULL distance of SLOT's. An error is only logged,
-        since the flow that measured it goes on either way."""
+        """Save a PUSH, PULL, or RUN distance of SLOT's. An error is only
+        logged, since the flow that measured it goes on either way."""
         try:
             measured = self.settings.with_distance(self._variables(), kind,
                                                    slot, distance)
