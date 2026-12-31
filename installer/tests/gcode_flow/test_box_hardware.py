@@ -283,7 +283,7 @@ class FilamentTests(checks.FlowTestCase):
                 readings = []
 
                 def sample(eventtime):
-                    readings.append((box.filaments["slot0"].tip - path.toolhead, box.load_cell.read_mv(eventtime)))
+                    readings.append((box.filaments["slot0"].tip - path.toolhead, box.load_cell.reading(eventtime)))
                     return eventtime + .5 if eventtime < start + 12. else printer.reactor.NEVER
                 start = printer.reactor.monotonic()
                 printer.reactor.register_timer(sample, start + .25)
@@ -295,11 +295,11 @@ class FilamentTests(checks.FlowTestCase):
                 self.assertTrue(all(mv == baseline + box.load_cell.response_mv
                                     for pushed, mv in readings if 40. <= pushed < 59.))
                 # Not while nothing extrudes.
-                self.assertEqual(box.load_cell.read_mv(), baseline)
+                self.assertEqual(box.load_cell.reading(), baseline)
                 box.load_cell.respond_after = None
                 printer.command("G1 E10 F300")
-                self.assertEqual(box.load_cell.read_mv(), baseline)
-                self.assertIs(printer.lookup_object("probe_air").load_cell, box.load_cell)
+                self.assertEqual(box.load_cell.reading(), baseline)
+                self.assertIs(printer.lookup_object("probe_air").mcu_probe, box.load_cell)
 
     def test_the_extruder_pulls_a_geared_slot_back_and_caught_filament_stays(self):
         printer = build("smart5")

@@ -1,19 +1,16 @@
 # Motion-free nozzle load-cell response check.
 #
-# QIDI's closed cs1237 module reports raw load-cell readings only as console
-# text from WEIGHTING_DEBUG_QUERY. Each reading is captured from that output
-# and kept out of the console; klippy.log still records it.
+# The readings come from the load-cell probe (probe_air.py in Valve Oil's
+# Klipper).
 import logging
-import re
 import statistics
 
-# "传感器数据" means "sensor data": "<unsigned> / <signed> / <millivolts>(mV)".
-_READING_RE = re.compile(r"^// 传感器数据\([+-]\):\s*\d+\s*/\s*(-?\d+)\s*/\s*\S+\(mV\)$")
 _ADC_LIMIT = 1 << 23
 _SAMPLES = 12
 _SAMPLE_PERIOD = 0.5
 _PREPARE_SECONDS = 5.0
-# The MCU has returned an empty reading; retry briefly before stopping the test.
+# The toolhead board's replies can get lost; retry briefly before stopping the
+# test.
 _QUERY_ATTEMPTS = 3
 _RETRY_DELAY = 0.1
 # The sensor occasionally returns an isolated corrupt reading; tolerate this many per phase.
@@ -97,8 +94,7 @@ class LoadCellResponseCheck:
                 or status("virtual_sdcard").get("is_active", True)
                 or status("idle_timeout").get("state") not in ("Idle", "Ready")):
             raise TestAborted("An idle printer with no active or paused print is required.")
-        if "WEIGHTING_DEBUG_QUERY" not in self.gcode.get_status(eventtime)["commands"]:
-            raise TestAborted("This firmware does not provide the raw load-cell readout.")
+        self._probe()
         if any(status(name).get("target") != 0 for name in status("heaters")["available_heaters"]):
             raise TestAborted("All heater targets must be off.")
         for name in ("extruder", "heater_bed"):
@@ -112,38 +108,20 @@ class LoadCellResponseCheck:
             self.reactor.pause(min(deadline, self.reactor.monotonic() + 0.25))
             self._check_safe()
 
+    def _probe(self):
+        """The load-cell probe."""
+        probe = getattr(self.printer.lookup_object("probe", None), "mcu_probe", None)
+        if not hasattr(probe, "read_counts"):
+            raise TestAborted("This printer has no load-cell probe to read.")
+        return probe
+
     def _query(self):
-        """One WEIGHTING_DEBUG_QUERY; returns the signed reading, or None if it failed."""
-        handler = self.gcode.gcode_handlers.get("WEIGHTING_DEBUG_QUERY")
-        if handler is None:
-            raise TestAborted("This firmware does not provide the raw load-cell readout.")
-        console = self.gcode.output_callbacks
-        readings = []
-
-        def capture(message):
-            match = _READING_RE.match(message)
-            if match is None:
-                for callback in console:
-                    callback(message)
-            else:
-                readings.append(int(match.group(1)))
-
-        self.gcode.output_callbacks = [capture]
+        """One reading, or None if it failed."""
         try:
-            # Called directly rather than through run_script_from_command: QIDI's
-            # handler raises IndexError when the MCU returns no data, and Klipper
-            # shuts down on any non-command error raised inside a G-code script.
-            handler(self.gcode.create_gcode_command(
-                "WEIGHTING_DEBUG_QUERY", "WEIGHTING_DEBUG_QUERY", {}))
-        except Exception:
-            logging.exception("VO_TEST_PROBE: WEIGHTING_DEBUG_QUERY failed")
+            return self._probe().read_counts()
+        except self.printer.command_error:
+            logging.exception("VO_TEST_PROBE: reading the load cell failed")
             return None
-        finally:
-            self.gcode.output_callbacks = console
-        if len(readings) != 1 or not -_ADC_LIMIT <= readings[0] < _ADC_LIMIT:
-            logging.warning("VO_TEST_PROBE: unexpected WEIGHTING_DEBUG_QUERY readings %r", readings)
-            return None
-        return readings[0]
 
     def _read(self):
         for attempt in range(_QUERY_ATTEMPTS):

@@ -67,8 +67,9 @@ QIDI_KLIPPY = "/home/qidi/klipper/klippy"
 QIDI_CHELPER = "chelper/c_helper.so"
 # QIDI's modules that no stock config, macro, or other module of QIDI's uses, by import path under klippy/. The tree
 # has none of them, whatever build the printer has. heater_feng is compiled only on Max 4s an earlier QIDI image left
-# it on.
-UNUSED_MODULES = frozenset({"extras/box_detect", "extras/heater_air", "extras/heater_air_core", "extras/heater_feng",
+# it on. Only QIDI's own probe_air.py used air, cs1237 and hx711, and the tree's reads the load cell itself.
+UNUSED_MODULES = frozenset({"extras/air", "extras/box_detect", "extras/cs1237", "extras/heater_air",
+                            "extras/heater_air_core", "extras/heater_feng", "extras/hx711",
                             "extras/motion_accuracy_calibration"})
 # The config sections those modules served. An operator who added one needs QIDI's Klipper for it.
 UNUSED_SECTIONS = frozenset({"heater_air", "heater_feng", "motion_accuracy_calibration"})

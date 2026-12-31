@@ -541,7 +541,7 @@ FLOWS = {flow.name: flow for flow in (
          ("external_motors_off_part",)),
     Flow("box_heat_across_print_end", _box_heat_steps, ("box",)),
     Flow("motors_off", _motors_off_steps, ("no_box",)),
-    # The load-cell check on an idle, cold printer, through QIDI's WEIGHTING_DEBUG_QUERY.
+    # The load-cell check on an idle, cold printer.
     Flow("probe_test", _box_command_steps("VO_TEST_PROBE CONFIRM=1"), ("no_box",)),
     # The bed soak test, which homes, wipes, levels, and meshes until the bed settles, about 18 minutes here.
     Flow("bed_soak", lambda run: [command("VO_BED_SOAK BED=60"), wait(1200.)], ("no_box",)),

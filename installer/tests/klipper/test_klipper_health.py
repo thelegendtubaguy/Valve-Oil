@@ -152,7 +152,7 @@ class BoxStatusCopyTest(unittest.TestCase):
 
 
 class LoadCellProbeSyncFailureTest(unittest.TestCase):
-    """QIDI's load-cell probe (extras/air) raises "WEIGHT sensor error" for
+    """QIDI's load-cell probe (probe_air) raises "WEIGHT sensor error" for
     any failed endstop sync, the timeout included."""
 
     def setUp(self) -> None:
@@ -199,7 +199,7 @@ class LoadCellProbeSyncFailureTest(unittest.TestCase):
         self.mcu = MCU_trsync(MCU("mcu", 168000000))
         trsyncs = [self.thr, self.mcu]
 
-        class WeighEndstopWrapper:
+        class LoadCellEndstop:
             def __init__(self):
                 self._dispatch = types.SimpleNamespace(_trsyncs=trsyncs)
                 self.error = None
@@ -211,10 +211,10 @@ class LoadCellProbeSyncFailureTest(unittest.TestCase):
                     raise RuntimeError(self.error)
                 return home_end_time
 
-        air = types.ModuleType("extras.air")
-        air.WeighEndstopWrapper = WeighEndstopWrapper
-        sys.modules["extras.air"] = air
-        self.addCleanup(sys.modules.pop, "extras.air")
+        probe_air = types.ModuleType("extras.probe_air")
+        probe_air.LoadCellEndstop = LoadCellEndstop
+        sys.modules["extras.probe_air"] = probe_air
+        self.addCleanup(sys.modules.pop, "extras.probe_air")
 
         health = object.__new__(klipper_health.KlipperHealth)
         health.printer = types.SimpleNamespace(lookup_object=lambda name, default=None: default)
@@ -231,7 +231,7 @@ class LoadCellProbeSyncFailureTest(unittest.TestCase):
         klipper_health._current[0] = health
         self.addCleanup(klipper_health._current.__setitem__, 0, None)
         health._connect()
-        self.endstop = WeighEndstopWrapper()
+        self.endstop = LoadCellEndstop()
 
     @staticmethod
     def report(trsync, receive_time, clock, can_trigger=1, reason=0):

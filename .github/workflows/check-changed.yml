@@ -353,10 +353,10 @@ jobs:
           path: build/interface-test-durations.json
           key: rust-runs-${{ github.run_id }}
           restore-keys: rust-runs-
-      # cffi, for the Klipper tests that load vo_klippy.so
+      # cffi, for the Klipper tests that load vo_klippy.so, and unicorn, which the load cell's run the toolhead firmware in
       - if: steps.plan.outputs.run == 'true'
         name: Install the test requirements
-        run: python3 -m pip install -r installer/tests/requirements.txt
+        run: python3 -m pip install -r installer/tests/requirements.txt -r firmware/check-requirements.txt
       - if: steps.plan.outputs.run == 'true'
         name: Run the Rust checks
         run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --only rust

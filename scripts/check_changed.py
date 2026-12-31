@@ -114,6 +114,10 @@ CHECKS = (
                  "klipper/klippy/extras/verify_heater.py", "installer/klipper/extras/box_heater_refresh.py",
                  "installer/tests/klipper/box_sensor.py", "installer/tests/klipper/aht20_f_recording.json",
                  "installer/tests/klipper/test_*_native.py",
+                 # The probe, against what QIDI's modules did on the toolhead firmware
+                 "klipper/klippy/extras/probe_air.py", "klipper/klippy/extras/probe.py",
+                 "klipper/klippy/extras/homing.py", "klipper/klippy/mcu.py", "klipper/printers/",
+                 "installer/tests/load_cell/", "scripts/check_open_thr_firmware.py",
                  "LICENSES/vo-services-crates.txt",
                  # Built into the VO screen.
                  "scripts/fonts/Montserrat-VF.ttf", "scripts/fonts/NotoSansSC-VF.ttf", "scripts/fonts/MPLUS1-VF.ttf", "ui/public/favicon.svg",

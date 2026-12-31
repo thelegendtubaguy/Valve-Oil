@@ -12,13 +12,6 @@ probe_test = load_extra("probe_test")
 HARDWARE_GLITCHES = (-917505, -3, -2, 6955391)
 
 
-def vendor_line(value: int) -> str:
-    """Format a reading the way QIDI's cs1237 module reports it."""
-    return "// 传感器数据(%s): %d / %d / %.6f(mV)" % (
-        "-" if value < 0 else "+", value % (1 << 24), value, value * 2.5 / 128 / ((1 << 23) - 1) * 1000,
-    )
-
-
 def trace(*, base=-939000, change=250000, release=0, glitches=()):
     """Twelve baseline, twelve pressed, and twelve released readings with light noise."""
     noise = [n % 3 * 50 - 50 for n in range(12)]
@@ -52,32 +45,27 @@ class Printer:
             "heater_generic chamber": {"target": 0},
         }
         self.gcode = SimpleNamespace(
-            output_callbacks=[lambda message: self.console.append((self.time, message))],
             register_command=lambda name, handler, **kwargs: self.commands.update({name: handler}),
-            get_status=lambda eventtime: {"commands": {"WEIGHTING_DEBUG_QUERY": {}, **self.commands}},
-            gcode_handlers={"WEIGHTING_DEBUG_QUERY": self.query},
-            create_gcode_command=lambda command, commandline, params: SimpleNamespace(),
             run_script_from_command=self.run_script,
         )
+        self.probe = SimpleNamespace(mcu_probe=SimpleNamespace(read_counts=self.query))
         self.reactor = SimpleNamespace(monotonic=lambda: self.time, pause=self.pause)
         self.check = probe_test.load_config(SimpleNamespace(get_printer=lambda: self))
         self.gcmd = SimpleNamespace(
             get_int=lambda name, default: default if self.confirm is None else self.confirm,
             error=CommandError,
-            respond_info=lambda message: self.respond_raw("// " + message),
+            respond_info=lambda message: self.console.append((self.time, "// " + message)),
         )
 
     def get_reactor(self):
         return self.reactor
 
-    def lookup_object(self, name):
+    def lookup_object(self, name, default=None):
         if name == "gcode":
             return self.gcode
+        if name == "probe":
+            return self.probe
         return SimpleNamespace(get_status=lambda eventtime: self.objects[name])
-
-    def respond_raw(self, message):
-        for callback in self.gcode.output_callbacks:
-            callback(message)
 
     def pause(self, until):
         self.time = until
@@ -86,14 +74,13 @@ class Printer:
     def run_script(self, script):
         raise AssertionError("Unexpected G-code script: " + script)
 
-    def query(self, gcmd):
+    def query(self):
         self.queries.append(self.time)
         self.on_query()
         value = next(self.readings)
         if isinstance(value, Exception):
             raise value
-        for line in value if isinstance(value, list) else [value]:
-            self.respond_raw(vendor_line(line) if isinstance(line, int) else line)
+        return value
 
     def run(self):
         self.commands["_VO_TEST_PROBE"](self.gcmd)
@@ -104,13 +91,12 @@ class Printer:
 
 
 class LoadCellResponseCheckTests(unittest.TestCase):
-    def test_guided_check_detects_response_in_either_direction_without_raw_console_output(self):
+    def test_guided_check_detects_response_in_either_direction(self):
         for change in (250000, -250000):
             with self.subTest(change=change):
                 printer = Printer(trace(change=change))
                 self.assertEqual(printer.run(), "RESPONSE_DETECTED")
                 self.assertFalse(printer.check.active)
-                self.assertFalse(any("传感器" in message for message in printer.messages()))
                 self.assertTrue(any("does not verify the homing trigger" in message for message in printer.messages()))
 
                 reminders = [time for time, message in printer.console
@@ -155,22 +141,16 @@ class LoadCellResponseCheckTests(unittest.TestCase):
                 self.assertTrue(any("Do not home or probe" in message for message in printer.messages()))
 
     def test_bad_readout_stops_the_check_and_the_next_check_starts_cleanly(self):
-        # QIDI's handler raises IndexError when the MCU returns an empty reading.
-        for reading in ("", "// unrelated output", [1, 2], 1 << 23, CommandError("sensor timeout"),
-                        IndexError("index out of range")):
-            with self.subTest(reading=reading):
-                printer = Printer([reading] * 3)
-                with self.assertLogs(level="WARNING"):
-                    self.assertEqual(printer.run(), "INCONCLUSIVE")
-                self.assertEqual(len(printer.queries), 3)
-                self.assertFalse(printer.check.active)
-                if reading == "// unrelated output":
-                    self.assertIn(reading, printer.messages())
-                printer.readings = iter(trace())
-                self.assertEqual(printer.run(), "RESPONSE_DETECTED")
+        printer = Printer([CommandError("Unable to obtain 'query_cs1237_data' response")] * 3)
+        with self.assertLogs(level="WARNING"):
+            self.assertEqual(printer.run(), "INCONCLUSIVE")
+        self.assertEqual(len(printer.queries), 3)
+        self.assertFalse(printer.check.active)
+        printer.readings = iter(trace())
+        self.assertEqual(printer.run(), "RESPONSE_DETECTED")
 
     def test_transient_readout_failure_is_retried(self):
-        printer = Printer([IndexError("index out of range")] + trace())
+        printer = Printer([CommandError("Unable to obtain 'query_cs1237_data' response")] + trace())
         with self.assertLogs(level="WARNING"):
             self.assertEqual(printer.run(), "RESPONSE_DETECTED")
         self.assertEqual(len(printer.queries), 37)
@@ -195,7 +175,7 @@ class LoadCellResponseCheckTests(unittest.TestCase):
                     printer.run()
                 self.assertEqual(printer.queries, [])
         printer = Printer(trace())
-        printer.gcode.get_status = lambda eventtime: {"commands": {}}
+        printer.probe = None
         with self.assertRaises(CommandError):
             printer.run()
         self.assertEqual(printer.queries, [])

@@ -450,7 +450,7 @@ def fake_klipper_tree(system_root: Path, manifest, firmware: str, *, unit: bool 
     vo_klippy.write_bytes(b"\x7fELF Valve Oil vo_klippy")
     qidi = system_root / klipper_tree.QIDI_KLIPPY.lstrip("/")
     pins = {}
-    for relative in ("extras/box_stepper.so", "extras/cs1237.cpython-39-aarch64-linux-gnu.so"):
+    for relative in ("extras/box_stepper.so", "extras/box_device.cpython-39-aarch64-linux-gnu.so"):
         data = f"QIDI {relative} for {firmware}\n".encode()
         (qidi / relative).parent.mkdir(parents=True, exist_ok=True)
         (qidi / relative).write_bytes(data)

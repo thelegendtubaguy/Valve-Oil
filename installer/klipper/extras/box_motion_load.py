@@ -116,9 +116,6 @@ DIFF_MV, DIFF_MV_STEP, DIFF_MV_FLOOR = .1, .01, .07
 # row, READING_PERIOD s apart, each differ from it by more than diff_mv.
 BASELINE_READINGS, BASELINE_PERIOD = 20, .1
 READINGS_TO_PASS, READING_PERIOD = 5, .2
-# QIDI's conversion of the CS1237's signed 24-bit count to mV (box_extras'
-# get_probe_mv, harness 2026-12-21).
-MV_PER_COUNT = 2.5 / 128 / ((1 << 23) - 1) * 1000
 # QIDI PLA Basic's ID, and QIDI's top of an unknown ID's nozzle range, °C.
 PLA_BASIC = "QFA00"
 UNKNOWN_TOP = 240
@@ -708,34 +705,21 @@ class LoadFlows:
         return max(saved, DIFF_MV_FLOOR)
 
     def _read_mv(self):
-        """The load cell's reading, mV, as QIDI's get_probe_mv reads it from
-        [probe_air]'s CS1237; None for a reading with no data."""
+        """The load cell's reading, mV."""
         probe = self.printer.lookup_object("probe", None)
-        helper = getattr(getattr(probe, "mcu_probe", None), "_sensor_helper",
-                         None)
-        query = getattr(helper, "query_cs1237_end_cmd", None)
-        if query is None:
+        read_mv = getattr(getattr(probe, "mcu_probe", None), "read_mv", None)
+        if read_mv is None:
             raise self.printer.command_error(
                 "The toolhead load cell can't be read, so the load can't "
                 "tell whether the extruder took the filament")
-        # query_cs1237_read oid reg read_len, with QIDI's 0 for the last two.
-        data = (query.send([helper.oid, 0, 0]) or {}).get("data")
-        if not isinstance(data, (bytes, bytearray)) or len(data) < 3:
-            return None
-        return int.from_bytes(bytes(data[:3]), "little", signed=True) \
-            * MV_PER_COUNT
+        return read_mv()
 
     def _baseline(self):
         readings = []
         for index in range(BASELINE_READINGS):
             if index:
                 self.engine.wait(BASELINE_PERIOD)
-            reading = self._read_mv()
-            if reading is not None:
-                readings.append(reading)
-        if not readings:
-            raise self.printer.command_error(
-                "The toolhead load cell gave no readings")
+            readings.append(self._read_mv())
         return statistics.median(readings)
 
     def _check(self, extrusions, diff_mv, name):
@@ -748,15 +732,12 @@ class LoadFlows:
 
         def sample(eventtime):
             try:
-                reading = self._read_mv()
+                felt = abs(self._read_mv() - baseline) > diff_mv
             except Exception:
                 logging.exception("vo_box_motion: reading the load cell "
                                   "failed")
-                reading = None
-            if reading is not None and abs(reading - baseline) > diff_mv:
-                state["run"] += 1
-            else:
-                state["run"] = 0
+                felt = False
+            state["run"] = state["run"] + 1 if felt else 0
             if state["run"] >= READINGS_TO_PASS:
                 state["passed"] = True
                 return self.reactor.NEVER
