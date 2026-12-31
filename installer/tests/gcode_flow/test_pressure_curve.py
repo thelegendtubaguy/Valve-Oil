@@ -525,6 +525,19 @@ class PressureCurveTests(checks.FlowTestCase):
         self.settle(printer)
         self.assertEqual(self.in_use(printer), NAMES[PLA])
 
+    def test_nothing_at_the_toolhead_is_refused_after_a_box_unload(self):
+        for printer_id in (*FIRMWARE, "q2"):
+            with self.subTest(printer_id):
+                printer = self.printer(printer_id, variables=dict(VARIABLES, filament_slot16=PLA))
+                self.assertEqual(printer.status("vo_pressure_curve")["filament"]["id"], PLA)
+                printer.command("UNLOAD_FILAMENT_CONTROL SLOT=0")
+                self.assertEqual(printer.variables()["last_load_slot"], "slot16")
+                self.assertIsNone(printer.status("vo_pressure_curve")["filament"])
+                for command in ("VO_PRESSURE_CURVE_CALIBRATE", "VO_MAX_FLOW_CALIBRATE"):
+                    with self.assertRaisesRegex(printer.command_error, "Load the filament first"):
+                        self.calibrate(printer, f"{command} TEMP=220")
+                    self.assertEqual((printer.toolhead.moves, printer.status("extruder")["target"]), ([], 0.))
+
     def test_the_max_flow_is_the_last_one_whose_force_levels_off(self):
         for printer_id in FIRMWARE:
             with self.subTest(printer_id):
