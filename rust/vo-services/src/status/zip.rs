@@ -32,7 +32,7 @@ pub struct ZipWriter {
 pub struct Entry<'a> {
     zip: &'a mut ZipWriter,
     central: Central,
-    crc: Crc,
+    crc: crc32fast::Hasher,
     compressor: Box<CompressorOxide>,
     buffer: Vec<u8>,
     compressed: u64,
@@ -84,7 +84,7 @@ impl ZipWriter {
         Ok(Entry {
             zip: self,
             central,
-            crc: Crc::new(),
+            crc: crc32fast::Hasher::new(),
             compressor: crate::deflate::compressor(),
             buffer: vec![0u8; 64 * 1024],
             compressed: 0,
@@ -155,7 +155,7 @@ impl Entry<'_> {
     pub fn finish(mut self) -> io::Result<()> {
         self.deflate(&[], TDEFLFlush::Finish)?;
         let too_large = || io::Error::other("a file in the support bundle is too large");
-        self.central.crc = self.crc.value();
+        self.central.crc = self.crc.finalize();
         self.central.compressed = u32::try_from(self.compressed).map_err(|_| too_large())?;
         self.central.size = u32::try_from(self.size).map_err(|_| too_large())?;
         let end = self.zip.out.stream_position()?;
@@ -210,42 +210,6 @@ fn dos_time(seconds: i64) -> (u16, u16) {
     (time, date)
 }
 
-struct Crc(u32);
-
-impl Crc {
-    fn new() -> Crc {
-        Crc(!0)
-    }
-
-    fn update(&mut self, data: &[u8]) {
-        static TABLE: std::sync::OnceLock<[u32; 256]> = std::sync::OnceLock::new();
-        let table = TABLE.get_or_init(|| {
-            let mut table = [0u32; 256];
-            for (index, slot) in table.iter_mut().enumerate() {
-                let mut value = index as u32;
-                for _ in 0..8 {
-                    value = if value & 1 != 0 {
-                        0xEDB8_8320 ^ (value >> 1)
-                    } else {
-                        value >> 1
-                    };
-                }
-                *slot = value;
-            }
-            table
-        });
-        let mut crc = self.0;
-        for byte in data {
-            crc = table[((crc ^ u32::from(*byte)) & 0xff) as usize] ^ (crc >> 8);
-        }
-        self.0 = crc;
-    }
-
-    fn value(&self) -> u32 {
-        !self.0
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -298,9 +262,7 @@ mod tests {
         let data = &bytes[second + 30 + 15..second + 30 + 15 + compressed];
         let inflated = miniz_oxide::inflate::decompress_to_vec(data).unwrap();
         assert_eq!(inflated, big);
-        let mut check = Crc::new();
-        check.update(&big);
-        assert_eq!(check.value(), crc);
+        assert_eq!(crc32fast::hash(&big), crc);
         assert_eq!(
             &bytes[bytes.len() - 22..bytes.len() - 18],
             &0x0605_4b50u32.to_le_bytes()
@@ -317,12 +279,5 @@ mod tests {
             .map(|(at, _)| u32::from_le_bytes(bytes[at + 38..at + 42].try_into().unwrap()))
             .collect();
         assert_eq!(modes, vec![MEMBER_MODE; 4]);
-    }
-
-    #[test]
-    fn crc_is_zips() {
-        let mut crc = Crc::new();
-        crc.update(b"123456789");
-        assert_eq!(crc.value(), 0xCBF4_3926);
     }
 }

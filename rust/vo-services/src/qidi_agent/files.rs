@@ -329,30 +329,6 @@ pub(crate) mod zip {
         Ok(buffer)
     }
 
-    fn crc32(bytes: &[u8]) -> u32 {
-        static TABLE: std::sync::OnceLock<[u32; 256]> = std::sync::OnceLock::new();
-        let table = TABLE.get_or_init(|| {
-            let mut table = [0u32; 256];
-            for (index, slot) in table.iter_mut().enumerate() {
-                let mut value = index as u32;
-                for _ in 0..8 {
-                    value = if value & 1 != 0 {
-                        0xEDB8_8320 ^ (value >> 1)
-                    } else {
-                        value >> 1
-                    };
-                }
-                *slot = value;
-            }
-            table
-        });
-        let mut crc = !0u32;
-        for byte in bytes {
-            crc = table[((crc ^ u32::from(*byte)) & 0xff) as usize] ^ (crc >> 8);
-        }
-        !crc
-    }
-
     fn decode_name(raw: &[u8], flags: u16) -> String {
         if flags & 0x800 != 0 || raw.is_ascii() {
             return String::from_utf8_lossy(raw).into_owned();
@@ -517,18 +493,10 @@ pub(crate) mod zip {
                     .map_err(|error| format!("Error -3 while decompressing data: {error:?}"))?,
                 other => return Err(format!("compression type {other}")),
             };
-            if crc32(&content) != crc {
+            if crc32fast::hash(&content) != crc {
                 return Err(format!("Bad CRC-32 for file '{name}'"));
             }
             Ok(content)
-        }
-    }
-
-    #[cfg(test)]
-    mod tests {
-        #[test]
-        fn crc32_is_zips() {
-            assert_eq!(super::crc32(b"123456789"), 0xCBF4_3926);
         }
     }
 }
