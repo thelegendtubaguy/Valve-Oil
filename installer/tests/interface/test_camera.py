@@ -282,6 +282,11 @@ class Camera:
         for _, answer in viewers:
             self.frame(answer)
         self.assertEqual(self.streamer.asked, ["/?action=stream"])
+        # A still asked for as a frame comes is that frame, so it isn't cropped again.
+        for _ in range(10):
+            self.frame(viewers[0][1])
+            self.request("GET", "/?action=snapshot")
+        self.assertLess(self.streamer.asked.count("/?action=snapshot"), 10)
         for connection, answer in viewers:
             answer.close()
             connection.close()

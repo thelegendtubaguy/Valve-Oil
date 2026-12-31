@@ -20,11 +20,22 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// A picture, the zoom it was cropped to, and when it was asked for.
+type Kept = Option<(Instant, Zoom, Arc<Vec<u8>>)>;
+
+/// The kept picture, while it is at most [`BETWEEN`] old and shows `zoom`.
+fn recent(kept: &Kept, zoom: Zoom) -> Option<Arc<Vec<u8>>> {
+    kept.as_ref()
+        .filter(|(at, shown, _)| at.elapsed() < BETWEEN && *shown == zoom)
+        .map(|(_, _, picture)| Arc::clone(picture))
+}
+
 #[derive(Default)]
 struct State {
     watching: usize,
     reading: bool,
-    frame: Option<Arc<Vec<u8>>>,
+    /// The stream's newest frame.
+    frame: Kept,
     number: u64,
 }
 
@@ -33,7 +44,7 @@ struct State {
 #[derive(Default)]
 struct Stills {
     cropper: Cropper,
-    last: Option<(Instant, Zoom, Arc<Vec<u8>>)>,
+    last: Kept,
 }
 
 pub struct Feed {
@@ -134,10 +145,10 @@ impl Feed {
     pub fn still(&self) -> io::Result<Arc<Vec<u8>>> {
         let mut stills = locked(&self.stills);
         let zoom = self.zoom();
-        if let Some((at, shown, picture)) = &stills.last {
-            if at.elapsed() < BETWEEN && *shown == zoom {
-                return Ok(Arc::clone(picture));
-            }
+        // The stream has it cropped already while someone watches that.
+        let streamed = recent(&locked(&self.state).frame, zoom);
+        if let Some(picture) = streamed.or_else(|| recent(&stills.last, zoom)) {
+            return Ok(picture);
         }
         let (at, mut frame) = (Instant::now(), Vec::new());
         picture(&mut ask("snapshot")?, &mut frame)?;
@@ -164,7 +175,7 @@ impl Feed {
             while state.reading && (state.frame.is_none() || seen == Some(state.number)) {
                 state = self.news.wait(state).unwrap_or_else(|poisoned| poisoned.into_inner());
             }
-            let Some(frame) = state.frame.clone().filter(|_| seen != Some(state.number)) else {
+            let Some((_, _, frame)) = state.frame.clone().filter(|_| seen != Some(state.number)) else {
                 return Err(io::ErrorKind::UnexpectedEof.into());
             };
             let first = seen.is_none();
@@ -215,15 +226,17 @@ impl Feed {
             if last.is_some_and(|last| last.elapsed() < BETWEEN) {
                 continue;
             }
-            last = Some(Instant::now());
-            let shown = Arc::new(cropped(&mut cropper, self.zoom(), &frame));
+            let at = Instant::now();
+            last = Some(at);
+            let zoom = self.zoom();
+            let shown = Arc::new(cropped(&mut cropper, zoom, &frame));
             let mut state = locked(&self.state);
             if state.watching == 0 {
                 // Whoever comes next starts another reading, as this one is over once `reading` is cleared.
                 state.reading = false;
                 return Ok(());
             }
-            state.frame = Some(shown);
+            state.frame = Some((at, zoom, shown));
             state.number += 1;
             self.news.notify_all();
         }
