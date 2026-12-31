@@ -17,7 +17,6 @@ import {
   SquareTerminal,
   Sun,
   TriangleAlert,
-  X,
 } from 'lucide-react'
 import { href, useOnUpdates, useRoute, useSubPath, type Route } from './lib/router'
 import { homeEditing } from './lib/home-interaction'
@@ -604,7 +603,7 @@ function TopBar() {
           {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
         </button>
         <button
-          className="estop flex-none"
+          className="estop flex-none max-[374px]:gap-1! max-[374px]:px-2!"
           disabled={conn !== 'open'}
           onClick={async () => {
             // Fluidd's "Confirm emergency stop" setting, shared with it.
@@ -613,7 +612,7 @@ function TopBar() {
           }}
           title={t('app.topbar.estop_title')}
         >
-          <X size={14} /> <span className="hidden xl:inline">{t('app.topbar.estop')}</span>
+          <TriangleAlert size={14} /> <span className="hidden xl:inline">{t('app.topbar.estop')}</span>
           <span className="xl:hidden">{t('app.topbar.estop_short')}</span>
         </button>
       </div>
