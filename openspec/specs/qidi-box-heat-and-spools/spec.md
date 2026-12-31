@@ -787,8 +787,8 @@ While Moonraker has its Spoolman component, Valve Oil UI and the VO screen SHALL
 - **AND** when the slot is loaded, that spool becomes the active spool
 
 #### Scenario: Nothing is loaded
-- **WHEN** the Box is on, no slot's filament is at the toolhead, and a slot has a spool
-- **THEN** Valve Oil UI's Spoolman card calls no spool loaded and has no Change spool, and each slot it lists still opens the choice for that slot
+- **WHEN** the Box is on, nothing is at the toolhead, and a slot has filament or a spool
+- **THEN** Valve Oil UI's Spoolman card calls no spool loaded and has no Change spool, and lists each slot with filament or a spool, which opens the choice for that slot
 
 #### Scenario: A chosen spool sets the slot's filament
 - **WHEN** an operator gives a slot a spool in either UI, or Valve Oil UI's Change spool gives it to the loaded slot, while the slot's filament could be edited
