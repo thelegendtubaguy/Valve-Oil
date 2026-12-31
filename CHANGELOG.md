@@ -16,6 +16,36 @@
 - A new install no longer stops on a QIDI Box Valve Oil doesn't support yet. It asks whether to install without that Box, which you then can't use until a release supports it. See [Boards Valve Oil doesn't support yet](docs/install.md#boards-valve-oil-doesnt-support-yet).
 - A QIDI Box or mainboard whose bootloader differs from a supported one only in bytes it never uses now gets Valve Oil's firmware. Before, each such difference stopped a new install until a release added it, as in [issue #1047](https://github.com/thelegendtubaguy/valve-oil/issues/1047).
 - Valve Oil UI's sidebar no longer has a link to Fluidd. Fluidd is still installed at `http://<your printer's ip>/fluidd/`, and **Settings → About** still links to it.
+- After a Klipper error, a print no longer resumes by itself. That happened when a board dropped off the printer's USB, the nozzle didn't heat as expected, or Klipper's move queue overflowed. Klipper restarts, the heaters stay off, and Valve Oil UI and the VO screen offer to resume the print.
+- Starting another print now ends the offer to resume an interrupted one. A power cut early in the new print could offer to resume it at the earlier print's layer and position, which could drive the nozzle into it.
+- A print resumed after a power cut can be resumed again if the power fails while it heats and homes. It also keeps its plate and temperatures when Moonraker missed a save.
+- With **Park Head** on for timelapses, a print no longer waits forever for a picture that doesn't come.
+- Starting a large print no longer freezes temperatures and controls while the file is copied.
+- When a new scheduled print can't be saved, the schedule from before stays as it was.
+- Input shaper calibration no longer takes 53 to 105 MB of Klipper's memory for each axis. The shaper columns in its CSV file are now in the right rows.
+- Input shaper calibration can now start in Valve Oil UI while a QIDI Box is heating.
+- Phase correction and bed drying no longer trust the toolhead's position after a home on the Q2 that stopped partway.
+- Verifying a chopper tune now checks every resonance. If you saved registers from an earlier tune, tune again.
+- Klipper takes less of the processor's time for printing with input shaping and for its status. Timelapses, paired printers, and a printer without a USB tag reader take less too.
+- Bed drying, bed soaks, lubrication, and the motors-off timer now wait while a 3MF is being unpacked.
+- The VO screen now shows the right layer number, the measured pressure advance and max flow, the fitted hotend, and **Don't limit** in **Tune**.
+- The VO screen's heater targets stop at the highest temperatures QIDI gives for the printer. The heater keypads on Control and the heater chart now have the same wording and limits.
+- A tap on the VO screen no longer presses a button that appeared under your finger.
+- On the VO screen, moving Z up or down for the Z offset before Z is homed no longer tries to move, and a spare Box slot waiting to eject no longer offers **Eject**.
+- When a print is refused after you leave its options, the VO screen now says why.
+- **Files** on the VO screen offers the network share whenever the printer is free.
+- On the VO screen, a setting you change no longer flips back for a minute, the Stats and Gallery screensavers stay current, and the question about a blank spool tag comes back after a dropped connection.
+- **Preheat** and **Control → Temperatures** on the VO screen now reach every temperature preset.
+- **Preheat**, **Tune**, the heater chart, **Pause at layer**, and **Leave out** on the VO screen are off while Klipper isn't ready, as in Valve Oil UI.
+- The USB tab in **Files** on the VO screen no longer disappears for a moment.
+- A Wi-Fi scan that gets stuck no longer blocks later ones, and **Disconnect** works in the SSH console after a large paste.
+- A notification keeps its photo when a test message is sent at the same time.
+- Paired printers in groups of five or more now see each other's slots and statistics on time.
+- The printer now looks for updates every 6 hours, or as often as you chose. A check ran every hour.
+- The Smart 5's mainboard firmware is now `02.01.01.110-valve-oil.2`. QIDI's sends Klipper a status message many times a second that is meant to go out every 5 seconds, which took processor time. An update flashes it by itself, so keep the printer powered on.
+- Installing or updating puts QIDI's own `homing.py` back in QIDI's Klipper, which runs again after an uninstall. A `homing.py` you changed yourself is left alone and no longer stops an install or uninstall.
+- The console again names the resonance test it runs and its settings.
+- Messages now call the external spool "the external spool" instead of "5A" or "slot16".
 
 ## 26.12.28.5
 - A print whose file name has a `%` can now be queued, scheduled, and printed again with **Print more**. Adding one to the queue from Valve Oil UI or the VO screen shut Klipper down, and a print that was running failed. A `%` in the name of a saved bed mesh, or of the filament chosen for a blank spool tag, did the same.
