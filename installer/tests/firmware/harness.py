@@ -162,6 +162,19 @@ def earlier_thr_image(stock, spec, index=0):
     return stock[:offset] + bytes([stock[offset] ^ 0xFF]) + stock[offset + 1:]
 
 
+# What the Smart 5 mainboard's 02.01.01.110-valve-oil.1 changed in place in QIDI's image: offset, and bytes.
+SMART5_VALVE_OIL_1 = ((0x23E0, 4), (0x23E8, 4), (0x7C54, 4), (0xE300, 4), (0xE30E, 4), (0xE31A, 1), (0xE334, 4))
+
+
+def earlier_mainboard_image(stock, size):
+    """The Smart 5 mainboard's 02.01.01.110-valve-oil.1, `size` bytes: QIDI's image with those bytes changed, and more
+    behind its end."""
+    image = bytearray(stock)
+    for offset, length in SMART5_VALVE_OIL_1:
+        image[offset:offset + length] = bytes(value ^ 0xFF for value in stock[offset:offset + length])
+    return bytes(image) + b"\x11" * (size - len(stock))
+
+
 def synthetic_thr_manifest(name):
     """synthetic_manifest for a THR, whose pinned image is the one in the repository."""
     manifest = json.loads((REPO_ROOT / "firmware" / name).read_text())
@@ -198,7 +211,7 @@ def synthetic_manifest(name):
 
     The stand-in is zeros except where the manifest's patches expect QIDI's bytes, so the project's patcher and the
     tools' hash checks run on it as they do on the real image. The manifest admits each earlier build of the fix
-    (superseded_image), one QIDI predecessor where the real manifest names any (predecessor_image), one carried image
+    (superseded_image, or earlier_mainboard_image for one with a size of its own), one QIDI predecessor where the real manifest names any (predecessor_image), one carried image
     and one build of the board's maker where it names any (carried_image, maker_image), and, where it lists bootloaders, only the returned one. Returns (manifest,
     stock image, bootloader).
     """
@@ -223,8 +236,9 @@ def synthetic_manifest(name):
     spec["stock_sha256"] = hashlib.sha256(stock).hexdigest()
     spec["patched_sha256"] = hashlib.sha256(patched).hexdigest()
     if spec.get("superseded"):
-        spec["superseded"] = [{**entry, "sha256": hashlib.sha256(superseded_image(stock, index)).hexdigest()}
-                              for index, entry in enumerate(spec["superseded"])]
+        spec["superseded"] = [{**entry, "sha256": hashlib.sha256(
+            earlier_mainboard_image(stock, entry["size"]) if "size" in entry else superseded_image(stock, index)
+        ).hexdigest()} for index, entry in enumerate(spec["superseded"])]
     if spec.get("predecessors"):
         earlier = predecessor_image(stock)
         spec["predecessors"] = [{"version": spec["predecessors"][0]["version"], "size": len(earlier),

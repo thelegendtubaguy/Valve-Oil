@@ -922,7 +922,7 @@ class PhaseCorrectionTest(unittest.TestCase):
 
     def test_smart5_keeps_its_calibration_on_valve_oils_mainboard_firmware(self) -> None:
         def firmware(printer):
-            printer.mcu.get_status = lambda eventtime=None: {"mcu_version": "02.01.01.110-valve-oil.1"}
+            printer.mcu.get_status = lambda eventtime=None: {"mcu_version": "02.01.01.110-valve-oil.2"}
         printer = Printer(cuc=True, profile_for=cuc_calibrated, saved={"vo_phase_correction": 1}, prepare=firmware)
         printer.home()
         self.assertEqual(printer.why(), {"stepper_x": None, "stepper_y": None})
