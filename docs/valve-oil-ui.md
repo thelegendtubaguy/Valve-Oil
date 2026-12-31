@@ -71,7 +71,7 @@ Browsers don't offer to install it as an app, because the printer serves it over
 | **General** | The printer's name, color, icon, [time zone](#time-zone), and [clock](#clock), and this browser's [language](#language) and theme |
 | **Add-ons** | [Remote access and AI failure detection](addons.md) |
 | **Alerts** | [Notifications](notifications.md), the [load alert](qidi-box.md#load-alert)'s tune and light, the [finished print light](print-start.md#finished-print-light), and [quiet hours](settings.md#quiet-hours) |
-| **Camera and timelapse** | Cameras, and timelapse videos |
+| **Camera and timelapse** | Cameras, the printer's [camera picture](#camera-picture), and timelapse videos |
 | **Filament and Box** | What happens [when a spool runs out](qidi-box.md#when-a-spool-runs-out), the [humidity warning](qidi-box.md#box-humidity), temperature presets, which can also set the auxiliary fan's speed, [where spools are kept](spoolman.md#where-spools-are-kept), and the QIDI Box's fans under **Advanced** |
 | **Hardware** | The fitted [hotend](tools.md#hotends) and [polar cooler](print-start.md#polar-cooler), step loss, and fans, with the bed mesh's area under **Advanced** |
 | **Network** | [Wi-Fi and Ethernet](#network), the [network share](network-shares.md), and the [password](#password) |
@@ -98,6 +98,18 @@ Valve Oil's [saved settings](settings.md#saved-settings) are in **Settings**, on
 - Settings few people need are under **Advanced**. Press it to open them.
 - Turning on **Correct the position after a slip** turns the step-loss monitor on too, and the monitor stays on until it's turned off.
 - The **?** beside each setting opens its section of these docs.
+
+## Camera picture
+
+**Settings → Camera and timelapse** has **Picture** beside the printer's own camera. It opens the camera live, with its settings beside it. A change shows at once, and the camera keeps it after a restart.
+
+- **Zoom** goes up to 4×. Drag the picture to choose what it shows. Everything that opens the printer's camera at its usual address, `/webcam/`, shows the zoomed picture, including Fluidd and timelapses. Reload a page that already showed the camera. Photos in [notifications](notifications.md) always show the whole picture. Zooming enlarges part of the picture, so it has less detail. A higher **Resolution** gives some of it back. A zoomed stream has at most 10 frames a second.
+- **Brightness**, **Contrast**, **Saturation**, **Sharpness**, **Hue**, and white balance are the camera's own. Exposure, gain, gamma, and flicker reduction are under **Advanced**. If the picture flickers under room lights, set **Flicker reduction** to your mains frequency, 50 or 60 Hz. Each camera shows only what it has. The Smart 5's sets its exposure itself.
+- **Resolution** and **Frame rate** restart the camera, so you can change them only between prints. If the camera doesn't start with the new ones, the earlier ones come back.
+- During a print with a timelapse, the zoom can't be changed, so every frame shows the same view.
+- **Reset picture** puts the camera's own values back. It doesn't change the zoom, the resolution, or the frame rate.
+
+The settings are saved in `crowsnest.conf`, where you can still edit them by hand.
 
 ## Network
 

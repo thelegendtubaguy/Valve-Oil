@@ -10,7 +10,7 @@ export type SearchEntry = {
   /** The result's page when it isn't a section of Settings. */
   route?: [Route, ...string[]]
   /** The options dialog the row is in, which opens over Settings. */
-  dialog?: 'toolhead' | 'preview'
+  dialog?: 'toolhead' | 'preview' | 'camera'
 }
 
 function normalize(text: string, language: string) {

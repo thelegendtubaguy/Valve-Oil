@@ -4,6 +4,7 @@
 - Settings in Valve Oil UI are now on fewer pages, sorted by what they're for, such as **Printing**, **Filament and Box**, **Hardware**, and **Alerts**. Settings that few people need are under **Advanced**, and one that does nothing while another is off shows once that one is on. See [Settings](docs/valve-oil-ui.md#settings).
 - Valve Oil UI can search Settings by name, description, or common terms and take you to a match. See [Find a setting](docs/valve-oil-ui.md#find-a-setting).
 - **Updates** in Valve Oil UI is now a tab of **System**, which shows a dot while an update waits or runs. The installer's logs are with the other logs.
+- **Settings → Camera and timelapse** in Valve Oil UI can now set the printer's camera. **Picture** beside it has brightness, contrast, white balance, exposure, resolution, frame rate, and a zoom of up to 4×, with the camera live as you change them. Fluidd and timelapses show the zoom too. See [Camera picture](docs/valve-oil-ui.md#camera-picture).
 - Toolhead and G-code preview options moved out of Settings, to the toolhead card and the preview.
 - Valve Oil UI's Settings no longer have options that did nothing, such as the jog distances, the file list's sort order, and the CPU throttling warning.
 - Spools are now always kept, on the printer or on a Spoolman server. A printer with **Keep spools** set to **Off** keeps them itself after the update. See [Where spools are kept](docs/spoolman.md#where-spools-are-kept).

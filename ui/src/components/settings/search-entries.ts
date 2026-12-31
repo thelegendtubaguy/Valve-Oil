@@ -1,13 +1,15 @@
 import { t } from '../../i18n'
 import { useStore } from '../../lib/store'
+import { useCamera } from '../../state/camera'
 import { useTimelapse } from '../../state/history'
+import { ADVANCED_CONTROLS, PICTURE_CONTROLS, shownControls } from '../../state/camera-model'
 import { usePrinter } from '../../state/printer'
 import { printerClock } from '../../state/printer-clock'
 import { valveOil } from '../../state/valve-oil'
 import type { TimelapseSettings } from '../history/logic'
 import type { SearchEntry } from './search-settings'
 import {
-  GENERAL_ROWS, PASSWORD_ROWS, PREVIEW_ROWS, TIMELAPSE_ROWS, TOOLHEAD_ROWS, TOUCHSCREEN_ROWS,
+  CAMERA_ROWS, GENERAL_ROWS, PASSWORD_ROWS, PREVIEW_ROWS, TIMELAPSE_ROWS, TOOLHEAD_ROWS, TOUCHSCREEN_ROWS,
   hasRgbLight, timelapseAvailability, toolheadAvailability, type SettingSearchRow,
 } from './search-rows'
 
@@ -37,11 +39,14 @@ function timelapseRows(s: TimelapseSettings | null): SettingSearchRow[] {
   ]
 }
 
+const { zoom, resolution, rate, ...controls } = CAMERA_ROWS
+
 export function useSearchEntries(): SearchEntry[] {
   const rgb = usePrinter(hasRgbLight)
   const toolheadHas = usePrinter(toolheadAvailability)
   const hasClock = useStore(printerClock, (s) => s != null)
   const hasScreen = useStore(valveOil, (s) => !!s.status?.screen)
+  const camera = useCamera()
   const timelapseSettings = useTimelapse((s) => s.settings)
 
   return [
@@ -55,5 +60,7 @@ export function useSearchEntries(): SearchEntry[] {
     ...entries('network', Object.values(PASSWORD_ROWS)),
     ...entries('touchscreen', hasScreen ? [...Object.values(touchscreen), ...(rgb ? [rgbSleep] : [])] : []),
     ...entries('camera', timelapseRows(timelapseSettings)),
+    ...entries('camera', camera ? [zoom, resolution, rate, ...shownControls(camera.controls, [...PICTURE_CONTROLS, ...ADVANCED_CONTROLS]).map((c) => controls[c.id])] : [])
+      .map((entry) => ({ ...entry, dialog: 'camera' as const, aliases: t('settings.cameras.picture.title') })),
   ]
 }

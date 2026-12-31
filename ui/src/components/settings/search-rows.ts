@@ -78,6 +78,26 @@ export const TIMELAPSE_ROWS = {
   outputFps: ['settings.timelapse.output_fps'],
 } as const satisfies Record<string, SettingSearchRow>
 
+// By the camera service's names for its controls (state/camera-model.ts).
+export const CAMERA_ROWS = {
+  zoom: ['settings.cameras.picture.zoom'],
+  brightness: ['settings.cameras.picture.brightness'],
+  contrast: ['settings.cameras.picture.contrast'],
+  saturation: ['settings.cameras.picture.saturation'],
+  sharpness: ['settings.cameras.picture.sharpness'],
+  hue: ['settings.cameras.picture.hue'],
+  white_balance_auto: ['settings.cameras.picture.white_balance_auto'],
+  white_balance: ['settings.cameras.picture.white_balance'],
+  exposure_auto: ['settings.cameras.picture.exposure_auto'],
+  exposure: ['settings.cameras.picture.exposure'],
+  gain: ['settings.cameras.picture.gain'],
+  gamma: ['settings.cameras.picture.gamma'],
+  backlight: ['settings.cameras.picture.backlight'],
+  power_line: ['settings.cameras.picture.power_line'],
+  resolution: ['settings.cameras.picture.resolution'],
+  rate: ['settings.cameras.picture.rate'],
+} as const satisfies Record<string, SettingSearchRow>
+
 export const PASSWORD_ROWS = {
   current: ['settings.password.current'],
   next: ['settings.password.new'],

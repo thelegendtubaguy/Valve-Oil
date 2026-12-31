@@ -188,6 +188,43 @@
       "hls": "Transmisión HLS",
       "ip": "Cámara IP",
       "iframe": "Página HTTP"
+    },
+    "picture": {
+      "open": "Imagen",
+      "title": "Imagen de la cámara",
+      "zoom": "Zoom",
+      "drag": "Arrastra la imagen para elegir lo que muestra.",
+      "zoom_locked": "Puedes cambiarlo después de esta impresión, cuyo timelapse se está grabando.",
+      "brightness": "Brillo",
+      "contrast": "Contraste",
+      "saturation": "Saturación",
+      "sharpness": "Nitidez",
+      "hue": "Tono",
+      "white_balance_auto": "Balance de blancos automático",
+      "white_balance": "Balance de blancos",
+      "exposure_auto": "Exposición automática",
+      "exposure": "Exposición",
+      "gain": "Ganancia",
+      "gamma": "Gamma",
+      "backlight": "Compensación de contraluz",
+      "power_line": "Reducción de parpadeo",
+      "automatic": "Automático",
+      "resolution": "Resolución",
+      "rate": "Fotogramas por segundo",
+      "between_prints": "Puedes cambiarla entre impresiones.",
+      "restarting": "Reiniciando la cámara…",
+      "advanced": "Avanzado",
+      "reset": "Restablecer imagen",
+      "error": {
+        "camera": "La cámara de la impresora no está conectada.",
+        "value": "La cámara no acepta este valor.",
+        "save": "No se guardaron los ajustes de la cámara.",
+        "refused": "La cámara no aceptó este ajuste.",
+        "busy": "La resolución y los fotogramas por segundo solo se pueden cambiar entre impresiones.",
+        "timelapse": "El zoom no cambia mientras hay una impresión con timelapse.",
+        "restart": "La cámara no arrancó con los ajustes nuevos, así que se restauraron los anteriores.",
+        "service": "El servicio de la cámara de la impresora no respondió."
+      }
     }
   },
   "presets": {

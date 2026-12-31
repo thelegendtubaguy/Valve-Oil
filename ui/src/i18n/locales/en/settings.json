@@ -188,6 +188,43 @@
       "hls": "HLS Stream",
       "ip": "IP Camera",
       "iframe": "HTTP page"
+    },
+    "picture": {
+      "open": "Picture",
+      "title": "Camera picture",
+      "zoom": "Zoom",
+      "drag": "Drag the picture to choose what it shows.",
+      "zoom_locked": "You can change it after this print, whose timelapse is recording.",
+      "brightness": "Brightness",
+      "contrast": "Contrast",
+      "saturation": "Saturation",
+      "sharpness": "Sharpness",
+      "hue": "Hue",
+      "white_balance_auto": "Automatic white balance",
+      "white_balance": "White balance",
+      "exposure_auto": "Automatic exposure",
+      "exposure": "Exposure",
+      "gain": "Gain",
+      "gamma": "Gamma",
+      "backlight": "Backlight compensation",
+      "power_line": "Flicker reduction",
+      "automatic": "Automatic",
+      "resolution": "Resolution",
+      "rate": "Frame rate",
+      "between_prints": "You can change it between prints.",
+      "restarting": "Restarting the camera…",
+      "advanced": "Advanced",
+      "reset": "Reset picture",
+      "error": {
+        "camera": "The printer's camera isn't connected.",
+        "value": "The camera doesn't take this value.",
+        "save": "The camera's settings weren't saved.",
+        "refused": "The camera didn't take this setting.",
+        "busy": "The resolution and frame rate can be changed only between prints.",
+        "timelapse": "The zoom stays as it is while a print with a timelapse runs.",
+        "restart": "The camera didn't start with the new settings, so the earlier ones were put back.",
+        "service": "The printer's camera service didn't answer."
+      }
     }
   },
   "presets": {

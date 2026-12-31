@@ -114,9 +114,10 @@ function thumbSvg(name) {
 </svg>`
 }
 
-function camSvg() {
+/** What the camera sees, through its zoom and picture settings (fake/camera.mjs) when given. */
+function camSvg(view = { box: '0 0 1280 720', filter: 'none' }) {
   const p = state.status.virtual_sdcard.progress
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720">
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="${view.box}" style="filter: ${view.filter}">
   <defs><radialGradient id="r" cx=".5" cy=".1" r=".9"><stop offset="0" stop-color="#4a505c"/><stop offset=".7" stop-color="#15171c"/></radialGradient></defs>
   <rect width="1280" height="720" fill="url(#r)"/>
   <path d="M140 680 L1140 680 L980 470 L300 470Z" fill="#2a2e36"/>
@@ -1476,7 +1477,7 @@ const server = createServer(async (req, res) => {
     }
     if (path.startsWith('/webcam/') || path.startsWith('/webcam2/')) {
       res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-store' })
-      return res.end(camSvg())
+      return res.end(camSvg(path.startsWith('/webcam/') ? fake.cameraView() : undefined))
     }
     if (path.startsWith('/server/files/gcodes/') && path.includes('/.thumbs/')) {
       const name = path.split('/').pop().replace(/-\d+x\d+\.png$/, '')

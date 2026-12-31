@@ -2,7 +2,7 @@
 units and Python files of the services it replaces (openspec/specs/host-optimizations, "The services' program is
 installed and removed with the package"). Each moved service gets the same tests: vo-qidi-block, a root Type=notify
 service, vo-remote-screen, a sandboxed one that ran from Moonraker's virtualenv, vo-qidi-agent, which ran from five
-Python files, and vo-addons and vo-status, whose jobs outlive them. vo-ssh-console and vo-shares start from
+Python files, and vo-addons and vo-status, whose jobs outlive them. vo-ssh-console, vo-shares, and vo-camera start from
 their sockets, vo-filaments, new with Valve Oil's filament library, runs the library's service, vo-notify sends
 notifications, and vo-peers pairs printers."""
 from __future__ import annotations
@@ -19,6 +19,7 @@ from unittest import mock
 from installer.runtime import (
     addons_service,
     box_config,
+    camera_service,
     filaments_service,
     install_flow,
     notify_service,
@@ -915,6 +916,30 @@ class SharesServiceTests(SocketUnitCase, unittest.TestCase):
         self.assertFalse(cache.exists())
         self.assertTrue(settings.exists() and copy.exists())
         shares_service.remove_cache(self.paths)
+
+
+class CameraServiceTests(SocketUnitCase, unittest.TestCase):
+    """The camera's settings and zoom (openspec/specs/valve-oil-system, "The zoom takes nothing from a print")."""
+
+    SERVICE = camera_service
+    OPERATIONS = (vo_services.OPERATION, camera_service.SERVICE_OPERATION, camera_service.SOCKET_OPERATION)
+
+    def test_the_unit_may_use_the_camera_and_yields_to_a_print(self) -> None:
+        unit = camera_service.SERVICE_CONTENT
+        for line in ("User=qidi", "SupplementaryGroups=video", "Restart=no", "Nice=15", "CPUAffinity=0", "CPUQuota=33%",
+                     f"PartOf={camera_service.SOCKET}", "ReadWritePaths=/home/qidi/printer_data"):
+            self.assertIn(f"\n{line}\n", unit)
+        self.assertIn(f"\nExecStart={PROGRAM} camera\n", unit)
+        self.assertNotIn("[Install]", unit)
+        self.assertIn(f"\nListenStream=127.0.0.1:{camera_service.LISTEN_PORT}\n", camera_service.SOCKET_CONTENT)
+        self.assertIn(camera_service.SOCKET, vo_services.UNITS)
+
+    def test_nginx_authorizes_the_settings_and_crops_only_while_zoomed_in(self) -> None:
+        settings = nginx_location("^~ /vo-camera/")
+        self.assertEqual(settings[0], "auth_request /vo-camera-auth;")
+        self.assertEqual(settings[1], f"proxy_pass http://127.0.0.1:{camera_service.LISTEN_PORT}/;")
+        self.assertEqual(nginx_location("= /vo-camera-auth"), nginx_location("= /vo-addons-auth"))
+        self.assertIn(f"if (!-f {camera_service.ZOOM_FILE}) {{", nginx_location("= /webcam/"))
 
 
 if __name__ == "__main__":

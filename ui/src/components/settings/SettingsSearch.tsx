@@ -4,6 +4,7 @@ import { t, languageStore } from '../../i18n'
 import { href, navigate, useSubPath, type Route } from '../../lib/router'
 import { useStore } from '../../lib/store'
 import { focusSetting } from './common'
+import { CameraPicture } from './CameraPicture'
 import { PreviewOptions } from './GcodePreviewSettings'
 import { ToolheadOptions } from './Toolhead'
 import { printerSearchEntry, usePrinterSettingRows } from './printer-setting-rows'
@@ -105,6 +106,7 @@ export function SettingsSearch({ sections, connected, children }: {
         ) : <p role="status" className="m-0 px-2.5 py-2 text-ink-3">{t('settings.search.no_match')}</p>
       ) : children}
       {dialog?.dialog === 'toolhead' && <ToolheadOptions row={dialog.id} onClose={() => setDialog(null)} />}
+      {dialog?.dialog === 'camera' && <CameraPicture row={dialog.id} onClose={() => setDialog(null)} />}
       {dialog?.dialog === 'preview' && <PreviewOptions row={dialog.id} onClose={() => setDialog(null)} />}
     </>
   )

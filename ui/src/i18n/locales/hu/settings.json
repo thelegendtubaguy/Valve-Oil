@@ -188,6 +188,43 @@
       "hls": "HLS élőkép",
       "ip": "IP-kamera",
       "iframe": "HTTP-oldal"
+    },
+    "picture": {
+      "open": "Kép",
+      "title": "Kamerakép",
+      "zoom": "Nagyítás",
+      "drag": "Húzd a képet oda, amit látni szeretnél.",
+      "zoom_locked": "A nyomtatás után módosíthatod, mert most timelapse készül.",
+      "brightness": "Fényerő",
+      "contrast": "Kontraszt",
+      "saturation": "Telítettség",
+      "sharpness": "Élesség",
+      "hue": "Színárnyalat",
+      "white_balance_auto": "Automatikus fehéregyensúly",
+      "white_balance": "Fehéregyensúly",
+      "exposure_auto": "Automatikus expozíció",
+      "exposure": "Expozíció",
+      "gain": "Erősítés",
+      "gamma": "Gamma",
+      "backlight": "Ellenfény-kompenzáció",
+      "power_line": "Villódzáscsökkentés",
+      "automatic": "Automatikus",
+      "resolution": "Felbontás",
+      "rate": "Képkockasebesség",
+      "between_prints": "Két nyomtatás között módosíthatod.",
+      "restarting": "A kamera újraindul…",
+      "advanced": "Speciális",
+      "reset": "Kép visszaállítása",
+      "error": {
+        "camera": "A nyomtató kamerája nincs csatlakoztatva.",
+        "value": "A kamera nem fogadja el ezt az értéket.",
+        "save": "A kamera beállításai nem lettek elmentve.",
+        "refused": "A kamera nem fogadta el ezt a beállítást.",
+        "busy": "A felbontás és a képkockasebesség csak két nyomtatás között módosítható.",
+        "timelapse": "A nagyítás nem módosítható, amíg timelapse-szel futó nyomtatás tart.",
+        "restart": "A kamera nem indult el az új beállításokkal, ezért a korábbiak kerültek vissza.",
+        "service": "A nyomtató kameraszolgáltatása nem válaszolt."
+      }
     }
   },
   "presets": {

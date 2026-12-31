@@ -188,6 +188,43 @@
       "hls": "Flux HLS",
       "ip": "Caméra IP",
       "iframe": "Page HTTP"
+    },
+    "picture": {
+      "open": "Image",
+      "title": "Image de la caméra",
+      "zoom": "Zoom",
+      "drag": "Faites glisser l’image pour choisir ce qu’elle montre.",
+      "zoom_locked": "Vous pourrez le modifier après cette impression, dont le timelapse est en cours.",
+      "brightness": "Luminosité",
+      "contrast": "Contraste",
+      "saturation": "Saturation",
+      "sharpness": "Netteté",
+      "hue": "Teinte",
+      "white_balance_auto": "Balance des blancs automatique",
+      "white_balance": "Balance des blancs",
+      "exposure_auto": "Exposition automatique",
+      "exposure": "Exposition",
+      "gain": "Gain",
+      "gamma": "Gamma",
+      "backlight": "Compensation du contre-jour",
+      "power_line": "Réduction du scintillement",
+      "automatic": "Automatique",
+      "resolution": "Résolution",
+      "rate": "Images par seconde",
+      "between_prints": "Vous pouvez la modifier entre deux impressions.",
+      "restarting": "Redémarrage de la caméra…",
+      "advanced": "Avancé",
+      "reset": "Réinitialiser l’image",
+      "error": {
+        "camera": "La caméra de l’imprimante n’est pas connectée.",
+        "value": "La caméra n’accepte pas cette valeur.",
+        "save": "Les paramètres de la caméra n’ont pas été enregistrés.",
+        "refused": "La caméra n’a pas accepté ce paramètre.",
+        "busy": "La résolution et le nombre d’images par seconde se modifient uniquement entre deux impressions.",
+        "timelapse": "Le zoom ne change pas pendant une impression avec timelapse.",
+        "restart": "La caméra n’a pas démarré avec les nouveaux paramètres, les précédents ont donc été rétablis.",
+        "service": "Le service de la caméra de l’imprimante n’a pas répondu."
+      }
     }
   },
   "presets": {

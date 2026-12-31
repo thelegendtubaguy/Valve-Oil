@@ -3,6 +3,7 @@ import { createElement } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { TIMELAPSE_DEFAULTS } from '../history/logic'
 import { parseVoStatus, VO_STATUS_SCHEMA } from '../../qidi/vo-status'
+import { cameraStore } from '../../state/camera'
 import { timelapse } from '../../state/history'
 import { printer } from '../../state/printer'
 import { printerClock } from '../../state/printer-clock'
@@ -21,6 +22,7 @@ afterEach(() => {
     printerClock.set(initialClock)
     valveOil.set(initialValveOil)
     timelapse.set(initialTimelapse)
+    cameraStore.set(null)
   })
 })
 
@@ -80,5 +82,17 @@ describe('row search visibility', () => {
     expect(ids()).not.toContain('settings.timelapse.retract_distance')
     expect(ids()).toContain('settings.timelapse.target_length')
     expect(ids()).not.toContain('settings.timelapse.output_fps')
+  })
+
+  it('finds the camera settings its camera has, once the printer has one', () => {
+    const ids = listed()
+    expect(ids()).not.toContain('settings.cameras.picture.zoom')
+    act(() => cameraStore.set({
+      camera: { size: '1280x720', fps: 15, sizes: [{ size: '1280x720', fps: 30 }], rates: [15] },
+      controls: [{ id: 'brightness', kind: 'range', value: 0, min: -1, max: 1, step: 1 }],
+      changed: false, zoom: { factor: 1, x: 0.5, y: 0.5 }, busy: false, zoom_locked: false,
+    }))
+    expect(ids()).toEqual(expect.arrayContaining(['settings.cameras.picture.zoom', 'settings.cameras.picture.resolution', 'settings.cameras.picture.brightness']))
+    expect(ids()).not.toContain('settings.cameras.picture.gain')
   })
 })

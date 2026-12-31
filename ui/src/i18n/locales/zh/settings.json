@@ -188,6 +188,43 @@
       "hls": "HLS 流",
       "ip": "IP 摄像头",
       "iframe": "HTTP 页面"
+    },
+    "picture": {
+      "open": "画面",
+      "title": "摄像头画面",
+      "zoom": "缩放",
+      "drag": "拖动画面来选择显示的部分。",
+      "zoom_locked": "正在录制延时摄影，可在本次打印结束后更改。",
+      "brightness": "亮度",
+      "contrast": "对比度",
+      "saturation": "饱和度",
+      "sharpness": "锐度",
+      "hue": "色调",
+      "white_balance_auto": "自动白平衡",
+      "white_balance": "白平衡",
+      "exposure_auto": "自动曝光",
+      "exposure": "曝光",
+      "gain": "增益",
+      "gamma": "伽马",
+      "backlight": "背光补偿",
+      "power_line": "防闪烁",
+      "automatic": "自动",
+      "resolution": "分辨率",
+      "rate": "帧率",
+      "between_prints": "可在两次打印之间更改。",
+      "restarting": "正在重启摄像头…",
+      "advanced": "高级",
+      "reset": "重置画面",
+      "error": {
+        "camera": "打印机的摄像头未连接。",
+        "value": "摄像头不支持此数值。",
+        "save": "摄像头设置未保存。",
+        "refused": "摄像头未接受此设置。",
+        "busy": "分辨率和帧率只能在两次打印之间更改。",
+        "timelapse": "带延时摄影的打印进行时，缩放保持不变。",
+        "restart": "摄像头无法使用新设置启动，已恢复之前的设置。",
+        "service": "打印机的摄像头服务没有响应。"
+      }
     }
   },
   "presets": {

@@ -188,6 +188,43 @@
       "hls": "HLS ストリーム",
       "ip": "IP カメラ",
       "iframe": "HTTP ページ"
+    },
+    "picture": {
+      "open": "画質",
+      "title": "カメラの画質",
+      "zoom": "ズーム",
+      "drag": "映像をドラッグして表示する範囲を選びます。",
+      "zoom_locked": "タイムラプスを撮影中のため、この印刷の後に変更できます。",
+      "brightness": "明るさ",
+      "contrast": "コントラスト",
+      "saturation": "彩度",
+      "sharpness": "シャープネス",
+      "hue": "色相",
+      "white_balance_auto": "自動ホワイトバランス",
+      "white_balance": "ホワイトバランス",
+      "exposure_auto": "自動露出",
+      "exposure": "露出",
+      "gain": "ゲイン",
+      "gamma": "ガンマ",
+      "backlight": "逆光補正",
+      "power_line": "ちらつき低減",
+      "automatic": "自動",
+      "resolution": "解像度",
+      "rate": "フレームレート",
+      "between_prints": "印刷していないときに変更できます。",
+      "restarting": "カメラを再起動中…",
+      "advanced": "詳細設定",
+      "reset": "画質をリセット",
+      "error": {
+        "camera": "プリンターのカメラが接続されていません。",
+        "value": "カメラはこの値に対応していません。",
+        "save": "カメラの設定を保存できませんでした。",
+        "refused": "カメラがこの設定を受け付けませんでした。",
+        "busy": "解像度とフレームレートは、印刷していないときにのみ変更できます。",
+        "timelapse": "タイムラプス付きの印刷中はズームを変更できません。",
+        "restart": "新しい設定でカメラが起動しなかったため、以前の設定に戻しました。",
+        "service": "プリンターのカメラサービスが応答しませんでした。"
+      }
     }
   },
   "presets": {
