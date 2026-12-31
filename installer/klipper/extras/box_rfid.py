@@ -2031,6 +2031,10 @@ class BoxRfid:
         """At the end of a read of SLOT: a tag QIDI accepted ends its blank tag question, and a blank tag that came
         past while filament was at its inlet starts one."""
         if accepted:
+            # QIDI's read set the slot to the tag's colors, which are the first of more in the answer.
+            colors, name = self.blank_tags.get(slot, {}).get("colors") or [], "color_slot%d" % (slot,)
+            if len(colors) > 4 and self._variables().get(name) == colors[:4]:
+                self._save_variable(name, colors)
             self._drop_blank_tag(slot, "a read found a tag")
             return
         tag = moved_blank_tag(polls)

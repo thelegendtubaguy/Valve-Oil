@@ -1009,9 +1009,12 @@ class BoxRfidTests(unittest.TestCase):
         self.ask(tag)
         colors = ["FF0000", "00FF00", "0000FF", "FFFF00", "FF00FF", "00FFFF"]
         self.printer.commands["VO_BOX_RFID_BLANK_TAG"](Gcmd(SLOT=7, FILAMENT="QFX00", COLORS=",".join(colors)))
-        self.assertEqual(self.printer.save_variables.allVariables["color_slot7"], colors)
+        variables = self.printer.save_variables.allVariables
+        self.assertEqual(variables["color_slot7"], colors)
         self.tag_passes(tag, (8, 10))
+        variables["color_slot7"] = colors[:4]  # what QIDI's read of the written tag saves
         self.read_slot()
+        self.assertEqual(self.printer.save_variables.allVariables["color_slot7"], colors)
         self.assertEqual(self.rfid.saved, [("slot7", box_rfid.qidi_block("QFX00", colors[:4]))])
 
     def test_answering_sets_the_slot_and_writes_the_tag_as_it_next_comes_past(self):
