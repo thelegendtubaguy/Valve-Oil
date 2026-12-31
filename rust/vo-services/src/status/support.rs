@@ -15,13 +15,15 @@ use super::jobs::{diagnostics_report, LOGS, STATE_DIR};
 use super::klipper::STATUS_FILE_KLIPPER;
 use super::live::{self, quote};
 use super::settings::install_source;
-use super::util::{host, log, plain_file, text, Object};
+use super::util::{host, log, plain_file, read_json, text, Object};
 use super::zip::ZipWriter;
 
 const RELEASE_METADATA: &str = "/home/qidi/valve-oil/RELEASE_METADATA.yaml";
 const BOX_CFG: &str = "/home/qidi/printer_data/config/box.cfg";
 const CACHE: &str = "/home/qidi/.cache/valve-oil";
 const FIRMWARE_UPDATE_RESULT: &str = "/home/qidi/printer_data/.vo_firmware_update_result.json";
+/// Which server moonraker.service last started, once the operator turned Moonruster on (vo_moonraker_launch.py).
+const MOONRUSTER_NOTE: &str = "/home/qidi/printer_data/.vo_moonruster.json";
 const SUPPORT_ISSUE_TEMPLATE: &str = "bug-report.yml";
 const SUPPORT_ISSUE_PRINTERS: [&str; 5] = ["QIDI Max 4", "QIDI Plus 5", "QIDI Smart 5", "QIDI Q2", "QIDI Q2C"];
 const MAX_ISSUE_URL: usize = 8000;
@@ -181,6 +183,7 @@ pub fn printer_details(status: &Value, manifest: Option<&Value>) -> String {
     lines.push(format!("Time zone: {}", super::time_zone::current()));
     lines.push(super::clock::details(&status["clock"]));
     lines.push(klipper_line(&status["klipper"]));
+    lines.push(moonraker_line(read_json(MOONRUSTER_NOTE, 65536).as_ref()));
     match fs::read_to_string(host("/proc/swaps")) {
         Ok(swaps) => lines.push(format!("zram: {}", if swaps.contains("zram") { "on" } else { "off" })),
         Err(_) => lines.push("zram: unknown".into()),
@@ -201,6 +204,17 @@ fn klipper_line(klipper: &Value) -> String {
         line.push_str(&format!("; {problem}"));
     }
     line
+}
+
+/// Which Moonraker runs, and when and why QIDI's took over from Moonruster.
+fn moonraker_line(note: Option<&Value>) -> String {
+    let Some(note) = note else {
+        return "Moonraker: QIDI's".into();
+    };
+    match (note["fell_back"]["at"].as_str(), note["fell_back"]["reason"].as_str()) {
+        (Some(at), Some(reason)) => format!("Moonraker: QIDI's, in place of Moonruster since {at}; {reason}"),
+        _ => "Moonraker: Moonruster".into(),
+    }
 }
 
 /// The names of the faults a closed-loop driver stores, by the status's (klipper/klippy/extras/closed_loop.py), as
@@ -385,6 +399,7 @@ fn files() -> Vec<(String, PathBuf)> {
         ),
         ("valve-oil/RELEASE_METADATA.yaml".into(), host(RELEASE_METADATA)),
         ("valve-oil/klipper-launch.json".into(), host(STATUS_FILE_KLIPPER)),
+        ("valve-oil/moonruster.json".into(), host(MOONRUSTER_NOTE)),
         ("valve-oil/time-zone.json".into(), host(super::time_zone::RECORD_FILE)),
         ("valve-oil/clock.json".into(), host(super::clock::RECORD_FILE)),
         ("firmware_manifest.json".into(), host(FIRMWARE_MANIFEST)),
@@ -839,6 +854,18 @@ mod tests {
         assert_eq!(
             klipper_line(&json!({"version": null, "problem": null})),
             "Klipper: QIDI's"
+        );
+    }
+
+    #[test]
+    fn the_moonraker_line_says_when_and_why_qidis_took_over() {
+        assert_eq!(moonraker_line(None), "Moonraker: QIDI's");
+        let mut note = json!({"running": "moonruster", "fell_back": null});
+        assert_eq!(moonraker_line(Some(&note)), "Moonraker: Moonruster");
+        note["fell_back"] = json!({"at": "2026-12-31T09:12:41Z", "reason": "Moonruster stopped by itself."});
+        assert_eq!(
+            moonraker_line(Some(&note)),
+            "Moonraker: QIDI's, in place of Moonruster since 2026-12-31T09:12:41Z; Moonruster stopped by itself."
         );
     }
 

@@ -10,6 +10,7 @@ build/
 dist/
 .pi-subagents/
 vo-local/
-# scripts/build_vo_services.py builds these, and the bundle takes them from its cache.
+# scripts/build_vo_services.py and scripts/build_moonruster.py build these, and the bundle takes them from its cache.
 /installer/system/vo_services/vo-services
+/installer/system/moonruster/moonruster
 /installer/system/klipper_tree/vo_klippy.so

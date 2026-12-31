@@ -22,7 +22,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from installer.runtime import klipper_tree, static_build, vo_services, yaml_twin
+from installer.runtime import klipper_tree, moonruster, static_build, vo_services, yaml_twin
 from installer.runtime.manifest import load_manifest
 from installer.runtime.naming import (
     ARCHIVE_NAME,
@@ -269,6 +269,9 @@ def check_klipper_tree(bundle_root: Path, manifest) -> None:
     program = bundle_root / "installer/system/vo_services/vo-services"
     if not program.is_file() or not vo_services.recognized(program.read_bytes()):
         raise SystemExit("bundle smoke test is missing vo-services")
+    program = bundle_root / moonruster.PROGRAM.relative_to(REPO_ROOT)
+    if not program.is_file() or not program.read_bytes().startswith(b"\x7fELF") or not (bundle_root / "moonruster.sh").is_file():
+        raise SystemExit("bundle smoke test is missing Moonruster")
     for firmware, modules in manifest.system_optimizations.klipper_tree.qidi_modules:
         printer = manifest.printer_for_firmware(firmware)
         try:

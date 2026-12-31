@@ -78,7 +78,7 @@ jobs:
           fi
       - name: Plan
         id: plan
-        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --skip core-tests --skip rust --skip shares --plan --github-output "$GITHUB_OUTPUT"
+        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --skip core-tests --skip rust --skip shares --skip moonruster --plan --github-output "$GITHUB_OUTPUT"
       - if: steps.plan.outputs.node == 'true' || steps.plan.outputs.openspec == 'true'
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
@@ -119,11 +119,11 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: vo-programs
-          path: ~/.cache/valve-oil/vo-services-builds/${{ needs.programs.outputs.key }}
+          path: ~/.cache/valve-oil
       - name: Install test requirements
         run: python3 -m pip install -r installer/tests/requirements.txt
       - name: Run checks
-        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --skip core-tests --skip rust --skip shares
+        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --skip core-tests --skip rust --skip shares --skip moonruster
 
   # Each core test's time last run, which the shards plan from. One job restores the latest, so the shards plan alike,
   # also when only a failed one is run again: the times stay with the run.
@@ -266,15 +266,14 @@ jobs:
   # The safety check (scripts/check_safety.py) isn't one of check_changed's checks. The maintainer runs it by hand
   # (openspec/contracts/safety/README.md).
 
-  # The printers' vo-services and vo_klippy.so, which aren't in the repository, built on arm64, where their pinned build
-  # container runs natively (scripts/build_vo_services.py), for the jobs that make a bundle. Each source is built once
+  # The printers' vo-services, vo_klippy.so, and Moonruster, which aren't in the repository, built on arm64, where their
+  # pinned build containers run natively (scripts/build_vo_services.py, scripts/build_moonruster.py), for the jobs that
+  # make a bundle. Moonruster is built only for those and for its own check. Each source is built once
   # and cached by its hash. A pull request's cache stays its own, so what dev and main publish is built from their own
   # source by their own runs, or by an earlier push to main.
   programs:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 30
-    outputs:
-      key: ${{ steps.key.outputs.key }}
+    timeout-minutes: 45
     steps:
       - *checkout
       - *setup-python
@@ -289,6 +288,22 @@ jobs:
         run: |
           echo "key=$(python3 scripts/build_vo_services.py --key)" >> "$GITHUB_OUTPUT"
           echo "needed=$NEEDED" >> "$GITHUB_OUTPUT"
+      - name: Plan for Moonruster
+        id: moonruster-plan
+        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --only moonruster --only bundle --plan --github-output "$GITHUB_OUTPUT"
+      - name: Name Moonruster's build
+        id: moonruster
+        env:
+          NEEDED: ${{ github.event_name == 'push' || steps.moonruster-plan.outputs.run == 'true' }}
+        run: |
+          echo "commit=$(python3 scripts/build_moonruster.py --key)" >> "$GITHUB_OUTPUT"
+          echo "needed=$NEEDED" >> "$GITHUB_OUTPUT"
+      - if: steps.moonruster.outputs.needed == 'true'
+        name: Restore Moonruster's build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/valve-oil/moonruster-builds/${{ steps.moonruster.outputs.commit }}/moonruster
+          key: moonruster-${{ steps.moonruster.outputs.commit }}
       - if: steps.key.outputs.needed == 'true'
         name: Restore this source's build
         id: built
@@ -306,15 +321,33 @@ jobs:
       - if: steps.key.outputs.needed == 'true'
         name: Build vo-services and vo_klippy.so
         run: python3 scripts/build_vo_services.py
-      - if: steps.key.outputs.needed == 'true'
+      - if: steps.moonruster.outputs.needed == 'true'
+        name: Build Moonruster
+        run: python3 scripts/build_moonruster.py
+      # Moonruster is there whenever a bundle is made. The files keep their folders under ~/.cache/valve-oil.
+      - if: steps.moonruster.outputs.needed == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vo-programs
-          path: ~/.cache/valve-oil/vo-services-builds/${{ steps.key.outputs.key }}
+          path: |
+            ~/.cache/valve-oil/vo-services-builds/${{ steps.key.outputs.key }}
+            ~/.cache/valve-oil/moonruster-builds/${{ steps.moonruster.outputs.commit }}/moonruster
           if-no-files-found: error
           retention-days: 1
       - name: Check the network share
         run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --only shares
+      - name: Plan the Moonruster check
+        id: moonruster-check
+        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --only moonruster --plan --github-output "$GITHUB_OUTPUT"
+      # QIDI's Moonraker comes from its firmware package.
+      - if: steps.moonruster-check.outputs.run == 'true'
+        name: Restore QIDI's pinned release
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/valve-oil/qidi
+          key: stock-max4-${{ hashFiles('firmware/thr-02.02.01.08.json') }}
+      - name: Check Moonruster
+        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --only moonruster
 
   # vo-services' tests on arm64, as the printers are.
   rust:
@@ -438,11 +471,11 @@ jobs:
           path: ~/.cache/valve-oil/downloads
           key: installer-downloads-${{ hashFiles('installer/package.yaml') }}
           restore-keys: installer-downloads-
-      - name: Get vo-services and vo_klippy.so
+      - name: Get vo-services, vo_klippy.so, and Moonruster
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: vo-programs
-          path: ~/.cache/valve-oil/vo-services-builds/${{ needs.programs.outputs.key }}
+          path: ~/.cache/valve-oil
       - name: Install test requirements
         run: python3 -m pip install -r installer/tests/requirements.txt
       - name: Build dev installer bundle and USB drive image
@@ -526,11 +559,11 @@ jobs:
         run: |
           uv python install 3.9
           echo "VO_PYC_PYTHON=$(uv python find 3.9)" >> "$GITHUB_ENV"
-      - name: Get vo-services and vo_klippy.so
+      - name: Get vo-services, vo_klippy.so, and Moonruster
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: vo-programs
-          path: ~/.cache/valve-oil/vo-services-builds/${{ needs.programs.outputs.key }}
+          path: ~/.cache/valve-oil
       - name: Install test requirements
         run: python3 -m pip install -r installer/tests/requirements.txt
       - name: Validate installer compatibility metadata
