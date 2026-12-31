@@ -779,6 +779,38 @@ unreached:
     function: discard
     call: "directory.unlink(...)"
     reason: "unpacks Moonraker speedups, which these printers' manifests don't turn on"
+  - file: installer/runtime/moonruster.py
+    function: remove
+    call: "(paths.printer_data_root / name).unlink(...)"
+    reason: "moonruster.sh, which testers run, and installs and uninstalls of a printer they turned it on for; installer/tests/host/test_moonruster.py cuts each at every change"
+  - file: installer/runtime/moonruster.py
+    function: status_lines
+    call: "run(...)"
+    reason: "moonruster.sh, which testers run, and installs and uninstalls of a printer they turned it on for; installer/tests/host/test_moonruster.py cuts each at every change"
+  - file: installer/runtime/moonruster.py
+    function: sudo
+    call: "run_sudo_or_raise(...)"
+    reason: "moonruster.sh, which testers run, and installs and uninstalls of a printer they turned it on for; installer/tests/host/test_moonruster.py cuts each at every change"
+  - file: installer/runtime/moonruster.py
+    function: turn_off
+    call: "(self.paths.printer_data_root / name).unlink(...)"
+    reason: "moonruster.sh, which testers run, and installs and uninstalls of a printer they turned it on for; installer/tests/host/test_moonruster.py cuts each at every change"
+  - file: installer/runtime/moonruster.py
+    function: copy_database
+    call: "partial.unlink(...)"
+    reason: "moonruster.sh, which testers run, and installs and uninstalls of a printer they turned it on for; installer/tests/host/test_moonruster.py cuts each at every change"
+  - file: installer/runtime/moonruster.py
+    function: copy_database
+    call: "partial.touch(...)"
+    reason: "moonruster.sh, which testers run, and installs and uninstalls of a printer they turned it on for; installer/tests/host/test_moonruster.py cuts each at every change"
+  - file: installer/runtime/moonruster.py
+    function: copy_database
+    call: "partial.replace(...)"
+    reason: "moonruster.sh, which testers run, and installs and uninstalls of a printer they turned it on for; installer/tests/host/test_moonruster.py cuts each at every change"
+  - file: installer/runtime/moonruster.py
+    function: put_in_place
+    call: "tempfile.NamedTemporaryFile(...)"
+    reason: "moonruster.sh, which testers run, and installs and uninstalls of a printer they turned it on for; installer/tests/host/test_moonruster.py cuts each at every change"
   - file: installer/runtime/ownership.py
     function: repair_installer_ownership
     call: "run_sudo(...)"
@@ -1495,6 +1527,14 @@ unreached:
     function: address
     call: "subprocess.run(...)"
     reason: "runs on the printer as a Valve Oil service or timer, not in a lifecycle operation"
+  - file: installer/system/vo_moonraker_launch.py
+    function: write_note
+    call: "open(...)"
+    reason: "runs on the printer in moonraker.service once Moonruster is on; installer/tests/host/test_moonruster.py covers its choices"
+  - file: installer/system/vo_moonraker_launch.py
+    function: write_note
+    call: "os.replace(...)"
+    reason: "runs on the printer in moonraker.service once Moonruster is on; installer/tests/host/test_moonruster.py covers its choices"
   - file: installer/system/vo_obico.py
     function: _write_status
     call: "open(...)"

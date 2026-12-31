@@ -119,7 +119,7 @@ def status_lines(paths, root: Path, run) -> list[str]:
         lines = ["Moonruster is on and runs." if note.get("running") == "moonruster" else
                  "Moonruster is on and hasn't started yet."]
     active = run(["systemctl", "is-active", SERVICE], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-    if active.stdout.strip() != "active":
+    if active.stdout.strip() not in ("active", ""):
         lines.append(f"{SERVICE} isn't running now.")
     return lines
 
