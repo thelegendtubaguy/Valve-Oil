@@ -30,6 +30,9 @@ pub fn target_range(config: Option<&Value>, limit: Option<f64>, target: f64) -> 
     TargetRange { min, max, locked: target_max == Some(0.0) && target == 0.0 }
 }
 
+/// The printer profile's section in `configfile.settings`.
+pub const PROFILE: &str = "gcode_macro _vo_printer";
+
 /// `advertisedMax`: the highest target QIDI advertises for a heater on this printer, from the printer profile's
 /// variable, which Klipper's configfile reports as the text in the config. None when the profile doesn't say.
 pub fn advertised_max(settings: &Map<String, Value>, object: &str) -> Option<f64> {
@@ -39,7 +42,7 @@ pub fn advertised_max(settings: &Map<String, Value>, object: &str) -> Option<f64
         "heater_generic chamber" => "variable_advertised_chamber_max_temp",
         _ => return None,
     };
-    let v = settings.get("gcode_macro _vo_printer")?.get(key)?;
+    let v = settings.get(PROFILE)?.get(key)?;
     let n = v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))?;
     (n > 0.0).then_some(n)
 }

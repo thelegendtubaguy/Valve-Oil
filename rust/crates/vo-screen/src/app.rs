@@ -322,8 +322,9 @@ pub struct App {
     listing_ready: bool,
     /// The subscription Moonraker has from this screen, once Klipper's objects are subscribed.
     subscribed: Option<Value>,
-    /// The subscription wanted, and what it was worked out from: Move, Calibration, the page's extras, and standby.
-    want: Option<((bool, bool, usize, Option<Asleep>, usize), Value)>,
+    /// The subscription wanted, and what it was worked out from: Move, Calibration, Files' share, the page's extras, and
+    /// standby.
+    want: Option<(([bool; 3], usize, Option<Asleep>, usize), Value)>,
     /// When a subscription that leaves something out was first wanted ([`NARROW_AFTER`]).
     narrow_since: Option<Instant>,
     /// Fluidd's general settings and temperature presets as last read, each its own key.
@@ -357,6 +358,30 @@ pub struct App {
     slot_spool_ids: std::collections::BTreeSet<u64>,
     /// The last list of the library's spools read.
     library_run: u64,
+}
+
+/// Has [`crate::data::printer::Printer::subscription`] take in what the page on show reads.
+fn watch(state: &mut State, view: &View) {
+    let standby = view.standby;
+    let printer = &mut state.printer;
+    // Move is hidden while the bed dries.
+    let control = view.tab == Tab::Control && !crate::data::bed_dry::drying(printer);
+    printer.watch_moves = !standby && view.control.watching_moves(control);
+    printer.watch_share = !standby && view.tab == Tab::Files && state.share.set;
+    printer.watch_calibration =
+        !standby && view.tab == Tab::Settings && view.settings.pane == crate::screens::settings::Pane::Calibration;
+    printer.asleep = standby.then_some(match state.system.prefs.screensaver {
+        crate::data::system::Saver::Logo => Asleep::Status,
+        crate::data::system::Saver::Spools => Asleep::Boxes,
+        _ => Asleep::Readings,
+    });
+}
+
+/// Leaves of a state read from a file what Moonraker would send for the page on show.
+pub(crate) fn as_subscribed(state: &mut State, view: &View) {
+    watch(state, view);
+    print_flow::watch_objects(state, view);
+    state.printer.keep_subscribed();
 }
 
 impl App {
@@ -1140,27 +1165,15 @@ impl App {
     /// shows it, and while the screen sleeps, only what the sleeping screen reads. More is subscribed at once; less
     /// after [`NARROW_AFTER`], and twice ([`data_printer::narrows`]).
     pub(super) fn subscription_tick(&mut self, now: Instant) {
-        let standby = self.view.standby;
-        let printer = &mut self.state.printer;
-        // Move is hidden while the bed dries.
-        let control = self.view.tab == Tab::Control && !crate::data::bed_dry::drying(printer);
-        printer.watch_moves = !standby && self.view.control.watching_moves(control);
-        printer.watch_calibration = !standby
-            && self.view.tab == Tab::Settings
-            && self.view.settings.pane == crate::screens::settings::Pane::Calibration;
-        printer.asleep = standby.then_some(match self.state.system.prefs.screensaver {
-            crate::data::system::Saver::Logo => Asleep::Status,
-            crate::data::system::Saver::Spools => Asleep::Boxes,
-            _ => Asleep::Readings,
-        });
+        watch(&mut self.state, &self.view);
+        let printer = &self.state.printer;
         let ready = self.state.connected && self.listing && printer.klippy == Klippy::Ready;
         let Some(sent) = self.subscribed.as_ref().filter(|_| ready && !printer.objects.is_empty()) else {
             self.narrow_since = None;
             return;
         };
         let inputs = (
-            printer.watch_moves,
-            printer.watch_calibration,
+            [printer.watch_moves, printer.watch_calibration, printer.watch_share],
             printer.extra.len(),
             printer.asleep,
             printer.objects.len(),
@@ -2295,6 +2308,22 @@ mod tests {
         app.pending.clear();
         app.settings_act(crate::screens::settings::Act::Sleep(10));
         assert_eq!(asked(&app).len(), 0, "a change with no read on its way asks nothing");
+    }
+
+    #[test]
+    fn the_share_waits_for_what_klipper_runs_now() {
+        let mut app = app();
+        app.state.printer.set_objects(&json!({"objects": ["webhooks", "print_stats", "idle_timeout"]}));
+        let idle = |app: &mut App| {
+            watch(&mut app.state, &app.view);
+            app.state.printer.subscription()["objects"]["idle_timeout"].clone()
+        };
+        app.view.tab = Tab::Files;
+        assert_eq!(idle(&mut app), Value::Null, "no share");
+        app.state.share.set = true;
+        assert_eq!(idle(&mut app), json!(["state"]));
+        app.view.tab = Tab::Home;
+        assert_eq!(idle(&mut app), Value::Null);
     }
 
     #[test]

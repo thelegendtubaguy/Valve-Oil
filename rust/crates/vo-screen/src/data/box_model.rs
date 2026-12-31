@@ -1758,19 +1758,6 @@ mod tests {
         json!({ "task": task, "busy": false, "tool_change": false })
     }
 
-    /// `multi_color_controller.box`'s keys for `box_extras.boxes`' filament, as QIDI's controller flattens them.
-    fn flattened(boxes: &Value) -> Value {
-        let mut flat = serde_json::Map::new();
-        for (b, bx) in boxes.as_array().unwrap().iter().enumerate() {
-            for (i, info) in bx["filament_info"].as_array().unwrap().iter().enumerate() {
-                for (k, v) in info.as_object().unwrap() {
-                    flat.insert(format!("box{b}_filament_info_{i}_{k}"), v.clone());
-                }
-            }
-        }
-        Value::Object(flat)
-    }
-
     #[test]
     fn slot_filament_from_the_controller_matches_box_extras() {
         // Listed out of order, as `index` allows.
@@ -1782,8 +1769,9 @@ mod tests {
         ]}]);
         let mut whole = one_box(json!({"box_stepper slot2": {"runout_button": 0}}));
         whole["box_extras"]["boxes"] = boxes.clone();
+        whole.as_object_mut().unwrap().remove("multi_color_controller");
         let mut flat = one_box(json!({"box_stepper slot2": {"runout_button": 0}}));
-        flat["multi_color_controller"] = json!({"box": flattened(&boxes)});
+        flat["multi_color_controller"] = json!({"box": qbox::flattened(&boxes)});
         let (a, b) = (derive(&state(whole, &[])), derive(&state(flat, &[])));
         assert_eq!(a.base.slots, b.base.slots);
         assert_eq!(a.from_tag, b.from_tag);

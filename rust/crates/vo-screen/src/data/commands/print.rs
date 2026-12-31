@@ -47,9 +47,11 @@ pub fn flow(percent: f64) -> String {
     format!("M221 S{}", gcode::number(percent.round()))
 }
 
-/// Z offset by the difference from the offset now, to the micron.
-pub fn z_adjust(delta: f64) -> String {
-    format!("SET_GCODE_OFFSET Z_ADJUST={} MOVE=1", gcode::number((delta * 1000.0).round() / 1000.0))
+/// `zAdjustGcode`: Z offset by the difference from the offset now, to the micron, moving the nozzle with it once Z is
+/// homed. Klipper refuses the move before.
+pub fn z_adjust(p: &Printer, delta: f64) -> String {
+    let homed = p.text("toolhead", "homed_axes").contains('z');
+    format!("SET_GCODE_OFFSET Z_ADJUST={} MOVE={}", gcode::number((delta * 1000.0).round() / 1000.0), homed as u8)
 }
 
 /// Pressure advance, to the thousandth: `SET_PRESSURE_ADVANCE ADVANCE=<value>`.
@@ -118,8 +120,10 @@ mod tests {
     fn tune_matches_vo_ui() {
         assert_eq!(speed(105.0), "M220 S105");
         assert_eq!(flow(98.0), "M221 S98");
-        assert_eq!(z_adjust(-0.005), "SET_GCODE_OFFSET Z_ADJUST=-0.005 MOVE=1");
-        assert_eq!(z_adjust(0.010000000000000002), "SET_GCODE_OFFSET Z_ADJUST=0.01 MOVE=1");
+        let mut p = Printer::default();
+        assert_eq!(z_adjust(&p, -0.005), "SET_GCODE_OFFSET Z_ADJUST=-0.005 MOVE=0", "Z isn't homed yet");
+        p.merge(&json!({"toolhead": {"homed_axes": "xyz"}}));
+        assert_eq!(z_adjust(&p, 0.010000000000000002), "SET_GCODE_OFFSET Z_ADJUST=0.01 MOVE=1");
         assert_eq!(pressure_advance(0.033), "SET_PRESSURE_ADVANCE ADVANCE=0.033");
         assert_eq!(pressure_advance(0.030999999999999996), "SET_PRESSURE_ADVANCE ADVANCE=0.031");
         assert_eq!(pressure_advance(0.0), "SET_PRESSURE_ADVANCE ADVANCE=0");
