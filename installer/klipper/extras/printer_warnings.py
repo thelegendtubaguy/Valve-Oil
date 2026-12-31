@@ -64,6 +64,10 @@
 # but leaves the operator's own files alone. Found once, as Klipper starts,
 # by reading the config files in Klipper's order.
 #
+# Also says when QIDI's Moonraker took over from Moonruster, which the
+# operator had turned on, from the note its launcher leaves
+# (installer/system/vo_moonraker_launch.py).
+#
 #   warnings  a list of {"id", "level", "title", "message"}, with level
 #             "warning" or "error", "url" for a board's prefilled
 #             support issue, and "product" for a Box left out of box.cfg;
@@ -99,6 +103,7 @@ FAILED_MAX_TEXT = 600
 # The firmware update's pending record (installer/runtime/firmware_update.py).
 FIRMWARE_UPDATE_RECORD = ".vo_firmware_update_pending.json"
 BOX_CHANGE_FILE = ".vo_box_monitor.json"
+MOONRUSTER_FILE = ".vo_moonruster.json"
 # Records of a board operation or install that has to be recovered before an
 # update can continue (installer/runtime/safety.py).
 RECOVERY_FILES = (".vo_recovery_required",
@@ -467,6 +472,20 @@ class PrinterWarnings:
                        " put it back.",
         }]
 
+    def _moonruster(self):
+        try:
+            with open(os.path.join(self.data_dir, MOONRUSTER_FILE)) as handle:
+                reason = json.load(handle)["fell_back"]["reason"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return []
+        return [{
+            "id": "moonruster_fell_back",
+            "level": "warning",
+            "title": "QIDI's Moonraker runs in place of Moonruster.",
+            "message": "%s Run ./moonruster.sh on to try it again, or"
+                       " ./moonruster.sh off to stay on QIDI's." % reason,
+        }]
+
     def _refresh_pending(self, eventtime):
         """Reads the pending work again when due; True when it did."""
         if self.data_dir is None:
@@ -791,7 +810,7 @@ class PrinterWarnings:
                 self.settled_next = (eventtime or 0.) + SETTLED_POLL
                 self.settled_warnings = (
                     self._input_shaper() + self._box_firmware()
-                    + self._klipper(eventtime))
+                    + self._klipper(eventtime) + self._moonruster())
             warnings = (self._probe_offset() + self._mesh_macro()
                         + self._step_loss()
                         + self._closed_loop()

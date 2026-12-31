@@ -73,7 +73,7 @@ class Status(StatusCase):
         details = self.details("Valve Oil: not installed", "Firmware manifest: unreadable", "Boards running: unknown",
                                "USB Boxes in box.cfg: no box.cfg", f"Kernel: {kernel()}", "Auto-updates: off",
                                "Time zone: Etc/UTC", "Clock: 24-hour, from the time zone (no country)",
-                               "Klipper: QIDI's", "zram: on")
+                               "Klipper: QIDI's", "Moonraker: QIDI's", "zram: on")
         query = urllib.parse.urlencode({"template": "bug-report.yml", "printer_details": details},
                                        quote_via=urllib.parse.quote)
         return {
@@ -602,7 +602,7 @@ class Status(StatusCase):
             "Boards running: MCU 02.01.01.12-valve-oil.1, THR 02.02.01.08-valve-oil.1, BOX1 02.03.01.21-valve-oil.5",
             "USB Boxes in box.cfg: 2",
             f"Kernel: {kernel()}", "Auto-updates: off", "Time zone: Etc/UTC",
-            "Clock: 24-hour, from the time zone (no country)", "Klipper: QIDI's", "zram: on"))
+            "Clock: 24-hour, from the time zone (no country)", "Klipper: QIDI's", "Moonraker: QIDI's", "zram: on"))
         self.assertNotIn("logs", query)
         # Neither a same-version candidate nor another version can claim to be installed.
         metadata.write_text('package_version: "26.11.11.3"\nchannel: "dev"\ngit_short_sha: "deadbee"\n')

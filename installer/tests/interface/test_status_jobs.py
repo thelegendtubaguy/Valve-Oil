@@ -518,6 +518,8 @@ class Jobs(StatusCase):
         self.printer.write("/home/qidi/.cache/valve-oil/addons/job.log", "addon output\n")
         self.printer.write(f"{PRINTER_DATA}/.vo_time_zone.json",
                            '{"original": "Etc/UTC", "source": "lookup", "zone": "America/Chicago"}\n')
+        self.printer.write(f"{PRINTER_DATA}/.vo_moonruster.json", json.dumps({"running": "qidi", "fell_back": {
+            "at": "2026-12-31T09:12:41Z", "reason": "Moonruster stopped by itself."}}))
         self.printer.path("/etc").mkdir(parents=True, exist_ok=True)
         self.printer.path("/etc/localtime").symlink_to("/usr/share/zoneinfo/America/Chicago")
         self.printer.write(f"{BUNDLE}/RELEASE_METADATA.yaml", 'package_version: "26.11.11.3"\n')
@@ -546,7 +548,7 @@ class Jobs(StatusCase):
             "logs/vo_homes.log", "logs/vo_homes.log.1", "logs/vo_lost_boards.log", "memory-now.txt",
             "printer-details.txt", "system.txt", "valve-oil-status.json", "valve-oil/RELEASE_METADATA.yaml",
             "valve-oil/addon-change.log", "valve-oil/clock.json",
-            "valve-oil/time-zone.json",
+            "valve-oil/moonruster.json", "valve-oil/time-zone.json",
             "valve-oil/update-now.log"])
         self.assertEqual(archive.namelist()[:2], ["printer-details.txt", "valve-oil-status.json"])
         for info in archive.infolist():
@@ -558,7 +560,9 @@ class Jobs(StatusCase):
             "Valve Oil: 26.11.11.3", "Boards running: unknown", "USB Boxes in box.cfg: no box.cfg",
             f"Kernel: {os.uname().release}",
             "Auto-updates: off", "Time zone: America/Chicago", "Clock: 12-hour, from the time zone (US)",
-            "Klipper: QIDI's", "zram: on", "X motor driver's stored faults: couldn't be read",
+            "Klipper: QIDI's",
+            "Moonraker: QIDI's, in place of Moonruster since 2026-12-31T09:12:41Z; Moonruster stopped by itself.",
+            "zram: on", "X motor driver's stored faults: couldn't be read",
             "Y motor driver's stored faults: couldn't be read")) + "\n")
         # A tab still on an earlier release's Valve Oil UI shows here.
         self.assertEqual(archive.read("browser.txt"),
