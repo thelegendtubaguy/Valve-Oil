@@ -38,3 +38,15 @@ corexy_stepper_alloc(char type)
     sk->active_flags = AF_X | AF_Y;
     return sk;
 }
+
+// Valve Oil: 1 for the stepper that turns X + Y, -1 for the one that turns
+// X - Y, 0 for a stepper of other kinematics (kin_shaper.c)
+int
+corexy_stepper_y_sign(struct stepper_kinematics *sk)
+{
+    if (sk->calc_position_cb == corexy_stepper_plus_calc_position)
+        return 1;
+    if (sk->calc_position_cb == corexy_stepper_minus_calc_position)
+        return -1;
+    return 0;
+}
