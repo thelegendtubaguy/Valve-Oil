@@ -2,6 +2,7 @@
 
 ## 26.12.30.1
 - When **Update now** copies a release from a paired printer, Valve Oil UI and the VO screen now say which printer it copies from.
+- A new install no longer stops on a QIDI Box Valve Oil doesn't support yet. It asks whether to install without that Box, which you then can't use until a release supports it. See [Boards Valve Oil doesn't support yet](docs/install.md#boards-valve-oil-doesnt-support-yet).
 
 ## 26.12.28.4
 - Valve Oil now installs on a printer whose QIDI Box has one more bootloader version, first seen on a Q2C. It stopped with `Box 1: its bootloader is not supported yet`. See [issue #1047](https://github.com/thelegendtubaguy/valve-oil/issues/1047).

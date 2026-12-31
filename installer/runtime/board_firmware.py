@@ -741,18 +741,27 @@ def with_issue_links(paths, admission: BoardAdmission, *, printer, box_count: in
     return replace(admission, boards=tuple(boards))
 
 
-def refuse_unadmitted_new_install(admission: BoardAdmission, reporter) -> None:
-    """Stop a new installation, before any change, on a board this release can't admit or couldn't read."""
+def refuse_unadmitted_new_install(admission: BoardAdmission, reporter, confirm=None) -> None:
+    """Stop a new installation, before any change, on a board this release can't admit or couldn't read.
+
+    When USB Boxes are all it can't admit, `confirm(admission)` asks whether to install without them: Valve Oil doesn't
+    use such a Box until a release supports it. Without `confirm`, the install can't ask, and stops."""
     if not admission.new_install or admission.admitted:
         return
     unread = [status for status in admission.boards if status.state == UNREAD]
+    asks = confirm is not None and not unread and admission.delivery_admitted
     for status in admission.unadmitted:
-        reporter.line(describe(status) + " Nothing was installed and the board was not changed.")
+        reporter.line(describe(status) + ("" if asks else " Nothing was installed and the board was not changed."))
         if status.report:
             reporter.line(f"Its shareable report is {status.report}. Keep the .bin files beside it private.")
         reporter.line("To get it supported, open this prefilled support issue: " + (status.issue_url or ISSUE_FORM))
     for status in unread:
         reporter.line(describe(status))
+    if asks:
+        installs = confirm(admission)
+        reporter.debug(event="install.without_boxes", installs=installs)
+        if installs:
+            return
     if admission.unadmitted:
         error = BoardAdmissionError("This release of Valve Oil doesn't support a board on this printer yet, so "
                                     "nothing was installed.")
@@ -1177,9 +1186,9 @@ def deliver_board_firmware(
     return BoardDelivery(tuple(results), admission)
 
 
-def board_preflight(*, paths, reporter, manifest, dry_run=False, environ=None, input_stream=None, **seams):
+def board_preflight(*, paths, reporter, manifest, dry_run=False, environ=None, input_stream=None, confirm=None, **seams):
     """Read and admit the boards before an install changes anything; refuse a new installation with a board this
-    release doesn't admit. Returns (printer, admission)."""
+    release doesn't admit, or ask with `confirm` when only USB Boxes are in the way. Returns (printer, admission)."""
     from .firmware import detect_supported_firmware
 
     printer, firmware = detect_supported_firmware(paths.firmware_manifest_path, manifest)
@@ -1190,7 +1199,8 @@ def board_preflight(*, paths, reporter, manifest, dry_run=False, environ=None, i
     if dry_run:
         if new_install:
             reporter.line("Board admission dry-run: a new install reads the THR, mainboard, and USB Boxes first and "
-                          "is refused if this release doesn't support one. No board or service was touched.")
+                          "is refused if this release doesn't support one, or asks first if it's a Box. No board or "
+                          "service was touched.")
         return printer, admission
-    refuse_unadmitted_new_install(admission, reporter)
+    refuse_unadmitted_new_install(admission, reporter, confirm)
     return printer, admission

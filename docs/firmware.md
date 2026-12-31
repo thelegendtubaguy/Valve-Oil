@@ -21,7 +21,7 @@ Valve Oil flashes only bootloaders and firmware it recognizes. It keeps a copy o
 
 The THR and mainboard firmware are built for the newest QIDI firmware Valve Oil supports. On an older QIDI firmware, they're flashed once Valve Oil has [updated the QIDI firmware](install.md#qidi-firmware-updates). USB Boxes are flashed on any supported firmware.
 
-A board whose bootloader or firmware Valve Oil doesn't recognize is never flashed. On a new install that stops the install, except for the Smart 5's mainboard, which the printer works without. On an update it gets a printer warning with a prefilled support issue. See [Boards Valve Oil doesn't support yet](install.md#boards-valve-oil-doesnt-support-yet).
+A board whose bootloader or firmware Valve Oil doesn't recognize is never flashed. On a new install that stops the install, except for the Smart 5's mainboard, which the printer works without, and a USB Box, where the installer asks whether to install without it. On an update it gets a printer warning with a prefilled support issue. See [Boards Valve Oil doesn't support yet](install.md#boards-valve-oil-doesnt-support-yet).
 
 [Uninstalling](install.md#uninstall) Valve Oil puts QIDI's firmware back on each board. To put it back on one board while Valve Oil stays installed, use that board's `restore` below.
 

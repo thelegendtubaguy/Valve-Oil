@@ -16,7 +16,8 @@ from unittest.mock import patch
 
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from installer.runtime import (board_firmware, box_config, box_firmware, firmware_update, host_reboot, mainboard_firmware, runner, sudo,
+from installer.runtime import (board_firmware, box_config, box_firmware, firmware_update, host_reboot, install_flow,
+                               mainboard_firmware, runner, sudo,
                                thr_firmware, touchscreen, update_check, valve_oil_status)
 from installer.runtime.board_images import BOARD_MANIFESTS as BOARD_MANIFEST_PATHS
 from installer.runtime.auto_update import LOCK_HELD_ENV
@@ -1107,6 +1108,66 @@ class BoardAdmissionTests(unittest.TestCase):
                 self.assertNotIn("hostname-secret", unquote(link))
                 # The board's shareable report is kept.
                 self.assertTrue(any(paths.printer_data_root.glob(".vo_*_firmware_backups/**/before/report.json")))
+
+    def test_a_new_install_asks_before_it_goes_on_without_a_box_this_release_does_not_admit(self):
+        supported = {"thr": ("admitted", "stock"), "mcu": ("admitted", "stock"), "box1": ("admitted", "stock")}
+        for case, unadmitted, answer in (("bootloader", {"box2": ("unknown", "stock")}, True),
+                                         ("firmware", {"box2": ("admitted", "unknown")}, True),
+                                         ("declined", {"box2": ("unknown", "stock")}, False),
+                                         ("thr too", {"box2": ("unknown", "stock"), "thr": ("unknown", "stock")}, None),
+                                         ("thr alone", {"box2": ("admitted", "stock"), "thr": ("unknown", "stock")}, None)):
+            with self.subTest(case=case):
+                paths, printer, reporter = self.fixture({**supported, **unadmitted})
+                asked = []
+
+                def confirm(admission):
+                    # The services run again while the question waits, and the issue link is already shown.
+                    self.assertEqual(printer.states, printer.original)
+                    self.assertIn(admission.board("box2").issue_url, reporter.stream.getvalue())
+                    asked.append(install_flow.unsupported_boxes(admission))
+                    return answer
+
+                if answer:
+                    board_printer, admission = self.preflight(paths, printer, reporter, confirm=confirm)
+                    # The other boards get their firmware. The Box is never flashed, and its warning has the issue link.
+                    calls, delivery = self.deliver(paths, printer, reporter, board_printer, admission)
+                    self.assertEqual([call[0] for call in calls], ["thr", "mcu", "box"])
+                    self.assertEqual(calls[-1][1], (1,))
+                    self.assertEqual({result.board: result.outcome for result in delivery.results}["box2"], "not_admitted")
+                    self.assertTrue((paths.printer_data_root / "logs/vo_box_firmware_box2.json").is_file())
+                    self.assertNotIn("Nothing was installed", reporter.stream.getvalue())
+                else:
+                    with self.assertRaisesRegex(board_firmware.BoardAdmissionError, "nothing was installed"):
+                        self.preflight(paths, printer, reporter, confirm=confirm)
+                    self.assertFalse(board_firmware.existing_installation(paths, MANIFEST))
+                # Only a Box can be left out: with the THR unsupported there is nothing to ask.
+                self.assertEqual(asked, [] if answer is None else [("Box 2",)])
+
+    def test_the_install_command_asks_about_an_unsupported_box_only_when_it_can(self):
+        paths, printer, reporter = self.fixture({"thr": ("admitted", "stock"), "mcu": ("admitted", "stock"),
+                                                 "box1": ("unknown", "stock")})
+        env = build_env(paths.printer_data_root, moonraker_url=paths.moonraker_url)
+        preflight = lambda **kwargs: board_firmware.board_preflight(**kwargs, **self.seams(printer))
+        ready = lambda paths: runner.ensure_klipper_ready_for_new_install(paths, urlopen=printer.urlopen)
+        for flags, typed, installs in ((["--yes"], "", False), ([], "", False), ([], "no\n", False),
+                                       ([], "yes\nyes\nyes\n", True)):
+            with self.subTest(flags=flags, typed=typed):
+                output = io.StringIO()
+                with patch("installer.runtime.cli.board_preflight", side_effect=preflight), \
+                        patch("installer.runtime.cli.ensure_klipper_ready_for_new_install", side_effect=ready), \
+                        patch("installer.runtime.cli.run_install") as run_install, \
+                        patch("installer.runtime.cli.deliver_board_firmware"), \
+                        patch("installer.runtime.cli.repair_installer_ownership"), \
+                        patch("installer.runtime.cli.maybe_schedule_recommended_reboot"):
+                    code = main(["install", "--plain", *flags], bundle_root=REPO_ROOT, environ=env, stream=output,
+                                input_stream=io.StringIO(typed))
+                self.assertEqual((code, run_install.called), (0, True) if installs else (1, False), output.getvalue())
+                text = output.getvalue()
+                self.assertEqual("Install without Box 1?" in text, not flags)
+                if installs:
+                    self.assertIn("Valve Oil can't use Box 1 until a release supports it. Until then, the printer prints "
+                                  "from the external spool.", text)
+                    self.assertIn("Not supported yet: Box 1, not used until a release supports it", text)
 
     def test_reading_the_boards_survives_the_terminal_and_starts_every_service_again(self):
         paths, printer, reporter = self.fixture({"thr": ("admitted", "stock"), "mcu": ("admitted", "stock")},

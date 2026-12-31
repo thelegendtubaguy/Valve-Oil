@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from installer.runtime import boot_path, errors, install_flow, progress, touch_ui, usb_install
-from installer.runtime.board_firmware import BoardAdmissionError
+from installer.runtime.board_firmware import BoardAdmission, BoardAdmissionError, BoardStatus
 from installer.runtime.errors import OperationCancelled
 from installer.runtime.manifest import load_manifest
 from installer.runtime.reporter import create_reporter
@@ -206,6 +206,43 @@ class UsbInstallTests(unittest.TestCase):
                 self.assertEqual("Printer support:" in text, community)
                 if community:
                     self.assertLess(text.index("community-supported printer"), text.index("Install now?"))
+
+    def test_a_new_install_asks_about_a_box_this_release_does_not_support(self):
+        def status(board, admitted):
+            return BoardStatus(board, "current" if admitted else "unrecognized_bootloader",
+                               issue_url=None if admitted else "https://example.invalid/issue")
+
+        for boxes, said in ((("box1",), "from the external spool"),
+                            (("box1", "box2"), "from your other Boxes or the external spool")):
+            admission = BoardAdmission(package_version="1", printer="q2c", firmware="1", target_firmware="1",
+                                       new_install=True, boards=(status("thr", True), *(
+                                           status(board, board != "box1") for board in boxes)))
+            error = BoardAdmissionError("not supported")
+            error.admission = admission
+            for tap in ("ok", "back", None):
+                with self.subTest(boxes=boxes, tap=tap):
+                    taps = {"ok": ["ok", "start", "yes", "install"], "back": ["back", "back_to_qidi"], None: [None]}[tap]
+                    session = self.session(taps)
+                    if tap is None:
+                        shrunk(self.ui)
+                    dispatch = session.dispatch
+
+                    def asking(argv, *, front_end=None, **kwargs):  # as cli does once the boards are read
+                        try:
+                            installs = front_end.confirm_without_boxes(admission)
+                        except OperationCancelled:
+                            return 0
+                        if installs:
+                            return dispatch(argv, front_end=front_end, **kwargs)
+                        front_end.wrap(session.reporter).emit_error(error)
+                        return 1
+
+                    session.dispatch = asking
+                    self.assertEqual(session.loop(), usb_install.DONE if tap == "ok" else usb_install.QUIT)
+                    name, fields = self.ui.screens[1]
+                    self.assertEqual((name, fields["title"]), ("confirm", "Box 1 isn't supported yet"))
+                    self.assertIn(said, fields["text"][0])
+                    self.assertEqual("board_not_supported" in self.ui.names(), tap == "back")
 
     def test_a_failed_step_is_named_and_its_log_is_on_the_drive(self):
         def fail(front_end):

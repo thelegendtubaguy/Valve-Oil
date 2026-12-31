@@ -577,12 +577,18 @@ Each board's image SHALL come from the one board manifest that pins it for the p
 - **AND** a mainboard image may be left unpinned, as the Q2's is
 
 ### Requirement: New installs require admitted boards
-A new installation SHALL read the THR, the mainboard where the release manages it, and every configured USB Box where the release manages it, without erasing, and SHALL be refused before any change when a bootloader or firmware is not admitted by the release, or when a board can't be read, except for a board its manifest marks optional.
+A new installation SHALL read the THR, the mainboard where the release manages it, and every configured USB Box where the release manages it, without erasing, and SHALL be refused before any change when a bootloader or firmware is not admitted by the release, or when a board can't be read, except for a board its manifest marks optional. When only USB Boxes are not admitted, it SHALL ask whether to install without them.
 
 #### Scenario: A board is not admitted on a new install
-- **WHEN** a new install finds a board whose bootloader or firmware the release does not admit
+- **WHEN** a new install finds a THR or mainboard whose bootloader or firmware the release does not admit
 - **THEN** nothing is installed, the board is not reset or programmed, and its shareable report is kept
 - **AND** the output gives a link to the printer-support issue form with the printer, firmware, Box setup, printer details, and that report already filled in
+
+#### Scenario: Only a USB Box is not admitted on a new install
+- **WHEN** a new install over SSH or from the touchscreen reads every board and admits all of them but one or more USB Boxes
+- **THEN** before anything changes it shows each Box's support issue link over SSH, says the Box can't be used until a release supports it, what the printer prints from until then, and to unload its filament from the toolhead first, and asks whether to install without it
+- **AND** on yes the install goes on, the summary names the Box as not used, the Box is not reset or programmed, and its printer warning carries the support issue link
+- **AND** on no, or when the install can't ask, as with `--yes`, nothing is installed, as for any board that is not admitted
 
 #### Scenario: A board is not admitted on an existing install
 - **WHEN** an update runs on an existing installation with a THR or mainboard the release does not admit
