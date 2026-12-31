@@ -194,6 +194,32 @@ class UsbBoardFlowCases:
         self.assertEqual((printer.transfers, self.identity(printer)), ([(self.board, False)], "patched"))
         self.assertEqual(printer.states, printer.original)
 
+    def test_a_bootloader_differing_from_an_admitted_build_only_in_an_inert_byte_is_flashed_and_rescued(self):
+        # Issues #424 (Max 4 mainboard) and #1047 (Q2C Box): a bootloader that is an admitted build with one byte of an
+        # unused interrupt vector changed. Any other changed byte still leaves the board as it is.
+        for offset, admitted in ((self.inert_byte, True), (self.inert_byte + 1, False), (0x200, False)):
+            with self.subTest(offset=hex(offset)):
+                paths, printer, reporter = self.one_board("stock", failure="transfer")
+                boot = bytearray(printer.boot)
+                boot[offset] = 0x20 if boot[offset] != 0x20 else 0x21
+                printer.boot = bytes(boot)
+                if not admitted:
+                    self.assertEqual(self.execute(paths, printer, reporter, "install"), 0)
+                    self.assertEqual((printer.transfers, printer.states), ([], printer.original))
+                    self.assertIn("not changed:", reporter.stream.getvalue())
+                    continue
+                with self.assertRaises(self.error):
+                    self.execute(paths, printer, reporter, "install")
+                self.assertEqual(printer.transfers, [(self.board, False)])
+                report = json.loads(next((paths.printer_data_root / self.backups).glob("**/before/report.json")).read_text())
+                self.assertEqual((report["supported_bootloader"], report["bootloader_build"]),
+                                 (True, printer.manifest["bootloaders"][0]["sha256"]))
+                # Rescue flashes through the same bootloader from its backup.
+                self.assertEqual(self.execute(paths, printer, reporter, "rescue", **self.selection), 0)
+                self.assertEqual((printer.transfers[-1], self.identity(printer)), ((self.board, True), "stock"))
+                self.assertEqual(printer.states, printer.original)
+                self.assertFalse((paths.printer_data_root / self.marker).exists())
+
     def test_unsupported_bootloader_is_captured_without_programming(self):
         paths, printer, reporter = self.one_board("stock", failure="unknown-boot")
         marker = paths.printer_data_root / self.marker
@@ -289,6 +315,7 @@ class BoxFirmwareFlowTests(UsbBoardFlowCases, unittest.TestCase):
     backups = box_firmware.BACKUP_DIRECTORY
     board = "mcu_box1"  # the board the shared cases flash
     selection = {"boxes": [1]}  # how the operator names it to a rescue
+    inert_byte = 0x43  # in the vector of an interrupt its bootloader never enables
     rescue_command = "rescue --box 1"  # what a failed write tells the operator to run
     stock_file = "QD_MAX4_BOX_02.03.01.21_20260124.bin"  # QIDI's image, as a firmware package names it
 
@@ -750,6 +777,7 @@ class MainboardFirmwareFlowTests(UsbBoardFlowCases, unittest.TestCase):
     backups = mainboard_firmware.BACKUP_DIRECTORY
     board = "mcu"
     selection = {}
+    inert_byte = 0xA2
     rescue_command = "mainboard-firmware.sh rescue"
     stock_file = "QD_MAX4_MCU_02.01.01.12_20260609.bin"
 
@@ -775,36 +803,6 @@ class MainboardFirmwareFlowTests(UsbBoardFlowCases, unittest.TestCase):
             paths.firmware_manifest_path.write_text(json.dumps(harness.qidi_firmware()))
             self.assertEqual(self.execute(paths, printer, reporter, "install"), 0)
             self.assertEqual(printer.transfers, [("mcu", False)])
-
-    def test_a_bootloader_differing_from_an_admitted_build_only_in_an_inert_byte_is_flashed_and_rescued(self):
-        # Issue #424: a Max 4 mainboard bootloader that is an admitted build with one byte of an unused interrupt
-        # vector changed. Any other changed byte still leaves the mainboard as it is.
-        inert = [int(entry["offset"], 0) for entry in harness.synthetic_manifest("max4-mcu-valve-oil-v1.json")[0]
-                 ["bootloaders"][0]["inert_bytes"]]
-        self.assertIn(0xA2, inert)
-        for offset, admitted in ((0xA2, True), (0xA3, False), (0x200, False)):
-            with self.subTest(offset=hex(offset)):
-                paths, printer, reporter = self.fixture("stock", failure="transfer")
-                boot = bytearray(printer.boot)
-                boot[offset] = 0x20 if boot[offset] != 0x20 else 0x21
-                printer.boot = bytes(boot)
-                marker = paths.printer_data_root / self.marker
-                if not admitted:
-                    self.assertEqual(self.execute(paths, printer, reporter, "install"), 0)
-                    self.assertEqual((printer.transfers, printer.states), ([], printer.original))
-                    self.assertIn("not changed:", reporter.stream.getvalue())
-                    continue
-                with self.assertRaises(self.error):
-                    self.execute(paths, printer, reporter, "install")
-                self.assertEqual(printer.transfers, [("mcu", False)])
-                report = json.loads(next(paths.printer_data_root.glob(f"{self.backups}/*/before/report.json")).read_text())
-                self.assertEqual((report["supported_bootloader"], report["bootloader_build"]),
-                                 (True, printer.manifest["bootloaders"][0]["sha256"]))
-                # Rescue flashes through the same bootloader from its backup.
-                self.assertEqual(self.execute(paths, printer, reporter, "rescue"), 0)
-                self.assertEqual((printer.transfers[-1], self.identity(printer)), (("mcu", True), "stock"))
-                self.assertEqual(printer.states, printer.original)
-                self.assertFalse(marker.exists())
 
     def test_qidi_predecessor_is_replaced_only_once_the_printer_runs_the_target_firmware(self):
         # On QIDI firmware whose Klipper expects 02.01.01.11, the mainboard is left as it is: read by its reported
@@ -1314,6 +1312,15 @@ class BoardAdmissionTests(unittest.TestCase):
         calls, delivery = self.deliver(paths, printer, reporter, board_printer, admission)
         self.assertEqual([call[0] for call in calls], ["thr", "mcu", "box"])
         self.assertEqual(delivery.admission.board("box1").state, board_firmware.CURRENT)
+
+    def test_a_new_install_on_a_q2c_admits_the_box_bootloader_of_issue_1047(self):
+        paths, printer, reporter = self.fixture({"thr": ("admitted", "stock"), "box1": ("admitted", "02.03.01.13")},
+                                                firmware="01.01.03.04", soc_prefix="QD_Q2C_SOC_")
+        printer.bootloaders = {"box": "78a40301e48ba57c781a78c487ada67bce264aa34450c89c06daf4c972e3a51f"}
+        board_printer, admission = self.preflight(paths, printer, reporter)
+        self.assertEqual((board_printer.id, admission.new_install, admission.admitted), ("q2c", True, True))
+        calls, _ = self.deliver(paths, printer, reporter, board_printer, admission)
+        self.assertEqual([call[:2] for call in calls if call[0] == "box"], [("box", (1,))])
 
     @staticmethod
     def unpinned_box_manifests():
