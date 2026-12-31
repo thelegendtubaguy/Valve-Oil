@@ -116,8 +116,10 @@ One request a second to each service on the Smart 5 (2026-12-21, 1104 MHz, `perf
 | `/api/clock` | 2.5 ms |
 | `/api/diagnostics` | 2.3 ms |
 | `/api/addons` without an add-on | 3.1 ms |
-| `/api/library`, 160 kB | 112 ms |
-| `/api/qidi.json`, 213 kB | 57 ms |
+| `/api/library`, 160 kB | 112 ms while it still parsed every entry |
+| `/api/qidi.json`, 213 kB | 57 ms when it is built |
+
+`/api/library` passes the entries on as they are stored, and `/api/qidi.json` is the VO screen's copy's file unless that was written for something else. Neither has been measured since.
 
 A thread costs about 0.35 ms to start and end there, so `vo_http` keeps one waiting, `command::run` starts none, and `vo_moonraker` takes the loopback's address without ureq's lookup thread.
 

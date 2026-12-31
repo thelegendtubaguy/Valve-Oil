@@ -10,9 +10,10 @@
 //! Only one edit of a filament can be in a library, as only one filament with a name can. The operator then says which
 //! ([`questions`]).
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use rusqlite::{params, Connection, Error, Transaction};
+use rusqlite::{params, Connection, Error, OptionalExtension, Transaction};
 use serde_json::{json, Map, Value};
 
 use super::library::{self, allocate, entry_text, in_use, Filament, Refusal};
@@ -58,22 +59,23 @@ struct Row {
     base: Option<String>,
 }
 
+const OPERATOR: &str = "SELECT id, origin, name, entry, base_hash FROM operator";
+
 fn operator(connection: &Connection) -> Result<Vec<Row>, Error> {
-    connection
-        .prepare("SELECT id, origin, name, entry, base_hash FROM operator")?
-        .query_map([], |row| {
-            Ok(Row {
-                id: row.get(0)?,
-                origin: row.get(1)?,
-                name: row.get(2)?,
-                entry: row.get(3)?,
-                base: row.get(4)?,
-            })
-        })?
-        .collect()
+    connection.prepare(OPERATOR)?.query_map([], Row::read)?.collect()
 }
 
 impl Row {
+    fn read(row: &rusqlite::Row) -> Result<Row, Error> {
+        Ok(Row {
+            id: row.get(0)?,
+            origin: row.get(1)?,
+            name: row.get(2)?,
+            entry: row.get(3)?,
+            base: row.get(4)?,
+        })
+    }
+
     /// The row as printers share it, without this printer's ID. An edit also has the hash of the shipped values it was
     /// made from. None for an entry no reader could use.
     fn value(&self) -> Option<Value> {
@@ -376,20 +378,14 @@ fn apply(transaction: &Transaction, log: &Log, here: &Here) -> Result<bool, Refu
             None => break,
         }
     }
+    let mut ids = library::taken_ids(&shipped, &kept, here.registry);
+    ids.extend(here.slots.iter().map(|(_, id)| Cow::from(id.as_str())));
     let mut changed = false;
     for mut item in moving {
-        let id = match place(&item) {
-            Some(id) => id,
-            None => {
-                let (merged, operator) = (library::merged(transaction)?, library::operator(transaction)?);
-                let mut ids = library::taken_ids(&merged, &shipped, &operator, here.registry);
-                ids.extend(here.slots.iter().map(|(_, id)| id.as_str()));
-                match allocate(&ids) {
-                    Some(id) => id,
-                    None => continue,
-                }
-            }
+        let Some(id) = place(&item).or_else(|| allocate(&ids)) else {
+            continue;
         };
+        ids.insert(Cow::from(id.clone()));
         changed |= write(
             transaction,
             &item,
@@ -418,7 +414,10 @@ fn write(transaction: &Transaction, item: &Item, id: &str, shipped: Option<i64>)
     let edit = edit_of(&item.id).is_some();
     let base = item.value.as_ref().and_then(|value| value["base"].as_str());
     let origin = if edit { "edited" } else { "own" };
-    let kept = operator(transaction)?.into_iter().find(|row| row.id == id);
+    let kept = transaction
+        .prepare_cached(&format!("{OPERATOR} WHERE id = ?1"))?
+        .query_row([id], Row::read)
+        .optional()?;
     if kept
         .as_ref()
         .is_some_and(|row| row.origin == origin && row.value() == item.value)
@@ -596,9 +595,9 @@ pub fn answer(transaction: &Transaction, log: &Log, me: &str, answers: &[(String
 }
 
 fn name_taken(connection: &Connection, name: &str) -> Result<bool, Refused> {
-    let shown = library::merged(connection).map_err(refused)?;
+    let shown = library::named(connection, name).map_err(refused)?;
     let items = Rows(connection).after(0, i64::MAX as usize).map_err(unsaved)?;
-    Ok(shown.iter().any(|filament| filament.name == name)
+    Ok(!shown.is_empty()
         || items
             .iter()
             .any(|item| filament(item).is_some_and(|(held, _)| held == name)))

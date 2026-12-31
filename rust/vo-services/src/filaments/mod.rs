@@ -91,6 +91,8 @@ struct Service {
     spools: Spools,
     flows: Arc<Flows>,
     log: Log,
+    /// What the VO screen's copy was last written for, None while the library may be another than it has.
+    copied: Mutex<Option<Inputs>>,
     /// Whether a change from another printer may still wait to be taken over. True until the first look.
     waiting: AtomicBool,
     /// Whether the log has what is in the library since this service started.
@@ -112,6 +114,7 @@ pub fn main(args: &[String]) -> u8 {
         spools: Spools::new(host(SPOOLS), &address),
         flows: Arc::new(Flows::new(host(FLOWS))),
         log: Log::default(),
+        copied: Mutex::default(),
         waiting: AtomicBool::new(true),
         noted: AtomicBool::new(false),
         busy: |_| crate::shares::must_wait(),
@@ -195,8 +198,8 @@ impl Service {
         let route = route(request.path());
         let (status, body) = match request.method() {
             "GET" => {
-                if route == ["qidi.json"] {
-                    return match self.qidi_text() {
+                if let Some(text) = self.get(&route) {
+                    return match text {
                         Ok(text) => {
                             Reply::bytes(200, "application/json", text.into_bytes()).header("Cache-Control", "no-store")
                         }
@@ -210,7 +213,7 @@ impl Service {
                     let (status, body) = self.flows.get(rest, &spools::parameters(request.query().unwrap_or("")));
                     return Reply::json(status, &body).header("Cache-Control", "no-store");
                 }
-                self.get(&route)
+                (404, json!({"error": "Not found."}))
             }
             "POST" => match ACTION_CHECK.check(request) {
                 Ok(body) => self.post(&route, &body),
@@ -221,16 +224,15 @@ impl Service {
         Reply::json(status, &body)
     }
 
-    fn get(&self, route: &[String]) -> (u16, Value) {
-        if route != ["library"] {
-            return (404, json!({"error": "Not found."}));
+    /// The JSON text of an answer about the library, None for another path.
+    fn get(&self, route: &[String]) -> Option<Result<String, Refusal>> {
+        if route == ["qidi.json"] {
+            return Some(self.qidi_text());
         }
-        let answer = library::open(&self.paths.database)
-            .and_then(|connection| library::library(&connection, &self.registry(), &self.slots()));
-        match answer {
-            Ok(body) => (200, body),
-            Err(refusal) => refusal.answer(),
-        }
+        (route == ["library"]).then(|| {
+            let connection = library::open(&self.paths.database)?;
+            library::library(&connection, &self.registry(), &self.slots())
+        })
     }
 
     fn post(&self, route: &[String], body: &Map<String, Value>) -> (u16, Value) {
@@ -295,15 +297,18 @@ impl Service {
         }
         let (saved, answer) = work(&transaction)?;
         shared::record(&transaction, &self.log, shares, saved.as_deref())?;
-        let registry = self.registry();
-        let here = slots.as_ref().map(|slots| shared::Here {
-            slots,
-            registry: &registry,
-        });
+        let registry = slots.as_ref().map(|_| self.registry());
+        let here = slots
+            .as_ref()
+            .zip(registry.as_ref())
+            .map(|(slots, registry)| shared::Here { slots, registry });
         let settled = shared::settle(&transaction, &self.log, &group.me, here.as_ref(), &mut |id, now| {
             self.forget(id, now)
         })?;
         let waits = !Rows(&transaction).waiting()?.is_empty();
+        if local || settled {
+            *self.copied() = None;
+        }
         transaction.commit()?;
         self.waiting.store(waits, Ordering::Relaxed);
         self.noted.store(true, Ordering::Relaxed);
@@ -322,9 +327,21 @@ impl Service {
         }
     }
 
+    fn copied(&self) -> MutexGuard<'_, Option<Inputs>> {
+        self.copied.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The VO screen's copy as it is now: the file, unless it was written for something else.
     fn qidi_text(&self) -> Result<String, Refusal> {
-        let connection = library::open(&self.paths.database)?;
         let inputs = self.inputs();
+        let written = self.copied().as_ref() == Some(&inputs);
+        if let Some(text) = written
+            .then(|| std::fs::read_to_string(&self.paths.copy).ok())
+            .flatten()
+        {
+            return Ok(text);
+        }
+        let connection = library::open(&self.paths.database)?;
         Ok(library::copy_text(
             library::merged(&connection)?,
             inputs.max_temp,
@@ -337,7 +354,9 @@ impl Service {
         follow::write_copy(
             &self.paths.copy,
             &library::copy_text(filaments, inputs.max_temp, &inputs.held),
-        )
+        )?;
+        *self.copied() = Some(inputs.clone());
+        Ok(())
     }
 
     /// The IDs every release shipped. Without the file, new IDs skip only those in the library, which is logged once.
@@ -507,9 +526,18 @@ pub(crate) mod tests {
             spools: Spools::new(dir.join("spools.db"), LISTEN),
             flows: Arc::new(Flows::new(dir.join("box_flows.db"))),
             log: Log::default(),
+            copied: Mutex::default(),
             waiting: AtomicBool::new(true),
             noted: AtomicBool::new(false),
             busy: |paths| paths.group.with_file_name("busy").exists(),
+        }
+    }
+
+    /// An answer about the library as a page reads it.
+    fn get(service: &Service, route: &str) -> (u16, Value) {
+        match service.get(&[route.to_string()]).unwrap() {
+            Ok(text) => (200, serde_json::from_str(&text).unwrap()),
+            Err(refusal) => refusal.answer(),
         }
     }
 
@@ -548,7 +576,7 @@ pub(crate) mod tests {
         // The slot holding it keeps it from being deleted.
         let (status, body) = post(&service, &["delete"], json!({"id": "QFJ01"}));
         assert_eq!((status, body), (409, json!({"error": "in_use", "slots": ["slot1"]})));
-        let (status, body) = service.get(&["library".to_string()]);
+        let (status, body) = get(&service, "library");
         assert_eq!(status, 200);
         assert_eq!(body["next_id"], "QFJ02");
     }
@@ -588,13 +616,51 @@ pub(crate) mod tests {
         assert_eq!(copy, service.qidi_text().unwrap());
         fs::write(dir.join("saved_variables.cfg"), "").unwrap();
         assert_eq!(names(&service.qidi_text().unwrap()), ["QIDI PLA Basic", "Generic PETG"]);
-        assert_eq!(
-            service.get(&["library".to_string()]).1["filaments"]
-                .as_array()
-                .unwrap()
-                .len(),
-            3
-        );
+        assert_eq!(get(&service, "library").1["filaments"].as_array().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn qidi_json_is_the_copys_file_only_while_that_is_what_it_would_make() {
+        let (service, dir) = service("service-copied");
+        let copy = dir.join("qidi-filaments.json");
+        let made = || {
+            let inputs = service.inputs();
+            let filaments = library::merged(&library::open(&service.paths.database).unwrap()).unwrap();
+            library::copy_text(filaments, inputs.max_temp, &inputs.held)
+        };
+        let save = |name: &str| {
+            let entry = library::tests::entry("QFA00", "QIDI", "PLA", [190, 240]);
+            let body = json!({"id": "QFA00", "name": name, "entry": entry});
+            assert_eq!(post(&service, &["save"], body).0, 200);
+        };
+        assert_eq!(service.qidi_text().unwrap(), made());
+        save("Überall PLA");
+        let written = fs::read_to_string(&copy).unwrap();
+        assert_eq!((service.qidi_text().unwrap(), made()), (written.clone(), written));
+        fs::write(&copy, "read from the file").unwrap();
+        assert_eq!(service.qidi_text().unwrap(), "read from the file");
+        // The nozzle's limit or a slot's filament changed since, or the file is gone.
+        service.follower.assume_max_temp(315.0);
+        assert_eq!(service.qidi_text().unwrap(), made());
+        follow::Library::write_copy(&service, &service.inputs()).unwrap();
+        fs::write(&copy, "read from the file").unwrap();
+        assert_eq!(service.qidi_text().unwrap(), "read from the file");
+        fs::write(
+            dir.join("saved_variables.cfg"),
+            "[Variables]\nfilament_slot16 = 'QFG05'\n",
+        )
+        .unwrap();
+        assert_eq!(service.qidi_text().unwrap(), made());
+        follow::Library::write_copy(&service, &service.inputs()).unwrap();
+        fs::remove_file(&copy).unwrap();
+        assert_eq!(service.qidi_text().unwrap(), made());
+        // A change whose copy couldn't be written.
+        follow::Library::write_copy(&service, &service.inputs()).unwrap();
+        fs::create_dir(copy.with_extension("json.tmp")).unwrap();
+        save("Another PLA");
+        assert!(!fs::read_to_string(&copy).unwrap().contains("Another PLA"));
+        assert!(made().contains("Another PLA"));
+        assert_eq!(service.qidi_text().unwrap(), made());
     }
 
     #[test]
@@ -611,7 +677,7 @@ pub(crate) mod tests {
         assert_eq!((status, body["error"].as_str()), (400, Some("invalid")));
         assert_eq!(post(&service, &["delete"], json!({"id": "QFA00"})).0, 400);
         assert_eq!(post(&service, &["nothing"], json!({})).0, 404);
-        assert_eq!(service.get(&["nothing".to_string()]).0, 404);
+        assert!(service.get(&["nothing".to_string()]).is_none());
         // Nothing changed, so no copy was written.
         assert!(!dir.join("qidi-filaments.json").exists());
         assert_eq!(
@@ -624,7 +690,7 @@ pub(crate) mod tests {
     fn without_a_database_the_library_is_unavailable() {
         let (mut service, dir) = service("service-missing");
         service.paths.database = dir.join("missing.db");
-        assert_eq!(service.get(&["library".to_string()]).0, 503);
+        assert_eq!(get(&service, "library").0, 503);
         assert!(follow::Library::write_copy(&service, &Inputs::default()).is_err());
         assert!(!dir.join("missing.db").exists());
     }
@@ -686,6 +752,6 @@ pub(crate) mod tests {
         let (_, body) = post(&service, &["save"], json!({"id": null, "name": "Acme", "entry": entry}));
         let id = body["filament"]["id"].clone();
         assert_eq!(post(&service, &["delete"], json!({ "id": id })).0, 200);
-        assert_eq!(service.get(&["library".to_string()]).0, 200);
+        assert_eq!(get(&service, "library").0, 200);
     }
 }
