@@ -760,7 +760,17 @@ impl App {
     }
 
     fn send(&mut self, call: Call) {
+        let saves = call.method == "server.database.post_item";
         self.request(call.method, call.params, Req::Action);
+        if saves {
+            // Settings asked for before this change would put the old value back: asked again instead.
+            let asked = self.pending.len();
+            let settings = |why: &Req| matches!(why, Req::Fluidd | Req::FluiddPresets | Req::Identity | Req::Screen);
+            self.pending.retain(|_, why| !settings(why));
+            if self.pending.len() < asked {
+                self.request_identity();
+            }
+        }
     }
 
     fn handle(&mut self, event: Event) {
@@ -2250,6 +2260,27 @@ mod tests {
         app.gesture(Gesture::Press(120.0, 120.0));
         app.gesture(Gesture::Hold(120.0, 120.0));
         assert!(app.view.print.cancel_hold.is_some());
+    }
+
+    #[test]
+    fn a_settings_read_sent_before_a_change_doesnt_undo_it() {
+        let mut app = app();
+        let asked = |app: &App| -> Vec<u64> {
+            let ids = app.pending.iter().filter(|(_, r)| matches!(r, Req::Screen)).map(|(id, _)| *id);
+            ids.collect()
+        };
+        app.request_identity();
+        let before = asked(&app)[0];
+        app.settings_act(crate::screens::settings::Act::Sleep(30));
+        assert_eq!(app.state.system.prefs.sleep_minutes, 30);
+        app.moonraker(Incoming::Reply { id: before, result: Ok(json!({"value": {"sleep_minutes": 5}})) });
+        assert_eq!(app.state.system.prefs.sleep_minutes, 30, "the old value came after the change");
+        let after = asked(&app);
+        assert!(after.len() == 1 && after[0] != before, "asked again");
+        app.moonraker(Incoming::Reply { id: after[0], result: Ok(json!({"value": {"sleep_minutes": 30}})) });
+        app.pending.clear();
+        app.settings_act(crate::screens::settings::Act::Sleep(10));
+        assert_eq!(asked(&app).len(), 0, "a change with no read on its way asks nothing");
     }
 
     #[test]
