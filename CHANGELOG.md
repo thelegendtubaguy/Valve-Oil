@@ -1,5 +1,13 @@
 # Changelog
 
+## 26.12.28.3
+- **Retry** after a failed filament change in a paused print now heats the nozzle first. The pause had turned it off, so the load ended with `Extrude below minimum temp`. The nozzle turns off again after, and **Resume** carries on with the print.
+- When a QIDI Box load stops with the filament at the toolhead but not yet in the extruder, **Resume** and the next print now finish the load. They took the slot for loaded, and could print with no filament in the extruder.
+- When **Resume** can't load the filament and the print stays paused, the nozzle now turns off. It stayed hot until someone came back.
+- **Stop** on the Box card no longer says the nozzle stays hot when it's off.
+- Pressure advance and max flow are no longer measured with nothing in the toolhead. After a Box unload the measurement still ran, and ended with `the extruder slips or presses too hard above 1 mm3/s`. It now asks you to load the filament first.
+- The Spoolman card in Valve Oil UI now also lists Box slots that have filament and no spool, so you can give one its spool before it loads. With nothing loaded, **Change spool** could only choose the external spool's.
+
 ## 26.12.28.2
 - The force of wiping the nozzle no longer counts toward the limit when a filament's pressure advance or max flow is measured. On a Q2, it could end the measurement with `the extruder slips or presses too hard above 4 mm3/s` while the filament itself stayed under the limit.
 - Telegram no longer refuses a notification because a file name, the printer's name, or an error has a `<` in it. In emails, such text and line breaks now show as they should.

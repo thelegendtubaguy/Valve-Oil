@@ -332,11 +332,37 @@ class PrintFlows:
             if enabled and not self.printer.is_shutdown():
                 self.engine.run_gcode(SENSOR_SCRIPT % (1,))
 
+    @contextlib.contextmanager
+    def _change_scope(self, flow):
+        """Each run of flow 13. The pause after a failed step turned the
+        nozzle off, so FLOW_RETRY heats it first, as RESUME does, and turns
+        it off again after, since the print stays paused until RESUME."""
+        if not flow.data.get("ran"):
+            flow.data["ran"] = True
+            yield
+            return
+        try:
+            with self._sensor_off():
+                self.engine.run_gcode("MOVE_TO_TRASH\nM109 S%g" % (max(
+                    flow.temperature or self._resume_temperature(),
+                    self.engine.hotend_target()),))
+                yield
+        finally:
+            if not self.engine.print_running():
+                self.engine._heater_off()
+
     # ----------------------------------------------------- tool change steps
+    def _goes_on(self, flow):
+        """Whether flow 13 goes on with a load of its slot that stopped with
+        the filament at the toolhead, so nothing is cut or unloaded."""
+        return flow.unloading_slot == flow.slot \
+            and self.engine.toolhead_filament() \
+            and self.engine.load_unfinished(flow.slot)
+
     def tool_change_cut(self, flow):
         """BOX_CUT of flow 13: the cut, with filament at the toolhead, then
         the move to the chute, as QIDI's tool change does."""
-        if self.engine.toolhead_filament():
+        if self.engine.toolhead_filament() and not self._goes_on(flow):
             self.engine.run_gcode("CUT_FILAMENT_1\nM400")
         self.engine.run_gcode("MOVE_TO_TRASH")
         return True
@@ -344,6 +370,8 @@ class PrintFlows:
     def tool_change_unload(self, flow):
         """BOX_UNLOAD of flow 13: vo_box_motion_load's unload of the loaded
         slot, when it has filament at the hub or the toolhead."""
+        if self._goes_on(flow):
+            return True
         slot = flow.unloading_slot
         toolhead = self.engine.toolhead_filament()
         if slot is None or slot == self.engine.EXTERNAL_SLOT:
@@ -375,7 +403,7 @@ class PrintFlows:
         step leaves flow 13 paused on it; a step that raises raises."""
         engine = self.engine
         loaded = engine.loaded_slot()
-        if loaded == target and engine.toolhead_filament():
+        if engine.at_toolhead(target):
             self._arm(target)
             return True
         if engine.hub_filament() and loaded == engine.EXTERNAL_SLOT:
@@ -402,7 +430,8 @@ class PrintFlows:
         unloading = None if loaded == engine.EXTERNAL_SLOT else loaded
         done = engine.run(engine.TOOL_CHANGE_FLOW, target,
                           unloading_slot=unloading, temperature=temperature,
-                          kind=kind, methods={"BOX_CUT": self.tool_change_cut,
+                          kind=kind, scope=self._change_scope,
+                          methods={"BOX_CUT": self.tool_change_cut,
                                    "BOX_UNLOAD": self.tool_change_unload,
                                    "BOX_LOAD": self.tool_change_load})
         if not done:
@@ -515,7 +544,7 @@ class PrintFlows:
             raise gcmd.error("T%d not run: it uses %s." % (tool, why))
         previous = self._tool()
         loaded = engine.loaded_slot()
-        at_toolhead = loaded == target and engine.toolhead_filament()
+        at_toolhead = engine.at_toolhead(target)
         if at_toolhead or (previous is not None
                            and self._tool_slot(previous) == target):
             engine.save("extrude_state", tool)
@@ -733,7 +762,7 @@ class PrintFlows:
         engine.run_gcode("MOVE_TO_TRASH")
         if ended():
             return
-        if engine.loaded_slot() == target and engine.toolhead_filament():
+        if engine.at_toolhead(target):
             flow = engine.flow
             if flow is not None and flow.paused:
                 # A failed tool change the operator finished by hand. A flow
@@ -761,6 +790,8 @@ class PrintFlows:
         if done and engine.toolhead_filament():
             loaded()
             return
+        # Nobody may be there for hours, and the next resume heats again.
+        engine._heater_off()
         self._failed("The load of %s" % (self._label(target),), error,
                      ", so the print stays paused.")
 

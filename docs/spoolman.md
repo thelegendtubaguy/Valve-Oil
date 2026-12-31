@@ -50,7 +50,7 @@ Assign spools to slots in Valve Oil, not in FilaMan. To see in FilaMan which slo
 ## Giving each slot its spool
 
 - **In Fluidd:** with a slot loaded, choose **Change spool** on the Spoolman card. The spool becomes that slot's spool, and the console shows, for example, `Spoolman: 1B is spool 12.` With no Box slot loaded, it becomes the external spool's spool.
-- **In Valve Oil UI:** the same, with **Change spool** on the Spoolman card on Home. The card also lists each slot's spool, and tapping a slot chooses that slot's spool, loaded or not. With slot spools set and nothing loaded, there's no **Change spool**, so tap the slot. Click a spool to assign it, or **Unassign spool** to clear the assignment.
+- **In Valve Oil UI:** the same, with **Change spool** on the Spoolman card on Home. The card also lists each slot's spool, and tapping a slot chooses that slot's spool, loaded or not. With filament in a slot and nothing loaded, there's no **Change spool**, so tap the slot. Click a spool to assign it, or **Unassign spool** to clear the assignment.
 - **On the VO screen:** on the Box tab, the spool button at the top right of a slot's card opens Spoolman's spools for that slot. Swipe to see more spools. Tap a spool to assign it to the slot, or tap **Unassign spool** below the list to clear the assignment. On Home, the loaded slot's spool number, or **Choose spool** when it has none, opens the same list.
 - **In the console:** `VO_SPOOL_LIBRARY SLOT=<n> SPOOL=<id>` sets any slot's spool without loading it. Slots are numbered from 0, the same as `VO_BOX_MOTION SLOT=`, so 1A is slot 0 and 2A is slot 4. The external spool is slot 16. Spool IDs are shown in Spoolman.
 

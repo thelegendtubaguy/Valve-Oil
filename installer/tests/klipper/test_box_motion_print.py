@@ -455,6 +455,17 @@ class ResumeTests(PrintFlowsTest):
         self.assertEqual(self.scripts[-1], "RESUME_PRINT")
         self.assertIsNone(self.box.engine.flow)
 
+    def test_a_print_that_starts_on_a_slot_whose_load_stopped_at_the_toolhead_finishes_it(self):
+        # A cancelled print's load left 1A at the toolhead sensor, with the extruder not holding it.
+        self.box.engine.save_load_started(0)
+        self.send("BOX_PRINT_START", EXTRUDER=0, HOTENDTEMP=220)
+        self.assertEqual(self.ran, [("BOX_LOAD", 0, 220.)])
+        self.assertNotIn("CUT_FILAMENT_1\nM400", self.scripts)
+
+    def test_a_print_that_starts_on_the_loaded_slot_loads_nothing(self):
+        self.send("BOX_PRINT_START", EXTRUDER=0, HOTENDTEMP=220)
+        self.assertEqual((self.ran, self.feed.arms), ([], [0]))
+
     def test_a_tool_on_no_box_stays_paused(self):
         self.saved["extrude_state"] = 3
         with self.assertRaisesRegex(CommandError, "The print stays paused: T3 uses 4A"):

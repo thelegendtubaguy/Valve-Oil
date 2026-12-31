@@ -1244,6 +1244,8 @@ class Flow:
 
 
 STOP_ENDPOINT = "multi_color_controller/flow_stop"
+# The slot whose load started and hasn't finished, saved, or None.
+UNFINISHED_LOAD = "vo_box_unfinished_load"
 STILL_LOADING = ("The external spool is still loading. Push its filament into "
                  "the toolhead and let the load finish, or stop the load with "
                  "FLOW_STOP or Stop on the QIDI Box card.")
@@ -1473,6 +1475,27 @@ class FlowEngine:
         from being grabbed."""
         self.save("last_load_slot", "slot%d" % (EXTERNAL_SLOT,))
         self.save("slot_sync", "slot-1")
+        self.save_load_finished()
+
+    def save_load_started(self, slot):
+        """Save that SLOT's load isn't finished until save_load_finished().
+        The slot is recorded as loaded, and its filament can be at the
+        toolhead sensor, before the extruder takes it."""
+        self.save(UNFINISHED_LOAD, "slot%d" % (slot,))
+
+    def save_load_finished(self):
+        if self.variables().get(UNFINISHED_LOAD) is not None:
+            self.save(UNFINISHED_LOAD, None)
+
+    def at_toolhead(self, slot):
+        """Whether SLOT is loaded, with its filament at the toolhead and its
+        load finished."""
+        return self.loaded_slot() == slot and self.toolhead_filament() \
+            and not self.load_unfinished(slot)
+
+    def load_unfinished(self, slot):
+        """Whether SLOT's last load stopped before its end."""
+        return slot_number(self.variables().get(UNFINISHED_LOAD)) == slot
 
     def loaded_slot(self):
         """The slot last_load_slot names, or EXTERNAL_SLOT for slot16 or
@@ -1507,8 +1530,10 @@ class FlowEngine:
         self._publish()
         state = self.print_state()
         if state in PRINTING:
-            message = ("Box flow stopped. The nozzle stays hot because a "
-                       "print is %s." % (state,))
+            message = "Box flow stopped."
+            if self.hotend_target() > 0.:
+                message += (" The nozzle stays hot because a print is %s."
+                            % (state,))
         else:
             self._heater_off()
             message = "Box flow stopped. Nozzle heater off."
@@ -1516,6 +1541,11 @@ class FlowEngine:
                      flow.flow_id, flow.current_step, message)
         self.gcode.respond_info(message)
         return True
+
+    def hotend_target(self):
+        extruder = self.printer.lookup_object("extruder", None)
+        return 0. if extruder is None else extruder.get_status(
+            self.reactor.monotonic()).get("target", 0.)
 
     def _heater_off(self):
         extruder = self.printer.lookup_object("extruder", None)
