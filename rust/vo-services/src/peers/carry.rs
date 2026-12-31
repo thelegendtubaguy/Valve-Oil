@@ -142,7 +142,7 @@ impl Carrier {
 
     fn asked(&self, kind: Kind) -> Option<MutexGuard<'_, Option<Asked>>> {
         let head = self.heads.get(&kind)?;
-        Some(lock(&head))
+        Some(lock(head))
     }
 
     /// How far this printer's log of `kind` went when it was last looked at.
