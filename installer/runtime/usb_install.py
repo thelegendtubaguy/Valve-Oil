@@ -272,6 +272,15 @@ class Session:
         """The install reads every board before it asks anything, which takes up to a minute."""
         self._show("checking", text="Reading the printer's board firmware…")
 
+    def confirm_without_boxes(self, admission) -> bool:
+        """Whether to install without the Boxes this release doesn't support. No ends on the screen that reports one."""
+        title, text = install_flow.without_boxes_text(admission)
+        try:
+            return self._ask_screen("confirm", ("back", "ok"), title=title, text=text, ok_label="Install anyway") == "ok"
+        except _Idle:
+            self.cancelled = True
+            raise OperationCancelled("the touchscreen was left untouched") from None
+
     # ---- screens before the run --------------------------------------------------------------------------------------
 
     def _new_install(self, overview):

@@ -8,6 +8,7 @@ import threading
 import traceback
 import uuid
 from contextlib import ExitStack, contextmanager, nullcontext, suppress
+from functools import partial
 from dataclasses import replace
 from pathlib import Path
 
@@ -818,12 +819,17 @@ def _install_held(args, hold, *, paths, manifest, reporter, env, input_stream, i
     # Before a board is read or a QIDI firmware update starts: Valve Oil runs only the VO screen on the touchscreen.
     vo_screen_service.ensure_supported_panel(touchscreen.system_root(env))
     # Every board is read before anything changes; a new install with a board this release doesn't admit stops
-    # here.
+    # here, or asks when only USB Boxes are in the way.
     if front_end is not None and not args.dry_run:
         front_end.reading_boards()
+    confirm = None
+    if front_end is not None:
+        confirm = front_end.confirm_without_boxes
+    elif input_stream is not None:
+        confirm = partial(install_flow.confirm_without_boxes, reporter=reporter, input_stream=input_stream)
     printer, admission = board_preflight(
         paths=paths, reporter=reporter, manifest=manifest, dry_run=args.dry_run,
-        input_stream=input_stream, environ=env,
+        input_stream=input_stream, environ=env, confirm=confirm,
     )
     options = _system_options_from_args(args)
     overview = None
