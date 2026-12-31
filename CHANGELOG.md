@@ -6,6 +6,8 @@
 - When **Resume** can't load the filament and the print stays paused, the nozzle now turns off. It stayed hot until someone came back.
 - **Stop** on the Box card no longer says the nozzle stays hot when it's off.
 - Pressure advance and max flow are no longer measured with nothing in the toolhead. After a Box unload the measurement still ran, and ended with `the extruder slips or presses too hard above 1 mm3/s`. It now asks you to load the filament first.
+- Measuring a filament's pressure advance no longer takes a force that sinks for a slipping extruder while the extruder still grips. On a Q2, it ended the measurement with `the extruder slips or presses too hard above 1 mm3/s`.
+- When a filament's pressure advance or max flow can't be measured, the printer now says what to check, such as a nozzle that may be partly blocked or colder than it reads, filament that isn't being pushed, or the load cell. See [When it can't measure](docs/tools.md#edit-what-was-measured).
 - The Spoolman card in Valve Oil UI now also lists Box slots that have filament and no spool, so you can give one its spool before it loads. With nothing loaded, **Change spool** could only choose the external spool's.
 
 ## 26.12.28.2

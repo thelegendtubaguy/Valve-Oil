@@ -175,9 +175,11 @@ def curve(found, rest, area=math.pi * .875**2):
     forces = np.array(forces)
     power, offset = np.polyfit(np.log(speeds), np.log(forces), 1,
                                w=forces / (forces + FORCE_NOISE))
-    if not POWER_LIMITS[0] < power < POWER_LIMITS[1]:
-        raise BadMeasurement("the force didn't grow with the flow as it does"
-                             " in a clear nozzle")
+    if power <= POWER_LIMITS[0]:
+        raise BadMeasurement("the force didn't rise with the flow. The nozzle"
+                             " may be partly blocked or colder than it reads.")
+    if power >= POWER_LIMITS[1]:
+        raise BadMeasurement("the force rose too fast with the flow")
     top = speeds[-1] * area * MAX_BEYOND
     flows = [flow for flow in FLOWS if flow <= top]
     extra = [CORNER_SHARE * per_count * math.exp(offset)

@@ -871,6 +871,16 @@ A measurement SHALL extrude only at the waste chute, home only X and Y, never mo
 - **WHEN** the operator stops a measurement, the extruder slips at low flows, or the load cell stops answering
 - **THEN** both UIs say why, an earlier result stays, and the nozzle heater is off with the speed limits, pressure advance, and G-code state as they were
 
+#### Scenario: The force sinks while the extruder grips
+- **WHEN** a higher flow presses less than the one before, and the force still follows the extruder's steps
+- **THEN** the measurement goes on, since a slipping extruder's force doesn't follow them
+
+#### Scenario: A failed measurement says what to check
+- **WHEN** a measurement fails because the filament presses too hard, its force doesn't rise with the flow, or the lowest flow isn't steady
+- **THEN** the reason says the nozzle may be partly blocked or colder than it reads
+- **WHEN** it fails because no filament was felt
+- **THEN** the reason points at the filament and the extruder when the load cell felt the wipe, and also at the load cell when it didn't
+
 #### Scenario: Measurement during a print
 - **WHEN** a measurement a print makes ends, however it ends
 - **THEN** the toolhead is at the chute at the height it had, and the nozzle's target, the part fan, the speed limits, the print file's pressure advance, and the G-code state are as they were

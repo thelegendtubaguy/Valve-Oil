@@ -289,10 +289,10 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &MeasureView) {
     let problem = result["problem"].as_str().filter(|_| result["filament"].as_str() == Some(&filament.id));
     if let Some(text) = blocked.map(|why| ui.tr(why)).or(problem) {
         let style = TextStyle::new(14.0, SEMIBOLD);
-        let count = widgets::wrap(ui, text, &style, rest.w - 2.0 * PAD, 3).len() as f32;
+        let count = widgets::wrap(ui, text, &style, rest.w - 2.0 * PAD, 4).len() as f32;
         let (notice, below) = rest.split_top(count * lh(style.size) + 14.0, GAP);
         widgets::rounded(ui, notice, 10.0, warn_tint);
-        lines(ui, (notice.x + PAD, notice.y + 7.0, notice.w - 2.0 * PAD), text, style, warn, 3);
+        lines(ui, (notice.x + PAD, notice.y + 7.0, notice.w - 2.0 * PAD), text, style, warn, 4);
         rest = below;
     }
     let (left, right) = rest.split_left((rest.w - GAP) / 2.0, GAP);
