@@ -504,6 +504,12 @@ class Jobs(StatusCase):
         # A report of a shifted print needs the homes at its start, which klippy.log's newest part can miss.
         (logs / "vo_homes.log").write_text("2026-12-29 09:12:41 print resumes from its saved state\n")
         (logs / "vo_homes.log.1").write_text("2026-12-28 21:34:07 print starts\n")
+        (logs / "vo_lost_boards.log").write_text("2026-12-31 07:41:19 lost mcu and mcu_box1\n")
+        hub = "/sys/bus/usb/devices/2-1"
+        for name, value in (("idVendor", "1a40"), ("idProduct", "0801"), ("product", "USB 2.0 Hub"), ("speed", "480"),
+                            ("devnum", "2")):
+            self.printer.write(f"{hub}/{name}", f"{value}\n")
+        self.printer.write(f"{hub}:1.0/2-1-port3/over_current_count", "1\n")
         # These hold passwords, so they stay out.
         for name in ("notifications.json", "share.json"):
             self.printer.write(f"{PRINTER_DATA}/valve_oil/{name}", '{"password": "secret"}')
@@ -536,7 +542,7 @@ class Jobs(StatusCase):
             "logs/klippy.log.2026-11-15",
             "logs/moonraker.log", "logs/valve-oil-install-20261205-031422.log",
             "logs/valve-oil-uninstall-20261205-031807.log", "logs/valve-oil-usb-handoff.log", "logs/vo_boot_animation.log",
-            "logs/vo_homes.log", "logs/vo_homes.log.1", "memory-now.txt",
+            "logs/vo_homes.log", "logs/vo_homes.log.1", "logs/vo_lost_boards.log", "memory-now.txt",
             "printer-details.txt", "system.txt", "valve-oil-status.json", "valve-oil/RELEASE_METADATA.yaml",
             "valve-oil/addon-change.log", "valve-oil/clock.json",
             "valve-oil/time-zone.json",
@@ -577,6 +583,9 @@ class Jobs(StatusCase):
         self.assertTrue(archive.read("logs/kernel-warnings.log").decode().startswith("Kernel warnings and errors"))
         system = archive.read("system.txt").decode()
         self.assertIn("\nServices:\n", system)
+        self.assertIn("\nUSB devices:\n2-1 1a40:0801 USB 2.0 Hub, 480 Mbit/s, device 2\n"
+                      "Over-current counts: 2-1-port3 1\n", system)
+        self.assertEqual(archive.read("logs/vo_lost_boards.log"), b"2026-12-31 07:41:19 lost mcu and mcu_box1\n")
         self.assertRegex(system, r"(?m)^Disk /: \d+ MB free of \d+ MB$")
         # Nothing is left behind in the service's folder.
         self.assertEqual(sorted(os.listdir(self.printer.path(STATE_DIR))), ["job.log"])

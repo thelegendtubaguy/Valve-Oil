@@ -1,6 +1,7 @@
 # Changelog
 
 ## 26.12.30.1
+- When a board or QIDI Box drops off the printer's USB, the console now names it within a second. Klipper often stops with `Heater heater_bed not heating at expected rate` then, though the bed is fine. The support bundle and `klippy.log` now keep the system's USB messages from the drop, even after the printer was turned off, and Diagnostics lists it. See [Klipper lost its connection to a board](docs/troubleshooting.md#klipper-lost-its-connection-to-a-board) and [issue #669](https://github.com/thelegendtubaguy/valve-oil/issues/669).
 - The Max 4's Z motors are now quieter while it prints. QIDI switches them to a louder mode for every print, which it doesn't do on its other printers. To go back to it, turn off **Quiet Z motors while printing** in Valve Oil UI's **Settings → Hardware** or on the VO screen's **Settings → Printer**. See [Max 4 Z motors](docs/tools.md#max-4-z-motors).
 - Settings in Valve Oil UI are now on fewer pages, sorted by what they're for, such as **Printing**, **Filament and Box**, **Hardware**, and **Alerts**. Settings that few people need are under **Advanced**, and one that does nothing while another is off shows once that one is on. See [Settings](docs/valve-oil-ui.md#settings).
 - Valve Oil UI can search Settings by name, description, or common terms and take you to a match. See [Find a setting](docs/valve-oil-ui.md#find-a-setting).
