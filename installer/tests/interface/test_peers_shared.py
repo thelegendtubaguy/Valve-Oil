@@ -176,6 +176,18 @@ class SharedCase(PeersCase):
         self.assertEqual(one.ui("DELETE", f"printers/{other.service_id}")[0], 200)
         until(lambda: other.everywhere() == {"Shop PETG": (True, None)}, "nothing of an unpaired printer's slots")
 
+    def test_a_slots_new_spool_doesnt_wait_for_the_minutes_look(self) -> None:
+        # At this pace that look comes after 30 s, and a change that is told within seconds.
+        one, other = self.two(time_scale=0.5)
+        self.pair(one, other)
+        first = one.insert(1, None, UID)["id"]
+        until(lambda: other.everywhere() == {"Shop PETG": (True, None)}, "the spool", 20)
+        time.sleep(3)  # What pairing made it look at is over.
+        one.slots({1: first, 2: first + 1})
+        one.insert(2, None, "04FFEEDDCCBBAA", "Shop PLA")
+        both = {"Shop PETG": (True, (one.name, 1)), "Shop PLA": (True, (one.name, 2))}
+        until(lambda: other.everywhere() == both, "the slots")
+
     def test_an_unpaired_printer_keeps_its_items_and_gets_no_more(self) -> None:
         one, other = self.two()
         one.save_filament("Shop PETG")

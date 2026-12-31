@@ -255,12 +255,12 @@ impl Store {
         Ok(())
     }
 
-    /// Save a change made here, and tell the other printers there is one.
-    fn finish(&self, work: Work) -> Result<(), Failed> {
+    /// Save a change made here, and tell the other printers there is one, of each of the `kinds`.
+    fn finish(&self, work: Work, kinds: &[&str]) -> Result<(), Failed> {
         let sent = work.sent.get();
         work.transaction.commit()?;
         if sent {
-            share::news(super::KIND);
+            kinds.iter().for_each(|kind| share::news(kind));
         }
         Ok(())
     }
@@ -272,7 +272,8 @@ impl Store {
             let result = (|| {
                 let transaction = self.work(connection)?;
                 let answer = work(&transaction, events)?;
-                self.finish(transaction)?;
+                // A spool may have come to a slot or gone from one with it.
+                self.finish(transaction, &[super::KIND, super::SLOTS_KIND])?;
                 Ok(answer)
             })();
             if result.is_err() {
@@ -305,7 +306,7 @@ impl Store {
                 self.unsaved.store(true, Ordering::Relaxed);
             }
             let spool = spool(&transaction, id)?;
-            self.finish(transaction)?;
+            self.finish(transaction, &[super::KIND])?;
             if used > 0 {
                 events.push(("updated", spool.clone()));
             }
@@ -601,6 +602,8 @@ fn open(path: &Path) -> Result<Connection, rusqlite::Error> {
     let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let connection = Connection::open_with_flags(path, flags)?;
     connection.busy_timeout(Duration::from_millis(5000))?;
+    // A charge of a shared spool has more statements than the 16 that are kept otherwise.
+    connection.set_prepared_statement_cache_capacity(48);
     // Read first, so a damaged file is refused before anything writes to it.
     let tables: i64 = connection.query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0))?;
     connection.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;

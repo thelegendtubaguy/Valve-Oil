@@ -364,6 +364,8 @@ pub mod tests {
     pub struct Numbers {
         pub kept: Mutex<Kept>,
         started: std::sync::atomic::AtomicBool,
+        /// How often it was asked how far its log goes.
+        pub looks: std::sync::atomic::AtomicUsize,
         /// How many changes each call to take some gave.
         given: Mutex<Vec<usize>>,
     }
@@ -406,6 +408,7 @@ pub mod tests {
                 .map_or(0, |_| after);
             let name = kept.runs.last().map_or("", |(name, _)| name.as_str());
             if limit == 0 {
+                self.looks.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 return Ok(json!({"log": name, "changes": [], "last": end, "more": from < end, "from": from}));
             }
             // Small pages.

@@ -1011,6 +1011,7 @@ fn take_spool(
             .max()
             .unwrap_or(0),
     };
+    let had: Vec<i64> = versions.iter().filter_map(|version| version.filament).collect();
     let version = versions
         .into_iter()
         .chain([theirs])
@@ -1033,7 +1034,6 @@ fn take_spool(
             new |= note_tag(transaction, id, tag)? || taken;
         }
     }
-    let was: i64 = transaction.query_row("SELECT filament FROM spool WHERE id = ?1", [id], |row| row.get(0))?;
     new |= (version.order, &version.by) != (before.order, &before.by);
     if !new {
         return Ok(false);
@@ -1051,9 +1051,9 @@ fn take_spool(
             incoming.first
         ],
     )?;
-    if filament != was {
-        transaction.execute(DROP_UNUSED_FILAMENT, [was])?;
-        transaction.execute(DROP_ELSEWHERE, [was])?;
+    for had in had.into_iter().filter(|had| *had != filament) {
+        transaction.execute(DROP_UNUSED_FILAMENT, [had])?;
+        transaction.execute(DROP_ELSEWHERE, [had])?;
     }
     // The change's order is one this printer has seen, also when its own comes after it.
     let stored = store(transaction, change)?;

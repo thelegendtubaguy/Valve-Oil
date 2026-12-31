@@ -482,6 +482,10 @@ class PagesCase(PeersCase):
         self.assertEqual(one.ui("POST", "questions/filaments", answers)[0], 200)
         self.assertIn(("POST", "filaments/questions", answers), one.owner_calls)
         until(lambda: one.state()["questions"] == {}, "the questions going away")
+        # Spools never have any, so their service isn't asked with each charge.
+        asked = {call for _, call, _ in one.owner_calls}
+        self.assertIn("spools/changes", asked)
+        self.assertFalse(asked & {"spools/questions", "slots/questions"})
 
     def test_a_browser_is_passed_on_only_with_this_printers_access(self) -> None:
         one, other = self.two()

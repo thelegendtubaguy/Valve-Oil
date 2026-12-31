@@ -54,8 +54,8 @@ pub enum Job {
     Doing,
     /// Make this printer's statistics from its history ([`super::stats`]).
     History,
-    /// Ask this printer's services what is new, and tell the others.
-    Look,
+    /// Ask this printer's services what is new, and tell the others: about every kind, or those that changed.
+    Look { all: bool },
     /// Read the followed printers' logs: all of them asked first, or those that said they grew.
     Read { all: bool },
     /// Compare the list of printers with another one's.
@@ -73,7 +73,10 @@ pub enum Job {
 impl Job {
     /// Whether the two are never done at once.
     fn like(&self, other: &Job) -> bool {
-        matches!((self, other), (Job::Read { .. }, Job::Read { .. })) || self == other
+        matches!(
+            (self, other),
+            (Job::Read { .. }, Job::Read { .. }) | (Job::Look { .. }, Job::Look { .. })
+        ) || self == other
     }
 }
 
@@ -85,12 +88,15 @@ pub struct Work {
     packets: VecDeque<(Id, Vec<u8>)>,
     /// When what is done by the clock is due.
     look: Option<Instant>,
+    look_all: Option<Instant>,
     doing: Option<Instant>,
     read: Option<Instant>,
     read_all: Option<Instant>,
     /// When the services were last asked and the logs last read.
     looked: Option<Instant>,
     was_read: Option<Instant>,
+    /// The kinds that changed since the services were asked about them.
+    changed: BTreeSet<Kind>,
     /// When this printer's history may be read, if it has prints that the statistics lack.
     history: Option<Instant>,
 }
@@ -108,8 +114,25 @@ impl Work {
         }
     }
 
+    /// Ask the services about every kind at once.
     pub fn look_soon(&mut self, now: Instant) {
+        soon(&mut self.look_all, self.looked, LOOK_GAP, now);
+    }
+
+    /// The same about one kind. The look at all of them stays due when it was, so what nobody told of is found.
+    pub fn look_at(&mut self, kind: Kind, now: Instant) {
+        self.changed.insert(kind);
         soon(&mut self.look, self.looked, LOOK_GAP, now);
+    }
+
+    /// The kinds a look that begins now asks about. One that changes from now on gets another look.
+    fn kinds_to_look_at(&mut self, all: bool) -> BTreeSet<Kind> {
+        let changed = std::mem::take(&mut self.changed);
+        if !all {
+            return changed;
+        }
+        self.look = None;
+        Kind::CARRIED.into()
     }
 
     pub fn read_soon(&mut self, all: bool, now: Instant) {
@@ -141,7 +164,8 @@ impl Work {
     fn turn(&mut self, now: Instant) -> Option<Instant> {
         let mut next: Option<Instant> = None;
         for (job, every) in [
-            (Job::Look, LOOK),
+            (Job::Look { all: true }, LOOK),
+            (Job::Look { all: false }, LOOK),
             (Job::Doing, DOING),
             (Job::Read { all: true }, READ),
             (Job::Read { all: false }, READ),
@@ -151,7 +175,8 @@ impl Work {
                 continue;
             }
             let due = match job {
-                Job::Look => &mut self.look,
+                Job::Look { all: true } => &mut self.look_all,
+                Job::Look { all: false } => &mut self.look,
                 Job::Doing => &mut self.doing,
                 Job::Read { all: true } => &mut self.read_all,
                 _ => &mut self.read,
@@ -164,9 +189,9 @@ impl Work {
                 continue;
             }
             let again = now + clock::seconds(every);
-            *due = (job != Job::Read { all: false }).then_some(again);
+            *due = (!matches!(job, Job::Read { all: false } | Job::Look { all: false })).then_some(again);
             match job {
-                Job::Look => self.looked = Some(now),
+                Job::Look { .. } => self.looked = Some(now),
                 Job::Doing => {}
                 _ => self.was_read = Some(now),
             }
@@ -330,7 +355,7 @@ impl Service {
                     self.lock().work.history = Some(self.now());
                 }
             }
-            Job::Look => self.look(),
+            Job::Look { all } => self.look(*all),
             Job::Read { all } => self.read_logs(*all),
             Job::List(id) => self.compare_lists(*id),
             Job::Find(id) => self.find(*id),
@@ -566,45 +591,49 @@ impl Service {
             }
         }
         if self.stats.keep(printed.value(today)) {
-            self.changed();
+            self.changed(Kind::Stats);
         }
         Some(())
     }
 
-    /// Ask this printer's own services what is new.
-    fn look(&self) {
-        let own = self.own.read();
-        let releases = self.look_at_releases();
-        let mut heads = BTreeMap::new();
-        for kind in Kind::CARRIED.into_iter().filter(|kind| self.shares(*kind)) {
-            match self.carrier.look(kind) {
-                Ok(mark) => {
-                    heads.insert(kind, mark);
-                }
+    /// Ask this printer's own services what is new: about every kind, and what this printer is, or about the kinds that
+    /// changed. A spool changes about once a minute for each printer of the group that prints.
+    fn look(&self, all: bool) {
+        let kinds = self.lock().work.kinds_to_look_at(all);
+        let own = all.then(|| (self.own.read(), self.look_at_releases()));
+        for kind in &kinds {
+            let head = self.shares(*kind).then(|| self.carrier.look(*kind));
+            // Kept at once, as a change read from another printer may bring the next one meanwhile.
+            let mut inner = self.lock();
+            let heads = &mut inner.heads;
+            match head {
+                Some(Ok(mark)) => heads.insert(*kind, mark),
                 // What was known of one that's away stays until it's back.
-                Err(why) if why.status != 409 => {
-                    let known = self.lock().heads.get(&kind).cloned();
-                    heads.extend(known.map(|mark| (kind, mark)));
-                }
-                Err(_) => {}
-            }
+                Some(Err(why)) if why.status != 409 => None,
+                _ => heads.remove(kind),
+            };
         }
         let now = self.now();
         {
             let mut inner = self.lock();
             let inner = &mut *inner;
-            inner.book.called(&own.name);
-            inner.heads = heads;
-            inner.releases = releases;
-            inner.save_seen(now);
+            if let Some((own, releases)) = &own {
+                inner.book.called(&own.name);
+                inner.releases = releases.clone();
+                inner.save_seen(now);
+            }
             self.tell(inner, now);
-            Self::tell_doing(inner, &own, now);
+            if let Some((own, _)) = &own {
+                Self::tell_doing(inner, own, now);
+            }
         }
         self.wake();
-        self.ask_questions();
-        self.carrier.save_later();
-        if !own.prints() {
-            self.stats.save();
+        self.ask_questions(&kinds);
+        if let Some((own, _)) = &own {
+            self.carrier.save_later();
+            if !own.prints() {
+                self.stats.save();
+            }
         }
         self.push();
     }
@@ -699,17 +728,20 @@ impl Service {
                 news &= !self.sync(id, news);
             }
         }
-        let (mut new, mut more) = (false, false);
+        let (mut new, mut more) = (Vec::new(), false);
         for (kind, from) in self.followed() {
             let read = self.read_kind(kind, from);
-            new |= read.0;
+            new.extend(read.0.then_some(kind));
             more |= read.1;
         }
         let now = self.now();
         let mut inner = self.lock();
-        if new {
-            // There may be questions now.
-            inner.work.look_soon(now);
+        if !new.is_empty() {
+            inner.work.add(Job::Show);
+        }
+        // Its log was looked at as it was taken, so only questions are left to ask for.
+        for kind in new.into_iter().filter(|kind| kind.has_questions()) {
+            inner.work.look_at(kind, now);
         }
         if more {
             inner.work.read_soon(false, now);
