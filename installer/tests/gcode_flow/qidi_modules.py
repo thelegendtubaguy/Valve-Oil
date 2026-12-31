@@ -34,6 +34,11 @@ SOURCES = {
     Q2_FIRMWARE: ("Qidi-Q2-Defaults", "3bc54e2c31fe43ead9a0c1f14b2e07d06875fbdb"),
 }
 URL = "https://raw.githubusercontent.com/thelegendtubaguy/{repository}/{commit}/klipper/klippy/{path}"
+# QIDI's modules Valve Oil's Klipper has its own of, by firmware. The printers don't run them, and only the tests that
+# compare Valve Oil's with them do.
+_AHT20 = "370e737caad9aee2af97cc90c5217da93d2fb91bef1370128140abfe6b75014b"
+REPLACED = {firmware: {"extras/aht20_f.so": _AHT20} for firmware in SOURCES}
+REPLACED["smart5-01.01.02.01"]["extras/aht20_f.so"] = "43b24623c3a9628a7222f94a93e5ccb02e8c5540c5c99120125ea6aea5edfca1"
 # Where the modules are, set for the container the tests run in.
 FOLDER_ENV = "VO_QIDI_MODULES"
 
@@ -61,7 +66,7 @@ def builds(firmware: str) -> dict:
     manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
     for key, files in manifest.system_optimizations.klipper_tree.qidi_modules:
         if key == firmware:
-            return {path: pin.sha256 for path, pin in files}
+            return {**{path: pin.sha256 for path, pin in files}, **REPLACED[firmware]}
     raise KeyError(f"installer/package.yaml pins no QIDI modules for {firmware}")
 
 
@@ -97,7 +102,7 @@ def fetch() -> Path:
 
 # Python modules in klippy/extras that import QIDI's by name, so each firmware needs its own import of them.
 IMPORTS_QIDIS = ("box_config", "box485")
-BOX_MODULES = ("box", "multi_color_controller", "aht20")
+BOX_MODULES = ("box", "multi_color_controller")
 
 
 class Modules:

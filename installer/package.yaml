@@ -1437,7 +1437,6 @@ system_optimizations:
     qidi_modules:
       # Max 4 01.01.07.01
       "01.01.07.01":
-        extras/aht20_f.so: {size: 953032, sha256: 370e737caad9aee2af97cc90c5217da93d2fb91bef1370128140abfe6b75014b}
         extras/air.cpython-39-aarch64-linux-gnu.so: {size: 335288, sha256: 6d7af36d1061216b7aa5f1cd0eb9ae1c25158f8df9926ec7e69be7e411c67d69}
         extras/box2base.so: {size: 7090664, sha256: d1cd52e412fd58a8d35b9dcd21913b7e23818b4e50e23fcb3a1bcae843f984d5}
         extras/box485_buffer.so: {size: 292624, sha256: 59122be32cd1a4214cf4074ab5199e63ef499c8ffd96f6ced381876822f2e221}
@@ -1456,7 +1455,6 @@ system_optimizations:
         extras/upgrade_motor.so: {size: 211544, sha256: e7a958f7e94be289a4c5d76fdff05d67fb0503370c3ce695c345243b03e726fe}
       # Max 4 01.01.07.02
       "01.01.07.02":
-        extras/aht20_f.so: {size: 953032, sha256: 370e737caad9aee2af97cc90c5217da93d2fb91bef1370128140abfe6b75014b}
         extras/air.cpython-39-aarch64-linux-gnu.so: {size: 335288, sha256: 6d7af36d1061216b7aa5f1cd0eb9ae1c25158f8df9926ec7e69be7e411c67d69}
         extras/box2base.so: {size: 7548424, sha256: cc1988bd7370f6980b9176d321355dbec15e1d97c14a48711feb72a68174f99f}
         extras/box485_buffer.so: {size: 292624, sha256: 59122be32cd1a4214cf4074ab5199e63ef499c8ffd96f6ced381876822f2e221}
@@ -1475,7 +1473,6 @@ system_optimizations:
         extras/upgrade_motor.so: {size: 211544, sha256: e7a958f7e94be289a4c5d76fdff05d67fb0503370c3ce695c345243b03e726fe}
       # Plus 5 01.01.02.01
       "01.01.02.01":
-        extras/aht20_f.so: {size: 953032, sha256: 370e737caad9aee2af97cc90c5217da93d2fb91bef1370128140abfe6b75014b}
         extras/air.cpython-39-aarch64-linux-gnu.so: {size: 335288, sha256: 6d7af36d1061216b7aa5f1cd0eb9ae1c25158f8df9926ec7e69be7e411c67d69}
         extras/box2base.so: {size: 7090664, sha256: d1cd52e412fd58a8d35b9dcd21913b7e23818b4e50e23fcb3a1bcae843f984d5}
         extras/box485_buffer.so: {size: 292624, sha256: 59122be32cd1a4214cf4074ab5199e63ef499c8ffd96f6ced381876822f2e221}
@@ -1494,7 +1491,6 @@ system_optimizations:
         extras/upgrade_motor.so: {size: 211544, sha256: e7a958f7e94be289a4c5d76fdff05d67fb0503370c3ce695c345243b03e726fe}
       # Plus 5 01.01.02.02
       "01.01.02.02":
-        extras/aht20_f.so: {size: 953032, sha256: 370e737caad9aee2af97cc90c5217da93d2fb91bef1370128140abfe6b75014b}
         extras/air.cpython-39-aarch64-linux-gnu.so: {size: 335288, sha256: 6d7af36d1061216b7aa5f1cd0eb9ae1c25158f8df9926ec7e69be7e411c67d69}
         extras/box2base.so: {size: 7548424, sha256: cc1988bd7370f6980b9176d321355dbec15e1d97c14a48711feb72a68174f99f}
         extras/box485_buffer.so: {size: 292624, sha256: 59122be32cd1a4214cf4074ab5199e63ef499c8ffd96f6ced381876822f2e221}
@@ -1513,7 +1509,6 @@ system_optimizations:
         extras/upgrade_motor.so: {size: 211544, sha256: e7a958f7e94be289a4c5d76fdff05d67fb0503370c3ce695c345243b03e726fe}
       # Smart 5 01.01.02.01
       "smart5-01.01.02.01":
-        extras/aht20_f.so: {size: 953032, sha256: 43b24623c3a9628a7222f94a93e5ccb02e8c5540c5c99120125ea6aea5edfca1}
         extras/air.cpython-39-aarch64-linux-gnu.so: {size: 335288, sha256: 6d7af36d1061216b7aa5f1cd0eb9ae1c25158f8df9926ec7e69be7e411c67d69}
         extras/box2base.so: {size: 7099000, sha256: 6891ffd77e987e3f40548793623a64ca71aca80139ccd81a192af7bb933297e2}
         extras/box485_buffer.so: {size: 292624, sha256: 3ab69377125b05af0ff716a5461fbbaf255eac50d174ac41f1d1926f1fef888f}
@@ -1533,7 +1528,6 @@ system_optimizations:
         extras/upgrade_motor.so: {size: 211544, sha256: e7a958f7e94be289a4c5d76fdff05d67fb0503370c3ce695c345243b03e726fe}
       # Q2 01.01.03.04
       "q2-01.01.03.04":
-        extras/aht20_f.so: {size: 953032, sha256: 370e737caad9aee2af97cc90c5217da93d2fb91bef1370128140abfe6b75014b}
         extras/air.cpython-39-aarch64-linux-gnu.so: {size: 335288, sha256: 6d7af36d1061216b7aa5f1cd0eb9ae1c25158f8df9926ec7e69be7e411c67d69}
         extras/box2base.so: {size: 7548424, sha256: cc1988bd7370f6980b9176d321355dbec15e1d97c14a48711feb72a68174f99f}
         extras/box485_buffer.so: {size: 292624, sha256: 59122be32cd1a4214cf4074ab5199e63ef499c8ffd96f6ced381876822f2e221}
@@ -1552,7 +1546,6 @@ system_optimizations:
         extras/upgrade_motor.so: {size: 211544, sha256: e7a958f7e94be289a4c5d76fdff05d67fb0503370c3ce695c345243b03e726fe}
       # Q2C 01.01.03.04, the Q2's modules
       "q2c-01.01.03.04":
-        extras/aht20_f.so: {size: 953032, sha256: 370e737caad9aee2af97cc90c5217da93d2fb91bef1370128140abfe6b75014b}
         extras/air.cpython-39-aarch64-linux-gnu.so: {size: 335288, sha256: 6d7af36d1061216b7aa5f1cd0eb9ae1c25158f8df9926ec7e69be7e411c67d69}
         extras/box2base.so: {size: 7548424, sha256: cc1988bd7370f6980b9176d321355dbec15e1d97c14a48711feb72a68174f99f}
         extras/box485_buffer.so: {size: 292624, sha256: 59122be32cd1a4214cf4074ab5199e63ef499c8ffd96f6ced381876822f2e221}

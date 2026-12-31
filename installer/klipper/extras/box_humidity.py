@@ -1,7 +1,7 @@
 # QIDI Box humidity for Valve Oil.
 #
 # Each QIDI Box reports the humidity and temperature of its air through
-# QIDI's AHT20 sensor (`aht20_f heater_box<N>`). QIDI's Box card colors the
+# its AHT20 sensor (`aht20_f heater_box<N>`). QIDI's Box card colors the
 # humidity (below 40 % normal, below 60 % high, above that too high), but
 # nothing acted on it.
 #
