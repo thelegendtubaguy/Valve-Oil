@@ -9,7 +9,7 @@ import urllib.request
 from pathlib import Path
 
 from .addons_cli import maybe_remove_addons
-from . import boot_logo, box_config, camera, filament_database, filament_library, klipper_cfg, klipper_tree, messages, patches, saved_calibration, touchscreen
+from . import boot_logo, box_config, camera, filament_database, filament_library, klipper_cfg, klipper_tree, messages, moonruster, patches, saved_calibration, touchscreen
 from .legacy_manual_install import clear_install_started, install_started_path, replaced_sections_path
 from .auto_update import (
     auto_updates_configured,
@@ -207,6 +207,8 @@ def run_uninstall(
             atomic_delete(pending_saved_variables_marker)
         if not dry_run:
             clear_install_started(paths)
+            moonruster.remove(paths=paths, reporter=reporter, environ=env, input_stream=input_stream, run=run,
+                              urlopen=urlopen)
             # An earlier release's uninstall removed only the state's YAML copy.
             remove_stale_record(state_path)
             _remove_update_check(paths=paths, reporter=reporter, input_stream=input_stream, environ=env, run=run)
@@ -773,6 +775,9 @@ def _undo_host_changes(*, paths: RuntimePaths, manifest: Manifest, ledger, repor
                        environ: dict[str, str], restore_system: bool, run, urlopen,
                        journal: RollbackJournal | None) -> None:
     """Every host change, and what goes with them, after the configuration no longer uses them."""
+    # First, while the installed state still says there is something to uninstall.
+    moonruster.remove(paths=paths, reporter=reporter, environ=environ, input_stream=input_stream, run=run,
+                      urlopen=urlopen)
     # Enrollment goes before the update check's units, so a check that survives their removal can't install or
     # reconcile anything; a rollback puts it back.
     if journal is not None:
