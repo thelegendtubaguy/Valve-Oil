@@ -3,13 +3,10 @@
 //! uninstall, Wi-Fi, and the printer's model name come from here.
 
 use serde_json::Value;
-use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
 
 pub const ADDRESS: &str = "127.0.0.1:7133";
 const TIMEOUT: Duration = Duration::from_secs(15);
-const MAX_BODY: usize = 4 * 1024 * 1024;
 
 /// An answer: the HTTP status and the JSON body (Null when there was none).
 #[derive(Debug, Clone, PartialEq)]
@@ -38,16 +35,22 @@ pub fn request(
     route: &str,
     body: Option<&Value>,
 ) -> Result<Answer, String> {
-    parse_response(&exchange(address, service, timeout, method, route, body)?)
+    let (status, body) = exchange(address, service, timeout, method, route, body)?;
+    let body = if body.iter().all(u8::is_ascii_whitespace) {
+        Value::Null
+    } else {
+        serde_json::from_slice(&body).map_err(|e| format!("{service} service: {e}"))?
+    };
+    Ok(Answer { status, body })
 }
 
 /// The bytes at `route` of a service, such as a picture's, or None when it answers that there are none.
 pub fn bytes(address: &str, service: &str, timeout: Duration, route: &str) -> Result<Option<Vec<u8>>, String> {
-    let (status, body) = split_response(&exchange(address, service, timeout, "GET", route, None)?)?;
+    let (status, body) = exchange(address, service, timeout, "GET", route, None)?;
     Ok((status == 200).then_some(body))
 }
 
-/// Sends one request and reads the whole response.
+/// An answer's status and its body's bytes.
 fn exchange(
     address: &str,
     service: &str,
@@ -55,119 +58,56 @@ fn exchange(
     method: &str,
     route: &str,
     body: Option<&Value>,
-) -> Result<Vec<u8>, String> {
-    let addr: SocketAddr = address.parse().map_err(|e| format!("{address}: {e}"))?;
-    let mut sock = TcpStream::connect_timeout(&addr, timeout).map_err(|e| format!("{service} service: {e}"))?;
-    sock.set_read_timeout(Some(timeout)).ok();
-    sock.set_write_timeout(Some(timeout)).ok();
-    let payload = body.map(|b| serde_json::to_vec(b).unwrap_or_default()).unwrap_or_default();
-    let mut head =
-        format!("{method} /api/{route} HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Valve-Oil: {service}\r\nConnection: close\r\n");
-    if body.is_some() {
-        head += &format!("Content-Type: application/json\r\nContent-Length: {}\r\n", payload.len());
-    }
-    head += "\r\n";
-    sock.write_all(head.as_bytes())
-        .and_then(|_| sock.write_all(&payload))
-        .map_err(|e| format!("{service} service: {e}"))?;
-    let mut raw = Vec::new();
-    sock.take(MAX_BODY as u64).read_to_end(&mut raw).map_err(|e| format!("{service} service: {e}"))?;
-    Ok(raw)
-}
-
-/// An HTTP/1.1 response with `Connection: close`: status line, headers, and the body to the end (or chunked).
-pub fn parse_response(raw: &[u8]) -> Result<Answer, String> {
-    let (status, body) = split_response(raw)?;
-    let body = if body.iter().all(u8::is_ascii_whitespace) {
-        Value::Null
-    } else {
-        serde_json::from_slice(&body).map_err(|e| format!("status service: {e}"))?
-    };
-    Ok(Answer { status, body })
-}
-
-/// A response's status and its body's bytes.
-fn split_response(raw: &[u8]) -> Result<(u16, Vec<u8>), String> {
-    let split = raw.windows(4).position(|w| w == b"\r\n\r\n").ok_or("status service: no response headers")?;
-    let head = String::from_utf8_lossy(&raw[..split]);
-    let mut lines = head.split("\r\n");
-    let status = lines
-        .next()
-        .and_then(|l| l.split_whitespace().nth(1))
-        .and_then(|s| s.parse::<u16>().ok())
-        .ok_or("status service: bad status line")?;
-    let chunked = lines.any(|l| {
-        l.to_ascii_lowercase().starts_with("transfer-encoding:") && l.to_ascii_lowercase().contains("chunked")
-    });
-    let mut body = raw[split + 4..].to_vec();
-    if chunked {
-        body = dechunk(&body);
-    }
-    Ok((status, body))
-}
-
-fn dechunk(mut data: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    while let Some(eol) = data.windows(2).position(|w| w == b"\r\n") {
-        let size =
-            usize::from_str_radix(String::from_utf8_lossy(&data[..eol]).split(';').next().unwrap_or("").trim(), 16)
-                .unwrap_or(0);
-        if size == 0 {
-            break;
-        }
-        let start = eol + 2;
-        let end = (start + size).min(data.len());
-        out.extend_from_slice(&data[start..end]);
-        data = &data[(end + 2).min(data.len())..];
-    }
-    out
+) -> Result<(u16, Vec<u8>), String> {
+    let client = vo_moonraker::http::Client::new(&format!("http://{address}"));
+    let answer = client.exchange(method, &format!("/api/{route}"), ("X-Valve-Oil", service), body, timeout);
+    answer.map_err(|e| format!("{service} service: {e}"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::io::{Read, Write};
     use std::net::TcpListener;
 
-    #[test]
-    fn parses_plain_and_chunked() {
-        let plain = b"HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n{\"printer\":{\"name\":\"QIDI Max 4\"}}";
-        assert_eq!(
-            parse_response(plain).unwrap(),
-            Answer { status: 200, body: json!({"printer": {"name": "QIDI Max 4"}}) }
-        );
-        let chunked =
-            b"HTTP/1.1 409 Conflict\r\nTransfer-Encoding: chunked\r\n\r\n6\r\n{\"a\":1\r\n1\r\n}\r\n0\r\n\r\n";
-        assert_eq!(parse_response(chunked).unwrap(), Answer { status: 409, body: json!({"a": 1}) });
-        assert!(parse_response(b"garbage").is_err());
-        let picture = b"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\n\r\n\x89PNG\r\n\r\n";
-        assert_eq!(split_response(picture).unwrap(), (200, b"\x89PNG\r\n\r\n".to_vec()));
+    /// A service that answers one request with `answer`, and what it was asked. It asks from a stack as small as the
+    /// app's threads have.
+    fn asked(answer: &'static [u8], body: Option<Value>) -> (Result<Answer, String>, String) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let method = if body.is_some() { "POST" } else { "GET" };
+        let ask = move || request(&address, "status", TIMEOUT, method, "check-now", body.as_ref());
+        let ask = std::thread::Builder::new().stack_size(128 * 1024).spawn(ask).unwrap();
+        let (mut conn, _) = listener.accept().unwrap();
+        let (mut got, mut buf) = (Vec::new(), [0u8; 4096]);
+        // The whole request, with a POST's two-byte body, before answering.
+        while !got.ends_with(if method == "POST" { b"\r\n\r\n{}" } else { b"\r\n\r\n" }) {
+            let n = conn.read(&mut buf).unwrap();
+            assert!(n > 0, "the request ended early");
+            got.extend_from_slice(&buf[..n]);
+        }
+        conn.write_all(answer).unwrap();
+        drop(conn);
+        (ask.join().unwrap(), String::from_utf8(got).unwrap())
     }
 
     #[test]
     fn sends_the_header_vo_ui_sends() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap().to_string();
-        let server = std::thread::spawn(move || {
-            let (mut conn, _) = listener.accept().unwrap();
-            let mut got = Vec::new();
-            let mut buf = [0u8; 4096];
-            // The whole request, headers and the two-byte body, before answering.
-            while !got.ends_with(b"\r\n\r\n{}") {
-                let n = conn.read(&mut buf).unwrap();
-                if n == 0 {
-                    break;
-                }
-                got.extend_from_slice(&buf[..n]);
-            }
-            conn.write_all(b"HTTP/1.0 200 OK\r\n\r\n{\"ok\":true}").unwrap();
-            String::from_utf8_lossy(&got).to_string()
-        });
-        let answer = request(&addr, "status", TIMEOUT, "POST", "check-now", Some(&json!({}))).unwrap();
-        assert_eq!(answer.body, json!({"ok": true}));
-        let sent = server.join().unwrap();
+        let (answer, sent) = asked(b"HTTP/1.0 200 OK\r\n\r\n{\"ok\":true}", Some(json!({})));
+        assert_eq!(answer.unwrap().body, json!({"ok": true}));
         assert!(sent.starts_with("POST /api/check-now HTTP/1.1\r\n"));
-        assert!(sent.contains("X-Valve-Oil: status\r\n"));
+        assert!(sent.to_lowercase().contains("x-valve-oil: status\r\n"));
         assert!(sent.ends_with("\r\n\r\n{}"));
+    }
+
+    #[test]
+    fn an_answer_is_its_status_and_its_body_whatever_the_status() {
+        let refused =
+            b"HTTP/1.1 409 Conflict\r\nTransfer-Encoding: chunked\r\n\r\n6\r\n{\"a\":1\r\n1\r\n}\r\n0\r\n\r\n";
+        assert_eq!(asked(refused, None).0, Ok(Answer { status: 409, body: json!({"a": 1}) }));
+        let empty = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
+        assert_eq!(asked(empty, None).0, Ok(Answer { status: 200, body: Value::Null }));
+        assert!(asked(b"garbage", None).0.is_err());
     }
 }
