@@ -5,7 +5,7 @@
 //! `machine.timelapse.post_settings`, as VO UI saves it, and a setting the printer's `moonraker.conf` sets is shown
 //! but locked.
 
-use super::{open_button, row, stepper, Act, Choose, TimelapsePage};
+use super::{choices_at, open_button, row, stepper, Act, Choose, TimelapsePage};
 use crate::data::state::State;
 use crate::data::timelapse::{self, Group, Kind, Row, MODES, PARK_POSITIONS};
 use crate::gfx::geom::Rect;
@@ -16,7 +16,7 @@ use crate::ui::frame::Ui;
 use crate::ui::picker::{self, Choice};
 use crate::ui::segments::{self, Segment};
 use crate::ui::toggle;
-use crate::ui::widgets::{self, lh, ButtonKind, Label, CONTROL};
+use crate::ui::widgets::{self, lh, Label};
 
 /// A row's height.
 pub const ROW: f32 = 56.0;
@@ -110,16 +110,11 @@ fn setting(ui: &mut Ui<Action>, s: &State, r: &'static Row, at: Rect, first: boo
         }
         Kind::Mode => {
             let mode = tl.text(r.key);
-            let style = TextStyle::new(17.0, CONTROL);
-            let widths: Vec<f32> = MODES.iter().map(|(_, name)| 32.0 + ui.measure(ui.tr(name), &style)).collect();
-            let mut x = right - widths.iter().sum::<f32>() - 6.0;
-            for ((id, name), w) in MODES.iter().zip(&widths) {
-                let kind = if mode == *id { ButtonKind::On } else { ButtonKind::Plain };
-                let b = Rect::new(x, cy - 22.0, *w, 44.0);
-                let act = Action::Settings(Act::TimelapseChoice(r.key, id.to_string()));
-                widgets::button(ui, b, kind, Label::new(ui.tr(name), 17.0), act, enabled);
-                x += w + 6.0;
-            }
+            let choice = |(id, name): &(&'static str, &'static str)| {
+                (ui.tr(name), mode == *id, Act::TimelapseChoice(r.key, id.to_string()))
+            };
+            let choices = MODES.iter().map(choice).collect();
+            choices_at(ui, right, cy, choices, enabled);
         }
         Kind::Camera => {
             let act = Action::Settings(Act::Choose(Some(Choose::Camera)));

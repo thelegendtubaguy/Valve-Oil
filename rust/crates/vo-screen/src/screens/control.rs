@@ -1485,16 +1485,13 @@ fn draw_led_strip(ui: &mut Ui<Action>, s: &State, r: Rect, effect: Option<Effect
 }
 
 fn effect_row_button(ui: &mut Ui<Action>, s: &State, st: LightState, right: f32, cy: f32) {
-    let action = ui_act(Act::RgbPicker(true));
     let style = TextStyle::new(16.0, CONTROL);
     let label = s.language().text(st.effect_label());
     let strip_w = 88.0;
     let w = 8.0 + strip_w + 12.0 + ui.measure(label, &style) + 10.0 + 18.0 + 10.0;
     let b = Rect::new(right - w, cy - 21.0, w, 42.0);
-    let t = ui.theme;
-    let fill = if ui.is_pressed(&action) { t.hover_2 } else { t.inset };
-    let (line_strong, ink, ink_3) = (t.line_strong, t.ink, t.ink_3);
-    ui.push(Step::Box { r: b, radius: 10.0, fill, ring: Some(crate::ui::step::Ring::outset(line_strong, 1.0)) });
+    let (ink, ink_3) = (ui.theme.ink, ui.theme.ink_3);
+    widgets::button(ui, b, ButtonKind::Plain, Label::new("", 17.0), ui_act(Act::RgbPicker(true)), true);
     draw_led_strip(ui, s, Rect::new(b.x + 8.0, b.center_y() - 10.0, strip_w, 20.0), st.effect, st);
     let x = b.x + 8.0 + strip_w + 12.0;
     widgets::text(ui, x, b.center_y() - lh(16.0) / 2.0, lh(16.0), label, style, ink);
@@ -1505,7 +1502,6 @@ fn effect_row_button(ui: &mut Ui<Action>, s: &State, st: LightState, right: f32,
         size: 18.0,
         color: ink_3,
     });
-    ui.hit(b, action);
 }
 
 fn draw_lights(ui: &mut Ui<Action>, s: &State, view: &ControlView) {

@@ -803,7 +803,7 @@ fn slot_choice(ui: &mut Ui<Action>, r: Rect, slot: &Slot, left: Option<f32>, on:
 /// The bed mesh and the polar cooler.
 fn options_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, r: Rect) {
     let t = ui.theme;
-    let (ink, inset, line, line_strong, hover) = (t.ink, t.inset, t.line, t.line_strong, t.hover_2);
+    let (ink, line) = (t.ink, t.line);
     widgets::card(ui, r);
     let x = r.x + 12.0;
     let right = r.right() - 12.0;
@@ -828,10 +828,8 @@ fn options_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, r: Rect
     let label_room = right - x - ui.measure(ui.tr("Bed mesh"), &TextStyle::new(17.0, BOLD)) - 12.0;
     let w = (12.0 + ui.measure(&mesh_label, &style) + 7.0 + 18.0 + 12.0).clamp(240.0, label_room);
     let b = Rect::new(right - w, r.y + (OPTION_ROW - 48.0) / 2.0, w, 48.0);
-    let action = act(FilesAction::MeshMenu);
     let enabled = !setup.starting;
-    let fill = if enabled && ui.is_pressed(&action) { hover } else { inset };
-    ui.push(Step::Box { r: b, radius: 10.0, fill, ring: Some(Ring::outset(line_strong, 1.0)) });
+    widgets::button(ui, b, ButtonKind::Plain, Label::new("", 17.0), act(FilesAction::MeshMenu), enabled);
     let text = ui.fit(&mesh_label, &style, b.w - 12.0 - 7.0 - 18.0 - 12.0);
     widgets::text(ui, b.x + 12.0, b.center_y() - lh(16.0) / 2.0, lh(16.0), &text, style, ink);
     ui.push(Step::Icon {
@@ -841,9 +839,6 @@ fn options_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, r: Rect
         size: 18.0,
         color: ink,
     });
-    if enabled {
-        ui.hit(b, action);
-    }
     if let Some(on) = i.chosen.polar_cooler {
         let row = Rect::new(r.x, r.y + OPTION_ROW, r.w, OPTION_ROW);
         ui.push(Step::Box { r: Rect::new(row.x, row.y, row.w, 1.0), radius: 0.0, fill: line, ring: None });

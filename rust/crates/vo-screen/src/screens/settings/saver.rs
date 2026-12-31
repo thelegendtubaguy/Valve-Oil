@@ -15,7 +15,7 @@ use crate::screens::frame::content;
 use crate::screens::Action;
 use crate::ui::frame::Ui;
 use crate::ui::step::{Ring, Step};
-use crate::ui::widgets::{self, lh, CONTROL, SEMIBOLD};
+use crate::ui::widgets::{self, lh, ButtonKind, Label, CONTROL, SEMIBOLD};
 use std::rc::Rc;
 
 /// The picker's cards: four across.
@@ -79,15 +79,12 @@ fn small(ui: &mut Ui<Action>, r: Rect, image: Option<Rc<Image>>, radius: f32) {
 /// The Screensaver row's button: the chosen one drawn small, its name, and a chevron, ending at `right`.
 pub fn row_button(ui: &mut Ui<Action>, s: &State, right: f32, cy: f32) {
     let saver = s.system.prefs.screensaver;
-    let action = Action::Settings(Act::SaverPicker(true));
     let style = TextStyle::new(17.0, CONTROL);
     let label = ui.tr(saver.label());
     let w = 6.0 + 60.0 + 12.0 + ui.measure(label, &style) + 12.0 + 18.0 + 12.0;
     let b = Rect::new(right - w, cy - 24.0, w, 48.0);
-    let t = ui.theme;
-    let fill = if ui.is_pressed(&action) { t.hover_2 } else { t.inset };
-    let (line_strong, ink, ink_3) = (t.line_strong, t.ink, t.ink_3);
-    ui.push(Step::Box { r: b, radius: 10.0, fill, ring: Some(Ring::outset(line_strong, 1.0)) });
+    let (ink, ink_3) = (ui.theme.ink, ui.theme.ink_3);
+    widgets::button(ui, b, ButtonKind::Plain, Label::new("", 17.0), Action::Settings(Act::SaverPicker(true)), true);
     let (pw, ph) = (ROW_PREVIEW.0 as f32, ROW_PREVIEW.1 as f32);
     small(ui, Rect::new(b.x + 6.0, b.center_y() - ph / 2.0, pw, ph), row_preview(s, saver), 6.0);
     let x = b.x + 6.0 + 60.0 + 12.0;
@@ -99,7 +96,6 @@ pub fn row_button(ui: &mut Ui<Action>, s: &State, right: f32, cy: f32) {
         size: 18.0,
         color: ink_3,
     });
-    ui.hit(b, action);
 }
 
 /// The page's top bar: back and its name.

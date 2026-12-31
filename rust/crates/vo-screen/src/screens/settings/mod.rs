@@ -561,6 +561,31 @@ pub fn open_button_within(
     b
 }
 
+/// How wide [`choices_at`] draws the choices with these labels.
+pub fn choices_width<S: AsRef<str>>(ui: &Ui<Action>, labels: impl Iterator<Item = S>) -> f32 {
+    labels.map(|l| 32.0 + ui.measure(l.as_ref(), &TextStyle::new(17.0, CONTROL)) + 6.0).sum::<f32>() - 6.0
+}
+
+/// A button for each choice at a row's right edge: its label, whether it's the chosen one, and what picks it.
+pub fn choices_at(ui: &mut Ui<Action>, right: f32, cy: f32, choices: Vec<(&str, bool, Act)>, enabled: bool) {
+    let mut x = right - choices_width(ui, choices.iter().map(|choice| choice.0));
+    for (label, on, act) in choices {
+        let b = Rect::new(x, cy - 22.0, 32.0 + ui.measure(label, &TextStyle::new(17.0, CONTROL)), 44.0);
+        let kind = if on { ButtonKind::On } else { ButtonKind::Plain };
+        widgets::button(ui, b, kind, Label::new(label, 17.0), Action::Settings(act), enabled);
+        x = b.right() + 6.0;
+    }
+}
+
+/// The choices of minutes and their labels, 0 being Never.
+pub fn minutes_choices(ui: &Ui<Action>, minutes: &[u32]) -> Vec<(u32, String)> {
+    let label = |m| match m {
+        0 => ui.tr("Never").to_string(),
+        m => say!(ui.locale(), "screen.minutes_short", m = m),
+    };
+    minutes.iter().map(|m| (*m, label(*m))).collect()
+}
+
 /// VO UI's `Stepper` at a row's right edge: −, the value on the inset color, and +, each enabled on its own.
 pub fn stepper(ui: &mut Ui<Action>, right: f32, cy: f32, value: &str, down: Option<Action>, up: Option<Action>) {
     let look = StepperLook { button: 48.0, gap: 6.0, radius: 10.0, size: 17.0 };

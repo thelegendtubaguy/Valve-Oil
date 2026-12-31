@@ -3,7 +3,7 @@
 //! Settings → Touchscreen values, and the name and accent are VO UI's Settings → General ones. The icon is set in VO UI
 //! only.
 
-use super::{open_button, row, Act, Choose, Local};
+use super::{choices_at, minutes_choices, open_button, row, Act, Choose, Local};
 use crate::data::i18n::Language;
 use crate::data::state::State;
 use crate::data::system::{BRIGHTNESS_MIN, SLEEP_CHOICES};
@@ -86,22 +86,10 @@ fn draw_rows(ui: &mut Ui<Action>, s: &State, look: &Look, scroll: f32) {
 
     // Sleep when idle: Never, 5 m, 10 m, 30 m.
     let r = row(ui, Rect::new(top.x, top.y + 104.0, top.w, 52.0), "Sleep when idle", None, false);
-    let labels: Vec<String> = SLEEP_CHOICES
-        .iter()
-        .map(|m| match *m {
-            0 => ui.tr("Never").to_string(),
-            m => say!(s.language(), "screen.minutes_short", m = m),
-        })
-        .collect();
-    let widths: Vec<f32> = labels.iter().map(|l| 32.0 + ui.measure(l, &TextStyle::new(17.0, CONTROL))).collect();
-    let mut x = r.right() - widths.iter().sum::<f32>() - 6.0 * (widths.len() - 1) as f32;
-    for ((minutes, label), w) in SLEEP_CHOICES.iter().zip(&labels).zip(&widths) {
-        let on = s.system.prefs.sleep_minutes == *minutes;
-        let kind = if on { ButtonKind::On } else { ButtonKind::Plain };
-        let b = Rect::new(x, r.center_y() - 22.0, *w, 44.0);
-        widgets::button(ui, b, kind, Label::new(label, 17.0), Action::Settings(Act::Sleep(*minutes)), true);
-        x += w + 6.0;
-    }
+    let labels = minutes_choices(ui, &SLEEP_CHOICES);
+    let chosen = s.system.prefs.sleep_minutes;
+    let choices = labels.iter().map(|(m, label)| (label.as_str(), *m == chosen, Act::Sleep(*m))).collect();
+    choices_at(ui, r.right(), r.center_y(), choices, true);
 
     // Sleep during prints: lets the screen enter standby while printing.
     let r = row(ui, Rect::new(top.x, top.y + 156.0, top.w, 52.0), "Sleep during prints", None, false);
@@ -180,11 +168,8 @@ pub fn choices(ui: &mut Ui<Action>, s: &State, choose: Option<Choose>) {
 
 /// The name as a `.btn` with the pencil at its right (`justify-between`).
 fn name_button(ui: &mut Ui<Action>, b: Rect, name: &str) {
-    let action = Action::Settings(Act::EditName);
-    let t = ui.theme;
-    let fill = if ui.is_pressed(&action) { t.hover_2 } else { t.inset };
-    let (line_strong, ink, ink_3) = (t.line_strong, t.ink, t.ink_3);
-    ui.push(Step::Box { r: b, radius: 10.0, fill, ring: Some(crate::ui::step::Ring::outset(line_strong, 1.0)) });
+    let (ink, ink_3) = (ui.theme.ink, ui.theme.ink_3);
+    widgets::button(ui, b, ButtonKind::Plain, Label::new("", 17.0), Action::Settings(Act::EditName), true);
     let style = TextStyle::new(17.0, CONTROL);
     let lh = widgets::lh(17.0);
     widgets::text_fit(ui, b.x + 16.0, b.center_y() - lh / 2.0, lh, name, style, ink, b.w - 16.0 - 12.0 - 17.0 - 16.0);
@@ -195,7 +180,6 @@ fn name_button(ui: &mut Ui<Action>, b: Rect, name: &str) {
         size: 17.0,
         color: ink_3,
     });
-    ui.hit(b, action);
 }
 
 #[cfg(test)]

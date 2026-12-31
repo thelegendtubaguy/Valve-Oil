@@ -14,7 +14,9 @@
 //! nothing while a switch is off shows once that switch is on.
 
 use super::super::{filament_measure, hotend};
-use super::{open_button, row, row_height, stepper, Act, Choose, MeshKeypad};
+use super::{
+    choices_at, choices_width, minutes_choices, open_button, row, row_height, stepper, Act, Choose, MeshKeypad,
+};
 use crate::data::box_model::{runout_mode, RunoutMode};
 use crate::data::control;
 use crate::data::files;
@@ -569,15 +571,8 @@ fn control_row(ui: &mut Ui<Action>, card: Rect, title: &'static str) -> Rect {
     }
 }
 
-/// Each choice's value and label, and the width of its button.
-fn choice_widths<T>(ui: &Ui<Action>, choices: &[(T, String)]) -> (Vec<f32>, f32) {
-    let widths: Vec<f32> = choices.iter().map(|(_, l)| 32.0 + ui.measure(l, &TextStyle::new(17.0, CONTROL))).collect();
-    let total = widths.iter().sum::<f32>() + 6.0 * (widths.len() - 1) as f32;
-    (widths, total)
-}
-
 fn choice_row_height<T>(ui: &Ui<Action>, title: &'static str, choices: &[(T, String)]) -> f32 {
-    control_row_height(ui, viewport().w, title, choice_widths(ui, choices).1)
+    control_row_height(ui, viewport().w, title, choices_width(ui, choices.iter().map(|(_, label)| label)))
 }
 
 /// A card titled `title` with a button for each choice at its right, the chosen one on.
@@ -591,35 +586,16 @@ fn choice_row<T: Copy + PartialEq>(
     enabled: bool,
 ) {
     let c = viewport();
-    let (widths, controls_w) = choice_widths(ui, choices);
-    let card = Rect::new(c.x, y, c.w, control_row_height(ui, c.w, title, controls_w));
+    let card = Rect::new(c.x, y, c.w, choice_row_height(ui, title, choices));
     widgets::card(ui, card);
     let r = control_row(ui, card, title);
-    let mut x = r.right() - controls_w;
-    for ((value, label), w) in choices.iter().zip(&widths) {
-        let kind = if *value == chosen { ButtonKind::On } else { ButtonKind::Plain };
-        let b = Rect::new(x, r.center_y() - 22.0, *w, 44.0);
-        widgets::button(ui, b, kind, Label::new(label, 17.0), Action::Settings(act(*value)), enabled);
-        x += w + 6.0;
-    }
+    let choices = choices.iter().map(|(value, label)| (label.as_str(), *value == chosen, act(*value))).collect();
+    choices_at(ui, r.right(), r.center_y(), choices, enabled);
 }
 
 const MOTORS_OFF_TITLE: &str = "Motors off when idle";
 const CHAMBER_AUX_FAN_TITLE: &str = "Auxiliary fan while the chamber heats";
 const TUNE_TITLE: &str = "External spool load tune";
-
-fn motors_off_choices(ui: &Ui<Action>, s: &State) -> Vec<(u32, String)> {
-    MOTORS_OFF_CHOICES
-        .iter()
-        .map(|m| {
-            let label = match *m {
-                0 => ui.tr("Never").to_string(),
-                m => say!(s.language(), "screen.minutes_short", m = m),
-            };
-            (*m, label)
-        })
-        .collect()
-}
 
 fn runout_choices(ui: &Ui<Action>) -> Vec<(RunoutMode, String)> {
     RunoutMode::ALL
@@ -747,7 +723,7 @@ fn card_height(ui: &Ui<Action>, s: &State, card: Card, quiet: Option<[u32; 2]>) 
         Card::BedMesh => mesh_grid::read(p).map_or(0.0, |grid| mesh_card_height(ui, &grid)),
         Card::MeasureZOffset => ROW * if measure_z_offset(p) { 2.0 } else { 1.0 },
         Card::ChamberAuxFan => choice_row_height(ui, CHAMBER_AUX_FAN_TITLE, &chamber_aux_fan_choices(ui)),
-        Card::MotorsOff => choice_row_height(ui, MOTORS_OFF_TITLE, &motors_off_choices(ui, s)),
+        Card::MotorsOff => choice_row_height(ui, MOTORS_OFF_TITLE, &minutes_choices(ui, &MOTORS_OFF_CHOICES)),
         Card::FinishLight
         | Card::Timelapse
         | Card::MeasureNewFilaments
@@ -848,7 +824,7 @@ fn draw_card(ui: &mut Ui<Action>, s: &State, card: Card, y: f32, h: f32, quiet: 
             return choice_row(ui, y, CHAMBER_AUX_FAN_TITLE, &speeds, chamber_aux_fan(p), Act::ChamberAuxFan, ready);
         }
         Card::MotorsOff => {
-            let minutes = motors_off_choices(ui, s);
+            let minutes = minutes_choices(ui, &MOTORS_OFF_CHOICES);
             return choice_row(ui, y, MOTORS_OFF_TITLE, &minutes, motors_off_minutes(p), Act::MotorsOff, ready);
         }
         Card::BedMesh => {
