@@ -84,6 +84,7 @@ from kinematics import extruder
 
 from . import bulk_sensor
 from .vo_measure_z_offset import read_settings
+from .vo_save_variables_fast import PERCENT
 
 VARIABLE = "vo_pressure_curves"
 FLOW_VARIABLE = "vo_max_flows"
@@ -97,7 +98,6 @@ KINDS = {"advance": "pressure advance", "flow": "max flow"}
 LOWEST_TEMP, HIGHEST_TEMP = 170., 350.
 TOOLHEAD_SENSOR = "filament_switch_sensor filament_switch_sensor"
 EXTERNAL_SLOT = 16
-PERCENT = "\u2030"
 RUNNING = ("printing", "paused", "extracting")
 FOLLOW_TIME = 1.
 

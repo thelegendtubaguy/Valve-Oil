@@ -33,6 +33,11 @@
 # now. When Klipper starts, each tltg_ variable whose vo_ name isn't saved yet
 # is saved under that name too, with the same value. The tltg_ variables stay,
 # so an earlier release still finds its settings.
+#
+# Klipper's saved variables can't hold a "%", which ConfigParser reads as the
+# start of a reference. Modules that save text someone else chose, such as a
+# file's name, save it as without_percent gives it and read it back with
+# with_percent.
 
 import ast
 import configparser
@@ -50,6 +55,30 @@ VENDOR_SAVES = (("box_extras", "save_variable", "save_variables"),
                 ("box2base", "save_variable", "save_variables"),
                 ("box485", "_save_variable", "sv"))
 _SCALARS = (str, int, bool, type(None))
+# Saved for a "%". Text gets two of them, so a name saved with one of its own
+# reads back unchanged. pressure_curve.py saves one, and refuses names with it.
+PERCENT = "\u2030"
+
+
+def _replaced(value, old, new):
+    kind = type(value)
+    if kind is str:
+        return value.replace(old, new)
+    if kind is list or kind is tuple:
+        return kind(_replaced(item, old, new) for item in value)
+    if kind is dict:
+        return {key: _replaced(item, old, new) for key, item in value.items()}
+    return value
+
+
+def without_percent(value):
+    """`value` to save, with no "%" in its texts."""
+    return _replaced(value, "%", PERCENT * 2)
+
+
+def with_percent(value):
+    """What without_percent was given, from what was saved."""
+    return _replaced(value, PERCENT * 2, "%")
 
 
 def _exact(value):

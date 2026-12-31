@@ -134,9 +134,11 @@ import time
 try:
     from .vo_filament_catalog import CATALOG
     from .vo_box_spool_roll import box_busy
+    from .vo_save_variables_fast import with_percent, without_percent
 except ImportError:  # imported outside Klipper's extras package
     from filament_catalog import CATALOG
     from box_spool_roll import box_busy
+    from save_variables_fast import with_percent, without_percent
 
 DATABASE_DIR = "/home/qidi/QIDI_Client/resource/filament_config"  # QIDI's list, while the library is unreadable
 SKIP_INIT_READ = ".vo_skip_box_rfid_read"  # in printer_data; installer/runtime/startup_rfid_skip.py
@@ -1579,6 +1581,7 @@ class BoxRfid:
         self.slot_tags = {}  # slot: {"format", "loaded"}, as TAGGED_SLOTS keeps it
         self.tag_inlets = {}  # slot in slot_tags: its inlet sensor at the last look
         self.inlets_seen = {}
+        # vo-actor: once at klippy:ready; hooks the tag readers and saves variables, and moves and heats nothing.
         self.printer.register_event_handler("klippy:ready", self._ready)
         self.printer.lookup_object("gcode").register_command(
             "VO_BOX_RFID_REPORT", self.cmd_VO_BOX_RFID_REPORT,
@@ -2001,7 +2004,7 @@ class BoxRfid:
 
     def _load_blank_tags(self):
         variables = self._variables()
-        saved = variables.get(BLANK_TAGS)
+        saved = with_percent(variables.get(BLANK_TAGS))
         if isinstance(saved, dict):
             for key, entry in saved.items():
                 if str(key).isdigit() and 0 <= int(key) < 16 and isinstance(entry, dict) \
@@ -2013,7 +2016,9 @@ class BoxRfid:
         self._watch_blank_tags()
 
     def _save_blank_tags(self):
-        self._save_variable(BLANK_TAGS, {str(slot): entry for slot, entry in sorted(self.blank_tags.items())})
+        # An answered one has its filament's name, which can have a "%".
+        self._save_variable(BLANK_TAGS, without_percent(
+            {str(slot): entry for slot, entry in sorted(self.blank_tags.items())}))
         self._save_variable(IGNORED_BLANK_TAGS, list(self.ignored_blank_tags))
         self._watch_blank_tags()
 

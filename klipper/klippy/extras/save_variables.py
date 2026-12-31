@@ -117,16 +117,22 @@ class SaveVariables:
         value = gcmd.get('VALUE')
         try:
             value = ast.literal_eval(value)
-        except ValueError as e:
+        # Valve Oil: any error, since one that isn't a command error shuts
+        # Klipper down, such as text without quotes (SyntaxError).
+        except Exception as e:
             raise gcmd.error("Unable to parse '%s' as a literal" % (value,))
         newvars = dict(self.allVariables)
         newvars[varname] = value
         # Write file
         varfile = configparser.ConfigParser()
         varfile.add_section('Variables')
-        for name, val in sorted(newvars.items()):
-            varfile.set('Variables', name, repr(val))
         try:
+            # Valve Oil: in the try, since the file can't hold a "%". A value
+            # that wouldn't read back is refused before it's written, or
+            # Klipper couldn't start with the file.
+            for name, val in sorted(newvars.items()):
+                varfile.set('Variables', name, repr(val))
+            ast.literal_eval(varfile.get('Variables', varname))
             def write_out():
                 with open(self.filename, "w") as f:
                     varfile.write(f)
