@@ -42,6 +42,7 @@ class HotEnd:
         self.toolhead = owner.printer.lookup_object("toolhead")
         self.first = len(self.toolhead.moves)
         self.rest, self.over, self.failed, self.speed, self.marks = -900000, False, None, 0., []
+        self.counting = False
 
     def _now(self):
         moves = self.toolhead.moves
@@ -52,9 +53,13 @@ class HotEnd:
         self.speed = values.get("V", self.speed)
 
     def begin_block(self):
-        self.speed = self.marks[-1][1]["FLOW"] / 2.4053
+        self.counting = True
+        self.speed = self.marks[-1][1].get("FLOW", self.speed * 2.4053) / 2.4053
 
     def end_block(self):
+        # The module's Recording holds only a flow it was told began to the force limit
+        assert self.counting, "the flow wasn't held to the force limit"
+        self.counting = False
         self.marks.append((self._now(), {"PHASE": "between"}))
 
     def early_force(self):
