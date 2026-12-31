@@ -57,6 +57,7 @@ def _resonance_sweep():
     package.__path__ = []
     package.resonance_tester = types.SimpleNamespace(VibrationPulseTest=object, ResonanceTester=object)
     package.shaper_calibrate = types.SimpleNamespace(CalibrationData=object, MIN_FREQ=5.)
+    package.vo_accel_capture = load_extra("accel_capture")
     return load_extra("resonance_sweep", "extras.vo_resonance_sweep", stand_ins={
         "toolhead": types.SimpleNamespace(Move=QidiMove, ToolHead=QidiToolHeadClass), "extras": package})
 
@@ -624,11 +625,16 @@ class ShakeTuneToolsTest(unittest.TestCase):
                 self.assertEqual(printer.files("input_shaper") + printer.files("belts"), [])
 
     def test_refused_while_a_stopped_home_left_positions_made_up(self) -> None:
+        """The Q2 sets made-up X, Y and Z positions before it homes, and Klipper counts them as homed."""
         profile = types.SimpleNamespace(variables={"homing_positions_unknown": "z"})
         printer = Printer(objects={"gcode_macro _vo_printer": profile})
-        with self.assertRaisesRegex(CommandError, "Home X, Y and Z"):
-            printer.run("COMPARE_BELTS_RESPONSES")
-        self.assertEqual(printer.toolhead.moves, [])
+        moving = sorted(set(printer.commands) - {"VO_SHAKETUNE_APPLY"})
+        self.assertEqual(len(moving), 6)
+        for command in moving:
+            with self.subTest(command=command):
+                with self.assertRaisesRegex(CommandError, "Home X, Y and Z"):
+                    printer.run(command, AXIS="x", FREQUENCY=50)
+                self.assertEqual(printer.toolhead.moves, [])
 
     def test_default_test_is_lowered_to_fit_max_accel(self) -> None:
         # The Plus 5: accel_per_hz 150 to 133.33 Hz plus the sweep needs 20400.

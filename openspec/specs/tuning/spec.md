@@ -119,7 +119,7 @@ Elsewhere, its commands SHALL refuse without motion, and its status SHALL name t
 - **AND** the profile and a calibration report are saved, the previous profile is kept, and the correction is on for each motor with a usable table
 
 #### Scenario: Calibration can't start
-- **WHEN** a print is running or paused, the axes aren't homed, the accelerometer is missing, or a motor's electrical angle can't be read
+- **WHEN** a print is running or paused, the axes aren't homed or a home stopped partway left made-up positions, the accelerometer is missing, or a motor's electrical angle can't be read
 - **THEN** the command fails with a message naming what is missing, and the toolhead doesn't move
 
 #### Scenario: Calibration is stopped or fails

@@ -601,6 +601,10 @@ class ChopperTuningTest(unittest.TestCase):
         def homed_xy(printer):
             printer.toolhead.homed_axes = "xy"
 
+        def stopped_home(printer):
+            printer.objects["gcode_macro _vo_printer"] = types.SimpleNamespace(
+                variables={"homing_positions_unknown": "yz"})
+
         def no_accelerometer(printer):
             printer.objects["resonance_tester"].accel_chip_names = []
 
@@ -625,6 +629,8 @@ class ChopperTuningTest(unittest.TestCase):
             ("plus5", "printing", None, printing, "while a print is running or paused", True, idle),
             ("q2", "paused", None, paused, "while a print is running or paused", True, idle),
             ("plus5", "not homed", None, homed_xy, "Home X, Y and Z first", True, ("CALIBRATE", "VERIFY")),
+            ("q2", "home stopped partway", None, stopped_home, "Home X, Y and Z first", True,
+             ("CALIBRATE", "VERIFY")),
             ("q2", "phase correction measuring", None, phase_session, "A phase correction measurement is running",
              True, idle),
             ("plus5", "Shake&Tune measuring", None, shaketune, "A Shake&Tune test is running", True, idle),

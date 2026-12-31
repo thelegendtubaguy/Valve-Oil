@@ -2035,9 +2035,8 @@ class PhaseCorrection:
             accel = gcmd.get_float('ACCEL', self.accel, above=0.)
         else:
             repeats = gcmd.get_int('REPEATS', 3, minval=2, maxval=10)
+        accel_capture.require_homed(self.printer, gcmd)
         status = self.toolhead.get_status(self.reactor.monotonic())
-        if not all(axis in status.get('homed_axes', '') for axis in 'xyz'):
-            raise gcmd.error("Home X, Y and Z first.")
         if mode == "verify":
             for motor in motors:
                 if motor.name not in self.profile_tables:

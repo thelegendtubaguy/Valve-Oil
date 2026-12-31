@@ -73,6 +73,7 @@ def _load():
         VibrationPulseTest=VibrationPulseTest, ResonanceTester=ResonanceTester)
     package.shaper_calibrate = types.SimpleNamespace(
         CalibrationData=CalibrationData, MIN_FREQ=5.)
+    package.vo_accel_capture = load_extra("accel_capture")
     return load_extra("resonance_sweep", "extras.vo_resonance_sweep", stand_ins={
         "toolhead": toolhead, "extras": package})
 
@@ -123,7 +124,7 @@ class FakeToolHead:
         return list(self.position)
 
     def get_status(self, eventtime):
-        return {"max_accel": self.max_accel, "minimum_cruise_ratio": .5}
+        return {"max_accel": self.max_accel, "minimum_cruise_ratio": .5, "homed_axes": "xyz"}
 
     def cmd_M204(self, params):
         self.max_accel = min(params["S"], self.max_accel_cap)

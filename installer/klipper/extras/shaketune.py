@@ -787,7 +787,7 @@ class ShakeTune:
         accel_per_hz = self._fit_accel_per_hz(gcmd, accel_per_hz, top, 0.,
                                               explicit)
         point = self._test_point(gcmd, points, z_height, x_pos, y_pos)
-        self._require_homed(gcmd)
+        accel_capture.require_homed(self.printer, gcmd)
         hold = Hold(axis, freq, top, bool(lease), duration, now)
         limits = self._limits(True)
         try:
@@ -929,14 +929,6 @@ class ShakeTune:
     def _toolhead_status(self):
         toolhead = self.printer.lookup_object('toolhead')
         return toolhead.get_status(self.reactor.monotonic())
-
-    def _require_homed(self, gcmd):
-        homed = self._toolhead_status().get('homed_axes', '')
-        # A stopped home leaves made-up positions that Klipper still counts as homed.
-        macro = self.printer.lookup_object("gcode_macro _vo_printer", None)
-        unknown = getattr(macro, "variables", {}).get("homing_positions_unknown")
-        if not all(axis in homed for axis in 'xyz') or unknown:
-            raise gcmd.error("Home X, Y and Z first.")
 
     def _tester(self, gcmd):
         tester = self.printer.lookup_object('resonance_tester', None)
@@ -1404,7 +1396,7 @@ class ShakeTune:
         chips = {axis: self._chip(gcmd, axis, chip_param) for axis in axes}
         run = self._runner(gcmd, tester)
         point = self._test_point(gcmd, points, z_height)
-        self._require_homed(gcmd)
+        accel_capture.require_homed(self.printer, gcmd)
         apply = gcmd.get_int('APPLY', 1, minval=0, maxval=1)
         stems = dict(zip(axes, self._stems("input_shaper", axes)))
         captures = []
@@ -1460,7 +1452,7 @@ class ShakeTune:
                                      self._accel_chip_param(gcmd))
         run = self._runner(gcmd, tester)
         point = self._test_point(gcmd, points, z_height)
-        self._require_homed(gcmd)
+        accel_capture.require_homed(self.printer, gcmd)
         stem_info = self._stem("belts")
         limits = self._limits(True)
         capture = None
@@ -1519,7 +1511,7 @@ class ShakeTune:
                 self._accel_chip_param(gcmd))
         run = self._runner(gcmd, tester)
         point = self._test_point(gcmd, points, z_height, x_pos, y_pos)
-        self._require_homed(gcmd)
+        accel_capture.require_homed(self.printer, gcmd)
         seq = static_test(freq, accel_per_hz, duration)
         stem_info = self._stem("static_freq") if create_graph else None
         limits = self._limits(True)
@@ -1599,7 +1591,7 @@ class ShakeTune:
         for angle in main_angles:
             chip_axis = {0: 'x', 90: 'y'}.get(angle, 'xy')
             chips[angle] = self._chip(gcmd, chip_axis, chip_param)
-        self._require_homed(gcmd)
+        accel_capture.require_homed(self.printer, gcmd)
         count = int((max_speed - min_speed) / increment + 1)
         speeds = [min_speed + i * increment for i in range(count)]
         # The last speed is the highest asked for, as WobbleScope measures.
@@ -1729,7 +1721,7 @@ class ShakeTune:
         configfile = self.printer.lookup_object('configfile')
         raw = getattr(configfile, 'status_raw_config', None) or {}
         current = raw.get(chip_name, {}).get('axes_map')
-        self._require_homed(gcmd)
+        accel_capture.require_homed(self.printer, gcmd)
         mid_x, mid_y = self._center()
         half = SEGMENT_LENGTH / 2.
         stem_info = self._stem("axes_map")

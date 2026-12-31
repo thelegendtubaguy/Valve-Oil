@@ -38,6 +38,20 @@ def remove(path):
         pass
 
 
+def require_homed(printer, gcmd):
+    """Refuses a command that moves the toolhead for a measurement unless X,
+    Y and Z are where Klipper has them. A home stopped partway can leave
+    made-up positions that Klipper still counts as homed, which
+    homing_positions_unknown names."""
+    status = printer.lookup_object('toolhead').get_status(
+        printer.get_reactor().monotonic())
+    macro = printer.lookup_object('gcode_macro _vo_printer', None)
+    if not all(axis in status.get('homed_axes', '') for axis in 'xyz') \
+            or getattr(macro, 'variables', {}).get(
+                'homing_positions_unknown'):
+        raise gcmd.error("Home X, Y and Z first.")
+
+
 def _encode(header, payload=b""):
     return json.dumps(header, separators=(",", ":")).encode() + b"\n" \
         + payload

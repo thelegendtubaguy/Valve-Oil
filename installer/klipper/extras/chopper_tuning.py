@@ -556,16 +556,6 @@ class ChopperTuning:
                                            None) is not None:
             raise gcmd.error("A Shake&Tune test is running.")
 
-    def _require_homed(self, gcmd, status):
-        macro = self.printer.lookup_object("gcode_macro _vo_printer", None)
-        # A stopped home leaves made-up positions that Klipper still counts
-        # as homed.
-        unknown = getattr(macro, "variables", {}).get(
-            "homing_positions_unknown")
-        if not all(axis in status.get('homed_axes', '') for axis in 'xyz') \
-                or unknown:
-            raise gcmd.error("Home X, Y and Z first.")
-
     # ------------------------------------------------- homing on stock
     def _sensorless(self, hmove):
         """The motors a homing move drives on a TMC virtual endstop."""
@@ -772,8 +762,8 @@ class ChopperTuning:
         self._require_available(gcmd)
         self._require_idle(gcmd)
         motors = self._motors_param(gcmd)
+        accel_capture.require_homed(self.printer, gcmd)
         status = self.toolhead.get_status(self.reactor.monotonic())
-        self._require_homed(gcmd, status)
         if mode == "verify":
             plan = self._verify_motors(gcmd, motors)
         else:
