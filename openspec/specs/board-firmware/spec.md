@@ -206,7 +206,7 @@ The Max 4 mainboard image SHALL be generated only from the pinned stock `02.01.0
 - **THEN** the patched mainboard forwards exactly what stock forwards, at the same time
 
 ### Requirement: The Smart 5 mainboard counts the steps its motors lose
-The Smart 5 mainboard image SHALL be generated only from QIDI's pinned `02.01.01.110` application and SHALL differ from it only in a detector that runs after QIDI's control step of the X and Y motors and in the dictionary version `02.01.01.110-valve-oil.1`. The detector SHALL write nothing but its own counts, which the host reads with Klipper's `debug_read`. QIDI's image SHALL be rebuildable from it, and the bundle MUST NOT contain a QIDI mainboard image.
+The Smart 5 mainboard image SHALL be generated only from QIDI's pinned `02.01.01.110` application and SHALL differ from it only in a detector that runs after QIDI's control step of the X and Y motors, in how often it sends `stats`, and in the dictionary version `02.01.01.110-valve-oil.2`. The detector SHALL write nothing but its own counts, which the host reads with Klipper's `debug_read`. QIDI's image SHALL be rebuildable from it and from every earlier build of Valve Oil's, and the bundle MUST NOT contain a QIDI mainboard image.
 
 #### Scenario: A motor loses cycles
 - **WHEN** an X or Y motor moving faster than the detector's lowest speed falls behind or gets ahead of its commanded steps by three quarters of an electrical cycle
@@ -217,12 +217,24 @@ The Smart 5 mainboard image SHALL be generated only from QIDI's pinned `02.01.01
 - **WHEN** a motor is at rest, reverses, follows its moves, or is switched on for the first time since the mainboard started
 - **THEN** nothing is counted
 
+### Requirement: The Smart 5 mainboard sends its stats once in 5 seconds
+The Smart 5 mainboard image SHALL send Klipper's `stats` message once 5 seconds have passed since the last one, wherever the 32-bit clock stands, with the count, sum, and sum of squares of every pass of the task loop since then.
+
+#### Scenario: The clock wraps between two messages
+- **WHEN** the mainboard's clock passes its highest value since the last `stats`
+- **THEN** the next one still goes out 5 seconds after the last, and the clock's high word counts one wrap
+
 ### Requirement: The Smart 5 mainboard is flashed as the THR is
 The Smart 5's mainboard SHALL be admitted, transferred, verified, and rescued by the THR's tool, record, and boot unit, on its own serial port and against its own manifest. It SHALL be optional, so a mainboard whose bootloader or firmware the release doesn't admit, or that can't be read, SHALL keep its firmware without stopping a new installation, an update, or the firmware of any other board.
 
 #### Scenario: The mainboard is flashed
 - **WHEN** an install or update runs on a Smart 5 whose mainboard is on QIDI's admitted image
 - **THEN** it gets the image made on the printer from QIDI's, is read back whole, and no input shaper calibration is asked for
+
+#### Scenario: The mainboard runs an earlier build of Valve Oil's
+- **WHEN** an install, update, restore, or uninstall runs on a Smart 5 whose mainboard is on an earlier build of Valve Oil's
+- **THEN** QIDI's image is made again from what the mainboard holds, without a backup, for the transfer to fall back to
+- **AND** an install or update writes the current build, and a restore or uninstall writes QIDI's
 
 #### Scenario: A mainboard flash is interrupted
 - **WHEN** a mainboard flash stops after its first erase and the printer is turned off and on, or `./install.sh` or `./mainboard-firmware.sh rescue` runs

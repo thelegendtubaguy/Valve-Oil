@@ -1036,7 +1036,8 @@ class SerialMainboardFlowTests(unittest.TestCase):
     install's delivery."""
     NAME = 'smart5-mcu-valve-oil-v1.json'
 
-    def fixture(self, **kwargs):
+    def fixture(self, *, earlier=False, **kwargs):
+        """earlier: the mainboard runs 02.01.01.110-valve-oil.1."""
         manifest, stock, boot = harness.synthetic_manifest(self.NAME)
         sources = {name: (REPO_ROOT / name).read_text() for name in (
             'installer/system/vo_thr_catch.py', 'installer/system/vo_thr_catch.c', 'firmware/thr-02.02.01.08.json',
@@ -1049,6 +1050,8 @@ class SerialMainboardFlowTests(unittest.TestCase):
         printer = Printer(manifest, stock, boot, **kwargs)
         printer.profile = replace(protocol.thr_bootloaders.SMART5_MAINBOARD, sha256=protocol.digest(boot))
         printer.patched = patch_mcu(stock, manifest)
+        if earlier:
+            printer.image = harness.earlier_mainboard_image(stock, manifest['mcu']['superseded'][0]['size'])
         units = paths.printer_data_root.parent / 'systemd'
         units.mkdir()
         profiles = protocol.thr_bootloaders
@@ -1085,8 +1088,43 @@ class SerialMainboardFlowTests(unittest.TestCase):
         self.assertEqual((printer.image, printer.transfers), (printer.stock, 2))
         self.assertFalse((paths.printer_data_root / THR_RECOVERY_MARKER).exists())
         output = reporter.stream.getvalue()
-        self.assertIn("Valve Oil's mainboard firmware (02.01.01.110-valve-oil.1)", output)
+        self.assertIn("Valve Oil's mainboard firmware (02.01.01.110-valve-oil.2)", output)
         self.assertNotIn('THR', output)
+
+    def test_the_earlier_build_is_replaced_or_restored_with_no_backup_of_qidis_image(self):
+        for action, confirmed in (('install', False), ('install', True), ('restore', False)):
+            with self.subTest(action=action, confirmed=confirmed):
+                paths, printer, reporter = self.fixture(earlier=True)
+                self.assertEqual(self.run_script(paths, printer, reporter, 'status'), 0)
+                self.assertIn("an earlier build of Valve Oil's mainboard firmware (02.01.01.110-valve-oil.1)",
+                              reporter.stream.getvalue())
+                delivery = ({'pinned': board_images.pinned_for_installed_printer(paths, 'mcu'), 'outcomes': {}}
+                            if confirmed else {})
+                self.assertEqual(self.run_script(paths, printer, reporter, action, confirmed=confirmed, **delivery), 0)
+                self.assertEqual(printer.image, printer.patched if action == 'install' else printer.stock)
+                # The transfer falls back to QIDI's image, made again from the earlier build.
+                self.assertEqual(printer.transfer_backups, [protocol.digest(printer.stock)])
+                self.assertEqual(printer.states, printer.original)
+                self.assertFalse((paths.printer_data_root / THR_RECOVERY_MARKER).exists())
+
+    def test_an_interrupted_update_from_the_earlier_build_is_finished_or_goes_back_to_qidis(self):
+        for ending in ('patched', 'stock'):
+            with self.subTest(ending=ending):
+                paths, printer, reporter = self.fixture(earlier=True, failure='interrupt', rescue=ending)
+                with self.assertRaises(KeyboardInterrupt):
+                    self.run_script(paths, printer, reporter, 'install')
+                printer.failure = None
+                self.run_script(paths, printer, reporter, 'rescue')
+                self.assertEqual(printer.image, getattr(printer, ending))
+                self.assertFalse((paths.printer_data_root / THR_RECOVERY_MARKER).exists())
+        # One an earlier release left while it wrote its own build ends on QIDI's image.
+        manifest = json.loads((REPO_ROOT / 'firmware' / self.NAME).read_text())
+        earlier, stock = manifest['mcu']['superseded'][0]['sha256'], manifest['mcu']['stock_sha256']
+        for packet in (None, 3):
+            for at_boot in (False, True):
+                _, wanted = protocol.rescue_plan(earlier, manifest, {'image_sha256': earlier, 'next_packet': packet},
+                                                 verified=False, at_boot=at_boot)
+                self.assertEqual(wanted, stock)
 
     def test_an_installs_delivery_flashes_without_a_prompt_and_asks_for_no_calibration(self):
         paths, printer, reporter = self.fixture()

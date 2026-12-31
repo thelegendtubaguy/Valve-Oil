@@ -80,7 +80,13 @@ With a captured bootloader of an admitted build, it runs the transfer tool again
 
 ## The Smart 5's mainboard
 
-`smart5-mcu-valve-oil-v1` adds a step loss detector to the Smart 5 mainboard's QIDI firmware `02.01.01.110`. This mainboard, an i.MX RT1052, switches the X and Y coils itself, so it knows the voltage and current of each. It reports its version as `02.01.01.110-valve-oil.1`.
+`smart5-mcu-valve-oil-v1` adds a step loss detector to the Smart 5 mainboard's QIDI firmware `02.01.01.110`, and stops it flooding Klipper with a message it should send every 5 seconds. It reports its version as `02.01.01.110-valve-oil.2`.
+
+The build before it, `02.01.01.110-valve-oil.1`, has the same detector without the fix for the flood. `install` replaces it, and QIDI's image is made again from either.
+
+### Step loss detector
+
+This mainboard, an i.MX RT1052, switches the X and Y coils itself, so it knows the voltage and current of each.
 
 The detector is [`smart5-mcu/step_loss.c`](smart5-mcu/step_loss.c). It runs after QIDI's control step for each motor, 50,000 times a second. From the voltage the rotor's magnet makes, it follows the rotor's angle and compares it with the commanded steps. Three quarters of an electrical cycle (0.78 mm of belt) apart is counted as a slip. A motor that doesn't turn for a move at all is counted separately, since nothing tells how far it slipped. It needs at least 25 mm/s of belt. It takes about 160 more instructions a motor step, estimated at 3% of the processor.
 
@@ -94,13 +100,21 @@ The counts are at `0x3650`, right after QIDI's code in the processor's fast memo
 
 In emulation, with a simulated motor, it caught 467 of 500 slips and all 275 of four cycles or more. The ones it missed were at about 45 mm/s of belt and slower.
 
-The changes to QIDI's image are a few words in place (the size and address of the fast code that the start-up code copies, the motors' control step, and the data dictionary's address and length) and what follows its end (the fast code again with the detector behind it, and the data dictionary with the new version). The installer makes the image from QIDI's on the printer, and makes QIDI's again from it by putting the changed words back.
+### The `stats` message
+
+Klipper's firmware sends `stats`, how busy the board is, once in 5 seconds. It compares clock ticks as signed 32-bit numbers, and at this board's 600 MHz, 5 seconds is 3,000,000,000 ticks, which is past what they hold. So QIDI's firmware sends `stats` on every pass of its task loop. With the printer idle, the test printer's mainboard sent 847 bytes a second, against 253 from a Plus 5's, and Klipper's two threads for it took about 3.8% of a processor core. The comparison works up to 429 MHz, and every other board Valve Oil flashes runs at 168 MHz or less.
+
+`stats_update` now takes the time since the last message first and compares it unsigned, as Klipper has since its commit `8e107b228`. That changes three instructions, each for one of the same size, and the constant they compare with. `mcu_awake`, `mcu_task_avg`, and `mcu_task_stddev` in Klipper's status then cover 5 seconds, as on every other board, instead of one pass.
+
+### The image
+
+The changes to QIDI's image are a few words in place (the size and address of the fast code that the start-up code copies, the motors' control step, the check in `stats_update`, and the data dictionary's address and length) and what follows its end (the fast code again with the detector behind it, and the data dictionary with the new version). The installer makes the image from QIDI's on the printer, and makes QIDI's again from it by putting the changed words back.
 
 It is flashed as the THR is, with the same tool, record, boot rescue, and fallback to QIDI's image. See [Flashing the boards on a serial port](FLASHING.md). `./mainboard-firmware.sh rescue` finishes an interrupted flash, as a power cycle and `./install.sh` do.
 
 The manifest marks the board `optional`. A Smart 5 whose mainboard bootloader or firmware the release doesn't know keeps it, and nothing else on the printer waits for it.
 
-`scripts/generate_smart5_mcu_manifest.py` compiles the detector and writes [`smart5-mcu-valve-oil-v1.json`](smart5-mcu-valve-oil-v1.json). It needs Docker and the `zopfli` package. The checks need QIDI's image, and the last two a captured bootloader:
+`scripts/generate_smart5_mcu_manifest.py` compiles the detector and writes [`smart5-mcu-valve-oil-v1.json`](smart5-mcu-valve-oil-v1.json). It also makes the released `valve-oil.1` again from the same sources, checks its hash, and checks that QIDI's image comes back from it. It needs Docker and the `zopfli` package. The checks need QIDI's image, and the last two a captured bootloader:
 
 ```sh
 python3 scripts/check_smart5_mcu_firmware.py --stock-image S5_MCU_02.01.01.110_20260918.bin
