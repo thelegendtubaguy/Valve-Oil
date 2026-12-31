@@ -151,7 +151,7 @@ The limits are in `/etc/ssh/sshd_config.d/vo-limits.conf`. If you already have a
 
 The printer's `qidi` user comes with QIDI's default password, `qiditech`, which is the same on every QIDI printer. Valve Oil doesn't need it for what it does by itself. Automatic updates, **Update now**, **Uninstall**, add-on installs, the Wi-Fi scan, and the restart after an install or update keep working after you change it, because they start as root through `systemd-run`, which QIDI's system lets `qidi` use without a password.
 
-Change it in Valve Oil UI under **Settings → Password**, which asks for the current one first, or with `passwd` over SSH. After that, the installer and Valve Oil's scripts run over SSH as `qidi` ask for the new one when they need `sudo`.
+Change it in Valve Oil UI under **Settings → Network**, which asks for the current one first, or with `passwd` over SSH. After that, the installer and Valve Oil's scripts run over SSH as `qidi` ask for the new one when they need `sudo`.
 
 A new password protects SSH logins and `sudo`. Programs already running on the printer as `qidi` can still get root without it, as QIDI's system allows.
 
@@ -194,7 +194,7 @@ The two do the same thing. Only their placeholder syntax differs. On a Q2C, use 
 
 ## Updating
 
-Run the install command again, or press **Update now** in the **Valve Oil** section of Fluidd's Settings or on Valve Oil UI's [Updates](valve-oil-ui.md#updates) screen. Updates keep your settings. Both places show the installed release, the QIDI firmware, each board's firmware, and what's waiting. While something is waiting, a printer warning says so and what installs it.
+Run the install command again, or press **Update now** in the **Valve Oil** section of Fluidd's Settings or in Valve Oil UI's [System → Updates](valve-oil-ui.md#updates). Updates keep your settings. Both places show the installed release, the QIDI firmware, each board's firmware, and what's waiting. While something is waiting, a printer warning says so and what installs it.
 
 The installer won't install, update, or uninstall while a print is running or paused, or while any heater, including the chamber and the Box dryers, has a target. It says `Cannot continue while a heater is on.` Turn the heaters off and run it again. The same goes while Klipper is running a command, such as a calibration, and it then says `Cannot continue while Klipper is running a command, such as a calibration.`
 
@@ -245,14 +245,14 @@ If the printer can no longer be reached over the network, join it to one from th
 
 ### Automatic updates
 
-The update check runs 5 minutes after the printer starts or an install finishes, then every hour. It asks GitHub for a new Valve Oil release every 6 hours unless you choose otherwise. Change that with **Check for updates** on Valve Oil UI's [Updates](valve-oil-ui.md#updates) screen or the VO screen's **Settings → Updates**, to every hour, every 12 hours, or once a day, week, or month. The checks in between still show what's waiting and install it.
+The update check runs 5 minutes after the printer starts or an install finishes, then every hour. It asks GitHub for a new Valve Oil release every 6 hours unless you choose otherwise. Change that with **Check for updates** in Valve Oil UI's [System → Updates](valve-oil-ui.md#updates) or the VO screen's **Settings → Updates**, to every hour, every 12 hours, or once a day, week, or month. The checks in between still show what's waiting and install it.
 
-When a release is waiting, both Updates screens list what changed in each release since the one installed, from the release's notes on GitHub.
+When a release is waiting, Valve Oil UI and the VO screen list what changed in each release since the one installed, from the release's notes on GitHub.
 
 - **Off:** it only looks. When something is waiting, the printer warning says `Automatic updates are off, so run the Valve Oil installer to install it.` Install it with the install command or **Update now**.
 - **On:** it installs what's waiting by itself while the printer is idle, with Klipper ready, no print running or paused, no calibration or other command running, and every heater target 0. That includes new Valve Oil releases, the [QIDI firmware update](#qidi-firmware-updates), and board firmware, such as for a newly connected USB Box. Klipper and the touchscreen stop while boards are read or flashed. Keep the printer and every Box powered on while an update runs. When something can't install yet, the warning says `Automatic updates are on, but it hasn't been installed yet:` and why.
 
-Turn automatic updates on or off with the **Automatic updates** switch in Fluidd's **Valve Oil** settings or on Valve Oil UI's [Updates](valve-oil-ui.md#updates) screen, by answering the installer's question, or over SSH:
+Turn automatic updates on or off with the **Automatic updates** switch in Fluidd's **Valve Oil** settings or in Valve Oil UI's [System → Updates](valve-oil-ui.md#updates), by answering the installer's question, or over SSH:
 
 ```bash
 ~/valve-oil/auto-update.sh --enable    # turn automatic updates on
@@ -262,15 +262,15 @@ Turn automatic updates on or off with the **Automatic updates** switch in Fluidd
 ~/valve-oil/auto-update.sh --run --check-only   # check now and install nothing, as Check now does
 ```
 
-**Check now**, on Valve Oil UI's [Updates](valve-oil-ui.md#updates) screen, runs the check and asks GitHub straight away instead of waiting for the next check. It only looks, with automatic updates on or off, so it installs nothing and the printer can keep printing. The screen then shows what's waiting, and **Update now** installs it. Automatic updates still install it at their next check. It can't start while another check, an update, or an uninstall runs, and **Update now** and **Uninstall** can't start until it finishes.
+**Check now**, in Valve Oil UI's [System → Updates](valve-oil-ui.md#updates), runs the check and asks GitHub straight away instead of waiting for the next check. It only looks, with automatic updates on or off, so it installs nothing and the printer can keep printing. The page then shows what's waiting, and **Update now** installs it. Automatic updates still install it at their next check. It can't start while another check, an update, or an uninstall runs, and **Update now** and **Uninstall** can't start until it finishes.
 
 Automatic updates don't need the `qidi` password, so they keep working after you [change it](#the-qidi-password).
 
-[Paired printers](paired-printers.md#choose-what-to-share) tell each other about a new release and copy it from the first one that downloaded it. During **Update now**, the Updates screens name the printer it's copied from. If the copy can't be had or doesn't match GitHub's checksum, the printer downloads it from GitHub.
+[Paired printers](paired-printers.md#choose-what-to-share) tell each other about a new release and copy it from the first one that downloaded it. During **Update now**, Valve Oil UI and the VO screen name the printer it's copied from. If the copy can't be had or doesn't match GitHub's checksum, the printer downloads it from GitHub.
 
 #### Experimental updates
 
-**Receive experimental updates**, on Valve Oil UI's **Updates** screen, switches the update check and **Update now** from releases to the development builds published from the `dev` branch. It's off by default. **Automatic updates** still decides whether the check installs anything. Development builds haven't had a release's testing. See [Running the dev branch](../DEVELOPMENT.md).
+**Receive experimental updates**, in Valve Oil UI's **System → Updates**, switches the update check and **Update now** from releases to the development builds published from the `dev` branch. It's off by default. **Automatic updates** still decides whether the check installs anything. Development builds haven't had a release's testing. See [Running the dev branch](../DEVELOPMENT.md).
 
 Turning it off installs nothing older. The development build stays until a stable release at least as new is out. An update never installs a Valve Oil older than the one installed. Uninstall turns experimental updates off.
 
@@ -280,7 +280,7 @@ An **Update window** sets the hours automatic updates start in, such as 02:00 to
 
 The window is read in the [printer's time zone](settings.md#time-zone), which the first install sets while the printer is on UTC. Setting a window in Fluidd or Valve Oil UI while the printer is still on UTC and Valve Oil hasn't set its zone sets it to your browser's.
 
-Set the window under the **Automatic updates** switch in Fluidd's **Valve Oil** settings or on Valve Oil UI's [Updates](valve-oil-ui.md#updates) screen, or over SSH:
+Set the window under the **Automatic updates** switch in Fluidd's **Valve Oil** settings or in Valve Oil UI's [System → Updates](valve-oil-ui.md#updates), or over SSH:
 
 ```bash
 ~/valve-oil/auto-update.sh --window 2-5                 # 02:00 to 05:00
@@ -305,7 +305,7 @@ Or fetch the latest installer and uninstall with it:
 /bin/bash -c "$(curl -fsSL https://github.com/thelegendtubaguy/valve-oil/releases/latest/download/install-latest.sh)" -- --uninstall
 ```
 
-Valve Oil UI's [Updates](valve-oil-ui.md#updates) screen and the touchscreen's **Settings → Updates** also have **Uninstall**, which runs the same uninstall without the installer's questions. Hold **Yes, Uninstall** until it fills to start it. It undoes the OS optimizations unless you turn that off, and restarts the printer if that needs it.
+Valve Oil UI's [System → Updates](valve-oil-ui.md#updates) and the touchscreen's **Settings → Updates** also have **Uninstall**, which runs the same uninstall without the installer's questions. Hold **Yes, Uninstall** until it fills to start it. It undoes the OS optimizations unless you turn that off, and restarts the printer if that needs it.
 
 Uninstall puts back everything an install changed in QIDI's own files, including QIDI's Fluidd, Moonraker and Klipper files, and touchscreen app, so the touchscreen offers QIDI's firmware updates again. It removes the [VO screen](vo-screen.md) and gives the touchscreen back to QIDI's app. It turns automatic updates off, and puts back the [time zone](settings.md#time-zone) the printer had before Valve Oil set it. It asks whether to also undo the [OS optimizations](#os-optimizations) (`--keep-system-optimizations` keeps them without asking), and whether to restart the printer when that needs it (`--reboot-host` answers yes). Every question comes before anything is removed. Files you changed after installing are left alone and listed. Uninstall leaves the `~/valve-oil` folder it runs from, Valve Oil's cache in `~/.cache/valve-oil`, Valve Oil's settings in `saved_variables.cfg`, and the record that the probe's Z offset was checked.
 

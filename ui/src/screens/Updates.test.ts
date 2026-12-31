@@ -7,7 +7,7 @@ import { parseVoStatus } from '../qidi/vo-status'
 vi.stubGlobal('location', new URL('http://127.0.0.1:7125/valve-oil/#/updates'))
 vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})))
 const { valveOil } = await import('../state/valve-oil')
-const { UpdatesScreen } = await import('./Updates')
+const { UpdatesTab } = await import('./Updates')
 
 const LABEL = 'Installing the latest Valve Oil release'
 const RECONNECTING = 'Waiting for the printer to answer.'
@@ -32,7 +32,7 @@ const base = {
 function open(changes: object, away = false) {
   const status = parseVoStatus({ ...base, ...changes })
   if (!status) throw new Error('status did not parse')
-  const el = render(createElement(UpdatesScreen)).container
+  const el = render(createElement(UpdatesTab, { tabs: () => null })).container
   act(() => valveOil.set((s) => ({ ...s, status, fresh: true, expectUpdate: status.busy, reconnectingSince: away ? Date.now() : null, now: Date.now() })))
   const count = (text: string) => el.textContent!.split(text).length - 1
   return { el, count }

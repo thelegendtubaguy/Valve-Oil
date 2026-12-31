@@ -111,7 +111,7 @@ Any device on your network can ask a printer for its name, model, Valve Oil vers
 ### A printer isn't found or isn't answering
 
 1. Open the other printer's address in a browser. If its page doesn't open, the printer is off, on another network, or has a new address.
-2. Check that both printers run a Valve Oil release with paired printers, on **Updates**.
+2. Check that both printers run a Valve Oil release with paired printers, in **System → Updates**.
 3. Check that neither is on guest Wi-Fi, and that TCP 80 is allowed between them as above.
 4. If its page opens and it's still not listed, use **Add by address**.
 

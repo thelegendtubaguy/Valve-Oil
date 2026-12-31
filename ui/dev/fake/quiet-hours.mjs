@@ -1,4 +1,4 @@
-// Quiet hours (Valve Oil's vo_quiet_hours), for Settings → Printer's Quiet hours card and the Tune panel's notice. Its
+// Quiet hours (Valve Oil's vo_quiet_hours), for Settings → Alerts' Quiet hours card and the Tune panel's notice. Its
 // status follows the saved variables, the hour in the printer's time zone, and the print, as the module's does: active
 // while quiet hours are on and the hour is inside the window, and slowing while a print prints in it below 100%. Set
 // the hours around the current one to see it. The fake doesn't slow the print or quiet the fan, lights, or beeper.

@@ -94,7 +94,6 @@ class SpoolLibraryTests(unittest.IsolatedAsyncioTestCase):
         shutil.copy(moonraker_fixes.SPOOL_LIBRARY_PAYLOAD, self.site_packages / "vo_spool_library.py")
         self.spoolman = self.components / "spoolman.py"
         self.spoolman.write_text(PATCHED)
-        self.choice = self.data / "valve_oil/spool_library.json"
 
     def start(self, *sections):
         """Moonraker's server once it has loaded its components, as a fresh process does."""
@@ -129,11 +128,12 @@ class SpoolLibraryTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.gather(*library._vo_slot_tasks)
         return server.klippy_apis.gcode
 
-    async def test_it_loads_unless_the_operator_chose_otherwise(self):
-        for choice in (None, '{"enabled": true}', "", "[]", '{"enabled": null}'):
-            with self.subTest(choice=choice):
-                if choice is not None:
-                    self.choice.write_text(choice)
+    async def test_it_loads_without_a_spoolman_server(self):
+        # A printer whose spools were turned off in an earlier version keeps them again.
+        for turned_off in (False, True):
+            with self.subTest(turned_off=turned_off):
+                if turned_off:
+                    (self.data / "valve_oil/spool_library.json").write_text('{"enabled": false}')
                 server = self.start("webcam")
                 self.assertIn("vo_spool_library", server.components)
                 # Fluidd shows spools only for a component named spoolman.
@@ -149,10 +149,8 @@ class SpoolLibraryTests(unittest.IsolatedAsyncioTestCase):
         self.spoolman.write_bytes(PATCHED.replace("\n", "\r\n").encode())  # as on the Max 4
         self.assertIn("vo_spool_library", self.start().components)
 
-    async def test_it_stays_out_when_spools_are_kept_elsewhere_or_nowhere(self):
+    async def test_it_stays_out_when_a_spoolman_server_keeps_the_spools(self):
         self.assertNotIn("vo_spool_library", self.start("spoolman").components)
-        self.choice.write_text('{"enabled": false}')
-        self.assertNotIn("vo_spool_library", self.start().components)
 
     async def test_moonraker_starts_without_it_when_it_cant_load(self):
         for source in (STOCK, PATCHED + "# QIDI's next version\n"):

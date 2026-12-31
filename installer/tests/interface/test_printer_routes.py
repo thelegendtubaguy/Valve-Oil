@@ -22,7 +22,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from installer.runtime import peers_service, remote_screen
+from installer.runtime import camera_service, peers_service, remote_screen
 from installer.tests.interface.harness import free_ports
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
@@ -39,15 +39,17 @@ LARGE = 64 << 20
 CHUNK = bytes(1 << 16)
 
 
-def nginx_conf(folder: Path, site: str, *, moonraker: int = 1, peers: int = 1, listen: int) -> Path:
+def nginx_conf(folder: Path, site: str, *, moonraker: int = 1, peers: int = 1, camera: int = 1,
+               streamer: int = 1, listen: int) -> Path:
     """nginx's own configuration around a printer's site, with what QIDI's conf.d gives it."""
     for old, new in (("listen 80;", f"listen 127.0.0.1:{listen};"), ("listen 10088;", ""), ("/home/qidi/", f"{folder}/"),
-                     ("/var/log/nginx/", f"{folder}/"), (f"127.0.0.1:{peers_service.LISTEN_PORT}/", f"127.0.0.1:{peers}/")):
+                     ("/var/log/nginx/", f"{folder}/"), (f"127.0.0.1:{peers_service.LISTEN_PORT}/", f"127.0.0.1:{peers}/"),
+                     (f"127.0.0.1:{camera_service.LISTEN_PORT}/", f"127.0.0.1:{camera}/")):
         site = site.replace(old, new)
     (folder / "site").write_bytes(site.encode())
     temporary = "".join(f"  {name}_temp_path {folder}/tmp-{name};\n"
                         for name in ("client_body", "proxy", "fastcgi", "uwsgi", "scgi"))
-    cameras = "".join(f"  upstream mjpgstreamer{n} {{ server 127.0.0.1:1; }}\n" for n in range(1, 5))
+    cameras = "".join(f"  upstream mjpgstreamer{n} {{ server 127.0.0.1:{streamer if n == 1 else 1}; }}\n" for n in range(1, 5))
     conf = folder / "nginx.conf"
     conf.write_text(f"""{"user root;" if os.geteuid() == 0 else ""}
 daemon off;
@@ -168,6 +170,11 @@ class OtherPrinter(StandIn):
             self.answer(200, b"the other printer")
 
 
+class Camera(StandIn):
+    def reply(self) -> None:
+        self.answer(self.server.status, self.server.shows)
+
+
 def until(ready, what: str) -> None:
     for _ in range(1000):
         if ready():
@@ -186,12 +193,15 @@ class PrinterRouteTests(unittest.TestCase):
         (ui / "index.html").write_text("this printer's page", encoding="utf-8")
         (ui / "away.html").write_text("isn't answering", encoding="utf-8")
         cls.servers = {name: cls.stand_in(handler) for name, handler in
-                       (("moonraker", Moonraker), ("peers", Peers), ("other", OtherPrinter), ("outsider", OtherPrinter))}
+                       (("moonraker", Moonraker), ("peers", Peers), ("other", OtherPrinter), ("outsider", OtherPrinter),
+                        ("camera", Camera), ("streamer", Camera))}
+        cls.servers["camera"].shows, cls.servers["streamer"].shows = b"zoomed", b"whole"
         closed, cls.port = free_ports(2)
         cls.servers["peers"].addresses = {PLUS5: f"127.0.0.1:{cls.servers['other'].server_port}", OFF: f"127.0.0.1:{closed}",
                                           NO_ANSWER: ""}
         conf = nginx_conf(cls.folder, remote_screen.patch_nginx_site(STOCK, valve_oil_ui=True), listen=cls.port,
-                          moonraker=cls.servers["moonraker"].server_port, peers=cls.servers["peers"].server_port)
+                          moonraker=cls.servers["moonraker"].server_port, peers=cls.servers["peers"].server_port,
+                          camera=cls.servers["camera"].server_port, streamer=cls.servers["streamer"].server_port)
         process = subprocess.Popen([NGINX, "-p", str(cls.folder), "-c", str(conf)], stderr=subprocess.DEVNULL)
         cls.addClassCleanup(process.wait)
         cls.addClassCleanup(process.terminate)
@@ -220,6 +230,7 @@ class PrinterRouteTests(unittest.TestCase):
     def setUp(self) -> None:
         for name, server in self.servers.items():
             server.seen, server.trusts, server.received, server.sent = [], True, 0, 0
+            server.status = 200
             setattr(self, name, server)
 
     def connect(self, method: str, path: str, headers: dict[str, str] | None = None) -> socket.socket:
@@ -249,6 +260,42 @@ class PrinterRouteTests(unittest.TestCase):
         connection = self.connect(method, path, headers)
         connection.sendall(body)
         return self.read(connection)
+
+    # ---- The camera --------------------------------------------------------------------------------------------------
+
+    def test_viewers_get_the_zoom_while_there_is_one_and_the_whole_picture_otherwise(self):
+        zoom = self.folder / Path(camera_service.ZOOM_FILE).relative_to("/home/qidi")
+        zoom.parent.mkdir(parents=True, exist_ok=True)
+        self.addCleanup(zoom.unlink, missing_ok=True)
+        for action in ("stream", "snapshot"):
+            path = f"/webcam/?action={action}"
+            with self.subTest(action=action):
+                zoom.unlink(missing_ok=True)
+                self.assertEqual(self.ask(path)[::2], (200, b"whole"))
+                self.assertEqual((len(self.camera.seen), self.streamer.seen[-1].path), (0, f"/?action={action}"))
+                zoom.write_text("{}", encoding="utf-8")
+                self.assertEqual(self.ask(path)[::2], (200, b"zoomed"))
+                self.assertEqual(self.camera.seen[-1].path, f"/?action={action}")
+                # The camera still shows when the service can't crop it.
+                self.camera.status = 502
+                self.assertEqual(self.ask(path)[::2], (200, b"whole"))
+                self.assertEqual(self.streamer.seen[-1].path, f"/?action={action}")
+                self.camera.status = 200
+                self.camera.seen.clear()
+        # ustreamer's other pages are QIDI's location's, as before.
+        self.assertEqual(self.ask("/webcam/state")[::2], (200, b"whole"))
+        self.assertEqual(self.ask("/vo-camera-whole/")[0], 404)
+
+    def test_only_whoever_moonraker_trusts_sets_the_camera(self):
+        path, body = "/vo-camera/api/control", b'{"id": "gain", "value": 2}'
+        self.assertEqual(self.ask(path, {"X-Valve-Oil": "camera"}, method="POST", body=body)[0], 200)
+        seen = self.camera.seen[-1]
+        self.assertEqual((seen.path, seen.body, seen.headers["X-Valve-Oil"]), ("/api/control", body, "camera"))
+        self.camera.seen.clear()
+        self.moonraker.trusts = False
+        self.assertEqual(self.ask(path, method="POST", body=body)[0], 401)
+        self.assertEqual(self.ask("/vo-camera/api/state")[0], 401)
+        self.assertEqual(self.camera.seen, [])
 
     # ---- /printer/<id>/ ----------------------------------------------------------------------------------------------
 

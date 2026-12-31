@@ -1,6 +1,7 @@
 {
   "tabs": {
     "overview": "概要",
+    "updates": "アップデート",
     "services": "サービス",
     "logs": "ログ",
     "ssh": "SSH コンソール",
@@ -26,7 +27,6 @@
       "os": "オペレーティングシステム",
       "distribution": "ディストリビューション",
       "distribution_like": "互換ディストリビューション",
-      "codename": "コードネーム",
       "kernel": "カーネル",
       "virtualization": "仮想化"
     },
@@ -66,13 +66,8 @@
     "title": "{{name}} MCU",
     "info_title": "{{name}} MCU の情報",
     "details": "詳細",
-    "klipper_name": "Klipper での名前",
-    "micro_controller": "マイコン",
     "version": "バージョン",
-    "application": "アプリケーション",
-    "non_critical": "非必須の接続",
     "disconnected": "切断",
-    "connected": "接続済み",
     "awake": "稼働時間",
     "constants": "定数",
     "last_stats": "最新の統計",
@@ -239,7 +234,7 @@
       "running": "プリンターのログをチェックしています。1分ほどかかることがあります。",
       "failed": "チェックを完了できませんでした。",
       "unreadable": "プリンターからの応答をこのページで読み取れません。",
-      "needs_newer": "障害チェックには新しい Valve Oil が必要です。使用するにはアップデート画面で Valve Oil をアップデートしてください。",
+      "needs_newer": "障害チェックには新しい Valve Oil が必要です。使用するには「システム → アップデート」で Valve Oil をアップデートしてください。",
       "not_run": "まだチェックを実行していません。",
       "none_found": "既知の障害は見つかりませんでした。",
       "found_other": "既知の問題が{{count}}件見つかりました。",

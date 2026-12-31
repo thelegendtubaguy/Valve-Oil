@@ -8,15 +8,15 @@ If you installed an add-on with its own installer, Fluidd shows it as installed 
 
 The add-ons are [OctoEverywhere](#octoeverywhere), [Obico](#obico), [Tailscale](#tailscale), and [ZeroTier](#zerotier).
 
-Valve Oil UI's Add-ons page also sets [where spools are kept](spoolman.md#where-spools-are-kept), on the printer or in a Spoolman you run. It doesn't install Spoolman on the printer.
+Spoolman isn't an add-on. To use one you run, see [Where spools are kept](spoolman.md#where-spools-are-kept).
 
 OctoEverywhere and Obico both give remote access to Fluidd and the camera, print notifications, and AI failure detection, so only one of them can be installed at a time. To switch, remove the one you have first. Fluidd's **Install** for the other says which one to remove.
 
 Tailscale and ZeroTier each put the printer on your own private network, so your devices reach it from anywhere as if they were at home. Either or both can be installed alongside OctoEverywhere or Obico.
 
-## Installing from Fluidd
+## Installing
 
-Open Fluidd's **Settings** and go to **Add-ons**. Each add-on has an **Install** button. Installing takes about a minute and shows its progress, with the full log one click away. **Remove** asks first, then stops the add-on and deletes it with its settings.
+In Valve Oil UI or Fluidd, open **Settings → Add-ons**. Each add-on has an **Install** button. Installing takes about a minute and shows its progress, with the full log one click away. **Remove** asks first, then stops the add-on and deletes it with its settings.
 
 Add-ons can be installed, updated, or relinked only while the printer isn't printing or running G-code such as a calibration. One change runs at a time, and it keeps running if you close the page.
 

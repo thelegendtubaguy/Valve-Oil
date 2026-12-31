@@ -8,6 +8,7 @@ through the `Printer`.
   printer paths moved under the root; with `refuse` set it fails as systemd-run does when polkit refuses.
 - `timedatectl`: `set-timezone <zone>` links /etc/localtime under the root to the zone's file and writes /etc/timezone,
   or fails as timedatectl does for a zone that isn't installed; with `fail` set it fails with that message.
+- `v4l2-ctl`: prints `listing`, a camera's own, with the values set since; a control named in `refuse` isn't set.
 - `busctl`: answers from `answers`, keyed by its arguments joined by spaces.
 - `addons.sh`: `list --json` prints `list` (or fails with `list_status` and `list_error`); an add-on change prints its
   arguments and `output`, waits while `hold` is set, and exits with `status`.
@@ -33,6 +34,7 @@ through the `Printer`.
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -120,6 +122,23 @@ def systemd_run(args):
     if not args:
         return 1
     return subprocess.run([printer_path(args[0]), *args[1:]], env=env, cwd=cwd).returncode
+
+
+def v4l2_ctl(args):
+    data = state("v4l2-ctl")
+    if args[:1] != ["-d"] or not Path(args[1]).exists() and not Path(printer_path(args[1])).exists():
+        print(f"Cannot open device {args[1:2]}, exiting.", file=sys.stderr)
+        return 1
+    if args[2] != "-c":
+        print(data["listing"])
+        return 0
+    name, _, value = args[3].partition("=")
+    if name in data.get("refuse", []):
+        print(f"{name}: failed: Input/output error", file=sys.stderr)
+        return 255
+    data["listing"] = re.sub(rf"(?m)^( *{name} .* value=)-?\d+", rf"\g<1>{value}", data["listing"])
+    save("v4l2-ctl", data)
+    return 0
 
 
 def timedatectl(args):
@@ -299,6 +318,7 @@ def main(name):
     with (FAKE / "calls.jsonl").open("a") as calls:
         calls.write(json.dumps([name, *args]) + "\n")
     handler = {"ip": ip, "systemctl": systemctl, "systemd-run": systemd_run, "busctl": busctl, "timedatectl": timedatectl, "addons.sh": addons_sh,
+               "v4l2-ctl": v4l2_ctl,
                "tailscale": tailscale, "zerotier-one": zerotier_one, "sudo": sudo, "su": su, "chpasswd": chpasswd,
                "nice": priority, "ionice": priority,
                "bootstrap": bootstrap, "wifi_scan": wifi_scan, "wifi_join": wifi_join,

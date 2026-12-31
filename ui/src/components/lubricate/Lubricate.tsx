@@ -9,6 +9,7 @@ import { send } from '../control/common'
 import { client, printer, printerNow, useKlippyReady, useObject, usePrinter } from '../../state/printer'
 import { HOT, LUBRICATE_JOBS, LUBRICATE_STOP_METHOD, REMINDERS, dueJob, lubricate, lubricateAge, lubricateCommand, lubricateOffered, nextMove, recordCommand, type JobRecord, type Lubricate, type LubricateJob, type LubricateMove } from '../../state/lubricate'
 import { useBusy } from '../../lib/browser'
+import { useSubPath } from '../../lib/router'
 import { deepEqual, useStore } from '../../lib/store'
 import { t } from '../../i18n'
 import { openJob } from './open'
@@ -57,9 +58,14 @@ function StopButton({ stopping, className = '' }: { stopping: boolean; className
   )
 }
 
-/** Control's Lubricate tab. */
+/** Control's Lubricate tab. Its address can end in a job's name, which opens it, as Settings' search does. */
 export function LubricateTab() {
   const state = useLubricate()
+  const [, named] = useSubPath()
+  useEffect(() => {
+    const job = LUBRICATE_JOBS.find((j) => j === named)
+    if (job) openJob.set(job)
+  }, [named])
   if (!state) return null
   return (
     <div className="grid gap-3.5 md:grid-cols-2">

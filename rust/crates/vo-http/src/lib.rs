@@ -175,6 +175,12 @@ impl Request {
         let _ = self.inner.respond(reply.into_response());
     }
 
+    /// Take the connection to write the whole answer to it, head included, such as a stream with no end. What is written
+    /// goes out with `flush`.
+    pub fn into_writer(self) -> Box<dyn Write + Send> {
+        self.inner.into_writer()
+    }
+
     /// Answer with `reply` (normally `101 Switching Protocols`) and take the connection, as a WebSocket does.
     pub fn upgrade(self, protocol: &str, reply: Reply) -> Box<dyn ReadWrite + Send> {
         Box::new(Upgraded(self.inner.upgrade(protocol, reply.into_response())))

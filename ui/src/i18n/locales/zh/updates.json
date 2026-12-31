@@ -38,7 +38,8 @@
     "check_now_failed": "更新检查未完成。",
     "check_now_failed_message": "更新检查未完成：{{message}}",
     "check_now_blocked": "无法开始检查。{{reasons}}",
-    "check_now_error": "无法启动检查：{{error}}"
+    "check_now_error": "无法启动检查：{{error}}",
+    "other_versions": "其他版本"
   },
   "window": {
     "title": "更新窗口",
@@ -212,15 +213,6 @@
   },
   "logs": {
     "title": "安装程序日志",
-    "none": "暂无安装程序日志。每次安装、更新、卸载和恢复备份都会在此保存一份日志。",
-    "running": "正在运行",
-    "kept": "安装程序保留最近十份日志。报告问题时请附上出问题的那份。",
-    "kind": {
-      "install": "安装",
-      "usb": "USB 安装",
-      "uninstall": "卸载",
-      "restore_backup": "恢复备份"
-    },
     "last_succeeded": "上次安装：{{version}}{{how}}{{at}}。",
     "last_handed_off": "上次安装{{how}}{{at}}已在 QIDI 固件更新中继续。",
     "last_stopped": "上次安装{{how}}{{at}}已停止。",
@@ -244,7 +236,7 @@
     "done_title": "Valve Oil 已卸载",
     "done_body": "Valve Oil UI 已从打印机上移除，因此此页面到此为止。卸载会自行完成，如果撤销 OS 优化需要重启，打印机会随后重启。Fluidd 位于打印机的地址，其日志中包含卸载日志。",
     "failed_title": "卸载未完成",
-    "failed_body": "卸载日志位于更新页面的“安装程序日志”下，其中说明了出了什么问题以及打印机被留在什么状态。",
+    "failed_body": "卸载日志位于“系统 → 日志”的“安装程序日志”下，其中说明了出了什么问题以及打印机被留在什么状态。",
     "error": "无法启动卸载：{{error}}",
     "blocked_now": "无法开始卸载。{{reasons}}",
     "blocked": {

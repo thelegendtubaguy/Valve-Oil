@@ -35,7 +35,7 @@ export type BoxState = {
   /** Detection on insertion goes through QIDI's SET_ENABLE_RFID_READ, which also sends it to online RS-485 Boxes. */
   rfidViaController: boolean
   enabled: boolean
-  /** What a print does when a Box slot runs out, as vo_box_runout_continue reports it (Settings → Printer). */
+  /** What a print does when a Box slot runs out, as vo_box_runout_continue reports it (Settings → Filament and Box). */
   runoutMode: BoxRunoutMode
   slots: QidiBoxSlot[]
   /** Loaded Box slots the print continues between when one runs out, by runoutMode, keyed by slot. */

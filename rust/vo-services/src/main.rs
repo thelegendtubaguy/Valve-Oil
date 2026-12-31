@@ -9,6 +9,7 @@
 //! - `vo-services peers`: pairs Valve Oil printers and carries what they share between them (vo-peers.service).
 //! - `vo-services ssh-console`: the SSH console's shells for Valve Oil UI (vo-ssh-console.service, socket-activated).
 //! - `vo-services shares`: lists the network share and copies print files from it (vo-shares.service, socket-activated).
+//! - `vo-services camera`: the camera's picture settings and zoom (vo-camera.service, socket-activated).
 //! - `vo-services share-worker`: one listing or one copy, started and ended by `shares`.
 //! - `vo-services status`: Valve Oil's status, updates, and settings for Valve Oil UI and Fluidd (vo-status.service).
 //! - `vo-services shaketune analyze <capture> <result>`: analyzes a Shake&Tune recording for Valve Oil's Klipper module.
@@ -18,6 +19,7 @@
 //! - `vo-services --version`: the version and the package marker the installer recognizes this program by.
 
 mod addons;
+mod camera;
 mod chopper_tuning;
 mod deflate;
 mod filaments;
@@ -39,7 +41,7 @@ use std::process::ExitCode;
 pub const MARKER: &str = "vo:services-program";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const USAGE: &str =
-    "usage: vo-services <qidi-block [clear] | remote-screen | qidi-agent | addons | filaments | notify | peers | ssh-console | shares | status | shaketune analyze <capture> <result> | phase-correction start|next ... | chopper-tuning start|next ... | screen | --version>";
+    "usage: vo-services <qidi-block [clear] | remote-screen | qidi-agent | addons | filaments | notify | peers | ssh-console | shares | camera | status | shaketune analyze <capture> <result> | phase-correction start|next ... | chopper-tuning start|next ... | screen | --version>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -57,6 +59,7 @@ fn main() -> ExitCode {
         Some("peers") => peers::main(&args[1..]),
         Some("ssh-console") => ssh_console::main(&args[1..]),
         Some("shares") => shares::main(&args[1..]),
+        Some("camera") => camera::main(&args[1..]),
         Some("share-worker") => shares::worker::main(&args[1..]),
         Some("status") => status::main(&args[1..]),
         Some("shaketune") => shaketune::main(&args[1..]),

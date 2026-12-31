@@ -1,8 +1,9 @@
-// Valve Oil's saved settings (docs/settings.md), for Settings → Printer: what each one is, its default, its range, and
+// Valve Oil's saved settings (docs/settings.md), for Settings: what each one is, its default, its range, and
 // which printers have it. Kept apart from src/state/printer.ts so the commands they send can be tested.
 import { gcode } from '../components/control/gcode'
 
-export type VoSettingGroup = 'print' | 'motion' | 'fans' | 'box' | 'alerts' | 'quiet' | 'calibration' | 'diagnostics'
+/** The card a setting is on. The *_advanced groups are the cards their page keeps closed. */
+export type VoSettingGroup = 'print' | 'idle' | 'filament' | 'humidity' | 'box_advanced' | 'parts' | 'motion' | 'fans' | 'hardware_advanced' | 'alerts' | 'quiet' | 'calibration' | 'diagnostics'
 
 /** What the section knows about the printer, to leave out settings it doesn't have. */
 export type VoSettingContext = {
@@ -82,7 +83,7 @@ const quiet =
   (c: VoSettingContext) =>
     c.objects.includes('vo_quiet_hours') && (!objects.length || objects.some((o) => c.objects.includes(o)))
 
-const BOX_FAN = { group: 'box', kind: 'number', slider: true, default: 100, min: 0, max: 100, step: 1, digits: 0, unit: '%', bare: true, doc: 'qidi-box.md#box-fan-speed' } as const
+const BOX_FAN = { group: 'box_advanced', kind: 'number', slider: true, default: 100, min: 0, max: 100, step: 1, digits: 0, unit: '%', bare: true, doc: 'qidi-box.md#box-fan-speed' } as const
 /** The speed of each circulation fan of each USB Box, as vo_box_circulation reads it: A is over the left two spools. */
 const BOX_FAN_SPEEDS: VoNumber[] = [1, 2, 3, 4].flatMap((n) =>
   [
@@ -97,37 +98,37 @@ export const VO_SETTINGS: VoSetting[] = [
   { name: 'vo_staggered_start_heating', group: 'print', kind: 'switch', default: false, doc: 'print-start.md#staggered-heating' },
   { name: 'vo_staggered_start_heating_dwell_seconds', group: 'print', kind: 'number', default: 10, min: 0, max: 300, step: 5, digits: 0, unit: 's', needs: 'vo_staggered_start_heating', doc: 'print-start.md#staggered-heating' },
   { name: 'vo_chamber_heat_aux_fan', group: 'print', kind: 'choice', numeric: true, default: '50', options: CHAMBER_HEAT_AUX_FAN, bare: true, when: (c) => c.objects.includes('heater_generic chamber') && c.objects.includes('fan_generic auxiliary_cooling_fan'), doc: 'print-start.md#auxiliary-fan-while-heating-the-chamber' },
-  { name: 'vo_pause_timeout_hours', group: 'print', kind: 'number', default: 72, min: 1, max: 720, step: 1, digits: 0, unit: 'h', when: has('vo_pause_timeout'), doc: 'print-start.md#long-pauses' },
-  { name: 'vo_bed_mesh_fade_end', group: 'print', kind: 'number', default: 10, min: 0, max: 100, step: 1, digits: 0, unit: 'mm', restart: true, when: has('vo_bed_mesh_fade'), doc: 'print-start.md#bed-mesh-fade' },
-  { name: 'vo_bed_mesh_min', group: 'print', kind: 'grid', option: 'mesh_min', default: null, restart: true, bare: true, when: (c) => !!c.meshGrid, doc: 'print-start.md#bed-mesh-area-and-probe-points' },
-  { name: 'vo_bed_mesh_max', group: 'print', kind: 'grid', option: 'mesh_max', default: null, restart: true, bare: true, when: (c) => !!c.meshGrid, doc: 'print-start.md#bed-mesh-area-and-probe-points' },
-  { name: 'vo_bed_mesh_probe_count', group: 'print', kind: 'grid', option: 'probe_count', default: null, restart: true, bare: true, when: (c) => !!c.meshGrid, doc: 'print-start.md#bed-mesh-area-and-probe-points' },
+  { name: 'vo_pause_timeout_hours', group: 'idle', kind: 'number', default: 72, min: 1, max: 720, step: 1, digits: 0, unit: 'h', when: has('vo_pause_timeout'), doc: 'print-start.md#long-pauses' },
+  { name: 'vo_bed_mesh_fade_end', group: 'hardware_advanced', kind: 'number', default: 10, min: 0, max: 100, step: 1, digits: 0, unit: 'mm', restart: true, when: has('vo_bed_mesh_fade'), doc: 'print-start.md#bed-mesh-fade' },
+  { name: 'vo_bed_mesh_min', group: 'hardware_advanced', kind: 'grid', option: 'mesh_min', default: null, restart: true, bare: true, when: (c) => !!c.meshGrid, doc: 'print-start.md#bed-mesh-area-and-probe-points' },
+  { name: 'vo_bed_mesh_max', group: 'hardware_advanced', kind: 'grid', option: 'mesh_max', default: null, restart: true, bare: true, when: (c) => !!c.meshGrid, doc: 'print-start.md#bed-mesh-area-and-probe-points' },
+  { name: 'vo_bed_mesh_probe_count', group: 'hardware_advanced', kind: 'grid', option: 'probe_count', default: null, restart: true, bare: true, when: (c) => !!c.meshGrid, doc: 'print-start.md#bed-mesh-area-and-probe-points' },
   { name: 'vo_measure_z_offset', group: 'print', kind: 'switch', default: false, when: has('vo_measure_z_offset'), doc: 'print-start.md#measure-the-z-offset-before-each-print' },
   { name: 'vo_measure_z_offset_pause', group: 'print', kind: 'switch', default: true, bare: true, needs: 'vo_measure_z_offset', when: has('vo_measure_z_offset'), doc: 'print-start.md#measure-the-z-offset-before-each-print' },
-  { name: 'vo_measure_new_filaments', group: 'print', kind: 'switch', default: false, when: (c) => !!c.measuresFilament, doc: 'tools.md#measure-new-filaments-during-prints' },
-  { name: 'vo_polar_cooler_attached', group: 'print', kind: 'switch', default: true, when: has('output_pin polar_cooler'), doc: 'print-start.md#polar-cooler' },
-  { name: 'vo_keep_loaded_between_prints', group: 'print', kind: 'switch', default: true, bare: true, when: (c) => c.box, doc: 'print-start.md#end-of-print-filament' },
+  { name: 'vo_polar_cooler_attached', group: 'parts', kind: 'switch', default: true, when: has('output_pin polar_cooler'), doc: 'print-start.md#polar-cooler' },
+  { name: 'vo_box_runout', group: 'filament', kind: 'choice', default: 'pause', options: [...BOX_RUNOUT_MODES], bare: true, inUse: ['vo_box_runout_continue', 'mode'], when: (c) => c.box && c.objects.includes('vo_box_runout_continue'), doc: 'qidi-box.md#when-a-spool-runs-out' },
+  { name: 'vo_keep_loaded_between_prints', group: 'filament', kind: 'switch', default: true, bare: true, when: (c) => c.box, doc: 'print-start.md#end-of-print-filament' },
+  { name: 'vo_measure_new_filaments', group: 'filament', kind: 'switch', default: false, when: (c) => !!c.measuresFilament, doc: 'tools.md#measure-new-filaments-during-prints' },
 
-  { name: 'vo_motors_off_minutes', group: 'motion', kind: 'choice', numeric: true, default: '5', options: MOTORS_OFF_MINUTES, when: has('vo_motors_off'), doc: 'print-start.md#motors-off-between-prints' },
+  { name: 'vo_motors_off_minutes', group: 'idle', kind: 'choice', numeric: true, default: '5', options: MOTORS_OFF_MINUTES, when: has('vo_motors_off'), doc: 'print-start.md#motors-off-between-prints' },
   { name: 'vo_homing_guard', group: 'motion', kind: 'switch', default: true, bare: true, when: (c) => c.closedLoop, doc: 'fixes.md#xy-homing-grinding-into-the-frame' },
   { name: 'vo_step_loss_monitor', group: 'motion', kind: 'switch', default: true, inUse: ['vo_step_loss_monitor', 'enabled'], when: (c) => c.closedLoop || !!c.stepLoss, doc: 'tools.md#xy-step-loss-monitor' },
   { name: 'vo_step_loss_recovery', group: 'motion', kind: 'switch', default: false, needs: 'vo_step_loss_monitor', forces: true, when: (c) => c.closedLoop || !!c.stepLoss, doc: 'tools.md#correcting-the-position-after-a-slip' },
 
-  { name: 'vo_hotend_fan_pin', group: 'fans', kind: 'choice', default: 'thr:pa15', options: HOTEND_FAN_PINS, restart: true, bare: true, inUse: ['vo_max4_fans', 'hotend_fan_pin'], when: has('vo_max4_fans'), doc: 'tools.md#max-4-fans' },
+  { name: 'vo_hotend_fan_pin', group: 'hardware_advanced', kind: 'choice', default: 'thr:pa15', options: HOTEND_FAN_PINS, restart: true, bare: true, inUse: ['vo_max4_fans', 'hotend_fan_pin'], when: has('vo_max4_fans'), doc: 'tools.md#max-4-fans' },
   { name: 'vo_board_fan_speed', group: 'fans', kind: 'number', default: 60, min: 60, max: 100, step: 5, digits: 0, unit: '%', bare: true, when: has('vo_max4_fans'), doc: 'tools.md#max-4-fans' },
-  { name: 'vo_exhaust_fan_frequency', group: 'fans', kind: 'number', default: 100, min: 30, max: 1000, step: 10, digits: 0, unit: 'Hz', restart: true, when: has('fan_generic chamber_circulation_fan'), doc: 'tools.md#fan-pwm-frequency' },
+  { name: 'vo_exhaust_fan_frequency', group: 'hardware_advanced', kind: 'number', default: 100, min: 30, max: 1000, step: 10, digits: 0, unit: 'Hz', restart: true, when: has('fan_generic chamber_circulation_fan'), doc: 'tools.md#fan-pwm-frequency' },
 
-  { name: 'vo_box_humidity_warning', group: 'box', kind: 'switch', default: true, when: (c) => c.box && c.objects.includes('vo_box_humidity'), doc: 'qidi-box.md#box-humidity' },
-  { name: 'vo_box_humidity_all_types', group: 'box', kind: 'switch', default: false, bare: true, needs: 'vo_box_humidity_warning', when: (c) => c.box && c.objects.includes('vo_box_humidity'), doc: 'qidi-box.md#box-humidity' },
-  { name: 'vo_box_humidity_threshold', group: 'box', kind: 'number', default: 40, min: 10, max: 90, step: 5, digits: 0, unit: '%', needs: 'vo_box_humidity_warning', when: (c) => c.box && c.objects.includes('vo_box_humidity'), doc: 'qidi-box.md#box-humidity' },
-  { name: 'vo_box_runout', group: 'box', kind: 'choice', default: 'pause', options: [...BOX_RUNOUT_MODES], bare: true, inUse: ['vo_box_runout_continue', 'mode'], when: (c) => c.box && c.objects.includes('vo_box_runout_continue'), doc: 'qidi-box.md#when-a-spool-runs-out' },
-  { name: 'vo_box_fan_threshold', group: 'box', kind: 'number', default: 35, min: 35, max: 45, step: 1, digits: 0, unit: '°C', when: usbBox, doc: 'qidi-box.md#box-fans-on-a-warm-printer' },
-  { name: 'vo_box_fan_hysteresis', group: 'box', kind: 'number', default: 0.5, min: 0, max: 2, step: 0.1, digits: 1, unit: '°C', when: usbBox, doc: 'qidi-box.md#box-fans-on-a-warm-printer' },
+  { name: 'vo_box_humidity_warning', group: 'humidity', kind: 'switch', default: true, when: (c) => c.box && c.objects.includes('vo_box_humidity'), doc: 'qidi-box.md#box-humidity' },
+  { name: 'vo_box_humidity_all_types', group: 'humidity', kind: 'switch', default: false, bare: true, needs: 'vo_box_humidity_warning', when: (c) => c.box && c.objects.includes('vo_box_humidity'), doc: 'qidi-box.md#box-humidity' },
+  { name: 'vo_box_humidity_threshold', group: 'humidity', kind: 'number', default: 40, min: 10, max: 90, step: 5, digits: 0, unit: '%', needs: 'vo_box_humidity_warning', when: (c) => c.box && c.objects.includes('vo_box_humidity'), doc: 'qidi-box.md#box-humidity' },
+  { name: 'vo_box_fan_threshold', group: 'box_advanced', kind: 'number', default: 35, min: 35, max: 45, step: 1, digits: 0, unit: '°C', when: usbBox, doc: 'qidi-box.md#box-fans-on-a-warm-printer' },
+  { name: 'vo_box_fan_hysteresis', group: 'box_advanced', kind: 'number', default: 0.5, min: 0, max: 2, step: 0.1, digits: 1, unit: '°C', when: usbBox, doc: 'qidi-box.md#box-fans-on-a-warm-printer' },
   ...BOX_FAN_SPEEDS,
-  { name: 'vo_box_fan_ramp_start', group: 'box', kind: 'number', default: 80, min: 40, max: 130, step: 5, digits: 0, unit: '°C', when: boxFanSlowed, doc: 'qidi-box.md#box-fan-speed' },
-  { name: 'vo_box_fan_ramp_full', group: 'box', kind: 'number', default: 100, min: 40, max: 130, step: 5, digits: 0, unit: '°C', bare: true, when: boxFanSlowed, doc: 'qidi-box.md#box-fan-speed' },
-  { name: 'vo_box_fan_frequency', group: 'box', kind: 'number', default: 100, min: 30, max: 1000, step: 10, digits: 0, unit: 'Hz', restart: true, when: usbBox, doc: 'tools.md#fan-pwm-frequency' },
-  { name: 'vo_box_heater_pwm_cycle_time', group: 'box', kind: 'number', default: 0.1, min: 0.01, max: 0.1, step: 0.01, digits: 2, unit: 's', restart: true, when: usbBox, doc: 'qidi-box.md#box-heater-switching-speed' },
+  { name: 'vo_box_fan_ramp_start', group: 'box_advanced', kind: 'number', default: 80, min: 40, max: 130, step: 5, digits: 0, unit: '°C', when: boxFanSlowed, doc: 'qidi-box.md#box-fan-speed' },
+  { name: 'vo_box_fan_ramp_full', group: 'box_advanced', kind: 'number', default: 100, min: 40, max: 130, step: 5, digits: 0, unit: '°C', bare: true, when: boxFanSlowed, doc: 'qidi-box.md#box-fan-speed' },
+  { name: 'vo_box_fan_frequency', group: 'box_advanced', kind: 'number', default: 100, min: 30, max: 1000, step: 10, digits: 0, unit: 'Hz', restart: true, when: usbBox, doc: 'tools.md#fan-pwm-frequency' },
+  { name: 'vo_box_heater_pwm_cycle_time', group: 'box_advanced', kind: 'number', default: 0.1, min: 0.01, max: 0.1, step: 0.01, digits: 2, unit: 's', restart: true, when: usbBox, doc: 'qidi-box.md#box-heater-switching-speed' },
 
   { name: 'vo_load_alert_tune', group: 'alerts', kind: 'choice', default: 'fanfare', options: LOAD_ALERT_TUNES, test: 'VO_LOAD_ALERT_TEST', when: has('vo_load_alert'), doc: 'qidi-box.md#load-alert' },
   { name: 'vo_load_alert_light', group: 'alerts', kind: 'switch', default: true, when: (c) => c.objects.includes('vo_load_alert') && c.objects.includes('neopixel RGB'), doc: 'qidi-box.md#load-alert' },
@@ -145,7 +146,17 @@ export const VO_SETTINGS: VoSetting[] = [
   { name: 'vo_box_link_monitor', group: 'diagnostics', kind: 'switch', default: false, when: (c) => c.box && c.objects.includes('vo_box_link_monitor'), doc: 'troubleshooting.md#box-link-monitor' },
 ]
 
-export const VO_SETTING_GROUPS: VoSettingGroup[] = ['print', 'motion', 'fans', 'box', 'alerts', 'quiet', 'calibration', 'diagnostics']
+/** The groups on each page of Settings, and the two that sit with what they're for: Tune's Motion and System's Diagnostics. */
+export const VO_SETTING_PAGES = {
+  printing: ['print', 'idle'],
+  filament: ['filament', 'humidity', 'box_advanced'],
+  hardware: ['parts', 'motion', 'fans', 'hardware_advanced'],
+  alerts: ['alerts', 'quiet'],
+  motion: ['calibration'],
+  diagnostics: ['diagnostics'],
+} as const satisfies Record<string, readonly VoSettingGroup[]>
+export type VoSettingPage = keyof typeof VO_SETTING_PAGES
+export const voSettingPage = (group: VoSettingGroup) => (Object.keys(VO_SETTING_PAGES) as VoSettingPage[]).find((page) => (VO_SETTING_PAGES[page] as readonly VoSettingGroup[]).includes(group))!
 
 const TRUE_WORDS = ['1', 'true', 'yes', 'on', 'enable', 'enabled']
 

@@ -5,9 +5,10 @@ import { DashboardPage, regionPage, type Placement } from '../dashboard'
 import { JobView } from '../components/settings/job-view'
 import { HourSelect, PendingToggleRow } from '../components/settings/common'
 import { fmtDateTime, fmtTime } from '../lib/format'
-import { InstallStepsCard, InstallerLogsCard, dismissedInstall, visibleInstall } from '../components/updates/Install'
+import { InstallStepsCard, LastInstall, dismissedInstall, visibleInstall } from '../components/updates/Install'
 import { ReportRow } from '../components/updates/Report'
 import { UninstallRow, blockedText } from '../components/updates/Uninstall'
+import { OtherVersions } from '../components/updates/Versions'
 import { CardRow } from '../components/updates/CardRow'
 import { client } from '../state/printer'
 import { href } from '../lib/router'
@@ -145,7 +146,8 @@ function confirmText(view: VoStatusView): { text: string; strong: boolean } {
   }
 }
 
-export function UpdatesScreen() {
+/** System's Updates tab, with `tabs` over its cards. */
+export function UpdatesTab({ tabs }: { tabs: () => ReactNode }) {
   useEffect(watchValveOil, [])
   const s = useValveOil()
   const view = useValveOilView()
@@ -161,18 +163,20 @@ export function UpdatesScreen() {
   // update is on. A stopped install from before it waits until it ends.
   const hasSteps = !!view && (updating ? progress?.state === 'running' : visibleInstall(progress, dismissedInstallId))
   const reconnect = reconnecting(s) && <ReconnectNotice s={s} />
-  const ids = !view ? ['status'] : [
+  const ids = !view ? ['tabs', 'status'] : [
+    'tabs',
     ...(hasSteps ? ['steps'] : updating ? ['running'] : []),
-    'release', ...(view.boards.length ? ['boards'] : []), 'logs',
+    'release', ...(view.boards.length ? ['boards'] : []),
   ]
   const placements: Placement[] = ids.map((id, y) => ({
-    id, x: wide && (id === 'boards' || id === 'logs') ? left : 0,
-    y, width: wide ? id === 'status' || id === 'steps' || id === 'running' ? columns : id === 'boards' || id === 'logs' ? columns - left : left : 1,
+    id, x: wide && id === 'boards' ? left : 0,
+    y, width: wide ? id === 'tabs' || id === 'status' || id === 'steps' || id === 'running' ? columns : id === 'boards' ? columns - left : left : 1,
     sizing: 'intrinsic',
   }))
   const definition = regionPage({
-    route: 'updates', title: t('updates.title'),
+    route: 'system', title: t('app.nav.system'),
     regions: {
+      tabs,
       status: () => (
         <Card>
           <div className="flex items-start gap-2.5 text-ink-2">
@@ -184,9 +188,8 @@ export function UpdatesScreen() {
       ),
       steps: () => <InstallStepsCard progress={progress} reconnect={reconnect} onDismiss={setDismissedInstallId} />,
       running: () => <RunningCard update={view?.update ?? null} reconnect={reconnect} />,
-      release: () => view && <ValveOilCard s={s} view={view} />,
+      release: () => view && <ValveOilCard s={s} view={view} stepsShown={hasSteps} />,
       boards: () => view && <BoardsCard view={view} />,
-      logs: () => <InstallerLogsCard progress={progress} />,
     },
     grid: { mode: 'flow', columns, gap: 14, placements },
   })
@@ -285,7 +288,8 @@ function UpdateWindow({ window, disabled, pending, error }: { window: VoStatusUp
   )
 }
 
-function ValveOilCard({ s, view }: { s: ValveOilState; view: VoStatusView }) {
+/** `stepsShown`: the card above says how the last install ended. */
+function ValveOilCard({ s, view, stepsShown }: { s: ValveOilState; view: VoStatusView; stepsShown: boolean }) {
   const [confirm, setConfirm] = useState(false)
   const update = shownUpdate(view, s.dismissed)
   const disabled = updateNowDisabled(s)
@@ -328,15 +332,11 @@ function ValveOilCard({ s, view }: { s: ValveOilState; view: VoStatusView }) {
         <KV k={t('updates.card.qidi_firmware')} vClassName="min-w-max" after={view.targetFirmware && <KVNote>{t('updates.card.target_firmware', { version: view.targetFirmware })}</KVNote>}>
           {view.firmware || t('common.unknown')}
         </KV>
+        <OtherVersions />
       </div>
 
-      <div className="mt-2" />
-      <PendingToggleRow title={t('updates.card.auto')} pending={s.autoUpdateRequest != null} checked={s.autoUpdateRequest ?? s.status?.auto_update.enabled === true} disabled={autoUpdateDisabled(s)} onChange={setAutoUpdate} />
-      <PendingToggleRow title={t('updates.card.experimental')} pending={s.experimentalRequest != null} checked={s.experimentalRequest ?? s.status?.auto_update.experimental === true} disabled={autoUpdateDisabled(s) || s.status?.auto_update.experimental == null} onChange={setExperimentalUpdates} />
-      <CheckHoursRow s={s} />
-      {view.updateWindow && <UpdateWindow window={view.updateWindow} disabled={autoUpdateDisabled(s)} pending={s.windowPending} error={s.windowError} />}
-
-      {!view.updating && <CardRow
+      <CheckNowRow s={s} view={view} />
+      {!view.updating && s.fresh && (view.waiting.length > 0 || view.sourceChanged || view.leavingDev || view.updateNow.offered) && <CardRow
         title={t('updates.card.waiting')}
         sub={
           !s.fresh
@@ -371,14 +371,23 @@ function ValveOilCard({ s, view }: { s: ValveOilState; view: VoStatusView }) {
           onClose={clearUpdateNowError}
         />
         {view.checkFailed != null && <Notice tone="warn">{view.checkFailed ? t('updates.card.check_failed_message', { message: view.checkFailed }) : t('updates.card.check_failed')}</Notice>}
-        {update && !view.updating && <UpdateResult update={update} recoveryRequired={recoveryRequired} />}
+        {/* How the last install ended is said once: by the update that ran it, or for one run another way, by itself. */}
+        {update && !view.updating ? <UpdateResult update={update} recoveryRequired={recoveryRequired} /> : !stepsShown && <LastInstall progress={s.status?.progress ?? null} />}
+        <a className="w-fit text-[12.5px] font-medium text-accent-ink hover:underline" href={href('system', 'logs', 'installs')}>
+          {t('updates.logs.title')}
+        </a>
       </div>
 
-      {view.supportIssueUrl && <ReportRow />}
+      <div className="sep my-2" />
+      <PendingToggleRow title={t('updates.card.auto')} pending={s.autoUpdateRequest != null} checked={s.autoUpdateRequest ?? s.status?.auto_update.enabled === true} disabled={autoUpdateDisabled(s)} onChange={setAutoUpdate} />
+      <PendingToggleRow title={t('updates.card.experimental')} pending={s.experimentalRequest != null} checked={s.experimentalRequest ?? s.status?.auto_update.experimental === true} disabled={autoUpdateDisabled(s) || s.status?.auto_update.experimental == null} onChange={setExperimentalUpdates} />
+      <CheckHoursRow s={s} />
+      {view.updateWindow && <UpdateWindow window={view.updateWindow} disabled={autoUpdateDisabled(s)} pending={s.windowPending} error={s.windowError} />}
+
+      {/* Reporting a problem is on Diagnostics, and here once an update has one. */}
+      {view.supportIssueUrl && (update?.state === 'failed' || update?.state === 'interrupted') && <ReportRow />}
 
       {!view.updating && <UninstallRow s={s} />}
-
-      <CheckNowRow s={s} view={view} />
 
       <Dialog
         open={confirm}
@@ -494,7 +503,7 @@ function CheckNowRow({ s, view }: { s: ValveOilState; view: VoStatusView }) {
   const checking = !!check?.checking || s.checkNowPending
   const when = checking ? t('updates.card.checking_now') : view.checkedAt ? t('updates.card.last_checked', { time: fmtDateTime(view.checkedAt) }) : t('updates.card.never_checked')
   return (
-    <div className="mt-3 grid gap-2 border-t border-line pt-2">
+    <div className="mt-2.5 grid gap-2">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <div className={`flex-1 basis-[120px] text-[12px] ${checking ? 'shimmer text-ink-2' : 'text-ink-3'}`}>{when}</div>
         {check && !view.updating && (

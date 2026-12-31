@@ -48,6 +48,14 @@ beforeEach(() => {
 })
 
 describe('a lubrication job', () => {
+  it('opens the job its address names, as the search in Settings links it', () => {
+    show()
+    location.hash = '#/control/lubricate/screws'
+    page()
+    expect(openJob.get()).toBe('screws')
+    location.hash = ''
+  })
+
   it('asks about the build plate before the first move, and moves nothing on Not now', async () => {
     show()
     const { container } = page()

@@ -77,7 +77,15 @@ The VO screen's clock is in the printer's [time zone](settings.md#time-zone). **
 
 ## Printer settings
 
-The VO screen's **Settings → Printer** has **Motors off when idle**, [**Skew correction**](tools.md#skew-correction) once you've saved a skew profile, the [auxiliary fan's speed while the chamber heats](print-start.md#auxiliary-fan-while-heating-the-chamber) on printers with a chamber heater, the [bed mesh area and probe points](print-start.md#bed-mesh-area-and-probe-points), [**Polar cooler attached**](print-start.md#polar-cooler) on the Max 4 and Plus 5, [**When a spool runs out**](qidi-box.md#when-a-spool-runs-out) with a QIDI Box, the [**Filament cutter**](qidi-box.md#how-many-cuts-the-blade-has-made)'s cuts with **Blade replaced**, the [load alert](qidi-box.md#load-alert)'s tune with **Play** and its RGB light, the [finished print light](print-start.md#finished-print-light), and **Timelapse**. **Timelapse** opens the [timelapse](https://github.com/mainsail-crew/moonraker-timelapse) settings that Valve Oil UI's Settings → Timelapse and Fluidd's timelapse settings have, in tabs: **Capture**, **Parking** while **Park Head** is on, and **Render**. Drag a tab's list to see the rest of it. A setting your `moonraker.conf` sets is shown but can't be changed. A change on any of them shows on the others.
+The VO screen's **Settings → Printer** has the printer settings people change most, under the names of Valve Oil UI's [Settings](valve-oil-ui.md#settings) pages. Settings the printer has no use for aren't shown.
+
+- **Alerts:** the [load alert](qidi-box.md#load-alert)'s tune with **Play** and its RGB light, the [finished print light](print-start.md#finished-print-light), and [quiet hours](settings.md#quiet-hours).
+- **Camera and timelapse:** the timelapse's settings.
+- **Filament and Box:** [**When a spool runs out**](qidi-box.md#when-a-spool-runs-out), and [**Measure new filaments during prints**](tools.md#measure-new-filaments-during-prints).
+- **Hardware:** the fitted [**Hotend**](tools.md#hotends), [**Polar cooler attached**](print-start.md#polar-cooler), the [**Filament cutter**](qidi-box.md#how-many-cuts-the-blade-has-made)'s cuts with **Blade replaced**, [**Skew correction**](tools.md#skew-correction) once you've saved a skew profile, and the [bed mesh area and probe points](print-start.md#bed-mesh-area-and-probe-points).
+- **Printing:** [**Measure Z offset before each print**](print-start.md#measure-the-z-offset-before-each-print), the [auxiliary fan's speed while the chamber heats](print-start.md#auxiliary-fan-while-heating-the-chamber), and [**Motors off when idle**](print-start.md#motors-off-between-prints).
+
+**Timelapse** opens the [timelapse](https://github.com/mainsail-crew/moonraker-timelapse) settings that Valve Oil UI's **Settings → Camera and timelapse** and Fluidd's timelapse settings have, in tabs: **Capture**, **Parking** while **Park Head** is on, and **Render**. Drag a tab's list to see the rest of it. A setting your `moonraker.conf` sets is shown but can't be changed. A change on any of them shows on the others.
 
 ## Prints and the queue
 
@@ -97,7 +105,7 @@ A slot's **Filament** button on the VO screen's **Box** tab opens a page with th
 
 Each slot's card on the **Box** tab shows at its top right how much its spool has used, or has left once it has a weight. Tap it to set the weights, start a new spool, or choose another one, as in [the spool library](qidi-box.md#the-spool-library).
 
-The **Spools** tab lists every spool the printer knows, in a slot or not. Tap one to set its weights or delete it. To give a slot a spool, start from the slot's card. With [Spoolman](spoolman.md) set up, the tab lists [Spoolman's spools](spoolman.md#browsing-your-spools), and tapping one shows its details and sets the filament left. The tab is gone while [**Keep spools**](spoolman.md#where-spools-are-kept) is **Off**.
+The **Spools** tab lists every spool the printer knows, in a slot or not. Tap one to set its weights or delete it. To give a slot a spool, start from the slot's card. With [Spoolman](spoolman.md) set up, the tab lists [Spoolman's spools](spoolman.md#browsing-your-spools), and tapping one shows its details and sets the filament left.
 
 With [Spoolman](spoolman.md) set up, each slot's card on the **Box** tab has a spool button at its top right with the slot's spool and how much is left on it. It opens Spoolman's spools, with the slot's own spool marked. Filter them by material, sort them, or search with the magnifier at the top. Tap a spool to make it the slot's spool, or **Unassign spool** below the list to clear it. During a print, a change to the loaded slot's spool asks first when the spool's material doesn't match the print's or it hasn't enough left, as Valve Oil UI does. The pencil on the slot's own spool [sets the filament left](spoolman.md#setting-the-filament-left) on it.
 

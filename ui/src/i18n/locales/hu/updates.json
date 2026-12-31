@@ -39,7 +39,8 @@
     "check_now_failed": "A frissítéskeresés félbeszakadt.",
     "check_now_failed_message": "A frissítéskeresés félbeszakadt: {{message}}",
     "check_now_blocked": "Az ellenőrzés nem indult el. {{reasons}}",
-    "check_now_error": "Az ellenőrzés nem indítható: {{error}}"
+    "check_now_error": "Az ellenőrzés nem indítható: {{error}}",
+    "other_versions": "Más verziók"
   },
   "window": {
     "title": "Frissítési időszak",
@@ -213,15 +214,6 @@
   },
   "logs": {
     "title": "Telepítőnaplók",
-    "none": "Még nincs telepítőnapló. Minden telepítés, frissítés, eltávolítás és visszaállítás ide ment egyet.",
-    "running": "Fut",
-    "kept": "A telepítő a tíz legújabb naplót őrzi meg. Hibabejelentéskor csatold a hibás futás naplóját.",
-    "kind": {
-      "install": "Telepítés",
-      "usb": "USB-telepítés",
-      "uninstall": "Eltávolítás",
-      "restore_backup": "Mentés visszaállítása"
-    },
     "last_succeeded": "Legutóbbi telepítés: {{version}}{{how}}{{at}}.",
     "last_handed_off": "A legutóbbi telepítés{{how}}{{at}} a QIDI firmware frissítésével folytatódott.",
     "last_stopped": "A legutóbbi telepítés{{how}}{{at}} leállt.",
@@ -245,7 +237,7 @@
     "done_title": "Valve Oil eltávolítva",
     "done_body": "A Valve Oil felülete lekerült a gépről, az oldal itt leáll. Az eltávolítás magától befejeződik. Ha a rendszeroptimalizálások visszavonása igényli, a nyomtató újraindul. A gép címén a Fluidd érhető el, a naplói között az eltávolítás naplójával.",
     "failed_title": "Az eltávolítás félbeszakadt",
-    "failed_body": "A Frissítések lap Telepítőnaplók részén megtalálod a hiba okát és a nyomtató állapotát.",
+    "failed_body": "A Rendszer → Naplók lap Telepítőnaplók részén megtalálod a hiba okát és a nyomtató állapotát.",
     "error": "Az eltávolítás nem indítható: {{error}}",
     "blocked_now": "Az eltávolítás nem indult el. {{reasons}}",
     "blocked": {

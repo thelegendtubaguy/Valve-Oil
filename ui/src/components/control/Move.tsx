@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUp, ArrowUpToLine, ChevronDown, Gauge, House, Move as MoveIcon, Pipette, Snowflake, Wrench } from 'lucide-react'
+import { ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUp, ArrowUpToLine, ChevronDown, Gauge, House, Move as MoveIcon, Pipette, Settings2, Snowflake, Wrench } from 'lucide-react'
 import { Card, Choices, MenuButton, Segmented, Stepper } from '../ui'
 import { ResetButton, NumberInput, Note, jog as jogAxis, send, sendHome, useHomedAxes, useHoming, usePercent, useZOffset } from './common'
 import { useJobActive, usePrinting } from '../../state/job'
@@ -13,6 +13,7 @@ import { t } from '../../i18n'
 import { tr } from '../../i18n/rich'
 import { confirmAndSaveConfig } from '../save-config'
 import { useUiSetting } from '../settings/fluidd'
+import { ToolheadOptions } from '../settings/Toolhead'
 
 // Fluidd's defaults (uiSettings.general): 130 mm/s for X and Y, 10 mm/s for Z, and 10 mm at 5 mm/s for the extruder.
 export const XY_SPEED = 130
@@ -82,12 +83,18 @@ export function ToolheadCard() {
     )
   const home = (label: string, text: string, command: string) => <Jog label={label} text={text} icon={<House size={17} />} home disabled={!ready} onClick={() => sendHome(command)} />
   const missing = 'XYZ'.split('').filter((a) => !homed.includes(a.toLowerCase()))
+  const [options, setOptions] = useState(false)
   return (
     <Card
       title={t('settings.sections.toolhead.label')}
       icon={<MoveIcon size={14} />}
-      aside={<span className={`pill ${homing ? 'tone-info' : missing.length ? 'tone-warn' : 'tone-good'}`}>{homing ? t('control.toolhead.homing') : missing.length === 3 ? t('control.toolhead.not_homed') : missing.length ? t('control.toolhead.axes_not_homed', { axes: missing.join('') }) : t('control.toolhead.homed')}</span>}
+      aside={<span className="flex items-center gap-1.5"><span className={`pill ${homing ? 'tone-info' : missing.length ? 'tone-warn' : 'tone-good'}`}>{homing ? t('control.toolhead.homing') : missing.length === 3 ? t('control.toolhead.not_homed') : missing.length ? t('control.toolhead.axes_not_homed', { axes: missing.join('') }) : t('control.toolhead.homed')}</span>
+        <button type="button" className="iconbtn h-7 w-7" onClick={() => setOptions(true)} aria-label={t('settings.toolhead.options')} title={t('settings.toolhead.options')}>
+          <Settings2 size={15} />
+        </button>
+      </span>}
     >
+      {options && <ToolheadOptions onClose={() => setOptions(false)} />}
       {/* While a print runs the card is only the position. */}
       {!printing && (
         <div className="mb-4 flex flex-wrap items-start gap-x-6 gap-y-4 border-b border-line pb-4">

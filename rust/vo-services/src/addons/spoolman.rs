@@ -1,6 +1,6 @@
-//! Where spools are kept, set from Valve Oil UI: in the printer's spool library, on a Spoolman server, or nowhere. A
-//! server's address is checked to reach a Spoolman and written into the one file Moonraker read it from. Without one, the
-//! `[spoolman]` section is removed and `spool_library.json` says whether Moonraker loads the library. Moonraker is then
+//! Where spools are kept, set from Valve Oil UI: in the printer's spool library or on a Spoolman server. A server's
+//! address is checked to reach a Spoolman and written into the one file Moonraker read it from. Without one, the
+//! `[spoolman]` section is removed, and Moonraker loads the library. Moonraker is then
 //! restarted while the printer is idle. It restarts in its own process, so only its answers tell whether it took the
 //! change; what was there before is put back only when Moonraker kept answering as before, or refused the restart.
 
@@ -14,15 +14,12 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{json, Map, Value};
-use vo_common::{clock, files, jobs, net, paths, pytext};
+use vo_common::{clock, files, net, paths, pytext};
 use vo_moonraker::http::Error as HttpError;
 
 use super::{busy_state, log, moonraker, web, Refusal, MAX_SERVER_URL, MOONRAKER_PRINT_STATS};
 
 const MOONRAKER_CONF: &str = "/home/qidi/printer_data/config/moonraker.conf";
-/// Whether Moonraker loads the spool library when it has no `[spoolman]`: `{"enabled": true|false}`. Missing or
-/// unreadable means it does.
-const LIBRARY_CHOICE: &str = "/home/qidi/printer_data/valve_oil/spool_library.json";
 /// Moonraker's component for the spool library (`installer/runtime/`).
 const LIBRARY_COMPONENT: &str = "vo_spool_library";
 const LOOKUP_SECONDS: Duration = Duration::from_secs(3);
@@ -37,27 +34,22 @@ const SAVED_KEPT_SECONDS: f64 = 60.0;
 const ENTER: &str = "Enter an HTTP or HTTPS address without credentials, a query, or a fragment.";
 const BUSY: &str = "Where spools are kept can be changed only while the printer is idle.";
 
-/// Where spools are kept, as a save names it: `"printer"`, a Spoolman server's address, or null.
+/// Where spools are kept, as a save names it: `"printer"` or a Spoolman server's address.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Place {
     Printer,
     Server(String),
-    Off,
 }
 
 impl Place {
-    fn new(server: Option<String>, library: bool) -> Place {
-        match server {
-            Some(server) => Place::Server(server),
-            None if library => Place::Printer,
-            None => Place::Off,
-        }
+    fn new(server: Option<String>) -> Place {
+        server.map_or(Place::Printer, Place::Server)
     }
 
     fn server(&self) -> Option<&str> {
         match self {
             Place::Server(server) => Some(server),
-            _ => None,
+            Place::Printer => None,
         }
     }
 
@@ -66,7 +58,6 @@ impl Place {
         match self {
             Place::Printer => "printer",
             Place::Server(_) => "spoolman",
-            Place::Off => "off",
         }
     }
 }
@@ -279,12 +270,6 @@ fn saved(config: &Value) -> Option<String> {
         .map(|section| saved_address(section.get("server")))
 }
 
-/// Whether the library keeps the spools while Moonraker has no `[spoolman]`.
-fn library_chosen() -> bool {
-    jobs::read_json(&paths::host(LIBRARY_CHOICE), 4096)
-        .is_none_or(|choice| choice.get("enabled") != Some(&json!(false)))
-}
-
 /// Whether Moonraker runs with the spool library.
 fn library_loaded() -> Result<bool, HttpError> {
     let answer = moonraker().get_json("/server/info", MOONRAKER_READ)?;
@@ -377,7 +362,7 @@ pub fn status(config: Option<Value>) -> Result<Value, Refusal> {
             connected = answer["result"].get("spoolman_connected") == Some(&json!(true));
         }
     }
-    let place = Place::new(server, library_chosen());
+    let place = Place::new(server);
     Ok(json!({
         "keeps": place.name(),
         "server": place.server(),
@@ -566,87 +551,56 @@ fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     result
 }
 
-/// What `path` holds, or None when it is missing.
-fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
-    match fs::read(path) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
-    }
-}
-
-/// A file a save changes, and what it held before.
+/// The file a save changes, and what it held before.
 struct Change {
     path: PathBuf,
-    original: Option<Vec<u8>>,
+    original: Vec<u8>,
     updated: Vec<u8>,
 }
 
 impl Change {
     /// Undo only the change made here: a file someone else changed since stays as they left it.
-    fn restore(&self) -> io::Result<()> {
-        if read(&self.path)?.as_ref() != Some(&self.updated) {
-            return Ok(());
-        }
-        match &self.original {
-            Some(original) => replace(&self.path, original),
-            None => files::remove(&self.path),
-        }
+    fn restore(&self) -> Result<(), Refusal> {
+        fs::read(&self.path)
+            .and_then(|now| {
+                if now == self.updated {
+                    replace(&self.path, &self.original)
+                } else {
+                    Ok(())
+                }
+            })
+            .map_err(|_| {
+                Refusal::status(
+                    500,
+                    "Couldn't restore Moonraker's configuration. Check it before restarting Moonraker.",
+                )
+            })
     }
-}
-
-/// Put every file back, trying each even when another fails.
-fn restore(changes: &[Change]) -> Result<(), Refusal> {
-    let failed = changes.iter().filter(|change| change.restore().is_err()).count();
-    if failed == 0 {
-        return Ok(());
-    }
-    Err(Refusal::status(
-        500,
-        "Couldn't restore Moonraker's configuration. Check it before restarting Moonraker.",
-    ))
 }
 
 fn save_failed(_: io::Error) -> Refusal {
     Refusal::status(500, "Couldn't save Moonraker's configuration.")
 }
 
-/// The files that make Moonraker keep spools in `place` instead of `previous`, the saved choice first: a power cut
-/// between the two leaves Moonraker on the server it had. A server turns the library back on, so removing the section
-/// by hand later leaves the printer keeping spools, not an Off chosen before the server.
-fn changes(config: &Value, place: &Place, previous: &Place) -> Result<Vec<Change>, Refusal> {
-    let mut changes = Vec::new();
-    let library = *place != Place::Off;
-    if library_chosen() != library {
-        let path = paths::host(LIBRARY_CHOICE);
-        changes.push(Change {
-            original: read(&path).map_err(save_failed)?,
-            path,
-            updated: json!({"enabled": library}).to_string().into_bytes(),
-        });
-    }
-    if place.server() != previous.server() {
-        let path = config_file(config)?;
-        let original = fs::read_to_string(&path).map_err(save_failed)?;
-        let updated = edit(&original, place.server(), previous.server())?;
-        changes.push(Change {
-            path,
-            original: Some(original.into_bytes()),
-            updated: updated.into_bytes(),
-        });
-    }
-    Ok(changes)
+/// The change to Moonraker's configuration that keeps spools in `place` instead of `previous`.
+fn change(config: &Value, place: &Place, previous: &Place) -> Result<Change, Refusal> {
+    let path = config_file(config)?;
+    let original = fs::read_to_string(&path).map_err(save_failed)?;
+    let updated = edit(&original, place.server(), previous.server())?;
+    Ok(Change {
+        path,
+        original: original.into_bytes(),
+        updated: updated.into_bytes(),
+    })
 }
 
 /// The checks a save can make without the locks: the choice, the printer, and Spoolman itself.
 pub fn check_request(body: &Map<String, Value>) -> Result<(Place, Place), Refusal> {
     let place = match body.get("server") {
-        Some(Value::Null) => Place::Off,
         Some(Value::String(place)) if place == "printer" => Place::Printer,
         server => Place::Server(address(server.unwrap_or(&Value::Null), false)?),
     };
     let previous = match body.get("previous") {
-        Some(Value::Null) => Place::Off,
         Some(Value::String(place)) if place == "printer" => Place::Printer,
         Some(Value::String(server)) => Place::Server(server.clone()),
         _ => return Err(Refusal::status(400, "Missing saved Spoolman address.")),
@@ -669,7 +623,7 @@ pub fn apply(place: &Place, previous: &Place) -> Result<Value, Refusal> {
 
 fn apply_now(place: &Place, previous: &Place) -> Result<Value, Refusal> {
     let config = config()?;
-    if Place::new(saved(&config), library_chosen()) != *previous {
+    if Place::new(saved(&config)) != *previous {
         return Err(Refusal::conflict(
             "Where spools are kept has changed. Reload this page before trying again.",
         ));
@@ -677,30 +631,24 @@ fn apply_now(place: &Place, previous: &Place) -> Result<Value, Refusal> {
     if place == previous {
         return status(Some(config));
     }
-    let changes = changes(&config, place, previous)?;
+    let change = change(&config, place, previous)?;
     if busy() {
         return Err(Refusal::conflict(BUSY));
     }
-    for change in &changes {
-        if read(&change.path).map_err(save_failed)? != change.original {
-            return Err(Refusal::conflict(
-                "Moonraker's configuration changed. Reload this page before trying again.",
-            ));
-        }
+    if fs::read(&change.path).map_err(save_failed)? != change.original {
+        return Err(Refusal::conflict(
+            "Moonraker's configuration changed. Reload this page before trying again.",
+        ));
     }
-    for change in &changes {
-        let written = fs::create_dir_all(change.path.parent().unwrap_or(Path::new("/")))
-            .and_then(|()| replace(&change.path, &change.updated));
-        if let Err(error) = written {
-            restore(&changes)?;
-            return Err(save_failed(error));
-        }
+    if let Err(error) = replace(&change.path, &change.updated) {
+        change.restore()?;
+        return Err(save_failed(error));
     }
     match moonraker().post_json("/server/restart", None, Duration::from_secs(3)) {
         Err(HttpError::Status(status, _)) => {
             // Moonraker answered and refused, so it still runs on the old files.
             log(&format!("Spoolman: Moonraker refused the restart ({status})"));
-            restore(&changes)?;
+            change.restore()?;
             return Err(Refusal::status(
                 503,
                 "Moonraker refused to restart, so the previous setting was put back.",
@@ -721,11 +669,11 @@ fn apply_now(place: &Place, previous: &Place) -> Result<Value, Refusal> {
                 let server = saved(&config);
                 answered_as_before &= server.as_deref() == previous.server();
                 if server.as_deref() == place.server() {
-                    // Without a server, the configuration is the same for the library and Off.
-                    let loaded = if server.is_some() { Ok(false) } else { library_loaded() };
-                    match loaded {
-                        Ok(loaded) if loaded == (*place == Place::Printer) => return status(Some(config)),
-                        Ok(_) => {}
+                    // Without a server, the library has to have loaded too.
+                    let ready = if server.is_some() { Ok(true) } else { library_loaded() };
+                    match ready {
+                        Ok(true) => return status(Some(config)),
+                        Ok(false) => {}
                         Err(_) => answered_as_before = false,
                     }
                 }
@@ -739,7 +687,7 @@ fn apply_now(place: &Place, previous: &Place) -> Result<Value, Refusal> {
     }
     if answered_as_before {
         // Moonraker kept answering as before, so it never restarted and still runs on the old files.
-        restore(&changes)?;
+        change.restore()?;
         return Err(Refusal::status(
             503,
             "Moonraker didn't restart, so the previous setting was put back. Check Moonraker and try again.",

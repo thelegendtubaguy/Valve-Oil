@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Download, FileText, RefreshCw, ScrollText } from 'lucide-react'
+import { ChevronRight, Download, FileText, RefreshCw, ScrollText } from 'lucide-react'
 import { Card, Dialog, DialogActions, Empty, Loading, SearchField, Spinner, ToggleLabel } from '../ui'
 import { attempt, toast } from '../toast'
 import { client, usePrinter } from '../../state/printer'
@@ -10,9 +10,12 @@ import { LogButtons, RefreshButton, useLogFiles, type LogFile } from './bits'
 import { hasMore, readEarlier, readNew, readTail, shownBytes, type LogTail } from './log-tail'
 import { markSearch } from '../console/model'
 import { onPageShown, pageHidden, useDebounced } from '../visibility'
+import { VO_RUN_LOG_NAME } from '../../qidi/vo-status'
 import { locale, t } from '../../i18n'
 
-export function Logs() {
+/** `installs` shows the installer's logs, which are otherwise folded into one row, newest first. */
+export function Logs({ installs = false }: { installs?: boolean }) {
+  const [showInstalls, setShowInstalls] = useState(installs)
   const { files, error, loading, load } = useLogFiles()
   const [viewing, setViewing] = useState<LogFile | null>(null)
   const [rollover, setRollover] = useState(false)
@@ -21,7 +24,8 @@ export function Logs() {
     load()
   }, [load])
   // Current logs first (klippy.log before klippy.log.2026-11-15), then by name.
-  const sorted = useMemo(() => (files ?? []).slice().sort((a, b) => rank(a.filename) - rank(b.filename) || a.filename.localeCompare(b.filename, undefined, { numeric: true })), [files])
+  const sorted = useMemo(() => (files ?? []).filter((f) => !VO_RUN_LOG_NAME.test(f.filename)).sort((a, b) => rank(a.filename) - rank(b.filename) || a.filename.localeCompare(b.filename, undefined, { numeric: true })), [files])
+  const runs = useMemo(() => (files ?? []).filter((f) => VO_RUN_LOG_NAME.test(f.filename)).sort((a, b) => b.modified - a.modified), [files])
   if (!has) return <Empty>{t('system.logs.no_folder')}</Empty>
   return (
     <div className="grid max-w-[1200px] grid-cols-1 gap-3.5">
@@ -41,7 +45,7 @@ export function Logs() {
           <Empty>{error}</Empty>
         ) : !files ? (
           <Loading className="p-6" />
-        ) : sorted.length === 0 ? (
+        ) : sorted.length + runs.length === 0 ? (
           <Empty>{t('system.logs.none')}</Empty>
         ) : (
           <div className="-mx-1 overflow-x-auto">
@@ -55,7 +59,18 @@ export function Logs() {
                 </tr>
               </thead>
               <tbody>
-                {sorted.map((f) => (
+                {runs.length > 0 && (
+                  <tr>
+                    <td colSpan={4}>
+                      <button className="flex w-full items-center gap-2 border-0 bg-transparent p-0 text-left text-ink" aria-expanded={showInstalls} onClick={() => setShowInstalls(!showInstalls)}>
+                        <ChevronRight size={14} className={`flex-none text-ink-3 ${showInstalls ? 'rotate-90' : ''}`} />
+                        <span className="font-semibold">{t('updates.logs.title')}</span>
+                        <span className="text-ink-3">{runs.length}</span>
+                      </button>
+                    </td>
+                  </tr>
+                )}
+                {[...(showInstalls ? runs : []), ...sorted].map((f) => (
                   <tr key={f.filename}>
                     <td>
                       <button className="flex w-full min-w-0 items-center gap-2 border-0 bg-transparent p-0 text-left text-ink" onClick={() => setViewing(f)}>

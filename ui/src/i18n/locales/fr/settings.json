@@ -1,4 +1,18 @@
 {
+  "search": {
+    "label": "Rechercher dans les paramètres",
+    "no_match": "Aucun paramètre correspondant",
+    "alias": {
+      "box_runout": "plus de filament fin de filament bobine vide",
+      "quiet_hours": "mode nuit mode silencieux",
+      "probe_count": "nivellement du plateau points de palpage grille",
+      "network": "wifi sans fil ethernet adresse IP SSH NAS SMB",
+      "updates": "mises à jour automatiques micrologiciel firmware version à propos désinstaller",
+      "filament": "AMS multicolore matière préchauffage spoolman fin de filament",
+      "alerts": "notifier ntfy discord telegram bipeur son sonnerie",
+      "addons": "plugins tailscale zerotier octoeverywhere obico VPN IA détection d’échec"
+    }
+  },
   "general": {
     "printer_name": "Nom de l’imprimante",
     "printer_name_sub": "Affiché dans la barre du haut et sur les onglets du navigateur de cette imprimante, pour distinguer les imprimantes.",
@@ -38,60 +52,28 @@
     "theme_dark": "Sombre",
     "theme_light": "Clair",
     "confirm_estop": "Demander confirmation pour l’arrêt d’urgence",
-    "warn_cpu": "Avertir si le processeur est bridé",
-    "warn_cpu_sub": "Un processeur bridé peut faire échouer les impressions.",
-    "warn_drivers": "Avertir si un pilote moteur surchauffe",
     "reset": "Réinitialiser les préférences de Valve Oil UI",
-    "reset_confirm": "Remettre les préférences de Valve Oil UI à leurs valeurs par défaut, dans ce navigateur et sur l’imprimante ?"
+    "reset_confirm": "Remettre les préférences de Valve Oil UI à leurs valeurs par défaut, dans ce navigateur et sur l’imprimante ?",
+    "this_printer": "Cette imprimante",
+    "this_browser": "Ce navigateur"
   },
   "sections": {
     "general": {
       "label": "Général",
-      "sub": "Nom, fuseau horaire, thème, avertissements"
-    },
-    "printer": {
-      "label": "Imprimante",
-      "sub": "Début d’impression, sécurités, QIDI Box"
+      "sub": "Nom, couleur, langue, heure"
     },
     "toolhead": {
-      "label": "Tête d’impression",
-      "sub": "Distances de déplacement, vitesses, axes"
-    },
-    "cameras": {
-      "label": "Caméras",
-      "sub": "Ajouter, modifier et retirer des caméras"
-    },
-    "presets": {
-      "label": "Préréglages de température",
-      "sub": "Consignes pour chaque matière"
-    },
-    "files": {
-      "label": "Fichiers et éditeur",
-      "sub": "Tri, glisser-déposer, éditeur"
+      "label": "Tête d’impression"
     },
     "share": {
-      "label": "Partage réseau",
-      "sub": "Fichiers d’impression sur un serveur"
-    },
-    "gcode_preview": {
-      "label": "Aperçu G-code",
-      "sub": "Largeurs de ligne, miroir, chargement auto"
+      "label": "Partage réseau"
     },
     "timelapse": {
-      "label": "Timelapse",
-      "sub": "Caméra, rangement de la tête, rendu"
-    },
-    "notifications": {
-      "label": "Notifications",
-      "sub": "Messages sur les impressions"
-    },
-    "addons": {
-      "label": "Modules complémentaires",
-      "sub": "Accès à distance et réseau"
+      "label": "Timelapse"
     },
     "network": {
       "label": "Réseau",
-      "sub": "Wi-Fi et Ethernet"
+      "sub": "Wi-Fi, partage réseau, mot de passe"
     },
     "printers": {
       "label": "Imprimantes associées",
@@ -102,25 +84,44 @@
       "sub": "Luminosité, veille et économiseur d’écran"
     },
     "password": {
-      "label": "Mot de passe",
       "sub": "Le mot de passe qidi de l’imprimante"
     },
-    "about": {
-      "label": "À propos",
-      "sub": "Versions"
+    "cameras": {
+      "label": "Caméras"
+    },
+    "presets": {
+      "label": "Préréglages de température"
+    },
+    "printing": {
+      "label": "Impression",
+      "sub": "Début d’impression, maillage, pauses"
+    },
+    "filament": {
+      "label": "Filament et Box",
+      "sub": "Fin de filament, humidité, préréglages, bobines"
+    },
+    "hardware": {
+      "label": "Matériel",
+      "sub": "Hotend, moteurs, ventilateurs"
+    },
+    "camera": {
+      "label": "Caméra et timelapse",
+      "sub": "Flux et vidéos"
+    },
+    "alerts": {
+      "label": "Alertes",
+      "sub": "Messages, sons, éclairages, heures calmes"
+    },
+    "addons": {
+      "label": "Modules complémentaires",
+      "sub": "Accès à distance et surveillance"
     }
   },
   "screen": {
     "back": "Retour aux Paramètres",
     "sections": "Sections des paramètres",
     "waiting": "En attente de Moonraker…",
-    "valve_oil_sub": "Mises à jour et mises à jour automatiques",
-    "summary_release": "Valve Oil {{release}}",
-    "summary_release_auto_on": "Valve Oil {{release}}, mises à jour automatiques activées",
-    "summary_release_auto_off": "Valve Oil {{release}}, mises à jour automatiques désactivées",
-    "summary_auto_on": "mises à jour automatiques activées",
-    "summary_auto_off": "mises à jour automatiques désactivées",
-    "update_waiting": "Mise à jour en attente"
+    "valve_oil_sub": "Mises à jour et mises à jour automatiques"
   },
   "common": {
     "managed_by_config": "Géré par votre configuration Moonraker",
@@ -128,44 +129,15 @@
     "add_to": "Ajouter à {{label}}"
   },
   "toolhead": {
-    "moves": "Déplacements",
-    "distances": "Distances de déplacement de la tête",
-    "distances_sub": "Les pas proposés, en mm. Six au plus.",
-    "distances_label": "distances de déplacement de la tête",
-    "move_length": "Longueur de déplacement par défaut",
-    "xy_speed": "Vitesse XY par défaut",
-    "z_speed": "Vitesse Z par défaut",
-    "gcode_coords": "Utiliser les coordonnées G-code",
-    "gcode_coords_sub": "Afficher la position G-code plutôt que celle de la tête.",
-    "invert_x": "Inverser la commande X",
-    "invert_y": "Inverser la commande Y",
     "invert_z": "Inverser la commande Z",
-    "extrude_length": "Longueur d’extrusion par défaut",
-    "extrude_speed": "Vitesse d’extrusion par défaut",
     "z_adjust": "Pas de réglage Z",
     "z_adjust_sub": "Les pas de réglage de l’offset Z, en mm. Six au plus.",
-    "confirmations": "Confirmations et assistants",
     "force_move": "Demander confirmation pour activer FORCE_MOVE",
     "manual_probe": "Afficher automatiquement l’assistant de palpage manuel",
     "manual_probe_sub": "Affiche l’assistant pendant un palpage manuel.",
     "bed_screws": "Afficher automatiquement l’assistant des vis du plateau",
     "bed_screws_sub": "Affiche l’assistant pendant BED_SCREWS_ADJUST.",
-    "screws_tilt": "Afficher automatiquement l’assistant Screws Tilt Adjust",
-    "screws_tilt_sub": "Affiche l’assistant après SCREWS_TILT_CALCULATE."
-  },
-  "files": {
-    "browser": "Explorateur de fichiers",
-    "sort_order": "Ordre de tri du texte",
-    "sort_order_sub": "Comment les noms de fichiers sont triés : comme du texte, selon un nombre en tête, ou comme des numéros de version.",
-    "sort_default": "Par défaut",
-    "sort_numeric": "Préfixe numérique",
-    "sort_version": "Version",
-    "drag_drop": "Glisser-déposer des fichiers et dossiers",
-    "drag_drop_sub": "Déplacer des fichiers en les faisant glisser sur un dossier.",
-    "editor": "Éditeur de fichiers",
-    "confirm_close": "Demander confirmation en fermant l’éditeur avec des modifications non enregistrées",
-    "auto_edit": "Extensions à ouvrir automatiquement en modification",
-    "add_extension": "Ajouter une extension"
+    "options": "Options de la tête"
   },
   "gcode_preview": {
     "extrusion_width": "Largeur des lignes d’extrusion",
@@ -176,11 +148,9 @@
     "flip_v": "Miroir vertical",
     "draw_origin": "Dessiner l’origine",
     "draw_background": "Dessiner le fond",
-    "show_animations": "Afficher les animations",
-    "auto_load": "Charger automatiquement le fichier au début de l’impression",
-    "auto_load_mobile": "Charger automatiquement le fichier sur mobile",
     "auto_follow": "Suivre automatiquement la progression au chargement",
-    "hide_bounding_box": "Masquer le cadre de la pièce quand une seule pièce est imprimée"
+    "hide_bounding_box": "Masquer le cadre de la pièce quand une seule pièce est imprimée",
+    "options": "Options de l’aperçu"
   },
   "cameras": {
     "add": "Ajouter une caméra",
@@ -218,6 +188,43 @@
       "hls": "Flux HLS",
       "ip": "Caméra IP",
       "iframe": "Page HTTP"
+    },
+    "picture": {
+      "open": "Image",
+      "title": "Image de la caméra",
+      "zoom": "Zoom",
+      "drag": "Faites glisser l’image pour choisir ce qu’elle montre.",
+      "zoom_locked": "Vous pourrez le modifier après cette impression, dont le timelapse est en cours.",
+      "brightness": "Luminosité",
+      "contrast": "Contraste",
+      "saturation": "Saturation",
+      "sharpness": "Netteté",
+      "hue": "Teinte",
+      "white_balance_auto": "Balance des blancs automatique",
+      "white_balance": "Balance des blancs",
+      "exposure_auto": "Exposition automatique",
+      "exposure": "Exposition",
+      "gain": "Gain",
+      "gamma": "Gamma",
+      "backlight": "Compensation du contre-jour",
+      "power_line": "Réduction du scintillement",
+      "automatic": "Automatique",
+      "resolution": "Résolution",
+      "rate": "Images par seconde",
+      "between_prints": "Vous pouvez la modifier entre deux impressions.",
+      "restarting": "Redémarrage de la caméra…",
+      "advanced": "Avancé",
+      "reset": "Réinitialiser l’image",
+      "error": {
+        "camera": "La caméra de l’imprimante n’est pas connectée.",
+        "value": "La caméra n’accepte pas cette valeur.",
+        "save": "Les paramètres de la caméra n’ont pas été enregistrés.",
+        "refused": "La caméra n’a pas accepté ce paramètre.",
+        "busy": "La résolution et le nombre d’images par seconde se modifient uniquement entre deux impressions.",
+        "timelapse": "Le zoom ne change pas pendant une impression avec timelapse.",
+        "restart": "La caméra n’a pas démarré avec les nouveaux paramètres, les précédents ont donc été rétablis.",
+        "service": "Le service de la caméra de l’imprimante n’a pas répondu."
+      }
     }
   },
   "presets": {
@@ -294,12 +301,7 @@
     }
   },
   "about": {
-    "title": "Informations de version",
-    "dev_build": "Version de développement",
-    "dev_build_n": "Version de développement {{n}}",
     "qidi_klipper": "Klipper de QIDI",
-    "host_name": "Nom d’hôte",
-    "updates": "Mises à jour de Valve Oil",
     "github": "Valve Oil sur GitHub"
   },
   "notifications": {
@@ -556,7 +558,6 @@
     "scanning": "Recherche de réseaux…",
     "not_scanned": "Lancez une recherche pour voir les réseaux que l’imprimante capte.",
     "none_found": "L’imprimante n’a trouvé aucun réseau Wi-Fi.",
-    "wifi_off": "Le Wi-Fi est désactivé.",
     "scan_failed": "La recherche ne s’est pas terminée : {{error}}",
     "moved": "Le Wi-Fi est désactivé. Valve Oil UI est à {{address}} en Ethernet.",
     "current": "Connecté",
@@ -622,16 +623,20 @@
     }
   },
   "printer": {
-    "intro": "Les réglages de Valve Oil, enregistrés sur l’imprimante. Ils s’appliquent à tous les navigateurs et à l’écran tactile, et prennent effet immédiatement sauf mention contraire.",
     "groups": {
-      "print": "Début et fin d’impression",
+      "print": "Début d’impression",
+      "idle": "Pauses et inactivité",
+      "filament": "Filament",
+      "humidity": "Humidité de la Box",
+      "box_advanced": "Avancé",
+      "parts": "Éléments installés",
       "motion": "Moteurs",
       "fans": "Ventilateurs",
-      "box": "QIDI Box",
-      "alerts": "Alertes",
+      "hardware_advanced": "Avancé",
+      "alerts": "Sons et éclairages",
       "quiet": "Heures calmes",
       "calibration": "Calibration",
-      "diagnostics": "Diagnostic"
+      "diagnostics": "Connexion de la Box"
     },
     "more": "À quoi ça sert",
     "reset": "Remettre à {{value}}",
@@ -743,6 +748,8 @@
     "password": "Mot de passe",
     "saved": "Le partage réseau est configuré",
     "remove_title": "Supprimer le partage réseau ?",
-    "remove_body": "Les fichiers copiés depuis ce partage restent sur l’imprimante."
+    "remove_body": "Les fichiers copiés depuis ce partage restent sur l’imprimante.",
+    "about": "Imprimez des fichiers depuis un dossier de votre réseau.",
+    "set_up": "Configurer"
   }
 }

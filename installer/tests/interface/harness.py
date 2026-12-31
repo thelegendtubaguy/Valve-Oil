@@ -54,9 +54,9 @@ FAKE_COMMANDS = {"ip": "/usr/bin/ip", "systemctl": "/bin/systemctl", "systemd-ru
                  "busctl": "/usr/bin/busctl", "sudo": "/usr/bin/sudo", "su": "/bin/su", "chpasswd": "/usr/sbin/chpasswd",
                  "nice": "/usr/bin/nice", "ionice": "/usr/bin/ionice", "timedatectl": "/usr/bin/timedatectl"}
 PORTS_ENV = "VO_SERVICES_TEST_PORTS"
-# Moonraker, vo-remote-screen, vo-addons, OctoEverywhere's plugin, vo-status, vo-ssh-console, vo-filaments, vo-notify, vo-shares, and
-# the camera stream.
-FIXED_PORTS = (7125, 7130, 7131, 7132, 7133, 7134, 7135, 7136, 7139, 8080)
+# Moonraker, vo-remote-screen, vo-addons, OctoEverywhere's plugin, vo-status, vo-ssh-console, vo-filaments, vo-notify,
+# vo-shares, vo-camera, and the camera stream.
+FIXED_PORTS = (7125, 7130, 7131, 7132, 7133, 7134, 7135, 7136, 7139, 7141, 8080)
 WAIT = 10.0
 
 

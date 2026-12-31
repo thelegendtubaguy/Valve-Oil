@@ -183,6 +183,8 @@ export default defineConfig({
       '/vo-notify': service,
       // The network share (vo-services shares).
       '/vo-shares': service,
+      // The camera's settings (vo-services camera).
+      '/vo-camera': service,
       // Valve Oil's filament library (vo-services filaments).
       '/vo-filaments': service,
     },

@@ -162,7 +162,7 @@ export function NetworkSettings() {
         {wifi?.ethernet.present && <Row title={t('settings.network.ethernet')} sub={linkText(wifi.ethernet)} />}
       </SettingsCard>
 
-      <Card
+      {(!off || movedTo || error || finished) && <Card
         title={t('settings.network.networks')}
         icon={<Wifi size={14} />}
         aside={
@@ -184,9 +184,7 @@ export function NetworkSettings() {
           {wifi && !wifi.scanAllowed && !busy && !joining && wifi.blockedBy.length > 0 && <div className="text-[12.5px] text-ink-3">{blockedText(wifi.blockedBy)}</div>}
           <ErrorNotice error={lost ? '' : error} onClose={() => setError('')} />
           {wifi?.scan.state === 'failed' && !off && <Notice tone="warn">{t('settings.network.scan_failed', { error: wifi.scan.error ?? '' })}</Notice>}
-          {off ? (
-            <Empty>{t('settings.network.wifi_off')}</Empty>
-          ) : wifi && wifi.scan.networks.length > 0 ? (
+          {off ? null : wifi && wifi.scan.networks.length > 0 ? (
             <ul className="m-0 grid list-none grid-cols-1 divide-y divide-line p-0" aria-busy={busy}>
               {wifi.scan.networks.map((network) => (
                 <NetworkRow
@@ -209,7 +207,7 @@ export function NetworkSettings() {
           {busy && wifi && wifi.scan.networks.length > 0 && <div className="shimmer text-[12px] text-ink-3">{t('settings.network.scanning')}</div>}
         </div>
         {wifi?.adapter && !off && <CardFooter>{t('settings.network.join.footer')}</CardFooter>}
-      </Card>
+      </Card>}
     </>
   )
 }
