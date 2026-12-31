@@ -144,7 +144,7 @@ impl Runout {
 }
 
 /// What the card says when no Box slot is offered.
-fn none_offered(r: &Runout, language: crate::data::i18n::Language) -> String {
+fn none_offered(r: &Runout, language: Language) -> String {
     // After a Box slot runout the external spool may still be offered below.
     if !r.external() && r.choices.contains(&EXTERNAL_SLOT) {
         return match r.family.as_str() {

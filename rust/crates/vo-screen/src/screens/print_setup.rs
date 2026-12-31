@@ -20,6 +20,7 @@ use crate::data::files::{
 };
 use crate::data::format;
 use crate::data::hotends;
+use crate::data::i18n::Language;
 use crate::data::job::{print_key, FileMeta};
 use crate::data::other_queues::{self, From, OtherPrint};
 use crate::data::print_queue::{self, Choices, Draft, Place};
@@ -941,7 +942,7 @@ fn start_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, has_queue: bool, r:
     let time_y = date_y + OPTION_ROW;
     divider(ui, time_y);
     // Japanese's 時間 is a length of time, as the file's Time is; a time of day is 時刻.
-    let time = if language == crate::data::i18n::Language::Japanese { "時刻" } else { ui.tr("Time") };
+    let time = if language == Language::Japanese { "時刻" } else { ui.tr("Time") };
     label(ui, time_y, time);
     let cy = time_y + OPTION_ROW / 2.0;
     let minute_x = stepper(

@@ -4,6 +4,7 @@
 //! advertises for the printer, which sit below `max_temp` to leave room for overshoot. 0 is off and always allowed.
 
 use super::gcode;
+use super::i18n::Language;
 use serde_json::{Map, Value};
 
 /// The targets a heater accepts besides 0 (off).
@@ -97,7 +98,7 @@ pub fn target_steps(target: f64, range: TargetRange, step: f64, start: f64) -> (
 }
 
 /// `targetError`: why a target can't be set, or None when it can.
-pub fn target_error(value: f64, range: TargetRange, language: super::i18n::Language) -> Option<String> {
+pub fn target_error(value: f64, range: TargetRange, language: Language) -> Option<String> {
     if !value.is_finite() {
         return Some(language.text("Enter a number.").into());
     }
@@ -118,7 +119,7 @@ pub fn target_error(value: f64, range: TargetRange, language: super::i18n::Langu
 
 /// Whether `value` can be set as the target: `targetError` finds nothing.
 pub fn target_ok(value: f64, range: TargetRange) -> bool {
-    target_error(value, range, super::i18n::Language::English).is_none()
+    target_error(value, range, Language::English).is_none()
 }
 
 /// The step − and + take until one is chosen (`TargetStepper`'s default).
@@ -225,28 +226,17 @@ mod tests {
     fn target_error_cases() {
         let range = r(40.0, 65.0, false);
         // Always allows 0 to turn the heater off.
-        assert_eq!(target_error(0.0, range, crate::data::i18n::Language::English), None);
-        assert_eq!(
-            target_error(0.0, TargetRange { locked: true, ..range }, crate::data::i18n::Language::English),
-            None
-        );
+        assert_eq!(target_error(0.0, range, Language::English), None);
+        assert_eq!(target_error(0.0, TargetRange { locked: true, ..range }, Language::English), None);
         // Refuses targets outside the range.
-        assert!(target_error(30.0, range, crate::data::i18n::Language::English).is_some());
-        assert!(target_error(70.0, range, crate::data::i18n::Language::English).is_some());
-        assert_eq!(target_error(50.0, range, crate::data::i18n::Language::English), None);
+        assert!(target_error(30.0, range, Language::English).is_some());
+        assert!(target_error(70.0, range, Language::English).is_some());
+        assert_eq!(target_error(50.0, range, Language::English), None);
         // Refuses any target while locked.
-        assert!(
-            target_error(50.0, TargetRange { locked: true, ..range }, crate::data::i18n::Language::English).is_some()
-        );
+        assert!(target_error(50.0, TargetRange { locked: true, ..range }, Language::English).is_some());
         assert!(target_ok(50.0, range) && !target_ok(30.0, range));
-        assert_eq!(
-            target_error(30.0, range, crate::data::i18n::Language::Chinese).as_deref(),
-            Some("请输入 0 或至少 40 °C。")
-        );
-        assert_eq!(
-            target_error(70.0, range, crate::data::i18n::Language::Chinese).as_deref(),
-            Some("请输入 0 或不超过 65 °C。")
-        );
+        assert_eq!(target_error(30.0, range, Language::Chinese).as_deref(), Some("请输入 0 或至少 40 °C。"));
+        assert_eq!(target_error(70.0, range, Language::Chinese).as_deref(), Some("请输入 0 或不超过 65 °C。"));
     }
 
     #[test]

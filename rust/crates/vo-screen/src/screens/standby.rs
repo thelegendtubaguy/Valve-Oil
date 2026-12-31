@@ -129,6 +129,7 @@ pub fn draw_at<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State, look: &Look, dx:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::i18n::Language;
     use crate::data::state::Identity;
     use serde_json::json;
 
@@ -140,9 +141,9 @@ mod tests {
         let look = Look::new(&Identity::default());
         let a = key(&s, &look);
         assert_eq!(temperatures(&s), "Nozzle 26° · Bed 25°");
-        s.system.prefs.language = crate::data::i18n::Language::Russian;
+        s.system.prefs.language = Language::Russian;
         assert_eq!(temperatures(&s), "Сопло 26° · Стол 25°");
-        s.system.prefs.language = crate::data::i18n::Language::English;
+        s.system.prefs.language = Language::English;
         s.printer.merge(&json!({"extruder": {"temperature": 26.4}}));
         s.now += 20.0;
         assert_eq!(key(&s, &look), a, "a tenth of a degree and 20 seconds show nothing new");
@@ -152,7 +153,6 @@ mod tests {
 
     #[test]
     fn the_half_of_the_day_is_small_on_the_side_the_language_writes_it() {
-        use crate::data::i18n::Language;
         use crate::gfx::text::Fonts;
         let fonts = Fonts::new();
         let look = Look::new(&Identity::default());

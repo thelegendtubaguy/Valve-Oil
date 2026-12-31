@@ -2,6 +2,7 @@
 //! Klipper has (heaters, fans, and tools come from these, never from a printer model), and the last ten minutes of
 //! each heater's temperature.
 
+use super::i18n::Language;
 use crate::gfx::hash::{FxBuild, FxHashMap};
 use crate::ui::widgets::SparkMemo;
 use serde_json::{json, Map, Value};
@@ -696,7 +697,7 @@ pub fn heater_name(object: &str) -> String {
 }
 
 /// The selected-language label for a built-in heater. Unknown Klipper object names remain external data.
-pub fn heater_label(object: &str, language: super::i18n::Language) -> String {
+pub fn heater_label(object: &str, language: Language) -> String {
     match object {
         "extruder" => language.text("Nozzle").into(),
         "heater_bed" => language.text("Bed").into(),
@@ -1029,7 +1030,7 @@ mod tests {
         assert_eq!(pretty_name("heater_generic chamber"), "Chamber");
         assert_eq!(pretty_name("fan_generic auxiliary_cooling_fan"), "Auxiliary Cooling Fan");
         assert_eq!(heater_name("heater_generic heater_box2"), "Box 2");
-        assert_eq!(heater_label("heater_generic chamber", crate::data::i18n::Language::Russian), "Камера");
-        assert_eq!(heater_label("heater_generic settings", crate::data::i18n::Language::Russian), "Settings");
+        assert_eq!(heater_label("heater_generic chamber", Language::Russian), "Камера");
+        assert_eq!(heater_label("heater_generic settings", Language::Russian), "Settings");
     }
 }

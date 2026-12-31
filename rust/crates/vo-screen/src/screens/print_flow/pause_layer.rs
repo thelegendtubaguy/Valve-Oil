@@ -6,6 +6,7 @@
 use super::super::Action;
 use super::{PauseDraft, PauseEdit, PrintAction};
 use crate::data::commands::print as cmd;
+use crate::data::i18n::Language;
 use crate::data::printer::Printer;
 use crate::data::state::State;
 use crate::gfx::geom::Rect;
@@ -40,7 +41,7 @@ pub fn available(p: &Printer) -> Option<(bool, bool, u32, u32)> {
 }
 
 /// The Tune button's line when Pause at layer is offered: "Off", "Next layer", or "Layer 140".
-pub fn armed(p: &Printer, language: crate::data::i18n::Language) -> Option<String> {
+pub fn armed(p: &Printer, language: Language) -> Option<String> {
     available(p)?;
     let vars = p.status.get(VARIABLES)?;
     let on = |k: &str| vars.get(k).and_then(|v| v.get("enable")).and_then(Value::as_bool) == Some(true);
@@ -291,7 +292,7 @@ mod tests {
         assert_eq!(available(&printer(false)), None);
         let p = printer(true);
         assert_eq!(available(&p), Some((true, true, 128, 272)));
-        assert_eq!(armed(&p, crate::data::i18n::Language::English).as_deref(), Some("Layer 140"));
+        assert_eq!(armed(&p, Language::English).as_deref(), Some("Layer 140"));
         assert_eq!(available(&Printer::default()), None);
     }
 

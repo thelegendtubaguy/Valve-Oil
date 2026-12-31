@@ -917,7 +917,7 @@ fn spool_button(ui: &mut Ui<Action>, s: &State, r: Rect, slot: &Slot, which: &Sl
 }
 
 /// "Spool #3".
-fn spool_name(language: crate::data::i18n::Language, id: u64) -> String {
+fn spool_name(language: Language, id: u64) -> String {
     say!(language, "screen.spool_id", id = id)
 }
 

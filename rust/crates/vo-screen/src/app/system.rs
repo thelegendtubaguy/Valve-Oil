@@ -2255,9 +2255,9 @@ mod tests {
         let mut app = app("tests/fixtures/settings-language.json");
         assert_eq!(app.view.settings.choose, Some(settings::Choose::Language));
         let before = asked(&app, |r| matches!(r, Req::Action));
-        app.settings_act(Act::Language(crate::data::i18n::Language::French));
+        app.settings_act(Act::Language(Language::French));
         assert_eq!(app.view.settings.choose, None);
-        assert_eq!(app.state.system.prefs.language, crate::data::i18n::Language::French);
+        assert_eq!(app.state.system.prefs.language, Language::French);
         assert_eq!(asked(&app, |r| matches!(r, Req::Action)), before + 1);
     }
 

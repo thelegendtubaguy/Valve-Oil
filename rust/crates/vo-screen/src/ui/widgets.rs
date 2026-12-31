@@ -897,6 +897,7 @@ fn confirm_with<A: Clone + PartialEq>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::i18n::Language;
     use crate::gfx::color::Theme;
     use crate::gfx::text::Fonts;
 
@@ -941,7 +942,7 @@ mod tests {
     fn raw_text_is_not_localized_by_the_renderer() {
         let fonts = Fonts::new();
         let theme = Theme::dark(None);
-        let mut ui: Ui<()> = Ui::new(&fonts, &theme, None).language(crate::data::i18n::Language::Russian);
+        let mut ui: Ui<()> = Ui::new(&fonts, &theme, None).language(Language::Russian);
         text(&mut ui, 0.0, 0.0, lh(16.0), "Settings", TextStyle::new(16.0, REGULAR), theme.ink);
         let frame = ui.finish();
         let Step::Text { text, .. } = &frame.items[0].step else { panic!("text step") };

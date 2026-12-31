@@ -6,6 +6,7 @@
 
 use super::frame::content;
 use super::Action;
+use crate::data::i18n::Language;
 use crate::data::printer::Klippy;
 use crate::data::state::State;
 use crate::gfx::geom::Rect;
@@ -30,7 +31,7 @@ pub fn shown(s: &State) -> bool {
 }
 
 /// VO UI's `klippyTitle`.
-pub fn title(k: Klippy, language: crate::data::i18n::Language) -> &'static str {
+pub fn title(k: Klippy, language: Language) -> &'static str {
     let english = match k {
         Klippy::Startup => "Klipper is starting…",
         Klippy::Shutdown => "Klipper stopped",

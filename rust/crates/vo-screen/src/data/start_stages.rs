@@ -2,6 +2,7 @@
 //! (`ui/src/state/start-stages.ts` and `components/printing/StartStages.tsx`): every stage of this start in order,
 //! the current one, and a detail for some.
 
+use super::i18n::Language;
 use super::printer::Printer;
 use super::qbox;
 use serde_json::Value;
@@ -35,7 +36,7 @@ pub struct Stage {
 
 impl Stage {
     /// VO UI's name for the stage (`home.job.stage.*`), or its own name for one a newer Valve Oil reports.
-    pub fn label(&self, language: crate::data::i18n::Language) -> String {
+    pub fn label(&self, language: Language) -> String {
         match &self.detail {
             Some(Detail::Filament(name)) => {
                 say!(language, "home.job.measuring_filament", name = name)
@@ -45,7 +46,7 @@ impl Stage {
     }
 
     /// The detail as VO UI words it: "60°" once done, "To 250°" before; the slot's label; the mesh or "Adaptive".
-    pub fn detail_text(&self, language: crate::data::i18n::Language) -> Option<String> {
+    pub fn detail_text(&self, language: Language) -> Option<String> {
         match self.detail.as_ref()? {
             Detail::Temp(t) if self.state == StageState::Done => Some(format!("{t}°")),
             Detail::Temp(t) => Some(say!(language, "home.job.stage_to", temp = t)),
@@ -58,7 +59,7 @@ impl Stage {
 }
 
 /// `stageName`.
-pub fn label(name: &str, language: crate::data::i18n::Language) -> String {
+pub fn label(name: &str, language: Language) -> String {
     match name {
         "heat_bed" => language.text("Heating the bed").into(),
         "heat_chamber" => language.text("Heating the chamber").into(),
@@ -140,23 +141,22 @@ mod tests {
         let stages = read(&p).unwrap();
         assert_eq!(stages.len(), 7);
         assert_eq!(stages[0].state, StageState::Done);
-        assert_eq!(stages[0].detail_text(crate::data::i18n::Language::English).as_deref(), Some("60°"));
-        assert_eq!(stages[2].detail_text(crate::data::i18n::Language::English).as_deref(), Some("1B"));
+        assert_eq!(stages[0].detail_text(Language::English).as_deref(), Some("60°"));
+        assert_eq!(stages[2].detail_text(Language::English).as_deref(), Some("1B"));
         assert_eq!(stages[4].state, StageState::Now);
-        assert_eq!(stages[4].label(crate::data::i18n::Language::English), "Leveling");
-        assert_eq!(stages[4].detail_text(crate::data::i18n::Language::English), None, "no point counts while leveling");
-        assert_eq!(stages[5].detail_text(crate::data::i18n::Language::English).as_deref(), Some("Adaptive"));
-        assert_eq!(stages[6].detail_text(crate::data::i18n::Language::English).as_deref(), Some("To 250°"));
-        assert_eq!(stages[6].label(crate::data::i18n::Language::English), "Heating and prime line");
-        assert_eq!(label("new_stage", crate::data::i18n::Language::English), "new stage");
-        assert_eq!(label("Settings", crate::data::i18n::Language::Russian), "Settings");
-        assert_eq!(stages[6].detail_text(crate::data::i18n::Language::Chinese).as_deref(), Some("至 250°"));
-        assert_eq!(stages[0].detail_text(crate::data::i18n::Language::Chinese).as_deref(), Some("60°"));
+        assert_eq!(stages[4].label(Language::English), "Leveling");
+        assert_eq!(stages[4].detail_text(Language::English), None, "no point counts while leveling");
+        assert_eq!(stages[5].detail_text(Language::English).as_deref(), Some("Adaptive"));
+        assert_eq!(stages[6].detail_text(Language::English).as_deref(), Some("To 250°"));
+        assert_eq!(stages[6].label(Language::English), "Heating and prime line");
+        assert_eq!(label("new_stage", Language::English), "new stage");
+        assert_eq!(label("Settings", Language::Russian), "Settings");
+        assert_eq!(stages[6].detail_text(Language::Chinese).as_deref(), Some("至 250°"));
+        assert_eq!(stages[0].detail_text(Language::Chinese).as_deref(), Some("60°"));
     }
 
     #[test]
     fn measuring_names_the_filament_while_it_runs() {
-        use crate::data::i18n::Language;
         let stage = |current: i64| {
             let mut p = Printer::default();
             p.merge(&json!({"print_stats": {"state": "printing"},

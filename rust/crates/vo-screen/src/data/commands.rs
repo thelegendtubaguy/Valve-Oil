@@ -2,6 +2,7 @@
 //! each), so both UIs act the same.
 
 use super::files::PrintChoice;
+use super::i18n::Language;
 pub mod print;
 
 use super::printer::Printer;
@@ -275,7 +276,7 @@ pub fn screen_brightness(percent: f64) -> Call {
     post_item("valve_oil_ui", "vo_screen.brightness", json!(percent.round().clamp(50.0, 100.0) as u32))
 }
 
-pub fn screen_language(language: crate::data::i18n::Language) -> Call {
+pub fn screen_language(language: Language) -> Call {
     post_item("valve_oil_ui", "vo_screen.language", json!(language.id()))
 }
 
@@ -488,11 +489,11 @@ mod tests {
         assert_eq!(accent(0x30a6a6).params["key"], json!("identity.color"));
         assert_eq!(screen_brightness(20.0).params["value"], json!(50));
         assert_eq!(
-            screen_language(crate::data::i18n::Language::Russian).params,
+            screen_language(Language::Russian).params,
             json!({"namespace": "valve_oil_ui", "key": "vo_screen.language", "value": "ru"})
         );
         assert_eq!(
-            screen_language(crate::data::i18n::Language::English).params,
+            screen_language(Language::English).params,
             json!({"namespace": "valve_oil_ui", "key": "vo_screen.language", "value": "en"})
         );
         assert_eq!(
@@ -572,12 +573,7 @@ mod tests {
 
     #[test]
     fn screen_language_round_trips_through_the_saved_value() {
-        for language in [
-            crate::data::i18n::Language::Hungarian,
-            crate::data::i18n::Language::Russian,
-            crate::data::i18n::Language::Chinese,
-            crate::data::i18n::Language::English,
-        ] {
+        for language in [Language::Hungarian, Language::Russian, Language::Chinese, Language::English] {
             let call = screen_language(language);
             assert_eq!(call.method, "server.database.post_item");
             assert_eq!(call.params["namespace"], "valve_oil_ui");

@@ -1017,7 +1017,7 @@ mod tests {
         }
     }
 
-    fn frame(language: crate::data::i18n::Language, scroll: f32) -> crate::ui::frame::Frame<Action> {
+    fn frame(language: Language, scroll: f32) -> crate::ui::frame::Frame<Action> {
         frame_of("settings-printer.json", language, scroll)
     }
 
@@ -1173,7 +1173,6 @@ mod tests {
 
     #[test]
     fn printer_scroll_keeps_every_control_reachable_and_clipped() {
-        use crate::data::i18n::Language;
         for language in [
             Language::English,
             Language::Russian,
@@ -1260,7 +1259,7 @@ mod tests {
 
     #[test]
     fn the_bed_mesh_offers_reset_only_where_a_value_isnt_printer_cfgs() {
-        for language in [crate::data::i18n::Language::English, crate::data::i18n::Language::Russian] {
+        for language in [Language::English, Language::Russian] {
             let (top, bottom) = (frame(language, 0.0), frame(language, f32::MAX));
             let hits: Vec<_> = top.hits.iter().chain(&bottom.hits).collect();
             let resets: Vec<_> = Field::ALL

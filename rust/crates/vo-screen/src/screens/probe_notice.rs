@@ -7,6 +7,7 @@
 use super::Action;
 use crate::data::files::truthy;
 use crate::data::i18n::fill;
+use crate::data::i18n::Language;
 use crate::data::printer::{Klippy, Printer};
 use crate::data::state::State;
 use crate::gfx::geom::Rect;
@@ -69,7 +70,7 @@ fn signed(v: f64) -> String {
 
 /// The notice's paragraphs. Without all three offsets, the first, which tells them, is left out, and without `adjust`,
 /// the change to print as before is too.
-pub fn paragraphs(n: &Notice, language: crate::data::i18n::Language) -> Vec<String> {
+pub fn paragraphs(n: &Notice, language: Language) -> Vec<String> {
     let mut out = Vec::with_capacity(3);
     if let (Some(from), Some(to), Some(adjust)) = (n.from, n.to, n.adjust) {
         let change = if adjust > 0.0 {
@@ -266,7 +267,7 @@ mod tests {
     fn the_text_says_which_way_and_by_how_much() {
         let closer = Notice { from: Some(-0.08), to: Some(0.0), adjust: Some(0.08) };
         assert_eq!(
-            paragraphs(&closer, crate::data::i18n::Language::English),
+            paragraphs(&closer, Language::English),
             [
                 "Valve Oil set the probe's Z offset back to QIDI's 0.000 mm. It was −0.080 mm, so prints now come out \
                  0.080 mm closer to the bed than before.",
@@ -276,7 +277,7 @@ mod tests {
             ]
         );
         let farther = Notice { from: Some(0.125), to: Some(-0.02), adjust: Some(-0.145) };
-        let text = paragraphs(&farther, crate::data::i18n::Language::English);
+        let text = paragraphs(&farther, Language::English);
         assert!(text[0].contains("QIDI's −0.020 mm. It was 0.125 mm"), "{}", text[0]);
         assert!(text[0].contains("come out 0.145 mm farther from the bed"), "{}", text[0]);
         assert!(text[1].ends_with("change it by −0.145 mm."), "{}", text[1]);
@@ -288,14 +289,14 @@ mod tests {
     fn without_the_offsets_only_the_last_two_paragraphs_show() {
         let none = Notice { from: None, to: None, adjust: None };
         assert_eq!(
-            paragraphs(&none, crate::data::i18n::Language::English),
+            paragraphs(&none, Language::English),
             [
                 "From now on, set the Z offset only with the print Z offset, which the printer saves between prints.",
                 "Prints won't start until you confirm.",
             ]
         );
         let no_from = Notice { from: None, to: Some(0.0), adjust: Some(0.05) };
-        let text = paragraphs(&no_from, crate::data::i18n::Language::English);
+        let text = paragraphs(&no_from, Language::English);
         assert_eq!(text.len(), 2);
         assert!(text[0].ends_with("change it by +0.050 mm."));
     }

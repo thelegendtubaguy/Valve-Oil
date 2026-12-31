@@ -19,6 +19,7 @@ use super::qbox::BoxAction;
 use super::Action;
 use crate::data::bed_dry;
 use crate::data::format;
+use crate::data::i18n::Language;
 use crate::data::job::PastJob;
 use crate::data::power_loss;
 use crate::data::printer::{rate_text, trend, Heater, Klippy, Trend};
@@ -455,7 +456,7 @@ pub enum PowerLossAct {
 }
 
 /// "of 1000 g", the starting weight of a spool in the printer's own library.
-fn total_of(grams: f64, language: crate::data::i18n::Language) -> String {
+fn total_of(grams: f64, language: Language) -> String {
     let g = grams.round();
     say!(language, "screen.of_grams", g = g)
 }
@@ -615,7 +616,7 @@ fn loaded_card(ui: &mut Ui<Action>, r: Rect, s: &State, model: &crate::data::box
         return;
     }
     let n = buttons.len() as f32;
-    let compact = s.language() != crate::data::i18n::Language::English && buttons.len() > 1;
+    let compact = s.language() != Language::English && buttons.len() > 1;
     let available = row.w - 8.0 * (n - 1.0);
     let style = TextStyle::new(16.0, widgets::CONTROL);
     let widths: Vec<f32> = buttons
@@ -879,7 +880,7 @@ mod tests {
         for want in ["SCHEDULED PRINT", "headphone_stand", "Cancel schedule"] {
             assert!(texts.iter().any(|t| t == want), "{want} in {texts:?}");
         }
-        let starts = schedule::starts_text(at, true, crate::data::i18n::Language::English);
+        let starts = schedule::starts_text(at, true, Language::English);
         assert!(texts.contains(&starts), "{starts} in {texts:?}");
     }
 

@@ -7,6 +7,7 @@
 use super::BoxAction;
 use crate::data::box_model::{self as model, gnum, heat_left, humidity_level, BoxModel, Humidity};
 use crate::data::format;
+use crate::data::i18n::Language;
 use crate::data::qbox::Climate;
 use crate::data::state::State;
 use crate::gfx::color::Color;
@@ -121,7 +122,7 @@ impl HeaterSetup {
     }
 
     /// The Heat button's words.
-    fn label(&self, b: &BoxModel, language: crate::data::i18n::Language) -> String {
+    fn label(&self, b: &BoxModel, language: Language) -> String {
         match self.hours(b) {
             Some(h) => say!(language, "box.heater.heat_for", temp = gnum(self.heat_to), hours = h),
             None => say!(language, "box.heater.heat_to", temp = gnum(self.heat_to)),
@@ -297,7 +298,7 @@ fn field(ui: &mut Ui<Action>, x: f32, y: f32, label: &'static str) -> f32 {
 }
 
 /// The filament types that set the limit, each once.
-fn limit_types(limiters: &[&crate::data::qbox::Slot], language: crate::data::i18n::Language) -> Vec<String> {
+fn limit_types(limiters: &[&crate::data::qbox::Slot], language: Language) -> Vec<String> {
     let mut types: Vec<String> = Vec::new();
     for sl in limiters {
         let name = sl.kind.clone().or(sl.name.clone()).unwrap_or_else(|| say!(language, "box.heater.filament").into());
@@ -412,7 +413,7 @@ fn now_right(ui: &mut Ui<Action>, right: f32, mid: f32, c: &Climate) {
 }
 
 /// How far the Box has come from room temperature to its target, full once it's within a degree, and its caption.
-fn progress(c: &Climate, language: crate::data::i18n::Language) -> (f32, String) {
+fn progress(c: &Climate, language: Language) -> (f32, String) {
     let target = c.target.unwrap_or(0.0);
     let now = c.temperature.unwrap_or(0.0);
     if target - now <= 1.0 {

@@ -15,6 +15,7 @@ pub mod updates;
 
 use super::print_flow::HOLD_TO_ACT;
 use super::Action;
+use crate::data::i18n::Language;
 use crate::data::state::State;
 use crate::gfx::geom::Rect;
 use crate::gfx::icons::Icon;
@@ -309,7 +310,7 @@ pub enum Act {
     Pane(Pane),
     /// The brightness slider; the app reads where along it from the touch.
     Brightness,
-    Language(crate::data::i18n::Language),
+    Language(Language),
     Sleep(u32),
     SleepDuringPrint(bool),
     CaselightSleep(bool),

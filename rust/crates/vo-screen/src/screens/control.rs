@@ -35,6 +35,7 @@ use crate::data::control::{
     Z_STEP_MAX,
 };
 use crate::data::heaters::{self, TargetRange, TARGET_STEP};
+use crate::data::i18n::Language;
 use crate::data::lights::{self, Effect, LightChange, LightState, Speed};
 use crate::data::lubricate;
 use crate::data::printer::{Heater, Printer};
@@ -601,13 +602,7 @@ fn speed_value(entry: &str) -> Option<f64> {
     entry.parse::<f64>().ok().filter(|v| (SPEED_RANGE.0..=SPEED_RANGE.1).contains(v))
 }
 
-fn keypad_key(
-    view: &mut ControlView,
-    p: &Printer,
-    language: crate::data::i18n::Language,
-    key: Key,
-    now: Instant,
-) -> Vec<Call> {
+fn keypad_key(view: &mut ControlView, p: &Printer, language: Language, key: Key, now: Instant) -> Vec<Call> {
     let Some(k) = view.keypad.as_mut() else { return Vec::new() };
     if k.object == SPEED_KEYPAD {
         match key {

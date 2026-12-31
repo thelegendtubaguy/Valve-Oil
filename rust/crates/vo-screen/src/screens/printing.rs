@@ -10,6 +10,7 @@ use super::print_flow::{objects, PrintAction, PrintView};
 use super::{filament_measure, plate, Action};
 use crate::data::box_model;
 use crate::data::format;
+use crate::data::i18n::Language;
 use crate::data::job::{FileMeta, Job, JobState};
 use crate::data::measured;
 use crate::data::print_queue;
@@ -215,8 +216,8 @@ fn print_card(ui: &mut Ui<Action>, r: Rect, s: &State, job: &Job, view: &PrintVi
         }
     }
     y += row + gap;
-    let chinese = s.language() == crate::data::i18n::Language::Chinese;
-    let japanese = s.language() == crate::data::i18n::Language::Japanese;
+    let chinese = s.language() == Language::Chinese;
+    let japanese = s.language() == Language::Japanese;
     let left = job.remaining(meta).map(|t| format::duration(t, s.language())).unwrap_or_else(|| "—".into());
     let left = if chinese {
         format!("剩余 {left}")

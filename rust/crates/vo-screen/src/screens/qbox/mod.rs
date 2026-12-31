@@ -21,6 +21,7 @@ use super::{Action, Tab, View};
 use crate::data::box_model::{self as model, cmd, BoxModel};
 use crate::data::commands::{self, Call};
 use crate::data::filaments;
+use crate::data::i18n::Language;
 use crate::data::qbox::{self, EXTERNAL_SLOT};
 use crate::data::state::State;
 use crate::gfx::color::Color;
@@ -293,7 +294,7 @@ pub fn over(ui: &mut Ui<Action>, s: &State, v: &BoxView) {
 }
 
 /// The top bar's title and back button over a page, or None on the slots.
-pub fn title(v: &BoxView, language: crate::data::i18n::Language) -> Option<String> {
+pub fn title(v: &BoxView, language: Language) -> Option<String> {
     match &v.page {
         Page::Slots => None,
         Page::Spool(p) => spool::page_title(p, language),

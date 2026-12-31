@@ -5,6 +5,7 @@
 use super::super::Action;
 use super::{heater_range, next, shown, value_text, Knob, PrintAction, PrintView};
 use crate::data::heaters;
+use crate::data::i18n::Language;
 use crate::data::printer::heater_label;
 use crate::data::printer::{Heater, HISTORY};
 use crate::data::state::State;
@@ -191,22 +192,22 @@ pub fn keypad_state(s: &State, heater: &str, entry: &str) -> (String, String, bo
         s.language().text("Off only").to_string()
     } else {
         match s.language() {
-            crate::data::i18n::Language::Hungarian => {
+            Language::Hungarian => {
                 format!("{:.0}–{:.0} °C", range.min.max(0.0).ceil(), range.max.floor())
             }
-            crate::data::i18n::Language::English => {
+            Language::English => {
                 format!("{:.0} to {:.0} °C", range.min.max(0.0).ceil(), range.max.floor())
             }
-            crate::data::i18n::Language::French => {
+            Language::French => {
                 format!("{:.0} à {:.0} °C", range.min.max(0.0).ceil(), range.max.floor())
             }
-            crate::data::i18n::Language::Russian => {
+            Language::Russian => {
                 format!("{:.0}–{:.0} °C", range.min.max(0.0).ceil(), range.max.floor())
             }
-            crate::data::i18n::Language::Chinese => {
+            Language::Chinese => {
                 format!("{:.0} 至 {:.0} °C", range.min.max(0.0).ceil(), range.max.floor())
             }
-            crate::data::i18n::Language::Japanese => {
+            Language::Japanese => {
                 format!("{:.0}〜{:.0}°", range.min.max(0.0).ceil(), range.max.floor())
             }
         }

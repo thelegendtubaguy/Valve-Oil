@@ -5,6 +5,7 @@
 
 use super::BoxAction;
 use crate::data::box_model::TagFormat;
+use crate::data::i18n::Language;
 use crate::data::printer::Printer;
 use crate::data::state::State;
 use crate::gfx::color::Color;
@@ -135,7 +136,7 @@ pub fn turns(p: &Printer, slot: usize) -> bool {
 }
 
 /// `refusal`: why a tag wasn't written, in the operator's terms.
-fn refusal(r: &JobResult, language: crate::data::i18n::Language) -> String {
+fn refusal(r: &JobResult, language: Language) -> String {
     if r.refusal.as_deref() == Some("openspool_tag") {
         return language.text(OPENSPOOL_REFUSAL).into();
     }
@@ -147,7 +148,7 @@ const OPENSPOOL_REFUSAL: &str =
 const OPENSPOOL_HINT: &str = "OpenSpool needs an NTAG215 or NTAG216 tag.";
 const NO_MATCH: &str = "No filament in the library matches it, so the Box doesn’t set the slot from this tag.";
 
-fn refusal_for(layout: &str, reason: Option<&str>, language: crate::data::i18n::Language) -> String {
+fn refusal_for(layout: &str, reason: Option<&str>, language: Language) -> String {
     let brand = match layout {
         "anycubic" => Some("Anycubic"),
         "elegoo" => Some("Elegoo"),
@@ -170,12 +171,7 @@ fn refusal_for(layout: &str, reason: Option<&str>, language: crate::data::i18n::
 }
 
 /// How a failed write ended: (bold first sentence, the rest).
-fn failure(
-    p: &Printer,
-    run: &TagRun,
-    message: Option<&str>,
-    language: crate::data::i18n::Language,
-) -> (String, String) {
+fn failure(p: &Printer, run: &TagRun, message: Option<&str>, language: Language) -> (String, String) {
     match mine(p, run).and_then(|j| j.result) {
         Some(r) if !r.written => {
             (language.text("Tag not written.").into(), refusal(&r, language))
@@ -388,7 +384,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, run: &TagRun, can_write: bool) {
 
 /// The toast when a write ends after its card was closed, as VO UI's. FILAMENT is what the Box sets the slot to from
 /// the tag ([`sets`]), None for an OpenSpool tag no library filament matches.
-pub fn ended_toast(slot: usize, filament: Option<&str>, ok: bool, language: crate::data::i18n::Language) -> String {
+pub fn ended_toast(slot: usize, filament: Option<&str>, ok: bool, language: Language) -> String {
     let label = crate::data::qbox::slot_label(slot);
     match filament {
         _ if !ok => say!(language, "box.tag.failed_toast", slot = label),

@@ -8,6 +8,7 @@
 
 use super::{open_button, para, row, Act, Choose};
 use crate::data::format;
+use crate::data::i18n::Language;
 use crate::data::state::State;
 use crate::data::system::Updates;
 use crate::data::vo_status::{self, Progress, Status, UpdateAction};
@@ -701,7 +702,7 @@ fn toggles_card(ui: &mut Ui<Action>, at: Rect, u: &Updates) -> Rect {
 }
 
 /// An install running now, step by step (VO UI's `InstallStepsCard`).
-fn progress_card(ui: &mut Ui<Action>, r: Rect, p: &Progress, now: f64, language: crate::data::i18n::Language) {
+fn progress_card(ui: &mut Ui<Action>, r: Rect, p: &Progress, now: f64, language: Language) {
     let t = ui.theme;
     let (ink, ink_2, ink_3, accent_ink, accent_tint, good, warn) =
         (t.ink, t.ink_2, t.ink_3, t.accent_ink, t.accent_tint, t.good, t.warn);
@@ -792,14 +793,7 @@ fn progress_card(ui: &mut Ui<Action>, r: Rect, p: &Progress, now: f64, language:
 }
 
 /// An update running without its steps reported (VO UI's `RunningBox`).
-fn running_card(
-    ui: &mut Ui<Action>,
-    at: Rect,
-    kind: &str,
-    step: &str,
-    resumed: bool,
-    language: crate::data::i18n::Language,
-) {
+fn running_card(ui: &mut Ui<Action>, at: Rect, kind: &str, step: &str, resumed: bool, language: Language) {
     let t = ui.theme;
     let (ink, ink_2, ink_3, accent_ink, warn) = (t.ink, t.ink_2, t.ink_3, t.accent_ink, t.warn);
     let title = match kind {
@@ -891,7 +885,6 @@ fn uninstall_card(ui: &mut Ui<Action>, s: &State, job: &vo_status::Job) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::i18n::Language;
     use crate::screens::Look;
 
     fn frame(name: &str, language: Language, scroll: f32) -> crate::ui::frame::Frame<Action> {

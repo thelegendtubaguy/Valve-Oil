@@ -4,6 +4,7 @@
 //! sorting by time, kept for every file until the file changes), its last result from print history, and its
 //! thumbnail decoded at the size it's drawn and kept while it's on the screen or was a screen ago.
 
+use super::i18n::Language;
 use super::job::FileMeta;
 use super::qbox::{Slot, EXTERNAL_SLOT};
 use crate::gfx::color::{Color, Theme};
@@ -57,7 +58,7 @@ pub enum Sort {
 impl Sort {
     pub const ALL: [Sort; 3] = [Sort::Newest, Sort::Name, Sort::Time];
 
-    pub fn label(self, language: super::i18n::Language) -> &'static str {
+    pub fn label(self, language: Language) -> &'static str {
         match self {
             Sort::Newest => language.text("Newest"),
             Sort::Name => language.text("Name"),
@@ -97,7 +98,7 @@ pub enum Outcome {
 }
 
 impl Outcome {
-    pub fn label(self, language: super::i18n::Language) -> String {
+    pub fn label(self, language: Language) -> String {
         match self {
             Outcome::New => language.text("New").into(),
             Outcome::Printed(n) if n > 1 => say!(language, "app.file.printed_times", n = n),
@@ -696,8 +697,8 @@ mod tests {
             job("a.gcode", 5.0, "error"),
         ];
         assert_eq!(outcome(&h, "a.gcode", 10.0), Outcome::Printed(2));
-        assert_eq!(Outcome::Printed(2).label(crate::data::i18n::Language::English), "Printed 2×");
-        assert_eq!(Outcome::Printed(2).label(crate::data::i18n::Language::Chinese), "已打印 2 次");
+        assert_eq!(Outcome::Printed(2).label(Language::English), "Printed 2×");
+        assert_eq!(Outcome::Printed(2).label(Language::Chinese), "已打印 2 次");
         assert_eq!(outcome(&h, "a.gcode", 25.0), Outcome::Printed(1));
         assert_eq!(outcome(&h, "a.gcode", 40.0), Outcome::New, "replaced since");
         assert_eq!(outcome(&h, "b.gcode", 0.0), Outcome::Cancelled);

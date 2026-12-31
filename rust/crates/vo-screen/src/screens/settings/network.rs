@@ -4,6 +4,7 @@
 //! The switch turns Wi-Fi off only while the printer is on Ethernet, and on whenever it's off.
 
 use super::{para, Act, Local};
+use crate::data::i18n::Language;
 use crate::data::state::State;
 use crate::data::system::Network;
 use crate::data::wifi::{self, Wifi};
@@ -216,7 +217,7 @@ fn line(ui: &mut Ui<Action>, x: f32, y: f32, w: f32) {
 
 /// The header's title and line: the network the printer is on and its address, as VO UI's `wifiLinkText`. With Wi-Fi
 /// off, Ethernet when it's connected, or "Off"; with Wi-Fi turned on and not yet on a network, "Connecting…".
-fn link_text(w: &Wifi, connecting: bool, language: crate::data::i18n::Language) -> (String, String) {
+fn link_text(w: &Wifi, connecting: bool, language: Language) -> (String, String) {
     let ethernet_or = |sub: &str| match (&w.ethernet.up, &w.ethernet.address) {
         (true, Some(a)) => ("Ethernet".to_string(), format!("Ethernet · {a}")),
         _ => ("Wi-Fi".to_string(), language.text(sub).to_string()),

@@ -1,5 +1,6 @@
 use super::*;
 use crate::data::box_model::TagFormat;
+use crate::data::i18n::Language;
 use crate::fixture;
 use crate::gfx::color::Theme;
 use crate::gfx::text::Fonts;
@@ -82,7 +83,7 @@ fn the_external_spool_only_blocks_a_box_read_with_filament_in_the_hub() {
 #[test]
 fn a_loaded_path_explains_the_missing_read_in_both_views() {
     let (mut s, mut v) = load("box.json");
-    s.system.prefs.language = crate::data::i18n::Language::Russian;
+    s.system.prefs.language = Language::Russian;
     set_vars(&mut s, &[("last_load_slot", json!("slot0")), ("slot_sync", json!("slot0"))]);
     v.qbox.selected = Some(1);
     let hint = "Чтобы считать метку, выгрузите филамент из 1A.";
@@ -309,7 +310,7 @@ fn a_box_left_out_of_box_cfg_gets_a_tab_with_vo_uis_warning() {
     assert!(shown.contains("Box 1's firmware warning links a prefilled support issue"), "{shown}");
     assert!(!shown.contains("box-firmware.sh"));
     for language in ["fr", "hu", "ru", "zh", "ja"] {
-        s.system.prefs.language = crate::data::i18n::Language::from_value(&json!(language));
+        s.system.prefs.language = Language::from_value(&json!(language));
         let shown = texts(&s, &v).join(" ");
         assert!(shown.contains("QIDI_BOX_V2_1.1.3") && !shown.contains("left out"), "{language}: {shown}");
     }
@@ -385,7 +386,7 @@ fn a_box_without_valve_oils_firmware_keeps_its_slots_to_unload_and_eject() {
         ("ja", "実行してください。", "作成してください。"),
     ];
     for (language, run, support) in ends {
-        s.system.prefs.language = crate::data::i18n::Language::from_value(&json!(language));
+        s.system.prefs.language = Language::from_value(&json!(language));
         s.printer.merge(&warn(&["box_firmware_not_valve_oil_box1"]));
         let shown = texts(&s, &v).join(" ");
         assert!(shown.contains("--box 1") && shown.contains(run), "{language}: {shown}");
@@ -541,15 +542,12 @@ fn openspool_write_says_what_the_box_sets_the_slot_to() {
         tag::sets(&s.printer, TagFormat::Qidi, &run.filament, run.after).as_deref(),
         Some(run.filament.as_str())
     );
-    let english = crate::data::i18n::Language::English;
+    let english = Language::English;
     assert_eq!(
         tag::ended_toast(1, None, true, english),
         "1B’s spool tag was written, but no filament in the library matches it."
     );
-    assert_eq!(
-        tag::ended_toast(1, None, true, crate::data::i18n::Language::Chinese),
-        "1B 的料盘标签已写入，但耗材库中没有匹配的耗材。"
-    );
+    assert_eq!(tag::ended_toast(1, None, true, Language::Chinese), "1B 的料盘标签已写入，但耗材库中没有匹配的耗材。");
 }
 
 fn set_vars(s: &mut State, patch: &[(&str, serde_json::Value)]) {
@@ -1568,7 +1566,6 @@ fn backup_control_requires_the_live_contract_source_key_and_something_to_edit() 
 
 #[test]
 fn a_saved_backup_order_shows_in_the_slot_details_like_valve_oil_ui() {
-    use crate::data::i18n::Language;
     let (mut s, _) = load("box.json");
     backup_contract(&mut s, &[3, 1], &[3, 1]);
     s.printer.merge(&json!({"vo_box_runout_continue": {"backup_editable": false, "backup_orders": {"0": [3, 1]}}}));
@@ -1649,7 +1646,6 @@ fn a_slot_the_box_stopped_feeding_offers_try_again() {
 
 #[test]
 fn a_slots_warning_shows_in_full_on_every_panel() {
-    use crate::data::i18n::Language;
     use crate::gfx::geom::Scale;
     for (fixture, hint) in [
         ("box-slot-feed-stopped.json", "Check that its spool turns freely, then try again."),
@@ -1747,7 +1743,7 @@ fn a_blank_tag_is_answered_from_the_filament_page_with_valve_oils_command() {
     let b = model::derive(&s);
     let saved = b.slot(0).unwrap();
     assert_eq!((picked.filament.as_ref(), picked.color), (saved.filament_id.as_ref(), saved.color), "prefilled");
-    assert_eq!(title(&v.qbox, crate::data::i18n::Language::English).as_deref(), Some("Blank tag · Box 1 · 1A"));
+    assert_eq!(title(&v.qbox, Language::English).as_deref(), Some("Blank tag · Box 1 · 1A"));
 
     // Set and write tag is the page's only action; Save, Read tag, and Write tag aren't offered.
     let offered = targets(&s, &v);
