@@ -154,7 +154,7 @@ The X/Y step-loss monitor SHALL be on unless its saved variable turns it off whi
 - **THEN** the monitor sends nothing to the drivers
 
 ### Requirement: Step-loss monitor on the Smart 5
-On a Smart 5 whose mainboard runs Valve Oil's firmware, the X/Y step-loss monitor SHALL take slips from the mainboard's counts. It SHALL be off until its saved variable or recovery turns it on, and while off SHALL only log what the mainboard counts.
+On a Smart 5 whose mainboard runs Valve Oil's firmware, the X/Y step-loss monitor SHALL take slips from the mainboard's counts. It SHALL be off until its saved variable or recovery turns it on, and while off SHALL only log what the mainboard counts. While off it SHALL ask the mainboard once a second, since each question holds Klipper's main loop, and once turned on it SHALL ask as often as if it had always been on.
 
 #### Scenario: A slip on the Smart 5 with the monitor off
 - **WHEN** the Smart 5's mainboard counts a slip while X and Y are homed and neither the monitor nor recovery is turned on
