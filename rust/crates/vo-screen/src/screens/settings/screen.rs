@@ -173,13 +173,7 @@ fn name_button(ui: &mut Ui<Action>, b: Rect, name: &str) {
     let style = TextStyle::new(17.0, CONTROL);
     let lh = widgets::lh(17.0);
     widgets::text_fit(ui, b.x + 16.0, b.center_y() - lh / 2.0, lh, name, style, ink, b.w - 16.0 - 12.0 - 17.0 - 16.0);
-    ui.push(Step::Icon {
-        icon: Icon::Pencil,
-        x: b.right() - 16.0 - 17.0,
-        y: b.center_y() - 8.5,
-        size: 17.0,
-        color: ink_3,
-    });
+    widgets::icon(ui, Icon::Pencil, (b.right() - 16.0 - 17.0, b.center_y()), 17.0, ink_3);
 }
 
 #[cfg(test)]

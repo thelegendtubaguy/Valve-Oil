@@ -1378,13 +1378,7 @@ fn draw_fans(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
         let v = view.fan_percent(p, i, fan);
         let on = v > 0.0;
         let mid = row.center_y();
-        ui.push(Step::Icon {
-            icon: Icon::Fan,
-            x: row.x + 16.0,
-            y: mid - 10.0,
-            size: 20.0,
-            color: if on { accent_ink } else { ink_3 },
-        });
+        widgets::icon(ui, Icon::Fan, (row.x + 16.0, mid), 20.0, if on { accent_ink } else { ink_3 });
         let name_x = row.x + 16.0 + 20.0 + 16.0;
         let name_style = TextStyle::new(19.0, SEMIBOLD);
         let name_lines = widgets::wrap(ui, ui.locale().text(fan.name), &name_style, 260.0, 2);
@@ -1495,13 +1489,7 @@ fn effect_row_button(ui: &mut Ui<Action>, s: &State, st: LightState, right: f32,
     draw_led_strip(ui, s, Rect::new(b.x + 8.0, b.center_y() - 10.0, strip_w, 20.0), st.effect, st);
     let x = b.x + 8.0 + strip_w + 12.0;
     widgets::text(ui, x, b.center_y() - lh(16.0) / 2.0, lh(16.0), label, style, ink);
-    ui.push(Step::Icon {
-        icon: Icon::ChevronRight,
-        x: b.right() - 10.0 - 18.0,
-        y: b.center_y() - 9.0,
-        size: 18.0,
-        color: ink_3,
-    });
+    widgets::icon(ui, Icon::ChevronRight, (b.right() - 10.0 - 18.0, b.center_y()), 18.0, ink_3);
 }
 
 fn draw_lights(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
@@ -1751,13 +1739,7 @@ fn draw_light_picker(ui: &mut Ui<Action>, s: &State) {
             );
         }
         if chosen {
-            ui.push(Step::Icon {
-                icon: Icon::Check,
-                x: r.right() - 14.0 - 18.0,
-                y: label_y + (lh(17.0) - 18.0) / 2.0,
-                size: 18.0,
-                color: t.accent_ink,
-            });
+            widgets::icon(ui, Icon::Check, (r.right() - 14.0 - 18.0, label_y + lh(17.0) / 2.0), 18.0, t.accent_ink);
         }
         ui.hit(r, action);
     }

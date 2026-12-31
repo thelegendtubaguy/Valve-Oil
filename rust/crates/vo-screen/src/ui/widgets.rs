@@ -157,6 +157,11 @@ pub fn text_center<A: Clone + PartialEq>(
     text(ui, x, top, line_height, s, style, color);
 }
 
+/// An icon with its left edge's middle at `(x, cy)`.
+pub fn icon<A: Clone + PartialEq>(ui: &mut Ui<A>, icon: Icon, (x, cy): (f32, f32), size: f32, color: Color) {
+    ui.push(Step::Icon { icon, x, y: cy - size / 2.0, size, color });
+}
+
 /// Runs of text in different styles set on one baseline, as `<span>`s in a line: (text, style, color, gap before).
 pub fn text_runs<A: Clone + PartialEq>(
     ui: &mut Ui<A>,

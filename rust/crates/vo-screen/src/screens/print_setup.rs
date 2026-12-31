@@ -382,13 +382,7 @@ fn left_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, r: Rect) {
     if let Some(from) = &setup.other {
         let y = file_stats(ui, inner.x, pic.bottom() + 12.0, inner.w, &stats[..2]) + 12.0;
         let (ink_2, style) = (t.ink_2, TextStyle::new(15.0, 400));
-        ui.push(Step::Icon {
-            icon: Icon::Printer,
-            x: inner.x,
-            y: y + (lh(15.0) - 16.0) / 2.0,
-            size: 16.0,
-            color: ink_2,
-        });
+        widgets::icon(ui, Icon::Printer, (inner.x, y + lh(15.0) / 2.0), 16.0, ink_2);
         let text = say!(s.language(), "queue.other.from", name = from.name);
         widgets::text_fit(ui, inner.x + 23.0, y, lh(15.0), &text, style, ink_2, inner.w - 23.0);
         let words = say!(s.language(), "queue.other.clear_print");
@@ -832,13 +826,7 @@ fn options_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, r: Rect
     widgets::button(ui, b, ButtonKind::Plain, Label::new("", 17.0), act(FilesAction::MeshMenu), enabled);
     let text = ui.fit(&mesh_label, &style, b.w - 12.0 - 7.0 - 18.0 - 12.0);
     widgets::text(ui, b.x + 12.0, b.center_y() - lh(16.0) / 2.0, lh(16.0), &text, style, ink);
-    ui.push(Step::Icon {
-        icon: Icon::ChevronDown,
-        x: b.right() - 12.0 - 18.0,
-        y: b.center_y() - 9.0,
-        size: 18.0,
-        color: ink,
-    });
+    widgets::icon(ui, Icon::ChevronDown, (b.right() - 12.0 - 18.0, b.center_y()), 18.0, ink);
     if let Some(on) = i.chosen.polar_cooler {
         let row = Rect::new(r.x, r.y + OPTION_ROW, r.w, OPTION_ROW);
         ui.push(Step::Box { r: Rect::new(row.x, row.y, row.w, 1.0), radius: 0.0, fill: line, ring: None });

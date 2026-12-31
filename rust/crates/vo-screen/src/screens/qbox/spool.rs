@@ -853,13 +853,7 @@ fn top_row(ui: &mut Ui<Action>, s: &State, p: &SpoolPage) {
         let clear = Rect::new(r.right() - 48.0, r.y, 48.0, TOP_H);
         let field = Rect::new(r.x, r.y, clear.x - CHIP_GAP - r.x, TOP_H);
         widgets::rounded(ui, field, 12.0, t.inset);
-        ui.push(Step::Icon {
-            icon: Icon::Search,
-            x: field.x + 12.0,
-            y: field.center_y() - 9.0,
-            size: 18.0,
-            color: t.ink_3,
-        });
+        widgets::icon(ui, Icon::Search, (field.x + 12.0, field.center_y()), 18.0, t.ink_3);
         let style = TextStyle::new(17.0, SEMIBOLD);
         widgets::text_fit(
             ui,
@@ -1116,13 +1110,7 @@ fn search_page(ui: &mut Ui<Action>, keys: &Keys) {
     let done_w = 110.0;
     let field = Rect::new(top.x, top.y, top.w - done_w - 8.0, top.h);
     ui.push(Step::Box { r: field, radius: 12.0, fill: t.inset, ring: Some(Ring::inset(t.accent, 1.5)) });
-    ui.push(Step::Icon {
-        icon: Icon::Search,
-        x: field.x + 14.0,
-        y: field.center_y() - 10.0,
-        size: 20.0,
-        color: t.ink_3,
-    });
+    widgets::icon(ui, Icon::Search, (field.x + 14.0, field.center_y()), 20.0, t.ink_3);
     let style = TextStyle::new(21.0, SEMIBOLD);
     let x = field.x + 44.0;
     let w =

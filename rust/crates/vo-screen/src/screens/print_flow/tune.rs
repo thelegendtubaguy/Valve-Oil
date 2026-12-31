@@ -64,13 +64,7 @@ fn quiet_notice(ui: &mut Ui<Action>, area: Rect, text: &str) -> f32 {
     let h = quiet_height(ui, area.w, text);
     ui.push(Step::Box { r: Rect::new(area.x, area.y, area.w, h), radius: 8.0, fill: tint, ring: None });
     let x = area.x + 12.0;
-    ui.push(Step::Icon {
-        icon: Icon::Moon,
-        x,
-        y: area.y + 10.0 + (lh(16.0) - 16.0) / 2.0,
-        size: 16.0,
-        color: accent_ink,
-    });
+    widgets::icon(ui, Icon::Moon, (x, area.y + 10.0 + lh(16.0) / 2.0), 16.0, accent_ink);
     widgets::lines(ui, (x + 16.0 + 10.0, area.y + 10.0), lh(16.0), &lines, style, ink);
     h
 }

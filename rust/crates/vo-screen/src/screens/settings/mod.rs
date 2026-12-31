@@ -548,13 +548,7 @@ pub fn open_button_within(
     let (ring, ink, ink_3) = (fade(t.line_strong), fade(t.ink), fade(t.ink_3));
     ui.push(Step::Box { r: b, radius: 10.0, fill, ring: Some(crate::ui::step::Ring::outset(ring, 1.0)) });
     widgets::text(ui, b.x + 16.0, b.center_y() - lh(17.0) / 2.0, lh(17.0), &text, style, ink);
-    ui.push(Step::Icon {
-        icon: Icon::ChevronRight,
-        x: b.right() - 12.0 - 18.0,
-        y: b.center_y() - 9.0,
-        size: 18.0,
-        color: ink_3,
-    });
+    widgets::icon(ui, Icon::ChevronRight, (b.right() - 12.0 - 18.0, b.center_y()), 18.0, ink_3);
     if enabled {
         ui.hit(b, action);
     }

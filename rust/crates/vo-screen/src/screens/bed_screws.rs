@@ -724,13 +724,7 @@ fn results_side(ui: &mut Ui<Action>, s: &State, side: Rect, turns: &[Turn]) {
     widgets::card(ui, r);
     let mut y = r.y + 14.0;
     if level {
-        ui.push(Step::Icon {
-            icon: Icon::Check,
-            x: r.x + 14.0,
-            y: y + (lh(21.0) - 22.0) / 2.0,
-            size: 22.0,
-            color: good,
-        });
+        widgets::icon(ui, Icon::Check, (r.x + 14.0, y + lh(21.0) / 2.0), 22.0, good);
         let style = TextStyle::new(21.0, BOLD);
         widgets::text_fit(ui, r.x + 14.0 + 30.0, y, lh(21.0), ui.tr("Bed is level"), style, good, r.w - 58.0);
     } else {
@@ -934,13 +928,7 @@ pub fn entry(ui: &mut Ui<Action>, x: f32, bottom: f32) -> f32 {
     ui.push(Step::Icon { icon: Icon::Scale, x: r.x + 16.0, y: r.center_y() - 9.0, size: 18.0, color: ink });
     let tx = r.x + 16.0 + 18.0 + 8.0;
     widgets::text(ui, tx, r.center_y() - lh(16.0) / 2.0, lh(16.0), text, style, ink);
-    ui.push(Step::Icon {
-        icon: Icon::ChevronRight,
-        x: r.right() - 14.0 - 18.0,
-        y: r.center_y() - 9.0,
-        size: 18.0,
-        color: ink_3,
-    });
+    widgets::icon(ui, Icon::ChevronRight, (r.right() - 14.0 - 18.0, r.center_y()), 18.0, ink_3);
     r.right()
 }
 

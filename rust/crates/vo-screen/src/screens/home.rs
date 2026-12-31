@@ -482,13 +482,7 @@ fn loaded_card(ui: &mut Ui<Action>, r: Rect, s: &State, model: &crate::data::box
         let style = TextStyle::new(14.0, SEMIBOLD);
         let chevron = inner.right() - 16.0;
         widgets::text_right(ui, chevron, inner.y + (lh(12.5) - lh(14.0)) / 2.0, lh(14.0), &text, style, t.accent_ink);
-        ui.push(Step::Icon {
-            icon: Icon::ChevronRight,
-            x: chevron,
-            y: inner.y + (lh(12.5) - 16.0) / 2.0,
-            size: 16.0,
-            color: t.accent_ink,
-        });
+        widgets::icon(ui, Icon::ChevronRight, (chevron, inner.y + lh(12.5) / 2.0), 16.0, t.accent_ink);
     }
     let (color, present) = slot.map_or((None, false), |sl| (sl.color, sl.present));
     let left = spool.and_then(|sp| sp.left()).map(|left| left as f32);
@@ -692,13 +686,7 @@ fn fans_strip(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxState, fans: &[cra
         ui.hit(Rect::new(divider, r.y, r.right() - divider, r.h), Action::Box(open));
         right = divider - 16.0;
     } else {
-        ui.push(Step::Icon {
-            icon: Icon::ChevronRight,
-            x: inner.right() - 20.0,
-            y: mid - 10.0,
-            size: 20.0,
-            color: ink_3,
-        });
+        widgets::icon(ui, Icon::ChevronRight, (inner.right() - 20.0, mid), 20.0, ink_3);
         right = inner.right() - 20.0 - 16.0;
     }
     if fans.is_empty() {

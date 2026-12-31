@@ -705,13 +705,7 @@ fn progress_card(ui: &mut Ui<Action>, r: Rect, p: &Progress, now: f64, language:
     let inner = r.inset(16.0);
     widgets::section_label(ui, inner.x, inner.y, vo_status::origin_text(p.origin.as_deref(), language));
     let mut y = inner.y + lh(12.5) + 4.0;
-    ui.push(Step::Icon {
-        icon: Icon::LoaderCircle,
-        x: inner.x,
-        y: y + (lh(21.0) - 20.0) / 2.0,
-        size: 20.0,
-        color: accent_ink,
-    });
+    widgets::icon(ui, Icon::LoaderCircle, (inner.x, y + lh(21.0) / 2.0), 20.0, accent_ink);
     // Step n of N over the time it has run, at the right.
     let mut right_w: f32 = 0.0;
     if p.index > 0 {

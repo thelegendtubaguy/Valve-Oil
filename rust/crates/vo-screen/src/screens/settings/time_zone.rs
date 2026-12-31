@@ -177,13 +177,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, page: &TimeZonePage) {
         let top_y = inner.center_y() - lh(17.0) / 2.0;
         let check_x = inner.right() - 20.0;
         if on {
-            ui.push(Step::Icon {
-                icon: Icon::Check,
-                x: check_x,
-                y: row.center_y() - 10.0,
-                size: 20.0,
-                color: t.accent_ink,
-            });
+            widgets::icon(ui, Icon::Check, (check_x, row.center_y()), 20.0, t.accent_ink);
         }
         let clock = tz.clock(name, s.now, s.twelve_hour, s.language()).unwrap_or_default();
         let clock_style = TextStyle::new(16.0, 400);

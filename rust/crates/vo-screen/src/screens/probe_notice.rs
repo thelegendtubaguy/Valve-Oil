@@ -172,13 +172,7 @@ pub fn draw(ui: &mut Ui<Action>, notice: &Notice, ack: &Ack) {
     let inner = card.inset(PAD);
 
     let mut y = inner.y;
-    ui.push(Step::Icon {
-        icon: Icon::TriangleAlert,
-        x: inner.x,
-        y: y + (lh(TITLE_SIZE) - ICON) / 2.0,
-        size: ICON,
-        color: t.warn,
-    });
+    widgets::icon(ui, Icon::TriangleAlert, (inner.x, y + lh(TITLE_SIZE) / 2.0), ICON, t.warn);
     widgets::lines(ui, (inner.x + title_x, y), lh(TITLE_SIZE), &title_lines, title, t.warn);
     y = inner.y + title_h + 18.0;
     for (i, (lines, style)) in blocks.iter().enumerate() {
@@ -193,13 +187,7 @@ pub fn draw(ui: &mut Ui<Action>, notice: &Notice, ack: &Ack) {
     if !error.is_empty() {
         let ey = button.y - GAP - error.len() as f32 * lh(ERROR_SIZE);
         let size = 17.0;
-        ui.push(Step::Icon {
-            icon: Icon::CircleAlert,
-            x: inner.x,
-            y: ey + (lh(ERROR_SIZE) - size) / 2.0,
-            size,
-            color: t.bad,
-        });
+        widgets::icon(ui, Icon::CircleAlert, (inner.x, ey + lh(ERROR_SIZE) / 2.0), size, t.bad);
         let style = TextStyle::new(ERROR_SIZE, SEMIBOLD);
         widgets::lines(ui, (inner.x + 26.0, ey), lh(ERROR_SIZE), &error, style, t.bad);
     }

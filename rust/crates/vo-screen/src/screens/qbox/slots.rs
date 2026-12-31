@@ -276,13 +276,7 @@ fn tile(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxModel, slot: &Slot, on: 
     let x0 = cx - w / 2.0;
     widgets::text(ui, x0, y, kind_h, &fitted, style, ink);
     if tag {
-        ui.push(Step::Icon {
-            icon: Icon::Nfc,
-            x: x0 + w - 14.0,
-            y: y + (kind_h - 14.0) / 2.0,
-            size: 14.0,
-            color: ink_3,
-        });
+        widgets::icon(ui, Icon::Nfc, (x0 + w - 14.0, y + kind_h / 2.0), 14.0, ink_3);
     }
     y += kind_h + 2.0;
     let brand_h = BRAND * 1.25;
@@ -566,13 +560,7 @@ fn slot_text(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxModel, slot: &Slot)
     let name_h = if a.rfid_needs_unload || r.h < TEXT_H { NAME * 1.25 } else { lh(NAME) };
     let w = widgets::text_fit(ui, r.x, y, name_h, &name, style, color, r.w - pencil - chip);
     if pencil > 0.0 {
-        ui.push(Step::Icon {
-            icon: Icon::Pencil,
-            x: r.x + w + 8.0,
-            y: y + (name_h - 16.0) / 2.0,
-            size: 16.0,
-            color: ink_3,
-        });
+        widgets::icon(ui, Icon::Pencil, (r.x + w + 8.0, y + name_h / 2.0), 16.0, ink_3);
         ui.hit(Rect::new(r.x - 6.0, y, w + pencil + 12.0, lh(NAME)), BoxAction::Edit(slot.index).into());
     }
     if chip > 0.0 {
@@ -691,13 +679,7 @@ fn operation(ui: &mut Ui<Action>, r: Rect, b: &BoxModel, slot: &Slot) {
         let style = TextStyle::new(19.0, BOLD);
         let left = widgets::text_right(ui, r.right(), y + (lh(20.0) - lh(19.0)) / 2.0, lh(19.0), reading, style, ink);
         let icon_x = left - 4.0 - 16.0;
-        ui.push(Step::Icon {
-            icon: Icon::Flame,
-            x: icon_x,
-            y: y + (lh(20.0) - 16.0) / 2.0,
-            size: 16.0,
-            color: t.accent_ink,
-        });
+        widgets::icon(ui, Icon::Flame, (icon_x, y + lh(20.0) / 2.0), 16.0, t.accent_ink);
         title_w = icon_x - GAP - (r.x + 26.0);
     }
     widgets::text_fit(ui, r.x + 26.0, y, lh(20.0), &title, TextStyle::new(20.0, BOLD), ink, title_w);
@@ -901,13 +883,7 @@ fn spool_button(ui: &mut Ui<Action>, s: &State, r: Rect, slot: &Slot, which: &Sl
     let w = widgets::text_fit(ui, tx, y, 14.0 * 1.25, &sub, style, ink, tw);
     widgets::text_fit(ui, tx + w, y, 14.0 * 1.25, &of, style, ink_2, tw - w);
     let chevron = if new_tag { t.warn } else { t.ink_3 };
-    ui.push(Step::Icon {
-        icon: Icon::ChevronRight,
-        x: r.right() - 12.0 - 18.0,
-        y: r.center_y() - 9.0,
-        size: 18.0,
-        color: chevron,
-    });
+    widgets::icon(ui, Icon::ChevronRight, (r.right() - 12.0 - 18.0, r.center_y()), 18.0, chevron);
 }
 
 /// "Spool #3".

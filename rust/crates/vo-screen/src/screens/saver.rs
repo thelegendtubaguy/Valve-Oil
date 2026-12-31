@@ -406,13 +406,7 @@ fn spools<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
             if !text.is_empty() {
                 let x =
                     widgets::text_right(ui, right, top - 2.0, lh(15.0), &text, TextStyle::new(15.0, REGULAR), t.ink_3);
-                ui.push(Step::Icon {
-                    icon: Icon::Droplets,
-                    x: x - 20.0,
-                    y: top - 2.0 + (lh(15.0) - 14.0) / 2.0,
-                    size: 14.0,
-                    color: t.ink_3,
-                });
+                widgets::icon(ui, Icon::Droplets, (x - 20.0, top - 2.0 + lh(15.0) / 2.0), 14.0, t.ink_3);
                 right = x - 20.0 - 12.0;
             }
         }

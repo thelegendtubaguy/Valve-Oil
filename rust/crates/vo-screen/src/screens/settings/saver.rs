@@ -89,13 +89,7 @@ pub fn row_button(ui: &mut Ui<Action>, s: &State, right: f32, cy: f32) {
     small(ui, Rect::new(b.x + 6.0, b.center_y() - ph / 2.0, pw, ph), row_preview(s, saver), 6.0);
     let x = b.x + 6.0 + 60.0 + 12.0;
     widgets::text(ui, x, b.center_y() - lh(17.0) / 2.0, lh(17.0), label, style, ink);
-    ui.push(Step::Icon {
-        icon: Icon::ChevronRight,
-        x: b.right() - 12.0 - 18.0,
-        y: b.center_y() - 9.0,
-        size: 18.0,
-        color: ink_3,
-    });
+    widgets::icon(ui, Icon::ChevronRight, (b.right() - 12.0 - 18.0, b.center_y()), 18.0, ink_3);
 }
 
 /// The page's top bar: back and its name.
@@ -138,13 +132,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
         }
         widgets::text(ui, x, ly, lh(17.0), ui.tr(saver.label()), TextStyle::new(17.0, SEMIBOLD), color);
         if on {
-            ui.push(Step::Icon {
-                icon: Icon::Check,
-                x: r.right() - 12.0 - 17.0,
-                y: ly + (lh(17.0) - 17.0) / 2.0,
-                size: 17.0,
-                color,
-            });
+            widgets::icon(ui, Icon::Check, (r.right() - 12.0 - 17.0, ly + lh(17.0) / 2.0), 17.0, color);
         }
         ui.hit(r, Action::Settings(Act::Saver(*saver)));
     }
