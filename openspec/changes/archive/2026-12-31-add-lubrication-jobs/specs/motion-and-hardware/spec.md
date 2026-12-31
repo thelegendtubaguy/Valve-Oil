@@ -112,3 +112,29 @@ A job SHALL be due once its time has passed since it was last done or skipped, a
 #### Scenario: The printer's clock is wrong
 - **WHEN** the clock reads earlier than a job's last date, as before the printer has set its time after a power cut
 - **THEN** the job isn't due, and its date stays
+
+## MODIFIED Requirements
+
+### Requirement: Motors off between prints
+Valve Oil configuration SHALL turn the motors off with `M84` once nothing has moved or run for the minutes `vo_motors_off_minutes` sets, unless a print is running or paused, and the console SHALL say so. It SHALL NOT change heaters, fans, or QIDI's idle timeout, and SHALL NOT move the bed first.
+
+#### Scenario: Idle after a move
+- **WHEN** a home, a manual move, or a calibration ends and nothing moves or runs for the set minutes with no print running or paused
+- **THEN** `M84` runs once and the console says the motors are off
+- **AND** heater targets and fan speeds are unchanged
+
+#### Scenario: Activity restarts the count
+- **WHEN** something moves or a command runs before the time is up
+- **THEN** the count starts again after it ends
+
+#### Scenario: A print in progress
+- **WHEN** a print is running or paused
+- **THEN** the motors stay on however long nothing moves
+
+#### Scenario: Something may still need the motors
+- **WHEN** the time is up while a command runs, a manual Z calibration is open, the printer is ready for a lubrication job, QIDI's Box code runs a flow or a tool change, or a Box slot motor is still turning
+- **THEN** the motors turn off only once that has ended
+
+#### Scenario: Motors already off
+- **WHEN** every motor is already off when the time is up
+- **THEN** nothing runs and the console says nothing
