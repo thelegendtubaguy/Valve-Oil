@@ -24,7 +24,7 @@ impl App {
         if !blank_tag::area().contains(at.0, at.1) || blank_tag::shown(&self.state, &self.view).is_none() {
             return false;
         }
-        let hit = self.hits.iter().rev().find(|(r, _)| r.contains(at.0, at.1)).map(|(_, a)| a.clone());
+        let hit = self.hit_at(at).cloned();
         match g {
             Gesture::Press(..) => self.pressed = hit,
             Gesture::Tap(x, y) => {

@@ -12,7 +12,7 @@ use crate::data::printer::Klippy;
 use crate::screens::home::PowerLossAct;
 use crate::screens::Dialog;
 use crate::ui::toast::Toast;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::time::Instant;
 
 /// VO UI's `home.power_loss.busy`.
@@ -117,7 +117,7 @@ impl App {
             j.status = "cancelled".into();
         }
         self.state.power_loss.handled.push(job_id);
-        self.request("server.history.list", json!({"limit": 1, "order": "desc"}), Req::History);
+        self.ask_last_print();
     }
 }
 
@@ -127,6 +127,7 @@ mod tests {
     use super::*;
     use crate::data::moonraker::Incoming;
     use crate::screens::Action;
+    use serde_json::json;
 
     fn interrupted() -> Value {
         json!({"count": 1, "jobs": [{"job_id": "0000A3", "filename": "parts/bracket.gcode", "status": "interrupted", "end_time": 100.0, "print_duration": 600.0, "metadata": {}}]})

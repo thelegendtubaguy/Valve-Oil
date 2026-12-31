@@ -324,6 +324,13 @@ fn refusal(result: &Result<Answer, String>) -> (String, Vec<vo_status::Blocker>)
 }
 
 impl App {
+    /// Sends what Klipper has to be ready for.
+    fn send_ready(&mut self, call: commands::Call) {
+        if self.state.printer.ready() {
+            self.send(call);
+        }
+    }
+
     /// Calls the status service off the drawing thread; the answer comes back as [`Event::Status`].
     fn status_call(&mut self, call: Call, route: &'static str, body: Option<Value>) {
         // A change lets go of the reads of what it changes that are on their way; the next read asks again.
@@ -345,18 +352,13 @@ impl App {
         }
         self.sys.asked += 1;
         let read = self.sys.asked;
-        let tx = self.tx.clone();
-        std::thread::Builder::new()
-            .name("status".into())
-            .stack_size(128 * 1024)
-            .spawn(move || {
-                let result = match &body {
-                    Some(b) => status_service::post(route, b),
-                    None => status_service::get(route),
-                };
-                let _ = tx.send(Event::Status(Reply { call, result, read }));
-            })
-            .ok();
+        self.spawn("status", 128, move |tx| {
+            let result = match &body {
+                Some(b) => status_service::post(route, b),
+                None => status_service::get(route),
+            };
+            let _ = tx.send(Event::Status(Reply { call, result, read }));
+        });
     }
 
     /// Lets go of a status read on its way, whose answer would put back what a change replaces.
@@ -667,10 +669,7 @@ impl App {
 
     /// The slider's touch target under (x, y), if there is one.
     fn slider_at(&self, x: f32, y: f32) -> Option<Rect> {
-        self.hits
-            .iter()
-            .rev()
-            .find(|(r, _)| r.contains(x, y))
+        crate::ui::frame::hit_at(&self.hits, x, y)
             .filter(|(_, a)| *a == Action::Settings(Act::Brightness))
             .map(|(r, _)| *r)
     }
@@ -1052,23 +1051,15 @@ impl App {
                 self.send(commands::rgb_sleep(enabled));
             }
             Act::MotorsOff(m) => self.send(commands::motors_off_minutes(m)),
-            Act::ChamberAuxFan(speed) => {
-                if self.state.printer.ready() {
-                    self.send(commands::chamber_heat_aux_fan(speed));
-                }
-            }
+            Act::ChamberAuxFan(speed) => self.send_ready(commands::chamber_heat_aux_fan(speed)),
             Act::Choose(c) => local.choose = c,
             Act::Tune(tune) => {
                 local.choose = None;
-                if self.state.printer.ready() {
-                    self.send(commands::vo_choice("vo_load_alert_tune", &tune));
-                }
+                self.send_ready(commands::vo_choice("vo_load_alert_tune", &tune));
             }
             Act::Skew(name) => {
                 local.choose = None;
-                if self.state.printer.ready() {
-                    self.send(commands::skew_profile(&name));
-                }
+                self.send_ready(commands::skew_profile(&name));
             }
             Act::PlayTune => {
                 let tune = settings::printer::tune(&self.state.printer);
@@ -1076,52 +1067,16 @@ impl App {
                     self.send(commands::load_alert_test(tune));
                 }
             }
-            Act::AlertLight(on) => {
-                if self.state.printer.ready() {
-                    self.send(commands::vo_switch("vo_load_alert_light", on));
-                }
-            }
-            Act::FinishLight(on) => {
-                if self.state.printer.ready() {
-                    self.send(commands::vo_switch("vo_finish_light", on));
-                }
-            }
-            Act::MeasureZOffset(on) => {
-                if self.state.printer.ready() {
-                    self.send(commands::vo_switch("vo_measure_z_offset", on));
-                }
-            }
-            Act::MeasureZOffsetPause(on) => {
-                if self.state.printer.ready() {
-                    self.send(commands::vo_switch("vo_measure_z_offset_pause", on));
-                }
-            }
-            Act::MeasureNewFilaments(on) => {
-                if self.state.printer.ready() {
-                    self.send(commands::vo_switch("vo_measure_new_filaments", on));
-                }
-            }
-            Act::PolarCoolerAttached(on) => {
-                if self.state.printer.ready() {
-                    self.send(commands::vo_switch("vo_polar_cooler_attached", on));
-                }
-            }
-            Act::QuietZMotors(on) => {
-                if self.state.printer.ready() {
-                    self.send(commands::vo_switch("vo_quiet_z_motors", on));
-                }
-            }
+            Act::AlertLight(on) => self.send_ready(commands::vo_switch("vo_load_alert_light", on)),
+            Act::FinishLight(on) => self.send_ready(commands::vo_switch("vo_finish_light", on)),
+            Act::MeasureZOffset(on) => self.send_ready(commands::vo_switch("vo_measure_z_offset", on)),
+            Act::MeasureZOffsetPause(on) => self.send_ready(commands::vo_switch("vo_measure_z_offset_pause", on)),
+            Act::MeasureNewFilaments(on) => self.send_ready(commands::vo_switch("vo_measure_new_filaments", on)),
+            Act::PolarCoolerAttached(on) => self.send_ready(commands::vo_switch("vo_polar_cooler_attached", on)),
+            Act::QuietZMotors(on) => self.send_ready(commands::vo_switch("vo_quiet_z_motors", on)),
             Act::BladeReplaced => local.ask = Some(Ask::BladeReplaced),
-            Act::BoxRunout(mode) => {
-                if self.state.printer.ready() {
-                    self.send(commands::box_runout(mode));
-                }
-            }
-            Act::QuietSwitch(name, on) => {
-                if self.state.printer.ready() {
-                    self.send(commands::vo_switch(name, on));
-                }
-            }
+            Act::BoxRunout(mode) => self.send_ready(commands::box_runout(mode)),
+            Act::QuietSwitch(name, on) => self.send_ready(commands::vo_switch(name, on)),
             Act::QuietStep(n, up) => {
                 let next = n.step(n.read(&self.state.printer), up);
                 if let Some(v) = next.filter(|_| self.state.printer.ready()) {
@@ -1155,9 +1110,7 @@ impl App {
                         let Some(v) = settings::printer::mesh_entry(&grid, k) else { return };
                         let call = commands::mesh_grid(k.field, Some(grid.with(k.field, k.axis, v)));
                         local.mesh_keypad = None;
-                        if self.state.printer.ready() {
-                            self.send(call);
-                        }
+                        self.send_ready(call);
                     }
                     keypad::Key::Off | keypad::Key::Card => {}
                     keypad::Key::Digit(_) | keypad::Key::Delete => {
@@ -1167,11 +1120,7 @@ impl App {
                     }
                 }
             }
-            Act::MeshReset(field) => {
-                if self.state.printer.ready() {
-                    self.send(commands::mesh_grid(field, None));
-                }
-            }
+            Act::MeshReset(field) => self.send_ready(commands::mesh_grid(field, None)),
             Act::Timelapse => {
                 local.timelapse = Some(TimelapsePage::default());
                 local.choose = None;
@@ -1345,9 +1294,7 @@ impl App {
             Act::Confirm => {
                 let Some(ask) = local.ask.take() else { return };
                 let Some((call, route, body)) = answer(&ask, local.undo_os) else {
-                    if self.state.printer.ready() {
-                        self.send(commands::blade_replaced());
-                    }
+                    self.send_ready(commands::blade_replaced());
                     return;
                 };
                 let u = &mut self.state.system.updates;
@@ -1386,8 +1333,7 @@ impl App {
     pub(super) fn uninstall_tick(&mut self, now: Instant) {
         let Some(hold) = self.view.settings.uninstall_hold.filter(|h| h.due() <= now) else { return };
         self.dirty = true;
-        let top = self.hits.iter().rev().find(|(r, _)| r.contains(hold.at.0, hold.at.1)).map(|(_, a)| a);
-        if top != Some(&Action::Settings(Act::HoldUninstall)) {
+        if self.hit_at(hold.at) != Some(&Action::Settings(Act::HoldUninstall)) {
             self.view.settings.uninstall_hold = None;
         } else if now < hold.since + HOLD_TO_ACT {
             self.view.settings.uninstall_hold = Some(settings::UninstallHold { shown: now, ..hold });

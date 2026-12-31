@@ -7,7 +7,7 @@
 //! and only for files on the screen, and a screen's worth more are kept for scrolling back. Leaving Files keeps the print history, the files' times, the metadata of the
 //! files on the screen, and a small folder's listing; answers that come after are dropped.
 
-use super::{App, Event, Req};
+use super::{changed_prints, within, App, Event, Req};
 use crate::data::commands::{self, Call};
 use crate::data::files::{self, match_slots, parse_listing, PastPrint, Sort, HISTORY_JOBS, HISTORY_PAGE};
 use crate::data::job::{split_key, FileMeta};
@@ -609,17 +609,12 @@ impl App {
     pub(super) fn files_changed(&mut self, params: &Value) {
         let parent = |p: &str| p.rsplit_once('/').map_or("", |(dir, _)| dir).to_string();
         let shown = self.view.files.path.clone();
-        for key in ["item", "source_item"] {
-            let item = &params[0][key];
-            let Some(path) = item["path"].as_str().filter(|_| item["root"].as_str() == Some("gcodes")) else {
-                continue;
-            };
+        for path in changed_prints(params) {
             self.state.files.meta.remove(path);
-            let inside = format!("{path}/");
-            self.state.files.times.retain(|p, _| p != path && !p.starts_with(&inside));
+            self.state.files.times.retain(|file, _| !within(file, path));
             self.state.files.thumbs.retain(|(key, _), _| split_key(key).0 != path);
             // Only a change in the folder shown, or to the folder itself, reads it again.
-            if parent(path) == shown || path == shown || shown.starts_with(&format!("{path}/")) {
+            if parent(path) == shown || within(&shown, path) {
                 self.files.relist = true;
                 self.dirty = true;
             }
@@ -937,12 +932,12 @@ impl App {
         }
         let (path, size, file) = self.files.thumbs.remove(0);
         self.files.decoding = true;
-        let (tx, run) = (self.tx.clone(), self.files.decodes);
-        let started = std::thread::Builder::new().name("thumbnail".into()).stack_size(256 * 1024).spawn(move || {
+        let run = self.files.decodes;
+        let started = self.spawn("thumbnail", 256, move |tx| {
             let image = files::decode_thumb(&file, size);
             let _ = tx.send(Event::Files(Decoded { path, size, image, run }));
         });
-        if started.is_err() {
+        if !started {
             self.files.decoding = false;
         }
     }

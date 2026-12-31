@@ -47,15 +47,14 @@ pub(super) struct Work {
 
 impl App {
     fn share_call(&mut self, call: Call, route: &'static str, body: Option<Value>) {
-        let tx = self.tx.clone();
         let asked = call.clone();
-        let started = std::thread::Builder::new().name("share".into()).stack_size(128 * 1024).spawn(move || {
+        let started = self.spawn("share", 128, move |tx| {
             let address = vo_common::net::local(shares::ADDRESS);
             let method = if body.is_some() { "POST" } else { "GET" };
             let result = status_service::request(&address, "shares", TIMEOUT, method, route, body.as_ref());
             let _ = tx.send(Event::Share(Reply { call, result }));
         });
-        if started.is_err() {
+        if !started {
             self.share_reply(Reply { call: asked, result: Err(String::new()) });
         }
     }

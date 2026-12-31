@@ -104,11 +104,7 @@ pub(super) fn picture(key: &Picture) -> Option<Image> {
 impl App {
     /// Runs `ask` off the drawing thread. Without a thread the reply says the service can't be reached.
     pub(super) fn peers_thread(&mut self, ask: impl FnOnce() -> Reply + Send + 'static, failed: Reply) {
-        let tx = self.tx.clone();
-        let started = std::thread::Builder::new().name("peers-call".into()).stack_size(256 * 1024).spawn(move || {
-            let _ = tx.send(Event::PeersReply(ask()));
-        });
-        if started.is_err() {
+        if !self.spawn("peers-call", 256, |tx| drop(tx.send(Event::PeersReply(ask())))) {
             self.peers_reply(failed);
         }
     }
@@ -230,8 +226,7 @@ impl App {
         if !shown(&self.state, &self.view).is_some_and(|s| s.area().contains(at.0, at.1)) {
             return false;
         }
-        let hit = self.hits.iter().rev().find(|(r, _)| r.contains(at.0, at.1)).map(|(_, a)| a.clone());
-        let hit = hit.filter(|a| matches!(a, Action::Peers(_) | Action::DismissToast));
+        let hit = self.hit_at(at).filter(|a| matches!(a, Action::Peers(_) | Action::DismissToast)).cloned();
         self.view.print.cancel_hold = None;
         self.dirty = true;
         match g {

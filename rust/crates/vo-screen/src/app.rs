@@ -226,6 +226,17 @@ pub fn run() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// The print files, or folders, a `notify_filelist_changed` is about: where one is now, and where it was.
+fn changed_prints(params: &Value) -> impl Iterator<Item = &str> {
+    let items = ["item", "source_item"].into_iter().map(|key| &params[0][key]);
+    items.filter(|item| item["root"] == "gcodes").filter_map(|item| item["path"].as_str())
+}
+
+/// Whether `file` is `path` or inside it.
+fn within(file: &str, path: &str) -> bool {
+    file.strip_prefix(path).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
 /// Reads lines from a FIFO (or file) and passes them to the loop, for scripted taps while measuring. A FIFO is read
 /// again for each writer; a plain file once.
 fn control_reader(path: PathBuf, tx: Sender<Event>) {
@@ -918,12 +929,9 @@ impl App {
         if self.blank_tag_gesture(&g) || self.peers_gesture(&g) || self.hotend_gesture(&g) {
             return;
         }
-        let hit = |hits: &[(Rect, Action)], x: f32, y: f32| {
-            hits.iter().rev().find(|(r, _)| r.contains(x, y)).map(|(_, a)| a.clone())
-        };
         match g {
             Gesture::Press(x, y) => {
-                self.pressed = hit(&self.hits, x, y);
+                self.pressed = self.hit_at((x, y)).cloned();
                 self.uninstall_press((x, y));
                 self.print_press();
                 self.plate_press();
@@ -947,13 +955,15 @@ impl App {
                 }
             }
             Gesture::Hold(x, y) => {
-                if let Some(action) = hit(&self.hits, x, y).filter(|action| self.pressed.as_ref() == Some(action)) {
+                if let Some(action) =
+                    self.hit_at((x, y)).cloned().filter(|action| self.pressed.as_ref() == Some(action))
+                {
                     self.held(action);
                 }
             }
             Gesture::Drag { from, to } if self.slide(from, to, false) => {}
             Gesture::Drag { from, to } => {
-                if let Some(Action::Control(a)) = hit(&self.hits, from.0, from.1) {
+                if let Some(Action::Control(a)) = self.hit_at(from).cloned() {
                     self.dirty |= control::drag(&mut self.view.control, &self.state, &a, from, to);
                 }
                 self.view.print.cancel_hold = None;
@@ -987,12 +997,17 @@ impl App {
         }
     }
 
+    /// The topmost target under a finger.
+    fn hit_at(&self, (x, y): (f32, f32)) -> Option<&Action> {
+        crate::ui::frame::hit_at(&self.hits, x, y).map(|(_, action)| action)
+    }
+
     /// What a tap at (x, y) acts on: what the finger went down on, while it's still there. A page that changed under the
     /// finger does nothing, so a tap never starts another print or presses another button than the one touched. A switch
     /// names the state it turns to, so one that the printer turned meanwhile still takes the state the operator asked for.
     pub(super) fn tapped(&mut self, x: f32, y: f32) -> Option<Action> {
         let pressed = self.pressed.take()?;
-        let (_, there) = self.hits.iter().rev().find(|(r, _)| r.contains(x, y))?;
+        let there = self.hit_at((x, y))?;
         let switch = |a: &Action| format!("{a:?}").replace("true", "false");
         (*there == pressed || switch(there) == switch(&pressed)).then_some(pressed)
     }
@@ -1611,7 +1626,7 @@ impl App {
                 self.state.printer.unanswered = false;
                 self.listing_ready = self.state.printer.klippy == Klippy::Ready;
                 self.request("printer.gcode.help", Value::Null, Req::Commands);
-                self.request("server.history.list", json!({"limit": 1, "order": "desc"}), Req::History);
+                self.ask_last_print();
                 self.request("server.temperature_store", json!({"include_monitors": false}), Req::TempStore);
                 self.request("printer.objects.query", json!({"objects": {"configfile": ["settings"]}}), Req::Settings);
                 self.after_status();
@@ -1983,7 +1998,7 @@ impl App {
                     .and_then(PastJob::from_job);
                 match job {
                     Some(job) => self.last_job(Some(job)),
-                    None => self.request("server.history.list", json!({"limit": 1, "order": "desc"}), Req::History),
+                    None => self.ask_last_print(),
                 }
                 if change["action"] == "finished" {
                     self.saver_stale();
@@ -1998,15 +2013,10 @@ impl App {
                 }
                 // The last print's file, or a folder it's in, changed: history says again whether it's still there.
                 let last = self.state.last_job.as_ref().map(|j| j.filename.as_str()).unwrap_or("");
-                let touched = ["item", "source_item"].iter().any(|key| {
-                    let item = &params[0][key];
-                    let path = item["path"].as_str().unwrap_or("");
-                    item["root"].as_str() == Some("gcodes")
-                        && !last.is_empty()
-                        && (path.is_empty() || last == path || last.starts_with(&format!("{path}/")))
-                });
+                let touched =
+                    !last.is_empty() && changed_prints(params).any(|path| path.is_empty() || within(last, path));
                 if touched {
-                    self.request("server.history.list", json!({"limit": 1, "order": "desc"}), Req::History);
+                    self.ask_last_print();
                 }
                 // VO UI saved the Image screensaver's picture, or it went.
                 let image = ["item", "source_item"].iter().any(|key| {
@@ -2117,13 +2127,8 @@ impl App {
 
     /// Moonraker says a file or a folder changed.
     fn job_file_changed(&mut self, params: &Value) {
-        for key in ["item", "source_item"] {
-            let item = &params[0][key];
-            let Some(path) = item["path"].as_str().filter(|_| item["root"].as_str() == Some("gcodes")) else {
-                continue;
-            };
-            let inside = format!("{path}/");
-            self.job_files_stale(|file| path.is_empty() || file == path || file.starts_with(&inside));
+        for path in changed_prints(params) {
+            self.job_files_stale(|file| path.is_empty() || within(file, path));
         }
     }
 
@@ -2178,16 +2183,24 @@ impl App {
             return;
         }
         self.pictures.insert(name.to_string(), picture.clone());
-        let (tx, name, file) = (self.tx.clone(), name.to_string(), root.join(name));
-        std::thread::Builder::new()
-            .name("thumbnail".into())
-            .stack_size(256 * 1024)
-            .spawn(move || {
-                thumbs::wait_written(&file, &picture.path);
-                let decoded = thumbs::decode_file(&picture.path);
-                let _ = tx.send(Event::Thumb(name, picture, decoded));
-            })
-            .ok();
+        let (name, file) = (name.to_string(), root.join(name));
+        self.spawn("thumbnail", 256, move |tx| {
+            thumbs::wait_written(&file, &picture.path);
+            let decoded = thumbs::decode_file(&picture.path);
+            let _ = tx.send(Event::Thumb(name, picture, decoded));
+        });
+    }
+
+    /// Asks Moonraker for the newest print in its history.
+    fn ask_last_print(&mut self) {
+        self.request("server.history.list", json!({"limit": 1, "order": "desc"}), Req::History);
+    }
+
+    /// Runs `work` on a thread of its own with `stack` KB of stack, handing what it sends to the loop. False when no
+    /// thread could be started.
+    fn spawn(&self, name: &str, stack: usize, work: impl FnOnce(Sender<Event>) + Send + 'static) -> bool {
+        let tx = self.tx.clone();
+        std::thread::Builder::new().name(name.into()).stack_size(stack * 1024).spawn(move || work(tx)).is_ok()
     }
 
     fn load_last_thumbnail(&mut self) {
@@ -2211,17 +2224,12 @@ impl App {
             return;
         }
         self.library_at = Some(Instant::now() + LIBRARY_EVERY);
-        let tx = self.tx.clone();
-        std::thread::Builder::new()
-            .name("filament-db".into())
-            .stack_size(256 * 1024)
-            .spawn(move || {
-                // Streamed from the file: a few fields of each filament are kept.
-                let path = paths::host(crate::data::filaments::DATABASE_PATH);
-                let (read, modified) = crate::data::filaments::read_library(&path);
-                let _ = tx.send(Event::FilamentDb(read, modified));
-            })
-            .ok();
+        self.spawn("filament-db", 256, |tx| {
+            // Streamed from the file: a few fields of each filament are kept.
+            let path = paths::host(crate::data::filaments::DATABASE_PATH);
+            let (read, modified) = crate::data::filaments::read_library(&path);
+            let _ = tx.send(Event::FilamentDb(read, modified));
+        });
     }
 
     /// Reads the filament library again when its copy's modified time isn't the one read, once it has been read.

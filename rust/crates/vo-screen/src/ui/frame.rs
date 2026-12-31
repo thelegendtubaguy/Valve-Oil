@@ -185,10 +185,15 @@ pub struct Frame<A> {
     pub hits: Vec<(Rect, A)>,
 }
 
+/// The topmost target under (x, y).
+pub fn hit_at<A>(hits: &[(Rect, A)], x: f32, y: f32) -> Option<&(Rect, A)> {
+    hits.iter().rev().find(|(r, _)| r.contains(x, y))
+}
+
 impl<A: Clone> Frame<A> {
     /// The topmost target under (x, y).
     pub fn hit_at(&self, x: f32, y: f32) -> Option<A> {
-        self.hits.iter().rev().find(|(r, _)| r.contains(x, y)).map(|(_, a)| a.clone())
+        hit_at(&self.hits, x, y).map(|(_, a)| a.clone())
     }
 }
 
