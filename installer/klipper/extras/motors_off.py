@@ -19,6 +19,8 @@
 # calibration (TESTZ) is open, a Box flow or a tool change runs, or a Box slot
 # motor is still moving, including vo_box_spool_roll's turns and
 # vo_box_spare_slots' grabs and ejects, which don't go through the toolhead.
+# It also waits while vo_lubricate holds the toolhead and bed for an operator
+# who is oiling the rods or greasing the screws.
 
 import logging
 
@@ -111,6 +113,9 @@ class MotorsOff:
         if self._status("vo_box_spool_roll", eventtime).get("rolling"):
             return True
         if self._status("vo_box_spare_slots", eventtime).get("moving"):
+            return True
+        lubricate = self.printer.lookup_object("vo_lubricate", None)
+        if lubricate is not None and lubricate.holding(eventtime):
             return True
         for _, obj in self.printer.lookup_objects("box_stepper"):
             stepper = getattr(obj, "stepper", None)

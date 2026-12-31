@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useLayoutEffect, useMemo, useState } from 'react'
 import { Layers, Loader2, Pause, Play, RotateCcw, SlidersHorizontal, Spline, X } from 'lucide-react'
 import { HoldButton, Notice, confirm } from '../components/ui'
+import { LubricateLine } from '../components/lubricate/Lubricate'
 import { DropZone } from '../components/Upload'
 import { PrintDialog } from '../components/PrintDialog'
 import { lastPrintText } from '../components/history/logic'
@@ -316,6 +317,7 @@ export function JobCard({ queue = null, others = NO_QUEUES }: { queue?: PrintQue
               {t('common.done')}
             </button>
           </div>
+          {!queue?.entries.length && <LubricateLine />}
           {queue && <QueueError queue={queue} />}
           {!!queue?.entries.length && (
             <div className="border-t border-line pt-3.5">
@@ -384,6 +386,8 @@ export function ReadyCard({ jobs, offer, queue = null, others = NO_QUEUES }: { j
       </div>}
       <Scheduled />
       <OtherPrints queues={others} />
+      {/* It gives way to a question about an interrupted print or a queued one. */}
+      {!offer && !queue?.entries.length && <LubricateLine />}
       <DropZone className="py-3!" />
     </section>
   )

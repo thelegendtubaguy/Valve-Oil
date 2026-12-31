@@ -471,6 +471,28 @@ M300 S466 P150
 - The same note twice in a row plays as two notes, with a short gap between them.
 - On a Max 4 with firmware `01.01.06.03` or `01.01.06.04`, the beeper stays on QIDI's on/off setup, and every note plays at the beeper's own pitch. So does a beeper whose `[output_pin beeper]` section you changed in `printer.cfg`. If you set it up as `[pwm_cycle_time beeper]` yourself, Valve Oil uses yours.
 
+## Oiling the rods and greasing the screws
+
+The printer can help you oil the X and Y rods and grease the Z screws. Open **Control → Lubricate** in Valve Oil UI or on the VO screen, or send the commands from the console. It only moves between prints.
+
+1. Take everything off the build plate and choose **Get ready**. The printer homes and parks the toolhead at the waste chute. For the rods the bed then goes halfway down, and for the screws it goes all the way up.
+2. Do the work by hand, with your hands out of the printer whenever it moves.
+   - **Rods:** cover the build plate or take it out, so no oil drips on it. Wipe the rods with a cloth, put a thin film of oil along all of them, and choose **Spread the oil**. The toolhead slides back and forth for up to 2 minutes. It doesn't reach the last few centimeters of the rods.
+   - **Screws:** wipe off the old grease and put a thin coat on what you can reach. **Lower the bed**, grease the rest, and **Raise the bed**.
+
+**Stop** ends a move within a second, or once the printer has finished homing or parking. The motors stay on for 30 minutes after the last move so that nothing shifts while you work.
+
+QIDI suggests light machine oil of about 68 cSt without additives for the rods, and NLGI 2 grease for the screws. Sewing machine oil works too, but lasts less long.
+
+The printer remembers when each was last done. Once it's time, Home shows a line about it between prints. **✕** skips it until the whole time has passed again. An idle printer isn't reminded, because a job is due only after another print has started. Choose how often under **Reminder**. It starts at 4 weeks for the rods and 3 months for the screws, the long end of what QIDI suggests for most of its printers.
+
+| Command | What it does |
+|---|---|
+| `VO_LUBRICATE JOB=rods` or `JOB=screws` | Gets the printer ready. It doesn't ask about the build plate. |
+| `VO_LUBRICATE JOB=rods MOVE=spread` | Spreads the oil. |
+| `VO_LUBRICATE JOB=screws MOVE=down` or `MOVE=up` | Lowers or raises the bed. |
+| `VO_LUBRICATE_RECORD JOB=<rods or screws>` | Records it as done today. Add `UNDO=1` to take that back, `SKIP=1` to skip it this time, or `EVERY=<days>` to set the reminder: 14, 28, or 60 for the rods, 30, 60, or 90 for the screws, or 0 for never. |
+
 ## Drying filament on the bed
 
 Between prints, the printer can dry spools on the heated bed. Start it with **Dry** on Valve Oil UI's or the VO screen's Home, or from the console:

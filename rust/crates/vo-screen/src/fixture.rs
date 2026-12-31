@@ -33,6 +33,8 @@
 //! ```
 //!
 //! Dry goes in `view.dry` (see `screens::dry::from_fixture`), and its empty-bed question is `view.dialog` `dry_bed`.
+//! A lubrication job goes in `view.control.lubricate` (see `screens::lubricate::from_fixture`), and its build plate
+//! question is `view.dialog` `lubricate`.
 //! The build plate question shows from `status.vo_print_queue` once a print has ended, and `view.plate` has what the
 //! operator did with it (see `screens::plate::from_fixture`).
 //!
@@ -224,6 +226,7 @@ pub fn from_value(v: &Value, dir: &Path) -> (State, View) {
         Some("resume_print") => Some(Dialog::ResumePrint),
         Some("discard_print") => Some(Dialog::DiscardPrint),
         Some("dry_bed") => Some(Dialog::DryBed),
+        Some("lubricate") => Some(Dialog::Lubricate),
         Some("measure_advance") => {
             Some(Dialog::FilamentMeasure(filament_measure::Ask::Measure(filament_measure::Kind::Advance)))
         }

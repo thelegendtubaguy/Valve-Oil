@@ -102,6 +102,8 @@ Valve Oil's earlier `TLTG_` command names, and the earlier `OPTIMIZED_` names of
 | [`VO_BED_SOAK_STOP`](tools.md#bed-soak-test) | Stops the bed soak test. |
 | [`VO_BED_DRY TEMP= HOURS=`](tools.md#drying-filament-on-the-bed) | Dries filament on the bed between prints, 40 to 100 °C for 1 to 24 hours. Homing and print starts are refused while it runs. |
 | [`VO_BED_DRY_STOP`](tools.md#drying-filament-on-the-bed) | Stops drying filament on the bed and turns the bed and chamber off. |
+| [`VO_LUBRICATE JOB= [MOVE=]`](tools.md#oiling-the-rods-and-greasing-the-screws) | Gets the printer ready to oil its rods (`JOB=rods`) or grease its Z screws (`JOB=screws`), then with `MOVE=spread`, `MOVE=down`, or `MOVE=up` makes the job's next move. Between prints only. **The toolhead and bed move**, so clear the build plate first. |
+| [`VO_LUBRICATE_RECORD JOB= [UNDO=1] [SKIP=1] [EVERY=]`](tools.md#oiling-the-rods-and-greasing-the-screws) | Records a job as done now. `UNDO=1` takes that back, `SKIP=1` skips it this time, and `EVERY=` sets the days between reminders, 0 for never. |
 | [`VO_PROBE_ACCURACY_CENTER`](tools.md) | Probe accuracy at the bed center. |
 | [`VO_CORNER_BED_SCREW_CHECK`](tools.md#bed-screws) | Levels, then shows bed screw adjustments. |
 | [`COMPARE_BELTS_RESPONSES`, `AXES_SHAPER_CALIBRATION`, `CREATE_VIBRATIONS_PROFILE`, `AXES_MAP_CALIBRATION`, `EXCITATE_AXIS_AT_FREQ`](tools.md#shaketune) | Shake&Tune's tools. Results are in `config/vo_shaketune/`. |

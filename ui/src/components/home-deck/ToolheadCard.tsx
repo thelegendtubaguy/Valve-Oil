@@ -17,6 +17,7 @@ import { toast } from '../toast'
 import { readLocal, saveLocal, useStored } from '../../lib/browser'
 import { t } from '../../i18n'
 import { tr } from '../../i18n/rich'
+import { lubricateItems, useLubricateOffered } from '../lubricate/Lubricate'
 import { JogWheel, MODES, useMode, type Mode } from './Deck'
 import { useFold, usePhoneFold } from './fold'
 import './deck.css'
@@ -54,9 +55,11 @@ export function ToolheadCard({ grouped = false }: { grouped?: boolean }) {
   )
 }
 
-/** The toolhead tools (clean, park, calibrations) behind one button; homing has its own buttons on the card. */
+/** Oiling the rods and greasing the screws, and the toolhead tools (clean, park, calibrations) behind one button; homing has its own buttons on the card. */
 function MoreMenu() {
-  const tools = useToolItems()
+  // The jobs come first, above Klipper's commands.
+  const jobs = useLubricateOffered() ? lubricateItems() : []
+  const tools = [...jobs, ...useToolItems()]
   const [options, setOptions] = useState(false)
   const items = [...tools, tools.some(Boolean) && null, { label: t('settings.toolhead.options'), icon: <Settings2 size={15} />, onSelect: () => setOptions(true) }]
   return (

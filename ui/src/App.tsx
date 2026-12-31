@@ -60,6 +60,7 @@ import { t, type MessageKey } from './i18n'
 import { confirmAndSaveConfig } from './components/save-config'
 import { launcher, togglePopOut } from './components/ssh-console/launcher'
 import { screenWindow, toggleScreenWindow } from './components/system/screen-window'
+import { openJob } from './components/lubricate/open'
 import { LoadBoundary } from './lib/load-recovery'
 
 // Every route loads its own screen when first opened.
@@ -76,6 +77,8 @@ const SettingsScreen = lazy(() => import('./screens/Settings').then((m) => ({ de
 // The SSH console's pop-out window and questions, once the console has opened on this page.
 const ConsoleHost = lazy(() => import('./components/ssh-console/Host'))
 const ScreenWindowHost = lazy(() => import('./components/system/ScreenWindow'))
+// The dialog of a lubrication job, once one is opened.
+const LubricateHost = lazy(() => import('./components/lubricate/Lubricate').then((m) => ({ default: m.LubricateHost })))
 // The question about a QIDI Box spool with a blank tag, once there is one.
 const BlankTagDialog = lazy(() => import('./components/box/BlankTagDialog').then((m) => ({ default: m.BlankTagDialog })))
 
@@ -197,6 +200,7 @@ export function App() {
       {/* A probe Z offset reset holds prints until someone acknowledges it, so it covers every screen. */}
       <ProbeOffsetNoticeDialog />
       {/* A spool with a blank tag asks which filament it is wherever the operator is. */}
+      <LubricateJobHost />
       <BlankTagHost />
       {/* So does another printer that wants to pair. */}
       <PairingHost />
@@ -265,6 +269,16 @@ function SshConsoleHost() {
   return (
     <Quiet>
       <ConsoleHost />
+    </Quiet>
+  )
+}
+
+/** The open lubrication job, on whichever page opened it. */
+function LubricateJobHost() {
+  if (!useStore(openJob, (job) => job)) return null
+  return (
+    <Quiet>
+      <LubricateHost />
     </Quiet>
   )
 }
