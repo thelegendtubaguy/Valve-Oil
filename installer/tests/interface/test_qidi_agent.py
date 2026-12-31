@@ -10,7 +10,7 @@ import threading
 import time
 
 from installer.tests.interface.agent_printer import BY_ID, MANIFEST, SOC_FILES, SUBSCRIBED, AgentCase, manifest
-from installer.tests.interface.harness import WAIT, for_each_implementation
+from installer.tests.interface.harness import WAIT, RpcFailure, for_each_implementation
 
 IDENTITY = {"client_name": "QD_MAX4", "version": "01.01.07.02", "type": "agent", "url": "local"}
 
@@ -185,6 +185,35 @@ class PrintStateBacklog(AgentCase):
         self.assertEqual([[(item["key"], item["value"]) for item in params["items"]] for params in calls],
                          [[("current_layer", "3"), ("file_position", "2000")],
                           [("file_position", "4200"), ("current_layer", "5")]])
+
+
+class PrintStateRetry(AgentCase):
+    """A record Moonraker didn't save, as while it restarts, is written again. Most of its rows never change again."""
+
+    time_scale = 0.05
+
+    def methods(self) -> dict:
+        self.failures = 2
+
+        def update(params):
+            self.failures -= 1
+            if self.failures == 1:
+                raise RpcFailure(500, "database is locked")
+            if self.failures == 0:
+                # QIDI's own handler's answer to a write that failed.
+                return {"status": "error", "message": "Failed to update config item: database is locked"}
+            return {"status": "success"}
+
+        return {**super().methods(), "server.database.config.update_batch": update}
+
+    def test_a_record_that_failed_is_written_again(self) -> None:
+        self.start()
+        self.moonraker.status_update(printing(virtual_sdcard={"file_position": 2000, "plate_index": 2}))
+        calls = self.moonraker.wait_for("server.database.config.update_batch", 3)
+        time.sleep(0.3)
+        record = [("current_layer", "3"), ("file_position", "2000"), ("plate_index", "2")]
+        self.assertEqual([[(item["key"], item["value"]) for item in params["items"]] for params in calls], [record] * 3)
+        self.assertEqual(len(self.moonraker.called("server.database.config.update_batch")), 3)
 
 
 class PrintStateWithoutBatches(AgentCase):
@@ -413,5 +442,6 @@ class BoxCount(AgentCase):
 for_each_implementation("qidi-agent", globals(), Agent)
 for_each_implementation("qidi-agent", globals(), PrintState)
 for_each_implementation("qidi-agent", globals(), PrintStateBacklog)
+for_each_implementation("qidi-agent", globals(), PrintStateRetry)
 for_each_implementation("qidi-agent", globals(), ErrorResume)
 for_each_implementation("qidi-agent", globals(), BoxCount)

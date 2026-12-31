@@ -226,7 +226,7 @@ impl Agent {
     }
 
     /// Write a record's print_state rows, after those before them.
-    fn write_print_state(&self, rows: Vec<(&'static str, String)>) {
+    fn write_print_state(&self, rows: Vec<Row>) {
         self.writes.push(rows);
     }
 
@@ -443,71 +443,120 @@ fn connect_once(agent: &Arc<Agent>, socket: &std::path::Path) -> Result<(), Stri
     Ok(())
 }
 
+/// A print_state key and its value.
+type Row = (&'static str, String);
+
 /// The print_state rows waiting to be written, in the order they were first asked for, with one value per key: a row
 /// asked for again before it was written is written once, with its newest value. When Moonraker keeps up, each record's
 /// rows are written as they come; after Moonraker stalled (issue #489), the rows asked for meanwhile go once each, not
-/// every value they held in turn.
+/// every value they held in turn. Rows whose write failed wait again.
 #[derive(Default)]
 struct Writes {
-    rows: Mutex<Vec<(&'static str, String)>>,
-    waiting: Condvar,
+    waiting: Mutex<Waiting>,
+    news: Condvar,
+}
+
+#[derive(Default)]
+struct Waiting {
+    rows: Vec<Row>,
+    /// Counts the prints, so a failed write of one doesn't reach the next.
+    print: u64,
 }
 
 impl Writes {
     /// All of a record's rows at once, so they are written together.
-    fn push(&self, record: Vec<(&'static str, String)>) {
+    fn push(&self, record: Vec<Row>) {
         if record.is_empty() {
             return;
         }
-        let mut rows = self.rows.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut waiting = self.lock();
         for (key, value) in record {
-            match rows.iter_mut().find(|(waiting, _)| *waiting == key) {
+            match waiting.rows.iter_mut().find(|(waiting, _)| *waiting == key) {
                 Some(row) => row.1 = value,
-                None => rows.push((key, value)),
+                None => waiting.rows.push((key, value)),
             }
         }
-        self.waiting.notify_one();
+        self.news.notify_one();
     }
 
-    /// Every row waiting to be written, waiting for one.
-    fn take(&self) -> Vec<(&'static str, String)> {
-        let mut rows = self.rows.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        while rows.is_empty() {
-            rows = self.waiting.wait(rows).unwrap_or_else(|poisoned| poisoned.into_inner());
+    /// Every row waiting to be written, waiting for one, and the print they are of.
+    fn take(&self) -> (u64, Vec<Row>) {
+        let mut waiting = self.lock();
+        while waiting.rows.is_empty() {
+            waiting = self.news.wait(waiting).unwrap_or_else(|poisoned| poisoned.into_inner());
         }
-        std::mem::take(&mut *rows)
+        (waiting.print, std::mem::take(&mut waiting.rows))
     }
+
+    /// Rows of `print` whose write failed wait again, except those with a newer value.
+    fn put_back(&self, print: u64, mut rows: Vec<Row>) {
+        let mut waiting = self.lock();
+        if waiting.print == print {
+            rows.retain(|(key, _)| !waiting.rows.iter().any(|(waiting, _)| waiting == key));
+            waiting.rows.splice(..0, rows);
+        }
+    }
+
+    /// Drop the rows of the print that is over.
+    fn forget(&self) {
+        let mut waiting = self.lock();
+        waiting.rows.clear();
+        waiting.print += 1;
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Waiting> {
+        self.waiting.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+/// Whether a write to QIDI's config table was saved. QIDI's Moonraker answers one that failed with a status, not an
+/// error.
+fn saved(answer: Result<Value, String>) -> Result<(), String> {
+    let answer = answer?;
+    if answer["status"] == json!("error") {
+        return Err(answer["message"].as_str().unwrap_or("Moonraker didn't save it").into());
+    }
+    Ok(())
 }
 
 /// Writes the rows that wait in one call, which QIDI's Moonraker saves in one transaction: a print saves a record about
 /// once a second, of three or four rows, and each transaction flushes the database to the eMMC. A Moonraker without
-/// that call gets them one at a time.
+/// that call gets them one at a time. Rows that fail are written again with the next, as a print sends most of them once.
 fn writer(agent: Arc<Agent>) {
     let mut batches = true;
+    let mut failing = false;
     loop {
-        let rows = agent.writes.take();
-        let mut items: Vec<Value> = rows
-            .into_iter()
-            .map(|(key, value)| json!({"section": "print_state", "key": key, "value": value}))
-            .collect();
+        let (print, mut rows) = agent.writes.take();
+        let item = |(key, value): &Row| json!({"section": "print_state", "key": key, "value": value});
+        let mut failure = None;
         if batches {
-            match agent.call(
-                "server.database.config.update_batch",
-                Some(json!({"items": items.as_slice()})),
-            ) {
+            let items: Vec<Value> = rows.iter().map(item).collect();
+            match saved(agent.call("server.database.config.update_batch", Some(json!({"items": items})))) {
                 Err(error) if error.starts_with(METHOD_NOT_FOUND) => batches = false,
-                Err(error) => log(&format!("writing print_state failed: {error}")),
-                Ok(_) => {}
+                Err(error) => failure = Some(error),
+                Ok(_) => rows.clear(),
             }
         }
         if !batches {
-            for item in items.drain(..) {
-                let key = item["key"].clone();
-                if let Err(error) = agent.call("server.database.config.update", Some(item)) {
-                    log(&format!("writing print_state.{key} failed: {error}"));
-                }
-            }
+            rows.retain(
+                |row| match saved(agent.call("server.database.config.update", Some(item(row)))) {
+                    Err(error) => {
+                        failure = Some(error);
+                        true
+                    }
+                    Ok(_) => false,
+                },
+            );
         }
+        let failed = failure.is_some();
+        if let Some(error) = failure {
+            if !failing {
+                log(&format!("writing print_state failed, trying again: {error}"));
+            }
+            agent.writes.put_back(print, rows);
+            thread::sleep(clock::seconds(RECONNECT_SECONDS));
+        }
+        failing = failed;
     }
 }
 
@@ -607,6 +656,23 @@ mod tests {
         }
         assert_eq!(agent_name(None), None);
         assert_eq!(firmware_version(Some(&json!({"SOC": {"version": ""}}))), None);
+    }
+
+    #[test]
+    fn a_failed_record_waits_again_unless_newer_or_of_an_earlier_print() {
+        let writes = Writes::default();
+        let row = |key: &'static str, value: &str| (key, value.to_string());
+        writes.push(vec![row("plate_index", "2"), row("file_position", "2000")]);
+        let (print, failed) = writes.take();
+        writes.push(vec![row("file_position", "3100")]);
+        writes.put_back(print, failed);
+        let (print, failed) = writes.take();
+        assert_eq!(failed, [row("plate_index", "2"), row("file_position", "3100")]);
+        // The next print doesn't get them.
+        writes.forget();
+        writes.put_back(print, failed);
+        writes.push(vec![row("file_position", "1500")]);
+        assert_eq!(writes.take().1, [row("file_position", "1500")]);
     }
 
     #[test]
