@@ -95,6 +95,10 @@ Valve Oil's cut, purge, cooldown, cleaning, calibration, and cancel helpers MUST
 - **AND** the print stays recorded as cancelled, and the error that ended the probing does not run the error cancellation
 - **AND** scripts started after the cancel, `CANCEL_PRINT` and the next print's mesh included, probe as before
 
+#### Scenario: Operator cancellation while a cancelled part is skipped
+- **WHEN** the operator cancels an unpaused print through Klipper's `pause_resume/cancel` endpoint after Klipper has moved nothing for long enough to leave its printing idle state, as while it skips a cancelled part, on every supported printer
+- **THEN** `CANCEL_PRINT` runs to its end, and the nozzle and bed turn off and the toolhead parks as for any other cancel
+
 #### Scenario: Error cancellation drops the bed and parks nothing
 - **WHEN** Valve Oil error cancellation executes
 - **THEN** heaters, fans, optional Box heat, pause state, and print state are cleaned up before base cancellation
