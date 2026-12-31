@@ -435,7 +435,7 @@ Forbidden patterns:
 
 Condition: `the cancel's move to the chute, and every other move to the chute after X and Y are homed`
 
-Source: `installer/klipper/macros/motion.cfg:59-68`
+Source: `installer/klipper/macros/motion.cfg:62-71`
 
 Direct visible macro calls in branch slice:
 

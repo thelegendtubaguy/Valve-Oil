@@ -91,6 +91,36 @@ class TimelapsePauseTests(checks.FlowTestCase):
                 self.assertEqual(printer.status("print_stats")["state"], "complete", line)
         self.on_every_printer(test)
 
+    def test_the_camera_wakes_on_the_way_to_a_picture(self):
+        """The camera captures a frame a second with nobody watching, and takes a moment to wake. The slicer's smooth
+        timelapse leaves the chute soon after its picture, with Valve Oil's and with QIDI's slicer G-code."""
+        def test(printer):
+            for wake, setup in (("vo_timelapse_wake", PARK), (None, PARK.replace("ENABLE=True", "ENABLE=False", 1))):
+                printer.lookup_object("webhooks").connect_moonraker("vo_timelapse_wake")
+                printer.command(setup.replace("PARK_ENABLE=True", "PARK_ENABLE=False"))
+                for chute in ("OPTIMIZED_MOVE_TO_TRASH", "MOVE_TO_TRASH"):
+                    calls = []
+                    webhooks = printer.lookup_object("webhooks")
+                    call = type(webhooks).call_remote_method
+
+                    def called(method, **kwargs):
+                        calls.append((method, printer.toolhead.get_position()[1]))
+                        call(webhooks, method, **kwargs)
+                    webhooks.call_remote_method = called
+                    printer.start_print(job(f"{chute}\nM400\nTIMELAPSE_TAKE_FRAME"), nozzle=220.)
+                    self.settle(printer, 60.)
+                    del webhooks.call_remote_method
+                    calls = [(method, y) for method, y in calls if "timelapse" in method]
+                    self.assertEqual([method for method, _ in calls], [wake, "timelapse_newframe"] if wake else [])
+                    if wake:
+                        self.assertLess(calls[0][1], calls[1][1], "the camera wakes before the toolhead sets off")
+                    checks.assert_no_errors(self, printer)
+            printer.lookup_object("webhooks").remote_calls.clear()
+            self.in_timelapse_pause(printer, "TIMELAPSE_TAKE_FRAME")
+            self.assertEqual([method for method, _ in printer.lookup_object("webhooks").remote_calls
+                              if "timelapse" in method], ["vo_timelapse_wake", "timelapse_newframe"])
+        self.on_every_printer(test)
+
     def test_a_picture_moonraker_never_answers_for_doesnt_hold_the_print(self):
         """Moonraker can restart, or lose its timelapse, between the request and its answer. The nozzle stayed hot at
         the parked position until someone resumed. A Park Time of the operator's own still passes first."""

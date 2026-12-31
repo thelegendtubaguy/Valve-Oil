@@ -253,10 +253,10 @@ Normal install and update SHALL make QIDI's boot-time camera setup for crowsnest
 - **AND** uninstall removes only an unchanged package drop-in
 
 ### Requirement: The camera captures fully only while it is watched
-Normal install and update SHALL have the camera capture about one frame a second while no stream viewer is connected and no print with Moonraker's timelapse enabled is running, and capture at its configured rate otherwise, independently of optional OS optimization policy. Uninstall SHALL put back only what Valve Oil changed that is still as Valve Oil left it.
+Normal install and update SHALL have the camera capture about one frame a second while no stream viewer is connected and no timelapse frame is about to be taken, and capture at its configured rate otherwise, independently of optional OS optimization policy. Uninstall SHALL put back only what Valve Oil changed that is still as Valve Oil left it.
 
 #### Scenario: Nobody watches
-- **WHEN** no stream client is connected to the camera and no print with the timelapse enabled is running
+- **WHEN** no stream client is connected to the camera and no timelapse frame is about to be taken
 - **THEN** the camera captures about one frame a second, and a snapshot returns the latest frame captured
 
 #### Scenario: A viewer streams
@@ -264,9 +264,13 @@ Normal install and update SHALL have the camera capture about one frame a second
 - **THEN** the camera captures at its configured rate while the stream stays open
 
 #### Scenario: Timelapse frames are current
-- **WHEN** a print is printing and Moonraker's timelapse is enabled
-- **THEN** the camera captures at its configured rate, so each timelapse frame shows the printer as it is when the frame is taken
-- **AND** after the print stops printing, or when the timelapse is off, the camera goes back to about one frame a second while nobody watches
+- **WHEN** Moonraker's timelapse takes a frame of the printer's camera
+- **THEN** the camera wakes for it, and the frame is one captured after it was asked for, so it shows the printer as it is then
+- **AND** the camera already captures at its configured rate when the toolhead gets to the chute or to Park Head's position for the frame, and goes back to about one frame a second once the frame is taken, or 10 seconds later when none is
+
+#### Scenario: No new timelapse frame in time
+- **WHEN** no frame captured after the request comes within a second, or Valve Oil's camera service doesn't answer
+- **THEN** the timelapse gets the last frame the camera captured, and the print doesn't wait for it
 
 #### Scenario: QIDI's camera entry streams
 - **WHEN** Moonraker's camera entry is still QIDI's `qidi` entry for the printer's camera, with QIDI's snapshot-polling viewer

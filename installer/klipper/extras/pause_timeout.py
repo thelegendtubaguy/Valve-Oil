@@ -39,6 +39,11 @@
 # the print goes on without the picture. While Moonraker isn't connected, a
 # print doesn't park for a picture at all.
 #
+# The camera captures about a frame a second while nobody watches. It takes a
+# moment to wake, so Moonraker wakes it (vo_moonraker_fixes) as the toolhead sets
+# off to where the picture is taken, to Park Head's position or, with the
+# slicer's smooth timelapse, to the chute.
+#
 # printer.cfg's idle G-code starts with `M118 Pause Timeout: Turn off heaters`
 # whether a print is paused or the printer has simply sat idle for 12 hours,
 # which read as if a print had been paused. That line now says how long
@@ -120,6 +125,8 @@ class PauseTimeout:
         # That pause came after the end of the print.
         self.timelapse_after_print = False
         self.waits = {}
+        self.gcode.register_command("_VO_TIMELAPSE_WAKE",
+                                    self.cmd_TIMELAPSE_WAKE)
         self.printer.register_event_handler("klippy:ready", self._ready)
         self.printer.register_event_handler("idle_timeout:idle", self._idle)
 
@@ -180,11 +187,25 @@ class PauseTimeout:
                 self.timelapse = name
                 self.timelapse_target = self._extruder().get_heater().target_temp
                 self.timelapse_after_print = self._print_over(name)
+            if parks:
+                self.cmd_TIMELAPSE_WAKE(gcmd)
             try:
                 original(gcmd)
             finally:
                 self.timelapse_asked = self.reactor.monotonic()
         return run
+
+    def cmd_TIMELAPSE_WAKE(self, gcmd):
+        """Wake the camera for a picture that is about to be taken."""
+        macro = self.printer.lookup_object("gcode_macro " + TAKE_FRAME, None)
+        if macro is None or not macro.variables.get("enable"):
+            return
+        try:
+            self.printer.lookup_object("webhooks").call_remote_method(
+                "vo_timelapse_wake")
+        except self.printer.command_error:
+            # Moonraker is gone. The picture wakes the camera otherwise.
+            pass
 
     def _moonraker_connected(self):
         """Whether a connected client takes the timelapse's pictures."""

@@ -5,12 +5,13 @@ from .errors import InstallerError
 from .naming import has_marker
 
 
-# The camera's picture settings for Valve Oil UI, and its zoom (vo-services camera). As the network share
+# The camera's picture settings for Valve Oil UI, its zoom, and the timelapse's frames (vo-services camera). As the network share
 # (shares_service.py), systemd listens on its port and starts it on the first request, and it exits when nobody has used
 # it for a minute. The socket is the unit install enables and restarts, and PartOf= carries that to the service.
 #
 # The camera's viewers reach its streamer directly through nginx, as on QIDI's firmware, and this service only while the
-# camera is zoomed in, which is when ZOOM_FILE is there (remote_screen.NGINX_BLOCK).
+# camera is zoomed in, which is when ZOOM_FILE is there (remote_screen.NGINX_BLOCK). Moonraker's timelapse always takes
+# its frames here, and from the streamer when this doesn't answer (installer/system/vo_moonraker_fixes.py).
 SERVICE_OPERATION = "camera_service_unit"
 SOCKET_OPERATION = "camera_service_socket"
 SERVICE = "vo-camera.service"

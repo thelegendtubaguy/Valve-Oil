@@ -71,6 +71,15 @@
 # below Moonraker, at nice 10 like those services, with the same command line
 # otherwise, so the video it makes is the same.
 #
+# moonraker-timelapse takes each frame with wget from the camera's streamer,
+# which captures about a frame a second while nobody watches, so that frame can
+# be from before the toolhead was parked. Here a frame of the printer's own
+# camera comes from Valve Oil's camera service (vo-services camera), which
+# wakes the camera and answers with a frame captured after the request. When
+# that service doesn't answer in FRESH_FRAME_TIME, the frame comes from the
+# streamer after all. Klipper calls vo_timelapse_wake as the toolhead sets off
+# to where the frame is taken, so the camera is awake by the time it gets there.
+#
 # moonraker-timelapse deletes a print's frames when the next file is selected,
 # also while ffmpeg still makes the video from them. Here it tells Klipper's
 # vo_print_queue when it starts to save a video or the frames, how far it is,
@@ -152,6 +161,15 @@ TIMELAPSE_EVERY = 10.
 TIMELAPSE_STEP = 1.
 # How long a stop looks for the ffmpeg of a video that has just begun.
 TIMELAPSE_STOP = 5.
+# The printer's own camera, as the timelapse asks for it.
+OWN_CAMERA = frozenset(
+    "http://%s/?action=snapshot" % (address,) for address in (
+        "localhost/webcam", "127.0.0.1/webcam",
+        "localhost:8080", "127.0.0.1:8080"))
+# Where the camera service listens (installer/runtime/camera_service.py).
+CAMERA_SERVICE = ("127.0.0.1", 7141)
+# How long a frame from it may take, in seconds. It waits 0.9 s for a new one.
+FRESH_FRAME_TIME = 1.5
 NICE = "/usr/bin/nice"
 FFMPEG_NICE_STEPS = 15
 # QIDI's moonraker_status_update.py, by sha256: Max 4 01.01.06.03 and both
@@ -1200,12 +1218,48 @@ def _runs_ffmpeg(cmd):
     return bool(program) and os.path.basename(program[0]) == "ffmpeg"
 
 
-def _ffmpeg_niced(build):
+class _FreshFrame:
+    """A timelapse frame's wget: from the camera service, or else from the
+    camera's streamer."""
+
+    def __init__(self, fresh, plain):
+        self.fresh = fresh
+        self.plain = plain
+
+    async def run(self, **kwargs):
+        try:
+            if await self.fresh.run(**dict(
+                    kwargs, timeout=FRESH_FRAME_TIME, log_complete=False)):
+                return True
+        except Exception:
+            logging.debug("vo_moonraker_fixes: no frame from the camera "
+                          "service", exc_info=True)
+        return await self.plain.run(**kwargs)
+
+
+def _own_frame(cmd):
+    """The command for a frame of the printer's own camera, asking the camera
+    service instead. None for any other command."""
+    words = cmd.split()
+    if words[:1] != ["wget"] or "-O" not in words:
+        return None
+    url = next((word for word in words if word in OWN_CAMERA), None)
+    return url and cmd.replace(
+        url, "http://%s:%d/?action=snapshot&fresh=1" % CAMERA_SERVICE, 1)
+
+
+def _commands_changed(build):
     """ShellCommandFactory.build_shell_command: an ffmpeg command started
-    through nice, any other command as it is."""
+    through nice, a timelapse frame from the camera service, any other command
+    as it is."""
     def build_shell_command(self, cmd, *args, **kwargs):
-        if isinstance(cmd, str) and _runs_ffmpeg(cmd):
-            cmd = f"{NICE} -n {FFMPEG_NICE_STEPS} {cmd}"
+        if isinstance(cmd, str):
+            fresh = _own_frame(cmd)
+            if fresh is not None:
+                return _FreshFrame(build(self, fresh, *args, **kwargs),
+                                   build(self, cmd, *args, **kwargs))
+            if _runs_ffmpeg(cmd):
+                cmd = f"{NICE} -n {FFMPEG_NICE_STEPS} {cmd}"
         return build(self, cmd, *args, **kwargs)
     build_shell_command._vo_niced = build
     return build_shell_command
@@ -1220,11 +1274,11 @@ def apply_shell_command(module):
         if isinstance(factory, type) else None
     if not callable(build) or not os.access(NICE, os.X_OK):
         logging.info("vo_moonraker_fixes: ffmpeg left at Moonraker's "
-                     "priority; Moonraker's shell_command code or nice "
+                     "priority, and timelapse frames as they are; Moonraker's shell_command code or nice "
                      "differs from what this fix is for")
         return False
     if not hasattr(build, "_vo_niced"):
-        factory.build_shell_command = _ffmpeg_niced(build)
+        factory.build_shell_command = _commands_changed(build)
     return True
 
 
@@ -1360,6 +1414,26 @@ def apply_timelapse(module):
         self._vo_saving = _TimelapseSaving(self)
         self.server.register_remote_method(
             "vo_timelapse_stop", self._vo_saving.stop)
+        self.server.register_remote_method(
+            "vo_timelapse_wake", self._vo_wake_camera)
+
+    async def wake_camera(self):
+        """Have the camera capture every frame by the time one is taken."""
+        if not self.config['enabled'] \
+                or self.config['snapshoturl'] not in OWN_CAMERA:
+            return
+        try:
+            reader, writer = await asyncio.wait_for(
+                asyncio.open_connection(*CAMERA_SERVICE), FRESH_FRAME_TIME)
+            try:
+                writer.write(b"GET /?action=wake HTTP/1.0\r\n\r\n")
+                await asyncio.wait_for(reader.read(), FRESH_FRAME_TIME)
+            finally:
+                writer.close()
+        except (OSError, asyncio.TimeoutError):
+            # The frame wakes it, a little later.
+            logging.debug("vo_moonraker_fixes: the camera wasn't woken",
+                          exc_info=True)
 
     # QIDI's newer component also passes render the name of the print.
     async def told_render(self, *args, **kwargs):
@@ -1388,6 +1462,7 @@ def apply_timelapse(module):
 
     told_render._vo_told = render
     timelapse.__init__ = __init__
+    timelapse._vo_wake_camera = wake_camera
     timelapse.render = told_render
     timelapse.saveFramesZip = told_save_frames
     timelapse.ffmpeg_cb = told_progress

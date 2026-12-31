@@ -530,7 +530,7 @@ fn kernel_records() -> io::Result<Option<(String, f64)>> {
             Err(error) => return Err(error),
         }
     }
-    let since_boot = super::timer::monotonic_now();
+    let since_boot = vo_common::clock::monotonic();
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |elapsed| elapsed.as_secs_f64());
