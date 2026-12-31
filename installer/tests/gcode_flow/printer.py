@@ -131,8 +131,6 @@ IGNORED_SECTIONS = {
 VO_NOT_LOADED = {
     "vo_klipper_health": "locks the process's memory in RAM and wraps Klipper's MCU classes for every printer in the "
                          "process; it only logs",
-    "vo_klipper_fixes": "patches Klipper's own modules for every printer in the process, and its reactor and MCU "
-                        "internals, which the harness stands in for",
     "vo_background_save_config": "runs SAVE_CONFIG's write on a thread and waits for it in reactor pauses, so the "
                                  "clock would follow the host's disk; VO_SAVE_CONFIG_QD is a stand-in here",
 }

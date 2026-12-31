@@ -2,6 +2,7 @@
 printer, the warnings it raises, and the guards on the exhaust fan, speed limits, pauses, and the chamber light."""
 from __future__ import annotations
 
+import ast
 import json
 import os
 import sys
@@ -10,7 +11,7 @@ import types
 import unittest
 from unittest import mock
 
-from installer.tests.helpers import temp_path
+from installer.tests.helpers import REPO_ROOT, temp_path
 from installer.tests.klipper_fakes import CommandError, Reactor, load_extra
 
 macro_status = load_extra("macro_status")
@@ -1678,3 +1679,26 @@ class KlipperStatusTest(unittest.TestCase):
         self.assertIsNone(sim.status.problem())
         self.assertEqual(self.command(sim), ["QIDI's Klipper is running, because Klipper didn't start through Valve "
                                              f"Oil's launcher. {klipper_switch.REPAIR}"])
+
+
+class Q2OverlayTest(unittest.TestCase):
+    """The Q2 overlay keeps the behaviour ported from QIDI's Q2 01.01.03.04 Klipper. Steppers enable at the move, the
+    MAX6675 reads 3% high, and print_stats_manager leaves the Z drivers' tpwmthrs alone. QIDI's Q2 source isn't in
+    the repo, so these tests catch a later edit to the overlay, not a difference from QIDI's files."""
+
+    def _constant(self, relative: str, name: str) -> float:
+        tree = ast.parse((REPO_ROOT / "klipper/printers/q2/klippy" / relative).read_text(encoding="utf-8"))
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == name for t in node.targets):
+                return eval(compile(ast.Expression(node.value), relative, "eval"))
+        raise AssertionError(f"{name} not in {relative}")
+
+    def test_steppers_enable_at_the_move(self) -> None:
+        self.assertEqual(self._constant("extras/stepper_enable.py", "ENABLE_DELAY_TIME"), 0.)
+
+    def test_max6675_scale(self) -> None:
+        self.assertAlmostEqual(self._constant("extras/spi_temperature.py", "MAX6675_MULT"), 0.25 * 1.03)
+
+    def test_print_stats_manager_leaves_z_tpwmthrs_alone(self) -> None:
+        text = (REPO_ROOT / "klipper/printers/q2/klippy/extras/print_stats_manager.py").read_text(encoding="utf-8")
+        self.assertFalse([line for line in text.splitlines() if "tpwmthrs" in line and not line.lstrip().startswith("#")])

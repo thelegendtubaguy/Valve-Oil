@@ -1,8 +1,7 @@
 """What a print's commands cost Klipper's main loop, and that the cheaper paths do what the expensive ones did. A field
 Max 4 slipped X and Y after a 0.71 s main-loop block (2026-11-30), with Klipper busy about 54% of a core for the whole
 print; its slicer's overhang fan setting alone sent 33,978 M106 (OpenSpec change reduce-klipper-command-cost). Valve
-Oil's Klipper (klipper/klippy) parses and moves here as on the printer; vo_klipper_fixes' copies for QIDI's Klipper
-are tested in installer/tests/klipper/test_klipper_fixes.py."""
+Oil's Klipper (klipper/klippy) parses and moves here as on the printer."""
 from __future__ import annotations
 
 import random
