@@ -357,7 +357,7 @@ Release bundles carry unmodified Python wheels from PyPI of [Apprise](https://gi
 - License: SIL Open Font License 1.1
 - License text: [`LICENSES/NotoSansSC-OFL-1.1.txt`](LICENSES/NotoSansSC-OFL-1.1.txt), also beside the subset as `scripts/fonts/OFL-NotoSansSC.txt`
 - Paths:
-  - `scripts/fonts/NotoSansSC-VF.ttf`, a subset made with fontTools 4.61.1 `pyftsubset` and its default options, variable `wght` kept, to build, not shipped on its own. It holds GB2312's symbols (rows 1 to 9) and level 1 hanzi (rows 16 to 55), U+3000 to U+303F, U+FF00 to U+FFEF, and every other CJK character in `rust/crates/vo-screen/src/`. Montserrat draws the Latin text.
+  - `scripts/fonts/NotoSansSC-VF.ttf`, a subset made with fontTools 4.61.1 `pyftsubset` and its default options, variable `wght` kept, to build, not shipped on its own. It holds GB2312's symbols (rows 1 to 9) and level 1 hanzi (rows 16 to 55), U+3000 to U+303F, U+FF00 to U+FFEF, and every other CJK character in `rust/crates/vo-screen/src/`, `rust/crates/vo-screen/locales/`, and the VO UI messages the VO screen shows. Montserrat draws the Latin text.
   - `installer/system/vo_services/vo-services`, whose VO screen carries the subset and draws Chinese text from it
 
 ## M PLUS 1
@@ -367,7 +367,7 @@ Release bundles carry unmodified Python wheels from PyPI of [Apprise](https://gi
 - License: SIL Open Font License 1.1
 - License text: [`LICENSES/MPLUS1-OFL-1.1.txt`](LICENSES/MPLUS1-OFL-1.1.txt), also beside the subset as `scripts/fonts/OFL-MPLUS1.txt`
 - Paths:
-  - `scripts/fonts/MPLUS1-VF.ttf`, a subset made with fontTools 4.61.1 `pyftsubset` and its default options, variable `wght` kept, to build, not shipped on its own. It holds U+3000 to U+30FF, U+FF00 to U+FFEF, and every other CJK character that M PLUS 1 has in `rust/crates/vo-screen/src/` and in VO UI's `queue.json`, `history.json`, and `lubricate.json` in `ui/src/i18n/locales/ja/`, whose text the VO screen shows.
+  - `scripts/fonts/MPLUS1-VF.ttf`, a subset made with fontTools 4.61.1 `pyftsubset` and its default options, variable `wght` kept, to build, not shipped on its own. It holds U+3000 to U+30FF, U+FF00 to U+FFEF, and every other CJK character that M PLUS 1 has in `rust/crates/vo-screen/src/`, `rust/crates/vo-screen/locales/ja.json`, and the messages in `ui/src/i18n/locales/ja/` the VO screen shows.
   - `installer/system/vo_services/vo-services`, whose VO screen carries the subset and draws Japanese text from it while the screen is in Japanese
 
 ## VO screen

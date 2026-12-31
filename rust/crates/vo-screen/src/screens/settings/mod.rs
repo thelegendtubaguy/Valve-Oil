@@ -639,7 +639,7 @@ fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
             w = 680.0;
             (
                 ui.tr("Uninstall Valve Oil").into(),
-                s.language().select(UNINSTALL_CONFIRM, UNINSTALL_CONFIRM_RU).into(),
+                say!(s.language(), "screen.uninstall_confirm").into(),
                 true,
                 "Yes, Uninstall",
                 ButtonKind::Danger,
@@ -649,26 +649,7 @@ fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
             // The approved mockup's sheet (`usb-confirm`): narrower, Back, and the drive's icon on the action.
             let release = u.status.as_ref().and_then(|st| st.usb_drive.as_ref()).map(|d| d.release.clone());
             let release = release.unwrap_or_default();
-            let body = match s.language() {
-                crate::data::i18n::Language::Hungarian => {
-                    format!("Valve Oil {release} a meghajtóról. A Telepítés megérintéséig semmi nem változik.")
-                }
-                crate::data::i18n::Language::English => {
-                    format!("Valve Oil {release} from the drive. Nothing changes until you tap Install.")
-                }
-                crate::data::i18n::Language::French => {
-                    format!("Valve Oil {release} sur la clé. Rien ne change tant que vous n’appuyez pas sur Installer.")
-                }
-                crate::data::i18n::Language::Russian => {
-                    format!("На накопителе находится Valve Oil {release}. Ничего не изменится, пока вы не нажмёте «Установить».")
-                }
-                crate::data::i18n::Language::Chinese => {
-                    format!("驱动器上有 Valve Oil {release}。在你点击安装前，不会有任何改动。")
-                }
-                crate::data::i18n::Language::Japanese => {
-                    format!("ドライブに Valve Oil {release} があります。「インストール」を押すまで何も変更されません。")
-                }
-            };
+            let body = say!(s.language(), "screen.valve_oil_from_the_drive_nothing", release = release);
             act = act.icon(Icon::HardDrive, 20.0);
             cancel_label = "Back";
             w = 620.0;
@@ -783,6 +764,3 @@ fn hold_button(ui: &mut Ui<Action>, r: Rect, label: &str, action: Action, held: 
     let base = baseline(r.center_y() - lh(17.0) / 2.0, lh(17.0), 17.0);
     widgets::text_runs(ui, x, base, &runs);
 }
-
-const UNINSTALL_CONFIRM: &str = "Are you really sure you want to uninstall Valve Oil from this printer? It puts back everything Valve Oil changed in QIDI's files: QIDI's Fluidd, Klipper and Moonraker files, and QIDI's touchscreen app, which offers QIDI's firmware updates again. It removes Valve Oil UI and this screen, and turns automatic updates off. It also puts QIDI's firmware back on the toolhead board (THR), the mainboard, and the USB Boxes that run Valve Oil's. The QIDI firmware version stays as it is. Klipper and Moonraker restart several times while it runs, so the printer can't be used for up to ten minutes. Keep it powered on until it finishes.";
-const UNINSTALL_CONFIRM_RU: &str = "Вы действительно хотите удалить Valve Oil с этого принтера? Будут восстановлены все изменённые Valve Oil файлы QIDI: Fluidd, файлы Klipper и Moonraker, а также сенсорное приложение QIDI, которое снова предложит обновления прошивки QIDI. Valve Oil UI и этот экран будут удалены, автоматические обновления отключены. На плату печатающей головки (THR), основную плату и USB Box с прошивкой Valve Oil вернётся прошивка QIDI. Версия прошивки QIDI не изменится. Во время удаления Klipper и Moonraker несколько раз перезапустятся, поэтому принтер будет недоступен до десяти минут. Не выключайте принтер до завершения.";

@@ -241,14 +241,7 @@ pub fn shows(s: &State, d: &Dry) -> bool {
 /// The time as − and + show it: "12 h", "8.5 h".
 fn hours_label(hours: f64, language: Language) -> String {
     let h = bed_dry::hours_text(hours);
-    match language {
-        Language::Hungarian => format!("{h} ó"),
-        Language::English => format!("{h} h"),
-        Language::French => format!("{h} h"),
-        Language::Russian => format!("{h} ч"),
-        Language::Chinese => format!("{h} 小时"),
-        Language::Japanese => format!("{h} 時間"),
-    }
+    say!(language, "box.heater.hours", h = h)
 }
 
 pub fn draw(ui: &mut Ui<Action>, s: &State, d: &Dry) {
@@ -310,7 +303,7 @@ fn summary(ui: &mut Ui<Action>, s: &State, d: &Dry) {
     stepper(ui, Rect::new(right.x, y, right.w, STEPPER), &hours, (down.is_some(), up.is_some()), Act::Hours);
 
     let start = Rect::new(bottom.right() - 220.0, bottom.y, 220.0, bottom.h);
-    let label = Label::new(ui.locale().select("Start", "Начать"), 19.0).icon(Icon::Play, 20.0);
+    let label = Label::new(say!(ui.locale(), "home.dry.start"), 19.0).icon(Icon::Play, 20.0);
     widgets::button(ui, start, ButtonKind::Primary, label, act_of(Act::Start), ready);
     // The filament picked, in full, beside Start.
     if let Some(f) = database(s).and_then(|db| d.current(db)) {

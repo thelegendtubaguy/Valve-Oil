@@ -96,14 +96,7 @@ pub fn shown(s: &State, view: &View) -> Option<BlankTag> {
 
 /// The card's title.
 pub fn title(label: &str, language: Language) -> String {
-    match language {
-        Language::English => format!("{label}’s spool has a blank tag"),
-        Language::Russian => format!("На катушке {label} пустая метка"),
-        Language::Hungarian => format!("Üres tekercscímke · {label}"),
-        Language::Chinese => format!("{label} 的料盘标签是空白的"),
-        Language::Japanese => format!("{label}のスプールのタグは空です"),
-        Language::French => format!("L’étiquette de la bobine {label} est vierge"),
-    }
+    say!(language, "box.blank_tag.title", slot = label)
 }
 
 const CARD_W: f32 = 600.0;

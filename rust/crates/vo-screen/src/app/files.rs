@@ -13,7 +13,6 @@ use crate::data::files::{self, match_slots, parse_listing, PastPrint, Sort, HIST
 use crate::data::job::{split_key, FileMeta};
 use crate::data::print_queue;
 use crate::data::qbox;
-use crate::data::queue_text;
 use crate::data::schedule::{self, When};
 use crate::data::shares::on_share;
 use crate::gfx::image::Image;
@@ -385,14 +384,7 @@ impl App {
             let language = self.state.language();
             let text = match self.files.scheduled_at.take() {
                 Some(at) => schedule::will_start_text(&self.files.start_file, at, self.state.twelve_hour, language),
-                None => match language {
-                    crate::data::i18n::Language::Hungarian => format!("Nyomtatás · {name}"),
-                    crate::data::i18n::Language::Chinese => format!("正在打印 {name}"),
-                    crate::data::i18n::Language::Japanese => format!("{name} を印刷中"),
-                    crate::data::i18n::Language::English => format!("Printing {name}"),
-                    crate::data::i18n::Language::French => format!("Impression de {name}"),
-                    crate::data::i18n::Language::Russian => format!("Печать: {name}"),
-                },
+                None => say!(language, "app.print.started", name = name),
             };
             self.toast(crate::ui::toast::Toast::ok(text, std::time::Instant::now()));
             self.view.setup = None;
@@ -507,7 +499,7 @@ impl App {
             FilesReq::Start(_) => self.next_start_step(),
             FilesReq::Queue(file) => {
                 let name = crate::data::format::display_name(&file);
-                let text = queue_text::text(self.state.language(), "added", &[("name", &name)]);
+                let text = say!(self.state.language(), "queue.added", name = name);
                 self.toast(crate::ui::toast::Toast::ok(text, std::time::Instant::now()));
                 // Back to where the operator came from, unless they left the options meanwhile.
                 if self.view.setup.as_ref().is_some_and(|s| s.filename == file && s.starting) {

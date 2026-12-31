@@ -297,86 +297,28 @@ pub fn title(v: &BoxView, language: crate::data::i18n::Language) -> Option<Strin
     match &v.page {
         Page::Slots => None,
         Page::Spool(p) => spool::page_title(p, language),
-        Page::Edit(Edit { slot, step: Some(step), .. }) => Some(format!(
-            "{} · {}",
-            crate::data::qbox::slot_label(*slot),
-            crate::data::i18n::text(language, step.name())
+        Page::Edit(Edit { slot, step: Some(step), .. }) => {
+            Some(format!("{} · {}", crate::data::qbox::slot_label(*slot), language.text(step.name())))
+        }
+        Page::Edit(Edit { slot, blank: Some(_), .. }) => {
+            Some(say!(language, "screen.blank_tag_box", n = slot / 4 + 1, label = crate::data::qbox::slot_label(*slot)))
+        }
+        Page::Edit(e) if e.tag_only => Some(say!(
+            language,
+            "screen.write_tag_box",
+            n = e.slot / 4 + 1,
+            label = crate::data::qbox::slot_label(e.slot)
         )),
-        Page::Edit(Edit { slot, blank: Some(_), .. }) => Some(match language {
-            crate::data::i18n::Language::Hungarian => {
-                format!("Üres címke · Box {} · {}", slot / 4 + 1, crate::data::qbox::slot_label(*slot))
-            }
-            crate::data::i18n::Language::English => {
-                format!("Blank tag · Box {} · {}", slot / 4 + 1, crate::data::qbox::slot_label(*slot))
-            }
-            crate::data::i18n::Language::Chinese => {
-                format!("空白标签 · Box {} · {}", slot / 4 + 1, crate::data::qbox::slot_label(*slot))
-            }
-            crate::data::i18n::Language::Japanese => {
-                format!("空のタグ · Box {} · {}", slot / 4 + 1, crate::data::qbox::slot_label(*slot))
-            }
-            crate::data::i18n::Language::French => {
-                format!("Étiquette vierge · Box {} · {}", slot / 4 + 1, crate::data::qbox::slot_label(*slot))
-            }
-            crate::data::i18n::Language::Russian => {
-                format!("Пустая метка · Box {} · {}", slot / 4 + 1, crate::data::qbox::slot_label(*slot))
-            }
-        }),
-        Page::Edit(e) if e.tag_only => Some(match language {
-            crate::data::i18n::Language::Hungarian => {
-                format!("Címkeírás · Box {} · {}", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
-            }
-            crate::data::i18n::Language::English => {
-                format!("Write tag · Box {} · {}", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
-            }
-            crate::data::i18n::Language::French => {
-                format!("Écrire l’étiquette · Box {} · {}", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
-            }
-            crate::data::i18n::Language::Chinese => {
-                format!("写入标签 · Box {} · {}", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
-            }
-            crate::data::i18n::Language::Japanese => {
-                format!("タグに書き込む · Box {} · {}", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
-            }
-            crate::data::i18n::Language::Russian => {
-                format!("Запись метки · Box {} · {}", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
-            }
-        }),
-        Page::Edit(e) if e.slot == EXTERNAL_SLOT => {
-            Some(crate::data::i18n::text(language, "External spool filament").into())
-        }
-        Page::Edit(e) => Some(match language {
-            crate::data::i18n::Language::Hungarian => {
-                format!("Box {} · {} szál", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
-            }
-            crate::data::i18n::Language::English => {
-                format!("Box {} · {} filament", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
-            }
-            crate::data::i18n::Language::French => {
-                format!("Box {} · filament {}", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
-            }
-            crate::data::i18n::Language::Chinese => {
-                format!("Box {} · {} 耗材", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
-            }
-            crate::data::i18n::Language::Japanese => {
-                format!("Box {} · {} のフィラメント", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
-            }
-            crate::data::i18n::Language::Russian => {
-                format!("Box {} · филамент {}", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
-            }
-        }),
-        Page::Heater(h) => Some(match language {
-            crate::data::i18n::Language::Hungarian => format!("Box {} fűtése", h.number),
-            crate::data::i18n::Language::English => format!("Box {} heater", h.number),
-            crate::data::i18n::Language::French => format!("Chauffage de la Box {}", h.number),
-            crate::data::i18n::Language::Chinese => format!("Box {} 加热器", h.number),
-            crate::data::i18n::Language::Japanese => format!("Box {} ヒーター", h.number),
-            crate::data::i18n::Language::Russian => format!("Нагрев Box {}", h.number),
-        }),
-        Page::Backup(_) => Some(crate::data::i18n::text(language, "Backups").into()),
-        Page::Jog(i) => {
-            Some(format!("{} · {}", crate::data::qbox::slot_label(*i), crate::data::i18n::text(language, "Jog")))
-        }
+        Page::Edit(e) if e.slot == EXTERNAL_SLOT => Some(language.text("External spool filament").into()),
+        Page::Edit(e) => Some(say!(
+            language,
+            "screen.box_filament",
+            n = e.slot / 4 + 1,
+            label = crate::data::qbox::slot_label(e.slot)
+        )),
+        Page::Heater(h) => Some(say!(language, "box.heater.dialog_title", n = h.number)),
+        Page::Backup(_) => Some(language.text("Backups").into()),
+        Page::Jog(i) => Some(format!("{} · {}", crate::data::qbox::slot_label(*i), language.text("Jog"))),
     }
 }
 

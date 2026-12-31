@@ -112,14 +112,7 @@ pub fn clock_row(ui: &mut Ui<Action>, s: &State, r: Rect) {
     } else {
         let top = inner.center_y() - (lh(17.0) + lh(13.5)) / 2.0;
         widgets::text(ui, inner.x, top, lh(17.0), ui.tr("Clock"), TextStyle::new(17.0, SEMIBOLD), ink);
-        let error = match s.language() {
-            crate::data::i18n::Language::Hungarian => format!("Nincs megadva · {}", tz.clock_error),
-            crate::data::i18n::Language::English => format!("Not set: {}", tz.clock_error),
-            crate::data::i18n::Language::French => format!("Non défini : {}", tz.clock_error),
-            crate::data::i18n::Language::Russian => format!("Не задано: {}", tz.clock_error),
-            crate::data::i18n::Language::Chinese => format!("未设置：{}", tz.clock_error),
-            crate::data::i18n::Language::Japanese => format!("未設定：{}", tz.clock_error),
-        };
+        let error = say!(s.language(), "screen.time_zone_not_set", error = tz.clock_error);
         widgets::text_fit(ui, inner.x, top + lh(17.0), lh(13.5), &error, TextStyle::new(13.5, 400), bad, name_w);
     }
 }

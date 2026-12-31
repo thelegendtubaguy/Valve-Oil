@@ -19,7 +19,7 @@ use crate::data::box_model::{runout_mode, RunoutMode};
 use crate::data::control;
 use crate::data::files;
 use crate::data::gcode;
-use crate::data::i18n::{plural, Language};
+use crate::data::i18n::Language;
 use crate::data::lights::CASELIGHT_PIN;
 use crate::data::measured;
 use crate::data::mesh_grid::{self, Field, Grid};
@@ -265,24 +265,12 @@ fn quiet_hours_shown(s: &State, draft: Option<[u32; 2]>) -> [u32; 2] {
 
 /// The Hours row's title, which VO UI words apart from a length of time in Hungarian.
 fn hours_title(ui: &Ui<Action>) -> &'static str {
-    match ui.locale() {
-        Language::Hungarian => "Időszak",
-        Language::Chinese => "时段",
-        Language::Japanese => "時間帯",
-        _ => ui.tr("Hours"),
-    }
+    say!(ui.locale(), "screen.quiet_hours")
 }
 
 /// The word between the start and end hours, VO UI's `window_to`.
 fn hours_to(language: Language) -> &'static str {
-    match language {
-        Language::English => "to",
-        Language::French => "à",
-        Language::Hungarian => "–",
-        Language::Russian => "до",
-        Language::Chinese => "至",
-        Language::Japanese => "〜",
-    }
+    say!(language, "updates.window.to")
 }
 
 /// An hour on the printer's clock (`docs/settings.md#clock`), as VO UI's `fmtHour` shows it.
@@ -412,33 +400,12 @@ fn cutter_text(s: &State) -> Option<String> {
     let language = s.language();
     let ago = |at| crate::data::format::ago(at, s.now, language);
     let (blade, total) = (cuts.blade, cuts.total);
-    let made = match language {
-        Language::English => format!("{blade} {}", if blade == 1 { "cut" } else { "cuts" }),
-        Language::French => format!("{blade} {}", if blade < 2 { "coupe" } else { "coupes" }),
-        Language::Russian => format!("{blade} {}", plural(blade, "рез", "реза", "резов")),
-        Language::Hungarian => format!("{blade} vágás"),
-        Language::Chinese => format!("已切割 {blade} 次"),
-        Language::Japanese => format!("{blade} 回カット"),
-    };
-    let since = |at| match language {
-        Language::English => format!("Counting started {}", ago(at)),
-        Language::French => format!("Comptage commencé {}", ago(at)),
-        Language::Russian => format!("Начало подсчёта: {}", ago(at)),
-        Language::Hungarian => format!("Számlálás kezdete: {}", ago(at)),
-        Language::Chinese => format!("开始计数：{}", ago(at)),
-        Language::Japanese => format!("カウント開始: {}", ago(at)),
-    };
-    let replaced = |at| match language {
-        Language::English => format!("Blade replaced {} · {total} in total", ago(at)),
-        Language::French => format!("Lame remplacée {} · {total} au total", ago(at)),
-        Language::Russian => format!("Замена лезвия: {} · Всего {total}", ago(at)),
-        Language::Hungarian => format!("Pengecsere: {} · Összesen {total}", ago(at)),
-        Language::Chinese => format!("刀片更换：{} · 共 {total} 次", ago(at)),
-        Language::Japanese => format!("刃の交換: {} · 合計 {total} 回", ago(at)),
-    };
+    let made = language.plural("box.cutter.cuts", blade, &[]);
+    let since = |at| say!(language, "box.cutter.started", ago = ago(at));
+    let replaced = |at| say!(language, "screen.blade_replaced_in_total", ago = ago(at), total = total);
     Some(match (cuts.replaced, cuts.since) {
         (Some(at), _) => format!("{made} · {}", replaced(at)),
-        (None, _) if total == 0 => crate::data::i18n::text(language, "No cuts counted yet").to_string(),
+        (None, _) if total == 0 => language.text("No cuts counted yet").to_string(),
         (None, Some(at)) => format!("{made} · {}", since(at)),
         (None, None) => made,
     })
@@ -497,14 +464,7 @@ fn mesh_reset_label(language: Language, f: Field, [x, y]: [f64; 2]) -> String {
         Field::Count => format!("{} × {}", gcode::number(x), gcode::number(y)),
         _ => format!("{}, {} mm", gcode::number(x), gcode::number(y)),
     };
-    match language {
-        Language::Hungarian => format!("Vissza: {value}"),
-        Language::English => format!("Reset to {value}"),
-        Language::French => format!("Remettre à {value}"),
-        Language::Russian => format!("Сбросить: {value}"),
-        Language::Chinese => format!("重置为 {value}"),
-        Language::Japanese => format!("{value} にリセット"),
-    }
+    say!(language, "settings.printer.reset", value = value)
 }
 
 /// The keypad's entry as the value Set saves: a whole number in the range.
@@ -581,14 +541,7 @@ pub fn mesh_keypad(ui: &mut Ui<Action>, s: &State, k: Option<&MeshKeypad>) {
     let (Some(k), Some(grid)) = (k, mesh_grid::read(&s.printer)) else { return };
     let (low, high) = grid.range(k.field, k.axis);
     let unit = if k.field == Field::Count { "" } else { " mm" };
-    let range = match s.language() {
-        Language::Hungarian => format!("{low}–{high}{unit}"),
-        Language::English => format!("{low} to {high}{unit}"),
-        Language::French => format!("{low} à {high}{unit}"),
-        Language::Russian => format!("{low}–{high}{unit}"),
-        Language::Chinese => format!("{low} 至 {high}{unit}"),
-        Language::Japanese => format!("{low}〜{high}{unit}"),
-    };
+    let range = say!(s.language(), "screen.range", low = low, high = high, unit = unit);
     let title = format!("{} {}", ui.tr(mesh_title(k.field)), ["X", "Y"][k.axis]);
     let value = k.entry.parse::<u32>().ok();
     let look = KeypadLook {
@@ -662,14 +615,9 @@ fn motors_off_choices(ui: &Ui<Action>, s: &State) -> Vec<(u32, String)> {
     MOTORS_OFF_CHOICES
         .iter()
         .map(|m| {
-            let label = match (s.language(), *m) {
-                (_, 0) => ui.tr("Never").to_string(),
-                (crate::data::i18n::Language::Hungarian, _) => format!("{m} p"),
-                (crate::data::i18n::Language::English, _) => format!("{m} m"),
-                (crate::data::i18n::Language::French, _) => format!("{m} min"),
-                (crate::data::i18n::Language::Russian, _) => format!("{m} мин"),
-                (crate::data::i18n::Language::Chinese, _) => format!("{m} 分钟"),
-                (crate::data::i18n::Language::Japanese, _) => format!("{m} 分"),
+            let label = match *m {
+                0 => ui.tr("Never").to_string(),
+                m => say!(s.language(), "screen.minutes_short", m = m),
             };
             (*m, label)
         })
@@ -732,14 +680,7 @@ impl Section {
             Section::Filament => ui.tr("Filament and Box"),
             Section::Hardware => ui.tr("Hardware"),
             // The act of printing, apart from Home's "Printing", which says a print runs.
-            Section::Printing => match ui.locale() {
-                Language::English => "Printing",
-                Language::French => "Impression",
-                Language::Hungarian => "Nyomtatás",
-                Language::Russian => "Печать",
-                Language::Chinese => "打印",
-                Language::Japanese => "印刷",
-            },
+            Section::Printing => say!(ui.locale(), "settings.sections.printing.label"),
         }
     }
 

@@ -467,20 +467,13 @@ pub fn act(view: &mut ControlView, s: &State, a: Act, now: Instant) -> Vec<Call>
             if let Some(g) = control::jog(p, axis, dir as f64 * step) {
                 return gcode(g);
             }
-            view.say = Some(match s.language() {
-                crate::data::i18n::Language::Hungarian => format!("A(z) {axis} tengely elérte a mozgáshatárt."),
-                crate::data::i18n::Language::English => format!("{axis} is at the end of its travel."),
-                crate::data::i18n::Language::French => format!("{axis} est en bout de course."),
-                crate::data::i18n::Language::Russian => format!("Ось {axis} достигла границы хода."),
-                crate::data::i18n::Language::Chinese => format!("{axis} 轴已到达行程终点。"),
-                crate::data::i18n::Language::Japanese => format!("{axis} は移動範囲の端にあります。"),
-            });
+            view.say = Some(say!(s.language(), "screen.axis_at_its_end", axis = axis));
         }
         Act::Jog(axis, dir) if view.moving_unhomed(p) => {
             let step = STEPS[view.step.min(STEPS.len() - 1)];
             let step = if axis == 'Z' { step.min(Z_STEP_MAX) } else { step };
             if view.inflight > 0 || p.text("idle_timeout", "state") == "Printing" {
-                view.say = Some(crate::data::i18n::text(s.language(), WAIT).into());
+                view.say = Some(s.language().text(WAIT).into());
             } else if let Some(g) = control::unhomed_move(&th, axis, dir as f64 * step) {
                 view.forced = Some(None);
                 return gcode(g);
@@ -797,7 +790,7 @@ pub fn title(ui: &mut Ui<Action>, s: &State, view: &ControlView, x: f32) {
     if lights::has_any(&s.printer) || view.sub == Sub::Lights {
         options.push(tab(Icon::Lightbulb, "Lights", Sub::Lights));
     }
-    let lubricate = lubricate::text(ui.locale(), "tab", &[]);
+    let lubricate = say!(ui.locale(), "lubricate.tab");
     if lubricate::offered(&s.printer) {
         options.push(Segment {
             label: Label::new(&lubricate, 16.0).icon(Icon::Droplet, 17.0),
@@ -884,7 +877,7 @@ fn jog_button(
     a: Act,
     enabled: bool,
 ) {
-    let text = crate::data::i18n::text(ui.locale(), text);
+    let text = ui.locale().text(text);
     widgets::button(ui, r, kind, Label::new(ui.tr(""), size), ui_act(a), enabled);
     let ink = ink_of(ui, kind, enabled);
     let h = icon_size + 2.0 + lh(size);
@@ -904,7 +897,7 @@ fn jog_button(
 
 /// The bed's buttons: the icon and text in a row from 12 px in, so the icons line up.
 fn bed_button(ui: &mut Ui<Action>, r: Rect, kind: ButtonKind, icon: Icon, text: &str, a: Act, enabled: bool) {
-    let text = crate::data::i18n::text(ui.locale(), text);
+    let text = ui.locale().text(text);
     widgets::button(ui, r, kind, Label::new(ui.tr(""), 15.0), ui_act(a), enabled);
     let ink = ink_of(ui, kind, enabled);
     ui.push(Step::Icon { icon, x: r.x + 12.0, y: r.center_y() - 10.0, size: 20.0, color: ink });
@@ -925,7 +918,7 @@ fn row_button(
     a: Act,
     enabled: bool,
 ) {
-    let text = crate::data::i18n::text(ui.locale(), text);
+    let text = ui.locale().text(text);
     widgets::button(ui, r, kind, Label::new(ui.tr(""), size), ui_act(a), enabled);
     let ink = ink_of(ui, kind, enabled);
     widgets::centered_label(ui, r, &Label::new(text, size).icon(icon, icon_size), CONTROL, gap, ink);
@@ -933,7 +926,7 @@ fn row_button(
 
 /// The width of a `.btn` with an icon and text and `side` padding.
 fn row_button_width(ui: &Ui<Action>, text: &str, size: f32, icon: f32, side: f32) -> f32 {
-    let text = crate::data::i18n::text(ui.locale(), text);
+    let text = ui.locale().text(text);
     2.0 * side + icon + 7.0 + ui.measure(text, &TextStyle::new(size, CONTROL))
 }
 
@@ -1042,7 +1035,7 @@ fn draw_move(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
     let column = |ui: &mut Ui<Action>, r: Rect, label: &str| -> Vec<Rect> {
         widgets::card(ui, r);
         let inner = r.inset(8.0);
-        let label = crate::data::i18n::text(ui.locale(), label);
+        let label = ui.locale().text(label);
         let lw = ui.measure(&label.to_uppercase(), &widgets::SECTION_LABEL);
         widgets::section_label(ui, inner.center_x() - lw / 2.0, inner.y, label);
         let cells = Rect::new(inner.x, inner.y + lh(12.5) + 6.0, inner.w, inner.h - lh(12.5) - 6.0);
@@ -1084,20 +1077,12 @@ fn draw_move(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
 
     let screen = crate::screens::frame::screen();
     if view.ask_unhomed {
-        let body = "Unhomed axes will move with no limits, so the toolhead can hit the frame and the bed can hit the \
-                    nozzle. After each move the motors switch off, so every axis needs homing again before printing.";
+        let body = say!(s.language(), "home.toolhead.unhomed_confirm_body");
         let yes = Label::new(ui.tr("Move without homing"), 17.0);
         ask(ui, screen, "Move without homing?", body, yes, Act::UnhomedNow);
     }
     if let Some(k) = view.keypad.as_ref().filter(|k| k.object == SPEED_KEYPAD) {
-        let range = match s.language() {
-            crate::data::i18n::Language::Hungarian => format!("{}–{} mm/s", SPEED_RANGE.0, SPEED_RANGE.1),
-            crate::data::i18n::Language::English => format!("{} to {} mm/s", SPEED_RANGE.0, SPEED_RANGE.1),
-            crate::data::i18n::Language::French => format!("{} à {} mm/s", SPEED_RANGE.0, SPEED_RANGE.1),
-            crate::data::i18n::Language::Russian => format!("{}–{} мм/с", SPEED_RANGE.0, SPEED_RANGE.1),
-            crate::data::i18n::Language::Chinese => format!("{}–{} mm/s", SPEED_RANGE.0, SPEED_RANGE.1),
-            crate::data::i18n::Language::Japanese => format!("{}〜{} mm/s", SPEED_RANGE.0, SPEED_RANGE.1),
-        };
+        let range = say!(s.language(), "tune.shaketune.range_mmps", from = SPEED_RANGE.0, to = SPEED_RANGE.1);
         let look = KeypadLook {
             hint: "",
             title: ui.tr("Extrude speed"),
@@ -1190,26 +1175,7 @@ fn draw_extruder(ui: &mut Ui<Action>, s: &State, view: &ControlView, r: Rect) {
         let at_w = ui.measure(ui.tr("at"), &small);
         widgets::text(ui, field.x - 6.0 - at_w, text_y, lh(15.0), ui.tr("at"), small, ink_3);
     } else {
-        let text = match s.language() {
-            crate::data::i18n::Language::Hungarian => {
-                format!("Fűtés {} °C-ra", heaters::js_round(control::min_extrude_temp(p)))
-            }
-            crate::data::i18n::Language::English => {
-                format!("Heat to {} °C", heaters::js_round(control::min_extrude_temp(p)))
-            }
-            crate::data::i18n::Language::French => {
-                format!("Chauffez à {} °C", heaters::js_round(control::min_extrude_temp(p)))
-            }
-            crate::data::i18n::Language::Russian => {
-                format!("Нагреть до {} °C", heaters::js_round(control::min_extrude_temp(p)))
-            }
-            crate::data::i18n::Language::Chinese => {
-                format!("加热至 {} °C", heaters::js_round(control::min_extrude_temp(p)))
-            }
-            crate::data::i18n::Language::Japanese => {
-                format!("{} °C まで加熱", heaters::js_round(control::min_extrude_temp(p)))
-            }
-        };
+        let text = say!(s.language(), "screen.heat_to", temp = heaters::js_round(control::min_extrude_temp(p)));
         let style = TextStyle::new(15.0, SEMIBOLD);
         let w = 14.0 + 6.0 + ui.measure(&text, &style);
         let x = foot.center_x() - w / 2.0;
@@ -1392,22 +1358,8 @@ fn draw_heat(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
         let name = crate::data::printer::heater_label(&k.object, s.language());
         let range = range_of(p, &k.object, klipper_target(p, &k.object));
         let (lo, hi) = keypad_range(range);
-        let title = match s.language() {
-            crate::data::i18n::Language::Hungarian => format!("{name} célértéke"),
-            crate::data::i18n::Language::English => format!("{name} target"),
-            crate::data::i18n::Language::French => format!("Consigne de {name}"),
-            crate::data::i18n::Language::Russian => format!("Цель: {name}"),
-            crate::data::i18n::Language::Chinese => format!("{name} 目标温度"),
-            crate::data::i18n::Language::Japanese => format!("{name} の目標温度"),
-        };
-        let range_text = match s.language() {
-            crate::data::i18n::Language::Hungarian => format!("{lo}–{hi} °C"),
-            crate::data::i18n::Language::English => format!("{lo} to {hi} °C"),
-            crate::data::i18n::Language::French => format!("{lo} à {hi} °C"),
-            crate::data::i18n::Language::Russian => format!("{lo}–{hi} °C"),
-            crate::data::i18n::Language::Chinese => format!("{lo}–{hi} °C"),
-            crate::data::i18n::Language::Japanese => format!("{lo}〜{hi}°"),
-        };
+        let title = say!(s.language(), "settings.presets.target_named", name = name);
+        let range_text = say!(s.language(), "screen.range_c", min = lo, max = hi);
         let entry = if k.entry == "0" { ui.tr("Off").to_string() } else { k.entry.clone() };
         let look = KeypadLook {
             hint: "",
@@ -1435,8 +1387,8 @@ fn cool_down_ask(ui: &mut Ui<Action>, screen: Rect) {
 
 /// A question with a body, Cancel, and a danger button for `yes`, in a card 440 wide over the whole screen.
 fn ask(ui: &mut Ui<Action>, screen: Rect, title: &str, body: &str, yes: Label, on_yes: Act) {
-    let title = crate::data::i18n::text(ui.locale(), title);
-    let body = crate::data::i18n::text(ui.locale(), body);
+    let title = ui.locale().text(title);
+    let body = ui.locale().text(body);
     widgets::dim(ui, screen);
     ui.hit(screen, ui_act(Act::Dismiss));
     let body_style = TextStyle::new(16.0, 400);
@@ -1515,7 +1467,7 @@ fn draw_fans(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
         });
         let name_x = row.x + 16.0 + 20.0 + 16.0;
         let name_style = TextStyle::new(19.0, SEMIBOLD);
-        let name_lines = widgets::wrap(ui, crate::data::i18n::text(ui.locale(), fan.name), &name_style, 260.0, 2);
+        let name_lines = widgets::wrap(ui, ui.locale().text(fan.name), &name_style, 260.0, 2);
         let name_y = mid - name_lines.len() as f32 * lh(19.0) / 2.0;
         for (line, text) in name_lines.iter().enumerate() {
             widgets::text(ui, name_x, name_y + line as f32 * lh(19.0), lh(19.0), text, name_style, ink);
@@ -1549,7 +1501,7 @@ fn light_row(ui: &mut Ui<Action>, r: Rect, title: &str, first: bool) -> Rect {
         inner.x,
         inner.center_y() - lh(17.0) / 2.0,
         lh(17.0),
-        crate::data::i18n::text(ui.locale(), title),
+        ui.locale().text(title),
         TextStyle::new(17.0, SEMIBOLD),
         ink,
     );
@@ -1617,7 +1569,7 @@ fn draw_led_strip(ui: &mut Ui<Action>, s: &State, r: Rect, effect: Option<Effect
 fn effect_row_button(ui: &mut Ui<Action>, s: &State, st: LightState, right: f32, cy: f32) {
     let action = ui_act(Act::RgbPicker(true));
     let style = TextStyle::new(16.0, CONTROL);
-    let label = crate::data::i18n::text(s.language(), st.effect_label());
+    let label = s.language().text(st.effect_label());
     let strip_w = 88.0;
     let w = 8.0 + strip_w + 12.0 + ui.measure(label, &style) + 10.0 + 18.0 + 10.0;
     let b = Rect::new(right - w, cy - 21.0, w, 42.0);

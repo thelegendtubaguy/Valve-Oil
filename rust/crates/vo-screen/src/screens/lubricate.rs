@@ -7,7 +7,6 @@ use super::control::Sub;
 use super::frame::{content, screen};
 use super::{Action, Tab};
 use crate::data::lubricate::{self, Change, Job, Move, Record, Status, JOBS};
-use crate::data::queue_text;
 use crate::data::state::State;
 use crate::gfx::color::Color;
 use crate::gfx::geom::Rect;
@@ -201,7 +200,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, page: &Page, sent: bool) {
     let (last, reminder) = rows.split_top(46.0, 8.0);
     // When it was last done, and Already oiled, or Undo once it's recorded. Neither while the printer moves.
     let (label, change) = if record.undo {
-        (lubricate::text(language, "undo", &[]), Change::Undo)
+        (say!(language, "lubricate.undo"), Change::Undo)
     } else {
         (job.text(language, "already"), Change::Done)
     };
@@ -226,7 +225,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, page: &Page, sent: bool) {
     let chevron = r.right() - 14.0 - 16.0;
     ui.push(Step::Icon { icon: Icon::ChevronDown, x: chevron, y: r.center_y() - 8.0, size: 16.0, color });
     let room = Rect::new(reminder.x, reminder.y, r.x - GAP - reminder.x, reminder.h);
-    let remind = lubricate::text(language, "reminder", &[]);
+    let remind = say!(language, "lubricate.reminder");
     lines(ui, room, &remind, TextStyle::new(15.0, 400), ink_2, 1);
 
     // The move, from the bottom up: its button, the hands, and above them what to do and what is hot.
@@ -247,7 +246,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, page: &Page, sent: bool) {
         widgets::button(ui, button, kind, Label::new(&text, size).icon(icon, 20.0), act_of(Act::Go), ready && !sent);
     }
     let small = TextStyle::new(15.0, 400);
-    let hands = widgets::wrap(ui, &lubricate::text(language, "hands", &[]), &small, rest.w, 2);
+    let hands = widgets::wrap(ui, &say!(language, "lubricate.hands"), &small, rest.w, 2);
     let (mut rest, hands_r) = rest.split_bottom(hands.len() as f32 * 20.0, GAP);
     for (i, text) in hands.iter().enumerate() {
         widgets::text(ui, hands_r.x, hands_r.y + i as f32 * 20.0, 20.0, text, small, ink_2);
@@ -307,16 +306,16 @@ fn lines(ui: &mut Ui<Action>, r: Rect, text: &str, style: TextStyle, color: Colo
 }
 
 fn stop_label(ui: &Ui<Action>, status: &Status, size: f32) -> Label<'static> {
-    let text = if status.stopping { ui.tr("Stopping…") } else { ui.locale().select("Stop", "Остановить") };
+    let text = if status.stopping { ui.tr("Stopping…") } else { say!(ui.locale(), "common.stop") };
     Label::new(text, size).icon(Icon::Square, size)
 }
 
 /// The question before the printer gets ready, as VO UI asks it.
 pub fn ask(ui: &mut Ui<Action>, s: &State) {
     let language = s.language();
-    let question = queue_text::text(language, "plate.title", &[]);
-    let no = queue_text::text(language, "plate.not_now", &[]);
-    let yes = lubricate::text(language, "plate_yes", &[]);
+    let question = say!(language, "queue.plate.title");
+    let no = say!(language, "queue.plate.not_now");
+    let yes = say!(language, "lubricate.plate_yes");
     // Each label 12 px inside its half of the card.
     let size = |ui: &Ui<Action>, text: &str| widgets::fitting(ui, text, TextStyle::new(17.0, CONTROL), 170.0).size;
     let (no, yes) = (Label::new(&no, size(ui, &no)), Label::new(&yes, size(ui, &yes)));

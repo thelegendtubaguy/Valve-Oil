@@ -396,7 +396,7 @@ fn clock_bounces_inside_the_panel_and_localizes_its_preview() {
             assert_eq!(directions, [(true, true); 2], "both axes reflect at their edges");
             let at = state.now;
             let (preview, _) = screens::settings::saver::record(&mut state, &look, &renderer.fonts, Saver::Clock, at);
-            let wake = vo_screen::data::i18n::text(language, "Tap to wake");
+            let wake = language.text("Tap to wake");
             assert!(preview.items.iter().any(|item| matches!(&item.step,
                 Step::Text { text, .. } if text == wake)));
             let before = screens::saver::key(&state, &look);

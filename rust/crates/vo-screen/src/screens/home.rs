@@ -173,14 +173,9 @@ fn idle_tile(ui: &mut Ui<Action>, r: Rect, s: &State, h: &Heater) {
     let trend = log.and_then(|l| trend(&l.temps, target));
     let doing = match trend {
         Some(Trend::Holding) => ui.tr("Holding").to_string(),
-        Some(Trend::Eta(secs)) => match s.language() {
-            crate::data::i18n::Language::Hungarian => format!("Fűtés · {}", format::duration(secs, s.language())),
-            crate::data::i18n::Language::English => format!("Heating · {}", format::duration(secs, s.language())),
-            crate::data::i18n::Language::French => format!("Chauffe · {}", format::duration(secs, s.language())),
-            crate::data::i18n::Language::Russian => format!("Нагрев · {}", format::duration(secs, s.language())),
-            crate::data::i18n::Language::Chinese => format!("加热中 · {}", format::duration(secs, s.language())),
-            crate::data::i18n::Language::Japanese => format!("加熱中 · {}", format::duration(secs, s.language())),
-        },
+        Some(Trend::Eta(secs)) => {
+            say!(s.language(), "screen.heating_left", time = format::duration(secs, s.language()))
+        }
         Some(Trend::Rate(r)) if r < 0.0 => format!("{} {}", ui.tr("Cooling"), rate_text(r)),
         Some(Trend::Rate(r)) => format!("{} {}", ui.tr("Warming"), rate_text(r)),
         Some(Trend::Steady) => ui.tr("Steady").to_string(),
@@ -288,14 +283,7 @@ fn last_print(ui: &mut Ui<Action>, r: Rect, s: &State, view: &PlateView) {
         (None, None) => {}
     }
     if let Some(lh) = job.meta.layer_height {
-        facts.push(match s.language() {
-            crate::data::i18n::Language::Hungarian => format!("{lh:.2} mm"),
-            crate::data::i18n::Language::English => format!("{lh:.2} mm"),
-            crate::data::i18n::Language::French => format!("{lh:.2} mm"),
-            crate::data::i18n::Language::Russian => format!("{lh:.2} мм"),
-            crate::data::i18n::Language::Chinese => format!("{lh:.2} mm"),
-            crate::data::i18n::Language::Japanese => format!("{lh:.2} mm"),
-        });
+        facts.push(say!(s.language(), "flows.distance", mm = format_args!("{lh:.2}")));
     }
     let lh14 = lh(15.0);
     widgets::text_fit(ui, info.x, y, lh14, &facts.join(" · "), TextStyle::new(15.0, 400), ink_2, info.w);
@@ -350,7 +338,7 @@ fn dry_card(ui: &mut Ui<Action>, r: Rect, s: &State, run: &bed_dry::Running) {
         widgets::text_fit(ui, x, y + lh(12.5) + 2.0, lh(24.0), &value, style, ink, col);
     }
     let stop = Rect::new(inner.x, inner.bottom() - 52.0, inner.w, 52.0);
-    let label = Label::new(s.language().select("Stop", "Остановить"), 17.0).icon(Icon::Square, 18.0);
+    let label = Label::new(say!(s.language(), "common.stop"), 17.0).icon(Icon::Square, 18.0);
     widgets::button(ui, stop, ButtonKind::Plain, label, Action::Dry(dry::Act::Stop), s.printer.ready());
 }
 
@@ -368,14 +356,7 @@ fn power_loss_card(ui: &mut Ui<Action>, r: Rect, s: &State, offer: &power_loss::
     let name = format::display_name(&offer.filename);
     widgets::text_fit(ui, inner.x, y, title_h, &name, TextStyle::new(21.0, BOLD), ink, inner.w);
     y += title_h;
-    let stopped = match s.language() {
-        crate::data::i18n::Language::Hungarian => format!("Leállt a(z) {}. rétegnél", offer.layer),
-        crate::data::i18n::Language::English => format!("Stopped at layer {}", offer.layer),
-        crate::data::i18n::Language::French => format!("Arrêtée à la couche {}", offer.layer),
-        crate::data::i18n::Language::Russian => format!("Остановлена на слое {}", offer.layer),
-        crate::data::i18n::Language::Chinese => format!("停在第 {} 层", offer.layer),
-        crate::data::i18n::Language::Japanese => format!("レイヤー {} で停止", offer.layer),
-    };
+    let stopped = say!(s.language(), "screen.stopped_at_layer", layer = offer.layer);
     widgets::text_fit(ui, inner.x, y, lh(15.0), &stopped, TextStyle::new(15.0, 400), ink_2, inner.w);
     y += lh(15.0);
     // Klipper refuses the resume while the toolhead's switch sees no filament: Resume is off until it's loaded.
@@ -475,15 +456,8 @@ pub enum PowerLossAct {
 
 /// "of 1000 g", the starting weight of a spool in the printer's own library.
 fn total_of(grams: f64, language: crate::data::i18n::Language) -> String {
-    use crate::data::i18n::Language;
     let g = grams.round();
-    match language {
-        Language::English => format!("of {g} g"),
-        Language::French => format!("sur {g} g"),
-        Language::Hungarian | Language::Japanese => format!("/ {g} g"),
-        Language::Russian => format!("из {g} г"),
-        Language::Chinese => format!("共 {g} g"),
-    }
+    say!(language, "screen.of_grams", g = g)
 }
 
 /// The mockups' `LoadedGauge`: the filament feeding the toolhead, its spool, what's left on it when Spoolman knows,
@@ -587,14 +561,10 @@ fn loaded_card(ui: &mut Ui<Action>, r: Rect, s: &State, model: &crate::data::box
                 inner.x,
                 y,
                 lh,
-                &match s.language() {
-                    _ if own => count(spool, s.language()),
-                    crate::data::i18n::Language::Hungarian => format!("Még {}", format::weight(left, s.language())),
-                    crate::data::i18n::Language::English => format!("{} left", format::weight(left, s.language())),
-                    crate::data::i18n::Language::French => format!("{} restants", format::weight(left, s.language())),
-                    crate::data::i18n::Language::Russian => format!("Осталось {}", format::weight(left, s.language())),
-                    crate::data::i18n::Language::Chinese => format!("剩余 {}", format::weight(left, s.language())),
-                    crate::data::i18n::Language::Japanese => format!("残り {}", format::weight(left, s.language())),
+                &if own {
+                    count(spool, s.language())
+                } else {
+                    say!(s.language(), "screen.weight_left", weight = format::weight(left, s.language()))
                 },
                 TextStyle::new(14.0, BOLD),
                 grams_ink(ui, spool, ink),
@@ -605,14 +575,10 @@ fn loaded_card(ui: &mut Ui<Action>, r: Rect, s: &State, model: &crate::data::box
                     inner.right(),
                     y,
                     lh,
-                    &match s.language() {
-                        _ if own => total_of(total, s.language()),
-                        crate::data::i18n::Language::Hungarian => format!("/ {}", format::weight(total, s.language())),
-                        crate::data::i18n::Language::English => format!("of {}", format::weight(total, s.language())),
-                        crate::data::i18n::Language::French => format!("sur {}", format::weight(total, s.language())),
-                        crate::data::i18n::Language::Russian => format!("из {}", format::weight(total, s.language())),
-                        crate::data::i18n::Language::Chinese => format!("共 {}", format::weight(total, s.language())),
-                        crate::data::i18n::Language::Japanese => format!("/ {}", format::weight(total, s.language())),
+                    &if own {
+                        total_of(total, s.language())
+                    } else {
+                        say!(s.language(), "screen.total_weight", weight = format::weight(total, s.language()))
                     },
                     TextStyle::new(14.0, 400),
                     ink_3,
@@ -697,14 +663,7 @@ fn fans_strip(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxState, fans: &[cra
             |c: &crate::data::qbox::Climate| crate::data::box_model::heat_left(Some(c), s.now).filter(|l| *l > 0.0);
         let (what, left, second) = if heating.len() == 1 {
             let target = first.target.unwrap_or(0.0);
-            let what = match s.language() {
-                crate::data::i18n::Language::Hungarian => format!("Fűtés {target:.0}°-ra"),
-                crate::data::i18n::Language::English => format!("Heating {target:.0}°"),
-                crate::data::i18n::Language::French => format!("Chauffe {target:.0}°"),
-                crate::data::i18n::Language::Russian => format!("Нагрев до {target:.0}°"),
-                crate::data::i18n::Language::Chinese => format!("加热至 {target:.0}°"),
-                crate::data::i18n::Language::Japanese => format!("{target:.0}° に加熱中"),
-            };
+            let what = say!(s.language(), "screen.heating_to", target = format_args!("{target:.0}"));
             let climate = [first.humidity.map(|v| format!("{v:.0}%")), first.temperature.map(|v| format!("{v:.0} °C"))]
                 .into_iter()
                 .flatten();
@@ -717,14 +676,7 @@ fn fans_strip(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxState, fans: &[cra
                 .filter_map(|c| left_of(c))
                 .fold(None, |m: Option<f64>, l| Some(m.map_or(l, |m| m.min(l))));
             let names = heating.iter().map(|c| format!("Box {}", c.number)).collect::<Vec<_>>().join(", ");
-            let what = match s.language() {
-                crate::data::i18n::Language::Hungarian => format!("{} Box fűt", heating.len()),
-                crate::data::i18n::Language::English => format!("{} Boxes heating", heating.len()),
-                crate::data::i18n::Language::French => format!("{} Box en chauffe", heating.len()),
-                crate::data::i18n::Language::Russian => format!("Box с нагревом: {}", heating.len()),
-                crate::data::i18n::Language::Chinese => format!("{} 个 Box 加热中", heating.len()),
-                crate::data::i18n::Language::Japanese => format!("{} 台の Box を加熱中", heating.len()),
-            };
+            let what = say!(s.language(), "screen.boxes_heating", count = heating.len());
             (what, soonest, names)
         };
         let left = left.map_or(String::new(), |l| format!(" · {}", format::duration(l, s.language())));

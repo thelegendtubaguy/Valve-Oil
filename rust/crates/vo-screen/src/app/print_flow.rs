@@ -377,7 +377,7 @@ impl App {
                     Some(message) => {
                         r.pending = None;
                         r.refused = Some(if message.is_empty() {
-                            crate::data::i18n::text(self.state.language(), "The printer refused the request").to_owned()
+                            self.state.language().text("The printer refused the request").to_owned()
                         } else {
                             message.to_owned()
                         });

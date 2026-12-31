@@ -65,7 +65,7 @@ impl App {
         match self.view.dry.as_mut() {
             Some(d) if d.phase == Phase::Preparing => d.phase = Phase::Ready,
             _ => {
-                let text = crate::data::i18n::text(self.state.language(), "Put the spools on the bed.");
+                let text = self.state.language().text("Put the spools on the bed.");
                 self.toast(Toast::ok(text, Instant::now()));
             }
         }

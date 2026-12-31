@@ -37,7 +37,7 @@ pub fn title(k: Klippy, language: crate::data::i18n::Language) -> &'static str {
         Klippy::Error => "Klipper reported an error",
         _ => "Klipper isn’t running",
     };
-    crate::data::i18n::text(language, english)
+    language.text(english)
 }
 
 /// Klipper's message as lines, without blank ones (as VO UI splits it).
@@ -139,28 +139,10 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
             .filter(|p| p.state == "running" && p.index > 0)
             .map(|p| {
                 let name = crate::data::vo_status::progress_step(&p.steps[p.index - 1], s.language());
-                match s.language() {
-                    crate::data::i18n::Language::Hungarian => format!("{}/{}. lépés · {name}", p.index, p.steps.len()),
-                    crate::data::i18n::Language::English => format!("Step {} of {}: {name}", p.index, p.steps.len()),
-                    crate::data::i18n::Language::French => format!("Étape {} sur {} : {name}", p.index, p.steps.len()),
-                    crate::data::i18n::Language::Russian => format!("Шаг {} из {}: {name}", p.index, p.steps.len()),
-                    crate::data::i18n::Language::Chinese => {
-                        format!("第 {} 步，共 {} 步：{name}", p.index, p.steps.len())
-                    }
-                    crate::data::i18n::Language::Japanese => {
-                        format!("手順 {} / {}：{name}", p.index, p.steps.len())
-                    }
-                }
+                say!(s.language(), "updates.install.step_named", n = p.index, total = p.steps.len(), step = name)
             });
         let text = match step {
-            Some(step) => match s.language() {
-                crate::data::i18n::Language::Hungarian => format!("A Valve Oil frissül. {step}"),
-                crate::data::i18n::Language::English => format!("Valve Oil is updating. {step}"),
-                crate::data::i18n::Language::French => format!("Valve Oil se met à jour. {step}"),
-                crate::data::i18n::Language::Russian => format!("Valve Oil обновляется. {step}"),
-                crate::data::i18n::Language::Chinese => format!("Valve Oil 正在更新。{step}"),
-                crate::data::i18n::Language::Japanese => format!("Valve Oil をアップデート中です。{step}"),
-            },
+            Some(step) => say!(s.language(), "screen.updating_step", step = step),
             None => ui.tr("Valve Oil is updating.").to_string(),
         };
         let y = row.center_y() - lh(16.0);

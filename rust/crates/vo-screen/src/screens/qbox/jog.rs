@@ -43,12 +43,11 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, b: &BoxModel, slot: &Slot) {
     let row = rest.split_top(BUTTON_H, 0.0).0;
     let w = (row.w - GAP) / 2.0;
     let ways = [
-        ("Pull back {mm} mm", "Toward the spool", Icon::ArrowLeft, -DISTANCE),
-        ("Feed {mm} mm", "Toward the toolhead", Icon::ArrowRight, DISTANCE),
+        (say!(ui.locale(), "screen.pull_back_mm", mm = DISTANCE), "Toward the spool", Icon::ArrowLeft, -DISTANCE),
+        (say!(ui.locale(), "screen.feed_mm", mm = DISTANCE), "Toward the toolhead", Icon::ArrowRight, DISTANCE),
     ];
     for (i, (label, toward, icon, distance)) in ways.into_iter().enumerate() {
         let r = Rect::new(row.x + i as f32 * (w + GAP), row.y, w, row.h);
-        let label = ui.tr(label).replace("{mm}", &DISTANCE.to_string());
         let label = Label::new(&label, 20.0).icon(icon, 24.0);
         widgets::button(ui, r, ButtonKind::Plain, label, BoxAction::Jog(slot.index, distance).into(), on);
         let line = Rect::new(r.x, r.bottom() + 6.0, r.w, lh(15.0));

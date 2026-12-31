@@ -6,6 +6,7 @@
 use super::format;
 use super::i18n::Language;
 use super::job::FileMeta;
+use super::schedule::nth;
 use crate::gfx::color::Color;
 use crate::gfx::image::{image_id, Image};
 use serde_json::Value;
@@ -238,14 +239,7 @@ pub fn local_day(epoch: f64) -> i64 {
 
 /// The weekday's letter for a day since 1970-01-01, a Thursday.
 pub fn weekday_letter(day: i64, language: Language) -> &'static str {
-    (match language {
-        Language::Hungarian => ["Cs", "P", "Szo", "V", "H", "K", "Sze"],
-        Language::Chinese => ["四", "五", "六", "日", "一", "二", "三"],
-        Language::Japanese => ["木", "金", "土", "日", "月", "火", "水"],
-        Language::English => ["T", "F", "S", "S", "M", "T", "W"],
-        Language::French => ["J", "V", "S", "D", "L", "M", "M"],
-        Language::Russian => ["Ч", "П", "С", "В", "П", "В", "С"],
-    })[day.rem_euclid(7) as usize]
+    nth(say!(language, "screen.date.weekday_letters"), day.rem_euclid(7) as usize)
 }
 
 /// Seconds printed on each of the seven local days up to `now`'s, today last, from `server.history.list` (each job's
@@ -265,71 +259,9 @@ pub fn week(result: &Value, now: f64) -> Week {
 
 /// The month and year an epoch time falls in: "March 2026".
 pub fn month_year(epoch: f64, language: Language) -> String {
-    const ENGLISH: [&str; 12] = [
-        "January",
-        "February",
-        "March",
-        "April",
-        "May",
-        "June",
-        "July",
-        "August",
-        "September",
-        "October",
-        "November",
-        "December",
-    ];
-    const RUSSIAN: [&str; 12] = [
-        "января",
-        "февраля",
-        "марта",
-        "апреля",
-        "мая",
-        "июня",
-        "июля",
-        "августа",
-        "сентября",
-        "октября",
-        "ноября",
-        "декабря",
-    ];
-    let (y, m, _, _, _) = format::local_time(epoch);
-    let months = match language {
-        // Chinese writes the month as a number between the year and 月.
-        Language::Chinese => return format!("{y}年{}月", m.clamp(1, 12)),
-        Language::Japanese => return format!("{y}年{}月", m.clamp(1, 12)),
-        Language::Hungarian => [
-            "január",
-            "február",
-            "március",
-            "április",
-            "május",
-            "június",
-            "július",
-            "augusztus",
-            "szeptember",
-            "október",
-            "november",
-            "december",
-        ],
-        Language::English => ENGLISH,
-        Language::French => [
-            "janvier",
-            "février",
-            "mars",
-            "avril",
-            "mai",
-            "juin",
-            "juillet",
-            "août",
-            "septembre",
-            "octobre",
-            "novembre",
-            "décembre",
-        ],
-        Language::Russian => RUSSIAN,
-    };
-    format!("{} {y}", months[(m.clamp(1, 12) - 1) as usize])
+    let (year, month, _, _, _) = format::local_time(epoch);
+    let month = nth(say!(language, "screen.date.month_names"), month.clamp(1, 12) as usize - 1);
+    say!(language, "screen.date.month_year", month = month, year = year)
 }
 
 /// The lines Rain shows from a piece of G-code: moves, the slicer's feature and layer comments, and fan and

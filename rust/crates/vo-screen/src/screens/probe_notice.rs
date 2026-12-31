@@ -6,6 +6,7 @@
 
 use super::Action;
 use crate::data::files::truthy;
+use crate::data::i18n::fill;
 use crate::data::printer::{Klippy, Printer};
 use crate::data::state::State;
 use crate::gfx::geom::Rect;
@@ -71,96 +72,20 @@ fn signed(v: f64) -> String {
 pub fn paragraphs(n: &Notice, language: crate::data::i18n::Language) -> Vec<String> {
     let mut out = Vec::with_capacity(3);
     if let (Some(from), Some(to), Some(adjust)) = (n.from, n.to, n.adjust) {
-        out.push(match language {
-            crate::data::i18n::Language::Hungarian => {
-                let way = if adjust > 0.0 { "közelebb" } else { "távolabb" };
-                format!(
-                    "A Valve Oil visszaállította a szonda gyári Z-eltolását ({} mm). Eddig {} mm volt. Az első réteg így {} mm-rel {way} kerül az asztalhoz képest.",
-                    mm(to), mm(from), mm(adjust.abs()),
-                )
-            }
-            crate::data::i18n::Language::English => {
-                let way = if adjust > 0.0 { "closer to" } else { "farther from" };
-                format!(
-                    "Valve Oil set the probe's Z offset back to QIDI's {} mm. It was {} mm, so prints now come out {} mm {way} the bed than before.",
-                    mm(to), mm(from), mm(adjust.abs()),
-                )
-            }
-            crate::data::i18n::Language::French => {
-                let way = if adjust > 0.0 { "plus près du" } else { "plus loin du" };
-                format!(
-                    "Valve Oil a remis l’offset Z de la sonde à la valeur QIDI de {} mm. Il était de {} mm, donc les impressions sortent {} mm {way} plateau qu’avant.",
-                    mm(to), mm(from), mm(adjust.abs()),
-                )
-            },
-            crate::data::i18n::Language::Russian => {
-                let way = if adjust > 0.0 { "ближе к столу" } else { "дальше от стола" };
-                format!(
-                    "Valve Oil вернул смещение Z датчика к значению QIDI: {} мм. Было {} мм, поэтому теперь модель печатается на {} мм {way}, чем раньше.",
-                    mm(to), mm(from), mm(adjust.abs()),
-                )
-            }
-            crate::data::i18n::Language::Chinese => {
-                let way = if adjust > 0.0 { "更靠近热床" } else { "更远离热床" };
-                format!(
-                    "Valve Oil 已将探针的 Z 偏移恢复为 QIDI 的 {} mm。原来为 {} mm，因此现在打印结果比之前{way} {} mm。",
-                    mm(to), mm(from), mm(adjust.abs()),
-                )
-            }
-            crate::data::i18n::Language::Japanese => {
-                let way = if adjust > 0.0 { "ベッドに近く" } else { "ベッドから遠く" };
-                format!(
-                    "Valve Oil がプローブの Z オフセットを QIDI の {} mm に戻しました。以前は {} mm だったため、印刷は以前より {2} mm {way}なります。",
-                    mm(to), mm(from), mm(adjust.abs()),
-                )
-            }
-        });
+        let change = if adjust > 0.0 {
+            say!(language, "app.probe_offset.changed_closer")
+        } else {
+            say!(language, "app.probe_offset.changed_farther")
+        };
+        out.push(fill(change, &[("to", &mm(to)), ("from", &mm(from)), ("shift", &mm(adjust.abs()))]));
     }
-    let mut how = match language {
-        crate::data::i18n::Language::Hungarian => {
-            "Mostantól csak a nyomtatási Z-eltolást állítsd. A gép megőrzi a nyomtatások között.".to_string()
-        }
-        crate::data::i18n::Language::English => {
-            "From now on, set the Z offset only with the print Z offset, which the printer saves between prints."
-                .to_string()
-        }
-        crate::data::i18n::Language::French => "Désormais, réglez l’offset Z uniquement avec l’offset Z d’impression, que l’imprimante garde d’une impression à l’autre.".to_string(),
-        crate::data::i18n::Language::Russian => {
-            "Теперь задавайте смещение Z только через смещение Z печати: принтер сохраняет его между заданиями."
-                .to_string()
-        }
-        crate::data::i18n::Language::Chinese => {
-            "今后请只用打印 Z 偏移来设置 Z 偏移，打印机会在打印之间保存它。".to_string()
-        }
-        crate::data::i18n::Language::Japanese => {
-            "今後、Z オフセットは印刷の Z オフセットだけで設定してください。プリンターは印刷をまたいで保存します。"
-                .to_string()
-        }
-    };
+    let mut how = say!(language, "app.probe_offset.from_now_on").to_string();
     if let Some(adjust) = n.adjust {
-        match language {
-            crate::data::i18n::Language::Hungarian => {
-                how.push_str(&format!(" A korábbi nyomtatáshoz módosítsd ennyivel · {} mm.", signed(adjust)));
-            }
-            crate::data::i18n::Language::English => {
-                how.push_str(&format!(" To print as before, change it by {} mm.", signed(adjust)));
-            }
-            crate::data::i18n::Language::French => {
-                how.push_str(&format!(" Pour imprimer comme avant, modifiez-le de {} mm.", signed(adjust)));
-            }
-            crate::data::i18n::Language::Russian => {
-                how.push_str(&format!(" Чтобы печатать как раньше, измените его на {} мм.", signed(adjust)));
-            }
-            crate::data::i18n::Language::Chinese => {
-                how.push_str(&format!("如需按原样打印，请将其调整 {} mm。", signed(adjust)));
-            }
-            crate::data::i18n::Language::Japanese => {
-                how.push_str(&format!("以前と同じように印刷するには、{} mm 調整してください。", signed(adjust)));
-            }
-        }
+        how.push_str(language.space());
+        how.push_str(&say!(language, "app.probe_offset.adjust", adjust = signed(adjust)));
     }
     out.push(how);
-    out.push(crate::data::i18n::text(language, CONFIRM).into());
+    out.push(language.text(CONFIRM).into());
     out
 }
 

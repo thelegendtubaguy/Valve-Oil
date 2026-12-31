@@ -45,19 +45,12 @@ pub fn armed(p: &Printer, language: crate::data::i18n::Language) -> Option<Strin
     let vars = p.status.get(VARIABLES)?;
     let on = |k: &str| vars.get(k).and_then(|v| v.get("enable")).and_then(Value::as_bool) == Some(true);
     Some(if on("pause_next_layer") {
-        crate::data::i18n::text(language, "Next layer").into()
+        language.text("Next layer").into()
     } else if on("pause_at_layer") {
         let layer = vars.get("pause_at_layer").and_then(|v| v.get("layer")).and_then(Value::as_u64).unwrap_or(0);
-        match language {
-            crate::data::i18n::Language::Hungarian => format!("{layer}. réteg"),
-            crate::data::i18n::Language::English => format!("Layer {layer}"),
-            crate::data::i18n::Language::French => format!("Couche {layer}"),
-            crate::data::i18n::Language::Russian => format!("Слой {layer}"),
-            crate::data::i18n::Language::Chinese => format!("第 {layer} 层"),
-            crate::data::i18n::Language::Japanese => format!("レイヤー {layer}"),
-        }
+        say!(language, "screen.layer_n", layer = layer)
     } else {
-        crate::data::i18n::text(language, "Off").into()
+        language.text("Off").into()
     })
 }
 
@@ -117,16 +110,8 @@ fn act(e: PauseEdit) -> Action {
 pub fn draw(ui: &mut Ui<Action>, s: &State, screen: Rect, d: &PauseDraft) {
     let p = &s.printer;
     let Some((next, at, current, total)) = available(p) else { return };
-    let error = layer_error(p, d).map(|_| match s.language() {
-        crate::data::i18n::Language::Hungarian => format!("Adj meg {current} utáni réteget, legfeljebb {total} lehet."),
-        crate::data::i18n::Language::English => format!("Enter a layer after {current}, up to {total}."),
-        crate::data::i18n::Language::French => format!("Entrez une couche après la {current}, jusqu’à {total}."),
-        crate::data::i18n::Language::Russian => format!("Введите слой после {current}, не выше {total}."),
-        crate::data::i18n::Language::Chinese => format!("请输入 {current} 之后的层数，最大 {total}。"),
-        crate::data::i18n::Language::Japanese => {
-            format!("{current} より後、{total} までのレイヤーを入力してください。")
-        }
-    });
+    let error =
+        layer_error(p, d).map(|_| say!(s.language(), "home.pause_layer.layer_error", current = current, total = total));
     let mut h = 20.0 + lh(21.0) + 8.0 + lh(15.0) + 12.0;
     if next {
         h += 52.0 + if d.next { 48.0 } else { 0.0 };
@@ -157,14 +142,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, screen: Rect, d: &PauseDraft) {
         ink,
         inner.w,
     );
-    let now = match s.language() {
-        crate::data::i18n::Language::Hungarian => format!("Aktuális réteg · {current} / {total}."),
-        crate::data::i18n::Language::English => format!("Now on layer {current} of {total}."),
-        crate::data::i18n::Language::French => format!("Couche {current} sur {total} en cours."),
-        crate::data::i18n::Language::Russian => format!("Сейчас слой {current} из {total}."),
-        crate::data::i18n::Language::Chinese => format!("当前位于第 {current} 层，共 {total} 层。"),
-        crate::data::i18n::Language::Japanese => format!("現在 {total} 層中 {current} 層目です。"),
-    };
+    let now = say!(s.language(), "home.pause_layer.now", current = current, total = total);
     let mut y = inner.y + lh(21.0) + 8.0;
     widgets::text(ui, inner.x, y, lh(15.0), &now, TextStyle::new(15.0, 400), ink_2);
     y += lh(15.0) + 12.0;
@@ -177,7 +155,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, screen: Rect, d: &PauseDraft) {
             row.x,
             row.center_y() - lh(16.0) / 2.0,
             lh(16.0),
-            crate::data::i18n::text(ui.locale(), label),
+            ui.locale().text(label),
             TextStyle::new(16.0, SEMIBOLD),
             ink,
         );

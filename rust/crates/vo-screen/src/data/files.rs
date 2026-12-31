@@ -59,9 +59,9 @@ impl Sort {
 
     pub fn label(self, language: super::i18n::Language) -> &'static str {
         match self {
-            Sort::Newest => super::i18n::text(language, "Newest"),
-            Sort::Name => super::i18n::text(language, "Name"),
-            Sort::Time => super::i18n::text(language, "Print time"),
+            Sort::Newest => language.text("Newest"),
+            Sort::Name => language.text("Name"),
+            Sort::Time => language.text("Print time"),
         }
     }
 }
@@ -99,19 +99,12 @@ pub enum Outcome {
 impl Outcome {
     pub fn label(self, language: super::i18n::Language) -> String {
         match self {
-            Outcome::New => super::i18n::text(language, "New").into(),
-            Outcome::Printed(n) if n > 1 => match language {
-                super::i18n::Language::Hungarian => format!("{n}× nyomtatva"),
-                super::i18n::Language::Chinese => format!("已打印 {n} 次"),
-                super::i18n::Language::Japanese => format!("{n} 回印刷"),
-                super::i18n::Language::English => format!("Printed {n}×"),
-                super::i18n::Language::French => format!("Imprimé {n}×"),
-                super::i18n::Language::Russian => format!("Напечатано {n}×"),
-            },
-            Outcome::Printed(_) => super::i18n::text(language, "Printed").into(),
-            Outcome::Printing => super::i18n::text(language, "Printing").into(),
-            Outcome::Cancelled => super::i18n::text(language, "Cancelled").into(),
-            Outcome::Failed => super::i18n::text(language, "Failed").into(),
+            Outcome::New => language.text("New").into(),
+            Outcome::Printed(n) if n > 1 => say!(language, "app.file.printed_times", n = n),
+            Outcome::Printed(_) => language.text("Printed").into(),
+            Outcome::Printing => language.text("Printing").into(),
+            Outcome::Cancelled => language.text("Cancelled").into(),
+            Outcome::Failed => language.text("Failed").into(),
         }
     }
 }

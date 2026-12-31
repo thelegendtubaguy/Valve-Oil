@@ -45,14 +45,7 @@ pub fn quiet_speed(s: &State) -> Option<f64> {
 /// VO UI's `home.tune.quiet_hours`.
 fn quiet_text(language: Language, speed: f64) -> String {
     let speed = crate::data::gcode::number(speed);
-    match language {
-        Language::English => format!("Quiet hours slow this print to {speed}%."),
-        Language::French => format!("Les heures calmes ralentissent cette impression à {speed} %."),
-        Language::Hungarian => format!("A csendes órák {speed}%-ra lassítják ezt a nyomtatást."),
-        Language::Russian => format!("Тихие часы замедляют эту печать до {speed}%."),
-        Language::Chinese => format!("静音时段会将本次打印速度降至 {speed}%。"),
-        Language::Japanese => format!("静音時間帯のため、この印刷は {speed}% に減速されます。"),
-    }
+    say!(language, "home.tune.quiet_hours", speed = speed)
 }
 
 const QUIET_STYLE: TextStyle = TextStyle::new(16.0, 400);
@@ -115,14 +108,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView) {
 
     // Speed, flow, pressure advance, and Z offset, with the Z steps under them.
     let z_step = Z_STEPS[view.z_step.min(Z_STEPS.len() - 1)];
-    let step = match s.language() {
-        crate::data::i18n::Language::Hungarian => format!("lépés {z_step}"),
-        crate::data::i18n::Language::English => format!("step {z_step}"),
-        crate::data::i18n::Language::French => format!("pas {z_step}"),
-        crate::data::i18n::Language::Russian => format!("шаг {z_step}"),
-        crate::data::i18n::Language::Chinese => format!("步长 {z_step}"),
-        crate::data::i18n::Language::Japanese => format!("ステップ {z_step}"),
-    };
+    let step = say!(s.language(), "screen.z_step_of", step = z_step);
     let mut rows: Vec<(Knob, &str, Option<String>)> = vec![(Knob::Speed, "Speed", None), (Knob::Flow, "Flow", None)];
     if p.num("extruder", "pressure_advance").is_some() {
         rows.push((Knob::PressureAdvance, "Pressure advance", None));
@@ -200,19 +186,10 @@ fn layer_and_objects(s: &State) -> Vec<(&'static str, String, PrintAction)> {
     let (count, left_out) = objects::count(p);
     let mut buttons: Vec<(&'static str, String, PrintAction)> = Vec::new();
     if count > 0 {
-        let sub = match (s.language(), left_out) {
-            (crate::data::i18n::Language::Hungarian, n) if n > 0 => format!("Még {} / {count}", count - left_out),
-            (crate::data::i18n::Language::English, n) if n > 0 => format!("{} of {count} left", count - left_out),
-            (crate::data::i18n::Language::French, n) if n > 0 => format!("{} sur {count} restants", count - left_out),
-            (crate::data::i18n::Language::Hungarian, _) => format!("{count} a lapon"),
-            (crate::data::i18n::Language::English, _) => format!("{count} on the plate"),
-            (crate::data::i18n::Language::French, _) => format!("{count} sur le plateau"),
-            (crate::data::i18n::Language::Russian, n) if n > 0 => format!("Осталось {} из {count}", count - left_out),
-            (crate::data::i18n::Language::Russian, _) => format!("На столе: {count}"),
-            (crate::data::i18n::Language::Chinese, n) if n > 0 => format!("剩余 {} / {count}", count - left_out),
-            (crate::data::i18n::Language::Japanese, n) if n > 0 => format!("残り {} / {count}", count - left_out),
-            (crate::data::i18n::Language::Chinese, _) => format!("热床上 {count} 个"),
-            (crate::data::i18n::Language::Japanese, _) => format!("ベッド上に {count} 個"),
+        let sub = if left_out > 0 {
+            say!(s.language(), "screen.parts_left", left = count - left_out, count = count)
+        } else {
+            say!(s.language(), "screen.parts_on_plate", count = count)
         };
         buttons.push(("Objects", sub, PrintAction::Objects));
     }
@@ -229,7 +206,7 @@ fn limit_card(ui: &mut Ui<Action>, r: Rect, flow: f64, hold: Hold, ready: bool) 
     let (ink, ink_2, accent_ink) = (t.ink, t.ink_2, t.accent_ink);
     widgets::card(ui, r);
     let number = crate::data::gcode::number(flow);
-    let (off, limit) = (ui.tr("Don't limit"), ui.tr("Limit to {flow} mm³/s").replace("{flow}", &number));
+    let (off, limit) = (ui.tr("Don't limit"), say!(ui.locale(), "home.tune.flow_hold", flow = number));
     let style = TextStyle::new(16.0, CONTROL);
     let w = ui.measure(off, &style).max(ui.measure(&limit, &style)) + 24.0;
     let inner = r.inset_xy(12.0, 0.0);
@@ -242,7 +219,7 @@ fn limit_card(ui: &mut Ui<Action>, r: Rect, flow: f64, hold: Hold, ready: bool) 
     let width = button.x - 8.0 - inner.x;
     let (text, weight, color) = match hold {
         Hold::Held => (format!("{number} {}", ui.tr("mm³/s")), 400, ink_2),
-        Hold::Slowing => (ui.tr("Slowed to {flow} mm³/s").replace("{flow}", &number), SEMIBOLD, accent_ink),
+        Hold::Slowing => (say!(ui.locale(), "home.tune.flow_slowed", flow = number), SEMIBOLD, accent_ink),
         Hold::Off => (ui.tr("No limit until this print ends").to_string(), SEMIBOLD, ink),
     };
     let sub = widgets::one_line(ui, &text, TextStyle::new(14.0, weight), width);
@@ -300,13 +277,12 @@ fn step_row(
     let name_style = TextStyle::new(16.0, SEMIBOLD);
     let width = minus.x - 8.0 - x;
     let (name_h, sub_h) = (16.0 * 1.25, 14.0 * 1.25);
-    let translated = crate::data::i18n::text(s.language(), name);
+    let translated = s.language().text(name);
     let name_lines =
         if sub.is_none() { widgets::wrap(ui, translated, &name_style, width, 2) } else { vec![translated.into()] };
     let names_h = name_h * name_lines.len() as f32;
     let sub_style = TextStyle::new(14.0, 400);
-    let sub_lines = sub
-        .map_or(Vec::new(), |sub| widgets::wrap(ui, crate::data::i18n::text(s.language(), sub), &sub_style, width, 2));
+    let sub_lines = sub.map_or(Vec::new(), |sub| widgets::wrap(ui, s.language().text(sub), &sub_style, width, 2));
     let top = mid - (names_h + sub_h * sub_lines.len() as f32) / 2.0;
     for (line, text) in name_lines.iter().enumerate() {
         widgets::text(ui, x, top + line as f32 * name_h, name_h, text, name_style, ink);
@@ -325,7 +301,7 @@ fn step_row(
     let ring = pending.then(|| Ring::inset(accent, 1.5));
     ui.push(Step::Box { r: value, radius: 12.0, fill: inset, ring });
     let text = value_text(knob, shown(s, view, knob));
-    let text = crate::data::i18n::text(s.language(), &text).to_string();
+    let text = s.language().text(&text).to_string();
     let style = TextStyle::new(21.0, BOLD);
     let w = ui.measure(&text, &style);
     ui.push(Step::Text {
@@ -383,7 +359,7 @@ fn two_line_button(ui: &mut Ui<Action>, r: Rect, title: &str, sub: &str, action:
     let (ink, ink_3) = (t.ink, t.ink_3);
     let (title_style, sub_style) = (TextStyle::new(16.0, CONTROL), TextStyle::new(13.5, CONTROL));
     let top = r.center_y() - (lh(16.0) + lh(13.5)) / 2.0;
-    let title = crate::data::i18n::text(ui.locale(), title);
+    let title = ui.locale().text(title);
     let fitted = ui.fit(title, &title_style, r.w - 16.0);
     let w = ui.measure(&fitted, &title_style);
     widgets::text(ui, r.center_x() - w / 2.0, top, lh(16.0), &fitted, title_style, ink);

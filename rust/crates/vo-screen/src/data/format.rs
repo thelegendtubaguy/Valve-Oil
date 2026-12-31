@@ -10,32 +10,11 @@ pub fn duration(seconds: f64, language: Language) -> String {
     let s = seconds.round() as u64;
     let (h, m) = (s / 3600, (s % 3600) / 60);
     if h > 0 {
-        match language {
-            Language::Hungarian => format!("{h} ó {m:02} p"),
-            Language::Chinese => format!("{h} 小时 {m:02} 分钟"),
-            Language::Japanese => format!("{h} 時間 {m:02} 分"),
-            Language::English => format!("{h} h {m:02} m"),
-            Language::French => format!("{h} h {m:02}"),
-            Language::Russian => format!("{h} ч {m:02} мин"),
-        }
+        say!(language, "common.time.hours_minutes", h = h, mm = format_args!("{m:02}"))
     } else if m > 0 {
-        match language {
-            Language::Hungarian => format!("{m} perc"),
-            Language::Chinese => format!("{m} 分钟"),
-            Language::Japanese => format!("{m} 分"),
-            Language::English => format!("{m} min"),
-            Language::French => format!("{m} min"),
-            Language::Russian => format!("{m} мин"),
-        }
+        say!(language, "common.time.minutes", m = m)
     } else {
-        match language {
-            Language::Hungarian => format!("{s} mp"),
-            Language::Chinese => format!("{s} 秒"),
-            Language::Japanese => format!("{s} 秒"),
-            Language::English => format!("{s} s"),
-            Language::French => format!("{s} s"),
-            Language::Russian => format!("{s} с"),
-        }
+        say!(language, "common.time.seconds", s = s)
     }
 }
 
@@ -43,11 +22,7 @@ pub fn duration(seconds: f64, language: Language) -> String {
 pub fn ago(epoch: f64, now: f64, language: Language) -> String {
     let d = now - epoch;
     if d < 90.0 {
-        match language {
-            Language::Chinese => "刚刚".into(),
-            Language::Japanese => "たった今".into(),
-            _ => language.select("just now", "только что").into(),
-        }
+        language.text("just now").into()
     } else if d < 3600.0 {
         let n = (d / 60.0).round() as u64;
         match language {
@@ -70,17 +45,7 @@ pub fn ago(epoch: f64, now: f64, language: Language) -> String {
         }
     } else if d < 86400.0 * 14.0 {
         let n = (d / 86400.0).round() as u64;
-        match language {
-            Language::Hungarian if n == 1 => "1 napja".into(),
-            Language::English if n == 1 => "1 day ago".into(),
-            Language::French if n == 1 => "il y a 1 jour".into(),
-            Language::Hungarian => format!("{n} napja"),
-            Language::Chinese => format!("{n} 天前"),
-            Language::Japanese => format!("{n} 日前"),
-            Language::English => format!("{n} days ago"),
-            Language::French => format!("il y a {n} jours"),
-            Language::Russian => format!("{n} {} назад", plural(n, "день", "дня", "дней")),
-        }
+        language.plural("common.time.days_ago", n, &[])
     } else {
         let (y, mo, day, _, _) = local_time(epoch);
         match language {
@@ -119,14 +84,7 @@ pub fn size(bytes: u64) -> String {
 
 /// A weight in grams as VO UI's Spoolman card shows it: "412 g", "1 kg", "1.2 kg".
 pub fn weight(grams: f64, language: Language) -> String {
-    let (g_unit, kg_unit) = match language {
-        Language::Hungarian => ("g", "kg"),
-        Language::Chinese => ("g", "kg"),
-        Language::Japanese => ("g", "kg"),
-        Language::English => ("g", "kg"),
-        Language::French => ("g", "kg"),
-        Language::Russian => ("г", "кг"),
-    };
+    let (g_unit, kg_unit) = if language == Language::Russian { ("г", "кг") } else { ("g", "kg") };
     if grams >= 1000.0 {
         let kg = grams / 1000.0;
         if (kg - kg.round()).abs() < 0.05 {
@@ -243,18 +201,7 @@ pub fn hour(h: u32, twelve: bool, language: Language) -> String {
 
 /// The hour on a 12-hour clock and the half of the day it's in.
 fn twelve_hour(h: u32, language: Language) -> (u32, &'static str) {
-    let half = match (language, h < 12) {
-        (Language::Russian, true) => "ДП",
-        (Language::Russian, false) => "ПП",
-        (Language::Hungarian, true) => "de.",
-        (Language::Hungarian, false) => "du.",
-        (Language::Chinese, true) => "上午",
-        (Language::Japanese, true) => "午前",
-        (Language::Chinese, false) => "下午",
-        (Language::Japanese, false) => "午後",
-        (_, true) => "AM",
-        (_, false) => "PM",
-    };
+    let half = if h < 12 { say!(language, "screen.am") } else { say!(language, "screen.pm") };
     (if h.is_multiple_of(12) { 12 } else { h % 12 }, half)
 }
 

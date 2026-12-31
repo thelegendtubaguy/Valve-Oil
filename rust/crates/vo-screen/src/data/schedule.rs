@@ -68,10 +68,7 @@ impl Notice {
     /// The line under the notice: why it didn't start, or Klipper's message as it is.
     pub fn reason_text(&self, language: Language) -> String {
         match self.reason {
-            Reason::Missed => language.select(
-                "The printer was off or Klipper was stopped at that time.",
-                "В это время принтер был выключен или Klipper был остановлен.",
-            ),
+            Reason::Missed => language.text("The printer was off or Klipper was stopped at that time."),
             Reason::Failed => self.message.as_str(),
         }
         .to_string()
@@ -138,50 +135,28 @@ impl When {
     }
 }
 
-const WEEKDAYS: [[&str; 7]; 6] = [
-    ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
-    ["вс", "пн", "вт", "ср", "чт", "пт", "сб"],
-    ["V", "H", "K", "Sze", "Cs", "P", "Szo"],
-    ["日", "一", "二", "三", "四", "五", "六"],
-    ["日", "月", "火", "水", "木", "金", "土"],
-    ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."],
-];
-const MONTHS_EN: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const MONTHS_RU: [&str; 12] =
-    ["янв.", "февр.", "мар.", "апр.", "мая", "июн.", "июл.", "авг.", "сент.", "окт.", "нояб.", "дек."];
-const MONTHS_HU: [&str; 12] =
-    ["jan.", "febr.", "márc.", "ápr.", "máj.", "jún.", "júl.", "aug.", "szept.", "okt.", "nov.", "dec."];
-const MONTHS_FR: [&str; 12] =
-    ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
+/// The word at `i` of a message that lists some.
+pub fn nth(words: &'static str, i: usize) -> &'static str {
+    words.split(' ').nth(i).unwrap_or_default()
+}
+
+fn month_name(month: u32, language: Language) -> &'static str {
+    nth(say!(language, "screen.date.months"), month.clamp(1, 12) as usize - 1)
+}
 
 /// A local day with its weekday, for Later's date: "Mon, Dec 21".
 pub fn day_text(day: i64, language: Language) -> String {
     let (_, month, date, _, _, _) = vo_common::tz::civil(day * 86400);
-    let month = month.clamp(1, 12) as usize - 1;
     // 1970-01-01 was a Thursday.
-    let weekday = (day + 4).rem_euclid(7) as usize;
-    match language {
-        Language::English => format!("{}, {} {date}", WEEKDAYS[0][weekday], MONTHS_EN[month]),
-        Language::Russian => format!("{}, {date} {}", WEEKDAYS[1][weekday], MONTHS_RU[month]),
-        Language::Hungarian => format!("{} {date}., {}", MONTHS_HU[month], WEEKDAYS[2][weekday]),
-        Language::Chinese => format!("{}月{date}日 周{}", month + 1, WEEKDAYS[3][weekday]),
-        Language::Japanese => format!("{}月{date}日({})", month + 1, WEEKDAYS[4][weekday]),
-        Language::French => format!("{} {date} {}", WEEKDAYS[5][weekday], MONTHS_FR[month]),
-    }
+    let weekday = nth(say!(language, "screen.date.weekdays"), (day + 4).rem_euclid(7) as usize);
+    say!(language, "screen.date.day", weekday = weekday, month = month_name(month, language), date = date)
 }
 
 /// A start time on the printer's clock, its date and its time, as VO UI's `fmtDayTime` gives it: "Dec 21, 3:00 PM".
 pub fn when_text(epoch: f64, twelve: bool, language: Language) -> String {
     let (_, month, date, hour, minute) = format::local_time(epoch);
-    let m = month.clamp(1, 12) as usize - 1;
     let time = format::hour_minute(hour, minute, twelve, language);
-    match language {
-        Language::English => format!("{} {date}, {time}", MONTHS_EN[m]),
-        Language::Russian => format!("{date} {}, {time}", MONTHS_RU[m]),
-        Language::Hungarian => format!("{} {date}. {time}", MONTHS_HU[m]),
-        Language::Chinese | Language::Japanese => format!("{}月{date}日 {time}", m + 1),
-        Language::French => format!("{date} {} à {time}", MONTHS_FR[m]),
-    }
+    say!(language, "screen.date.time", month = month_name(month, language), date = date, time = time)
 }
 
 /// When something happened, as VO UI's `fmtDate` gives it: the day and time, with the year unless it's this one.
@@ -190,15 +165,8 @@ pub fn past_text(epoch: f64, now: f64, twelve: bool, language: Language) -> Stri
     if year == format::local_time(now).0 {
         return when_text(epoch, twelve, language);
     }
-    let m = month.clamp(1, 12) as usize - 1;
     let time = format::hour_minute(hour, minute, twelve, language);
-    match language {
-        Language::English => format!("{} {date}, {year}, {time}", MONTHS_EN[m]),
-        Language::Russian => format!("{date} {} {year}, {time}", MONTHS_RU[m]),
-        Language::Hungarian => format!("{year}. {} {date}. {time}", MONTHS_HU[m]),
-        Language::Chinese | Language::Japanese => format!("{year}年{month}月{date}日 {time}"),
-        Language::French => format!("{date} {} {year} à {time}", MONTHS_FR[m]),
-    }
+    say!(language, "screen.date.year", month = month_name(month, language), date = date, year = year, time = time)
 }
 
 /// The hour stepper's value: "3 PM" on a 12-hour clock, "15" on a 24-hour one.
@@ -219,35 +187,21 @@ pub fn minute_text(minute: u32) -> String {
 pub fn replaces_text(s: &Scheduled, twelve: bool, language: Language) -> String {
     let file = format::display_name(&s.file);
     let time = when_text(s.at, twelve, language);
-    match language {
-        Language::English => format!("Replaces {file}, scheduled for {time}."),
-        Language::Russian => format!("Заменит печать {file}, запланированную на {time}."),
-        Language::Hungarian => format!("Lecseréli a(z) {time} időpontra ütemezett {file} nyomtatást."),
-        Language::Chinese => format!("将替换已预约在 {time} 开始的 {file}。"),
-        Language::Japanese => format!("{time} に予約済みの {file} を置き換えます。"),
-        Language::French => format!("Remplace {file}, programmé pour le {time}."),
-    }
+    say!(language, "app.print.replaces", file = file, time = time)
 }
 
 /// The toast once a print is scheduled.
 pub fn will_start_text(file: &str, at: f64, twelve: bool, language: Language) -> String {
     let file = format::display_name(file);
     let time = when_text(at, twelve, language);
-    match language {
-        Language::English => format!("{file} will start {time}."),
-        Language::Russian => format!("Печать {file} начнётся {time}."),
-        Language::Hungarian => format!("{file} indul: {time}."),
-        Language::Chinese => format!("{file} 将于 {time} 开始。"),
-        Language::Japanese => format!("{file} は {time} に開始します。"),
-        Language::French => format!("{file} démarrera le {time}."),
-    }
+    say!(language, "app.print.scheduled", file = file, time = time)
 }
 
 /// Home's line under the scheduled file: when it starts, or when it joins the queue.
 pub fn home_text(s: &Scheduled, twelve: bool, language: Language) -> String {
     if s.joins_queue {
         let time = when_text(s.at, twelve, language);
-        return super::queue_text::text(language, "schedule_joins", &[("time", &time)]);
+        return say!(language, "queue.schedule_joins", time = time);
     }
     starts_text(s.at, twelve, language)
 }
@@ -255,28 +209,14 @@ pub fn home_text(s: &Scheduled, twelve: bool, language: Language) -> String {
 /// When a scheduled print starts.
 pub fn starts_text(at: f64, twelve: bool, language: Language) -> String {
     let time = when_text(at, twelve, language);
-    match language {
-        Language::English => format!("Starts {time}"),
-        Language::Russian => format!("Начало: {time}"),
-        Language::Hungarian => format!("Indul: {time}"),
-        Language::Chinese => format!("{time} 开始"),
-        Language::Japanese => format!("{time} に開始"),
-        Language::French => format!("Démarre le {time}"),
-    }
+    say!(language, "home.schedule.starts", time = time)
 }
 
 /// Home's notice of a scheduled print that didn't start.
 pub fn didnt_start_text(n: &Notice, twelve: bool, language: Language) -> String {
     let file = format::display_name(&n.file);
     let time = when_text(n.at, twelve, language);
-    match language {
-        Language::English => format!("{file} didn't start at {time}."),
-        Language::Russian => format!("Печать {file} не запустилась в {time}."),
-        Language::Hungarian => format!("{file} nem indult el ekkor: {time}."),
-        Language::Chinese => format!("{file} 未能在 {time} 开始。"),
-        Language::Japanese => format!("{file} は {time} に開始されませんでした。"),
-        Language::French => format!("{file} n’a pas démarré le {time}."),
-    }
+    say!(language, "home.schedule.not_started", file = file, time = time)
 }
 
 #[cfg(test)]

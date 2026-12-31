@@ -15,7 +15,7 @@ use crate::data::job::Job;
 use crate::data::other_queues::{free, offered, OtherPrint, Picture};
 use crate::data::peers::{Paired, Stage, Take};
 use crate::data::state::State;
-use crate::data::{bed_dry, power_loss, print_queue, queue_text, schedule};
+use crate::data::{bed_dry, power_loss, print_queue, schedule};
 use crate::gfx::geom::Rect;
 use crate::gfx::icons::Icon;
 use crate::gfx::text::{baseline, TextStyle};
@@ -137,7 +137,7 @@ pub fn home_card(ui: &mut Ui<Action>, s: &State, r: Rect) -> bool {
     ui.push(Step::Box { r: well(bottom), radius: 12.0, fill: inset, ring: None });
     let key = (printer.printer.id.clone(), print.id.clone(), HOME_PICTURE);
     plate::image_in(ui, well(bottom), s.others.pictures.get(&key));
-    let waiting = queue_text::text(language, "other.waiting", &[("name", &printer.printer.name)]);
+    let waiting = say!(language, "queue.other.waiting", name = printer.printer.name);
     let style = TextStyle::new(14.0, SEMIBOLD);
     // The card has one print, and the queue has them all.
     let more = prints.len() > 1 || offered(s).len() > 1;
@@ -163,7 +163,7 @@ pub fn home_card(ui: &mut Ui<Action>, s: &State, r: Rect) -> bool {
     let runs = [(name.as_str(), title, ink, 0.0), (copies.as_str(), count, ink_3, 8.0)];
     widgets::text_runs(ui, x, baseline(y + label, lh(19.0), 19.0), &runs);
     widgets::text_fit(ui, x, y + label + lh(19.0), lh(14.0), &facts(print, language), small, ink_2, room);
-    let here = queue_text::text(language, "other.print_here", &[]);
+    let here = say!(language, "queue.other.print_here");
     let action = Action::Queue(QueueAct::PrintHere(printer.printer.id.clone(), print.id.clone()));
     plate::answer(ui, button(bottom), ButtonKind::Primary, (Icon::Play, 17.0), &here, 15.0, action, true);
     true

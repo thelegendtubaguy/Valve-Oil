@@ -31,22 +31,8 @@ pub fn title(ui: &mut Ui<Action>, r: Rect, edit: &Edit) {
     let heading = match &edit.what {
         Editing::Name => ui.tr("Printer name").to_string(),
         Editing::Address => ui.tr("Add by address").to_string(),
-        Editing::ItemName { printer, .. } => match ui.locale() {
-            crate::data::i18n::Language::English => format!("New name for {printer}'s"),
-            crate::data::i18n::Language::French => format!("Nouveau nom pour celui de {printer}"),
-            crate::data::i18n::Language::Hungarian => format!("Új név a másiknak ({printer})"),
-            crate::data::i18n::Language::Russian => format!("Новое имя для элемента с {printer}"),
-            crate::data::i18n::Language::Chinese => format!("{printer} 上那一项的新名称"),
-            crate::data::i18n::Language::Japanese => format!("{printer} 側の新しい名前"),
-        },
-        Editing::Password { ssid } => match ui.locale() {
-            crate::data::i18n::Language::Hungarian => format!("Kapcsolódás · {ssid}"),
-            crate::data::i18n::Language::English => format!("Join {ssid}"),
-            crate::data::i18n::Language::French => format!("Rejoindre {ssid}"),
-            crate::data::i18n::Language::Russian => format!("Подключение к {ssid}"),
-            crate::data::i18n::Language::Chinese => format!("加入 {ssid}"),
-            crate::data::i18n::Language::Japanese => format!("{ssid} に接続"),
-        },
+        Editing::ItemName { printer, .. } => say!(ui.locale(), "printers.same.name_for", name = printer),
+        Editing::Password { ssid } => say!(ui.locale(), "screen.join_network", name = ssid),
     };
     if edit.message.is_empty() {
         widgets::text_fit(ui, x, r.center_y() - lh(19.0) / 2.0, lh(19.0), &heading, TextStyle::new(19.0, BOLD), ink, w);

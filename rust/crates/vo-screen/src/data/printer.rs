@@ -698,9 +698,9 @@ pub fn heater_name(object: &str) -> String {
 /// The selected-language label for a built-in heater. Unknown Klipper object names remain external data.
 pub fn heater_label(object: &str, language: super::i18n::Language) -> String {
     match object {
-        "extruder" => super::i18n::text(language, "Nozzle").into(),
-        "heater_bed" => super::i18n::text(language, "Bed").into(),
-        "heater_generic chamber" => super::i18n::text(language, "Chamber").into(),
+        "extruder" => language.text("Nozzle").into(),
+        "heater_bed" => language.text("Bed").into(),
+        "heater_generic chamber" => language.text("Chamber").into(),
         _ => heater_name(object),
     }
 }

@@ -7,7 +7,6 @@
 
 use super::{App, Req};
 use crate::data::commands;
-use crate::data::i18n;
 use crate::data::power_loss;
 use crate::data::printer::Klippy;
 use crate::screens::home::PowerLossAct;
@@ -55,12 +54,12 @@ impl App {
                 }
                 // Checked again just before it's sent, as VO UI's confirmation does.
                 if !power_loss::allowed_now(&self.state) {
-                    let text = i18n::text(self.state.language(), BUSY);
+                    let text = self.state.language().text(BUSY);
                     self.toast(Toast::error(text, Instant::now()));
                     return;
                 }
                 if power_loss::filament_missing(&self.state) {
-                    let text = i18n::text(self.state.language(), LOAD_FIRST);
+                    let text = self.state.language().text(LOAD_FIRST);
                     self.toast(Toast::error(text, Instant::now()));
                     return;
                 }

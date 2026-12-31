@@ -11,7 +11,7 @@ use super::parts;
 use super::{BoxAction, Step};
 use crate::data::box_model::{self as model, BoxModel};
 use crate::data::filaments::{self, Filament, Picked};
-use crate::data::i18n::{self, Language};
+use crate::data::i18n::Language;
 use crate::data::qbox::{Slot, EXTERNAL_SLOT};
 use crate::data::state::State;
 use crate::gfx::color::Color;
@@ -122,17 +122,10 @@ pub(super) fn in_use(b: &BoxModel) -> Vec<(Color, String)> {
 /// A color's name: the palette's, translated, `Custom #RRGGBB` for any other, or No color.
 pub fn color_text(language: Language, c: Option<Color>) -> String {
     match c {
-        None => i18n::text(language, "No color").to_string(),
+        None => language.text("No color").to_string(),
         Some(c) => match filaments::color_name(c) {
-            Some(name) => i18n::text(language, name).to_string(),
-            None => match language {
-                Language::Hungarian => format!("Egyéni #{}", filaments::hex6(c)),
-                Language::English => format!("Custom #{}", filaments::hex6(c)),
-                Language::French => format!("Personnalisée #{}", filaments::hex6(c)),
-                Language::Chinese => format!("自定义 #{}", filaments::hex6(c)),
-                Language::Japanese => format!("カスタム #{}", filaments::hex6(c)),
-                Language::Russian => format!("Свой #{}", filaments::hex6(c)),
-            },
+            Some(name) => language.text(name).to_string(),
+            None => say!(language, "screen.custom_color", color = filaments::hex6(c)),
         },
     }
 }
@@ -299,12 +292,12 @@ fn picked_data_name(s: &State, b: &BoxModel, e: &Edit) -> Option<String> {
 }
 
 fn picked_label(language: Language, name: Option<String>) -> String {
-    name.unwrap_or_else(|| i18n::text(language, "Choose a filament").into())
+    name.unwrap_or_else(|| language.text("Choose a filament").into())
 }
 
 /// The picked filament's name, or the owned fallback used by tag-write state.
 pub fn picked_name(s: &State, b: &BoxModel, e: &Edit) -> String {
-    picked_data_name(s, b, e).unwrap_or_else(|| i18n::text(s.language(), "Choose a filament").into())
+    picked_data_name(s, b, e).unwrap_or_else(|| s.language().text("Choose a filament").into())
 }
 
 /// The blank spool tag answer's button.
@@ -646,14 +639,7 @@ pub(crate) fn material_choices(
     y += parts::grid_height(families.len(), 6, 48.0) + 12.0;
     let types = filaments::types(offer, &family);
     if types.len() > 1 {
-        let label = match ui.locale() {
-            Language::Hungarian => format!("{family} típusa"),
-            Language::English => format!("{family} type"),
-            Language::French => format!("Type {family}"),
-            Language::Chinese => format!("{family} 类型"),
-            Language::Japanese => format!("{family} の種類"),
-            Language::Russian => format!("Тип {family}"),
-        };
+        let label = say!(ui.locale(), "screen.family_type", family = family);
         widgets::section_label(ui, c.x, y, &label);
         y += LABEL + LABEL_GAP;
         let options: Vec<(String, String)> =
@@ -683,24 +669,16 @@ pub(crate) fn list_options(
         let options = filaments::brands(offer, kind).into_iter().map(|v| (v.clone(), v)).collect();
         // A support names what it supports: PLA Support, or PAHT Support where its family has several.
         let label = filaments::type_label(offer, kind, ui.locale());
-        let name = match ui.locale() {
-            _ if !filaments::is_support(kind) => kind.to_string(),
-            _ if label != ui.tr("Support") => label,
-            Language::Hungarian => format!("{} {label}", filaments::family_of(kind)),
-            Language::English => format!("{} {label}", filaments::family_of(kind)),
-            Language::French => format!("{} {label}", filaments::family_of(kind)),
-            Language::Chinese => format!("{} {label}", filaments::family_of(kind)),
-            Language::Japanese => format!("{} {label}", filaments::family_of(kind)),
-            Language::Russian => format!("{label} {}", filaments::family_of(kind)),
+        let name = if !filaments::is_support(kind) {
+            kind.to_string()
+        } else if label != ui.tr("Support") {
+            label
+        } else if ui.locale() == Language::Russian {
+            format!("{label} {}", filaments::family_of(kind))
+        } else {
+            format!("{} {label}", filaments::family_of(kind))
         };
-        let label = match ui.locale() {
-            Language::Hungarian => format!("{name} gyártói"),
-            Language::English => format!("{name} brands"),
-            Language::French => format!("Marques {name}"),
-            Language::Chinese => format!("{name} 品牌"),
-            Language::Japanese => format!("{name} のブランド"),
-            Language::Russian => format!("Бренды {name}"),
-        };
+        let label = say!(ui.locale(), "screen.type_brands", name = name);
         (options, label, 52.0)
     } else {
         let vendor = current.map(|f| f.vendor.as_str());

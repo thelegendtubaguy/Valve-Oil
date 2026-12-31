@@ -204,7 +204,7 @@ fn summary(s: &State, preset: &Preset) -> String {
         .into_iter()
         .filter(|(_, v)| *v > 0.0)
         .map(|(o, v)| match o.as_str() {
-            AUX_OBJECT => format!("{} {v:.0}%", crate::data::i18n::text(s.language(), "Aux")),
+            AUX_OBJECT => format!("{} {v:.0}%", s.language().text("Aux")),
             "extruder" | "heater_bed" => format!("{v:.0}°"),
             _ => format!("{} {v:.0}°", crate::data::printer::heater_label(&o, s.language())),
         })

@@ -1649,7 +1649,7 @@ fn a_slot_the_box_stopped_feeding_offers_try_again() {
 
 #[test]
 fn a_slots_warning_shows_in_full_on_every_panel() {
-    use crate::data::i18n::{text, Language};
+    use crate::data::i18n::Language;
     use crate::gfx::geom::Scale;
     for (fixture, hint) in [
         ("box-slot-feed-stopped.json", "Check that its spool turns freely, then try again."),
@@ -1680,7 +1680,7 @@ fn a_slots_warning_shows_in_full_on_every_panel() {
                     .concat();
                 let bare = |s: &str| s.replace(' ', "");
                 assert!(
-                    bare(&shown).contains(&bare(text(language, hint))),
+                    bare(&shown).contains(&bare(language.text(hint))),
                     "{fixture} {language:?} at {height}: {shown}"
                 );
             }

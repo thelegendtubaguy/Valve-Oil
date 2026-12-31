@@ -543,9 +543,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &CalibrationView, motion: &Mot
         if s.printer.has("z_tilt") {
             parts.push(ui.tr("Levels the bed with Z tilt."));
         }
-        parts.push(
-            ui.tr("Takes a full bed mesh and saves it as a bed profile named \"default\". Takes about 7 minutes."),
-        );
+        parts.push(say!(ui.locale(), "tune.full.bed_detail"));
         parts.push(ui.tr(if phase {
             "Run input shaper and phase correction first."
         } else {

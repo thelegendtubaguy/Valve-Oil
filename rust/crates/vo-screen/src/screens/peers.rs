@@ -223,99 +223,47 @@ pub fn draw_over(ui: &mut Ui<Action>, s: &State, shown: Shown) {
 
 /// "Pair with Plus 5?"
 fn question(name: &str, language: Language) -> String {
-    match language {
-        Language::English => format!("Pair with {name}?"),
-        Language::French => format!("Associer avec {name} ?"),
-        Language::Hungarian => format!("Párosítod ezzel: {name}?"),
-        Language::Russian => format!("Связать с {name}?"),
-        Language::Chinese => format!("与 {name} 配对？"),
-        Language::Japanese => format!("{name} とペアリングしますか？"),
-    }
+    say!(language, "printers.pairing.title", name = name)
 }
 
 fn pairing_with(name: &str, language: Language) -> String {
-    match language {
-        Language::English => format!("Pairing with {name}"),
-        Language::French => format!("Association avec {name}"),
-        Language::Hungarian => format!("Párosítás: {name}"),
-        Language::Russian => format!("Связывание с {name}"),
-        Language::Chinese => format!("正在与 {name} 配对"),
-        Language::Japanese => format!("{name} とペアリング中"),
-    }
+    say!(language, "printers.pairing.asking", name = name)
 }
 
 /// How to compare the digits, on the asked printer and on the one that asked.
 fn compare(name: &str, asked: bool, language: Language) -> String {
-    match (language, asked) {
-        (Language::English, true) => format!("Accept only if {name} shows the same number."),
-        (Language::English, false) => format!("Accept on {name} if it shows the same number."),
-        (Language::French, true) => format!("Acceptez seulement si {name} affiche le même numéro."),
-        (Language::French, false) => format!("Acceptez sur {name} si le même numéro s’y affiche."),
-        (Language::Hungarian, true) => format!("Csak akkor fogadd el, ha ugyanez a szám látszik itt: {name}."),
-        (Language::Hungarian, false) => format!("Fogadd el itt, ha ugyanez a szám látszik: {name}."),
-        (Language::Russian, true) => format!("Принимайте, только если на {name} такой же номер."),
-        (Language::Russian, false) => format!("Примите запрос на {name}, если там такой же номер."),
-        (Language::Chinese, true) => format!("只有 {name} 显示相同的数字时才接受。"),
-        (Language::Chinese, false) => format!("如果 {name} 显示相同的数字，请在它上面接受。"),
-        (Language::Japanese, true) => format!("{name} に同じ番号が表示されている場合だけ承認してください。"),
-        (Language::Japanese, false) => format!("{name} に同じ番号が表示されたら、そちらで承認してください。"),
+    if asked {
+        say!(language, "printers.pairing.compare_asked", name = name)
+    } else {
+        say!(language, "printers.pairing.compare_asking", name = name)
     }
 }
 
 fn waiting_for(name: &str, language: Language) -> String {
-    match language {
-        Language::English => format!("Waiting for {name}…"),
-        Language::French => format!("En attente de {name}…"),
-        Language::Hungarian => format!("Várakozás: {name}…"),
-        Language::Russian => format!("Ожидание {name}…"),
-        Language::Chinese => format!("正在等待 {name}…"),
-        Language::Japanese => format!("{name} を待っています…"),
-    }
+    say!(language, "printers.pairing.waiting", name = name)
 }
 
 /// Every printer that is paired with every other after this.
 fn all_paired(names: &[String], language: Language) -> String {
-    let wide = matches!(language, Language::Chinese | Language::Japanese);
-    let names = names.join(if wide { "、" } else { ", " });
-    match language {
-        Language::English => format!("These printers will all be paired: {names}."),
-        Language::French => format!("Ces imprimantes seront toutes associées : {names}."),
-        Language::Hungarian => format!("Ezek a nyomtatók mind párosítva lesznek: {names}."),
-        Language::Russian => format!("Будут связаны все эти принтеры: {names}."),
-        Language::Chinese => format!("以下打印机将全部配对：{names}。"),
-        Language::Japanese => format!("次のプリンターがすべてペアリングされます：{names}。"),
-    }
+    let names = names.join(language.comma());
+    say!(language, "printers.pairing.all", names = names)
 }
 
 /// What the printers will share, and where the switches are. None when nothing is switched on at both.
 pub fn sharing(pairing: &Pairing, language: Language) -> Option<String> {
-    let text = |name| crate::data::i18n::text(language, name);
+    let text = |name| language.text(name);
     let kinds: Vec<String> = pairing.share.iter().map(|kind| text(kind.label()).to_lowercase()).collect();
     if kinds.is_empty() {
         return None;
     }
     let kinds = crate::data::box_model::list_and(&kinds, language);
     let place = format!("{} → {} → {}", text("Settings"), text("Network"), text(TITLE));
-    Some(match language {
-        Language::English => format!("They'll share {kinds}. Change this in {place}."),
-        Language::French => format!("Elles partageront ces éléments : {kinds}. Modifiez cela dans {place}."),
-        Language::Hungarian => format!("Ezeket osztják meg egymással: {kinds}. Itt módosíthatod: {place}."),
-        Language::Russian => format!("Общими будут {kinds}. Изменить это можно в разделе {place}."),
-        Language::Chinese => format!("它们将共享{kinds}。可在{place}中更改。"),
-        Language::Japanese => format!("共有するもの：{kinds}。{place} で変更できます。"),
-    })
+    Some(say!(language, "printers.pairing.shared", kinds = kinds, place = place))
 }
 
 /// Accepting the other printer. "Accept" is about a measurement.
 fn accept(language: Language) -> &'static str {
-    match language {
-        Language::English => "Accept",
-        Language::French => "Accepter",
-        Language::Hungarian => "Elfogadás",
-        Language::Russian => "Принять",
-        Language::Chinese => "接受",
-        Language::Japanese => "承認",
-    }
+    say!(language, "printers.accept")
 }
 
 const CONTROL_ONE: &str = "Whoever can open one of these printers can control the other.";
@@ -457,14 +405,7 @@ fn offer(ui: &mut Ui<Action>, peers: &Peers) {
     let Some(printer) = peers.offered() else { return };
     let t = ui.theme;
     let name = &printer.name;
-    let title = match ui.locale() {
-        Language::English => format!("{name} is on your network"),
-        Language::French => format!("{name} est sur votre réseau"),
-        Language::Hungarian => format!("Nyomtató a hálózaton: {name}"),
-        Language::Russian => format!("{name} в вашей сети"),
-        Language::Chinese => format!("{name} 在你的网络中"),
-        Language::Japanese => format!("{name} がネットワーク上にあります"),
-    };
+    let title = say!(ui.locale(), "printers.offer.title", name = name);
     widgets::dim(ui, blank_tag::area());
     ui.hit(blank_tag::area(), Act::Covered.into());
     let (w, pad, icon) = (600.0, 24.0, 28.0);
@@ -637,7 +578,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, page: &Page) {
 }
 
 fn message(ui: &mut Ui<Action>, text: &str) {
-    let text = crate::data::i18n::text(ui.locale(), text);
+    let text = ui.locale().text(text);
     let r = Rect::new(content().x, content().y, content().w, ROW);
     widgets::card(ui, r);
     let (style, color) = (TextStyle::new(17.0, REGULAR), ui.theme.ink_2);
@@ -760,14 +701,7 @@ fn row(ui: &mut Ui<Action>, peers: &Peers, row: &Row, r: Rect, enabled: bool) {
 }
 
 fn not_shared(name: &str, language: Language) -> String {
-    match language {
-        Language::English => format!("{name} isn't shared."),
-        Language::French => format!("{name} n’est pas partagé."),
-        Language::Hungarian => format!("Nincs megosztva: {name}."),
-        Language::Russian => format!("{name}: не передаётся другим принтерам."),
-        Language::Chinese => format!("{name} 未共享。"),
-        Language::Japanese => format!("{name} は共有されていません。"),
-    }
+    say!(language, "printers.settings.not_shared", name = name)
 }
 
 const UNPAIR_KEEPS: &str =
@@ -797,16 +731,9 @@ fn ask_unpair(ui: &mut Ui<Action>, peers: &Peers, id: &str) {
 fn send_label(answered: &[(&Question, Answer)], language: Language) -> String {
     let n = answered.len();
     if answered.iter().any(|(_, a)| matches!(a, Answer::Keep(_))) {
-        return crate::data::i18n::text(language, "Save").into();
+        return language.text("Save").into();
     }
-    match language {
-        Language::English => format!("Join {n}"),
-        Language::French => format!("Fusionner ({n})"),
-        Language::Hungarian => format!("Összevonás ({n})"),
-        Language::Russian => format!("Объединить ({n})"),
-        Language::Chinese => format!("合并 {n} 项"),
-        Language::Japanese => format!("{n} 件を統合"),
-    }
+    say!(language, "printers.same.join_n", n = n)
 }
 
 fn draw_same(ui: &mut Ui<Action>, page: &Page, same: &Same) {
@@ -859,14 +786,7 @@ fn draw_same(ui: &mut Ui<Action>, page: &Page, same: &Same) {
 
 /// Joining two items into one, which isn't joining a network.
 fn join(language: Language) -> &'static str {
-    match language {
-        Language::English => "Join",
-        Language::French => "Fusionner",
-        Language::Hungarian => "Összevonás",
-        Language::Russian => "Объединить",
-        Language::Chinese => "合并",
-        Language::Japanese => "統合",
-    }
+    say!(language, "printers.same.join")
 }
 
 const KEEP_BOTH: &str = "Keep both";

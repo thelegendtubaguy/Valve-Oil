@@ -246,18 +246,18 @@ pub fn status_line(s: &State) -> String {
     let p = &s.printer;
     if !s.connected {
         return if p.klippy == Klippy::Unknown {
-            crate::data::i18n::text(s.language(), "Loading…").into()
+            s.language().text("Loading…").into()
         } else {
-            crate::data::i18n::text(s.language(), "Offline").into()
+            s.language().text("Offline").into()
         };
     }
     match p.klippy {
         Klippy::Ready => {}
-        Klippy::Unknown => return crate::data::i18n::text(s.language(), "Loading…").into(),
-        Klippy::Startup => return crate::data::i18n::text(s.language(), "Klipper startup").into(),
-        Klippy::Error => return crate::data::i18n::text(s.language(), "Klipper error").into(),
-        Klippy::Shutdown => return crate::data::i18n::text(s.language(), "Klipper shutdown").into(),
-        Klippy::Disconnected => return crate::data::i18n::text(s.language(), "Klipper disconnected").into(),
+        Klippy::Unknown => return s.language().text("Loading…").into(),
+        Klippy::Startup => return s.language().text("Klipper startup").into(),
+        Klippy::Error => return s.language().text("Klipper error").into(),
+        Klippy::Shutdown => return s.language().text("Klipper shutdown").into(),
+        Klippy::Disconnected => return s.language().text("Klipper disconnected").into(),
     }
     let job = Job::read(p);
     let pct = (job.progress() * 100.0).floor();
@@ -267,27 +267,8 @@ pub fn status_line(s: &State) -> String {
             // Its own name, since a filament's would lose its capitals here.
             let now = stages.iter().find(|st| st.state == crate::data::start_stages::StageState::Now);
             match now.map(|now| crate::data::start_stages::label(&now.name, s.language())) {
-                Some(stage) => match s.language() {
-                    crate::data::i18n::Language::Hungarian => {
-                        format!("Indítás · {}", stage.to_lowercase())
-                    }
-                    crate::data::i18n::Language::English => {
-                        format!("Starting · {}", stage.to_lowercase())
-                    }
-                    crate::data::i18n::Language::French => {
-                        format!("Démarrage · {}", stage.to_lowercase())
-                    }
-                    crate::data::i18n::Language::Russian => {
-                        format!("Запуск · {}", stage.to_lowercase())
-                    }
-                    crate::data::i18n::Language::Chinese => {
-                        format!("启动中 · {}", stage.to_lowercase())
-                    }
-                    crate::data::i18n::Language::Japanese => {
-                        format!("開始中 · {}", stage.to_lowercase())
-                    }
-                },
-                None if !stages.is_empty() => crate::data::i18n::text(s.language(), "Starting").into(),
+                Some(stage) => say!(s.language(), "screen.starting_stage", stage = stage.to_lowercase()),
+                None if !stages.is_empty() => s.language().text("Starting").into(),
                 None => printing_line(s, &job, pct),
             }
         }
@@ -296,43 +277,17 @@ pub fn status_line(s: &State) -> String {
             // VO UI's job card: heating the nozzle back up, then purging and wiping.
             let target = p.num("extruder", "target").unwrap_or(0.0);
             let temp = p.num("extruder", "temperature").unwrap_or(0.0);
-            match (s.language(), target > 0.0 && temp < target - 2.0) {
-                (crate::data::i18n::Language::Hungarian, true) => {
-                    format!("Folytatás · fúvóka fűtése {target:.0}°-ra")
-                }
-                (crate::data::i18n::Language::English, true) => {
-                    format!("Resuming · heating the nozzle to {target:.0}°")
-                }
-                (crate::data::i18n::Language::French, true) => format!("Reprise · chauffe de la buse à {target:.0}°"),
-                (crate::data::i18n::Language::Hungarian, false) => "Folytatás · fúvóka öblítése és törlése".into(),
-                (crate::data::i18n::Language::English, false) => "Resuming · purging and wiping the nozzle".into(),
-                (crate::data::i18n::Language::French, false) => "Reprise · purge et essuyage de la buse".into(),
-                (crate::data::i18n::Language::Russian, true) => {
-                    format!("Продолжение · нагрев сопла до {target:.0}°")
-                }
-                (crate::data::i18n::Language::Russian, false) => "Продолжение · продувка и очистка сопла".into(),
-                (crate::data::i18n::Language::Chinese, true) => {
-                    format!("继续中 · 喷嘴加热至 {target:.0}°")
-                }
-                (crate::data::i18n::Language::Japanese, true) => {
-                    format!("再開中 · ノズルを {target:.0}° に加熱")
-                }
-                (crate::data::i18n::Language::Chinese, false) => "继续中 · 排料并擦拭喷嘴".into(),
-                (crate::data::i18n::Language::Japanese, false) => "再開中 · パージとノズルの拭き取り".into(),
+            if target > 0.0 && temp < target - 2.0 {
+                say!(s.language(), "screen.resuming_heating", target = format_args!("{target:.0}"))
+            } else {
+                say!(s.language(), "screen.resuming_purging").into()
             }
         }
-        JobState::Paused => match s.language() {
-            crate::data::i18n::Language::Hungarian => format!("Szünet · {pct}%"),
-            crate::data::i18n::Language::English => format!("Paused · {pct}%"),
-            crate::data::i18n::Language::French => format!("Pause · {pct} %"),
-            crate::data::i18n::Language::Russian => format!("Пауза · {pct}%"),
-            crate::data::i18n::Language::Chinese => format!("已暂停 · {pct}%"),
-            crate::data::i18n::Language::Japanese => format!("一時停止中 · {pct}%"),
-        },
+        JobState::Paused => say!(s.language(), "screen.paused_percent", pct = pct),
         _ if p.get(crate::data::box_model::MOTION, "busy").as_bool() == Some(true) => {
-            crate::data::i18n::text(s.language(), "Box busy").into()
+            s.language().text("Box busy").into()
         }
-        _ => crate::data::i18n::text(s.language(), "Ready").into(),
+        _ => s.language().text("Ready").into(),
     }
 }
 
@@ -340,43 +295,15 @@ pub fn status_line(s: &State) -> String {
 fn printing_line(s: &State, job: &Job, pct: f64) -> String {
     match job.state {
         JobState::Printing => match job.remaining(s.job_meta()) {
-            Some(left) => match s.language() {
-                crate::data::i18n::Language::Hungarian => {
-                    format!("Nyomtatás · {pct}% · vége {}", format::clock(s.now + left, s.twelve_hour, s.language()))
-                }
-                crate::data::i18n::Language::English => {
-                    format!("Printing · {pct}% · done at {}", format::clock(s.now + left, s.twelve_hour, s.language()))
-                }
-                crate::data::i18n::Language::French => {
-                    format!("Impression · {pct} % · fin à {}", format::clock(s.now + left, s.twelve_hour, s.language()))
-                }
-                crate::data::i18n::Language::Russian => {
-                    format!("Печать · {pct}% · до {}", format::clock(s.now + left, s.twelve_hour, s.language()))
-                }
-                crate::data::i18n::Language::Chinese => {
-                    format!("打印中 · {pct}% · 预计 {} 完成", format::clock(s.now + left, s.twelve_hour, s.language()))
-                }
-                crate::data::i18n::Language::Japanese => {
-                    format!("印刷中 · {pct}% · {} に完了予定", format::clock(s.now + left, s.twelve_hour, s.language()))
-                }
-            },
-            None => match s.language() {
-                crate::data::i18n::Language::Hungarian => format!("Nyomtatás · {pct}%"),
-                crate::data::i18n::Language::English => format!("Printing · {pct}%"),
-                crate::data::i18n::Language::French => format!("Impression · {pct} %"),
-                crate::data::i18n::Language::Russian => format!("Печать · {pct}%"),
-                crate::data::i18n::Language::Chinese => format!("打印中 · {pct}%"),
-                crate::data::i18n::Language::Japanese => format!("印刷中 · {pct}%"),
-            },
+            Some(left) => say!(
+                s.language(),
+                "screen.printing_done_at",
+                pct = pct,
+                time = format::clock(s.now + left, s.twelve_hour, s.language())
+            ),
+            None => say!(s.language(), "app.status.printing", pct = pct),
         },
-        _ => match s.language() {
-            crate::data::i18n::Language::Hungarian => format!("Nyomtatás · {pct}%"),
-            crate::data::i18n::Language::English => format!("Printing · {pct}%"),
-            crate::data::i18n::Language::French => format!("Impression · {pct} %"),
-            crate::data::i18n::Language::Russian => format!("Печать · {pct}%"),
-            crate::data::i18n::Language::Chinese => format!("打印中 · {pct}%"),
-            crate::data::i18n::Language::Japanese => format!("印刷中 · {pct}%"),
-        },
+        _ => say!(s.language(), "app.status.printing", pct = pct),
     }
 }
 
@@ -410,20 +337,17 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
             qbox::title(&view.qbox, s.language()).map(|t| (t, Action::Box(qbox::BoxAction::Back)))
         }
         Tab::Home if !printing => match (&view.preheat, &view.dry) {
-            (Some(_), _) => {
-                Some((crate::data::i18n::text(s.language(), "Preheat").into(), Action::Preheat(preheat::Act::Back)))
-            }
+            (Some(_), _) => Some((s.language().text("Preheat").into(), Action::Preheat(preheat::Act::Back))),
             (None, Some(d)) if dry::shows(s, d) => {
-                Some((crate::data::i18n::text(s.language(), "Dry filament").into(), Action::Dry(dry::Act::Back)))
+                Some((s.language().text("Dry filament").into(), Action::Dry(dry::Act::Back)))
             }
             _ => None,
         },
         Tab::Control if lubricate::page(s, &view.control).is_some() => lubricate::page(s, &view.control)
-            .map(|page| (page.job.text(s.language(), "title"), Action::Lubricate(lubricate::Act::Back))),
-        Tab::Control if view.control.light_picker => Some((
-            crate::data::i18n::text(s.language(), "RGB effect").into(),
-            Action::Control(control::Act::RgbPicker(false)),
-        )),
+            .map(|page| (page.job.text(s.language(), "title").into(), Action::Lubricate(lubricate::Act::Back))),
+        Tab::Control if view.control.light_picker => {
+            Some((s.language().text("RGB effect").into(), Action::Control(control::Act::RgbPicker(false))))
+        }
         _ => None,
     };
     let home = view.tab == Tab::Home;
@@ -512,7 +436,7 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
     match view.dialog {
         Some(Dialog::Estop) => {
             let (question, keep, stop) =
-                (ui.tr("Stop the printer now?"), ui.tr("Keep going"), crate::data::i18n::estop(ui.locale()));
+                (ui.tr("Stop the printer now?"), ui.tr("Keep going"), say!(ui.locale(), "app.topbar.estop_short"));
             widgets::confirm(
                 &mut ui,
                 screen,
@@ -585,7 +509,7 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
             )
         }
         Some(Dialog::RemoveHotend(ref name)) => {
-            let question = ui.tr("Remove {name}?").replace("{name}", name);
+            let question = say!(ui.locale(), "control.macros.remove_title", name = name);
             let (body, back, remove) =
                 (ui.tr("Everything measured with it is removed too."), ui.tr("Back"), ui.tr("Remove"));
             widgets::confirm_body(
@@ -633,7 +557,7 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
         }
         Some(Dialog::DryBed) => {
             let (question, back) = (ui.tr("Make sure the bed is empty."), ui.tr("Back"));
-            let start = ui.locale().select("Start", "Начать");
+            let start = say!(ui.locale(), "tune.full.start");
             widgets::confirm(
                 &mut ui,
                 screen,

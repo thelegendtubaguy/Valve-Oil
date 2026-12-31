@@ -277,22 +277,7 @@ fn gallery<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
     let name_lines = widgets::wrap(ui, &name, &name_style, text_w, 2);
     let block = lh(12.5) + 6.0 + name_lines.len() as f32 * lh(30.0) + 16.0 + lh(19.0) + 6.0 + lh(19.0);
     let mut y = ((crate::gfx::geom::screen_height() - block) / 2.0 + oy).round();
-    let when = match s.language() {
-        crate::data::i18n::Language::Hungarian => {
-            format!("Nyomtatva {}", format::ago(item.end_time, s.now, s.language()))
-        }
-        crate::data::i18n::Language::English => format!("Printed {}", format::ago(item.end_time, s.now, s.language())),
-        crate::data::i18n::Language::French => format!("Imprimé {}", format::ago(item.end_time, s.now, s.language())),
-        crate::data::i18n::Language::Russian => {
-            format!("Напечатано {}", format::ago(item.end_time, s.now, s.language()))
-        }
-        crate::data::i18n::Language::Chinese => {
-            format!("{}打印", format::ago(item.end_time, s.now, s.language()))
-        }
-        crate::data::i18n::Language::Japanese => {
-            format!("{}に印刷", format::ago(item.end_time, s.now, s.language()))
-        }
-    };
+    let when = say!(s.language(), "screen.printed_ago", ago = format::ago(item.end_time, s.now, s.language()));
     widgets::section_label(ui, tx, y, &when);
     y += lh(12.5) + 6.0;
     for line in &name_lines {
@@ -322,14 +307,8 @@ fn gallery<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
     }
     widgets::text(ui, tx, y, lh(19.0), &facts.join(" · "), body, t.ink_2);
 
-    let count = match s.language() {
-        crate::data::i18n::Language::Hungarian => format!("{} / {}", (slide % items.len() as u64) + 1, items.len()),
-        crate::data::i18n::Language::English => format!("{} of {}", (slide % items.len() as u64) + 1, items.len()),
-        crate::data::i18n::Language::French => format!("{} sur {}", (slide % items.len() as u64) + 1, items.len()),
-        crate::data::i18n::Language::Russian => format!("{} из {}", (slide % items.len() as u64) + 1, items.len()),
-        crate::data::i18n::Language::Chinese => format!("{} / {}", (slide % items.len() as u64) + 1, items.len()),
-        crate::data::i18n::Language::Japanese => format!("{} / {}", (slide % items.len() as u64) + 1, items.len()),
-    };
+    let count =
+        say!(s.language(), "screen.place_of_count", place = slide % items.len() as u64 + 1, count = items.len());
     let cs = TextStyle::new(15.0, SEMIBOLD);
     let cw = ui.measure(&count, &cs);
     let line_y = (crate::gfx::geom::screen_height() - 28.0 + oy.min(0.0)).round();
@@ -509,11 +488,11 @@ fn stats<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
     let mut big = [
         (
             grouped((totals.print_time / 3600.0).round() as u64),
-            language.select("h", "ч"),
-            language.select("printed", "печати"),
+            language.text("h"),
+            say!(language, "screen.saver_printed"),
         ),
-        (km, language.select(unit, if unit == "km" { "км" } else { "м" }), language.select("of filament", "филамента")),
-        (grouped(totals.jobs), "", language.select("prints", "заданий")),
+        (km, language.text(unit), language.text("of filament")),
+        (grouped(totals.jobs), "", language.text("prints")),
     ];
     big.rotate_left((swap % 3) as usize);
 
@@ -526,14 +505,7 @@ fn stats<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
 
     let mut head = s.identity.title().to_string();
     if let Some(since) = s.saver.since {
-        head = match language {
-            crate::data::i18n::Language::Hungarian => format!("{head} · {} óta", saver::month_year(since, language)),
-            crate::data::i18n::Language::English => format!("{head} · since {}", saver::month_year(since, language)),
-            crate::data::i18n::Language::French => format!("{head} · depuis {}", saver::month_year(since, language)),
-            crate::data::i18n::Language::Russian => format!("{head} · с {}", saver::month_year(since, language)),
-            crate::data::i18n::Language::Chinese => format!("{head} · 自 {}", saver::month_year(since, language)),
-            crate::data::i18n::Language::Japanese => format!("{head} · {} から", saver::month_year(since, language)),
-        };
+        head = say!(language, "screen.totals_since", head = head, month = saver::month_year(since, language));
     }
     let hw = ui.measure(&head.to_uppercase(), &widgets::SECTION_LABEL);
     widgets::section_label(ui, 400.0 - hw / 2.0 + dx, top, &head);
@@ -580,7 +552,7 @@ fn stats<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
     }
     let hours = week.iter().sum::<f64>() / 3600.0;
     let sx = left + bars_w + 16.0;
-    let hour_unit = language.select("h", "ч");
+    let hour_unit = language.text("h");
     let hs = if hours >= 10.0 { format!("{hours:.0} {hour_unit}") } else { format!("{hours:.1} {hour_unit}") };
     widgets::text(ui, sx, week_top + 18.0, lh(26.0), &hs, TextStyle::new(26.0, BOLD), t.ink);
     widgets::text(

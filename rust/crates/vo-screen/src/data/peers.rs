@@ -4,8 +4,7 @@
 //! Fields and kinds this release doesn't know are left out, and missing ones have defaults, since the service can be of
 //! another release for a moment during an update.
 
-use super::i18n::{text, Language};
-use super::queue_text;
+use super::i18n::{self, Language};
 use serde_json::{json, Value};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -136,11 +135,11 @@ impl Paired {
         let space = if language == Language::French { " " } else { "" };
         let percent = self.progress.map(|p| format!(" {:.0}{space}%", (p * 100.0).floor())).unwrap_or_default();
         match self.state.as_str() {
-            _ if !self.online => text(language, "Not answering").into(),
-            "printing" => format!("{}{percent}", text(language, "Printing")),
-            "paused" => format!("{}{percent}", text(language, "Paused")),
-            "klipper" => text(language, "Klipper stopped").into(),
-            "idle" => text(language, "Ready").into(),
+            _ if !self.online => language.text("Not answering").into(),
+            "printing" => format!("{}{percent}", language.text("Printing")),
+            "paused" => format!("{}{percent}", language.text("Paused")),
+            "klipper" => language.text("Klipper stopped").into(),
+            "idle" => language.text("Ready").into(),
             _ => String::new(),
         }
     }
@@ -186,43 +185,15 @@ pub struct Ended {
 impl Ended {
     pub fn message(&self, language: Language) -> String {
         let name = &self.printer;
-        let fixed = |source| text(language, source).to_string();
+        let fixed = |source| language.text(source).to_string();
         match self.reason.as_str() {
-            "declined" => match language {
-                Language::English => format!("{name} declined."),
-                Language::French => format!("{name} a refusé."),
-                Language::Hungarian => format!("A másik nyomtatón elutasították: {name}."),
-                Language::Russian => format!("На {name} запрос отклонили."),
-                Language::Chinese => format!("{name} 已拒绝。"),
-                Language::Japanese => format!("{name} で拒否されました。"),
-            },
-            "timeout" => match language {
-                Language::English => format!("Nobody answered on {name} in time."),
-                Language::French => format!("Personne n’a répondu à temps sur {name}."),
-                Language::Hungarian => format!("Senki sem válaszolt időben itt: {name}."),
-                Language::Russian => format!("На {name} никто не ответил вовремя."),
-                Language::Chinese => format!("{name} 上无人及时响应。"),
-                Language::Japanese => format!("{name} で時間内に応答がありませんでした。"),
-            },
-            "unreachable" => match language {
-                Language::English => format!("{name} stopped answering."),
-                Language::French => format!("{name} ne répond plus."),
-                Language::Hungarian => format!("{name} nem válaszol tovább."),
-                Language::Russian => format!("{name} перестал отвечать."),
-                Language::Chinese => format!("{name} 停止响应。"),
-                Language::Japanese => format!("{name} が応答しなくなりました。"),
-            },
+            "declined" => say!(language, "printers.ended.declined", name = name),
+            "timeout" => say!(language, "printers.ended.timeout", name = name),
+            "unreachable" => say!(language, "printers.ended.unreachable", name = name),
             "restarted" => fixed("One of the printers restarted before pairing was done."),
             "changed" => fixed("Something on the network changed what the printers sent, so they weren't paired."),
             "unpaired" => fixed("This printer was unpaired."),
-            _ => match language {
-                Language::English => format!("Pairing with {name} didn't finish."),
-                Language::French => format!("L’association avec {name} n’a pas abouti."),
-                Language::Hungarian => format!("A párosítás nem fejeződött be: {name}."),
-                Language::Russian => format!("Связывание с {name} не завершено."),
-                Language::Chinese => format!("与 {name} 的配对未完成。"),
-                Language::Japanese => format!("{name} とのペアリングは完了しませんでした。"),
-            },
+            _ => say!(language, "printers.ended.other", name = name),
         }
     }
 }
@@ -271,14 +242,13 @@ impl Take {
 
     /// What it's doing, or for one that failed that it wasn't printed.
     pub fn title(&self, language: Language) -> String {
-        let name = [("name", self.name.as_str())];
         match self.stage {
-            Stage::Asking => queue_text::text(language, "other.asking", &name),
-            Stage::Copying => queue_text::text(language, "other.copying", &name),
-            Stage::Starting => queue_text::text(language, "other.starting", &[]),
+            Stage::Asking => say!(language, "queue.other.asking", name = self.name),
+            Stage::Copying => say!(language, "queue.other.copying", name = self.name),
+            Stage::Starting => say!(language, "queue.other.starting").into(),
             Stage::Failed => {
                 let file = super::format::display_name(&self.file);
-                queue_text::text(language, "other.failed", &[("file", &file)])
+                say!(language, "queue.other.failed", file = file)
             }
         }
     }
@@ -290,7 +260,8 @@ impl Take {
         if reason == "refused" && !self.message.is_empty() {
             return self.message.clone();
         }
-        queue_text::text(language, &format!("other.reason.{reason}"), &[("name", &self.name)])
+        let message = language.message(&format!("queue.other.reason.{reason}")).unwrap_or_default();
+        i18n::fill(message, &[("name", &self.name)])
     }
 
     /// The print isn't in the other printer's queue as it was offered, so its options have no use any more.
@@ -310,7 +281,7 @@ pub struct NotShared {
 impl NotShared {
     pub fn why(&self, language: Language) -> &str {
         match self.reason.as_str() {
-            "full" => text(language, "A printer holds at most 10 notification services."),
+            "full" => language.text("A printer holds at most 10 notification services."),
             other => other,
         }
     }
@@ -409,19 +380,12 @@ impl Peers {
             self.printers.iter().any(|p| p.update.as_ref().is_some_and(|(kinds, who)| who == id && kinds.contains(k)))
         };
         let what: Vec<String> =
-            Kind::ALL.iter().filter(|k| waits(k)).map(|k| text(language, k.label()).to_lowercase()).collect();
+            Kind::ALL.iter().filter(|k| waits(k)).map(|k| language.text(k.label()).to_lowercase()).collect();
         if what.is_empty() {
             return None;
         }
-        let what = what.join(if matches!(language, Language::Chinese | Language::Japanese) { "、" } else { ", " });
-        Some(match language {
-            Language::English => format!("Needs an update to share {what}."),
-            Language::French => format!("Mise à jour nécessaire pour partager : {what}."),
-            Language::Hungarian => format!("Frissítés kell ezek megosztásához: {what}."),
-            Language::Russian => format!("Нужно обновление, чтобы сделать общими: {what}."),
-            Language::Chinese => format!("需要更新才能共享：{what}。"),
-            Language::Japanese => format!("共有するにはアップデートが必要です：{what}。"),
-        })
+        let what = what.join(language.comma());
+        Some(say!(language, "printers.settings.update_needed", kinds = what))
     }
 
     /// Every printer that is paired with every other once `pairing` is accepted, this one first.
@@ -526,7 +490,7 @@ impl Question {
 
     /// The values that differ: what each is, this printer's, and the other's. True when others differ too.
     pub fn differences(&self, language: Language) -> (Vec<(String, String, String)>, bool) {
-        let label = |s: &str| text(language, s).to_string();
+        let label = |s: &str| language.text(s).to_string();
         let (mine, theirs) = (&self.mine, &self.theirs);
         // Each value named here, and the part of the item without them, whose difference is only said.
         let mut rows: Vec<(String, String, String)> =
@@ -601,13 +565,7 @@ impl Question {
 }
 
 fn hours(language: Language) -> &'static str {
-    match language {
-        Language::English | Language::French => "h",
-        Language::Hungarian => "ó",
-        Language::Russian => "ч",
-        Language::Chinese => "小时",
-        Language::Japanese => "時間",
-    }
+    say!(language, "common.hours_unit")
 }
 
 /// A value as the operator reads it: a range's ends, or a list's one value when they're all the same.

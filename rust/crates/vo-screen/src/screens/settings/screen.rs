@@ -88,14 +88,9 @@ fn draw_rows(ui: &mut Ui<Action>, s: &State, look: &Look, scroll: f32) {
     let r = row(ui, Rect::new(top.x, top.y + 104.0, top.w, 52.0), "Sleep when idle", None, false);
     let labels: Vec<String> = SLEEP_CHOICES
         .iter()
-        .map(|m| match (s.language(), *m) {
-            (_, 0) => ui.tr("Never").to_string(),
-            (Language::Hungarian, _) => format!("{m} p"),
-            (Language::English, _) => format!("{m} m"),
-            (Language::French, _) => format!("{m} min"),
-            (Language::Russian, _) => format!("{m} мин"),
-            (Language::Chinese, _) => format!("{m} 分钟"),
-            (Language::Japanese, _) => format!("{m} 分"),
+        .map(|m| match *m {
+            0 => ui.tr("Never").to_string(),
+            m => say!(s.language(), "screen.minutes_short", m = m),
         })
         .collect();
     let widths: Vec<f32> = labels.iter().map(|l| 32.0 + ui.measure(l, &TextStyle::new(17.0, CONTROL))).collect();

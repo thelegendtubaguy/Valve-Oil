@@ -99,48 +99,19 @@ pub fn target_steps(target: f64, range: TargetRange, step: f64, start: f64) -> (
 /// `targetError`: why a target can't be set, or None when it can.
 pub fn target_error(value: f64, range: TargetRange, language: super::i18n::Language) -> Option<String> {
     if !value.is_finite() {
-        return Some(language.select("Enter a number.", "Введите число.").into());
+        return Some(language.text("Enter a number.").into());
     }
     if value == 0.0 {
         return None;
     }
     if range.locked || range.max <= 0.0 {
-        return Some(
-            language
-                .select(
-                    "This heater can’t be turned on with the filament loaded.",
-                    "Этот нагреватель нельзя включить с загруженным филаментом.",
-                )
-                .into(),
-        );
+        return Some(language.text("This heater can’t be turned on with the filament loaded.").into());
     }
     if value < range.min {
-        return Some(match language {
-            super::i18n::Language::Hungarian => {
-                format!("Adj meg 0-t vagy legalább {} °C-ot.", gcode::number(range.min))
-            }
-            super::i18n::Language::English => format!("Enter 0 or at least {} °C.", gcode::number(range.min)),
-            super::i18n::Language::French => format!("Entrez 0 ou au moins {} °C.", gcode::number(range.min)),
-            super::i18n::Language::Chinese => format!("请输入 0 或至少 {} °C。", gcode::number(range.min)),
-            super::i18n::Language::Japanese => {
-                format!("0 または {} °C 以上を入力してください。", gcode::number(range.min))
-            }
-            super::i18n::Language::Russian => format!("Введите 0 или не менее {} °C.", gcode::number(range.min)),
-        });
+        return Some(say!(language, "control.heaters.at_least", min = gcode::number(range.min)));
     }
     if value > range.max {
-        return Some(match language {
-            super::i18n::Language::Hungarian => {
-                format!("Adj meg 0-t vagy legfeljebb {} °C-ot.", gcode::number(range.max))
-            }
-            super::i18n::Language::English => format!("Enter 0 or at most {} °C.", gcode::number(range.max)),
-            super::i18n::Language::French => format!("Entrez 0 ou au plus {} °C.", gcode::number(range.max)),
-            super::i18n::Language::Chinese => format!("请输入 0 或不超过 {} °C。", gcode::number(range.max)),
-            super::i18n::Language::Japanese => {
-                format!("0 または {} °C 以下を入力してください。", gcode::number(range.max))
-            }
-            super::i18n::Language::Russian => format!("Введите 0 или не более {} °C.", gcode::number(range.max)),
-        });
+        return Some(say!(language, "control.heaters.at_most", max = gcode::number(range.max)));
     }
     None
 }

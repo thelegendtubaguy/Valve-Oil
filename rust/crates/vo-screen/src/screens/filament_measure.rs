@@ -195,31 +195,32 @@ pub fn call(s: &State, view: &MeasureView, ask: Ask) -> Option<Call> {
 /// The confirmation: question, what happens, and the button that does it.
 pub fn question(s: &State, view: &MeasureView, ask: Ask) -> (String, String, &'static str) {
     let language = s.language();
-    let tr = |text: &'static str| crate::data::i18n::text(language, text);
+    let tr = |text: &'static str| language.text(text);
     let filament = loaded(s);
     let (name, temp) = filament.as_ref().map_or((String::new(), 0), |f| (f.name.clone(), temp(s, view, f)));
     match ask {
         Ask::Measure(kind) => (
-            tr("Measure {name}?").replace("{name}", &name),
-            tr(match kind {
-                Kind::Advance => "The printer homes X and Y, heats the nozzle to {temp} °C, and extrudes about 2 g of filament down the waste chute. This takes about 7 minutes.",
-                Kind::Flow => "The printer homes X and Y, heats the nozzle to {temp} °C, and extrudes about 2 g of filament down the waste chute. This takes about 5 minutes.",
-            })
-            .replace("{temp}", &temp.to_string()),
+            say!(language, "tune.filament.confirm_title", name = name),
+            match kind {
+                Kind::Advance => say!(language, "tune.filament.confirm_advance", temp = temp),
+                Kind::Flow => say!(language, "tune.filament.confirm_flow", temp = temp),
+            },
             "Measure",
         ),
         Ask::Remove => (
-            tr("Remove {name}?").replace("{name}", &{
+            {
                 let hotend = hotends::fitted(&s.printer, language).map(|h| h.label(language));
-                [Some(name), hotend].into_iter().flatten().collect::<Vec<_>>().join(" · ")
-            }),
+                let name = [Some(name), hotend].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+                say!(language, "control.macros.remove_title", name = name)
+            },
             filament.map_or(String::new(), |f| {
                 let advance = f.advance.map(|_| {
                     tr("Prints with this filament use pressure advance from the print file until you measure it again.")
                 });
-                let flow = f.flow.filter(|flow| !flow.least).map(|_| {
-                    tr("Prints with this filament aren't slowed to its max flow until you measure it again.")
-                });
+                let flow = f
+                    .flow
+                    .filter(|flow| !flow.least)
+                    .map(|_| tr("Prints with this filament aren't slowed to its max flow until you measure it again."));
                 advance.into_iter().chain(flow).collect::<Vec<_>>().join(" ")
             }),
             "Remove",
@@ -383,7 +384,7 @@ fn panel(ui: &mut Ui<Action>, r: Rect, kind: Kind, temp: Option<Option<i64>>, ca
         inner.w,
     );
     inner = inner.split_top(lh(17.0), 0.0).1;
-    let at = temp.flatten().map(|t| ui.tr("Measured at {temp} °C").replace("{temp}", &t.to_string()));
+    let at = temp.flatten().map(|t| say!(ui.locale(), "screen.measured_at_c", temp = t));
     if !can && at.is_none() {
         return inner;
     }
@@ -541,7 +542,7 @@ pub fn during_print(ui: &mut Ui<Action>, r: Rect, s: &State, skipping: bool) {
     widgets::button(ui, button, ButtonKind::Plain, label, action(Act::Stop), !skipping);
     let w = button.x - inner.x - 14.0;
     let name = s.printer.get(OBJECT, "filament")["name"].as_str().unwrap_or("").to_string();
-    let title = ui.tr("Measuring {name}").replace("{name}", &name);
+    let title = say!(ui.locale(), "home.job.measuring_filament", name = name);
     let y = inner.y - 5.0;
     widgets::text_fit(ui, inner.x, y, lh(16.0), &title, TextStyle::new(16.0, BOLD), ink, w);
     let doing = doing(ui, s);

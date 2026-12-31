@@ -129,7 +129,7 @@ pub fn screws(s: &State, section: &str) -> Vec<Screw> {
 }
 
 fn screw_n(language: Language, n: usize) -> String {
-    format!("{} {n}", language.select("Screw", "Винт"))
+    format!("{} {n}", language.text("Screw"))
 }
 
 /// The printer has the check: Klipper's `[screws_tilt_adjust]` and its command.
@@ -721,7 +721,7 @@ fn results_side(ui: &mut Ui<Action>, s: &State, side: Rect, turns: &[Turn]) {
     let lang = ui.locale();
     let to_turn = turns.iter().filter(|t| !t.level()).count();
     let level = to_turn == 0;
-    let deviation = format!("{} {:.3} mm", lang.select("Max deviation", "Макс. отклонение"), max_deviation(turns));
+    let deviation = format!("{} {:.3} mm", lang.text("Max deviation"), max_deviation(turns));
     let hint = "Turn each screw the way its arrow shows, then check again. 01:15 is one full turn and a quarter.";
     let style = TextStyle::new(14.0, 400);
     let lines = if level { Vec::new() } else { widgets::wrap(ui, ui.tr(hint), &style, side.w - 28.0, 5) };
@@ -746,7 +746,7 @@ fn results_side(ui: &mut Ui<Action>, s: &State, side: Rect, turns: &[Turn]) {
         let style = TextStyle::new(21.0, BOLD);
         widgets::text_fit(ui, r.x + 14.0 + 30.0, y, lh(21.0), ui.tr("Bed is level"), style, good, r.w - 58.0);
     } else {
-        let heading = turn_screws(lang, to_turn);
+        let heading = lang.plural("tune.calibrate.turn_screws", to_turn as u64, &[]);
         widgets::text_fit(ui, r.x + 14.0, y, lh(21.0), &heading, TextStyle::new(21.0, BOLD), ink, r.w - 28.0);
     }
     y += lh(21.0) + 8.0;
@@ -763,23 +763,6 @@ fn results_side(ui: &mut Ui<Action>, s: &State, side: Rect, turns: &[Turn]) {
     }
     let kind = if level { ButtonKind::Plain } else { ButtonKind::Primary };
     buttons(ui, side, &[(kind, "Check again", None, 56.0, 16.0, Act::Check)]);
-}
-
-/// "Turn 2 screws", with Russian's three plural forms. Hungarian keeps the noun singular after a number, as Chinese
-/// does with its measure word.
-fn turn_screws(lang: Language, n: usize) -> String {
-    match lang {
-        Language::English if n == 1 => "Turn 1 screw".into(),
-        Language::French if n == 1 => "Tourner 1 vis".into(),
-        Language::English => format!("Turn {n} screws"),
-        Language::French => format!("Tourner {n} vis"),
-        Language::Hungarian => format!("Forgass el {n} csavart"),
-        Language::Russian => {
-            format!("Поверните {n} {}", crate::data::i18n::plural(n as u64, "винт", "винта", "винтов"))
-        }
-        Language::Chinese => format!("转动 {n} 颗螺丝"),
-        Language::Japanese => format!("{n} 本のねじを回す"),
-    }
 }
 
 fn running_side(ui: &mut Ui<Action>, s: &State, side: Rect, stage: Stage, first: Stage, probing: usize, count: usize) {
@@ -908,9 +891,9 @@ fn by_hand_side(ui: &mut Ui<Action>, s: &State, side: Rect, list: &[Screw], curr
     let lang = ui.locale();
     let total = list.len().max(1);
     let name = list.get(current).map_or("—".to_string(), |s| s.name.clone());
-    let of = format!("{} {} {total}", current + 1, lang.select("of", "из"));
+    let of = format!("{} {} {total}", current + 1, lang.text("of"));
     let position = if s.printer.text(HELPER, "state") == "fine" {
-        format!("{of} · {}", lang.select("fine adjustment", "точная настройка"))
+        format!("{of} · {}", lang.text("fine adjustment"))
     } else {
         of
     };
@@ -926,7 +909,7 @@ fn by_hand_side(ui: &mut Ui<Action>, s: &State, side: Rect, list: &[Screw], curr
     widgets::text_fit(ui, x, y, lh(15.0), &position, TextStyle::new(15.0, 400), ink_2, r.w - 28.0);
     y += lh(15.0) + 10.0;
     widgets::section_label(ui, x, y + (lh(16.0) - lh(12.5)) / 2.0, ui.tr("Accepted screws"));
-    let of = format!(" {} {total}", lang.select("of", "из"));
+    let of = format!(" {} {total}", lang.text("of"));
     let small = TextStyle::new(14.0, 400);
     let left = widgets::text_right(ui, r.right() - 14.0, y + 1.0, lh(16.0), &of, small, ink_3);
     widgets::text_right(ui, left, y, lh(16.0), &count.min(total).to_string(), TextStyle::new(16.0, BOLD), ink);
@@ -1212,16 +1195,5 @@ mod tests {
         let names: Vec<String> = screws(&s, HELPER).into_iter().map(|s| s.name).collect();
         assert_eq!(names, ["Front left", "Front right", "Last right", "Screw 4"]);
         assert!(available(&s) && has_check(&s));
-    }
-
-    #[test]
-    fn russian_screw_counts() {
-        assert_eq!(turn_screws(Language::Russian, 1), "Поверните 1 винт");
-        assert_eq!(turn_screws(Language::Russian, 3), "Поверните 3 винта");
-        assert_eq!(turn_screws(Language::Russian, 5), "Поверните 5 винтов");
-        assert_eq!(turn_screws(Language::English, 1), "Turn 1 screw");
-        assert_eq!(turn_screws(Language::Hungarian, 3), "Forgass el 3 csavart");
-        assert_eq!(turn_screws(Language::Chinese, 1), "转动 1 颗螺丝");
-        assert_eq!(turn_screws(Language::Chinese, 5), "转动 5 颗螺丝");
     }
 }

@@ -132,23 +132,9 @@ impl Runout {
     fn resume_note(&self, language: Language) -> Option<String> {
         let slot = qbox::slot_label(self.resume_slot);
         if self.resume_slot != self.slot {
-            return Some(match language {
-                Language::Hungarian => format!("Folytatás innen: {slot}."),
-                Language::English => format!("Resume carries on from {slot}."),
-                Language::French => format!("Reprendre continue avec {slot}."),
-                Language::Russian => format!("«Продолжить» продолжит печать с {slot}."),
-                Language::Chinese => format!("继续后将从 {slot} 接着打印。"),
-                Language::Japanese => format!("再開すると {slot} から続けます。"),
-            });
+            return Some(say!(language, "home.runout.resume_from", slot = slot));
         }
-        self.tangled.then(|| match language {
-            Language::Hungarian => format!("Szabadítsd ki a szálat ({slot}), majd folytasd."),
-            Language::English => format!("Free {slot}'s filament, then Resume carries on from it."),
-            Language::French => format!("Libérez le filament de {slot}, puis Reprendre continue avec lui."),
-            Language::Russian => format!("Освободите филамент {slot}, и «Продолжить» продолжит печать с него."),
-            Language::Chinese => format!("先松开 {slot} 的耗材，然后继续即可从该槽位接着打印。"),
-            Language::Japanese => format!("{slot} のフィラメントの絡まりを解くと、再開でそこから続けます。"),
-        })
+        self.tangled.then(|| say!(language, "home.runout.retry_tangled", slot = slot))
     }
 
     pub fn task(&self, p: &Printer) -> Option<box_model::Task> {
@@ -161,108 +147,16 @@ impl Runout {
 fn none_offered(r: &Runout, language: crate::data::i18n::Language) -> String {
     // After a Box slot runout the external spool may still be offered below.
     if !r.external() && r.choices.contains(&EXTERNAL_SLOT) {
-        return match (language, r.family.as_str()) {
-            (crate::data::i18n::Language::Hungarian, "") => {
-                "Egyik Box-helyen sincs szál. Tölts be egy tekercset a Boxba, vagy folytasd a külső tekercsről.".into()
-            }
-            (crate::data::i18n::Language::Hungarian, family) => {
-                format!("Egyik betöltött helyen sincs {family}. Tölts be egy tekercset a Boxba, vagy folytasd a külső tekercsről.")
-            }
-            (crate::data::i18n::Language::Russian, "") => {
-                "Ни в одном слоте Box нет филамента. Вставьте катушку в Box или продолжите с внешней катушки.".into()
-            }
-            (crate::data::i18n::Language::Russian, family) => {
-                format!("Ни в одном загруженном слоте нет {family}. Вставьте катушку в Box или продолжите с внешней катушки.")
-            }
-            (crate::data::i18n::Language::Chinese, "") => {
-                "Box 槽位均无耗材。请将料盘装入 Box，或从外置料盘继续。".into()
-            }
-            (crate::data::i18n::Language::Japanese, "") => {
-                "Box のどのスロットにもフィラメントがありません。Box にスプールをロードするか、外部スプールから続行してください。".into()
-            }
-            (crate::data::i18n::Language::Chinese, family) => {
-                format!("已加载的槽位中没有 {family}。请将料盘装入 Box，或从外置料盘继续。")
-            }
-            (crate::data::i18n::Language::Japanese, family) => {
-                format!("ロード済みのスロットに {family} がありません。Box にスプールをロードするか、外部スプールから続行してください。")
-            }
-            (crate::data::i18n::Language::French, "") => {
-                "Aucun emplacement de la Box ne contient de filament. Chargez une bobine dans la Box, ou continuez avec la bobine externe.".into()
-            }
-            (crate::data::i18n::Language::French, family) => {
-                format!("Aucun emplacement chargé ne contient de {family}. Chargez une bobine dans la Box, ou continuez avec la bobine externe.")
-            }
-            (_, "") => {
-                "No Box slot holds filament. Load a spool into the Box, or continue from the external spool.".into()
-            }
-            (_, family) => {
-                format!(
-                    "No loaded slot holds {family}. Load a spool into the Box, or continue from the external spool."
-                )
-            }
+        return match r.family.as_str() {
+            "" => say!(language, "screen.none_loaded_or_external").into(),
+            family => say!(language, "screen.none_of_family_or_external", family = family),
         };
     }
-    match (language, r.external(), r.family.as_str()) {
-        (crate::data::i18n::Language::Hungarian, true, "") => {
-            "Egyik Box-helyen sincs szál. Töltsd be a külső tekercset, majd folytasd.".into()
-        }
-        (crate::data::i18n::Language::Hungarian, true, family) => {
-            format!("Egyik Box-helyen sincs {family}. Töltsd be a külső tekercset, majd folytasd.")
-        }
-        (crate::data::i18n::Language::Hungarian, false, "") => {
-            "Egyik Box-helyen sincs szál. A folytatáshoz tölts be egy tekercset.".into()
-        }
-        (crate::data::i18n::Language::Hungarian, false, family) => {
-            format!("Egyik betöltött helyen sincs {family}. A folytatáshoz tölts be egy tekercset.")
-        }
-        (crate::data::i18n::Language::Russian, true, "") => {
-            "Ни в одном слоте Box нет филамента. Загрузите внешнюю катушку и продолжите.".into()
-        }
-        (crate::data::i18n::Language::Russian, true, family) => {
-            format!("Ни в одном слоте Box нет {family}. Загрузите внешнюю катушку и продолжите.")
-        }
-        (crate::data::i18n::Language::Russian, false, "") => {
-            "Ни в одном слоте Box нет филамента. Загрузите катушку, чтобы продолжить.".into()
-        }
-        (crate::data::i18n::Language::Russian, false, family) => {
-            format!("Ни в одном загруженном слоте нет {family}. Загрузите катушку, чтобы продолжить.")
-        }
-        (crate::data::i18n::Language::Chinese, true, "") => "Box 槽位均无耗材。请装入外置料盘，然后继续。".into(),
-        (crate::data::i18n::Language::Japanese, true, "") => {
-            "Box のどのスロットにもフィラメントがありません。外部スプールをロードしてから再開してください。".into()
-        }
-        (crate::data::i18n::Language::Chinese, true, family) => {
-            format!("Box 槽位均无 {family}。请装入外置料盘，然后继续。")
-        }
-        (crate::data::i18n::Language::Japanese, true, family) => {
-            format!("Box のどのスロットにも {family} がありません。外部スプールをロードしてから再開してください。")
-        }
-        (crate::data::i18n::Language::Chinese, false, "") => "Box 槽位均无耗材。请装入料盘以继续。".into(),
-        (crate::data::i18n::Language::Japanese, false, "") => {
-            "Box のどのスロットにもフィラメントがありません。スプールをロードして再開してください。".into()
-        }
-        (crate::data::i18n::Language::Chinese, false, family) => {
-            format!("已加载的槽位中没有 {family}。请装入料盘以继续。")
-        }
-        (crate::data::i18n::Language::Japanese, false, family) => {
-            format!("ロード済みのスロットに {family} がありません。スプールをロードして再開してください。")
-        }
-        (crate::data::i18n::Language::French, true, "") => {
-            "Aucun emplacement de la Box ne contient de filament. Chargez la bobine externe et reprenez.".into()
-        }
-        (crate::data::i18n::Language::French, true, family) => {
-            format!("Aucun emplacement de la Box ne contient de {family}. Chargez la bobine externe et reprenez.")
-        }
-        (crate::data::i18n::Language::French, false, "") => {
-            "Aucun emplacement de la Box ne contient de filament. Chargez une bobine pour continuer.".into()
-        }
-        (crate::data::i18n::Language::French, false, family) => {
-            format!("Aucun emplacement chargé ne contient de {family}. Chargez une bobine pour continuer.")
-        }
-        (_, true, "") => "No Box slot holds filament. Load the external spool and resume.".into(),
-        (_, true, family) => format!("No Box slot holds {family}. Load the external spool and resume."),
-        (_, false, "") => "No Box slot holds filament. Load a spool to continue.".into(),
-        (_, false, family) => format!("No loaded slot holds {family}. Load a spool to continue."),
+    match (r.external(), r.family.as_str()) {
+        (true, "") => say!(language, "home.runout.none_external_any").into(),
+        (true, family) => say!(language, "home.runout.none_external", family = family),
+        (false, "") => say!(language, "home.runout.none_loaded").into(),
+        (false, family) => say!(language, "home.runout.none_family", family = family),
     }
 }
 
@@ -355,14 +249,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, r: &Runout) {
             ui.tr("Resume print").to_string()
         } else {
             let slot = qbox::slot_label(r.slot);
-            match s.language() {
-                Language::Hungarian => format!("{slot} újra"),
-                Language::English => format!("Try {slot} again"),
-                Language::French => format!("Réessayer {slot}"),
-                Language::Russian => format!("Повторить попытку с {slot}"),
-                Language::Chinese => format!("重试 {slot}"),
-                Language::Japanese => format!("{slot} をもう一度試す"),
-            }
+            say!(s.language(), "screen.try_again", slot = slot)
         };
         let label = Label::new(&label, 16.0).icon(Icon::RotateCcw, 19.0);
         let action = Action::Print(PrintAction::RetryRunout);
@@ -408,14 +295,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, r: &Runout) {
     // After a tangle, picking a slot unloads the tangled one first.
     let area = if r.tangled && !slots.is_empty() {
         let (area, note) = area.split_bottom(lh(15.0), 6.0);
-        let text = match s.language() {
-            Language::Hungarian => format!("Folytatás előtt visszahúzza a szálat innen: {}.", qbox::slot_label(r.slot)),
-            Language::English => format!("Continuing unloads {} first.", qbox::slot_label(r.slot)),
-            Language::French => format!("Continuer décharge d’abord {}.", qbox::slot_label(r.slot)),
-            Language::Russian => format!("Перед продолжением {} будет выгружен.", qbox::slot_label(r.slot)),
-            Language::Chinese => format!("继续前会先卸载 {}。", qbox::slot_label(r.slot)),
-            Language::Japanese => format!("続行すると、先に {} をアンロードします。", qbox::slot_label(r.slot)),
-        };
+        let text = say!(s.language(), "home.runout.tangled_note", slot = qbox::slot_label(r.slot));
         widgets::text_fit(ui, note.x, note.y, note.h, &text, TextStyle::new(15.0, CONTROL), t.ink_2, note.w);
         area
     } else {
@@ -431,37 +311,13 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, r: &Runout) {
     };
     let width = if pages > 1 { area.w - 146.0 } else { area.w };
     // What the file has for a tool with no slot, whose name the bar says.
-    let file_filament = r.no_slot.filter(|_| !r.family.is_empty()).map(|tool| match s.language() {
-        Language::Hungarian => format!("A fájl szerint T{tool} anyaga: {}", r.family),
-        Language::English => format!("The file has {} for T{tool}", r.family),
-        Language::French => format!("Le fichier prévoit {} pour T{tool}", r.family),
-        Language::Russian => format!("В файле для T{tool} указан {}", r.family),
-        Language::Chinese => format!("文件中 T{tool} 使用 {}", r.family),
-        Language::Japanese => format!("ファイルでの T{tool} の材料は {} です", r.family),
-    });
+    let file_filament = r
+        .no_slot
+        .filter(|_| !r.family.is_empty())
+        .map(|tool| say!(s.language(), "screen.the_file_has_for_t", family = r.family, tool = tool));
     // A tangle's hint says what happened and how to go on, in as many lines as it takes.
     let tangle_hint = (r.tangled && !r.family.is_empty() && message.is_empty() && !slots.is_empty()).then(|| {
-        let text = match s.language() {
-            Language::Hungarian => {
-                format!(
-                    "A tekercs elakadhatott vagy összegabalyodhatott. Folytasd bármilyen színű {} szállal.",
-                    r.family
-                )
-            }
-            Language::English => {
-                format!("Its spool may be tangled or stuck. Continue from a {} slot in any color.", r.family)
-            }
-            Language::French => format!("Sa bobine est peut-être emmêlée ou bloquée. Continuez avec un emplacement {} de n’importe quelle couleur.", r.family),
-            Language::Russian => {
-                format!("Возможно, катушка запуталась или застряла. Продолжите со слота с {} любого цвета.", r.family)
-            }
-            Language::Chinese => {
-                format!("该料盘可能缠绕或卡住。可从任意颜色的 {} 槽位继续。", r.family)
-            }
-            Language::Japanese => {
-                format!("スプールが絡まっているか、引っかかっている可能性があります。色を問わず {} のスロットから続行できます。", r.family)
-            }
-        };
+        let text = say!(s.language(), "home.runout.hint_tangled", family = r.family);
         widgets::wrap(ui, &text, &TextStyle::new(15.0, CONTROL), width, 3)
     });
     let header_h = tangle_hint.as_ref().map_or(54.0, |lines| (29.0 + lines.len() as f32 * 18.0).max(54.0));

@@ -24,7 +24,6 @@ use crate::data::job::{print_key, FileMeta};
 use crate::data::other_queues::{self, From, OtherPrint};
 use crate::data::print_queue::{self, Choices, Draft, Place};
 use crate::data::qbox::{self, BoxState, Slot, EXTERNAL_SLOT};
-use crate::data::queue_text;
 use crate::data::schedule::{self, When};
 use crate::data::state::State;
 use crate::gfx::color::Color;
@@ -193,7 +192,7 @@ pub fn title(s: &State, setup: &Setup) -> String {
     if plate.is_some() || setup.other.is_some() || plates < 2 {
         return print_queue::print_name(&print_key(&setup.filename, plate), s.language());
     }
-    let plates = queue_text::plural(s.language(), "plates", plates as u64, &[]);
+    let plates = s.language().plural("queue.plates", plates as u64, &[]);
     format!("{} · {plates}", format::display_name(&setup.filename))
 }
 
@@ -326,25 +325,11 @@ pub fn over(ui: &mut Ui<Action>, s: &State, setup: &Setup) {
         let profiles = s.files.profiles.clone().unwrap_or_default();
         let mut labels: Vec<(String, String)> = vec![(String::new(), ui.tr("Measure the print’s area").to_string())];
         labels.extend(profiles.iter().map(|p| {
-            let label = match s.language() {
-                crate::data::i18n::Language::Hungarian => format!("Betöltés · {p}"),
-                crate::data::i18n::Language::English => format!("Load {p}"),
-                crate::data::i18n::Language::French => format!("Charger {p}"),
-                crate::data::i18n::Language::Russian => format!("Загрузить {p}"),
-                crate::data::i18n::Language::Chinese => format!("加载 {p}"),
-                crate::data::i18n::Language::Japanese => format!("{p} を読み込む"),
-            };
+            let label = say!(s.language(), "app.print.mesh_load", name = p);
             (p.clone(), label)
         }));
         if !i.chosen.mesh.is_empty() && !profiles.contains(&i.chosen.mesh) {
-            let label = match s.language() {
-                crate::data::i18n::Language::Hungarian => format!("Betöltés · {} (nincs mentve)", i.chosen.mesh),
-                crate::data::i18n::Language::English => format!("Load {} (not saved)", i.chosen.mesh),
-                crate::data::i18n::Language::French => format!("Charger {} (non enregistré)", i.chosen.mesh),
-                crate::data::i18n::Language::Russian => format!("Загрузить {} (не сохранено)", i.chosen.mesh),
-                crate::data::i18n::Language::Chinese => format!("加载 {}（未保存）", i.chosen.mesh),
-                crate::data::i18n::Language::Japanese => format!("{} を読み込む（未保存）", i.chosen.mesh),
-            };
+            let label = say!(s.language(), "app.print.mesh_missing", name = i.chosen.mesh);
             labels.push((i.chosen.mesh.clone(), label));
         }
         let choices: Vec<Choice<Action>> = labels
@@ -387,14 +372,7 @@ fn left_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, r: Rect) {
         (
             ui.tr("Layer"),
             m.and_then(|m| m.layer_height)
-                .map(|h| match s.language() {
-                    crate::data::i18n::Language::Hungarian => format!("{h:.2} mm"),
-                    crate::data::i18n::Language::English => format!("{h:.2} mm"),
-                    crate::data::i18n::Language::French => format!("{h:.2} mm"),
-                    crate::data::i18n::Language::Russian => format!("{h:.2} мм"),
-                    crate::data::i18n::Language::Chinese => format!("{h:.2} mm"),
-                    crate::data::i18n::Language::Japanese => format!("{h:.2} mm"),
-                })
+                .map(|h| say!(s.language(), "flows.distance", mm = format_args!("{h:.2}")))
                 .unwrap_or_else(dash),
         ),
         (ui.tr("Slicer"), m.and_then(|m| m.slicer.as_deref()).map(slicer_name).unwrap_or_else(dash)),
@@ -410,16 +388,16 @@ fn left_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, r: Rect) {
             size: 16.0,
             color: ink_2,
         });
-        let text = queue_text::text(s.language(), "other.from", &[("name", &from.name)]);
+        let text = say!(s.language(), "queue.other.from", name = from.name);
         widgets::text_fit(ui, inner.x + 23.0, y, lh(15.0), &text, style, ink_2, inner.w - 23.0);
-        let words = queue_text::text(s.language(), "other.clear_print", &[]);
+        let words = say!(s.language(), "queue.other.clear_print");
         let icon = if setup.starting { Icon::LoaderCircle } else { Icon::Play };
         let action = act(FilesAction::Start);
         return plate::answer(ui, start, ButtonKind::Primary, (icon, 20.0), &words, 17.0, action, i.can_start);
     }
     file_stats(ui, inner.x, pic.bottom() + 8.0, inner.w, &stats);
     if i.queues {
-        let add = queue_text::text(s.language(), "add", &[]);
+        let add = say!(s.language(), "queue.add");
         // The icon goes, and then the text gets smaller, when the label wouldn't keep its padding, as in Russian.
         let iconed = Label::new(&add, 19.0).icon(Icon::ListPlus, 20.0);
         let labels = [iconed, Label::new(&add, 19.0), Label::new(&add, 16.0)];
@@ -553,9 +531,8 @@ pub(super) fn nozzle_note(ui: &mut Ui<Action>, s: &State, meta: &FileMeta, r: Re
     let (fill, warn, ink) = (ui.theme.warn_tint, ui.theme.warn, ui.theme.ink);
     let label = Label::new(ui.tr("Change"), 16.0);
     let button_w = (label.width(ui) + 24.0).max(96.0);
-    let text = ui.tr("This file is for a {size} mm nozzle, and the hotend is set to {name}.");
-    let text =
-        text.replace("{size}", &crate::data::gcode::number(nozzle)).replace("{name}", &fitted.label(ui.locale()));
+    let (size, name) = (crate::data::gcode::number(nozzle), fitted.label(ui.locale()));
+    let text = say!(ui.locale(), "tune.hotend.mismatch", size = size, name = name);
     let style = TextStyle::new(14.0, 400);
     let lines = widgets::wrap(ui, &text, &style, r.w - 36.0 - 10.0 - button_w - 8.0, 4);
     let card = Rect::new(r.x, r.y, r.w, (lines.len() as f32 * lh(14.0) + 16.0).max(60.0));
@@ -625,7 +602,7 @@ fn right_column(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, r: Rect
 fn source_notes(s: &State, i: &Info) -> Vec<(String, Tone)> {
     let toolhead_empty =
         s.printer.get("filament_switch_sensor filament_switch_sensor", "filament_detected").as_bool() == Some(false);
-    let tr = |text| crate::data::i18n::text(s.language(), text).to_string();
+    let tr = |text| s.language().text(text).to_string();
     let mut notes = Vec::new();
     if !i.use_box {
         notes.push((tr("The QIDI Box is off. Turn it on from the Box tab."), Tone::Info));
@@ -730,24 +707,7 @@ pub(super) fn box_card(ui: &mut Ui<Action>, s: &State, card: &SourceCard, r: Rec
                         let msg = if kind.is_empty() {
                             ui.tr("No matching filament is loaded in the Box.").to_string()
                         } else {
-                            match s.language() {
-                                crate::data::i18n::Language::Hungarian => {
-                                    format!("Nincs {kind} szál a Boxban.")
-                                }
-                                crate::data::i18n::Language::English => {
-                                    format!("No {kind} filament is loaded in the Box.")
-                                }
-                                crate::data::i18n::Language::French => {
-                                    format!("Aucun filament {kind} n’est chargé dans la Box.")
-                                }
-                                crate::data::i18n::Language::Russian => format!("В Box не загружен филамент {kind}."),
-                                crate::data::i18n::Language::Chinese => {
-                                    format!("Box 中没有加载 {kind} 耗材。")
-                                }
-                                crate::data::i18n::Language::Japanese => {
-                                    format!("Box に {kind} のフィラメントがロードされていません。")
-                                }
-                            }
+                            say!(s.language(), "app.print.none_of_type", type = kind)
                         };
                         let r = cell(1);
                         let style = TextStyle::new(14.0, 400);
@@ -829,12 +789,8 @@ fn external_choice(
     enabled: bool,
 ) {
     let shown = Slot {
-        label: crate::data::i18n::text(ui.locale(), "External").into(),
-        name: ext
-            .name
-            .clone()
-            .or_else(|| ext.kind.clone())
-            .or_else(|| Some(crate::data::i18n::text(ui.locale(), "Not set").into())),
+        label: ui.locale().text("External").into(),
+        name: ext.name.clone().or_else(|| ext.kind.clone()).or_else(|| Some(ui.locale().text("Not set").into())),
         present: true,
         ..ext.clone()
     };
@@ -878,23 +834,9 @@ fn options_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, r: Rect
     let mesh_label = if i.chosen.mesh.is_empty() {
         ui.tr("Measure the print’s area").to_string()
     } else if profiles.contains(&i.chosen.mesh) {
-        match s.language() {
-            crate::data::i18n::Language::Hungarian => format!("Betöltés · {}", i.chosen.mesh),
-            crate::data::i18n::Language::English => format!("Load {}", i.chosen.mesh),
-            crate::data::i18n::Language::French => format!("Charger {}", i.chosen.mesh),
-            crate::data::i18n::Language::Russian => format!("Загрузить {}", i.chosen.mesh),
-            crate::data::i18n::Language::Chinese => format!("加载 {}", i.chosen.mesh),
-            crate::data::i18n::Language::Japanese => format!("{} を読み込む", i.chosen.mesh),
-        }
+        say!(s.language(), "app.print.mesh_load", name = i.chosen.mesh)
     } else {
-        match s.language() {
-            crate::data::i18n::Language::Hungarian => format!("Betöltés · {} (nincs mentve)", i.chosen.mesh),
-            crate::data::i18n::Language::English => format!("Load {} (not saved)", i.chosen.mesh),
-            crate::data::i18n::Language::French => format!("Charger {} (non enregistré)", i.chosen.mesh),
-            crate::data::i18n::Language::Russian => format!("Загрузить {} (не сохранено)", i.chosen.mesh),
-            crate::data::i18n::Language::Chinese => format!("加载 {}（未保存）", i.chosen.mesh),
-            crate::data::i18n::Language::Japanese => format!("{} を読み込む（未保存）", i.chosen.mesh),
-        }
+        say!(s.language(), "app.print.mesh_missing", name = i.chosen.mesh)
     };
     let style = TextStyle::new(16.0, CONTROL);
     let label_room = right - x - ui.measure(ui.tr("Bed mesh"), &TextStyle::new(17.0, BOLD)) - 12.0;
@@ -948,9 +890,9 @@ fn start_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, has_queue: bool, r:
     let label = |ui: &mut Ui<Action>, y: f32, text: &str| {
         widgets::text(ui, x, y + (OPTION_ROW - lh(17.0)) / 2.0, lh(17.0), text, TextStyle::new(17.0, BOLD), ink);
     };
-    let start = s.language().select("Start", "Запуск");
+    let start = say!(s.language(), "app.print.start_when");
     label(ui, r.y, start);
-    let queue = has_queue.then(|| queue_text::text(s.language(), "title", &[]));
+    let queue = has_queue.then(|| say!(s.language(), "queue.title"));
     let queued = has_queue && setup.queue;
     let mut choices = vec![
         (ui.tr("Now"), !queued && setup.later.is_none(), FilesAction::Later(false)),

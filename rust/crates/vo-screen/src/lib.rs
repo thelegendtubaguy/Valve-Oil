@@ -26,6 +26,17 @@
 // Widgets take a box, content, colors, and an action; layouts are clearer with them spelled out than bundled.
 #![allow(clippy::too_many_arguments, clippy::type_complexity)]
 
+/// The message with the key given, such as `say!(language, "common.stop")`, and with its `{{values}}` as a String:
+/// `say!(language, "files.share.copying", name = file)`.
+macro_rules! say {
+    ($language:expr, $key:literal) => {
+        $language.at(const { $crate::data::i18n::row($key) })
+    };
+    ($language:expr, $key:literal, $($name:ident = $value:expr),+ $(,)?) => {
+        $crate::data::i18n::fill(say!($language, $key), &[$((stringify!($name), &$value)),+])
+    };
+}
+
 pub mod app;
 pub mod cli;
 pub mod data;

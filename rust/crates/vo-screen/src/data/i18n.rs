@@ -1,5 +1,13 @@
-//! VO screen display language. Only callers that draw Valve Oil-owned copy use this catalog.
+//! The languages and the screen's messages. `build.rs` packs them from `locales/` and VO UI's own messages, so nothing
+//! is read or kept at run time. Text is found by its English ([`Language::text`]), and a message with values, or whose
+//! English has more than one meaning, by its key (`say!`).
 
+use std::fmt::{Display, Write};
+
+include!(concat!(env!("OUT_DIR"), "/messages.rs"));
+static TEXT: &str = include_str!(concat!(env!("OUT_DIR"), "/messages.txt"));
+
+/// In the order of the messages' columns, after their keys (`LANGUAGES` in `build.rs`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Language {
     #[default]
@@ -11,15 +19,155 @@ pub enum Language {
     French,
 }
 
+const KEYS: usize = 0;
+const ENGLISH: usize = 1;
+
+const fn piece(column: usize, row: usize) -> &'static str {
+    let at = column * ROWS + row;
+    TEXT.split_at(STARTS[at + 1] as usize).0.split_at(STARTS[at] as usize).1
+}
+
+const SLOTS: usize = (ROWS * 2).next_power_of_two();
+const EMPTY: u16 = u16::MAX;
+static BY_KEY: [u16; SLOTS] = index(KEYS);
+static BY_ENGLISH: [u16; SLOTS] = index(ENGLISH);
+
+/// The slot a text's row is in, or in the next free one after it. It takes eight bytes from along the text.
+const fn slot(text: &[u8]) -> usize {
+    let (mut hash, mut i) = (text.len(), 0);
+    while i < 8 && !text.is_empty() {
+        hash = hash * 31 + text[text.len() * i / 8] as usize;
+        i += 1;
+    }
+    hash % SLOTS
+}
+
+const fn index(column: usize) -> [u16; SLOTS] {
+    let (mut slots, mut row) = ([EMPTY; SLOTS], 0);
+    while row < ROWS {
+        let mut at = slot(piece(column, row).as_bytes());
+        while slots[at] != EMPTY {
+            at = (at + 1) % SLOTS;
+        }
+        slots[at] = row as u16;
+        row += 1;
+    }
+    slots
+}
+
+const fn same(a: &[u8], b: &[u8]) -> bool {
+    let mut i = 0;
+    while a.len() == b.len() && i < a.len() && a[i] == b[i] {
+        i += 1;
+    }
+    a.len() == b.len() && i == a.len()
+}
+
+/// The first row with `text` in the column `slots` is the index of.
+const fn find(slots: &[u16; SLOTS], column: usize, text: &str) -> Option<usize> {
+    let mut at = slot(text.as_bytes());
+    while slots[at] != EMPTY {
+        if same(piece(column, slots[at] as usize).as_bytes(), text.as_bytes()) {
+            return Some(slots[at] as usize);
+        }
+        at = (at + 1) % SLOTS;
+    }
+    None
+}
+
+/// The row of the message `key`, for `say!`. A key that isn't there doesn't compile.
+pub const fn row(key: &str) -> usize {
+    match find(&BY_KEY, KEYS, key) {
+        Some(row) => row,
+        None => panic!("no message has this key"),
+    }
+}
+
+/// `message` with its `{{values}}`.
+pub fn fill(message: &str, values: &[(&str, &dyn Display)]) -> String {
+    let mut out = String::with_capacity(message.len() + 32);
+    let mut rest = message;
+    while let Some((before, (name, after))) = rest.split_once("{{").and_then(|(b, r)| Some((b, r.split_once("}}")?))) {
+        out.push_str(before);
+        if let Some((_, value)) = values.iter().find(|(key, _)| *key == name.trim()) {
+            let _ = write!(out, "{value}");
+        }
+        rest = after;
+    }
+    out + rest
+}
+
 impl Language {
-    pub fn select<'a>(self, english: &'a str, russian: &'a str) -> &'a str {
+    pub const ALL: [Language; 6] = [
+        Language::English,
+        Language::Russian,
+        Language::Hungarian,
+        Language::Chinese,
+        Language::Japanese,
+        Language::French,
+    ];
+
+    /// `english` in this language. Text no message has is deliberately left alone: it can be a printer name, filename,
+    /// SSID, material name, identifier, or an external error.
+    pub fn text(self, english: &str) -> &str {
+        if self == Language::English {
+            return english;
+        }
+        find(&BY_ENGLISH, ENGLISH, english).map_or(english, |row| self.at(row))
+    }
+
+    /// The message at `row`, for `say!`.
+    pub fn at(self, row: usize) -> &'static str {
+        piece(self as usize + ENGLISH, row)
+    }
+
+    /// The message with a key put together at run time.
+    pub fn message(self, key: &str) -> Option<&'static str> {
+        find(&BY_KEY, KEYS, key).map(|row| self.at(row))
+    }
+
+    /// The message at `key` in the plural form for `count`, which it gets as `{{count}}`.
+    pub fn plural(self, key: &str, count: u64, values: &[(&str, &dyn Display)]) -> String {
+        let of = |form| self.message(&format!("{key}_{form}"));
+        let message = of(self.form(count)).or_else(|| of("other")).unwrap_or_default();
+        fill(message, &[&[("count", &count as &dyn Display)], values].concat())
+    }
+
+    /// Chinese and Japanese have no spaces between sentences and their own punctuation.
+    pub fn wide(self) -> bool {
+        matches!(self, Language::Chinese | Language::Japanese)
+    }
+
+    /// What stands between two sentences.
+    pub fn space(self) -> &'static str {
+        if self.wide() {
+            ""
+        } else {
+            " "
+        }
+    }
+
+    /// What stands between the items of a list.
+    pub fn comma(self) -> &'static str {
+        if self.wide() {
+            "、"
+        } else {
+            ", "
+        }
+    }
+
+    /// The CLDR plural form of a whole number, as `Intl.PluralRules` gives it.
+    fn form(self, n: u64) -> &'static str {
         match self {
-            Language::English => english,
-            Language::Hungarian => hungarian(english),
-            Language::Chinese => super::i18n_zh::chinese(english),
-            Language::Japanese => super::i18n_ja::japanese(english),
-            Language::French => super::i18n_fr::french(english),
-            Language::Russian => russian,
+            Language::Chinese | Language::Japanese => "other",
+            Language::French => match n {
+                0 | 1 => "one",
+                n if n % 1_000_000 == 0 => "many",
+                _ => "other",
+            },
+            Language::Russian => plural(n, "one", "few", "many"),
+            Language::English | Language::Hungarian if n == 1 => "one",
+            Language::English | Language::Hungarian => "other",
         }
     }
 
@@ -47,1941 +195,7 @@ impl Language {
     }
 
     pub fn from_value(value: &serde_json::Value) -> Language {
-        match value.as_str() {
-            Some("hu") => Language::Hungarian,
-            Some("zh") => Language::Chinese,
-            Some("ja") => Language::Japanese,
-            Some("fr") => Language::French,
-            Some("ru") => Language::Russian,
-            _ => Language::English,
-        }
-    }
-}
-
-/// The emergency stop button and its confirmation, as VO UI's `app.topbar.estop_short`. Hungarian names it apart
-/// from the Stop that ends a Box action.
-pub fn estop(language: Language) -> &'static str {
-    match language {
-        Language::Hungarian => "Vészstop",
-        Language::French => "Arrêt",
-        _ => text(language, "Stop"),
-    }
-}
-
-/// The print card's Cancel, which ends the print, as VO UI's `home.job.cancel_hold`. Hungarian names it apart from the
-/// Cancel that closes a dialog.
-pub fn cancel_print(language: Language) -> &'static str {
-    match language {
-        Language::Hungarian => "Megszakít",
-        _ => text(language, "Cancel"),
-    }
-}
-
-/// Russian copy for the shared controls and short owned labels. Unknown text is deliberately left alone: it can be a
-/// printer name, filename, SSID, material name, identifier, or an external error.
-pub fn text(language: Language, source: &str) -> &str {
-    if language == Language::Hungarian {
-        return hungarian(source);
-    }
-    if language == Language::Chinese {
-        return super::i18n_zh::chinese(source);
-    }
-    if language == Language::Japanese {
-        return super::i18n_ja::japanese(source);
-    }
-    if language == Language::French {
-        return super::i18n_fr::french(source);
-    }
-    if language != Language::Russian {
-        return source;
-    }
-    match source {
-        "Home" => "Главная",
-        "Files" => "Файлы",
-        "Control" => "Управление",
-        "Settings" => "Настройки",
-        "Screen" => "Экран",
-        "Updates" => "Обновления",
-        "Network" => "Сеть",
-        "Printer" => "Принтер",
-        "About" => "О программе",
-        "Brightness" => "Яркость",
-        "Sleep when idle" => "Сон при простое",
-        "Sleep during prints" => "Сон во время печати",
-        "Screensaver" => "Заставка",
-        "Printer name" => "Имя принтера",
-        "Accent color" => "Акцентный цвет",
-        "Language" => "Язык",
-        "Never" => "Никогда",
-        "On" => "Вкл.",
-        "Off" => "Выкл.",
-        "Clock" => "Часы",
-        "Logo" => "Логотип",
-        "Gallery" => "Галерея",
-        "Spools" => "Катушки",
-        "Stats" => "Статистика",
-        "Rain" => "Дождь",
-        "Custom image" => "Картинка",
-        "Cancel" => "Отмена",
-        "Set" => "Установить",
-        "Done" => "Готово",
-        "Close" => "Закрыть",
-        "Back" => "Назад",
-        "More" => "Ещё",
-        "Fewer" => "Меньше",
-        "Hide" => "Скрыть",
-        "Try again" => "Повторить",
-        "Write again" => "Записать снова",
-        "Read tag" => "Считать метку",
-        "Color" => "Цвет",
-        "Scan" => "Сканировать",
-        "Join" => "Подключиться",
-        "Resume" => "Продолжить",
-        "Resuming…" => "Возобновление…",
-        "Pause" => "Пауза",
-        "Tune" => "Настройка",
-        "Calibration" => "Калибровка",
-        "A bed mesh is unavailable on this printer." => "Сетка стола недоступна на этом принтере.",
-        "Adjust in Print → Tune during a print" => "Настройте в «Печать → Настройка» во время печати",
-        "Calibrate input shaper" => "Откалибровать колебания",
-        "Calibrate phase correction" => "Откалибровать фазовую коррекцию",
-        "Calibrate phase correction?" => "Откалибровать фазовую коррекцию?",
-        "Calibration command failed." => "Команда калибровки не выполнена.",
-        "Full bed mesh" => "Полная сетка стола",
-        "Input shaper" => "Компенсация колебаний",
-        "Levels the bed with Z tilt." => "Выравнивает стол по Z tilt.",
-        "Measuring motor ripple…" => "Идёт измерение пульсаций моторов…",
-        "Measuring resonance…" => "Идёт измерение резонансов…",
-        "Hz" => "Гц",
-        "Calibrate again" => "Откалибровать заново",
-        "Mesh again" => "Снять сетку заново",
-        "Moves the toolhead along each X and Y motor's diagonal at a range of speeds, measures each motor's ripple, and saves a correction that cancels it. Takes about 15 minutes." => "Двигает головку по диагонали каждого мотора X и Y на разных скоростях, измеряет пульсации каждого мотора и сохраняет коррекцию, которая их гасит. Занимает около 15 минут.",
-        "Not calibrated" => "Не откалибровано",
-        "Not confirmed" => "Не подтверждено",
-        "Not run here" => "Здесь ещё не запускалось",
-        "Phase correction" => "Фазовая коррекция",
-        "Print Z offset" => "Смещение Z печати",
-        "Probing the bed…" => "Идёт измерение стола…",
-        "Run full bed mesh" => "Снять полную сетку",
-        "Run full bed mesh first." => "Сначала снимите полную сетку стола.",
-        "Run full bed mesh?" => "Снять полную сетку стола?",
-        "Run input shaper and phase correction first." => "Сначала откалибруйте компенсацию колебаний и фазовую коррекцию.",
-        "Run input shaper first." => "Сначала откалибруйте компенсацию колебаний.",
-        "Chopper tuning" => "Настройка чоппера",
-        "Not tuned" => "Не настроено",
-        "Tuning the motors…" => "Настройка моторов…",
-        "Tune again" => "Настроить заново",
-        "Run chopper tuning" => "Настроить чоппер",
-        "Run chopper tuning?" => "Настроить чоппер?",
-        "The printer homes, then moves the toolhead fast and loud across the bed, one motor at a time. Clear the bed first. If it saves new settings, calibrate phase correction again after." => "Принтер выполнит базирование и будет быстро и шумно двигать головку над столом, по одному мотору. Сначала уберите всё со стола. Если она сохранит новые настройки, затем снова откалибруйте фазовую коррекцию.",
-        "Optional" => "Необязательно",
-        "Chopper tuning changed the motor settings, so calibrate phase correction again." => "Настройка чоппера изменила настройки моторов, поэтому снова откалибруйте фазовую коррекцию.",
-        "Runs each X and Y motor across a range of speeds, then tries the driver's chopper settings at its loudest speed and saves settings only when they measure quieter. Takes up to about 25 minutes a motor." => "Прогоняет каждый мотор X и Y на разных скоростях, затем пробует настройки чоппера драйвера на самой громкой скорости и сохраняет их, только если они тише. Занимает до 25 минут на мотор.",
-        "Analyzing" => "Анализ",
-        "Measuring" => "Измерение",
-        "Measuring at rest" => "Измерение в покое",
-        "Speed scan" => "Проход по скоростям",
-        "Searching" => "Поиск",
-        "Re-measuring" => "Повторное измерение",
-        "Final rounds" => "Финальные раунды",
-        "Verifying" => "Проверка",
-        "Shakes the toolhead along X and then Y, measures how the printer resonates, and saves the input shaper that cancels it. Takes about 5 minutes." => "Встряхивает головку по X, затем по Y, измеряет резонансы принтера и сохраняет компенсацию, которая их гасит. Занимает около 5 минут.",
-        "Start a print and watch the first layer. If it's too high or too low, adjust Z offset in Print → Tune while it prints. The printer keeps the new offset when the print ends." => "Запустите печать и следите за первым слоем. Если он слишком высоко или низко, поправьте смещение Z в «Печать → Настройка» во время печати. Принтер сохранит новое смещение по окончании печати.",
-        "Takes a full bed mesh and saves it as a bed profile named \"default\". Takes about 7 minutes." => "Снимает сетку всего стола и сохраняет её как профиль стола «default». Занимает около 7 минут.",
-        "The connection was interrupted, so the calibration wasn't confirmed. Check the printer before trying again." => "Связь прервалась, поэтому калибровка не подтверждена. Перед повторным запуском проверьте принтер.",
-        "The printer homes, then moves the toolhead fast and loud across the bed. Clear the bed first." => "Принтер выполнит базирование и будет быстро и шумно двигать головку над столом. Сначала уберите всё со стола.",
-        "The printer homes, then probes the whole bed. Clear the bed first." => "Принтер выполнит базирование и измерит весь стол. Сначала уберите всё со стола.",
-        "The printer homes, then shakes the toolhead along X and Y. Clear the bed first." => "Принтер выполнит базирование и встряхнёт головку по X и Y. Сначала уберите всё со стола.",
-        "Open Print Tune" => "Открыть настройку печати",
-        "Moonraker is offline." => "Moonraker не в сети.",
-        "Wait for Klipper to be ready." => "Дождитесь готовности Klipper.",
-        "Finish or cancel the print before calibration." => "Завершите или отмените печать перед калибровкой.",
-        "Wait for the current printer operation to finish." => "Дождитесь завершения текущей операции принтера.",
-        "Wait for the printer to finish the last command." => "Дождитесь, пока принтер выполнит последнюю команду.",
-        "Set every printer heater target to 0°C first." => "Сначала задайте 0°C для всех нагревателей принтера.",
-        "Input shaper calibration is unavailable on this printer." => "Калибровка входного шейпера недоступна на этом принтере.",
-        "Save or discard pending configuration changes first." => "Сначала сохраните или отмените несохранённые изменения конфигурации.",
-        "Wait for the configuration status before calibrating." => "Дождитесь данных о конфигурации перед калибровкой.",
-        "Calibrate input shaper?" => "Откалибровать колебания?",
-        "Bed screws" => "Винты стола",
-        "Front" => "Перед",
-        "Waiting" => "Ожидание",
-        "Probing…" => "Измерение…",
-        "Probed" => "Измерено",
-        "Nozzle here" => "Сопло здесь",
-        "Accepted" => "Принят",
-        "Base" => "База",
-        "Don't turn" => "Не вращать",
-        "Level" => "Ровно",
-        "Clockwise" => "По часовой",
-        "Counterclockwise" => "Против часовой",
-        "Homing…" => "Базирование…",
-        "Not checked yet" => "Ещё не проверено",
-        "Homes, runs Z tilt adjust, then probes beside each screw and shows how far to turn it." => "Выполняет базирование, выравнивает наклон Z, затем измеряет у каждого винта и показывает, насколько его повернуть.",
-        "Homes, then probes beside each screw and shows how far to turn it." => "Выполняет базирование, затем измеряет у каждого винта и показывает, насколько его повернуть.",
-        "Check bed screws" => "Проверить винты стола",
-        "Check bed screws?" => "Проверить винты стола?",
-        "The printer homes, levels the bed with Z tilt, then probes beside each screw. Clear the bed first." => "Принтер выполнит базирование, выровняет наклон Z и измерит у каждого винта. Сначала уберите всё со стола.",
-        "The printer homes, then probes beside each screw. Clear the bed first." => "Принтер выполнит базирование и измерит у каждого винта. Сначала уберите всё со стола.",
-        "Bed is level" => "Стол ровный",
-        "Turn each screw the way its arrow shows, then check again. 01:15 is one full turn and a quarter." => "Поверните каждый винт по стрелке, затем проверьте снова. 01:15 — это один полный оборот и ещё четверть.",
-        "Probes beside each screw and shows how far to turn it." => "Измеряет у каждого винта и показывает, насколько его повернуть.",
-        "Runs Z tilt adjust, then probes beside each screw and shows how far to turn it." => "Выравнивает наклон Z, затем измеряет у каждого винта и показывает, насколько его повернуть.",
-        "Checking bed screws…" => "Проверка винтов стола…",
-        "Z tilt adjust" => "Выравнивание наклона Z",
-        "Z tilt deviation" => "Отклонение наклона Z",
-        "Tolerance" => "Допуск",
-        "Probing screws" => "Измерение винтов",
-        "The connection was lost before the check finished." => "Связь прервалась до окончания проверки.",
-        "Check stopped" => "Проверка остановлена",
-        "Screw" => "Винт",
-        "Accepted screws" => "Принятые винты",
-        "Slide a sheet of paper under the nozzle and turn the screw until it drags slightly. Press Adjusted if you turned it a lot, or Accept to go on." => "Подложите лист бумаги под сопло и вращайте винт, пока бумага не начнёт слегка цепляться. Нажмите «Отрегулировано», если повернули винт заметно, или «Принять», чтобы продолжить.",
-        "Adjusted" => "Отрегулировано",
-        "Abort" => "Прервать",
-        "Connection was lost. Check the saved mesh in Valve Oil UI before confirming the bed result." => "Связь прервалась. Проверьте сохранённую сетку в Valve Oil UI, прежде чем подтвердить результат.",
-        "I checked the saved mesh" => "Сетка проверена",
-        "Print again" => "Повторить печать",
-        "Cool down" => "Охладить",
-        "Heat" => "Нагреть",
-        "Heat to" => "Нагреть до",
-        "Change to" => "Изменить на",
-        "Turn off after" => "Выключить через",
-        "Presets" => "Профили",
-        "Loaded" => "Загружено",
-        "Last print" => "Последняя печать",
-        "Fans" => "Вентиляторы",
-        "Move" => "Движение",
-        "Material" => "Материал",
-        "All" => "Все оси",
-        "Motors off" => "Отключить двигатели",
-        "Unhomed" => "Без базирования",
-        "Step mm" => "Шаг, мм",
-        "Auxiliary fan" => "Вспомогательный вентилятор",
-        "Chamber exhaust fan" => "Вытяжной вентилятор камеры",
-        "Exhaust fan" => "Вытяжной вентилятор",
-        "All fans off" => "Выключить все вентиляторы",
-        "Extruder" => "Экструдер",
-        "Move without homing" => "Движение без базирования",
-        "Move without homing?" => "Двигаться без базирования?",
-        "Unhomed axes will move with no limits, so the toolhead can hit the frame and the bed can hit the nozzle. After each move the motors switch off, so every axis needs homing again before printing." => {
-            "Оси без базирования движутся без контроля границ: печатающая головка может удариться о раму, а стол — о сопло. После каждого движения двигатели отключаются, поэтому перед печатью потребуется заново базировать все оси."
-        }
-        "Turn off the heaters?" => "Выключить нагреватели?",
-        "The printer is busy. Turning off the heaters may result in a failed print." => {
-            "Принтер занят. Выключение нагревателей может испортить печать."
-        }
-        "mm/s" => "мм/с",
-        "mm" => "мм",
-        "s" => "с",
-        "fps" => "кадр/с",
-        "at" => "при",
-        "Reverse" => "Реверс",
-        "Keep going" => "Продолжить",
-        "Stop" => "Стоп",
-        "Keep printing" => "Продолжить печать",
-        // The power-loss resume, as VO UI's `home.power_loss` words it.
-        "Print interrupted" => "Печать прервана",
-        "Resume print" => "Продолжить печать",
-        "Discard" => "Не продолжать",
-        "Resume this print?" => "Продолжить эту печать?",
-        "Discard this print?" => "Не продолжать эту печать?",
-        "Load filament first" => "Сначала загрузите филамент",
-        "Check that the part is still on the bed and nothing is in the way of the toolhead." => {
-            "Проверьте, что деталь всё ещё на столе и ничто не мешает печатающей головке."
-        }
-        "The printer can't resume this print now. Wait until Klipper is ready and no print is running or paused." => {
-            "Принтер не может продолжить эту печать сейчас. Дождитесь, когда Klipper будет готов и ни одна печать не будет идти или стоять на паузе."
-        }
-        "Cancel print" => "Отменить печать",
-        "Leave out" => "Исключить",
-        "Keep it" => "Оставить",
-        "Accept" => "Принять",
-        "Pause at layer" => "Пауза на слое",
-        "Pause at next layer" => "Пауза на следующем слое",
-        "Pause at layer number" => "Пауза на указанном слое",
-        "Objects" => "Объекты",
-        "Firmware restart" => "Перезапустить прошивку",
-        "Restart Klipper" => "Перезапустить Klipper",
-        "Automatic updates" => "Автообновления",
-        "Experimental updates" => "Экспериментальные обновления",
-        "Check now" => "Проверить сейчас",
-        "What's changed" => "Что изменилось",
-        "More changes are on GitHub." => "Остальные изменения — на GitHub.",
-        "Uninstall Valve Oil" => "Удалить Valve Oil",
-        "Time zone" => "Часовой пояс",
-        "From time zone" => "По часовому поясу",
-        "From time zone (12-hour)" => "По часовому поясу (12 часов)",
-        "From time zone (24-hour)" => "По часовому поясу (24 часа)",
-        "space" => "пробел",
-        "Temperatures" => "Температуры",
-        "Last 10 minutes" => "Последние 10 минут",
-        "this week" => "на этой неделе",
-        "Valve Oil" => "Valve Oil",
-        "QIDI firmware" => "Прошивка QIDI",
-        "Host name" => "Имя хоста",
-        "Printing" => "Печать",
-        "Paused" => "Пауза",
-        "Starting" => "Запуск",
-        "Finished" => "Завершено",
-        "Cancelled" => "Отменено",
-        "Auto-cancelled" => "Автоотмена",
-        "Heating" => "Нагрев",
-        "Cooling" => "Охлаждение",
-        "Warming" => "Нагрев",
-        "Ready" => "Готово",
-        "Error" => "Ошибка",
-        "Retry" => "Повторить",
-        "Continue" => "Продолжить",
-        "Start" => "Запустить",
-        "Preheat" => "Преднагрев",
-        "Emergency stop" => "Аварийная остановка",
-        "Motors off when idle" => "Отключать двигатели при простое",
-        "Auxiliary fan while the chamber heats" => "Вспомогательный вентилятор при нагреве камеры",
-        "External spool load tune" => "Сигнал загрузки внешней катушки",
-        "Light the RGB light while a load waits" => "Включать RGB-подсветку во время ожидания загрузки",
-        "Measure Z offset before each print" => "Измерять смещение Z перед каждой печатью",
-        "Pause if the Z offset can't be measured" => "Пауза, если смещение Z не удалось измерить",
-        "The Z offset couldn't be measured" => "Не удалось измерить смещение Z",
-        "Resume prints with your saved Z offset, so check it first. To measure again, cancel and start over." => "«Продолжить» печатает с сохранённым смещением Z, поэтому сначала проверьте его. Чтобы измерить снова, отмените печать и начните заново.",
-        "Needs Valve Oil's start G-code in your slicer." => "Нужен стартовый G-code Valve Oil в слайсере.",
-        "Measuring the Z offset" => "Измерение смещения Z",
-        "Measuring {name}" => "Измерение: {name}",
-        "Measuring the filament" => "Измерение филамента",
-        "Skip" => "Пропустить",
-        "Filament cutter" => "Резак филамента",
-        "Blade replaced" => "Лезвие заменено",
-        "No cuts counted yet" => "Резов пока не было",
-        "Replaced the cutter's blade?" => "Вы заменили лезвие резака?",
-        "Cuts are counted from 0 again for the new blade. The total stays." => "Резы нового лезвия считаются с 0. Общее число сохраняется.",
-        "Measure new filaments during prints" => "Измерять новые филаменты во время печати",
-        "Adds about 12 minutes the first time a print uses one." => "Печать, в которой он используется впервые, длится примерно на 12 минут дольше.",
-        "Skew correction" => "Коррекция перекоса",
-        "This print keeps {name}." => "Эта печать продолжится с профилем {name}.",
-        "This print keeps its correction." => "Эта печать сохранит свою коррекцию.",
-        "This print isn't corrected." => "Эта печать идёт без коррекции.",
-        "The next print uses {name}." => "Следующая печать использует {name}.",
-        "The next print isn't corrected." => "Следующая печать пройдёт без коррекции.",
-        "Breathe the RGB light when a print finishes" => "Включать RGB-подсветку по окончании печати",
-        "Quiet hours" => "Тихие часы",
-        "Print speed" => "Скорость печати",
-        "Prints run at this share of their speed and acceleration." => "Скорость и ускорение печати снижаются до этой доли.",
-        "Exhaust fan limit" => "Предел вытяжки",
-        "Lights off" => "Подсветка выключена",
-        "Not during a print with timelapse on." => "Кроме печати с включённым таймлапсом.",
-        "Beeper off" => "Пищалка выключена",
-        "Start hour" => "Час начала",
-        "End hour" => "Час окончания",
-        "Pick a different start and end hour." => "Выберите разные часы начала и окончания.",
-        "Polar cooler attached" => "Полярный охладитель подключён",
-        "Quiet Z motors while printing" => "Тихие двигатели Z во время печати",
-        "When a spool runs out" => "Когда катушка закончилась",
-        "Bed mesh minimum" => "Минимум сетки стола",
-        "Bed mesh maximum" => "Максимум сетки стола",
-        "Bed mesh probe points" => "Точки сетки стола",
-        "Takes effect when Klipper next restarts." => "Применится при следующем перезапуске Klipper.",
-        "Same type" => "Тот же тип",
-        "Same type and color" => "Тот же тип и цвет",
-        "Play" => "Воспроизвести",
-        "Fanfare" => "Фанфары",
-        "Chime" => "Колокольчик",
-        "Cuckoo" => "Кукушка",
-        "Arcade" => "Аркада",
-        "Robot" => "Робот",
-        "Waltz" => "Вальс",
-        "Timelapse" => "Таймлапс",
-        "Capture" => "Съёмка",
-        "Parking" => "Парковка",
-        "Render" => "Рендер",
-        "Reading the timelapse settings…" => "Чтение настроек таймлапса…",
-        "The timelapse settings couldn't be read." => "Не удалось прочитать настройки таймлапса.",
-        "Managed by your Moonraker configuration" => "Управляется настройками Moonraker",
-        "Default camera" => "Камера по умолчанию",
-        "Enabled" => "Включено",
-        "Camera" => "Камера",
-        "Mode" => "Режим",
-        "Hyperlapse Cycle" => "Интервал гиперлапса",
-        "Delay Compensation" => "Компенсация задержки",
-        "Verbose Gcode" => "Подробный G-code",
-        "Park Head" => "Парковать головку",
-        "Park Position" => "Положение парковки",
-        "Park Position X" => "Положение парковки по X",
-        "Park Position Y" => "Положение парковки по Y",
-        "Park Position Z-Hop" => "Подъём Z при парковке",
-        "Park Travel Speed" => "Скорость парковки",
-        "Park Time" => "Время парковки",
-        "Use Firmware Retraction" => "Использовать ретракт прошивки",
-        "Park Retraction Distance" => "Длина ретракта при парковке",
-        "Park Retraction Speed" => "Скорость ретракта при парковке",
-        "Park Extrude Distance" => "Длина подачи при парковке",
-        "Park Extrude Speed" => "Скорость подачи при парковке",
-        "Auto Render" => "Автоматический рендер",
-        "Variable FPS" => "Переменная частота кадров",
-        "Target Length" => "Целевая длительность",
-        "Minimum Framerate" => "Минимальная частота кадров",
-        "Maximum Framerate" => "Максимальная частота кадров",
-        "Output Framerate" => "Частота кадров видео",
-        "Constant Rate Factor" => "Постоянный коэффициент качества",
-        "Duplicate last frames" => "Дублировать последние кадры",
-        "Generate Thumbnail" => "Создать миниатюру",
-        "Save Frames" => "Сохранять кадры",
-        "Front Left" => "Спереди слева",
-        "Front Right" => "Спереди справа",
-        "Center" => "По центру",
-        "Back Left" => "Сзади слева",
-        "Back Right" => "Сзади справа",
-        "Move X only" => "Двигать только X",
-        "Move Y only" => "Двигать только Y",
-        "Custom" => "Другое",
-        "Layer Macro" => "Макрос слоя",
-        "Hyperlapse" => "Гиперлапс",
-        "Automatic" => "Автоматически",
-        "12-hour" => "12-часовой",
-        "24-hour" => "24-часовой",
-        "Ethernet" => "Ethernet",
-        "Wi-Fi" => "Wi‑Fi",
-        "No answer" => "Нет ответа",
-        "Not available right now." => "Сейчас недоступно.",
-        "No files here" => "Здесь нет файлов",
-        "No prints yet" => "Печатей ещё нет",
-        "No networks found" => "Сети не найдены",
-        "No Box" => "Нет Box",
-        "Backups" => "Резерв",
-        "Feed {mm} mm" => "Подать на {mm} мм",
-        "Pull back {mm} mm" => "Вернуть на {mm} мм",
-        "Toward the spool" => "К катушке",
-        "Toward the toolhead" => "К головке",
-        "Clear" => "Удалить",
-        "Jog" => "Сдвиг",
-        "Clear the measurements?" => "Удалить измерения?",
-        "Prints with {name} on {hotend} go by the print file until you measure it again." => "Печать с {name} на хотэнде {hotend} идёт по файлу печати, пока вы не измерите его снова.",
-        "PA curve and max flow" => "Кривая PA и макс. поток",
-        "No matching spools" => "Нет подходящих катушек",
-        "Reopen to refresh" => "Данные изменились. Откройте список заново",
-        "Unavailable" => "Недоступно",
-        "Source" => "Источник",
-        "Drag to reorder" => "Перетащите для изменения порядка",
-        "Add backup" => "Добавить резерв",
-        "External spool" => "Внешняя катушка",
-        "Use QIDI Box" => "Использовать QIDI Box",
-        "Load" => "Загрузить",
-        "Unload" => "Выгрузить",
-        "Eject" => "Извлечь",
-        "Cut" => "Отрезать",
-        "Write tag" => "Записать метку",
-        "Which filament is it? The slot is set to it now, and the tag is written the next time it comes past the reader." => "Какой это филамент? Слот будет задан сейчас, а метка запишется, когда в следующий раз пройдёт мимо считывателя.",
-        "Choose filament" => "Выбрать филамент",
-        "Not now" => "Не сейчас",
-        "Don't ask for this spool" => "Не спрашивать об этой катушке",
-        "Set and write tag" => "Задать и записать метку",
-        "Edit" => "Изменить",
-        "Save" => "Сохранить",
-        "Confirm" => "Подтвердить",
-        "Yes" => "Да",
-        "Yes, Uninstall" => "Да, удалить",
-        "hold" => "удерживайте",
-        "No" => "Нет",
-        "Minutes" => "Минуты",
-        "Hours" => "Часы",
-        "Temperature" => "Температура",
-        "Speed" => "Скорость",
-        "Flow" => "Поток",
-        "Z offset" => "Смещение Z",
-        "Case light" => "Подсветка камеры",
-        "Turn off when screen sleeps" => "Выключать при засыпании экрана",
-        "Turn off case light on sleep" => "Выключать подсветку во сне",
-        "Check for updates" => "Проверять обновления",
-        "Update now" => "Обновить сейчас",
-        "Installing" => "Установка",
-        "Uninstall" => "Удалить",
-        "This week" => "На этой неделе",
-        "BOX IS WORKING" => "БОКС РАБОТАЕТ",
-        "Ending" => "Завершение",
-        "Holds until you turn it off." => "Работает, пока вы не выключите.",
-        "Turn off" => "Выключить",
-        "Confirming…" => "Подтверждение…",
-        "I understand" => "Понятно",
-        "Print from the external spool" => "Печать с внешней катушки",
-        "Filament is loaded from the external spool" => "Филамент загружен с внешней катушки",
-        "The toolhead has filament and the Box hub is empty. Print every filament from the external spool, or cancel the print." => {
-            "В печатающей головке есть филамент, а разветвитель Box пуст. Печатайте все материалы с внешней катушки либо отмените печать."
-        }
-        "Stop the printer now?" => "Остановить принтер сейчас?",
-        "Cancel this print?" => "Отменить эту печать?",
-        "USB drive" => "USB-накопитель",
-        "Install from USB drive" => "Установить с USB-накопителя",
-        "Checking the drive…" => "Проверка накопителя…",
-        "Bed mesh" => "Сетка стола",
-        "For this print only. The printer's settings stay as they are." => {
-            "Только для этой печати. Настройки принтера не изменятся."
-        }
-        "Folders" => "Папки",
-        "History" => "История",
-        "Sort files" => "Сортировка файлов",
-        "Newest" => "Сначала новые",
-        "Name" => "Имя",
-        "Print time" => "Время печати",
-        "New" => "Новое",
-        "Printed" => "Напечатано",
-        "Failed" => "Ошибка",
-        "Ended" => "Завершено",
-        "Folder" => "Папка",
-        "Loading…" => "Загрузка…",
-        "Offline" => "Не в сети",
-        "Klipper startup" => "Запуск Klipper",
-        "Klipper error" => "Ошибка Klipper",
-        "Klipper shutdown" => "Klipper остановлен",
-        "Klipper disconnected" => "Klipper отключён",
-        "Klipper is starting…" => "Klipper запускается…",
-        "Klipper stopped" => "Klipper остановлен",
-        "Klipper reported an error" => "Klipper сообщил об ошибке",
-        "Klipper isn’t running" => "Klipper не работает",
-        "The printer can be used once Klipper is ready." => "Принтером можно будет пользоваться, когда Klipper будет готов.",
-        "The printer won't move or heat until Klipper restarts." => {
-            "До перезапуска Klipper принтер не будет двигаться или нагреваться."
-        }
-        "Box busy" => "Box занят",
-        "RGB effect" => "Эффект RGB",
-        "Holding" => "Держит",
-        "Steady" => "Стабильно",
-        "Completed" => "Завершено",
-        "Nothing loaded" => "Филамент не загружен",
-        "Unknown filament" => "Неизвестный филамент",
-        "Aux" => "Доп.",
-        "Exhaust" => "Вытяжка",
-        "Part" => "Модель",
-        "Aux fan" => "Доп. обдув",
-        "Part fan" => "Обдув модели",
-        "Time" => "Время",
-        "Filament" => "Филамент",
-        "Dry" => "Сушить",
-        "Dry filament" => "Сушка филамента",
-        "Drying filament" => "Сушка филамента",
-        "Filament is drying on the bed. Stop the dry to print." => "На столе сушится филамент. Остановите сушку, чтобы начать печать.",
-        "Time left" => "Осталось",
-        "Make sure the bed is empty." => "Убедитесь, что стол пуст.",
-        "Put the spools on the bed." => "Положите катушки на стол.",
-        "Getting ready…" => "Подготовка…",
-        "Layer" => "Слой",
-        "Slicer" => "Слайсер",
-        "Starting…" => "Запуск…",
-        "Start print" => "Начать печать",
-        "Filament source" => "Источник филамента",
-        "External" => "Внешняя",
-        "Not set" => "Не задано",
-        "Polar cooler" => "Полярный охладитель",
-        "Pressure curve" => "Кривая давления",
-        "Bimetal" => "Биметалл",
-        "Tungsten carbide" => "Карбид вольфрама",
-        "Hotend" => "Хотэнд",
-        "Add hotend" => "Добавить хотэнд",
-        "Add" => "Добавить",
-        "Change" => "Изменить",
-        "Everything measured with it is removed too." => "Всё, что измерено с ним, тоже будет удалено.",
-        "This file is for a {size} mm nozzle, and the hotend is set to {name}." => "Этот файл — для сопла {size} мм, а выбран хотэнд {name}.",
-        "PA curve" => "Кривая PA",
-        "No PA curve for this hotend" => "Нет кривой PA для этого хотэнда",
-        "Not measured with this hotend" => "Не измерено с этим хотэндом",
-        "Force limit" => "Предел силы",
-        "Flow (mm³/s)" => "Поток (мм³/с)",
-        "Filament pushed ahead (mm)" => "Филамент, поданный вперёд (мм)",
-        "Force on the nozzle" => "Сила на сопле",
-        "Measured PA" => "Измеренный PA",
-        "Loaded filament" => "Загруженный филамент",
-        "Heating the nozzle" => "Нагрев сопла",
-        "Priming" => "Подготовка",
-        "Working out the result" => "Расчёт результата",
-        "Finishing" => "Завершение",
-        "Stopping…" => "Остановка…",
-        "Measured at {temp} °C" => "Измерено при {temp} °C",
-        "Load a filament to measure it." => "Загрузите филамент, чтобы измерить его.",
-        "Pressure advance in the print file is ignored." => "Pressure advance из файла печати не используется.",
-        "Pressure advance in the print file is used." => "Используется pressure advance из файла печати.",
-        "Measure" => "Измерить",
-        "Measure again" => "Измерить снова",
-        "Remove" => "Удалить",
-        "Measure {name}?" => "Измерить {name}?",
-        "Remove {name}?" => "Удалить {name}?",
-        "The printer homes X and Y, heats the nozzle to {temp} °C, and extrudes about 2 g of filament down the waste chute. This takes about 7 minutes." => {
-            "Принтер паркует X и Y, нагревает сопло до {temp} °C и выдавливает около 2 г филамента в лоток для отходов. Это займёт около 7 минут."
-        }
-        "Prints with this filament use pressure advance from the print file until you measure it again." => {
-            "При печати этим филаментом используется pressure advance из файла печати, пока вы не измерите его снова."
-        }
-        "Measure each filament at the temperature you print it at." => "Измеряйте каждый филамент при температуре, при которой вы им печатаете.",
-        "Max flow" => "Макс. поток",
-        "Slowed to {flow} mm³/s" => "Замедлено до {flow} мм³/с",
-        "Don't limit" => "Не ограничивать",
-        "Limit to {flow} mm³/s" => "Ограничить до {flow}",
-        "No limit until this print ends" => "Без ограничения до конца печати",
-        "Faster parts of a print slow down to this flow." => "Более быстрые участки печати замедляются до этого потока.",
-        "The hotend kept up with every flow tried, so prints aren't slowed." => "Хотэнд справился со всеми проверенными потоками, поэтому печать не замедляется.",
-        "Prints with this filament aren't slowed to its max flow until you measure it again." => "Печать этим филаментом не замедляется до его максимального потока, пока вы не измерите его снова.",
-        "The printer homes X and Y, heats the nozzle to {temp} °C, and extrudes about 2 g of filament down the waste chute. This takes about 5 minutes." => "Принтер паркует X и Y, нагревает сопло до {temp} °C и выдавливает около 2 г филамента в лоток для отходов. Это займёт около 5 минут.",
-        "File's PA ignored" => "PA из файла не используется",
-        "Use file's" => "Из файла",
-        "Nozzle" => "Сопло",
-        "Bed" => "Стол",
-        "Brand" => "Бренд",
-        "Chamber" => "Камера",
-        "Top" => "Верх",
-        "Up" => "Вверх",
-        "Down" => "Вниз",
-        "Bottom" => "Низ",
-        "Retract" => "Втянуть",
-        "Extrude" => "Выдавить",
-        "No homing" => "Без базирования",
-        "Target" => "Цель",
-        "Lights" => "Свет",
-        "No fans" => "Вентиляторов нет",
-        "No lights" => "Источников света нет",
-        "Waiting…" => "Ожидание…",
-        "Heating the bed" => "Нагрев стола",
-        "Heating the chamber" => "Нагрев камеры",
-        "Homing" => "Базирование",
-        "Loading filament" => "Загрузка филамента",
-        "Cleaning the nozzle" => "Очистка сопла",
-        "Leveling" => "Выравнивание",
-        "Homing Z" => "Базирование Z",
-        "Heating and prime line" => "Нагрев и линия прочистки",
-        "Adaptive" => "Адаптивная",
-        "Empty" => "Пусто",
-        "Unknown" => "Неизвестно",
-        "At hub" => "У разветвителя",
-        "Tangled" => "Запутано",
-        "Check that its spool turns freely, then tap Try again under Box." => {
-            "Проверьте, что катушка свободно вращается, затем нажмите «Повторить» в разделе Box."
-        }
-        "Check that its spool turns freely, then try again." => {
-            "Проверьте, что катушка свободно вращается, и повторите."
-        }
-        "Clear Tangled" => "Снять «Запутано»",
-        "Free its filament, then clear Tangled." => "Освободите филамент, затем снимите «Запутано».",
-        "Reading tag" => "Чтение метки",
-        "Reading RFID…" => "Чтение RFID…",
-        "Choose a filament" => "Выберите филамент",
-        "Current layer" => "Текущий слой",
-        "Printing now" => "Печатается",
-        "Left out" => "Исключено",
-        "Join network" => "Подключиться к сети",
-        "Scanning…" => "Поиск…",
-        "Connecting…" => "Подключение…",
-        "Connected" => "Подключено",
-        "Disconnected" => "Отключено",
-        "Retry scan" => "Повторить поиск",
-        "Tap to wake" => "Коснитесь экрана",
-        "Install" => "Установить",
-        "Finish" => "Завершить",
-        "Reconnecting…" => "Переподключение…",
-        "Update complete" => "Обновление завершено",
-        "Update failed" => "Ошибка обновления",
-        "Automatic updates are on" => "Автообновления включены",
-        "Automatic updates are off" => "Автообновления выключены",
-        "Check again" => "Проверить снова",
-        "A motor slipped" => "Двигатель пропустил шаги",
-        "A print is running. Start this one after it finishes." => {
-            "Идёт печать. Запустите это задание после её завершения."
-        }
-        "Choose a Box slot or the external spool for every filament." => {
-            "Для каждого филамента выберите ячейку Box или внешнюю катушку."
-        }
-        "Command" => "Команда",
-        "Cutting filament" => "Обрезка филамента",
-        "External spool filament" => "Филамент внешней катушки",
-        "External · loaded" => "Внешняя · загружена",
-        "External · not loaded" => "Внешняя · не загружена",
-        "Extrude speed" => "Скорость подачи",
-        "Filament is fed from this slot, so the Box can’t turn the spool. Turn it slowly backward by hand for up to a minute." => {
-            "Филамент подаётся из этой ячейки, поэтому Box не может вращать катушку. Медленно вращайте её назад вручную не более минуты."
-        }
-        "Gripping the external spool's filament" => "Захват филамента внешней катушки",
-        "If the spool has a tag on the other side, flip it over before writing again." => {
-            "Если с другой стороны катушки есть метка, переверните катушку перед повторной записью."
-        }
-        "Klipper reports no lights Valve Oil controls." => "Klipper не сообщает об источниках света, которыми может управлять Valve Oil.",
-        "Loading and unloading need the toolhead filament sensor, which Klipper isn’t reporting." => {
-            "Для загрузки и выгрузки нужен датчик филамента в печатающей головке, но Klipper не сообщает о нём."
-        }
-        "Measure the print’s area" => "Измерить область печати",
-        "New spool" => "Новая катушка",
-        "Auto-create spools from tags" => "Создавать катушки по меткам",
-        "Show slots as locations in Spoolman" => "Показывать слоты как место в Spoolman",
-        "Starting weight" => "Начальный вес",
-        "Catalog" => "По каталогу",
-        "0 (catalog) to 100000 g" => "От 0 (каталог) до 100000 г",
-        "Next layer" => "Следующий слой",
-        "No QIDI Box is connected." => "QIDI Box не подключён.",
-        "No backup slot" => "Нет резервного слота",
-        "No filament is detected at the toolhead. Load the external spool before printing." => {
-            "Печатающая головка не обнаруживает филамент. Загрузите внешнюю катушку перед печатью."
-        }
-        "No files yet. Send one from your slicer." => "Файлов ещё нет. Отправьте файл из слайсера.",
-        "No folders yet." => "Папок ещё нет.",
-        "Share" => "Сеть",
-        "No print files here." => "Здесь нет файлов для печати.",
-        "No network share is set up." => "Сетевая папка не настроена.",
-        "The share can’t be used while the printer is busy." => "Сетевая папка недоступна, пока принтер занят.",
-        "The share is busy with something else. Try again in a moment." => "Сетевая папка сейчас занята. Повторите попытку чуть позже.",
-        "There isn’t enough free storage on the printer for this file." => "На принтере недостаточно свободного места для этого файла.",
-        "The file couldn’t be saved on the printer." => "Не удалось сохранить файл на принтере.",
-        "The server doesn’t answer. Check its address, that it’s on, and that the printer’s network can reach it." => "Сервер не отвечает. Проверьте его адрес, включён ли он и доступен ли он из сети принтера.",
-        "The server refused the printer. Check the user name, the password, and who may use the folder." => "Сервер отказал принтеру в доступе. Проверьте имя пользователя, пароль и права на папку.",
-        "The server doesn’t have this folder or file." => "На сервере нет такой папки или файла.",
-        "The server stopped answering." => "Сервер перестал отвечать.",
-        "The printer’s network share service doesn’t answer." => "Служба сетевой папки на принтере не отвечает.",
-        "The share couldn’t be used." => "Не удалось использовать сетевую папку.",
-        "The copy stopped because the printer started something else." => "Копирование остановлено: принтер начал другую работу.",
-        "No matching filament is loaded in the Box." => "В Box не загружен подходящий филамент.",
-        "No tag came past the reader." => "Метка не прошла мимо считывателя.",
-        "Off only" => "Только выключение",
-        "Push its filament in when the nozzle is hot" => "Вставьте филамент после нагрева сопла",
-        "Push the external spool's filament into the toolhead until the extruder grips it. Loading carries on by itself once the toolhead sensor detects it." => {
-            "Вставляйте филамент внешней катушки в печатающую головку, пока экструдер не захватит его. После срабатывания датчика загрузка продолжится автоматически."
-        }
-        "QIDI's own status light. It breathes while idle and fills with the print's progress. Another effect replaces it until you pick Printer status again." => {
-            "Штатная индикация QIDI: плавно пульсирует в простое и заполняется по мере печати. Другой эффект заменит её, пока вы снова не выберете состояние принтера."
-        }
-        "Retry runs the step again; Stop ends the Box operation." => {
-            "«Повторить» снова выполняет шаг, «Стоп» завершает операцию Box."
-        }
-        "Retry runs the step again; Stop ends the operation." => {
-            "«Повторить» снова выполняет шаг, «Стоп» завершает операцию."
-        }
-        "Choose a spool" => "Выбрать катушку",
-        "Load and resume" => "Загрузить и продолжить",
-        "Spool selected" => "Выбрана катушка",
-        "Waiting for the printer" => "Ждём ответа принтера",
-        "Resuming print" => "Возобновление печати",
-        "The printer hasn't confirmed the request" => "Принтер не подтвердил запрос",
-        "Check the material first" => "Проверьте материал",
-        "Feed through the Box hub" => "Подача через хаб Box",
-        "Preparing to resume" => "Подготовка к продолжению печати",
-        "The printer refused the request" => "Принтер отклонил запрос",
-        "Suggested" => "Рекомендуется",
-        "Set from the spool’s tag" => "Задано по метке катушки",
-        "Tag not written." => "Метка не записана.",
-        "Tag written and checked." => "Метка записана и проверена.",
-        "Tag format" => "Формат метки",
-        "Tag reader ready" => "Считыватель меток готов",
-        "Tag not recognized" => "Метка не распознана",
-        "Tag ignored during a print" => "Метка пропущена во время печати",
-        "Tag moved away too soon" => "Метку убрали слишком рано",
-        "Write" => "Записать",
-        "OpenSpool needs an NTAG215 or NTAG216 tag." => "Для OpenSpool нужна метка NTAG215 или NTAG216.",
-        "This tag can’t hold an OpenSpool record. Use an NTAG215 or NTAG216 tag, or write it as QIDI." => {
-            "На эту метку не помещается запись OpenSpool. Используйте метку NTAG215 или NTAG216 либо запишите её в формате QIDI."
-        }
-        "No filament in the library matches it, so the Box doesn’t set the slot from this tag." => {
-            "Ни один филамент из библиотеки ей не соответствует, поэтому Box не задаёт ячейку по этой метке."
-        }
-        "Temp step" => "Шаг температуры",
-        "The Box couldn't reload" => "Box не смог перезагрузить филамент",
-        "The Box reads a tag only on the side of the spool facing the reader. If the tag is on the other side, turn the spool over and try again." => {
-            "Box считывает метку только со стороны катушки, обращённой к считывателю. Если метка с другой стороны, переверните катушку и повторите."
-        }
-        "The Box turns the spool backward until its tag comes past the reader, about one turn at most." => {
-            "Box вращает катушку назад, пока метка не пройдёт мимо считывателя — не более одного оборота."
-        }
-        "The QIDI Box is off. Turn it on from the Box tab." => "QIDI Box выключен. Включите его на вкладке Box.",
-        "The QIDI Box stopped" => "QIDI Box остановился",
-        "The external spool ran out" => "Филамент на внешней катушке закончился",
-        "The filament library couldn’t be read. Restart the printer, and reinstall Valve Oil if this message stays." => {
-            "Не удалось прочитать библиотеку филаментов. Перезапустите принтер, а если сообщение останется, переустановите Valve Oil."
-        }
-        "The print paused itself" => "Печать приостановлена автоматически",
-        "The tag didn’t read back as written; it may have moved away mid-write." => {
-            "Проверка записанной метки не удалась: возможно, она сместилась во время записи."
-        }
-        "The tag moved away before it could be written; trying again as it comes past." => {
-            "Метка сместилась до записи; следующая попытка начнётся, когда она снова пройдёт мимо считывателя."
-        }
-        "This folder is empty." => "Эта папка пуста.",
-        "Turn the spool slowly backward by hand…" => "Медленно вращайте катушку назад вручную…",
-        "Turning the spool to find its tag…" => "Катушка вращается для поиска метки…",
-        "USB" => "USB",
-        "Waiting for filament at the toolhead" => "Ожидание филамента у печатающей головки",
-        "Wiping nozzle" => "Очистка сопла",
-        "Working…" => "Выполняется…",
-        "Z step" => "Шаг Z",
-        "humidity" => "влажность",
-        "in the Box" => "в Box",
-        "left" => "осталось",
-        "loaded" => "загружено",
-        "not loaded" => "не загружено",
-        "printed" => "напечатано",
-        "the external spool" => "внешняя катушка",
-        "external spool" => "внешняя катушка",
-        "m" => "м",
-        "mm³/s" => "мм³/с",
-        "Step" => "Шаг",
-        "Current" => "Текущая",
-        "Not connected" => "Не подключено",
-        "Dev build" => "Версия для разработки",
-        "Newer" => "Новее",
-        "Installed" => "Установлено",
-        "Checking…" => "Проверка…",
-        "Waiting to install" => "Ожидает установки",
-        "Up to date" => "Обновления не требуются",
-        "Continue the update" => "Продолжить обновление",
-        "Open installer" => "Открыть установщик",
-        "Open the USB installer?" => "Открыть установщик с USB-накопителя?",
-        "Starting the USB installer" => "Запуск установщика с USB-накопителя",
-        "The USB installer didn't start" => "Установщик с USB-накопителя не запустился",
-        "The USB installer stopped before it started." => "Установщик с USB-накопителя остановился до запуска.",
-        "Starting the update…" => "Запуск обновления…",
-        "Picking up where the last attempt stopped." => "Продолжение с места остановки предыдущей попытки.",
-        "Automatic update running…" => "Выполняется автоматическое обновление…",
-        "The Valve Oil installer is running…" => "Работает установщик Valve Oil…",
-        "Updating…" => "Обновление…",
-        "The uninstall didn't finish" => "Удаление не завершено",
-        "Valve Oil is uninstalled" => "Valve Oil удалён",
-        "Uninstalling Valve Oil" => "Удаление Valve Oil",
-        "Don't turn the printer off until it finishes." => "Не выключайте принтер до завершения.",
-        "Don't turn the printer off. Klipper and Moonraker restart during the uninstall, and QIDI's touchscreen app takes this screen back when it's done." => {
-            "Не выключайте принтер. Во время удаления Klipper и Moonraker перезапустятся, а после завершения приложение QIDI вернёт себе сенсорный экран."
-        }
-        "Its log, under Installer logs in Valve Oil UI's System → Logs, says what went wrong and what state the printer was left in." => {
-            "Причина ошибки и итоговое состояние принтера указаны в журнале установщика в Valve Oil UI, на вкладке «Система → Журналы»."
-        }
-        "The check for updates didn't finish." => "Проверка обновлений не завершена.",
-        "The last check for updates failed." => "Последняя проверка обновлений завершилась ошибкой.",
-        " Continue it with Update now or by running the Valve Oil installer." => {
-            " Продолжите через «Обновить сейчас» или запустите установщик Valve Oil."
-        }
-        " Finish it with Update now or by running the Valve Oil installer." => {
-            " Завершите через «Обновить сейчас» или запустите установщик Valve Oil."
-        }
-        "Waiting for the printer to answer. It restarts its services while it updates." => {
-            "Ожидание ответа принтера. Во время обновления его службы перезапускаются."
-        }
-        "Waiting for the printer to answer. It restarts its services while it updates, so this is expected." => {
-            "Ожидание ответа принтера. Во время обновления его службы перезапускаются — это нормально."
-        }
-        "Valve Oil's update status isn't available on this printer." => "Состояние обновлений Valve Oil недоступно на этом принтере.",
-        "Valve Oil is updating." => "Valve Oil обновляется.",
-        "Loading Valve Oil's status…" => "Загрузка состояния Valve Oil…",
-        "Also undo the OS optimizations" => "Также отменить оптимизации ОС",
-        "Puts back QIDI's settings for swap, the CPU, storage, package sources, and the services Valve Oil turned off. If that needs a restart, the printer restarts when the uninstall finishes." => {
-            "Восстанавливает настройки QIDI для файла подкачки, процессора, накопителя, источников пакетов и отключённых Valve Oil служб. Если потребуется перезапуск, принтер перезапустится после удаления."
-        }
-        "This printer has no Wi-Fi adapter." => "В принтере нет адаптера Wi-Fi.",
-        "This printer's Valve Oil doesn't list networks. Update Valve Oil to see them here." => {
-            "Установленная на принтере версия Valve Oil не показывает список сетей. Обновите Valve Oil, чтобы увидеть их здесь."
-        }
-        "Looking for networks…" => "Поиск сетей…",
-        "Wi-Fi is off." => "Wi-Fi выключен.",
-        "The printer didn't find any Wi-Fi networks." => "Принтер не нашёл сети Wi-Fi.",
-        "Scan to see the networks the printer can reach." => "Запустите поиск доступных принтеру сетей.",
-        "Klipper reports no fans Valve Oil sets." => "Klipper не сообщает о вентиляторах, которыми может управлять Valve Oil.",
-        "No presets yet. Add them in VO UI's Settings." => "Профилей ещё нет. Добавьте их в настройках VO UI.",
-        "Its filament ran out at the toolhead. Load the external spool, then resume." => {
-            "Филамент закончился у печатающей головки. Загрузите внешнюю катушку и продолжите печать."
-        }
-        "A Box slot ran out and the automatic reload didn't load another slot. Load a spool, then resume." => {
-            "Филамент в ячейке Box закончился, а автозагрузка не смогла загрузить другую ячейку. Загрузите катушку и продолжите печать."
-        }
-        "The toolhead may be off position. Resume homes X and Y first." => {
-            "Положение печатающей головки могло сбиться. Перед продолжением будут заново базированы оси X и Y."
-        }
-        "The print file or a macro paused it, as for a filament change. Resume when you're ready." => {
-            "Печать приостановлена файлом или макросом, например для смены филамента. Продолжите, когда будете готовы."
-        }
-        "Your probe Z offset was reset" => "Смещение Z датчика сброшено",
-        "Prints won't start until you confirm." => "Печать не запустится, пока вы не подтвердите это.",
-        "Printer status" => "Состояние принтера",
-        "Solid" => "Постоянный",
-        "Breathe" => "Пульсация",
-        "Comet" => "Комета",
-        "Spread" => "Расхождение",
-        "Flash" => "Вспышки",
-        "Breathing" => "Пульсация",
-        "Rainbow" => "Радуга",
-        "Chase" => "Бегущий огонь",
-        "Slow" => "Медленно",
-        "Normal" => "Обычно",
-        "Fast" => "Быстро",
-        "Same as" => "Как в слоте",
-        "In use" => "Используются",
-        "No color" => "Без цвета",
-        "Support" => "Поддержка",
-        // Filament colors (VO UI's `box.colors.*`).
-        "Burgundy" => "Бордовый",
-        "Red" => "Красный",
-        "Coral" => "Коралловый",
-        "Orange" => "Оранжевый",
-        "Copper" => "Медный",
-        "Brown" => "Коричневый",
-        "Gold" => "Золотой",
-        "Yellow" => "Жёлтый",
-        "Lime" => "Лаймовый",
-        "Olive" => "Оливковый",
-        "Neon green" => "Неоново-зелёный",
-        "Green" => "Зелёный",
-        "Teal" => "Бирюзовый",
-        "Petrol" => "Петроль",
-        "Sky blue" => "Небесно-голубой",
-        "Blue" => "Синий",
-        "Navy" => "Тёмно-синий",
-        "Violet" => "Фиолетовый",
-        "Purple" => "Пурпурный",
-        "Magenta" => "Маджента",
-        "Pink" => "Розовый",
-        "Rose" => "Пыльно-розовый",
-        "Pastel yellow" => "Пастельно-жёлтый",
-        "Pastel green" => "Пастельно-зелёный",
-        "Mint" => "Мятный",
-        "Baby blue" => "Нежно-голубой",
-        "Lavender" => "Лавандовый",
-        "Pastel pink" => "Пастельно-розовый",
-        "Beige" => "Бежевый",
-        "Tan" => "Песочный",
-        "Dark brown" => "Тёмно-коричневый",
-        "White" => "Белый",
-        "Light gray" => "Светло-серый",
-        "Gray" => "Серый",
-        "Charcoal" => "Графитовый",
-        "Black" => "Чёрный",
-        // Spoolman (VO UI's `spoolman.*`).
-        "All materials" => "Все материалы",
-        "Sort by" => "Сортировка",
-        "ID" => "ID",
-        "Remaining weight" => "Оставшийся вес",
-        "Used weight" => "Использованный вес",
-        "Location" => "Место",
-        "First used" => "Первое использование",
-        "Last used" => "Последнее использование",
-        "No spool" => "Нет катушки",
-        "No spools found" => "Подходящих катушек нет",
-        "No available spools in Spoolman" => "В Spoolman нет доступных катушек",
-        "Refresh list" => "Обновить список",
-        "Clear filters" => "Сбросить фильтры",
-        "Unassign spool" => "Отвязать катушку",
-        "Without tracking" => "Без учёта расхода",
-        "Spool settings" => "Настройки катушек",
-        "Spools · All slots" => "Катушки · Все слоты",
-        "Spool settings unavailable" => "Настройки катушек недоступны",
-        "Never used" => "Не использовалась",
-        "Left" => "Осталось",
-        "No other spools" => "Других катушек нет",
-        "No spools yet" => "Катушек пока нет",
-        "The spool library isn't available." => "Библиотека катушек недоступна.",
-        "The spool library didn't answer. Try again." => "Библиотека катушек не ответила. Попробуйте ещё раз.",
-        "This spool was deleted." => "Эта катушка удалена.",
-        "Delete" => "Удалить",
-        "Spool" => "Катушка",
-        "Spoolman server not available." => "Сервер Spoolman недоступен.",
-        "Choose spool" => "Выбрать катушку",
-        "Choose its spool" => "Выберите катушку",
-        "You haven't selected a spool. Are you sure you want to print without filament tracking?" => "Вы не выбрали катушку. Вы уверены, что хотите печатать без учёта филамента?",
-        "The material of the selected filament does not match the selected material in the slicer. Are you sure you want to continue?" => "Материал выбранного филамента не совпадает с материалом, выбранным в слайсере. Вы уверены, что хотите продолжить?",
-        "The amount of filament required to print the selected file is unknown. Do you wish to continue?" => "Количество филамента, нужное для печати выбранного файла, неизвестно. Продолжить?",
-        "The spool you selected may not have enough filament left on it to successfully finish the print job. Are you sure you want to continue?" => "На выбранной катушке может не хватить филамента, чтобы завершить печать. Вы уверены, что хотите продолжить?",
-        "#+=" => "#+=",
-        "123" => "123",
-        "−" => "−",
-        "+" => "+",
-        "Now" => "Сейчас",
-        "Later" => "Позже",
-        "Date" => "Дата",
-        "Schedule" => "Запланировать",
-        "Scheduled print" => "Запланированная печать",
-        "Cancel schedule" => "Отменить запуск",
-        "OK" => "OK",
-        "Filaments" => "Филаменты",
-        "Temperature presets" => "Предустановки температуры",
-        "Temperature preset" => "Предустановка температуры",
-        "Notification services" => "Сервисы уведомлений",
-        "Notification service" => "Служба уведомлений",
-        "Alerts" => "Оповещения",
-        "Camera and timelapse" => "Камера и таймлапс",
-        "Filament and Box" => "Филамент и Box",
-        "Hardware" => "Оборудование",
-        "Update downloads" => "Скачанные обновления",
-        "Print queue" => "Очередь печати",
-        "Not answering" => "Не отвечает",
-        "One of the printers restarted before pairing was done." => "Один из принтеров перезапустился до завершения связывания.",
-        "Something on the network changed what the printers sent, so they weren't paired." => "Что-то в сети изменило данные, которые отправили принтеры, поэтому они не связаны.",
-        "This printer was unpaired." => "Этот принтер отвязали.",
-        "Drying temperature" => "Температура сушки",
-        "Drying time" => "Время сушки",
-        "Service" => "Служба",
-        "Address" => "Адрес",
-        "Photo" => "Фото",
-        "Decline" => "Отклонить",
-        "Pair" => "Связать",
-        "Unpair" => "Отвязать",
-        "Open" => "Открыть",
-        "Whoever can open one of these printers can control the other." => "Кто может открыть один из этих принтеров, может управлять и другим.",
-        "Whoever can open one of these printers can control all of them." => "Кто может открыть один из этих принтеров, может управлять всеми.",
-        "Pair the printers to share filaments, spools, presets, and updates." => "Свяжите принтеры, чтобы у них были общие филаменты, катушки, предустановки и обновления.",
-        "Printers" => "Принтеры",
-        "Sharing" => "Общий доступ",
-        "Paired printers" => "Связанные принтеры",
-        "Items that look the same" => "Похожие элементы",
-        "Some items look the same on two printers." => "На двух принтерах есть похожие элементы.",
-        "A printer holds at most 10 notification services." => "У принтера может быть не больше 10 сервисов уведомлений.",
-        "Another name is needed." => "Нужно другое имя.",
-        "Other settings differ too." => "Другие настройки тоже отличаются.",
-        "The pairing service isn't available." => "Служба связывания принтеров недоступна.",
-        "None" => "Нет",
-        "No other Valve Oil printers found." => "Других принтеров с Valve Oil не найдено.",
-        "Add by address" => "Добавить по адресу",
-        "This printer" => "Этот принтер",
-        "It keeps its filaments, spools, presets, and notification services. Later changes aren't shared." => "Его филаменты, катушки, предустановки и сервисы уведомлений останутся. Последующие изменения не будут общими.",
-        "Unpair this printer?" => "Отвязать этот принтер?",
-        "Choose" => "Выбрать",
-        "Keep both" => "Оставить оба",
-        "The values are the same on both." => "Значения на обоих одинаковы.",
-        "Other settings differ." => "Другие настройки отличаются.",
-        "Prints" => "Печати",
-        "Place in queue" => "Место в очереди",
-        "{place} of {count}" => "{place} из {count}",
-        "Just finished" => "Только что готово",
-        _ => source,
-    }
-}
-
-fn hungarian(source: &str) -> &str {
-    match source {
-        "Home" => "Kezdőlap",
-        "Files" => "Fájlok",
-        "Control" => "Vezérlés",
-        "Settings" => "Beállítások",
-        "Screen" => "Kijelző",
-        "Updates" => "Frissítések",
-        "Network" => "Hálózat",
-        "Printer" => "Nyomtató",
-        "About" => "Névjegy",
-        "Brightness" => "Fényerő",
-        "Sleep when idle" => "Alvás tétlenségkor",
-        "Sleep during prints" => "Alvás nyomtatáskor",
-        "Screensaver" => "Képernyővédő",
-        "Printer name" => "Nyomtató neve",
-        "Accent color" => "Kiemelőszín",
-        "Language" => "Nyelv",
-        "Never" => "Soha",
-        "On" => "Be",
-        "Off" => "Ki",
-        "Clock" => "Óra",
-        "Logo" => "Logó",
-        "Gallery" => "Galéria",
-        "Spools" => "Tekercsek",
-        "Stats" => "Statisztika",
-        "Rain" => "Eső",
-        "Custom image" => "Saját kép",
-        "Cancel" => "Mégse",
-        "Set" => "Beállítás",
-        "Done" => "Kész",
-        "Close" => "Bezárás",
-        "Back" => "Vissza",
-        "More" => "Több",
-        "Fewer" => "Kevesebb",
-        "Hide" => "Elrejtés",
-        "Try again" => "Újra",
-        "Write again" => "Újraírás",
-        "Read tag" => "Címkeolvasás",
-        "Color" => "Szín",
-        "Scan" => "Keresés",
-        "Join" => "Csatlakozás",
-        "Resume" => "Folytatás",
-        "Resuming…" => "Folytatás…",
-        "Pause" => "Szünet",
-        "Tune" => "Finomhangolás",
-        "Calibration" => "Kalibrálás",
-        "A bed mesh is unavailable on this printer." => "Ezen a gépen nincs asztaltérkép.",
-        "Adjust in Print → Tune during a print" => "Nyomtatás közben a Nyomtatás → Finomhangolás menüben állítható.",
-        "Calibrate input shaper" => "Rezgéskompenzáció mérése",
-        "Calibrate phase correction" => "Fáziskorrekció mérése",
-        "Calibrate phase correction?" => "Kalibrálod a fáziskorrekciót?",
-        "Calibration command failed." => "A kalibrálási parancs sikertelen.",
-        "Full bed mesh" => "Teljes asztaltérkép",
-        "Input shaper" => "Rezgéskompenzáció",
-        "Levels the bed with Z tilt." => "Az asztal dőlését állítja be.",
-        "Measuring motor ripple…" => "Motoringadozás mérése…",
-        "Measuring resonance…" => "Rezonancia mérése…",
-        "Hz" => "Hz",
-        "Calibrate again" => "Újrakalibrálás",
-        "Mesh again" => "Újramérés",
-        "Moves the toolhead along each X and Y motor's diagonal at a range of speeds, measures each motor's ripple, and saves a correction that cancels it. Takes about 15 minutes." => "A fej több sebességgel mozog az X és Y motor átlói mentén. A gép méri a motorok ingadozását és menti a korrekciót. Kb. 15 perc.",
-        "Not calibrated" => "Nincs kalibrálva",
-        "Not confirmed" => "Nincs jóváhagyva",
-        "Not run here" => "Itt még nem futott",
-        "Phase correction" => "Fáziskorrekció",
-        "Print Z offset" => "Nyomtatási Z-eltolás",
-        "Probing the bed…" => "Asztal mérése…",
-        "Run full bed mesh" => "Teljes asztal mérése",
-        "Run full bed mesh first." => "Előbb mérd fel a teljes asztalt.",
-        "Run full bed mesh?" => "Felmérjük a teljes asztalt?",
-        "Run input shaper and phase correction first." => "Előbb kalibráld a rezgéskompenzációt és a fáziskorrekciót.",
-        "Run input shaper first." => "Előbb mérd meg a rezonanciát.",
-        "Chopper tuning" => "Chopper-hangolás",
-        "Not tuned" => "Nincs hangolva",
-        "Tuning the motors…" => "Motorok hangolása…",
-        "Tune again" => "Újrahangolás",
-        "Run chopper tuning" => "Chopper hangolása",
-        "Run chopper tuning?" => "Hangolod a choppert?",
-        "The printer homes, then moves the toolhead fast and loud across the bed, one motor at a time. Clear the bed first. If it saves new settings, calibrate phase correction again after." => "Előbb ürítsd le az asztalt. Nullázás után a fej motoronként gyorsan és hangosan mozog az asztal felett. Ha új beállításokat ment, utána kalibráld újra a fáziskorrekciót.",
-        "Optional" => "Opcionális",
-        "Chopper tuning changed the motor settings, so calibrate phase correction again." => "A chopper-hangolás megváltoztatta a motorok beállításait, ezért kalibráld újra a fáziskorrekciót.",
-        "Runs each X and Y motor across a range of speeds, then tries the driver's chopper settings at its loudest speed and saves settings only when they measure quieter. Takes up to about 25 minutes a motor." => "Az X és Y motorokat több sebességgel járatja, majd a leghangosabb sebességen chopper-beállításokat próbál, és csak a csendesebbnek mértet menti. Motoronként legfeljebb kb. 25 perc.",
-        "Analyzing" => "Elemzés",
-        "Measuring" => "Mérés",
-        "Measuring at rest" => "Mérés nyugalomban",
-        "Speed scan" => "Sebességpásztázás",
-        "Searching" => "Keresés",
-        "Re-measuring" => "Újramérés",
-        "Final rounds" => "Utolsó körök",
-        "Verifying" => "Ellenőrzés",
-        "Shakes the toolhead along X and then Y, measures how the printer resonates, and saves the input shaper that cancels it. Takes about 5 minutes." => "A gép X, majd Y irányban rezgeti a fejet, méri a rezonanciát és menti a kompenzációt. Kb. 5 perc.",
-        "Start a print and watch the first layer. If it's too high or too low, adjust Z offset in Print → Tune while it prints. The printer keeps the new offset when the print ends." => "Indíts nyomtatást, és figyeld az első réteget. Ha túl magas vagy alacsony, állítsd a Z-eltolást a Nyomtatás → Finomhangolás menüben. A gép megőrzi az új értéket.",
-        "Takes a full bed mesh and saves it as a bed profile named \"default\". Takes about 7 minutes." => "Felméri a teljes asztalt, és „default” néven menti a térképet. Kb. 7 perc.",
-        "The connection was interrupted, so the calibration wasn't confirmed. Check the printer before trying again." => "A kapcsolat megszakadt, a kalibrálás eredménye bizonytalan. Újrapróbálás előtt ellenőrizd a gépet.",
-        "The printer homes, then moves the toolhead fast and loud across the bed. Clear the bed first." => "Előbb ürítsd le az asztalt. Nullázás után a fej gyorsan és hangosan mozog az asztal felett.",
-        "The printer homes, then probes the whole bed. Clear the bed first." => "Előbb ürítsd le az asztalt. A gép nulláz, majd felméri a teljes asztalt.",
-        "The printer homes, then shakes the toolhead along X and Y. Clear the bed first." => "Előbb ürítsd le az asztalt. A gép nulláz, majd X és Y irányban rezgeti a fejet.",
-        "Open Print Tune" => "Nyomtatás finomhangolása",
-        "Moonraker is offline." => "A Moonraker nem érhető el.",
-        "Wait for Klipper to be ready." => "Várj a Klipper indulására.",
-        "Finish or cancel the print before calibration." => "Kalibrálás előtt fejezd be vagy szakítsd meg a nyomtatást.",
-        "Wait for the current printer operation to finish." => "Várd meg a folyamatban lévő művelet végét.",
-        "Set every printer heater target to 0°C first." => "Előbb állíts minden fűtési célértéket 0 °C-ra.",
-        "Input shaper calibration is unavailable on this printer." => "Ezen a gépen a rezgéskompenzáció nem kalibrálható.",
-        "Save or discard pending configuration changes first." => "Előbb mentsd vagy vesd el a függőben lévő beállításokat.",
-        "Wait for the configuration status before calibrating." => "Kalibrálás előtt várd meg a beállítások állapotának lekérését.",
-        "Calibrate input shaper?" => "Kalibrálod a rezgéskompenzációt?",
-        "Connection was lost. Check the saved mesh in Valve Oil UI before confirming the bed result." => "Megszakadt a kapcsolat. Jóváhagyás előtt ellenőrizd a mentett asztaltérképet a Valve Oil UI felületén.",
-        "I checked the saved mesh" => "Térkép ellenőrizve",
-        "Print again" => "Újranyomtatás",
-        "Cool down" => "Lehűtés",
-        "Heat" => "Fűtés",
-        "Heat to" => "Célhőfok",
-        "Change to" => "Új érték",
-        "Turn off after" => "Kikapcsolás ennyi idő után",
-        "Presets" => "Profilok",
-        "Loaded" => "Betöltve",
-        "Last print" => "Utolsó nyomtatás",
-        "Fans" => "Ventilátorok",
-        "Move" => "Mozgatás",
-        "Material" => "Anyag",
-        "All" => "Mind",
-        "Motors off" => "Motorok ki",
-        "Unhomed" => "Nincs nullázva",
-        "Step mm" => "Lépés (mm)",
-        "Auxiliary fan" => "Segédventilátor",
-        "Chamber exhaust fan" => "Kamraelszívó",
-        "Exhaust fan" => "Elszívó",
-        "All fans off" => "Minden ventilátor ki",
-        "Extruder" => "Extruder",
-        "Move without homing" => "Mozgatás nullázás nélkül",
-        "Move without homing?" => "Mozgatás nullázás nélkül?",
-        "Unhomed axes will move with no limits, so the toolhead can hit the frame and the bed can hit the nozzle. After each move the motors switch off, so every axis needs homing again before printing." => "A nem nullázott tengelyek korlátozás nélkül mozognak. A fej a keretnek, az asztal a fúvókának ütközhet. Minden mozgás után kikapcsolnak a motorok. Nyomtatás előtt nullázd újra az összes tengelyt.",
-        "Turn off the heaters?" => "Kikapcsolod a fűtést?",
-        "The printer is busy. Turning off the heaters may result in a failed print." => "A gép dolgozik. A fűtés kikapcsolása tönkreteheti a nyomatot.",
-        "mm/s" => "mm/s",
-        "mm" => "mm",
-        "s" => "mp",
-        "fps" => "kép/mp",
-        "at" => "ekkor",
-        "Reverse" => "Fordítva",
-        "Keep going" => "Folytatás",
-        "Stop" => "Leállítás",
-        "Keep printing" => "Nyomtatás folytatása",
-        "Print interrupted" => "Megszakadt a nyomtatás",
-        "Resume print" => "Folytatás",
-        "Discard" => "Elvetés",
-        "Resume this print?" => "Folytatod a nyomtatást?",
-        "Discard this print?" => "Elveted a nyomtatást?",
-        "Load filament first" => "Előbb tölts be szálat",
-        "Check that the part is still on the bed and nothing is in the way of the toolhead." => "Ellenőrizd, hogy a nyomat az asztalon van, és a fej útja szabad.",
-        "The printer can't resume this print now. Wait until Klipper is ready and no print is running or paused." => "A nyomtatás most nem folytatható. Várj, amíg a Klipper készen áll, és nincs futó vagy szünetelő nyomtatás.",
-        "Cancel print" => "Megszakítás",
-        "Leave out" => "Kihagyás",
-        "Keep it" => "Megtartás",
-        "Accept" => "Elfogadás",
-        "Pause at layer" => "Szünet rétegnél",
-        "Pause at next layer" => "Szünet a következő rétegnél",
-        "Pause at layer number" => "Szünet ennél a rétegnél",
-        "Objects" => "Tárgyak",
-        "Firmware restart" => "Firmware újraindítása",
-        "Restart Klipper" => "Klipper újraindítása",
-        "Automatic updates" => "Automatikus frissítések",
-        "Experimental updates" => "Kísérleti frissítések",
-        "Check now" => "Ellenőrzés",
-        "Every hour" => "Óránként",
-        "Every 6 hours" => "6 óránként",
-        "Every 12 hours" => "12 óránként",
-        "Once a day" => "Naponta",
-        "Once a week" => "Hetente",
-        "Once a month" => "Havonta",
-        "What's changed" => "Változások",
-        "More changes are on GitHub." => "További változások a GitHubon.",
-        "Uninstall Valve Oil" => "Valve Oil eltávolítása",
-        "Time zone" => "Időzóna",
-        "From time zone" => "Időzóna szerint",
-        "From time zone (12-hour)" => "Időzóna szerint (12 órás)",
-        "From time zone (24-hour)" => "Időzóna szerint (24 órás)",
-        "space" => "szóköz",
-        "Temperatures" => "Hőmérsékletek",
-        "Last 10 minutes" => "Utolsó 10 perc",
-        "this week" => "ezen a héten",
-        "Valve Oil" => "Valve Oil",
-        "QIDI firmware" => "QIDI firmware",
-        "Host name" => "Gépnév",
-        "Printing" => "Nyomtatás",
-        "Paused" => "Szünetel",
-        "Starting" => "Indul",
-        "Finished" => "Befejezve",
-        "Cancelled" => "Megszakítva",
-        "Auto-cancelled" => "Automatikusan megszakítva",
-        "Heating" => "Fűtés",
-        "Cooling" => "Hűtés",
-        "Warming" => "Melegítés",
-        "Ready" => "Kész",
-        "Error" => "Hiba",
-        "Retry" => "Újra",
-        "Continue" => "Folytatás",
-        "Start" => "Indítás",
-        "Preheat" => "Előfűtés",
-        "Emergency stop" => "Vészleállítás",
-        "Motors off when idle" => "Motorok kikapcsolása tétlenül",
-        "Auxiliary fan while the chamber heats" => "Segédhűtő a kamra felfűtésekor",
-        "External spool load tune" => "Külső tekercs betöltési hangja",
-        "Light the RGB light while a load waits" => "RGB-fény várakozó betöltéskor",
-        "Measure Z offset before each print" => "Z-eltolás mérése minden nyomtatás előtt",
-        "Pause if the Z offset can't be measured" => "Szünet, ha a Z-eltolás nem mérhető",
-        "The Z offset couldn't be measured" => "Nem sikerült megmérni a Z-eltolást",
-        "Resume prints with your saved Z offset, so check it first. To measure again, cancel and start over." => "A folytatás a mentett Z-eltolással nyomtat, ezért előbb ellenőrizd. Új méréshez szakítsd meg, és indítsd újra.",
-        "Needs Valve Oil's start G-code in your slicer." => "A Valve Oil indító G-code-ja kell hozzá a szeletelőben.",
-        "Measuring the Z offset" => "Z-eltolás mérése",
-        "Measuring {name}" => "Mérés: {name}",
-        "Measuring the filament" => "Filament mérése",
-        "Skip" => "Kihagyás",
-        "Filament cutter" => "Szálvágó",
-        "Blade replaced" => "Penge kicserélve",
-        "No cuts counted yet" => "Még nincs megszámolt vágás",
-        "Replaced the cutter's blade?" => "Kicserélted a vágó pengéjét?",
-        "Cuts are counted from 0 again for the new blade. The total stays." => "Az új penge vágásait 0-tól számolja újra. Az összes vágás száma megmarad.",
-        "Measure new filaments during prints" => "Új filamentek mérése nyomtatás közben",
-        "Adds about 12 minutes the first time a print uses one." => "Körülbelül 12 perccel hosszabb a nyomtatás, amikor először használ egyet.",
-        "Skew correction" => "Ferdeségkorrekció",
-        "This print keeps {name}." => "Ez a nyomtatás ezzel a profillal folytatódik: {name}.",
-        "This print keeps its correction." => "Ez a nyomtatás megtartja a korrekcióját.",
-        "This print isn't corrected." => "Ez a nyomtatás nincs korrigálva.",
-        "The next print uses {name}." => "A következő nyomtatás profilja: {name}.",
-        "The next print isn't corrected." => "A következő nyomtatás nem lesz korrigálva.",
-        "Breathe the RGB light when a print finishes" => "Pulzáló RGB-fény a nyomtatás végén",
-        "Quiet hours" => "Csendes órák",
-        "Print speed" => "Nyomtatási sebesség",
-        "Prints run at this share of their speed and acceleration." => "A nyomtatások a sebességük és gyorsulásuk ennyi százalékával futnak.",
-        "Exhaust fan limit" => "Elszívó felső határa",
-        "Lights off" => "Világítás ki",
-        "Not during a print with timelapse on." => "Kivéve timelapse-szel futó nyomtatás közben.",
-        "Beeper off" => "Hangjelzés ki",
-        "Start hour" => "Kezdőóra",
-        "End hour" => "Záróóra",
-        "Pick a different start and end hour." => "Válassz eltérő kezdő- és záróórát.",
-        "When a spool runs out" => "Ha elfogy a szál",
-        "Bed mesh minimum" => "Asztaltérkép minimuma",
-        "Bed mesh maximum" => "Asztaltérkép maximuma",
-        "Bed mesh probe points" => "Asztaltérkép mérési pontjai",
-        "Takes effect when Klipper next restarts." => "A Klipper következő újraindításakor lép életbe.",
-        "Same type" => "Azonos típus",
-        "Same type and color" => "Azonos típus és szín",
-        "Play" => "Lejátszás",
-        "Fanfare" => "Harsona",
-        "Chime" => "Csengő",
-        "Cuckoo" => "Kakukk",
-        "Arcade" => "Játékterem",
-        "Robot" => "Robot",
-        "Waltz" => "Keringő",
-        "Timelapse" => "Timelapse",
-        "Capture" => "Rögzítés",
-        "Parking" => "Parkolás",
-        "Render" => "Videókészítés",
-        "Reading the timelapse settings…" => "Timelapse beállítások olvasása…",
-        "The timelapse settings couldn't be read." => "A timelapse beállításai nem olvashatók.",
-        "Managed by your Moonraker configuration" => "A Moonraker beállításai vezérlik",
-        "Default camera" => "Alapértelmezett kamera",
-        "Enabled" => "Engedélyezve",
-        "Camera" => "Kamera",
-        "Mode" => "Mód",
-        "Hyperlapse Cycle" => "Hyperlapse időköz",
-        "Delay Compensation" => "Késés kompenzálása",
-        "Verbose Gcode" => "Részletes G-kód",
-        "Park Head" => "Fej parkolása",
-        "Park Position" => "Parkolóhely",
-        "Park Position X" => "Parkolási X",
-        "Park Position Y" => "Parkolási Y",
-        "Park Position Z-Hop" => "Z-emelés parkoláskor",
-        "Park Travel Speed" => "Parkolási sebesség",
-        "Park Time" => "Parkolási idő",
-        "Use Firmware Retraction" => "Firmware-es visszahúzás",
-        "Park Retraction Distance" => "Visszahúzás hossza",
-        "Park Retraction Speed" => "Visszahúzás sebessége",
-        "Park Extrude Distance" => "Visszatöltés hossza",
-        "Park Extrude Speed" => "Visszatöltés sebessége",
-        "Auto Render" => "Automatikus videókészítés",
-        "Variable FPS" => "Változó képkockasebesség",
-        "Target Length" => "Célhossz",
-        "Minimum Framerate" => "Min. képkockasebesség",
-        "Maximum Framerate" => "Max. képkockasebesség",
-        "Output Framerate" => "Kimeneti képkockasebesség",
-        "Constant Rate Factor" => "Állandó minőségi tényező",
-        "Duplicate last frames" => "Utolsó képkockák ismétlése",
-        "Generate Thumbnail" => "Bélyegkép készítése",
-        "Save Frames" => "Képkockák mentése",
-        "Front Left" => "Bal elöl",
-        "Front Right" => "Jobb elöl",
-        "Center" => "Középen",
-        "Back Left" => "Bal hátul",
-        "Back Right" => "Jobb hátul",
-        "Move X only" => "Csak X mozgatása",
-        "Move Y only" => "Csak Y mozgatása",
-        "Custom" => "Egyéni",
-        "Layer Macro" => "Rétegmakró",
-        "Hyperlapse" => "Hyperlapse",
-        "Automatic" => "Automatikus",
-        "12-hour" => "12 órás",
-        "24-hour" => "24 órás",
-        "Ethernet" => "Ethernet",
-        "Wi-Fi" => "Wi-Fi",
-        "No answer" => "Nincs válasz",
-        "Not available right now." => "Most nem érhető el.",
-        "No files here" => "Nincsenek fájlok",
-        "No prints yet" => "Még nincs nyomtatás",
-        "No networks found" => "Nincs hálózat",
-        "No Box" => "Nincs Box",
-        "Backups" => "Tartalékok",
-        "Feed {mm} mm" => "Előre {mm} mm",
-        "Pull back {mm} mm" => "Vissza {mm} mm",
-        "Toward the spool" => "A tekercs felé",
-        "Toward the toolhead" => "A fej felé",
-        "Clear" => "Törlés",
-        "Jog" => "Léptetés",
-        "Clear the measurements?" => "Törlöd a méréseket?",
-        "Prints with {name} on {hotend} go by the print file until you measure it again." => "A(z) {name} nyomatai {hotend} hotenddel a nyomtatási fájl értékeit használják, amíg újra meg nem méred.",
-        "PA curve and max flow" => "PA-görbe és max. anyagáram",
-        "No matching spools" => "Nincs megfelelő tekercs",
-        "Reopen to refresh" => "Frissítéshez nyisd meg újra",
-        "Unavailable" => "Nem érhető el",
-        "Source" => "Forrás",
-        "Drag to reorder" => "Húzással rendezhető",
-        "Add backup" => "Tartalék hozzáadása",
-        "External spool" => "Külső tekercs",
-        "Use QIDI Box" => "QIDI Box használata",
-        "Load" => "Betöltés",
-        "Unload" => "Visszahúzás",
-        "Eject" => "Kiadás",
-        "Cut" => "Vágás",
-        "Write tag" => "Címkeírás",
-        "Which filament is it? The slot is set to it now, and the tag is written the next time it comes past the reader." => "Melyik filament van a tekercsen? A hely most beállítódik rá, a címke pedig akkor íródik meg, amikor legközelebb az olvasó elé kerül.",
-        "Choose filament" => "Filament kiválasztása",
-        "Not now" => "Most nem",
-        "Don't ask for this spool" => "Ne kérdezz rá erre a tekercsre",
-        "Set and write tag" => "Beállítás és címkeírás",
-        "Edit" => "Szerkesztés",
-        "Save" => "Mentés",
-        "Confirm" => "Megerősítés",
-        "Yes" => "Igen",
-        "Yes, Uninstall" => "Igen, eltávolítás",
-        "hold" => "nyomva tartva",
-        "No" => "Nem",
-        "Minutes" => "Perc",
-        "Hours" => "Óra",
-        "Temperature" => "Hőmérséklet",
-        "Speed" => "Sebesség",
-        "Flow" => "Anyagáram",
-        "Z offset" => "Z-eltolás",
-        // Kept in English on purpose, to save space. "Nyomáskompenzáció (PA)" doesn't fit beside Tune's − and +
-        // (GLOSSARY.md).
-        "Pressure advance" => "Pressure advance",
-        "Case light" => "Kamrafény",
-        "Turn off when screen sleeps" => "Kijelzővel együtt kikapcsol",
-        "Turn off case light on sleep" => "Alváskor kamrafény ki",
-        "Check for updates" => "Frissítések keresése",
-        "Update now" => "Frissítés most",
-        "Installing" => "Telepítés",
-        "Uninstall" => "Eltávolítás",
-        "This week" => "Ezen a héten",
-        "BOX IS WORKING" => "A BOX DOLGOZIK",
-        "Ending" => "Befejezés",
-        "Holds until you turn it off." => "Kikapcsolásig tartja a hőfokot.",
-        "Turn off" => "Kikapcsolás",
-        "Confirming…" => "Megerősítés…",
-        "I understand" => "Értem",
-        "Print from the external spool" => "Nyomtatás külső tekercsről",
-        "Filament is loaded from the external spool" => "A szál a külső tekercsről érkezik",
-        "The toolhead has filament and the Box hub is empty. Print every filament from the external spool, or cancel the print." => "A fejben van szál, a Box elosztója üres. Használd minden anyaghoz a külső tekercset, vagy szakítsd meg a nyomtatást.",
-        "Stop the printer now?" => "Azonnal leállítod a gépet?",
-        "Cancel this print?" => "Megszakítod a nyomtatást?",
-        "USB drive" => "USB-meghajtó",
-        "Install from USB drive" => "Telepítés USB-ről",
-        "Checking the drive…" => "Meghajtó ellenőrzése…",
-        "Bed mesh" => "Asztaltérkép",
-        "For this print only. The printer's settings stay as they are." => "Csak erre a nyomtatásra érvényes. A gép beállításai megmaradnak.",
-        "Folders" => "Mappák",
-        "History" => "Előzmények",
-        "Sort files" => "Fájlok rendezése",
-        "Newest" => "Legújabb",
-        "Name" => "Név",
-        "Print time" => "Nyomtatási idő",
-        "New" => "Új",
-        "Printed" => "Nyomtatva",
-        "Failed" => "Sikertelen",
-        "Ended" => "Véget ért",
-        "Folder" => "Mappa",
-        "Loading…" => "Betöltés…",
-        "Offline" => "Nincs kapcsolat",
-        "Klipper startup" => "Klipper indítása",
-        "Klipper error" => "Klipper-hiba",
-        "Klipper shutdown" => "Klipper leállítása",
-        "Klipper disconnected" => "A Klipper-kapcsolat megszakadt",
-        "Klipper is starting…" => "A Klipper indul…",
-        "Klipper stopped" => "A Klipper leállt",
-        "Klipper reported an error" => "A Klipper hibát jelzett",
-        "Klipper isn’t running" => "A Klipper nem fut",
-        "The printer can be used once Klipper is ready." => "A gép a Klipper indulása után használható.",
-        "The printer won't move or heat until Klipper restarts." => "A Klipper újraindulásáig a gép nem mozog és nem fűt.",
-        "Box busy" => "A Box foglalt",
-        "RGB effect" => "RGB-hatás",
-        "Holding" => "Hőntartás",
-        "Steady" => "Állandó",
-        "Completed" => "Elkészült",
-        "Nothing loaded" => "Nincs betöltve",
-        "Unknown filament" => "Ismeretlen szál",
-        "Aux" => "Segéd",
-        "Exhaust" => "Elszívó",
-        "Part" => "Tárgy",
-        "Aux fan" => "Segéd",
-        "Part fan" => "Tárgyhűtő",
-        "Time" => "Idő",
-        "Filament" => "Filament",
-        "Dry" => "Szárítás",
-        "Dry filament" => "Szál szárítása",
-        "Drying filament" => "Szál szárad",
-        "Filament is drying on the bed. Stop the dry to print." => "Szál szárad az asztalon. Nyomtatás előtt állítsd le a szárítást.",
-        "Time left" => "Hátralévő idő",
-        "Make sure the bed is empty." => "Ellenőrizd, hogy üres az asztal.",
-        "Put the spools on the bed." => "Tedd a tekercseket az asztalra.",
-        "Getting ready…" => "Előkészítés…",
-        "Layer" => "Réteg",
-        "Slicer" => "Szeletelő",
-        "Starting…" => "Indítás…",
-        "Start print" => "Nyomtatás indítása",
-        "Filament source" => "Szálforrás",
-        "External" => "Külső",
-        "Not set" => "Nincs megadva",
-        "Polar cooler" => "Polárhűtő",
-        "Pressure curve" => "Nyomásgörbe",
-        "Bimetal" => "Bimetál",
-        "Tungsten carbide" => "Volfrám-karbid",
-        "Hotend" => "Hotend",
-        "Add hotend" => "Hotend hozzáadása",
-        "Add" => "Hozzáadás",
-        "Change" => "Módosítás",
-        "Everything measured with it is removed too." => "Minden, amit vele mértél, szintén törlődik.",
-        "This file is for a {size} mm nozzle, and the hotend is set to {name}." => "Ez a fájl {size} mm-es fúvókához készült, a beállított hotend pedig {name}.",
-        "PA curve" => "PA-görbe",
-        "No PA curve for this hotend" => "Ehhez a hotendhez nincs PA-görbéje",
-        "Not measured with this hotend" => "Ezzel a hotenddel nincs megmérve",
-        "Force limit" => "Erőkorlát",
-        "Flow (mm³/s)" => "Anyagáram (mm³/s)",
-        "Filament pushed ahead (mm)" => "Előretolt filament (mm)",
-        "Force on the nozzle" => "A fúvókára ható erő",
-        "Measured PA" => "Mért PA",
-        "Loaded filament" => "Betöltött filament",
-        "Heating the nozzle" => "Fúvóka fűtése",
-        "Priming" => "Feltöltés",
-        "Working out the result" => "Eredmény kiszámítása",
-        "Finishing" => "Befejezés",
-        "Stopping…" => "Leállítás…",
-        "Measured at {temp} °C" => "{temp} °C-on mérve",
-        "Load a filament to measure it." => "A méréshez tölts be egy filamentet.",
-        "Pressure advance in the print file is ignored." => {
-            "A nyomtatási fájl pressure advance értékei nem érvényesülnek."
-        }
-        "Pressure advance in the print file is used." => "A nyomtatási fájl pressure advance értékei érvényesülnek.",
-        "Measure" => "Mérés",
-        "Measure again" => "Mérés újra",
-        "Remove" => "Eltávolítás",
-        "Measure {name}?" => "Megméred: {name}?",
-        "Remove {name}?" => "Eltávolítod: {name}?",
-        "The printer homes X and Y, heats the nozzle to {temp} °C, and extrudes about 2 g of filament down the waste chute. This takes about 7 minutes." => {
-            "A nyomtató nullázza az X és Y tengelyt, {temp} °C-ra fűti a fúvókát, és körülbelül 2 g filamentet extrudál a hulladékcsúszdába. Ez körülbelül 7 percig tart."
-        }
-        "Prints with this filament use pressure advance from the print file until you measure it again." => {
-            "Az ezzel a filamenttel készülő nyomatok a nyomtatási fájl pressure advance értékeit használják, amíg újra meg nem méred."
-        }
-        "Measure each filament at the temperature you print it at." => "Mindegyik filamentet azon a hőmérsékleten mérd meg, amelyen nyomtatod.",
-        "Max flow" => "Max. anyagáram",
-        "Slowed to {flow} mm³/s" => "{flow} mm³/s-ra lassítva",
-        "Don't limit" => "Ne korlátozza",
-        "Limit to {flow} mm³/s" => "Korlátozás: {flow} mm³/s",
-        "No limit until this print ends" => "Nincs korlát a nyomtatás végéig",
-        "Faster parts of a print slow down to this flow." => "A nyomtatás gyorsabb részei erre az anyagáramra lassulnak.",
-        "The hotend kept up with every flow tried, so prints aren't slowed." => "A hotend minden kipróbált anyagáramot tartani tudott, ezért a nyomtatások nem lassulnak.",
-        "Prints with this filament aren't slowed to its max flow until you measure it again." => "Az ezzel a filamenttel készülő nyomatok nem lassulnak a legnagyobb anyagáramára, amíg újra meg nem méred.",
-        "The printer homes X and Y, heats the nozzle to {temp} °C, and extrudes about 2 g of filament down the waste chute. This takes about 5 minutes." => "A nyomtató nullázza az X és Y tengelyt, {temp} °C-ra fűti a fúvókát, és körülbelül 2 g filamentet extrudál a hulladékcsúszdába. Ez körülbelül 5 percig tart.",
-        "File's PA ignored" => "A fájl PA-ja mellőzve",
-        "Use file's" => "Fájlé",
-        "Nozzle" => "Fúvóka",
-        "Bed" => "Asztal",
-        "Brand" => "Gyártó",
-        "Chamber" => "Kamra",
-        "Top" => "Tetejére",
-        "Up" => "Fel",
-        "Down" => "Le",
-        "Bottom" => "Aljára",
-        "Retract" => "Visszahúzás",
-        "Extrude" => "Adagolás",
-        "No homing" => "Nullázás nélkül",
-        "Target" => "Cél",
-        "Lights" => "Világítás",
-        "No fans" => "Nincs ventilátor",
-        "No lights" => "Nincs világítás",
-        "Waiting…" => "Várakozás…",
-        "Heating the bed" => "Asztal fűtése",
-        "Heating the chamber" => "Kamra fűtése",
-        "Homing" => "Nullázás",
-        "Loading filament" => "Szál betöltése",
-        "Cleaning the nozzle" => "Fúvóka tisztítása",
-        "Leveling" => "Szintezés",
-        "Homing Z" => "Z nullázása",
-        "Heating and prime line" => "Fűtés és kezdőcsík",
-        "Adaptive" => "Adaptív",
-        "Empty" => "Üres",
-        "Unknown" => "Ismeretlen",
-        "At hub" => "Elosztónál",
-        "Tangled" => "Összegabalyodott",
-        "Check that its spool turns freely, then tap Try again under Box." => {
-            "Ellenőrizd, hogy a tekercse szabadon forog-e, majd koppints az Újra gombra a Boxnál."
-        }
-        "Check that its spool turns freely, then try again." => {
-            "Ellenőrizd, hogy a tekercse szabadon forog-e, majd próbáld újra."
-        }
-        "Clear Tangled" => "Elakadás törlése",
-        "Free its filament, then clear Tangled." => "Szabadítsd ki a szálat, majd töröld az elakadást.",
-        "Reading tag" => "Címkeolvasás",
-        "Reading RFID…" => "RFID olvasása…",
-        "Choose a filament" => "Válassz filamentet",
-        "Current layer" => "Aktuális réteg",
-        "Printing now" => "Nyomtatás alatt",
-        "Left out" => "Kihagyva",
-        "Join network" => "Csatlakozás",
-        "Scanning…" => "Keresés…",
-        "Connecting…" => "Kapcsolódás…",
-        "Connected" => "Csatlakozva",
-        "Disconnected" => "Nincs kapcsolat",
-        "Retry scan" => "Új keresés",
-        "Tap to wake" => "Ébresztés érintéssel",
-        "Install" => "Telepítés",
-        "Finish" => "Befejezés",
-        "Reconnecting…" => "Újracsatlakozás…",
-        "Update complete" => "Frissítés kész",
-        "Update failed" => "Sikertelen frissítés",
-        "Automatic updates are on" => "Automatikus frissítés be",
-        "Automatic updates are off" => "Automatikus frissítés ki",
-        "Check again" => "Új ellenőrzés",
-        "A motor slipped" => "Egy motor lépést vesztett",
-        "A print is running. Start this one after it finishes." => "Nyomtatás folyik. Ezt a feladatot utána indítsd.",
-        "Choose a Box slot or the external spool for every filament." => "Minden anyaghoz válassz Box-helyet vagy külső tekercset.",
-        "Command" => "Parancs",
-        "Cutting filament" => "Szálvágás",
-        "External spool filament" => "Külső tekercs anyaga",
-        "External · loaded" => "Külső · betöltve",
-        "External · not loaded" => "Külső · nincs betöltve",
-        "Extrude speed" => "Adagolási sebesség",
-        "Filament is fed from this slot, so the Box can’t turn the spool. Turn it slowly backward by hand for up to a minute." => "Innen érkezik a szál, ezért a Box nem tudja forgatni a tekercset. Forgasd kézzel lassan visszafelé, legfeljebb egy percig.",
-        "Gripping the external spool's filament" => "Külső szál befogása",
-        "If the spool has a tag on the other side, flip it over before writing again." => "Ha a túloldalon is van címke, újraírás előtt fordítsd meg a tekercset.",
-        "Klipper reports no lights Valve Oil controls." => "A Klipper nem jelez vezérelhető fényt.",
-        "Loading and unloading need the toolhead filament sensor, which Klipper isn’t reporting." => "Betöltéshez és visszahúzáshoz kell a fej szálérzékelője, de a Klipper nem látja.",
-        "Measure the print’s area" => "Nyomtatási terület mérése",
-        "New spool" => "Új tekercs",
-        "Auto-create spools from tags" => "Tekercs létrehozása címkéről",
-        "Show slots as locations in Spoolman" => "Box-hely mutatása a Spoolmanben",
-        "Starting weight" => "Kezdőtömeg",
-        "Catalog" => "Katalógus",
-        "0 (catalog) to 100000 g" => "0 (katalógus) – 100000 g",
-        "Next layer" => "Következő réteg",
-        "No QIDI Box is connected." => "Nincs csatlakoztatott QIDI Box.",
-        "No backup slot" => "Nincs tartalék hely",
-        "No filament is detected at the toolhead. Load the external spool before printing." => "Nincs szál a fejben. Nyomtatás előtt töltsd be a külső tekercset.",
-        "No files yet. Send one from your slicer." => "Még nincs fájl. Küldj egyet a szeletelőből.",
-        "No folders yet." => "Még nincs mappa.",
-        "Share" => "Megosztás",
-        "No print files here." => "Itt nincs nyomtatható fájl.",
-        "No network share is set up." => "Nincs beállítva hálózati megosztás.",
-        "The share can’t be used while the printer is busy." => "A megosztás nem használható, amíg a nyomtató dolgozik.",
-        "The share is busy with something else. Try again in a moment." => "A megosztás éppen mással foglalt. Próbáld újra egy pillanat múlva.",
-        "There isn’t enough free storage on the printer for this file." => "Nincs elég szabad hely a nyomtatón ehhez a fájlhoz.",
-        "The file couldn’t be saved on the printer." => "A fájlt nem sikerült menteni a nyomtatóra.",
-        "The server doesn’t answer. Check its address, that it’s on, and that the printer’s network can reach it." => "A szerver nem válaszol. Ellenőrizd a címét, hogy be van-e kapcsolva, és hogy a nyomtató hálózata eléri-e.",
-        "The server refused the printer. Check the user name, the password, and who may use the folder." => "A szerver elutasította a nyomtatót. Ellenőrizd a felhasználónevet, a jelszót és a mappa jogosultságait.",
-        "The server doesn’t have this folder or file." => "A szerveren nincs ilyen mappa vagy fájl.",
-        "The server stopped answering." => "A szerver nem válaszol tovább.",
-        "The printer’s network share service doesn’t answer." => "A nyomtató hálózati megosztás szolgáltatása nem válaszol.",
-        "The share couldn’t be used." => "A megosztást nem sikerült használni.",
-        "The copy stopped because the printer started something else." => "A másolás leállt, mert a nyomtató másba kezdett.",
-        "No matching filament is loaded in the Box." => "Nincs megfelelő szál a Boxban.",
-        "No tag came past the reader." => "Nem haladt el címke az olvasónál.",
-        "Off only" => "Csak kikapcsolva",
-        "Push its filament in when the nozzle is hot" => "Forró fúvókánál told be a szálat",
-        "Push the external spool's filament into the toolhead until the extruder grips it. Loading carries on by itself once the toolhead sensor detects it." => "Told a külső tekercs szálát a fejbe, amíg az extruder megfogja. Ha a fej érzékeli a szálat, a betöltés magától folytatódik.",
-        "QIDI's own status light. It breathes while idle and fills with the print's progress. Another effect replaces it until you pick Printer status again." => "A QIDI állapotfénye várakozáskor pulzál, nyomtatáskor a haladást mutatja. Másik hatás után a Gépállapot választásával állítható vissza.",
-        "Retry runs the step again; Stop ends the Box operation." => "Az Újra megismétli a lépést, a Leállítás befejezi a Box műveletét.",
-        "Retry runs the step again; Stop ends the operation." => "Az Újra megismétli a lépést, a Leállítás befejezi a műveletet.",
-        "Choose a spool" => "Tekercs választása",
-        "Load and resume" => "Betöltés és folytatás",
-        "Spool selected" => "Tekercs kiválasztva",
-        "Waiting for the printer" => "Várakozás a nyomtatóra",
-        "Resuming print" => "Nyomtatás folytatása",
-        "The printer hasn't confirmed the request" => "A nyomtató még nem igazolta vissza a kérést",
-        "Check the material first" => "Előbb ellenőrizd az anyagot",
-        "Feed through the Box hub" => "Befűzés a Box elosztóján át",
-        "Preparing to resume" => "Folytatás előkészítése",
-        "The printer refused the request" => "A gép elutasította a kérést",
-        "Suggested" => "Javasolt",
-        "Set from the spool’s tag" => "Beállítás tekercscímkéről",
-        "Tag not written." => "Címkeírás sikertelen.",
-        "Tag written and checked." => "Címke írva és ellenőrizve.",
-        "Tag format" => "Címkeformátum",
-        "Tag reader ready" => "Címkeolvasó kész",
-        "Tag not recognized" => "Ismeretlen címke",
-        "Tag ignored during a print" => "Címke kihagyva nyomtatás közben",
-        "Tag moved away too soon" => "A címkét túl korán elvették",
-        "Write" => "Írás",
-        "OpenSpool needs an NTAG215 or NTAG216 tag." => "Az OpenSpool NTAG215 vagy NTAG216 címkét igényel.",
-        "This tag can’t hold an OpenSpool record. Use an NTAG215 or NTAG216 tag, or write it as QIDI." => "A címkére nem fér OpenSpool-adat. Használj NTAG215 vagy NTAG216 címkét, vagy válaszd a QIDI formátumot.",
-        "No filament in the library matches it, so the Box doesn’t set the slot from this tag." => "Nincs megfelelő anyag az adatbázisban, ezért a Box nem állítja be a helyet a címke alapján.",
-        "Temp step" => "Hőfoklépés",
-        "The Box couldn't reload" => "A Box nem tudott újratölteni",
-        "The Box reads a tag only on the side of the spool facing the reader. If the tag is on the other side, turn the spool over and try again." => "A Box csak az olvasó felé néző címkét látja. Ha a túloldalon van, fordítsd meg a tekercset és próbáld újra.",
-        "The Box turns the spool backward until its tag comes past the reader, about one turn at most." => "A Box visszafelé forgatja a tekercset a címkéig, legfeljebb egy fordulatot.",
-        "The QIDI Box is off. Turn it on from the Box tab." => "A QIDI Box ki van kapcsolva. A Box lapon kapcsolhatod be.",
-        "The QIDI Box stopped" => "A QIDI Box leállt",
-        "The external spool ran out" => "Elfogyott a külső szál",
-        "The filament library couldn’t be read. Restart the printer, and reinstall Valve Oil if this message stays." => "Az anyagtár nem olvasható. Indítsd újra a gépet. Ha a hiba megmarad, telepítsd újra a Valve Oilt.",
-        "The print paused itself" => "A nyomtatás magától megállt",
-        "The tag didn’t read back as written; it may have moved away mid-write." => "A visszaolvasott adat eltér. A címke írás közben elmozdulhatott.",
-        "The tag moved away before it could be written; trying again as it comes past." => "A címke írás előtt elmozdult. Újrapróbáljuk, amikor ismét az olvasóhoz ér.",
-        "This folder is empty." => "A mappa üres.",
-        "Turn the spool slowly backward by hand…" => "Forgasd lassan visszafelé kézzel…",
-        "Turning the spool to find its tag…" => "Címke keresése forgatással…",
-        "USB" => "USB",
-        "Waiting for filament at the toolhead" => "Várakozás a szálra a fejben",
-        "Wiping nozzle" => "Fúvókatörlés",
-        "Working…" => "Folyamatban…",
-        "Z step" => "Z-lépés",
-        "humidity" => "páratartalom",
-        "in the Box" => "a Boxban",
-        "left" => "maradt",
-        "loaded" => "betöltve",
-        "not loaded" => "nincs betöltve",
-        "printed" => "nyomtatva",
-        "the external spool" => "a külső tekercs",
-        "external spool" => "külső tekercs",
-        "m" => "m",
-        "mm³/s" => "mm³/s",
-        "Step" => "Lépés",
-        "Current" => "Jelenlegi",
-        "Not connected" => "Nincs kapcsolat",
-        "Dev build" => "Fejlesztői verzió",
-        "Newer" => "Újabb",
-        "Installed" => "Telepítve",
-        "Checking…" => "Ellenőrzés…",
-        "Waiting to install" => "Telepítésre vár",
-        "Up to date" => "Naprakész",
-        "Continue the update" => "Frissítés folytatása",
-        "Open installer" => "Telepítő megnyitása",
-        "Open the USB installer?" => "Megnyitod az USB-telepítőt?",
-        "Starting the USB installer" => "USB-telepítő indítása",
-        "The USB installer didn't start" => "Az USB-telepítő nem indult el",
-        "The USB installer stopped before it started." => "Az USB-telepítő indulás előtt leállt.",
-        "Starting the update…" => "Frissítés indítása…",
-        "Picking up where the last attempt stopped." => "Folytatás a legutóbbi megszakítástól.",
-        "Automatic update running…" => "Automatikus frissítés…",
-        "The Valve Oil installer is running…" => "Fut a Valve Oil telepítője…",
-        "Updating…" => "Frissítés…",
-        "The uninstall didn't finish" => "Az eltávolítás félbeszakadt",
-        "Valve Oil is uninstalled" => "Valve Oil eltávolítva",
-        "Uninstalling Valve Oil" => "Valve Oil eltávolítása",
-        "Don't turn the printer off until it finishes." => "A befejezésig ne kapcsold ki a gépet!",
-        "Don't turn the printer off. Klipper and Moonraker restart during the uninstall, and QIDI's touchscreen app takes this screen back when it's done." => "Ne kapcsold ki a gépet! Eltávolításkor a Klipper és a Moonraker újraindul. A végén a QIDI alkalmazása veszi át a kijelzőt.",
-        "Its log, under Installer logs in Valve Oil UI's System → Logs, says what went wrong and what state the printer was left in." => "A hiba oka és a gép állapota a Valve Oil UI Rendszer → Naplók lapján, a telepítő naplóiban látható.",
-        "The check for updates didn't finish." => "A frissítéskeresés félbeszakadt.",
-        "The last check for updates failed." => "A legutóbbi frissítéskeresés sikertelen.",
-        " Continue it with Update now or by running the Valve Oil installer." => " Folytasd a Frissítés most gombbal vagy a Valve Oil telepítőjével.",
-        " Finish it with Update now or by running the Valve Oil installer." => " Fejezd be a Frissítés most gombbal vagy a Valve Oil telepítőjével.",
-        "Waiting for the printer to answer. It restarts its services while it updates." => "Várakozás a gép válaszára. Frissítéskor a szolgáltatások újraindulnak.",
-        "Waiting for the printer to answer. It restarts its services while it updates, so this is expected." => "Várakozás a gép válaszára. Frissítéskor a szolgáltatások újraindulnak, ez normális.",
-        "Valve Oil's update status isn't available on this printer." => "A Valve Oil frissítési állapota ezen a gépen nem érhető el.",
-        "Valve Oil is updating." => "A Valve Oil frissül.",
-        "Loading Valve Oil's status…" => "Valve Oil állapotának lekérése…",
-        "Also undo the OS optimizations" => "Rendszeroptimalizálás visszavonása is",
-        "Puts back QIDI's settings for swap, the CPU, storage, package sources, and the services Valve Oil turned off. If that needs a restart, the printer restarts when the uninstall finishes." => "Visszaállítja a QIDI lapozási, processzor-, tárhely- és csomagforrás-beállításait és a letiltott szolgáltatásokat. Szükség esetén a gép eltávolítás után újraindul.",
-        "This printer has no Wi-Fi adapter." => "Nincs Wi-Fi-adapter a gépben.",
-        "This printer's Valve Oil doesn't list networks. Update Valve Oil to see them here." => "A hálózatok megjelenítéséhez frissítsd a Valve Oilt.",
-        "Looking for networks…" => "Hálózatok keresése…",
-        "Wi-Fi is off." => "A Wi-Fi ki van kapcsolva.",
-        "The printer didn't find any Wi-Fi networks." => "A gép nem talált Wi-Fi-hálózatot.",
-        "Scan to see the networks the printer can reach." => "Indíts keresést az elérhető hálózatokhoz.",
-        "Klipper reports no fans Valve Oil sets." => "A Klipper nem jelez vezérelhető ventilátort.",
-        "No presets yet. Add them in VO UI's Settings." => "Még nincs profil. A Valve Oil UI beállításainál adhatsz hozzá.",
-        "Its filament ran out at the toolhead. Load the external spool, then resume." => "A fejnél elfogyott a szál. Töltsd be a külső tekercset, majd folytasd.",
-        "A Box slot ran out and the automatic reload didn't load another slot. Load a spool, then resume." => "Kiürült egy Box-hely és az automatikus váltás sikertelen. Tölts be egy tekercset, majd folytasd.",
-        "The toolhead may be off position. Resume homes X and Y first." => "A fej elmozdulhatott. Folytatáskor először nullázza az X és Y tengelyt.",
-        "The print file or a macro paused it, as for a filament change. Resume when you're ready." => "A fájl vagy egy makró szünetelteti a nyomtatást, például szálcsere miatt. Ha kész vagy, folytasd.",
-        "Your probe Z offset was reset" => "A szonda Z-eltolása visszaállt",
-        "Prints won't start until you confirm." => "Jóváhagyásig nem indul nyomtatás.",
-        "Printer status" => "Gépállapot",
-        "Solid" => "Egyszínű",
-        "Breathe" => "Pulzálás",
-        "Comet" => "Üstökös",
-        "Spread" => "Terjedés",
-        "Flash" => "Villogás",
-        "Breathing" => "Pulzáló",
-        "Rainbow" => "Szivárvány",
-        "Chase" => "Futófény",
-        "Slow" => "Lassú",
-        "Normal" => "Normál",
-        "Fast" => "Gyors",
-        "Same as" => "Egyezik ezzel",
-        "In use" => "Használatban",
-        "No color" => "Nincs szín",
-        "Support" => "Támasz",
-        "Burgundy" => "Bordó",
-        "Red" => "Piros",
-        "Coral" => "Korall",
-        "Orange" => "Narancs",
-        "Copper" => "Réz",
-        "Brown" => "Barna",
-        "Gold" => "Arany",
-        "Yellow" => "Sárga",
-        "Lime" => "Lime",
-        "Olive" => "Olíva",
-        "Neon green" => "Neonzöld",
-        "Green" => "Zöld",
-        "Teal" => "Türkiz",
-        "Petrol" => "Petrolkék",
-        "Sky blue" => "Égszínkék",
-        "Blue" => "Kék",
-        "Navy" => "Tengerészkék",
-        "Violet" => "Ibolya",
-        "Purple" => "Lila",
-        "Magenta" => "Bíbor",
-        "Pink" => "Rózsaszín",
-        "Rose" => "Rózsa",
-        "Pastel yellow" => "Pasztellsárga",
-        "Pastel green" => "Pasztellzöld",
-        "Mint" => "Menta",
-        "Baby blue" => "Babakék",
-        "Lavender" => "Levendula",
-        "Pastel pink" => "Pasztellrózsaszín",
-        "Beige" => "Bézs",
-        "Tan" => "Világosbarna",
-        "Dark brown" => "Sötétbarna",
-        "White" => "Fehér",
-        "Light gray" => "Világosszürke",
-        "Gray" => "Szürke",
-        "Charcoal" => "Antracit",
-        "Black" => "Fekete",
-        "All materials" => "Minden anyag",
-        "Sort by" => "Rendezés",
-        "ID" => "Azonosító",
-        "Remaining weight" => "Maradék tömege",
-        "Used weight" => "Felhasznált tömeg",
-        "Location" => "Hely",
-        "First used" => "Első használat",
-        "Last used" => "Utolsó használat",
-        "No spool" => "Nincs tekercs",
-        "No spools found" => "Nincs találat",
-        "No available spools in Spoolman" => "Nincs elérhető Spoolman-tekercs",
-        "Refresh list" => "Lista frissítése",
-        "Clear filters" => "Szűrők törlése",
-        "Unassign spool" => "Hozzárendelés törlése",
-        "Without tracking" => "Követés nélkül",
-        "Spool settings" => "Tekercsbeállítások",
-        "Spools · All slots" => "Tekercsek · Összes hely",
-        "Spool settings unavailable" => "Tekercsbeállítások nem elérhetők",
-        "Never used" => "Még nem használt",
-        "Left" => "Maradék",
-        "No other spools" => "Nincs másik tekercs",
-        "No spools yet" => "Még nincs tekercs",
-        "The spool library isn't available." => "A tekercstár nem érhető el.",
-        "The spool library didn't answer. Try again." => "A tekercstár nem válaszolt. Próbáld újra.",
-        "This spool was deleted." => "Ezt a tekercset törölték.",
-        "Delete" => "Törlés",
-        "Spool" => "Tekercs",
-        "Spoolman server not available." => "A Spoolman nem érhető el.",
-        "Choose spool" => "Tekercsválasztás",
-        "Choose its spool" => "Válassz tekercset",
-        "You haven't selected a spool. Are you sure you want to print without filament tracking?" => "Nem választottál tekercset. Folytatod a szálfogyás követése nélkül?",
-        "The material of the selected filament does not match the selected material in the slicer. Are you sure you want to continue?" => "A kiválasztott szál anyaga eltér a szeletelőben megadottól. Biztosan folytatod?",
-        "The amount of filament required to print the selected file is unknown. Do you wish to continue?" => "A fájl nyomtatásához szükséges szálmennyiség ismeretlen. Folytatod?",
-        "The spool you selected may not have enough filament left on it to successfully finish the print job. Are you sure you want to continue?" => "Lehet, hogy a kiválasztott tekercsen nincs elég szál a nyomtatás befejezéséhez. Folytatod?",
-        "#+=" => "#+=",
-        "123" => "123",
-        "−" => "−",
-        "+" => "+",
-        "The uninstall couldn't be started: Invalid response" => "Az eltávolítás nem indult el. Érvénytelen válasz.",
-        "just now" => "épp most",
-        "Enter a number." => "Adj meg egy számot.",
-        "This heater can’t be turned on with the filament loaded." => "A betöltött szállal ez a fűtés nem kapcsolható be.",
-        "Valve Oil needs to be installed again (its files on the printer are missing or changed)" => "A Valve Oilt újra kell telepíteni, mert fájljai hiányoznak vagy megváltoztak.",
-        "A new Valve Oil release" => "Új Valve Oil kiadás",
-        "A QIDI firmware update" => "QIDI firmware-frissítés",
-        "New firmware for a board" => "Új vezérlőpanel-firmware",
-        "Install the latest Valve Oil release now? Klipper restarts while it installs, so the printer can't be used for a few minutes." => "Telepíted a legfrissebb Valve Oilt? A Klipper újraindul, a gép néhány percig nem használható.",
-        "the mainboard" => "az alaplap",
-        "the closed-loop motor drivers" => "a zárt hurkú motormeghajtók",
-        "Older than the installed release" => "Régebbi a telepített verziónál",
-        "This drive mixes Valve Oil releases. Empty its QD_Update folder and extract the download again." => "Kevert kiadások a meghajtón. Ürítsd ki a QD_Update mappát, és bontsd ki újra.",
-        "Not available now" => "Most nem érhető el",
-        "The QIDI firmware update didn't finish" => "A QIDI firmware frissítése félbeszakadt",
-        "h" => "ó",
-        "of filament" => "filament",
-        "prints" => "nyomtatás",
-        "Cancelling…" => "Megszakítás…",
-        "Home X and Y before moving" => "Mozgatás előtt nullázd X-et és Y-t",
-        "Print cancelled" => "Nyomtatás megszakítva",
-        "Print cancelled automatically" => "Automatikusan megszakítva",
-        "Cancelling print automatically" => "Automatikus megszakítás",
-        "Missed step cycles:" => "Kimaradt lépésciklusok:",
-        "Print started" => "Nyomtatás indult",
-        "Printer cancelled the print" => "A gép megszakította a nyomtatást",
-        "Actual toolhead shift unknown." => "A fej tényleges eltolódása ismeretlen.",
-        "The printer lost the toolhead position." => "A gép elvesztette a fej helyzetét.",
-        "This print can't resume." => "A nyomtatás nem folytatható.",
-        "Before moving the toolhead" => "A fej mozgatása előtt",
-        "Make sure the toolhead path is clear." => "Ellenőrizd, hogy a fej útja szabad.",
-        "Then home X and Y together." => "Ezután együtt nullázd az X és Y tengelyt.",
-        "Details" => "Részletek",
-        "Wait for the printer to finish the last command." => "Várd meg az utolsó parancs befejezését.",
-        "Wait for the printer to stop." => "Várd meg a gép leállását.",
-        "Check the printer" => "Gép ellenőrzése",
-        "Back up your configuration" => "Beállítások mentése",
-        "Macros and Klipper fixes" => "Makrók és Klipper-javítások",
-        "System changes" => "Rendszermódosítások",
-        "Restart Klipper and verify" => "Klipper újraindítása és ellenőrzése",
-        "Toolhead and mainboard firmware" => "Fej- és alaplapi firmware",
-        "Remove Valve Oil's configuration" => "Valve Oil beállításainak eltávolítása",
-        "Restore system changes" => "Rendszer visszaállítása",
-        "Continuing the firmware update" => "Firmware-frissítés folytatása",
-        "Checking that the printer is idle" => "Készenlét ellenőrzése",
-        "Downloading the latest Valve Oil release" => "Legújabb Valve Oil letöltése",
-        "Installing the latest Valve Oil release" => "Legújabb Valve Oil telepítése",
-        "Checking that the printer can be updated" => "Frissíthetőség ellenőrzése",
-        "Updating the closed-loop motor drivers" => "Zárt hurkú motormeghajtók frissítése",
-        "Stopping Klipper, Moonraker, and the touchscreen" => "Klipper, Moonraker és kijelző leállítása",
-        "Updating QIDI's update folder" => "QIDI frissítési mappa frissítése",
-        "Updating the board firmware" => "Vezérlők firmware-frissítése",
-        "Starting the printer again" => "Nyomtató újraindítása",
-        "This drive mixes Valve Oil releases. Empty its QD_Update folder and extract the USB download to the drive again." => "Kevert kiadások a meghajtón. Ürítsd ki a QD_Update mappát, és bontsd ki újra.",
-        "Continue the QIDI firmware update that stopped? The printer can't be used until the update finishes, which can take a while. Don't turn the printer off until the update finishes." => "Folytatod a félbeszakadt QIDI firmware-frissítést? A frissítés eltarthat egy ideig. Addig a gép nem használható. Ne kapcsold ki a befejezésig!",
-        "Finish the update that stopped? The printer can't be used until it finishes, which can take a while. Don't turn the printer off until the update finishes." => "Befejezed a félbeszakadt frissítést? A frissítés eltarthat egy ideig. Addig a gép nem használható. Ne kapcsold ki a befejezésig!",
-        "Install everything that's waiting now, including QIDI firmware and board firmware? The printer can't be used until the update finishes, which can take a while. Don't turn the printer off until the update finishes." => "Telepítesz minden várakozó frissítést a QIDI és a vezérlők firmware-ével együtt? A frissítés eltarthat egy ideig. Addig a gép nem használható. Ne kapcsold ki a befejezésig!",
-        "Are you really sure you want to uninstall Valve Oil from this printer? It puts back everything Valve Oil changed in QIDI's files: QIDI's Fluidd, Klipper and Moonraker files, and QIDI's touchscreen app, which offers QIDI's firmware updates again. It removes Valve Oil UI and this screen, and turns automatic updates off. It also puts QIDI's firmware back on the toolhead board (THR), the mainboard, and the USB Boxes that run Valve Oil's. The QIDI firmware version stays as it is. Klipper and Moonraker restart several times while it runs, so the printer can't be used for up to ten minutes. Keep it powered on until it finishes." => "Biztosan eltávolítod a Valve Oilt? Visszaállnak a QIDI Fluidd-, Klipper- és Moonraker-fájljai és a gyári kijelző, amely újra felajánlja a QIDI frissítéseit. A Valve Oil UI és ez a kijelzőalkalmazás eltűnik, az automatikus frissítés kikapcsol. A Valve Oil firmware-ét használó fejpanelre (THR), alaplapra és USB Boxokra visszakerül a QIDI firmware. A QIDI verziója megmarad. A Klipper és a Moonraker többször újraindul, a gép akár tíz percig nem használható. Addig ne kapcsold ki!",
-        "Bed screws" => "Asztalcsavarok",
-        "Front" => "Elöl",
-        "Waiting" => "Várakozik",
-        "Probing…" => "Mérés…",
-        "Probed" => "Mérve",
-        "Nozzle here" => "Itt a fúvóka",
-        "Accepted" => "Elfogadva",
-        "Base" => "Alap",
-        "Don't turn" => "Ne forgasd",
-        "Level" => "Vízszintes",
-        "Clockwise" => "Jobbra",
-        "Counterclockwise" => "Balra",
-        "Homing…" => "Nullázás…",
-        "Not checked yet" => "Még nincs ellenőrizve",
-        "Homes, runs Z tilt adjust, then probes beside each screw and shows how far to turn it." => "Nulláz, beállítja a Z-dőlést, majd minden csavar mellett mér, és megmutatja, mennyit kell rajta fordítani.",
-        "Homes, then probes beside each screw and shows how far to turn it." => "Nulláz, majd minden csavar mellett mér, és megmutatja, mennyit kell rajta fordítani.",
-        "Check bed screws" => "Asztalcsavarok ellenőrzése",
-        "Check bed screws?" => "Ellenőrzöd az asztalcsavarokat?",
-        "The printer homes, levels the bed with Z tilt, then probes beside each screw. Clear the bed first." => "A gép nulláz, beállítja a Z-dőlést, majd minden csavar mellett mér. Előbb ürítsd ki az asztalt.",
-        "The printer homes, then probes beside each screw. Clear the bed first." => "A gép nulláz, majd minden csavar mellett mér. Előbb ürítsd ki az asztalt.",
-        "Bed is level" => "Az asztal vízszintes",
-        "Turn each screw the way its arrow shows, then check again. 01:15 is one full turn and a quarter." => "Forgasd el a csavarokat a nyilak irányába, majd ellenőrizd újra. A 01:15 egy teljes és egy negyed fordulat.",
-        "Probes beside each screw and shows how far to turn it." => "Minden csavar mellett mér, és megmutatja, mennyit kell rajta fordítani.",
-        "Runs Z tilt adjust, then probes beside each screw and shows how far to turn it." => "Beállítja a Z-dőlést, majd minden csavar mellett mér, és megmutatja, mennyit kell rajta fordítani.",
-        "Checking bed screws…" => "Asztalcsavarok ellenőrzése…",
-        "Z tilt adjust" => "Z-dőlés beállítása",
-        "Z tilt deviation" => "Z-dőlés eltérése",
-        "Tolerance" => "Tűrés",
-        "Probing screws" => "Csavarok mérése",
-        "The connection was lost before the check finished." => "A kapcsolat megszakadt, mielőtt az ellenőrzés véget ért.",
-        "Check stopped" => "Az ellenőrzés leállt",
-        "Screw" => "Csavar",
-        "Accepted screws" => "Elfogadott csavarok",
-        "Slide a sheet of paper under the nozzle and turn the screw until it drags slightly. Press Adjusted if you turned it a lot, or Accept to go on." => "Tegyél egy papírlapot a fúvóka alá, és forgasd a csavart, amíg a papír kissé akad. Ha sokat fordítottál rajta, nyomd meg a Beállítva gombot, egyébként az Elfogadás gombbal lépj tovább.",
-        "Adjusted" => "Beállítva",
-        "Abort" => "Megszakítás",
-        "Polar cooler attached" => "Polárhűtő csatlakoztatva",
-        "Quiet Z motors while printing" => "Halk Z-motorok nyomtatás közben",
-        "Max deviation" => "Max. eltérés",
-        "fine adjustment" => "finomállítás",
-        "of" => "/",
-        "Now" => "Most",
-        "Later" => "Később",
-        "Date" => "Dátum",
-        "Schedule" => "Ütemezés",
-        "Scheduled print" => "Ütemezett nyomtatás",
-        "Cancel schedule" => "Ütemezés törlése",
-        "The printer was off or Klipper was stopped at that time." => "A gép ki volt kapcsolva, vagy a Klipper le volt állítva ekkor.",
-        "OK" => "OK",
-        "Filaments" => "Filamentek",
-        "Temperature presets" => "Hőmérsékletprofilok",
-        "Temperature preset" => "Hőmérsékletprofil",
-        "Notification services" => "Értesítési szolgáltatások",
-        "Notification service" => "Értesítési szolgáltatás",
-        "Alerts" => "Riasztások",
-        "Camera and timelapse" => "Kamera és timelapse",
-        "Filament and Box" => "Filament és Box",
-        "Hardware" => "Hardver",
-        "Update downloads" => "Letöltött frissítések",
-        "Print queue" => "Nyomtatási sor",
-        "Not answering" => "Nem válaszol",
-        "One of the printers restarted before pairing was done." => "Az egyik nyomtató újraindult, mielőtt a párosítás befejeződött.",
-        "Something on the network changed what the printers sent, so they weren't paired." => "Valami a hálózaton megváltoztatta, amit a nyomtatók küldtek, ezért nem lettek párosítva.",
-        "This printer was unpaired." => "Ezt a nyomtatót leválasztották.",
-        "Drying temperature" => "Szárítási hőmérséklet",
-        "Drying time" => "Szárítási idő",
-        "Service" => "Szolgáltatás",
-        "Address" => "Cím",
-        "Photo" => "Fotó",
-        "Decline" => "Elutasítás",
-        "Pair" => "Párosítás",
-        "Unpair" => "Leválasztás",
-        "Open" => "Megnyitás",
-        "Whoever can open one of these printers can control the other." => "Aki meg tudja nyitni az egyik nyomtatót, a másikat is vezérelheti.",
-        "Whoever can open one of these printers can control all of them." => "Aki meg tudja nyitni bármelyik nyomtatót, az összeset vezérelheti.",
-        "Pair the printers to share filaments, spools, presets, and updates." => "Párosítsd a nyomtatókat, hogy megosszák a filamenteket, a tekercseket, a profilokat és a frissítéseket.",
-        "Printers" => "Nyomtatók",
-        "Sharing" => "Megosztás",
-        "Paired printers" => "Párosított nyomtatók",
-        "Items that look the same" => "Egyformának tűnő elemek",
-        "Some items look the same on two printers." => "Néhány elem egyformának tűnik két nyomtatón.",
-        "A printer holds at most 10 notification services." => "Egy nyomtató legfeljebb 10 értesítési szolgáltatást tárol.",
-        "Another name is needed." => "Másik név kell.",
-        "Other settings differ too." => "Más beállítások is eltérnek.",
-        "The pairing service isn't available." => "A párosítási szolgáltatás nem érhető el.",
-        "None" => "Nincs",
-        "No other Valve Oil printers found." => "Nem található másik Valve Oil nyomtató.",
-        "Add by address" => "Hozzáadás cím alapján",
-        "This printer" => "Ez a nyomtató",
-        "It keeps its filaments, spools, presets, and notification services. Later changes aren't shared." => "A filamentjei, tekercsei, profiljai és értesítési szolgáltatásai megmaradnak. A későbbi változások nem lesznek megosztva.",
-        "Unpair this printer?" => "Leválasztod ezt a nyomtatót?",
-        "Choose" => "Választás",
-        "Keep both" => "Mindkettő marad",
-        "The values are the same on both." => "Az értékek mindkettőn azonosak.",
-        "Other settings differ." => "Más beállítások eltérnek.",
-        "Prints" => "Nyomtatás",
-        "Place in queue" => "Pozíció a sorban",
-        "{place} of {count}" => "{place} / {count}",
-        "Just finished" => "Most készült el",
-        _ => source,
+        Language::ALL.into_iter().find(|language| value == language.id()).unwrap_or_default()
     }
 }
 
@@ -2001,59 +215,116 @@ pub fn plural(n: u64, one: &'static str, few: &'static str, many: &'static str) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
+    /// The crate's source without its tests.
+    fn source() -> String {
+        fn read(folder: &Path, into: &mut String) {
+            for path in std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path()) {
+                if path.is_dir() {
+                    read(&path, into);
+                } else if path.file_name().is_some_and(|name| name != "tests.rs") {
+                    let text = std::fs::read_to_string(path).unwrap();
+                    into.push_str(text.split("#[cfg(test)]\nmod tests {").next().unwrap());
+                }
+            }
+        }
+        let mut source = String::new();
+        read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut source);
+        source
+    }
+
+    /// `build.rs` refuses a message a language doesn't have and a doubled one.
     #[test]
-    fn hungarian_roundtrip_and_external_names() {
-        let lang = Language::from_value(&serde_json::json!("hu"));
-        assert_eq!(lang.id(), "hu");
-        assert_eq!(text(lang, "Settings"), "Beállítások");
-        assert_eq!(text(lang, "Emergency stop"), "Vészleállítás");
-        assert_eq!(text(lang, "Árvíztűrő_42.gcode"), "Árvíztűrő_42.gcode");
+    fn every_message_is_used() {
+        let source = source();
+        let literals: std::collections::HashSet<&str> = source.split('"').collect();
+        let named = |key: &str| {
+            let mut starts = literals.iter().map(|literal| literal.split('{').next().unwrap());
+            starts.any(|start| start.contains('.') && key.starts_with(start))
+        };
+        // The installer's own steps come from the status service in English.
+        let sent = |key: &str| key.starts_with("screen.service_");
+        let unused: Vec<_> = (0..ROWS)
+            .map(|row| (piece(KEYS, row), piece(ENGLISH, row)))
+            .filter(|(key, english)| !literals.contains(english) && !sent(key) && !named(key))
+            .collect();
+        assert!(unused.is_empty(), "{unused:#?}");
     }
 
     #[test]
-    fn chinese_roundtrip_and_external_names() {
-        let lang = Language::from_value(&serde_json::json!("zh"));
-        assert_eq!(lang.id(), "zh");
-        assert_eq!(lang.name(), "简体中文");
-        assert_eq!(text(lang, "Settings"), "设置");
-        assert_eq!(text(lang, "Emergency stop"), "急停");
-        assert_eq!(text(lang, "Wait for the printer to finish the last command."), "请等待打印机完成上一条命令。");
-        assert_eq!(text(lang, "打印机_42.gcode"), "打印机_42.gcode");
-        assert_eq!(text(Language::Russian, "Workshop"), "Workshop");
+    fn text_shown_has_a_message() {
+        let source = source();
+        let names = ["Box", "USB", "Valve Oil"];
+        let mut missing = Vec::new();
+        for call in [".tr(", "language.text(", "language().text(", "lang.text(", "locale().text("] {
+            for (at, _) in source.match_indices(call) {
+                let Some(text) = source[at + call.len()..].trim_start().strip_prefix('"') else { continue };
+                let Some((text, rest)) = text.split_once('"') else { continue };
+                if rest.starts_with(')')
+                    && text.contains(char::is_alphabetic)
+                    && !names.contains(&text)
+                    && find(&BY_ENGLISH, ENGLISH, text).is_none()
+                {
+                    missing.push(text);
+                }
+            }
+        }
+        assert!(missing.is_empty(), "{missing:#?}");
     }
 
     #[test]
-    fn japanese_roundtrip_and_external_names() {
-        let lang = Language::from_value(&serde_json::json!("ja"));
-        assert_eq!(lang.id(), "ja");
-        assert_eq!(lang.name(), "日本語");
-        assert_eq!(text(lang, "Settings"), "設定");
-        assert_eq!(text(lang, "Case light"), "ケースライト");
-        assert_eq!(text(lang, "Cool down"), "クールダウン");
-        assert_eq!(text(lang, "プリンター_42.gcode"), "プリンター_42.gcode");
-    }
-
-    #[test]
-    fn a_move_still_running_is_said_in_every_language() {
-        use Language::{Chinese, French, Hungarian, Japanese, Russian};
-        for lang in [Russian, Hungarian, Chinese, Japanese, French] {
-            assert_ne!(text(lang, crate::screens::control::WAIT), crate::screens::control::WAIT, "{lang:?}");
+    fn every_language_gives_a_message_the_same_values() {
+        let values = |text: &'static str| {
+            let mut names: Vec<_> = text.split("{{").skip(1).map(|rest| rest.split("}}").next().unwrap()).collect();
+            names.sort_unstable();
+            names.dedup();
+            names
+        };
+        for row in 0..ROWS {
+            for language in Language::ALL {
+                let key = piece(KEYS, row);
+                let (here, english) = (values(language.at(row)), values(Language::English.at(row)));
+                // A singular can say its one in words.
+                assert!(here == english || here.is_empty() && key.ends_with("_one"), "{key}: {here:?} {english:?}");
+            }
         }
     }
 
     #[test]
-    fn language_defaults_and_russian_forms() {
+    fn text_is_found_by_its_english_and_printer_text_is_left_alone() {
+        assert_eq!(Language::Chinese.text("Settings"), "设置");
+        assert_eq!(Language::Russian.text("External spool load tune"), "Сигнал загрузки внешней катушки");
+        assert_eq!(Language::English.text("Settings"), "Settings");
+        for name in ["Árvíztűrő_42.gcode", "打印机_42.gcode", "Workshop", ""] {
+            assert!(Language::ALL.iter().all(|language| language.text(name) == name));
+        }
+        assert_ne!(Language::Hungarian.text(crate::screens::control::WAIT), crate::screens::control::WAIT);
+        // Hungarian names the emergency stop apart from the Stop that ends a Box action.
+        let hungarian = Language::Hungarian;
+        assert_ne!(say!(hungarian, "app.topbar.estop_short"), hungarian.text("Stop"));
+    }
+
+    #[test]
+    fn messages_take_values_and_plural_forms() {
+        let english = Language::English;
+        assert_eq!(say!(english, "files.share.copying", name = "cable_clip"), "Copying cable_clip");
+        assert_eq!(fill("{{ a }} of {{b}}, {{gone}}.", &[("a", &1), ("b", &"x")]), "1 of x, .");
+        assert_eq!(english.message("nothing.here"), None);
+        let plates = |language: Language, count| language.plural("queue.plates", count, &[]);
+        assert_eq!([1, 5].map(|count| plates(english, count)), ["1 plate", "5 plates"]);
+        let screws = |count| Language::Russian.plural("tune.calibrate.turn_screws", count, &[]);
+        assert_eq!(
+            [1, 3, 5, 11].map(screws),
+            ["1 винт", "3 винта", "5 винтов", "11 винтов"].map(|n| format!("Поверните {n}"))
+        );
+    }
+
+    #[test]
+    fn languages_are_read_by_id() {
+        for language in Language::ALL {
+            assert_eq!(Language::from_value(&serde_json::json!(language.id())), language);
+        }
         assert_eq!(Language::from_value(&serde_json::json!("bad")), Language::English);
-        assert_eq!(Language::from_value(&serde_json::json!("ru")), Language::Russian);
-        assert_eq!(text(Language::Russian, "Settings"), "Настройки");
-        assert_eq!(text(Language::Russian, "External spool load tune"), "Сигнал загрузки внешней катушки");
-        assert_eq!(text(Language::Russian, "Park Position"), "Положение парковки");
-        assert_eq!(text(Language::Russian, "Layer Macro"), "Макрос слоя");
-        assert_eq!(text(Language::Russian, "Workshop"), "Workshop");
-        assert_eq!(plural(1, "минута", "минуты", "минут"), "минута");
-        assert_eq!(plural(2, "минута", "минуты", "минут"), "минуты");
-        assert_eq!(plural(5, "минута", "минуты", "минут"), "минут");
-        assert_eq!(plural(11, "минута", "минуты", "минут"), "минут");
     }
 }

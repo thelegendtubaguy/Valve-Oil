@@ -12,9 +12,7 @@ use super::{scroll, Action, Tab, View};
 use crate::data::bed_dry;
 use crate::data::format;
 use crate::data::history::{detail_text, Detail, Details, Fault, Past, DETAILS};
-use crate::data::history_text;
 use crate::data::printer::Klippy;
-use crate::data::queue_text;
 use crate::data::schedule;
 use crate::data::state::State;
 use crate::gfx::color::Color;
@@ -150,9 +148,9 @@ fn nothing(ui: &mut Ui<Action>, s: &State) {
     let h = &s.history;
     let text = match &h.fault {
         _ if !s.connected => ui.tr("Offline").to_string(),
-        Some(Fault::NoComponent) => history_text::text(s.language(), "history.no_component", &[]),
+        Some(Fault::NoComponent) => say!(s.language(), "history.no_component").into(),
         Some(Fault::Message(message)) => message.clone(),
-        None if h.read => history_text::text(s.language(), "history.jobs.empty", &[]),
+        None if h.read => say!(s.language(), "history.jobs.empty").into(),
         None => ui.tr("Loading…").to_string(),
     };
     let (v, style, ink_3) = (content(), TextStyle::new(17.0, SEMIBOLD), ui.theme.ink_3);
@@ -254,9 +252,8 @@ fn side(ui: &mut Ui<Action>, s: &State, item: &Item, r: Rect) {
     widgets::button(ui, delete, ButtonKind::Danger, label, act(HistoryAct::Delete), s.connected && !item.deleting);
     if let Some(queues) = again(s, job) {
         let print = Rect::new(delete.x, delete.y - 10.0 - BUTTON_H, delete.w, BUTTON_H);
-        let add = queue_text::text(s.language(), "add", &[]);
-        let (text, icon) =
-            if queues { (add.as_str(), Icon::ListPlus) } else { (ui.tr("Print again"), Icon::RotateCcw) };
+        let add = say!(s.language(), "queue.add");
+        let (text, icon) = if queues { (add, Icon::ListPlus) } else { (ui.tr("Print again"), Icon::RotateCcw) };
         // The icon goes, and then the text gets smaller, when the label wouldn't keep its padding, as in Russian.
         let labels = [Label::new(text, 17.0).icon(icon, 18.0), Label::new(text, 17.0), Label::new(text, 16.0)];
         let label = labels.into_iter().find(|l| l.width(ui) <= print.w).unwrap_or(Label::new(text, 15.0));
@@ -299,7 +296,7 @@ fn facts_card(ui: &mut Ui<Action>, s: &State, job: &Past, r: Rect) -> f32 {
     let inner = Rect::new(r.x + PAD, r.y + PAD, r.w - 2.0 * PAD, h - 2.0 * PAD);
     let mut room = inner.w;
     if !job.exists {
-        let gone = history_text::text(language, "history.job.file_deleted", &[]);
+        let gone = say!(language, "history.job.file_deleted");
         let w = widgets::chip_width(ui, &gone);
         widgets::chip(ui, inner.right() - w, inner.y + lh(14.0) / 2.0, &gone);
         room -= w + 10.0;
@@ -309,7 +306,7 @@ fn facts_card(ui: &mut Ui<Action>, s: &State, job: &Past, r: Rect) -> f32 {
     for (i, (key, value)) in facts.iter().enumerate() {
         let x = inner.x + (i % 2) as f32 * (w + GAP);
         let y = inner.y + lh(14.0) + 10.0 + (i / 2) as f32 * (FACT_H + 10.0);
-        let label = history_text::text(language, &format!("history.columns.{key}"), &[]).to_uppercase();
+        let label = language.message(&format!("history.columns.{key}")).unwrap_or_default().to_uppercase();
         // The last has the whole row, for its label in Russian.
         let w = if i + 1 == facts.len() { inner.right() - x } else { w };
         widgets::text_fit(ui, x, y, lh(12.5), &label, widgets::SECTION_LABEL, ink_3, w);
@@ -326,7 +323,7 @@ fn file_card(ui: &mut Ui<Action>, s: &State, details: &Details, r: Rect) -> f32 
     widgets::card(ui, Rect::new(r.x, r.y, r.w, h));
     let (ink, ink_2, line) = (ui.theme.ink, ui.theme.ink_2, ui.theme.line);
     let (x, right) = (r.x + PAD, r.right() - PAD);
-    widgets::section_label(ui, x, r.y + PAD, &history_text::text(language, "history.job.file", &[]));
+    widgets::section_label(ui, x, r.y + PAD, &say!(language, "history.job.file"));
     for (row, (i, value)) in details.lines.iter().enumerate() {
         let y = r.y + head + row as f32 * LINE_H;
         // Off the screen, as most lines of a long list are.
@@ -337,7 +334,7 @@ fn file_card(ui: &mut Ui<Action>, s: &State, details: &Details, r: Rect) -> f32 
             ui.push(Step::Box { r: Rect::new(x, y, right - x, 1.0), radius: 0.0, fill: line, ring: None });
         }
         let (_, label, kind) = DETAILS[*i];
-        let label = history_text::text(language, label, &[]);
+        let label = language.message(label).unwrap_or_default();
         let ty = y + (LINE_H - lh(15.0)) / 2.0;
         let w = widgets::text_fit(ui, x, ty, lh(15.0), &label, TextStyle::new(15.0, REGULAR), ink_2, 270.0);
         match value {
@@ -366,8 +363,8 @@ pub fn over(ui: &mut Ui<Action>, s: &State, item: &Item) {
     let (language, job) = (s.language(), &item.job);
     let time = schedule::past_text(job.start_time, s.now, s.twelve_hour, language);
     let name = format::display_name(&job.filename);
-    let question = history_text::text(language, "history.job.delete_title", &[]);
-    let body = history_text::text(language, "history.job.delete_body", &[("name", &name), ("time", &time)]);
+    let question = say!(language, "history.job.delete_title");
+    let body = say!(language, "history.job.delete_body", name = name, time = time);
     let (keep, delete) = (Label::new(ui.tr("Cancel"), 17.0), Label::new(ui.tr("Delete"), 17.0));
     widgets::confirm_body(
         ui,

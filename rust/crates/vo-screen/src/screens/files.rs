@@ -17,7 +17,6 @@ use crate::app::shares::copying;
 use crate::data::files::{filament_summary, Entry, Outcome, PastPrint, Sort};
 use crate::data::format;
 use crate::data::print_queue;
-use crate::data::queue_text;
 use crate::data::shares::{self, on_share, Copy};
 use crate::data::state::State;
 use crate::gfx::color::Color;
@@ -336,14 +335,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &FilesView) {
         let msg = if let Some(e) = s.files.error.as_ref().filter(|_| on_share) {
             e.clone()
         } else if let Some(e) = &s.files.error {
-            match s.language() {
-                crate::data::i18n::Language::Hungarian => format!("A mappa nem nyílt meg. {e}"),
-                crate::data::i18n::Language::English => format!("Couldn’t open this folder: {e}"),
-                crate::data::i18n::Language::French => format!("Impossible d’ouvrir ce dossier : {e}"),
-                crate::data::i18n::Language::Russian => format!("Не удалось открыть папку: {e}"),
-                crate::data::i18n::Language::Chinese => format!("打开此文件夹失败：{e}"),
-                crate::data::i18n::Language::Japanese => format!("このフォルダーを開けませんでした：{e}"),
-            }
+            say!(s.language(), "files.browser.open_failed", error = e)
         } else if listing.is_none() {
             ui.tr("Loading…").to_string()
         } else if view.path.is_empty() && view.tab == FilesTab::Folders {
@@ -424,12 +416,7 @@ fn copy_progress(ui: &mut Ui<Action>, s: &State, copy: &Copy) {
     widgets::text_fit(ui, x, card.y + 20.0, lh(19.0), &name, TextStyle::new(19.0, BOLD), ink, room);
     let far = copy.size.map_or(ui.tr("Loading…").to_string(), |size| {
         let (copied, size) = (format::size(copy.copied), format::size(size));
-        match s.language() {
-            crate::data::i18n::Language::English => format!("{copied} of {size}"),
-            crate::data::i18n::Language::French => format!("{copied} sur {size}"),
-            crate::data::i18n::Language::Russian => format!("{copied} из {size}"),
-            _ => format!("{copied} / {size}"),
-        }
+        say!(s.language(), "files.share.progress", copied = copied, size = size)
     });
     widgets::text_fit(ui, x, card.y + 20.0 + lh(19.0), lh(15.0), &far, TextStyle::new(15.0, 400), ink_3, room);
     let done = copy.size.filter(|&size| size > 0).map_or(0.0, |size| copy.copied as f32 / size as f32);
@@ -440,10 +427,10 @@ fn copy_progress(ui: &mut Ui<Action>, s: &State, copy: &Copy) {
 /// switch at the right of `area`, the bar's title area.
 pub fn title(ui: &mut Ui<Action>, s: &State, view: &FilesView, area: Rect) {
     let mid = area.center_y();
-    let queue = queue_text::text(s.language(), "title", &[]);
+    let queue = say!(s.language(), "queue.title");
     let mut names = vec![(ui.tr("Files"), FilesTab::Files), (ui.tr("Folders"), FilesTab::Folders)];
     if queue_offered(s) {
-        names.push((queue.as_str(), FilesTab::Queue));
+        names.push((queue, FilesTab::Queue));
     }
     names.push((ui.tr("History"), FilesTab::History));
     if share_offered(s) {
@@ -655,28 +642,9 @@ pub(super) fn picture(
 /// The line under a folder's name: "Folder", with when it last changed when the printer says.
 fn folder_line(s: &State, e: &Entry) -> String {
     if e.modified > 0.0 {
-        match s.language() {
-            crate::data::i18n::Language::Hungarian => {
-                format!("Mappa · módosítva {}", format::ago(e.modified, s.now, s.language()))
-            }
-            crate::data::i18n::Language::English => {
-                format!("Folder · changed {}", format::ago(e.modified, s.now, s.language()))
-            }
-            crate::data::i18n::Language::French => {
-                format!("Dossier · modifié {}", format::ago(e.modified, s.now, s.language()))
-            }
-            crate::data::i18n::Language::Russian => {
-                format!("Папка · изменена {}", format::ago(e.modified, s.now, s.language()))
-            }
-            crate::data::i18n::Language::Chinese => {
-                format!("文件夹 · {}修改", format::ago(e.modified, s.now, s.language()))
-            }
-            crate::data::i18n::Language::Japanese => {
-                format!("フォルダー · {}に変更", format::ago(e.modified, s.now, s.language()))
-            }
-        }
+        say!(s.language(), "screen.folder_changed", ago = format::ago(e.modified, s.now, s.language()))
     } else {
-        crate::data::i18n::text(s.language(), "Folder").to_string()
+        s.language().text("Folder").to_string()
     }
 }
 

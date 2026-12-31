@@ -162,7 +162,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, screen: Rect) {
         widgets::button(ui, minus, ButtonKind::Plain, Label::new(ui.tr("−"), 21.0), step(false), down.is_some());
         widgets::button(ui, plus, ButtonKind::Plain, Label::new(ui.tr("+"), 21.0), step(true), up.is_some());
         let text = value_text(&knob, shown(s, view, &knob));
-        let text = crate::data::i18n::text(s.language(), &text);
+        let text = s.language().text(&text);
         let style = TextStyle::new(16.0, BOLD);
         let fitted = ui.fit(text, &style, target_box.w);
         let w = ui.measure(&fitted, &style);
@@ -186,16 +186,9 @@ pub fn keypad_state(s: &State, heater: &str, entry: &str) -> (String, String, bo
     let target = p.num(heater, "target").unwrap_or(0.0);
     let range = heater_range(p, heater, target);
     let name = heater_label(heater, s.language());
-    let title = match s.language() {
-        crate::data::i18n::Language::Hungarian => format!("{name} célértéke"),
-        crate::data::i18n::Language::English => format!("{name} target"),
-        crate::data::i18n::Language::French => format!("Consigne de {name}"),
-        crate::data::i18n::Language::Russian => format!("Цель: {name}"),
-        crate::data::i18n::Language::Chinese => format!("{name} 目标"),
-        crate::data::i18n::Language::Japanese => format!("{name} の目標"),
-    };
+    let title = say!(s.language(), "control.target_stepper.target", name = name);
     let span = if range.locked || range.max <= 0.0 {
-        crate::data::i18n::text(s.language(), "Off only").to_string()
+        s.language().text("Off only").to_string()
     } else {
         match s.language() {
             crate::data::i18n::Language::Hungarian => {

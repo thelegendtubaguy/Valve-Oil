@@ -257,29 +257,13 @@ impl Spool {
 pub fn count(spool: &Spool, language: Language) -> String {
     let Some(left) = spool.remaining_weight else { return used(spool, language) };
     let g = left.max(0.0).round();
-    match language {
-        Language::English => format!("{g} g left"),
-        Language::French if g < 2.0 => format!("{g} g restant"),
-        Language::French => format!("{g} g restants"),
-        Language::Hungarian => format!("{g} g maradt"),
-        Language::Russian => format!("остаток {g} г"),
-        Language::Chinese => format!("剩余 {g} g"),
-        Language::Japanese => format!("残り {g} g"),
-    }
+    language.plural("spoolman.library.left", g as u64, &[])
 }
 
 /// The grams used from a library spool.
 pub fn used(spool: &Spool, language: Language) -> String {
     let g = spool.used_weight.unwrap_or(0.0).max(0.0).round();
-    match language {
-        Language::English => format!("{g} g used"),
-        Language::French if g < 2.0 => format!("{g} g utilisé"),
-        Language::French => format!("{g} g utilisés"),
-        Language::Hungarian => format!("{g} g elhasználva"),
-        Language::Russian => format!("расход {g} г"),
-        Language::Chinese => format!("已用 {g} g"),
-        Language::Japanese => format!("{g} g 使用"),
-    }
+    language.plural("spoolman.library.used", g as u64, &[])
 }
 
 /// The lines that give `slot` another spool's filament and colors, or None when the slot can't be edited now or

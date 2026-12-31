@@ -38,7 +38,7 @@ impl Stage {
     pub fn label(&self, language: crate::data::i18n::Language) -> String {
         match &self.detail {
             Some(Detail::Filament(name)) => {
-                crate::data::i18n::text(language, "Measuring {name}").replace("{name}", name)
+                say!(language, "home.job.measuring_filament", name = name)
             }
             _ => label(&self.name, language),
         }
@@ -48,16 +48,9 @@ impl Stage {
     pub fn detail_text(&self, language: crate::data::i18n::Language) -> Option<String> {
         match self.detail.as_ref()? {
             Detail::Temp(t) if self.state == StageState::Done => Some(format!("{t}°")),
-            Detail::Temp(t) => Some(match language {
-                crate::data::i18n::Language::Hungarian => format!("{t}°-ra"),
-                crate::data::i18n::Language::Chinese => format!("至 {t}°"),
-                crate::data::i18n::Language::Japanese => format!("{t}° へ"),
-                crate::data::i18n::Language::English => format!("To {t}°"),
-                crate::data::i18n::Language::French => format!("Vers {t}°"),
-                crate::data::i18n::Language::Russian => format!("До {t}°"),
-            }),
+            Detail::Temp(t) => Some(say!(language, "home.job.stage_to", temp = t)),
             Detail::Slot(slot) => Some(qbox::slot_label(*slot)),
-            Detail::Mesh(profile) if profile.is_empty() => Some(crate::data::i18n::text(language, "Adaptive").into()),
+            Detail::Mesh(profile) if profile.is_empty() => Some(language.text("Adaptive").into()),
             Detail::Mesh(profile) => Some(profile.clone()),
             Detail::Filament(_) => None,
         }
@@ -67,17 +60,17 @@ impl Stage {
 /// `stageName`.
 pub fn label(name: &str, language: crate::data::i18n::Language) -> String {
     match name {
-        "heat_bed" => crate::data::i18n::text(language, "Heating the bed").into(),
-        "heat_chamber" => crate::data::i18n::text(language, "Heating the chamber").into(),
-        "homing" => crate::data::i18n::text(language, "Homing").into(),
-        "load" => crate::data::i18n::text(language, "Loading filament").into(),
-        "clean_nozzle" => crate::data::i18n::text(language, "Cleaning the nozzle").into(),
-        "level" => crate::data::i18n::text(language, "Leveling").into(),
-        "home_z" => crate::data::i18n::text(language, "Homing Z").into(),
-        "mesh" => crate::data::i18n::text(language, "Bed mesh").into(),
-        "measure_z" => crate::data::i18n::text(language, "Measuring the Z offset").into(),
-        "measure_filament" => crate::data::i18n::text(language, "Measuring the filament").into(),
-        "prime" => crate::data::i18n::text(language, "Heating and prime line").into(),
+        "heat_bed" => language.text("Heating the bed").into(),
+        "heat_chamber" => language.text("Heating the chamber").into(),
+        "homing" => language.text("Homing").into(),
+        "load" => language.text("Loading filament").into(),
+        "clean_nozzle" => language.text("Cleaning the nozzle").into(),
+        "level" => language.text("Leveling").into(),
+        "home_z" => language.text("Homing Z").into(),
+        "mesh" => language.text("Bed mesh").into(),
+        "measure_z" => language.text("Measuring the Z offset").into(),
+        "measure_filament" => language.text("Measuring the filament").into(),
+        "prime" => language.text("Heating and prime line").into(),
         other => other.replace('_', " "),
     }
 }

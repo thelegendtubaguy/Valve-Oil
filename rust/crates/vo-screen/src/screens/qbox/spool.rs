@@ -249,7 +249,7 @@ impl SpoolPage {
 
 /// The top bar's title, or None for the Spools tab's list, which has nothing to go back to.
 pub fn page_title(p: &SpoolPage, language: Language) -> Option<String> {
-    let text = |text| Some(crate::data::i18n::text(language, text).into());
+    let text = |text| Some(language.text(text).into());
     let Some(slot) = p.slot else {
         return if p.opened.is_some() { text("Spool") } else { p.keys.as_ref().and_then(|_| text("Spools")) };
     };
@@ -261,19 +261,10 @@ pub fn page_title(p: &SpoolPage, language: Language) -> Option<String> {
 }
 
 fn title(slot: usize, language: Language) -> String {
-    match (slot == EXTERNAL_SLOT, language) {
-        (true, Language::Hungarian) => "Külső tekercs · Spoolman".into(),
-        (true, Language::English) => "External spool · Spoolman".into(),
-        (true, Language::French) => "Bobine externe · Spoolman".into(),
-        (true, Language::Chinese) => "外部料盘 · Spoolman".into(),
-        (true, Language::Japanese) => "外部スプール · Spoolman".into(),
-        (true, Language::Russian) => "Внешняя катушка · Spoolman".into(),
-        (false, Language::Hungarian) => format!("Box {} · {} tekercs", slot / 4 + 1, slot_label(slot)),
-        (false, Language::English) => format!("Box {} · {} spool", slot / 4 + 1, slot_label(slot)),
-        (false, Language::French) => format!("Box {} · bobine {}", slot / 4 + 1, slot_label(slot)),
-        (false, Language::Chinese) => format!("Box {} · {} 料盘", slot / 4 + 1, slot_label(slot)),
-        (false, Language::Japanese) => format!("Box {} · {} のスプール", slot / 4 + 1, slot_label(slot)),
-        (false, Language::Russian) => format!("Box {} · катушка {}", slot / 4 + 1, slot_label(slot)),
+    if slot == EXTERNAL_SLOT {
+        say!(language, "screen.external_spool_spoolman").into()
+    } else {
+        say!(language, "screen.box_spool", n = slot / 4 + 1, label = slot_label(slot))
     }
 }
 
@@ -694,14 +685,7 @@ pub fn last_used(ui: &Ui<Action>, s: &State, sp: &Spool) -> String {
     let language = s.language();
     let Some(at) = sp.last_used else { return ui.tr("Never used").to_string() };
     let ago = format::ago(at, s.now, language);
-    match language {
-        Language::Hungarian => format!("Utoljára használva {ago}"),
-        Language::English => format!("Last used {ago}"),
-        Language::French => format!("Utilisée {ago}"),
-        Language::Chinese => format!("上次使用于 {ago}"),
-        Language::Japanese => format!("最終使用 {ago}"),
-        Language::Russian => format!("Использована {ago}"),
-    }
+    say!(language, "spoolman.select.last_used", ago = ago)
 }
 
 fn sort_label(key: &str) -> &'static str {
@@ -711,14 +695,7 @@ fn sort_label(key: &str) -> &'static str {
 /// "412 g" and "of 1 kg".
 pub fn amounts(sp: &Spool, language: Language) -> (String, Option<String>) {
     let left = sp.remaining_weight.map_or_else(|| "—".to_string(), |w| format::weight(w.max(0.0), language));
-    let of = sp.initial_weight.map(|w| match language {
-        Language::Hungarian => format!("/ {}", format::weight(w, language)),
-        Language::English => format!("of {}", format::weight(w, language)),
-        Language::French => format!("sur {}", format::weight(w, language)),
-        Language::Chinese => format!("/ {}", format::weight(w, language)),
-        Language::Japanese => format!("/ {}", format::weight(w, language)),
-        Language::Russian => format!("из {}", format::weight(w, language)),
-    });
+    let of = sp.initial_weight.map(|w| say!(language, "screen.of_weight", weight = format::weight(w, language)));
     (left, of)
 }
 
@@ -846,14 +823,9 @@ fn registration_picker(ui: &mut Ui<Action>, s: &State, screen: Rect) {
         true,
     );
     if on {
-        let value = match (grams, s.language()) {
-            (0, _) => ui.tr("Catalog").to_string(),
-            (_, Language::Russian) => format!("{grams} г"),
-            (_, Language::Hungarian) => format!("{grams} g"),
-            (_, Language::English) => format!("{grams} g"),
-            (_, Language::French) => format!("{grams} g"),
-            (_, Language::Chinese) => format!("{grams} g"),
-            (_, Language::Japanese) => format!("{grams} g"),
+        let value = match grams {
+            0 => ui.tr("Catalog").to_string(),
+            grams => format!("{grams} {}", say!(s.language(), "screen.grams_unit")),
         };
         let r = settings::row(ui, weight, "Starting weight", None, false);
         ui.hit(weight, SpoolAct::StartingWeight.into());
@@ -1169,14 +1141,7 @@ fn search_page(ui: &mut Ui<Action>, keys: &Keys) {
 
 /// The grams the library's keypad takes.
 fn range(min: u32, max: u32, language: Language) -> String {
-    match language {
-        Language::English => format!("{min} to {max} g"),
-        Language::French => format!("{min} à {max} g"),
-        Language::Hungarian => format!("{min}–{max} g"),
-        Language::Russian => format!("От {min} до {max} г"),
-        Language::Chinese => format!("{min} 到 {max} g"),
-        Language::Japanese => format!("{min}〜{max} g"),
-    }
+    say!(language, "spoolman.weight.range", min = min, max = max)
 }
 
 /// What's drawn over the frame: a picker, a question, or the keypad.
@@ -1241,30 +1206,18 @@ pub fn over(ui: &mut Ui<Action>, s: &State, p: &SpoolPage) {
     if let Some((kind, entry, selected)) = &p.weight {
         let (min, max) = (kind.min(), kind.max(s));
         let own = p.own.as_ref();
-        let (title, range) = match (*kind, s.language()) {
-            (Weight::Initial(_) | Weight::Remaining(_), language) if own.is_some() => {
+        let (title, range) = match *kind {
+            Weight::Initial(_) | Weight::Remaining(_) if own.is_some() => {
                 let title = if min == 0 { "Left" } else { "Starting weight" };
-                (ui.tr(title).to_string(), range(min, max, language))
+                (ui.tr(title).to_string(), range(min, max, s.language()))
             }
-            (Weight::Starting | Weight::Initial(_), _) => {
+            Weight::Starting | Weight::Initial(_) => {
                 (ui.tr("Starting weight").to_string(), ui.tr("0 (catalog) to 100000 g").to_string())
             }
-            (Weight::Remaining(id), Language::Hungarian) => {
-                (format!("Maradék a tekercsen (#{id})"), format!("0–{max} g"))
-            }
-            (Weight::Remaining(id), Language::English) => {
-                (format!("Filament left on spool #{id}"), format!("0 to {max} g"))
-            }
-            (Weight::Remaining(id), Language::French) => {
-                (format!("Filament restant sur la bobine n° {id}"), format!("0 à {max} g"))
-            }
-            (Weight::Remaining(id), Language::Chinese) => (format!("料盘 #{id} 的剩余耗材"), format!("0 到 {max} g")),
-            (Weight::Remaining(id), Language::Japanese) => {
-                (format!("スプール #{id} の残りのフィラメント"), format!("0〜{max} g"))
-            }
-            (Weight::Remaining(id), Language::Russian) => {
-                (format!("Остаток филамента на катушке #{id}"), format!("От 0 до {max} g"))
-            }
+            Weight::Remaining(id) => (
+                say!(s.language(), "spoolman.weight.title", id = id),
+                say!(s.language(), "screen.zero_to_g", max = max),
+            ),
         };
         let value = entry.parse::<u32>().ok();
         let hint = suggested(s, *kind).map(|grams| grams.round().to_string()).unwrap_or_default();

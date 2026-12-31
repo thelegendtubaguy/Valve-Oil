@@ -81,7 +81,7 @@ impl<'a, A: Clone + PartialEq> Ui<'a, A> {
     /// Localize a Valve Oil-owned literal at the producer. Raw printer and
     /// operator text must go straight to the drawing primitives.
     pub fn tr(&self, text: &'static str) -> &'static str {
-        crate::data::i18n::text(self.language, text)
+        self.language.text(text)
     }
 
     pub fn locale(&self) -> Language {
