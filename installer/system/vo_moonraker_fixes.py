@@ -76,7 +76,9 @@
 # vo_print_queue when it starts to save a video or the frames, how far it is,
 # and when it has ended, so a queued print waits for it. When the operator
 # starts the print without the video, Klipper calls vo_timelapse_stop, which
-# ends that ffmpeg. The video and the frames are saved as before.
+# ends that ffmpeg. The video and the frames are saved as before. The frames'
+# zip is written in a worker thread, as Moonraker answers nobody while it
+# writes tens of megabytes on its event loop.
 #
 # Moonraker reads its own memory use once a second from
 # /proc/self/smaps_rollup, for which the kernel walks every page Moonraker
@@ -1264,7 +1266,6 @@ class _TimelapseSaving:
             self.progress, self.stopped = 0, False
             # The last video's 100 percent otherwise.
             self.component.lastrenderprogress = 0
-            # Before the frames' zip, which holds up Moonraker until it's done.
             await self.tell(0)
             self.teller = asyncio.ensure_future(self._keep_telling())
         try:
@@ -1307,12 +1308,42 @@ class _TimelapseSaving:
                 os.remove(os.path.join(folder, name))
 
 
+async def _zip_frames(zip_class, path, frames):
+    """Write the frames' zip as saveFramesZip does, off the event loop."""
+    def write():
+        with zip_class(path, "w") as zipped:
+            for frame in frames:
+                zipped.write(frame, frame.split("/")[-1])
+    await asyncio.get_running_loop().run_in_executor(None, write)
+
+
+def _zip_in_thread(module, timelapse):
+    with open(module.__file__, encoding="utf-8") as source:
+        _edit(module, source.read(), timelapse, "saveFramesZip", ((
+            """\
+        zipObj = ZipFile(self.out_dir + outfileFull, "w")
+
+        for frame in filelist:
+            zipObj.write(frame, frame.split("/")[-1])
+""", """\
+        await _vo_zip_frames(ZipFile, self.out_dir + outfileFull, filelist)
+"""),))
+    module._vo_zip_frames = _zip_frames
+
+
 def apply_timelapse(module):
     """Patch Moonraker's moonraker.components.timelapse after it is
     imported."""
     _imports()
     timelapse = getattr(module, "Timelapse", None)
     methods = vars(timelapse) if isinstance(timelapse, type) else {}
+    if inspect.iscoroutinefunction(methods.get("saveFramesZip")) \
+            and not hasattr(methods.get("render"), "_vo_told"):
+        try:
+            _zip_in_thread(module, timelapse)
+        except Exception as error:
+            logging.info("vo_moonraker_fixes: the timelapse frames' zip is "
+                         "written on the event loop: %s", error)
     init, render, save_frames, progress = (methods.get(name) for name in (
         "__init__", "render", "saveFramesZip", "ffmpeg_cb"))
     if not callable(init) or not callable(progress) \

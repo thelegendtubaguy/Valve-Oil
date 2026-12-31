@@ -15,6 +15,7 @@ import threading
 import time
 import types
 import unittest
+import zipfile
 from unittest import mock
 
 from installer.runtime import moonraker_fixes
@@ -529,6 +530,33 @@ class TimelapseTests(unittest.TestCase):
         self.assertEqual(self.percents(), [0, None])
         self.assertEqual(len(list(self.videos.iterdir())), 2)
 
+    def test_moonraker_answers_while_the_frames_zip_is_written(self):
+        component = self.component("")
+        threads = []
+
+        class SlowZip(zipfile.ZipFile):
+            def write(self, *args):
+                threads.append(threading.current_thread())
+                time.sleep(.05)
+                super().write(*args)
+
+        async def saved():
+            ticks = 0
+            zipped = asyncio.ensure_future(component.saveFramesZip())
+            while not zipped.done():
+                ticks += 1
+                await asyncio.sleep(.01)
+            return zipped.result(), ticks
+        with mock.patch.object(self.module, "ZipFile", SlowZip):
+            result, ticks = asyncio.run(saved())
+        self.assertNotIn(threading.main_thread(), threads)
+        self.assertGreater(ticks, 5)
+        self.assertEqual(result["status"], "finished")
+        self.assertFalse(component.saveisrunning)
+        with zipfile.ZipFile(self.videos / result["zipfile"]) as written:
+            self.assertEqual(written.namelist(), ["frame%06d.jpg" % number for number in range(1, 4)])
+            self.assertIsNone(written.testzip())
+
     def test_a_video_given_up_ends_at_once_and_leaves_nothing_behind(self):
         component = self.component("echo part > \"$video\"\nexec sleep 30\n")
 
@@ -554,8 +582,8 @@ class TimelapseTests(unittest.TestCase):
 
 
 class HistoryTimelapseTests(TimelapseTests):
-    """The newer component on the Max 4, Plus 5, and Smart 5, which makes the video itself when Moonraker's history says
-    the print ended, and names it after that print."""
+    """The newer component, on every printer's current firmware, which makes the video itself when Moonraker's history
+    says the print ended, and names it after that print."""
 
     COMPONENT = "moonraker_timelapse_history.py"
 
