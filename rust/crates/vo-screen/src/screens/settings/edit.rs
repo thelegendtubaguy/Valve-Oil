@@ -11,37 +11,17 @@ use crate::screens::Action;
 use crate::ui::frame::Ui;
 use crate::ui::keyboard;
 use crate::ui::step::{Ring, Step};
-use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD, SEMIBOLD};
+use crate::ui::widgets::{self, lh, ButtonKind, Label, SEMIBOLD};
 
 /// The top bar: back, and what's being edited (with the printer's refusal or the password's problem under it).
 pub fn title(ui: &mut Ui<Action>, r: Rect, edit: &Edit) {
-    let t = ui.theme;
-    let (ink, bad) = (t.ink, t.bad);
-    let back = Rect::new(r.x, r.center_y() - 19.0, 44.0, 38.0);
-    widgets::button(
-        ui,
-        back,
-        ButtonKind::Plain,
-        Label::new(ui.tr(""), 16.0).icon(Icon::ArrowLeft, 20.0),
-        Action::Settings(Act::Back),
-        true,
-    );
-    let x = back.right() + 8.0;
-    let w = r.right() - x;
     let heading = match &edit.what {
         Editing::Name => ui.tr("Printer name").to_string(),
         Editing::Address => ui.tr("Add by address").to_string(),
         Editing::ItemName { printer, .. } => say!(ui.locale(), "printers.same.name_for", name = printer),
         Editing::Password { ssid } => say!(ui.locale(), "screen.join_network", name = ssid),
     };
-    if edit.message.is_empty() {
-        widgets::text_fit(ui, x, r.center_y() - lh(19.0) / 2.0, lh(19.0), &heading, TextStyle::new(19.0, BOLD), ink, w);
-    } else {
-        let top = r.center_y() - (17.0 * 1.25 + lh(13.5)) / 2.0;
-        widgets::text_fit(ui, x, top, 17.0 * 1.25, &heading, TextStyle::new(17.0, BOLD), ink, w);
-        let style = TextStyle::new(13.5, 400);
-        widgets::text_fit(ui, x, top + 17.0 * 1.25, lh(13.5), &edit.message, style, bad, w);
-    }
+    widgets::back_title(ui, r, &heading, &edit.message, Action::Settings(Act::Back));
 }
 
 /// What the field shows: the text, or a bullet for each character of a hidden password.

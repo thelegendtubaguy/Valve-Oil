@@ -243,12 +243,7 @@ const BUTTON_H: f32 = 48.0;
 
 /// The top bar: Back, the page's name, and the hotend that's measured with.
 pub fn title(ui: &mut Ui<Action>, s: &State, r: Rect) {
-    let ink = ui.theme.ink;
-    let back = Rect::new(r.x, r.center_y() - 19.0, 44.0, 38.0);
-    let label = Label::new("", 16.0).icon(Icon::ArrowLeft, 20.0);
-    widgets::button(ui, back, ButtonKind::Plain, label, Action::Settings(SettingsAct::Back), true);
-    let (x, style) = (back.right() + 8.0, TextStyle::new(19.0, BOLD));
-    widgets::text(ui, x, r.center_y() - lh(19.0) / 2.0, lh(19.0), ui.tr("Filament"), style, ink);
+    widgets::back_title(ui, r, ui.tr("Filament"), "", Action::Settings(SettingsAct::Back));
     super::hotend::entry(ui, s, r.right(), r.center_y());
 }
 

@@ -428,6 +428,23 @@ pub fn pill<A: Clone + PartialEq>(ui: &mut Ui<A>, x: f32, y: f32, s: &str, tone:
     w
 }
 
+/// The top bar of a page opened from another: Back, then the page's title, with an error under it in smaller type.
+pub fn back_title<A: Clone + PartialEq>(ui: &mut Ui<A>, r: Rect, title: &str, error: &str, back: A) {
+    let mid = r.center_y();
+    let arrow = Rect::new(r.x, mid - 19.0, 44.0, 38.0);
+    button(ui, arrow, ButtonKind::Plain, Label::new("", 16.0).icon(Icon::ArrowLeft, 20.0), back, true);
+    let x = arrow.right() + 8.0;
+    let (w, ink, bad) = (r.right() - x, ui.theme.ink, ui.theme.bad);
+    if error.is_empty() {
+        text_fit(ui, x, mid - lh(19.0) / 2.0, lh(19.0), title, TextStyle::new(19.0, BOLD), ink, w);
+        return;
+    }
+    let (h, error_h) = (17.0 * 1.25, lh(13.5));
+    let top = mid - (h + error_h) / 2.0;
+    text_fit(ui, x, top, h, title, TextStyle::new(17.0, BOLD), ink, w);
+    text_fit(ui, x, top + h, error_h, error, TextStyle::new(13.5, 400), bad, w);
+}
+
 /// The width `.chip-xs` takes for `s`: 5 px each side of 12.5 px text.
 pub fn chip_width<A: Clone + PartialEq>(ui: &Ui<A>, s: &str) -> f32 {
     ui.measure(s, &TextStyle::new(12.5, SEMIBOLD)) + 10.0

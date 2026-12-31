@@ -119,35 +119,7 @@ pub fn clock_row(ui: &mut Ui<Action>, s: &State, r: Rect) {
 
 /// The top bar on the page: back, and its name with the printer's refusal under it.
 pub fn title(ui: &mut Ui<Action>, r: Rect, tz: &TimeZone) {
-    let t = ui.theme;
-    let (ink, bad) = (t.ink, t.bad);
-    let back = Rect::new(r.x, r.center_y() - 19.0, 44.0, 38.0);
-    widgets::button(
-        ui,
-        back,
-        ButtonKind::Plain,
-        Label::new(ui.tr(""), 16.0).icon(Icon::ArrowLeft, 20.0),
-        Action::Settings(Act::Back),
-        true,
-    );
-    let x = back.right() + 8.0;
-    let w = r.right() - x;
-    if tz.error.is_empty() {
-        widgets::text_fit(
-            ui,
-            x,
-            r.center_y() - lh(19.0) / 2.0,
-            lh(19.0),
-            ui.tr("Time zone"),
-            TextStyle::new(19.0, BOLD),
-            ink,
-            w,
-        );
-    } else {
-        let top = r.center_y() - (17.0 * 1.25 + lh(13.5)) / 2.0;
-        widgets::text_fit(ui, x, top, 17.0 * 1.25, ui.tr("Time zone"), TextStyle::new(17.0, BOLD), ink, w);
-        widgets::text_fit(ui, x, top + 17.0 * 1.25, lh(13.5), &tz.error, TextStyle::new(13.5, 400), bad, w);
-    }
+    widgets::back_title(ui, r, ui.tr("Time zone"), &tz.error, Action::Settings(Act::Back));
 }
 
 pub(crate) fn list() -> scroll::Rows {

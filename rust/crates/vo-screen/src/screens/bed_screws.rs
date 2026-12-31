@@ -356,12 +356,7 @@ const DIAL: f32 = 64.0;
 
 /// The top bar: Back and the page's name.
 pub fn title(ui: &mut Ui<Action>, r: Rect) {
-    let ink = ui.theme.ink;
-    let back = Rect::new(r.x, r.center_y() - 19.0, 44.0, 38.0);
-    let label = Label::new("", 16.0).icon(Icon::ArrowLeft, 20.0);
-    widgets::button(ui, back, ButtonKind::Plain, label, Action::Settings(SettingsAct::Back), true);
-    let x = back.right() + 8.0;
-    widgets::text(ui, x, r.center_y() - lh(19.0) / 2.0, lh(19.0), ui.tr("Bed screws"), TextStyle::new(19.0, BOLD), ink);
+    widgets::back_title(ui, r, ui.tr("Bed screws"), "", Action::Settings(SettingsAct::Back));
 }
 
 /// What a screw's corner shows.

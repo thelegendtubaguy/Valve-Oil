@@ -167,14 +167,8 @@ pub fn frame(ui: &mut Ui<Action>, s: &State, look: &Look, view: &View, bar: &Bar
         ink_2
     };
     if let Some((title, action)) = &bar.back {
-        // A 44 by 38 button with the arrow, 8 px, and the title in 18 px bold.
-        let button = Rect::new(title_x, mid - 19.0, 44.0, 38.0);
-        let label = widgets::Label::new(ui.tr(""), 19.0).icon(Icon::ArrowLeft, 20.0);
-        widgets::button(ui, button, widgets::ButtonKind::Plain, label, action.clone(), true);
-        let x = button.right() + 8.0;
         let end = clock_x - 12.0 - if search.is_some() { 44.0 + 12.0 } else { 0.0 };
-        let style = TextStyle::new(19.0, BOLD);
-        widgets::text_fit(ui, x, mid - lh(19.0) / 2.0, lh(19.0), title, style, ink, end - x);
+        widgets::back_title(ui, Rect::new(title_x, 0.0, end - title_x, 2.0 * mid), title, "", action.clone());
     } else if view.tab == Tab::Control {
         super::control::title(ui, s, &view.control, title_x);
     } else if bar.own_title {

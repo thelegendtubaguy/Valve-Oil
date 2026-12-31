@@ -15,7 +15,7 @@ use crate::screens::frame::content;
 use crate::screens::Action;
 use crate::ui::frame::Ui;
 use crate::ui::step::{Ring, Step};
-use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD, CONTROL, SEMIBOLD};
+use crate::ui::widgets::{self, lh, CONTROL, SEMIBOLD};
 use std::rc::Rc;
 
 /// The picker's cards: four across.
@@ -104,20 +104,7 @@ pub fn row_button(ui: &mut Ui<Action>, s: &State, right: f32, cy: f32) {
 
 /// The page's top bar: back and its name.
 pub fn title(ui: &mut Ui<Action>, r: Rect) {
-    let ink = ui.theme.ink;
-    let back = Rect::new(r.x, r.center_y() - 19.0, 44.0, 38.0);
-    let label = Label::new(ui.tr(""), 16.0).icon(Icon::ArrowLeft, 20.0);
-    widgets::button(ui, back, ButtonKind::Plain, label, Action::Settings(Act::SaverPicker(false)), true);
-    let x = back.right() + 8.0;
-    widgets::text(
-        ui,
-        x,
-        r.center_y() - lh(19.0) / 2.0,
-        lh(19.0),
-        ui.tr("Screensaver"),
-        TextStyle::new(19.0, BOLD),
-        ink,
-    );
+    widgets::back_title(ui, r, ui.tr("Screensaver"), "", Action::Settings(Act::SaverPicker(false)));
 }
 
 /// The page: each screensaver drawn small with its name, the chosen one ringed and ticked.

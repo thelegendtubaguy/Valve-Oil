@@ -201,13 +201,8 @@ fn draw_add(ui: &mut Ui<Action>, s: &State, adding: &Adding) {
     ui.push(Step::Box { r: page_area, radius: 0.0, fill: page, ring: None });
     ui.push(Step::Box { r: Rect::new(RAIL, BAR - 1.0, page_area.w, 1.0), radius: 0.0, fill: line, ring: None });
     ui.hit(page_area, act(Act::Nothing));
-    let mid = (BAR - 1.0) / 2.0;
-    let back = Rect::new(RAIL + 16.0, mid - 19.0, 44.0, 38.0);
-    let label = Label::new("", 16.0).icon(Icon::ArrowLeft, 20.0);
-    widgets::button(ui, back, ButtonKind::Plain, label, act(Act::Add(false)), true);
-    let title = ui.tr("Add hotend");
-    let style = TextStyle::new(19.0, BOLD);
-    widgets::text(ui, back.right() + 8.0, mid - lh(19.0) / 2.0, lh(19.0), title, style, ink);
+    let bar = Rect::new(RAIL + 16.0, 0.0, page_area.w - 32.0, BAR - 1.0);
+    widgets::back_title(ui, bar, ui.tr("Add hotend"), "", act(Act::Add(false)));
 
     let c = content();
     let row = Rect::new(c.x, c.y, c.w, 52.0);

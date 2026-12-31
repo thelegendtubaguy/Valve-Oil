@@ -498,30 +498,23 @@ pub fn list(s: &State, page: &Page) -> (scroll::Rows, usize) {
 
 /// The top bar on the page: back, its name, and the tabs once there's a printer to share with.
 pub fn title(ui: &mut Ui<Action>, s: &State, r: Rect, page: &Page) {
-    let ink = ui.theme.ink;
-    let back = Rect::new(r.x, r.center_y() - 19.0, 44.0, 38.0);
-    let label = Label::new("", 16.0).icon(Icon::ArrowLeft, 20.0);
-    widgets::button(ui, back, ButtonKind::Plain, label, Action::Settings(SettingsAct::Back), true);
-    let x = back.right() + 8.0;
-    let mut right = r.right();
-    let sharing = s.peers.as_ref().filter(|p| can_share(p));
-    if let Some(peers) = sharing.filter(|_| page.same.is_none()) {
+    let sharing = s.peers.as_ref().filter(|p| page.same.is_none() && can_share(p));
+    let tabs: Vec<Segment<Action>> = sharing.map_or_else(Vec::new, |peers| {
         let on = group(peers, page);
-        let tabs: Vec<Segment<Action>> = [(Group::Printers, "Printers"), (Group::Sharing, "Sharing")]
-            .into_iter()
-            .map(|(group, name)| Segment {
-                label: Label::new(ui.tr(name), 16.0),
-                on: on == group,
-                action: Act::Group(group).into(),
-                enabled: true,
-            })
-            .collect();
-        let w = segments::width(ui, &tabs, 14.0);
-        segments::segments(ui, right - w, r.center_y() - 22.0, 38.0, 14.0, tabs);
-        right -= w + 12.0;
-    }
+        let tab = |(group, name)| Segment {
+            label: Label::new(ui.tr(name), 16.0),
+            on: on == group,
+            action: Act::Group(group).into(),
+            enabled: true,
+        };
+        [(Group::Printers, "Printers"), (Group::Sharing, "Sharing")].map(tab).into()
+    });
+    let w = if tabs.is_empty() { 0.0 } else { segments::width(ui, &tabs, 14.0) + 12.0 };
     let name = ui.tr(if page.same.is_some() { SAME_TITLE } else { TITLE });
-    widgets::text_fit(ui, x, r.center_y() - lh(19.0) / 2.0, lh(19.0), name, TextStyle::new(19.0, BOLD), ink, right - x);
+    widgets::back_title(ui, Rect::new(r.x, r.y, r.w - w, r.h), name, "", Action::Settings(SettingsAct::Back));
+    if !tabs.is_empty() {
+        segments::segments(ui, r.right() - w + 12.0, r.center_y() - 22.0, 38.0, 14.0, tabs);
+    }
 }
 
 pub const TITLE: &str = "Paired printers";

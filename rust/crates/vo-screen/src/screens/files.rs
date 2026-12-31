@@ -489,22 +489,9 @@ pub fn title(ui: &mut Ui<Action>, s: &State, view: &FilesView, area: Rect) {
         let pad = segments::pad_for(ui, &tabs(size), room(switch_w), TAB_PAD_TIGHT, 16.0);
         segments::segments(ui, area.x, mid - 22.0, 38.0, pad, tabs(size));
     } else {
-        let back = Rect::new(area.x, mid - 19.0, 44.0, 38.0);
-        let label = Label::new(ui.tr(""), 19.0).icon(Icon::ArrowLeft, 20.0);
-        widgets::button(ui, back, ButtonKind::Plain, label, act(FilesAction::Up), true);
-        let x = back.right() + 8.0;
         let path = shares::on_share(&view.path).unwrap_or(&view.path).replace('/', " / ");
-        let ink = ui.theme.ink;
-        widgets::text_fit(
-            ui,
-            x,
-            mid - lh(19.0) / 2.0,
-            lh(19.0),
-            &path,
-            TextStyle::new(19.0, BOLD),
-            ink,
-            right - 12.0 - x,
-        );
+        let bar = Rect::new(area.x, 0.0, right - 12.0 - area.x, 2.0 * mid);
+        widgets::back_title(ui, bar, &path, "", act(FilesAction::Up));
     }
 }
 
