@@ -245,7 +245,7 @@ If the printer can no longer be reached over the network, join it to one from th
 
 ### Automatic updates
 
-The update check runs 5 minutes after the printer starts or an install finishes, then every hour. It asks GitHub for a new Valve Oil release every 6 hours unless you choose otherwise. Change that with **Check for updates** in Valve Oil UI's [System → Updates](valve-oil-ui.md#updates) or the VO screen's **Settings → Updates**, to every hour, every 12 hours, or once a day, week, or month. The checks in between still show what's waiting and install it.
+The update check runs 5 minutes after the printer starts or an install finishes, then every 6 hours unless you choose otherwise. Change that with **Check for updates** in Valve Oil UI's [System → Updates](valve-oil-ui.md#updates) or the VO screen's **Settings → Updates**, to every hour, every 12 hours, or once a day, week, or month. A check that failed, such as with no internet connection, runs again within the hour. With automatic updates on, so does one that found an update that couldn't install yet, once no print is running.
 
 When a release is waiting, Valve Oil UI and the VO screen list what changed in each release since the one installed, from the release's notes on GitHub.
 
@@ -257,7 +257,7 @@ Turn automatic updates on or off with the **Automatic updates** switch in Fluidd
 ```bash
 ~/valve-oil/auto-update.sh --enable    # turn automatic updates on
 ~/valve-oil/auto-update.sh --disable   # turn them off
-~/valve-oil/auto-update.sh --status    # whether they're on, the update window, how often it asks GitHub, the last check, and what's waiting
+~/valve-oil/auto-update.sh --status    # whether they're on, the update window, how often it checks, the last check, and what's waiting
 ~/valve-oil/auto-update.sh --run       # check now; installs only with automatic updates on
 ~/valve-oil/auto-update.sh --run --check-only   # check now and install nothing, as Check now does
 ```
@@ -276,7 +276,7 @@ Turning it off installs nothing older. The development build stays until a stabl
 
 #### Update window
 
-An **Update window** sets the hours automatic updates start in, such as 02:00 to 05:00. Outside it, the hourly check still shows what's waiting but installs nothing. A window can run past midnight, such as 22:00 to 04:00. An update starts within the window's first hour and may run past its end. Each check does one step, so when a release, QIDI firmware, and board firmware are all waiting, a short window can spread them over several nights. **Update now** and `./install.sh` ignore the window.
+An **Update window** sets the hours automatic updates start in, such as 02:00 to 05:00. Outside it, the check still shows what's waiting but installs nothing. A window can run past midnight, such as 22:00 to 04:00. An update starts within the window's first hour and may run past its end. Each check does one step, so when a release, QIDI firmware, and board firmware are all waiting, a short window can spread them over several nights. **Update now** and `./install.sh` ignore the window.
 
 The window is read in the [printer's time zone](settings.md#time-zone), which the first install sets while the printer is on UTC. Setting a window in Fluidd or Valve Oil UI while the printer is still on UTC and Valve Oil hasn't set its zone sets it to your browser's.
 

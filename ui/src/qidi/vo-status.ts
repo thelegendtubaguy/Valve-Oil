@@ -485,7 +485,7 @@ export const VO_SCREEN_RETRY_BLOCKERS: readonly string[] = [
   'installer_missing'
 ]
 
-/** How often the update check may ask GitHub for a new release, in hours: every hour, 6 hours, 12 hours, a day, a week, or 30 days. */
+/** How often the update check runs and asks GitHub for a new release, in hours: every hour, 6 hours, 12 hours, a day, a week, or 30 days. */
 export const VO_CHECK_HOURS = [1, 6, 12, 24, 168, 720] as const
 export type VoCheckHours = (typeof VO_CHECK_HOURS)[number]
 

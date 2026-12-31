@@ -5,6 +5,7 @@ import os
 import signal
 import sys
 import threading
+import time
 import traceback
 import uuid
 from contextlib import ExitStack, contextmanager, nullcontext, suppress
@@ -12,7 +13,7 @@ from functools import partial
 from dataclasses import replace
 from pathlib import Path
 
-from . import addons_cli, boot_path, earlier_names, firmware_update, install_flow, install_screen, messages, progress, release_notes, safety, startup_rfid_skip, thr_firmware, touchscreen, update_folder, update_window, valve_oil_status, vo_screen_service
+from . import addons_cli, boot_path, earlier_names, firmware_update, install_flow, install_screen, messages, progress, release_notes, safety, startup_rfid_skip, thr_firmware, touchscreen, update_due, update_folder, update_window, valve_oil_status, vo_screen_service
 from .auto_update import (
     KIND_ENV,
     LOCK_HELD_ENV,
@@ -79,6 +80,11 @@ USB_ORIGIN_ENV = "VO_USB_INSTALL"  # set by the USB installer for the runs it st
 DEFAULT_FIRMWARE_MANIFEST = Path("/home/qidi/update/firmware_manifest.json")
 DEFAULT_MOONRAKER_URL = "http://127.0.0.1:7125/printer/objects/query?print_stats"
 FIRMWARE_MODES = {"box-firmware", "mainboard-firmware", "thr-firmware"}
+# What an automatic run says it did (run_auto_update_check) when nothing of a release or firmware was left to do, and when
+# that waits. After anything else, such as a check that failed or an install, the timer's next run is a whole check.
+DONE_ACTIONS = {"already-current", "boards-updated", "boards-not-updated"}
+WAITING_ACTIONS = {"skipped-outside-window", "skipped-active-print", "skipped-klipper-not-ready",
+                   "skipped-unknown-printer-state", "skipped-older-release"}
 AUTO_UPDATE_SWITCH_MODES = {"enable-auto-updates", "disable-auto-updates", "auto-update-status"}
 # --window not given: the saved window stays as it is.
 _UNCHANGED = object()
@@ -349,6 +355,10 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
         if args.mode == "auto-update-check":
             # Fetched before the lock: an exclusive hold stops print starts, and the network may be slow. A timer run
             # before the chosen interval is up reuses GitHub's last answer instead; Check now always asks.
+            began = time.time()
+            if not args.check_only:
+                # Until this run is through, the timer's next one is a whole check, too.
+                update_due.forget(paths)
             channel = selected_update_channel(paths)
             cached = None if args.check_only or release_check_due(
                 paths, channel, enrolled=auto_update_enrolled(paths)) else cached_latest_release(paths, channel)
@@ -389,7 +399,7 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
                 try:
                     held.enter_context(acquire_shared(paths.lock_path) if checking_only else acquire(paths.lock_path))
                 except LockAcquisitionError:
-                    # An install, uninstall, or update is running; the next hourly check sees what it leaves. A
+                    # An install, uninstall, or update is running; the timer's next run checks what it leaves. A
                     # failed run here would only mark the service failed.
                     reporter.line(messages.AUTO_UPDATE_SKIPPED_ANOTHER_RUN)
                     reporter.debug(event="cli.complete", mode=args.mode, return_code=0, action="skipped-locked")
@@ -418,6 +428,12 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
                         paths=paths, reporter=reporter, environ=env, enrolled=enrolled, act=False,
                         recovery_required=enrolled and paths.recovery_sentinel_path.exists(), latest=latest,
                         checked_at=checked_at)
+                    if args.check_only:
+                        if enrolled and valve_oil_status.load_status(paths).pending:
+                            update_due.forget(paths)  # what it found waits for the timer's next run
+                    elif result.action == "checked":
+                        # An automatic run gets here when the printer was in use, or the window closed, as it waited.
+                        update_due.record(paths, began=began, left=enrolled)
                     reporter.debug(event="cli.complete", mode=args.mode, return_code=0, action=result.action)
                     return 0
                 try:
@@ -480,7 +496,8 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
                     # The firmware update runs on its own and stops the services; nothing else runs beside it.
                     reporter.debug(event="cli.complete", mode=args.mode, return_code=0, action=result.action)
                     return 0
-                if result.action in ("already-current", "boards-updated", "boards-not-updated"):
+                through = False
+                if result.action in DONE_ACTIONS:
                     try:
                         safety.ensure_printer_idle(paths.moonraker_url)
                         safety.ensure_klipper_ready(paths.moonraker_url)
@@ -498,6 +515,7 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
                             reporter=reporter,
                             environ=env,
                         )
+                        through = True
                 current_manifest = load_manifest(paths.installer_root / "package.yaml")
                 _verify_completed_host_reboot(
                     paths=paths,
@@ -529,6 +547,8 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
                         environ=env,
                         require_klipper_idle=True,
                     )
+                if result.action in DONE_ACTIONS | WAITING_ACTIONS:
+                    update_due.record(paths, began=began, left=not through or update_due.something_left(paths))
                 reporter.debug(
                     event="cli.complete",
                     mode=args.mode,

@@ -142,7 +142,7 @@ The services listen only on the printer itself, and Moonraker checks every reque
 
 | What | Change |
 |---|---|
-| `/etc/systemd/system/vo-auto-update.{service,timer}` | The [update check](install.md#automatic-updates), hourly, at low priority on CPUs 0 and 3, away from Klipper. It installs anything only with automatic updates on, and an install or board update it starts runs at normal priority on every CPU. |
+| `/etc/systemd/system/vo-auto-update.{service,timer}` | The [update check](install.md#automatic-updates), every 6 hours unless you choose otherwise, at low priority on CPUs 0 and 3, away from Klipper. It installs anything only with automatic updates on, and an install or board update it starts runs at normal priority on every CPU. |
 | `~/printer_data/.vo_auto_update_enrolled` | There while automatic updates are on. |
 | `~/printer_data/.vo_experimental_updates` | There while [experimental updates](install.md#experimental-updates) are on. |
 | `~/printer_data/.vo_auto_update_settings.json` | The [update window](install.md#update-window), and how often the update check asks GitHub for a new release. |

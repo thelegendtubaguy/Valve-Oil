@@ -194,7 +194,7 @@ def arm_auto_update_reboot_followup(paths: RuntimePaths, *, reporter, run=subpro
     if not script.is_file():
         reporter.line(messages.HOST_REBOOT_FOLLOWUP_FAILED)
         return False
-    # As root, as the hourly check's unit starts it, so its bootstrap.py keeps a root helper and needs no password.
+    # As root, as the update check's unit starts it, so its bootstrap.py keeps a root helper and needs no password.
     command = [
         "systemd-run",
         "--no-ask-password",

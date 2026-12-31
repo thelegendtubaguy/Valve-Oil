@@ -301,7 +301,7 @@ export function startValveOilStatus() {
   started = true
   document.addEventListener('visibilitychange', () => (document.hidden ? stop() : wanted() && poll()))
   let ready = false
-  // The hourly update check writes what's waiting to a file that both this service and Klipper's printer warnings read.
+  // The update check writes what's waiting to a file that both this service and Klipper's printer warnings read.
   // The warnings reach the page at once, so when Valve Oil's warnings change, the status is asked for again, and the
   // Updates screen agrees with the banner that led there.
   let voWarnings: unknown = undefined

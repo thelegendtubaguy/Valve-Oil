@@ -32,7 +32,8 @@ from installer.runtime.box_enablement import (
     maybe_write_required_tool_slot_variables,
     saved_variable_verify_marker_path,
 )
-from installer.runtime import (auto_update, firmware_update, install_screen, printer_time_zone, sudo, update_window,
+from installer.runtime import (auto_update, firmware_update, install_screen, printer_time_zone, sudo, update_due,
+                               update_window,
                                valve_oil_status)
 from installer.runtime.board_images import load_board_manifest, pinned_board_image
 from installer.runtime.errors import InstallerError
@@ -1949,7 +1950,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         def child_run(command, **kwargs):
             child_calls.append((command, kwargs))
             self.assertEqual(kwargs["env"][LOCK_HELD_ENV], "1")
-            # The hourly unit ran the check at nice 10 on CPUs 0 and 3; the install it starts runs at nice 0 on every
+            # The timer's unit ran the check at nice 10 on CPUs 0 and 3; the install it starts runs at nice 0 on every
             # CPU, as before, since board flashes have timing windows.
             self.assertEqual({(priority, cpus) for _, priority, cpus in priorities}, {(0, tuple(range(os.cpu_count())))})
             child_paths = resolve_runtime_paths(
@@ -2415,8 +2416,8 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         self.assertEqual(sum(url.endswith(".sha256") for url in state["opened"]), 1)
 
     def test_timer_runs_ask_github_only_as_often_as_the_operator_chose(self):
-        # Operators pick how often the printer asks GitHub for a new release (every 6 hours unless they choose). The
-        # hourly runs between reuse GitHub's last answer and still show what's waiting; Check now always asks, and an
+        # Operators pick how often the printer asks GitHub for a new release (every 6 hours unless they choose). A run
+        # between, for something that waits, reuses GitHub's last answer; Check now always asks, and an
         # enrolled printer that could install a waiting release asks every run, so it installs the latest one.
         printer_root, paths, urlopen, forbidden, state = self._waiting_printer()
         env = build_env(printer_root, moonraker_url="http://moonraker.invalid/printer/objects/query?print_stats")
@@ -2506,7 +2507,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         self.assertEqual(sum(url.endswith(".sha256") for url in state["opened"]), 1)
 
     def test_a_check_waits_for_a_paired_printer_without_the_installer_lock(self):
-        # While a paired printer still downloads the release, the hourly check waits up to 10 minutes for it, and then
+        # While a paired printer still downloads the release, the check waits up to 10 minutes for it, and then
         # copies 74 MB. Holding the installer lock for that would refuse every print start (vo_print_guard), so prints,
         # installs, and Update now go ahead of both, and the check decides again after them, under the lock.
         from installer.runtime import peers_service
@@ -2848,7 +2849,9 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         printer_root, paths, urlopen, forbidden, state = self._waiting_printer()
         env = build_env(printer_root, moonraker_url="http://moonraker.invalid/printer/objects/query?print_stats")
         env["VO_AUTO_UPDATE_CHECKSUM_URL"] = "https://example.invalid/latest.sha256"
-        # As the hourly unit runs it: the check stays at the unit's low priority, off Klipper's CPUs.
+        env["VO_BOOT_ID_PATH"] = str(printer_root.parent / "boot_id")
+        Path(env["VO_BOOT_ID_PATH"]).write_text("0b1e-1\n", encoding="utf-8")
+        # As the timer's unit runs it: the check stays at the unit's low priority, off Klipper's CPUs.
         env[INSTALL_NICE_ENV] = str(auto_update.INSTALL_NICE)
         before = snapshot_tree(printer_root)
         copied = printer_root.parent / auto_update.PEER_COPY  # an update a power cut stopped while it copied
@@ -2885,6 +2888,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                                   stream=io.StringIO()), 0)
             self.assertFalse(copied.exists())
             self.assertEqual(lock_free_while_fetching, [True])
+            self.assertEqual(self._next_check(paths)["left"], "0")
             # A check that finds an install, uninstall, or update running skips without failing its service. Without
             # GitHub's last answer, this run asks again.
             auto_update.latest_release_path(paths).unlink()
@@ -2894,6 +2898,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                                       stream=skipped), 0)
             self.assertIn(messages.AUTO_UPDATE_SKIPPED_ANOTHER_RUN, skipped.getvalue())
             self.assertEqual(lock_free_while_fetching, [True, False])  # the second time, this test held it
+            self.assertIsNone(self._next_check(paths), "the timer's next run is a whole check")
 
         self.assertFalse(any(url.endswith(".tar.gz") for url in state["opened"]))
         self.assertEqual(json.loads(state_path(paths).read_text(encoding="utf-8"))["latest_checksum"], "2" * 64)
@@ -2923,6 +2928,78 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                                            deliver=forbidden, read_session=forbidden)
         self.assertEqual(result.action, "skipped-active-print")
         self.assertTrue(all(item.blocked_by[0].code == "printing" for item in valve_oil_status.load_status(paths).pending))
+
+    def _next_check(self, paths):
+        """What auto-update.sh finds in the file that says when the timer's next check is due, None without one."""
+        try:
+            fields = update_due.path(paths).read_text(encoding="utf-8").split()
+        except FileNotFoundError:
+            return None
+        return dict(zip(("boot", "enrolled", "experimental", "began", "due", "left", "start", "end"), fields, strict=True))
+
+    def test_an_automatic_run_says_whether_the_timers_next_one_has_something_to_do(self):
+        """Between checks the timer's runs end at once (update_due.py). An update that waits for the window or an idle
+        printer, and a check that failed, still get one within the hour."""
+        printer_root, paths, urlopen, forbidden, _ = self._waiting_printer()
+        paths.restart_marker_path.unlink()
+        enrollment_path(paths).write_text("1\n", encoding="utf-8")
+        boot = printer_root.parent / "boot_id"
+        boot.write_text("0b1e-1\n", encoding="utf-8")
+        env = build_env(printer_root, moonraker_url="http://moonraker.invalid/printer/objects/query?print_stats") | {
+            "VO_BOOT_ID_PATH": str(boot)}
+        idle, waiting = [True], [()]
+
+        def run(action, *arguments):
+            def check(**kwargs):
+                if isinstance(action, Exception):
+                    raise action
+                return auto_update.AutoUpdateRunResult(action=action, checksum="2" * 64)
+
+            def ensure_idle(*args, **kwargs):
+                if not idle[0]:
+                    raise errors.ActivePrintError("printing")
+            nothing = mock.Mock(return_value=None)
+            with mock.patch.multiple(
+                    "installer.runtime.cli", run_auto_update_check=check, repair_installer_ownership=nothing,
+                    prefetch_latest_release=mock.Mock(return_value=("2" * 64, "99.1.1.1")), copy_before_update=nothing,
+                    recover_pending_system_optimization=nothing, maybe_reconcile_system_optimizations=nothing,
+                    maybe_reconcile_tool_slots_after_box_count_change=nothing, _verify_completed_host_reboot=nothing,
+                    maybe_schedule_recommended_reboot=nothing), \
+                    mock.patch("installer.runtime.cli.release_notes.prefetch", nothing), \
+                    mock.patch("installer.runtime.cli.safety.ensure_printer_idle", ensure_idle), \
+                    mock.patch("installer.runtime.cli.safety.ensure_klipper_ready", nothing), \
+                    mock.patch("installer.runtime.valve_oil_status.load_status",
+                               lambda paths: types.SimpleNamespace(pending=waiting[0], run=None)):
+                code = main(["auto-update", "--run", "--plain", *arguments], bundle_root=REPO_ROOT, environ=env,
+                            stream=io.StringIO())
+            self.assertEqual(code, 1 if isinstance(action, Exception) else 0)
+            return self._next_check(paths)
+
+        done = run("already-current")
+        self.assertEqual((done["boot"], done["enrolled"], done["left"], done["start"]), ("0b1e-1", "1", "0", "any"))
+        self.assertEqual(int(done["due"]) - int(done["began"]), 6 * 3600 - 8 * 60)
+        update_window.set_window(paths, update_window.Window(2, 5))
+        for action in ("skipped-outside-window", "skipped-active-print", "skipped-klipper-not-ready"):
+            with self.subTest(action=action):
+                left = run(action)
+                self.assertEqual((left["left"], left["start"], left["end"]), ("1", "2", "5"))
+        # A print kept the run from looking after the host's files, and a board still waits.
+        idle[0] = False
+        self.assertEqual(run("already-current")["left"], "1")
+        idle[0], waiting[0] = True, (object(),)
+        self.assertEqual(run("boards-not-updated")["left"], "1")
+        # What failed, and what installed something, is followed by a whole check.
+        for action in ("skipped-checksum-unavailable", "updated", "update-folder-missing",
+                       auto_update.AutoUpdateError("no")):
+            with self.subTest(action=action):
+                waiting[0] = ()
+                self.assertIsNotNone(run("already-current"))
+                self.assertIsNone(run(action))
+        # Check now only looks. What it finds is installed by the timer's next run, as before.
+        before = run("already-current")
+        self.assertEqual(run("checked", "--check-only"), before)
+        waiting[0] = (object(),)
+        self.assertIsNone(run("checked", "--check-only"))
 
     def test_a_check_asked_for_on_an_enrolled_printer_only_looks(self):
         # Valve Oil UI's Check now runs `auto-update --run --check-only` whether or not automatic updates are on. On an

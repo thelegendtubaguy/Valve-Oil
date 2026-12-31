@@ -361,7 +361,7 @@ Normal install and update SHALL run Klipper at a higher CPU priority than Moonra
 - **AND** uninstall removes unchanged drop-ins and restarts both services, which brings back QIDI's script
 
 #### Scenario: The update check runs beside Klipper's CPUs
-- **WHEN** the hourly update check runs
+- **WHEN** the update check runs
 - **THEN** it runs at nice 10 on CPUs 0 and 3 while it checks, publishes, or finds the printer busy
 - **AND** an install, a board read or flash, or a QIDI firmware update it starts runs at nice 0 on every CPU, as without the check's priority
 - **AND** a check started from Valve Oil UI keeps the priority it was started with
@@ -434,7 +434,7 @@ After an install or automatic update that applies zram swap, the CPU governor, a
 - **WHEN** an automatic-update check finds such a reboot pending from this boot
 - **THEN** it schedules the reboot only while Klipper is ready, no print is running or paused, Klipper is running no command, every heater target, including the Box heaters, is 0, and the toolhead has not moved for 10 minutes
 - **AND** the scheduled reboot checks all of these again before it runs
-- **AND** otherwise the reboot stays pending for a later hourly check
+- **AND** otherwise the reboot stays pending for a later check, within the hour while no print runs
 
 #### Scenario: The reboot lasts until the next boot
 - **WHEN** the printer has rebooted since those changes, or a later install changed none of them

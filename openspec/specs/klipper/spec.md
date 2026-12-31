@@ -180,7 +180,7 @@ Normal install and update SHALL install the package's Klipper tree (`klipper/`, 
 - **THEN** it installs nothing, says why, and leaves the printer running what it ran
 - **AND** it stops before it reads a board or backs up the configuration, except on an older firmware this release updates from, where the QIDI firmware update is started first as before and the install refuses only when that update doesn't start
 
-#### Scenario: The hourly reconcile finds Valve Oil's Klipper can't be installed
+#### Scenario: An automatic run's reconcile finds Valve Oil's Klipper can't be installed
 - **WHEN** the reconcile of an installation finds the firmware without a module list, QIDI's live modules differing from it, or `klipper.service` changed
 - **THEN** it says so in its log and leaves the installed tree, drop-in, and launcher as they are
 
