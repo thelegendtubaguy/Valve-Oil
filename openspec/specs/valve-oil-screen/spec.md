@@ -422,6 +422,10 @@ Between prints, the VO screen SHALL offer a preheat that starts from any of VO U
 - **WHEN** any heater has a target between prints
 - **THEN** Home offers Cool down in place of Preheat
 
+#### Scenario: Connection lost with Preheat open
+- **WHEN** Klipper or Moonraker goes away while Preheat is open
+- **THEN** Heat and Cool down are off until Klipper is ready again, and touching them leaves the page open
+
 ### Requirement: Files, folders, and the USB drive on the touchscreen
 The VO screen's Files SHALL list the gcodes root's files, its folders, the USB drive's contents, and the network share's contents each on its own tab, SHALL offer the USB tab only while a drive is in and the Share tab only while a share is set up and can be used, and SHALL return from a folder to the folder above it.
 

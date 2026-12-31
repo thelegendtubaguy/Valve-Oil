@@ -154,6 +154,8 @@ fn steps(s: &State, object: &str, cur: f64) -> (Option<f64>, Option<f64>) {
 pub fn act(page: &mut Option<Preheat>, s: &State, a: Act) -> Vec<Call> {
     // Preheat is hidden while the bed dries, as a heat would change the dry's.
     let busy = s.printer.job_active() || crate::data::bed_dry::drying(&s.printer);
+    // Until Klipper has answered this connection, a print may be running that the last status read doesn't show.
+    let can_send = s.printer.ready() && !busy;
     match a {
         Act::Open if !busy => *page = Some(Preheat::open(s)),
         Act::Open => {}
@@ -180,17 +182,18 @@ pub fn act(page: &mut Option<Preheat>, s: &State, a: Act) -> Vec<Call> {
             }
         }
         Act::Heat => {
-            let Some(p) = page.as_ref().filter(|p| p.any_on() && !busy) else { return Vec::new() };
+            let Some(p) = page.as_ref().filter(|p| p.any_on() && can_send) else { return Vec::new() };
             let script = p.script(s);
             *page = None;
             if !script.is_empty() {
                 return vec![Call::gcode(script)];
             }
         }
-        Act::CoolDown => {
+        Act::CoolDown if can_send => {
             *page = None;
             return vec![Call::gcode("TURN_OFF_HEATERS".into())];
         }
+        Act::CoolDown => {}
     }
     Vec::new()
 }
@@ -225,13 +228,14 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, page: &Preheat) {
     targets(ui, s, page, card);
     let cool_w = 12.0 + 18.0 + 6.0 + ui.measure(ui.tr("Cool down"), &TextStyle::new(17.0, widgets::CONTROL)) + 20.0;
     let (cool, heat) = buttons.split_left(cool_w, GAP);
+    let ready = s.printer.ready();
     widgets::button(
         ui,
         cool,
         ButtonKind::Plain,
         Label::new(ui.tr("Cool down"), 17.0).icon(Icon::Snowflake, 18.0),
         ui_act(Act::CoolDown),
-        true,
+        ready,
     );
     widgets::button(
         ui,
@@ -239,7 +243,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, page: &Preheat) {
         ButtonKind::Primary,
         Label::new(ui.tr("Heat"), 19.0).icon(Icon::Flame, 19.0),
         ui_act(Act::Heat),
-        page.any_on(),
+        ready && page.any_on(),
     );
 }
 
@@ -490,5 +494,27 @@ mod tests {
             s.presets.truncate(2);
             assert!(offered(&s, page.as_ref().unwrap()).contains(&ui_act(Act::Preset(1))));
         }
+    }
+
+    #[test]
+    fn heat_and_cool_down_wait_for_klipper_and_for_the_print_to_end() {
+        let mut s = state();
+        let mut page = None;
+        act(&mut page, &s, Act::Open);
+        let (heat, cool) = (ui_act(Act::Heat), ui_act(Act::CoolDown));
+        let hits = offered(&s, page.as_ref().unwrap());
+        assert!(hits.contains(&heat) && hits.contains(&cool));
+        s.printer.unanswered = true;
+        let hits = offered(&s, page.as_ref().unwrap());
+        assert!(!hits.contains(&heat) && !hits.contains(&cool));
+        for a in [Act::Heat, Act::CoolDown] {
+            assert!(act(&mut page, &s, a).is_empty());
+            assert!(page.is_some(), "the page stays, as nothing was sent");
+        }
+        s.printer.unanswered = false;
+        s.printer.merge(&json!({"print_stats": {"state": "printing"}}));
+        assert!(act(&mut page, &s, Act::Heat).is_empty() && act(&mut page, &s, Act::CoolDown).is_empty());
+        s.printer.merge(&json!({"print_stats": {"state": "standby"}}));
+        assert_eq!(scripts(act(&mut page, &s, Act::CoolDown)), ["TURN_OFF_HEATERS"]);
     }
 }
