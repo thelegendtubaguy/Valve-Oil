@@ -1244,6 +1244,18 @@ impl App {
         }
     }
 
+    /// Moonraker's active spool, or null for none: its details are read from Spoolman.
+    fn active_spool(&mut self, id: &Value) {
+        match id.as_u64() {
+            Some(id) => self.request(
+                "server.spoolman.proxy",
+                json!({"request_method": "GET", "path": format!("/v1/spool/{id}"), "use_v2_response": true}),
+                Req::Spool,
+            ),
+            None => self.state.spool = None,
+        }
+    }
+
     /// The spool page opened: Spoolman's list, Fluidd's Spoolman settings, and the slots' spools.
     fn spool_page_opened(&mut self) {
         if !self.state.spoolman() {
@@ -1634,14 +1646,7 @@ impl App {
                 self.load_last_thumbnail();
                 self.queue_fetch();
             }
-            Req::SpoolId => match v["spool_id"].as_u64() {
-                Some(id) => self.request(
-                    "server.spoolman.proxy",
-                    json!({"request_method": "GET", "path": format!("/v1/spool/{id}"), "use_v2_response": true}),
-                    Req::Spool,
-                ),
-                None => self.state.spool = None,
-            },
+            Req::SpoolId => self.active_spool(&v["spool_id"]),
             Req::Spool => {
                 self.state.spool = Spool::parse(&v["response"]);
             }
@@ -2002,7 +2007,10 @@ impl App {
                     self.spool_page_opened();
                 }
             }
-            "notify_active_spool_set" => self.request("server.spoolman.get_spool_id", Value::Null, Req::SpoolId),
+            "notify_active_spool_set" => {
+                self.dirty = true;
+                self.active_spool(&params[0]["spool_id"]);
+            }
             // A timelapse setting changed in VO UI or Fluidd. Its frames and renders come here too, and change nothing.
             "notify_timelapse_event" => self.dirty |= self.state.timelapse.changed(&params[0]),
             // Console lines, for a failed Box step's error; the next frame shows it.
@@ -2283,6 +2291,19 @@ mod tests {
         app.pending.clear();
         app.settings_act(crate::screens::settings::Act::Sleep(10));
         assert_eq!(asked(&app).len(), 0, "a change with no read on its way asks nothing");
+    }
+
+    #[test]
+    fn a_new_active_spool_is_read_with_one_request() {
+        let mut app = app();
+        app.state.place = Some(Place::Spoolman);
+        app.pending.clear();
+        app.notify("notify_active_spool_set", json!([{"spool_id": 7}]));
+        let asked: Vec<bool> = app.pending.values().map(|r| matches!(r, Req::Spool)).collect();
+        assert_eq!(asked, [true]);
+        app.state.spool = Some(Spool { id: 7, ..Spool::default() });
+        app.notify("notify_active_spool_set", json!([{"spool_id": null}]));
+        assert_eq!((app.state.spool.is_none(), app.pending.len()), (true, 1));
     }
 
     #[test]
