@@ -467,6 +467,8 @@ class PressureCurve:
 
     def get_status(self, eventtime):
         filament, limit = self.loaded(), self._limit()[0]
+        if self._toolhead_empty():
+            filament = None
         return {"supported": self.load_cell is not None,
                 "running": self.running, "kind": self.kind,
                 "stage": self.stage,
@@ -646,6 +648,13 @@ class PressureCurve:
         library = self.printer.lookup_object("vo_filament_library", None)
         found = library.by_id(filament) if library is not None else None
         return filament, found["name"] if found else filament
+
+    def _toolhead_empty(self):
+        """Whether there is nothing to measure. After a Box unload QIDI
+        records the external spool's slot, so loaded() names its filament. A
+        print or a measurement that runs keeps the filament it has."""
+        return (not self.running and not self._in_print() and
+                self._status(TOOLHEAD_SENSOR).get("filament_detected") is False)
 
     def _usual_temp(self, filament):
         """The nozzle temperature to offer: what the filament was measured
@@ -905,6 +914,9 @@ class PressureCurve:
                     " open-valve-oil.7 or later.")
         if self.loaded() is None:
             return ("Load the filament first, and choose which one it is.")
+        if self._toolhead_empty():
+            return ("Load the filament first. The toolhead's filament sensor"
+                    " sees none.")
         return None
 
     def _check(self):
