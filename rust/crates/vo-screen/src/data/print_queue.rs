@@ -11,7 +11,7 @@ use super::printer::Printer;
 use super::qbox::{self, slot_label, EXTERNAL_SLOT};
 use super::spool_needs::{grams_by_slot, spool_needs, Need, Needs, Short, Spools};
 use super::state::State;
-use crate::gfx::color::Color;
+use crate::gfx::color::Look;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::fmt::Display;
@@ -58,7 +58,7 @@ pub struct Filament {
     pub kind: String,
     pub name: String,
     pub vendor: String,
-    pub color: Option<Color>,
+    pub look: Look,
 }
 
 impl Filament {
@@ -103,7 +103,7 @@ pub fn filaments(v: &Value) -> BTreeMap<u32, Filament> {
         kind: text(&f["type"]),
         name: text(&f["name"]),
         vendor: text(&f["vendor"]),
-        color: qbox::color(&f["color"]),
+        look: qbox::colors(&f["color"]),
     })
 }
 

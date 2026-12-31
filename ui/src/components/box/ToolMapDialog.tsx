@@ -3,13 +3,14 @@
 import { useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { Dialog, DialogActions, MenuButton, Notice } from '../ui'
-import { boxCommands, QIDI_BOX_EXTERNAL_SLOT, type BoxState } from '../../state/box'
+import { boxCommands, QIDI_BOX_EXTERNAL_SLOT, type BoxState, type QidiBoxSlot } from '../../state/box'
 import { slotText } from './BoxTools'
+import { lookBackground } from './filament-choices'
 import { t } from '../../i18n'
 import { send } from '../control/common'
 
-function Dot({ color }: { color: string | null }) {
-  return <span className="inline-block h-3.5 w-3.5 flex-none rounded-full" style={{ background: color ?? 'transparent', boxShadow: 'inset 0 0 0 1px rgb(128 128 128 / 0.6)' }} />
+function Dot({ slot }: { slot: QidiBoxSlot }) {
+  return <span className="inline-block h-3.5 w-3.5 flex-none rounded-full" style={{ background: slot.present ? lookBackground(slot) : 'transparent', boxShadow: 'inset 0 0 0 1px rgb(128 128 128 / 0.6)' }} />
 }
 
 export function ToolMapDialog({ box, open, onClose }: { box: BoxState; open: boolean; onClose: () => void }) {
@@ -56,12 +57,12 @@ export function ToolMapDialog({ box, open, onClose }: { box: BoxState; open: boo
                   className="field flex items-center gap-2 text-left disabled:opacity-50"
                   button={
                     <>
-                      {slot ? <Dot color={slot.present ? slot.color : null} /> : null}
+                      {slot ? <Dot slot={slot} /> : null}
                       <span className={`min-w-0 flex-1 truncate ${slot ? '' : 'text-ink-3'}`}>{slot ? slotText(slot) : t('box.tool_map.not_mapped')}</span>
                       <ChevronDown size={14} className="flex-none text-ink-3" />
                     </>
                   }
-                  items={box.slots.map((s) => ({ label: slotText(s), icon: <Dot color={s.present ? s.color : null} />, onSelect: () => setDraft((d) => ({ ...d, [tool]: s.index })) }))}
+                  items={box.slots.map((s) => ({ label: slotText(s), icon: <Dot slot={s} />, onSelect: () => setDraft((d) => ({ ...d, [tool]: s.index })) }))}
                 />
               </div>
             </div>

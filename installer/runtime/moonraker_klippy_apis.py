@@ -158,7 +158,7 @@ AIOHTTP_STOCK = ("        upload_dir = '/home/qidi/printer_data/.cache'",)
 AIOHTTP_PATCHED = ("        import aiohttp  # vo: not for every Moonraker, only for this download",) + AIOHTTP_STOCK
 # Patched by releases before 26.12.15.1, which let a start during a print empty .cache.
 PREVIOUS_BLOCKS = ((REQUEST_STOCK, REQUEST_PATCHED), (CLOUD_STOCK, CLOUD_PATCHED), (START_STOCK, START_PATCHED))
-# Patched by releases up to 26.12.28.5, which copied the file on the event loop and kept the last print's record.
+# Patched by releases up to 26.12.30.1, which copied the file on the event loop and kept the last print's record.
 ON_LOOP_BLOCKS = PREVIOUS_BLOCKS + (
     (HELPER_STOCK, HELPER_PATCHED), (WEB_STOCK, WEB_PATCHED), (CACHE_STOCK, CACHE_PATCHED))
 BLOCKS = ON_LOOP_BLOCKS + (

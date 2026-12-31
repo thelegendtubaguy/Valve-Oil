@@ -65,9 +65,7 @@
 # VO_BOX_RFID_SCAN finds and reads the tag of a spool on an empty slot's
 # rollers: the spool turns backward up to SCAN_TURN, a little over one full
 # turn, until a tag comes past, and QIDI's own slot read then reads it where
-# it stopped, so the slot is set as when filament is inserted. QIDI's read on
-# insert turns the spool only as far as the filament feeds, and reads no tag
-# that stays out of that arc. A tag already at the reader when the turn starts
+# it stopped, so the slot is set as when filament is inserted. A tag already at the reader when the turn starts
 # may be the other slot's, since a reader serves two, so it counts only once
 # it has left the reader for SCAN_PARKED_POLLS polls in a row. A spool's own
 # tag is gone for most of each turn, and the other slot's spool doesn't turn,
@@ -152,6 +150,7 @@ NDEF_KEY = bytes.fromhex("d3f7d3f7d3f7")
 PUBLIC_KEYS = (("default", DEFAULT_KEY), ("mad", bytes.fromhex("a0a1a2a3a4a5")), ("ndef", NDEF_KEY))
 QIDI_KEYS = (DEFAULT_KEY, NDEF_KEY)  # sector 1 of blank tags, and of QIDI's spool tags
 MAX_AUTOMATIC_REPORTS = 20
+MAX_COLORS = 16  # a slot's, as many as the spool library keeps
 NAME_MAGIC, NAME_LENGTH = b"VO\x01", 28  # name field: magic, length, UTF-8 name, zero padding to 32 bytes
 WRITE_AREA = 48  # QIDI block and name field: MIFARE blocks 4-6, NTAG pages 4-15
 NTAG_CFG0 = {45: 0x29, 135: 0x83, 231: 0xE3}  # NTAG213/215/216 CFG0 page (AUTH0 is its byte 3)
@@ -1935,9 +1934,10 @@ class BoxRfid:
         if not is_filament_id(filament_id) or name is None:
             raise gcmd.error("%s isn't in %s." % (filament_id, self.database.list_name()))
         colors = [str(c).strip().lstrip("#").upper() for c in colors if str(c).strip()]
-        if not 1 <= len(colors) <= 4 or not all(
+        # A tag takes the first four. The slot can have more.
+        if not 1 <= len(colors) <= MAX_COLORS or not all(
                 len(c) == 6 and all(x in "0123456789ABCDEF" for x in c) for c in colors):
-            raise gcmd.error("A tag takes one to four RGB colors, such as FF0000,00FF00.")
+            raise gcmd.error("COLORS takes one to %d RGB colors, such as FF0000,00FF00." % (MAX_COLORS,))
         if layout == "openspool":
             entry = self.database.entries().get(name)
             if not hasattr(entry, "get") or not str(entry.get("type") or "").strip():
@@ -2013,6 +2013,10 @@ class BoxRfid:
         """At the end of a read of SLOT: a tag QIDI accepted ends its blank tag question, and a blank tag that came
         past while filament was at its inlet starts one."""
         if accepted:
+            # QIDI's read set the slot to the tag's colors, which are the first of more in the answer.
+            colors, name = self.blank_tags.get(slot, {}).get("colors") or [], "color_slot%d" % (slot,)
+            if len(colors) > 4 and saved_variables(self.printer).get(name) == colors[:4]:
+                save_variable(self.printer, name, colors)
             self._drop_blank_tag(slot, "a read found a tag")
             return
         tag = moved_blank_tag(polls)
@@ -2157,8 +2161,8 @@ class BoxRfid:
                 raise gcmd.error("Slot %s isn't set while a print that may use it runs. Answer once it ends." % (
                     label,))
         area = self._tag_area(gcmd, gcmd.get("FILAMENT"), gcmd.get("COLORS").split(","), True)
-        block = area.data[:16]
-        filament_id, colors = block_id(block), block_colors(block)
+        filament_id = block_id(area.data[:16])
+        colors = [color.strip().lstrip("#").upper() for color in gcmd.get("COLORS").split(",") if color.strip()]
         save_variable(self.printer, "filament_slot%d" % (slot,), filament_id)
         save_variable(self.printer, "color_slot%d" % (slot,), colors)
         self.blank_tags[slot] = dict(entry, filament=filament_id, colors=colors, name=area.name)

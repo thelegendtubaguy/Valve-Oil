@@ -131,7 +131,8 @@ def _is_filament(value):
             and isinstance(colors, list) and len(colors) <= 16
             and all(isinstance(color, str)
                     and re.fullmatch("[0-9A-Fa-f]{6}", color)
-                    for color in colors))
+                    for color in colors)
+            and isinstance(value.get("gradient", False), bool))
 
 
 class SpoolLibrary(SpoolManager):
@@ -198,7 +199,15 @@ class SpoolLibrary(SpoolManager):
                             "with %d", body["slot"], response.status_code)
             return 0, " CHECK=1"
         spool = response.json()["spool"]
-        return 0 if spool is None else self._vo_id(spool), ""
+        if spool is None:
+            return 0, ""
+        # The colors a spool's tag may not know all of.
+        filament = spool.get("filament") or {}
+        colors = str(filament.get("multi_color_hexes") or "")
+        if not re.fullmatch("[0-9A-Fa-f]{6}(?:,[0-9A-Fa-f]{6})+", colors):
+            return self._vo_id(spool), ""
+        gradient = filament.get("multi_color_direction") == "longitudinal"
+        return self._vo_id(spool), f" COLORS={colors} GRADIENT={gradient:d}"
 
 
 def load_component(config):

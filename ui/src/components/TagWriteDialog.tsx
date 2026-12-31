@@ -9,8 +9,8 @@ import { boxCommands, tagSets, useTagFormat, type BoxState, type QidiBoxSlot, ty
 import { printer, runGcode, usePrinter } from '../state/printer'
 import { useNozzleFilaments } from '../state/filament-library'
 import { FilamentPicker } from './box/FilamentPicker'
-import { TagColors } from './box/TagColors'
-import { colorLabel, inUseColors, libraryFilament, savedTagColors } from './box/filament-choices'
+import { FilamentColors } from './box/FilamentColors'
+import { colorLabel, inUseColors, libraryFilament, TAG_COLORS_MAX, tagLook } from './box/filament-choices'
 import { BoxScene } from './box/BoxScene'
 import { t } from '../i18n'
 import { tr } from '../i18n/rich'
@@ -62,7 +62,7 @@ export function TagWriteDialog({ box, slot, onClose }: { box: BoxState; slot: Qi
   // An ID the library lacks, such as an earlier firmware's numeric one, starts on the first filament instead.
   const initial = libraryFilament(database, savedId)
   const [id, setId] = useState(initial?.id ?? database[0]?.id ?? '')
-  const [colors, setColors] = useState(() => savedTagColors(variables[`color_slot${slot.index}`], slot.color))
+  const [colors, setColors] = useState(() => tagLook(slot).colors.slice(0, TAG_COLORS_MAX))
   // The format starts on the last one written, from here or the VO screen, until one is picked.
   const [storedFormat, saveFormat] = useTagFormat()
   const [pickedFormat, setFormat] = useState<TagFormat | null>(null)
@@ -112,7 +112,7 @@ export function TagWriteDialog({ box, slot, onClose }: { box: BoxState; slot: Qi
     onClose()
   }
 
-  const preview = { label: slot.label, present: true, color: colors[0] ?? null, reading: phase === 'running' }
+  const preview = { label: slot.label, present: true, colors, gradient: false, reading: phase === 'running' }
   const title = t('box.tag.title', { slot: slot.label })
 
   if (phase !== 'form') {
@@ -210,7 +210,7 @@ export function TagWriteDialog({ box, slot, onClose }: { box: BoxState; slot: Qi
             />
             {format === 'openspool' && <span className="text-[12.5px] text-ink-3">{t('box.tag.openspool_hint')}</span>}
           </div>
-          <TagColors colors={colors} onChange={setColors} inUse={inUseColors(box.slots, slot.index)} />
+          <FilamentColors tag look={{ colors, gradient: false }} onChange={(look) => setColors(look.colors)} inUse={inUseColors(box.slots, slot.index)} size={26} />
           <div className="tone-muted flex items-start gap-2.5 rounded-lg px-3 py-2.5">
             {turns ? <RotateCcw size={16} className="mt-0.5 flex-none" /> : <Hand size={16} className="mt-0.5 flex-none" />}
             <span className="text-ink-2">{turns ? t('box.tag.turns_hint') : t('box.tag.hand_hint')}</span>

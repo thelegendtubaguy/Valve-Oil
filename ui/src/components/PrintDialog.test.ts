@@ -73,11 +73,11 @@ function printer(status: Record<string, unknown> = {}, objects = ['vo_print_sche
   } as unknown as PrinterState
 }
 
-const slot = (index: number, label: string, color: string) => ({ index, label, present: true, filamentId: null, name: 'QIDI PLA', type: 'PLA', vendor: 'QIDI', color, minTemp: null, maxTemp: null, boxMaxTemp: null, reading: false })
+const slot = (index: number, label: string, color: string) => ({ index, label, present: true, filamentId: null, name: 'QIDI PLA', type: 'PLA', vendor: 'QIDI', colors: [color.toUpperCase()], gradient: false, minTemp: null, maxTemp: null, boxMaxTemp: null, reading: false })
 const BLACK = slot(2, '1C', '#000000')
 const WHITE = slot(3, '1D', '#ffffff')
 
-const PLA = { type: 'PLA', name: 'QIDI PLA', vendor: 'QIDI', color: '#000000' }
+const PLA = { type: 'PLA', name: 'QIDI PLA', vendor: 'QIDI', colors: ['#000000'] }
 /** A queued print as Klipper reports it. */
 const listed = (changes: Record<string, unknown> = {}) => ({ id: 'a1', file: 'cube.gcode', copies: 1, slots: { 0: 2 }, filaments: { 0: PLA }, missing: [], problem: '', mesh_profile: null, polar_cooler: null, ...changes })
 const queueStatus = (...entries: unknown[]) => ({ entries, next: null, last: null, saving: null, waiting: null, error: '', takes_over: {} })
@@ -631,7 +631,7 @@ describe('the weight of each filament', () => {
 })
 
 describe('another printer’s print', () => {
-  const RED = { ...PLA, color: '#D32F2F' }
+  const RED = { ...PLA, colors: ['#D32F2F'] }
   const from = (...filaments: object[]) => ({
     printer: { id: 'g', name: 'Garage', model: 'Max 4', address: '', online: true, state: 'printing' as const, progress: 0.4, color: null, updateNeeded: null, queue: { count: 1, rev: '1' } },
     print: { id: 'a1', file: 'far.gcode', copies: 3, filaments: Object.fromEntries(filaments.map((f, i) => [i, f])) as Record<number, typeof RED>, meta: { ...TWO_COLORS, filename: 'far.gcode', estimated_time: 3600 }, picture: true },

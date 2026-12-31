@@ -48,7 +48,7 @@ export function QueueSlots({ entry, names }: { entry: QueuedPrint; names?: boole
         const name = held?.name ? brandedName(held.vendor, held.name) : filamentName(filament)
         return (
           <span key={key} className="inline-flex items-center gap-1.5 text-[13px] font-semibold">
-            {held ? <DrawnSlotSpool index={held.index} slot={held} size={24} label={false} /> : <Spool slot={{ label: '', present: true, color: filament?.color ?? null, reading: false }} size={24} label={false} />}
+            {held ? <DrawnSlotSpool index={held.index} slot={held} size={24} label={false} /> : <Spool slot={{ label: '', present: true, colors: filament?.colors ?? [], gradient: false, reading: false }} size={24} label={false} />}
             {held ? (held.index === QIDI_BOX_EXTERNAL_SLOT ? t('box.external_spool') : qidiBoxSlotLabel(held.index)) : <TriangleAlert size={14} className="text-warn" />}
             {(names || !held) && name && <span className="font-medium text-ink-3">{name}</span>}
           </span>
@@ -59,9 +59,9 @@ export function QueueSlots({ entry, names }: { entry: QueuedPrint; names?: boole
 }
 
 /** A filament that isn't in a slot here. */
-export const FilamentSpool = ({ color, name }: { color: string | null; name: string }) => (
+export const FilamentSpool = ({ colors, name }: { colors: string[]; name: string }) => (
   <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-ink-3">
-    <Spool slot={{ label: '', present: true, color: color || null, reading: false }} size={24} label={false} />
+    <Spool slot={{ label: '', present: true, colors, gradient: false, reading: false }} size={24} label={false} />
     {name}
   </span>
 )

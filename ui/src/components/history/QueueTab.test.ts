@@ -38,7 +38,7 @@ const { QueueTab } = await import('./QueueTab')
 type Fields = Record<string, unknown>
 const entry = (id: string, file: string, slot: number, more: Fields = {}) => ({
   id, file, copies: 1, slots: { 0: slot }, missing: [], problem: '', mesh_profile: null, polar_cooler: null,
-  filaments: { 0: { type: 'PETG', name: 'PETG', vendor: 'Polymaker', color: '#f2803a' } },
+  filaments: { 0: { type: 'PETG', name: 'PETG', vendor: 'Polymaker', colors: ['#F2803A'] } },
   ...more,
 })
 const STAND = entry('a', 'stand.gcode', 0)
@@ -72,7 +72,7 @@ beforeEach(() => {
   answers.confirm = true
   grams.left = {}
   box.boxCount = 1
-  box.slots = [0, 1, 2].map((index) => ({ index, label: `1${'ABC'[index]}`, present: true, name: 'PETG', type: 'PETG', vendor: 'Polymaker', color: '#f2803a', reading: false }))
+  box.slots = [0, 1, 2].map((index) => ({ index, label: `1${'ABC'[index]}`, present: true, name: 'PETG', type: 'PETG', vendor: 'Polymaker', colors: ['#F2803A'], gradient: false, reading: false }))
   vi.spyOn(client, 'call').mockImplementation(((method: string, params: Fields) => {
     if (!method.startsWith('printer.')) return new Promise(() => {})
     sent.push([method, params])

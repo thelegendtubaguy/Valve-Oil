@@ -107,6 +107,7 @@ def load_modules(ffi):
         stand_ins["extras.vo_" + part.stem] = load_extra(part.stem, "extras.vo_" + part.stem)
     motion = load_extra("box_motion", "extras.vo_box_motion", stand_ins=stand_ins)
     stand_ins["extras.vo_box_motion"] = motion
+    stand_ins["extras.vo_box_runout_continue"] = load_extra("box_runout_continue", "extras.vo_box_runout_continue")
     roll = load_extra("box_spool_roll", "extras.vo_box_spool_roll", stand_ins=stand_ins)
     stand_ins["extras.vo_box_spool_roll"] = roll
     return motion, load_extra("box_spare_slots", "extras.vo_box_spare_slots", stand_ins=stand_ins)
@@ -447,6 +448,7 @@ class Printer:
             takeover=Takeover(self.gcode), recorder=mock.Mock(),
             feed=types.SimpleNamespace(usable=lambda slot: True, refusal=lambda slot: None,
                                        armed=("mcu_box1", 0)),
+            prints=mock.Mock(),
             _variables=lambda: self.variables, _save=self.variables.__setitem__,
             values=lambda slot: dict(self.box_motion.DEFAULTS))
         box.engine = self.box_motion.FlowEngine(box)
@@ -824,11 +826,13 @@ class HubRunTests(unittest.TestCase):
                 printer = Printer(print_state="standby", inlets=(False, True, False, False), variables={"slot1": 3})
                 self.addCleanup(printer.close)
                 rail = self.Rail(outcome)
-                park = printer.inserts.box.values(1)["park_length"]
+                park, runs = printer.inserts.box.values(1)["park_length"], []
+                printer.inserts.box.measure = lambda *run: runs.append(run)
                 with mock.patch.object(printer.motion, "borrow", lambda slot: contextlib.nullcontext(rail)):
                     result = type(printer.inserts).hub_run(printer.inserts, 1)
                 self.assertEqual(result, succeeds)
                 self.assertEqual(rail.moves, [("home", 3000., outcome), ("move", -park)])
+                self.assertEqual(runs, [("run", 1, 3000.)] if succeeds else [])
                 self.assertEqual(printer.variables["slot1"], 1 if succeeds else -1)
                 missed = [r for r in printer.gcode.responses if "QDE_004_001" in r]
                 self.assertEqual(len(missed), 0 if succeeds else 1)

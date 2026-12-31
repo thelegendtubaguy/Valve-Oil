@@ -8,7 +8,13 @@ import type { Status } from '../state/printer'
 
 export const QIDI_BOX_EXTERNAL_SLOT = 16
 
-export interface QidiBoxSlot {
+/** What a filament looks like: its colors as #RRGGBB, the main one first, and whether they blend along it or run side by side. */
+export interface FilamentLook {
+  colors: string[];
+  gradient: boolean;
+}
+
+export interface QidiBoxSlot extends FilamentLook {
   index: number;
   label: string;
   present: boolean;
@@ -16,7 +22,6 @@ export interface QidiBoxSlot {
   name: string | null;
   type: string | null;
   vendor: string | null;
-  color: string | null;
   minTemp: number | null;
   maxTemp: number | null;
   boxMaxTemp: number | null;
@@ -101,6 +106,14 @@ export const normalizeQidiColor = (value: unknown): string | null => {
 
   return match ? `#${match[1].toUpperCase()}` : null
 }
+
+/** Every color of a list, or of text with commas between them, without what isn't one. */
+export const qidiColors = (value: unknown): string[] =>
+  (Array.isArray(value) ? value : String(value ?? '').split(',')).map(normalizeQidiColor).filter(c => c != null)
+
+/** Whether two filaments have the same colors, in any order, as vo_box_runout_continue's same_colors compares them. */
+export const sameColors = (a: readonly string[], b: readonly string[]): boolean =>
+  a.every(c => b.includes(c)) && b.every(c => a.includes(c))
 
 // Black or white, whichever reads better on the color.
 export const qidiTextColor = (color: string | null): string => {
@@ -211,6 +224,9 @@ export const qidiBoxSlots = (printer: Status): QidiBoxSlot[] => {
   return indexes.map(index => {
     const info = qidiBoxSlotFilament(printer, index) ?? legacyFilament(variables, index)
     const stepper = printer[`box_stepper slot${index}`]
+    const colors = qidiColors(info?.color_rgb_str)
+    // Valve Oil's own, which counts only while the slot has these colors (spool_library.py).
+    const blended = qidiColors(variables[`vo_gradient_slot${index}`])
 
     return {
       index,
@@ -221,7 +237,8 @@ export const qidiBoxSlots = (printer: Status): QidiBoxSlot[] => {
       name: toText(info?.filament_str),
       type: toText(info?.filament_type),
       vendor: toText(info?.vendor_str),
-      color: normalizeQidiColor(info?.color_rgb_str),
+      colors,
+      gradient: colors.length > 1 && colors.join() === blended.join(),
       minTemp: toNumber(info?.min_temp),
       maxTemp: toNumber(info?.max_temp),
       boxMaxTemp: toNumber(info?.box_max_temp),
@@ -249,7 +266,11 @@ const colorDistance = (a: string | null, b: string | null): number => {
 export const qidiBoxSlotsForTool = (tool: QidiBoxTool, slots: QidiBoxSlot[]): QidiBoxSlot[] => slots
   .filter(slot => slot.index !== QIDI_BOX_EXTERNAL_SLOT && slot.present && sameType(slot.type, tool.type))
 
-// Matches each tool, in order, to the nearest-colored unused slot of its type, as QIDI's Fluidd did.
+/** How far a slot's nearest color is from a tool's. */
+const slotDistance = (color: string, slot: QidiBoxSlot) => Math.min(Number.MAX_SAFE_INTEGER, ...slot.colors.map(c => colorDistance(color, c)))
+
+// Matches each tool, in order, to the nearest-colored unused slot of its type, as QIDI's Fluidd did. A black tool takes
+// a black spool before a black and red one.
 // A tool left without an unused slot stays unassigned; it can still share a slot when chosen by hand.
 export const matchQidiBoxSlots = (tools: QidiBoxTool[], slots: QidiBoxSlot[]): Record<number, number | null> => {
   const used = new Set<number>()
@@ -258,7 +279,7 @@ export const matchQidiBoxSlots = (tools: QidiBoxTool[], slots: QidiBoxSlot[]): R
   for (const tool of tools) {
     const slot = qidiBoxSlotsForTool(tool, slots)
       .filter(slot => !used.has(slot.index))
-      .sort((a, b) => colorDistance(tool.color, a.color) - colorDistance(tool.color, b.color))[0]
+      .sort((a, b) => slotDistance(tool.color, a) - slotDistance(tool.color, b) || a.colors.length - b.colors.length)[0]
 
     result[tool.tool] = slot?.index ?? null
 

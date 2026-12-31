@@ -108,40 +108,14 @@ const BUTTON_H: f32 = 56.0;
 
 /// Draws the question over the content area.
 pub fn draw(ui: &mut Ui<Action>, q: &BlankTag) {
-    let t = ui.theme;
-    widgets::dim(ui, area());
     ui.hit(area(), Action::BlankTag(Act::Covered));
-
-    let inner_w = CARD_W - 2.0 * PAD;
-    let title_x = ICON + 12.0;
-    let title_style = TextStyle::new(TITLE_SIZE, BOLD);
-    let title_lines = widgets::wrap(ui, &title(&q.label, ui.locale()), &title_style, inner_w - title_x, 2);
-    let body_style = TextStyle::new(BODY_SIZE, 400);
-    let body = widgets::wrap(ui, ui.tr(BODY), &body_style, inner_w, 4);
-    let title_h = (title_lines.len() as f32 * lh(TITLE_SIZE)).max(ICON);
-    let h = PAD + title_h + 12.0 + body.len() as f32 * lh(BODY_SIZE) + 22.0 + BUTTON_H + PAD;
-    let card = area().center(CARD_W, h);
-    widgets::card(ui, card);
-    let inner = card.inset(PAD);
-
-    let mut y = inner.y;
-    ui.push(crate::ui::step::Step::Icon {
-        icon: Icon::Nfc,
-        x: inner.x,
-        y: y + (lh(TITLE_SIZE) - ICON) / 2.0,
-        size: ICON,
-        color: t.accent,
-    });
-    widgets::lines(ui, (inner.x + title_x, y), lh(TITLE_SIZE), &title_lines, title_style, t.ink);
-    y = inner.y + title_h + 12.0;
-    widgets::lines(ui, (inner.x, y), lh(BODY_SIZE), &body, body_style, t.ink_2);
-
-    let row = Rect::new(inner.x, inner.bottom() - BUTTON_H, inner.w, BUTTON_H);
+    let title = title(&q.label, ui.locale());
     let (ignore, later, choose) = (ui.tr(IGNORE), ui.tr(LATER), ui.tr(CHOOSE));
-    widgets::button_row(
+    card(
         ui,
-        row,
-        10.0,
+        Icon::Nfc,
+        &title,
+        BODY,
         &[
             (ButtonKind::Plain, Label::new(ignore, 16.0), Action::BlankTag(Act::Ignore(q.slot, q.tag.clone())), true),
             (ButtonKind::Plain, Label::new(later, 16.0), Action::BlankTag(Act::Later(q.slot, q.tag.clone())), true),
@@ -153,6 +127,42 @@ pub fn draw(ui: &mut Ui<Action>, q: &BlankTag) {
             ),
         ],
     );
+}
+
+/// A question about the Box's filament on a card over the dimmed content area, with its buttons in a row.
+pub(super) fn card(
+    ui: &mut Ui<Action>,
+    icon: Icon,
+    title: &str,
+    body: &'static str,
+    buttons: &[(ButtonKind, Label, Action, bool)],
+) {
+    let t = ui.theme;
+    widgets::dim(ui, area());
+    let inner_w = CARD_W - 2.0 * PAD;
+    let title_x = ICON + 12.0;
+    let title_style = TextStyle::new(TITLE_SIZE, BOLD);
+    let title_lines = widgets::wrap(ui, title, &title_style, inner_w - title_x, 2);
+    let body_style = TextStyle::new(BODY_SIZE, 400);
+    let body = widgets::wrap(ui, ui.tr(body), &body_style, inner_w, 4);
+    let title_h = (title_lines.len() as f32 * lh(TITLE_SIZE)).max(ICON);
+    let h = PAD + title_h + 12.0 + body.len() as f32 * lh(BODY_SIZE) + 22.0 + BUTTON_H + PAD;
+    let card = area().center(CARD_W, h);
+    widgets::card(ui, card);
+    let inner = card.inset(PAD);
+
+    let mut y = inner.y;
+    ui.push(crate::ui::step::Step::Icon {
+        icon,
+        x: inner.x,
+        y: y + (lh(TITLE_SIZE) - ICON) / 2.0,
+        size: ICON,
+        color: t.accent,
+    });
+    widgets::lines(ui, (inner.x + title_x, y), lh(TITLE_SIZE), &title_lines, title_style, t.ink);
+    y = inner.y + title_h + 12.0;
+    widgets::lines(ui, (inner.x, y), lh(BODY_SIZE), &body, body_style, t.ink_2);
+    widgets::button_row(ui, Rect::new(inner.x, inner.bottom() - BUTTON_H, inner.w, BUTTON_H), 10.0, buttons);
 }
 
 #[cfg(test)]

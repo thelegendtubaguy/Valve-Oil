@@ -391,7 +391,7 @@ it('subscribes to the slim set, twice, once the tab has been hidden for the dela
     virtual_sdcard: ['progress'],
     display_status: ['progress'],
     vo_printer_warnings: null,
-    vo_box_motion: ['task', 'busy'],
+    vo_box_motion: ['task', 'busy', 'run_out'],
   }
   expect(take('printer.objects.subscribe').params).toEqual({ objects: slim })
   // The state explorer and Diagnostics query whatever the slim subscription doesn't carry whole.
@@ -483,7 +483,7 @@ it("keeps the Box's blank spool tag questions in a hidden tab, and not its tag j
 
 it("keeps the Box flow and slot moves in a hidden tab, and not the motion settings", async () => {
   const { hiddenSubscription } = await load()
-  expect(hiddenSubscription(['vo_box_motion'])).toEqual({ vo_box_motion: ['task', 'busy'] })
+  expect(hiddenSubscription(['vo_box_motion'])).toEqual({ vo_box_motion: ['task', 'busy', 'run_out'] })
 })
 
 it('narrows again after a Klipper restart while the tab stays hidden', async () => {

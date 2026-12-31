@@ -73,6 +73,7 @@ Valve Oil's earlier `TLTG_` command names, and the earlier `OPTIMIZED_` names of
 | [`VO_RETRACT LENGTH= SPEED=`](qidi-box.md#extruding-and-retracting-by-hand) | Retracts the filament at the toolhead by `LENGTH` mm at `SPEED` mm/s, and pulls a loaded QIDI Box slot back with it. |
 | [`VO_BOX_FEED_RETRY`](qidi-box.md#extruding-and-retracting-by-hand) | Has the QIDI Box feed the loaded slot again after it stopped with no print running. |
 | [`VO_BOX_SLOT_JOG SLOT= DISTANCE=`](qidi-box.md#moving-a-slot-by-hand) | Moves a QIDI Box slot's filament toward the toolhead or back toward the spool by a set distance. |
+| [`VO_BOX_PURGE_REST`](qidi-box.md#a-print-that-ends-after-a-slot-ran-out) | Purges the rest of a QIDI Box slot that ran out from the toolhead at the waste chute. Not during a print. |
 | [`VO_BOX_SLOT_EJECT SLOT=`](qidi-box.md#ejecting-during-a-print) | Ejects a QIDI Box slot the running print doesn't use, while it prints. |
 | [`VO_BOX_HUMIDITY`](qidi-box.md#box-humidity) | Shows each QIDI Box's humidity and temperature, how long it has been at or above the warning level, and the humidity warning settings. |
 | [`M300 [S<Hz>] [P<ms>]`](tools.md#beeper-songs) | Plays a note on the beeper, as Marlin's `M300` does. `S0` rests. |

@@ -251,13 +251,8 @@ fn candidate_row(ui: &mut Ui<Action>, r: Rect, slot: Option<&Slot>, index: usize
 
 fn slot_line(ui: &mut Ui<Action>, slot: &Slot, x: f32, y: f32, width: f32, dim: bool) {
     let t = ui.theme;
-    let color = slot.color.unwrap_or(t.inset);
-    ui.push(Step::Box {
-        r: Rect::new(x, y + 4.0, 34.0, 34.0),
-        radius: 9.0,
-        fill: color,
-        ring: Some(Ring::inset(t.line, 1.0)),
-    });
+    let look = slot.look.or(t.inset.into());
+    widgets::look_box(ui, Rect::new(x, y + 4.0, 34.0, 34.0), 9.0, &look, Ring::inset(t.line, 1.0));
     let label = &slot.label;
     widgets::text(ui, x + 44.0, y, lh(16.0), label, TextStyle::new(16.0, BOLD), if dim { t.ink } else { t.accent_ink });
     let name = model::filament_name(slot, ui.locale()).unwrap_or_else(|| ui.tr("Unknown filament").into());
