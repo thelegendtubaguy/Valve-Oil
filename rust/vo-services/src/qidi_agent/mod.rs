@@ -8,9 +8,8 @@
 //! - saving box_count;
 //! - the error list ([`errors`]), the print file list and statistics and the official filament list ([`files`]), and
 //!   LAN discovery ([`lan`]);
-//! - the plate thumbnails of .gcode.3mf files under printer_data/gcodes/.thumbs, where QIDI's Moonraker names them
-//!   ([`thumbnails`]);
-//! - and, not one of the app's duties, keeping the camera capturing every frame for a timelapse ([`camera_keeper`]).
+//! - and the plate thumbnails of .gcode.3mf files under printer_data/gcodes/.thumbs, where QIDI's Moonraker names them
+//!   ([`thumbnails`]).
 //!
 //! The app's QIDI cloud work, its P2P remote access, and its decryption of the cloud account for QIDI's MQTT component
 //! are done by nothing, since Valve Oil keeps the printer off QIDI's servers. So is the
@@ -22,7 +21,6 @@
 //! Moonraker's notifications are taken one at a time on the connection's reader thread, holding [`Inner`], as the
 //! Python agent took them on its event loop. Whatever they lead to that waits for Moonraker runs on another thread.
 
-mod camera_keeper;
 mod errors;
 pub(crate) mod files;
 mod lan;
@@ -104,14 +102,13 @@ fn usb_box_count() -> i64 {
 /// The Klipper objects and fields the agent follows. Each part asks for its own, and Moonraker gets their union, each
 /// object's fields sorted, in the order the parts were set up.
 fn subscribed() -> Map<String, Value> {
-    let parts: [&[(&str, &[&str])]; 7] = [
+    let parts: [&[(&str, &[&str])]; 6] = [
         print_state::OBJECTS,
         resume::OBJECTS,
         &[("save_variables", &["variables"])],
         errors::OBJECTS,
         errors::BOARD_OBJECTS,
         lan::OBJECTS,
-        camera_keeper::OBJECTS,
     ];
     let mut objects: Vec<(&str, Vec<&str>)> = Vec::new();
     for part in parts {
@@ -142,7 +139,6 @@ pub struct Inner {
     print_state: print_state::Recorder,
     resume: resume::Watch,
     errors: errors::Errors,
-    keeper: camera_keeper::Keeper,
     /// Moonraker connected since the SSDP sender last took its values.
     ssdp_stale: bool,
 }
@@ -255,7 +251,6 @@ impl Agent {
         print_state::update(self, inner, changes);
         resume::update(self, inner, print_before.as_deref(), changes);
         errors::status_update(self, inner, changes);
-        camera_keeper::status_update(self, inner, changes);
     }
 
     /// Keep [`NOTIFICATIONS`] in step with the methods taken here.
@@ -282,10 +277,6 @@ impl Agent {
                 self.thumbnails.file_change(params.as_ref());
                 let mut inner = self.lock();
                 errors::file_change(self, &mut inner, params.as_ref());
-            }
-            "notify_timelapse_event" => {
-                let agent = Arc::clone(self);
-                thread::spawn(move || camera_keeper::refresh(&agent));
             }
             _ => {}
         }
@@ -357,7 +348,6 @@ impl Agent {
             errors::usb_check(self, &mut inner);
             inner.ssdp_stale = true;
         }
-        camera_keeper::refresh(self);
     }
 
     /// Save box_count from the USB Boxes connected, as QIDI's app did: after connecting to Moonraker and each
@@ -409,14 +399,13 @@ impl rpc::Handler for Handler {
 }
 
 /// The notifications [`Agent::notification`] acts on.
-const NOTIFICATIONS: [&str; 7] = [
+const NOTIFICATIONS: [&str; 6] = [
     "notify_status_update",
     "notify_klippy_ready",
     "notify_klippy_shutdown",
     "notify_klippy_disconnected",
     "notify_gcode_response",
     "notify_filelist_changed",
-    "notify_timelapse_event",
 ];
 
 fn connect_once(agent: &Arc<Agent>, socket: &std::path::Path) -> Result<(), String> {
@@ -606,7 +595,6 @@ pub fn main(args: &[String]) -> u8 {
             print_state: print_state::Recorder::new(),
             resume: resume::Watch::default(),
             errors: errors::Errors::new(),
-            keeper: camera_keeper::Keeper::default(),
             ssdp_stale: false,
         }),
         events: Mutex::new(events),

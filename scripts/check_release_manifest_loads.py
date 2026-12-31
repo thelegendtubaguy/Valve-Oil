@@ -5,7 +5,7 @@ state this checkout writes.
 An update check or Update now on an earlier release installs the new release, then loads the new bundle's
 package.yaml with the parser it is running, the earlier release's. A value that parser rejects ends the update with an
 error after it installed. The installed version is then recorded as unknown, and a reboot the install left pending
-waits for the next hourly check. This loads package.yaml with installer/runtime/manifest.py from each release tag
+waits for the next check. This loads package.yaml with installer/runtime/manifest.py from each release tag
 from OLDEST on, in a Python that sees only that release's runtime and the yaml it vendors.
 
 That updater then reads the installed state with its own code: where the new package.yaml says it is

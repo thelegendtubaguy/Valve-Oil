@@ -1,3 +1,6 @@
 installer/klipper/qidi/*.py -text whitespace=-trailing-space,cr-at-eol
 installer/tests/fixtures/source-patches/**/*.py -text whitespace=-trailing-space,cr-at-eol
 installer/tests/fixtures/moonraker_timelapse_history.py -text whitespace=-trailing-space,cr-at-eol
+installer/tests/fixtures/moonraker_history.py -text whitespace=-trailing-space,cr-at-eol
+installer/tests/fixtures/moonraker_klippy_connection.py -text whitespace=-trailing-space,cr-at-eol
+installer/tests/fixtures/moonraker_proc_stats.py -text whitespace=-trailing-space,cr-at-eol

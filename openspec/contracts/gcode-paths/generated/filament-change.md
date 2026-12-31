@@ -308,7 +308,7 @@ Forbidden patterns:
 
 Condition: `every move to the chute; skipped once within 2 s of a cut handed to Valve Oil's tool change`
 
-Source: `installer/klipper/macros/motion.cfg:14-26`
+Source: `installer/klipper/macros/motion.cfg:14-28`
 
 Direct visible macro calls in branch slice:
 
@@ -459,7 +459,7 @@ Forbidden patterns:
 
 Condition: `every move to the chute outside a cancel; X and Y are homed first if they aren't`
 
-Source: `installer/klipper/macros/motion.cfg:30-32`
+Source: `installer/klipper/macros/motion.cfg:32-34`
 
 Direct visible macro calls in branch slice:
 
@@ -479,7 +479,7 @@ Forbidden patterns:
 
 Condition: `Valve Oil's Box flows and QIDI's macros on every printer; X and Y are homed first if they aren't`
 
-Source: `installer/klipper/macros/motion.cfg:37-47`
+Source: `installer/klipper/macros/motion.cfg:40-50`
 
 Direct visible macro calls in branch slice:
 
@@ -501,7 +501,7 @@ Forbidden patterns:
 
 Condition: `every move to the chute on every printer; positions are the printer's _vo_printer chute_* data and _km_globals' park position, travel runs at the printer's top speed, and the push into the chute and the slide along it at 58 mm/s`
 
-Source: `installer/klipper/macros/motion.cfg:90-112`
+Source: `installer/klipper/macros/motion.cfg:93-115`
 
 Direct visible macro calls in branch slice:
 

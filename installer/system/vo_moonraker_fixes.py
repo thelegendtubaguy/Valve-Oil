@@ -71,12 +71,43 @@
 # below Moonraker, at nice 10 like those services, with the same command line
 # otherwise, so the video it makes is the same.
 #
+# moonraker-timelapse takes each frame with wget from the camera's streamer,
+# which captures about a frame a second while nobody watches, so that frame can
+# be from before the toolhead was parked. Here a frame of the printer's own
+# camera comes from Valve Oil's camera service (vo-services camera), which
+# wakes the camera and answers with a frame captured after the request. When
+# that service doesn't answer in FRESH_FRAME_TIME, the frame comes from the
+# streamer after all. Klipper calls vo_timelapse_wake as the toolhead sets off
+# to where the frame is taken, so the camera is awake by the time it gets there.
+#
 # moonraker-timelapse deletes a print's frames when the next file is selected,
 # also while ffmpeg still makes the video from them. Here it tells Klipper's
 # vo_print_queue when it starts to save a video or the frames, how far it is,
 # and when it has ended, so a queued print waits for it. When the operator
 # starts the print without the video, Klipper calls vo_timelapse_stop, which
-# ends that ffmpeg. The video and the frames are saved as before.
+# ends that ffmpeg. The video and the frames are saved as before. The frames'
+# zip is written in a worker thread, as Moonraker answers nobody while it
+# writes tens of megabytes on its event loop.
+#
+# Moonraker reads its own memory use once a second from
+# /proc/self/smaps_rollup, for which the kernel walks every page Moonraker
+# has. Measured on a Plus 5 that read takes 7.9 ms, of 14.3 ms of CPU for all
+# the once-a-second statistics. Here the same number comes from
+# /proc/self/statm, which takes 0.34 ms, and the files the statistics come
+# from stay open. The kernel counts statm's pages for each thread in batches of
+# up to 64, so it can differ by some hundred kB.
+#
+# Four smaller fixes change QIDI's code in one place each, only in the files
+# listed in REVIEWED_SHA256:
+# - a status update looks only at the objects that changed for each client,
+#   rather than at everything the client subscribed to,
+# - a client that subscribes again gets the answer to its request without an
+#   update sent just before it, and one that subscribes to nothing no longer
+#   counts as a subscriber,
+# - an edit of a job in the history passes its value to the database apart from
+#   the statement, so an apostrophe in it no longer fails, and
+# - an upload stays in its root folder, not in one beside it whose name starts
+#   with the root's.
 #
 # Moonraker loads the printer's own spool library (vo_spool_library.py, beside
 # this module) after its core components, without a section for it in
@@ -91,9 +122,10 @@
 # moonraker.components.extensions, moonraker.components.dbus_manager,
 # moonraker.components.file_manager.file_manager,
 # moonraker.components.moonraker_status_update,
-# moonraker.components.shell_command, and moonraker.components.timelapse, and
-# the modules the fixes use are
-# imported when Moonraker loads those components.
+# moonraker.components.shell_command, moonraker.components.timelapse,
+# moonraker.components.proc_stats, moonraker.components.klippy_connection, and
+# moonraker.components.history, and the modules the fixes use are imported when
+# Moonraker loads those components.
 
 import sys
 
@@ -107,6 +139,20 @@ FILE_MANAGER_MODULE = "moonraker.components.file_manager.file_manager"
 STATUS_UPDATE_MODULE = "moonraker.components.moonraker_status_update"
 SHELL_COMMAND_MODULE = "moonraker.components.shell_command"
 TIMELAPSE_MODULE = "moonraker.components.timelapse"
+PROC_STATS_MODULE = "moonraker.components.proc_stats"
+KLIPPY_CONNECTION_MODULE = "moonraker.components.klippy_connection"
+HISTORY_MODULE = "moonraker.components.history"
+# QIDI's files these fixes were reviewed with, by sha256 with LF line endings:
+# the same in Max 4 01.01.07.01 and 01.01.07.02, Plus 5 01.01.02.01 and
+# 01.01.02.02, Smart 5 01.01.02.01, and Q2 01.01.03.04.
+REVIEWED_SHA256 = {
+    PROC_STATS_MODULE:
+        "30d4df123a54ecd1124f520d0d2168fc136d534b9459728bd4c8d40c5dcc2268",
+    KLIPPY_CONNECTION_MODULE:
+        "b7e8ae15dd8b21250e7de2ce87b1d07e99b210546c8743119d02fe80a40b554c",
+    HISTORY_MODULE:
+        "1af4d0e199a8122f0ed4413a91c179a46130b274facaf0c5a08285fdac684460",
+}
 # vo_print_queue's endpoint for the timelapse, told at least this often, in
 # seconds, as it stops waiting for a Moonraker it no longer hears.
 TIMELAPSE_ENDPOINT = "vo_print_queue/timelapse"
@@ -115,6 +161,15 @@ TIMELAPSE_EVERY = 10.
 TIMELAPSE_STEP = 1.
 # How long a stop looks for the ffmpeg of a video that has just begun.
 TIMELAPSE_STOP = 5.
+# The printer's own camera, as the timelapse asks for it.
+OWN_CAMERA = frozenset(
+    "http://%s/?action=snapshot" % (address,) for address in (
+        "localhost/webcam", "127.0.0.1/webcam",
+        "localhost:8080", "127.0.0.1:8080"))
+# Where the camera service listens (installer/runtime/camera_service.py).
+CAMERA_SERVICE = ("127.0.0.1", 7141)
+# How long a frame from it may take, in seconds. It waits 0.9 s for a new one.
+FRESH_FRAME_TIME = 1.5
 NICE = "/usr/bin/nice"
 FFMPEG_NICE_STEPS = 15
 # QIDI's moonraker_status_update.py, by sha256: Max 4 01.01.06.03 and both
@@ -173,6 +228,41 @@ def _imports():
     import math
     import os
     import time
+
+
+def _reviewed_source(module):
+    """The module's source with LF line endings, when it is the file
+    REVIEWED_SHA256 lists for it."""
+    import hashlib
+    try:
+        with open(module.__file__, "rb") as file:
+            source = file.read().replace(b"\r\n", b"\n")
+    except Exception:
+        return None
+    if hashlib.sha256(source).hexdigest() != REVIEWED_SHA256[module.__name__]:
+        logging.info("vo_moonraker_fixes: %s left as it is; it differs from "
+                     "the version this fix is for", module.__name__)
+        return None
+    return source.decode()
+
+
+def _edit(module, source, owner, name, edits):
+    """Replace a method with the same source, edited. Each edit names text
+    that is in the method once, and what takes its place."""
+    import __future__
+    import textwrap
+    first = vars(owner)[name].__code__.co_firstlineno
+    lines = source.splitlines(True)[first - 1:]
+    method = textwrap.dedent("".join(inspect.getblock(lines)))
+    for before, after in edits:
+        if method.count(before) != 1:
+            raise ValueError("%s has changed" % (name,))
+        method = method.replace(before, after)
+    names = {}
+    exec(compile(method, "<%s, edited by Valve Oil>" % (module.__name__,),
+                 "exec", __future__.annotations.compiler_flag),
+         vars(module), names)
+    setattr(owner, name, names[name])
 
 
 # ---- MQTT -------------------------------------------------------------------
@@ -498,6 +588,121 @@ def apply_status_update(module):
     module.copy = _StatusCopies(copy.deepcopy)
     logging.info("vo_moonraker_fixes: Moonraker's status copied only when "
                  "it changes")
+    return True
+
+
+# ---- Statistics -------------------------------------------------------------
+
+class _KeptOpen:
+    """Stands in for the pathlib.Path QIDI's code reads a /proc or /sys file
+    from, and keeps the file open between reads."""
+
+    def __init__(self, path):
+        self.path = str(path)
+        self.file = None
+
+    def read_text(self):
+        file = self.file
+        if file is None:
+            file = self.file = open(self.path, "rb", buffering=0)
+        data = b""
+        try:
+            while True:
+                part = os.pread(file.fileno(), 16384, len(data))
+                if not part:
+                    return data.decode()
+                data += part
+        except OSError:
+            # Opened again for the next read.
+            self.file = None
+            raise
+
+
+class _OwnMemory(_KeptOpen):
+    """/proc/self/statm, in the words of smaps_rollup."""
+
+    def read_text(self):
+        pages = int(super().read_text().split()[1])
+        return "Rss: %d kB" % (pages * os.sysconf("SC_PAGE_SIZE") // 1024,)
+
+
+def apply_proc_stats(module):
+    """Patch Moonraker's moonraker.components.proc_stats after it is
+    imported."""
+    _imports()
+    source = _reviewed_source(module)
+    if source is None:
+        return False
+    stats = module.ProcStats
+    init = stats.__init__
+    if hasattr(init, "_vo_kept_open"):
+        return True
+
+    def __init__(self, *args, **kwargs):
+        init(self, *args, **kwargs)
+        self.smaps = _OwnMemory("/proc/self/statm")
+        for name in ("temp_file", "netdev_file", "cpu_stats_file",
+                     "meminfo_file"):
+            setattr(self, name, _KeptOpen(getattr(self, name)))
+
+    __init__._vo_kept_open = init
+    stats.__init__ = __init__
+    return True
+
+
+# ---- Klipper's connection ---------------------------------------------------
+
+def apply_klippy_connection(module):
+    """Patch Moonraker's moonraker.components.klippy_connection after it is
+    imported, as upstream Moonraker's b559b9a and b8388db do."""
+    _imports()
+    source = _reviewed_source(module)
+    if source is None:
+        return False
+    _edit(module, source, module.KlippyConnection, "_process_status_update", ((
+        """\
+        for name, fields in sub.items():
+            if name in status:
+                val: Dict[str, Any] = dict(status[name])
+                if fields is not None:
+                    val = {k: v for k, v in val.items() if k in fields}
+                if val:
+                    conn_status[name] = val
+""", """\
+        for name in sub.keys() & status.keys():
+            fields = sub[name]
+            val: Dict[str, Any] = dict(status[name])
+            if fields is not None:
+                val = {k: v for k, v in val.items() if k in fields}
+            if val:
+                conn_status[name] = val
+"""),))
+    _edit(module, source, module.KlippyConnection, "_request_subscripton", (
+        # Only once Klipper has answered, so a request that fails leaves the
+        # client what it had.
+        ("        if status_diff:\n",
+         "        self.subscriptions.pop(conn, None)\n"
+         "        if status_diff:\n"),
+        ("        self.subscriptions[conn] = requested_sub\n",
+         "        if requested_sub:\n"
+         "            self.subscriptions[conn] = requested_sub\n")))
+    return True
+
+
+# ---- History ----------------------------------------------------------------
+
+def apply_history(module):
+    """Patch QIDI's moonraker.components.history after it is imported."""
+    _imports()
+    source = _reviewed_source(module)
+    if source is None:
+        return False
+    _edit(module, source, module.History, "_handle_update_one_job_id", ((
+        """SET {update_fields} = '{update_value}' "
+            f"WHERE job_id = {job_id}"
+""", """SET {update_fields} = ? "
+            f"WHERE job_id = {job_id}", [str(update_value)]
+"""),))
     return True
 
 
@@ -989,6 +1194,12 @@ def apply_file_reads(module):
     manager_class._handle_directory_request = \
         methods["directory_off_loop"](handler, request_type.GET)
     node_class.scan_node = methods["scan_node"]
+    # As upstream Moonraker's 0f5e024 does.
+    with open(module.__file__, encoding="utf-8") as source:
+        _edit(module, source.read(), manager_class, "_parse_upload_args", ((
+            "if not dest_path.startswith(root_path):\n",
+            "if os.path.commonpath([root_path, dest_path]) \\\n"
+            "            != os.path.abspath(root_path):\n"),))
     logging.info("vo_moonraker_fixes: files read once each, folder listings "
                  "read off the event loop")
     return True
@@ -1007,12 +1218,48 @@ def _runs_ffmpeg(cmd):
     return bool(program) and os.path.basename(program[0]) == "ffmpeg"
 
 
-def _ffmpeg_niced(build):
+class _FreshFrame:
+    """A timelapse frame's wget: from the camera service, or else from the
+    camera's streamer."""
+
+    def __init__(self, fresh, plain):
+        self.fresh = fresh
+        self.plain = plain
+
+    async def run(self, **kwargs):
+        try:
+            if await self.fresh.run(**dict(
+                    kwargs, timeout=FRESH_FRAME_TIME, log_complete=False)):
+                return True
+        except Exception:
+            logging.debug("vo_moonraker_fixes: no frame from the camera "
+                          "service", exc_info=True)
+        return await self.plain.run(**kwargs)
+
+
+def _own_frame(cmd):
+    """The command for a frame of the printer's own camera, asking the camera
+    service instead. None for any other command."""
+    words = cmd.split()
+    if words[:1] != ["wget"] or "-O" not in words:
+        return None
+    url = next((word for word in words if word in OWN_CAMERA), None)
+    return url and cmd.replace(
+        url, "http://%s:%d/?action=snapshot&fresh=1" % CAMERA_SERVICE, 1)
+
+
+def _commands_changed(build):
     """ShellCommandFactory.build_shell_command: an ffmpeg command started
-    through nice, any other command as it is."""
+    through nice, a timelapse frame from the camera service, any other command
+    as it is."""
     def build_shell_command(self, cmd, *args, **kwargs):
-        if isinstance(cmd, str) and _runs_ffmpeg(cmd):
-            cmd = f"{NICE} -n {FFMPEG_NICE_STEPS} {cmd}"
+        if isinstance(cmd, str):
+            fresh = _own_frame(cmd)
+            if fresh is not None:
+                return _FreshFrame(build(self, fresh, *args, **kwargs),
+                                   build(self, cmd, *args, **kwargs))
+            if _runs_ffmpeg(cmd):
+                cmd = f"{NICE} -n {FFMPEG_NICE_STEPS} {cmd}"
         return build(self, cmd, *args, **kwargs)
     build_shell_command._vo_niced = build
     return build_shell_command
@@ -1027,11 +1274,11 @@ def apply_shell_command(module):
         if isinstance(factory, type) else None
     if not callable(build) or not os.access(NICE, os.X_OK):
         logging.info("vo_moonraker_fixes: ffmpeg left at Moonraker's "
-                     "priority; Moonraker's shell_command code or nice "
+                     "priority, and timelapse frames as they are; Moonraker's shell_command code or nice "
                      "differs from what this fix is for")
         return False
     if not hasattr(build, "_vo_niced"):
-        factory.build_shell_command = _ffmpeg_niced(build)
+        factory.build_shell_command = _commands_changed(build)
     return True
 
 
@@ -1073,7 +1320,6 @@ class _TimelapseSaving:
             self.progress, self.stopped = 0, False
             # The last video's 100 percent otherwise.
             self.component.lastrenderprogress = 0
-            # Before the frames' zip, which holds up Moonraker until it's done.
             await self.tell(0)
             self.teller = asyncio.ensure_future(self._keep_telling())
         try:
@@ -1116,12 +1362,42 @@ class _TimelapseSaving:
                 os.remove(os.path.join(folder, name))
 
 
+async def _zip_frames(zip_class, path, frames):
+    """Write the frames' zip as saveFramesZip does, off the event loop."""
+    def write():
+        with zip_class(path, "w") as zipped:
+            for frame in frames:
+                zipped.write(frame, frame.split("/")[-1])
+    await asyncio.get_running_loop().run_in_executor(None, write)
+
+
+def _zip_in_thread(module, timelapse):
+    with open(module.__file__, encoding="utf-8") as source:
+        _edit(module, source.read(), timelapse, "saveFramesZip", ((
+            """\
+        zipObj = ZipFile(self.out_dir + outfileFull, "w")
+
+        for frame in filelist:
+            zipObj.write(frame, frame.split("/")[-1])
+""", """\
+        await _vo_zip_frames(ZipFile, self.out_dir + outfileFull, filelist)
+"""),))
+    module._vo_zip_frames = _zip_frames
+
+
 def apply_timelapse(module):
     """Patch Moonraker's moonraker.components.timelapse after it is
     imported."""
     _imports()
     timelapse = getattr(module, "Timelapse", None)
     methods = vars(timelapse) if isinstance(timelapse, type) else {}
+    if inspect.iscoroutinefunction(methods.get("saveFramesZip")) \
+            and not hasattr(methods.get("render"), "_vo_told"):
+        try:
+            _zip_in_thread(module, timelapse)
+        except Exception as error:
+            logging.info("vo_moonraker_fixes: the timelapse frames' zip is "
+                         "written on the event loop: %s", error)
     init, render, save_frames, progress = (methods.get(name) for name in (
         "__init__", "render", "saveFramesZip", "ffmpeg_cb"))
     if not callable(init) or not callable(progress) \
@@ -1138,6 +1414,26 @@ def apply_timelapse(module):
         self._vo_saving = _TimelapseSaving(self)
         self.server.register_remote_method(
             "vo_timelapse_stop", self._vo_saving.stop)
+        self.server.register_remote_method(
+            "vo_timelapse_wake", self._vo_wake_camera)
+
+    async def wake_camera(self):
+        """Have the camera capture every frame by the time one is taken."""
+        if not self.config['enabled'] \
+                or self.config['snapshoturl'] not in OWN_CAMERA:
+            return
+        try:
+            reader, writer = await asyncio.wait_for(
+                asyncio.open_connection(*CAMERA_SERVICE), FRESH_FRAME_TIME)
+            try:
+                writer.write(b"GET /?action=wake HTTP/1.0\r\n\r\n")
+                await asyncio.wait_for(reader.read(), FRESH_FRAME_TIME)
+            finally:
+                writer.close()
+        except (OSError, asyncio.TimeoutError):
+            # The frame wakes it, a little later.
+            logging.debug("vo_moonraker_fixes: the camera wasn't woken",
+                          exc_info=True)
 
     # QIDI's newer component also passes render the name of the print.
     async def told_render(self, *args, **kwargs):
@@ -1166,6 +1462,7 @@ def apply_timelapse(module):
 
     told_render._vo_told = render
     timelapse.__init__ = __init__
+    timelapse._vo_wake_camera = wake_camera
     timelapse.render = told_render
     timelapse.saveFramesZip = told_save_frames
     timelapse.ffmpeg_cb = told_progress
@@ -1278,6 +1575,10 @@ def install():
                                (STATUS_UPDATE_MODULE, apply_status_update),
                                (SHELL_COMMAND_MODULE, apply_shell_command),
                                (TIMELAPSE_MODULE, apply_timelapse),
+                               (PROC_STATS_MODULE, apply_proc_stats),
+                               (KLIPPY_CONNECTION_MODULE,
+                                apply_klippy_connection),
+                               (HISTORY_MODULE, apply_history),
                                (SERVER_MODULE, apply_server)):
         if module_name not in installed:
             sys.meta_path.insert(0, _Finder(module_name, patch))

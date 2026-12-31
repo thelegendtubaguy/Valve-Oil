@@ -78,9 +78,77 @@ WEB_STOCK = ("        need_extract: bool = web_request.get_boolean('need_extract
 WEB_PATCHED = WEB_STOCK + ("        await self._vo_refuse_start_during_print()",)
 CACHE_STOCK = ('        homedir = os.path.expanduser("~")', "        if(need_extract) :")
 CACHE_PATCHED = ("        await self._vo_refuse_start_during_print()",) + CACHE_STOCK
+# QIDI's start copies the file into .cache on Moonraker's event loop, so Moonraker answered nobody until a large file was
+# copied: no temperatures, no pause, and no other request. The copy, with the emptying before it, now runs in a worker
+# thread. One start runs at a time, so a second one can't empty .cache while the first one's file is copied, and the
+# cloud download waits for it before it empties .cache too.
+LOCK_STOCK = ("        self.eventloop = self.server.get_event_loop()",)
+LOCK_PATCHED = LOCK_STOCK + ("        self._vo_start_lock = asyncio.Lock()",)
+NO_SPACE_STOCK = (
+    '            msg = "!! Insufficient disk space, unable to read the file."',
+    '            self.server.send_event("server:gcode_response", msg)',
+)
+NO_SPACE_PATCHED = (
+    NO_SPACE_STOCK[0],
+    "            # vo: runs in a worker thread, and events are sent on the event loop",
+    "            self.eventloop.asyncio_loop.call_soon_threadsafe(",
+    '                self.server.send_event, "server:gcode_response", msg)',
+)
+FILL_STOCK = (
+    "                os.makedirs(cache_path, exist_ok=True)",
+    "                ",
+    "                for item in os.listdir(cache_path):",
+    "                    item_path = os.path.join(cache_path, item)",
+    "                    if os.path.isfile(item_path):",
+    "                        os.unlink(item_path)",
+    "                    elif os.path.isdir(item_path):",
+    "                        shutil.rmtree(item_path)",
+    "                        ",
+    "                metadata = self.fm.gcode_metadata.metadata.get(filename, None)",
+    "                self.copy_file_to_cache(os.path.join(gcodes_path, filename), os.path.join(base_path, target))",
+)
+FILL_PATCHED = (
+    "                def fill_cache() -> None:",
+    *(f"    {line}".rstrip() for line in FILL_STOCK[:8]),
+    f"    {FILL_STOCK[10]}",
+    "",
+    FILL_STOCK[9],
+    "                # vo: Moonraker answers others while a large file is copied",
+    "                await self.eventloop.run_in_thread(fill_cache)",
+)
+START_END_STOCK = (
+    '        self.server.send_event("klippy_apis:job_start_complete", user)',
+    "        return ret",
+)
+START_END_PATCHED = START_END_STOCK + (
+    "",
+    "    _vo_start_print = start_print",
+    "",
+    "    async def start_print(self, *args: Any, **kwargs: Any) -> str:",
+    "        # vo: one start at a time, from the look at the print's state to Klipper's answer",
+    "        async with self._vo_start_lock:",
+    "            return await self._vo_start_print(*args, **kwargs)",
+)
+CLOUD_CACHE_STOCK = ("            # 4. 清空目录内部（不删除目录本身）",)
+CLOUD_CACHE_PATCHED = (
+    "            # vo: not while a start fills .cache, nor once it prints from it",
+    "            async with self._vo_start_lock:",
+    "                await self._vo_refuse_start_during_print()",
+) + CLOUD_CACHE_STOCK
+# QIDI loads aiohttp, megabytes of Moonraker's memory, only for the cloud download, which seldom or never runs.
+IMPORT_STOCK = ("import traceback", "import aiohttp", "import time")
+IMPORT_PATCHED = ("import traceback", "import asyncio", "import time")
+AIOHTTP_STOCK = ("        upload_dir = '/home/qidi/printer_data/.cache'",)
+AIOHTTP_PATCHED = ("        import aiohttp  # vo: not for every Moonraker, only for this download",) + AIOHTTP_STOCK
 # Patched by releases before 26.12.15.1, which let a start during a print empty .cache.
 PREVIOUS_BLOCKS = ((REQUEST_STOCK, REQUEST_PATCHED), (CLOUD_STOCK, CLOUD_PATCHED), (START_STOCK, START_PATCHED))
-BLOCKS = PREVIOUS_BLOCKS + ((HELPER_STOCK, HELPER_PATCHED), (WEB_STOCK, WEB_PATCHED), (CACHE_STOCK, CACHE_PATCHED))
+# Patched by releases up to 26.12.28.5, which copied the file on the event loop.
+ON_LOOP_BLOCKS = PREVIOUS_BLOCKS + (
+    (HELPER_STOCK, HELPER_PATCHED), (WEB_STOCK, WEB_PATCHED), (CACHE_STOCK, CACHE_PATCHED))
+BLOCKS = ON_LOOP_BLOCKS + (
+    (LOCK_STOCK, LOCK_PATCHED), (NO_SPACE_STOCK, NO_SPACE_PATCHED), (FILL_STOCK, FILL_PATCHED),
+    (START_END_STOCK, START_END_PATCHED), (CLOUD_CACHE_STOCK, CLOUD_CACHE_PATCHED), (IMPORT_STOCK, IMPORT_PATCHED),
+    (AIOHTTP_STOCK, AIOHTTP_PATCHED))
 
 
 class MoonrakerKlippyApisError(InstallerError):
@@ -99,7 +167,7 @@ def patch_klippy_apis(text: str) -> str:
 
     recognized = "class KlippyAPI(APITransport):" in text and "import zipfile" in text
     # A current install, one from an earlier release, or QIDI's own file.
-    for boundary in (len(BLOCKS), len(PREVIOUS_BLOCKS), 0):
+    for boundary in (len(BLOCKS), len(ON_LOOP_BLOCKS), len(PREVIOUS_BLOCKS), 0):
         if recognized and all((is_patched if i < boundary else is_stock)(*block)
                               for i, block in enumerate(blocks)):
             result = text

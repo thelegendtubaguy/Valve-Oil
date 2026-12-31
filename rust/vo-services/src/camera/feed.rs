@@ -6,6 +6,8 @@ use std::net::TcpStream;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use vo_common::clock;
+
 use super::crop::{self, Cropper};
 use super::zoom::Zoom;
 
@@ -15,6 +17,11 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 const BETWEEN: Duration = Duration::from_millis(95);
 const MOST_BYTES: usize = 8 * 1024 * 1024;
 const BOUNDARY: &str = "boundarydonotcross";
+/// How long a timelapse waits for a frame newer than its request, before it gets the last one captured. With nobody
+/// watching the camera, its streamer took 128 to 250 ms on the Plus 5.
+const FRESH: Duration = Duration::from_millis(900);
+/// How long [`Feed::wake`] keeps the camera at its full rate, in seconds, unless a frame is taken before.
+const AWAKE: f64 = 10.0;
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -52,6 +59,8 @@ pub struct Feed {
     news: Condvar,
     zoom: Mutex<Zoom>,
     stills: Mutex<Stills>,
+    /// Until when [`Feed::hold`] keeps the camera awake, while it does.
+    awake: Mutex<Option<Instant>>,
 }
 
 /// One who watches. The reading ends after the last.
@@ -64,10 +73,14 @@ impl Drop for Watching<'_> {
 }
 
 fn ask(what: &str) -> io::Result<BufReader<TcpStream>> {
+    get(&format!("/?action={what}"))
+}
+
+fn get(path: &str) -> io::Result<BufReader<TcpStream>> {
     let mut stream = TcpStream::connect(&*vo_common::net::local(STREAMER))?;
     stream.set_read_timeout(Some(TIMEOUT))?;
     stream.set_write_timeout(Some(TIMEOUT))?;
-    stream.write_all(format!("GET /?action={what} HTTP/1.0\r\nHost: {STREAMER}\r\n\r\n").as_bytes())?;
+    stream.write_all(format!("GET {path} HTTP/1.0\r\nHost: {STREAMER}\r\n\r\n").as_bytes())?;
     let mut reader = BufReader::with_capacity(64 * 1024, stream);
     let mut status = String::new();
     line(&mut reader, &mut status)?;
@@ -85,29 +98,67 @@ fn line(reader: &mut impl BufRead, text: &mut String) -> io::Result<()> {
     }
 }
 
-/// Read headers to the empty line after them. The length they give, if any.
-fn headers(reader: &mut impl BufRead) -> io::Result<Option<usize>> {
-    let (mut text, mut length) = (String::new(), None);
+/// What a frame's headers say.
+#[derive(Default)]
+struct Headers {
+    length: Option<usize>,
+    /// When the camera captured it, by the monotonic clock, with `extra_headers`.
+    grabbed: Option<f64>,
+}
+
+/// Read headers to the empty line after them.
+fn headers(reader: &mut impl BufRead) -> io::Result<Headers> {
+    let (mut text, mut found) = (String::new(), Headers::default());
     loop {
         line(reader, &mut text)?;
         let header = text.trim();
         if header.is_empty() {
-            return Ok(length);
+            return Ok(found);
         }
         if let Some((name, value)) = header.split_once(':') {
             if name.eq_ignore_ascii_case("content-length") {
-                length = value.trim().parse().ok();
+                found.length = value.trim().parse().ok();
+            } else if name.eq_ignore_ascii_case("x-ustreamer-grab-time") {
+                found.grabbed = value.trim().parse().ok();
             }
         }
     }
 }
 
-fn picture(reader: &mut impl BufRead, bytes: &mut Vec<u8>) -> io::Result<()> {
-    let length = headers(reader)?
+/// Read a picture. When it was captured, if its headers say.
+fn picture(reader: &mut impl BufRead, bytes: &mut Vec<u8>) -> io::Result<Option<f64>> {
+    let found = headers(reader)?;
+    let length = found
+        .length
         .filter(|length| *length <= MOST_BYTES)
         .ok_or(io::ErrorKind::InvalidData)?;
     bytes.resize(length, 0);
-    reader.read_exact(bytes)
+    reader.read_exact(bytes)?;
+    Ok(found.grabbed)
+}
+
+/// The first frame captured after `asked`, by the monotonic clock. A streamer that doesn't say when it captured a frame,
+/// or says it by another clock, has none.
+fn captured_after(asked: f64) -> io::Result<Vec<u8>> {
+    let until = Instant::now() + FRESH;
+    let mut reader = get("/stream?extra_headers=1")?;
+    headers(&mut reader)?;
+    let (mut boundary, mut frame) = (String::new(), Vec::new());
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        reader.get_ref().set_read_timeout(Some(left))?;
+        while !boundary.starts_with("--") {
+            line(&mut reader, &mut boundary)?;
+        }
+        boundary.clear();
+        let grabbed = picture(&mut reader, &mut frame)?;
+        if grabbed.is_some_and(|grabbed| (asked..asked + 60.0).contains(&grabbed)) {
+            return Ok(frame);
+        }
+    }
 }
 
 /// The frame as the zoom shows it, or whole when it can't be cropped.
@@ -126,6 +177,7 @@ impl Feed {
             news: Condvar::new(),
             zoom: Mutex::new(zoom),
             stills: Mutex::default(),
+            awake: Mutex::default(),
         }
     }
 
@@ -139,7 +191,51 @@ impl Feed {
 
     /// Whether the camera gives a picture now.
     pub fn answers(&self) -> io::Result<()> {
-        picture(&mut ask("snapshot")?, &mut Vec::new())
+        picture(&mut ask("snapshot")?, &mut Vec::new()).map(|_| ())
+    }
+
+    /// A picture captured after this was asked for, or the last one when none comes in time. Asking wakes the camera, and
+    /// having it lets the camera go back to about a frame a second.
+    pub fn fresh(&self) -> io::Result<Arc<Vec<u8>>> {
+        let taken = captured_after(clock::monotonic());
+        if let Some(until) = locked(&self.awake).as_mut() {
+            *until = Instant::now();
+        }
+        match taken {
+            Ok(frame) => {
+                let mut stills = locked(&self.stills);
+                Ok(Arc::new(cropped(&mut stills.cropper, self.zoom(), &frame)))
+            }
+            Err(error) => {
+                println!("no new frame for the timelapse, so it gets the last one: {error}");
+                self.still()
+            }
+        }
+    }
+
+    /// Have the camera capture every frame from now on, so [`Feed::fresh`] soon gets one.
+    pub fn wake(self: &Arc<Self>) {
+        let mut awake = locked(&self.awake);
+        if awake.replace(Instant::now() + clock::seconds(AWAKE)).is_none() {
+            let feed = Arc::clone(self);
+            std::thread::spawn(move || feed.hold());
+        }
+    }
+
+    /// Hold a stream of frame headers alone. ustreamer captures every frame while it has a stream client.
+    fn hold(&self) {
+        let mut stream = get("/stream?zero_data=1");
+        let mut bytes = [0; 4096];
+        loop {
+            let lost = !stream
+                .as_mut()
+                .is_ok_and(|stream| matches!(stream.read(&mut bytes), Ok(count) if count > 0));
+            let mut awake = locked(&self.awake);
+            if lost || awake.is_none_or(|until| Instant::now() >= until) {
+                *awake = None;
+                return;
+            }
+        }
     }
 
     pub fn still(&self) -> io::Result<Arc<Vec<u8>>> {

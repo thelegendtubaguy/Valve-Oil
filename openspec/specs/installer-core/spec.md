@@ -117,7 +117,7 @@ Install, reinstall, restore, and uninstall SHALL execute as serialized, idle-pri
 - **WHEN** Update now races another installer or automatic update for the installer lock
 - **THEN** only the lock owner creates or finishes its update run and clears its pending release
 - **AND** the losing request reports the lock conflict without replacing the active run
-- **AND** the status API blocks mutations while an exclusive kernel lock is held, even before a run record exists, without claiming a shared print-admission lock or an unenrolled hourly check is an update
+- **AND** the status API blocks mutations while an exclusive kernel lock is held, even before a run record exists, without claiming a shared print-admission lock or an unenrolled update check is an update
 
 #### Scenario: Mutation begins only after complete preflight
 - **WHEN** a mutating operation starts
@@ -492,9 +492,9 @@ Valve Oil SHALL record its installed state as JSON in the file `installer/packag
 - **AND** `scripts/check_release_manifest_loads.py` fails when a published release's own code reads a state this release writes differently, by the name the new package description gives or, from 26.11.22.3 on, by its own
 
 ### Requirement: A run reads the installed state once and writes it only when it changes
-An installer run, including the hourly update check, SHALL parse the installed state at most once while neither of its files changes, and SHALL NOT write either file, or the copy of the system ledger kept beside the config folder, when what it would write is already there.
+An installer run, including the update check, SHALL parse the installed state at most once while neither of its files changes, and SHALL NOT write either file, or the copy of the system ledger kept beside the config folder, when what it would write is already there.
 
-#### Scenario: The hourly check on an idle printer
+#### Scenario: The update check on an idle printer
 - **WHEN** the update check runs, and on an enrolled idle printer whose release is current goes on to reconcile the system changes, which change nothing
 - **THEN** it parses the installed state once, and neither state file nor the ledger's copy is written
 

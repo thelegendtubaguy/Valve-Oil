@@ -185,6 +185,20 @@ The installer SHALL install the package's Moonraker fixes module into QIDI's Moo
 - **THEN** it removes the path file, then the module, and restarts Moonraker, leaving QIDI's virtualenv as it was
 - **AND** a file changed after install is preserved and reported
 
+#### Scenario: Moonraker answers during long file work
+- **WHEN** a print start copies its file, or a timelapse's frames are saved as a zip
+- **THEN** Moonraker keeps answering other requests and sending updates
+- **AND** a second start waits for the first, and is refused once that one prints, so the file being copied stays in place
+- **AND** a file that can't be copied fails the start with the same errors as without Valve Oil
+
+#### Scenario: Moonraker's statistics
+- **WHEN** Moonraker sends its once-a-second statistics
+- **THEN** they hold the same fields in the same units as without Valve Oil
+
+#### Scenario: Another version of a Moonraker component
+- **WHEN** a component the module changes isn't one it was reviewed with
+- **THEN** Moonraker runs that component as it is
+
 ### Requirement: Moonraker speedup packages
 The installer SHALL make the `msgspec` and `uvloop` packages that QIDI's Moonraker already uses when importable available to it, and the same packages to QIDI's Klipper for Valve Oil's status encoding, from pinned, checksum-verified wheels in the release bundle, without replacing anything in QIDI's Moonraker or Klipper virtualenv, and SHALL keep the change reversible.
 
@@ -239,10 +253,10 @@ Normal install and update SHALL make QIDI's boot-time camera setup for crowsnest
 - **AND** uninstall removes only an unchanged package drop-in
 
 ### Requirement: The camera captures fully only while it is watched
-Normal install and update SHALL have the camera capture about one frame a second while no stream viewer is connected and no print with Moonraker's timelapse enabled is running, and capture at its configured rate otherwise, independently of optional OS optimization policy. Uninstall SHALL put back only what Valve Oil changed that is still as Valve Oil left it.
+Normal install and update SHALL have the camera capture about one frame a second while no stream viewer is connected and no timelapse frame is about to be taken, and capture at its configured rate otherwise, independently of optional OS optimization policy. Uninstall SHALL put back only what Valve Oil changed that is still as Valve Oil left it.
 
 #### Scenario: Nobody watches
-- **WHEN** no stream client is connected to the camera and no print with the timelapse enabled is running
+- **WHEN** no stream client is connected to the camera and no timelapse frame is about to be taken
 - **THEN** the camera captures about one frame a second, and a snapshot returns the latest frame captured
 
 #### Scenario: A viewer streams
@@ -250,9 +264,13 @@ Normal install and update SHALL have the camera capture about one frame a second
 - **THEN** the camera captures at its configured rate while the stream stays open
 
 #### Scenario: Timelapse frames are current
-- **WHEN** a print is printing and Moonraker's timelapse is enabled
-- **THEN** the camera captures at its configured rate, so each timelapse frame shows the printer as it is when the frame is taken
-- **AND** after the print stops printing, or when the timelapse is off, the camera goes back to about one frame a second while nobody watches
+- **WHEN** Moonraker's timelapse takes a frame of the printer's camera
+- **THEN** the camera wakes for it, and the frame is one captured after it was asked for, so it shows the printer as it is then
+- **AND** the camera already captures at its configured rate when the toolhead gets to the chute or to Park Head's position for the frame, and goes back to about one frame a second once the frame is taken, or 10 seconds later when none is
+
+#### Scenario: No new timelapse frame in time
+- **WHEN** no frame captured after the request comes within a second, or Valve Oil's camera service doesn't answer
+- **THEN** the timelapse gets the last frame the camera captured, and the print doesn't wait for it
 
 #### Scenario: QIDI's camera entry streams
 - **WHEN** Moonraker's camera entry is still QIDI's `qidi` entry for the printer's camera, with QIDI's snapshot-polling viewer
@@ -343,7 +361,7 @@ Normal install and update SHALL run Klipper at a higher CPU priority than Moonra
 - **AND** uninstall removes unchanged drop-ins and restarts both services, which brings back QIDI's script
 
 #### Scenario: The update check runs beside Klipper's CPUs
-- **WHEN** the hourly update check runs
+- **WHEN** the update check runs
 - **THEN** it runs at nice 10 on CPUs 0 and 3 while it checks, publishes, or finds the printer busy
 - **AND** an install, a board read or flash, or a QIDI firmware update it starts runs at nice 0 on every CPU, as without the check's priority
 - **AND** a check started from Valve Oil UI keeps the priority it was started with
@@ -416,7 +434,7 @@ After an install or automatic update that applies zram swap, the CPU governor, a
 - **WHEN** an automatic-update check finds such a reboot pending from this boot
 - **THEN** it schedules the reboot only while Klipper is ready, no print is running or paused, Klipper is running no command, every heater target, including the Box heaters, is 0, and the toolhead has not moved for 10 minutes
 - **AND** the scheduled reboot checks all of these again before it runs
-- **AND** otherwise the reboot stays pending for a later hourly check
+- **AND** otherwise the reboot stays pending for a later check, within the hour while no print runs
 
 #### Scenario: The reboot lasts until the next boot
 - **WHEN** the printer has rebooted since those changes, or a later install changed none of them

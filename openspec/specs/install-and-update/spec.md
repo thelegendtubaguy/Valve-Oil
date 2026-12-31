@@ -701,17 +701,26 @@ A firmware update SHALL put back what the operator changed in `printer_data/conf
 - **WHEN** a firmware update resumes after a power loss or a failed attempt at installing QIDI's package
 - **THEN** it carries back the config from the backup taken before QIDI's package first ran, never files QIDI's package installed
 
-### Requirement: How often the check asks for a new release
-The update check SHALL ask GitHub for the selected feed's latest release only as often as the operator chose in Valve Oil UI or on the VO screen, every hour, 6 hours, 12 hours, day, week, or 30 days, and every 6 hours by default, which installs and updates keep. Check now SHALL always ask, and a paired printer's word of a release this printer hasn't seen SHALL make it ask once.
+### Requirement: How often the update check runs
+The update check SHALL run, and ask GitHub for the selected feed's latest release, only as often as the operator chose in Valve Oil UI or on the VO screen, every hour, 6 hours, 12 hours, day, week, or 30 days, and every 6 hours by default, which installs and updates keep. It SHALL also run 5 minutes after the printer starts, and within the hour after an install or a changed update setting. Between checks the timer SHALL find that none is due without starting Python. Check now SHALL always run and ask, and a paired printer's word of a release this printer hasn't seen SHALL make it ask once.
 
 #### Scenario: Between checks
-- **WHEN** the hourly run comes before the chosen time since GitHub last answered
-- **THEN** it doesn't ask GitHub, and still shows the waiting release and does the rest of its work
-- **AND** Last checked stays when GitHub was asked
+- **WHEN** the last check went through, nothing it found waits to be installed by itself, and the chosen time isn't up
+- **THEN** no check runs, and the waiting release and Last checked stay as the last check left them
+
+#### Scenario: An update waits for its window or an idle printer
+- **WHEN** automatic updates are on and the last check left an update, a reboot, or its look at the host's files for later
+- **THEN** a check runs within an hour of the update window opening, and every hour inside it while no print is running or paused, until nothing is left
+- **AND** a run before the chosen time reuses GitHub's last answer unless a release is waiting
+- **AND** the release that Check now found on such a printer is installed the same way
+
+#### Scenario: The printer was off, or its clock was set back
+- **WHEN** the printer starts after any time off, or its clock is behind the last check's time
+- **THEN** the next run is a whole check
 
 #### Scenario: GitHub out of reach
 - **WHEN** a run that asks GitHub gets no answer
-- **THEN** the check says it couldn't check, and each hourly run asks again until GitHub answers
+- **THEN** the check says it couldn't check, and one runs again every hour until GitHub answers
 
 #### Scenario: A release waits on an enrolled printer
 - **WHEN** automatic updates are on, a release is waiting, and a run comes inside the update window

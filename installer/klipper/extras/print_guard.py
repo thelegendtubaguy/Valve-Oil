@@ -1,7 +1,7 @@
 # Valve Oil print guard: no print, Box drying, bed dry, or calibration starts
 # while Valve Oil's installer runs.
 #
-# An installer run (install, update, uninstall, the hourly update check on a
+# An installer run (install, update, uninstall, the update check on a
 # printer with automatic updates) holds ~/printer_data/.vo_installer.lock
 # exclusively, checks that the printer is idle, and then changes files and
 # restarts Klipper. A print that starts after that check would be cut off.

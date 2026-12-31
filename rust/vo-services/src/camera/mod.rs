@@ -14,6 +14,11 @@
 //! While zoomed in, nginx also sends the camera's viewers here instead of to its streamer: `GET /?action=stream` and
 //! `/?action=snapshot` answer as the streamer does, cropped ([`crop`]). A viewer nginx can't serve from here gets the
 //! whole picture from the streamer.
+//!
+//! Moonraker's timelapse takes its frames here (installer/system/vo_moonraker_fixes.py), zoomed in or not. ustreamer
+//! captures about a frame a second while nobody streams, and its snapshot is the last of those.
+//! `GET /?action=snapshot&fresh=1` wakes the camera and answers with a frame captured after the request.
+//! `GET /?action=wake` wakes it for a frame about to be asked for, where the toolhead won't stay long.
 
 mod conf;
 mod crop;
@@ -204,11 +209,21 @@ impl Service {
 
     /// The camera as its streamer serves it, cropped. 502 has nginx answer from the streamer itself.
     fn watch(&self, request: Request) {
-        let streams = request
-            .query()
-            .is_some_and(|query| query.split('&').any(|pair| pair == "action=stream"));
-        if !streams {
-            return request.respond(match self.feed.still() {
+        let asks = |pair: &str| {
+            request
+                .query()
+                .is_some_and(|query| query.split('&').any(|asked| asked == pair))
+        };
+        if asks("action=wake") {
+            self.feed.wake();
+            return request.respond(Reply::empty(204));
+        }
+        if !asks("action=stream") {
+            let taken = match asks("fresh=1") {
+                true => self.feed.fresh(),
+                false => self.feed.still(),
+            };
+            return request.respond(match taken {
                 Ok(picture) => Reply::bytes(200, "image/jpeg", picture.to_vec())
                     .header("Cache-Control", "no-store")
                     .header("Access-Control-Allow-Origin", "*"),

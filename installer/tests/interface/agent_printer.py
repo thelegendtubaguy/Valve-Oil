@@ -3,8 +3,9 @@ fake Moonraker socket that answers the calls the agent makes as QIDI's Moonraker
 from __future__ import annotations
 
 import json
+import time
 
-from installer.tests.interface.harness import WAIT, FakeMoonraker, Printer, RpcFailure, Service
+from installer.tests.interface.harness import WAIT, FakeMoonraker, Printer, Service
 
 SERIAL = "ABC0123456789DEF"
 MANIFEST = "/home/qidi/update/firmware_manifest.json"
@@ -79,7 +80,6 @@ class AgentCase:
         self.config: dict = {}
         # Moonraker's job history, newest first.
         self.jobs: list[dict] = []
-        self.timelapse: dict | None = None
         self.moonraker: FakeMoonraker | None = None
 
     # ---- Moonraker's answers ----
@@ -100,11 +100,6 @@ class AgentCase:
     def history_list(self, params) -> dict:
         return {"count": len(self.jobs), "jobs": self.jobs[:params.get("limit", 50)]}
 
-    def timelapse_settings(self, params) -> dict:
-        if self.timelapse is None:
-            raise RpcFailure(-32601, "Method not found: machine.timelapse.get_settings")
-        return self.timelapse
-
     def methods(self) -> dict:
         return {
             "server.connection.identify": {"connection_id": 1},
@@ -118,7 +113,6 @@ class AgentCase:
             "printer.print.power_off_print": "ok",
             "server.history.list": self.history_list,
             "server.history.update.one_job_id": {"status": "success"},
-            "machine.timelapse.get_settings": self.timelapse_settings,
         }
 
     # ---- The agent ----
@@ -129,12 +123,14 @@ class AgentCase:
             self.moonraker = FakeMoonraker(self.printer, methods=self.methods(), http=False)
             self.addCleanup(self.moonraker.close)
         # Counted before the agent starts, which can connect before the count is taken.
-        asked = len(self.moonraker.called("machine.timelapse.get_settings"))
+        asked = len(self.moonraker.called("printer.info"))
         service = Service(self.implementation, self.printer).start()
         self.addCleanup(lambda: service.process.poll() is None and service.stop())
         if connected:
-            # The agent asks for the timelapse settings last of all as it connects, once Klipper's status is in.
-            self.moonraker.wait_for("machine.timelapse.get_settings", asked + 1)
+            # The agent asks for this last of all as it connects, once Klipper's status is in, and then looks at the USB
+            # drives there are.
+            self.moonraker.wait_for("printer.info", asked + 1)
+            time.sleep(0.05)
         return service
 
     def gcode(self) -> list[str]:
