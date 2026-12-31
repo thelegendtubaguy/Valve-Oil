@@ -103,6 +103,7 @@ The services listen only on the printer itself, and Moonraker checks every reque
 | `~/printer_data/config/vo_chopper_tuning/` | [Chopper tuning](tools.md#chopper-tuning)'s previous and default settings and its reports. Uninstall keeps them. |
 | `~/printer_data/config/vo_phase_correction/` | [Phase correction](tools.md#phase-correction)'s profile and reports. Uninstall keeps them. |
 | `~/.cache/valve-oil/phase-correction/` | Working files of a running phase correction measurement, removed when it ends. |
+| `~/.cache/valve-oil/resonance-test/` | The recordings of a running `SHAPER_CALIBRATE` or `TEST_RESONANCES`, removed when it ends. |
 | `~/printer_data/.vo_qidi_update_folder/` | A copy of QIDI's update folder files for the printer's QIDI firmware, which puts them back after QIDI's Offline Update empties `/home/qidi/update`. See [QIDI's update folder is empty](troubleshooting.md#qidis-update-folder-is-empty). Uninstall removes it. |
 | `~/printer_data/.vo_skip_box_rfid_read` | The boot ID while an install runs. QIDI's start-up Box RFID read is skipped while it's there, and runs again at the next Klipper start. The install removes it when it ends, and after a reboot it skips nothing. |
 | `~/printer_data/valve_oil/filaments.db` | The [filament library](qidi-box.md#the-filament-library), with your own and edited filaments. Install and update replace only Valve Oil's filaments in it, and uninstall leaves it. It's in the install's backups and the support bundle. |

@@ -321,6 +321,25 @@ Valve Oil's configuration SHALL run upstream Klipper's sweeping resonance test f
 - **AND** uninstall puts back QIDI's Q2 `SHAPER_CALIBRATE`
 - **AND** after a stopped home, `SHAPER_CALIBRATE` fails with "Home X, Y and Z first." before any move, and so does `TEST_RESONANCES` where the sweeping test is installed
 
+### Requirement: Klipper's own calibration doesn't burden Klipper
+`SHAPER_CALIBRATE` and `TEST_RESONANCES` SHALL write each accelerometer batch to a file as it arrives, keep no samples in Klipper, and have a low-priority process of its own work out the results. They SHALL recommend the shapers and frequencies Klipper's own `shaper_calibrate.py` gives for the same recording, with its console lines and files.
+
+#### Scenario: Calibration completes
+- **WHEN** `SHAPER_CALIBRATE` has measured its axes
+- **THEN** for each axis the console lists every shaper's fit and the recommended one, Klipper uses it at once, `SAVE_CONFIG` saves it, and `/tmp/calibration_data_<axis>_<name>.csv` holds the spectrum and each shaper's response at each row's frequency
+
+#### Scenario: Resonance test's outputs
+- **WHEN** `TEST_RESONANCES` runs with `OUTPUT` naming `resonances`, `raw_data`, or both
+- **THEN** each is written to `/tmp`, under the name and in the format Klipper gives it, by the time the command ends
+
+#### Scenario: The analysis program is missing
+- **WHEN** either command runs and Valve Oil's program isn't on the printer
+- **THEN** the command fails before the toolhead moves and says to install Valve Oil again
+
+#### Scenario: The recording or the analysis fails
+- **WHEN** the accelerometer sends no data, the disk fails, or the analysis fails or doesn't finish in 10 minutes
+- **THEN** the command fails with the reason, Klipper keeps running, and the axis keeps the shaper it had
+
 ### Requirement: Shake&Tune's tools run in Valve Oil
 Valve Oil SHALL provide Shake&Tune's five tools on both Klippers under their upstream command names and parameters: input shaper per axis, belt comparison, vibrations profile, accelerometer axes map, and holding one excitation frequency. A tool SHALL refuse to start, before any motion, when the printer lacks what it needs. A tool SHALL never set the toolhead's acceleration to zero.
 
