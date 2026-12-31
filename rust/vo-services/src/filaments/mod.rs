@@ -654,7 +654,7 @@ pub(crate) mod tests {
         assert_eq!(service.qidi_text().unwrap(), made());
         // A change whose copy couldn't be written.
         follow::Library::write_copy(&service, &service.inputs()).unwrap();
-        fs::create_dir(copy.with_extension("json.tmp")).unwrap();
+        fs::create_dir(copy.with_file_name(format!(".qidi-filaments.json.{}.tmp", std::process::id()))).unwrap();
         save("Another PLA");
         assert!(!fs::read_to_string(&copy).unwrap().contains("Another PLA"));
         assert!(made().contains("Another PLA"));
