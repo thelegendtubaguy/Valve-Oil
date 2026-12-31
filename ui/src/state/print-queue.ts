@@ -6,7 +6,7 @@ import { isRecord, num, optionalText, record, records, text } from '../lib/json'
 import { UNTIL_DONE_MS } from '../moonraker/client'
 import { displayName } from '../lib/format'
 import { t } from '../i18n'
-import { normalizeQidiColor } from '../qidi/qidi-box'
+import { qidiColors } from '../qidi/qidi-box'
 import type { PrintChoice } from './print-choice'
 import { client, usePrinter } from './printer'
 
@@ -16,7 +16,7 @@ export const MAX_COPIES = 100
 
 export type QueueProblem = 'file_missing' | 'file_changed' | 'box_on' | 'box_off'
 /** What a tool's slot held when the print was queued. */
-export type QueuedFilament = { type: string; name: string; vendor: string; color: string | null }
+export type QueuedFilament = { type: string; name: string; vendor: string; colors: string[] }
 
 export type QueuedPrint = {
   /** 'last' for the last print. */
@@ -62,7 +62,7 @@ const byTool = <T>(value: unknown, read: (v: unknown) => T): Record<number, T> =
 
 /** What each tool's slot held, from a print queued here or on a paired printer. */
 export const queuedFilaments = (value: unknown): Record<number, QueuedFilament> =>
-  byTool(value, (f) => ({ type: text(record(f).type), name: text(record(f).name), vendor: text(record(f).vendor), color: normalizeQidiColor(record(f).color) }))
+  byTool(value, (f) => ({ type: text(record(f).type), name: text(record(f).name), vendor: text(record(f).vendor), colors: qidiColors(record(f).color) }))
 
 function queuedPrint(value: unknown): QueuedPrint | null {
   if (!isRecord(value) || !text(value.id) || !text(value.file)) return null

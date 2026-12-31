@@ -20,6 +20,10 @@ QDE_LOAD = "QDE_004_006"
 PRINTERS = (*FIRMWARE, "q2")
 
 
+# Valve Oil's own, which purge the rest of a slot that ran out.
+VALVE_OIL_FLOWS = (14, 15, 16)
+
+
 class EngineGCode(GCode):
     """Klipper's G-code dispatch as the takeover sees it: unregistering returns the handler a name had."""
 
@@ -95,7 +99,8 @@ class FlowTests(unittest.TestCase):
         heat = seen[0][1]
         self.assertEqual(heat, {"flow_id": 1, "current_queue": ["BOX_HEAT", "BOX_LOAD", "BOX_WIPE"],
                                 "current_step": "BOX_HEAT", "is_paused": False, "active_slot": 3,
-                                "unloading_slot": None, "wipe_started": False, "error": None, "pause_error": None})
+                                "unloading_slot": None, "wipe_started": False, "error": None, "pause_error": None,
+                                "purged": None})
         self.assertEqual(seen[2][1]["current_queue"], ["BOX_WIPE"])
         # Each change is a new task, so Klipper's status updates see it.
         self.assertIsNot(seen[0][1], seen[1][1])
@@ -431,7 +436,7 @@ class FlowChoiceTests(unittest.TestCase):
                 # The Smart 5's flows have no EXT_BITE, whose filament its EXT_LOAD waits for instead.
                 left_out = ("EXT_BITE",) if printer_id == "smart5" else ()
                 self.assertEqual({flow: [step for step in found if step not in left_out]
-                                  for flow, found in MODULE.FLOW_MAP.items()},
+                                  for flow, found in MODULE.FLOW_MAP.items() if flow not in VALVE_OIL_FLOWS},
                                  printer.vendor.controller.task_queue_manager.FLOW_MAP)
 
     def test_where_qidi_has_no_flow_for_stranded_filament_valve_oil_pulls_it_back_first(self):

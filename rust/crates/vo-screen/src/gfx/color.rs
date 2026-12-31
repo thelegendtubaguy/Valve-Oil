@@ -74,6 +74,86 @@ impl Color {
     }
 }
 
+/// The most colors a filament has, as the spool library keeps.
+const LOOK_COLORS: usize = 16;
+
+/// What a filament looks like (VO UI's `FilamentLook`): its colors, the main one first and none while it isn't known,
+/// and whether they blend along it or run side by side.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub struct Look {
+    // Those past `count` stay the default, so equal looks compare and hash as equal.
+    list: [Color; LOOK_COLORS],
+    count: u8,
+    gradient: bool,
+}
+
+impl Look {
+    pub fn new(colors: impl IntoIterator<Item = Color>, gradient: bool) -> Look {
+        let mut look = Look::default();
+        for (at, color) in look.list.iter_mut().zip(colors) {
+            *at = color;
+            look.count += 1;
+        }
+        look.gradient = gradient && look.count > 1;
+        look
+    }
+
+    pub fn colors(&self) -> &[Color] {
+        &self.list[..self.count as usize]
+    }
+
+    /// The main color.
+    pub fn first(&self) -> Option<Color> {
+        self.colors().first().copied()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    pub fn gradient(&self) -> bool {
+        self.gradient
+    }
+
+    pub fn or(self, other: Look) -> Look {
+        if self.is_empty() {
+            other
+        } else {
+            self
+        }
+    }
+
+    /// The color `part` of the way from the main one (0) to the last (1).
+    pub fn at(&self, part: f32) -> Color {
+        let colors = self.colors();
+        let last = colors.len().saturating_sub(1);
+        let i = |v: f32| (v.max(0.0) as usize).min(last);
+        if self.gradient {
+            let along = part.clamp(0.0, 1.0) * last as f32;
+            return colors[i(along)].mix(colors[i(along + 1.0)], along.fract());
+        }
+        colors.get(i(part * colors.len() as f32)).copied().unwrap_or_default()
+    }
+
+    /// The same colors, in any order (`sameColors`).
+    pub fn same_colors(&self, other: &Look) -> bool {
+        let within = |a: &Look, b: &Look| a.colors().iter().all(|c| b.colors().contains(c));
+        within(self, other) && within(other, self)
+    }
+}
+
+impl From<Option<Color>> for Look {
+    fn from(color: Option<Color>) -> Look {
+        Look::new(color, false)
+    }
+}
+
+impl From<Color> for Look {
+    fn from(color: Color) -> Look {
+        Some(color).into()
+    }
+}
+
 /// VO UI's dark theme tokens. Field names follow the CSS variables (`--ink-2` is `ink_2`); `good`, `warn`, and `bad`
 /// are `--green`, `--orange`, and `--red`, as Tailwind's `text-good` and friends name them.
 #[derive(Clone, Debug, PartialEq)]

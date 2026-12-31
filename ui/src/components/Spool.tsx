@@ -5,7 +5,20 @@ import { t } from '../i18n'
 
 const isDark = () => document.documentElement.classList.contains('dark')
 
-type Slot = Pick<QidiBoxSlot, 'label' | 'present' | 'color' | 'reading'>
+type Slot = Pick<QidiBoxSlot, 'label' | 'present' | 'colors' | 'gradient' | 'reading'>
+
+/**
+ * Where a spool's colors go from its hub to its rim, the main one outside: each a ring of its own, or blending into the
+ * next. The filament left goes round the spool, so an emptier one still shows them all. The VO screen's draw_spool draws
+ * the same.
+ */
+function rings({ colors, gradient }: Pick<Slot, 'colors' | 'gradient'>, hub: number) {
+  const inward = [...colors].reverse()
+  const at = (part: number) => hub + (1 - hub) * part
+  return gradient
+    ? inward.map((color, i) => ({ color, offset: at(i / (inward.length - 1)) }))
+    : inward.flatMap((color, i) => [{ color, offset: at(i / inward.length) }, { color, offset: at((i + 1) / inward.length) }])
+}
 
 /**
  * How far round a spool the filament goes, from 12 o'clock clockwise in degrees: all the way on a full one and to 6 on
@@ -23,7 +36,7 @@ function arc(cx: number, cy: number, r: number, angle: number, back = false) {
   return `${from} A${r} ${r} 0 ${angle > 180 ? 1 : 0} ${back ? 0 : 1} ${to}`
 }
 
-/** A spool drawn at (cx, cy) inside an SVG: the filament `left` on it (0 to 1) in its color, winding rings, and the slot label on the hub. */
+/** A spool drawn at (cx, cy) inside an SVG: the filament `left` on it (0 to 1) in its colors, winding rings, and the slot label on the hub. */
 export function SpoolGlyph({ slot, cx, cy, r, loaded, label = true, left }: { slot: Slot; cx: number; cy: number; r: number; loaded?: boolean; label?: boolean; left?: number | null }) {
   const gid = useId()
   const fs = Math.max(8, Math.round(r * 0.42))
@@ -33,7 +46,7 @@ export function SpoolGlyph({ slot, cx, cy, r, loaded, label = true, left }: { sl
         {slot.label}
       </text>
     )
-  if (!slot.present || !slot.color) {
+  if (!slot.present || !slot.colors.length) {
     return (
       <g>
         <circle cx={cx} cy={cy} r={r - 2} fill="none" stroke={slot.present ? 'var(--ink-3)' : 'var(--line-strong)'} strokeWidth={1.5} strokeDasharray={slot.present ? undefined : '4 4'} />
@@ -42,8 +55,8 @@ export function SpoolGlyph({ slot, cx, cy, r, loaded, label = true, left }: { sl
       </g>
     )
   }
-  const light = parseInt(slot.color.slice(1), 16) > 0x999999
-  const outline = qidiColorNearBackground(slot.color, isDark())
+  const { colors } = slot
+  const outline = colors.some((c) => qidiColorNearBackground(c, isDark()))
   const hub = r * 0.38
   const rim = r - 3
   const angle = filamentAngle(left)
@@ -58,12 +71,19 @@ export function SpoolGlyph({ slot, cx, cy, r, loaded, label = true, left }: { sl
           <stop offset="0" stopColor="#fff" stopOpacity=".5" />
           <stop offset=".6" stopColor="#fff" stopOpacity="0" />
         </radialGradient>
+        {colors.length > 1 && (
+          <radialGradient id={`${gid}c`} gradientUnits="userSpaceOnUse" cx={cx} cy={cy} r={rim}>
+            {rings(slot, hub / rim).map((stop, i) => <stop key={i} offset={stop.offset} stopColor={stop.color} />)}
+          </radialGradient>
+        )}
       </defs>
       {!full && <circle cx={cx} cy={cy} r={rim} fill="var(--surface)" stroke="var(--line-strong)" strokeWidth={1.5} />}
-      {filament({ fill: slot.color, stroke: outline ? 'var(--ink-3)' : 'none', strokeWidth: outline ? 1.2 : 0, strokeLinejoin: 'round' })}
+      {filament({ fill: colors.length > 1 ? `url(#${gid}c)` : colors[0], stroke: outline ? 'var(--ink-3)' : 'none', strokeWidth: outline ? 1.2 : 0, strokeLinejoin: 'round' })}
       {filament({ fill: `url(#${gid})`, opacity: 0.5 })}
       {[0, 1, 2, 3].map((i) => r * (0.44 + i * 0.11)).filter((at) => at < rim).map((at) => {
-        const line = { fill: 'none', stroke: light ? '#0002' : '#fff2' }
+        // Dark on a light color, and light on a dark one.
+        const under = colors[Math.min(colors.length - 1, Math.floor(((rim - at) / (rim - hub)) * colors.length))]
+        const line = { fill: 'none', stroke: parseInt(under.slice(1), 16) > 0x999999 ? '#0002' : '#fff2' }
         return full ? <circle key={at} cx={cx} cy={cy} r={at} {...line} /> : <path key={at} d={`M${arc(cx, cy, at, angle)}`} {...line} />
       })}
       {full && <circle cx={cx} cy={cy} r={hub} fill="var(--surface)" />}

@@ -13,7 +13,7 @@ export function FilamentRail({ box, onSelect }: { box: BoxState; onSelect: (slot
   const sourceIndex = box.toolheadSlot ?? (atHub ? box.hubSlot : null)
   const source = sourceIndex != null ? byIndex.get(sourceIndex) : undefined
   const external = sourceIndex === QIDI_BOX_EXTERNAL_SLOT
-  const color = source?.color ?? 'var(--accent)'
+  const color = source?.colors[0] ?? 'var(--accent)'
   const hubLabel = box.hubSlot != null ? byIndex.get(box.hubSlot)?.label : undefined
   const stops = [
     {

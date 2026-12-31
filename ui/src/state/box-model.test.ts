@@ -96,7 +96,7 @@ describe('a Box in box.cfg left out until it has the Valve Oil Box firmware', ()
     expect(b.needsFirmware).toEqual([2])
     const a = slotActions(b, slotByIndex(b, SLOT_2A)!)
     expect(a).toMatchObject({ load: false, rfid: false, rfidHint: null, writeTag: false, eject: true, leftOut: true })
-    expect(shownButtons(b, slotByIndex(b, SLOT_2A)!)).toEqual({ load: false, unload: false, eject: true, cut: false })
+    expect(shownButtons(b, slotByIndex(b, SLOT_2A)!)).toEqual({ load: false, unload: false, eject: true, cut: false, purge: false })
     // Filament of its slot at the toolhead still unloads.
     const loaded = left({ box_extras: { b_endstop_state: 0 }, 'filament_switch_sensor filament_switch_sensor': { filament_detected: true } }, { variables: { last_load_slot: 'slot4', slot_sync: 'slot4' } })
     expect(slotActions(loaded, slotByIndex(loaded, SLOT_2A)!)).toMatchObject({ load: false, unload: true, eject: true, rfidHint: null })
@@ -296,7 +296,7 @@ describe('deriveBox', () => {
 
   it("keeps a slot holding an earlier firmware's numeric ID editable, as a filament the library lacks", () => {
     const b = box({ lists: DATABASE, variables: { filament_slot0: 5, vendor_slot0: 1, color_slot0: 3 } })
-    expect(slotByIndex(b, 0)).toMatchObject({ filamentId: '5', name: null, type: null, vendor: null, color: null })
+    expect(slotByIndex(b, 0)).toMatchObject({ filamentId: '5', name: null, type: null, vendor: null, colors: [] })
     expect(b.canEditFilament).toBe(true)
     // Without the library, slots can't be edited, whatever QIDI's numbered list holds.
     expect(box({ controller: false, lists: DATABASE }).canEditFilament).toBe(false)
@@ -441,8 +441,8 @@ describe('shownButtons', () => {
 
   it('shows Unload, Eject, and Cut for filament at the toolhead, and Load and Eject for filament at its slot', () => {
     const b = box({ commands: VALVE_OIL_COMMANDS, variables: { last_load_slot: 'slot5' }, status: { ...inlets(SLOT_2A, SLOT_2B), box_extras: { b_endstop_state: 0 } } })
-    expect(shown(b, SLOT_2B)).toEqual({ load: false, unload: true, eject: true, cut: true })
-    expect(shown(b, SLOT_2A)).toEqual({ load: true, unload: false, eject: true, cut: false })
+    expect(shown(b, SLOT_2B)).toEqual({ load: false, unload: true, eject: true, cut: true, purge: false })
+    expect(shown(b, SLOT_2A)).toEqual({ load: true, unload: false, eject: true, cut: false, purge: false })
   })
 
   it('hides Load with Use QIDI Box off and keeps Unload and Eject for a slot loaded before it went off', () => {
@@ -450,13 +450,29 @@ describe('shownButtons', () => {
     // it fed the slot's filament out of the hub (2026-12-09).
     const b = box({ commands: VALVE_OIL_COMMANDS, variables: { enable_box: 0, last_load_slot: 'slot5' }, status: { ...inlets(SLOT_2A, SLOT_2B), box_extras: { b_endstop_state: 0 } } })
     expect(slotActions(b, slotByIndex(b, SLOT_2A)!).load).toBe(false)
-    expect(shown(b, SLOT_2A)).toEqual({ load: false, unload: false, eject: true, cut: false })
+    expect(shown(b, SLOT_2A)).toEqual({ load: false, unload: false, eject: true, cut: false, purge: false })
     expect(slotActions(b, slotByIndex(b, SLOT_2B)!)).toMatchObject({ unload: true, eject: true })
-    expect(shown(b, SLOT_2B)).toEqual({ load: false, unload: true, eject: true, cut: true })
+    expect(shown(b, SLOT_2B)).toEqual({ load: false, unload: true, eject: true, cut: true, purge: false })
+  })
+
+  it('shows a slot that ran out Purge the rest, with Load once it has a new spool, and nothing that pulls it back', () => {
+    const rest = { ...inlets(SLOT_2A), box_extras: { b_endstop_state: 1 }, 'filament_switch_sensor filament_switch_sensor': { filament_detected: true }, vo_box_motion: { run_out: { slot: SLOT_2B, ask: true } } }
+    const b = box({ commands: VALVE_OIL_COMMANDS, variables: { last_load_slot: 'slot5' }, status: rest })
+    expect(shown(b, SLOT_2B)).toEqual({ load: false, unload: false, eject: false, cut: false, purge: true })
+    expect(slotActions(b, slotByIndex(b, SLOT_2B)!)).toMatchObject({ purge: true, unload: false, eject: false })
+    // Past the hub the tail looks like the external spool's filament, which it isn't.
+    expect([b.externalAtToolhead, shown(b, QIDI_BOX_EXTERNAL_SLOT).unload]).toEqual([false, false])
+    const refilled = box({ commands: VALVE_OIL_COMMANDS, variables: { last_load_slot: 'slot5' }, status: { ...rest, ...inlets(SLOT_2A, SLOT_2B), box_extras: { b_endstop_state: 0 } } })
+    expect(shown(refilled, SLOT_2B)).toEqual({ load: true, unload: false, eject: false, cut: false, purge: true })
+    expect(slotActions(refilled, slotByIndex(refilled, SLOT_2B)!)).toMatchObject({ load: true, purge: true })
+    // The hub is held, so no slot's tag reads until the rest is out.
+    expect(slotActions(refilled, slotByIndex(refilled, SLOT_2A)!)).toMatchObject({ rfid: false, rfidHint: 'Purge the rest of 2B to read the tag.' })
+    const purging = box({ status: { vo_box_motion: { task: { current_queue: ['BOX_PURGE'], current_step: 'BOX_PURGE', purged: 300 } } } })
+    expect(purging.taskText).toBe('Purging the rest, 300 mm so far')
   })
 
   it('shows an empty slot none of them', () => {
-    expect(shown(box({ commands: VALVE_OIL_COMMANDS }), SLOT_2B)).toEqual({ load: false, unload: false, eject: false, cut: false })
+    expect(shown(box({ commands: VALVE_OIL_COMMANDS }), SLOT_2B)).toEqual({ load: false, unload: false, eject: false, cut: false, purge: false })
   })
 
   it('keeps the button for where the filament is while the Box is busy, for the operator to see', () => {
@@ -487,7 +503,7 @@ describe('a slot marked Tangled', () => {
   it('hides Load, which Klipper refuses, and keeps Eject', () => {
     const b = tangled()
     expect(slotActions(b, slot(b, SLOT_2A))).toMatchObject({ load: false, eject: true, tangled: true })
-    expect(shownButtons(b, slot(b, SLOT_2A))).toEqual({ load: false, unload: false, eject: true, cut: false })
+    expect(shownButtons(b, slot(b, SLOT_2A))).toEqual({ load: false, unload: false, eject: true, cut: false, purge: false })
     // Another slot loads as before.
     expect(slotActions(b, slot(b, SLOT_2B))).toMatchObject({ load: true, tangled: false })
     expect(shownButtons(b, slot(b, SLOT_2B)).load).toBe(true)
@@ -495,7 +511,7 @@ describe('a slot marked Tangled', () => {
 
   it('keeps Unload for its filament at the toolhead', () => {
     const at = box({ commands: VALVE_OIL_COMMANDS, variables: { last_load_slot: 'slot4' }, status: { ...inlets(SLOT_2A, SLOT_2B), box_extras: { b_endstop_state: 0 }, vo_box_runout_continue: { tangled: [SLOT_2A] } } })
-    expect(shownButtons(at, slot(at, SLOT_2A))).toEqual({ load: false, unload: true, eject: true, cut: true })
+    expect(shownButtons(at, slot(at, SLOT_2A))).toEqual({ load: false, unload: true, eject: true, cut: true, purge: false })
   })
 
   it('shows Tangled on its tile, over loaded or at the hub', () => {
@@ -597,7 +613,7 @@ describe('the external spool with no Box', () => {
         const b = withBox(false, 1, { variables: { enable_box } })
         expect(offered(b, QIDI_BOX_EXTERNAL_SLOT)).toContain('load')
         expect(boxCommands.load(b, QIDI_BOX_EXTERNAL_SLOT)).toBe('LOAD_FILAMENT_CONTROL SLOT=16')
-        expect(shownButtons(b, slotByIndex(b, QIDI_BOX_EXTERNAL_SLOT)!)).toEqual({ load: true, unload: false, eject: false, cut: false })
+        expect(shownButtons(b, slotByIndex(b, QIDI_BOX_EXTERNAL_SLOT)!)).toEqual({ load: true, unload: false, eject: false, cut: false, purge: false })
       }
     })
 
@@ -759,7 +775,7 @@ describe('slots a printing print doesn’t use', () => {
     expect(offered(b, SLOT_2A)).toEqual(['edit', 'eject'])
     expect(boxCommands.eject(b, SLOT_2A)).toBe('VO_BOX_SLOT_EJECT SLOT=4')
     // Load stays shown and locked, as for every slot while printing.
-    expect(shownButtons(b, slotByIndex(b, SLOT_2A)!)).toEqual({ load: true, unload: false, eject: true, cut: false })
+    expect(shownButtons(b, slotByIndex(b, SLOT_2A)!)).toEqual({ load: true, unload: false, eject: true, cut: false, purge: false })
   })
 
   it('keeps the print’s slots, the loaded slot, and the external spool locked', () => {

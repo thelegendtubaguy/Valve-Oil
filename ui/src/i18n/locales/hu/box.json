@@ -49,6 +49,8 @@
     "cut_failed": "Sikertelen szálvágás",
     "purge": "Öblítés",
     "purge_failed": "Sikertelen öblítés",
+    "purge_rest": "Maradék kiöblítése, eddig {{mm}} mm",
+    "purge_rest_failed": "A maradék kiöblítése nem sikerült",
     "wipe": "Fúvókatörlés",
     "wipe_failed": "Sikertelen fúvókatörlés",
     "bite": "Külső szál befogása",
@@ -162,6 +164,11 @@
     "support_for": "{{type}} támasz",
     "custom_hex": "Egyéni {{hex}}"
   },
+  "look": {
+    "colors": "Színek",
+    "split": "Egymás mellett",
+    "gradient": "Színátmenet"
+  },
   "filament_dialog": {
     "read_tag_title": "Tekercs RFID-címkéjének leolvasása",
     "read_tag": "Tekercscímke olvasása",
@@ -191,6 +198,7 @@
     "ends": "vége {{time}}"
   },
   "slot": {
+    "purge_to_read": "Címkeolvasás előtt öblítsd ki a maradékot ({{slot}}).",
     "unload_to_read": "A címke leolvasásához húzd vissza a szálat.",
     "unload_to_read_slot": "A címke leolvasásához húzd vissza a szálat innen: {{slot}}.",
     "read_rfid": "RFID olvasása",
@@ -385,6 +393,12 @@
     "written_toast": "A(z) {{slot}} tekercscímkéjének új tartalma: {{filament}}.",
     "written_no_match_toast": "A(z) {{slot}} tekercscímkéjének írása sikerült, de nincs egyezés a száltárban.",
     "failed_toast": "A(z) {{slot}} tekercscímkéjének írása sikertelen."
+  },
+  "run_out": {
+    "title": "Elfogyott a szál · {{slot}}",
+    "text": "A szál vége még a fejben van, és a Box nem tudja visszahúzni. Az öblítés a hulladékcsúszdán át nyomja ki. Ez 15 percig is tarthat.",
+    "purge": "Maradék kiöblítése",
+    "leave": "Bent hagyom"
   },
   "blank_tag": {
     "title": "Üres tekercscímke · {{slot}}",

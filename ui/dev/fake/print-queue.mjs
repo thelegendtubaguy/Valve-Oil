@@ -96,7 +96,7 @@ export function install(fake) {
   /** A slot's type, name, vendor, and color, for showing. */
   const filament = (slot) => {
     const f = info(slot)
-    return { type: f.filament_type ?? '', name: f.filament_str ?? '', vendor: f.vendor_str ?? '', color: String(f.color_rgb_str?.[0] ?? '').toUpperCase() }
+    return { type: f.filament_type ?? '', name: f.filament_str ?? '', vendor: f.vendor_str ?? '', color: (f.color_rgb_str ?? []).join(',').toUpperCase() }
   }
   /** What QIDI saved for the slot's filament: its filament, vendor, and color. */
   const held = (slot) => [vars()[`filament_slot${slot}`] ?? info(slot).filament_id ?? '', vars()[`vendor_slot${slot}`] ?? info(slot).vendor_str ?? '', [vars()[`color_slot${slot}`] ?? info(slot).color_rgb_str ?? ''].flat()[0] ?? ''].map(String)

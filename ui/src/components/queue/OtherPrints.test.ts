@@ -30,7 +30,7 @@ const { PrintCard } = await import('../../screens/Home')
 const { QueueTab } = await import('../history/QueueTab')
 
 type Fields = Record<string, unknown>
-const PLA = { type: 'PLA', name: 'PLA', vendor: 'Elegoo', color: '#4FAE6A' }
+const PLA = { type: 'PLA', name: 'PLA', vendor: 'Elegoo', colors: ['#4FAE6A'] }
 const print = (id: string, copies = 1) => ({ id, file: `${id}.gcode`, copies, filaments: { 0: PLA }, meta: { filename: `${id}.gcode`, estimated_time: 15120, filament_weight_total: 38 }, picture: true })
 const GARAGE: OtherQueue = { printer: { id: 'g', name: 'Garage', model: 'Max 4', address: '', online: true, state: 'printing', progress: 0.42, color: '#5bb974', updateNeeded: null, queue: { count: 5, rev: '1' } }, prints: [print('planter'), print('clip', 2), print('hook'), print('lid')] }
 const OWN = { id: 'a', file: 'stand.gcode', copies: 1, slots: {}, filaments: {}, missing: [], problem: '', mesh_profile: null, polar_cooler: null }

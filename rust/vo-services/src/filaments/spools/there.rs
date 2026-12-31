@@ -35,7 +35,7 @@ pub const PAGE: &str = "SELECT last, id FROM there WHERE filament IS NOT NULL AN
      ORDER BY last DESC, id DESC LIMIT ?3";
 pub const NEXT_OF_FILAMENT: &str = "SELECT last, id FROM there WHERE filament = ?1 AND (last, id) < (?2, ?3) \
      ORDER BY last DESC, id DESC LIMIT 1";
-pub const ROW: &str = "SELECT t.id, f.id, f.library, f.vendor, f.name, f.material, f.colors FROM there t \
+pub const ROW: &str = "SELECT t.id, f.id, f.library, f.vendor, f.name, f.material, f.colors, f.gradient FROM there t \
      CROSS JOIN filament f ON f.id = t.filament WHERE t.id = ?1";
 pub const OF_PRINTER: &str = "SELECT filament FROM there WHERE id BETWEEN ?1 AND ?2 AND filament IS NOT NULL";
 

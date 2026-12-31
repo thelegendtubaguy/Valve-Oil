@@ -36,7 +36,7 @@ vi.mock('../toast', () => ({ toast: (text: string) => fake.toasts.push(text) }))
 
 import { boxLeftOn, completeMeta, queueFiles, queueSlots } from './queue'
 
-const slot = (index: number, type: string, color: string) => ({ index, label: '', present: true, name: type, type, vendor: 'QIDI', color })
+const slot = (index: number, type: string, color: string) => ({ index, label: '', present: true, name: type, type, vendor: 'QIDI', colors: [color.toUpperCase()], gradient: false })
 const pla = (filename: string) => ({ filename, filament_type: 'PLA', filament_colors: ['#000000'], used_extruders: [0] })
 
 beforeEach(() => {
