@@ -151,6 +151,17 @@ def _interfaces(path):
 CCID_CLASS = 0x0B
 
 
+def listed(root=SYSFS_DEVICES):
+    """What is plugged in, or None when it can't be listed: the names sysfs lists and their inodes. A device plugged in
+    again gets a new sysfs entry, and Linux numbers those in turn, from the start again only after 2 billion, so one
+    that took another's name between two looks still differs."""
+    try:
+        with os.scandir(root) as entries:
+            return sorted((entry.name, entry.inode()) for entry in entries)
+    except OSError:
+        return None
+
+
 def ccid_devices(root=SYSFS_DEVICES, dev_root="/dev/bus/usb"):
     """The USB devices with a CCID interface, from sysfs: one directory listing and a few small reads."""
     try:

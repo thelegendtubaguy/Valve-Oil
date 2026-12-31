@@ -100,6 +100,7 @@ class UsbTagReader:
         self.stop = threading.Event()
         self.thread = None
         self.failures = {}  # device key -> [failures in a row, monotonic time to try again]
+        self.searched = None  # what was plugged in when the last search opened no reader
         self.printer.register_event_handler("klippy:ready", self._ready)
         self.printer.register_event_handler("klippy:disconnect", self._stop)
         self.printer.register_event_handler("klippy:shutdown", self._stop)
@@ -153,8 +154,14 @@ class UsbTagReader:
                 self._post(self._connected, None)
 
     def _find(self):
-        """The first CCID reader that opens, or None."""
+        """The first CCID reader that opens, or None. Each device takes several small reads, so while the same ones are
+        plugged in as when none opened, they are only listed until one is to be tried again."""
         now = self.reactor.monotonic()
+        listed = usb_ccid.listed(self.sysfs)
+        if listed is not None and listed == self.searched \
+                and all(now < failure[1] for failure in self.failures.values()):
+            return None
+        self.searched = None
         devices = usb_ccid.ccid_devices(self.sysfs, self.dev_root)
         keys = set(device.key for device in devices)
         for key in [key for key in self.failures if key not in keys]:
@@ -173,6 +180,7 @@ class UsbTagReader:
             logging.info("vo_usb_tag_reader: %s opened", device.describe())
             self._post(self._connected, device.describe())
             return reader
+        self.searched = listed
         return None
 
     def _failed(self, device, exc):

@@ -8,6 +8,7 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from installer.tests.klipper import test_box_rfid as box_tests
 from installer.tests.klipper.test_box_rfid import (ANYCUBIC, BAMBU_BLOCKS, BLANK_NTAG, CREALITY_BLOCKS,
@@ -303,6 +304,35 @@ class ModuleTest(unittest.TestCase):
             self.assertIsNone(self.module._find())
         self.assertEqual(self.module.failures, {})
         self.assertIn("disconnected", self.printer.gcode.messages[-1])
+
+    def test_a_search_reads_no_device_until_something_else_is_plugged_in(self):
+        """A printer without a reader searches every 2 s for ever, during prints too, and each device costs several
+        reads. A reader put in another device's place, on the same port, is still found by the next search."""
+        add_device(self.root, "1-1", ccid=False)
+        with mock.patch.object(usb_ccid, "ccid_devices", wraps=usb_ccid.ccid_devices) as search:
+            for _ in range(5):
+                self.assertIsNone(self.module._find())
+            self.assertEqual(search.call_count, 1)
+            # One that can't be opened is looked at again when it's to be tried again.
+            busy = self.plug("1-2", devnum=9)
+            busy.busy = True
+            for _ in range(5):
+                self.assertIsNone(self.module._find())
+            self.assertEqual((search.call_count, busy.opened), (2, 1))
+            self.printer.reactor.now += usb_tag_reader.MAX_BACKOFF + 1
+            self.assertIsNone(self.module._find())
+            self.assertEqual((search.call_count, busy.opened), (3, 2))
+            self.unplug(busy, "1-2")
+            self.assertIsNone(self.module._find())
+            self.assertEqual(self.module.failures, {})
+        # Kept elsewhere, so that the reader's folder can't get the same inode, as sysfs gives none twice.
+        gone = Path(tempfile.mkdtemp(prefix="usb-gone-"))
+        self.addCleanup(shutil.rmtree, gone, ignore_errors=True)
+        for name in ("1-1", "1-1:1.0"):
+            (self.root / name).rename(gone / name)
+        fake = self.plug(devnum=6)
+        self.assertIsNotNone(self.module._find())
+        self.assertEqual(fake.opened, 1)
 
     def test_unplugged_mid_read_changes_nothing(self):
         self.open()
