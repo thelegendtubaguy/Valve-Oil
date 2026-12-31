@@ -328,6 +328,25 @@ class PrintScheduleTest(unittest.TestCase):
         self.assertEqual(self.status(), {"file": "", "at": None, "joins_queue": False, "notice": None})
         self.assertIsNone(self.saved()["vo_print_schedule"])
 
+    def test_one_that_cannot_be_saved_leaves_what_was_there(self) -> None:
+        def fail(gcmd):
+            raise CommandError("Unable to save variable")
+
+        for before in ("", "cube.gcode"):
+            with self.subTest(before=before):
+                self.boot({})
+                if before:
+                    self.schedule(FILE=before, AT=self.clock + 60)
+                status, saved = self.status(), dict(self.saved())
+                self.printer.save_variables.cmd_SAVE_VARIABLE, save = fail, self.printer.save_variables.cmd_SAVE_VARIABLE
+                with self.assertRaisesRegex(CommandError, "Unable to save"):
+                    self.schedule(FILE="other.gcode", AT=self.clock + 30)
+                self.printer.save_variables.cmd_SAVE_VARIABLE = save
+                self.assertEqual((self.status(), self.saved()), (status, saved))
+                self.advance(100)
+                started = [script for script in self.printer.scripts if "SDCARD_PRINT_FILE" in script]
+                self.assertEqual(["cube.gcode" in script for script in started], [True] if before else [])
+
     def test_it_survives_a_restart_and_starts_within_the_grace(self) -> None:
         self.schedule(FILE="cube.gcode", AT=self.clock + 3600)
         saved = dict(self.saved())

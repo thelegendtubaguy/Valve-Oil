@@ -162,6 +162,7 @@ When the power goes off during a print that got past its first layer, Home offer
 
 - **Resume print** asks first, then heats up and carries on from a little before where the print stopped. Before you confirm, check that the part is still on the bed and nothing is in the toolhead's way. It's refused while Valve Oil's installer or a QIDI firmware update runs, or while a Box dries.
 - **Discard** marks the print cancelled, so neither Valve Oil UI nor the touchscreen offers it again.
+- Starting another print ends the offer too, however you start it.
 - **Load filament first** means the toolhead's filament sensor sees no filament, as after a runout pause. Load the slot or the external spool, and **Resume print** comes back once the filament reaches the toolhead.
 
 ## Language

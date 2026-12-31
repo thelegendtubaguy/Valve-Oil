@@ -59,4 +59,7 @@ int itersolve_has_position_filter(struct stepper_kinematics *sk);
 void itersolve_move_position_filter(struct stepper_kinematics *dest
                                     , struct stepper_kinematics *src);
 
+// kin_corexy.c
+int corexy_stepper_y_sign(struct stepper_kinematics *sk);
+
 #endif // itersolve.h

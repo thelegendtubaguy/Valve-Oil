@@ -78,6 +78,20 @@ WEB_STOCK = ("        need_extract: bool = web_request.get_boolean('need_extract
 WEB_PATCHED = WEB_STOCK + ("        await self._vo_refuse_start_during_print()",)
 CACHE_STOCK = ('        homedir = os.path.expanduser("~")', "        if(need_extract) :")
 CACHE_PATCHED = ("        await self._vo_refuse_start_during_print()",) + CACHE_STOCK
+# QIDI's Moonraker keeps the power-loss record of a print that failed or that the power cut off, also once another
+# print starts, and the resume prints the file in .cache from the record's layer and position. So the record goes
+# before .cache is emptied for another file. Klipper deletes it too as it starts a print (print_guard.py), so a failure
+# here doesn't stop the start.
+FORGET_HELPER_STOCK = ("    async def _gcode_restart(self, web_request: WebRequest) -> str:",)
+FORGET_HELPER_PATCHED = (
+    "    async def _vo_forget_print_record(self) -> None:",
+    "        # vo: the last print's power-loss record goes before its file in .cache does",
+    "        try:",
+    '            await self.server.lookup_component("database").delete_value_from_config("print_state", None)',
+    "        except Exception:",
+    '            logging.exception("Unable to delete the last print\'s power-loss record")',
+    "",
+) + FORGET_HELPER_STOCK
 # QIDI's start copies the file into .cache on Moonraker's event loop, so Moonraker answered nobody until a large file was
 # copied: no temperatures, no pause, and no other request. The copy, with the emptying before it, now runs in a worker
 # thread. One start runs at a time, so a second one can't empty .cache while the first one's file is copied, and the
@@ -113,6 +127,7 @@ FILL_PATCHED = (
     f"    {FILL_STOCK[10]}",
     "",
     FILL_STOCK[9],
+    "                await self._vo_forget_print_record()",
     "                # vo: Moonraker answers others while a large file is copied",
     "                await self.eventloop.run_in_thread(fill_cache)",
 )
@@ -134,6 +149,7 @@ CLOUD_CACHE_PATCHED = (
     "            # vo: not while a start fills .cache, nor once it prints from it",
     "            async with self._vo_start_lock:",
     "                await self._vo_refuse_start_during_print()",
+    "                await self._vo_forget_print_record()",
 ) + CLOUD_CACHE_STOCK
 # QIDI loads aiohttp, megabytes of Moonraker's memory, only for the cloud download, which seldom or never runs.
 IMPORT_STOCK = ("import traceback", "import aiohttp", "import time")
@@ -142,13 +158,13 @@ AIOHTTP_STOCK = ("        upload_dir = '/home/qidi/printer_data/.cache'",)
 AIOHTTP_PATCHED = ("        import aiohttp  # vo: not for every Moonraker, only for this download",) + AIOHTTP_STOCK
 # Patched by releases before 26.12.15.1, which let a start during a print empty .cache.
 PREVIOUS_BLOCKS = ((REQUEST_STOCK, REQUEST_PATCHED), (CLOUD_STOCK, CLOUD_PATCHED), (START_STOCK, START_PATCHED))
-# Patched by releases up to 26.12.28.5, which copied the file on the event loop.
+# Patched by releases up to 26.12.28.5, which copied the file on the event loop and kept the last print's record.
 ON_LOOP_BLOCKS = PREVIOUS_BLOCKS + (
     (HELPER_STOCK, HELPER_PATCHED), (WEB_STOCK, WEB_PATCHED), (CACHE_STOCK, CACHE_PATCHED))
 BLOCKS = ON_LOOP_BLOCKS + (
     (LOCK_STOCK, LOCK_PATCHED), (NO_SPACE_STOCK, NO_SPACE_PATCHED), (FILL_STOCK, FILL_PATCHED),
     (START_END_STOCK, START_END_PATCHED), (CLOUD_CACHE_STOCK, CLOUD_CACHE_PATCHED), (IMPORT_STOCK, IMPORT_PATCHED),
-    (AIOHTTP_STOCK, AIOHTTP_PATCHED))
+    (AIOHTTP_STOCK, AIOHTTP_PATCHED), (FORGET_HELPER_STOCK, FORGET_HELPER_PATCHED))
 
 
 class MoonrakerKlippyApisError(InstallerError):

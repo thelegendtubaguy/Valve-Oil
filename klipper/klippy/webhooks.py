@@ -537,6 +537,11 @@ class QueryStatusHelper:
         self.pending_queries = []
         self.query_timer = None
         self.last_query = {}
+        # Valve Oil: see _split_macros
+        self.split_for = None
+        self.macros = []
+        self.without_macros = {}
+        self.last_macros = {}
         # Register webhooks
         webhooks = printer.lookup_object('webhooks')
         webhooks.register_endpoint("objects/list", self._handle_list)
@@ -546,27 +551,62 @@ class QueryStatusHelper:
         objects = [n for n, o in self.printer.lookup_objects()
                    if hasattr(o, 'get_status')]
         web_request.send({'objects': objects})
+    def _split_macros(self):
+        # Valve Oil: most of what Moonraker subscribes to is macros, whose
+        # status is the variables dict they hold until SET_GCODE_VARIABLE
+        # replaces it. Keep the subscribed macros, and each subscription
+        # without them, until a subscription changes, so a pass can compare
+        # all the macros at once instead of asking each.
+        clients = list(self.clients.values())
+        if clients == self.split_for:
+            return
+        self.split_for = clients
+        from extras.gcode_macro import GCodeMacro
+        lookup_object = self.printer.lookup_object
+        macros = {}
+        self.without_macros = {}
+        for cconn, subscription, send_func, template in clients:
+            rest = self.without_macros[cconn] = {}
+            for obj_name, req_items in subscription.items():
+                po = lookup_object(obj_name, None)
+                if type(po) is GCodeMacro:
+                    macros[obj_name] = po
+                else:
+                    rest[obj_name] = req_items
+        self.macros = list(macros.items())
     def _do_query(self, eventtime):
         global status_pass
         last_query = self.last_query
-        query = self.last_query = {}
+        self._split_macros()
+        macros = {obj_name: po.variables for obj_name, po in self.macros}
+        # The dicts compare in C, and by identity where the same dict is still
+        # there. One that was replaced by an equal one has no changes either.
+        same_macros = macros == self.last_macros
+        self.last_macros = macros
+        query = self.last_query = dict(macros)
         read = _pass_reader(self.printer, eventtime, query, last_query)
         status_pass = (eventtime, read)
         try:
-            return self._query_clients(eventtime, query, last_query, read)
+            return self._query_clients(eventtime, query, last_query, read,
+                                       same_macros)
         finally:
             status_pass = None
-    def _query_clients(self, eventtime, query, last_query, read):
+    def _query_clients(self, eventtime, query, last_query, read, same_macros):
         msglist = self.pending_queries
         self.pending_queries = []
         msglist.extend(self.clients.values())
         reactor = self.printer.get_reactor()
+        subscribed = False
         # Generate get_status() info for each client
         for cconn, subscription, send_func, template in msglist:
             is_query = cconn is None
             if not is_query and cconn.is_closed():
                 del self.clients[cconn]
                 continue
+            if subscription:
+                subscribed = True
+            if same_macros and not is_query:
+                subscription = self.without_macros[cconn]
             # Query each requested printer object
             cquery = {}
             for obj_name, req_items in subscription.items():
@@ -618,7 +658,7 @@ class QueryStatusHelper:
                 tmp = dict(template)
                 tmp['params'] = {'eventtime': eventtime, 'status': cquery}
                 send_func(tmp)
-        if not query:
+        if not subscribed:
             # Unregister timer if there are no longer any subscriptions
             reactor.unregister_timer(self.query_timer)
             self.query_timer = None

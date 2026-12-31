@@ -19,12 +19,11 @@ import json
 import os
 import platform
 import re
-import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+from installer.tests import step_trace
 from installer.tests.helpers import REPO_ROOT
 from installer.tests.klipper import test_phase_correction_steps as steps
 from installer.tests.klipper import test_phase_shift_steps as batch
@@ -57,14 +56,8 @@ class Tree(steps.Tree):
 
     def session(self, text: str) -> tuple[int, str]:
         """Run G-code; returns klippy's exit code and its log."""
-        self.runs += 1
-        name = f"session{self.runs}"
-        (self.root / f"{name}.gcode").write_text(text)
-        log = self.root / f"{name}.log"
-        result = subprocess.run([sys.executable, "klippy/klippy.py", "printer.cfg", "-i", f"{name}.gcode", "-o",
-                                 str(self.root / f"{name}.serial"), "-d", "mcu.dict", "-l", str(log)],
-                                cwd=self.root, capture_output=True, text=True, timeout=1800)
-        return result.returncode, log.read_text() if log.exists() else result.stderr
+        result = step_trace.run(self.root, text)
+        return result.code, result.log or result.stderr
 
 
 def states(log: str) -> dict:
