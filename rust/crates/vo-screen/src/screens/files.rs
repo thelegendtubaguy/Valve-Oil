@@ -855,14 +855,7 @@ mod tests {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/prints-tabs-ru.json");
         let (mut s, view) = crate::fixture::load(&path).unwrap();
         s.twelve_hour = true;
-        for language in [
-            Language::English,
-            Language::Russian,
-            Language::Hungarian,
-            Language::Chinese,
-            Language::Japanese,
-            Language::French,
-        ] {
+        for language in Language::ALL {
             s.system.prefs.language = language;
             for state in ["standby", "printing"] {
                 s.printer.merge(&serde_json::json!({"print_stats": {"state": state}}));

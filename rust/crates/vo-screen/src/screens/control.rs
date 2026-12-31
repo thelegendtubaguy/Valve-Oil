@@ -1684,6 +1684,7 @@ pub fn from_fixture(v: &Value) -> ControlView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::screens::testing::frame_of;
     use serde_json::json;
 
     fn max4() -> State {
@@ -1762,14 +1763,10 @@ mod tests {
 
     /// The Control actions a fixture's screen offers, after `edit`.
     fn offered(name: &str, edit: impl Fn(&mut State)) -> Vec<Act> {
-        use crate::gfx::color::Theme;
-        use crate::gfx::text::Fonts;
-        use crate::screens::{build, Look};
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name);
         let (mut s, v) = crate::fixture::load(&path).unwrap();
         edit(&mut s);
-        let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
-        let hits = build(&s, &look, &v, &Fonts::new(), None).hits;
+        let hits = frame_of(&s, &v).hits;
         hits.into_iter().filter_map(|(_, a)| if let Action::Control(a) = a { Some(a) } else { None }).collect()
     }
 

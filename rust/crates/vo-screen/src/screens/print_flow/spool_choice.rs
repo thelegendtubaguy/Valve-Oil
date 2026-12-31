@@ -69,9 +69,8 @@ mod tests {
     use super::super::{screen, Screen};
     use super::*;
     use crate::data::job::Job;
-    use crate::gfx::color::Theme;
-    use crate::gfx::text::Fonts;
-    use crate::screens::{build, Look, View};
+    use crate::screens::testing::offered_in;
+    use crate::screens::View;
     use serde_json::json;
     use std::path::Path;
 
@@ -81,9 +80,7 @@ mod tests {
     }
 
     fn targets(s: &State, v: &View) -> Vec<Action> {
-        let fonts = Fonts::new();
-        let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
-        build(s, &look, v, &fonts, None).hits.into_iter().map(|(_, a)| a).collect()
+        offered_in(s, v)
     }
 
     #[test]

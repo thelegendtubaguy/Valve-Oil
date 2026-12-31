@@ -5,6 +5,7 @@ use crate::data::i18n::Language;
 use crate::fixture;
 use crate::gfx::color::Theme;
 use crate::gfx::text::Fonts;
+use crate::screens::testing::{frame_of, offered_in};
 use crate::screens::{build, Look};
 use serde_json::json;
 use std::path::Path;
@@ -27,9 +28,7 @@ fn scripts(effects: &[Effect]) -> Vec<String> {
 
 /// The actions a frame offers, to check what's enabled.
 fn targets(s: &State, v: &View) -> Vec<Action> {
-    let fonts = Fonts::new();
-    let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
-    build(s, &look, v, &fonts, None).hits.into_iter().map(|(_, a)| a).collect()
+    offered_in(s, v)
 }
 
 #[test]
@@ -707,9 +706,7 @@ fn use_qidi_box_switch_saves_enable_box_and_waits_out_prints() {
 
 /// The text a frame draws.
 fn texts(s: &State, v: &View) -> Vec<String> {
-    let fonts = Fonts::new();
-    let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
-    build(s, &look, v, &fonts, None)
+    frame_of(s, v)
         .items
         .into_iter()
         .filter_map(|i| match i.step {
@@ -1150,9 +1147,7 @@ fn scrolling_spools_stops_at_the_fixed_actions_and_the_registration_picker_block
     use spool::SpoolAct::*;
     let (mut s, mut v) = load("spoolman-pick.json");
     s.printer.merge(&json!({"vo_spool_library":{"auto_create":true,"starting_weight":0}}));
-    let fonts = Fonts::new();
-    let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
-    let frame = build(&s, &look, &v, &fonts, None);
+    let frame = frame_of(&s, &v);
     let open: Action = Pick(spool::Picker::Registration).into();
     let bar = frame.hits.iter().find(|(_, a)| *a == open).unwrap().0;
     let Page::Spool(p) = &mut v.qbox.page else { unreachable!() };
@@ -1161,7 +1156,7 @@ fn scrolling_spools_stops_at_the_fixed_actions_and_the_registration_picker_block
     spool::press(p, &s, bar.center_x(), bar.y - 64.0);
     assert!(spool::drag(p, &s, (0.0, 300.0), (0.0, -1000.0)));
     let y = p.list_y;
-    let frame = build(&s, &look, &v, &fonts, None);
+    let frame = frame_of(&s, &v);
     assert_eq!(frame.hit_at(bar.center_x(), bar.center_y()), Some(open));
     for (r, action) in &frame.hits {
         if matches!(action, Action::Box(BoxAction::Spool(Choose(Some(_)) | Weigh(_)))) {
@@ -1169,7 +1164,7 @@ fn scrolling_spools_stops_at_the_fixed_actions_and_the_registration_picker_block
         }
     }
     spool_act(&mut v, &mut s, Pick(spool::Picker::Registration));
-    let frame = build(&s, &look, &v, &fonts, None);
+    let frame = frame_of(&s, &v);
     assert_eq!(frame.hit_at(bar.center_x(), bar.center_y()), Some(ClosePicker.into()));
     let Page::Spool(p) = &mut v.qbox.page else { unreachable!() };
     spool::press(p, &s, bar.center_x(), bar.y - 64.0);
@@ -1655,14 +1650,7 @@ fn a_slots_warning_shows_in_full_on_every_panel() {
         for scale in [Scale::of_800x480(), Scale::of_480x272()] {
             let height = scale.h;
             let renderer = crate::ui::frame::Renderer::with_scale(scale);
-            for language in [
-                Language::English,
-                Language::Russian,
-                Language::Hungarian,
-                Language::Chinese,
-                Language::Japanese,
-                Language::French,
-            ] {
+            for language in Language::ALL {
                 let (mut s, v) = load(fixture);
                 s.system.prefs.language = language;
                 let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
@@ -1687,9 +1675,7 @@ fn a_slots_warning_shows_in_full_on_every_panel() {
 
 /// Whether a frame draws a picture, which on these Box pages is only the Valve Tag mark.
 fn images(s: &State, v: &View) -> usize {
-    let fonts = Fonts::new();
-    let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
-    let frame = build(s, &look, v, &fonts, None);
+    let frame = frame_of(s, v);
     frame.items.iter().filter(|i| matches!(i.step, crate::ui::step::Step::Image { .. })).count()
 }
 
@@ -1829,10 +1815,8 @@ fn a_blank_tag_answer_keeps_a_multicolor_spools_colors_until_another_is_picked()
 fn a_slot_read_from_a_tag_gets_the_gold_chip_in_its_tiles_corner_and_beside_its_name() {
     use crate::ui::step::Step as Draw;
     let (s, mut v) = load("box-slot-tags.json");
-    let fonts = Fonts::new();
-    let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
     let chips = |v: &View| -> Vec<(f32, f32)> {
-        build(&s, &look, v, &fonts, None)
+        frame_of(&s, v)
             .items
             .iter()
             .filter_map(|i| match &i.step {
@@ -1841,7 +1825,7 @@ fn a_slot_read_from_a_tag_gets_the_gold_chip_in_its_tiles_corner_and_beside_its_
             })
             .collect()
     };
-    let frame = build(&s, &look, &v, &fonts, None);
+    let frame = frame_of(&s, &v);
     // 1A and 1C, in Box 1's tiles. 1D's spool has gone, and 2A is on Box 2's tab.
     let c = crate::screens::frame::content();
     let tile = (c.w - 3.0 * 12.0) / 4.0;
@@ -1896,9 +1880,7 @@ fn stop_goes_while_a_retry_waits() {
 
 /// The color `text` is drawn in, whole or as the end of a line.
 fn ink_of(s: &State, v: &View, text: &str) -> crate::gfx::color::Color {
-    let fonts = Fonts::new();
-    let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
-    let frame = crate::screens::build(s, &look, v, &fonts, None);
+    let frame = frame_of(s, v);
     let found = frame.items.iter().find_map(|item| match &item.step {
         crate::ui::step::Step::Text { text: t, color, .. } if t == text => Some(*color),
         _ => None,

@@ -204,9 +204,8 @@ pub fn draw(ui: &mut Ui<Action>, notice: &Notice, ack: &Ack) {
 mod tests {
     use super::*;
     use crate::data::commands::Call;
-    use crate::gfx::color::Theme;
-    use crate::gfx::text::Fonts;
-    use crate::screens::{build, Look, View};
+    use crate::screens::testing::{frame_of, offered_in};
+    use crate::screens::View;
     use serde_json::{json, Value};
     use std::path::Path;
 
@@ -223,9 +222,7 @@ mod tests {
     }
 
     fn targets(s: &State, v: &View) -> Vec<Action> {
-        let fonts = Fonts::new();
-        let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
-        build(s, &look, v, &fonts, None).hits.into_iter().map(|(_, a)| a).collect()
+        offered_in(s, v)
     }
 
     #[test]
@@ -284,11 +281,9 @@ mod tests {
     fn the_notice_covers_every_screen_and_takes_every_touch() {
         let (s, v) = load("probe-notice.json");
         assert!(shown(&s).is_some());
-        let fonts = Fonts::new();
-        let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
         for tab in [super::super::Tab::Home, super::super::Tab::Files, super::super::Tab::Settings] {
             let v = View { tab, ..v.clone() };
-            let frame = build(&s, &look, &v, &fonts, None);
+            let frame = frame_of(&s, &v);
             for (x, y) in [(10.0, 10.0), (40.0, 300.0), (790.0, 20.0), (400.0, 100.0)] {
                 assert_eq!(frame.hit_at(x, y), Some(Action::ProbeNotice(Act::Covered)), "{tab:?} at {x},{y}");
             }

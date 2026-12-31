@@ -890,14 +890,7 @@ mod tests {
 
     #[test]
     fn whats_changed_scrolls_between_update_now_and_uninstall() {
-        for language in [
-            Language::English,
-            Language::Russian,
-            Language::Hungarian,
-            Language::Chinese,
-            Language::Japanese,
-            Language::French,
-        ] {
+        for language in Language::ALL {
             let top = frame("settings-updates-notes", language, 0.0);
             let (update, uninstall) = (hit(&top, &Act::UpdateNow).unwrap(), hit(&top, &Act::Uninstall).unwrap());
             for scroll in [0.0, 120.0, 900.0, f32::MAX] {

@@ -158,9 +158,8 @@ pub fn draw(ui: &mut Ui<Action>, q: &BlankTag) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gfx::color::Theme;
-    use crate::gfx::text::Fonts;
-    use crate::screens::{build, Dialog, Look};
+    use crate::screens::testing::{frame_of, offered_in};
+    use crate::screens::Dialog;
     use serde_json::json;
     use std::path::Path;
 
@@ -169,9 +168,7 @@ mod tests {
     }
 
     fn targets(s: &State, v: &View) -> Vec<Action> {
-        let fonts = Fonts::new();
-        let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
-        build(s, &look, v, &fonts, None).hits.into_iter().map(|(_, a)| a).collect()
+        offered_in(s, v)
     }
 
     fn shown_slot(s: &State, v: &View) -> Option<usize> {
@@ -259,9 +256,7 @@ mod tests {
     #[test]
     fn the_rail_and_stop_stay_in_reach() {
         let (s, v) = load("box-blank-tag.json");
-        let fonts = Fonts::new();
-        let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
-        let frame = build(&s, &look, &v, &fonts, None);
+        let frame = frame_of(&s, &v);
         assert_eq!(frame.hit_at(400.0, 100.0), Some(Action::BlankTag(Act::Covered)));
         assert_eq!(frame.hit_at(790.0, 470.0), Some(Action::BlankTag(Act::Covered)));
         assert!(!matches!(frame.hit_at(42.0, 400.0), Some(Action::BlankTag(_))), "the rail");

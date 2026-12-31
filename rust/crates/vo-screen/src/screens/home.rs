@@ -734,18 +734,15 @@ fn fans_strip(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxState, fans: &[cra
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gfx::color::Theme;
-    use crate::gfx::text::Fonts;
-    use crate::screens::{build, Look, Tab};
+    use crate::screens::testing::{frame_of, offered_in};
+    use crate::screens::Tab;
     use std::path::Path;
 
     fn offered(name: &str, edit: impl Fn(&mut State)) -> Vec<Action> {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name);
         let (mut s, v) = crate::fixture::load(&path).unwrap();
         edit(&mut s);
-        let fonts = Fonts::new();
-        let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
-        build(&s, &look, &v, &fonts, None).hits.into_iter().map(|(_, a)| a).collect()
+        offered_in(&s, &v)
     }
 
     #[test]
@@ -847,9 +844,7 @@ mod tests {
     fn a_scheduled_print_reads_its_file_and_time() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/home-scheduled.json");
         let (s, v) = crate::fixture::load(&path).unwrap();
-        let fonts = Fonts::new();
-        let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
-        let texts: Vec<String> = build(&s, &look, &v, &fonts, None)
+        let texts: Vec<String> = frame_of(&s, &v)
             .items
             .into_iter()
             .filter_map(|i| match i.step {
@@ -903,9 +898,7 @@ mod tests {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/home-drying.json");
         let (s, mut v) = crate::fixture::load(&path).unwrap();
         v.tab = Tab::Control;
-        let fonts = Fonts::new();
-        let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
-        let hits: Vec<Action> = build(&s, &look, &v, &fonts, None).hits.into_iter().map(|(_, a)| a).collect();
+        let hits: Vec<Action> = offered_in(&s, &v);
         assert!(!hits.contains(&Action::Control(control::Act::Sub(Sub::Move))));
         assert!(hits.contains(&Action::Control(control::Act::Sub(Sub::Fans))), "the other tabs stay");
         let setup = offered("print-setup-drying.json", |_| {});

@@ -541,6 +541,22 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
 }
 
 #[cfg(test)]
+pub(crate) mod testing {
+    use super::*;
+
+    /// A frame of the state and view, without the printer's logo.
+    pub fn frame_of(s: &State, v: &View) -> Frame<Action> {
+        let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
+        build(s, &look, v, &Fonts::new(), None)
+    }
+
+    /// What that frame offers.
+    pub fn offered_in(s: &State, v: &View) -> Vec<Action> {
+        frame_of(s, v).hits.into_iter().map(|(_, action)| action).collect()
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;

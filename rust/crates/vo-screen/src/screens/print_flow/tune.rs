@@ -359,17 +359,14 @@ fn two_line_button(ui: &mut Ui<Action>, r: Rect, title: &str, sub: &str, action:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gfx::color::Theme;
-    use crate::gfx::text::Fonts;
-    use crate::screens::{build, Look};
+    use crate::screens::testing::{frame_of, offered_in};
     use serde_json::json;
     use std::path::Path;
 
     fn offered(name: &str) -> Vec<Action> {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name);
         let (s, v) = crate::fixture::load(&path).unwrap();
-        let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
-        build(&s, &look, &v, &Fonts::new(), None).hits.into_iter().map(|(_, a)| a).collect()
+        offered_in(&s, &v)
     }
 
     #[test]
@@ -407,8 +404,7 @@ mod tests {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tune.json");
         let (mut s, v) = crate::fixture::load(&path).unwrap();
         s.printer.merge(&json!({"extruder": {"pressure_advance": null}}));
-        let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
-        let hits: Vec<Action> = build(&s, &look, &v, &Fonts::new(), None).hits.into_iter().map(|(_, a)| a).collect();
+        let hits: Vec<Action> = offered_in(&s, &v);
         assert!(!hits.contains(&step(Knob::PressureAdvance)), "no pressure advance from Klipper");
         assert!(hits.contains(&step(Knob::ZOffset)));
     }
@@ -417,10 +413,9 @@ mod tests {
     fn a_pressure_curve_replaces_the_value_and_offers_the_files() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tune.json");
         let (mut s, v) = crate::fixture::load(&path).unwrap();
-        let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
         let mut shown = |extruder: serde_json::Value| {
             s.printer.merge(&json!({ "extruder": extruder }));
-            let ui = build(&s, &look, &v, &Fonts::new(), None);
+            let ui = frame_of(&s, &v);
             let hits: Vec<Action> = ui.hits.iter().map(|(_, a)| a.clone()).collect();
             (
                 hits.contains(&Action::Print(PrintAction::CurveOff)),
@@ -440,10 +435,9 @@ mod tests {
     fn a_max_flow_offers_the_way_past_it_and_back() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tune-max-flow.json");
         let (mut s, v) = crate::fixture::load(&path).unwrap();
-        let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
         let mut shown = |status: serde_json::Value| {
             s.printer.merge(&json!({ measured::OBJECT: status }));
-            let ui = build(&s, &look, &v, &Fonts::new(), None);
+            let ui = frame_of(&s, &v);
             let offers = |on| ui.hits.iter().any(|(_, a)| *a == Action::Print(PrintAction::HoldToFlow(on)));
             (offers(false), offers(true))
         };
