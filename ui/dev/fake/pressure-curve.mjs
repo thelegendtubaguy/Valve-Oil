@@ -1,7 +1,7 @@
 // Pressure advance and max flow measured per filament (Valve Oil's vo_pressure_curve) for Tune → Filament. The loaded
 // slot's filament is the loaded one. VO_PRESSURE_CURVE_CALIBRATE and VO_MAX_FLOW_CALIBRATE run for about 15 seconds and
 // end early by the webhook printer.vo_pressure_curve.stop. The first saves a curve that extruder.pressure_curve then shows
-// in use. VO_MAX_FLOW_LIMIT ENABLE=0 lets the print go over the max flow, VO_PRESSURE_CURVE_REMOVE removes both, VO_PRESSURE_CURVE_EDIT changes either or resets both, and SET_PRESSURE_CURVE ENABLE=0 turns the one in use off until the next choice.
+// in use. VO_MAX_FLOW_LIMIT ENABLE=0 lets the print go over the max flow, VO_PRESSURE_CURVE_REMOVE removes both, VO_PRESSURE_CURVE_EDIT changes either or resets both, VO_HOTEND chooses the hotend they belong to, and SET_PRESSURE_CURVE ENABLE=0 turns the one in use off until the next choice.
 // Start with `--pressure-curve <state>`: `none` (the default), `saved` (the loaded filament's and another), `limited` (the
 // same with a max flow that holds prints to it, and slows the one that runs for 10 seconds out of 20), `failed`
 // (the last measurement failed), `new` (each print measures the loaded filament as it starts, as with
@@ -26,6 +26,28 @@ export function install(fake) {
   const kind = fake.args['pressure-curve'] ?? 'none'
   const curves = new Map()
   const flows = new Map()
+  // The hotends QIDI sells and the operator's, the fitted one, and what was measured with the others. `curves` and
+  // `flows` are the fitted one's, by filament, and `elsewhere` holds the rest by hotend.
+  const hotends = [['bimetal', 'Bimetal', [0.2, 0.4, 0.6, 0.8]], ['tungsten', 'Tungsten carbide', [0.4, 0.6, 0.8]]].flatMap(([type, name, sizes]) => sizes.map((size) => ({ id: `${type}-${size}`, type, name, size, own: false })))
+  let hotend = 'bimetal-0.4'
+  const elsewhere = new Map()
+  const resultsOf = (id) => {
+    if (id === hotend) return { curves, flows }
+    if (!elsewhere.has(id)) elsewhere.set(id, { curves: new Map(), flows: new Map() })
+    return elsewhere.get(id)
+  }
+  const fit = (id) => {
+    elsewhere.set(hotend, { curves: new Map(curves), flows: new Map(flows) })
+    const next = resultsOf(id)
+    hotend = id
+    curves.clear()
+    flows.clear()
+    for (const [key, c] of next.curves) curves.set(key, c)
+    for (const [key, f] of next.flows) flows.set(key, f)
+    elsewhere.delete(id)
+    result = null
+  }
+  const listed = (kind) => [hotend, ...elsewhere.keys()].flatMap((id) => [...resultsOf(id)[kind]].map(([key, one]) => ({ ...one, id: key, key, hotend: id })))
   let session = null
   let result = null
   let off = false
@@ -56,8 +78,10 @@ export function install(fake) {
     result,
     ...holds(),
     filament: loaded(),
-    curves: [...curves].map(([id, c]) => ({ id, key: id, ...c })),
-    flows: [...flows].map(([id, f]) => ({ id, key: id, ...f })),
+    hotend,
+    hotends,
+    curves: listed('curves'),
+    flows: listed('flows'),
   })
   function publish() {
     set(OBJECT, compute())
@@ -69,7 +93,7 @@ export function install(fake) {
   fake.status((status) => {
     status[OBJECT] = compute()
   })
-  fake.commands({ VO_PRESSURE_CURVE_CALIBRATE: "Measure the loaded filament's pressure curve at the waste chute", VO_MAX_FLOW_CALIBRATE: 'Measure the highest flow the loaded filament keeps up, at the waste chute', VO_MAX_FLOW_LIMIT: "Hold this print to the loaded filament's max flow, or don't", VO_PRESSURE_CURVE_REMOVE: "Remove a filament's pressure curve and max flow", VO_PRESSURE_CURVE_EDIT: "Change a filament's measured pressure curve or max flow" })
+  fake.commands({ VO_PRESSURE_CURVE_CALIBRATE: "Measure the loaded filament's pressure curve at the waste chute", VO_MAX_FLOW_CALIBRATE: 'Measure the highest flow the loaded filament keeps up, at the waste chute', VO_MAX_FLOW_LIMIT: "Hold this print to the loaded filament's max flow, or don't", VO_PRESSURE_CURVE_REMOVE: "Remove a filament's pressure curve and max flow", VO_HOTEND: 'Choose, add, or remove a hotend, which measured pressure curves and max flows belong to', VO_PRESSURE_CURVE_EDIT: "Change a filament's measured pressure curve or max flow" })
   async function measure(kind, filament, temp) {
     const run = (session = { kind, stage: '', progress: 0, steps: [], stopped: false })
     for (const [stage, seconds] of STAGES) {
@@ -92,12 +116,27 @@ export function install(fake) {
   fake.gcode(async (C, _p, _words, line) => {
     const p = params(line)
     if (C === 'SET_PRESSURE_CURVE') off = p.ENABLE === '0'
+    else if (C === 'VO_HOTEND') {
+      if (p.REMOVE) {
+        if (p.REMOVE === hotend) throw rpcError('Choose another hotend before removing this one.')
+        hotends.splice(hotends.findIndex((h) => h.id === p.REMOVE), 1)
+        elsewhere.delete(p.REMOVE)
+      } else if (p.SET) fit(p.SET)
+      else {
+        const name = /NAME="((?:[^"\\]|\\.)*)"/.exec(line)[1].replace(/\\(.)/g, '$1')
+        const size = Number(/SIZE=([\d.]+)/.exec(line)[1])
+        const id = `own${hotends.filter((h) => h.own).length + 1}`
+        hotends.push({ id, type: 'own', name, size, own: true })
+        fit(id)
+      }
+    }
     else if (C === 'VO_MAX_FLOW_LIMIT') {
       if (p.ENABLE === '0' && !['printing', 'paused'].includes(state.status.print_stats?.state)) throw rpcError('The max flow limit can only be turned off during a print.')
       unlimited = p.ENABLE === '0'
     }
     else if (C === 'VO_PRESSURE_CURVE_REMOVE') {
-      if (![curves, flows].map((saved) => saved.delete(p.FILAMENT)).some(Boolean)) throw rpcError(`Nothing was measured for ${p.FILAMENT}.`)
+      const own = resultsOf(p.HOTEND ?? hotend)
+      if (![own.curves, own.flows].map((saved) => saved.delete(p.FILAMENT)).some(Boolean)) throw rpcError(`Nothing was measured for ${p.FILAMENT}.`)
     } else if (C === 'VO_PRESSURE_CURVE_EDIT') {
       const change = (saved, values) => {
         const one = saved.get(p.FILAMENT)
@@ -105,8 +144,9 @@ export function install(fake) {
         const { measured, ...rest } = one
         saved.set(p.FILAMENT, p.RESET === '1' ? { ...rest, ...measured } : { ...rest, ...values, measured: measured ?? Object.fromEntries(Object.keys(values).map((k) => [k, one[k]])) })
       }
-      change(curves, p.EXTRA && { extra: p.EXTRA.split(',').map(Number) })
-      change(flows, p.MAX_FLOW && { flow: Number(p.MAX_FLOW), least: false })
+      const own = resultsOf(p.HOTEND ?? hotend)
+      change(own.curves, p.EXTRA && { extra: p.EXTRA.split(',').map(Number) })
+      change(own.flows, p.MAX_FLOW && { flow: Number(p.MAX_FLOW), least: false })
     } else if (C === 'VO_PRESSURE_CURVE_CALIBRATE' || C === 'VO_MAX_FLOW_CALIBRATE') {
       const kind = C === 'VO_MAX_FLOW_CALIBRATE' ? 'flow' : 'advance'
       const filament = loaded()
@@ -147,6 +187,14 @@ export function install(fake) {
         if (now) flows.set(now.id, { name: now.name, temp: now.temp, at, ...(kind === 'saved' ? { flow: 18, least: true, steps: HELD } : { flow: 22, least: false, steps: MELTED }) })
         curves.set('QFA01', { name: 'QIDI PLA Basic', temp: 215, at: at - 86400 * 9, ...curveOf(0.72) })
         flows.set('QFA01', { name: 'QIDI PLA Basic', temp: 215, at: at - 86400 * 9, flow: 22, least: false, steps: MELTED })
+        const more = (id, key, name, temp, scale, flow) => {
+          resultsOf(id).curves.set(key, { name, temp, at: at - 86400 * 5, ...curveOf(scale) })
+          resultsOf(id).flows.set(key, { name, temp, at: at - 86400 * 5, flow, least: false, steps: MELTED })
+        }
+        if (now) more('bimetal-0.6', now.id, now.name, now.temp, 0.61, 28)
+        more('bimetal-0.6', 'QFA01', 'QIDI PLA Basic', 215, 0.44, 30)
+        more('bimetal-0.6', 'QFA02', 'QIDI PLA Matte', 215, 0.45, 29)
+        more('tungsten-0.4', 'QFA01', 'QIDI PLA Basic', 220, 0.7, 24)
         curves.set('QFL20', { name: 'QIDI ASA', temp: 260, at: at - 86400 * 20, ...curveOf(0.86) })
       }
       if (kind === 'failed') result = { filament: now?.id, problem: PROBLEM }

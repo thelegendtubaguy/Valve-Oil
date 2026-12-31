@@ -541,12 +541,12 @@
     "pressure_advance": {
       "title": "Pressure advance",
       "what": "Extruye el filamento cargado por la rampa de desechos a distintos flujos y mide la presión en el hotend con la celda de carga de la boquilla. Mientras ese filamento está cargado, la impresora usa lo que midió e ignora el pressure advance del archivo de impresión. Las pruebas de pressure advance se siguen imprimiendo con sus propios valores.",
-      "use": "Mide cada filamento a la temperatura a la que lo imprimes, y otra vez después de cambiar a otra boquilla."
+      "use": "Mide cada filamento a la temperatura a la que lo imprimes, y con cada hotend que uses."
     },
     "max_flow": {
       "title": "Flujo máximo",
       "what": "Extruye el filamento cargado por la rampa de desechos con un flujo cada vez mayor y encuentra el más alto que el hotend puede mantener.",
-      "use": "Las partes más rápidas de una impresión se ralentizan hasta él, salvo si el resultado lleva ≥, porque el hotend aún podía con más. Pon también ese valor como velocidad volumétrica máxima del filamento en tu slicer, para que el tiempo de impresión que muestra sea correcto. Mide de nuevo para otra temperatura u otra boquilla."
+      "use": "Las partes más rápidas de una impresión se ralentizan hasta él, salvo si el resultado lleva ≥, porque el hotend aún podía con más. Pon también ese valor como velocidad volumétrica máxima del filamento en tu slicer, para que el tiempo de impresión que muestra sea correcto. Mide de nuevo para otra temperatura y con cada hotend que uses."
     }
   },
   "chopper": {
@@ -840,6 +840,19 @@
     "remove_body": "Para volver a usarlo, agrega de nuevo su línea SET_SKEW.",
     "needs_start": "Requiere el G-code de inicio de Valve Oil en tu laminador."
   },
+  "hotend": {
+    "title": "Hotend",
+    "bimetal": "Bimetálico",
+    "tungsten": "Carburo de tungsteno",
+    "add": "Añadir hotend",
+    "size": "Tamaño de la boquilla",
+    "others_one": "+{{count}} hotend",
+    "others_many": "+{{count}} hotends",
+    "others_other": "+{{count}} hotends",
+    "remove_body": "También se quita todo lo medido con él.",
+    "mismatch": "Este archivo es para una boquilla de {{size}} mm y el hotend elegido es {{name}}.",
+    "change": "Cambiar"
+  },
   "filament": {
     "loaded": "Filamento cargado",
     "uses_file": "Se usa el pressure advance del archivo de impresión.",
@@ -856,7 +869,7 @@
     "remove_flow_body": "Las impresiones con este filamento no se ralentizan a su flujo máximo hasta que lo midas de nuevo.",
     "clear": "Borrar mediciones",
     "clear_title": "¿Borrar las mediciones?",
-    "clear_body": "Las impresiones con {{name}} siguen el archivo de impresión hasta que lo midas de nuevo.",
+    "clear_body": "Las impresiones con {{name}} en {{hotend}} siguen el archivo de impresión hasta que lo midas de nuevo.",
     "edit": "Editar mediciones",
     "edits_print": "La impresión en curso usa los valores nuevos en cuanto guardas.",
     "reset_title": "¿Volver a los valores medidos?",
@@ -865,11 +878,11 @@
     "confirm_advance": "La impresora hace home de X e Y, calienta la boquilla a {{temp}} °C y extruye unos 2 g de filamento por la rampa de desechos. Tarda unos 7 minutos.",
     "confirm_flow": "La impresora hace home de X e Y, calienta la boquilla a {{temp}} °C y extruye unos 2 g de filamento por la rampa de desechos. Tarda unos 5 minutos.",
     "measured_here": "Medidos en esta impresora",
-    "not_here": "Sin medir en esta impresora",
+    "not_here": "Sin medir con este hotend",
     "in_use": "En uso",
     "off": "Se usa el del archivo",
     "has_curve": "Curva de PA",
-    "no_curve": "Sin curva de PA en esta impresora",
+    "no_curve": "Sin curva de PA para este hotend",
     "flow_held": "Las partes más rápidas de una impresión se ralentizan hasta este flujo.",
     "flow_least": "El hotend mantuvo todos los flujos probados, así que las impresiones no se ralentizan.",
     "curve_chart": "Pressure advance con cada flujo",

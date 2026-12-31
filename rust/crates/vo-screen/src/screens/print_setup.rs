@@ -14,11 +14,12 @@
 
 use super::files::FilesAction;
 use super::frame::content;
-use super::{plate, scroll, Action, Tab};
+use super::{hotend, plate, scroll, Action, Tab};
 use crate::data::files::{
     choice_defaults, file_tools, match_slots, slicer_name, slots_for_tool, FileTool, PrintChoice,
 };
 use crate::data::format;
+use crate::data::hotends;
 use crate::data::job::{print_key, FileMeta};
 use crate::data::other_queues::{self, From, OtherPrint};
 use crate::data::print_queue::{self, Choices, Draft, Place};
@@ -545,11 +546,39 @@ pub(super) fn note(ui: &mut Ui<Action>, x: f32, y: f32, w: f32, text: &str, tone
     h
 }
 
+/// That a file is for another nozzle size than the fitted hotend's, with the way to change the hotend. The print
+/// starts either way. Returns the height with the gap under it, 0 where there's nothing to say.
+pub(super) fn nozzle_note(ui: &mut Ui<Action>, s: &State, meta: &FileMeta, r: Rect) -> f32 {
+    let Some((nozzle, fitted)) = hotends::other_nozzle(s, meta) else { return 0.0 };
+    let (fill, warn, ink) = (ui.theme.warn_tint, ui.theme.warn, ui.theme.ink);
+    let label = Label::new(ui.tr("Change"), 16.0);
+    let button_w = (label.width(ui) + 24.0).max(96.0);
+    let text = ui.tr("This file is for a {size} mm nozzle, and the hotend is set to {name}.");
+    let text =
+        text.replace("{size}", &crate::data::gcode::number(nozzle)).replace("{name}", &fitted.label(ui.locale()));
+    let style = TextStyle::new(14.0, 400);
+    let lines = widgets::wrap(ui, &text, &style, r.w - 36.0 - 10.0 - button_w - 8.0, 4);
+    let card = Rect::new(r.x, r.y, r.w, (lines.len() as f32 * lh(14.0) + 16.0).max(60.0));
+    widgets::rounded(ui, card, 8.0, fill);
+    let (mid, mut y) = (card.center_y(), card.center_y() - lines.len() as f32 * lh(14.0) / 2.0);
+    ui.push(Step::Icon { icon: Icon::TriangleAlert, x: card.x + 12.0, y: mid - 8.0, size: 16.0, color: warn });
+    for line in &lines {
+        widgets::text(ui, card.x + 36.0, y, lh(14.0), line, style, ink);
+        y += lh(14.0);
+    }
+    let button = Rect::new(card.right() - 8.0 - button_w, mid - 22.0, button_w, 44.0);
+    widgets::button(ui, button, ButtonKind::Plain, label, Action::Hotend(hotend::Act::Open(nozzle)), hotends::free(s));
+    card.h + GAP
+}
+
 /// The right column, scrolled by `scroll`. Returns its height.
 fn right_column(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, r: Rect, scroll: f32) -> f32 {
     let mut y = r.y - scroll;
     if let Some(e) = &setup.error {
         y += note(ui, r.x, y, r.w, e, Tone::Bad, true) + GAP;
+    }
+    if let Some(meta) = i.meta {
+        y += nozzle_note(ui, s, meta, Rect::new(r.x, y, r.w, 0.0));
     }
     if let (true, Some((tools, _))) = (i.has_box, &i.tools) {
         let card = SourceCard {

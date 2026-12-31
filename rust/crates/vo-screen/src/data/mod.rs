@@ -12,6 +12,7 @@ pub mod gcode;
 pub mod heaters;
 pub mod history;
 pub mod history_text;
+pub mod hotends;
 pub mod i18n;
 pub mod i18n_fr;
 pub mod i18n_ja;

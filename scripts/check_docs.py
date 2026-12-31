@@ -35,6 +35,8 @@ STATE_VARIABLES = {
     "vo_box_measured": "how far each Box slot's last loads and unloads went, which its lengths are tuned from",
     "vo_box_hub_slot": "the slot whose filament is in the Box hub",
     "vo_cuts": "how many cuts the filament cutter has made, in all and since VO_BLADE_REPLACED",
+    "vo_hotend": "the hotend VO_HOTEND chose",
+    "vo_hotends": "the hotends VO_HOTEND added",
     "vo_max_flows": "each filament's measured max flow and the temperature it was measured at",
     "vo_pressure_curves": "each filament's measured pressure advance and the temperature it was measured at",
     "vo_print_queue": "the prints waiting for the build plate, with their choices and filaments",

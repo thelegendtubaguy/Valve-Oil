@@ -695,6 +695,9 @@ fn item_column(ui: &mut Ui<Action>, s: &State, shown: &Shown, enabled: bool, r: 
     }
     let held = qbox::derive(&s.printer);
     let meta = s.queue_meta(&e.key()).filter(|_| e.problem != Some(Problem::FileMissing));
+    if let Some(meta) = meta {
+        y += print_setup::nozzle_note(ui, s, meta, Rect::new(r.x, y, r.w, 0.0));
+    }
     if let Some(meta) = meta.filter(|_| held.box_count > 0) {
         let (tools, _) = file_tools(meta);
         let card = SourceCard {
@@ -920,6 +923,14 @@ mod tests {
         assert!(texts(&s, &v).is_empty(), "as the number changes");
         s.printer.merge(&serde_json::json!({"vo_print_queue": {"entries": []}}));
         assert!(shown(&s, &v).is_none());
+    }
+
+    #[test]
+    fn a_print_for_another_nozzle_size_says_so() {
+        let (text, hits) = page("queue-item-nozzle.json");
+        assert!(text.contains("This file is for a 0.6 mm nozzle"), "{text}");
+        assert!(hits.contains(&Action::Hotend(crate::screens::hotend::Act::Open(0.6))));
+        assert!(!page("queue-item.json").0.contains("mm nozzle"));
     }
 
     #[test]

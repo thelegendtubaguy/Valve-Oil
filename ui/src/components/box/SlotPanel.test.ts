@@ -175,10 +175,11 @@ describe("a Box slot's jog", () => {
 })
 
 describe("what was measured of a slot's filament", () => {
-  const flows = [{ id: 'QFA01', key: 'QFA01', name: 'Elegoo PLA', flow: 8, least: false }]
+  const flows = [{ id: 'QFA01', key: 'QFA01', name: 'Elegoo PLA', flow: 8, least: false, hotend: 'bimetal-0.6' }]
+  const hotends = [{ id: 'bimetal-0.6', type: 'bimetal', name: 'Bimetal', size: 0.6, own: false }]
   const measured = (index: number, status: Record<string, unknown> = {}) => panel(index, {
     save_variables: { variables: { box_count: 2, enable_box: 1, slot_sync: 'slot-1', filament_slot5: 'QFA01' } },
-    vo_pressure_curve: { supported: true, curves: [], flows }, ...status,
+    vo_pressure_curve: { supported: true, curves: [], flows, hotend: 'bimetal-0.6', hotends }, ...status,
   })
 
   it('shows with Clear, which asks and then removes both results', async () => {
@@ -188,9 +189,9 @@ describe("what was measured of a slot's filament", () => {
     const asked = render(createElement(AskHost)).container
     await click(button(el, 'Clear')!)
     expect(sent).toEqual([])
-    expect(document.body.textContent).toContain('Prints with Elegoo PLA go by the print file until you measure it again.')
+    expect(document.body.textContent).toContain('Prints with Elegoo PLA on Bimetal 0.6 mm go by the print file until you measure it again.')
     await click([...document.querySelectorAll('.dialog button')].find((b) => b.textContent!.trim() === 'Clear') as HTMLButtonElement)
-    expect(sent).toEqual(['VO_PRESSURE_CURVE_REMOVE FILAMENT=QFA01'])
+    expect(sent).toEqual(['VO_PRESSURE_CURVE_REMOVE FILAMENT=QFA01 HOTEND=bimetal-0.6'])
     asked.remove()
   })
 

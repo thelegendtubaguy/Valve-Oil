@@ -13,6 +13,7 @@ const queued = vi.hoisted(() => ({ calls: [] as [string, unknown][], answer: {} 
 const data = vi.hoisted(() => ({ printer: null as unknown as PrinterState }))
 vi.mock('../state/printer', () => ({
   usePrinter: <T,>(select: (s: PrinterState) => T) => select(data.printer),
+  useKlippyReady: () => data.printer.klippy === 'ready',
   runGcode: async (script: string) => {
     sent.push(script)
     if (refuse.gcode) throw new Error(refuse.gcode)
@@ -385,6 +386,31 @@ describe('print dialog Queue', () => {
     expect(toasts).not.toContain('cube is in the queue')
     expect(onClose).not.toHaveBeenCalled()
     expect(button(el, 'Add to queue')!.disabled).toBe(false)
+  })
+})
+
+describe('a file for another nozzle size', () => {
+  const HOTENDS = { supported: true, hotend: 'bimetal-0.4', hotends: [0.4, 0.6].map((size) => ({ id: `bimetal-${size}`, type: 'bimetal', name: 'Bimetal', size, own: false })) }
+  const NOTICE = 'This file is for a 0.6 mm nozzle, and the hotend is set to Bimetal 0.4 mm.'
+
+  it('is said with the way to change the hotend, and starts all the same', async () => {
+    files.metas['cube.gcode'] = { ...CUBE, nozzle_diameter: 0.6 }
+    printer({ vo_pressure_curve: HOTENDS })
+    const el = await dialog()
+    expect(el.textContent).toContain(NOTICE)
+    await click(button(el, 'Change')!)
+    await click(document.querySelector<HTMLButtonElement>('[aria-label="Bimetal 0.6 mm"]')!)
+    expect(sent).toEqual(['VO_HOTEND SET=bimetal-0.6'])
+    await click(button(el, 'Start print')!)
+    expect(sent).toContain('start')
+  })
+
+  it("isn't said for the fitted size, a file without one, or a printer that measures nothing", async () => {
+    for (const [nozzle_diameter, status] of [[0.4, HOTENDS], [undefined, HOTENDS], [0.6, { ...HOTENDS, supported: false }]] as const) {
+      files.metas['cube.gcode'] = { ...CUBE, nozzle_diameter }
+      printer({ vo_pressure_curve: status })
+      expect((await dialog()).textContent).not.toContain('nozzle')
+    }
   })
 })
 

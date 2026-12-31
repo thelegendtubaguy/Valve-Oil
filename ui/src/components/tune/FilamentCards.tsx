@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { Check, FileText, Gauge, Pencil, Square, Trash2 } from 'lucide-react'
-import { Card, confirm, Notice, Spinner, Stepper } from '../ui'
+import { Card, confirm, Notice, Segmented, Spinner, Stepper } from '../ui'
 import { attempt } from '../toast'
 import { Spool } from '../Spool'
 import { useBox } from '../../state/box'
@@ -16,13 +16,15 @@ import { paAt, sampleFlows } from './curve-math'
 import { ForceChart } from './ForceChart'
 import { HelpTip } from './HelpTip'
 import { KIND_TEXT, MEASURE_STOP_METHOD, MEASURE_TEMP, measureCommand, measureStatus, removeMeasured, STAGE_TEXT, type Measured, type MeasuredFilament, type MeasureKind, type MeasureStatus } from './filament-measure'
+import { hotendName, type Hotend } from './hotend'
+import { HotendButton, useHotends } from './HotendChoice'
 import { flowText } from './MeasuredChips'
 import { measuredAt, MeasuredDialog } from './MeasuredDialog'
 
 const CONFIRMS: Record<MeasureKind, MessageKey> = { advance: 'tune.filament.confirm_advance', flow: 'tune.filament.confirm_flow' }
 const HELP = { advance: 'pressure_advance', flow: 'max_flow' } as const
 
-/** The loaded filament, lit in its own color, with the temperature both measurements run at. */
+/** The loaded filament, lit in its own color, with the fitted hotend and the temperature both measurements run at. */
 function Hero({ status, temp, onTemp, max }: { status: MeasureStatus; temp: number; onTemp: ((temp: number) => void) | null; max: number }) {
   const box = useBox()
   const { filament } = status
@@ -41,6 +43,10 @@ function Hero({ status, temp, onTemp, max }: { status: MeasureStatus; temp: numb
               {slot.type && <span className="chip">{slot.type}</span>}
             </span>
           )}
+        </div>
+        <div className="grid w-[230px] max-w-full grid-cols-1 gap-1.5">
+          <span className="section-label">{t('tune.hotend.title')}</span>
+          <HotendButton className="h-[34px]" />
         </div>
         {onTemp && (
           <label className="grid w-[170px] gap-1.5">
@@ -147,12 +153,12 @@ function Tiles({ curve }: { curve: NonNullable<MeasuredFilament['advance']>['cur
   )
 }
 
-function Measured({ filament, busy }: { filament: MeasuredFilament; busy: boolean }) {
+function Measured({ filament, hotend, busy }: { filament: MeasuredFilament; hotend: Hotend | null; busy: boolean }) {
   const { advance, flow, name } = filament
   const [editing, setEditing] = useState(false)
   const remove = async () => {
     const changes = [advance && t('tune.filament.remove_body'), flow && !flow.least && t('tune.filament.remove_flow_body')].filter(Boolean)
-    if (await confirm({ title: t('common.remove_named', { name }), body: changes.join(' ') || undefined, confirm: t('common.remove'), danger: true })) send(removeMeasured(filament.key))
+    if (await confirm({ title: t('common.remove_named', { name: hotend ? `${name} · ${hotendName(hotend)}` : name }), body: changes.join(' ') || undefined, confirm: t('common.remove'), danger: true })) send(removeMeasured(filament))
   }
   const newest = [advance, flow].filter((m) => m != null).sort((a, b) => (b.at ?? 0) - (a.at ?? 0))[0]
   return (
@@ -172,6 +178,28 @@ function Measured({ filament, busy }: { filament: MeasuredFilament; busy: boolea
   )
 }
 
+/** Every filament measured with a hotend: the fitted one, or another chosen above them. */
+function MeasuredList({ all, busy }: { all: MeasuredFilament[]; busy: boolean }) {
+  const { all: hotends, fitted } = useHotends()
+  const [chosen, setChosen] = useState<string | null>(null)
+  const count = (h: Hotend) => all.filter((m) => m.hotend === h.id).length
+  const listed = hotends.filter((h) => h.id === fitted?.id || count(h) > 0)
+  const shown = listed.find((h) => h.id === chosen) ?? fitted
+  if (!all.length) return null
+  return (
+    <Card title={t('tune.filament.measured_here')}>
+      {listed.length > 1 && shown && (
+        <div className="mb-3">
+          <Segmented value={shown.id} label={t('tune.hotend.title')} onChange={setChosen} options={listed.map((h) => ({ value: h.id, label: <>{hotendName(h)} <span className="num text-ink-3">{count(h)}</span></> }))} />
+        </div>
+      )}
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,260px),1fr))] gap-2.5">
+        {all.filter((m) => m.hotend === (shown?.id ?? null)).map((m) => <Measured key={`${m.hotend} ${m.key} ${m.name}`} filament={m} hotend={shown} busy={busy} />)}
+      </div>
+    </Card>
+  )
+}
+
 /** What the printer measures of the loaded filament with its load cell, whether prints use it, and every filament measured. */
 export function FilamentCards() {
   const status = measureStatus(useObject('vo_pressure_curve'))
@@ -180,7 +208,7 @@ export function FilamentCards() {
   const max = usePrinter((s) => Math.min(MEASURE_TEMP.max, s.heaterSettings.extruder?.max_temp ?? MEASURE_TEMP.max))
   const pa = usePrinter((s) => (typeof s.status.extruder?.pressure_advance === 'number' ? s.status.extruder.pressure_advance : null))
   const [chosen, setChosen] = useState<{ id: string; temp: number } | null>(null)
-  const { filament, running, measured } = status
+  const { filament, running, measured, all } = status
   const temp = (chosen && chosen.id === filament?.id ? chosen.temp : null) ?? filament?.temp ?? 220
   const own = filament ? (measured.find((m) => m.id === filament.id) ?? null) : null
   const canStart = status.supported && !printing && !running && filament != null
@@ -240,11 +268,7 @@ export function FilamentCards() {
           </Panel>
         </div>
       )}
-      {measured.length > 0 && (
-        <Card title={t('tune.filament.measured_here')}>
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,260px),1fr))] gap-2.5">{measured.map((m) => <Measured key={`${m.key} ${m.name}`} filament={m} busy={busy || running} />)}</div>
-        </Card>
-      )}
+      <MeasuredList all={all} busy={busy || running} />
     </div>
   )
 }

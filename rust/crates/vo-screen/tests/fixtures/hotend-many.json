@@ -1,0 +1,484 @@
+{
+ "now": 1796900000,
+ "view": {
+  "tab": "settings",
+  "pane": "calibration",
+  "filament_measure": {
+   "open": true
+  },
+  "hotend": {
+   "open": true,
+   "top": 1
+  }
+ },
+ "objects": [
+  "webhooks",
+  "print_stats",
+  "extruder",
+  "heater_bed",
+  "idle_timeout",
+  "toolhead",
+  "z_tilt",
+  "screws_tilt_adjust",
+  "bed_screws",
+  "vo_macro_status",
+  "vo_printer_warnings",
+  "vo_pressure_curve",
+  "save_variables",
+  "box_extras",
+  "multi_color_controller",
+  "box_stepper slot0",
+  "box_stepper slot1",
+  "box_stepper slot2",
+  "box_stepper slot3"
+ ],
+ "status": {
+  "webhooks": {
+   "state": "ready"
+  },
+  "print_stats": {
+   "state": "standby"
+  },
+  "extruder": {
+   "temperature": 24,
+   "target": 0,
+   "pressure_curve": true,
+   "pressure_curve_name": "Elegoo PETG PRO",
+   "pressure_advance": 0.032
+  },
+  "heater_bed": {
+   "temperature": 23,
+   "target": 0
+  },
+  "idle_timeout": {
+   "state": "Ready"
+  },
+  "toolhead": {
+   "homed_axes": ""
+  },
+  "z_tilt": {
+   "applied": false
+  },
+  "screws_tilt_adjust": {
+   "results": {}
+  },
+  "bed_screws": {
+   "is_active": false,
+   "state": null,
+   "current_screw": 0,
+   "accepted_screws": 0
+  },
+  "vo_macro_status": {
+   "input_shaper": {
+    "saved": true
+   }
+  },
+  "vo_printer_warnings": {
+   "warnings": []
+  },
+  "vo_pressure_curve": {
+   "supported": true,
+   "running": false,
+   "stage": "",
+   "progress": 0,
+   "result": null,
+   "filament": {
+    "id": "QFY10",
+    "name": "Elegoo PETG PRO",
+    "temp": 245
+   },
+   "curves": [
+    {
+     "id": "QFY10",
+     "key": "QFY10",
+     "name": "Elegoo PETG PRO",
+     "temp": 245,
+     "at": 1796900000,
+     "flow": [
+      0.5,
+      1,
+      2,
+      4,
+      8,
+      12,
+      16,
+      24,
+      40
+     ],
+     "extra": [
+      0.04392,
+      0.0675,
+      0.10374,
+      0.15943,
+      0.24503,
+      0.31506,
+      0.37658,
+      0.48421,
+      0.66463
+     ],
+     "highest": 16,
+     "points": [
+      [
+       0.5,
+       0.0448
+      ],
+      [
+       1,
+       0.0662
+      ],
+      [
+       2,
+       0.1006
+      ],
+      [
+       4,
+       0.161
+      ],
+      [
+       8,
+       0.245
+      ],
+      [
+       12,
+       0.3103
+      ],
+      [
+       16,
+       0.3841
+      ]
+     ],
+     "hotend": "bimetal-0.4"
+    }
+   ],
+   "kind": "",
+   "flows": [
+    {
+     "id": "QFY10",
+     "key": "QFY10",
+     "name": "Elegoo PETG PRO",
+     "temp": 245,
+     "at": 1796900000,
+     "flow": 18,
+     "least": true,
+     "steps": [
+      [
+       4,
+       0.251,
+       0.279
+      ],
+      [
+       6,
+       0.347,
+       0.386
+      ],
+      [
+       8,
+       0.437,
+       0.486
+      ],
+      [
+       10,
+       0.522,
+       0.58
+      ],
+      [
+       12,
+       0.604,
+       0.672
+      ],
+      [
+       14,
+       0.684,
+       0.76
+      ],
+      [
+       16,
+       0.761,
+       0.845
+      ],
+      [
+       18,
+       0.836,
+       0.929
+      ]
+     ],
+     "hotend": "bimetal-0.4"
+    }
+   ],
+   "steps": [],
+   "hotend": "own7",
+   "hotends": [
+    {
+     "id": "bimetal-0.2",
+     "type": "bimetal",
+     "name": "Bimetal",
+     "size": 0.2,
+     "own": false
+    },
+    {
+     "id": "bimetal-0.4",
+     "type": "bimetal",
+     "name": "Bimetal",
+     "size": 0.4,
+     "own": false
+    },
+    {
+     "id": "bimetal-0.6",
+     "type": "bimetal",
+     "name": "Bimetal",
+     "size": 0.6,
+     "own": false
+    },
+    {
+     "id": "bimetal-0.8",
+     "type": "bimetal",
+     "name": "Bimetal",
+     "size": 0.8,
+     "own": false
+    },
+    {
+     "id": "tungsten-0.4",
+     "type": "tungsten",
+     "name": "Tungsten carbide",
+     "size": 0.4,
+     "own": false
+    },
+    {
+     "id": "tungsten-0.6",
+     "type": "tungsten",
+     "name": "Tungsten carbide",
+     "size": 0.6,
+     "own": false
+    },
+    {
+     "id": "tungsten-0.8",
+     "type": "tungsten",
+     "name": "Tungsten carbide",
+     "size": 0.8,
+     "own": false
+    },
+    {
+     "id": "own1",
+     "type": "own",
+     "name": "Maker HF",
+     "size": 0.4,
+     "own": true
+    },
+    {
+     "id": "own2",
+     "type": "own",
+     "name": "Maker HF",
+     "size": 0.6,
+     "own": true
+    },
+    {
+     "id": "own3",
+     "type": "own",
+     "name": "Volcano",
+     "size": 0.25,
+     "own": true
+    },
+    {
+     "id": "own4",
+     "type": "own",
+     "name": "Volcano",
+     "size": 0.5,
+     "own": true
+    },
+    {
+     "id": "own5",
+     "type": "own",
+     "name": "Volcano",
+     "size": 0.6,
+     "own": true
+    },
+    {
+     "id": "own6",
+     "type": "own",
+     "name": "Volcano",
+     "size": 0.8,
+     "own": true
+    },
+    {
+     "id": "own7",
+     "type": "own",
+     "name": "Volcano",
+     "size": 1.0,
+     "own": true
+    },
+    {
+     "id": "own8",
+     "type": "own",
+     "name": "Ruby nozzle with a long name here",
+     "size": 0.4,
+     "own": true
+    },
+    {
+     "id": "own9",
+     "type": "own",
+     "name": "Obsidian",
+     "size": 0.4,
+     "own": true
+    }
+   ]
+  },
+  "save_variables": {
+   "variables": {
+    "box_count": 1,
+    "enable_box": 1,
+    "slot_sync": "slot1",
+    "last_load_slot": "slot1",
+    "value_t1": "slot1"
+   }
+  },
+  "box_extras": {
+   "b_endstop_state": 0,
+   "box_button_state": 0,
+   "boxes": [
+    {
+     "dry_state": 0,
+     "filament_info": [
+      {
+       "index": 0,
+       "filament_str": "QIDI PLA Matte",
+       "filament_type": "PLA",
+       "vendor_str": "QIDI",
+       "color_rgb_str": [
+        "#2B2F36"
+       ],
+       "filament_id": "QFA02",
+       "info_from_rfid": 1,
+       "min_temp": 190,
+       "max_temp": 230,
+       "box_max_temp": 50
+      },
+      {
+       "index": 1,
+       "filament_str": "Elegoo PETG PRO",
+       "filament_type": "PETG",
+       "vendor_str": "",
+       "color_rgb_str": [
+        "#2F6BE0"
+       ],
+       "filament_id": "QFY10",
+       "info_from_rfid": 1,
+       "min_temp": 190,
+       "max_temp": 230,
+       "box_max_temp": 50
+      },
+      {
+       "index": 2,
+       "filament_str": "PolyLite PETG",
+       "filament_type": "PETG",
+       "vendor_str": "Polymaker",
+       "color_rgb_str": [
+        "#F2803A"
+       ],
+       "filament_id": "QFB12",
+       "info_from_rfid": 0,
+       "min_temp": 230,
+       "max_temp": 260,
+       "box_max_temp": 60
+      },
+      {
+       "index": 3,
+       "filament_str": "",
+       "filament_type": "",
+       "color_rgb_str": [
+        ""
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "multi_color_controller": {
+   "extra": {
+    "filament_info": {
+     "filament_str": "",
+     "filament_type": "",
+     "color_rgb_str": [
+      ""
+     ]
+    }
+   },
+   "box_warning_info": []
+  },
+  "box_stepper slot0": {
+   "runout_button": 0,
+   "rfid_state": 0
+  },
+  "box_stepper slot1": {
+   "runout_button": 0,
+   "rfid_state": 0
+  },
+  "box_stepper slot2": {
+   "runout_button": 0,
+   "rfid_state": 0
+  },
+  "box_stepper slot3": {
+   "runout_button": 1,
+   "rfid_state": 0
+  }
+ },
+ "settings": {
+  "screws_tilt_adjust": {
+   "screw1": [
+    30.0,
+    30.0
+   ],
+   "screw1_name": "Front left",
+   "screw2": [
+    345.0,
+    30.0
+   ],
+   "screw2_name": "Front right",
+   "screw3": [
+    345.0,
+    345.0
+   ],
+   "screw3_name": "Rear right",
+   "screw4": [
+    30.0,
+    345.0
+   ],
+   "screw4_name": "Rear left",
+   "screw_thread": "CW-M4"
+  },
+  "bed_screws": {
+   "screw1": [
+    30.0,
+    30.0
+   ],
+   "screw1_name": "Front left",
+   "screw2": [
+    345.0,
+    30.0
+   ],
+   "screw2_name": "Front right",
+   "screw3": [
+    345.0,
+    345.0
+   ],
+   "screw3_name": "Last right",
+   "screw4": [
+    30.0,
+    345.0
+   ]
+  }
+ },
+ "commands": [
+  "AXES_SHAPER_CALIBRATION",
+  "SAVE_CONFIG",
+  "BED_MESH_CALIBRATE",
+  "SCREWS_TILT_CALCULATE",
+  "BED_SCREWS_ADJUST",
+  "Z_TILT_ADJUST"
+ ],
+ "identity": {
+  "name": "",
+  "model": "QIDI Max 4",
+  "color": null,
+  "icon": null
+ }
+}
