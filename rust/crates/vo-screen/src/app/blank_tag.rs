@@ -168,6 +168,17 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_lost_with_the_connection_is_asked_again() {
+        let mut app = blank_app();
+        tap_on(&mut app, Action::BlankTag(Act::Ignore(0, "a1b2c3d4".into())));
+        assert_eq!(question(&app), None);
+        app.moonraker(Incoming::Disconnected);
+        app.state.connected = true;
+        app.state.printer.unanswered = false;
+        assert_eq!(question(&app), Some(0), "Klipper still asks");
+    }
+
+    #[test]
     fn not_now_hides_the_question_until_the_screen_restarts() {
         let mut app = blank_app();
         tap_on(&mut app, Action::BlankTag(Act::Later(0, "a1b2c3d4".into())));

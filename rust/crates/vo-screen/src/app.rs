@@ -1402,6 +1402,8 @@ impl App {
         self.loading.retain(|k| !k.starts_with("meta:") && !k.starts_with("spool:") && k != "box-settings");
         self.state.power_loss.sending = false;
         self.state.box_sent = None;
+        // An answer that Klipper may not have got: its status says whether the question still stands.
+        self.view.blank_tag.sent.clear();
         self.saver_requests_lost();
     }
 
