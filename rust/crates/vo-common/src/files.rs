@@ -7,12 +7,19 @@ use std::ffi::CString;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
-/// Replace `path` with `bytes`: write `.<name>.<pid>.tmp` beside it, made with `mode` (less the umask) and never
-/// through a file or link already there, flush it, rename it over `path`, and flush the folder.
+/// Replace `path` with `bytes`: write `.<name>.<pid>.tmp` beside it, made with `mode` and never through a file or link
+/// already there, flush it, rename it over `path`, and flush the folder.
 pub fn replace(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
+    swap(path, bytes, mode)?;
+    sync_folder(path)
+}
+
+/// [`replace`] without the folder's flush, for a file that is made again anyway: a power cut right after can bring the
+/// old one back.
+pub fn swap(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -26,11 +33,11 @@ pub fn replace(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
             .create_new(true)
             .mode(mode)
             .open(&temporary)?;
+        // Whatever the umask is.
+        file.set_permissions(fs::Permissions::from_mode(mode))?;
         file.write_all(bytes)?;
         file.sync_all()?;
-        drop(file);
-        fs::rename(&temporary, path)?;
-        sync_folder(path)
+        fs::rename(&temporary, path)
     })();
     if written.is_err() {
         let _ = fs::remove_file(&temporary);
@@ -73,7 +80,6 @@ pub fn free_space(path: &Path) -> io::Result<(u64, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     fn folder(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("vo-common-files-{name}-{}", std::process::id()));

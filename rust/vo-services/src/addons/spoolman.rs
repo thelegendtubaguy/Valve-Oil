@@ -5,7 +5,7 @@
 //! change; what was there before is put back only when Moonraker kept answering as before, or refused the restart.
 
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::net::SocketAddr;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -537,18 +537,7 @@ fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => 0o644,
         Err(error) => return Err(error),
     };
-    let folder = path.parent().unwrap_or(Path::new("/"));
-    let staged = folder.join(format!("tmp{}", std::process::id()));
-    let result = (|| {
-        let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&staged)?;
-        file.write_all(bytes)?;
-        file.set_permissions(fs::Permissions::from_mode(mode))?;
-        file.sync_all()?;
-        fs::rename(&staged, path)?;
-        files::sync_folder(path)
-    })();
-    let _ = fs::remove_file(&staged);
-    result
+    files::replace(path, bytes, mode)
 }
 
 /// The file a save changes, and what it held before.

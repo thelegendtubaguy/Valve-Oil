@@ -7,14 +7,14 @@
 //! socket it is read every 5 minutes. Until it is known the copy holds every filament, so the VO screen always has a list.
 
 use std::collections::BTreeSet;
-use std::fs::{self, File};
-use std::io::{self, Write};
+use std::fs;
+use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use vo_common::lock;
+use vo_common::{files, lock};
 use vo_moonraker::http::Client;
 
 const SETTINGS: &str = "/printer/objects/query?configfile=settings";
@@ -51,12 +51,7 @@ pub fn write_copy(path: &Path, text: &str) -> io::Result<()> {
     if fs::read(path).is_ok_and(|bytes| bytes == text.as_bytes()) {
         return Ok(());
     }
-    let temporary = path.with_extension("json.tmp");
-    let mut file = File::create(&temporary)?;
-    file.write_all(text.as_bytes())?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(&temporary, path)
+    files::swap(path, text.as_bytes(), 0o644)
 }
 
 /// What the copy's inputs ask of the printer.
@@ -415,6 +410,6 @@ mod tests {
         assert_eq!(fs::metadata(&path).unwrap().ino(), first);
         write_copy(&path, "{\"a\": {}}\n").unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "{\"a\": {}}\n");
-        assert!(!dir.join("qidi-filaments.json.tmp").exists());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
     }
 }
