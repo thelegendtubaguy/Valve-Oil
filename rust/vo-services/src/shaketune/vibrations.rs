@@ -17,7 +17,7 @@
 use std::f64::consts::PI;
 
 use serde_json::{json, Map, Value};
-use vo_common::pyjson::{self, float_repr};
+use vo_common::pyjson;
 
 use super::capture::{Capture, Samples, Window};
 use super::common::{detect_peaks, resonance_in_range};

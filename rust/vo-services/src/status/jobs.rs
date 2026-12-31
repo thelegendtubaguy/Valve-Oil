@@ -317,7 +317,7 @@ impl Jobs {
             "finished_at".into(),
             job.get("finished_at").cloned().unwrap_or(Value::Null),
         );
-        let log = if log_wanted(&job, run()) {
+        let log = if log_wanted(&job, run, clock::unix()) {
             json!(lines)
         } else {
             json!([])

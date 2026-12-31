@@ -23,8 +23,8 @@ use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use vo_common::clock;
 use vo_common::random::{hex, unhex};
+use vo_common::{clock, lock};
 use vo_http::{Reply, Request};
 
 use super::carry::Mark;
@@ -312,7 +312,7 @@ impl Service {
         if let Some(answer) = self.elsewhere(id, saved, body, wait) {
             return answer;
         }
-        let mut inner = self.lock();
+        let mut inner = lock(&self.inner);
         let inner = &mut *inner;
         if let Some(peer) = inner.peers.get_mut(&id) {
             peer.fails = peer.fails.saturating_add(1);
@@ -332,7 +332,7 @@ impl Service {
         body: &Value,
         wait: Duration,
     ) -> Option<Result<Value, Failed>> {
-        let others = self.lock().peers.get(&id)?.elsewhere();
+        let others = lock(&self.inner).peers.get(&id)?.elsewhere();
         for address in others.into_iter().filter(|other| Some(*other) != saved) {
             match self.call_at(id, address, body, wait) {
                 Ok(answer) if addresses(&answer["addresses"]).contains(&address) => {
@@ -344,7 +344,7 @@ impl Service {
                 Err(Failed::Removed) => return Some(Err(Failed::Removed)),
                 // Tried again once it's heard of again, or while the printer says it has it.
                 _ => {
-                    if let Some(peer) = self.lock().peers.get_mut(&id) {
+                    if let Some(peer) = lock(&self.inner).peers.get_mut(&id) {
                         peer.addresses.retain(|known| *known != address);
                     }
                 }
@@ -354,7 +354,7 @@ impl Service {
     }
 
     fn moved(&self, id: Id, address: Ipv4Addr) -> bool {
-        let kept = self.lock().book.change(|group| {
+        let kept = lock(&self.inner).book.change(|group| {
             if let Some(member) = group.printer_mut(id) {
                 member.address = Some(address);
             }
@@ -369,7 +369,7 @@ impl Service {
     /// The printer answered at its saved address.
     fn reached(&self, id: Id, address: Ipv4Addr, answer: &Value) {
         let now = self.now();
-        let mut inner = self.lock();
+        let mut inner = lock(&self.inner);
         let inner = &mut *inner;
         let Some(peer) = inner.peers.get_mut(&id) else {
             return;
@@ -395,8 +395,7 @@ impl Service {
     pub fn find(&self, id: Id) {
         let here = json!({"call": "here"});
         let saved = self.address(id);
-        let answers = self
-            .lock()
+        let answers = lock(&self.inner)
             .peers
             .get(&id)
             .is_some_and(|peer| peer.online() && peer.fails == 0);
@@ -408,7 +407,7 @@ impl Service {
     }
 
     pub fn address(&self, id: Id) -> Option<Ipv4Addr> {
-        self.lock().book.known()?.printer(id)?.address
+        lock(&self.inner).book.known()?.printer(id)?.address
     }
 
     /// Where a browser's requests for a printer go: its saved address, where its key checked out just now or a moment
@@ -419,7 +418,7 @@ impl Service {
 
     pub fn checked_within(&self, id: Id, wait: Duration) -> Option<Ipv4Addr> {
         let until = Instant::now() + wait;
-        let mut inner = self.lock();
+        let mut inner = lock(&self.inner);
         loop {
             let now = self.now();
             let address = inner.book.known()?.printer(id)?.address;
@@ -439,7 +438,7 @@ impl Service {
         }
         drop(inner);
         let answer = self.call(id, &json!({"call": "here"}), WAIT_SHORT);
-        if let Some(peer) = self.lock().peers.get_mut(&id) {
+        if let Some(peer) = lock(&self.inner).peers.get_mut(&id) {
             peer.checking = false;
         }
         self.wake();
@@ -474,7 +473,7 @@ impl Service {
         post: impl Fn(&[u8]) -> Result<T, Error>,
     ) -> Result<(T, Secret, Id, [u8; seal::SALT]), Failed> {
         let (me, keys) = {
-            let inner = self.lock();
+            let inner = lock(&self.inner);
             let group = inner.book.known().ok_or(Failed::Refused)?;
             (group.me, group.keys(id))
         };
@@ -484,7 +483,7 @@ impl Service {
             for _ in 0..3 {
                 let mut text = body.clone();
                 {
-                    let mut inner = self.lock();
+                    let mut inner = lock(&self.inner);
                     let peer = inner.peers.get_mut(&id);
                     let (number, count) = peer.map_or(&mut spare, |peer| &mut peer.outgoing).next();
                     text["number"] = json!(number.map(|number| hex(&number)));
@@ -501,7 +500,7 @@ impl Service {
                             .and_then(|text| serde_json::from_slice::<Value>(&text).ok())
                             .and_then(|answer| unhex(answer["number"].as_str()?))
                             .ok_or(Failed::Refused)?;
-                        let mut inner = self.lock();
+                        let mut inner = lock(&self.inner);
                         let peer = inner.peers.get_mut(&id);
                         peer.map_or(&mut spare, |peer| &mut peer.outgoing).renew(number);
                     }
@@ -515,7 +514,7 @@ impl Service {
 
     /// Try a key that worked first from now on.
     fn key_worked(&self, id: Id, secret: &Secret) {
-        let mut inner = self.lock();
+        let mut inner = lock(&self.inner);
         let group = inner.book.known();
         if group.is_some_and(|group| group.keys(id).first() != Some(secret)) {
             let _ = inner.book.change(|group| group.prefer(id, secret));
@@ -526,7 +525,7 @@ impl Service {
     fn agree_on_key(&self, id: Id, address: Ipv4Addr) -> bool {
         let now = self.now();
         let (asking, signer, public) = {
-            let mut inner = self.lock();
+            let mut inner = lock(&self.inner);
             let known = inner.book.known();
             let known = known.and_then(|group| Some((group.me, group.signer(), group.public(id)?)));
             let Some((me, signer, public)) = known else {
@@ -547,7 +546,7 @@ impl Service {
         let answer = post("key/ask", &asking.ask());
         if answer.is_none() {
             // Nothing there spent any time on it, and the printer may be at the next address.
-            if let Some(peer) = self.lock().peers.get_mut(&id) {
+            if let Some(peer) = lock(&self.inner).peers.get_mut(&id) {
                 peer.agreed = None;
             }
         }
@@ -557,7 +556,7 @@ impl Service {
         let Some(key) = made else {
             return false;
         };
-        let kept = self.lock().book.change(|group| group.learn(id, key));
+        let kept = lock(&self.inner).book.change(|group| group.learn(id, key));
         kept.is_ok()
     }
 
@@ -580,7 +579,7 @@ impl Service {
     pub fn compare_lists(&self, id: Id) {
         let own = self.own.last();
         let body = {
-            let inner = self.lock();
+            let inner = lock(&self.inner);
             let Some(group) = inner.book.known().filter(|_| inner.lists_differ(id)) else {
                 return;
             };
@@ -596,7 +595,7 @@ impl Service {
             log(&why);
             return;
         }
-        let mut inner = self.lock();
+        let mut inner = lock(&self.inner);
         let mine = inner.book.known().map(group::Group::digest);
         if let (Some(peer), Some(mine), Some(theirs)) = (inner.peers.get_mut(&id), mine, answer["list"].as_str()) {
             peer.told.list = theirs.to_string();
@@ -607,7 +606,7 @@ impl Service {
     /// Take a list of printers from another printer.
     fn merge(&self, from: Id, list: &[Entry]) -> Result<(), String> {
         let (merged, changed) = {
-            let mut inner = self.lock();
+            let mut inner = lock(&self.inner);
             let by = inner
                 .book
                 .known()
@@ -635,7 +634,7 @@ impl Service {
     /// Take the addresses a list had for printers.
     pub fn may_be_at(&self, merged: Merged) {
         let now = self.now();
-        let mut inner = self.lock();
+        let mut inner = lock(&self.inner);
         for (id, address) in merged.addresses {
             inner.may_be_at(id, address, now);
         }
@@ -645,7 +644,7 @@ impl Service {
 
     /// A printer says, sealed, that the two aren't paired. It may no longer be in the group, so nothing else is taken.
     fn told_removed(&self, from: Id, removal: Entry) {
-        let me = self.lock().book.known().map(|group| group.me);
+        let me = lock(&self.inner).book.known().map(|group| group.me);
         if !removal.removed || removal.id != from && Some(removal.id) != me {
             return;
         }
@@ -676,7 +675,7 @@ impl Service {
 
     /// The keys a request may be sealed with. Nothing more of it is read when there is none.
     fn secrets(&self, head: &Head) -> Result<Vec<Secret>, Reply> {
-        let mut inner = self.lock();
+        let mut inner = lock(&self.inner);
         let group = inner
             .book
             .group()
@@ -715,7 +714,7 @@ impl Service {
             })
             .ok_or_else(refused)?;
         let value: Value = serde_json::from_slice(&text).map_err(|_| refused())?;
-        let accepted = self.lock().book.known().and_then(|group| group.accepted.clone());
+        let accepted = lock(&self.inner).book.known().and_then(|group| group.accepted.clone());
         if let Some(accepted) = accepted.filter(|accepted| accepted.id == head.from && accepted.key == secret) {
             if accepted.joined.is_none() {
                 return Err(refused());
@@ -728,7 +727,7 @@ impl Service {
             (status, sealed)
         };
         let now = self.now();
-        let mut inner = self.lock();
+        let mut inner = lock(&self.inner);
         if let Some(removal) = inner.book.known().and_then(|group| group.removal(head.from)) {
             return Err(answer(200, json!({"removed": removal.json()})));
         }
@@ -749,7 +748,7 @@ impl Service {
     /// The printer accepted here has used its key, so it's in the group.
     fn confirm(&self, id: Id) -> Result<(), String> {
         let joined = {
-            let mut inner = self.lock();
+            let mut inner = lock(&self.inner);
             let its = inner.pairings.now.as_ref().map(|now| &now.agreed.them);
             let version = its.filter(|them| them.id == id).map(|them| them.version.clone());
             let joined = inner.book.change(|group| {
@@ -827,14 +826,14 @@ impl Service {
             Some("gossip") => Ok(json!({"packets": self.gossip_from(from, &value["packets"])})),
             Some("sync") => Ok(self.synced()),
             Some("news") => {
-                let inner = self.lock();
+                let inner = lock(&self.inner);
                 let items = inner.gossip.as_ref().map(|gossip| gossip.lacking(&value["have"]));
                 Ok(json!({"items": items}))
             }
             Some("members") => {
                 self.merge(from, &Entry::list(&value["printers"]).unwrap_or_default())?;
                 let own = self.own.last();
-                let mut inner = self.lock();
+                let mut inner = lock(&self.inner);
                 let group = inner.book.group()?;
                 Ok(json!({"printers": entries(&group.entries(&own.name, &own.model)), "list": group.digest()}))
             }
@@ -871,7 +870,7 @@ impl Service {
     fn agreed(&self, path: &str, body: &[u8]) -> Option<Value> {
         let request: Value = serde_json::from_slice(body).ok()?;
         let now = self.now();
-        let mut inner = self.lock();
+        let mut inner = lock(&self.inner);
         let group = inner.book.group().ok()?;
         let from = meet::from(&request, group.me)?;
         let (me, signer, public) = (group.me, group.signer(), group.public(from)?);
@@ -921,12 +920,12 @@ impl Service {
 
     /// Whether this printer and another both share `kind`, in a way both know.
     pub fn shares_with(&self, id: Id, kind: Kind) -> bool {
-        self.shares(kind) && self.lock().peers.get(&id).is_some_and(|peer| peer.shares(kind))
+        self.shares(kind) && lock(&self.inner).peers.get(&id).is_some_and(|peer| peer.shares(kind))
     }
 
     /// The paired printers that share `kind`, and those that haven't said yet. None while this printer doesn't.
     pub fn sharing_with(&self, kind: Kind) -> Vec<Id> {
-        let inner = self.lock();
+        let inner = lock(&self.inner);
         let Some(group) = inner.book.known().filter(|group| group.shares(kind)) else {
             return Vec::new();
         };
@@ -940,7 +939,7 @@ impl Service {
     /// Take a printer out of the group, or this one when `id` is its own.
     pub fn unpair(&self, id: Id) -> Result<(), Refusal> {
         let failed = |why| Refusal::new(500, why);
-        let mut inner = self.lock();
+        let mut inner = lock(&self.inner);
         let group = inner.book.group().map_err(failed)?;
         let me = group.me;
         if id != me && group.printer(id).is_none() {

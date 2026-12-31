@@ -44,7 +44,7 @@ pub struct Session {
     typed: mpsc::Sender<Vec<u8>>,
     /// The bytes `typed` holds.
     waiting: Arc<AtomicUsize>,
-    inner: Mutex<Inner>,
+    pub inner: Mutex<Inner>,
     /// Held while output is kept and passed to the page, and while a page attaches and is sent what was kept, so each
     /// piece of output reaches a page once and in order. The page is written outside `inner`, so a page that stops
     /// reading holds up only this shell's output, not the service's timers or other pages.

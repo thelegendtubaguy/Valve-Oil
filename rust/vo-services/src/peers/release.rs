@@ -10,13 +10,13 @@
 
 use std::fs::File;
 use std::io::{self, Read};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{json, Value};
 use vo_common::paths::host;
 use vo_common::random::unhex;
-use vo_common::{clock, files, jobs, net, pyjson};
+use vo_common::{clock, files, jobs, lock, net, pyjson};
 use vo_http::Reply;
 
 use super::seal::{self, Head, Id, Pieces, Secret, Use, SALT, TAG};
@@ -118,7 +118,7 @@ struct Sending(std::sync::Arc<Service>);
 
 impl Drop for Sending {
     fn drop(&mut self) {
-        self.0.lock().sending = false;
+        lock(&self.0.inner).sending = false;
     }
 }
 
@@ -276,7 +276,7 @@ impl Service {
             .filter(|found| found.is_file())
             .map_or(0, |found| found.len());
         let Some(file) = open.filter(|_| (1..=MAX_ARCHIVE).contains(&size)) else {
-            let inner = self.lock();
+            let inner = lock(&self.inner);
             let downloading = inner
                 .downloading
                 .as_ref()
@@ -286,7 +286,7 @@ impl Service {
         if !self.own.idle() {
             return (Has::None, None);
         }
-        let mut inner = self.lock();
+        let mut inner = lock(&self.inner);
         if inner.sending {
             return (Has::Soon, None);
         }
@@ -320,7 +320,7 @@ impl Service {
         };
         let until = Instant::now() + ANSWER;
         let mut soon = false;
-        let online = |id: &&Id| self.lock().peers.get(id).is_some_and(|peer| peer.online());
+        let online = |id: &&Id| lock(&self.inner).peers.get(id).is_some_and(|peer| peer.online());
         for id in sharing.iter().filter(online) {
             if Instant::now() + PRINTER_WAIT > until {
                 break;
@@ -328,8 +328,7 @@ impl Service {
             match self.ask_release(*id, checksum) {
                 Some((Has::Here(size), Some(archive))) => {
                     log(&format!("Copying a release from {id}"));
-                    let name = self
-                        .lock()
+                    let name = lock(&self.inner)
                         .book
                         .known()
                         .and_then(|group| Some(group.printer(*id)?.name.clone()));
@@ -346,8 +345,7 @@ impl Service {
                 &json!({"message": "A paired printer is downloading it."}),
             ));
         }
-        // The updater now downloads it, and the others wait for that.
-        self.lock().downloading = Some((checksum.to_string(), Instant::now()));
+        // The updater now downloads it, and the others wait for lock(&that.self.inner).downloading = Some((checksum.to_string(), Instant::now()));
         keep(Reply::json(404, &json!({"message": "No paired printer has it."})))
     }
 
@@ -368,7 +366,7 @@ impl Service {
     fn heard_releases(&self) {
         let sharing = self.sharing_with(Kind::Downloads);
         let told: Vec<Value> = {
-            let inner = self.lock();
+            let inner = lock(&self.inner);
             let told = sharing.iter().filter_map(|id| inner.peers.get(id));
             told.map(|peer| peer.told.release.clone())
                 .filter(Value::is_object)
@@ -388,7 +386,7 @@ impl Service {
         let latest = same_feed.filter_map(|told| told["latest"].as_str());
         for latest in latest.filter(|text| is_checksum(text)) {
             if !self.carrier.knows_release(latest) {
-                self.lock().ask_github = Some(latest.to_string());
+                lock(&self.inner).ask_github = Some(latest.to_string());
             }
         }
     }
@@ -396,7 +394,7 @@ impl Service {
     /// Have vo-status ask GitHub about a release a paired printer saw, unless a print runs or is paused. Tried again
     /// later when it can't now.
     fn check_release(&self) {
-        let Some(checksum) = self.lock().ask_github.clone() else {
+        let Some(checksum) = lock(&self.inner).ask_github.clone() else {
             return;
         };
         if !self.own.idle() {
@@ -413,7 +411,7 @@ impl Service {
         }
         log("Checking for a release a paired printer saw");
         self.carrier.release_asked(&checksum);
-        self.lock().ask_github.take_if(|waiting| *waiting == checksum);
+        lock(&self.inner).ask_github.take_if(|waiting| *waiting == checksum);
     }
 
     /// Delete the kept archive once nobody needs it: every printer that shares downloads has the release, none does, it
@@ -425,7 +423,7 @@ impl Service {
         let path = archive(&checksum);
         let sharing = self.sharing_with(Kind::Downloads);
         let needed = {
-            let inner = self.lock();
+            let inner = lock(&self.inner);
             if inner.sending {
                 return;
             }

@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use super::super::upkeep::Job;
 use super::super::Kind;
 use super::{seeds, World, REACHES};
-use vo_common::clock;
+use vo_common::{clock, lock};
 
 /// From the end of a print until every page has it.
 const COUNTS: u64 = 120;
@@ -114,7 +114,7 @@ fn news_of_a_large_groups_logs_leaves_what_was_asked_of_the_statistics() {
         // In a group of this size only the minute's question tells how far these go.
         let known = |world: &World| -> Vec<usize> {
             let of = |number: usize| {
-                let inner = world.service(number).lock();
+                let inner = lock(&world.service(number).inner);
                 let peers = inner.peers.values();
                 peers.filter(|peer| peer.told.heads.contains_key(&Kind::Stats)).count()
             };

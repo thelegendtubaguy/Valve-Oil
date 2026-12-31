@@ -18,7 +18,6 @@ mod session;
 pub mod shell;
 
 use std::fs::File;
-use std::io::Read;
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::Child;
@@ -282,7 +281,7 @@ impl Server {
             return;
         };
         {
-            let mut inner = lock(&session.state);
+            let mut inner = lock(&session.inner);
             let shown_here = inner.peer.as_ref().is_some_and(|peer| peer.id == page.peer.id);
             if inner.locked || !shown_here {
                 return;
@@ -354,7 +353,7 @@ impl Server {
         lock(&self.state).wrong = 0;
         if let Some(session) = key.and_then(|key| self.find(key)) {
             {
-                let mut inner = lock(&session.state);
+                let mut inner = lock(&session.inner);
                 inner.locked = false;
                 inner.last_input = Instant::now();
             }
@@ -431,7 +430,7 @@ impl Server {
             // No output comes between what is replayed and what follows it.
             let _sending = session.sending();
             let (other, told) = {
-                let mut inner = lock(&session.state);
+                let mut inner = lock(&session.inner);
                 // A shell that exited between `find` and here: the page is told it ended, as its own page was.
                 if let Some(reason) = inner.ended {
                     (None, Told::Ended(reason))
@@ -474,7 +473,7 @@ impl Server {
     }
 
     fn detach(&self, session: &Session, peer_id: u64) {
-        let mut inner = lock(&session.state);
+        let mut inner = lock(&session.inner);
         if inner.peer.as_ref().is_some_and(|peer| peer.id == peer_id) {
             inner.peer = None;
             inner.detached_since = Some(Instant::now());
@@ -502,7 +501,7 @@ impl Server {
     /// Hang up a shell, and kill what is left of it after HANG_UP_GRACE.
     fn end(self: &Arc<Self>, session: &Arc<Session>, reason: Reason) {
         {
-            let mut inner = lock(&session.state);
+            let mut inner = lock(&session.inner);
             if inner.ending.is_some() {
                 return;
             }
@@ -531,7 +530,7 @@ impl Server {
             self.note_idle(&mut state);
         }
         let (peer, reason) = {
-            let mut inner = lock(&session.state);
+            let mut inner = lock(&session.inner);
             let reason = inner.ending.unwrap_or(Reason::Exit(code));
             inner.ended = Some(reason);
             (inner.peer.take(), reason)
@@ -589,7 +588,7 @@ impl Server {
         let sessions = lock(&self.state).sessions.clone();
         for session in &sessions {
             let (detached_too_long, lock_now) = {
-                let inner = lock(&session.state);
+                let inner = lock(&session.inner);
                 let detached = inner
                     .detached_since
                     .is_some_and(|since| since.elapsed() >= clock::seconds(DETACHED_LIMIT));
@@ -601,7 +600,7 @@ impl Server {
                 self.end(session, Reason::Detached);
             } else if lock_now {
                 let peer = {
-                    let mut inner = lock(&session.state);
+                    let mut inner = lock(&session.inner);
                     inner.locked = true;
                     inner.peer.clone()
                 };

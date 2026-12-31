@@ -27,6 +27,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Instant;
 
 use super::util::{host, log};
+use vo_common::{clock, lock};
 
 /// The snapshots, in Fluidd's and Moonraker's logs folder, and rotated to `vo_memory.log.1` at [`LOG_LIMIT`].
 pub const LOG: &str = "/home/qidi/printer_data/logs/vo_memory.log";
@@ -937,7 +938,7 @@ fn megabytes(kilobytes: u64) -> String {
 }
 
 fn scaled(seconds: f64) -> f64 {
-    vo_common::clock::seconds(seconds).as_secs_f64()
+    clock::seconds(seconds).as_secs_f64()
 }
 
 /// `text` at the end of the log, which first moves to `<log>.1` when it would pass `limit`.
@@ -960,7 +961,7 @@ fn watcher() -> MutexGuard<'static, Watcher> {
 /// Start the watcher's thread.
 pub fn start() {
     let started = std::thread::Builder::new().name("memory".into()).spawn(|| {
-        let every = vo_common::clock::seconds(SAMPLE_SECONDS);
+        let every = clock::seconds(SAMPLE_SECONDS);
         loop {
             watcher().tick();
             std::thread::sleep(every);

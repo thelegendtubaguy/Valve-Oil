@@ -77,7 +77,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Map, Value};
 use vo_common::paths::host;
 use vo_common::random::random;
-use vo_common::{clock, files, jobs, lock, net};
+use vo_common::{files, jobs, lock, net};
 use vo_http::{ActionCheck, Reply, Request, Server};
 
 use carry::{Carrier, Mark};
