@@ -294,18 +294,11 @@ pub fn status_line(s: &State) -> String {
 
 /// "Printing · 47% · done at 17:03".
 fn printing_line(s: &State, job: &Job, pct: f64) -> String {
-    match job.state {
-        JobState::Printing => match job.remaining(s.job_meta()) {
-            Some(left) => say!(
-                s.language(),
-                "screen.printing_done_at",
-                pct = pct,
-                time = format::clock(s.now + left, s.twelve_hour, s.language())
-            ),
-            None => say!(s.language(), "app.status.printing", pct = pct),
-        },
-        _ => say!(s.language(), "app.status.printing", pct = pct),
-    }
+    let Some(left) = job.remaining(s.job_meta()) else {
+        return say!(s.language(), "app.status.printing", pct = pct);
+    };
+    let time = format::clock(s.now + left, s.twelve_hour, s.language());
+    say!(s.language(), "screen.printing_done_at", pct = pct, time = time)
 }
 
 /// The power-loss resume's safety check under its question, VO UI's `home.power_loss.resume_body` without its first

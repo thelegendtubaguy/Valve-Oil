@@ -166,7 +166,7 @@ pub enum Effect {
     Send(Call),
     /// A Box button's command, which the Box waits for until the printer runs it.
     Box(BoxAction, Call),
-    /// Read the Box heaters' configured limits (`configfile.settings`).
+    /// Read Klipper's settings again, with the Box heaters' limits (`configfile.settings`).
     HeaterSettings,
     /// The tag write's command, whose reply ends the write.
     TagWrite(Call),
@@ -373,17 +373,6 @@ pub fn on_show(s: &State) -> Vec<Effect> {
         out.push(Effect::SpoolRows);
     }
     out
-}
-
-/// Keeps the Box heaters' sections of `configfile.settings`.
-pub fn take_settings(s: &mut State, result: &Value) {
-    if let Some(settings) = result["status"]["configfile"]["settings"].as_object() {
-        for (k, v) in settings {
-            if k.starts_with("heater_generic heater_box") {
-                s.printer.settings.insert(k.clone(), v.clone());
-            }
-        }
-    }
 }
 
 /// Carries out a Box action: changes what's shown and returns what to send, as VO UI sends it.

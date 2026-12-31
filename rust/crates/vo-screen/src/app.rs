@@ -158,8 +158,6 @@ enum Req {
     Print(print_flow::Reply),
     /// An answer to the build plate question, or to the wait for the timelapse.
     Plate(plate::Reply),
-    /// The Box heaters' configured limits.
-    BoxSettings,
     /// Recent console lines.
     GcodeStore,
     /// For Settings, Klipper stopped, and standby.
@@ -1250,13 +1248,8 @@ impl App {
                     self.send(commands::tag_format(format));
                 }
                 Effect::HeaterSettings => {
-                    if self.loading.insert("box-settings".into()) {
-                        self.request(
-                            "printer.objects.query",
-                            json!({"objects": {"configfile": ["settings"]}}),
-                            Req::BoxSettings,
-                        );
-                    }
+                    let settings = json!({"objects": {"configfile": ["settings"]}});
+                    self.request("printer.objects.query", settings, Req::Settings);
                 }
                 Effect::SpoolPage => self.spool_page_opened(),
                 Effect::SpoolRows => self.read_slot_spools(true),
@@ -1448,7 +1441,7 @@ impl App {
 
     /// Requests in flight are lost with the connection: the marks that stop each being asked twice go with them.
     fn forget_requests(&mut self) {
-        self.loading.retain(|k| !k.starts_with("meta:") && !k.starts_with("spool:") && k != "box-settings");
+        self.loading.retain(|k| !k.starts_with("meta:") && !k.starts_with("spool:"));
         self.state.power_loss.sending = false;
         self.state.box_sent = None;
         // An answer that Klipper may not have got: its status says whether the question still stands.
@@ -1777,10 +1770,6 @@ impl App {
             Req::RecordedLayer(job) => self.power_loss_layer(job, Some(&v)),
             Req::PowerLossResume(job) => self.power_loss_resumed(job, None),
             Req::PowerLossDiscard(job) => self.power_loss_discarded(job, Ok(&v)),
-            Req::BoxSettings => {
-                self.loading.remove("box-settings");
-                qbox::take_settings(&mut self.state, &v);
-            }
             Req::GcodeStore => {
                 let lines: Vec<String> = v["gcode_store"]
                     .as_array()
@@ -1851,9 +1840,6 @@ impl App {
                 self.queue_fetch();
             }
             Req::Objects | Req::Subscribe | Req::Resubscribe => self.klippy_lost(),
-            Req::BoxSettings => {
-                self.loading.remove("box-settings");
-            }
             Req::TagWrite(slot, filament, format, after) => {
                 self.tag_ended((slot, filament, format, after), Some(message.to_string()))
             }
@@ -2741,9 +2727,8 @@ mod tests {
     fn requests_lost_with_moonraker_are_asked_again() {
         let mut app = app();
         app.loading.insert("meta:part.gcode".into());
-        app.loading.insert("box-settings".into());
         app.moonraker(Incoming::Disconnected);
-        assert!(!app.loading.contains("meta:part.gcode") && !app.loading.contains("box-settings"));
+        assert!(!app.loading.contains("meta:part.gcode"));
     }
 
     #[test]
