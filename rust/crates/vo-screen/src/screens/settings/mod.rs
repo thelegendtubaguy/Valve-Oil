@@ -24,7 +24,7 @@ use crate::ui::frame::Ui;
 use crate::ui::keyboard::{Key, Keys};
 use crate::ui::segments::{self, Segment};
 use crate::ui::step::Step;
-use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD, CONTROL, SEMIBOLD};
+use crate::ui::widgets::{self, lh, ButtonKind, Label, StepperLook, BOLD, CONTROL, SEMIBOLD};
 use std::time::{Duration, Instant};
 
 /// Settings' tabs.
@@ -563,21 +563,14 @@ pub fn open_button_within(
 
 /// VO UI's `Stepper` at a row's right edge: −, the value on the inset color, and +, each enabled on its own.
 pub fn stepper(ui: &mut Ui<Action>, right: f32, cy: f32, value: &str, down: Option<Action>, up: Option<Action>) {
-    let (bw, fw, gap) = (48.0, 104.0, 6.0);
-    let plus = Rect::new(right - bw, cy - 22.0, bw, 44.0);
-    let field = Rect::new(plus.x - gap - fw, cy - 22.0, fw, 44.0);
-    let minus = Rect::new(field.x - gap - bw, cy - 22.0, bw, 44.0);
-    let none = Action::Settings(Act::Stay);
-    let (down_ok, up_ok) = (down.is_some(), up.is_some());
-    let icon = |i| Label::new("", 21.0).icon(i, 20.0);
-    widgets::button(ui, minus, ButtonKind::Plain, icon(Icon::Minus), down.unwrap_or(none.clone()), down_ok);
-    let t = ui.theme;
-    let (inset, ink) = (t.inset, t.ink);
-    ui.push(Step::Box { r: field, radius: 10.0, fill: inset, ring: None });
-    let style = TextStyle::new(17.0, BOLD);
-    let text = ui.fit(value, &style, fw - 12.0);
-    widgets::text_center(ui, (field.center_x(), cy - lh(17.0) / 2.0), lh(17.0), &text, style, ink);
-    widgets::button(ui, plus, ButtonKind::Plain, icon(Icon::Plus), up.unwrap_or(none), up_ok);
+    let look = StepperLook { button: 48.0, gap: 6.0, radius: 10.0, size: 17.0 };
+    let side = |icon, action: Option<Action>| {
+        let can = action.is_some();
+        (Label::of(icon, 20.0), action.unwrap_or(Action::Settings(Act::Stay)), can)
+    };
+    let r = Rect::new(right - 212.0, cy - 22.0, 212.0, 44.0);
+    let value = ui.fit(value, &TextStyle::new(17.0, BOLD), 92.0);
+    widgets::stepper(ui, r, look, (&value, ui.theme.ink), side(Icon::Minus, down), side(Icon::Plus, up));
 }
 
 /// The height a row with `sub` needs: at least `min`, more when its sub takes two lines.

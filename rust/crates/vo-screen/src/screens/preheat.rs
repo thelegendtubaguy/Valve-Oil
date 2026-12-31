@@ -16,7 +16,7 @@ use crate::gfx::icons::Icon;
 use crate::gfx::text::TextStyle;
 use crate::ui::frame::Ui;
 use crate::ui::step::Step;
-use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD, SEMIBOLD};
+use crate::ui::widgets::{self, lh, ButtonKind, Label, StepperLook, BOLD, SEMIBOLD};
 
 /// The auxiliary fan's object, whose speed a preset can set.
 const AUX_OBJECT: &str = "fan_generic auxiliary_cooling_fan";
@@ -299,7 +299,7 @@ fn presets(ui: &mut Ui<Action>, s: &State, page: &Preheat, r: Rect) {
 /// The targets card: a row for each with − value +.
 fn targets(ui: &mut Ui<Action>, s: &State, page: &Preheat, r: Rect) {
     let t = ui.theme;
-    let (ink, ink_3, accent_ink, line, inset) = (t.ink, t.ink_3, t.accent_ink, t.line, t.inset);
+    let (ink, ink_3, accent_ink, line) = (t.ink, t.ink_3, t.accent_ink, t.line);
     widgets::card(ui, r);
     let n = page.values.len().max(1) as f32;
     let h = r.h / n;
@@ -319,35 +319,16 @@ fn targets(ui: &mut Ui<Action>, s: &State, page: &Preheat, r: Rect) {
         };
         widgets::text(ui, row.x + 48.0, cy - lh(19.0) / 2.0, lh(19.0), &name, TextStyle::new(19.0, SEMIBOLD), ink);
         let (down, up) = steps(s, object, *value);
-        let plus = Rect::new(row.right() - 16.0 - 52.0, cy - 26.0, 52.0, 52.0);
-        let field = Rect::new(plus.x - 8.0 - 100.0, cy - 26.0, 100.0, 52.0);
-        let minus = Rect::new(field.x - 8.0 - 52.0, cy - 26.0, 52.0, 52.0);
-        let step = |up| ui_act(Act::Step(object.clone(), up));
-        widgets::button(
-            ui,
-            minus,
-            ButtonKind::Plain,
-            Label::new(ui.tr(""), 22.0).icon(Icon::Minus, 22.0),
-            step(false),
-            down.is_some(),
-        );
-        ui.push(Step::Box { r: field, radius: 12.0, fill: inset, ring: None });
         let text = match (on, object == AUX_OBJECT) {
             (false, _) => ui.tr("Off").to_string(),
             (true, true) => format!("{value:.0}%"),
             (true, false) => format!("{value:.0}°"),
         };
-        let style = TextStyle::new(24.0, BOLD);
-        let color = if on { ink } else { ink_3 };
-        widgets::text_center(ui, (field.center_x(), cy - lh(24.0) / 2.0), lh(24.0), &text, style, color);
-        widgets::button(
-            ui,
-            plus,
-            ButtonKind::Plain,
-            Label::new(ui.tr(""), 22.0).icon(Icon::Plus, 22.0),
-            step(true),
-            up.is_some(),
-        );
+        let look = StepperLook { button: 52.0, gap: 8.0, radius: 12.0, size: 24.0 };
+        let r = Rect::new(row.right() - 16.0 - 220.0, cy - 26.0, 220.0, 52.0);
+        let side = |icon, up, can| (Label::of(icon, 22.0), ui_act(Act::Step(object.clone(), up)), can);
+        let (down, up) = (side(Icon::Minus, false, down.is_some()), side(Icon::Plus, true, up.is_some()));
+        widgets::stepper(ui, r, look, (&text, if on { ink } else { ink_3 }), down, up);
     }
 }
 

@@ -252,6 +252,11 @@ impl<'s> Label<'s> {
         Label { icon: Some(icon), icon_size: size, ..self }
     }
 
+    /// Only an icon.
+    pub fn of(icon: Icon, size: f32) -> Label<'static> {
+        Label::new("", size).icon(icon, size)
+    }
+
     pub fn stacked(self) -> Label<'s> {
         Label { stacked: true, ..self }
     }
@@ -266,6 +271,35 @@ impl<'s> Label<'s> {
             text + icon + if icon > 0.0 && text > 0.0 { 7.0 } else { 0.0 }
         }
     }
+}
+
+/// A stepper's look: its buttons' width, the gap beside them, the value box's corners, and the value's size.
+#[derive(Clone, Copy)]
+pub struct StepperLook {
+    pub button: f32,
+    pub gap: f32,
+    pub radius: f32,
+    pub size: f32,
+}
+
+/// − value + across `r`: a button at either end, each its label, its action, and whether it can, and the value in
+/// `ink` on the inset color between them. Returns the value's box.
+pub fn stepper<A: Clone + PartialEq>(
+    ui: &mut Ui<A>,
+    r: Rect,
+    look: StepperLook,
+    (value, ink): (&str, Color),
+    down: (Label, A, bool),
+    up: (Label, A, bool),
+) -> Rect {
+    let end = |x| Rect::new(x, r.y, look.button, r.h);
+    button(ui, end(r.x), ButtonKind::Plain, down.0, down.1, down.2);
+    button(ui, end(r.right() - look.button), ButtonKind::Plain, up.0, up.1, up.2);
+    let field = r.inset_xy(look.button + look.gap, 0.0);
+    rounded(ui, field, look.radius, ui.theme.inset);
+    let style = TextStyle::new(look.size, BOLD);
+    text_center(ui, (field.center_x(), r.center_y() - lh(look.size) / 2.0), lh(look.size), value, style, ink);
+    field
 }
 
 /// An icon and text centered in `r` with `gap` between them, in one color.

@@ -36,7 +36,7 @@ use crate::ui::frame::Ui;
 use crate::ui::picker::{self, Choice};
 use crate::ui::step::{Ring, Step};
 use crate::ui::toggle;
-use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD, CONTROL, SEMIBOLD};
+use crate::ui::widgets::{self, lh, ButtonKind, Label, StepperLook, BOLD, CONTROL, SEMIBOLD};
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -961,20 +961,13 @@ fn stepper(
     down: (Action, bool),
     up: (Action, bool),
 ) -> f32 {
-    let top = cy - STEP_BUTTON / 2.0;
-    let plus = Rect::new(right - STEP_BUTTON, top, STEP_BUTTON, STEP_BUTTON);
-    let field = Rect::new(plus.x - 6.0 - field_w, top, field_w, STEP_BUTTON);
-    let minus = Rect::new(field.x - 6.0 - STEP_BUTTON, top, STEP_BUTTON, STEP_BUTTON);
-    let icon = |i| Label::new("", 21.0).icon(i, 20.0);
-    widgets::button(ui, minus, ButtonKind::Plain, icon(Icon::Minus), down.0, down.1);
-    let t = ui.theme;
-    let (inset, ink) = (t.inset, t.ink);
-    ui.push(Step::Box { r: field, radius: 10.0, fill: inset, ring: None });
-    let style = TextStyle::new(17.0, BOLD);
-    let text = ui.fit(value, &style, field_w - 12.0);
-    widgets::text_center(ui, (field.center_x(), cy - lh(17.0) / 2.0), lh(17.0), &text, style, ink);
-    widgets::button(ui, plus, ButtonKind::Plain, icon(Icon::Plus), up.0, up.1);
-    minus.x
+    let look = StepperLook { button: STEP_BUTTON, gap: 6.0, radius: 10.0, size: 17.0 };
+    let w = field_w + 2.0 * (STEP_BUTTON + look.gap);
+    let r = Rect::new(right - w, cy - STEP_BUTTON / 2.0, w, STEP_BUTTON);
+    let side = |icon, (action, can)| (Label::of(icon, 20.0), action, can);
+    let value = ui.fit(value, &TextStyle::new(17.0, BOLD), field_w - 12.0);
+    widgets::stepper(ui, r, look, (&value, ui.theme.ink), side(Icon::Minus, down), side(Icon::Plus, up));
+    r.x
 }
 
 #[cfg(test)]

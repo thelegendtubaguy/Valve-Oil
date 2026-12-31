@@ -17,7 +17,7 @@ use crate::gfx::icons::Icon;
 use crate::gfx::text::TextStyle;
 use crate::ui::frame::Ui;
 use crate::ui::step::Step as Draw;
-use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD, SEMIBOLD};
+use crate::ui::widgets::{self, lh, ButtonKind, Label, StepperLook, BOLD, SEMIBOLD};
 
 /// The − and + steps.
 const TEMP_STEP: f64 = 5.0;
@@ -256,30 +256,9 @@ fn summary(ui: &mut Ui<Action>, s: &State, d: &Dry) {
 
 /// − value + across `r`.
 fn stepper(ui: &mut Ui<Action>, r: Rect, value: &str, on: (bool, bool), make: fn(bool) -> Act) {
-    let t = ui.theme;
-    let minus = Rect::new(r.x, r.y, r.h, r.h);
-    let plus = Rect::new(r.right() - r.h, r.y, r.h, r.h);
-    let field = Rect::new(minus.right() + 8.0, r.y, plus.x - 8.0 - minus.right() - 8.0, r.h);
-    let blank = ui.tr("");
-    widgets::button(
-        ui,
-        minus,
-        ButtonKind::Plain,
-        Label::new(blank, 22.0).icon(Icon::Minus, 24.0),
-        act_of(make(false)),
-        on.0,
-    );
-    ui.push(Draw::Box { r: field, radius: 12.0, fill: t.inset, ring: None });
-    let style = TextStyle::new(26.0, BOLD);
-    widgets::text_center(ui, (field.center_x(), field.center_y() - lh(26.0) / 2.0), lh(26.0), value, style, t.ink);
-    widgets::button(
-        ui,
-        plus,
-        ButtonKind::Plain,
-        Label::new(blank, 22.0).icon(Icon::Plus, 24.0),
-        act_of(make(true)),
-        on.1,
-    );
+    let look = StepperLook { button: r.h, gap: 8.0, radius: 12.0, size: 26.0 };
+    let side = |icon, up, can| (Label::of(icon, 24.0), act_of(make(up)), can);
+    widgets::stepper(ui, r, look, (value, ui.theme.ink), side(Icon::Minus, false, on.0), side(Icon::Plus, true, on.1));
 }
 
 /// The page from a fixture's `view.dry`: `{}` as it opens, with `filament`, `temp`, `hours`, `step` (`material`,

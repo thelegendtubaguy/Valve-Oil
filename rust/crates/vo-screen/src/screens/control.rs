@@ -50,7 +50,7 @@ use crate::ui::segments::{self, Segment};
 use crate::ui::slider::{self, slider_value, THUMB};
 use crate::ui::step::{Ring, Step};
 use crate::ui::toggle;
-use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD, CONTROL, SEMIBOLD};
+use crate::ui::widgets::{self, lh, ButtonKind, Label, StepperLook, BOLD, CONTROL, SEMIBOLD};
 use serde_json::Value;
 use std::time::{Duration, Instant};
 
@@ -1173,7 +1173,7 @@ pub(super) fn page_arrows(
 fn draw_heat(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
     let p = &s.printer;
     let t = ui.theme;
-    let (ink, ink_3, accent_ink, inset, line) = (t.ink, t.ink_3, t.accent_ink, t.inset, t.line);
+    let (ink, ink_3, accent_ink, line) = (t.ink, t.ink_3, t.accent_ink, t.line);
     let (bar, card) = content().split_top(48.0, 12.0);
 
     // Presets, then Cool down at the right.
@@ -1267,36 +1267,13 @@ fn draw_heat(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
 
         // − target +, the target in an inset box that opens the keypad.
         let (down, up) = steps_for(view, p, object);
-        let plus = Rect::new(row.right() - 16.0 - 56.0, mid - 28.0, 56.0, 56.0);
-        let value = Rect::new(plus.x - 8.0 - 104.0, plus.y, 104.0, 56.0);
-        let minus = Rect::new(value.x - 8.0 - 56.0, plus.y, 56.0, 56.0);
-        widgets::button(
-            ui,
-            minus,
-            ButtonKind::Plain,
-            Label::new(ui.tr("−"), 24.0),
-            ui_act(Act::Target(heater.object.clone(), false)),
-            ready && down.is_some(),
-        );
-        widgets::button(
-            ui,
-            plus,
-            ButtonKind::Plain,
-            Label::new(ui.tr("+"), 24.0),
-            ui_act(Act::Target(heater.object.clone(), true)),
-            ready && up.is_some(),
-        );
-        widgets::rounded(ui, value, 12.0, inset);
         let shown = if on { format!("{}°", heaters::js_round(target)) } else { ui.tr("Off").to_string() };
-        let style = TextStyle::new(26.0, BOLD);
-        widgets::text_center(
-            ui,
-            (value.center_x(), value.center_y() - lh(26.0) / 2.0),
-            lh(26.0),
-            &shown,
-            style,
-            if on { ink } else { ink_3 },
-        );
+        let look = StepperLook { button: 56.0, gap: 8.0, radius: 12.0, size: 26.0 };
+        let r = Rect::new(row.right() - 16.0 - 232.0, mid - 28.0, 232.0, 56.0);
+        let side =
+            |sign, up, can| (Label::new(sign, 24.0), ui_act(Act::Target(heater.object.clone(), up)), ready && can);
+        let (down, up) = (side("−", false, down.is_some()), side("+", true, up.is_some()));
+        let value = widgets::stepper(ui, r, look, (&shown, if on { ink } else { ink_3 }), down, up);
         let range = heaters::range(p, object);
         if !(range.locked && !on) {
             ui.hit(value, ui_act(Act::Keypad(heater.object.clone())));

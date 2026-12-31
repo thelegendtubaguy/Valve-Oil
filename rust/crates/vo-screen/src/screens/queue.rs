@@ -32,7 +32,7 @@ use crate::gfx::image::Image;
 use crate::gfx::text::{baseline, TextStyle};
 use crate::ui::frame::Ui;
 use crate::ui::step::{Ring, Step};
-use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD};
+use crate::ui::widgets::{self, lh, ButtonKind, Label, StepperLook, BOLD};
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -48,7 +48,8 @@ const ROW_SLOTS: usize = 4;
 /// Place in queue's and Copies' rows, their buttons, and the field between them.
 const STEP_ROW: f32 = 68.0;
 const STEP_BUTTON: (f32, f32) = (52.0, 48.0);
-const STEP_FIELD: f32 = 84.0;
+/// Both buttons and the 84 px value between them.
+const STEPPER_W: f32 = 84.0 + 2.0 * (52.0 + 8.0);
 
 /// A touch on the queue, or one elsewhere that opens it.
 #[derive(Clone, Debug, PartialEq)]
@@ -756,22 +757,15 @@ fn step_row(
     before: (Icon, Action, bool),
     after: (Icon, Action, bool),
 ) {
-    let (ink, inset) = (ui.theme.ink, ui.theme.inset);
-    let cy = r.center_y();
-    let (w, h) = STEP_BUTTON;
-    let after_r = Rect::new(r.right() - 12.0 - w, cy - h / 2.0, w, h);
-    let field = Rect::new(after_r.x - 8.0 - STEP_FIELD, after_r.y, STEP_FIELD, h);
-    let before_r = Rect::new(field.x - 8.0 - w, after_r.y, w, h);
-    for (b, (icon, action, can)) in [(before_r, before), (after_r, after)] {
-        widgets::button(ui, b, ButtonKind::Plain, Label::new("", 21.0).icon(icon, 20.0), action, can);
-    }
-    ui.push(Step::Box { r: field, radius: 12.0, fill: inset, ring: None });
-    let style = TextStyle::new(19.0, BOLD);
-    let value = ui.fit(value, &style, field.w - 8.0);
-    widgets::text_center(ui, (field.center_x(), cy - lh(19.0) / 2.0), lh(19.0), &value, style, ink);
+    let (ink, cy) = (ui.theme.ink, r.center_y());
+    let look = StepperLook { button: STEP_BUTTON.0, gap: 8.0, radius: 12.0, size: 19.0 };
+    let side = |(icon, action, can)| (Label::of(icon, 20.0), action, can);
+    let buttons = Rect::new(r.right() - 12.0 - STEPPER_W, cy - STEP_BUTTON.1 / 2.0, STEPPER_W, STEP_BUTTON.1);
+    let value = ui.fit(value, &TextStyle::new(19.0, BOLD), 76.0);
+    widgets::stepper(ui, buttons, look, (&value, ink), side(before), side(after));
     let x = r.x + 12.0;
     let label_style = TextStyle::new(17.0, BOLD);
-    widgets::text_fit(ui, x, cy - lh(17.0) / 2.0, lh(17.0), label, label_style, ink, before_r.x - 12.0 - x);
+    widgets::text_fit(ui, x, cy - lh(17.0) / 2.0, lh(17.0), label, label_style, ink, buttons.x - 12.0 - x);
 }
 
 /// `view.queue` of a fixture: `{"item": "<id>", "from": "home", "copies": 4, "removing": true, "scroll": 40}`, or with

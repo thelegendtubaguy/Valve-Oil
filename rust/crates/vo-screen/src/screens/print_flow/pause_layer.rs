@@ -13,7 +13,7 @@ use crate::gfx::geom::Rect;
 use crate::gfx::text::TextStyle;
 use crate::ui::frame::Ui;
 use crate::ui::toggle;
-use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD, SEMIBOLD};
+use crate::ui::widgets::{self, lh, ButtonKind, Label, StepperLook, BOLD, SEMIBOLD};
 use serde_json::Value;
 
 const VARIABLES: &str = "gcode_macro SET_PRINT_STATS_INFO";
@@ -131,7 +131,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, screen: Rect, d: &PauseDraft) {
     widgets::card(ui, r);
     ui.hit(r, Action::Print(PrintAction::Ignore));
     let t = ui.theme;
-    let (ink, ink_2, ink_3, bad, inset) = (t.ink, t.ink_2, t.ink_3, t.bad, t.inset);
+    let (ink, ink_2, ink_3, bad) = (t.ink, t.ink_2, t.ink_3, t.bad);
     let inner = r.inset(20.0);
     widgets::text_fit(
         ui,
@@ -210,36 +210,11 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, screen: Rect, d: &PauseDraft) {
                 TextStyle::new(16.0, SEMIBOLD),
                 ink,
             );
-            let plus = Rect::new(row.right() - 52.0, row.y, 52.0, 52.0);
-            let value = Rect::new(plus.x - 8.0 - 86.0, row.y, 86.0, 52.0);
-            let minus = Rect::new(value.x - 8.0 - 52.0, row.y, 52.0, 52.0);
-            widgets::button(
-                ui,
-                minus,
-                ButtonKind::Plain,
-                Label::new(ui.tr("−"), 22.0),
-                act(PauseEdit::Layer(false)),
-                d.layer > current + 1,
-            );
-            widgets::button(
-                ui,
-                plus,
-                ButtonKind::Plain,
-                Label::new(ui.tr("+"), 22.0),
-                act(PauseEdit::Layer(true)),
-                d.layer < total,
-            );
-            widgets::rounded(ui, value, 12.0, inset);
-            let text = d.layer.to_string();
-            let style = TextStyle::new(21.0, BOLD);
-            widgets::text_center(
-                ui,
-                (value.center_x(), value.center_y() - lh(21.0) / 2.0),
-                lh(21.0),
-                &text,
-                style,
-                ink,
-            );
+            let look = StepperLook { button: 52.0, gap: 8.0, radius: 12.0, size: 21.0 };
+            let side = |sign, up, can| (Label::new(sign, 22.0), act(PauseEdit::Layer(up)), can);
+            let (down, up) = (side("−", false, d.layer > current + 1), side("+", true, d.layer < total));
+            let r = row.split_right(206.0, 0.0).1;
+            widgets::stepper(ui, r, look, (&d.layer.to_string(), ink), down, up);
             y += 60.0;
             if let Some(e) = &error {
                 widgets::text_fit(ui, inner.x, y, lh(14.0), e, TextStyle::new(14.0, 400), bad, inner.w);
