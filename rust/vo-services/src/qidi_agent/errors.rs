@@ -29,8 +29,9 @@
 //! - QDC_300_002_005_001 to 012 and QDC_300_005_005_002: added while multi_color_controller.box_warning_info holds the
 //!   warning's exact text, removed while it doesn't.
 //! - QDC_100_005_005_001, new mainboard or THR firmware: added while a board's reported version doesn't start with the
-//!   version in QIDI's firmware manifest, so Valve Oil's own builds of it count as that version. The app judged each
-//!   board as its version arrived, so the later one decided; this judges both together.
+//!   version in QIDI's firmware manifest, so Valve Oil's own builds of it count as that version. Valve Oil's open THR
+//!   firmware has versions of its own and stands for every THR version of QIDI's, so it is never listed. The app judged
+//!   each board as its version arrived, so the later one decided; this judges both together.
 //!
 //! Codes left out:
 //!
@@ -83,6 +84,9 @@ const BOX_TASK_CODES: [(&str, &str); 3] = [
 ];
 /// Klipper's MCU object for each board and its key in QIDI's firmware manifest.
 const BOARDS: [(&str, &str); 2] = [("mcu", "MCU"), ("mcu THR", "THR")];
+
+/// What the version of every build of Valve Oil's open THR firmware starts with (firmware/thr-open/).
+const OPEN_THR: &str = "open-valve-oil.";
 
 const USB_LOW_MB: f64 = 1024.0;
 const USB_POLL_SECONDS: f64 = 30.0;
@@ -386,7 +390,8 @@ impl Errors {
             Some(version.to_string())
         };
         let outdated = self.versions.iter().any(|(key, version)| {
-            target(key).is_some_and(|target| !target.is_empty() && !version.starts_with(&target))
+            !version.starts_with(OPEN_THR)
+                && target(key).is_some_and(|target| !target.is_empty() && !version.starts_with(&target))
         });
         self.set(agent, BOARD_FIRMWARE, outdated, "");
     }
