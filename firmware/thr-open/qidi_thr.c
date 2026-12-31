@@ -14,6 +14,7 @@
 #include "board/misc.h" // timer_read_time
 #include "command.h" // DECL_COMMAND
 #include "sched.h" // DECL_TASK
+#include "sensor_bulk.h" // sensor_bulk_report
 #include "trsync.h" // trsync_do_trigger
 
 // The chip needs 455ns for each SCLK level
@@ -41,6 +42,7 @@
 #define SETTLE_READINGS 4
 #define ZERO_READINGS 9
 #define MAX_THRESHOLD_UV 20000 // More than the chip can measure
+#define RECORD_SIZE 7 // A clock and a reading
 
 struct cs1237_adc {
     struct timer timer;
@@ -54,7 +56,8 @@ struct cs1237_adc {
     uint8_t dout_pin, config, config_tries, configured, jobs;
     uint8_t homing, polling, ready, seen_high;
     uint8_t settle_count, zero_count;
-    uint8_t trigger_reason, error_reason;
+    uint8_t trigger_reason, error_reason, recording;
+    struct sensor_bulk sb;
 };
 
 // Work waiting for the chip, each ending in the reply its command promised
@@ -149,7 +152,7 @@ static uint_fast8_t
 cs1237_event(struct timer *timer)
 {
     struct cs1237_adc *cs = container_of(timer, struct cs1237_adc, timer);
-    if (!cs->jobs && !cs->homing) {
+    if (!cs->jobs && !cs->homing && !cs->recording) {
         cs->polling = 0;
         return SF_DONE;
     }
@@ -276,6 +279,27 @@ add_zero_reading(struct cs1237_adc *cs, uint8_t oid)
     send_reading(oid, cs->zero, JOB_ZERO);
 }
 
+// Send the host every reading with the clock it was found at, so a dropped
+// reading doesn't shift the times of the ones after it
+static void
+record_reading(struct cs1237_adc *cs, uint8_t oid, uint32_t reading)
+{
+    if (!cs->recording)
+        return;
+    uint8_t *data = &cs->sb.data[cs->sb.data_count];
+    uint32_t clock = cs->ready_clock;
+    data[0] = clock;
+    data[1] = clock >> 8;
+    data[2] = clock >> 16;
+    data[3] = clock >> 24;
+    data[4] = reading;
+    data[5] = reading >> 8;
+    data[6] = reading >> 16;
+    cs->sb.data_count += RECORD_SIZE;
+    if (cs->sb.data_count + RECORD_SIZE > ARRAY_SIZE(cs->sb.data))
+        sensor_bulk_report(&cs->sb, oid);
+}
+
 // Take the finished reading. Bits 25 to 27 follow it. Bit 26 is always 0, and
 // clock 27 leaves DOUT high, so anything else means the read and the chip were
 // out of step.
@@ -296,6 +320,7 @@ take_reading(struct cs1237_adc *cs, uint8_t oid)
         cs->progress_clock = cs->ready_clock;
         return;
     }
+    record_reading(cs, oid, reading);
     if (cs->jobs & JOB_SAMPLE) {
         cs->jobs &= ~JOB_SAMPLE;
         send_reading(oid, reading, JOB_SAMPLE);
@@ -458,6 +483,20 @@ command_query_cs1237(uint32_t *args)
 {
 }
 DECL_COMMAND(command_query_cs1237, "query_cs1237 oid=%c rest_ticks=%u");
+
+// Start or stop sending every reading as sensor_bulk_data. Homing and the other
+// commands work the same meanwhile.
+void
+command_record_cs1237(uint32_t *args)
+{
+    struct cs1237_adc *cs = cs1237_lookup(args[0]);
+    cs->recording = !!args[1];
+    if (!args[1])
+        return;
+    sensor_bulk_reset(&cs->sb);
+    start_polling(cs);
+}
+DECL_COMMAND(command_record_cs1237, "record_cs1237 oid=%c enable=%c");
 
 // Trigger the trsync when a reading from `clock` on is `threshold` microvolts
 // from the zero. A threshold of 0 stops homing. `filter` is not applied.

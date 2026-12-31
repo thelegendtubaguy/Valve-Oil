@@ -1,5 +1,7 @@
 // Small browser helpers shared across screens: downloads, ids, errors, saved values, media queries, and popups.
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
+import { readLocal, saveLocal } from './page'
+export { readLocal, saveLocal } from './page'
 
 /** An error's message, or the thrown value as text. */
 export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -29,25 +31,6 @@ export function saveBlob(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob)
   saveUrl(url, name)
   setTimeout(() => URL.revokeObjectURL(url), 30000)
-}
-
-/** A value kept in this browser, or null when there's none or the browser refuses storage. */
-export function readLocal(key: string): string | null {
-  try {
-    return localStorage.getItem(key)
-  } catch {
-    return null
-  }
-}
-
-/** Keeps a value in this browser; callers that need durable saves can check the result. */
-export function saveLocal(key: string, value: string): boolean {
-  try {
-    localStorage.setItem(key, value)
-    return true
-  } catch {
-    return false
-  }
 }
 
 /** State kept in this browser under `key`, read again when the key changes. */

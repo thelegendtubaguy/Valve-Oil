@@ -24,6 +24,7 @@ NEEDS_PROGRAM = frozenset({UNIT_OPERATION, SERVER_OPERATION})
 # The site operation also serves the package Fluidd build in place of QIDI's bundle, and Valve Oil UI; the operation
 # keeps its original ID.
 NGINX_SITE = "/etc/nginx/sites-available/fluidd"
+NGINX_CHECK = ("/usr/sbin/nginx", "-t")
 # The Q2's site names QIDI's Fluidd through /home/mks, its link to /home/qidi.
 QIDI_FLUIDD_ROOTS = ("/home/qidi/fluidd", "/home/mks/fluidd")
 NGINX_QIDI_ROOTS = tuple(f"\n    root {root};\n" for root in QIDI_FLUIDD_ROOTS)
@@ -71,9 +72,10 @@ NGINX_START = "    # vo:remote-screen\n"
 NGINX_END = "    # /vo:remote-screen\n"
 # The package's routes in the Fluidd site: the Printer screen card, the Add-ons settings, the Valve Oil status service
 # (status_service), the filament library (filaments_service), the notifications (notify_service), the network share
-# (shares_service), and the SSH console (ssh_console). Moonraker authorizes each connection: trusted client addresses, or
-# the card's one-shot token. Each earlier form of the block sits between the same markers, or their earlier names, and is
-# replaced whole.
+# (shares_service), paired printers (peers_service), and the SSH console (ssh_console). Moonraker authorizes each
+# connection: trusted client addresses, or the card's one-shot token. No line may have Valve Oil UI's own route in it,
+# since this and earlier releases' patches take that for a site that isn't QIDI's. Each earlier form of the block sits
+# between the same markers, or their earlier names, and is replaced whole.
 NGINX_BLOCK = NGINX_START + """\
     location /vo-remote-screen/ {
         set $vo_remote_screen_token $arg_token;
@@ -161,6 +163,17 @@ NGINX_BLOCK = NGINX_START + """\
         access_log off;
     }
 
+    # The same service keeps the spool library for Moonraker alone. nginx matches the path it decoded and cleaned up, the
+    # one it would pass on.
+    location ^~ /vo-filaments/spools/ {
+        return 404;
+    }
+
+    # What paired printers share is for vo-peers (peers_service) alone, here and at /vo-notify/share/.
+    location ^~ /vo-filaments/share/ {
+        return 404;
+    }
+
     location = /vo-filaments-auth {
         internal;
         # The subrequest would otherwise keep the client's method, and POST /access/user creates a Moonraker user.
@@ -183,6 +196,10 @@ NGINX_BLOCK = NGINX_START + """\
         proxy_read_timeout 180s;
         client_max_body_size 16k;
         access_log off;
+    }
+
+    location ^~ /vo-notify/share/ {
+        return 404;
     }
 
     location = /vo-notify-auth {
@@ -219,6 +236,144 @@ NGINX_BLOCK = NGINX_START + """\
         proxy_set_header Host $http_host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    # Paired printers (peers_service) for Valve Oil UI, authorized as the Add-ons settings are, with a WebSocket that says
+    # something within the read timeout. Only /vo-peers/api/ leads there, so its calls for this printer alone stay out of
+    # reach, but for the one below that is for nginx.
+    location ^~ /vo-peers/ {
+        return 404;
+    }
+
+    location ^~ /vo-peers/api/v1/route/ {
+        return 404;
+    }
+
+    location ^~ /vo-peers/api/ {
+        # A subrequest has no query of its own to read the token from.
+        set $vo_peers_token $arg_token;
+        auth_request /vo-peers-auth;
+        proxy_pass http://127.0.0.1:7140/api/;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Host $http_host;
+        proxy_read_timeout 60s;
+        client_max_body_size 256k;
+        access_log off;
+    }
+
+    location = /vo-peers-auth {
+        internal;
+        # The subrequest would otherwise keep the client's method, and POST /access/user creates a Moonraker user.
+        proxy_method GET;
+        proxy_pass http://apiserver/access/user?token=$vo_peers_token;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Upgrade "";
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    # What paired printers send each other. The service checks each message, and answers only a greeting and a request to
+    # pair without the pair's key. A release passes through without a file.
+    location ^~ /vo-peer/ {
+        proxy_pass http://127.0.0.1:7140/peer/;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_buffering off;
+        proxy_read_timeout 60s;
+        client_max_body_size 1m;
+        access_log off;
+    }
+
+    # A paired printer's own Valve Oil UI, with all it reaches there, at /printer/<its ID>/. The rewrite takes these paths
+    # before QIDI's location for Moonraker's /printer/ calls, whichever comes first.
+    rewrite "^/printer/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/" /vo-printer last;
+
+    location = /vo-printer {
+        internal;
+        # The ID and the path as the browser sent it, still encoded, which nginx would encode again in $2. One that only
+        # decodes or cleans up to such a path has neither.
+        if ($request_uri !~ "^/printer/(?<vo_printer_id>[0-9a-f-]+)(?<vo_printer_path>/.*)$") {
+            return 404;
+        }
+        # vo-peers lets a browser through whose address this printer's Moonraker lets in without a login, and says the
+        # address of a paired printer. Nothing else gives $vo_printer_address, so nothing else can be reached.
+        auth_request /vo-printer-auth;
+        auth_request_set $vo_printer_address $upstream_http_x_vo_printer;
+        auth_request_set $vo_printer_reason $upstream_http_x_vo_reason;
+        error_page 401 403 = @vo-printer-refused;
+        error_page 500 502 503 504 /vo-printer-away;
+        recursive_error_pages on;  # for the one in @vo-printer-refused
+        proxy_pass http://$vo_printer_address$vo_printer_path;
+        proxy_redirect / /printer/$vo_printer_id/;
+        absolute_redirect off;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        # Cookies stay with the printer they belong to, both ways.
+        proxy_set_header Cookie "";
+        proxy_hide_header Set-Cookie;
+        # The other printer can't have nginx read a file, take another route, or buffer.
+        proxy_ignore_headers X-Accel-Redirect X-Accel-Buffering X-Accel-Limit-Rate X-Accel-Expires X-Accel-Charset;
+        # Nothing on the way is written to this printer or compressed again.
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_buffer_size 16k;
+        proxy_buffers 4 16k;
+        proxy_max_temp_file_size 0;
+        client_max_body_size 0;
+        gzip off;
+        proxy_connect_timeout 5s;
+        # As QIDI's location for Moonraker's calls. Moonraker's and the services' WebSockets ping well within it.
+        proxy_read_timeout 600s;
+        access_log off;
+        error_log /dev/null crit;
+    }
+
+    location = /vo-printer-auth {
+        internal;
+        proxy_method GET;
+        proxy_pass http://127.0.0.1:7140/api/v1/route/$vo_printer_id;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Upgrade "";
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        # Only the browser's address counts here. Its login and token are for the other printer.
+        proxy_set_header Authorization "";
+        proxy_set_header X-Api-Key "";
+        proxy_set_header Cookie "";
+    }
+
+    # A page this printer won't pass on becomes its own. 401 is only ever the other printer's. vo-peers also refuses a
+    # paired printer that hasn't answered with its key, since another device may have its address.
+    location @vo-printer-refused {
+        absolute_redirect off;
+        access_log off;
+        error_page 502 /vo-printer-away;
+        if ($vo_printer_reason = "offline") {
+            return 502;
+        }
+        if ($http_accept ~ "text/html") {
+            return 302 /;
+        }
+        return 403;
+    }
+
+    # Valve Oil UI's page for a printer that doesn't answer.
+    location = /vo-printer-away {
+        internal;
+        alias """ + VALVE_OIL_UI.destination + """/away.html;
+        default_type text/html;
+        add_header Cache-Control "no-store" always;
+        access_log off;
     }
 
     # Valve Oil UI's SSH console (ssh_console), authorized as the Printer screen is; the service asks for the password.

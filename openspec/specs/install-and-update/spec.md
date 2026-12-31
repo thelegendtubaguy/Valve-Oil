@@ -14,7 +14,7 @@ The update check SHALL be scheduled on every installation. Installing a release,
 - **WHEN** an enrolled updater observes a new release checksum, a published release newer than the installed one, or missing or drifted Valve Oil installation state
 - **THEN** update proceeds only while the printer is idle, with Klipper ready, no print running or paused, no command such as a calibration running, no by-hand probe or bed screw adjustment waiting on the operator, and every heater target 0, and after archive integrity and path safety are verified
 - **AND** missing or drifted state runs the current release installer even when its checksum is unchanged
-- **AND** the release is downloaded and unpacked under the installer's cache in the printer user's home, never `/tmp`, and nothing of the download is left once the bundle is in place or the attempt fails
+- **AND** the release is downloaded and unpacked under the installer's cache in the printer user's home, never `/tmp`, and nothing of the download is left once the bundle is in place or the attempt fails, except a verified archive kept for paired printers
 - **AND** the bundled noninteractive installer performs the change
 - **AND** release state advances only after install and required Klipper activation succeed
 - **AND** any host reboot is considered only after that state is durable and printer idleness is revalidated
@@ -550,7 +550,7 @@ A firmware update, an install, and an automatic update SHALL bring the THR on ev
 #### Scenario: Smart 5 boards
 - **WHEN** an install runs on a Smart 5 on its target firmware
 - **THEN** its THR is read and brought to the same image as on the other printers, and each USB Box to the same Box build as on the other printers
-- **AND** its i.MX RT mainboard is not read, flashed, or listed among the boards, and the mainboard firmware tool stops on it without touching it
+- **AND** its i.MX RT mainboard is read and brought to Valve Oil's image for it, and one the release doesn't admit keeps its firmware and stops nothing else
 
 #### Scenario: Q2 boards
 - **WHEN** an install runs on a Q2 on its target firmware
@@ -574,10 +574,10 @@ Each board's image SHALL come from the one board manifest that pins it for the p
 - **WHEN** the release's board manifests are checked against `installer/package.yaml`
 - **THEN** every printer's target firmware has a THR image pinned, and a USB Box image is pinned for every printer whose target package carries the Box firmware a Box manifest is built from or a Box image that manifest lists for that firmware
 - **AND** a Box manifest lists a carried image only for a target firmware whose package carries that image's version, and pins its build for that firmware
-- **AND** a mainboard image may be left unpinned, as the Smart 5's and Q2's are
+- **AND** a mainboard image may be left unpinned, as the Q2's is
 
 ### Requirement: New installs require admitted boards
-A new installation SHALL read the THR, the mainboard where the release manages it, and every configured USB Box where the release manages it, without erasing, and SHALL be refused before any change when a bootloader or firmware is not admitted by the release, or when a board can't be read.
+A new installation SHALL read the THR, the mainboard where the release manages it, and every configured USB Box where the release manages it, without erasing, and SHALL be refused before any change when a bootloader or firmware is not admitted by the release, or when a board can't be read, except for a board its manifest marks optional.
 
 #### Scenario: A board is not admitted on a new install
 - **WHEN** a new install finds a board whose bootloader or firmware the release does not admit
@@ -654,7 +654,7 @@ While a release, a firmware update, or a board flash is waiting, `vo_printer_war
 - **THEN** a dialog says the support bundle will be downloaded and must be attached to the issue, and offers its download
 - **AND** the issue can't be opened from the dialog until its download has been asked for and has finished, whether or not it succeeded
 - **AND** this project's bug report form then opens with the printer, its details, and the install channel filled in
-- **AND** the browser downloads a support bundle holding the newest part of `klippy.log` and `moonraker.log` and of their last rotated copies, the Box link log, the kernel's messages about USB devices, hubs, and drives and its warnings and errors since the printer started, each of its out-of-memory reports whole, what the board firmware tools printed and reported in their three newest runs, the printer's Klipper config files, the camera service's config and log, each camera's settings, the browser that asked for the bundle and the Valve Oil UI version its tab runs, the last print's record and its slicer settings, the printer's uptime, load, free disk space, and service states and restarts, the last Update now, add-on change, and QIDI firmware update logs, the USB hand-off's log, the newest install and uninstall logs, Valve Oil's status, and the printer details
+- **AND** the browser downloads a support bundle holding the newest part of `klippy.log` and `moonraker.log` and of their last rotated copies, the X/Y homing log and its rotated copy, the Box link log, the kernel's messages about USB devices, hubs, and drives and its warnings and errors since the printer started, each of its out-of-memory reports whole, what the board firmware tools printed and reported in their three newest runs, the printer's Klipper config files, the camera service's config and log, each camera's settings, the browser that asked for the bundle and the Valve Oil UI version its tab runs, the last print's record and its slicer settings, the printer's uptime, load, free disk space, and service states and restarts, the last Update now, add-on change, and QIDI firmware update logs, the USB hand-off's log, the newest install and uninstall logs, Valve Oil's status, and the printer details
 - **AND** the bundle is fetched under the same authorization as the section's data, one at a time, and changes nothing on the printer
 - **AND** the form's logs field says the bundle was downloaded to the browser's downloads folder and asks for it to be attached
 
@@ -696,7 +696,7 @@ A firmware update SHALL put back what the operator changed in `printer_data/conf
 - **THEN** it carries back the config from the backup taken before QIDI's package first ran, never files QIDI's package installed
 
 ### Requirement: How often the check asks for a new release
-The update check SHALL ask GitHub for the selected feed's latest release only as often as the operator chose in Valve Oil UI or on the VO screen, every hour, 6 hours, 12 hours, day, week, or 30 days, and every 6 hours by default, which installs and updates keep. Check now SHALL always ask.
+The update check SHALL ask GitHub for the selected feed's latest release only as often as the operator chose in Valve Oil UI or on the VO screen, every hour, 6 hours, 12 hours, day, week, or 30 days, and every 6 hours by default, which installs and updates keep. Check now SHALL always ask, and a paired printer's word of a release this printer hasn't seen SHALL make it ask once.
 
 #### Scenario: Between checks
 - **WHEN** the hourly run comes before the chosen time since GitHub last answered
@@ -714,6 +714,11 @@ The update check SHALL ask GitHub for the selected feed's latest release only as
 #### Scenario: The update feed changes
 - **WHEN** the operator turns experimental updates on or off
 - **THEN** the next run asks GitHub, whatever the chosen time
+
+#### Scenario: A paired printer saw a release first
+- **WHEN** a paired printer sharing update downloads, on the same update feed, tells of a release this printer hasn't seen
+- **THEN** this printer asks GitHub once within a few minutes, and shows the release only if GitHub has it
+- **AND** while a print runs or is paused, it asks after the print
 
 ### Requirement: A waiting release shows what changed
 When a release newer than the installed one is waiting, Valve Oil UI and the VO screen SHALL list the What's Changed lines of each GitHub release after the installed one up to it, newest first, without their authors, and Valve Oil UI SHALL link each line to its pull request. The check SHALL read them before it takes the installer lock, only when it asked GitHub for the latest release.

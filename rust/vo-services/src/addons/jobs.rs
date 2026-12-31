@@ -129,10 +129,10 @@ impl Jobs {
         Ok(self.current().unwrap_or_default())
     }
 
-    /// Set Spoolman's address. The check of the address runs before the locks, which keep add-on changes and installer
+    /// Set where spools are kept. The check of a Spoolman address runs before the locks, which keep add-on changes and installer
     /// runs from starting, so a slow Spoolman doesn't hold them.
     pub fn configure_spoolman(&self, body: &Map<String, Value>) -> Result<Value, Refusal> {
-        let (server, previous) = spoolman::check_request(body)?;
+        let (place, previous) = spoolman::check_request(body)?;
         let _held = match self.lock.try_lock() {
             Ok(held) => held,
             Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
@@ -151,13 +151,15 @@ impl Jobs {
         if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
             return Err(
                 if io::Error::last_os_error().raw_os_error() == Some(libc::EWOULDBLOCK) {
-                    Refusal::conflict("Valve Oil is busy. Wait until it finishes before configuring Spoolman.")
+                    Refusal::conflict(
+                        "Valve Oil is busy. Wait until it finishes before changing where spools are kept.",
+                    )
                 } else {
                     unavailable()
                 },
             );
         }
-        spoolman::apply(&server, previous.as_deref())
+        spoolman::apply(&place, &previous)
     }
 }
 

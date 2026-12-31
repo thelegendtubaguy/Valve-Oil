@@ -56,7 +56,8 @@ const FILES = [
   { path: 'gear_m2_32t.gcode.3mf', est: 4320, types: 'ABS', colors: ['#8A8F98'], used: [0], hue: 210 },
   { path: 'wall_hook.gcode', est: 1320, types: 'PLA', colors: ['#1D1D1F'], used: [0], hue: 140 },
   { path: 'enclosure_lid.gcode.3mf', est: 16800, types: 'PETG', colors: ['#FF7A1A'], used: [0], hue: 260 },
-  { path: 'spool_holder.gcode', est: 6600, types: 'PLA', colors: ['#F2EFE8'], used: [0], hue: 45 },
+  // For another nozzle than the fitted hotend's.
+  { path: 'spool_holder.gcode', est: 6600, types: 'PLA', colors: ['#F2EFE8'], used: [0], hue: 45, nozzle: 0.6 },
   { path: 'phone_stand.gcode.3mf', est: 3480, types: 'PLA;PLA;PLA', colors: ['#1D1D1F', '#F2EFE8', '#2F6BFF'], used: [0, 1, 2], hue: 330 },
   { path: 'calibration/flow_cube.gcode', est: 900, types: 'PLA', colors: ['#2F6BFF'], used: [0], hue: 200 },
 ]
@@ -85,6 +86,7 @@ function metadata(path) {
     layer_height: 0.2,
     first_layer_height: 0.2,
     object_height: 48,
+    nozzle_diameter: f.nozzle ?? 0.4,
     filament_total: 12000,
     filament_weight_total: 36,
     filament_type: f.types,
@@ -453,6 +455,7 @@ async function runGcodeHooks(C, p, words, line) {
   for (const h of gcodeHooks) if (await h(C, p, words, line)) return true
   return false
 }
+const upgradeHooks = []
 const fake = {
   args,
   /** QIDI's filament list the Box reads; plugins that add filaments add them here. */
@@ -497,6 +500,8 @@ const fake = {
   gcode: (fn) => gcodeHooks.push(fn),
   /** (req, res, path, url) => true when it answered the request. Runs before the built-in routes. */
   http: (fn) => httpRoutes.push(fn),
+  /** (req, socket, head, path) => true when it took the connection. Runs before the websockets below. */
+  upgrade: (fn) => upgradeHooks.push(fn),
   /** Serves a websocket at `path`: onConnection(ws, req) for each client. */
   websocket: (path, onConnection) => wsRoutes.set(path, { server: new WebSocketServer({ noServer: true }), onConnection }),
   /** (status, scenarioName) => void: adds Klipper objects to the status for every scenario. */
@@ -641,7 +646,7 @@ function rpcError(message) {
 
 const handlers = {
   'server.connection.identify': () => ({ connection_id: 1 }),
-  'server.info': () => ({ klippy_connected: true, klippy_state: state.klippy, components: ['history', 'webcam', 'file_manager', 'announcements', 'job_queue', 'timelapse', 'machine', 'proc_stats', 'database', 'extensions'], registered_directories: ['config', 'logs', 'gcodes', 'timelapse', 'timelapse_frames', 'config_examples', 'docs'], warnings: [], moonraker_version: 'fake' }),
+  'server.info': () => ({ klippy_connected: true, klippy_state: state.klippy, components: ['history', 'webcam', 'file_manager', 'announcements', 'timelapse', 'machine', 'proc_stats', 'database', 'extensions'], registered_directories: ['config', 'logs', 'gcodes', 'timelapse', 'timelapse_frames', 'config_examples', 'docs'], warnings: [], moonraker_version: 'fake' }),
   'printer.info': () => ({ state: state.klippy, state_message: KLIPPY_MESSAGES[state.klippy] ?? 'Klipper is restarting', hostname: 'fake-max4', software_version: 'v0.12-fake' }),
   'printer.objects.list': () => ({ objects: [...Object.keys(state.status), 'gcode', 'configfile'] }),
   'printer.objects.subscribe': (p, ws) => {
@@ -1462,6 +1467,13 @@ const server = createServer(async (req, res) => {
       return res.end(await readFile(file))
     }
     if (path.startsWith('/vo-status/')) return await statusApi(req, res, path)
+    // What a page reads of a paired printer over HTTP, answered by the same calls as the websocket's.
+    if (['/printer/objects/query', '/server/webcams/list', '/server/files/metadata', '/server/history/list'].includes(path)) {
+      const query = Object.fromEntries(url.searchParams)
+      const params = path === '/printer/objects/query' ? { objects: Object.fromEntries(Object.keys(query).map((name) => [name, null])) } : query
+      const result = await handlers[path.slice(1).replaceAll('/', '.')](params)
+      return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ result }))
+    }
     if (path.startsWith('/webcam/') || path.startsWith('/webcam2/')) {
       res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-store' })
       return res.end(camSvg())
@@ -1482,6 +1494,7 @@ const server = createServer(async (req, res) => {
 const wss = new WebSocketServer({ noServer: true })
 server.on('upgrade', (req, socket, head) => {
   const path = new URL(req.url, 'http://x').pathname
+  if (upgradeHooks.some((h) => h(req, socket, head, path))) return
   const extra = wsRoutes.get(path)
   if (extra) return extra.server.handleUpgrade(req, socket, head, (ws) => extra.onConnection(ws, req))
   if (path !== '/websocket') return socket.destroy()

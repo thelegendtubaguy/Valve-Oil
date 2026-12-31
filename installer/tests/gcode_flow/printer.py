@@ -237,13 +237,15 @@ class FlowPrinter:
     def __init__(self, printer_id: str, *, box: qidi.BoxSetup, variables: dict | None = None,
                  filament_detected: bool = True, slow_ready: float = 0., saved_meshes: tuple[str, ...] = (),
                  printer_data: Path | None = None, klipper_root: Path | None = None,
-                 firmware: str | None = None, shared: tuple[str, ...] = ()):
+                 firmware: str | None = None, shared: tuple[str, ...] = (), mainboard: str | None = None):
         """printer_data: load this printer_data as it is (a copy of it), instead of a fresh install's, without writing
         the Box setup or saved variables into it. klipper_root: the Klipper folder whose klippy/extras holds Valve
         Oil's installed modules, when it isn't printer_data's own klipper folder (the safety checks' printers keep it
         beside printer_data, as the printer does). firmware: the stock firmware the printer runs. shared: entries of
-        printer_data nothing writes while the printer runs, such as its klipper folder, linked rather than copied."""
+        printer_data nothing writes while the printer runs, such as its klipper folder, linked rather than copied.
+        mainboard: the firmware version the mainboard reports."""
         self.printer_id = printer_id
+        self.mainboard = mainboard
         # The stock firmware installed into, whose QIDI modules run.
         self.firmware = firmware or {**FIRMWARE, "q2": Q2_FIRMWARE}[printer_id]
         hardware.GAPS.clear()
@@ -461,7 +463,7 @@ class FlowPrinter:
         for name in dict.fromkeys(names):
             short = name.split()[-1]
             board = (self.vendor.hardware.add_box(short, self.box_setup.box_firmware) if short.startswith("mcu_box")
-                     else box_hardware.Board(self, short))
+                     else box_hardware.Board(self, short, self.mainboard if name == "mcu" else None))
             self.boards.append(board)
             chips.register_chip(short, board)
             self.add_object(name, board)

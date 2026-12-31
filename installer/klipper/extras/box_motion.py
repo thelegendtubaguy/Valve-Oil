@@ -36,8 +36,9 @@
 #   asked.
 #
 # Settings (design D8). Every setting is saved as vo_box_<setting> for all
-# slots and vo_box_<setting>_slotN for one slot. An unset setting uses its
-# default; an invalid one uses its default too and says why on the console
+# slots and vo_box_<setting>_slotN for one slot. An unset setting uses the
+# length the printer measured, if it's one of the two it measures, or else its
+# default; an invalid one is as good as unset and says why on the console
 # and in the status. Only the fast push and the approach limit after it
 # differ by printer, from the printer profile (_vo_printer's box_fast_length
 # and box_approach_length); every other default is the value QIDI's Box code
@@ -50,6 +51,7 @@ import re
 
 import chelper
 from . import force_move, homing
+from .vo_box_flow_record import Recorder
 from .vo_box_motion_feed import BoxFeed
 from .vo_box_motion_insert import InsertMotion
 from .vo_box_motion_load import LoadFlows
@@ -92,12 +94,14 @@ FIELDS = tuple(key for key, *_rest in SETTINGS)
 # peaks at 26.8 mm/s. fast_length comes from the printer profile. Valve Oil's
 # defaults, the same on every printer, differ for every move but the feed,
 # whose 26 mm/s is that peak, and for the extruder's retract, which only limits
-# how far an unload's pull may go (vo_box_motion_load's PULL_PAST).
+# how far an unload's pull may go (vo_box_motion_load's PULL_PAST). One slot
+# of a Max 4 slipped on an unload at 150 mm/s and again at 125 mm/s
+# (2026-12-28), so speed alone doesn't prevent it (SLOW_LIMIT there).
 DEFAULTS = {
-    "hub_speed": 150, "hub_accel": 300, "fast_speed": 150,
+    "hub_speed": 125, "hub_accel": 300, "fast_speed": 125,
     "approach_speed": 25, "load_accel": 300, "unload_extruder_length": 55,
-    "unload_speed": 150, "unload_accel": 300, "park_length": 260,
-    "park_speed": 150, "park_accel": 300, "feed_speed": 26, "feed_accel": 40,
+    "unload_speed": 125, "unload_accel": 300, "park_length": 260,
+    "park_speed": 125, "park_accel": 300, "feed_speed": 26, "feed_accel": 40,
     "feed_length": 18,
 }
 FEED_LENGTH_WARNING = (
@@ -106,6 +110,24 @@ FEED_LENGTH_WARNING = (
     "stop a print. FEED_LENGTH=%s puts it back.")
 # The Plus 5's QIDI fast push and approach limit, for a profile without them.
 PROFILE_FALLBACK = {"box_fast_length": 720, "box_approach_length": 250}
+# What the printer measured, saved in one variable as {"push": {"slotN":
+# [mm, ...]}, "pull": {...}}, each slot's last MEASURED_KEPT.
+# - push: how far past the hub the toolhead sensor detected filament, on loads
+#   that ran from the hub to it without recovery. The fast push ends
+#   PUSH_MARGIN short of the shortest, once there are PUSH_LOADS of them, the
+#   slot's own or else its Box's. A slot that slips only reads long, so the
+#   shortest is the safe one, and a push that is too long still stops at the
+#   sensor.
+# - pull: how far the extruder pulled until the toolhead sensor cleared, with
+#   the pulls of a retried unload together. The longest is the extruder's
+#   retract length where it's over the default, up to PULL_MOST, since a
+#   shorter limit could only stop an unload that would have worked.
+MEASURED = "vo_box_measured"
+MEASURED_KEPT = 10
+PUSH, PULL = "push", "pull"
+MEASURES = {"fast_length": PUSH, "unload_extruder_length": PULL}
+PUSH_LOADS, PUSH_MARGIN = 3, 25
+PULL_MOST = 120
 USE_GLOBAL = "global"
 USE_DEFAULT = "default"
 
@@ -189,20 +211,91 @@ class MotionSettings:
                 raw, low, high, self.limits[key]["unit"])
         return None
 
+    @staticmethod
+    def distances(variables, kind, slot):
+        """SLOT's saved PUSH or PULL distances, oldest first."""
+        saved = variables.get(MEASURED)
+        kinds = saved.get(kind) if isinstance(saved, dict) else None
+        found = kinds.get("slot%d" % (slot,)) if isinstance(kinds, dict) \
+            else None
+        return [number for number in map(_whole, found)
+                if number is not None and number > 0][-MEASURED_KEPT:] \
+            if isinstance(found, (list, tuple)) else []
+
+    def measured(self, variables, slot):
+        """{key: {value, flows, shortest, longest}} of the lengths measured
+        for SLOT. VALUE is None while the default stands."""
+        found = {}
+        pushes = self.distances(variables, PUSH, slot)
+        if len(pushes) < PUSH_LOADS:
+            first = slot // 4 * 4
+            pushes = [number for other in range(first, first + 4)
+                      for number in self.distances(variables, PUSH, other)]
+        if pushes:
+            limits = self.limits["fast_length"]
+            found["fast_length"] = self._measure(
+                pushes, max(limits["min"], min(
+                    limits["max"], min(pushes) - PUSH_MARGIN))
+                if len(pushes) >= PUSH_LOADS else None)
+        pulls = self.distances(variables, PULL, slot)
+        if pulls:
+            pull = min(PULL_MOST, max(pulls))
+            found["unload_extruder_length"] = self._measure(
+                pulls, pull if pull > self.defaults["unload_extruder_length"]
+                else None)
+        return found
+
+    @staticmethod
+    def _measure(distances, value):
+        return {"value": value, "flows": len(distances),
+                "shortest": min(distances), "longest": max(distances)}
+
+    def with_distance(self, variables, kind, slot, distance):
+        """What MEASURED becomes with one more DISTANCE of KIND, or None for a
+        distance that can't be one."""
+        distance = int(round(distance))
+        if kind == PUSH and not self.limits["fast_length"]["min"] \
+                <= distance <= self.limits["fast_length"]["max"] \
+                or distance <= 0:
+            return None
+        saved = variables.get(MEASURED)
+        saved = saved if isinstance(saved, dict) else {}
+        kinds = {name: dict(saved[name]) for name in (PUSH, PULL)
+                 if isinstance(saved.get(name), dict)}
+        kinds.setdefault(kind, {})["slot%d" % (slot,)] = (
+            self.distances(variables, kind, slot)
+            + [distance])[-MEASURED_KEPT:]
+        return kinds
+
+    @staticmethod
+    def without_slot(variables, slot=None):
+        """What MEASURED becomes without SLOT's distances, or any slot's."""
+        saved = variables.get(MEASURED)
+        if slot is None or not isinstance(saved, dict):
+            return None
+        return {kind: {name: found for name, found in slots.items()
+                       if name != "slot%d" % (slot,)}
+                for kind, slots in saved.items() if isinstance(slots, dict)}
+
     def resolve(self, variables, slot=None):
         """(values, problems) for all slots, or for SLOT: each setting's
         effective value, and why any saved value falls back."""
         values, problems = {}, []
+        measured = {} if slot is None else self.measured(variables, slot)
         for key, name, *_rest in SETTINGS:
-            value = self.defaults[key]
+            found = measured.get(key, {}).get("value")
+            value = found or self.defaults[key]
+            # Without its number, which changes as the printer measures and
+            # would make each a new problem to report.
+            instead = "the measured length" if found else value
             raw = variables.get(name)
             if raw is not None:
                 why = self.check(key, raw)
                 if why is None:
-                    value = int(raw)
+                    value = instead = int(raw)
                 else:
                     problems.append("%s: %s; using %s"
-                                    % (key.upper(), why, value))
+                                    % (key.upper(), why, instead))
             if slot is not None:
                 raw = variables.get(self.slot_name(name, slot))
                 if raw is not None:
@@ -211,7 +304,7 @@ class MotionSettings:
                         value = int(raw)
                     else:
                         problems.append("%s (slot %d): %s; using %s"
-                                        % (key.upper(), slot, why, value))
+                                        % (key.upper(), slot, why, instead))
             values[key] = value
         return values, problems
 
@@ -243,9 +336,10 @@ class MotionSettings:
             slot_values, slot_problems = self.resolve(variables, slot)
             status["slots"]["slot%d" % slot] = {
                 "settings": self.saved(variables, slot),
-                "effective": slot_values}
+                "effective": slot_values,
+                "measured": self.measured(variables, slot)}
             status["problems"].extend(problem for problem in slot_problems
-                                      if problem not in problems)
+                                      if problem not in status["problems"])
         return status
 
 
@@ -568,6 +662,7 @@ class SlotRail:
         self._check_owned()
         if abs(distance) < 0.001:
             return 0.
+        began = self.motion.reactor.monotonic()
         self._sync_print_time()
         start = self.pos
         self.next_time = self._append(self.next_time, start + distance,
@@ -577,7 +672,14 @@ class SlotRail:
         self._sync_print_time()
         self.toolhead.wait_moves()
         self._check_owned()
+        self._record("slot", began, self.pos - start, distance, speed)
         return self.pos - start
+
+    def _record(self, by, began, moved, asked, speed, sensor=None, hit=None):
+        recorder = self.motion.recorder
+        if recorder is not None:
+            recorder.moved(by, began, moved, self.slot, asked, speed, sensor,
+                           hit)
 
     def home(self, sensor, distance, speed, accel):
         """Home on SENSOR (HUB, TOOLHEAD, or INLET) within DISTANCE mm:
@@ -585,6 +687,7 @@ class SlotRail:
         it clears. Returns a HomeResult. Klipper's homing raises on a
         communication timeout or a shutdown."""
         self._check_owned()
+        began = self.motion.reactor.monotonic()
         endstops = self.motion.hardware.endstops(self.slot, sensor)
         start = self.pos
         self.accel = accel
@@ -605,6 +708,8 @@ class SlotRail:
         self.toolhead.wait_moves()
         self._check_owned()
         result = HomeResult(triggered, self.pos - start)
+        self._record("slot", began, result.moved, distance, speed, sensor,
+                     triggered)
         logging.info("vo_box_motion: %s home %s %s %.0f mm at %s mm/s: %s",
                      slot_label(self.slot), sensor,
                      "back until clear" if distance < 0 else "forward",
@@ -638,6 +743,48 @@ class SlotRail:
             stepper.set_position([extruder.last_position, 0., 0.])
             stepper.set_trapq(old_tq)
 
+    @contextlib.contextmanager
+    def _until(self, done):
+        """Polls DONE() in the block: yields the completion for a drip_move,
+        which ends once DONE() is true."""
+        reactor = self.printer.get_reactor()
+        ended = reactor.completion()
+
+        def poll(eventtime):
+            if done():
+                ended.complete(eventtime)
+                return reactor.NEVER
+            return eventtime + PULL_POLL
+
+        timer = reactor.register_timer(poll, reactor.NOW)
+        try:
+            yield ended
+        finally:
+            reactor.unregister_timer(timer)
+            self.motion.motion_queuing.wipe_trapq(self.motion.trapq)
+
+    def back(self, distance, speed, accel, done, sensor):
+        """Pull back up to DISTANCE mm in one move, until DONE() says SENSOR
+        reads what the caller waits for or the pull has to stop. Returns how
+        far it moved back."""
+        self._check_owned()
+        began = self.motion.reactor.monotonic()
+        start = self.stepper.get_mcu_position()
+        self.accel = accel
+        with self._until(done) as ended:
+            self.drip_move([self.pos - distance], speed, ended)
+        self.toolhead.flush_step_generation()
+        # The steps already sent still run.
+        self.toolhead.wait_moves()
+        if self.printer.is_shutdown():
+            raise self.printer.command_error("Klipper shut down")
+        moved = (self.stepper.get_mcu_position() - start) \
+            * self.stepper.get_step_dist()
+        self.pos = self.stepper.get_commanded_position()
+        self._check_owned()
+        self._record("slot", began, moved, -distance, speed, sensor, done())
+        return -moved
+
     def pull(self, distance, speed, accel, clear):
         """Pull back up to DISTANCE mm with the slot's and the extruder's
         motors together, until CLEAR() says the filament is out. Returns a
@@ -645,30 +792,19 @@ class SlotRail:
         a move after it waits for them."""
         self._check_owned()
         reactor = self.printer.get_reactor()
-        cleared = reactor.completion()
-
-        def poll(eventtime):
-            if clear():
-                cleared.complete(eventtime)
-                return reactor.NEVER
-            return eventtime + PULL_POLL
-
+        began = reactor.monotonic()
         with self._borrow_extruder() as extruder:
             mcu = extruder.get_mcu()
             motors = (extruder, self.stepper)
             starts = [stepper.get_mcu_position() for stepper in motors]
             self.accel = accel
-            timer = reactor.register_timer(poll, reactor.NOW)
-            try:
+            with self._until(clear) as cleared:
                 end = self.drip_move([self.pos - distance], speed, cleared)
                 if not cleared.test():
                     # The last steps still run, and the sensor may clear then.
                     now = reactor.monotonic()
                     cleared.wait(now + PULL_SETTLE + max(
                         0., end - mcu.estimated_print_time(now)))
-            finally:
-                reactor.unregister_timer(timer)
-                self.motion.motion_queuing.wipe_trapq(self.motion.trapq)
             self.toolhead.flush_step_generation()
             if self.printer.is_shutdown():
                 raise self.printer.command_error("Klipper shut down")
@@ -684,6 +820,8 @@ class SlotRail:
         self.pos = self.stepper.get_commanded_position()
         self._check_owned()
         result = PullResult(cleared.test(), -moved[0], cleared_at, moved[1])
+        self._record("both", began, -result.pulled, -distance, speed,
+                     TOOLHEAD, result.cleared)
         logging.info("vo_box_motion: %s pulled back with the extruder %.1f of "
                      "%.0f mm at %s mm/s: %s", slot_label(self.slot),
                      result.pulled, distance, speed,
@@ -754,6 +892,8 @@ class SlotMotion:
         # vo_box_motion's BoxFeed (vo_box_motion_feed), which owns stopping
         # the Box's feed; set by BoxMotion.
         self.feed = None
+        # vo_box_motion's Recorder (vo_box_flow_record), set by BoxMotion.
+        self.recorder = None
 
     @contextlib.contextmanager
     def borrow(self, slot, keep_on=False):
@@ -1159,8 +1299,10 @@ class FlowEngine:
         self.methods[name] = method
 
     def run(self, flow_id, slot, unloading_slot=None, cold=False,
-            temperature=None, methods=None, on_complete=None, scope=None):
-        """Start flow FLOW_ID (see Flow) and run it; True once every step has
+            temperature=None, methods=None, on_complete=None, scope=None,
+            kind="load"):
+        """Start flow FLOW_ID (see Flow) and run it, recorded as KIND
+        (vo_box_flow_record); True once every step has
         run, False when it paused on a failed step or was stopped. A step that
         raises pauses the flow too, and the error goes on to the caller as a
         command error. A paused flow is replaced, as QIDI's is."""
@@ -1172,6 +1314,11 @@ class FlowEngine:
         flow = Flow(flow_id, slot, unloading_slot, cold, temperature,
                     methods, on_complete, scope)
         self.flow, self.error, self.pause_error = flow, None, None
+        # UNLOADING_SLOT is the last slot loaded, which a flow without an
+        # unload takes nothing out of.
+        takes_out = "BOX_UNLOAD" in flow.queue or "EXT_UNLOAD" in flow.queue
+        self.box.recorder.begin(kind, slot,
+                                unloading_slot if takes_out else None)
         logging.info("vo_box_motion: flow %d for %s started%s: %s",
                      flow_id, self._slot_name(slot),
                      " cold" if cold else "", ", ".join(flow.queue) or
@@ -1211,6 +1358,8 @@ class FlowEngine:
         return False for the step to return. CODE is QIDI's QDE_004_* code
         for the failure, when it has one."""
         self.error = {"code": code, "message": message}
+        if self.flow is None:
+            self.box.recorder.failed(self.error)
         # klippy.log gets QIDI's `Code:...; Message:...`, which Diagnostics
         # (installer/runtime/diagnostics.py) lists.
         line = "Code:%s; Message:%s" % (code, message) if code else message
@@ -1338,6 +1487,8 @@ class FlowEngine:
         flow = self.flow
         if flow is None or not flow.paused:
             return False
+        if not flow.waiting:
+            self.box.recorder.mark("retry", step=flow.current_step)
         flow.paused = flow.waiting = False
         logging.info("vo_box_motion: flow %d retries %s", flow.flow_id,
                      flow.current_step)
@@ -1352,6 +1503,7 @@ class FlowEngine:
         if flow is None:
             return False
         self.flow = None
+        self.box.recorder.end("stopped")
         self._publish()
         state = self.print_state()
         if state in PRINTING:
@@ -1414,6 +1566,7 @@ class FlowEngine:
     def _steps(self, flow):
         while flow.index < len(flow.queue):
             step = flow.current_step = flow.queue[flow.index]
+            self.box.recorder.step(step)
             self._publish()
             error = self.error
             method = flow.method(self, step)
@@ -1447,6 +1600,7 @@ class FlowEngine:
         finally:
             if self.flow is flow:
                 self.flow = None
+                self.box.recorder.finished()
                 self._publish()
         logging.info("vo_box_motion: flow %d finished", flow.flow_id)
         return True
@@ -1477,6 +1631,7 @@ class FlowEngine:
 
     def _pause(self, flow, step):
         flow.paused = True
+        self.box.recorder.paused(step, self.error, flow.waiting)
         self._publish()
         logging.info("vo_box_motion: flow %d paused at %s: %s", flow.flow_id,
                      step, (self.error or {}).get("message"))
@@ -1488,6 +1643,8 @@ class FlowEngine:
         if flow is not None:
             logging.info("vo_box_motion: flow %d dropped: %s", flow.flow_id,
                          why)
+            self.box.recorder.end(
+                "klipper_stopped" if self.printer.is_shutdown() else "failed")
             self._publish()
 
     def _shutdown(self):
@@ -1817,6 +1974,9 @@ class BoxMotion:
         # steps and commands.
         self.takeover = Takeover(self)
         self.engine = FlowEngine(self)
+        # The loaded slot's feed, below; the recorder asks for it.
+        self.feed = None
+        self.recorder = self.motion.recorder = Recorder(self)
         self.inserts = InsertMotion(self)
         self.loads = LoadFlows(self)
         self.prints = PrintFlows(self)
@@ -1881,6 +2041,27 @@ class BoxMotion:
         """How far SLOT's load approach after its fast push may go, in mm."""
         return self.settings.approach_limit(self.values(slot)["fast_length"])
 
+    def measure(self, kind, slot, distance):
+        """Save a PUSH or PULL distance of SLOT's. An error is only logged,
+        since the flow that measured it goes on either way."""
+        try:
+            measured = self.settings.with_distance(self._variables(), kind,
+                                                   slot, distance)
+            if measured is None:
+                return
+            self.recorder.mark("measured", what=kind, mm=round(distance, 1))
+            before = self.values(slot)
+            self._save(MEASURED, measured)
+            after = self.values(slot)
+            for key, measure in MEASURES.items():
+                if measure == kind and before[key] != after[key]:
+                    logging.info("vo_box_motion: %s's %s is now %d mm, from "
+                                 "what it measured", slot_label(slot),
+                                 key.upper(), after[key])
+        except Exception:
+            logging.exception("vo_box_motion: saving a measured distance "
+                              "failed")
+
     # --------------------------------------------------------------- status
     def get_status(self, eventtime=None):
         # SAVE_VARIABLE replaces allVariables on every save, so an unchanged
@@ -1897,7 +2078,8 @@ class BoxMotion:
         busy = (flow is None or flow.paused) and (
             self.motion.queue.busy() or self.inserts.busy())
         return dict(cache[1], task=self.task, busy=busy,
-                    tool_change=self.engine.tool_change)
+                    tool_change=self.engine.tool_change,
+                    feed_stopped=self.feed.stuck)
 
     @property
     def task(self):
@@ -1920,6 +2102,9 @@ class BoxMotion:
         variables = self._variables()
         changes = {}
         if gcmd.get_int("RESET", 0, minval=0, maxval=1):
+            if variables.get(MEASURED) is not None:
+                changes[MEASURED] = self.settings.without_slot(variables,
+                                                               slot)
             for key, name, *_rest in SETTINGS:
                 if slot is not None:
                     changes[self.settings.slot_name(name, slot)] = None
@@ -1987,6 +2172,7 @@ class BoxMotion:
         variables = self._variables()
         settings = self.settings
         values, problems = settings.resolve(variables, slot)
+        measured = {} if slot is None else settings.measured(variables, slot)
         lines = ["Box motion%s:" % ("" if slot is None
                                     else " for slot %s" % slot_label(slot))]
         for key, name, *_rest in SETTINGS:
@@ -1997,6 +2183,8 @@ class BoxMotion:
             elif variables.get(name) is not None \
                     and settings.check(key, variables[name]) is None:
                 source = "all slots"
+            elif measured.get(key, {}).get("value") is not None:
+                source = "measured"
             else:
                 source = "default"
             lines.append("%s=%s %s (%s)" % (key.upper(), values[key],
@@ -2010,6 +2198,17 @@ class BoxMotion:
                 lines.append("Slots with their own values: %s; show one "
                              "with VO_BOX_MOTION SLOT=<n>" % ", ".join(
                                  slot_label(number) for number in own_slots))
+            tuned = ["%s %s=%d" % (slot_label(number), key.upper(),
+                                   found["value"])
+                     for number in self._slots()
+                     for key, found in settings.measured(variables,
+                                                         number).items()
+                     if found["value"] is not None
+                     and settings.saved(variables, number)[key] is None
+                     and settings.saved(variables)[key] is None]
+            if tuned:
+                lines.append("Measured by the printer: %s"
+                             % ", ".join(tuned))
         lines.extend(problems)
         return "\n".join(lines)
 

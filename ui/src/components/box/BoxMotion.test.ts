@@ -79,3 +79,17 @@ describe('the feed', () => {
     expect(container.textContent).not.toContain('While printing, only')
   })
 })
+
+it('shows a length the printer measured until one is typed', async () => {
+  const slot = (status.vo_box_motion as { settings: Record<string, unknown>; slots: Record<string, Record<string, unknown>> })
+  slot.settings.fast_length = null
+  slot.slots.slot5.measured = { fast_length: { value: 812, flows: 10, shortest: 837, longest: 850 } }
+  const { container } = render(createElement(BoxMotion))
+  expect(container.textContent).toContain('Fast length 812 mm measured')
+  await click([...container.querySelectorAll('button')].find((b) => b.textContent === 'Edit')!)
+  const field = container.querySelectorAll('input')[3]
+  expect([field.placeholder, field.value]).toEqual(['812', ''])
+  expect(field.closest('label')!.textContent).toContain('Measured by the printer')
+  typeInto(field, '900')
+  expect(field.closest('label')!.textContent).not.toContain('Measured by the printer')
+})

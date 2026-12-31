@@ -12,6 +12,8 @@ use vo_moonraker::http::{Client, Error};
 use super::util::{host, record, text, Object};
 
 pub const INSTALLER_LOCK: &str = "/home/qidi/printer_data/.vo_installer.lock";
+/// Locked by an update that waits for a paired printer's download (installer/runtime/auto_update.py release_wait).
+const RELEASE_WAIT: &str = "/home/qidi/.cache/valve-oil";
 const ANSWER: Duration = Duration::from_secs(2);
 
 /// The printer-state blockers that hold now, as the installer's checks see them.
@@ -290,7 +292,16 @@ fn finite(value: Option<&Value>) -> Option<f64> {
 /// Whether an installer run holds its lock, from the kernel's lock table, without taking the lock. Shared holds (a
 /// print start in Klipper, an update check that only reads, the Box monitor's probe) don't count.
 pub fn installer_lock_held() -> bool {
-    let Ok(info) = fs::metadata(host(INSTALLER_LOCK)) else {
+    locked(INSTALLER_LOCK)
+}
+
+/// Whether an update waits for a paired printer's download. It holds nothing else up meanwhile.
+pub fn waits_for_release() -> bool {
+    locked(RELEASE_WAIT)
+}
+
+fn locked(path: &str) -> bool {
+    let Ok(info) = fs::metadata(host(path)) else {
         return false;
     };
     let Ok(table) = fs::read_to_string(host("/proc/locks")) else {

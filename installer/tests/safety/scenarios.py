@@ -28,6 +28,7 @@ run. A scenario's id, `<operation>-<printer>-<start>`, is what replay ids and kn
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import os
@@ -271,13 +272,36 @@ class _Response(io.BytesIO):
         self.close()
 
 
+class _PeerResponse(_Response):
+    """vo-peers' answer, with a descriptor that always has more to read."""
+    status = 200
+
+    def __init__(self, data: bytes, url: str) -> None:
+        super().__init__(data, url)
+        self.descriptor = os.open(os.devnull, os.O_RDONLY)
+
+    def fileno(self) -> int:
+        return self.descriptor
+
+    def __exit__(self, *exc) -> None:
+        os.close(self.descriptor)
+        super().__exit__(*exc)
+
+
 def _release_urlopen(run: Run):
-    """Moonraker's stand-in, with this checkout's release (start_states.release) as the latest one published."""
+    """Moonraker's stand-in, with this checkout's release (start_states.release) as the latest one published, which a
+    paired printer has too."""
+    from installer.runtime.auto_update import KEEP_HEADER, PEER_RELEASE_URL
+
     _bundle, archive = start_states.release()
     moonraker = run.urlopen()
 
     def urlopen(request, *args, **kwargs):
         url = request if isinstance(request, str) else request.full_url
+        if url.startswith(PEER_RELEASE_URL):
+            copy = _PeerResponse(archive.read_bytes(), url)
+            copy.headers = {KEEP_HEADER: "1"}
+            return copy
         if url.endswith(".tar.gz"):
             return _Response(archive.read_bytes(), url)
         if url.endswith(".sha256"):
@@ -332,7 +356,12 @@ def auto_update(run: Run) -> None:
             module.enable_auto_updates(paths=paths, reporter=run.reporter, environ=printer.env)
         _bundle, archive = start_states.release()
         checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
-        module.run_auto_update_check(paths=paths, reporter=run.reporter, environ=printer.env,
+        with contextlib.ExitStack() as waiting:
+            # A paired printer's copy comes before the run takes the installer lock (cli.py).
+            copy = None
+            if module.paired(paths) and waiting.enter_context(module.release_wait(paths)):
+                copy = module.copy_from_paired_printer(paths, checksum, held=lambda: None, urlopen=_release_urlopen(run))
+            module.run_auto_update_check(paths=paths, reporter=run.reporter, environ=printer.env, copy=copy,
                                      urlopen=_release_urlopen(run), run=_Updates(run), enrolled=True,
                                      latest=(checksum, _published(printer)))
 

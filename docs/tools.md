@@ -72,9 +72,11 @@ The console shows when the toolhead sensor trips and whether it will pause.
 
 ## X/Y step-loss monitor
 
-On the Max 4, X and Y are driven by QIDI's closed-loop motors. When one slips, for example when the toolhead hits a curled part or a belt binds, the rest of the print is shifted and QIDI's software doesn't notice. The step-loss monitor checks both motors about twice a second while X and Y are homed and pauses the print when one slips. Printers without closed-loop X/Y motors, such as the Plus 5 and Smart 5, aren't affected.
+On the Max 4, X and Y are driven by QIDI's closed-loop motors. When one slips, for example when the toolhead hits a curled part or a belt binds, the rest of the print is shifted and QIDI's software doesn't notice. The step-loss monitor checks both motors about twice a second while X and Y are homed and pauses the print when one slips.
 
-It's **on by default**. To turn it off, run this in Fluidd's console with [recovery](#correcting-the-position-after-a-slip) off, or set it back to `1` to turn it on again. Neither needs a restart.
+On the Smart 5, [Valve Oil's mainboard firmware](firmware.md#mainboard-firmware) notices the slip instead. It can miss one in moves slower than about 45 mm/s. The Plus 5 and Q2 don't have the monitor.
+
+It's **on by default** on the Max 4 and **off by default** on the Smart 5. While it's off on the Smart 5, a slip is only written to `klippy.log`, and the print carries on. To turn it on or off, use **Settings → Printer** in Valve Oil UI, or run this in Fluidd's console with `1` for on or `0` for off. It doesn't need a restart. [Recovery](#correcting-the-position-after-a-slip) keeps it on.
 
 ```gcode
 SAVE_VARIABLE VARIABLE=vo_step_loss_monitor VALUE=0
@@ -87,14 +89,15 @@ SAVE_VARIABLE VARIABLE=vo_step_loss_monitor VALUE=0
 - With no print running, the console shows the same message without pausing.
 - During input shaper calibration (`SHAPER_CALIBRATE` or `TEST_RESONANCES`), the message also says where the test was, for example `It happened during the resonance test on X, between 98 and 104 Hz, so the test's results above 98 Hz may be wrong.` The test carries on with the toolhead off position. Home X and Y and run the calibration again.
 - On Valve Oil's Klipper, the message ends by saying whether Klipper was held up just before the slip, for example `In the 5 s before it, Klipper's main loop was held for 2.41 s and the boards ran out of steps, the next ones 460 ms late, which can slip the motors.` A slip with `the boards didn't run out of steps` came from the printer itself, such as the toolhead catching on the part or a belt binding. Include the message when you report a slip.
+- On the Smart 5, a motor can stop turning for a whole move. The message then says `didn't turn for a move`, since how far it slipped isn't known.
 - The warning stays until X and Y are homed again. Homing X and Y keeps the print's bed mesh.
 - **Resume** after a slip homes X and Y first, from the chute where the pause parked. The layers after it can sit up to about a millimetre off the ones before. To avoid that, run `VO_STEP_LOSS_CORRECT` (below) before **Resume**, and the resume won't home.
 
-The monitor catches a slip of one step cycle (0.78 mm of belt) or more, within about 0.7 seconds of it happening. The pause waits for the G-code line that's running to finish, so a long command, such as a QIDI Box filament change, runs to its end first. Filament cuts aren't checked, since pressing the cutter can make the motors report a slip that didn't move the toolhead.
+The monitor catches a slip of one step cycle (0.78 mm of belt) or more, within about 0.7 seconds of it happening. The pause waits for the G-code line that's running to finish, so a long command, such as a QIDI Box filament change, runs to its end first. On the Max 4, filament cuts aren't checked, since pressing the cutter can make the motors report a slip that didn't move the toolhead.
 
 ### Correcting the position after a slip
 
-A slipped motor reports exactly how far it fell behind, so Klipper's position can be moved to where the toolhead really is without homing. That's more exact than homing again, which can land up to about 1 mm off on the Max 4.
+A slipped motor reports exactly how far it fell behind, so Klipper's position can be moved to where the toolhead really is without homing. That's more exact than homing again, which can land up to about 1 mm off on the Max 4. When a Smart 5 motor didn't turn for a whole move, its position can't be corrected, so the print pauses and you home X and Y.
 
 Recovery is **off by default**. Turning it on keeps the step-loss monitor on as well:
 
@@ -176,10 +179,11 @@ The live view is off during a print, paused or running, and stops when one start
 
 - The analysis runs as its own program at low priority, not inside Klipper. Klipper doesn't load Shake&Tune's graphing libraries or keep every accelerometer reading in memory, which stalled Klipper on long tests (`Timer too close` during the belt comparison).
 - Damping ratios are measured where the resonance's power halves. Shake&Tune measures them higher up the peak and reads them about a third low, so expect higher damping ratios than Shake&Tune gives for the same printer.
+- A recording that lost too many of the accelerometer's readings, or whose accelerometer stopped measuring, gives a warning and recommends no shaper, so a calibration keeps the shaper in use. Run the test again. If it keeps happening, check the toolhead's cable. A few lost readings are filled in, and the result says how many.
 - It takes [WobbleScope](https://github.com/mjonuschat/wobblescope)'s corrections to Shake&Tune's analysis:
   - **Belt comparison.** One belt much stronger than the other over 30 Hz or more lowers the mechanical health, and the result names the belt and the range. Peaks and the similarity count only the tested range. Peaks at the ends of the range are found, pairs are limited to 10 Hz apart and listed by frequency, and each belt's difference is read from its own curve. A flat curve, such as from a dead accelerometer, reads 0% and **Mechanical issue detected**.
-  - **Input shaper.** The analysis and the shaper search reach the end of the tested range, and the result warns when the best shaper is at the top of it, since the resonance may be higher. A shaper that can't handle the measured damping is listed with a warning instead of stopping the analysis. The damping ratio is no longer widened by a second peak beside the first. An all-zero recording is reported as flat.
-  - **Axes map.** It says when it can't determine the map, or saw no motion, instead of suggesting a wrong `axes_map`. Z comes from gravity when the X and Y moves agree with it, and a mirrored reading is warned about.
+  - **Input shaper.** The analysis and the shaper search reach the end of the tested range, and the result warns when the best shaper or the resonance is at the top of it, since the resonance may be higher. To test higher, set `FREQ_END`. A shaper that can't handle the measured damping is listed with a warning instead of stopping the analysis. The damping ratio is no longer widened by a second peak beside the first. An all-zero recording is reported as flat.
+  - **Axes map.** It says when it can't determine the map, or saw no motion, instead of suggesting a wrong `axes_map`. Noise during the Z move, when only the bed moves, no longer hides X and Y. Z comes from gravity when the X and Y moves agree with it, and a mirrored reading is warned about.
   - **Vibrations profile.** Only the part of each pass at constant speed is analyzed, and from 100 mm/s the passes are longer where the bed allows. Speeds still too short to measure fully are listed in the result. The speeds always include `MAX_SPEED`. A good angle range across 0° is one range, and a profile with no good range says so.
 - Its own fixes, for the belt comparison's peak table, a perfect mechanical health score reading `Unknown`, and tests that could set the acceleration to 0.
 - No PNG graphs, and the `dpi` option does nothing.
@@ -218,22 +222,26 @@ Home the printer first, from the console. The card homes it for you. The strokes
 
 A stepper motor doesn't turn perfectly evenly. Within every 4 full steps (0.78 mm of belt on these printers) it runs a little ahead and a little behind, the same way each time. The toolhead picks that up as vibration at the motor's own frequencies, one cause of fine vertical lines on walls. Phase correction measures each X and Y motor's ripple with the toolhead accelerometer, then lands each step a few microseconds earlier or later to cancel it. Nothing is flashed, and the motors' current and drivers stay as they are. On the Plus 5, the Q2, and the Q2C, run [chopper tuning](#chopper-tuning) first, since phase correction is measured with the drivers' settings in place.
 
-It runs on [Valve Oil's Klipper](klipper.md) on the Plus 5, the Max 4, and the Q2. The Smart 5's motors have no driver it can use, so its Tune → Motion has no Phase correction, and the commands say why they can't run. On the Plus 5, with the correction on, motor vibration measured 89% lower on X and 83% lower on Y, and all toolhead vibration above 20 Hz 59% and 46% lower. In a test tower, walls printed at 40 mm/s came out clearly smoother with it on. At 80 mm/s and faster the difference was small.
+It runs on [Valve Oil's Klipper](klipper.md) on every supported printer. On the Plus 5, with the correction on, motor vibration measured 89% lower on X and 83% lower on Y, and all toolhead vibration above 20 Hz 59% and 46% lower. In a test tower, walls printed at 40 mm/s came out clearly smoother with it on. At 80 mm/s and faster the difference was small.
 
 **On the Max 4** phase correction removes the motors' second and fourth harmonics, at 2 and 4 times their electrical frequency. Their first harmonic changes each time the closed-loop drivers power on and as the printer warms, so a saved correction can't follow it, and it stays as it is. On the test Max 4 the second and fourth harmonics measured 90% lower on X and 82% lower on Y. How much motor vibration is left overall depends on each power-on's first harmonic. The Max 4 is corrected from the first home after Klipper starts, and again after each time the motors turn on.
+
+**On the Smart 5** motor vibration measured 77% lower on X and 85% lower on Y with the correction on, and all toolhead vibration above 20 Hz 23% and 26% lower. X at about 43 mm/s didn't clearly improve. Phase correction knows this printer's mainboard firmware `02.01.01.110` and Valve Oil's build of it. If a QIDI update brings another one, the correction stays off, and the tool says so, until a Valve Oil release supports it.
 
 Run it from **Phase correction** in the list on Valve Oil UI's Tune → Motion screen, or from the console:
 
 | Command | What it does | Takes about |
 |---|---|---|
-| `VO_PHASE_CORRECTION_CALIBRATE [STEPPER=] [SPEEDS=] [MAX_SPEED=250] [ACCEL=4000]` | Measures each motor at speeds from about 20 to 270 mm/s, saves the correction, and switches it on. | 12 minutes |
+| `VO_PHASE_CORRECTION_CALIBRATE [STEPPER=] [SPEEDS=] [MAX_SPEED=250] [ACCEL=4000]` | Measures each motor at speeds from about 20 to 270 mm/s, compares the new correction with the one in use, saves the better one, and switches it on. | 15 minutes |
 | `VO_PHASE_CORRECTION_VERIFY [STEPPER=] [SPEEDS=] [REPEATS=3]` | Measures with the correction off and on in random pairs and reports how much vibration it removes. It changes nothing. | 8 minutes |
 | `VO_PHASE_CORRECTION_ENABLE`, `VO_PHASE_CORRECTION_DISABLE` | Switches the correction on or off. The choice holds through restarts. They also work in a print's G-code, for a test print that compares the two. Each one stops the toolhead for a moment, so put it at a layer change. | |
 | `VO_PHASE_CORRECTION_RESTORE` | Goes back to the calibration before the last one. | |
 | `VO_PHASE_CORRECTION_STOP` | Stops a calibration or verification after the current stroke. **Stop** in Tune → Motion does the same. | |
 | `VO_PHASE_CORRECTION_STATUS` | Says whether each motor is corrected, and why not. | |
 
-Home the printer first, from the console. The card homes it for you. Calibration and verification move the toolhead fast along each motor's diagonal through the bed centre, so clear the whole bed. They're loud at the top speeds. Both are refused during a print. On the Plus 5 the strokes stay in front of Y310, clear of the waste chute, on the Max 4 in front of Y370, and on the Q2 in front of Y260.
+**A new calibration replaces the last one only where it measures better.** At the end, each motor is measured without correction, with the correction it had, and with the new one. Each of its frequencies keeps the one that vibrated least, so running it again can't make a good correction worse. A correction measured with other driver settings isn't compared, and the new one replaces it.
+
+Home the printer first, from the console. The card homes it for you. Calibration and verification move the toolhead fast along each motor's diagonal through the bed centre, so clear the whole bed. They're loud at the top speeds. Both are refused during a print. On the Plus 5 the strokes stay in front of Y310, clear of the waste chute, on the Max 4 in front of Y370, on the Q2 in front of Y260, and on the Smart 5 in front of Y168.
 
 **What the card shows.** It lists each motor as corrected or not, with the reason, and switches the correction on and off. After Klipper starts and before X and Y are homed, it shows each motor's setting and says the steppers must be homed first. A report opens with each motor's headline reduction, the ripple before and after, and the vibration by speed. A verification also shows the change at each speed with its uncertainty, and the vibration over speed and frequency in 3D. **How it works** draws what the saved correction does to one motor, at a speed you pick.
 
@@ -242,7 +250,7 @@ Home the printer first, from the console. The card homes it for you. Calibration
 **When a motor isn't corrected:**
 
 - **Setup changed since calibration.** A motor's run current, microsteps, or driver settings differ from when it was calibrated. Calibrate again. It switches back on by itself if the settings go back.
-- **No angle.** The driver's position counter couldn't be read. Home the printer, and if it stays, restart Klipper. On the Max 4 the angle is read again after each home and each time the motors turn on.
+- **No angle.** The motor's position counter couldn't be read. Home the printer, and if it stays, restart Klipper. On the Max 4 the angle is read again after each home and each time the motors turn on.
 - **Steps lost.** The driver's counter no longer matches the steps Klipper sent, so the motor may have skipped. Home the printer. It's corrected again after the home.
 
 Homing and probing moves are never corrected, and nothing changes below about 2 mm/s.
@@ -273,6 +281,109 @@ VO_SKEW_PROFILE OFF=1
 VO_SKEW_PROFILE REMOVE="Calilantern"
 ```
 
+## Pressure advance
+
+The printer can measure a filament's pressure advance itself, with nothing to print and compare. It extrudes the filament down the waste chute at a range of flows, measures the pressure in the hotend with the nozzle's load cell, and keeps the result for that filament. A single pressure advance value fits only one flow. The result covers all of them, so corners come out alike at every speed.
+
+1. Load the filament. For a slot or spool that says which filament it is, there's nothing else to choose.
+2. Open **Tune → Filament** in Valve Oil UI, or **Settings → Calibration → Filament** on the VO screen.
+3. Set **Nozzle** to the temperature you print the filament at, and choose **Measure** beside **Pressure advance**.
+
+It takes about 7 minutes and 2 g of filament. The bed stays cold, and a print left on it is not in the way.
+
+**Which pressure advance a print uses.** While a measured filament is loaded, the printer uses what it measured and ignores every pressure advance value in the print file. With any other filament it uses the print file's. It changes over by itself when the print changes filament. While it prints, the print's card on **Home** says **Measured PA**, or the print file's value such as **PA 0.032**. **Tune → Filament**, **Control**, and the print's **Tune** say it too. During a print, **Use the print file's** goes back to the file's values until the print is over. Slicer pressure advance tests always print with their own values.
+
+**The curve.** **Tune → Filament** draws how far ahead the printer pushes the filament at each flow, beside the straight line that one pressure advance value gives. During a print, **Tune** shows the pressure advance in use at that moment, which changes with the flow, and a dot on the curve at that flow.
+
+**Each printer and hotend has its own.** The result belongs to the printer that measured it and to the [hotend](#hotends) you chose, because both change it. Spools and filaments say **PA curve** when there is one for the chosen hotend, and a filament in a slot says **No PA curve for this hotend** when there isn't.
+
+Measure a filament again when you print it much hotter or cooler.
+
+### Edit what was measured
+
+1. Open **Library → Filaments** in Valve Oil UI and choose the filament's **PA curve** or max flow. The same tags open it on the Box card's slot and on a spool's page, and so does the pencil under **Measured on this printer** in **Tune → Filament**.
+2. If the filament was measured with several hotends, choose one at the top.
+3. Drag a point of the curve, or type its pressure advance value under the chart. **Max flow** has a field of its own.
+4. Choose **Save**. A print that runs with that filament uses the new values right away.
+
+A higher flow has to push the filament further ahead than a lower one, so a point can't pass the ones beside it. A max flow you typed holds prints to it, also where the result had a **≥**.
+
+**Reset** puts back what was measured, and so does measuring again.
+
+**When it can't measure:**
+
+- **It needs Valve Oil's toolhead firmware.** The page shows only on a printer whose toolhead runs `open-valve-oil.7` or later. See [Firmware](firmware.md).
+- **The extruder slips or presses too hard.** The filament can't be pushed fast enough at that temperature. Check for a partly clogged nozzle, or measure hotter if you also print hotter.
+- **The force didn't repeat or didn't follow the extruder.** Look at the nozzle for a clump of filament that presses on something, clear it, and measure again.
+
+From the console:
+
+```gcode
+VO_PRESSURE_CURVE_CALIBRATE TEMP=245
+VO_PRESSURE_CURVE_REMOVE FILAMENT=QFA00
+VO_PRESSURE_CURVE_EDIT FILAMENT=QFA00 MAX_FLOW=18
+VO_PRESSURE_CURVE_EDIT FILAMENT=QFA00 RESET=1
+SET_PRESSURE_CURVE ENABLE=0
+```
+
+`VO_PRESSURE_CURVE_REMOVE` and `VO_PRESSURE_CURVE_EDIT` act on the results for the chosen hotend. Add a hotend's ID, such as `HOTEND=bimetal-0.6`, for another one's.
+
+## Hotends
+
+Pressure advance and max flow change with the nozzle size and the kind of hotend, so the printer keeps what it measured of a filament for each hotend. It can't tell which one is fitted, so choose it after you swap hotends.
+
+1. Open **Tune → Filament** in Valve Oil UI, or **Settings → Calibration → Filament** on the VO screen, and choose the button with the hotend's name. **Hotend** under **Settings → Printer** opens the same list.
+2. Choose the nozzle size beside **Bimetal** or **Tungsten carbide**, the ones QIDI sells.
+
+For any other hotend, choose **Add hotend** and give it a name and a nozzle size. Add it again under the same name for another size. The trash button beside a hotend you added removes it with everything measured with it. Choose another hotend first if it's the chosen one.
+
+Prints then use what was measured with that hotend, and the print file's values for a filament you haven't measured with it. Choosing the earlier hotend again brings its results back. In Valve Oil UI, **+1 hotend** on a filament says that it was also measured with another hotend.
+
+**When a file is for another nozzle size,** the print options say so, and **Change** opens the list. The print starts either way, with what was measured with the chosen hotend. Two hotends with the same nozzle size can't be told apart from the file.
+
+From the console, where the IDs are `bimetal-0.2`, `tungsten-0.4`, and so on, and `own1`, `own2` for the ones you add:
+
+```gcode
+VO_HOTEND SET=bimetal-0.6
+VO_HOTEND NAME="Maker HF" SIZE=0.4
+VO_HOTEND REMOVE=own1
+```
+
+## Max flow
+
+The printer can also measure the highest flow the hotend keeps up with for a filament. It extrudes the filament down the waste chute, holds each flow for 8 seconds, and goes 2 mm³/s higher until the force on the nozzle keeps climbing, the extruder slips, or the filament presses too hard. It keeps the highest flow that held for that filament.
+
+1. Load the filament and open **Tune → Filament** in Valve Oil UI, or **Settings → Calibration → Filament** on the VO screen.
+2. Set **Nozzle** to the temperature you print the filament at, and choose **Measure** beside **Max flow**.
+
+**Prints are held to it.** While a measured filament is loaded, any part of a print that would push more than its max flow slows down to it, in every print file. The nozzle takes the same path, and nothing gets faster. During a print, **Tune** shows the limit under **Max flow**, and says **Slowed to** while it slows the print. **Don't limit** lets that print go faster until it ends, and the next one is held to the limit again. Set the filament's max volumetric speed in your slicer to the result too, so that the slicer's print time is right. Slicer tests of pressure advance or max flow print at their own speeds.
+
+A result with **≥** ended because the filament pressed as hard as the printer allows, while the hotend still kept up. The real limit is higher, so prints aren't slowed to it. Printing hotter lets the printer measure further.
+
+Like the pressure advance, the result belongs to the filament, the [hotend](#hotends), and the printer that measured it. **Remove**, on the filament under **Measured on this printer**, removes both for that hotend. So does **Clear** on the Box card's slot or a spool's page in Valve Oil UI, and on a spool's page on the VO screen, for every spool of that filament.
+
+It takes about 5 minutes and 2 g of filament, and needs the same [toolhead firmware](firmware.md) as pressure advance. Measure again for another temperature, and with each hotend you use.
+
+## Measure new filaments during prints
+
+The printer can measure a filament by itself the first time a print uses it. Turn on **Measure new filaments during prints** under **Settings → Printer** in Valve Oil UI or on the VO screen. It's off by default, and needs Valve Oil's start G-code in your slicer. Files you already sliced with it work.
+
+The print's first filament is measured at print start, after it loads and before the nozzle is cleaned. Every other filament is measured at the print's first change to it. The printer measures [pressure advance](#pressure-advance) and [max flow](#max-flow) at the temperature the print file has for that filament, leaves out what it already knows for the chosen [hotend](#hotends), and uses the results from there on.
+
+**Each new filament adds about 12 minutes and 4 g of filament.** At a filament change the part waits that long with the bed and chamber hot. When a filament first appears high up in the part, that can leave a visible line or a weaker layer there, like a long pause does. To avoid it, [measure the filament](#pressure-advance) before you print.
+
+**Skip**, on the running print in Valve Oil UI and on the VO screen, ends the measurement and goes on with the print file's values. The next print with that filament measures it. Pausing or canceling the print ends it too.
+
+**If a filament can't be measured**, the print goes on with the print file's values and the console says why. The printer doesn't try that measurement again by itself. Measure the filament by hand once you've fixed the cause.
+
+**What isn't measured:** Generic filaments, because one entry stands for spools of many brands, slots with no filament from the library, the slot a runout moves to, and slicer tests of pressure advance or max flow.
+
+From the console:
+
+```gcode
+VO_MAX_FLOW_CALIBRATE TEMP=245
+```
+
 ## Max 4 fans
 
 On the Max 4, the **Fans** card in Valve Oil UI's [Settings → Printer](valve-oil-ui.md#printer-settings) has two settings that QIDI firmware updates and Valve Oil updates keep.
@@ -289,6 +400,19 @@ SAVE_VARIABLE VARIABLE=vo_board_fan_speed VALUE=80
 ```
 
 Any other value is ignored and `klippy.log` says so.
+
+## Fan PWM frequency
+
+Below full speed, the exhaust fan and a USB QIDI Box's circulation fans are switched on and off 100 times a second, and some fans whine or buzz with it. If a fan is noisy at part speed and quiet at 100%, try another frequency from 30 to 1000 Hz. In Valve Oil UI's [Settings → Printer](valve-oil-ui.md#printer-settings), set **Exhaust fan PWM frequency** under **Fans** or **Circulation fan PWM frequency** under **QIDI Box**, then restart Klipper.
+
+A higher frequency can be quieter but rougher at low speeds, or keep a fan from turning at all. If a fan you set no longer turns, go back to 100 Hz. The fans of an RS-485 Box aren't changed.
+
+From the console:
+
+```gcode
+SAVE_VARIABLE VARIABLE=vo_exhaust_fan_frequency VALUE=250
+SAVE_VARIABLE VARIABLE=vo_box_fan_frequency VALUE=250
+```
 
 ## Nozzle temperature control
 

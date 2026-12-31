@@ -680,11 +680,16 @@ class StepGeneration:
 class WebRequest:
     """A request to one of Klipper's endpoints, with the parameters Moonraker sends."""
 
-    def __init__(self, params):
+    def __init__(self, params, error):
+        self.error = error
         self.params = dict(params)
+        self.response = None
 
     def get(self, item, default=None):
         return self.params.get(item, default)
+
+    def send(self, data):
+        self.response = data
 
     def get_str(self, item, default=None):
         value = self.params.get(item, default)
@@ -693,12 +698,22 @@ class WebRequest:
         return value
 
 
+class MoonrakerConnection:
+    closed = False
+
+    def is_closed(self):
+        return self.closed
+
+
 class Webhooks:
     def __init__(self, printer):
         self.printer = printer
         self._endpoints = {}
+        self._remote_methods = {}
         # Each call_remote_method sent to Moonraker: (method, its parameters).
         self.remote_calls = []
+        self.connection = None
+        self.connect_moonraker()
         # Klipper's GCodeHelper: Moonraker sends the operator's G-code here, from Valve Oil UI, the VO screen, QIDI's
         # touchscreen, and Fluidd's console.
         self.register_endpoint("gcode/script",
@@ -708,19 +723,38 @@ class Webhooks:
         self._endpoints[path] = callback
 
     def call(self, path, **params):
-        """An endpoint called as Klipper calls it for a request from Moonraker, raising its error."""
-        return self._endpoints[path](WebRequest(params))
+        """An endpoint called as Klipper calls it for a request from Moonraker, raising its error. Returns what it
+        sent back."""
+        request = WebRequest(params, self.printer.command_error)
+        self._endpoints[path](request)
+        return request.response
 
     # The methods QIDI's Moonraker registers with Klipper, which macros call with action_call_remote_method: its
     # timelapse component, which config/moonraker.conf's [timelapse] loads (QIDI's open-source Q2 Moonraker,
     # github.com/QIDITECH/QIDI_Q2 3f6bcc8, moonraker/components/timelapse.py, register_remote_method).
     REMOTE_METHODS = ("timelapse_newframe", "timelapse_saveFrames", "timelapse_render")
 
+    def connect_moonraker(self, *methods):
+        """Moonraker connecting, or connecting again after a restart, with METHODS beside its timelapse component's."""
+        self.disconnect_moonraker()
+        connection = self.connection = MoonrakerConnection()
+        for method in (*self.REMOTE_METHODS, *methods):
+            self._remote_methods.setdefault(method, {})[connection] = {"method": method}
+
+    def disconnect_moonraker(self):
+        if self.connection is not None:
+            self.connection.closed = True
+
     def call_remote_method(self, method, **kwargs):
-        """Klipper's webhooks.call_remote_method with Moonraker connected: sends the call on to Moonraker, which runs
-        it on its own, and raises Klipper's error for a method Moonraker didn't register."""
-        if method not in self.REMOTE_METHODS:
+        """Klipper's webhooks.call_remote_method: sends the call on to Moonraker, which runs it on its own, and raises
+        Klipper's error for a method no open connection registered, which it only then forgets."""
+        if method not in self._remote_methods:
             raise self.printer.command_error("Remote method '%s' not registered" % (method,))
+        self._remote_methods[method] = {connection: template for connection, template
+                                        in self._remote_methods[method].items() if not connection.is_closed()}
+        if not self._remote_methods[method]:
+            del self._remote_methods[method]
+            raise self.printer.command_error("No active connections for method '%s'" % (method,))
         self.remote_calls.append((method, kwargs))
 
     def get_status(self, eventtime):
@@ -889,11 +923,18 @@ class Extruder:
         self.name = config.get_name()
         self.heater = heaters.add_heater(config, "extruder", "extruder")
         self.max_e_dist = config.getfloat("max_extrude_only_distance", 50.)
+        # Klipper's defaults: the toolhead's limits, by how much filament the widest line takes a mm.
+        limits = config.getsection("printer")
+        area = math.pi * (config.getfloat("filament_diameter", 1.75) / 2.) ** 2
+        ratio = 4. * config.getfloat("nozzle_diameter", .4) ** 2 / area
+        self.max_e_velocity = config.getfloat("max_extrude_only_velocity", limits.getfloat("max_velocity") * ratio)
+        self.max_e_accel = config.getfloat("max_extrude_only_accel", limits.getfloat("max_accel") * ratio)
         self.pressure_advance = config.getfloat("pressure_advance", 0.)
         self.pressure_advance_smooth_time = config.getfloat("pressure_advance_smooth_time", .04)
         # Klipper's ExtruderStepper, given its motor by the Box hardware (box_hardware.ExtruderMotor).
         self.extruder_stepper = None
         self.last_position = 0.
+        self.max_flow, self.max_flow_moves = 0., 0
         self.trapq = Trapq("extruder")
         gcode = self.printer.lookup_object("gcode")
         gcode.register_command("M104", self.cmd_M104)
@@ -943,6 +984,10 @@ class Extruder:
             raise self.printer.command_error(
                 "Extrude only move too long (%.3fmm vs %.3fmm)\n"
                 "See the 'max_extrude_only_distance' config option for details" % (axis_d, self.max_e_dist))
+
+    def set_max_flow(self, flow):
+        """The flow Valve Oil's Klipper holds printing moves to, which slows none here."""
+        self.max_flow = flow
 
     def cmd_M104(self, gcmd):
         self.printer.lookup_object("heaters").set_temperature(self.heater, gcmd.get_float("S", 0.))
@@ -997,11 +1042,18 @@ class KinematicStepper:
         self.rotation_distance = config.getfloat("rotation_distance")
         steps = config.getint("full_steps_per_rotation", 200) * config.getint("microsteps")
         self.step_dist = self.rotation_distance / steps
+        self.dir_inverted = config.get("dir_pin").startswith("!")
         self.coord = coord
         self.position = 0.
 
     def get_name(self, short=False):
         return self.name
+
+    def get_mcu(self):
+        return self.toolhead.printer.lookup_object("mcu")
+
+    def get_dir_inverted(self):
+        return self.dir_inverted, self.dir_inverted
 
     def get_step_dist(self):
         return self.step_dist
@@ -1011,6 +1063,9 @@ class KinematicStepper:
 
     def get_mcu_position(self, cmd_pos=None):
         return round(self.position / self.step_dist)
+
+    def mcu_to_commanded_position(self, mcu_pos):
+        return self.get_commanded_position() + (mcu_pos - self.get_mcu_position()) * self.step_dist
 
     def calc_position_from_coord(self, coord):
         return self.coord(coord)
@@ -1318,6 +1373,8 @@ class Homing:
         toolhead = self.printer.lookup_object("toolhead")
         axes = [i for i, axis in enumerate("XYZ") if gcmd.get(axis, None) is not None] or [0, 1, 2]
         pos = toolhead.get_position()
+        homing_state = types.SimpleNamespace(get_axes=lambda: axes)
+        self.printer.send_event("homing:home_rails_begin", homing_state, [])
         for i in axes:
             endstop = toolhead.kin.endstops[i]
             home = endstop if endstop is not None else toolhead.kin.ranges[i][0]
@@ -1327,9 +1384,14 @@ class Homing:
                 toolhead.set_position(pos)
                 self.printer.lookup_object("heaters").apply_z_limit()
             pos[i] = home
+        # The motors drive X and Y to their ends from where they really are, wherever Klipper took them to be.
+        kin = toolhead.kin
+        real = kin.calc_position({stepper.get_name(): stepper.position for stepper in kin.steppers})
+        kin.note_move(real, [pos[i] if i in axes and i < 2 else real[i] for i in range(3)])
         toolhead.set_position(pos, homing_axes=axes)
+        self.printer.send_event("homing:home_rails_end", homing_state, [])
         # gcode_move takes the homed axes' G92 offsets back to its homing position, as after Klipper's G28.
-        self.printer.send_event("homing:home_axes", types.SimpleNamespace(get_axes=lambda: axes))
+        self.printer.send_event("homing:home_axes", homing_state)
 
 
 _HOMING_MODULES: dict = {}

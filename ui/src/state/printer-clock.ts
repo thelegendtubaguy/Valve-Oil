@@ -16,6 +16,8 @@ export const READ_MS = 60_000
 export const printerClock = createStore<PrinterClock | null>(null)
 
 let readAt = -Infinity
+/** When the clock was last asked for on its own, so a service that doesn't answer is asked no more often. */
+let askedAt = -Infinity
 let timer: ReturnType<typeof setTimeout> | undefined
 let reading = false
 /** An older Valve Oil, whose status service has no clock: the browser's clock stays, and nothing more is asked. */
@@ -30,12 +32,12 @@ function take(clock: PrinterClock | null) {
   schedule()
 }
 
-/** Sets the next read for when the clock turns a minute old; none while the tab is hidden. */
+/** Sets the next read for when the clock, or the last try to read it, is a minute old; none while the tab is hidden. */
 function schedule() {
   clearTimeout(timer)
   timer = undefined
   if (absent || pageHidden()) return
-  timer = setTimeout(() => void read(), Math.max(0, readAt + READ_MS - Date.now()))
+  timer = setTimeout(() => void read(), Math.max(0, Math.max(readAt, askedAt) + READ_MS - Date.now()))
 }
 
 /** How long a read waits for a status answer on its way, which carries the clock too. */
@@ -50,6 +52,7 @@ async function read() {
     return
   }
   reading = true
+  askedAt = Date.now()
   try {
     take(parseClock(await statusRequest('/clock')))
   } catch (e) {

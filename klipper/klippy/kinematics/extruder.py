@@ -6,6 +6,59 @@
 import math, logging
 import stepper, chelper
 
+# Valve Oil: points a pressure advance curve is given to the step generation as
+CURVE_PIECES = 24
+# No measured filament needs more extra filament than this (mm)
+MAX_CURVE_EXTRA = 5.
+
+# Valve Oil: a pressure advance curve through measured points, as the two lists
+# extruder_set_pressure_curve() takes. "points" are (extruder speed in mm/s,
+# extra filament in mm). The extra filament grows roughly as a power of the
+# speed, so the curve is a monotone cubic in log-log scale, which carries that
+# power on below the slowest point. Raises ValueError for unusable points.
+def pressure_curve(points):
+    if len(points) < 2:
+        raise ValueError("needs at least two points")
+    for v, extra in points:
+        if not (0. < v < 1000. and 0. < extra <= MAX_CURVE_EXTRA):
+            raise ValueError("a point is out of range")
+    for (v0, e0), (v1, e1) in zip(points, points[1:]):
+        if not (v1 > v0 and e1 > e0):
+            raise ValueError("speed and extra filament must both rise")
+    x = [math.log(v) for v, extra in points]
+    y = [math.log(extra) for v, extra in points]
+    widths = [b - a for a, b in zip(x, x[1:])]
+    rises = [(b - a) / w for a, b, w in zip(y, y[1:], widths)]
+    # Fritsch-Butland slopes keep the curve rising between the points
+    slopes = [rises[0]]
+    for i in range(1, len(rises)):
+        w0 = 2. * widths[i] + widths[i - 1]
+        w1 = widths[i] + 2. * widths[i - 1]
+        slopes.append((w0 + w1) / (w0 / rises[i - 1] + w1 / rises[i]))
+    slopes.append(rises[-1])
+    # Below the slowest point, never steeper than proportional nor flatter
+    # than the 0.3 power, which would jump at a standstill
+    low_power = min(max(slopes[0], .3), 1.)
+    speeds, extras = [0.], [0.]
+    first, last = x[0] - math.log(16.), x[-1]
+    for n in range(CURVE_PIECES):
+        at = first + (last - first) * n / (CURVE_PIECES - 1)
+        if at <= x[0]:
+            value = y[0] + low_power * (at - x[0])
+        else:
+            i = 0
+            while i < len(widths) - 1 and at > x[i + 1]:
+                i += 1
+            w = widths[i]
+            t = (at - x[i]) / w
+            value = ((1. + 2. * t) * (1. - t)**2 * y[i]
+                     + t * (1. - t)**2 * w * slopes[i]
+                     + t * t * (3. - 2. * t) * y[i + 1]
+                     + t * t * (t - 1.) * w * slopes[i + 1])
+        speeds.append(math.exp(at))
+        extras.append(math.exp(value))
+    return speeds, extras
+
 class ExtruderStepper:
     def __init__(self, config):
         self.printer = config.get_printer()
@@ -21,6 +74,13 @@ class ExtruderStepper:
                                        ffi_lib.extruder_stepper_free)
         self.stepper.set_stepper_kinematics(self.sk_extruder)
         self.motion_queue = None
+        # Valve Oil: the pressure advance curve in use, which replaces
+        # pressure_advance, and the name of the filament it was measured with
+        self.curve = None
+        self.curve_name = ""
+        self.curve_told = False
+        self.printer.register_event_handler("virtual_sdcard:reset_file",
+                                            self._handle_reset_file)
         # Register commands
         self.printer.register_event_handler("klippy:connect",
                                             self._handle_connect)
@@ -32,6 +92,10 @@ class ExtruderStepper:
         gcode.register_mux_command("SET_PRESSURE_ADVANCE", "EXTRUDER",
                                    self.name, self.cmd_SET_PRESSURE_ADVANCE,
                                    desc=self.cmd_SET_PRESSURE_ADVANCE_help)
+        if self.name == 'extruder':
+            gcode.register_command("SET_PRESSURE_CURVE",
+                                   self.cmd_SET_PRESSURE_CURVE,
+                                   desc=self.cmd_SET_PRESSURE_CURVE_help)
         gcode.register_mux_command("SET_EXTRUDER_ROTATION_DISTANCE", "EXTRUDER",
                                    self.name, self.cmd_SET_E_ROTATION_DISTANCE,
                                    desc=self.cmd_SET_E_ROTATION_DISTANCE_help)
@@ -41,8 +105,11 @@ class ExtruderStepper:
     def _handle_connect(self):
         self._set_pressure_advance(self.config_pa, self.config_smooth_time)
     def get_status(self, eventtime):
+        # While a curve is in use, pressure_advance is the ignored value
         return {'pressure_advance': self.pressure_advance,
                 'smooth_time': self.pressure_advance_smooth_time,
+                'pressure_curve': self.curve is not None,
+                'pressure_curve_name': self.curve_name,
                 'motion_queue': self.motion_queue}
     def find_past_position(self, print_time):
         mcu_pos = self.stepper.get_past_mcu_position(print_time)
@@ -64,28 +131,84 @@ class ExtruderStepper:
         self.stepper.set_trapq(extruder.get_trapq())
         self.motion_queue = extruder_name
         motion_queuing.check_step_generation_scan_windows()
-    def _set_pressure_advance(self, pressure_advance, smooth_time):
-        old_smooth_time = self.pressure_advance_smooth_time
-        if not self.pressure_advance:
-            old_smooth_time = 0.
-        new_smooth_time = smooth_time
-        if not pressure_advance:
-            new_smooth_time = 0.
+    def _handle_reset_file(self):
+        self.curve_told = False
+    # Valve Oil: "curve" is pressure_curve()'s, or None to use the value
+    def _set_pressure_advance(self, pressure_advance, smooth_time,
+                              curve=False):
+        if curve is False:
+            curve = self.curve
+        def active(pa, smooth, curve):
+            return smooth if pa or curve is not None else 0.
+        old_smooth_time = active(self.pressure_advance,
+                                 self.pressure_advance_smooth_time, self.curve)
+        new_smooth_time = active(pressure_advance, smooth_time, curve)
+        if curve is not None and not new_smooth_time:
+            raise self.printer.command_error(
+                "A pressure curve needs a smooth time above 0")
         toolhead = self.printer.lookup_object("toolhead")
         ffi_main, ffi_lib = chelper.get_ffi()
-        espa = ffi_lib.extruder_set_pressure_advance
+        def apply(print_time):
+            if curve is None:
+                ffi_lib.extruder_set_pressure_advance(
+                    self.sk_extruder, print_time, pressure_advance,
+                    new_smooth_time)
+                return
+            speeds, extras = curve
+            if ffi_lib.extruder_set_pressure_curve(
+                    self.sk_extruder, print_time, speeds, extras, len(speeds),
+                    new_smooth_time):
+                logging.error("%s: pressure curve refused", self.name)
         if new_smooth_time != old_smooth_time:
             # Need full kinematic flush to change the smooth time
             toolhead.flush_step_generation()
-            espa(self.sk_extruder, 0., pressure_advance, new_smooth_time)
+            apply(0.)
             motion_queuing = self.printer.lookup_object('motion_queuing')
             motion_queuing.check_step_generation_scan_windows()
-        else:
-            toolhead.register_lookahead_callback(
-                lambda print_time: espa(self.sk_extruder, print_time,
-                                        pressure_advance, new_smooth_time))
+        elif curve is None or curve is not self.curve:
+            toolhead.register_lookahead_callback(apply)
+        self.curve = curve
         self.pressure_advance = pressure_advance
         self.pressure_advance_smooth_time = smooth_time
+    def _curve_label(self):
+        if self.curve_name:
+            return "the pressure curve for %s" % (self.curve_name,)
+        return "a pressure curve"
+    cmd_SET_PRESSURE_CURVE_help = ("Use a pressure advance curve in place of"
+                                   " the print file's pressure advance")
+    def cmd_SET_PRESSURE_CURVE(self, gcmd):
+        if not gcmd.get_int('ENABLE', 1, minval=0, maxval=1):
+            was_on = self.curve is not None
+            self._set_pressure_advance(self.pressure_advance,
+                                       self.pressure_advance_smooth_time, None)
+            self.curve_name = ""
+            if was_on:
+                gcmd.respond_info(
+                    "Pressure curve off. Pressure advance is %.4f, and values"
+                    " in the print file are used." % (self.pressure_advance,))
+            return
+        # FLOW is in mm^3/s and EXTRA the extra filament at each, in mm
+        try:
+            flows, extras = [[float(value) for value in
+                              gcmd.get(name).split(',')]
+                             for name in ('FLOW', 'EXTRA')]
+        except ValueError:
+            raise gcmd.error("FLOW and EXTRA are lists of numbers")
+        if len(flows) != len(extras):
+            raise gcmd.error("FLOW and EXTRA need the same number of values")
+        extruder = self.printer.lookup_object('toolhead').get_extruder()
+        area = extruder.filament_area
+        try:
+            curve = pressure_curve([(flow / area, extra)
+                                    for flow, extra in zip(flows, extras)])
+        except ValueError as e:
+            raise gcmd.error("Pressure curve: %s" % (e,))
+        self._set_pressure_advance(self.pressure_advance,
+                                   self.pressure_advance_smooth_time, curve)
+        self.curve_name = gcmd.get('NAME', "")
+        self.curve_told = False
+        gcmd.respond_info("Using %s. Pressure advance values in the print file"
+                          " are ignored." % (self._curve_label(),))
     cmd_SET_PRESSURE_ADVANCE_help = "Set pressure advance parameters"
     def cmd_default_SET_PRESSURE_ADVANCE(self, gcmd):
         extruder = self.printer.lookup_object('toolhead').get_extruder()
@@ -107,6 +230,20 @@ class ExtruderStepper:
                "pressure_advance_smooth_time: %.6f"
                % (pressure_advance, smooth_time))
         params = gcmd.get_command_parameters()
+        if self.curve is not None:
+            # Valve Oil: kept for when the curve is turned off, but not used.
+            # Said once a print, as slicers can send hundreds.
+            if 'ADVANCE' not in params:
+                gcmd.respond_info(
+                    "Using %s.\npressure_advance: %.6f (ignored)\n"
+                    "pressure_advance_smooth_time: %.6f" % (
+                        self._curve_label(), pressure_advance, smooth_time))
+            elif not self.curve_told:
+                self.curve_told = True
+                gcmd.respond_info(
+                    "Pressure advance %.4f ignored, using %s."
+                    % (pressure_advance, self._curve_label()))
+            return
         if (pressure_advance, smooth_time) == before and (
                 'ADVANCE' in params or 'SMOOTH_TIME' in params):
             # Valve Oil: slicers send the same values at every layer; only
@@ -177,6 +314,10 @@ class PrinterExtruder:
             , above=0.)
         self.max_e_dist = config.getfloat(
             'max_extrude_only_distance', 50., minval=0.)
+        # Valve Oil: the flow (mm^3/s) printing moves are held to, 0 for any,
+        # the extruder speed it takes, and how many moves it slowed
+        self.max_flow = self.max_flow_velocity = 0.
+        self.max_flow_moves = 0
         self.instant_corner_v = config.getfloat(
             'instantaneous_corner_velocity', 1., minval=0.)
         # Setup extruder trapq (trapezoidal motion queue)
@@ -215,6 +356,9 @@ class PrinterExtruder:
         return 'E'
     def stats(self, eventtime):
         return self.heater.stats(eventtime)
+    def set_max_flow(self, flow):
+        self.max_flow = flow
+        self.max_flow_velocity = flow / self.filament_area
     def check_move(self, move, ea_index):
         if not self.heater.can_extrude:
             raise self.printer.command_error(
@@ -244,6 +388,15 @@ class PrinterExtruder:
                 "Move exceeds maximum extrusion (%.3fmm^2 vs %.3fmm^2)\n"
                 "See the 'max_extrude_cross_section' config option for details"
                 % (area, self.max_extrude_ratio * self.filament_area))
+        elif self.max_flow_velocity:
+            # Valve Oil: slow the move to the flow the hotend keeps up with
+            speed = self.max_flow_velocity / axis_r
+            speed2 = speed * speed
+            if speed2 < move.max_cruise_v2:
+                # Less than 2% slower is a slicer's rounding
+                if speed2 < .96 * move.max_cruise_v2:
+                    self.max_flow_moves += 1
+                move.limit_speed(speed, move.accel)
     def calc_junction(self, prev_move, move, ea_index):
         diff_r = move.axes_r[ea_index] - prev_move.axes_r[ea_index]
         if diff_r:

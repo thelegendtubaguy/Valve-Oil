@@ -1,0 +1,99 @@
+{
+  "choose": "Nyomtató kiválasztása",
+  "not_answering": "Nem válaszol",
+  "this_printer": "Ez a nyomtató",
+  "no_answer": "A párosítási szolgáltatás nem érhető el.",
+  "others": "Többi nyomtató",
+  "away": "{{name}} nem válaszol",
+  "pair": "Párosítás",
+  "not_now": "Most nem",
+  "accept": "Elfogadás",
+  "decline": "Elutasítás",
+  "unpair": "Leválasztás",
+  "offer": {
+    "title": "Nyomtató a hálózaton: {{name}}",
+    "body": "Párosítsd a nyomtatókat, hogy megosszák a filamenteket, a tekercseket, a profilokat és a frissítéseket."
+  },
+  "pairing": {
+    "title": "Párosítod ezzel: {{name}}?",
+    "asking": "Párosítás: {{name}}",
+    "compare_asked": "Csak akkor fogadd el, ha ugyanez a szám látszik itt: {{name}}.",
+    "compare_asking": "Fogadd el itt, ha ugyanez a szám látszik: {{name}}.",
+    "waiting": "Várakozás: {{name}}…",
+    "all": "Ezek a nyomtatók mind párosítva lesznek: {{names}}.",
+    "control": "Aki meg tudja nyitni az egyik nyomtatót, a másikat is vezérelheti.",
+    "control_all": "Aki meg tudja nyitni bármelyik nyomtatót, az összeset vezérelheti.",
+    "shared": "Ezeket osztják meg egymással: {{kinds}}. Itt módosíthatod: {{place}}.",
+    "share": "Megosztás",
+    "paired": "Párosítva: {{name}}"
+  },
+  "ended": {
+    "declined": "A másik nyomtatón elutasították: {{name}}.",
+    "timeout": "Senki sem válaszolt időben itt: {{name}}.",
+    "restarted": "Az egyik nyomtató újraindult, mielőtt a párosítás befejeződött.",
+    "unreachable": "{{name}} nem válaszol tovább.",
+    "changed": "Valami a hálózaton megváltoztatta, amit a nyomtatók küldtek, ezért nem lettek párosítva.",
+    "unpaired": "Ezt a nyomtatót leválasztották.",
+    "other": "A párosítás nem fejeződött be: {{name}}."
+  },
+  "alert": {
+    "finished": "Elkészült a nyomtatás: {{name}}",
+    "failed": "Sikertelen nyomtatás: {{name}}",
+    "paused": "Szünetel a nyomtatás: {{name}}",
+    "klipper": "Leállt a Klipper: {{name}}",
+    "more": "Még {{n}}"
+  },
+  "share": {
+    "filaments": "Filamentek",
+    "spools": "Tekercsek",
+    "presets": "Hőmérsékletprofilok",
+    "notifications": "Értesítési szolgáltatások",
+    "alerts": "Riasztások",
+    "downloads": "Letöltött frissítések",
+    "queue": "Nyomtatási sor"
+  },
+  "settings": {
+    "none": "Nem található másik Valve Oil nyomtató.",
+    "found": "A hálózatodon",
+    "add": "Hozzáadás cím alapján",
+    "address": "Cím",
+    "unpair_title": "Leválasztod: {{name}}?",
+    "unpair_self": "Leválasztod ezt a nyomtatót?",
+    "unpair_body": "A filamentjei, tekercsei, profiljai és értesítési szolgáltatásai megmaradnak. A későbbi változások nem lesznek megosztva.",
+    "update_needed": "Frissítés kell ezek megosztásához: {{kinds}}.",
+    "not_shared": "Nincs megosztva: {{name}}.",
+    "full": "Egy nyomtató legfeljebb 10 értesítési szolgáltatást tárol."
+  },
+  "same": {
+    "strip": "Néhány elem egyformának tűnik két nyomtatón.",
+    "review": "Áttekintés",
+    "title": "Egyformának tűnő elemek",
+    "join": "Összevonás",
+    "keep_both": "Mindkettő marad",
+    "other_differs": "Más beállítások eltérnek.",
+    "name_for": "Új név a másiknak ({{name}})",
+    "name_taken": "Másik név kell.",
+    "join_n": "Összevonás ({{n}})"
+  },
+  "overview": {
+    "none": "Nincs párosított nyomtató."
+  },
+  "stats": {
+    "title": "Nyomtatási statisztika",
+    "period": "Időszak",
+    "days": "{{n}} nap",
+    "all": "Összes nyomtató",
+    "time": "Nyomtatási idő",
+    "finished": "{{n}} / {{total}} kész",
+    "since": "{{date}} óta",
+    "update": "{{name}} akkor számít ide, ha friss a kiadása, és épp nem nyomtat.",
+    "empty": "Ebben az időszakban nem volt nyomtatás.",
+    "longest": "Leghosszabb nyomtatás",
+    "busiest": "Legaktívabb nyomtató",
+    "reach": "Szál egy vonalban",
+    "reach_eiffel": "{{n}}× az Eiffel-torony magassága",
+    "reach_bridge": "{{n}}× a Golden Gate híd hossza",
+    "reach_everest": "{{n}}× a Mount Everest magassága",
+    "reach_marathon": "{{n}}× a maratoni táv"
+  }
+}

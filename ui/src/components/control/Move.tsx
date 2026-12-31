@@ -4,6 +4,8 @@ import { Card, Choices, MenuButton, Segmented, Stepper } from '../ui'
 import { ResetButton, NumberInput, Note, jog as jogAxis, send, sendHome, useHomedAxes, useHoming, usePercent, useZOffset } from './common'
 import { useJobActive, usePrinting } from '../../state/job'
 import { extrudeGcode, gcode, moveGcode, zAdjustGcode, zEnds } from './gcode'
+import { FlowLimit, PressureCurve, usePressureCurve } from './PressureCurve'
+import { FeedStoppedNotice } from '../box/FeedStoppedNotice'
 import { useHasCommand, useKlippyReady, usePrinter, type PrinterState } from '../../state/printer'
 import { num } from '../../lib/json'
 import { createStore, patcher, useStore } from '../../lib/store'
@@ -32,6 +34,13 @@ const setPref = patcher(prefs)
 
 export function useClientMacro() {
   return usePrinter((s) => (s.objects.includes('gcode_macro _CLIENT_LINEAR_MOVE') ? '_CLIENT_LINEAR_MOVE' : null))
+}
+
+/** The Extrude and Retract buttons' command, for a length that is negative to retract. */
+export function useExtrudeGcode() {
+  const clientMacro = useClientMacro()
+  const boxRetracts = useHasCommand('VO_RETRACT')
+  return (amount: number, rate: number) => extrudeGcode(amount, rate, clientMacro, boxRetracts)
 }
 
 /** Whether any stepper is powered. Printers without stepper_enable status count as on. */
@@ -336,7 +345,7 @@ export function ExtruderCard() {
   const direction = usePrinter((s) => Math.sign((s.status.motion_report?.live_extruder_velocity as number | undefined) ?? 0))
   const printing = usePrinting()
   const klippyReady = useKlippyReady()
-  const clientMacro = useClientMacro()
+  const extrude = useExtrudeGcode()
   const { eLength, eSpeed } = usePrefs()
   const [details, setDetails] = useState(false)
   const ready = ext.can_extrude ?? ext.hot === true
@@ -350,6 +359,7 @@ export function ExtruderCard() {
   const maxPrintSpeed = Math.round((flow / (layer * (noz + layer * (Math.PI / 4 - 1)))) * 10) / 10
   const valid = eLength > 0 && eLength <= maxLength && eSpeed > 0 && eSpeed <= maxSpeed
   const hasPa = typeof ext.pressure_advance === 'number'
+  const curve = usePressureCurve()
   return (
     <Card
       className="@container"
@@ -376,13 +386,14 @@ export function ExtruderCard() {
             </Labeled>
           </div>
           <div className="mt-3 grid grid-cols-2 gap-2">
-            <button className="btn" disabled={!klippyReady || !ready || !valid} onClick={() => send(extrudeGcode(-eLength, eSpeed, clientMacro))}>
+            <button className="btn" disabled={!klippyReady || !ready || !valid} onClick={() => send(extrude(-eLength, eSpeed))}>
               <ArrowUp size={14} /> {t('control.extruder.retract')}
             </button>
-            <button className="btn btn-primary" disabled={!klippyReady || !ready || !valid} onClick={() => send(extrudeGcode(eLength, eSpeed, clientMacro))}>
+            <button className="btn btn-primary" disabled={!klippyReady || !ready || !valid} onClick={() => send(extrude(eLength, eSpeed))}>
               <ArrowDown size={14} /> {t('control.extruder.extrude')}
             </button>
           </div>
+          <FeedStoppedNotice className="mt-2.5" />
           {!ready && (
             <div className="mt-2">
               <Note tone="info">
@@ -409,7 +420,11 @@ export function ExtruderCard() {
       {hasPa && (
         <div className={`grid gap-3 @sm:grid-cols-2 ${printing ? '' : 'mt-4 border-t border-line pt-3'}`}>
           <Labeled label={t('control.extruder.pressure_advance')}>
-            <Stepper label={t('control.extruder.pressure_advance')} value={ext.pressure_advance ?? 0} step={0.001} min={0} max={2} digits={3} disabled={!klippyReady} onChange={(v) => send(gcode`SET_PRESSURE_ADVANCE ADVANCE=${v}`)} />
+            {curve != null ? (
+              <PressureCurve name={curve} disabled={!klippyReady} />
+            ) : (
+              <Stepper label={t('control.extruder.pressure_advance')} value={ext.pressure_advance ?? 0} step={0.001} min={0} max={2} digits={3} disabled={!klippyReady} onChange={(v) => send(gcode`SET_PRESSURE_ADVANCE ADVANCE=${v}`)} />
+            )}
           </Labeled>
           <Labeled label={t('control.extruder.smooth_time')}>
             <Stepper label={t('control.extruder.smooth_time_label')} value={ext.smooth_time ?? 0} step={0.005} min={0} max={0.2} digits={3} unit="s" disabled={!klippyReady} onChange={(v) => send(gcode`SET_PRESSURE_ADVANCE SMOOTH_TIME=${v}`)} />
@@ -530,6 +545,7 @@ export function SpeedFlowCard() {
               )}
             </span>
             <Stepper label={label} value={value} step={step} min={1} max={max} unit="%" disabled={!ready} onChange={(v) => send(gcode`${command} S${Math.round(v)}`)} />
+            {command === 'M221' && <FlowLimit />}
           </div>
         ))}
       </div>

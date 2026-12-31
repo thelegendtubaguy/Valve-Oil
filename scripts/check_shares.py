@@ -8,7 +8,8 @@ after each the check looks for a process, connection, or open file of that use w
 The service's limits are a tenth as long as on the printer there. FTP sends files over a second connection the proxy
 isn't in, and installer/tests/interface/test_shares.py covers the same faults for it.
 
-`--program` checks another build than the committed one. Needs Docker, and takes half a minute once its image is built.
+The program is the checkout's build (scripts/build_vo_services.py), or the one `--program` names. Needs Docker, and
+takes half a minute once its image and the program are built.
 """
 from __future__ import annotations
 
@@ -27,7 +28,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-PROGRAM = REPO_ROOT / "installer/system/vo_services/vo-services"
 DOCKERFILE = """FROM debian:bookworm-slim
 RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \\
     dbus nfs-ganesha nfs-ganesha-vfs python3-pyftpdlib rpcbind samba vsftpd >/dev/null && rm -rf /var/lib/apt/lists/*
@@ -442,10 +442,18 @@ def inside(name: str) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--program", type=Path, default=PROGRAM, help="the arm64 build to check (default: the committed one)")
+    parser.add_argument("--program", type=Path, help="the arm64 build to check (default: this source's)")
     parser.add_argument("--inside", choices=SHARES, help=argparse.SUPPRESS)
     args = parser.parse_args()
-    return inside(args.inside) if args.inside else outside(args.program)
+    if args.inside:
+        return inside(args.inside)
+    if args.program is None:
+        # Not at the top, since the container has only this file.
+        sys.path.insert(0, str(REPO_ROOT))
+        from scripts import build_vo_services
+
+        args.program = build_vo_services.builds() / build_vo_services.PROGRAM
+    return outside(args.program)
 
 
 if __name__ == "__main__":

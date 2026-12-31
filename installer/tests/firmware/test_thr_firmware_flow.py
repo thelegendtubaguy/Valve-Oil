@@ -12,7 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from installer.runtime import safety, thr_firmware
+from installer.runtime import board_images, mainboard_firmware, safety, thr_firmware
 from installer.runtime.auto_update import LOCK_HELD_ENV
 from installer.runtime.cli import main
 from installer.runtime.safety import THR_RECOVERY_MARKER, ensure_no_recovery_sentinel
@@ -21,8 +21,22 @@ from installer.system import vo_thr_catch
 from installer.tests.firmware import harness
 from installer.tests.helpers import REPO_ROOT, build_env
 from scripts import flash_thr_firmware as protocol
+from scripts.build_box_firmware import board_spec
+from scripts.build_mcu_firmware import patch_mcu
 
 OPEN_IMAGE = thr_firmware.thr_image(REPO_ROOT, json.loads((REPO_ROOT / 'firmware/thr-02.02.01.08.json').read_text()))
+
+PUT_BACK = thr_firmware._put_back(thr_firmware.THR)
+
+
+def superseded_index(version):
+    """The place of the earlier image `version` in the Max 4 manifest's `superseded`."""
+    manifest = json.loads((REPO_ROOT / 'firmware/thr-02.02.01.08.json').read_text())
+    return [entry['version'] for entry in manifest['thr']['superseded']].index(version)
+
+
+PATCHED = superseded_index('02.02.01.08-valve-oil.2')  # the last image made by patching QIDI's
+FIRST_FIX = superseded_index('02.02.01.08')  # reports QIDI's own version
 
 
 class Printer(harness.Host):
@@ -34,6 +48,7 @@ class Printer(harness.Host):
     "silent" (the write is whole and the THR never answers again until its next power-on).
     rescue: how the tool's rescue of an unfinished write ends: "patched" (it finishes the write), "stock" (the board
     runs QIDI's image), or "fail".
+    manifest: the board's, a THR's or the Smart 5 mainboard's.
     timer: whether the automatic-update timer is installed.
     superseded: the index of the manifest's earlier build the board runs, if any.
     """
@@ -45,6 +60,8 @@ class Printer(harness.Host):
         super().__init__(states, fail_start='klipper.service' if failure == 'restore' else None, gcc=gcc)
         self.manifest = manifest
         self.stock, self.boot = stock, boot
+        self.spec = board_spec(manifest)
+        self.object = 'mcu THR' if 'thr' in manifest else 'mcu'
         self.image = (OPEN_IMAGE if patched else stock if superseded is None
                       else harness.earlier_thr_image(stock, manifest['thr'], superseded))
         self.transfer_backups = []
@@ -64,9 +81,9 @@ class Printer(harness.Host):
         self.targets = {'extruder': 0, 'heater_bed': 0, 'heater_generic chamber': 0, 'heater_generic extra': 0}
 
     def version(self):
-        thr = self.manifest['thr']
+        thr = self.spec
         versions = {thr['patched_sha256']: thr['patched_version'],
-                    **{entry['sha256']: entry['version'] for entry in thr['superseded']}}
+                    **{entry['sha256']: entry['version'] for entry in thr.get('superseded', ())}}
         return versions.get(protocol.digest(self.image), thr['stock_version'])
 
     def urlopen(self, url, *args, **kwargs):
@@ -79,12 +96,12 @@ class Printer(harness.Host):
             return io.BytesIO(json.dumps({'result': info}).encode())
         if self.klipper != 'ready':
             # A Klipper that isn't ready has no printer objects to report, or the THR's when it had connected to it.
-            thr = {'mcu THR': {'mcu_version': self.version()}} if self.connected else {}
+            thr = {self.object: {'mcu_version': self.version()}} if self.connected else {}
             return io.BytesIO(json.dumps({'result': {'status': {'webhooks': {'state': self.klipper}, **thr}}}).encode())
         status = {'print_stats': {'state': self.state}, 'webhooks': {'state': 'ready'},
                   'idle_timeout': {'state': self.idle_state}, 'heaters': {'available_heaters': list(self.targets)}}
         status.update({name: {'target': value} for name, value in self.targets.items()})
-        status['mcu THR'] = {'mcu_version': self.version()}
+        status[self.object] = {'mcu_version': self.version()}
         return io.BytesIO(json.dumps({'result': {'status': status}}).encode())
 
     def tool(self, command, **kwargs):
@@ -278,13 +295,13 @@ class ThrFirmwareFlowTests(unittest.TestCase):
         marker = paths.printer_data_root / THR_RECOVERY_MARKER
         with self.assertRaises(thr_firmware.ThrFirmwareError):
             self.execute(paths, printer, reporter)
-        self.assertIn(thr_firmware.PUT_BACK, reporter.stream.getvalue())
+        self.assertIn(PUT_BACK, reporter.stream.getvalue())
         self.assertEqual(json.loads(marker.read_text())['phase'], 'programming')
         self.assertTrue(all(state == 'inactive' for state in printer.states.values()))
         # A power-on that doesn't reach the THR keeps the record for the next one, and says so again.
         code, output = self.boot(paths, printer, 'fail')
         self.assertEqual((code, marker.exists()), (1, True))
-        self.assertIn(thr_firmware.PUT_BACK, output)
+        self.assertIn(PUT_BACK, output)
         self.assertEqual((self.boot(paths, printer, 'stock')[0], marker.exists()), (0, False))
         printer.states = dict(printer.original)
         stops = printer.stops
@@ -335,7 +352,7 @@ class ThrFirmwareFlowTests(unittest.TestCase):
                 with self.assertRaises(thr_firmware.ThrFirmwareError) as raised:
                     self.execute(paths, printer, reporter)
                 self.assertEqual(json.loads(marker.read_text())['phase'], phase)
-                self.assertEqual(thr_firmware.PUT_BACK in raised.exception.message, phase == 'programming')
+                self.assertEqual(PUT_BACK in raised.exception.message, phase == 'programming')
                 self.assertEqual(printer.states, printer.original)
                 if phase == protocol.VERIFIED:
                     # The next start reads the THR, keeps the image, and is done with the record.
@@ -405,7 +422,7 @@ class ThrFirmwareFlowTests(unittest.TestCase):
         directory = paths.printer_data_root / '.vo_thr_firmware_backups/thr-1'
         (directory / 'before').mkdir(parents=True)
         protocol.save_snapshot(directory / 'before', printer.boot, printer.stock)
-        (directory / 'patched-thr.bin').write_bytes(harness.earlier_thr_image(printer.stock, printer.manifest['thr'], 1))
+        (directory / 'patched-thr.bin').write_bytes(harness.earlier_thr_image(printer.stock, printer.manifest['thr'], PATCHED))
         record = self.record(paths)
         record['rescue']['manifest'] = 'max4-thr-valve-oil-v2.json'
         marker = paths.printer_data_root / THR_RECOVERY_MARKER
@@ -1012,3 +1029,123 @@ class ThrFirmwareScriptTests(ThrFirmwareFlowTests.__base__):
             with self.subTest(argv=argv), self.assertRaises(SystemExit), \
                     contextlib.redirect_stderr(io.StringIO()):
                 parse_args(argv)
+
+
+class SerialMainboardFlowTests(unittest.TestCase):
+    """The Smart 5's mainboard, which the THR's tool, record, and boot rescue flash through mainboard-firmware.sh and an
+    install's delivery."""
+    NAME = 'smart5-mcu-valve-oil-v1.json'
+
+    def fixture(self, **kwargs):
+        manifest, stock, boot = harness.synthetic_manifest(self.NAME)
+        sources = {name: (REPO_ROOT / name).read_text() for name in (
+            'installer/system/vo_thr_catch.py', 'installer/system/vo_thr_catch.c', 'firmware/thr-02.02.01.08.json',
+            'firmware/thr-02.02.01.09.json', 'firmware/max4-mcu-valve-oil-v1.json')}
+        paths, reporter = harness.printer_home(
+            'serial-mainboard-', config={'printer.cfg': '[mcu]\nserial: /dev/ttyS1\n'},
+            firmware=harness.qidi_firmware('01.01.02.01', 'S5_SOC_'),
+            bundle={'scripts/flash_thr_firmware.py': '# the Printer fake answers for the tool', **sources,
+                    'firmware/' + self.NAME: json.dumps(manifest)})
+        printer = Printer(manifest, stock, boot, **kwargs)
+        printer.profile = replace(protocol.thr_bootloaders.SMART5_MAINBOARD, sha256=protocol.digest(boot))
+        printer.patched = patch_mcu(stock, manifest)
+        units = paths.printer_data_root.parent / 'systemd'
+        units.mkdir()
+        profiles = protocol.thr_bootloaders
+        for target, name, value in (
+                (thr_firmware, 'SYSTEMD_DIR', units), (thr_firmware, 'CATCH_SCRIPT', units / 'vo_thr_catch.py'),
+                (thr_firmware, 'CATCH_BINARY', units / 'vo_thr_catch'),
+                (thr_firmware, 'GENERATOR', units / 'system-generators/vo-thr-catch'),
+                (profiles, 'MAINBOARD_PROFILES', {printer.profile.sha256: printer.profile}),
+                (profiles, 'ADMITTED_BOOTLOADERS', frozenset((printer.profile.sha256,)))):
+            patcher = patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return paths, printer, reporter
+
+    def run_script(self, paths, printer, reporter, action, answer='FLASH\n', **kwargs):
+        return mainboard_firmware.run_mainboard_firmware(
+            paths=paths, reporter=reporter, action=action, input_stream=io.StringIO(answer),
+            **harness.seams(printer), **kwargs)
+
+    def test_install_and_restore_flash_only_when_needed(self):
+        paths, printer, reporter = self.fixture()
+        self.assertEqual(self.run_script(paths, printer, reporter, 'install', answer='no\n'), 1)
+        self.assertEqual((printer.transfers, printer.stops), (0, 0))
+        self.assertEqual(self.run_script(paths, printer, reporter, 'install'), 0)
+        self.assertEqual(printer.image, printer.patched)
+        self.assertEqual(printer.states, printer.original)
+        self.assertEqual(self.run_script(paths, printer, reporter, 'install'), 0)
+        self.assertEqual(printer.transfers, 1)
+        self.assertEqual(self.run_script(paths, printer, reporter, 'status'), 0)
+        # QIDI's image is rebuilt from what the mainboard holds, so a restore needs no backup.
+        for backup in (paths.printer_data_root / '.vo_mainboard_firmware_backups').glob('mainboard-*/*/application.bin'):
+            backup.unlink()
+        self.assertEqual(self.run_script(paths, printer, reporter, 'restore'), 0)
+        self.assertEqual((printer.image, printer.transfers), (printer.stock, 2))
+        self.assertFalse((paths.printer_data_root / THR_RECOVERY_MARKER).exists())
+        output = reporter.stream.getvalue()
+        self.assertIn("Valve Oil's mainboard firmware (02.01.01.110-valve-oil.1)", output)
+        self.assertNotIn('THR', output)
+
+    def test_an_installs_delivery_flashes_without_a_prompt_and_asks_for_no_calibration(self):
+        paths, printer, reporter = self.fixture()
+        pinned = board_images.pinned_for_installed_printer(paths, 'mcu')
+        outcomes = {}
+        self.assertEqual(self.run_script(paths, printer, reporter, 'install', answer='', confirmed=True, pinned=pinned,
+                                         outcomes=outcomes), 0)
+        self.assertEqual((outcomes['mcu'][0], printer.image), (thr_firmware.FLASHED, printer.patched))
+        self.assertNotIn('input shaper', reporter.stream.getvalue())
+        self.assertEqual(list(paths.printer_data_root.glob('logs/*shaper*')), [])
+
+    def test_a_flash_stopped_half_way_is_finished_by_the_boot_rescue_on_the_mainboards_port(self):
+        paths, printer, reporter = self.fixture(failure='interrupt')
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_script(paths, printer, reporter, 'install')
+        marker = paths.printer_data_root / THR_RECOVERY_MARKER
+        record = json.loads(marker.read_text())
+        self.assertEqual((record['board'], record['phase']), ('mcu', 'programming'))
+        # The boot unit and the generator reach the mainboard's port, not the THR's.
+        unit = (thr_firmware.SYSTEMD_DIR / thr_firmware.RESCUE_UNIT).read_text()
+        self.assertIn(f'ExecStartPre=-+/usr/bin/python3 -I -S {thr_firmware.CATCH_SCRIPT} /dev/ttyS1\n', unit)
+        self.assertEqual(thr_firmware.GENERATOR.read_text().count(' --early /dev/ttyS1 <'), 2)
+        self.assertIn('finishes the mainboard firmware', thr_firmware.pending_step(paths))
+        # Nothing else runs until it is finished, and rescue finishes it as the boot unit does.
+        with self.assertRaisesRegex(InstallerError, "board firmware flash didn't finish"):
+            ensure_no_recovery_sentinel(paths.recovery_sentinel_path)
+        printer.failure = None
+        self.assertEqual(self.run_script(paths, printer, reporter, 'rescue'), 0)
+        self.assertEqual((printer.rescues, printer.image, marker.exists()), (['programming'], printer.patched, False))
+        self.assertIn('The mainboard firmware is finished and verified.', reporter.stream.getvalue())
+        self.assertEqual(self.run_script(paths, printer, reporter, 'rescue'), 0)
+        self.assertIn('Nothing to rescue', reporter.stream.getvalue())
+
+    def test_an_image_klipper_cant_connect_to_goes_back_to_qidis_at_the_next_power_on(self):
+        paths, printer, reporter = self.fixture()
+
+        def silent(kwargs):
+            printer.klipper, printer.stopped_message = 'error', "mcu 'mcu': Unable to connect"
+        printer.on_transfer = silent
+        with self.assertRaisesRegex(InstallerError, "puts QIDI's mainboard firmware back"):
+            self.run_script(paths, printer, reporter, 'install')
+        self.assertEqual(json.loads((paths.printer_data_root / THR_RECOVERY_MARKER).read_text())['phase'], 'programming')
+
+    def test_the_boot_catch_opens_the_port_it_is_given(self):
+        opened = []
+
+        def chown(device, group):
+            opened.append(device)
+            raise OSError('stop before the port')
+        record = Path(self.fixture()[0].printer_data_root / 'catch.json')
+        for arguments, device in (([], '/dev/ttyS4'), (['/dev/ttyS1'], '/dev/ttyS1'), (['--early', '/dev/ttyS1'], '/dev/ttyS1')):
+            with patch.object(vo_thr_catch, 'CATCH', str(record)), patch.object(vo_thr_catch, 'PID', str(record) + '.pid'), \
+                    patch.object(vo_thr_catch.shutil, 'chown', side_effect=chown), \
+                    patch.object(vo_thr_catch, 'elapsed', return_value=1.0), \
+                    patch.object(vo_thr_catch.sys, 'argv', ['vo_thr_catch.py', *arguments]):
+                previous = signal.getsignal(signal.SIGTERM)
+                try:
+                    vo_thr_catch.main()
+                finally:
+                    signal.signal(signal.SIGTERM, previous)
+            record.unlink()
+            self.assertEqual(opened.pop(), device)

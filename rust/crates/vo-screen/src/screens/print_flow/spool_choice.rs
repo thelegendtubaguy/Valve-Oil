@@ -3,7 +3,7 @@
 //! doesn't say how many, and paused before any Box motion. Print from the external spool sends Resume, which Valve
 //! Oil's RESUME takes as the answer. Cancel print is the print's own Cancel, which asks first or cancels when held.
 
-use super::super::frame::CONTENT;
+use super::super::frame::content;
 use super::super::printing;
 use super::super::Action;
 use super::PrintView;
@@ -31,7 +31,7 @@ pub fn pending(p: &Printer) -> bool {
 }
 
 pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView) {
-    let (card, column) = CONTENT.split_right(COLUMN, GAP);
+    let (card, column) = content().split_right(COLUMN, GAP);
     widgets::card(ui, card);
     printing::heater_column(ui, column, s);
     let t = ui.theme;
@@ -39,21 +39,22 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView) {
     let inner = card.inset(16.0);
     let b = qbox::derive(&s.printer);
     if let Some(ext) = b.slot(EXTERNAL_SLOT) {
-        widgets::spool(ui, inner.x + 25.0, inner.y + 25.0, 44.0, ext.color, true, false);
+        let left = s.slot_left(EXTERNAL_SLOT);
+        widgets::spool_left(ui, (inner.x + 25.0, inner.y + 25.0), 44.0, ext.color, true, false, left);
     }
     let x = inner.x + 50.0 + GAP;
     let w = inner.right() - x;
-    let title = TextStyle::new(20.0, BOLD);
+    let title = TextStyle::new(21.0, BOLD);
     let mut y = inner.y;
     for line in widgets::wrap(ui, ui.tr(TITLE), &title, w, 2) {
-        widgets::text(ui, x, y, lh(20.0), &line, title, ink);
-        y += lh(20.0);
+        widgets::text(ui, x, y, lh(21.0), &line, title, ink);
+        y += lh(21.0);
     }
     y += 6.0;
-    let body = TextStyle::new(14.0, 400);
+    let body = TextStyle::new(15.0, 400);
     for line in widgets::wrap(ui, ui.tr(BODY), &body, w, 4) {
-        widgets::text(ui, x, y, lh(14.0), &line, body, ink_2);
-        y += lh(14.0);
+        widgets::text(ui, x, y, lh(15.0), &line, body, ink_2);
+        y += lh(15.0);
     }
 
     let resuming = s.printer.get("vo_pause_timeout", "resuming").as_bool() == Some(true) || view.resume_sent.is_some();
@@ -61,13 +62,13 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView) {
     let cancel = Rect::new(inner.x, inner.bottom() - 52.0, inner.w, 52.0);
     let print = Rect::new(inner.x, cancel.y - GAP - 52.0, inner.w, 52.0);
     if resuming {
-        let label = Label::new(ui.tr("Resuming…"), 16.0).icon(Icon::LoaderCircle, 18.0);
+        let label = Label::new(ui.tr("Resuming…"), 17.0).icon(Icon::LoaderCircle, 18.0);
         widgets::button(ui, print, ButtonKind::Primary, label, Action::Resume, false);
     } else {
-        let label = Label::new(ui.tr("Print from the external spool"), 16.0).icon(Icon::Play, 18.0);
+        let label = Label::new(ui.tr("Print from the external spool"), 17.0).icon(Icon::Play, 18.0);
         widgets::button(ui, print, ButtonKind::Primary, label, Action::Resume, ready);
     }
-    let label = Label::new(ui.tr("Cancel print"), 16.0).icon(Icon::X, 20.0);
+    let label = Label::new(ui.tr("Cancel print"), 17.0).icon(Icon::X, 20.0);
     widgets::button(ui, cancel, ButtonKind::Danger, label, Action::Cancel, ready);
 }
 

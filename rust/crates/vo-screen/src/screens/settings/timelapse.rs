@@ -11,7 +11,7 @@ use crate::data::timelapse::{self, Group, Kind, Row, MODES, PARK_POSITIONS};
 use crate::gfx::geom::Rect;
 use crate::gfx::icons::Icon;
 use crate::gfx::text::TextStyle;
-use crate::screens::frame::CONTENT;
+use crate::screens::frame::content;
 use crate::screens::{scroll, Action};
 use crate::ui::frame::Ui;
 use crate::ui::picker::{self, Choice};
@@ -27,22 +27,24 @@ const GROUPS: [(Group, &str); 3] =
 
 const LOCKED: &str = "Managed by your Moonraker configuration";
 
-pub(crate) const LIST: scroll::Rows = scroll::Rows { area: CONTENT, height: ROW };
+pub(crate) fn list() -> scroll::Rows {
+    scroll::Rows { area: content(), height: ROW }
+}
 
 /// The top bar on the page: back, its name, and the tabs.
 pub fn title(ui: &mut Ui<Action>, s: &State, r: Rect, page: &TimelapsePage) {
     let ink = ui.theme.ink;
     let back = Rect::new(r.x, r.center_y() - 19.0, 44.0, 38.0);
-    let label = Label::new("", 15.0).icon(Icon::ArrowLeft, 20.0);
+    let label = Label::new("", 16.0).icon(Icon::ArrowLeft, 20.0);
     widgets::button(ui, back, ButtonKind::Plain, label, Action::Settings(Act::Back), true);
     let x = back.right() + 8.0;
-    widgets::text(ui, x, r.center_y() - lh(18.0) / 2.0, lh(18.0), ui.tr("Timelapse"), TextStyle::new(18.0, BOLD), ink);
+    widgets::text(ui, x, r.center_y() - lh(19.0) / 2.0, lh(19.0), ui.tr("Timelapse"), TextStyle::new(19.0, BOLD), ink);
     let (shown, on) = (s.timelapse.groups(), s.timelapse.group(page.group));
     let tabs: Vec<Segment<Action>> = GROUPS
         .iter()
         .filter(|(group, _)| shown.contains(group))
         .map(|(group, name)| Segment {
-            label: Label::new(ui.tr(name), 15.0),
+            label: Label::new(ui.tr(name), 16.0),
             on: on == *group,
             action: Action::Settings(Act::TimelapseGroup(*group)),
             enabled: true,
@@ -54,7 +56,7 @@ pub fn title(ui: &mut Ui<Action>, s: &State, r: Rect, page: &TimelapsePage) {
 
 pub fn draw(ui: &mut Ui<Action>, s: &State, page: &TimelapsePage) {
     let tl = &s.timelapse;
-    let c = LIST.area;
+    let c = list().area;
     if tl.settings.is_none() {
         let card = Rect::new(c.x, c.y, c.w, ROW);
         widgets::card(ui, card);
@@ -67,17 +69,17 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, page: &TimelapsePage) {
         widgets::text(
             ui,
             card.x + 16.0,
-            card.center_y() - lh(16.0) / 2.0,
-            lh(16.0),
+            card.center_y() - lh(17.0) / 2.0,
+            lh(17.0),
             text,
-            TextStyle::new(16.0, 400),
+            TextStyle::new(17.0, 400),
             ink_2,
         );
         return;
     }
     let rows = tl.rows(tl.group(page.group));
-    let shown = LIST.shown();
-    let top = page.top.min(LIST.last_top(rows.len()));
+    let shown = list().shown();
+    let top = page.top.min(list().last_top(rows.len()));
     let count = rows.len().saturating_sub(top).min(shown);
     let card = Rect::new(c.x, c.y, c.w, count as f32 * ROW);
     widgets::card(ui, card);
@@ -114,14 +116,14 @@ fn setting(ui: &mut Ui<Action>, s: &State, r: &'static Row, at: Rect, first: boo
         }
         Kind::Mode => {
             let mode = tl.text(r.key);
-            let style = TextStyle::new(16.0, CONTROL);
+            let style = TextStyle::new(17.0, CONTROL);
             let widths: Vec<f32> = MODES.iter().map(|(_, name)| 32.0 + ui.measure(ui.tr(name), &style)).collect();
             let mut x = right - widths.iter().sum::<f32>() - 6.0;
             for ((id, name), w) in MODES.iter().zip(&widths) {
                 let kind = if mode == *id { ButtonKind::On } else { ButtonKind::Plain };
                 let b = Rect::new(x, cy - 22.0, *w, 44.0);
                 let act = Action::Settings(Act::TimelapseChoice(r.key, id.to_string()));
-                widgets::button(ui, b, kind, Label::new(ui.tr(name), 16.0), act, enabled);
+                widgets::button(ui, b, kind, Label::new(ui.tr(name), 17.0), act, enabled);
                 x += w + 6.0;
             }
         }
@@ -145,7 +147,7 @@ fn setting(ui: &mut Ui<Action>, s: &State, r: &'static Row, at: Rect, first: boo
 /// The camera's or the park position's list, over the page.
 pub fn choices(ui: &mut Ui<Action>, s: &State, choose: Option<Choose>) {
     let tl = &s.timelapse;
-    let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
+    let screen = crate::screens::frame::screen();
     let close = Action::Settings(Act::Choose(None));
     match choose {
         Some(Choose::Camera) => {

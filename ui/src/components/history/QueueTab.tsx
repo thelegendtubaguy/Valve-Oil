@@ -1,234 +1,309 @@
-import { useEffect, useMemo, useState, type DragEvent } from 'react'
-import { ArrowDown, ArrowUp, ArrowUpToLine, Copy, Ellipsis, GripVertical, ListOrdered, Pause, Play, Plus, RefreshCw, Trash2 } from 'lucide-react'
-import { Card, Dialog, DialogActions, Empty, Field, Loading, MenuButton, confirm, SearchField } from '../ui'
-import { attempt, toast } from '../toast'
-import { fetchMeta, useFileMeta, useFiles, useGcodesFile, type FileMeta } from '../../state/files'
-import { loadQueue, queueActions, useQueue } from '../../state/history'
-import { useJob, isActive, remainingSeconds } from '../../state/job'
-import { useFilesRev } from '../../state/printer'
-import { displayName, fmtDateTime, fmtLength, fmtWeight } from '../../lib/format'
-import { fmtSpan, moveJob, multiplyFilenames, queueTotals, type QueuedJob } from './logic'
+import { Fragment, useMemo, useRef, useState, type ReactNode } from 'react'
+import { ArrowDown, ArrowUp, Clock, Ellipsis, GripVertical, ListOrdered, Pencil, Plus, Trash2, Undo2, X } from 'lucide-react'
+import { Card, Dialog, DialogActions, Empty, Loading, MenuButton, confirm, SearchField } from '../ui'
+import { attempt } from '../toast'
+import { PrintDialog } from '../PrintDialog'
+import { OtherThumb, PrintHereButton, TakeFailed, TakeProgress } from '../queue/OtherPrints'
+import { Copies, FilamentSpool, PlateOf, PrinterSwatch, QueueSlots, QueueThumb, timeAndGrams } from '../queue/parts'
+import { printerState } from '../printers/PrinterMenu'
+import { queueFiles } from '../files/queue'
+import { useBusy } from '../../lib/browser'
+import { qidiBoxSlotLabel } from '../../qidi/qidi-box'
+import { useBox, type BoxState } from '../../state/box'
+import { listAnd } from '../../state/box-model'
+import { useFileMeta, useFiles, useFilesMeta, type FileMeta } from '../../state/files'
+import { metaOfPlate } from '../../state/plates'
+import { betweenPrints, usePrintSchedule } from '../../state/job'
+import { otherTools, otherTypes, type OtherQueue } from '../../state/other-queues'
+import { useOtherQueues } from '../../state/peers'
+import { canStart, filamentName, printName, queueCommands, usePrintQueue, type AwayPrint, type QueuedPrint } from '../../state/print-queue'
+import { missingText, useQueueNeeds } from '../../state/print-queue-needs'
+import { PRINT_SCHEDULE_CANCEL, type PrintSchedule } from '../../state/print-schedule'
+import { runGcode, useKlippyReady, usePrinter } from '../../state/printer'
+import type { SlotNeed } from '../../state/spool-needs'
+import { displayName, fmtDateTime, fmtDayTime, fmtDuration } from '../../lib/format'
+import { movedPrint, queueTotals } from './logic'
 import { Thumb } from './bits'
 import { useSeen } from '../files/seen'
-import { locale, t, type MessageKey } from '../../i18n'
+import { t } from '../../i18n'
 
-/** When the queue should be done: a time today, else with the day. */
-function eta(seconds: number) {
-  const d = new Date(Date.now() + seconds * 1000)
-  return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString(locale(), { hour: 'numeric', minute: '2-digit' }) : d.toLocaleString(locale(), { weekday: 'short', hour: 'numeric', minute: '2-digit' })
-}
+const NONE: QueuedPrint[] = []
+const NONE_AWAY: AwayPrint[] = []
 
-const STATE_TONE = { ready: 'good', loading: 'accent', starting: 'accent', paused: 'muted' } as const
-
-/** Metadata for each queued file, kept per file and read again when Moonraker reports that file changed. */
-function useQueueMeta(jobs: QueuedJob[]) {
-  const rev = useFilesRev()
-  const names = useMemo(() => [...new Set(jobs.map((j) => j.filename))].sort().join('\n'), [jobs])
-  const [meta, setMeta] = useState<Record<string, FileMeta | null>>({})
-  useEffect(() => {
-    if (!names) return
-    let live = true
-    Promise.all(names.split('\n').map(async (n) => [n, await fetchMeta(n)] as const)).then((r) => live && setMeta(Object.fromEntries(r)))
-    return () => {
-      live = false
-    }
-  }, [names, rev])
-  return meta
-}
-
-/** Moonraker's job queue, as Fluidd's Job Queue card: add, reorder, multiply, remove, pause, and start. */
+/** This printer's queue, then what's queued on others of its model while it could print them. */
 export function QueueTab() {
-  const state = useQueue((s) => s.state)
-  const jobs = useQueue((s) => s.jobs)
-  const loaded = useQueue((s) => s.loaded)
-  const job = useJob()
-  const meta = useQueueMeta(jobs)
-  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const free = usePrinter((s) => betweenPrints(s.status.print_stats?.state ?? 'standby'))
+  const others = useOtherQueues(free)
+  return (
+    <div className="grid grid-cols-1 gap-4">
+      <TakeFailed />
+      <TakeProgress />
+      <OwnQueue />
+      {others.map((queue) => (
+        <OtherQueueCard key={queue.printer.id} queue={queue} />
+      ))}
+    </div>
+  )
+}
+
+/** The prints waiting for the build plate, in the order they print: add, reorder, choose slots, and remove. */
+function OwnQueue() {
+  const queue = usePrintQueue()
+  const entries = queue?.entries ?? NONE
+  const away = queue?.away ?? NONE_AWAY
+  const metas = useFilesMeta(useMemo(() => [...entries, ...away].map((e) => e.file), [entries, away]))
+  const needs = useQueueNeeds(queue)
+  const box = useBox()
+  const ready = useKlippyReady()
+  const schedule = usePrintSchedule()
   const [adding, setAdding] = useState(false)
-  const [multiply, setMultiply] = useState<QueuedJob[] | null>(null)
-  const [drag, setDrag] = useState<{ from: number; over: number } | null>(null)
+  const [editing, setEditing] = useState<QueuedPrint | null>(null)
+  const [busy, whileBusy] = useBusy()
+  // A print being dragged, or moved until Klipper's queue changes from `sent`, the one it was moved in.
+  const [move, setMove] = useState<{ id: string; to: number; sent: QueuedPrint[] | null } | null>(null)
+  if (move?.sent && move.sent !== entries) setMove(null)
+  const list = useRef<HTMLDivElement>(null)
 
-  // A changed queue clears the selection, as in Fluidd.
-  const [selectedIn, setSelectedIn] = useState(jobs)
-  if (jobs !== selectedIn) {
-    setSelectedIn(jobs)
-    setSelected(new Set())
+  const shown = move ? movedPrint(entries, move.id, move.to) : entries
+
+  const send = (id: string, to: number) => {
+    const from = entries.findIndex((e) => e.id === id)
+    if (busy || !ready || from < 0 || to < 0 || to >= entries.length || to === from) return setMove(null)
+    setMove({ id, to, sent: entries })
+    void whileBusy(async () => {
+      if ((await attempt(() => queueCommands.move(id, to))) === undefined) setMove(null)
+    })
   }
-
-  const totals = queueTotals(jobs, (f) => meta[f])
-  const busy = isActive(job.state)
-  const current = useFileMeta(useGcodesFile(busy ? job.filename : null))
-  // Fluidd's ETA: after the current print's estimate when one runs, else from now.
-  const remaining = busy ? (remainingSeconds(job, current) ?? 0) : 0
-  const sel = jobs.filter((j) => selected.has(j.job_id))
-
+  const act = (run: () => Promise<unknown>) => {
+    if (!busy) void whileBusy(() => attempt(run))
+  }
   const removeAll = async () => {
-    if (await confirm({ title: t('history.queue.clear_title'), body: t('history.queue.clear_body'), confirm: t('history.queue.remove_all'), danger: true })) attempt(queueActions.clear)
-  }
-  const reorder = (from: number, to: number) => attempt(() => queueActions.post(moveJob(jobs, from, to), true))
-  const onDrop = (e: DragEvent, to: number) => {
-    e.preventDefault()
-    if (drag && drag.from !== to) reorder(drag.from, to)
-    setDrag(null)
+    if (!(await confirm({ title: t('queue.remove_all_title'), body: t('queue.remove_all_body'), confirm: t('queue.remove_all'), danger: true }))) return
+    act(async () => {
+      // The last first, so the next print stays next if this stops partway.
+      for (const e of [...entries].reverse()) await queueCommands.remove(e.id)
+    })
   }
 
+  const dragging = move && !move.sent
+  const movable = entries.length > 1
+  const totals = queueTotals(entries, metas)
+  // A copy another printer is taking keeps its place, after the last entry too.
+  const awayAt = (place: number) =>
+    away
+      .filter((a) => (place < entries.length ? a.place === place : a.place >= place))
+      .map((a) => (
+        <Row key={a.take} file={a.file} plate={a.plate} thumb={<QueueThumb file={a.file} meta={metaOfPlate(metas[a.file], a.plate)} size={44} />} handle={movable && <NoHandle />} place="" line={<span className="text-accent-ink">{t('queue.other.going', { name: a.name })}</span>}>
+          <button className="btn btn-sm flex-none" disabled={!ready || busy} onClick={() => act(() => queueCommands.takeBack(a.take))}>
+            <Undo2 size={13} /> {t('queue.other.take_back')}
+          </button>
+        </Row>
+      ))
   return (
     <Card
-      title={t('history.queue.title')}
+      title={t('queue.title')}
       icon={<ListOrdered size={14} />}
+      asideClassName="num text-[12.5px] font-medium"
       aside={
-        <span className="inline-flex items-center gap-1.5">
-          {state && <span className={`pill tone-${STATE_TONE[state]} px-2.5 pill-sm text-[12px]`}>{t(`history.queue.state.${state}` as MessageKey)}</span>}
-          <button className="iconbtn" onClick={() => attempt(loadQueue)} title={t('common.refresh')} aria-label={t('common.refresh')}>
-            <RefreshCw size={15} />
+        <>
+          {entries.length > 0 && <span className="max-sm:hidden">{[t('queue.prints', { count: totals.prints }), ...(totals.seconds ? [fmtDuration(totals.seconds)] : [])].join(' · ')}</span>}
+          <button className="btn btn-sm ml-3" disabled={!ready} onClick={() => setAdding(true)}>
+            <Plus size={14} /> {t('queue.add_files')}
           </button>
-        </span>
+        </>
       }
     >
-      <div className="mb-3 flex flex-wrap items-center gap-2">
-        {state === 'paused' ? (
-          <button className="btn btn-primary" onClick={() => attempt(queueActions.start)} disabled={!loaded}>
-            <Play size={15} /> {t('history.queue.start')}
-          </button>
-        ) : (
-          <button className="btn" onClick={() => attempt(queueActions.pause)} disabled={!loaded || !state}>
-            <Pause size={15} /> {t('common.pause')}
-          </button>
-        )}
-        <button className="btn" onClick={() => setAdding(true)}>
-          <Plus size={15} /> {t('history.queue.add_files')}
-        </button>
-        <span className="flex-1" />
-        {sel.length > 0 ? (
-          <>
-            <span className="text-[12.5px] text-ink-3">{t('history.queue.selected', { count: sel.length })}</span>
-            <button className="btn btn-sm" onClick={() => setMultiply(sel)}>
-              <Copy size={14} /> {t('history.queue.multiply')}
-            </button>
-            <button className="btn btn-sm btn-danger" onClick={() => attempt(() => queueActions.remove(sel.map((j) => j.job_id)))}>
-              <Trash2 size={14} /> {t('common.remove')}
-            </button>
-          </>
-        ) : (
-          <button className="btn btn-sm btn-ghost" disabled={!jobs.length} onClick={removeAll}>
-            <Trash2 size={14} /> {t('history.queue.remove_all')}
-          </button>
-        )}
-      </div>
-      <div className="mb-3 text-[12.5px] text-ink-3">
-        {state === 'paused' ? t('history.queue.paused_hint') : busy ? t('history.queue.busy_hint') : t('history.queue.ready_hint')}
-        {jobs.length > 1 && <span className="max-sm:hidden"> {t('history.queue.drag_hint')}</span>}
-      </div>
-
-      {!loaded ? (
-        <Loading size={22} />
-      ) : jobs.length === 0 ? (
-        <Empty>{t('history.queue.empty')}</Empty>
+      {!entries.length && !away.length && !schedule ? (
+        <Empty>{t('queue.empty')}</Empty>
       ) : (
         <div className="grid grid-cols-1 gap-1.5">
-          {jobs.map((j, i) => {
-            const m = meta[j.filename]
-            const on = selected.has(j.job_id)
-            return (
-              <div
-                key={j.job_id}
-                draggable={jobs.length > 1}
-                onDragStart={(e) => (setDrag({ from: i, over: i }), (e.dataTransfer.effectAllowed = 'move'), e.dataTransfer.setData('text/plain', j.job_id))}
-                onDragOver={(e) => (e.preventDefault(), drag && drag.over !== i && setDrag({ ...drag, over: i }))}
-                onDragEnd={() => setDrag(null)}
-                onDrop={(e) => onDrop(e, i)}
-                className={`flex items-center gap-2.5 rounded-xl p-2 ${m === null ? 'opacity-60' : ''}`}
-                style={{
-                  background: on ? 'var(--accent-tint)' : 'var(--inset)',
-                  boxShadow: drag && drag.over === i && drag.from !== i ? 'inset 0 0 0 2px var(--accent)' : on ? 'inset 0 0 0 1px var(--accent)' : 'inset 0 0 0 1px var(--line)',
-                }}
-              >
-                {jobs.length > 1 && (
-                  <span className="hidden cursor-grab text-ink-3 sm:block" aria-hidden>
-                    <GripVertical size={16} />
-                  </span>
-                )}
-                <input
-                  type="checkbox"
-                  className="h-6 w-6 flex-none accent-[var(--accent)]"
-                  checked={on}
-                  aria-label={t('common.select_named', { name: displayName(j.filename) })}
-                  onChange={() => setSelected((s) => (s.has(j.job_id) ? new Set([...s].filter((x) => x !== j.job_id)) : new Set([...s, j.job_id])))}
-                />
-                <span className="num w-5 flex-none text-center text-[12px] font-bold text-ink-3">{i + 1}</span>
-                <Thumb filename={j.filename} meta={m} exists={m !== null} size={40} className="max-[359px]:hidden" />
-                <span className="grid min-w-0 flex-1 gap-0.5">
-                  <span className="line-clamp-2 font-semibold [overflow-wrap:anywhere]" title={j.filename}>
-                    {displayName(j.filename)}
-                  </span>
-                  <span className="flex flex-wrap gap-x-2.5 text-[12px] text-ink-3">
-                    {m === null ? (
-                      <span className="text-warn">{t('history.queue.file_not_found')}</span>
-                    ) : (
-                      <>
-                        {m?.estimated_time != null && <span className="num">{fmtSpan(m.estimated_time)}</span>}
-                        {m?.filament_total != null && <span className="num">{fmtLength(m.filament_total)}</span>}
-                        {m?.filament_weight_total != null && <span className="num">{fmtWeight(m.filament_weight_total)}</span>}
-                      </>
-                    )}
-                    <span className="hidden sm:inline">{t('history.queue.added', { time: fmtDateTime(j.time_added * 1000) })}</span>
-                    <span className="hidden num sm:inline">· {t('history.queue.in_queue', { time: fmtSpan(j.time_in_queue) })}</span>
-                  </span>
-                </span>
-                <MenuButton
-                  button={<Ellipsis size={16} />}
-                  label={t('history.jobs.job_actions_named', { name: displayName(j.filename) })}
-                  items={[
-                    i > 0 && { label: t('history.queue.jump'), icon: <ArrowUpToLine size={15} />, onSelect: () => attempt(() => queueActions.jump(j.job_id)) },
-                    i > 1 && { label: t('history.queue.move_up'), icon: <ArrowUp size={15} />, onSelect: () => reorder(i, i - 1) },
-                    i < jobs.length - 1 && { label: t('history.queue.move_down'), icon: <ArrowDown size={15} />, onSelect: () => reorder(i, i + 1) },
-                    { label: t('history.queue.multiply'), icon: <Copy size={15} />, onSelect: () => setMultiply([j]) },
-                    { label: t('common.remove'), icon: <Trash2 size={15} />, danger: true, onSelect: () => attempt(() => queueActions.remove([j.job_id])) },
-                  ]}
-                />
-              </div>
-            )
-          })}
+          <div
+            ref={list}
+            className="grid grid-cols-1 gap-1.5 empty:hidden"
+            onPointerMove={(e) => {
+              if (!dragging || !e.currentTarget.hasPointerCapture(e.pointerId)) return
+              const rows = Array.from(e.currentTarget.querySelectorAll('[data-queued]'))
+              const at = rows.findIndex((row) => row.getBoundingClientRect().bottom >= e.clientY)
+              const to = at < 0 ? rows.length - 1 : at
+              if (to !== move.to) setMove({ ...move, to })
+            }}
+            onPointerUp={() => dragging && send(move.id, move.to)}
+            onPointerCancel={() => dragging && setMove(null)}
+            onLostPointerCapture={() => setMove((m) => (m?.sent ? m : null))}
+          >
+            {shown.map((e, i) => (
+              <Fragment key={e.id}>
+                {awayAt(i)}
+                <Row
+                  queued
+                  file={e.file}
+                  plate={e.plate}
+                  copies={e.copies}
+                  thumb={<QueueThumb file={e.file} meta={metaOfPlate(metas[e.file], e.plate)} size={44} />}
+                  lifted={dragging && move.id === e.id}
+                  handle={
+                    movable && (
+                      <button
+                        type="button"
+                        className="-m-2 flex-none cursor-grab touch-none border-0 bg-transparent p-2 text-ink-3 select-none max-sm:hidden"
+                        aria-label={t('queue.move', { name: printName(e) })}
+                        aria-keyshortcuts="ArrowUp ArrowDown"
+                        onKeyDown={(event) => {
+                          if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+                          event.preventDefault()
+                          if (!busy) send(e.id, i + (event.key === 'ArrowUp' ? -1 : 1))
+                        }}
+                        onPointerDown={(event) => {
+                          if (!event.isPrimary || event.button !== 0 || busy || !ready) return
+                          // Captured on the list, since reordering can detach the handle and lose the drag.
+                          list.current?.setPointerCapture(event.pointerId)
+                          setMove({ id: e.id, to: i, sent: null })
+                        }}
+                      >
+                        <GripVertical size={16} />
+                      </button>
+                    )
+                  }
+                  place={i + 1}
+                  line={<EntryLine entry={e} meta={metaOfPlate(metas[e.file], e.plate)} short={needs.entries[e.id]?.short ?? []} box={box} />}
+                  wraps={!canStart(e)}
+                  slots={<QueueSlots entry={e} names />}
+                >
+                  <MenuButton
+                    button={<Ellipsis size={16} />}
+                    label={t('queue.actions', { name: printName(e) })}
+                    items={[
+                      // Without a Box the same dialog still changes the copies and the mesh.
+                      e.problem !== 'file_missing' && { label: box.boxCount > 0 ? t('queue.missing.choose_slots') : t('common.edit'), icon: <Pencil size={15} />, disabled: !ready, onSelect: () => setEditing(e) },
+                      i > 0 && { label: t('queue.move_up'), icon: <ArrowUp size={15} />, disabled: !ready || busy, onSelect: () => send(e.id, i - 1) },
+                      i < shown.length - 1 && { label: t('queue.move_down'), icon: <ArrowDown size={15} />, disabled: !ready || busy, onSelect: () => send(e.id, i + 1) },
+                      { label: t('common.remove'), icon: <Trash2 size={15} />, danger: true, disabled: !ready || busy, onSelect: () => act(() => queueCommands.remove(e.id)) },
+                    ]}
+                  />
+                </Row>
+              </Fragment>
+            ))}
+            {awayAt(entries.length)}
+          </div>
+          {schedule && <ScheduledRow schedule={schedule} indent={movable} />}
         </div>
       )}
 
-      {jobs.length > 0 && (
-        <div className="mt-3 flex flex-wrap gap-1.5">
-          {totals.withoutFile > 0 && <span className="chip tone-warn">{t('history.queue.unknown_jobs', { n: totals.withoutFile })}</span>}
-          <span className="chip">{t('history.queue.filament', { length: fmtLength(totals.filamentLength), weight: fmtWeight(totals.filamentWeight) })}</span>
-          <span className="chip">{t('history.queue.print_time', { time: fmtSpan(totals.time) })}</span>
-          <span className="chip">{t('history.queue.eta', { time: eta(remaining + totals.time) })}</span>
+      {movable && (
+        <div className="mt-3 flex justify-end">
+          <button className="btn btn-sm btn-ghost" disabled={!ready || busy} onClick={removeAll}>
+            <Trash2 size={14} /> {t('queue.remove_all')}
+          </button>
         </div>
       )}
 
       {adding && <AddFilesDialog onClose={() => setAdding(false)} />}
-      {multiply && <MultiplyDialog jobs={multiply} onClose={() => setMultiply(null)} />}
+      {editing && <PrintDialog filename={editing.file} entry={editing} onClose={() => setEditing(null)} />}
     </Card>
   )
 }
 
-/** Fluidd's Multiply Job dialog: queues the jobs again, the given number of times. */
-function MultiplyDialog({ jobs, onClose }: { jobs: QueuedJob[]; onClose: () => void }) {
-  const [copies, setCopies] = useState('1')
-  const n = Number(copies)
-  const ok = Number.isInteger(n) && n >= 1 && n <= 100
-  const save = async () => {
-    if (!ok) return
-    await attempt(() => queueActions.post(multiplyFilenames(jobs.map((j) => j.filename), n)))
-    onClose()
-  }
+const NoHandle = () => <span className="w-4 flex-none max-sm:hidden" />
+
+/** A print in a queue. `queued` marks one that dragging counts among the places. */
+function Row({ file, plate = null, copies = 1, thumb, handle, place, queued, line, wraps, slots, lifted, children }: { file: string; plate?: number | null; copies?: number; thumb: ReactNode; handle?: ReactNode; place?: ReactNode; queued?: boolean; line: ReactNode; wraps?: boolean; slots?: ReactNode; lifted?: boolean | null; children: ReactNode }) {
   return (
-    <Dialog
-      open
-      onClose={onClose}
-      title={t('history.queue.multiply_title', { count: jobs.length })}
-      footer={<DialogActions onCancel={onClose} onConfirm={save} disabled={!ok} label={ok ? t('history.queue.add_n', { n: n * jobs.length }) : t('history.job.add_to_queue')} />}
+    <div data-queued={queued} className={`well flex items-center gap-3 rounded-xl p-2 pr-3 ${lifted ? 'shadow-[inset_0_0_0_2px_var(--accent)]!' : ''}`}>
+      {handle}
+      {place != null && <span className="num grid w-4 flex-none place-items-center text-[12px] font-bold text-ink-3">{place}</span>}
+      {thumb}
+      <div className="min-w-0 flex-1">
+        <div className="flex font-semibold" title={file}>
+          <span className="truncate">{displayName(file)}</span>
+          <PlateOf n={plate} />
+          <Copies n={copies} />
+        </div>
+        {/* Why a print can't start is read whole. */}
+        <div className={`num text-[12.5px] text-ink-3 ${wraps ? '' : 'truncate'}`}>{line}</div>
+      </div>
+      {slots && <div className="max-w-1/2 max-sm:hidden">{slots}</div>}
+      {children}
+    </div>
+  )
+}
+
+/** One copy's time and grams, and what keeps the print from starting, or else the spools that may run out. */
+function EntryLine({ entry, meta, short, box }: { entry: QueuedPrint; meta: FileMeta | null | undefined; short: SlotNeed[]; box: BoxState }) {
+  const warning = entry.problem
+    ? t(`queue.problem.${entry.problem}`)
+    : entry.missing.length
+      ? entry.missing.map((tool) => missingText(entry, tool, box)).join(' ')
+      : short.length
+        ? t('queue.short.row', { slot: listAnd(short.map((s) => qidiBoxSlotLabel(s.slot))) })
+        : null
+  const facts = timeAndGrams(meta).join(' · ')
+  return (
+    <>
+      {facts}
+      {warning && facts && ' · '}
+      {warning && (
+        <span className="text-warn" title={warning}>
+          {warning}
+        </span>
+      )}
+    </>
+  )
+}
+
+/** What waits on another printer, with Print here. */
+function OtherQueueCard({ queue: { printer, prints } }: { queue: OtherQueue }) {
+  return (
+    <Card title={<span className="min-w-0 truncate">{printer.name}</span>} icon={<PrinterSwatch printer={printer} />} asideClassName="num text-[12.5px] font-medium" aside={printerState(printer)}>
+      <div className="grid grid-cols-1 gap-1.5">
+        {prints.map((print) => (
+          <Row
+            key={print.id}
+            file={print.file}
+            plate={print.plate}
+            copies={print.copies}
+            thumb={<OtherThumb printer={printer} print={print} />}
+            line={
+              <>
+                {timeAndGrams(print.meta).join(' · ')}
+                {/* The filaments' names need more room than a phone has. */}
+                <span className="sm:hidden">{otherTypes(print).map((type) => ` · ${type}`)}</span>
+              </>
+            }
+            slots={
+              <span className="flex flex-wrap gap-x-3 gap-y-1">
+                {otherTools(print).tools.map(({ tool, type, color }) => (
+                  <FilamentSpool key={tool} color={color} name={filamentName(print.filaments[tool]) || type} />
+                ))}
+              </span>
+            }
+          >
+            <PrintHereButton printer={printer} print={print} />
+          </Row>
+        ))}
+      </div>
+    </Card>
+  )
+}
+
+/** The scheduled print, which starts by itself at its time, or joins the queue then once another print has started. */
+function ScheduledRow({ schedule, indent }: { schedule: PrintSchedule; indent: boolean }) {
+  const meta = useFileMeta(schedule.file)
+  const ready = useKlippyReady()
+  const [busy, whileBusy] = useBusy()
+  const time = fmtDayTime(schedule.at)
+  const line = schedule.joinsQueue ? t('queue.scheduled', { time }) : t('home.schedule.starts', { time })
+  return (
+    <Row
+      file={schedule.file}
+      thumb={<QueueThumb file={schedule.file} meta={meta} size={44} />}
+      handle={indent && <NoHandle />}
+      place={<Clock size={14} />}
+      line={<span title={line}>{line}</span>}
     >
-      <div className="mb-3 text-ink-2">{jobs.length > 1 ? t('history.queue.multiply_body', { count: jobs.length }) : t('history.queue.multiply_body_file', { name: displayName(jobs[0].filename) })}</div>
-      <Field label={t('history.queue.copies')}>
-        <input className="field num" inputMode="numeric" autoFocus value={copies} onChange={(e) => setCopies(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && save()} />
-      </Field>
-    </Dialog>
+      <button className="iconbtn" disabled={!ready || busy} title={t('home.schedule.cancel')} aria-label={t('home.schedule.cancel')} onClick={() => void whileBusy(() => attempt(() => runGcode(PRINT_SCHEDULE_CANCEL)))}>
+        <X size={16} />
+      </button>
+    </Row>
   )
 }
 
@@ -242,12 +317,11 @@ function AddFilesDialog({ onClose }: { onClose: () => void }) {
     return (files ?? []).filter((f) => !q || f.path.toLowerCase().includes(q)).sort((a, b) => b.modified - a.modified)
   }, [files, query])
   const toggle = (p: string) => setPicked((s) => (s.includes(p) ? s.filter((x) => x !== p) : [...s, p]))
-  const add = () =>
-    attempt(async () => {
-      await queueActions.post(picked)
-      toast(t('history.queue.added_files', { count: picked.length }))
-      onClose()
-    })
+  // Closed first, so a second press adds nothing twice.
+  const add = () => {
+    onClose()
+    void attempt(() => queueFiles(picked))
+  }
   return (
     <Dialog
       open
@@ -261,7 +335,7 @@ function AddFilesDialog({ onClose }: { onClose: () => void }) {
           disabled={!picked.length}
           label={
             <>
-              <Plus size={15} /> {picked.length ? t('history.queue.add_n', { n: picked.length }) : t('history.job.add_to_queue')}
+              <Plus size={15} /> {picked.length ? t('history.queue.add_n', { n: picked.length }) : t('queue.add')}
             </>
           }
         />

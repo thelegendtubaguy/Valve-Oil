@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use super::capture::Capture;
 use super::common::detect_peaks_whole;
 use super::dsp::{calc_freq_response, corrcoef, interp, linspace, median, percentile, Welch};
-use super::{param_opt_f64, Output};
+use super::{load, param_opt_f64, Output};
 
 /// A peak must rise above this share of its own curve's largest value in the band.
 const PEAK_THRESHOLD: f64 = 0.1;
@@ -58,8 +58,14 @@ struct Spectrum {
 /// (grid index, frequency, power) of a peak
 type Peak = (usize, f64, f64);
 
-fn spectrum(welch: &mut Option<Welch>, capture: &mut Capture, name: &str, max_freq: f64) -> Result<Spectrum, String> {
-    let samples = capture.load(name)?;
+fn spectrum(
+    welch: &mut Option<Welch>,
+    capture: &mut Capture,
+    name: &str,
+    max_freq: f64,
+    out: &mut Output,
+) -> Result<Spectrum, String> {
+    let samples = load(capture, name, out)?;
     let cd = calc_freq_response(welch, &samples)?.cut(max_freq);
     Ok(Spectrum {
         freqs: cd.freq_bins,
@@ -350,8 +356,8 @@ pub fn analyze(capture: &mut Capture) -> Result<Output, String> {
     let mut out = Output::default();
     let grid = linspace(0., max_freq, GRID_POINTS);
     let mut welch = None;
-    let own1 = spectrum(&mut welch, capture, &names[0], max_freq)?;
-    let own2 = spectrum(&mut welch, capture, &names[1], max_freq)?;
+    let own1 = spectrum(&mut welch, capture, &names[0], max_freq, &mut out)?;
+    let own2 = spectrum(&mut welch, capture, &names[1], max_freq, &mut out)?;
     // Both curves are smoothed over the same width in Hz, that of the coarser PSD
     let bin = bin_spacing(&own1.freqs).max(bin_spacing(&own2.freqs));
     let s1 = signal(&own1, &grid, bin, band);

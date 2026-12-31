@@ -18,7 +18,8 @@ function savedWebcams(): Webcam[] | null {
   }
 }
 
-const streams = (list: Webcam[]) => list.filter((w) => w.enabled !== false && /mjpeg|uv4l|ipstream|stream/i.test(w.service + w.stream_url))
+/** The enabled cameras that stream, in Moonraker's order. */
+export const streams = (list: Webcam[]) => list.filter((w) => w.enabled !== false && /mjpeg|uv4l|ipstream|stream/i.test(w.service + w.stream_url))
 
 // Home and Tune share one list and one Moonraker listener while either has a mounted camera consumer.
 const webcams = createStore<Webcam[] | null>(savedWebcams())

@@ -4,7 +4,7 @@
 
 Keep your print files in one folder on a server, such as a NAS or a computer, and print them from any printer that has that folder set up. The printer opens the folder over SMB (Windows file sharing, Samba), NFS, or FTP.
 
-Files has a **Share** tab in Valve Oil UI and on the [VO screen](vo-screen.md) once a share is set up. Pick a file there and the printer copies it, then opens the usual print dialog. The print runs from the copy, so it carries on when the server or the network goes away.
+**Files** in Valve Oil UI and **Prints** on the [VO screen](vo-screen.md) have a **Share** tab once a share is set up. Pick a file there and the printer copies it, then opens the usual print dialog. The print runs from the copy, so it carries on when the server or the network goes away.
 
 The tab isn't there while a print runs or is paused, or during a calibration. A copy under way stops when a print starts.
 
@@ -33,7 +33,7 @@ An NFS server decides by the printer's address and user ID, not by a password.
 
 ## The copies
 
-Copies go in the `Share` folder among the printer's G-code files, in the same folders as on the share, and stay there after the print. Delete them in Files when you no longer need them. Picking a file that hasn't changed uses the copy that's already there, and picking one that has changed replaces it.
+Copies go in the `Share` folder among the printer's G-code files, in the same folders as on the share, and stay there after the print. Delete them in **Files** in Valve Oil UI when you no longer need them. Picking a file that hasn't changed uses the copy that's already there, and picking one that has changed replaces it.
 
 The printer doesn't start a copy that would leave less than 1 GB free.
 

@@ -514,8 +514,9 @@ def _map(root: Path, absolute: str) -> Path:
 # ---- Klipper modules -------------------------------------------------------------------------------------------------
 # Modules earlier releases installed that this one doesn't, under klippy/extras/. Their config sections are gone, so
 # they load nothing. vo_box_dry_guard: vo_box_heat runs QIDI's drying commands as timed Box heat, which needs no guard.
-# vo_box_feed_motion and vo_box_eject: vo_box_motion runs the Box flows and holds their motion settings.
-RETIRED_KLIPPER_MODULES = ("vo_box_dry_guard.py", "vo_box_feed_motion.py", "vo_box_eject.py")
+# vo_box_feed_motion and vo_box_eject: vo_box_motion runs the Box flows and holds their motion settings. vo_spoolman:
+# vo_spool_library keeps each slot's spool, in Spoolman too.
+RETIRED_KLIPPER_MODULES = ("vo_box_dry_guard.py", "vo_box_feed_motion.py", "vo_box_eject.py", "vo_spoolman.py")
 
 
 def remove_earlier_klipper_modules(paths: RuntimePaths, module_destinations: list[str], *, journal) -> list[Path]:

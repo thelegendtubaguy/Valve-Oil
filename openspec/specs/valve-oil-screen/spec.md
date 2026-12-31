@@ -118,6 +118,18 @@ The VO screen SHALL list print files with their time and filaments, start a chos
 - **WHEN** the operator cancels, the printer pauses for a slip or the print finishes normally
 - **THEN** the screen does not report an automatic cancellation
 
+### Requirement: The print's picture and estimate are the running file's
+The VO screen SHALL show the picture, time left, and filament of the file and plate Klipper prints.
+
+#### Scenario: A file sent again under the same name
+- **WHEN** a file is replaced by another under the same name and that one prints
+- **THEN** the VO screen shows the new file's picture, time left, and filament
+- **AND** a file replaced while the VO screen had no connection to Moonraker is read again too
+
+#### Scenario: One plate of a file with several
+- **WHEN** a print of a `.gcode.3mf` archive with several plates is started on a plate other than the first
+- **THEN** the picture, time left, and filament are that plate's
+
 ### Requirement: Print options on the touchscreen
 Before starting a file, the VO screen SHALL offer the same one-print choices as VO UI's print dialog, through the same Klipper command. While printing, Tune SHALL set the speed, flow, pressure advance, Z offset, and fans as VO UI's Tune does, and the heaters' chart SHALL set the heater targets. Where the print dialog offers the polar cooler, Tune and Control → Fans SHALL each offer a switch that turns it on or off at once with VO UI's command.
 
@@ -183,7 +195,7 @@ The VO screen SHALL home X, Y, and Z each on their own and all together, and SHA
 - **THEN** the unhomed axes jog with no limits and the motors turn off after each such move, as from VO UI, until every axis is homed, a print starts, or the operator leaves Move
 
 ### Requirement: Extruding and retracting on the touchscreen
-Control's Move tab SHALL offer VO UI's Extrude section: the nozzle's temperature, Retract, VO UI's lengths, Extrude, and the speed. Retract and Extrude SHALL send VO UI's extrude command for the chosen length and speed, and SHALL be disabled while a print runs, while Klipper reports the extruder can't extrude, and while the speed isn't above zero. They SHALL offer no tool and SHALL run the extruder whatever feeds the nozzle.
+Control's Move tab SHALL offer VO UI's Extrude section: the nozzle's temperature, Retract, VO UI's lengths, Extrude, and the speed. Retract and Extrude SHALL send VO UI's extrude command for the chosen length and speed, and SHALL be disabled while a print runs, while Klipper reports the extruder can't extrude, and while the speed isn't above zero. They SHALL offer no tool and SHALL run the extruder whatever feeds the nozzle, and Retract SHALL pull a loaded Box slot back with it.
 
 #### Scenario: Extrude with a hot nozzle
 - **WHEN** the nozzle is hot enough to extrude, no print is running, and an operator chooses 25 mm and touches Extrude
@@ -199,7 +211,7 @@ Control's Move tab SHALL offer VO UI's Extrude section: the nozzle's temperature
 
 #### Scenario: Box slot or external spool loaded
 - **WHEN** a Box slot's filament or the external spool's filament is at the toolhead, or nothing is, and an operator touches Retract or Extrude
-- **THEN** the extruder runs the chosen length, and the VO screen asks for no tool and sends no Box command
+- **THEN** the extruder runs the chosen length, and the VO screen asks for no tool
 
 ### Requirement: QIDI Box slots on the touchscreen
 The VO screen SHALL show each QIDI Box slot's filament, color, and state as VO UI shows them, and SHALL let an operator set a slot's filament, write it to the spool's tag in QIDI's layout or as OpenSpool, and load, unload, or eject a slot. It SHALL show only the slot actions VO UI's Box card shows for where the slot's filament is. The materials and brands it offers SHALL be the lists edited in VO UI, offered as VO UI's filament dialog offers them, with its Same as, In use, and named colors.
@@ -253,11 +265,11 @@ The VO screen SHALL run with lower priority than the print-critical services, of
 - **THEN** the panel shows the result within 20 ms
 
 ### Requirement: The VO screen looks like VO UI
-The VO screen SHALL use VO UI's dark theme: its colors, type, spacing, corner radii, and components, and the same layout for a thing both show. Each screen SHALL fit and stay readable and tappable on every supported printer's panel, including the smaller glass of the Plus 5 and Smart 5. Settings → Screen SHALL show Language as a full-width row below Brightness. Lists SHALL scroll by touch without a scrollbar. Only the visible part of a control SHALL respond to taps.
+The VO screen SHALL use VO UI's dark theme: its colors, type, spacing, corner radii, and components, and the same layout for a thing both show. Its text SHALL be a size or two larger than VO UI's. Each screen SHALL fill the panel and stay readable and tappable on every supported printer's panel. Settings → Screen SHALL show Language as a full-width row below Brightness. Lists SHALL scroll by touch without a scrollbar. Only the visible part of a control SHALL respond to taps.
 
 #### Scenario: The same thing in both UIs
 - **WHEN** an operator looks at a Box slot, a heater, or the print card on the VO screen and in VO UI
-- **THEN** both show it with the same colors, type, and layout
+- **THEN** both show it with the same colors, type, and layout, the VO screen's text a size or two larger
 
 #### Scenario: Following a finger
 - **WHEN** an operator drags a list on a panel that tells when it refreshes
@@ -266,6 +278,14 @@ The VO screen SHALL use VO UI's dark theme: its colors, type, spacing, corner ra
 #### Scenario: Smaller glass
 - **WHEN** the VO screen runs on a Smart 5
 - **THEN** every screen fits its panel, its text is readable, and its buttons are large enough to tap with a finger
+
+#### Scenario: The Q2's panel
+- **WHEN** the VO screen runs on a Q2
+- **THEN** every screen fills the panel with no bars at its sides, shows what it shows on an 800x480 panel, and a tap lands on the control under the finger
+
+#### Scenario: A long translation
+- **WHEN** a label in the operator's language is too long for its space at the larger size
+- **THEN** the label shows whole at VO UI's size
 
 #### Scenario: Long Box lists
 - **WHEN** an operator swipes through spools, brands, filaments or backups
@@ -562,7 +582,12 @@ The effect previews on Control → Lights and its effect picker SHALL animate be
 - **THEN** the effect previews animate as before
 
 ### Requirement: The touchscreen says why the print paused
-While `vo_load_alert` reports a pause reason other than `box_runout` or `spool_choice`, the VO screen's Printing screen SHALL show a card under the progress, in the warning color, saying why the print paused and what to do, as Valve Oil UI's card does.
+While `vo_load_alert` reports a pause reason other than `box_runout` or `spool_choice`, the VO screen's Printing screen SHALL show a card under the progress, in the warning color, saying why the print paused and what to do, as Valve Oil UI's card does. A print start that pauses SHALL show the Printing screen, with the card and Resume, in place of the start's stages until the print resumes.
+
+#### Scenario: The Z offset can't be measured at print start
+- **WHEN** print start pauses with the reason `z_offset`
+- **THEN** the card says the Z offset couldn't be measured and why, such as no free spot on the plate, and Resume shows
+- **AND** the start's stages show again once the print resumes
 
 #### Scenario: External spool runout on the touchscreen
 - **WHEN** the reason is `external_runout`
@@ -684,6 +709,14 @@ The VO screen's runout screen SHALL say after a tangled spool what Valve Oil UI 
 - **WHEN** an operator opens a Tangled slot
 - **THEN** the VO screen shows Tangled and Clear Tangled and no Load, as VO UI does
 
+### Requirement: A stopped Box feed on the touchscreen
+When the Box stops feeding the loaded slot with no print running, the VO screen SHALL say which slot and what to do once, on whatever page is open. The slot SHALL say so and offer Try again through VO UI's command until the Box feeds it again. A slot's warning SHALL show in full on every panel.
+
+#### Scenario: Extruding from the Control page
+- **WHEN** an operator extrudes from Control, and the Box can't feed the loaded slot
+- **THEN** the VO screen says the Box stopped feeding that slot and to check that its spool turns freely
+- **AND** the slot on the Box page shows the same with Try again, which has the Box feed it again
+
 ### Requirement: Klipper's by-hand bed screw helper wakes the VO screen
 When Klipper's by-hand bed screw helper starts, the VO screen SHALL wake from its screensaver and stay awake while the helper waits at a screw, as for a calibration step started on the screen. A bed screw check started on the screen SHALL keep it awake until it ends.
 
@@ -740,3 +773,18 @@ Settings → Printer on the VO screen SHALL offer Off and the saved skew profile
 #### Scenario: No profiles
 - **WHEN** no skew profile is saved
 - **THEN** the VO screen shows no skew setting
+
+### Requirement: Past prints on the touchscreen
+Prints on the VO screen SHALL have a History tab with the printer's past prints, newest first, each with its picture, result, date, and time taken. Touching one SHALL show its details as Valve Oil UI's History does, with **Print again**, or **Add to queue** during a print, only where its file can still be printed, and **Delete**, which asks first and leaves the file. The tab SHALL hold only what was scrolled to, and nothing once left.
+
+#### Scenario: A print ends while the list is open
+- **WHEN** a print ends while an operator reads older prints in the list
+- **THEN** it is added at the top without moving the rows they are reading
+
+#### Scenario: Deleted file
+- **WHEN** the file of a past print was deleted
+- **THEN** its details are shown without **Print again**
+
+#### Scenario: Moonraker away
+- **WHEN** the history can't be read
+- **THEN** the tab says so and offers to try again, and the other tabs work meanwhile

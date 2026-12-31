@@ -19,12 +19,13 @@ pub const MINUTE_STEP: u32 = 5;
 pub struct Scheduled {
     pub file: String,
     pub at: f64,
+    /// Another print started since, so at its time it goes first in the queue and starts nothing.
+    pub joins_queue: bool,
 }
 
 /// Why a scheduled print was dropped without the operator cancelling it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Reason {
-    PrintStarted,
     Missed,
     /// Klipper refused the start until the time ran out, with its message.
     Failed,
@@ -43,14 +44,14 @@ pub struct Notice {
 pub fn scheduled(p: &Printer) -> Option<Scheduled> {
     let file = p.text(OBJECT, "file");
     let at = p.num(OBJECT, "at")?;
-    (!file.is_empty()).then(|| Scheduled { file: file.to_string(), at })
+    let joins_queue = p.get(OBJECT, "joins_queue").as_bool() == Some(true);
+    (!file.is_empty()).then(|| Scheduled { file: file.to_string(), at, joins_queue })
 }
 
 pub fn notice(p: &Printer) -> Option<Notice> {
     let n = p.get(OBJECT, "notice");
     let file = n["file"].as_str().filter(|f| !f.is_empty())?;
     let reason = match n["reason"].as_str() {
-        Some("print_started") => Reason::PrintStarted,
         Some("missed") => Reason::Missed,
         Some("failed") => Reason::Failed,
         _ => return None,
@@ -67,7 +68,6 @@ impl Notice {
     /// The line under the notice: why it didn't start, or Klipper's message as it is.
     pub fn reason_text(&self, language: Language) -> String {
         match self.reason {
-            Reason::PrintStarted => language.select("Another print started first.", "Сначала началась другая печать."),
             Reason::Missed => language.select(
                 "The printer was off or Klipper was stopped at that time.",
                 "В это время принтер был выключен или Klipper был остановлен.",
@@ -184,6 +184,23 @@ pub fn when_text(epoch: f64, twelve: bool, language: Language) -> String {
     }
 }
 
+/// When something happened, as VO UI's `fmtDate` gives it: the day and time, with the year unless it's this one.
+pub fn past_text(epoch: f64, now: f64, twelve: bool, language: Language) -> String {
+    let (year, month, date, hour, minute) = format::local_time(epoch);
+    if year == format::local_time(now).0 {
+        return when_text(epoch, twelve, language);
+    }
+    let m = month.clamp(1, 12) as usize - 1;
+    let time = format::hour_minute(hour, minute, twelve, language);
+    match language {
+        Language::English => format!("{} {date}, {year}, {time}", MONTHS_EN[m]),
+        Language::Russian => format!("{date} {} {year}, {time}", MONTHS_RU[m]),
+        Language::Hungarian => format!("{year}. {} {date}. {time}", MONTHS_HU[m]),
+        Language::Chinese | Language::Japanese => format!("{year}年{month}月{date}日 {time}"),
+        Language::French => format!("{date} {} {year} à {time}", MONTHS_FR[m]),
+    }
+}
+
 /// The hour stepper's value: "3 PM" on a 12-hour clock, "15" on a 24-hour one.
 pub fn hour_text(hour: u32, twelve: bool, language: Language) -> String {
     if twelve {
@@ -226,7 +243,16 @@ pub fn will_start_text(file: &str, at: f64, twelve: bool, language: Language) ->
     }
 }
 
-/// Home's line under the scheduled file.
+/// Home's line under the scheduled file: when it starts, or when it joins the queue.
+pub fn home_text(s: &Scheduled, twelve: bool, language: Language) -> String {
+    if s.joins_queue {
+        let time = when_text(s.at, twelve, language);
+        return super::queue_text::text(language, "schedule_joins", &[("time", &time)]);
+    }
+    starts_text(s.at, twelve, language)
+}
+
+/// When a scheduled print starts.
 pub fn starts_text(at: f64, twelve: bool, language: Language) -> String {
     let time = when_text(at, twelve, language);
     match language {
@@ -258,6 +284,19 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn a_past_time_names_its_year_unless_its_this_one() {
+        let now = format::local_epoch(20_800, 12, 0);
+        let (year, ..) = format::local_time(now);
+        let before = format::local_epoch(20_800 - 400, 15, 5);
+        for language in [Language::English, Language::Russian, Language::Hungarian, Language::Chinese, Language::French]
+        {
+            assert_eq!(past_text(now, now, false, language), when_text(now, false, language));
+            let text = past_text(before, now, false, language);
+            assert!(text.contains(&(year - 1).to_string()) && text.contains("15:05"), "{text}");
+        }
+    }
+
     fn printer(status: serde_json::Value) -> Printer {
         let mut p = Printer::default();
         p.set_objects(&json!({"objects": [OBJECT]}));
@@ -270,7 +309,9 @@ mod tests {
         let p = printer(json!({"file": "", "at": null, "notice": null}));
         assert_eq!((scheduled(&p), notice(&p)), (None, None));
         let p = printer(json!({"file": "sub/a.gcode", "at": 1796592720.0, "notice": null}));
-        assert_eq!(scheduled(&p), Some(Scheduled { file: "sub/a.gcode".into(), at: 1796592720.0 }));
+        assert_eq!(scheduled(&p), Some(Scheduled { file: "sub/a.gcode".into(), at: 1796592720.0, joins_queue: false }));
+        let p = printer(json!({"file": "a.gcode", "at": 1796592720.0, "joins_queue": true, "notice": null}));
+        assert!(scheduled(&p).unwrap().joins_queue);
         let p = printer(json!({"file": "", "at": null,
             "notice": {"file": "a.gcode", "at": 1796592720.0, "reason": "failed", "message": "No file named a.gcode."}}));
         let n = notice(&p).unwrap();
@@ -281,8 +322,9 @@ mod tests {
             notice(&p).unwrap().reason_text(Language::English),
             "The printer was off or Klipper was stopped at that time."
         );
+        // Left by releases without the queue, which a scheduled print now joins.
         let p = printer(json!({"notice": {"file": "a.gcode", "at": 1.0, "reason": "print_started", "message": ""}}));
-        assert_eq!(notice(&p).unwrap().reason_text(Language::English), "Another print started first.");
+        assert_eq!(notice(&p), None);
         let p = printer(json!({"notice": {"file": "a.gcode", "at": 1.0, "reason": "later", "message": ""}}));
         assert_eq!(notice(&p), None);
     }
@@ -327,7 +369,10 @@ mod tests {
         assert_eq!(when_text(at, false, Language::English), "Dec 21, 15:05");
         assert_eq!(will_start_text("sub/a.gcode", at, false, Language::English), "a will start Dec 21, 15:05.");
         assert_eq!(starts_text(at, true, Language::English), "Starts Dec 21, 3:05 PM");
-        let s = Scheduled { file: "b.gcode".into(), at };
+        let s = Scheduled { file: "b.gcode".into(), at, joins_queue: false };
+        assert_eq!(home_text(&s, true, Language::English), "Starts Dec 21, 3:05 PM");
+        let joins = home_text(&Scheduled { joins_queue: true, ..s.clone() }, false, Language::English);
+        assert_eq!(joins, "Another print started first, so it joins the queue Dec 21, 15:05.");
         assert_eq!(replaces_text(&s, false, Language::English), "Replaces b, scheduled for Dec 21, 15:05.");
         let n = Notice { file: "b.gcode".into(), at, reason: Reason::Missed, message: String::new() };
         assert_eq!(didnt_start_text(&n, false, Language::English), "b didn't start at Dec 21, 15:05.");

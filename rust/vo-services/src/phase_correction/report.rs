@@ -13,9 +13,10 @@ use serde_json::{json, Map, Value};
 use vo_common::paths;
 
 use super::calibrate::{self, MotorResult, WeakRetry};
+use super::check;
 use super::lockin::{self, axes_verdict, phasor_um, Axes};
 use super::metrics::{self, CalPoint};
-use super::models::{self, Tables};
+use super::models;
 use super::num::{fmt_g, median, pyround, significant};
 use super::profiles::{self, tables_json};
 use super::session::{Failure, Session};
@@ -156,7 +157,7 @@ pub fn finish_calibration(session: &Session, results: &[MotorResult]) -> Result<
     let setup = &session.setup;
     let hs = &setup.harmonics;
     let when = local_time();
-    let (mut accepted, mut kept) = (Vec::new(), Vec::new());
+    let (mut accepted, mut kept, mut dropped) = (Vec::new(), Vec::new(), Vec::<String>::new());
     let mut motors = Map::new();
     let mut lines = Vec::new();
     let mut warnings = Vec::new();
@@ -165,14 +166,22 @@ pub fn finish_calibration(session: &Session, results: &[MotorResult]) -> Result<
         let motor = &session.motors[mi];
         let m = &motor.geometry;
         let name = m.name.clone();
-        let usable = profiles::has_tables(&result.tables);
+        let found = profiles::has_tables(&result.tables);
+        let previous = session.previous_tables(mi);
+        let decision = found.then(|| check::decide(&session.state.rows, &name, hs, &result.tables, previous.as_ref()));
+        let tables = decision.as_ref().map_or(&result.tables, |d| &d.tables);
+        // Neither the tables in use before, which stay as they are, nor empty
+        let usable = profiles::has_tables(tables)
+            && previous.as_ref().map(|t| profiles::tables_id(t, hs)) != Some(profiles::tables_id(tables, hs));
         if usable {
-            profiles::check_limits(&result.tables, hs, &name).map_err(Failure)?;
+            profiles::check_limits(tables, hs, &name).map_err(Failure)?;
             accepted.push(name.clone());
             entries.insert(
                 name.clone(),
-                profiles::entry(&motor.fingerprint, &when, &result.tables, hs, &setup.session),
+                profiles::entry(&motor.fingerprint, &when, tables, hs, &setup.session),
             );
+        } else if previous.is_some() && found && !profiles::has_tables(tables) {
+            dropped.push(name.clone());
         } else {
             kept.push(name.clone());
         }
@@ -190,7 +199,17 @@ pub fn finish_calibration(session: &Session, results: &[MotorResult]) -> Result<
             .collect();
         let summary = metrics::calibration_summary(&cal_points);
         let checks = models::interval_checks(&result.check_points(), m.period);
-        lines.push(calibrate::summary_line(&name, &summary, !usable));
+        lines.push(calibrate::summary_line(&name, &summary, !found));
+        if let Some(d) = &decision {
+            lines.push(d.line(&name));
+            if !usable {
+                lines.push(if dropped.contains(&name) || previous.is_none() {
+                    format!("{name}: no correction measured better than any - not corrected")
+                } else {
+                    format!("{name}: the previous correction measured best - kept")
+                });
+            }
+        }
         if let Some(note) = models::interval_note(&name, &checks) {
             lines.push(note.clone());
             warnings.push(note);
@@ -229,25 +248,25 @@ pub fn finish_calibration(session: &Session, results: &[MotorResult]) -> Result<
                 p
             })
             .collect();
-        let tables: &Tables = &result.tables;
         motors.insert(
             name.clone(),
             json!({
             "period_mm": m.period, "u": m.u, "fingerprint": motor.fingerprint, "accel": m.accel,
             "speeds": motor.plan.iter().map(|p| p.0).collect::<Vec<_>>(),
             "skipped": motor.skipped.iter().map(|(v, why)| json!({"speed": v, "reason": why})).collect::<Vec<_>>(),
-            "kept_previous": !usable, "points": points,
+            "kept_previous": !usable && !dropped.contains(&name), "points": points,
             "curve": metrics::cells_json(&metrics::calibration_curve(&cal_points)), "summary": summary,
             "tables": if usable { tables_json(tables, hs) } else { json!({"pos": {}, "neg": {}}) },
             "notes": if usable { notes_json(&result.notes, hs) } else { json!({"pos": {}, "neg": {}}) },
-            "tables_id": profiles::tables_id(tables, hs), "interval_checks": checks, "axes_check": axes}),
+            "tables_id": profiles::tables_id(tables, hs), "interval_checks": checks, "axes_check": axes,
+            "check": decision.as_ref().map(|d| d.json(&session.checks[mi]))}),
         );
     }
     let mut profile_path = None;
-    if !accepted.is_empty() {
+    if !accepted.is_empty() || !dropped.is_empty() {
         let mut steppers = Map::new();
         if let Some(old) = setup.profile.get("steppers").and_then(Value::as_object) {
-            for (n, e) in old {
+            for (n, e) in old.iter().filter(|(n, _)| !dropped.contains(n)) {
                 steppers.insert(n.clone(), entries.remove(n).unwrap_or_else(|| e.clone()));
             }
         }

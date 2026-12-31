@@ -57,11 +57,20 @@ class PhaseCorrection:
             # every stroke inside the axis limits minus the margin and the calibration area
             for x, y in (a["start"], a["end"]):
                 self.assertTrue(10.0 <= x <= 316.0 and 10.0 <= y <= 310.0, a)
+            self.assertLess(a["cruise"][0], a["cruise"][1])
+            # 4 points, and the check's runs count as 2
+            self.assertEqual(a["progress"]["total"], 6)
+        checks = [a for a in runs if a["kind"] == "compare"]
+        self.assertEqual(runs[-len(checks):], checks)
+        for a in runs[:-len(checks)]:
             self.assertIn(a["speed"], SPEEDS)
             self.assertIn(a["kind"], ("probe", "check", "refine"))
             self.assertEqual(list(a["tables"]), ["stepper_x"])
-            self.assertLess(a["cruise"][0], a["cruise"][1])
-            self.assertEqual(a["progress"]["total"], 4)
+        # then the new tables against no correction, twice in each direction, between the calibrated speeds
+        self.assertEqual({a["speed"] for a in checks}, {61.7})
+        self.assertEqual(sorted((a["arm"], a["dir"]) for a in checks),
+                         [("new", -1), ("new", -1), ("new", 1), ("new", 1), ("off", -1), ("off", -1), ("off", 1), ("off", 1)])
+        self.assertTrue(all((a["tables"] is None) == (a["arm"] == "off") for a in checks))
         self.assertTrue(runs[0]["messages"][0].startswith("phase correction calibration: stepper_x 39,97.5 mm/s"))
         # a probe is a constant correction in both directions
         probe = next(a for a in runs if any(a["tables"]["stepper_x"]["pos"][h] for h in ("1", "2", "4")))
@@ -82,11 +91,12 @@ class PhaseCorrection:
         motor = report["motors"]["stepper_x"]
         self.assertEqual(motor["speeds"], SPEEDS)
         self.assertEqual(motor["tables"], entry["tables"])
+        self.assertEqual((motor["check"]["speeds"], len(motor["check"]["picks"])), ([61.7], 2 * 3))
         self.assertEqual(len(motor["points"]), 2 * 2 * 3)
         self.assertLess(motor["summary"]["change"], -0.5)
-        self.assertEqual(len(report["runs"]), len(runs))
+        self.assertEqual(len(report["runs"]), len(runs) - len(checks))
         progress = json.loads(self.printer.read(f"{RESULTS}/progress.json"))
-        self.assertEqual((progress["done"], progress["total"], progress["current"]), (4, 4, None))
+        self.assertEqual((progress["done"], progress["total"], progress["current"]), (6, 6, None))
         self.assertEqual(len(progress["points"]), 12)
         # the captures are gone, only the session's own files stay
         self.assertEqual(sorted(p.name for p in self.printer.path(SESSION).iterdir()), ["setup.json", "state.json"])
@@ -185,6 +195,50 @@ class PhaseCorrection:
         self.assertEqual(json.loads(self.printer.read(f"{RESULTS}/profile.prev.json")), first)
         self.assertNotEqual(json.loads(self.printer.read(f"{RESULTS}/profile.json"))["steppers"]["stepper_x"]["tables"],
                             first["steppers"]["stepper_x"]["tables"])
+
+    def recalibrate(self, profile: dict) -> tuple[list[dict], dict]:
+        """A second calibration of a motor whose driver setup is what `profile` was measured with."""
+        self.printer.write(f"{RESULTS}/profile.json", json.dumps(profile))
+        self.simulated = sim.SimulatedPrinter(seed=9)
+        self.printer.path(f"{SESSION}/state.json").unlink()
+        self.write_setup(SESSION, sim.setup("calibrate", "20261208-120000", motors=("stepper_x",), speeds=SPEEDS,
+                                            profile=profile, previous=True, seed=4))
+        actions = self.drive(SESSION)
+        self.assertEqual(actions[-1]["action"], "done", actions[-1])
+        self.assertEqual({a["arm"] for a in actions[:-1] if a["kind"] == "compare"}, {"off", "previous", "new"})
+        report = json.loads(self.printer.read(f"{RESULTS}/calibration-20261208-120000.json"))
+        return actions, report["motors"]["stepper_x"]
+
+    def test_a_calibration_no_better_than_the_last_one_changes_nothing(self) -> None:
+        """A second calibration used to replace a good one even when it came out worse."""
+        # with little noise the first one is as good as it gets, so the second can't be better
+        self.simulated = sim.SimulatedPrinter(seed=3, noise=15.0)
+        self.calibrate()
+        first = json.loads(self.printer.read(f"{RESULTS}/profile.json"))
+        actions, motor = self.recalibrate(first)
+        done = actions[-1]
+        self.assertEqual((done["profile"], done["accepted"], done["kept"]), (None, [], ["stepper_x"]))
+        self.assertEqual(json.loads(self.printer.read(f"{RESULTS}/profile.json")), first)
+        self.assertFalse(self.printer.path(f"{RESULTS}/profile.prev.json").exists())
+        self.assertTrue(motor["kept_previous"])
+        self.assertTrue(any("previous correction measured best" in line for line in done["summary"]), done["summary"])
+
+    def test_a_better_calibration_replaces_only_what_it_improves(self) -> None:
+        self.calibrate()
+        first = json.loads(self.printer.read(f"{RESULTS}/profile.json"))
+        # The last calibration's H4 no longer fits this motor. The rest still does.
+        worn = json.loads(json.dumps(first))
+        tables = worn["steppers"]["stepper_x"]["tables"]
+        for direction in ("pos", "neg"):
+            tables[direction]["4"] = [[v, mag, phase + 1.5] for v, mag, phase in tables[direction]["4"]]
+        actions, motor = self.recalibrate(worn)
+        self.assertEqual(actions[-1]["accepted"], ["stepper_x"])
+        saved = json.loads(self.printer.read(f"{RESULTS}/profile.json"))["steppers"]["stepper_x"]["tables"]
+        picks = {(p["h"], p["dir"]): p["arm"] for p in motor["check"]["picks"]}
+        self.assertEqual([picks[h, d] for h in (2, 4) for d in (1, -1)], ["previous", "previous", "new", "new"])
+        for name in ("pos", "neg"):
+            self.assertEqual({h: saved[name][h] == tables[name][h] for h in ("2", "4")}, {"2": True, "4": False})
+        self.assertEqual(json.loads(self.printer.read(f"{RESULTS}/profile.prev.json")), worn)
 
     def test_the_command_line(self) -> None:
         result = self.call("start")

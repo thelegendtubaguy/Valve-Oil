@@ -118,7 +118,11 @@ pub struct FileMeta {
     pub filament_total: Option<f64>,
     /// Grams.
     pub filament_weight_total: Option<f64>,
+    /// Grams by tool, where Moonraker says them.
+    pub filament_weights: Vec<Option<f64>>,
     pub layer_height: Option<f64>,
+    /// The nozzle size it was sliced for, in mm.
+    pub nozzle: Option<f64>,
     pub filament_type: Option<String>,
     pub thumbnails: Vec<Thumbnail>,
     /// The slicer that wrote the file ("OrcaSlicer").
@@ -129,6 +133,12 @@ pub struct FileMeta {
     pub filament_colors: Vec<String>,
     /// The tools the print uses, when the file names them (`used_extruders`, else `referenced_tools`).
     pub tools: Vec<u32>,
+    /// When the file was last written, as Moonraker gives it.
+    pub modified: Option<f64>,
+    /// What each plate of a `.3mf` with several prints, by its number (`vo_plates`). The rest is the first one's.
+    pub plates: Vec<(u64, FileMeta)>,
+    /// What they print together, for [`FileMeta::whole`].
+    pub together: Option<Box<FileMeta>>,
 }
 
 impl FileMeta {
@@ -178,7 +188,19 @@ impl FileMeta {
                 tools.push(t as u32);
             }
         }
-        FileMeta {
+        let plates: Vec<(u64, FileMeta)> = present("vo_plates")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|plate| {
+                let index = plate["index"].as_u64()?;
+                Some((index, FileMeta::parse(filename, &vo_common::plates::metadata_of(v, index)?)))
+            })
+            .collect();
+        let mut meta = FileMeta {
+            plates,
+            together: None,
+            modified: num("modified"),
             slicer: v.get("slicer").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(String::from),
             filament_types: v.get("filament_type").map(list).unwrap_or_default(),
             filament_colors,
@@ -187,12 +209,55 @@ impl FileMeta {
             estimated_time: num("estimated_time"),
             filament_total: num("filament_total"),
             filament_weight_total: num("filament_weight_total"),
+            filament_weights: v["filament_weights"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|w| w.as_f64().filter(|g| g.is_finite() && *g >= 0.0))
+                .collect(),
             layer_height: num("layer_height"),
+            nozzle: num("nozzle_diameter"),
             // "PLA;PLA" from multi-filament projects reads as its first type.
             filament_type: filament_type
                 .map(|t| t.split(';').next().unwrap_or("").trim().to_string())
                 .filter(|t| !t.is_empty()),
             thumbnails,
+        };
+        if meta.plates.len() > 1 {
+            meta.together = Some(Box::new(meta.all_plates()));
+        }
+        meta
+    }
+
+    /// What the plate Klipper's `print_stats.plateindex` names prints: the file's own metadata, but for a `.3mf` with
+    /// several plates.
+    pub fn plate(&self, index: &str) -> &FileMeta {
+        let index = index.parse::<u64>().ok();
+        self.plates.iter().find(|(i, _)| Some(*i) == index).map_or(self, |(_, plate)| plate)
+    }
+
+    /// `metaOfPlates`: what every plate of the file prints together, for a print of the whole file.
+    pub fn whole(&self) -> &FileMeta {
+        self.together.as_deref().unwrap_or(self)
+    }
+
+    fn all_plates(&self) -> FileMeta {
+        let own = FileMeta { plates: Vec::new(), ..self.clone() };
+        let plates = || self.plates.iter().map(|(_, plate)| plate);
+        let sum = |field: fn(&FileMeta) -> Option<f64>| plates().map(field).sum::<Option<f64>>();
+        let mut tools: Vec<u32> = plates().flat_map(|plate| plate.tools.iter().copied()).collect();
+        tools.sort_unstable();
+        tools.dedup();
+        let most = plates().map(|plate| plate.filament_weights.len()).max().unwrap_or(0);
+        let known = plates().all(|plate| !plate.filament_weights.is_empty());
+        let grams = |tool: usize| plates().map(|p| p.filament_weights.get(tool).copied().unwrap_or(Some(0.0))).sum();
+        FileMeta {
+            estimated_time: sum(|plate| plate.estimated_time),
+            filament_total: sum(|plate| plate.filament_total),
+            filament_weight_total: sum(|plate| plate.filament_weight_total),
+            tools,
+            filament_weights: (0..if known { most } else { 0 }).map(grams).collect(),
+            ..own
         }
     }
 
@@ -215,6 +280,17 @@ impl FileMeta {
             None => thumb.relative_path.clone(),
         }
     }
+}
+
+/// What a print of one plate is known by where its file's path is asked for, such as its picture's: the path, and the
+/// plate behind a character no file name has. A file with one plate goes by its path alone.
+pub fn print_key(file: &str, plate: Option<u64>) -> String {
+    plate.map_or_else(|| file.to_string(), |plate| format!("{file}\0{plate}"))
+}
+
+/// The path and the plate in a [`print_key`], the plate as Klipper's `print_stats` says it, "" for none.
+pub fn split_key(key: &str) -> (&str, &str) {
+    key.split_once('\0').unwrap_or((key, ""))
 }
 
 /// A print in Moonraker's history.
@@ -294,6 +370,33 @@ mod tests {
         assert_eq!(t.width, 160);
         assert_eq!(meta.thumbnail_path(t), "parts/.thumbs/stand-160x160.png");
         assert_eq!(meta.thumbnail_for(500).unwrap().width, 300);
+    }
+
+    #[test]
+    fn each_plate_of_a_3mf_has_its_own_numbers_and_picture() {
+        let meta = FileMeta::parse(
+            "USB/part.gcode.3mf",
+            &json!({"estimated_time": 22680, "filament_total": 41250.0, "filament_type": "PETG;PLA", "used_extruders": [0],
+                "filament_weights": [122.5],
+                "thumbnails": [{"width": 512, "height": 512, "relative_path": ".thumbs/USB/part.gcode/plate_1.png"}],
+                "vo_plates": [
+                    {"index": 1, "estimated_time": 22680, "filament_total": 41250.0, "used_extruders": [0]},
+                    {"index": 2, "estimated_time": 14040, "filament_total": 27500.0, "used_extruders": [1],
+                     "filament_weights": null}]}),
+        );
+        let second = meta.plate("2");
+        assert_eq!((second.estimated_time, second.filament_total), (Some(14040.0), Some(27500.0)));
+        assert_eq!((&second.tools, &second.filament_weights), (&vec![1], &vec![]));
+        assert_eq!(second.filament_types, ["PETG", "PLA"], "what the plates share");
+        assert_eq!(second.thumbnail_path(&second.thumbnails[0]), ".thumbs/USB/part.gcode/plate_2.png");
+        let whole = meta.whole();
+        assert_eq!((whole.estimated_time, whole.filament_total), (Some(36720.0), Some(68750.0)));
+        assert_eq!((&whole.tools, &whole.filament_weights), (&vec![0, 1], &vec![]), "one plate doesn't say its grams");
+        assert_eq!(split_key(&print_key("a.gcode.3mf", Some(2))), ("a.gcode.3mf", "2"));
+        assert_eq!(split_key(&print_key("a.gcode", None)), ("a.gcode", ""));
+        for first in ["1", "", "7"] {
+            assert_eq!(meta.plate(first).estimated_time, Some(22680.0), "{first:?}");
+        }
     }
 
     #[test]

@@ -13,6 +13,7 @@
       "home_z": "Origine Z",
       "mesh": "Maillage du plateau",
       "measure_z": "Mesure de l’offset Z",
+      "measure_filament": "Mesure du filament",
       "prime": "Chauffe et ligne d’amorce"
     },
     "stage_temp": "{{temp}}°",
@@ -37,7 +38,10 @@
     "flow": "Débit {{pct}} %",
     "printing": "Impression",
     "slicer": "Trancheur",
-    "print_again": "Réimprimer"
+    "print_again": "Réimprimer",
+    "measuring_filament": "Mesure de {{name}}",
+    "measuring_skip": "Passer",
+    "measured_pa": "PA mesuré"
   },
   "runout": {
     "title": "{{slot}} est vide",
@@ -85,7 +89,7 @@
     },
     "z_offset": {
       "title": "L’offset Z n’a pas pu être mesuré",
-      "body": "La console dit pourquoi. Reprendre imprime avec l’offset Z enregistré, vérifiez-le d’abord. Pour mesurer à nouveau, annulez et relancez."
+      "body": "Reprendre imprime avec l’offset Z enregistré, vérifiez-le d’abord. Pour mesurer à nouveau, annulez et relancez."
     },
     "paused_by_print": {
       "title": "L’impression s’est mise en pause",
@@ -122,7 +126,6 @@
     "starts": "Démarre le {{time}}",
     "cancel": "Annuler la programmation",
     "not_started": "{{file}} n’a pas démarré le {{time}}.",
-    "print_started": "Une autre impression a démarré avant.",
     "missed": "L’imprimante était éteinte ou Klipper arrêté à ce moment-là."
   },
   "recent": {
@@ -170,6 +173,10 @@
     "title": "Ajuster",
     "z_step": "Pas de l’offset Z",
     "flow": "Débit",
+    "flow_slowed": "Ralenti à {{flow}} mm³/s",
+    "flow_let": "Ne pas limiter",
+    "flow_hold": "Limiter à {{flow}} mm³/s",
+    "flow_off": "Sans limite pour cette impression",
     "z_offset": "Offset Z",
     "aux_fan": "Ventilateur aux.",
     "exhaust_fan": "Extraction",

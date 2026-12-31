@@ -115,6 +115,138 @@
   "vendor": "Generic",
   "type": "PETG-CF"
  },
+ "QFH01": {
+  "vendor": "Generic",
+  "type": "ASA"
+ },
+ "QFH02": {
+  "vendor": "Generic",
+  "type": "ASA-AERO"
+ },
+ "QFH03": {
+  "vendor": "Generic",
+  "type": "ASA-CF"
+ },
+ "QFH04": {
+  "vendor": "Generic",
+  "type": "ABS-GF"
+ },
+ "QFH05": {
+  "vendor": "Generic",
+  "type": "ABS-S"
+ },
+ "QFH06": {
+  "vendor": "Generic",
+  "type": "PA"
+ },
+ "QFH07": {
+  "vendor": "Generic",
+  "type": "PA-CF"
+ },
+ "QFH08": {
+  "vendor": "Generic",
+  "type": "PA6-CF"
+ },
+ "QFH09": {
+  "vendor": "Generic",
+  "type": "PA6-GF"
+ },
+ "QFH10": {
+  "vendor": "Generic",
+  "type": "PA12-CF"
+ },
+ "QFH11": {
+  "vendor": "Generic",
+  "type": "PAHT"
+ },
+ "QFH12": {
+  "vendor": "Generic",
+  "type": "PAHT-CF"
+ },
+ "QFH13": {
+  "vendor": "Generic",
+  "type": "PAHT-GF"
+ },
+ "QFH14": {
+  "vendor": "Generic",
+  "type": "PAHT-S"
+ },
+ "QFH15": {
+  "vendor": "Generic",
+  "type": "PA-S"
+ },
+ "QFH16": {
+  "vendor": "Generic",
+  "type": "PC-CF"
+ },
+ "QFH17": {
+  "vendor": "Generic",
+  "type": "PC-GF"
+ },
+ "QFH18": {
+  "vendor": "Generic",
+  "type": "PC-FR"
+ },
+ "QFH19": {
+  "vendor": "Generic",
+  "type": "PC-ABS-FR"
+ },
+ "QFH20": {
+  "vendor": "Generic",
+  "type": "PEBA"
+ },
+ "QFH21": {
+  "vendor": "Generic",
+  "type": "PET"
+ },
+ "QFH22": {
+  "vendor": "Generic",
+  "type": "PET-CF"
+ },
+ "QFH23": {
+  "vendor": "Generic",
+  "type": "PET-GF"
+ },
+ "QFH24": {
+  "vendor": "Generic",
+  "type": "PETG-GF"
+ },
+ "QFH25": {
+  "vendor": "Generic",
+  "type": "PLA-AERO"
+ },
+ "QFH26": {
+  "vendor": "Generic",
+  "type": "PLA-CF"
+ },
+ "QFH27": {
+  "vendor": "Generic",
+  "type": "PLA-S"
+ },
+ "QFH28": {
+  "vendor": "Generic",
+  "type": "PPA-CF"
+ },
+ "QFH29": {
+  "vendor": "Generic",
+  "type": "PPS-CF"
+ },
+ "QFH30": {
+  "vendor": "Generic",
+  "type": "PPS-GF"
+ },
+ "QFH31": {
+  "vendor": "Generic",
+  "type": "PVA"
+ },
+ "QFH32": {
+  "vendor": "Generic",
+  "type": "TPU-AERO"
+ },
+ "QFH33": {
+  "vendor": "Generic",
+  "type": "TPU-GF"
+ },
  "QFL10": {
   "vendor": "HATCHBOX",
   "type": "PLA"

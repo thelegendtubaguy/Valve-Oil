@@ -11,6 +11,7 @@
 // reads the same run record as the service and says while a run is going, so once Klipper has been ready for a while
 // without saying so, the page stops waiting: the update stopped (its own warning says so) or ended unseen.
 import { createStore, patcher, useStore } from '../lib/store'
+import { session } from '../lib/page'
 import { getRenamedItem, readIdList, withId } from '../lib/storage'
 import { errorText, saveBlob } from '../lib/browser'
 import { printer, serviceOrigin, type PrinterState } from './printer'
@@ -91,7 +92,7 @@ const UPDATE_RUNNING_WARNING = 'valve_oil_update_running'
 
 function loadUpdating(): boolean {
   try {
-    const since = Number(getRenamedItem(sessionStorage, UPDATING_KEY, OLD_UPDATING_KEY))
+    const since = Number(getRenamedItem(session, UPDATING_KEY, OLD_UPDATING_KEY))
     return Number.isFinite(since) && since > 0 && Date.now() - since < UPDATING_KEPT_MS
   } catch {
     return false
@@ -100,8 +101,8 @@ function loadUpdating(): boolean {
 
 function saveUpdating(updating: boolean) {
   try {
-    if (!updating) sessionStorage.removeItem(UPDATING_KEY)
-    else if (!sessionStorage.getItem(UPDATING_KEY)) sessionStorage.setItem(UPDATING_KEY, String(Date.now()))
+    if (!updating) session.removeItem(UPDATING_KEY)
+    else if (!session.getItem(UPDATING_KEY)) session.setItem(UPDATING_KEY, String(Date.now()))
   } catch {
     // Private browsing can refuse storage; this page still knows.
   }

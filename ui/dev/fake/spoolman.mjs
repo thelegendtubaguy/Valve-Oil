@@ -1,20 +1,23 @@
-// Spoolman: Moonraker's Spoolman component and a made-up Spoolman, with Valve Oil's vo_spoolman Klipper module
-// giving each QIDI Box slot its spool (docs/spoolman.md).
+// Where spools are kept: the printer's own spool library (spool-library.mjs) unless told otherwise, or a made-up
+// Spoolman, with Moonraker's side of both and Valve Oil's vo_spool_library Klipper module giving each QIDI Box slot its
+// spool (docs/spoolman.md).
 //
-// Moonraker reports the `spoolman` component only when started with `--spoolman`, which takes an optional mode:
-//
-//   --spoolman          Moonraker forwards live spool changes
+//   --spools <n>        the library holds n more made-up spools, to page through
+//   --spools off        spools are kept nowhere
+//   --spoolman          Spoolman, and Moonraker forwards live spool changes
 //   --spoolman legacy   Moonraker only answers proxy reads
 //   --spoolman offline  Spoolman unreachable
 //
-// `VO_SPOOLMAN CONNECTED=0` and `=1` take Spoolman away and back at runtime. While printing, the active spool uses
-// about a gram every 10 s. vo_spoolman is there either way; with --spoolman, 1A, 1B, 2A, and the external spool
-// start with spools, and 1B is loaded. 1A's and 1B's spools have tags. Spool 12 and its filament have no weight, so
+// Settings -> Add-ons changes between them. `VO_SPOOLS CONNECTED=0` and `=1` stop the library, or take Spoolman away,
+// and bring it back. While printing, the active spool uses about a gram every 10 s. In both, some slots start with
+// spools, 1B is loaded, and 1A's and 1B's spools have tags. Spoolman's spool 12 and its filament have no weight, so
 // Spoolman refuses to set the filament left on it.
 //
-// `VO_SPOOLMAN_TAG SLOT=<n> TAG=<name>` stands in for vo_box_rfid's report of QIDI's read of a slot, as when a spool is
-// inserted; without TAG the read found none. A new tag clears the slot's spool and lists it as needing one, a tag
-// given a spool brings it to the slot, and the tags `a1` and `b1` are 1A's and 1B's.
+// `VO_SPOOL_TAG SLOT=<n> TAG=<name>` stands in for vo_box_rfid's report of QIDI's read of a slot, as when a spool is
+// inserted; without TAG the read found none. A tag with a spool brings it to the slot, and the tags `a1` and `b1` are
+// 1A's and 1B's. In Spoolman a new tag clears the slot's spool and lists it as needing one. In the library the slot's
+// untagged spool takes the tag, or a new one starts when the slot loads.
+import { spoolLibrary } from './spool-library.mjs'
 
 const EXTERNAL_SLOT = 16
 const label = (slot) => (slot === EXTERNAL_SLOT ? 'External spool' : `${Math.floor(slot / 4) + 1}${'ABCD'[slot % 4]}`)
@@ -118,15 +121,27 @@ function view(s) {
 
 export function install(fake) {
   const { args, set, broadcast, pushConsole, rpcError } = fake
-  let enabled = 'spoolman' in args
+  // As vo_spool_library names the places, or null for Off.
+  let place = 'spoolman' in args ? 'spoolman' : args.spools === 'off' ? null : 'library'
+  const spoolman = () => place === 'spoolman'
   const mode = typeof args.spoolman === 'string' && !args.spoolman.startsWith('--') ? args.spoolman : 'live'
   let reachable = mode !== 'offline'
   let active = null
-  // vo_spoolman's saved spools by slot, kept in the saved variable the module uses.
-  let slots = enabled ? { slot0: 1, slot1: 2, slot4: 5, slot16: 9 } : {}
+  const announce = (event) => broadcast('notify_vo_spool_library_changed', [event])
+  const library = spoolLibrary(Number(args.spools) || 0, (event) => {
+    if (place !== 'library' || !reachable) return
+    announce(event)
+    // Moonraker's patch has Klipper take a deleted spool off its slot.
+    if (event.type === 'deleted') forget(event.payload.id)
+  })
+  // vo_spool_library_spools, the slots' spools in the library, and the spool each tag belongs to.
+  let librarySlots = { ...library.slots }
+  const libraryTags = { a1: 1, b1: 2 }
+  // vo_spoolman_spools, the slots' spools in Spoolman.
+  let slots = spoolman() ? { slot0: 1, slot1: 2, slot4: 5, slot16: 9 } : {}
   // vo_spoolman_tags: the spool each tag belongs to, and the tag last read in each slot ('' for none).
-  let links = enabled ? { a1: 1, b1: 2 } : {}
-  let slotTags = enabled ? { slot0: 'a1', slot1: 'b1' } : {}
+  let links = spoolman() ? { a1: 1, b1: 2 } : {}
+  let slotTags = { slot0: 'a1', slot1: 'b1' }
   // vo_spoolman_untracked: the new tag each slot was set to go without a spool for (Without tracking).
   let untracked = {}
   let synced = null
@@ -143,17 +158,115 @@ export function install(fake) {
   let startingWeight = 0
   let locations = false
   const needsSpool = () =>
-    autoCreate || Object.keys(slots).length || Object.keys(links).length
+    !spoolman() ? [] : autoCreate || Object.keys(slots).length || Object.keys(links).length
       ? Object.keys(slotTags)
           .filter((k) => slotTags[k] && !(slotTags[k] in links) && !(k in slots) && untracked[k] !== slotTags[k])
           .sort((a, b) => Number(a.slice(4)) - Number(b.slice(4)))
       : []
   const moduleStatus = () => {
     const slot = loadedSlot()
+    if (place) last = place
     return {
-      loaded_slot: slot == null ? null : `slot${slot}`, spools: { ...slots }, needs_spool: needsSpool(),
-      auto_create: autoCreate, starting_weight: startingWeight, locations,
+      place, loaded_slot: slot == null ? null : `slot${slot}`, spools: { ...(last === 'library' ? librarySlots : slots) }, needs_spool: needsSpool(),
+      auto_create: spoolman() && autoCreate, starting_weight: startingWeight, locations: last === 'library' ? null : locations,
     }
+  }
+  // Off keeps the spools of the place before it.
+  let last = place
+
+  // ---- the library's slots ----
+  function slotFilament(key) {
+    const id = vars()[`filament_${key}`]
+    const color = vars()[`color_${key}`]
+    const [name, f] = Object.entries(fake.filaments).find(([, f]) => f.filament_id === id) ?? []
+    return { library: f ? id : null, vendor: f?.filament_vendor ?? null, name: name ?? null, material: f?.type ?? null, colors: [color ?? []].flat() }
+  }
+  const saveLibrary = (next) => {
+    librarySlots = next
+    set('save_variables', { variables: { ...vars(), vo_spool_library_spools: { ...next } } })
+    sync()
+  }
+  function forget(id) {
+    const key = Object.keys(librarySlots).find((k) => librarySlots[k] === id)
+    if (key) saveLibrary(Object.fromEntries(Object.entries(librarySlots).filter(([k]) => k !== key)))
+  }
+  // The library answers a moment later, and not at all while it's stopped.
+  const asked = {}
+  function ask(key, answer) {
+    const turn = (asked[key] = {})
+    setTimeout(() => {
+      if (asked[key] !== turn) return
+      delete asked[key]
+      if (place !== 'library' || !reachable) return
+      const id = answer()
+      if (id == null || librarySlots[key] === id) return
+      const previous = librarySlots[key]
+      const next = { ...librarySlots }
+      give(next, key, id)
+      saveLibrary(next)
+      if (previous) library.left(previous)
+    }, 400)
+  }
+  const startSpool = (key) => {
+    const tag = slotTags[key]
+    const id = library.start(slotFilament(key), !!tag)
+    if (tag) libraryTags[tag] = id
+    return id
+  }
+  // What Klipper checks twice a second: a loaded slot without a spool, a slot that empties, and a corrected filament.
+  const seen = {}
+  function followSlots() {
+    const loaded = loadedSlot()
+    for (let slot = 0; slot <= EXTERNAL_SLOT; slot++) {
+      const key = `slot${slot}`
+      const filament = JSON.stringify(slotFilament(key))
+      const present = slot === EXTERNAL_SLOT || st()[`box_stepper ${key}`]?.runout_button === 0
+      const before = seen[key]
+      seen[key] = { filament, present }
+      const id = librarySlots[key]
+      if (before?.present && !present && slot !== loaded && id) {
+        slotTags[key] = ''
+        forget(id)
+        library.left(id)
+      } else if (!id && slot === loaded && present && !asked[key]) ask(key, () => startSpool(key))
+      else if (id && before && before.filament !== filament && reachable) library.setFilament(id, JSON.parse(filament))
+    }
+  }
+  function libraryCommand(p) {
+    if (p.FORGET != null) return forget(Number(p.FORGET))
+    if (p.RESET === '1') return saveLibrary({})
+    const slot = p.SLOT != null ? Number(p.SLOT) : loadedSlot()
+    if (!(Number.isInteger(slot) && slot >= 0 && slot <= EXTERNAL_SLOT)) throw rpcError("Error on 'VO_SPOOL_LIBRARY': SLOT must be between 0 and 16")
+    const key = `slot${slot}`
+    if (p.NEW === '1') return ask(key, () => startSpool(key))
+    if (p.SPOOL === '0') return forget(librarySlots[key])
+    if (p.SPOOL != null) {
+      const id = Number(p.SPOOL)
+      return ask(key, () => {
+        if (!library.has(id)) return null
+        if (slotTags[key]) libraryTags[slotTags[key]] = id
+        library.keep(id)
+        return id
+      })
+    }
+    pushConsole(['// Spools:', ...Object.entries(librarySlots).map(([k, id]) => `// ${label(Number(k.slice(4)))}: spool ${id}`)].join('\n'))
+  }
+  function libraryTag(key, tag) {
+    slotTags[key] = tag
+    if (!tag) return
+    ask(key, () => {
+      if (library.has(libraryTags[tag])) return libraryTags[tag]
+      if (!librarySlots[key]) return null
+      library.keep(librarySlots[key])
+      return (libraryTags[tag] = librarySlots[key])
+    })
+  }
+  /** Weighs a slot's spool in the library at `grams` left, starting one where the slot has none. */
+  fake.slotSpool = (slot, grams) => {
+    if (place !== 'library') return
+    const key = `slot${slot}`
+    if (!librarySlots[key]) saveLibrary({ ...librarySlots, [key]: startSpool(key) })
+    library.answer('PATCH', `/v1/spool/${librarySlots[key]}`, '', { initial_weight: 1000, remaining_weight: grams })
   }
   // A spool is in one slot at a time: giving it to a slot takes it off the others, whose labels are returned.
   function give(next, key, spool) {
@@ -169,13 +282,14 @@ export function install(fake) {
     broadcast('notify_active_spool_set', [{ spool_id: id }])
   }
 
-  // As vo_spoolman does twice a second: the loaded slot's spool becomes the active one, when any slot has a spool.
+  // As vo_spool_library does twice a second: the loaded slot's spool becomes the active one, when any slot has a spool.
   function sync() {
     if (!st().save_variables) return
     const status = moduleStatus()
-    const prev = st().vo_spoolman
-    if (!prev || JSON.stringify(prev) !== JSON.stringify(status)) set('vo_spoolman', status)
-    if (!enabled || status.loaded_slot == null) return (synced = null)
+    const prev = st().vo_spool_library
+    if (!prev || JSON.stringify(prev) !== JSON.stringify(status)) set('vo_spool_library', status)
+    if (place === 'library') return setActive(status.spools[status.loaded_slot] ?? null)
+    if (!place || status.loaded_slot == null) return (synced = null)
     if (!Object.keys(slots).length && !Object.keys(links).length) {
       // Clearing the last spool or tag makes no spool active; after that the active spool is left alone.
       if (synced != null) setActive(null)
@@ -186,7 +300,11 @@ export function install(fake) {
     synced = key
     setActive(slots[status.loaded_slot] ?? null)
   }
-  setInterval(sync, 500)
+  setInterval(() => {
+    if (!st().save_variables) return
+    if (place === 'library') followSlots()
+    sync()
+  }, 500)
 
   function save(next) {
     slots = next
@@ -197,23 +315,26 @@ export function install(fake) {
   fake.status((status) => {
     status.save_variables.variables.vo_spoolman_spools = { ...slots }
     status.save_variables.variables.vo_spoolman_tags = { links: { ...links }, slots: { ...slotTags } }
-    status.vo_spoolman = { loaded_slot: null, spools: { ...slots }, needs_spool: needsSpool(), auto_create: autoCreate, starting_weight: startingWeight, locations }
+    status.save_variables.variables.vo_spool_library_spools = { ...librarySlots }
+    status.vo_spool_library = { ...moduleStatus(), loaded_slot: null }
+    for (const key of Object.keys(seen)) delete seen[key]
     queueMicrotask(sync)
   })
 
   fake.commands({
-    VO_SPOOLMAN_SLOT: 'Set or list the Spoolman spool for each QIDI Box slot',
-    VO_SPOOLMAN_TAG: "Fake: a QIDI read of a slot's spool tag (SLOT=, TAG= or none)",
-    ...(enabled ? { VO_SPOOLMAN: 'Fake: take Spoolman away (CONNECTED=0) or back' } : {}),
+    VO_SPOOL_LIBRARY: 'Set or list the spool for each QIDI Box slot',
+    VO_SPOOL_TAG: "Fake: a QIDI read of a slot's spool tag (SLOT=, TAG= or none)",
+    VO_SPOOLS: 'Fake: stop the spool library, or take Spoolman away (CONNECTED=0), or bring it back',
   })
 
   fake.gcode(async (C, p) => {
-    if (C === 'VO_SPOOLMAN_SLOT') {
+    if (C === 'VO_SPOOL_LIBRARY') {
       if (p.LOCATIONS != null) {
         locations = p.LOCATIONS === '1'
         sync()
         return true
       }
+      if (place === 'library') return libraryCommand(p), true
       if (p.AUTO_CREATE != null) {
         autoCreate = p.AUTO_CREATE === '1'
         startingWeight = autoCreate ? Number(p.WEIGHT ?? 0) : 0
@@ -231,20 +352,20 @@ export function install(fake) {
       }
       if (p.SPOOL == null) {
         const keys = Object.keys(slots).sort((a, b) => Number(a.slice(4)) - Number(b.slice(4)))
-        if (!keys.length) pushConsole("// Spoolman: no slot has a spool, so the active spool doesn't follow the loaded slot. Set one with VO_SPOOLMAN_SLOT SLOT=<n> SPOOL=<id>.")
+        if (!keys.length) pushConsole("// Spoolman: no slot has a spool, so the active spool doesn't follow the loaded slot. Set one with VO_SPOOL_LIBRARY SLOT=<n> SPOOL=<id>.")
         else {
           const loaded = loadedSlot()
           const lines = ['Spoolman spools:', ...keys.map((k) => `${label(Number(k.slice(4)))}: spool ${slots[k]}`)]
           if (loaded != null) lines.push(`Loaded: ${label(loaded)}, ${slots[`slot${loaded}`] ? `spool ${slots[`slot${loaded}`]}` : 'no spool'}`)
-          if (!enabled) lines.push("Moonraker's Spoolman integration isn't connected; add [spoolman] to moonraker.conf.")
+          if (!spoolman()) lines.push("Moonraker's Spoolman integration isn't connected; add [spoolman] to moonraker.conf.")
           pushConsole(lines.map((l) => `// ${l}`).join('\n'))
         }
         return true
       }
       const spool = Number(p.SPOOL)
       let slot = p.SLOT != null ? Number(p.SLOT) : loadedSlot()
-      if (!Number.isInteger(spool) || spool < 0) throw rpcError(`Error on 'VO_SPOOLMAN_SLOT': SPOOL must have minimum of 0`)
-      if (p.SLOT != null && !(Number.isInteger(slot) && slot >= 0 && slot <= EXTERNAL_SLOT)) throw rpcError(`Error on 'VO_SPOOLMAN_SLOT': SLOT must be between 0 and 16`)
+      if (!Number.isInteger(spool) || spool < 0) throw rpcError(`Error on 'VO_SPOOL_LIBRARY': SPOOL must have minimum of 0`)
+      if (p.SLOT != null && !(Number.isInteger(slot) && slot >= 0 && slot <= EXTERNAL_SLOT)) throw rpcError(`Error on 'VO_SPOOL_LIBRARY': SLOT must be between 0 and 16`)
       if (slot == null) throw rpcError('Spoolman: no slot is recorded as loaded; name one with SLOT=')
       const next = { ...slots }
       const key = `slot${slot}`
@@ -269,11 +390,12 @@ export function install(fake) {
       )
       return true
     }
-    if (C === 'VO_SPOOLMAN_TAG') {
+    if (C === 'VO_SPOOL_TAG') {
       const slot = Number(p.SLOT)
-      if (!(Number.isInteger(slot) && slot >= 0 && slot < EXTERNAL_SLOT)) throw rpcError(`Error on 'VO_SPOOLMAN_TAG': SLOT must be between 0 and 15`)
+      if (!(Number.isInteger(slot) && slot >= 0 && slot < EXTERNAL_SLOT)) throw rpcError(`Error on 'VO_SPOOL_TAG': SLOT must be between 0 and 15`)
       const key = `slot${slot}`
       const tag = p.TAG ?? ''
+      if (place === 'library') return libraryTag(key, tag), true
       const previous = slotTags[key]
       const next = { ...slots }
       if (tag) for (const k of Object.keys(slotTags)) if (slotTags[k] === tag) slotTags[k] = ''
@@ -288,17 +410,17 @@ export function install(fake) {
         }
       } else if (tag === previous && key in next) links[tag] = next[key]
       else if (key in next) {
-        message = `Spoolman: ${label(slot)} has a spool with a new tag, so it's no longer spool ${next[key]}. Choose its spool with Change spool, or VO_SPOOLMAN_SLOT SLOT=${slot} SPOOL=<id>.`
+        message = `Spoolman: ${label(slot)} has a spool with a new tag, so it's no longer spool ${next[key]}. Choose its spool with Change spool, or VO_SPOOL_LIBRARY SLOT=${slot} SPOOL=<id>.`
         delete next[key]
-      } else if (Object.keys(next).length || Object.keys(links).length) message = `Spoolman: ${label(slot)} has a spool with a new tag. Choose its spool with Change spool, or VO_SPOOLMAN_SLOT SLOT=${slot} SPOOL=<id>.`
+      } else if (Object.keys(next).length || Object.keys(links).length) message = `Spoolman: ${label(slot)} has a spool with a new tag. Choose its spool with Change spool, or VO_SPOOL_LIBRARY SLOT=${slot} SPOOL=<id>.`
       save(next)
       if (message) pushConsole(`// ${message}`)
       return true
     }
-    if (C === 'VO_SPOOLMAN' && enabled) {
+    if (C === 'VO_SPOOLS') {
       reachable = p.CONNECTED !== '0'
       broadcast('notify_spoolman_status_changed', [{ spoolman_connected: reachable }])
-      pushConsole(`// Fake Spoolman ${reachable ? 'reachable' : 'unreachable'}.`)
+      pushConsole(`// Fake ${spoolman() ? 'Spoolman' : 'spool library'} ${reachable ? 'reachable' : 'unreachable'}.`)
       return true
     }
     return false
@@ -306,7 +428,8 @@ export function install(fake) {
 
   const port = Number(args.port ?? 7125)
   const demo = `http://127.0.0.1:${port}/spoolman`
-  let server = enabled ? demo : null
+  let server = spoolman() ? demo : null
+  const keeps = () => ({ library: 'printer', spoolman: 'spoolman' })[place] ?? 'off'
 
   fake.http(async (req, res, path) => {
     const setup = '/vo-addons/api/addons/spoolman'
@@ -319,29 +442,34 @@ export function install(fake) {
     }
     if (req.method === 'POST' && path !== setup) {
       if (req.headers['x-valve-oil'] !== 'addons') return send(403, { error: 'Missing X-Valve-Oil header.' })
-      if (printerBusy) return send(409, { error: 'Spoolman can be configured only while the printer is idle.' })
+      if (printerBusy) return send(409, { error: 'Where spools are kept can be changed only while the printer is idle.' })
       let raw = ''
       for await (const chunk of req) raw += chunk
       let body
       try { body = JSON.parse(raw) } catch { return send(400, { error: 'Expected a JSON request.' }) }
-      if (body?.previous !== server) return send(409, { error: 'The saved address changed.' })
-      if (body?.server !== demo || !reachable) return send(502, { error: "The printer couldn't reach Spoolman at that address." })
-      enabled = true
-      server = demo
+      if (body?.previous !== (place === 'library' ? 'printer' : server)) return send(409, { error: 'Where spools are kept changed. Reload this page before trying again.' })
+      if (body.server === undefined) return send(400, { error: 'Enter an HTTP or HTTPS address without credentials, a query, or a fragment.' })
+      if (body.server !== null && body.server !== 'printer' && body.server !== demo) return send(502, { error: "The printer couldn't reach Spoolman at that address." })
+      await fake.sleep(1500)
+      place = body.server === null ? null : body.server === 'printer' ? 'library' : 'spoolman'
+      server = spoolman() ? demo : null
+      active = null
+      reachable = true
+      sync()
       fake.closeMoonrakerSockets()
     } else if (req.method !== 'GET' || path !== setup) return send(405, { error: 'Method not allowed.' })
-    return send(200, { server, connected: enabled && reachable, printer_busy: printerBusy })
+    return send(200, { keeps: keeps(), server, connected: spoolman() && reachable, printer_busy: printerBusy })
   })
 
   fake.wrap('server.info', async (p, ws, next) => {
     const info = await next(p, ws)
-    return enabled ? { ...info, components: [...info.components, 'spoolman'] } : info
+    return place ? { ...info, components: [...info.components, spoolman() ? 'spoolman' : 'vo_spool_library'] } : info
   })
   fake.wrap('server.config', async (p, ws, next) => {
     const r = await Promise.resolve()
       .then(() => next(p, ws))
       .catch(() => ({ config: {}, orig: {}, files: [] }))
-    return enabled ? { ...r, config: { ...r.config, spoolman: { server, sync_rate: 5 } } } : r
+    return spoolman() ? { ...r, config: { ...r.config, spoolman: { server, sync_rate: 5 } } } : r
   })
 
   const proxyError = (status_code, message) => ({ response: null, error: { status_code, message } })
@@ -353,7 +481,7 @@ export function install(fake) {
       const id = p.spool_id == null ? null : Number(p.spool_id)
       setActive(id)
       // Valve Oil's Moonraker patch: a spool picked while a Box slot is loaded becomes that slot's spool.
-      if (loadedSlot() != null) {
+      if (spoolman() && loadedSlot() != null) {
         const slot = loadedSlot()
         const next = { ...slots }
         if (id) next[`slot${slot}`] = id
@@ -368,6 +496,7 @@ export function install(fake) {
       const method = (p.request_method ?? 'GET').toUpperCase()
       const [path, query = ''] = String(p.path ?? '').split('?')
       await fake.sleep(120)
+      if (place === 'library') return library.answer(method, path, p.query ?? query, p.body)
       if (method === 'PATCH') {
         // Setting the filament left, as Spool selection does: Spoolman takes remaining_weight only when it knows the
         // spool's or its filament's initial weight, and records it as the weight used.
@@ -380,7 +509,7 @@ export function install(fake) {
         const initial = initialWeight(s)
         if (initial == null) return proxyError(400, 'remaining_weight can only be set when the spool or its filament has a weight.')
         s.used_weight = Math.max(0, initial - grams)
-        if (mode !== 'legacy') broadcast('notify_vo_spoolman_changed', [{ type: 'updated', resource: 'spool', date: new Date().toISOString().replace(/\.\d+Z$/, 'Z'), payload: view(s) }])
+        if (mode !== 'legacy') announce({ type: 'updated', resource: 'spool', date: new Date().toISOString().replace(/\.\d+Z$/, 'Z'), payload: view(s) })
         return { response: view(s), error: null }
       }
       if (method !== 'GET') return proxyError(405, 'The fake Spoolman only answers GET and PATCH')
@@ -412,12 +541,13 @@ export function install(fake) {
   // Filament used while printing, charged to the active spool as Moonraker reports it to Spoolman.
   setInterval(() => {
     if (!reachable || active == null || st().print_stats?.state !== 'printing') return
+    if (place === 'library') return library.use(active, 0.2)
     const s = spools.find((x) => x.id === active)
     const initial = s && initialWeight(s)
     if (!s || (initial != null && s.used_weight >= initial)) return
     s.used_weight = initial == null ? s.used_weight + 0.2 : Math.min(initial, s.used_weight + 0.2)
     s.last_used = new Date().toISOString().replace(/\.\d+Z$/, 'Z')
     s.first_used ??= s.last_used
-    if (mode !== 'legacy') broadcast('notify_vo_spoolman_changed', [{ type: 'updated', resource: 'spool', date: s.last_used, payload: view(s) }])
+    if (mode !== 'legacy') announce({ type: 'updated', resource: 'spool', date: s.last_used, payload: view(s) })
   }, 2000)
 }

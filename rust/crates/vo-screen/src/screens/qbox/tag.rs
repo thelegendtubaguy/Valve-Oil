@@ -6,6 +6,7 @@
 use super::BoxAction;
 use crate::data::box_model::TagFormat;
 use crate::data::printer::Printer;
+use crate::data::state::State;
 use crate::gfx::color::Color;
 use crate::gfx::geom::Rect;
 use crate::gfx::text::TextStyle;
@@ -258,16 +259,17 @@ fn failure(
 }
 
 /// The card over the filament page.
-pub fn draw(ui: &mut Ui<Action>, p: &Printer, run: &TagRun, can_write: bool, stored: TagFormat) {
-    let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
+pub fn draw(ui: &mut Ui<Action>, s: &State, run: &TagRun, can_write: bool) {
+    let screen = crate::screens::frame::screen();
     let t = ui.theme;
     let (ink, ink_2, ink_3, accent_ink) = (t.ink, t.ink_2, t.ink_3, t.accent_ink);
-    let format = run.format(stored);
+    let p = &s.printer;
+    let format = run.format(s.tag_format);
     widgets::dim(ui, screen);
     // A touch outside the card closes it, as VO UI's dialog closes; the write carries on, and one not started yet
     // goes back to the filament page.
     ui.hit(screen, BoxAction::TagClose.into());
-    let body = TextStyle::new(15.0, 400);
+    let body = TextStyle::new(16.0, 400);
     let inner_w = 500.0 - 40.0;
     let message: Vec<(String, TextStyle, crate::gfx::color::Color)> = match &run.phase {
         Phase::Ready => Vec::new(),
@@ -280,7 +282,7 @@ pub fn draw(ui: &mut Ui<Action>, p: &Printer, run: &TagRun, can_write: bool, sto
             vec![(text.to_string(), body, ink_2)]
         }
         Phase::Done => vec![
-            (ui.tr("Tag written and checked.").into(), TextStyle::new(15.0, BOLD), t.good),
+            (ui.tr("Tag written and checked.").into(), TextStyle::new(16.0, BOLD), t.good),
             (
                 match (ui.locale(), sets(p, format, &run.filament, run.after)) {
                     (_, None) => ui.tr(NO_MATCH).to_string(),
@@ -312,7 +314,7 @@ pub fn draw(ui: &mut Ui<Action>, p: &Printer, run: &TagRun, can_write: bool, sto
             let (lead, rest) = failure(p, run, m.as_deref(), ui.locale());
             let mut out = Vec::new();
             if !lead.is_empty() {
-                out.push((lead, TextStyle::new(15.0, BOLD), t.bad));
+                out.push((lead, TextStyle::new(16.0, BOLD), t.bad));
             }
             out.push((rest, body, ink_2));
             out
@@ -326,16 +328,17 @@ pub fn draw(ui: &mut Ui<Action>, p: &Printer, run: &TagRun, can_write: bool, sto
         .collect();
     let running = run.phase == Phase::Running;
     let lost = running && mine(p, run).is_some_and(|j| j.lost > 0.0);
-    let progress_h = if running { 12.0 + lh(13.0) + 4.0 + 8.0 } else { 0.0 } + if lost { 6.0 + lh(13.0) } else { 0.0 };
+    let progress_h = if running { 12.0 + lh(14.0) + 4.0 + 8.0 } else { 0.0 } + if lost { 6.0 + lh(14.0) } else { 0.0 };
     // The format row keeps room for its OpenSpool line, so the card doesn't move as the format changes.
     let ready = run.phase == Phase::Ready;
-    let ready_h = if ready { lh(11.0) + 6.0 + 52.0 + 6.0 + lh(14.0) } else { 0.0 };
-    let h = 20.0 + 48.0 + 12.0 + lines.len() as f32 * lh(15.0) + ready_h + progress_h + 16.0 + 52.0 + 20.0;
+    let ready_h = if ready { lh(12.5) + 6.0 + 52.0 + 6.0 + lh(15.0) } else { 0.0 };
+    let h = 20.0 + 48.0 + 12.0 + lines.len() as f32 * lh(16.0) + ready_h + progress_h + 16.0 + 52.0 + 20.0;
     let card = screen.center(500.0, h);
     widgets::card(ui, card);
     ui.hit(card, Action::Dismiss);
     let inner = card.inset(20.0);
-    widgets::spool(ui, inner.x + 24.0, inner.y + 24.0, 48.0, Some(run.color), true, run.phase == Phase::Running);
+    let at = (inner.x + 24.0, inner.y + 24.0);
+    widgets::spool_left(ui, at, 48.0, Some(run.color), true, running, s.slot_left(run.slot));
     let tx = inner.x + 48.0 + 12.0;
     let label = match ui.locale() {
         crate::data::i18n::Language::Hungarian => {
@@ -358,12 +361,12 @@ pub fn draw(ui: &mut Ui<Action>, p: &Printer, run: &TagRun, can_write: bool, sto
         }
     };
     widgets::section_label(ui, tx, inner.y + 4.0, &label);
-    let name_style = TextStyle::new(19.0, BOLD);
+    let name_style = TextStyle::new(20.0, BOLD);
     widgets::text_fit(
         ui,
         tx,
-        inner.y + 4.0 + lh(11.0) + 2.0,
-        lh(19.0),
+        inner.y + 4.0 + lh(12.5) + 2.0,
+        lh(20.0),
         &run.filament,
         name_style,
         ink,
@@ -371,21 +374,21 @@ pub fn draw(ui: &mut Ui<Action>, p: &Printer, run: &TagRun, can_write: bool, sto
     );
     let mut y = inner.y + 48.0 + 12.0;
     for (line, style, color) in &lines {
-        widgets::text(ui, inner.x, y, lh(15.0), line, *style, *color);
-        y += lh(15.0);
+        widgets::text(ui, inner.x, y, lh(16.0), line, *style, *color);
+        y += lh(16.0);
     }
     if ready {
         widgets::section_label(ui, inner.x, y, ui.tr("Tag format"));
-        y += lh(11.0) + 6.0;
+        y += lh(12.5) + 6.0;
         let (left, right) = Rect::new(inner.x, y, inner.w, 52.0).split_left((inner.w - 8.0) / 2.0, 8.0);
         for (r, f) in [(left, TagFormat::Qidi), (right, TagFormat::OpenSpool)] {
             let kind = if f == format { ButtonKind::On } else { ButtonKind::Plain };
-            widgets::button(ui, r, kind, Label::new(f.label(), 16.0), BoxAction::TagFormat(f).into(), true);
+            widgets::button(ui, r, kind, Label::new(f.label(), 17.0), BoxAction::TagFormat(f).into(), true);
         }
         y += 52.0 + 6.0;
         if format == TagFormat::OpenSpool {
             let hint = ui.tr(OPENSPOOL_HINT);
-            widgets::text_fit(ui, inner.x, y, lh(14.0), hint, TextStyle::new(14.0, 400), ink_3, inner.w);
+            widgets::text_fit(ui, inner.x, y, lh(15.0), hint, TextStyle::new(15.0, 400), ink_3, inner.w);
         }
     }
     if run.phase == Phase::Running {
@@ -420,14 +423,14 @@ pub fn draw(ui: &mut Ui<Action>, p: &Printer, run: &TagRun, can_write: bool, sto
             _ if run.turns => (ui.tr("Turning the spool to find its tag…"), String::new(), 0.0),
             _ => (ui.tr("Turn the spool slowly backward by hand…"), String::new(), 0.0),
         };
-        let small = TextStyle::new(13.0, SEMIBOLD);
-        widgets::text(ui, inner.x, y, lh(13.0), now, small, accent_ink);
-        widgets::text_right(ui, inner.right(), y, lh(13.0), &right, TextStyle::new(13.0, 400), ink_3);
-        y += lh(13.0) + 4.0;
+        let small = TextStyle::new(14.0, SEMIBOLD);
+        widgets::text(ui, inner.x, y, lh(14.0), now, small, accent_ink);
+        widgets::text_right(ui, inner.right(), y, lh(14.0), &right, TextStyle::new(14.0, 400), ink_3);
+        y += lh(14.0) + 4.0;
         widgets::bar(ui, Rect::new(inner.x, y, inner.w, 8.0), pct.clamp(0.0, 1.0) as f32);
         if lost {
             let text = ui.tr("The tag moved away before it could be written; trying again as it comes past.");
-            widgets::text_fit(ui, inner.x, y + 8.0 + 6.0, lh(13.0), text, TextStyle::new(13.0, 400), ink_3, inner.w);
+            widgets::text_fit(ui, inner.x, y + 8.0 + 6.0, lh(14.0), text, TextStyle::new(14.0, 400), ink_3, inner.w);
         }
     }
     let row = Rect::new(inner.x, inner.bottom() - 52.0, inner.w, 52.0);
@@ -438,18 +441,18 @@ pub fn draw(ui: &mut Ui<Action>, p: &Printer, run: &TagRun, can_write: bool, sto
                 ui,
                 cancel,
                 ButtonKind::Plain,
-                Label::new(ui.tr("Cancel"), 16.0),
+                Label::new(ui.tr("Cancel"), 17.0),
                 BoxAction::TagClose.into(),
                 true,
             );
-            let label = Label::new(ui.tr("Write"), 16.0).icon(crate::gfx::icons::Icon::WriteTag, 18.0);
+            let label = Label::new(ui.tr("Write"), 17.0).icon(crate::gfx::icons::Icon::WriteTag, 18.0);
             widgets::button(ui, write, ButtonKind::Primary, label, BoxAction::TagStart.into(), can_write);
         }
         Phase::Running => widgets::button(
             ui,
             row,
             ButtonKind::Plain,
-            Label::new(ui.tr("Hide"), 16.0),
+            Label::new(ui.tr("Hide"), 17.0),
             BoxAction::TagClose.into(),
             true,
         ),
@@ -459,7 +462,7 @@ pub fn draw(ui: &mut Ui<Action>, p: &Printer, run: &TagRun, can_write: bool, sto
                 ui,
                 again,
                 ButtonKind::Plain,
-                Label::new(ui.tr("Write again"), 16.0),
+                Label::new(ui.tr("Write again"), 17.0),
                 BoxAction::WriteTag.into(),
                 can_write,
             );
@@ -467,7 +470,7 @@ pub fn draw(ui: &mut Ui<Action>, p: &Printer, run: &TagRun, can_write: bool, sto
                 ui,
                 done,
                 ButtonKind::Primary,
-                Label::new(ui.tr("Done"), 16.0),
+                Label::new(ui.tr("Done"), 17.0),
                 BoxAction::TagClose.into(),
                 true,
             );
@@ -478,11 +481,11 @@ pub fn draw(ui: &mut Ui<Action>, p: &Printer, run: &TagRun, can_write: bool, sto
                 ui,
                 close,
                 ButtonKind::Plain,
-                Label::new(ui.tr("Close"), 16.0),
+                Label::new(ui.tr("Close"), 17.0),
                 BoxAction::TagClose.into(),
                 true,
             );
-            let label = Label::new(ui.tr("Try again"), 16.0);
+            let label = Label::new(ui.tr("Try again"), 17.0);
             widgets::button(ui, again, ButtonKind::Primary, label, BoxAction::TagAgain.into(), true);
         }
     }

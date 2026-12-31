@@ -139,6 +139,22 @@ pub fn weight(grams: f64, language: Language) -> String {
     }
 }
 
+/// `fmtLength`: "840.5 mm", then "6.21 m".
+pub fn length(mm: f64, language: Language) -> String {
+    let russian = language == Language::Russian;
+    if mm.abs() >= 1000.0 {
+        format!("{} {}", trim(mm / 1000.0, 2), if russian { "м" } else { "m" })
+    } else {
+        format!("{} {}", trim(mm, 1), if russian { "мм" } else { "mm" })
+    }
+}
+
+/// A number to `digits` places, without the zeros at its end.
+fn trim(value: f64, digits: usize) -> String {
+    let text = format!("{value:.digits$}");
+    text.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
 /// Seconds since the epoch now.
 pub fn now() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
@@ -250,6 +266,14 @@ pub fn to_next_minute(epoch: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lengths_as_vo_ui_writes_them() {
+        assert_eq!(length(812.4, Language::English), "812.4 mm");
+        assert_eq!(length(1000.0, Language::French), "1 m");
+        assert_eq!(length(12813.0, Language::Russian), "12.81 м");
+        assert_eq!(length(0.0, Language::English), "0 mm");
+    }
 
     #[test]
     fn both_clocks() {

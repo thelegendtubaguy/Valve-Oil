@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { VALVE_OIL_UI, deleteItem, useDbItem } from './database'
 import { createStore, useStore } from '../lib/store'
-import { saveLocal } from '../lib/browser'
+import { readLocal, saveLocal } from '../lib/browser'
 import { languageStore } from '../i18n'
 import { usePrinter } from './printer'
 import { jobProgress } from './job'
@@ -80,7 +80,7 @@ function setFavicon(href: string) {
 /** The printer's own icon's address as last shown, so the top-left logo doesn't flash Valve Oil's while it loads. */
 function cachedLogo(): string | null {
   try {
-    const logo = JSON.parse(localStorage.getItem(IDENTITY_CACHE) ?? 'null')?.logo
+    const logo = JSON.parse(readLocal(IDENTITY_CACHE) ?? 'null')?.logo
     return typeof logo === 'string' && logo.startsWith('data:image/svg+xml,') ? logo : null
   } catch {
     return null

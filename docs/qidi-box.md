@@ -14,7 +14,7 @@ A normal print end restores the default tool mapping, T0 → 1A, T1 → 1B, and 
 
 ### Printing from the external spool with a Box attached
 
-**Use QIDI Box** decides whether prints load filament from the Box. Switch it on the QIDI Box card in Valve Oil UI or on the VO screen's Box tab. It applies to every later print, including prints sent straight from a slicer, until you switch it back. It can't be changed during a print.
+**Use QIDI Box** decides whether prints load filament from the Box. Switch it on the QIDI Box card in Valve Oil UI or on the VO screen's Box tab. It applies to every later print, including prints sent straight from a slicer, until you switch it back. It can't be changed during a print. A [queued print](print-start.md#when-a-queued-prints-spool-is-gone) you added before switching it doesn't start until you choose its slots again or switch it back.
 
 While **Use QIDI Box** is off, the Box loads nothing. A Box slot's Load is hidden in Valve Oil UI, on the VO screen, and on Fluidd's Box card, and a load from the touchscreen or the console says `Use QIDI Box is off` and doesn't move or heat anything. Turn **Use QIDI Box** on to load a slot. Unload and Eject still work, so a slot loaded before you turned it off can come out of the toolhead.
 
@@ -120,6 +120,18 @@ While a Box's heater has a target, each of its empty slots turns its spool back 
 - Only empty slots turn. Put the spool on the rollers without feeding its filament. A slot with filament parked at the hub or loaded to the toolhead never turns.
 - Nothing turns while a print is paused, or while the Box loads, unloads, or changes tools.
 
+### Box fan speed
+
+A USB Box's two circulation fans run at full speed. If they're loud, or make the Box hum or rattle, slow each one down on its own. In Valve Oil UI, open **Settings → Printer → QIDI Box** and drag **Box 1 left fan** or **Box 1 right fan**. The left fan is over the left two spools. The fan runs for about 20 seconds after each change, so you can listen for the quietest speed.
+
+A slower fan gets faster on its own as its side of the heating plate gets hot, from your speed at 80 °C to full speed at 100 °C. While the Box holds its temperature, the heater comes and goes, so you may hear the fans rise and fall every several minutes. Once a fan is set below 100%, **Fans speed up from** and **Full fan speed at** change those two temperatures for every Box.
+
+- Many fans sound rough below about 60%, and may not turn at all below 20%.
+- If a fan whines or buzzes at every speed below 100%, try another [PWM frequency](tools.md#fan-pwm-frequency).
+- A slower fan can make the Box take longer to heat. If the heating plate passes 110 °C, Valve Oil holds the heater back.
+
+From the console, `SAVE_VARIABLE VARIABLE=vo_box1_left_fan_speed VALUE=60` sets the left fan of Box 1 to 60%. The others are in [Saved settings](settings.md#saved-settings). RS-485 Boxes are unchanged.
+
 ### Box fans on a warm printer
 
 QIDI runs a USB Box's two fans while the Box heats or a slot motor is on, and while the Box air is above 35 °C. A Box sitting near 35 °C, as on top of a printer with a hot chamber, kept switching its fans on and off. The fans now keep running until the air is 0.5 °C lower.
@@ -157,36 +169,29 @@ Fluidd and Valve Oil UI show **Box 1 is too humid for its filament.** until that
 
 A load pushes filament from the spool to the Box hub, then fast toward the toolhead, then slowly until the toolhead filament sensor trips. An unload has the extruder and the Box pull the filament back together until the toolhead filament sensor clears, then the Box pulls it back fast to the hub and its parked position.
 
-The installer saves its values for your printer unless you've already saved any of these settings, in which case yours are kept. Change them under **Load/unload motion** in Valve Oil UI's Box settings, or with `VO_BOX_MOTION` in the console. `VO_BOX_MOTION` with no parameters shows the current settings.
+If the slot's motor slips on the way and the hub still has filament in it, one slow pull of up to 500 mm brings the rest back. If a slot slips often, check that its spool turns freely and the filament on it isn't crossed. The motor that pulls the filament back also turns the spool to wind it up.
+
+The printer measures the length of the tube to the toolhead as it loads, and sets `FAST_LENGTH` for each slot by itself. See [What the printer measures](#what-the-printer-measures). Change any of the settings under **Load/unload motion** in Valve Oil UI's Box settings, or with `VO_BOX_MOTION` in the console. `VO_BOX_MOTION` with no parameters shows the current settings.
 
 Every printer has the same settings.
 
 | Parameter | What it sets | Default | Allowed |
 |---|---|---|---|
-| `HUB_SPEED` | Speed from the spool to the Box hub, in mm/s. At most 60 while reading a spool tag | 150 | 10–150 |
+| `HUB_SPEED` | Speed from the spool to the Box hub, in mm/s. At most 60 while reading a spool tag | 125 | 10–150 |
 | `HUB_ACCEL` | Acceleration from the spool to the hub, in mm/s² | 300 | 20–400 |
-| `FAST_LENGTH` | How far the fast push toward the toolhead goes, in mm | By printer, below | 100–2000 |
-| `FAST_SPEED` | Speed of the fast push, in mm/s | 150 | 10–150 |
+| `FAST_LENGTH` | How far the fast push toward the toolhead goes, in mm | [Measured](#what-the-printer-measures) | 100–2000 |
+| `FAST_SPEED` | Speed of the fast push, in mm/s | 125 | 10–150 |
 | `APPROACH_SPEED` | Speed for the rest of the way to the toolhead sensor, in mm/s | 25 | 2–40 |
 | `LOAD_ACCEL` | Acceleration of the fast push and the approach, in mm/s² | 300 | 20–400 |
-| `UNLOAD_EXTRUDER_LENGTH` | How far the extruder may pull filament back, on top of 50 mm, for the toolhead sensor to clear, in mm | 55 | 20–300 |
-| `UNLOAD_SPEED` | Speed back to the hub, in mm/s | 150 | 10–150 |
+| `UNLOAD_EXTRUDER_LENGTH` | How far the extruder may pull filament back, on top of 50 mm, for the toolhead sensor to clear, in mm | 55, or more if [measured](#what-the-printer-measures) | 20–300 |
+| `UNLOAD_SPEED` | Speed back to the hub, in mm/s | 125 | 10–150 |
 | `UNLOAD_ACCEL` | Acceleration out of the toolhead and back to the hub, in mm/s² | 300 | 20–400 |
 | `PARK_LENGTH` | How far behind the hub the filament parks after an unload, or after it's inserted, in mm | 260 | 260–1000 |
-| `PARK_SPEED` | Speed from the hub back to the parked position, in mm/s. At most 60 while reading a spool tag | 150 | 10–150 |
+| `PARK_SPEED` | Speed from the hub back to the parked position, in mm/s. At most 60 while reading a spool tag | 125 | 10–150 |
 | `PARK_ACCEL` | Acceleration from the hub back to the parked position, in mm/s² | 300 | 20–400 |
 | `FEED_SPEED` | Speed of each push when the Box feeds the loaded slot, in mm/s | 26 | 10–26 |
 | `FEED_ACCEL` | Acceleration of each of those pushes, in mm/s² | 40 | 20–100 |
 | `FEED_LENGTH` | How far each of those pushes goes, in mm. [Leave it at 18](#a-quieter-box-during-a-print) | 18 | 5–120 |
-
-The `FAST_LENGTH` default follows the length of the tube, and the installer saves different values where a printer has been measured:
-
-| Printer | `FAST_LENGTH` default | What the installer saves |
-|---|---|---|
-| Max 4 | 930 | `FAST_LENGTH=950` |
-| Plus 5 | 720 | `FAST_LENGTH=850` |
-| Smart 5 | 610 | Nothing |
-| Q2 and Q2C | 660 | Nothing |
 
 ```gcode
 VO_BOX_MOTION HUB_SPEED=85 PARK_SPEED=80
@@ -194,8 +199,26 @@ VO_BOX_MOTION HUB_SPEED=85 PARK_SPEED=80
 
 Settings take effect the next time the Box moves filament that way. A value outside the allowed range is refused. If a saved setting isn't valid, the Box uses its default and the console says which setting and why.
 
-- **One setting back to its default:** the reset arrow above it in Valve Oil UI, or `PARAM=default` in the console, for example `HUB_SPEED=default`. The others keep their values.
-- **Everything back to the defaults,** including slot settings and the values the installer saved: `VO_BOX_MOTION RESET=1`. Updates don't save the installer's values again after that.
+- **One setting back to its default,** or to what the printer measured: the reset arrow above it in Valve Oil UI, or `PARAM=default` in the console, for example `HUB_SPEED=default`. The others keep their values.
+- **Everything back to the defaults,** including slot settings: **Reset** in Valve Oil UI, or `VO_BOX_MOTION RESET=1`. The printer also forgets what it measured, and measures again from the next loads.
+
+### What the printer measures
+
+You don't have to set these two. The printer works them out for each slot from its last 10 loads or unloads, and keeps following them if you change a tube.
+
+- **`FAST_LENGTH`** ends 25 mm before the shortest distance from the hub to the toolhead sensor. A slot uses its own loads once it has 3, and before that those of the other slots on its Box. Loads that needed a retry don't count.
+- **`UNLOAD_EXTRUDER_LENGTH`** goes up when the filament takes more than 55 mm to clear the toolhead sensor, to at most 120 mm. It goes back down once later unloads clear sooner, never below 55 mm.
+
+Until the first 3 loads, the fast push is this long:
+
+| Printer | `FAST_LENGTH` |
+|---|---|
+| Max 4 | 950 |
+| Plus 5 | 820 |
+| Smart 5 | 610 |
+| Q2 and Q2C | 660 |
+
+A value you save is used instead of the measured one, and the printer goes on measuring. **Load/unload motion** and `VO_BOX_MOTION` show which lengths were measured.
 
 ### A quieter Box during a print
 
@@ -235,8 +258,8 @@ Keep it shorter than the whole tube from the slot to the hub. A longer park pull
 
 ### Choosing values
 
-- **`FAST_LENGTH`** is used exactly as set. The fast push stops at the toolhead sensor, so setting it past the sensor brings filament to the toolhead at full speed. On a Max 4, filament reached the sensor 1001–1016 mm into the push, and on a Plus 5 about 845 mm.
-- **`UNLOAD_EXTRUDER_LENGTH`** plus 50 mm is the farthest the extruder pulls, 105 mm by default. The pull ends as soon as the toolhead sensor clears, so a longer setting doesn't slow an unload down. How far the filament needs to clear the sensor varies between printers. If the sensor hasn't cleared by the end, the unload [stops](#filament-caught-at-the-toolhead). If unloads stop that way and the filament comes out freely by hand, raise this setting, for example to 120 mm with `VO_BOX_MOTION UNLOAD_EXTRUDER_LENGTH=120`.
+- **`FAST_LENGTH`** needs setting by hand only if your tube is so long that every load needs a retry, as those loads aren't measured. Set it to about 25 mm less than the tube from the hub to the toolhead, then put it back to `default` once loads work. The fast push stops at the toolhead sensor, so a value past the sensor brings filament to the toolhead at full speed.
+- **`UNLOAD_EXTRUDER_LENGTH`** plus 50 mm is the farthest the extruder pulls, 105 mm by default. The pull ends as soon as the toolhead sensor clears, so a longer setting doesn't slow an unload down. How far the filament needs to clear the sensor varies between printers. If the sensor hasn't cleared by the end, the unload [stops](#filament-caught-at-the-toolhead). The printer raises the setting itself when a retry gets the filament out. If unloads still stop and the filament comes out freely by hand, set it higher, for example to 150 mm with `VO_BOX_MOTION UNLOAD_EXTRUDER_LENGTH=150`.
 
 ## Inserting filament
 
@@ -271,6 +294,10 @@ A slot is in use, and can't be ejected this way, when one of the print's tools m
 
 Every other cut, by hand, while paused, or in a filament change, also moves the toolhead off the cutter even if the cut stops with an error. If the toolhead is already stuck, see [The toolhead is stuck in the filament cutter](troubleshooting.md#the-toolhead-is-stuck-in-the-filament-cutter).
 
+### How many cuts the blade has made
+
+The printer counts every cut, by hand and in prints. The count is under **Filament cutter** in Valve Oil UI's Box settings and in **Settings → Printer** on the VO screen. Press **Blade replaced** after you put a new blade in, or send `VO_BLADE_REPLACED`, and the count starts again from 0. The total stays.
+
 ### Unloading and ejecting cold
 
 QIDI's Box unload and eject, and its external spool unload, first heated the nozzle to the top of the filament's range, 280 °C for some ASA. Between prints, Valve Oil's run without heating, from the touchscreen, Valve Oil UI, Fluidd, or the console:
@@ -302,13 +329,19 @@ After a load's purge, and after an unload that heated the nozzle, the nozzle is 
 VO_BOX_SLOT_JOG SLOT=1 DISTANCE=-10
 ```
 
-The Box card in Valve Oil UI and in Fluidd has **In** and **Out** buttons that jog the selected slot 10 mm.
+The Box card in Valve Oil UI has **Pull back** and **Feed** buttons that jog the selected slot 10 mm, toward the spool or toward the toolhead. In Fluidd they are **Out** and **In**. On the VO screen, select the slot on the Box tab and press **Jog**.
 
 `DISTANCE` is in mm, positive toward the toolhead, up to 1500 either way. `SPEED` is optional, 20 mm/s by default, up to 100. Slots are numbered from 0, so 1B is slot 1.
 
 - The slot moves whatever its sensors read. The extruder doesn't turn, so jogging filament that's in the extruder pushes or pulls against its gears.
 - A jog is refused while printing or while the Box is moving filament. It works while a print is paused and while a failed Box step waits, for example to free filament after [an unload stops](#filament-caught-at-the-toolhead).
-- Jogging out past the slot's inlet sensor takes the filament out of the feeder, and jogging in won't grab it again. Push it back into the inlet by hand and the Box loads it as newly inserted filament.
+- Pulling back past the slot's inlet sensor takes the filament out of the feeder, and feeding won't grab it again. Push it back into the inlet by hand and the Box loads it as newly inserted filament.
+
+## Extruding and retracting by hand
+
+**Extrude** and **Retract** in Valve Oil UI and on the VO screen work with a Box slot loaded. While you extrude, the Box feeds the slot as it does in a print. **Retract** pulls the slot's filament back as far and as fast as the extruder does, up to the slot's [`UNLOAD_SPEED`](#load-and-unload-speed). In a macro, use `VO_RETRACT LENGTH=<mm> SPEED=<mm/s>` for that. A plain `G1 E-` move turns only the extruder.
+
+If the Box can't pull filament from the spool while you extrude, it stops, and Valve Oil UI and the VO screen say **The Box stopped feeding** with the slot. Check that the spool turns freely, then press **Try again**, or run `VO_BOX_FEED_RETRY`.
 
 ## Setting a slot's filament
 
@@ -326,14 +359,20 @@ Select a slot on the Box card in [Valve Oil UI](valve-oil-ui.md) and use the pen
 
 Valve Oil keeps its own filament library on the printer. Every filament list you pick from uses it: the Box and external spool pickers in Valve Oil UI and on the VO screen, Fluidd's QIDI Box card, and spool tags. QIDI firmware updates don't change it.
 
-Edit it on Valve Oil UI's **Filaments** page, with or without a Box. Each filament has its brand, name, type, nozzle temperatures, Box heating limit, Box drying temperature and time, bed drying temperature and time, chamber temperature, and whether it's a support material.
+Edit it in Valve Oil UI under **Library → Filaments**, with or without a Box. The disc button on the Box card opens it too. Each filament has its brand, name, type, nozzle temperatures, Box heating limit, Box drying temperature and time, bed drying temperature and time, chamber temperature, and whether it's a support material.
+
+The page lists the filaments by material. In each, the ones in a slot come first, then the ones you have a spool of. Narrow the list with the search and these filters:
+
+- **Material** and **Brand** can have several picks each, such as PLA and PETG.
+- **Color** goes by the spools you have and the filament in your slots, since a filament in the library has no color of its own. Spools [on a Spoolman server](spoolman.md#where-spools-are-kept) count too, each for the filament a slot would get from it.
+- **Show** picks the filaments you have a spool of, the ones in a slot, your own and edited ones, or the fiber-filled, support, or flexible ones, or those that heat the Box.
 
 - **Valve Oil's filaments** are QIDI's list plus the [spool brands' filaments](#anycubic-elegoo-bambu-lab-and-creality-filaments). A Valve Oil update can change them, adding QIDI's changes in each QIDI firmware Valve Oil brings your printer to.
 - **Edited** filaments are Valve Oil's filaments you changed. Updates keep your values. The page shows each value that differs from Valve Oil's, says when Valve Oil's has changed since you edited it, and has **Reset** to go back to Valve Oil's.
 - **Your own** filaments are the ones you add. Updates never change them. A new filament gets an ID starting `QFJ`, `QFK`, or `QFM`, which Valve Oil's filaments never use.
 - A filament Valve Oil no longer ships stays while a Box slot or the external spool uses it.
 - The page won't delete a filament a Box slot or the external spool uses, and names the slot.
-- **Export** saves the library to a file, and **Import** on another printer adds the filaments you pick from it. Filaments that are the same on both are left out, and a changed one is replaced only if you select it.
+- **Export** saves the library to a file, and **Import** on another printer adds the filaments you pick from it. Filaments that are the same on both are left out, and a changed one is replaced only if you select it. [Paired printers](paired-printers.md) share your filaments by themselves.
 
 Klipper and the VO screen pick up a change straight away.
 
@@ -351,6 +390,35 @@ When you uninstall, the filaments your Box slots and external spool use are adde
 
 The pickers and spool tags leave out filaments whose maximum nozzle temperature is above the printer's nozzle limit, the `max_temp` of its `[extruder]`, since loading one would stop with an error. On the Smart 5, at 315 °C, that's QIDI's PAHT-CF, PAHT-GF, UltraPA-CF25, PET-CF, PET-GF, PPS-CF, and PPS-GF, and 7 of the spool brands' filaments. The Max 4 and Plus 5 lose none. The **Filaments** page still lists them, marked as beyond the nozzle.
 
+## The spool library
+
+The printer counts the filament each spool uses, for every QIDI Box slot and the external spool, with or without a Box. There's nothing to set up. In Valve Oil UI and on the VO screen, the slot shows how many grams its spool has used, or how many are left once you give the spool a weight.
+
+- **A spool with a tag** the Box or a [USB tag reader](usb-tag-reader.md) reads is remembered for good. Put it back in any slot, however much later, and its count carries on.
+- **A spool without a tag** is counted until you take it out of its slot. Give it a weight and it's kept, and you can pick it with **Choose a spool** when you put it back.
+- **The external spool** has no sensor that tells the printer you changed it. For a spool without a tag, press **New spool** when you put another one on, or it's counted as the last one.
+
+Each spool is drawn with the filament that's left going round it like a clock, from the top clockwise. A full spool is filled all the way round, and a half-full one from 12 to 6. It never shows less than a fifth, so you can still see the color. A spool without a weight is drawn full, since the printer doesn't know what's left on it.
+
+The grams turn amber once less than 100 g is left.
+
+Click the grams on a slot or on the External spool card to open its spool.
+
+- **Starting weight** and **Left** are in grams, without the empty spool. For a full spool, enter the starting weight. For a part-used one, weigh it, take off the weight of the empty spool, and enter what's left.
+- **New spool** starts again from 0. In a slot whose spool has a tag, the tag becomes the new spool's.
+- **Choose a spool** lists the spools the printer knows, the last used first. Search by number, brand, name, or material, and pick one to give it to the slot with its filament.
+- **Delete** removes the spool and its count.
+
+**Library → Spools** in Valve Oil UI lists every spool, in a slot or not, to change its weight or delete it. With a Spoolman server, it lists [Spoolman's spools](spoolman.md#browsing-your-spools) instead.
+
+The grams are an estimate from the length of filament used and a typical density for its material. After weighing a spool, enter what's left to correct it.
+
+[Paired printers](paired-printers.md) share spools that have a tag or a weight and count together what each of them uses. A spool started on another printer shows that printer's name and its number there.
+
+**Spools** also lists what your paired printers have loaded in their slots, with the printer and slot, such as **Max 4 · 1A**. That includes a spool with no tag and no weight, which leaves the list once it's taken out there. It can take a few minutes for a change to show. The list keeps what a printer had when it was last on.
+
+The library stays on the printer through Valve Oil and QIDI firmware updates, and when you uninstall Valve Oil. It isn't in Valve Oil's [backups](troubleshooting.md). To keep your spools in Spoolman instead, or to turn counting off, see [Where spools are kept](spoolman.md#where-spools-are-kept).
+
 ## Spool tags
 
 With the [Valve Oil Box firmware](firmware.md#qidi-box-firmware), which the installer puts on every USB Box, the Box reads **Anycubic**, **Elegoo**, **Bambu Lab**, **Creality**, **TigerTag**, **OpenTag3D**, **OpenSpool**, and **Snapmaker** spool tags as well as QIDI's. They read as QIDI spools do, when you insert filament or with **Read RFID** on the touchscreen. A Box on QIDI's firmware is [left out](#a-box-thats-left-out), so it reads no tags.
@@ -361,7 +429,7 @@ With the [Valve Oil Box firmware](firmware.md#qidi-box-firmware), which the inst
 - A slot whose spool was read from its tag shows a gold chip in Valve Oil UI and on the VO screen, and the slot's details name the tag's format. The chip goes when the slot's filament comes out, or a read of the slot finds no tag it can use. A spool read on an empty slot's rollers keeps it until filament you feed into the slot comes out again. If you change a spool with the printer off and the Box setting **Detection on startup** is off, the chip stays until the slot is read again or its filament comes out.
 - Each reader serves two slots, 1A with 1B and 1C with 1D. A slot takes only a tag that turns with its own spool. When the other slot is parked with its tag at the reader, the Box first pulls it back 120 mm, out of the way. When the only tag at the reader is the other slot's, the slot keeps its filament and spool, and the console says its tag wasn't read. A spool may need a full turn before it reads.
 - At each Klipper start the Box reads every slot with filament. A slot whose last two reads found no tag is left out while its filament stays in, and the console names it. Pulling the filament out, or a read of the slot that finds a tag, puts it back. If you change that spool with the printer off, read the slot with **Read RFID**.
-- With [Spoolman](spoolman.md#spools-with-tags), a tag also brings its spool to the slot.
+- A tag also brings its spool to the slot, from the [spool library](#the-spool-library) or from [Spoolman](spoolman.md#spools-with-tags).
 - The external spool's tag can be read on a [USB tag reader](usb-tag-reader.md).
 
 ### Finding a spool's tag
@@ -385,7 +453,7 @@ Bambu Lab's are listed under QIDI's **Bambu** vendor. Their IDs start with `QFX`
 
 Snapmaker PET and TPE take PETG's and TPU 95A's Box and drying settings, since QIDI's list has no plain PET or TPE.
 
-The library also has **Generic PETG-CF** (`QFH00`), which QIDI's list lacks, for PETG-CF of a brand that isn't listed. It has QIDI PETG-CF's temperatures and drying settings.
+For a brand that isn't listed, pick **Generic**. QIDI's list has it only for ABS, PC, PETG, PLA, and TPU, so the library adds one for every other type, such as **Generic ASA**. Only UltraPA and UltraPA-CF25 have none, since those are QIDI's own products. A Generic takes QIDI's temperatures and drying settings for that type, or typical ones where QIDI doesn't make it, so check the spool's label and edit a copy if yours differ. Their IDs start with `QFH`.
 
 The library also has Polymaker ASA under QIDI's own ID for it, `QFL23`, which QIDI's own list leaves out. Without it, a slot holding it would show as Unknown.
 
@@ -489,7 +557,7 @@ The unload now stops once the extruder has pulled 50 mm more than [`UNLOAD_EXTRU
 - During a print, **Resume** tries the tool change again.
 - Otherwise, **Retry** (`FLOW_RETRY`) repeats the unload, or **Stop** (`FLOW_STOP`) ends it.
 
-The slot can be [jogged](#moving-a-slot-by-hand) meanwhile, for example `VO_BOX_SLOT_JOG SLOT=2 DISTANCE=-20` to pull 1C back, or **Out** on the Box card.
+The slot can be [jogged](#moving-a-slot-by-hand) meanwhile, for example `VO_BOX_SLOT_JOG SLOT=2 DISTANCE=-20` to pull 1C back, or **Pull back** on the Box card or the VO screen's **Jog** page.
 
 ### Filament changes inside a cancelled part
 
@@ -560,7 +628,7 @@ The printer keeps the order for that slot across prints. It comes before [When a
 - **Same type** carries on from another loaded slot of the same filament type, in any color. Fill the Box with spools of one type in whatever colors you have, and the print uses them one after another.
 - **Same type and color** carries on only from a loaded slot of the same filament type and color.
 
-Same type means PLA for PLA, whatever the filament's name or brand. PLA-CF, PLA+, and support filaments aren't PLA here, though you can still pick them from the list yourself. A slot holding the same filament and color comes first, then the slots in order. It never picks the external spool. Set it from the console with `SAVE_VARIABLE VARIABLE=vo_box_runout VALUE='"type"'`, or `"pause"` or `"type_color"`.
+Same type means PLA for PLA, whatever the filament's name or brand. PLA-CF, PLA+, and support filaments aren't PLA here, though you can still pick them from the list yourself. A slot holding the same filament and color comes first, then the slots in order. Where slots match equally well, one that no [queued print](print-start.md#queue-prints) uses comes first. It never picks the external spool. Set it from the console with `SAVE_VARIABLE VARIABLE=vo_box_runout VALUE='"type"'`, or `"pause"` or `"type_color"`.
 
 When the Box sees the end of a spool, the print carries on with the filament still in the tube. Once the toolhead sensor no longer sees filament, the print pauses, loads the slot it picked at the waste chute, and carries on, with no pause alert. With the toolhead filament sensor turned off, nothing pauses and the print carries on without filament. If the print changes tool before the toolhead runs out, see [A slot that runs out during a tool change](#a-slot-that-runs-out-during-a-tool-change).
 

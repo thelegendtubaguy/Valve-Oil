@@ -1,6 +1,6 @@
 //! Every screen drawn from its fixture: each as its status changes, and each after the one before it, redrawn only where
 //! it changed, gives the same pixels as drawing it whole, and a status update on a print screen redraws only a small
-//! part of the screen. Each is checked on an 800x480 panel and on a 480x272 one, where the screen is drawn at 9/16.
+//! part of the screen. Each is checked on an 800x480 panel and on a 480x272 one, where the screen is drawn at 0.6.
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -98,9 +98,9 @@ fn print_screens_redraw_exactly_and_little() {
     for (name, limit) in [
         ("print-start", 40_000),
         ("tune", 10_000),
-        // The toolhead's crosshairs span the plate: a move redraws the two lines, old and new, and the outlines they
-        // cross, once a second.
-        ("objects", 70_000),
+        // The toolhead's crosshairs span the plate: a move redraws the two lines, old and new, once a second, and only
+        // the parts of the outlines they cross.
+        ("objects", 20_000),
         ("runout", 30_000),
         ("runout-external", 30_000),
         ("runout-to-external", 30_000),
@@ -111,15 +111,11 @@ fn print_screens_redraw_exactly_and_little() {
         for scale in PANELS {
             let most = updates_match_whole_frames(name, scale);
             // A heater card's reading, its label above and its sparkline below have bounds that meet at 800x480 and,
-            // rounded outward at 9/16, overlap by a row, so a changed reading pulls in the label and the whole
-            // sparkline: 123x60 a card. The first update redraws both cards and two smaller areas, 19,044 px, over
-            // the 15,822 a scale squared would allow.
-            // The chart's panel, 720 px wide since upstream fitted Russian, redraws 32,315 px at 9/16 as its edges
-            // round outward, over the 31,641 a scale squared would allow; at 800x480 it stays under 100,000.
-            // The toolhead's crosshairs and the outlines they cross are thin lines whose widths round outward to whole
-            // pixels at 9/16, so a move redraws 42,025 px there, over the 22,148 a scale squared would allow.
+            // rounded outward at 0.6, overlap by a row, so a changed reading pulls in the label and the whole
+            // sparkline, over what a scale squared would allow.
+            // The chart's panel, 720 px wide since upstream fitted Russian, redraws more than a scale squared would
+            // allow at 0.6 as its edges round outward; at 800x480 it stays under 100,000.
             let limit = match name {
-                "objects" if scale.s < 1.0 => 44_000,
                 "finished" if scale.s < 1.0 => 20_000,
                 "temps-chart" if scale.s < 1.0 => 34_000,
                 _ => scaled_limit(limit, scale),
@@ -203,14 +199,14 @@ fn the_rails_line_shows_beside_the_top_bar() {
     let (mut r, mut panel) = renderer(Scale::of_480x272());
     let frame = screens::build(&state, &look, &view, &r.fonts, None);
     r.draw(frame.items, look.theme.page, &mut panel);
-    // The rail is device columns 0 to 61, its line column 61, the top bar from column 62 and rows 0 to 31.
+    // The rail is device columns 0 to 49, its line column 49, the top bar from column 50 and rows 0 to 32.
     let px = |x: usize, y: usize| &panel.bgra[(y * 480 + x) * 4..][..4];
-    assert_eq!(px(61, 10), px(61, 100), "the line beside the top bar");
-    assert_ne!(px(61, 100), px(55, 100), "the line against the rail");
-    assert_ne!(px(61, 10), px(62, 10), "the line against the top bar");
+    assert_eq!(px(49, 10), px(49, 100), "the line beside the top bar");
+    assert_ne!(px(49, 100), px(45, 100), "the line against the rail");
+    assert_ne!(px(49, 10), px(50, 10), "the line against the top bar");
 }
 
-/// At 9/16, every step of every screen, drawn alone over black and over white, changes no pixel outside its bounds,
+/// At 0.6, every step of every screen, drawn alone over black and over white, changes no pixel outside its bounds,
 /// which is what redrawing only the changed areas relies on.
 #[test]
 fn every_scaled_step_stays_in_its_bounds() {
@@ -287,7 +283,7 @@ fn translated_settings_copy_is_visible_without_ellipsis() {
             "{name} contains truncated text: {text:?}"
         );
         if !name.contains("picker") && name != "settings-printer-tune-ru" {
-            let content = vo_screen::screens::frame::CONTENT;
+            let content = vo_screen::screens::frame::content();
             for (index, item) in frame.items.iter().enumerate() {
                 let Step::Text { text: label, .. } = &item.step else { continue };
                 let b = item.bounds;
@@ -379,13 +375,18 @@ fn clock_bounces_inside_the_panel_and_localizes_its_preview() {
                         matches!(&item.step,
                     Step::Text { text, .. } if text.contains(':'))
                     })
-                    .unwrap()
-                    .bounds;
-                let position = [clock.x, clock.y];
+                    .unwrap();
+                // Across from its ink, which a new minute's digits widen, and down from its baseline, which they don't
+                // move.
+                let Step::Text { baseline, .. } = clock.step else { unreachable!() };
+                let position = [clock.bounds.x, baseline.round() as i32];
                 if let Some(previous) = last {
                     for axis in 0..2 {
                         let delta: i32 = position[axis] - previous[axis];
-                        assert!(delta.abs() <= 4, "clock jumped instead of moving");
+                        assert!(
+                            delta.abs() <= 4,
+                            "{language:?}, {twelve_hour}, tick {tick}: clock jumped instead of moving"
+                        );
                         directions[axis].0 |= delta > 0;
                         directions[axis].1 |= delta < 0;
                     }
@@ -422,7 +423,7 @@ fn screensavers_move_exactly_and_redraw_little() {
     ] {
         for scale in PANELS {
             let (most, slowest) = saver_frames(name, every, 40, scale);
-            // At 9/16 the rain's raised lines have bounds taller than the row pitch, so neighbouring lines redraw
+            // At 0.6 the rain's raised lines have bounds taller than the row pitch, so neighbouring lines redraw
             // together.
             let limit = if name == "saver-rain" && scale.s < 1.0 { 160_000 } else { limit };
             let limit = scaled_limit(limit, scale);
@@ -440,9 +441,16 @@ fn scrolling_redraws_exactly() {
     let names = [
         "print-setup",
         "print-setup-external",
+        "print-here-no-slot",
         "files-grid",
         "files-list",
+        "queue-long",
+        "queue-others",
+        "queue-item-missing",
+        "history",
+        "history-item",
         "spoolman-pick",
+        "spool-library-choose",
         "settings-printer",
         "settings-updates-notes",
     ];
@@ -458,6 +466,14 @@ fn scrolling_redraws_exactly() {
                     (Some(setup), _) => setup.scroll = scroll,
                     (None, Page::Spool(p)) => p.list_y = scroll,
                     _ if name.starts_with("settings-") => view.settings.pane_scroll = scroll,
+                    _ if name.starts_with("history") => match view.history.item.as_mut() {
+                        Some(item) => item.scroll = scroll,
+                        None => view.history.scroll = scroll,
+                    },
+                    _ if name.starts_with("queue-") => match view.queue.item.as_mut() {
+                        Some(item) => item.scroll = scroll,
+                        None => view.queue.scroll = scroll,
+                    },
                     _ => view.files.scroll = scroll,
                 }
                 let frame = screens::build(&state, &look, &view, &partial.fonts, None);

@@ -153,12 +153,14 @@ def check_free_space(paths, target, *, disk_usage=shutil.disk_usage, unpacked: b
 # What a firmware update short of space removes: files that aren't the operator's and that nothing on the printer
 # reads again. The system journal beyond JOURNAL_KEEP, apt's download cache, the archive the touchscreen's online update
 # leaves in ~/download, and rotated logs in printer_data/logs (klippy.log.2026-11-10, vo_box_link.log.1) older than
-# ROTATED_LOG_DAYS, so the logs a support issue asks for stay. Prints, timelapses, and QIDI's update folder, whose THR
-# image the board firmware reads, are left alone.
+# ROTATED_LOG_DAYS, so the logs a support issue asks for stay. The rotated X/Y homing log stays however old it is, as it
+# is at most about 0.5 MB and holds the homes of prints from weeks before (vo_homing_guard's HomeLog). Prints,
+# timelapses, and QIDI's update folder, whose THR image the board firmware reads, are left alone.
 JOURNAL_KEEP = "50M"
 ONLINE_UPDATE_ARCHIVE = "download/online_update.zip"
 ROTATED_LOG_DAYS = 2
 _ROTATED_LOG = re.compile(r"\.log\.(\d{4}-\d{2}-\d{2}|\d+)$")
+_KEPT_ROTATED_LOG = "vo_homes.log.1"
 
 
 def free_up_space(paths, *, sudo, reporter, disk_usage=shutil.disk_usage, clock=time.time) -> int:
@@ -171,8 +173,8 @@ def free_up_space(paths, *, sudo, reporter, disk_usage=shutil.disk_usage, clock=
         logs = []
     for path in logs:
         try:
-            if _ROTATED_LOG.search(path.name) and not path.is_symlink() and path.is_file() \
-                    and path.stat().st_mtime < cutoff:
+            if _ROTATED_LOG.search(path.name) and path.name != _KEPT_ROTATED_LOG and not path.is_symlink() \
+                    and path.is_file() and path.stat().st_mtime < cutoff:
                 path.unlink()
         except OSError:
             pass

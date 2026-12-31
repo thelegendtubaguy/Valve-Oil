@@ -20,8 +20,8 @@
 # Each finished read goes to Klipper's main loop. There, between prints, a
 # recognized tag sets the external spool's filament and colors with
 # SAVE_VARIABLE, as choosing them in either UI does, and is reported as a
-# read of slot 16 with vo_box_rfid's SLOT_READ_EVENT, so vo_spoolman gives the
-# external spool that tag's Spoolman spool. A tag that can't be used saves a
+# read of slot 16 with vo_box_rfid's SLOT_READ_EVENT, so vo_spool_library gives
+# the external spool that tag's spool. A tag that can't be used saves a
 # spool tag report through vo_box_rfid, and one read while a print runs or is
 # paused changes nothing. A tag is read once each time it comes to the reader.
 #

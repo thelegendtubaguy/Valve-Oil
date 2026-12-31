@@ -1,6 +1,6 @@
-# THR-only operations
+# Flashing the boards on a serial port
 
-`scripts/flash_thr_firmware.py` operates only on `/dev/ttyS4`, using a known THR application and an admitted bootloader profile. `--manifest` names the THR manifest in `firmware/` for the printer's THR image: `thr-02.02.01.08.json` (the default) for the Max 4, Plus 5, and Q2, `thr-02.02.01.09.json` for the Smart 5. Pass it to every operation on a Smart 5; the installer always passes the printer's. It does not manage services, change printer configuration, run motion or heater commands, or update other boards. Run hardware operations on the printer with its existing `/home/qidi/klippy-env/bin/python`; retain the repository layout so the script can read its firmware manifest.
+`scripts/flash_thr_firmware.py` flashes the THR, on `/dev/ttyS4`, and the Smart 5's mainboard, on `/dev/ttyS1`. This page says THR for both, and [The Smart 5's mainboard](#the-smart-5s-mainboard) has what differs there. The tool operates on one of them, using a known application and an admitted bootloader profile. `--manifest` names the THR manifest in `firmware/` for the printer's THR image: `thr-02.02.01.08.json` (the default) for the Max 4, Plus 5, and Q2, `thr-02.02.01.09.json` for the Smart 5, or `smart5-mcu-valve-oil-v1.json` for the Smart 5's mainboard. Pass it to every operation on a Smart 5; the installer always passes the printer's. It does not manage services, change printer configuration, run motion or heater commands, or update other boards. Run hardware operations on the printer with its existing `/home/qidi/klippy-env/bin/python`; retain the repository layout so the script can read its firmware manifest.
 
 **Write only through this tool's `transfer`, or the installer, which uses it.** What a bootloader does when a transfer stops partway, and how long it listens after power-on, differs between builds (see [Interrupted transfers](#interrupted-transfers)); with the board's power cut partway, only the `46358f30…` build can still be reached by software. Stock-image and bootloader backups do not by themselves establish physical recovery access.
 
@@ -83,7 +83,7 @@ Only after verifying non-erasing entry, application return, and independent reco
 
 ```bash
 /home/qidi/klippy-env/bin/python scripts/flash_thr_firmware.py transfer \
-  --image firmware/thr-open/open-valve-oil.6.bin \
+  --image firmware/thr-open/open-valve-oil.7.bin \
   --backup-dir dist/thr-before --reset --progress dist/thr-progress.json \
   --printer-idle-confirmed --confirm-write
 ```
@@ -98,7 +98,7 @@ A successful transfer reports `transfer_acknowledged: true` and `verified: false
 /home/qidi/klippy-env/bin/python scripts/flash_thr_firmware.py snapshot \
   --output-dir dist/thr-after --printer-idle-confirmed
 /home/qidi/klippy-env/bin/python scripts/flash_thr_firmware.py verify \
-  --image firmware/thr-open/open-valve-oil.6.bin \
+  --image firmware/thr-open/open-valve-oil.7.bin \
   --backup-dir dist/thr-after --original-backup-dir dist/thr-before
 ```
 
@@ -132,6 +132,16 @@ At boot, a root-owned systemd generator, `/etc/systemd/system-generators/vo-thr-
 
 What software can't recover: a board whose power is lost after its application was erased, when the catch's first identity request doesn't reach it inside its startup window (four seconds after power-on for `31f8344d…` and `0302f39c…`, five for `a21a3019…`, ten for `46358f30…`); a `0302f39c…` board whose session went quiet or whose packet-zero acknowledgement was lost; and a `31f8344d…` board whose transfer stopped and wasn't resumed or caught in its next startup window. Such a board needs the THR's SWD pins.
 
+### The Smart 5's mainboard
+
+Its bootloader (`b4d12180…` over 32,768 bytes at `0x60000000`, identity `01410103`) takes the same packets and behaves as `a21a3019…` does, with a five-second startup window and a wait after a quiet session until power is lost. It differs in these ways:
+
+- The application is at `0x60020000`, and a start erases only the 4 KiB sectors the image needs. That takes longer than on a THR, so a rescue waits up to five seconds for the answer.
+- It starts an application whose first sector isn't erased. After a quiet session that sector is erased, so the mainboard then waits in its bootloader at every power-on. After a power cut in a transfer it starts the partly written image once the window has passed.
+- It writes half-words, so an image has to be a whole number of them.
+
+The installer's record is the same file as a THR flash's, with `"board": "mcu"` in it, since only one board is flashed at a time. The boot unit and the generator are the same too, and are written with the port of the board being flashed before each flash.
+
 ## Writing over an image that never answers
 
 `rescue --mode overwrite` writes QIDI's image over whatever the THR holds, and `--mode keep` only reads it. `--record` picks the mode from the installer's record, as in the table above.
@@ -162,7 +172,7 @@ On a development computer, install `firmware/check-requirements.txt`, then run:
 ```bash
 python3 scripts/check_thr_flashing.py \
   --stock-image stock-thr.bin \
-  --patched-image firmware/thr-open/open-valve-oil.6.bin
+  --patched-image firmware/thr-open/open-valve-oil.7.bin
 ```
 
 Add `--bootloader-backup bootloader.bin` to execute a captured bootloader's actual parser, erase loop, programming bounds, and reply construction. Repeat that option to check each exact profile in `scripts/thr_bootloaders.py`; pass `--manifest thr-02.02.01.09.json` with the Smart 5's images for `a21a3019…`. Every profile is checked for full transfers, what a quiet session does, duplicate packets, lost acknowledgements, non-erasing identity sessions, and admission boundaries. `46358f30…` leaves short-packet padding erased; `31f8344d…` programs zeros. UART output, flash-controller register operations, application jumps, and system resets are emulated; these checks do not validate electrical behavior or physical recovery access. No bootloader binary is shipped in the repository.

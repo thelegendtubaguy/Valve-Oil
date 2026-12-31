@@ -56,12 +56,17 @@ describe("Home's scheduled print", () => {
     expect(sent).toEqual(['VO_PRINT_SCHEDULE CANCEL=1'])
   })
 
+  it('says that it joins the queue once another print has started, with Cancel schedule', () => {
+    const el = readyCard({ file: 'bracket.gcode', at: AT, joins_queue: true, notice: null })
+    expect(el.textContent).toContain(`Another print started first, so it joins the queue ${WHEN}.`)
+    expect(el.textContent).not.toContain('Starts ')
+    expect(button(el, 'Cancel schedule')).toBeDefined()
+  })
+
   it("says why a scheduled print didn't start, until OK", async () => {
     const notice = (reason: string, message = '') => readyCard({ file: '', at: null, notice: { file: 'bracket.gcode', at: AT, reason, message } })
-    let el = notice('print_started')
+    let el = notice('missed')
     expect(el.textContent).toContain(`bracket didn't start at ${WHEN}.`)
-    expect(el.textContent).toContain('Another print started first.')
-    el = notice('missed')
     expect(el.textContent).toContain('The printer was off or Klipper was stopped at that time.')
     el = notice('failed', 'Filament is drying on the bed.')
     expect(el.textContent).toContain('Filament is drying on the bed.')

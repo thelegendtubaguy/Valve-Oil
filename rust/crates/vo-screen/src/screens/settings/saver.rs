@@ -11,7 +11,7 @@ use crate::gfx::geom::Rect;
 use crate::gfx::icons::Icon;
 use crate::gfx::image::Image;
 use crate::gfx::text::TextStyle;
-use crate::screens::frame::CONTENT;
+use crate::screens::frame::content;
 use crate::screens::Action;
 use crate::ui::frame::Ui;
 use crate::ui::step::{Ring, Step};
@@ -43,7 +43,7 @@ pub fn preview_size() -> (usize, usize) {
 }
 
 fn card_width() -> f32 {
-    (CONTENT.w - GAP * (COLUMNS as f32 - 1.0)) / COLUMNS as f32
+    (content().w - GAP * (COLUMNS as f32 - 1.0)) / COLUMNS as f32
 }
 
 /// The page's drawing of `saver`.
@@ -80,7 +80,7 @@ fn small(ui: &mut Ui<Action>, r: Rect, image: Option<Rc<Image>>, radius: f32) {
 pub fn row_button(ui: &mut Ui<Action>, s: &State, right: f32, cy: f32) {
     let saver = s.system.prefs.screensaver;
     let action = Action::Settings(Act::SaverPicker(true));
-    let style = TextStyle::new(16.0, CONTROL);
+    let style = TextStyle::new(17.0, CONTROL);
     let label = ui.tr(saver.label());
     let w = 6.0 + 60.0 + 12.0 + ui.measure(label, &style) + 12.0 + 18.0 + 12.0;
     let b = Rect::new(right - w, cy - 24.0, w, 48.0);
@@ -91,7 +91,7 @@ pub fn row_button(ui: &mut Ui<Action>, s: &State, right: f32, cy: f32) {
     let (pw, ph) = (ROW_PREVIEW.0 as f32, ROW_PREVIEW.1 as f32);
     small(ui, Rect::new(b.x + 6.0, b.center_y() - ph / 2.0, pw, ph), row_preview(s, saver), 6.0);
     let x = b.x + 6.0 + 60.0 + 12.0;
-    widgets::text(ui, x, b.center_y() - lh(16.0) / 2.0, lh(16.0), label, style, ink);
+    widgets::text(ui, x, b.center_y() - lh(17.0) / 2.0, lh(17.0), label, style, ink);
     ui.push(Step::Icon {
         icon: Icon::ChevronRight,
         x: b.right() - 12.0 - 18.0,
@@ -106,16 +106,16 @@ pub fn row_button(ui: &mut Ui<Action>, s: &State, right: f32, cy: f32) {
 pub fn title(ui: &mut Ui<Action>, r: Rect) {
     let ink = ui.theme.ink;
     let back = Rect::new(r.x, r.center_y() - 19.0, 44.0, 38.0);
-    let label = Label::new(ui.tr(""), 15.0).icon(Icon::ArrowLeft, 20.0);
+    let label = Label::new(ui.tr(""), 16.0).icon(Icon::ArrowLeft, 20.0);
     widgets::button(ui, back, ButtonKind::Plain, label, Action::Settings(Act::SaverPicker(false)), true);
     let x = back.right() + 8.0;
     widgets::text(
         ui,
         x,
-        r.center_y() - lh(18.0) / 2.0,
-        lh(18.0),
+        r.center_y() - lh(19.0) / 2.0,
+        lh(19.0),
         ui.tr("Screensaver"),
-        TextStyle::new(18.0, BOLD),
+        TextStyle::new(19.0, BOLD),
         ink,
     );
 }
@@ -126,12 +126,12 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
     let chosen = s.system.prefs.screensaver;
     let cw = card_width();
     let (pw, ph) = preview_size();
-    let ch = 8.0 + ph as f32 + 8.0 + lh(16.0) + 8.0;
+    let ch = 8.0 + ph as f32 + 8.0 + lh(17.0) + 8.0;
     let rows = savers.len().div_ceil(COLUMNS) as f32;
-    let top = CONTENT.y + ((CONTENT.h - (rows * ch + (rows - 1.0) * GAP)) / 2.0).round();
+    let top = content().y + ((content().h - (rows * ch + (rows - 1.0) * GAP)) / 2.0).round();
     for (i, saver) in savers.iter().enumerate() {
         let (col, row) = ((i % COLUMNS) as f32, (i / COLUMNS) as f32);
-        let r = Rect::new(CONTENT.x + col * (cw + GAP), top + row * (ch + GAP), cw, ch);
+        let r = Rect::new(content().x + col * (cw + GAP), top + row * (ch + GAP), cw, ch);
         let on = *saver == chosen;
         let t = ui.theme;
         if on {
@@ -150,15 +150,15 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
         let ly = r.y + 8.0 + ph as f32 + 8.0;
         let mut x = r.x + 12.0;
         if *saver == Saver::Off {
-            ui.push(Step::Icon { icon: Icon::Power, x, y: ly + (lh(16.0) - 15.0) / 2.0, size: 15.0, color: t.ink_3 });
+            ui.push(Step::Icon { icon: Icon::Power, x, y: ly + (lh(17.0) - 15.0) / 2.0, size: 15.0, color: t.ink_3 });
             x += 15.0 + 6.0;
         }
-        widgets::text(ui, x, ly, lh(16.0), ui.tr(saver.label()), TextStyle::new(16.0, SEMIBOLD), color);
+        widgets::text(ui, x, ly, lh(17.0), ui.tr(saver.label()), TextStyle::new(17.0, SEMIBOLD), color);
         if on {
             ui.push(Step::Icon {
                 icon: Icon::Check,
                 x: r.right() - 12.0 - 17.0,
-                y: ly + (lh(16.0) - 17.0) / 2.0,
+                y: ly + (lh(17.0) - 17.0) / 2.0,
                 size: 17.0,
                 color,
             });

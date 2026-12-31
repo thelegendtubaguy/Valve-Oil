@@ -1,5 +1,5 @@
 //! Pick a replacement, then show one operation until printing resumes.
-use super::super::frame::CONTENT;
+use super::super::frame::content;
 use super::super::printing;
 use super::super::Action;
 use super::{PrintAction, PrintView, Runout};
@@ -267,7 +267,7 @@ fn none_offered(r: &Runout, language: crate::data::i18n::Language) -> String {
 }
 
 pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, r: &Runout) {
-    let (card, column) = CONTENT.split_right(COLUMN, GAP);
+    let (card, column) = content().split_right(COLUMN, GAP);
     widgets::card(ui, card);
     printing::heater_column(ui, column, s);
     let (inner, footer) = card.inset(16.0).split_bottom(54.0, 10.0);
@@ -280,7 +280,10 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, r: &Runout) {
         let chosen = b.slot(slot);
         let live = working.is_some();
         let title = if live { ui.tr("Resuming print") } else { ui.tr("Spool selected") };
+        // Laid out for the card on an 800x480 screen, and drawn closer on a shorter one.
+        let k = (inner.h / 304.0).min(1.0);
         let center = |ui: &mut Ui<Action>, y: f32, text: &str, size, weight, color| {
+            let y = y * k;
             let style = TextStyle::new(size, weight);
             let text = ui.fit(text, &style, inner.w);
             let width = ui.measure(&text, &style);
@@ -296,15 +299,19 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, r: &Runout) {
         };
         let t = ui.theme;
         center(ui, 24.0, title, 22.0, BOLD, t.ink);
-        let (cx, cy) = (inner.center_x(), inner.y + 126.0);
-        widgets::spool(ui, cx, cy, 112.0, chosen.and_then(|sl| sl.color), true, false);
+        let (cx, cy) = (inner.center_x(), inner.y + 126.0 * k);
+        // An external spool that ran out keeps its count until the operator picks the new one, so the new one is
+        // drawn full. A Box slot loses its spool as it's refilled.
+        let replaced = r.external() && !r.tangled && slot == EXTERNAL_SLOT;
+        let left = if replaced { None } else { s.slot_left(slot) };
+        widgets::spool_left(ui, (cx, cy), (112.0 * k).round(), chosen.and_then(|sl| sl.color), true, false, left);
         center(ui, 126.0, &qbox::slot_label(slot), 22.0, BOLD, t.ink);
         if !r.task(p).is_some_and(|task| task.paused) {
             let angle = v.phase as f32 * std::f32::consts::TAU / 16.0;
             let points = (0..=16)
                 .map(|i| {
                     let a = angle + i as f32 * 0.1;
-                    (cx + 65.0 * a.cos(), cy + 65.0 * a.sin())
+                    (cx + 65.0 * k * a.cos(), cy + 65.0 * k * a.sin())
                 })
                 .collect();
             ui.push(Step::Polyline { points, color: t.accent, width: 4.0, dash: None });
@@ -323,10 +330,10 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, r: &Runout) {
         } else {
             ui.tr("Preparing to resume").to_owned()
         };
-        let style = TextStyle::new(18.0, BOLD);
+        let style = TextStyle::new(19.0, BOLD);
         let lines = widgets::wrap(ui, &status, &style, inner.w, 2);
         for (i, line) in lines.iter().enumerate() {
-            center(ui, 244.0 + i as f32 * 23.0, line, 18.0, BOLD, t.ink);
+            center(ui, 244.0 + i as f32 * 24.0, line, 19.0, BOLD, t.ink);
         }
         // Only a load from the external spool waits for the operator. A plain Resume loads nothing new.
         let external_load = if live {
@@ -357,7 +364,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, r: &Runout) {
                 Language::Japanese => format!("{slot} をもう一度試す"),
             }
         };
-        let label = Label::new(&label, 15.0).icon(Icon::RotateCcw, 19.0);
+        let label = Label::new(&label, 16.0).icon(Icon::RotateCcw, 19.0);
         let action = Action::Print(PrintAction::RetryRunout);
         match note {
             None => {
@@ -367,15 +374,16 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, r: &Runout) {
             }
             // Where Resume carries on from, beside the button and as tall as it needs.
             Some(note) => {
-                let style = TextStyle::new(14.0, CONTROL);
+                let style = TextStyle::new(15.0, CONTROL);
                 let button_w = (label.width(ui) + 24.0).min(inner.w / 2.0).round();
                 let text_w = inner.w - button_w - GAP;
-                let lines = widgets::wrap(ui, &note, &style, text_w, 3);
-                let h = (lines.len() as f32 * 18.0).max(47.0);
+                let (lines, style) = widgets::wrap_fit(ui, &note, style, text_w, 3);
+                let line = style.size * 1.25;
+                let h = (lines.len() as f32 * line).max(47.0);
                 let (area, row) = inner.split_bottom(h, 9.0);
-                let top = row.center_y() - lines.len() as f32 * 9.0;
-                for (i, line) in lines.iter().enumerate() {
-                    widgets::text(ui, row.x, top + i as f32 * 18.0, 18.0, line, style, t.ink_2);
+                let top = row.center_y() - lines.len() as f32 * line / 2.0;
+                for (i, text) in lines.iter().enumerate() {
+                    widgets::text(ui, row.x, top + i as f32 * line, line, text, style, t.ink_2);
                 }
                 let button = Rect::new(row.right() - button_w, row.center_y() - 23.5, button_w, 47.0);
                 widgets::button(ui, button, ButtonKind::Plain, label, action, true);
@@ -388,7 +396,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, r: &Runout) {
     let area = if r.choices.contains(&EXTERNAL_SLOT) {
         let (area, ext) = area.split_bottom(58.0, 8.0);
         if let Some(slot) = b.slot(EXTERNAL_SLOT) {
-            choice(ui, ext, slot, r);
+            choice(ui, s, ext, slot, r);
         }
         area
     } else {
@@ -399,7 +407,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, r: &Runout) {
     let page = v.page.min(pages.saturating_sub(1));
     // After a tangle, picking a slot unloads the tangled one first.
     let area = if r.tangled && !slots.is_empty() {
-        let (area, note) = area.split_bottom(lh(14.0), 6.0);
+        let (area, note) = area.split_bottom(lh(15.0), 6.0);
         let text = match s.language() {
             Language::Hungarian => format!("Folytatás előtt visszahúzza a szálat innen: {}.", qbox::slot_label(r.slot)),
             Language::English => format!("Continuing unloads {} first.", qbox::slot_label(r.slot)),
@@ -408,7 +416,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, r: &Runout) {
             Language::Chinese => format!("继续前会先卸载 {}。", qbox::slot_label(r.slot)),
             Language::Japanese => format!("続行すると、先に {} をアンロードします。", qbox::slot_label(r.slot)),
         };
-        widgets::text_fit(ui, note.x, note.y, note.h, &text, TextStyle::new(14.0, CONTROL), t.ink_2, note.w);
+        widgets::text_fit(ui, note.x, note.y, note.h, &text, TextStyle::new(15.0, CONTROL), t.ink_2, note.w);
         area
     } else {
         area
@@ -454,7 +462,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, r: &Runout) {
                 format!("スプールが絡まっているか、引っかかっている可能性があります。色を問わず {} のスロットから続行できます。", r.family)
             }
         };
-        widgets::wrap(ui, &text, &TextStyle::new(14.0, CONTROL), width, 3)
+        widgets::wrap(ui, &text, &TextStyle::new(15.0, CONTROL), width, 3)
     });
     let header_h = tangle_hint.as_ref().map_or(54.0, |lines| (29.0 + lines.len() as f32 * 18.0).max(54.0));
     let (header, grid) = area.split_top(header_h, 8.0);
@@ -469,7 +477,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, r: &Runout) {
                     ui,
                     Rect::new(x + offset, y, 44.0, 44.0),
                     ButtonKind::Plain,
-                    Label::new("", 15.0).icon(icon, 20.0),
+                    Label::new("", 16.0).icon(icon, 20.0),
                     Action::Print(PrintAction::SpoolPage(to)),
                     true,
                 );
@@ -478,7 +486,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, r: &Runout) {
         widgets::centered_label(
             ui,
             Rect::new(x + 44.0, y, 50.0, 44.0),
-            &Label::new(&format!("{}/{}", page + 1, pages), 14.0),
+            &Label::new(&format!("{}/{}", page + 1, pages), 15.0),
             CONTROL,
             0.0,
             t.ink,
@@ -500,7 +508,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, r: &Runout) {
             width,
         );
     } else {
-        let style = TextStyle::new(14.0, CONTROL);
+        let style = TextStyle::new(15.0, CONTROL);
         for (i, line) in widgets::wrap(ui, message, &style, width, if hub { 2 } else { 3 }).iter().enumerate() {
             widgets::text(ui, header.x, header.y + i as f32 * 18.0, 18.0, line, style, color);
         }
@@ -512,8 +520,8 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, r: &Runout) {
     if slots.is_empty() {
         // As tall as its text, not the whole grid.
         let text = none_offered(r, s.language());
-        let lines = widgets::wrap(ui, &text, &TextStyle::new(14.0, 400), grid.w - 24.0, 3).len();
-        let h = (16.0 + lines as f32 * lh(14.0)).min(grid.h);
+        let lines = widgets::wrap(ui, &text, &TextStyle::new(15.0, 400), grid.w - 24.0, 3).len();
+        let h = (16.0 + lines as f32 * lh(15.0)).min(grid.h);
         printing::message_box(ui, Rect::new(grid.x, grid.y, grid.w, h), &text, false);
         return;
     }
@@ -527,7 +535,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, r: &Runout) {
         ui.tr("Load and resume")
     };
     if let Some(lines) = &tangle_hint {
-        let style = TextStyle::new(14.0, CONTROL);
+        let style = TextStyle::new(15.0, CONTROL);
         for (i, line) in lines.iter().enumerate() {
             widgets::text(ui, header.x, header.y + 29.0 + i as f32 * 18.0, 18.0, line, style, t.ink_2);
         }
@@ -537,7 +545,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, r: &Runout) {
         if let Some(color) = color {
             widgets::swatch(ui, header.x, header.y + 31.0, color);
         }
-        let style = TextStyle::new(14.0, CONTROL);
+        let style = TextStyle::new(15.0, CONTROL);
         widgets::text_fit(ui, header.x + indent, header.y + 29.0, 22.0, hint, style, t.ink_2, width - indent);
     }
     let visible = &slots[page * PER_PAGE..];
@@ -545,18 +553,19 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, r: &Runout) {
     let h = (grid.h - 8.0) / 2.0;
     for (i, slot) in visible.iter().take(PER_PAGE).enumerate() {
         let rect = Rect::new(grid.x + (i % 2) as f32 * (w + 10.0), grid.y + (i / 2) as f32 * (h + 8.0), w, h);
-        choice(ui, rect, slot, r);
+        choice(ui, s, rect, slot, r);
     }
 }
 
-fn choice(ui: &mut Ui<Action>, rect: Rect, slot: &Slot, r: &Runout) {
+fn choice(ui: &mut Ui<Action>, s: &State, rect: Rect, slot: &Slot, r: &Runout) {
     let suggested = r.suggested == Some(slot.index);
     let action = Action::Print(PrintAction::Continue(slot.index));
     let kind = if suggested && !ui.is_pressed(&action) { ButtonKind::On } else { ButtonKind::Plain };
-    widgets::button(ui, rect, kind, Label::new("", 15.0), action, true);
+    widgets::button(ui, rect, kind, Label::new("", 16.0), action, true);
     let t = ui.theme;
     let external = slot.index == EXTERNAL_SLOT;
-    widgets::spool(ui, rect.x + 32.0, rect.center_y(), 46.0, slot.color, !external && slot.present, false);
+    let (at, present) = ((rect.x + 32.0, rect.center_y()), !external && slot.present);
+    widgets::spool_left(ui, at, 46.0, slot.color, present, false, s.slot_left(slot.index));
     let title = if external {
         ui.tr("External spool").to_owned()
     } else if let Some(kind) = &slot.kind {
@@ -582,7 +591,7 @@ fn choice(ui: &mut Ui<Action>, rect: Rect, slot: &Slot, r: &Runout) {
         if sub.is_empty() { y - 11.0 } else { y - 22.0 },
         22.0,
         &title,
-        TextStyle::new(17.0, BOLD),
+        TextStyle::new(19.0, BOLD),
         t.ink,
         w,
     );
@@ -592,7 +601,7 @@ fn choice(ui: &mut Ui<Action>, rect: Rect, slot: &Slot, r: &Runout) {
         y + 1.0,
         20.0,
         sub,
-        TextStyle::new(14.0, CONTROL),
+        TextStyle::new(15.0, CONTROL),
         if suggested { t.accent_ink } else { t.ink_2 },
         w,
     );

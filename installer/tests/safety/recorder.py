@@ -64,7 +64,7 @@ PYTHON_KINDS = ("write", "rename", "remove", "mkdir", "symlink", "link", "chmod"
 NAMESPACE_KINDS = ("rename", "remove", "mkdir", "symlink", "link")
 
 # What the stand-ins keep under the root besides printer files: the power-loss rule leaves them as they are.
-STAND_IN_STATE = ("systemd", "mounts", "sshd.reject", "proc")
+STAND_IN_STATE = ("systemd", "mounts", "sshd.reject", "nginx.reject", "proc")
 
 if "utime" not in commands.KINDS:
     commands.KINDS = (*commands.KINDS, "utime")

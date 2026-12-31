@@ -14,7 +14,7 @@ use crate::data::vo_status::{self, Progress, Status, UpdateAction};
 use crate::gfx::geom::Rect;
 use crate::gfx::icons::Icon;
 use crate::gfx::text::TextStyle;
-use crate::screens::frame::{CONTENT, RAIL};
+use crate::screens::frame::{content, RAIL};
 use crate::screens::{scroll, Action};
 use crate::ui::frame::Ui;
 use crate::ui::picker::{self, Choice};
@@ -57,7 +57,7 @@ pub fn choices(ui: &mut Ui<Action>, s: &State, choose: Option<Choose>) {
             chosen: *hours == shown,
         })
         .collect();
-    let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
+    let screen = crate::screens::frame::screen();
     picker::picker(ui, screen, ui.tr(CHECK_HOURS_TITLE), &list, Action::Settings(Act::Choose(None)));
 }
 
@@ -78,12 +78,12 @@ fn body(ui: &mut Ui<Action>, s: &State, scroll: f32) -> Option<(Rect, f32)> {
         uninstall_card(ui, s, &job);
         return None;
     }
-    let c = CONTENT;
+    let c = content();
     let drive = u.status.as_ref().and_then(|st| st.usb_drive.as_ref().map(|d| (st, d)));
     // The reason under the drive's release takes two lines only where the page has room for them.
     let usb_h = drive.map(|(st, d)| usb_height(ui, st, d, 3)).unwrap_or(0.0);
-    let usb_h = if usb_h > USB_ROOM { drive.map(|(st, d)| usb_height(ui, st, d, 2)).unwrap_or(0.0) } else { usb_h };
-    let usb_h = if usb_h > USB_ROOM { drive.map(|(st, d)| usb_height(ui, st, d, 1)).unwrap_or(0.0) } else { usb_h };
+    let usb_h = if usb_h > usb_room() { drive.map(|(st, d)| usb_height(ui, st, d, 2)).unwrap_or(0.0) } else { usb_h };
+    let usb_h = if usb_h > usb_room() { drive.map(|(st, d)| usb_height(ui, st, d, 1)).unwrap_or(0.0) } else { usb_h };
     let usb_room = if usb_h > 0.0 { usb_h + GAP } else { 0.0 };
     // Recorded apart and put back after the middle, so the middle scrolls under it.
     let mut first = Ui::new(ui.fonts, ui.theme, ui.pressed.clone()).language(ui.locale());
@@ -115,19 +115,19 @@ fn body(ui: &mut Ui<Action>, s: &State, scroll: f32) -> Option<(Rect, f32)> {
     // middle keeps at least two of the switches' rows.
     let button = Rect::new(c.x, c.bottom() - 52.0, c.w, 52.0);
     let offer = u.status.as_ref().and_then(|st| st.uninstall.clone());
-    let blocked_style = TextStyle::new(13.0, 400);
+    let blocked_style = TextStyle::new(14.0, 400);
     let blocked = offer
         .as_ref()
         .filter(|o| !o.allowed)
         .map(|o| vo_status::uninstall_blocked_text(&o.blocked_by, s.language()))
         .map(|text| {
-            let room = ((button.y - 8.0 - 8.0 - y - MIDDLE_MIN - usb_room) / lh(13.0)).floor().max(0.0) as usize;
+            let room = ((button.y - 8.0 - 8.0 - y - MIDDLE_MIN - usb_room) / lh(14.0)).floor().max(0.0) as usize;
             (widgets::wrap(ui, &text, &blocked_style, c.w, 2).len().min(room), text)
         })
         .filter(|(n, _)| *n > 0);
     let (mut floor, mut gap) = if offer.is_some() { (button.y, GAP) } else { (c.bottom(), 0.0) };
     if let Some((n, _)) = &blocked {
-        (floor, gap) = (button.y - 8.0 - *n as f32 * lh(13.0), 8.0);
+        (floor, gap) = (button.y - 8.0 - *n as f32 * lh(14.0), 8.0);
     }
     if drive.is_some() {
         (floor, gap) = (floor - gap - usb_h, GAP);
@@ -165,10 +165,10 @@ fn body(ui: &mut Ui<Action>, s: &State, scroll: f32) -> Option<(Rect, f32)> {
     if offer.is_some() {
         if let Some((n, text)) = blocked {
             let ink_3 = ui.theme.ink_3;
-            let top = button.y - 8.0 - n as f32 * lh(13.0);
+            let top = button.y - 8.0 - n as f32 * lh(14.0);
             para(ui, c.x, top, c.w, &text, blocked_style, ink_3, n);
         }
-        let label = Label::new(ui.tr("Uninstall Valve Oil"), 15.0);
+        let label = Label::new(ui.tr("Uninstall Valve Oil"), 16.0);
         let enabled = !u.uninstall_disabled();
         widgets::button(ui, button, ButtonKind::Danger, label, Action::Settings(Act::Uninstall), enabled);
     }
@@ -190,32 +190,32 @@ enum NoteLine {
 
 const NOTE_TITLE: &str = "What's changed";
 const NOTE_MORE: &str = "More changes are on GitHub.";
-const RELEASE_STYLE: TextStyle = TextStyle::new(15.0, SEMIBOLD);
-const CHANGE_STYLE: TextStyle = TextStyle::new(14.0, 400);
-const MORE_STYLE: TextStyle = TextStyle::new(13.0, 400);
+const RELEASE_STYLE: TextStyle = TextStyle::new(16.0, SEMIBOLD);
+const CHANGE_STYLE: TextStyle = TextStyle::new(15.0, 400);
+const MORE_STYLE: TextStyle = TextStyle::new(14.0, 400);
 /// Room for the bullet before a change's lines.
 const BULLET_W: f32 = 16.0;
 
 /// Each release's heading and its changes' titles, wrapped to the card, and the line saying GitHub has the rest.
 fn notes_layout(ui: &Ui<Action>, notes: &[vo_status::ReleaseNote], more: bool) -> Notes {
-    let w = CONTENT.w - 32.0 - BULLET_W;
+    let w = content().w - 32.0 - BULLET_W;
     let mut lines = Vec::new();
-    let mut y = 16.0 + lh(11.0);
+    let mut y = 16.0 + lh(12.5);
     for (i, note) in notes.iter().enumerate() {
         y += if i == 0 { 6.0 } else { 12.0 };
         lines.push((y, NoteLine::Release(format!("Valve Oil {}", note.version))));
-        y += lh(15.0) + 2.0;
+        y += lh(16.0) + 2.0;
         for change in &note.changes {
             for (j, line) in widgets::wrap(ui, change, &CHANGE_STYLE, w, 4).into_iter().enumerate() {
                 lines.push((y, NoteLine::Change(line, j == 0)));
-                y += lh(14.0);
+                y += lh(15.0);
             }
         }
     }
     if more {
         y += 10.0;
         lines.push((y, NoteLine::More));
-        y += lh(13.0);
+        y += lh(14.0);
     }
     Notes { lines, h: y + 16.0 }
 }
@@ -230,9 +230,9 @@ fn notes_card(ui: &mut Ui<Action>, r: Rect, notes: &Notes, viewport: Rect) -> Re
     for (dy, line) in &notes.lines {
         let y = r.y + dy;
         let h = match line {
-            NoteLine::Release(_) => lh(15.0),
-            NoteLine::Change(..) => lh(14.0),
-            NoteLine::More => lh(13.0),
+            NoteLine::Release(_) => lh(16.0),
+            NoteLine::Change(..) => lh(15.0),
+            NoteLine::More => lh(14.0),
         };
         if y + h < viewport.y || y > viewport.bottom() {
             continue;
@@ -255,12 +255,10 @@ fn notes_card(ui: &mut Ui<Action>, r: Rect, notes: &Notes, viewport: Rect) -> Re
     r
 }
 
-/// The headline and its color: updating, checking, waiting, or up to date.
+/// The headline and its color while no update runs: checking, waiting, or up to date.
 fn headline(ui: &Ui<Action>, u: &Updates, st: &Status) -> (&'static str, crate::gfx::color::Color) {
     let t = ui.theme;
-    if st.busy {
-        ("Updating", t.accent_ink)
-    } else if !u.fresh {
+    if !u.fresh {
         ("Checking…", t.ink_2)
     } else if !st.pending.is_empty() || st.source_changed() {
         ("Waiting to install", t.accent_ink)
@@ -271,7 +269,7 @@ fn headline(ui: &Ui<Action>, u: &Updates, st: &Status) -> (&'static str, crate::
 
 /// The first card: Valve Oil's release, whether it's up to date, and Check now and Update now.
 fn valve_oil_card(ui: &mut Ui<Action>, s: &State, u: &Updates, usb_room: f32) -> Rect {
-    let c = CONTENT;
+    let c = content();
     let t = ui.theme;
     let (ink, ink_2, ink_3, warn, bad, good) = (t.ink, t.ink_2, t.ink_3, t.warn, t.bad, t.good);
     let Some(st) = &u.status else {
@@ -283,19 +281,26 @@ fn valve_oil_card(ui: &mut Ui<Action>, s: &State, u: &Updates, usb_room: f32) ->
         } else {
             "Loading Valve Oil's status…"
         });
-        let lines = widgets::wrap(ui, text, &TextStyle::new(15.0, 400), c.w - 32.0, 3);
-        let r = Rect::new(c.x, c.y, c.w, 32.0 + lines.len() as f32 * lh(15.0));
+        let lines = widgets::wrap(ui, text, &TextStyle::new(16.0, 400), c.w - 32.0, 3);
+        let r = Rect::new(c.x, c.y, c.w, 32.0 + lines.len() as f32 * lh(16.0));
         widgets::card(ui, r);
-        para(ui, r.x + 16.0, r.y + 16.0, r.w - 32.0, text, TextStyle::new(15.0, 400), ink_2, 3);
+        para(ui, r.x + 16.0, r.y + 16.0, r.w - 32.0, text, TextStyle::new(16.0, 400), ink_2, 3);
         return r;
     };
     let view = st.update_now_view();
-    let offered = view.offered;
+    // While an update runs, the card under this one says so, and nothing here can start.
+    let offered = view.offered && !st.busy;
     // `.btn` with 16 px sides: Check now with its 18 px icon, and Update now or Continue above it when offered.
-    let label_w = |ui: &Ui<Action>, s: &str| ui.measure(s, &TextStyle::new(15.0, widgets::CONTROL));
+    let label_w = |ui: &Ui<Action>, s: &str| ui.measure(s, &TextStyle::new(16.0, widgets::CONTROL));
     let check_w = 32.0 + 18.0 + 7.0 + label_w(ui, ui.tr("Check now"));
-    let buttons_w = if offered { check_w.max(32.0 + label_w(ui, ui.tr("Update now"))) } else { check_w };
-    let text_w = c.w - 32.0 - buttons_w - 16.0;
+    let buttons_w = if st.busy {
+        0.0
+    } else if offered {
+        check_w.max(32.0 + label_w(ui, ui.tr("Update now")))
+    } else {
+        check_w
+    };
+    let text_w = c.w - 32.0 - buttons_w - if st.busy { 0.0 } else { 16.0 };
 
     // Lines under the headline, most important first: a refusal, the last update's result (closable), why Update now
     // can't start, what's waiting, failed checks, and the rest. What doesn't fit above the toggles and Uninstall is
@@ -352,7 +357,7 @@ fn valve_oil_card(ui: &mut Ui<Action>, s: &State, u: &Updates, usb_room: f32) ->
         };
         notes.push((text, color, Some(up.id.clone())));
     }
-    if offered && !view.allowed && !st.busy {
+    if offered && !view.allowed {
         notes.push((vo_status::update_blocked_text(&view.blocked_by, s.language()), ink_3, None));
     }
     if u.fresh && !st.busy && !st.pending.is_empty() {
@@ -421,8 +426,8 @@ fn valve_oil_card(ui: &mut Ui<Action>, s: &State, u: &Updates, usb_room: f32) ->
         };
         notes.push((text, ink_3, None));
     }
-    let head_h = lh(11.0) + lh(22.0) + lh(14.0);
-    let note_style = TextStyle::new(13.0, 400);
+    let head_h = lh(12.5) + lh(22.0) + if st.busy { 0.0 } else { lh(15.0) };
+    let note_style = TextStyle::new(14.0, 400);
     // Room left with the toggles card (rows 60 tall) and Uninstall under this card.
     let budget = c.h - 32.0 - head_h - 6.0 - GAP - 121.0 - GAP - usb_room - 52.0 - 8.0;
     let mut note_lines: Vec<(Vec<String>, crate::gfx::color::Color, Option<String>)> = Vec::new();
@@ -430,7 +435,7 @@ fn valve_oil_card(ui: &mut Ui<Action>, s: &State, u: &Updates, usb_room: f32) ->
     for (text, color, close) in &notes {
         let w = if close.is_some() { text_w - 40.0 } else { text_w };
         let lines = widgets::wrap(ui, text, &note_style, w, 3);
-        let h = lines.len() as f32 * lh(13.0);
+        let h = lines.len() as f32 * lh(14.0);
         if used + h > budget {
             break;
         }
@@ -439,14 +444,20 @@ fn valve_oil_card(ui: &mut Ui<Action>, s: &State, u: &Updates, usb_room: f32) ->
     }
     let notes_h = used;
 
-    let buttons_h = if offered { 52.0 + 8.0 + 52.0 } else { 52.0 };
+    let buttons_h = if st.busy {
+        0.0
+    } else if offered {
+        52.0 + 8.0 + 52.0
+    } else {
+        52.0
+    };
     let inner_h = (head_h + if notes_h > 0.0 { 6.0 + notes_h } else { 0.0 }).max(buttons_h);
     let r = Rect::new(c.x, c.y, c.w, 32.0 + inner_h);
     widgets::card(ui, r);
     let inner = r.inset(16.0);
 
     widgets::section_label(ui, inner.x, inner.y, ui.tr("Valve Oil"));
-    let mut y = inner.y + lh(11.0);
+    let mut y = inner.y + lh(12.5);
     let release = st.release.clone().unwrap_or_else(|| ui.tr("Unknown").into());
     let vw = widgets::text(ui, inner.x, y, lh(22.0), &release, TextStyle::new(22.0, BOLD), ink);
     if let Some(dev) = st.dev_build() {
@@ -463,7 +474,7 @@ fn valve_oil_card(ui: &mut Ui<Action>, s: &State, u: &Updates, usb_room: f32) ->
             }
         };
         let base = crate::gfx::text::baseline(y, lh(22.0), 22.0);
-        widgets::text_runs(ui, inner.x + vw, base, &[(&note, TextStyle::new(13.0, 400), ink_3, 10.0)]);
+        widgets::text_runs(ui, inner.x + vw, base, &[(&note, TextStyle::new(14.0, 400), ink_3, 10.0)]);
     }
     y += lh(22.0);
     let (head, color) = headline(ui, u, st);
@@ -502,18 +513,21 @@ fn valve_oil_card(ui: &mut Ui<Action>, s: &State, u: &Updates, usb_room: f32) ->
             None => head.to_string(),
         }
     };
-    widgets::text_fit(ui, inner.x, y, lh(14.0), &line, TextStyle::new(14.0, 400), color, text_w);
-    y += lh(14.0) + 6.0;
+    if !st.busy {
+        widgets::text_fit(ui, inner.x, y, lh(15.0), &line, TextStyle::new(15.0, 400), color, text_w);
+        y += lh(15.0);
+    }
+    y += 6.0;
     for (lines, color, close) in &note_lines {
         if let Some(id) = close {
             // Closes the result, as VO UI's notice closes.
-            let b = Rect::new(inner.x + text_w - 32.0, y + lines.len() as f32 * lh(13.0) / 2.0 - 16.0, 32.0, 32.0);
+            let b = Rect::new(inner.x + text_w - 32.0, y + lines.len() as f32 * lh(14.0) / 2.0 - 16.0, 32.0, 32.0);
             let action = Action::Settings(Act::DismissResult(id.clone()));
-            widgets::button(ui, b, ButtonKind::Plain, Label::new(ui.tr(""), 13.0).icon(Icon::X, 16.0), action, true);
+            widgets::button(ui, b, ButtonKind::Plain, Label::new(ui.tr(""), 14.0).icon(Icon::X, 16.0), action, true);
         }
         for l in lines {
-            widgets::text(ui, inner.x, y, lh(13.0), l, note_style, *color);
-            y += lh(13.0);
+            widgets::text(ui, inner.x, y, lh(14.0), l, note_style, *color);
+            y += lh(14.0);
         }
     }
     // Buttons at the right, centred: Update now over Check now when something can be installed.
@@ -527,17 +541,17 @@ fn valve_oil_card(ui: &mut Ui<Action>, s: &State, u: &Updates, usb_room: f32) ->
             ui,
             b,
             ButtonKind::Primary,
-            Label::new(ui.tr(label), 15.0),
+            Label::new(ui.tr(label), 16.0),
             Action::Settings(Act::UpdateNow),
             enabled,
         );
         by += 60.0;
     }
-    if st.check_now.is_some() {
+    if st.check_now.is_some() && !st.busy {
         let b = Rect::new(bx, by, buttons_w, 52.0);
         let icon = if checking { Icon::LoaderCircle } else { Icon::RefreshCw };
         let enabled = !u.check_now_disabled();
-        let label = Label::new(ui.tr("Check now"), 15.0).icon(icon, 18.0);
+        let label = Label::new(ui.tr("Check now"), 16.0).icon(icon, 18.0);
         widgets::button(ui, b, ButtonKind::Plain, label, Action::Settings(Act::CheckNow), enabled);
     }
     r
@@ -550,14 +564,16 @@ const USB_BUTTON: &str = "Install from USB drive";
 const USB_CHECKING: &str = "Checking the drive…";
 /// The USB card's room on the page: under the first card at its smallest and the toggles' 60 px rows, above
 /// Uninstall.
-const USB_ROOM: f32 = CONTENT.h - 104.0 - GAP - 111.0 - GAP - 4.0 - 52.0;
+fn usb_room() -> f32 {
+    content().h - 104.0 - GAP - 111.0 - GAP - 4.0 - 52.0
+}
 
 /// The USB card's height: its label, the release, and the reason under it when there's one.
 fn usb_height(ui: &Ui<Action>, st: &Status, d: &vo_status::UsbDrive, max_lines: usize) -> f32 {
     let lines = vo_status::usb_reason(st, d, ui.locale())
-        .map(|r| widgets::wrap(ui, &r, &TextStyle::new(13.0, 400), usb_text_w(ui, d), max_lines).len())
+        .map(|r| widgets::wrap(ui, &r, &TextStyle::new(14.0, 400), usb_text_w(ui, d), max_lines).len())
         .unwrap_or(0);
-    (24.0 + lh(11.0) + lh(19.0) + lines as f32 * lh(13.0)).max(if usb_offered(d) { 76.0 } else { 0.0 })
+    (24.0 + lh(12.5) + lh(20.0) + lines as f32 * lh(14.0)).max(if usb_offered(d) { 76.0 } else { 0.0 })
 }
 
 /// The installer can be started from the card: the drive is checked and nothing stands in the way.
@@ -568,13 +584,13 @@ fn usb_offered(d: &vo_status::UsbDrive) -> bool {
 /// Room for the card's text: the card less its sides, the drive's icon, and the button or the checking line.
 fn usb_text_w(ui: &Ui<Action>, d: &vo_status::UsbDrive) -> f32 {
     let right = if usb_offered(d) {
-        32.0 + ui.measure(ui.tr(USB_BUTTON), &TextStyle::new(15.0, widgets::CONTROL)) + 16.0
+        32.0 + ui.measure(ui.tr(USB_BUTTON), &TextStyle::new(16.0, widgets::CONTROL)) + 16.0
     } else if d.state == "checking" {
-        18.0 + 8.0 + ui.measure(ui.tr(USB_CHECKING), &TextStyle::new(14.0, 400)) + 16.0
+        18.0 + 8.0 + ui.measure(ui.tr(USB_CHECKING), &TextStyle::new(15.0, 400)) + 16.0
     } else {
         0.0
     };
-    CONTENT.w - 32.0 - 22.0 - 16.0 - right
+    content().w - 32.0 - 22.0 - 16.0 - right
 }
 
 /// The USB drive's card (mockups `usb-newer` to `usb-checking`): the drive's release against the installed one, and
@@ -597,13 +613,13 @@ fn usb_card(ui: &mut Ui<Action>, r: Rect, st: &Status, d: &vo_status::UsbDrive, 
     };
     let reason_lines = reason
         .as_ref()
-        .map(|r| widgets::wrap(ui, r, &TextStyle::new(13.0, 400), text_w, max_lines))
+        .map(|r| widgets::wrap(ui, r, &TextStyle::new(14.0, 400), text_w, max_lines))
         .unwrap_or_default();
-    let h = lh(11.0) + lh(19.0) + reason_lines.len() as f32 * lh(13.0);
+    let h = lh(12.5) + lh(20.0) + reason_lines.len() as f32 * lh(14.0);
     let mut y = r.center_y() - h / 2.0;
     widgets::section_label(ui, x, y, ui.tr("USB drive"));
-    y += lh(11.0);
-    let vw = widgets::text(ui, x, y, lh(19.0), &d.release, TextStyle::new(19.0, BOLD), ink);
+    y += lh(12.5);
+    let vw = widgets::text(ui, x, y, lh(20.0), &d.release, TextStyle::new(20.0, BOLD), ink);
     let tag = match (d.state.as_str(), d.compared.as_deref()) {
         ("older" | "mixed", _) => None,
         (_, Some("newer")) => Some(("Newer", accent_ink)),
@@ -611,26 +627,26 @@ fn usb_card(ui: &mut Ui<Action>, r: Rect, st: &Status, d: &vo_status::UsbDrive, 
         _ => None,
     };
     if let Some((tag, color)) = tag {
-        let base = crate::gfx::text::baseline(y, lh(19.0), 19.0);
-        widgets::text_runs(ui, x + vw, base, &[(ui.tr(tag), TextStyle::new(14.0, SEMIBOLD), color, 8.0)]);
+        let base = crate::gfx::text::baseline(y, lh(20.0), 20.0);
+        widgets::text_runs(ui, x + vw, base, &[(ui.tr(tag), TextStyle::new(15.0, SEMIBOLD), color, 8.0)]);
     }
-    y += lh(19.0);
+    y += lh(20.0);
     let reason_color = if matches!(d.state.as_str(), "older" | "mixed") { warn } else { ink_3 };
     for l in &reason_lines {
-        widgets::text(ui, x, y, lh(13.0), l, TextStyle::new(13.0, 400), reason_color);
-        y += lh(13.0);
+        widgets::text(ui, x, y, lh(14.0), l, TextStyle::new(14.0, 400), reason_color);
+        y += lh(14.0);
     }
     if usb_offered(d) {
-        let w = 32.0 + ui.measure(ui.tr(USB_BUTTON), &TextStyle::new(15.0, widgets::CONTROL));
+        let w = 32.0 + ui.measure(ui.tr(USB_BUTTON), &TextStyle::new(16.0, widgets::CONTROL));
         let b = Rect::new(inner.right() - w, r.center_y() - 26.0, w, 52.0);
         let kind = if d.compared.as_deref() == Some("newer") { ButtonKind::Primary } else { ButtonKind::Plain };
-        let label = Label::new(ui.tr(USB_BUTTON), 15.0);
+        let label = Label::new(ui.tr(USB_BUTTON), 16.0);
         widgets::button(ui, b, kind, label, Action::Settings(Act::UsbInstall), !u.usb_disabled());
     } else if d.state == "checking" {
-        let style = TextStyle::new(14.0, 400);
+        let style = TextStyle::new(15.0, 400);
         let tw = ui.measure(ui.tr(USB_CHECKING), &style);
         let tx = inner.right() - tw;
-        widgets::text(ui, tx, r.center_y() - lh(14.0) / 2.0, lh(14.0), ui.tr(USB_CHECKING), style, ink_2);
+        widgets::text(ui, tx, r.center_y() - lh(15.0) / 2.0, lh(15.0), ui.tr(USB_CHECKING), style, ink_2);
         let icon =
             Step::Icon { icon: Icon::LoaderCircle, x: tx - 26.0, y: r.center_y() - 9.0, size: 18.0, color: ink_2 };
         ui.push(icon);
@@ -641,13 +657,13 @@ fn usb_card(ui: &mut Ui<Action>, r: Rect, st: &Status, d: &vo_status::UsbDrive, 
 /// Over Updates while the USB installer starts, until the VO screen is stopped for it (mockup `usb-starting`), or
 /// when it didn't start, with why (`usb-failed`).
 fn usb_job_sheet(ui: &mut Ui<Action>, s: &State, job: &vo_status::Job) {
-    let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
+    let screen = crate::screens::frame::screen();
     let t = ui.theme;
     let (ink, ink_2, accent_ink, bad) = (t.ink, t.ink_2, t.accent_ink, t.bad);
     widgets::dim(ui, screen);
     ui.hit(screen, Action::Settings(Act::Stay));
     let w = 620.0;
-    let body_style = TextStyle::new(15.0, 400);
+    let body_style = TextStyle::new(16.0, 400);
     if job.state == "failed" {
         let text = if job.message.is_empty() {
             ui.tr("The USB installer stopped before it started.").to_string()
@@ -655,7 +671,7 @@ fn usb_job_sheet(ui: &mut Ui<Action>, s: &State, job: &vo_status::Job) {
             vo_status::sentence(vo_status::job_message(&job.message, s.language()))
         };
         let lines = widgets::wrap(ui, &text, &body_style, w - 40.0, 6);
-        let h = 20.0 + lh(20.0) + 12.0 + lines.len() as f32 * lh(15.0) + 20.0 + 56.0 + 20.0;
+        let h = 20.0 + lh(21.0) + 12.0 + lines.len() as f32 * lh(16.0) + 20.0 + 56.0 + 20.0;
         let r = screen.center(w, h);
         widgets::card(ui, r);
         let inner = r.inset(20.0);
@@ -665,23 +681,23 @@ fn usb_job_sheet(ui: &mut Ui<Action>, s: &State, job: &vo_status::Job) {
             ui,
             inner.x + 30.0,
             inner.y,
-            lh(20.0),
+            lh(21.0),
             title,
-            TextStyle::new(20.0, BOLD),
+            TextStyle::new(21.0, BOLD),
             ink,
             inner.w - 30.0,
         );
-        let mut y = inner.y + lh(20.0) + 12.0;
+        let mut y = inner.y + lh(21.0) + 12.0;
         for l in &lines {
-            widgets::text(ui, inner.x, y, lh(15.0), l, body_style, ink_2);
-            y += lh(15.0);
+            widgets::text(ui, inner.x, y, lh(16.0), l, body_style, ink_2);
+            y += lh(16.0);
         }
         let b = Rect::new(inner.x, r.bottom() - 20.0 - 56.0, inner.w, 56.0);
         widgets::button(
             ui,
             b,
             ButtonKind::Plain,
-            Label::new(ui.tr("Close"), 16.0),
+            Label::new(ui.tr("Close"), 17.0),
             Action::Settings(Act::CloseUsb),
             true,
         );
@@ -702,19 +718,19 @@ fn usb_job_sheet(ui: &mut Ui<Action>, s: &State, job: &vo_status::Job) {
         (crate::data::i18n::Language::Chinese, None) => "正在从驱动器复制 Valve Oil…".to_string(),
         (crate::data::i18n::Language::Japanese, None) => "ドライブから Valve Oil をコピー中…".to_string(),
     };
-    let h = 24.0 + 36.0 + 12.0 + lh(20.0) + 12.0 + lh(15.0) + 24.0;
+    let h = 24.0 + 36.0 + 12.0 + lh(21.0) + 12.0 + lh(16.0) + 24.0;
     let r = screen.center(w, h);
     widgets::card(ui, r);
     let inner = r.inset(24.0);
     ui.push(Step::Icon { icon: Icon::LoaderCircle, x: r.center_x() - 18.0, y: inner.y, size: 36.0, color: accent_ink });
     let mut y = inner.y + 36.0 + 12.0;
     let title = ui.tr("Starting the USB installer");
-    let style = TextStyle::new(20.0, BOLD);
+    let style = TextStyle::new(21.0, BOLD);
     let tw = ui.measure(title, &style).min(inner.w);
-    widgets::text_fit(ui, r.center_x() - tw / 2.0, y, lh(20.0), title, style, ink, inner.w);
-    y += lh(20.0) + 12.0;
+    widgets::text_fit(ui, r.center_x() - tw / 2.0, y, lh(21.0), title, style, ink, inner.w);
+    y += lh(21.0) + 12.0;
     let lw = ui.measure(&line, &body_style).min(inner.w);
-    widgets::text_fit(ui, r.center_x() - lw / 2.0, y, lh(15.0), &line, body_style, ink_2, inner.w);
+    widgets::text_fit(ui, r.center_x() - lw / 2.0, y, lh(16.0), &line, body_style, ink_2, inner.w);
 }
 
 /// Automatic and experimental updates, and how often to check, which runs either way.
@@ -779,16 +795,16 @@ fn progress_card(ui: &mut Ui<Action>, r: Rect, p: &Progress, now: f64, language:
         (t.ink, t.ink_2, t.ink_3, t.accent_ink, t.accent_tint, t.good, t.warn);
     let half = (p.steps.len() as f32 / 2.0).ceil();
     let step_h = 28.0;
-    let h = 16.0 + lh(11.0) + 4.0 + lh(20.0) + 12.0 + 8.0 + 12.0 + half * (step_h + 2.0) + 12.0 + lh(14.0) + 16.0;
+    let h = 16.0 + lh(12.5) + 4.0 + lh(21.0) + 12.0 + 8.0 + 12.0 + half * (step_h + 2.0) + 12.0 + lh(15.0) + 16.0;
     let r = Rect::new(r.x, r.y, r.w, h.min(r.h));
     widgets::card(ui, r);
     let inner = r.inset(16.0);
     widgets::section_label(ui, inner.x, inner.y, vo_status::origin_text(p.origin.as_deref(), language));
-    let mut y = inner.y + lh(11.0) + 4.0;
+    let mut y = inner.y + lh(12.5) + 4.0;
     ui.push(Step::Icon {
         icon: Icon::LoaderCircle,
         x: inner.x,
-        y: y + (lh(20.0) - 20.0) / 2.0,
+        y: y + (lh(21.0) - 20.0) / 2.0,
         size: 20.0,
         color: accent_ink,
     });
@@ -803,19 +819,19 @@ fn progress_card(ui: &mut Ui<Action>, r: Rect, p: &Progress, now: f64, language:
             crate::data::i18n::Language::Chinese => format!("第 {} 步，共 {} 步", p.index, p.steps.len()),
             crate::data::i18n::Language::Japanese => format!("手順 {} / {}", p.index, p.steps.len()),
         };
-        let x = widgets::text_right(ui, inner.right(), inner.y, lh(13.0), &step, TextStyle::new(13.0, SEMIBOLD), ink_2);
+        let x = widgets::text_right(ui, inner.right(), inner.y, lh(14.0), &step, TextStyle::new(14.0, SEMIBOLD), ink_2);
         right_w = right_w.max(inner.right() - x);
     }
     if let Some(started) = p.started_at {
         let e = vo_status::elapsed(now - started);
         let x =
-            widgets::text_right(ui, inner.right(), inner.y + lh(13.0), lh(12.5), &e, TextStyle::new(12.5, 400), ink_3);
+            widgets::text_right(ui, inner.right(), inner.y + lh(14.0), lh(13.5), &e, TextStyle::new(13.5, 400), ink_3);
         right_w = right_w.max(inner.right() - x);
     }
     let title_w = inner.w - 30.0 - right_w - 12.0;
     let title = vo_status::install_title(p, language);
-    widgets::text_fit(ui, inner.x + 30.0, y, lh(20.0), &title, TextStyle::new(20.0, BOLD), ink, title_w);
-    y += lh(20.0) + 12.0;
+    widgets::text_fit(ui, inner.x + 30.0, y, lh(21.0), &title, TextStyle::new(21.0, BOLD), ink, title_w);
+    y += lh(21.0) + 12.0;
     if !p.steps.is_empty() {
         let done = p.index.saturating_sub(1) as f32 / p.steps.len() as f32;
         widgets::bar(ui, Rect::new(inner.x, y, inner.w, 8.0), done);
@@ -824,7 +840,7 @@ fn progress_card(ui: &mut Ui<Action>, r: Rect, p: &Progress, now: f64, language:
     let col_w = (inner.w - 12.0) / 2.0;
     // The card is no taller than the room it has: steps that don't fit above the warning at its foot aren't drawn,
     // rather than below the card.
-    let room = inner.bottom() - lh(14.0) - 8.0;
+    let room = inner.bottom() - lh(15.0) - 8.0;
     for (i, step) in p.steps.iter().enumerate() {
         let n = i + 1;
         let (col, rowi) = ((i as f32 / half).floor(), (i as f32 % half));
@@ -846,12 +862,12 @@ fn progress_card(ui: &mut Ui<Action>, r: Rect, p: &Progress, now: f64, language:
             (Some(d), true) => format!("{step} · {d}"),
             _ => step,
         };
-        let style = TextStyle::new(13.0, weight);
+        let style = TextStyle::new(14.0, weight);
         widgets::text_fit(
             ui,
             cell.x + 33.0,
-            cell.center_y() - lh(13.0) / 2.0,
-            lh(13.0),
+            cell.center_y() - lh(14.0) / 2.0,
+            lh(14.0),
             &label,
             style,
             text_color,
@@ -861,10 +877,10 @@ fn progress_card(ui: &mut Ui<Action>, r: Rect, p: &Progress, now: f64, language:
     widgets::text_fit(
         ui,
         inner.x,
-        inner.bottom() - lh(14.0),
-        lh(14.0),
+        inner.bottom() - lh(15.0),
+        lh(15.0),
         ui.tr(DONT_POWER_OFF),
-        TextStyle::new(14.0, 600),
+        TextStyle::new(15.0, 600),
         warn,
         inner.w,
     );
@@ -886,7 +902,7 @@ fn running_card(
         "install" => "The Valve Oil installer is running…",
         _ => "Updating…",
     };
-    let h = 32.0 + lh(18.0) + 6.0 + lh(14.0) + if resumed { lh(12.5) } else { 0.0 } + 6.0 + lh(14.0);
+    let h = 32.0 + lh(19.0) + 6.0 + lh(15.0) + if resumed { lh(13.5) } else { 0.0 } + 6.0 + lh(15.0);
     let r = Rect::new(at.x, at.y, at.w, h);
     widgets::card(ui, r);
     let inner = r.inset(16.0);
@@ -895,28 +911,28 @@ fn running_card(
         ui,
         inner.x + 30.0,
         inner.y,
-        lh(18.0),
+        lh(19.0),
         ui.tr(title),
-        TextStyle::new(18.0, BOLD),
+        TextStyle::new(19.0, BOLD),
         ink,
         inner.w - 30.0,
     );
-    let mut y = inner.y + lh(18.0) + 6.0;
+    let mut y = inner.y + lh(19.0) + 6.0;
     let step =
         if step.is_empty() { ui.tr("Starting the update…").into() } else { vo_status::progress_step(step, language) };
-    widgets::text_fit(ui, inner.x, y, lh(14.0), &step, TextStyle::new(14.0, SEMIBOLD), ink_2, inner.w);
-    y += lh(14.0);
+    widgets::text_fit(ui, inner.x, y, lh(15.0), &step, TextStyle::new(15.0, SEMIBOLD), ink_2, inner.w);
+    y += lh(15.0);
     if resumed {
         let text = ui.tr("Picking up where the last attempt stopped.");
-        widgets::text_fit(ui, inner.x, y, lh(12.5), text, TextStyle::new(12.5, 400), ink_3, inner.w);
-        y += lh(12.5);
+        widgets::text_fit(ui, inner.x, y, lh(13.5), text, TextStyle::new(13.5, 400), ink_3, inner.w);
+        y += lh(13.5);
     }
-    widgets::text_fit(ui, inner.x, y + 6.0, lh(14.0), ui.tr(DONT_POWER_OFF), TextStyle::new(14.0, 600), warn, inner.w);
+    widgets::text_fit(ui, inner.x, y + 6.0, lh(15.0), ui.tr(DONT_POWER_OFF), TextStyle::new(15.0, 600), warn, inner.w);
 }
 
 /// The whole tab while Valve Oil uninstalls (VO UI's `UninstallScreen`), until this program is stopped by it.
 fn uninstall_card(ui: &mut Ui<Action>, s: &State, job: &vo_status::Job) {
-    let c = CONTENT;
+    let c = content();
     let t = ui.theme;
     let (ink, ink_2, accent_ink, bad, warn, good) = (t.ink, t.ink_2, t.accent_ink, t.bad, t.warn, t.good);
     widgets::card(ui, c);
@@ -938,7 +954,7 @@ fn uninstall_card(ui: &mut Ui<Action>, s: &State, job: &vo_status::Job) {
         inner.w - 32.0,
     );
     let mut y = inner.y + lh(22.0) + 12.0;
-    let body_style = TextStyle::new(15.0, 400);
+    let body_style = TextStyle::new(16.0, 400);
     match job.state.as_str() {
         "failed" => {
             if !job.message.is_empty() {
@@ -960,17 +976,17 @@ fn uninstall_card(ui: &mut Ui<Action>, s: &State, job: &vo_status::Job) {
                 ui,
                 b,
                 ButtonKind::Plain,
-                Label::new(ui.tr("Close"), 16.0),
+                Label::new(ui.tr("Close"), 17.0),
                 Action::Settings(Act::CloseUninstall),
                 true,
             );
         }
         _ => {
             let text = ui.tr("Don't turn the printer off. Klipper and Moonraker restart during the uninstall, and QIDI's touchscreen app takes this screen back when it's done.");
-            y += para(ui, inner.x, y, inner.w, text, TextStyle::new(15.0, 600), warn, 3) + 8.0;
+            y += para(ui, inner.x, y, inner.w, text, TextStyle::new(16.0, 600), warn, 3) + 8.0;
             if !job.message.is_empty() {
                 let message = vo_status::job_message(&job.message, s.language());
-                para(ui, inner.x, y, inner.w, message, TextStyle::new(13.0, 400), ink_2, 3);
+                para(ui, inner.x, y, inner.w, message, TextStyle::new(14.0, 400), ink_2, 3);
             }
         }
     }
@@ -1070,6 +1086,31 @@ mod tests {
         assert!(!titles("settings-updates-check-hours"), "a release waits without notes");
         let short = frame("settings-updates-notes-short", Language::English, 0.0);
         assert!(!short.items.iter().any(|i| matches!(&i.step, Step::Text { text, .. } if text == NOTE_MORE)));
+    }
+
+    #[test]
+    fn a_running_update_shows_only_in_its_own_card() {
+        for (name, busy, shown) in [
+            ("settings-updates-progress", true, false),
+            ("settings-updates-running", true, false),
+            ("settings-updates-notes", true, false),
+            ("settings-updates-notes", false, true),
+        ] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fixtures/{name}.json"));
+            let (mut s, _) = crate::fixture::load(&path).unwrap();
+            s.system.updates.status.as_mut().unwrap().busy = busy;
+            let look = Look::new(&s.identity);
+            let fonts = crate::gfx::text::Fonts::new();
+            let mut ui = Ui::new(&fonts, &look.theme, None);
+            valve_oil_card(&mut ui, &s, &s.system.updates, 0.0);
+            let f = ui.finish();
+            let text =
+                |what: &str| f.items.iter().any(|i| matches!(&i.step, Step::Text { text, .. } if text.contains(what)));
+            assert_eq!(text("Check now"), shown, "{name}, busy {busy}");
+            assert_eq!(text("checked"), shown, "{name}, busy {busy}");
+            assert!(!text("Updating"), "{name}, busy {busy}");
+            assert_eq!(text("Update now"), shown, "{name}, busy {busy}");
+        }
     }
 
     #[test]

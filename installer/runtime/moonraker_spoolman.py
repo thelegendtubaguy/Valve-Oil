@@ -11,8 +11,9 @@ RESTART_SERVICE = "moonraker.service"
 # (Arksine/moonraker b3f9566 and 06cdffa): usage after a filament change was charged only once the extruder passed
 # the furthest point the previous spool reached, so every Box unload's extruder pull went uncharged on the new spool,
 # and Tornado before 6.5, which QIDI ships, can drop a pinged websocket early. The ready handler also seeds the last
-# extruder position, because vo_spoolman switches spools as soon as Klipper starts, before the toolhead reports a
-# move. A spool picked in Fluidd while a Box slot is loaded is passed to vo_spoolman as that slot's spool.
+# extruder position, because vo_spool_library switches spools as soon as Klipper starts, before the toolhead reports a
+# move. A spool picked in Fluidd while a Box slot is loaded is passed to vo_spool_library as that slot's spool. The
+# printer's own spool library (installer/system/vo_spool_library.py) is a subclass of this component as patched here.
 IMPORT_STOCK = (
     "import tornado.websocket as tornado_ws",
     "from ..common import RequestType, HistoryFieldData",
@@ -80,18 +81,18 @@ REQUEST_PATCHED = (
     "    async def _vo_assign_loaded_slot(self, spool_id: Optional[int]) -> None:",
     "        try:",
     "            result = await self.klippy_apis.query_objects(",
-    '                {"vo_spoolman": ["loaded_slot"]}, default={}',
+    '                {"vo_spool_library": ["loaded_slot"]}, default={}',
     "            )",
-    '            if result.get("vo_spoolman", {}).get("loaded_slot") is None:',
+    '            if result.get("vo_spool_library", {}).get("loaded_slot") is None:',
     "                return",
     "            await self.klippy_apis.run_gcode(",
-    '                f"VO_SPOOLMAN_SLOT SPOOL={spool_id or 0}"',
+    '                f"VO_SPOOL_LIBRARY SPOOL={spool_id or 0}"',
     "            )",
     "        except Exception:",
     '            logging.exception("Unable to assign the spool to the loaded QIDI Box slot")',
 )
-# vo_spoolman asks, for each QIDI Box slot read with a tag, which spool Spoolman 0.27 or later links the tag's UID to,
-# and is answered with _VO_SPOOLMAN_TAG: the spool, or 0 for none, for Spoolman unreachable, or for an earlier Spoolman.
+# Klipper asks, for each QIDI Box slot read with a tag, which spool Spoolman 0.27 or later links the tag's UID to, and
+# is answered with _VO_SPOOL_LIBRARY_TAG: the spool, or 0 for none, for Spoolman unreachable, or for an earlier Spoolman.
 # An earlier Spoolman ignores the tag filter and lists every spool, so only a spool listing the UID among its tags counts.
 REMOTE_STOCK = (
     "        self.server.register_remote_method(",
@@ -146,21 +147,45 @@ FIND_PATCHED = (
     "    async def _handle_status_request(self, web_request: WebRequest) -> Dict[str, Any]:",
 )
 # Spool changes from Spoolman's websocket go to Moonraker's clients, so a browser that can't reach Spoolman still sees
-# them, and the status reply says so: Valve Oil UI polls only a Moonraker without it.
+# them, and the status reply says so: Valve Oil UI polls only a Moonraker without it. A deleted spool leaves its slot
+# and tags in Klipper too.
 NOTIFY_STOCK = ('        self.server.register_notification("spoolman:spoolman_status_changed")',)
-NOTIFY_PATCHED = NOTIFY_STOCK + ('        self.server.register_notification("vo_spoolman:spool_changed", "vo_spoolman_changed")',)
+NOTIFY_PATCHED = NOTIFY_STOCK + (
+    '        self.server.register_notification("vo_spool_library:spool_changed", "vo_spool_library_changed")',)
 DECODE_STOCK = (
     '        if event.get("resource") != "spool":',
     "            return",
     '        if self.spool_id is not None and event.get("type") == "deleted":',
 )
-DECODE_PATCHED = DECODE_STOCK[:2] + (
+# As releases through 26.12.27.1 wrote it.
+DECODE_RELEASED = DECODE_STOCK[:2] + (
     '        self.server.send_event("vo_spoolman:spool_changed", event)',
+) + DECODE_STOCK[2:]
+DECODE_PATCHED = DECODE_STOCK[:2] + (
+    '        self.server.send_event("vo_spool_library:spool_changed", event)',
+    '        if event.get("type") == "deleted":',
+    '            self._vo_forget(event.get("payload"))',
 ) + DECODE_STOCK[2:]
 CHANGES_STOCK = ('            "pending_reports": pending,',)
 CHANGES_PATCHED = CHANGES_STOCK + ('            "vo_spool_changes": True,',)
-# Replace the previous lookup only after recognizing the whole installed patch.
 SCAN_PATCHED = tuple(r'''
+    def _vo_start(self, work):
+        task = self.eventloop.create_task(work)
+        self._vo_slot_tasks.add(task)
+        task.add_done_callback(self._vo_slot_tasks.discard)
+
+    async def _vo_tell(self, script):
+        if not self.is_closing:
+            try:
+                await self.klippy_apis.run_gcode(script)
+            except Exception:
+                logging.warning("Klipper did not run %s", script)
+
+    def _vo_forget(self, spool):
+        number = spool.get("id") if isinstance(spool, dict) else None
+        if type(number) is int and number > 0:
+            self._vo_start(self._vo_tell(f"VO_SPOOL_LIBRARY FORGET={number}"))
+
     def _vo_find_tag(self, slot, tag, uid, request=None, profile=None, weight=None, link=None, report=True):
         if (type(slot) is not int or not 0 <= slot <= 16
                 or not isinstance(tag, str) or not re.fullmatch("[0-9a-f]{8}", tag)
@@ -189,7 +214,7 @@ SCAN_PATCHED = tuple(r'''
         if not self.is_closing:
             try:
                 suffix = f" READ={request}" if request else ""
-                await self.klippy_apis.run_gcode(f"_VO_SPOOLMAN_TAG SLOT={slot} TAG={tag} SPOOL={spool}{suffix}{note}")
+                await self.klippy_apis.run_gcode(f"_VO_SPOOL_LIBRARY_TAG SLOT={slot} TAG={tag} SPOOL={spool}{suffix}{note}")
             except Exception:
                 logging.warning("Could not return the spool for QIDI Box slot %d", slot)
 
@@ -249,8 +274,8 @@ SCAN_PATCHED = tuple(r'''
 
         async def api(path, body=None):
             if body is not None:
-                state = await self.klippy_apis.query_objects({"vo_spoolman": ["tag_reads"]}, default={})
-                if state.get("vo_spoolman", {}).get("tag_reads", {}).get(f"slot{slot}") != request:
+                state = await self.klippy_apis.query_objects({"vo_spool_library": ["tag_reads"]}, default={})
+                if state.get("vo_spool_library", {}).get("tag_reads", {}).get(f"slot{slot}") != request:
                     raise ValueError("Superseded tag read")
             if not self.ws_connected or self.is_closing:
                 raise ValueError("Disconnected")
@@ -380,9 +405,10 @@ SCAN_PATCHED = tuple(r'''
 
 '''.splitlines()[1:]) + FIND_STOCK
 SCAN_REMOTE = REMOTE_PATCHED + ("        self._vo_registration = asyncio.Lock()",)
-# With VO_SPOOLMAN_SLOT LOCATIONS=1, each slot's spool has the slot as its location in Spoolman. The location a spool
+# With VO_SPOOL_LIBRARY LOCATIONS=1, each slot's spool has the slot as its location in Spoolman. The location a spool
 # had is kept in Moonraker's database, for each Spoolman, before it is changed, and put back once no slot has the spool
-# or the choice is off. A location changed by hand meanwhile stays.
+# or the choice is off. A location changed by hand meanwhile stays. While Klipper has the slots of the printer's own
+# library, it reports no choice, so none of that library's numbers reach Spoolman.
 LOCATIONS_PATCHED = tuple(r'''
     def _vo_locations_changed(self, *args):
         task = self.eventloop.create_task(self._vo_sync_locations())
@@ -396,8 +422,8 @@ LOCATIONS_PATCHED = tuple(r'''
             if not self.ws_connected or self.is_closing:
                 return
             try:
-                state = await self.klippy_apis.query_objects({"vo_spoolman": ["spools", "locations"]}, default={})
-                state = state.get("vo_spoolman", {})
+                state = await self.klippy_apis.query_objects({"vo_spool_library": ["spools", "locations"]}, default={})
+                state = state.get("vo_spool_library", {})
                 if type(state.get("locations")) is not bool:  # Klipper has not restarted since the update
                     return
                 key = "vo_locations_" + hashlib.sha256(self.spoolman_url.encode()).hexdigest()
@@ -498,59 +524,35 @@ _EXTRA_LIST_19_1 = '''        try:
         except Exception:
             rows = []
 '''
-# Patched by releases before 26.12.06.1, which had no tag lookup.
-EARLIER_BLOCKS = (
-    (IMPORT_STOCK, IMPORT_PATCHED),
-    (INIT_STOCK, INIT_PATCHED),
-    (PING_STOCK, PING_PATCHED),
-    (READY_STOCK, READY_PATCHED),
-    (STATUS_STOCK, STATUS_PATCHED),
-    (SET_STOCK, SET_PATCHED),
-    (REQUEST_STOCK, REQUEST_PATCHED),
-)
-PREVIOUS_BLOCKS = EARLIER_BLOCKS + ((REMOTE_STOCK, REMOTE_PATCHED), (FIND_STOCK, FIND_PATCHED))
-BLOCKS = PREVIOUS_BLOCKS + ((NOTIFY_STOCK, NOTIFY_PATCHED), (DECODE_STOCK, DECODE_PATCHED), (CHANGES_STOCK, CHANGES_PATCHED))
 
 
-class MoonrakerSpoolmanError(InstallerError):
-    pass
+def _spoolman_names(text: str) -> str:
+    """TEXT with the names Klipper's module and commands had through 26.12.27.1, before the printer's spool library."""
+    return (text.replace("_VO_SPOOL_LIBRARY_TAG", "_VO_SPOOLMAN_TAG").replace("VO_SPOOL_LIBRARY", "VO_SPOOLMAN_SLOT")
+            .replace("vo_spool_library", "vo_spoolman"))
 
 
-def patch_spoolman(text: str) -> str:
-    newline = "\r\n" if "\r\n" in text else "\n"
-    blocks = [(newline.join(stock) + newline, newline.join(patched) + newline) for stock, patched in BLOCKS]
-
-    def is_patched(stock: str, patched: str) -> bool:
-        return text.count(patched) == 1 and text.count(stock) == patched.count(stock)
-
-    def is_stock(stock: str, patched: str) -> bool:
-        return text.count(stock) == 1 and text.count(patched) == 0
-
-    recognized = "class SpoolManager:" in text and 'ACTIVE_SPOOL_KEY = "spoolman.spool_id"' in text
-    # Normalize a current install to the previous version for the same exact checks.
-    scans = newline.join(SCAN_PATCHED) + newline
-    remote = newline.join(SCAN_REMOTE) + newline
-    current = newline.join(LOCATIONS_PATCHED + SCAN_PATCHED) + newline
-    current_remote = newline.join(LOCATIONS_REMOTE) + newline
-    # The scan generations earlier releases installed. 26.12.24.1 through 26.12.26.2 installed the current one without
-    # locations. 26.12.21.1 through 26.12.22.4 installed one that doesn't name
-    # Snapmaker tags, 26.12.19.1 and 26.12.20.1 one, 26.12.17.2 and 26.12.18.1 one without card_uids that still
-    # accepts slot 16, 26.12.14.1 through 26.12.17.1 one that rejects it, and 26.12.06.1 one that doesn't know
-    # OpenSpool tags either. Recognizing all of them lets an install written by any of them upgrade instead of
-    # being refused. A change to the scan adds the one it replaces here.
-    # test_moonraker_spoolman pins each one's shipped text.
-    scans_21_1_lf = _SCANS_LF.replace(', "snapmaker"):', "):", 1)
-    scans_19_1_lf = (
-        scans_21_1_lf.replace(_SCAN_CARD_UIDS, _SCAN_CARD_UIDS_19_1, 1)
+def _earlier_scans() -> tuple[str, ...]:
+    """The scan generations earlier releases installed. 26.12.23.1 through 26.12.27.1 installed one with Spoolman's
+    names that tells Klipper of no deleted spool, 26.12.21.1 through 26.12.22.4 one that doesn't name Snapmaker tags,
+    26.12.19.1 and 26.12.20.1 one, 26.12.17.2 and 26.12.18.1 one without card_uids that still accepts slot 16,
+    26.12.14.1 through 26.12.17.1 one that rejects it, and 26.12.06.1 one that doesn't know OpenSpool tags either.
+    Recognizing all of them lets an install written by any of them upgrade instead of being refused. A change to the
+    scan adds the one it replaces here. test_moonraker_spoolman pins each one's shipped text."""
+    scans_23_1 = _spoolman_names(
+        _SCANS_LF.replace(_scan_region("    def _vo_start(self, work):", "    def _vo_find_tag("), "", 1))
+    scans_21_1 = scans_23_1.replace(', "snapmaker"):', "):", 1)
+    scans_19_1 = (
+        scans_21_1.replace(_SCAN_CARD_UIDS, _SCAN_CARD_UIDS_19_1, 1)
         .replace(_EXTRA_LIST, _EXTRA_LIST_19_1, 1)
     )
-    scans_17_2_lf = (
-        scans_21_1_lf.replace(_LOOKUP_CARD_UIDS, "", 1)
+    scans_17_2 = (
+        scans_21_1.replace(_LOOKUP_CARD_UIDS, "", 1)
         .replace("        return await self._vo_extra(uid)\n", "        return 0\n", 1)
         .replace(_SCAN_CARD_UIDS, "", 1)
     )
-    scans_pre_17_2_lf = (
-        scans_17_2_lf.replace("not 0 <= slot <= 16", "not 0 <= slot < 16", 1)
+    scans_pre_17_2 = (
+        scans_17_2.replace("not 0 <= slot <= 16", "not 0 <= slot < 16", 1)
         .replace('-{\'usb\' if slot == 16 else slot // 2}"', '-{slot // 2}"', 1)
         .replace('        name = "External spool" if slot == 16 else f"QIDI Box {slot // 4 + 1} {pair}"\n', "", 1)
         .replace(
@@ -559,29 +561,73 @@ def patch_spoolman(text: str) -> str:
             1,
         )
     )
-    scans_06_1_lf = scans_pre_17_2_lf.replace('"opentag3d", "openspool"):', '"opentag3d"):', 1)
-    earlier_scans = (
-        (current, current_remote),
-        (scans, remote),
-        (scans_21_1_lf[:-1].replace("\n", newline) + newline, remote),
-        (scans_19_1_lf[:-1].replace("\n", newline) + newline, remote),
-        (scans_17_2_lf[:-1].replace("\n", newline) + newline, remote),
-        (scans_pre_17_2_lf[:-1].replace("\n", newline) + newline, remote),
-        (scans_06_1_lf[:-1].replace("\n", newline) + newline, remote),
-    )
-    for installed_scans, installed_remote in earlier_scans:
-        if installed_scans in text and installed_remote in text:
-            text = text.replace(installed_scans, newline.join(FIND_PATCHED) + newline, 1)
-            text = text.replace(installed_remote, newline.join(REMOTE_PATCHED) + newline, 1)
-            break
-    for boundary in (len(BLOCKS), len(PREVIOUS_BLOCKS), len(EARLIER_BLOCKS), 0):
-        if recognized and all((is_patched if i < boundary else is_stock)(*block)
-                              for i, block in enumerate(blocks)):
+    scans_06_1 = scans_pre_17_2.replace('"opentag3d", "openspool"):', '"opentag3d"):', 1)
+    return scans_23_1, scans_21_1, scans_19_1, scans_17_2, scans_pre_17_2, scans_06_1
+
+
+# Patched by releases before 26.12.06.1, which had no tag lookup.
+EARLIER_BLOCKS = (
+    (IMPORT_STOCK, IMPORT_PATCHED),
+    (INIT_STOCK, INIT_PATCHED),
+    (PING_STOCK, PING_PATCHED),
+    (READY_STOCK, READY_PATCHED),
+    (STATUS_STOCK, STATUS_PATCHED),
+    (SET_STOCK, SET_PATCHED),
+    (REQUEST_STOCK, tuple(map(_spoolman_names, REQUEST_PATCHED))),
+)
+# The blocks beside the scan in releases through 26.12.27.1.
+RELEASED_BLOCKS = EARLIER_BLOCKS + (
+    (NOTIFY_STOCK, tuple(map(_spoolman_names, NOTIFY_PATCHED))),
+    (DECODE_STOCK, DECODE_RELEASED),
+    (CHANGES_STOCK, CHANGES_PATCHED),
+)
+FIRST_LOOKUP = ((REMOTE_STOCK, REMOTE_PATCHED), (FIND_STOCK, FIND_PATCHED))
+BLOCKS = EARLIER_BLOCKS[:-1] + (
+    (REQUEST_STOCK, REQUEST_PATCHED),
+    (NOTIFY_STOCK, NOTIFY_PATCHED),
+    (DECODE_STOCK, DECODE_PATCHED),
+    (CHANGES_STOCK, CHANGES_PATCHED),
+    (REMOTE_STOCK, LOCATIONS_REMOTE),
+    (FIND_STOCK, LOCATIONS_PATCHED + SCAN_PATCHED),
+)
+# What a file can hold: this patch, one an earlier version wrote, or QIDI's source.
+GENERATIONS = (
+    BLOCKS,
+    # 26.12.27.1, the first with spool locations.
+    RELEASED_BLOCKS + ((REMOTE_STOCK, LOCATIONS_REMOTE), (FIND_STOCK, (
+        *map(_spoolman_names, LOCATIONS_PATCHED), *_earlier_scans()[0][:-1].split("\n")))),
+    *(RELEASED_BLOCKS + ((REMOTE_STOCK, SCAN_REMOTE), (FIND_STOCK, tuple(scan[:-1].split("\n"))))
+      for scan in _earlier_scans()),
+    RELEASED_BLOCKS + FIRST_LOOKUP,
+    EARLIER_BLOCKS + FIRST_LOOKUP,
+    EARLIER_BLOCKS,
+    (),
+)
+
+
+class MoonrakerSpoolmanError(InstallerError):
+    pass
+
+
+def patch_spoolman(text: str) -> str:
+    newline = "\r\n" if "\r\n" in text else "\n"
+
+    def lines(block: tuple[str, ...]) -> str:
+        return newline.join(block) + newline
+
+    if "class SpoolManager:" in text and 'ACTIVE_SPOOL_KEY = "spoolman.spool_id"' in text:
+        for generation in GENERATIONS:
+            if any(text.count(lines(patched)) != 1 for _, patched in generation):
+                continue
             result = text
-            for stock, patched in blocks[boundary:]:
-                result = result.replace(stock, patched, 1)
-            result = result.replace(newline.join(FIND_PATCHED) + newline, current, 1)
-            result = result.replace(newline.join(REMOTE_PATCHED) + newline, current_remote, 1)
+            for stock, patched in generation:
+                result = result.replace(lines(patched), lines(stock), 1)
+            # A file with another change of Valve Oil's left in it is none of these.
+            if (any(name in result for name in ("_vo_", "vo_spool", "# vo:"))
+                    or any(result.count(lines(stock)) != 1 or lines(patched) in result for stock, patched in BLOCKS)):
+                continue
+            for stock, patched in BLOCKS:
+                result = result.replace(lines(stock), lines(patched), 1)
             compile(result, "spoolman.py", "exec")
             return result
     raise MoonrakerSpoolmanError("Moonraker spoolman.py does not match the reviewed QIDI source; preserving it.")

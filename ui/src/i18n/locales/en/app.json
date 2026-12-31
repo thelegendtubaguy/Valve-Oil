@@ -2,7 +2,9 @@
   "details": "Details",
   "nav": {
     "home": "Home",
+    "printers": "Printers",
     "files": "Files",
+    "library": "Library",
     "control": "Control",
     "console": "Console",
     "tune": "Tune",
@@ -143,7 +145,6 @@
     "start": "Start print",
     "layers": "{{n}} mm layers",
     "modified": "modified {{ago}}",
-    "busy": "A print is running. Start this one after it finishes.",
     "box_off": "The QIDI Box is off. Turn it on from the Box card.",
     "unnamed": "This file doesn’t say which filaments it uses, so every filament in its slicer project is listed. Any left without a slot keep the slot they were last mapped to.",
     "none_of_type": "No {{type}} filament is loaded in the Box.",

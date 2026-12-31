@@ -3,8 +3,8 @@ units and Python files of the services it replaces (openspec/specs/host-optimiza
 installed and removed with the package"). Each moved service gets the same tests: vo-qidi-block, a root Type=notify
 service, vo-remote-screen, a sandboxed one that ran from Moonraker's virtualenv, vo-qidi-agent, which ran from five
 Python files, and vo-addons and vo-status, whose jobs outlive them. vo-ssh-console and vo-shares start from
-their sockets, vo-filaments, new with Valve Oil's filament library, runs the library's service, and vo-notify sends
-notifications."""
+their sockets, vo-filaments, new with Valve Oil's filament library, runs the library's service, vo-notify sends
+notifications, and vo-peers pairs printers."""
 from __future__ import annotations
 
 import dataclasses
@@ -22,6 +22,7 @@ from installer.runtime import (
     filaments_service,
     install_flow,
     notify_service,
+    peers_service,
     qidi_agent,
     remote_screen,
     screen_switch,
@@ -825,6 +826,13 @@ class FilamentsServiceTests(ServiceUnitCase, unittest.TestCase):
         self.assertEqual(nginx_location("= /vo-filaments-auth"), nginx_location("= /vo-addons-auth"))
         self.assertEqual(addons[0], "auth_request /vo-addons-auth;")
 
+    def test_nginx_never_passes_the_spool_library_on(self) -> None:
+        """qidi-box-heat-and-spools: devices reach the spool library only through Moonraker. The service tells it by the
+        Host, which nginx passes on as the client sent it, so nginx answers itself. `^~` keeps the site's own regular
+        expressions from taking the path."""
+        self.assertEqual(nginx_location("^~ /vo-filaments/spools/"), ["return 404;"])
+        self.assertEqual(remote_screen.NGINX_BLOCK.count(f"127.0.0.1:{filaments_service.LISTEN_PORT}"), 1)
+
 
 class NotifyServiceTests(ServiceUnitCase, unittest.TestCase):
     """The notifications service (openspec/specs/valve-oil-system, "The printer sends notifications")."""
@@ -854,6 +862,24 @@ class NotifyServiceTests(ServiceUnitCase, unittest.TestCase):
         self.assertFalse(cache.exists())
         self.assertTrue(destinations.exists())
         notify_service.remove_cache(self.paths)
+
+
+class PeersServiceTests(ServiceUnitCase, unittest.TestCase):
+    """The paired printers' service (openspec/changes/archive/2026-12-27-pair-printers). Its nginx routes are in
+    interface/test_printer_routes.py."""
+
+    OPERATIONS = (vo_services.OPERATION, peers_service.UNIT_OPERATION)
+    SERVICE = peers_service
+
+    def test_the_unit_runs_as_qidi_behind_everything_a_print_needs(self) -> None:
+        unit = peers_service.UNIT_CONTENT
+        for line in ("User=qidi", "ProtectSystem=strict", "NoNewPrivileges=yes", "ReadWritePaths=/home/qidi",
+                     "Nice=19", "CPUAffinity=0", "After=network.target"):
+            self.assertIn(f"\n{line}\n", unit)
+        self.assertIn(f"\nExecStart={PROGRAM} peers\n", unit)
+        self.assertIn(peers_service.UNIT, vo_services.UNITS)
+        self.assertEqual(remote_screen.NGINX_BLOCK.count("127.0.0.1:7140/"), 3)
+        self.assertEqual(peers_service.LISTEN_PORT, 7140)
 
 
 class SharesServiceTests(SocketUnitCase, unittest.TestCase):

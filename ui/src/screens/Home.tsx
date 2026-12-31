@@ -1,24 +1,33 @@
-import { Fragment, useCallback, useLayoutEffect, useState } from 'react'
-import { Layers, Loader2, Pause, Play, RotateCcw, SlidersHorizontal, X } from 'lucide-react'
+import { Fragment, useCallback, useLayoutEffect, useMemo, useState } from 'react'
+import { Layers, Loader2, Pause, Play, RotateCcw, SlidersHorizontal, Spline, X } from 'lucide-react'
 import { HoldButton, Notice, confirm } from '../components/ui'
 import { DropZone } from '../components/Upload'
 import { PrintDialog } from '../components/PrintDialog'
+import { lastPrintText } from '../components/history/logic'
 import { TuneDialog } from '../components/printing/TunePanel'
+import { NextPrint, NextRow, PlateQuestion, QueueError, RunningSpool, VideoWait, usePlateNotNow } from '../components/queue/NextPrint'
+import { OtherPrints, TakeFailed, TakeProgress } from '../components/queue/OtherPrints'
+import { PrintMoreButton } from '../components/queue/PrintMore'
 import { ExcludeObjectsButton } from '../components/printing/ExcludeObjects'
 import { PauseAtLayerButton } from '../components/printing/PauseAtLayer'
 import { RunoutContinue } from '../components/printing/RunoutContinue'
 import { PauseReason } from '../components/printing/PauseReason'
+import { MeasuringFilament } from '../components/printing/MeasuringFilament'
 import { StartStages } from '../components/printing/StartStages'
 import { StartSpoolChoice } from '../components/printing/StartSpoolChoice'
 import { DryRunning, Stat } from '../components/home-deck/BedDry'
 import { attempt } from '../components/toast'
 import { client, useKlippyReady, usePrinter } from '../state/printer'
-import { jobProgress, remainingSeconds, useAutoCancelled, useBedDry, useBedDryHome, useJob, usePauseReason, usePrintSchedule, useResuming, useRunout, useScheduleNotice, useStartSpoolChoice, useStartStages } from '../state/job'
+import { betweenPrints, isActive, jobProgress, remainingSeconds, useAutoCancelled, useBedDry, useBedDryHome, useJob, usePauseReason, usePrintSchedule, useResuming, useRunout, useScheduleNotice, useStartSpoolChoice, useStartStages } from '../state/job'
 import { PRINT_SCHEDULE_CANCEL, PRINT_SCHEDULE_DISMISS, type PrintSchedule, type ScheduleNotice } from '../state/print-schedule'
 import { printedFileGone, thumbnailUrl, useFileMeta, useGcodesFile, useHistory, type HistoryJob } from '../state/files'
+import { metaOfPlate } from '../state/plates'
+import type { OtherQueue } from '../state/other-queues'
+import { useOtherQueues, useTake } from '../state/peers'
+import { usePrintQueue, type PrintQueue } from '../state/print-queue'
 import { discardPowerLoss, resumeAllowedNow, resumePowerLoss, useNeedsFilament, usePowerLossOffer, type PowerLossOffer } from '../state/power-loss'
 import { useBusy } from '../lib/browser'
-import { displayName, fmtAgo, fmtDayTime, fmtDuration, fmtEta, fmtLength } from '../lib/format'
+import { displayName, fmtDayTime, fmtDuration, fmtEta, fmtLength } from '../lib/format'
 import { normalizeQidiColor } from '../qidi/qidi-box'
 import { HomeLayout, hasSpoolman } from '../dashboard/home/layout'
 import { HomeSession, homeSize } from '../dashboard/home/model'
@@ -29,6 +38,7 @@ import { retryOffered } from '../state/runout'
 import { t } from '../i18n'
 import { tr } from '../i18n/rich'
 import { send } from '../components/control/common'
+import { usePressureCurve } from '../components/control/PressureCurve'
 
 const homeSession = new HomeSession()
 export function HomeScreen() {
@@ -58,7 +68,49 @@ export function HomeScreen() {
   }, [hook.editing, hook.requestLeave])
   return <>{hook.menu}<HomeLayout size={size} jobs={jobs} view={hook.view} resolved={hook.resolved}
     activeView={hook.activeView} activeTabs={hook.activeTabs} editor={hook.editor} actions={hook.controls}
-    onWidthChange={onWidthChange} onMeasure={hook.controller.setMeasurements} renderPrint={() => showJob ? <JobCard /> : <ReadyCard jobs={jobs} offer={offer} />} /></>
+    onWidthChange={onWidthChange} onMeasure={hook.controller.setMeasurements} renderPrint={() => <PrintCard jobs={jobs} offer={offer} />} /></>
+}
+
+/**
+ * Home's print card. A running print comes first, then a dry, then the offer to resume an interrupted print. With
+ * prints queued, the question about the build plate follows, and with none the last print shows as it ended, with what
+ * waits on other printers. One of those on its way here takes the card until it starts.
+ */
+export function PrintCard({ jobs, offer }: { jobs: HistoryJob[] | null; offer: PowerLossOffer | null | undefined }) {
+  const queue = usePrintQueue()
+  const [state, hasJob] = usePrinter((s) => [s.status.print_stats?.state ?? 'standby', !!s.status.print_stats?.filename] as const)
+  const drying = useBedDry() != null
+  const [notNow, putOff] = usePlateNotNow(jobs)
+  const showJob = hasJob && state !== 'standby' && !drying
+  // Until it's known whether an interrupted print can be resumed, nothing is asked that would come after its resume.
+  const asked = queue && !drying && offer === null && betweenPrints(state) && (showJob || jobs != null) ? queue : null
+  const others = useOtherQueues(!!asked && !asked.entries.length)
+  const take = useTake()
+  if (asked?.waiting) return <VideoWait queue={asked} file={asked.waiting.file} plate={asked.waiting.plate} />
+  if (take && take.stage !== 'failed' && betweenPrints(state)) return <TakeProgress />
+  if (asked?.entries.length && !notNow)
+    return (
+      <PlateQuestion queue={asked} ended={showJob && <EndedPrint />} onNotNow={putOff}>
+        <Scheduled />
+        <DropZone className="py-3!" />
+      </PlateQuestion>
+    )
+  return showJob ? <JobCard queue={queue} others={others} /> : <ReadyCard jobs={jobs} offer={offer ?? null} queue={asked} others={others} />
+}
+
+/** The print that just ended, in a line above the question. Not now shows the rest of it. */
+function EndedPrint() {
+  const job = useJob()
+  const status = { complete: t('home.job.finished'), cancelled: t('home.job.cancelled'), error: t('home.job.error') }[job.state as 'complete' | 'cancelled' | 'error']
+  const stats = [fmtDuration(job.printDuration), ...(job.filamentUsed > 0 ? [fmtLength(job.filamentUsed)] : [])]
+  return (
+    <>
+      <div className="lbl wrap-anywhere" title={job.filename}>
+        <span className={job.state === 'error' ? 'text-bad' : ''}>{status}</span> · {displayName(job.filename)} · <span className="num">{stats.join(' · ')}</span>
+      </div>
+      {job.message && <Notice tone={job.state === 'error' ? 'bad' : 'warn'} icon={false}>{job.message}</Notice>}
+    </>
+  )
 }
 
 /** A file's name, which wraps after its separators, and inside a word only when the word is longer than the line. */
@@ -74,11 +126,14 @@ async function confirmCancel() {
   if (await confirm({ title: t('home.job.cancel_confirm_title'), body: t('home.job.cancel_confirm_body'), confirm: t('home.job.cancel_confirm'), dismiss: t('home.job.keep_printing'), danger: true })) cancelPrint()
 }
 
-export function JobCard() {
+const NO_QUEUES: OtherQueue[] = []
+
+export function JobCard({ queue = null, others = NO_QUEUES }: { queue?: PrintQueue | null; others?: OtherQueue[] }) {
   const job = useJob()
   // The file in the gcodes root, also for a print QIDI's power-loss resume restarted from its copy outside it.
   const file = useGcodesFile(job.filename)
-  const meta = useFileMeta(file)
+  const fileMeta = useFileMeta(file)
+  const meta = useMemo(() => metaOfPlate(fileMeta, job.plate), [fileMeta, job.plate])
   const [tune, setTune] = useState(false)
   // From the click until Klipper reports the RESUME, so the button doesn't wait on the next status.
   const [resumeSent, setResumeSent] = useState(false)
@@ -89,6 +144,8 @@ export function JobCard() {
   // After a runout the job card's Resume carries on from the tool's slot, and shows only while that can help.
   const retry = !runout || retryOffered(runout, box)
   const pause = usePauseReason()
+  const curve = usePressureCurve()
+  const pa = usePrinter((s) => (typeof s.status.extruder?.pressure_advance === 'number' ? s.status.extruder.pressure_advance : null))
   const spoolChoice = useStartSpoolChoice()
   // While the print start runs, its stages stand in for the progress, which hasn't begun.
   const stages = useStartStages()
@@ -125,6 +182,7 @@ export function JobCard() {
 
   return (
     <section className="card grid content-start gap-3.5 @container">
+      <TakeFailed />
       <div className="flex gap-3.5">
         <div className="relative grid h-[104px] w-[104px] flex-none place-items-center @max-[300px]:h-18 @max-[300px]:w-18 overflow-hidden rounded-xl well">
           {thumb ? (
@@ -164,6 +222,8 @@ export function JobCard() {
       </div>}
       {!finished ? (
         <>
+          <MeasuringFilament />
+          {!runout && <RunningSpool queue={queue} />}
           {stages ? (
             <StartStages stages={stages} />
           ) : (
@@ -223,10 +283,25 @@ export function JobCard() {
               Z {job.zOffset >= 0 ? '+' : ''}
               {job.zOffset.toFixed(3)}
             </button>
+            {/* Whose pressure advance prints: the filament's, measured on this printer, or the print file's value. */}
+            {curve != null ? (
+              <button className="chip tone-accent cursor-pointer border-0 font-semibold" title={t('control.extruder.curve_ignores_file')} disabled={!ready} onClick={() => setTune(true)}>
+                <Spline size={12} /> {t('home.job.measured_pa')}
+              </button>
+            ) : (
+              pa != null && (
+                <button className={`num ${CHIP}`} title={t('control.extruder.pressure_advance')} disabled={!ready} onClick={() => setTune(true)}>
+                  {/* i18n-ignore: PA is pressure advance, which stays in English */}
+                  PA {pa.toFixed(3)}
+                </button>
+              )
+            )}
             <span className="flex-1" />
             <ExcludeObjectsButton className={CHIP} />
             <PauseAtLayerButton className={CHIP} />
+            {isActive(job.state) && <PrintMoreButton file={file} className={CHIP} />}
           </div>
+          {queue && <NextRow queue={queue} />}
         </>
       ) : (
         <>
@@ -241,8 +316,16 @@ export function JobCard() {
               {t('common.done')}
             </button>
           </div>
+          {queue && <QueueError queue={queue} />}
+          {!!queue?.entries.length && (
+            <div className="border-t border-line pt-3.5">
+              <NextPrint queue={queue} />
+            </div>
+          )}
+          <OtherPrints queues={others} />
         </>
       )}
+      <Scheduled className="border-t border-line pt-3" />
       {tune && <TuneDialog onClose={() => setTune(false)} />}
     </section>
   )
@@ -253,7 +336,7 @@ export function JobCard() {
 const BESIDE = 'flex flex-wrap items-center gap-2 [&>.btn]:flex-[1_0_auto]'
 const BESIDE_TEXT = 'min-w-0 flex-[999_1_160px]'
 
-export function ReadyCard({ jobs, offer }: { jobs: HistoryJob[] | null; offer: PowerLossOffer | null }) {
+export function ReadyCard({ jobs, offer, queue = null, others = NO_QUEUES }: { jobs: HistoryJob[] | null; offer: PowerLossOffer | null; queue?: PrintQueue | null; others?: OtherQueue[] }) {
   const last = jobs?.[0]
   const autoCancelled = useAutoCancelled(last)
   // While filament dries on the bed, the dry stands in for the last print and the interrupted one, which can't start.
@@ -261,9 +344,16 @@ export function ReadyCard({ jobs, offer }: { jobs: HistoryJob[] | null; offer: P
   // A scheduled print, or why one didn't start, stands in for the last print, and shows below a dry or an interrupted one.
   const schedule = usePrintSchedule()
   const notice = useScheduleNotice()
-  const scheduled = schedule || notice ? <ScheduledPrint schedule={schedule} notice={notice} /> : null
+  const scheduled = schedule || notice
   return (
     <section className="card grid grid-cols-1 content-start gap-3">
+      <TakeFailed />
+      {queue && <QueueError queue={queue} />}
+      {!!queue?.entries.length && (
+        <div className="border-b border-line pb-3">
+          <NextPrint queue={queue} />
+        </div>
+      )}
       {scheduled && !drying && !offer ? null : <div>
         <div className={`lbl ${offer && !drying ? 'text-warn!' : ''}`}>{drying ? t('home.dry.drying') : offer ? t('home.power_loss.title') : t('home.ready.title')}</div>
         {drying ? (
@@ -277,16 +367,7 @@ export function ReadyCard({ jobs, offer }: { jobs: HistoryJob[] | null; offer: P
                 {displayName(last.filename)}
               </div>
               <div className="text-[12.5px] text-ink-3">
-                {t(
-                  last.status === 'completed'
-                    ? 'home.ready.last_finished'
-                    : autoCancelled
-                      ? 'home.ready.last_auto_cancelled'
-                      : last.status === 'cancelled'
-                        ? 'home.ready.last_cancelled'
-                        : 'home.ready.last_failed',
-                  { ago: last.end_time ? fmtAgo(last.end_time) : '' },
-                )}
+                {lastPrintText(last, autoCancelled)}
               </div>
             </div>
             <ReprintButton filename={last.filename} started={last.start_time} small />
@@ -301,7 +382,8 @@ export function ReadyCard({ jobs, offer }: { jobs: HistoryJob[] | null; offer: P
           <div className="mt-1 text-ink-2">{t('home.ready.empty')}</div>
         )}
       </div>}
-      {scheduled}
+      <Scheduled />
+      <OtherPrints queues={others} />
       <DropZone className="py-3!" />
     </section>
   )
@@ -357,6 +439,18 @@ function PowerLossResume({ offer }: { offer: PowerLossOffer }) {
   )
 }
 
+/** The scheduled print, or why one didn't start, and nothing without either. */
+function Scheduled({ className }: { className?: string }) {
+  const schedule = usePrintSchedule()
+  const notice = useScheduleNotice()
+  if (!schedule && !notice) return null
+  return (
+    <div className={className}>
+      <ScheduledPrint schedule={schedule} notice={notice} />
+    </div>
+  )
+}
+
 // The print scheduled to start later, with Cancel schedule, or why the printer dropped one, until dismissed.
 function ScheduledPrint({ schedule, notice }: { schedule: PrintSchedule | null; notice: ScheduleNotice | null }) {
   const [busy, whileBusy] = useBusy()
@@ -375,7 +469,7 @@ function ScheduledPrint({ schedule, notice }: { schedule: PrintSchedule | null; 
             <div className="truncate font-semibold" title={schedule.file}>
               {displayName(schedule.file)}
             </div>
-            <div className="text-[12.5px] text-ink-3">{t('home.schedule.starts', { time: fmtDayTime(schedule.at) })}</div>
+            <div className="text-[12.5px] text-ink-3">{t(schedule.joinsQueue ? 'queue.schedule_joins' : 'home.schedule.starts', { time: fmtDayTime(schedule.at) })}</div>
           </div>
           <button className="btn btn-sm" disabled={busy || !ready} onClick={() => run(PRINT_SCHEDULE_CANCEL)}>
             <X size={13} /> {t('home.schedule.cancel')}
@@ -385,7 +479,7 @@ function ScheduledPrint({ schedule, notice }: { schedule: PrintSchedule | null; 
     )
   }
   if (!notice) return null
-  const reason = notice.reason === 'print_started' ? t('home.schedule.print_started') : notice.reason === 'missed' ? t('home.schedule.missed') : notice.message
+  const reason = notice.reason === 'missed' ? t('home.schedule.missed') : notice.message
   return (
     <div>
       <div className="lbl text-warn!">{t('home.schedule.title')}</div>
@@ -412,13 +506,15 @@ function ReprintButton({ filename, started, small }: { filename: string; started
   const meta = useFileMeta(file)
   const { printStart } = useBedDryHome()
   const ready = useKlippyReady()
+  // Only the plate that printed, of a file with several.
+  const last = usePrintQueue()?.last
   if (!file || printedFileGone(meta, started) || !printStart) return null
   return (
     <>
       <button className={`btn ${small ? 'btn-sm' : 'btn-primary'}`} disabled={!ready} onClick={() => setOpen(true)}>
         <RotateCcw size={small ? 13 : 14} /> {t('home.job.print_again')}
       </button>
-      {open && <PrintDialog filename={file} onClose={() => setOpen(false)} />}
+      {open && <PrintDialog filename={file} plate={last?.file === file ? last.plate : null} onClose={() => setOpen(false)} />}
     </>
   )
 }

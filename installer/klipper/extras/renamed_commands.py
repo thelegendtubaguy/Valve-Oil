@@ -5,6 +5,7 @@
 # to QIDI's and Moonraker's files still give those names, so each one runs
 # its new command and says what it's called now. The OPTIMIZED_ macros the
 # slicer packs call kept their names and aren't listed here.
+# VO_SPOOLMAN_SLOT was renamed later, when the printer got its own spools.
 
 import logging
 
@@ -21,7 +22,7 @@ RENAMED = {
     "TLTG_RESET_TOOL_MAPPINGS": "VO_RESET_TOOL_MAPPINGS",
     "TLTG_RS_BOX_REPORT": "VO_RS_BOX_REPORT",
     "TLTG_SAVE_CONFIG_QD": "VO_SAVE_CONFIG_QD",
-    "TLTG_SPOOLMAN_SLOT": "VO_SPOOLMAN_SLOT",
+    "TLTG_SPOOLMAN_SLOT": "VO_SPOOL_LIBRARY",
     "TLTG_STEP_LOSS_CORRECT": "VO_STEP_LOSS_CORRECT",
     "TLTG_TEST_PROBE": "VO_TEST_PROBE",
     "OPTIMIZED_CANCEL_PRINT_ON_ERROR": "VO_CANCEL_PRINT_ON_ERROR",
@@ -38,6 +39,7 @@ RENAMED = {
     "OPTIMIZED_WAIT_HOTEND": "VO_WAIT_HOTEND",
     "OPTIMIZED_WIPE_AND_SCRAPE_NOZZLE": "VO_WIPE_AND_SCRAPE_NOZZLE",
     "OPTIMIZED_WIPE_NOZZLE_DROP": "VO_WIPE_NOZZLE_DROP",
+    "VO_SPOOLMAN_SLOT": "VO_SPOOL_LIBRARY",
 }
 
 

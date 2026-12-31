@@ -45,6 +45,7 @@ from . import earlier_names
 from . import addons_service
 from . import filaments_service
 from . import notify_service
+from . import peers_service
 from . import shares_service
 from . import ssh_console
 from . import status_service
@@ -149,6 +150,7 @@ SERVICE_NAMES = {
     status_service.UNIT: "the Valve Oil status service",
     filaments_service.UNIT: "the filament library service",
     notify_service.UNIT: "the notifications service",
+    peers_service.UNIT: "the paired printers service",
     ssh_console.SOCKET: "the SSH console",
     shares_service.SOCKET: "the network share service",
     box_config.UNIT: "the Valve Oil Box monitor",
@@ -188,7 +190,7 @@ SERVICE_STEP_NAMES = {AI_DETECTION_SERVICE: "QIDI AI detection"}
 # Moonraker comes back. The touchscreen app goes last so it reconnects to the restarted Moonraker; the Box monitor starts
 # after it, and waits for the install to end anyway. The LAN-only blocks come first, before anything that could reach
 # QIDI. Both touchscreen apps restart through touchscreen.restart, which acts on the one that should run.
-RESTART_ORDER = (zram_swap.UNIT, qidi_agent.BLOCK_UNIT, "nginx.service", MOONRAKER_SERVICE, KLIPPER_SERVICE, remote_screen.UNIT, addons_service.UNIT, status_service.UNIT, filaments_service.UNIT, notify_service.UNIT, ssh_console.SOCKET, shares_service.SOCKET, auto_update.TIMER_NAME, *touchscreen.UNITS, box_config.UNIT, qidi_agent.UNIT)
+RESTART_ORDER = (zram_swap.UNIT, qidi_agent.BLOCK_UNIT, "nginx.service", MOONRAKER_SERVICE, KLIPPER_SERVICE, remote_screen.UNIT, addons_service.UNIT, status_service.UNIT, filaments_service.UNIT, notify_service.UNIT, peers_service.UNIT, ssh_console.SOCKET, shares_service.SOCKET, auto_update.TIMER_NAME, *touchscreen.UNITS, box_config.UNIT, qidi_agent.UNIT)
 MOONRAKER_READY_TIMEOUT_SECONDS = 120
 
 
@@ -278,6 +280,7 @@ GUARDED_FILE_PATCHES = {
         restart_service=moonraker_used_extruders.RESTART_SERVICE,
         missing_message=None,
         skip_unrecognized=True,
+        recognizes_releases=True,
     ),
     moonraker_spoolman.OPERATION: _GuardedFilePatch(
         label="Moonraker spoolman.py",
@@ -360,6 +363,15 @@ GUARDED_FILE_PATCHES = {
         label="Moonraker MQTT component",
         file=lambda spec: moonraker_fixes.MQTT_FILE,
         patch=moonraker_fixes.patch_mqtt,
+        restart_service=moonraker_fixes.RESTART_SERVICE,
+        missing_message=None,
+        skip_unrecognized=True,
+        create_if_missing=True,
+    ),
+    moonraker_fixes.SPOOL_LIBRARY_OPERATION: _GuardedFilePatch(
+        label="Moonraker spool library component",
+        file=lambda spec: moonraker_fixes.SPOOL_LIBRARY_FILE,
+        patch=moonraker_fixes.patch_spool_library,
         restart_service=moonraker_fixes.RESTART_SERVICE,
         missing_message=None,
         skip_unrecognized=True,
@@ -649,6 +661,16 @@ GUARDED_FILE_PATCHES = {
         create_if_missing=True,
         service_unit=notify_service.UNIT,
     ),
+    peers_service.UNIT_OPERATION: _GuardedFilePatch(
+        label="Valve Oil paired printers service unit",
+        file=lambda spec: peers_service.UNIT_FILE,
+        patch=peers_service.patch_unit,
+        restart_service=peers_service.UNIT,
+        missing_message=None,
+        skip_unrecognized=True,
+        create_if_missing=True,
+        service_unit=peers_service.UNIT,
+    ),
     # The SSH console's service before its socket, so restoration stops the socket, and with it the service, first.
     # Neither restart starts the console: restarting the socket restarts only a console already running.
     ssh_console.SERVICE_OPERATION: _GuardedFilePatch(
@@ -902,6 +924,8 @@ GUARDED_FILE_PATCHES = {
         skip_unrecognized=True,
         patch_options=lambda spec, root: _nginx_site_options(spec, root),
         patch_variants=({"valve_oil_ui": False}, {"valve_oil_ui": True}),
+        # nginx is stopped before a restart finds a line it can't read, so a site it can't use never gets that far.
+        check=remote_screen.NGINX_CHECK,
     ),
 }
 
@@ -1243,6 +1267,7 @@ def maybe_emit_system_dry_run(
                         status_service.UNIT: " and restart the Valve Oil status service",
                         filaments_service.UNIT: " and restart the filament library service",
                         notify_service.UNIT: " and restart the notifications service",
+                        peers_service.UNIT: " and restart the paired printers service",
                         ssh_console.SOCKET: " and restart the SSH console",
                         shares_service.SOCKET: " and restart the network share service",
                         auto_update.TIMER_NAME: " and schedule the update check",
@@ -1665,7 +1690,8 @@ def _moonraker_env_present(root: Path) -> bool:
 
 def _moonraker_fixes_module_current(root: Path) -> bool:
     for file, source in ((moonraker_fixes.MODULE_FILE, moonraker_fixes.module_source),
-                         (moonraker_fixes.MQTT_FILE, moonraker_fixes.mqtt_source)):
+                         (moonraker_fixes.MQTT_FILE, moonraker_fixes.mqtt_source),
+                         (moonraker_fixes.SPOOL_LIBRARY_FILE, moonraker_fixes.spool_library_source)):
         module = _map_path(root, file)
         try:
             if module.is_symlink() or module.read_text(encoding="utf-8") != source():
@@ -2866,6 +2892,7 @@ def apply_system_optimizations(
                 moonraker_speedups.PATH_OPERATION: lambda: _moonraker_env_present(root) and _moonraker_speedups_current(spec, root),
                 moonraker_speedups.KLIPPER_PATH_OPERATION: lambda: _klippy_env_present(root) and _moonraker_speedups_current(spec, root),
                 moonraker_fixes.MQTT_OPERATION: lambda: _moonraker_env_present(root),
+                moonraker_fixes.SPOOL_LIBRARY_OPERATION: lambda: _moonraker_env_present(root),
                 moonraker_fixes.MODULE_OPERATION: lambda: _moonraker_env_present(root),
                 moonraker_fixes.PATH_OPERATION: lambda: _moonraker_env_present(root) and _moonraker_fixes_module_current(root),
                 klipper_jinja_cache.MODULE_OPERATION: lambda: _klippy_env_present(root),
@@ -2877,7 +2904,7 @@ def apply_system_optimizations(
                    for operation in (*qidi_agent.NEEDS_PROGRAM, *remote_screen.NEEDS_PROGRAM,
                                      *addons_service.NEEDS_PROGRAM, *status_service.NEEDS_PROGRAM, *ssh_console.NEEDS_PROGRAM,
                                      *filaments_service.NEEDS_PROGRAM, *notify_service.NEEDS_PROGRAM,
-                                     *shares_service.NEEDS_PROGRAM,
+                                     *peers_service.NEEDS_PROGRAM, *shares_service.NEEDS_PROGRAM,
                                      *vo_screen_service.NEEDS_PROGRAM)},
             }.get(operation_id)
             if env_ready is not None and not env_ready():
@@ -5199,9 +5226,10 @@ def _selected_operation_ids(spec: SystemOptimizationsSpec, policy: dict[str, Any
         MOONRAKER_SPEEDUPS_OPERATION,
         moonraker_speedups.PATH_OPERATION,
         moonraker_speedups.KLIPPER_PATH_OPERATION,
-        # The path file imports the module, which loads the MQTT component, so each goes after what it loads and
-        # restoration removes it first.
+        # The path file imports the module, which loads the MQTT component and the spool library, so each goes after
+        # what it loads and restoration removes it first.
         moonraker_fixes.MQTT_OPERATION,
+        moonraker_fixes.SPOOL_LIBRARY_OPERATION,
         moonraker_fixes.MODULE_OPERATION,
         moonraker_fixes.PATH_OPERATION,
         # The path file imports the module, so it goes after it and restoration removes it first.
@@ -5220,6 +5248,7 @@ def _selected_operation_ids(spec: SystemOptimizationsSpec, policy: dict[str, Any
         status_service.SERVER_OPERATION,
         filaments_service.UNIT_OPERATION,
         notify_service.UNIT_OPERATION,
+        peers_service.UNIT_OPERATION,
         ssh_console.SERVICE_OPERATION,
         ssh_console.SOCKET_OPERATION,
         shares_service.SERVICE_OPERATION,
@@ -5295,8 +5324,9 @@ def _desired(operation_id: str, spec: SystemOptimizationsSpec) -> dict[str, Any]
         moonraker_klippy_apis.OPERATION, moonraker_spoolman.OPERATION, moonraker_allowed_services.OPERATION,
         moonraker_used_extruders.OPERATION, klipper_chelper.OPERATION,
         moonraker_speedups.PATH_OPERATION,
-        moonraker_speedups.KLIPPER_PATH_OPERATION, moonraker_fixes.MQTT_OPERATION, moonraker_fixes.MODULE_OPERATION,
-        moonraker_fixes.PATH_OPERATION, klipper_jinja_cache.MODULE_OPERATION, klipper_jinja_cache.PATH_OPERATION,
+        moonraker_speedups.KLIPPER_PATH_OPERATION, moonraker_fixes.MQTT_OPERATION,
+        moonraker_fixes.SPOOL_LIBRARY_OPERATION, moonraker_fixes.MODULE_OPERATION, moonraker_fixes.PATH_OPERATION,
+        klipper_jinja_cache.MODULE_OPERATION, klipper_jinja_cache.PATH_OPERATION,
         restart_on_exit.MOONRAKER_OPERATION, restart_on_exit.KLIPPER_OPERATION,
         webcam_id.OPERATION, wifi_wait.OPERATION, wifi_wait.RULE_OPERATION, usb_tag_reader_access.OPERATION, *service_priority.SERVICES, *cpu_tuning.FILES, ethernet_mac.OPERATION, mainboard_id.OPERATION, zram_swap.UNIT_OPERATION, cpu_governor.OPERATION,
         adb_usb_only.OPERATION, sshd_limits.OPERATION, remote_screen.UNIT_OPERATION, remote_screen.SERVER_OPERATION,
@@ -5304,6 +5334,7 @@ def _desired(operation_id: str, spec: SystemOptimizationsSpec) -> dict[str, Any]
         addons_service.UNIT_OPERATION, addons_service.SERVER_OPERATION,
         status_service.UNIT_OPERATION, status_service.SERVER_OPERATION, filaments_service.UNIT_OPERATION,
         notify_service.UNIT_OPERATION,
+        peers_service.UNIT_OPERATION,
         ssh_console.SERVICE_OPERATION, ssh_console.SOCKET_OPERATION,
         shares_service.SERVICE_OPERATION, shares_service.SOCKET_OPERATION,
         boot_screen.PLAYER_OPERATION, boot_screen.UNIT_OPERATION,
@@ -5489,6 +5520,7 @@ def _host_operation_ids(spec: SystemOptimizationsSpec) -> frozenset[str]:
             moonraker_speedups.PATH_OPERATION,
             moonraker_speedups.KLIPPER_PATH_OPERATION,
             moonraker_fixes.MQTT_OPERATION,
+            moonraker_fixes.SPOOL_LIBRARY_OPERATION,
             moonraker_fixes.MODULE_OPERATION,
             moonraker_fixes.PATH_OPERATION,
             klipper_jinja_cache.MODULE_OPERATION,
@@ -5515,6 +5547,7 @@ def _host_operation_ids(spec: SystemOptimizationsSpec) -> frozenset[str]:
             status_service.SERVER_OPERATION,
             filaments_service.UNIT_OPERATION,
             notify_service.UNIT_OPERATION,
+            peers_service.UNIT_OPERATION,
             ssh_console.SERVICE_OPERATION,
             ssh_console.SOCKET_OPERATION,
             shares_service.SERVICE_OPERATION,

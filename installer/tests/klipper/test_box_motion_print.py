@@ -51,6 +51,7 @@ class Cmd:
 
 class Feed:
     def __init__(self, unusable=()):
+        self.stuck = None
         self.arms, self.stops, self.unusable = [], [], set(unusable)
         # (device, slot), as BoxFeed.armed.
         self.armed = None

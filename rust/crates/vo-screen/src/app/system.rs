@@ -286,12 +286,13 @@ pub fn warm_views() -> Vec<View> {
 
 /// The status-service request a confirmed question sends, as VO UI sends it: Update now (`state/valve-oil.ts`
 /// `updateNow`), Uninstall (`state/uninstall.ts` `startUninstall`, keeping the OS optimizations unless they're to be
-/// undone), and the USB installer's start.
-pub fn answer(ask: &Ask, undo_os: bool) -> (Call, &'static str, Value) {
+/// undone), and the USB installer's start. None for one that Klipper answers.
+pub fn answer(ask: &Ask, undo_os: bool) -> Option<(Call, &'static str, Value)> {
     match ask {
-        Ask::UpdateNow => (Call::UpdateNow, "update-now", json!({})),
-        Ask::Uninstall => (Call::Uninstall, "uninstall", json!({ "keep_system_optimizations": !undo_os })),
-        Ask::UsbInstall(zip) => (Call::UsbInstall, "usb-install", json!({ "zip": zip })),
+        Ask::UpdateNow => Some((Call::UpdateNow, "update-now", json!({}))),
+        Ask::Uninstall => Some((Call::Uninstall, "uninstall", json!({ "keep_system_optimizations": !undo_os }))),
+        Ask::UsbInstall(zip) => Some((Call::UsbInstall, "usb-install", json!({ "zip": zip }))),
+        Ask::BladeReplaced => None,
     }
 }
 
@@ -424,6 +425,7 @@ impl App {
             self.request("printer.info", Value::Null, Req::System(MrReq::PrinterInfo));
         }
 
+        self.hotend_tick();
         // A tab coming into view.
         let pane = self.visible_pane();
         if pane != self.sys.shown_pane {
@@ -459,6 +461,7 @@ impl App {
                 || settings.ask.is_some()
                 || settings.time_zone.is_some()
                 || settings.timelapse.is_some()
+                || settings.peers.is_some()
                 || settings.choose.is_some()
                 || settings.quiet_hours.is_some())
         {
@@ -466,12 +469,14 @@ impl App {
             self.view.settings.ask = None;
             self.view.settings.time_zone = None;
             self.view.settings.timelapse = None;
+            self.view.settings.peers = None;
             self.view.settings.choose = None;
             self.view.settings.quiet_hours = None;
             self.state.system.time_zone.error.clear();
         }
         if self.view.tab != Tab::Settings {
             self.view.settings.bed_screws.open = false;
+            self.view.settings.filament_measure.open = false;
         }
         // Out of Settings, its zone list and the zones' clocks go; About reads them again when it shows.
         if self.view.tab != Tab::Settings {
@@ -551,6 +556,7 @@ impl App {
             self.state.system.prefs.sleep_during_print,
         ) && !self.probe_notice_shown()
             && !self.view.settings.calibration.active()
+            && !crate::screens::filament_measure::running(&self.state)
             && !self.bed_screws_awake();
         if !can_sleep {
             self.sys.active_at = now;
@@ -585,6 +591,7 @@ impl App {
             self.view.settings.ask = None;
             self.view.settings.picker = false;
             self.view.settings.choose = None;
+            self.view.hotend = Default::default();
             self.pressed = None;
             self.sys.standby_key = None;
             self.dirty = true;
@@ -634,12 +641,13 @@ impl App {
         self.sys.touch_at = at;
     }
 
-    /// The screen woke: the backlight comes back, and the screensaver's kept pictures go.
+    /// The screen woke: the backlight comes back, the screensaver's kept pictures go, and the build plate question shows.
     fn woke(&mut self) {
         self.apply_backlight();
         self.renderer.icons.stills.borrow_mut().clear();
         self.saver_pictures();
         self.saver_image();
+        self.plate_woke();
     }
 
     /// Whether the standby frame would look as it did, so it needn't be recorded again.
@@ -855,7 +863,7 @@ impl App {
         let Some(page) = self.view.settings.timelapse.as_mut() else { return };
         let Some(base) = page.drag_from else { return };
         let count = self.state.timelapse.rows(self.state.timelapse.group(page.group)).len();
-        self.dirty |= settings::timelapse::LIST.drag(&mut page.top, base, from, to, count);
+        self.dirty |= settings::timelapse::list().drag(&mut page.top, base, from, to, count);
     }
 
     /// Settings → Screen's, Printer's, or Updates' rows scroll now: their tab shows with nothing over it.
@@ -975,10 +983,12 @@ impl App {
                 local.page = 0;
                 local.time_zone = None;
                 local.timelapse = None;
+                local.peers = None;
                 local.choose = None;
                 local.mesh_keypad = None;
                 local.quiet_hours = None;
                 local.bed_screws.open = false;
+                local.filament_measure.open = false;
             }
             Act::TimeZone => {
                 let Some(info) = &self.state.system.time_zone.info else { return };
@@ -1085,11 +1095,17 @@ impl App {
                     self.send(commands::vo_switch("vo_measure_z_offset_pause", on));
                 }
             }
+            Act::MeasureNewFilaments(on) => {
+                if self.state.printer.ready() {
+                    self.send(commands::vo_switch("vo_measure_new_filaments", on));
+                }
+            }
             Act::PolarCoolerAttached(on) => {
                 if self.state.printer.ready() {
                     self.send(commands::vo_switch("vo_polar_cooler_attached", on));
                 }
             }
+            Act::BladeReplaced => local.ask = Some(Ask::BladeReplaced),
             Act::BoxRunout(mode) => {
                 if self.state.printer.ready() {
                     self.send(commands::box_runout(mode));
@@ -1304,6 +1320,14 @@ impl App {
             }
             Act::Back => {
                 local.bed_screws.open = false;
+                local.filament_measure.open = false;
+                if local.edit.is_none() {
+                    // From the items that look the same to the printers, and from those to Network.
+                    local.peers = local.peers.take().filter(|page| page.same.is_some());
+                    if let Some(page) = local.peers.as_mut() {
+                        (page.same, page.top) = (None, 0);
+                    }
+                }
                 local.edit = None;
                 local.time_zone = None;
                 local.timelapse = None;
@@ -1314,7 +1338,12 @@ impl App {
             Act::Cancel => local.ask = None,
             Act::Confirm => {
                 let Some(ask) = local.ask.take() else { return };
-                let undo = local.undo_os;
+                let Some((call, route, body)) = answer(&ask, local.undo_os) else {
+                    if self.state.printer.ready() {
+                        self.send(commands::blade_replaced());
+                    }
+                    return;
+                };
                 let u = &mut self.state.system.updates;
                 u.error.clear();
                 u.blocked_by.clear();
@@ -1322,6 +1351,7 @@ impl App {
                     Ask::UpdateNow => !u.update_now_disabled(),
                     Ask::Uninstall => !u.uninstall_disabled(),
                     Ask::UsbInstall(_) => !u.usb_disabled(),
+                    Ask::BladeReplaced => true,
                 };
                 if !allowed {
                     return;
@@ -1330,8 +1360,8 @@ impl App {
                     Ask::UpdateNow => u.update_now_pending = true,
                     Ask::Uninstall => u.uninstall_pending = true,
                     Ask::UsbInstall(_) => u.usb_pending = true,
+                    Ask::BladeReplaced => {}
                 }
-                let (call, route, body) = answer(&ask, undo);
                 self.status_call(call, route, Some(body));
             }
         }
@@ -1385,6 +1415,8 @@ impl App {
                 let password = edit.keys.text.clone();
                 self.join(&ssid, Some(password));
             }
+            Editing::Address => self.peers_add(),
+            Editing::ItemName { kind, id, .. } => self.peers_named(kind, id),
         }
     }
 
@@ -1810,7 +1842,7 @@ impl App {
         let Some(base) = page.drag_from else { return };
         let count =
             self.state.system.time_zone.info.as_ref().map_or(0, |i| time_zone::places(&i.zones, &page.region).len());
-        self.dirty |= settings::time_zone::LIST.drag(&mut page.top, base, from, to, count);
+        self.dirty |= settings::time_zone::list().drag(&mut page.top, base, from, to, count);
     }
 
     /// The status, or why it didn't come (VO UI's `poll`, `applyStatus`, and `onPollFailed`).
@@ -1918,12 +1950,12 @@ mod tests {
 
     #[test]
     fn questions_send_what_vo_ui_sends() {
-        assert_eq!(answer(&Ask::UpdateNow, true), (Call::UpdateNow, "update-now", json!({})));
-        assert_eq!(answer(&Ask::Uninstall, true).2, json!({"keep_system_optimizations": false}));
-        assert_eq!(answer(&Ask::Uninstall, false).2, json!({"keep_system_optimizations": true}));
+        assert_eq!(answer(&Ask::UpdateNow, true), Some((Call::UpdateNow, "update-now", json!({}))));
+        assert_eq!(answer(&Ask::Uninstall, true).unwrap().2, json!({"keep_system_optimizations": false}));
+        assert_eq!(answer(&Ask::Uninstall, false).unwrap().2, json!({"keep_system_optimizations": true}));
         assert_eq!(
             answer(&Ask::UsbInstall("QD_MAX4_ValveOil_26.12.11.1.zip".into()), true),
-            (Call::UsbInstall, "usb-install", json!({"zip": "QD_MAX4_ValveOil_26.12.11.1.zip"}))
+            Some((Call::UsbInstall, "usb-install", json!({"zip": "QD_MAX4_ValveOil_26.12.11.1.zip"})))
         );
     }
 
@@ -2263,7 +2295,7 @@ mod tests {
         let mut app = app("tests/fixtures/settings-timelapse-parking.json");
         let rows = app.state.timelapse.rows(crate::data::timelapse::Group::Parking).len();
         assert_eq!(rows, 9, "parked at a corner without firmware retraction");
-        let last = settings::timelapse::LIST.last_top(rows);
+        let last = settings::timelapse::list().last_top(rows);
         app.view.settings.timelapse.as_mut().unwrap().top = 0;
         app.timelapse_press();
         app.timelapse_drag((400.0, 300.0), (400.0, 300.0 - 2.0 * settings::timelapse::ROW));
@@ -2365,11 +2397,12 @@ mod tests {
         app.settings_act(Act::PolarCoolerAttached(false));
         app.settings_act(Act::MeasureZOffset(true));
         app.settings_act(Act::MeasureZOffsetPause(false));
+        app.settings_act(Act::MeasureNewFilaments(true));
         app.settings_act(Act::BoxRunout(crate::data::box_model::RunoutMode::Type));
         app.settings_act(Act::Choose(Some(settings::Choose::Skew)));
         app.settings_act(Act::Skew("Calilantern".into()));
         assert_eq!(app.view.settings.choose, None);
-        assert_eq!(asked(&app, |r| matches!(r, Req::Action)), 9);
+        assert_eq!(asked(&app, |r| matches!(r, Req::Action)), 10);
         app.state.printer.klippy = Klippy::Shutdown;
         app.settings_act(Act::PlayTune);
         app.settings_act(Act::AlertLight(true));
@@ -2377,9 +2410,28 @@ mod tests {
         app.settings_act(Act::PolarCoolerAttached(true));
         app.settings_act(Act::MeasureZOffset(false));
         app.settings_act(Act::MeasureZOffsetPause(true));
+        app.settings_act(Act::MeasureNewFilaments(false));
         app.settings_act(Act::BoxRunout(crate::data::box_model::RunoutMode::Pause));
         app.settings_act(Act::Skew(String::new()));
-        assert_eq!(asked(&app, |r| matches!(r, Req::Action)), 9, "nothing while Klipper isn't ready");
+        assert_eq!(asked(&app, |r| matches!(r, Req::Action)), 10, "nothing while Klipper isn't ready");
+    }
+
+    #[test]
+    fn a_new_blade_is_counted_from_0_once_asked() {
+        let mut app = app("tests/fixtures/settings-printer.json");
+        app.state.printer.klippy = Klippy::Ready;
+        app.settings_act(Act::BladeReplaced);
+        assert_eq!(app.view.settings.ask, Some(Ask::BladeReplaced));
+        app.settings_act(Act::Cancel);
+        assert_eq!((app.view.settings.ask.clone(), asked(&app, |r| matches!(r, Req::Action))), (None, 0));
+        app.settings_act(Act::BladeReplaced);
+        app.settings_act(Act::Confirm);
+        assert_eq!((app.view.settings.ask.clone(), asked(&app, |r| matches!(r, Req::Action))), (None, 1));
+        assert_eq!(commands::blade_replaced(), commands::Call::gcode("VO_BLADE_REPLACED".into()));
+        app.state.printer.klippy = Klippy::Shutdown;
+        app.settings_act(Act::BladeReplaced);
+        app.settings_act(Act::Confirm);
+        assert_eq!(asked(&app, |r| matches!(r, Req::Action)), 1, "nothing while Klipper isn't ready");
     }
 
     #[test]

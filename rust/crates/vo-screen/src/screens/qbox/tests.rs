@@ -1011,11 +1011,11 @@ fn the_spool_button_opens_the_slots_spool_page_and_reads_spoolman() {
     v.tab = Tab::Home;
     assert_eq!(act(&mut v, &mut s, BoxAction::OpenSpool(2)), vec![Effect::SpoolPage]);
     assert_eq!((v.tab, v.qbox.selected), (Tab::Box, Some(2)));
-    assert_eq!(spool_page(&v).slot, 2);
-    assert!(!spool_page(&v).active_only, "vo_spoolman is there");
+    assert_eq!(spool_page(&v).slot, Some(2));
+    assert!(!spool_page(&v).active_only, "vo_spool_library is there");
     // Without Spoolman there's no page.
     let (mut s, mut v) = load("box.json");
-    s.spoolman = false;
+    s.place = None;
     assert!(!targets(&s, &v).contains(&BoxAction::OpenSpool(1).into()));
     assert!(act(&mut v, &mut s, BoxAction::OpenSpool(1)).is_empty());
     assert_eq!(v.qbox.page, Page::Slots);
@@ -1027,23 +1027,23 @@ fn registration_follows_the_printer_and_edits_starting_not_remaining_weight() {
     use spool::SpoolAct::*;
     let (mut s, mut v) = load("spoolman-pick.json");
     assert!(!targets(&s, &v).contains(&AutoCreate(true).into()));
-    s.printer.merge(&json!({"vo_spoolman": {"auto_create": false, "starting_weight": 0}}));
+    s.printer.merge(&json!({"vo_spool_library": {"auto_create": false, "starting_weight": 0}}));
     let open = Pick(spool::Picker::Registration);
     assert!(targets(&s, &v).contains(&open.clone().into()));
     assert!(!targets(&s, &v).contains(&AutoCreate(true).into()));
     assert!(spool_act(&mut v, &mut s, open).is_empty());
     assert!(targets(&s, &v).contains(&AutoCreate(true).into()));
     assert!(!targets(&s, &v).contains(&StartingWeight.into()));
-    assert_eq!(scripts(&spool_act(&mut v, &mut s, AutoCreate(true))), vec!["VO_SPOOLMAN_SLOT AUTO_CREATE=1"]);
-    s.printer.merge(&json!({"vo_spoolman": {"auto_create": true}}));
+    assert_eq!(scripts(&spool_act(&mut v, &mut s, AutoCreate(true))), vec!["VO_SPOOL_LIBRARY AUTO_CREATE=1"]);
+    s.printer.merge(&json!({"vo_spool_library": {"auto_create": true}}));
     assert!(targets(&s, &v).contains(&StartingWeight.into()));
     spool_act(&mut v, &mut s, StartingWeight);
     for digit in [7, 5, 0] {
         spool_act(&mut v, &mut s, WeighKey(Key::Digit(digit)));
     }
     let effects = spool_act(&mut v, &mut s, WeighKey(Key::Set));
-    assert_eq!(scripts(&effects), vec!["VO_SPOOLMAN_SLOT AUTO_CREATE=1 WEIGHT=750"]);
-    s.printer.merge(&json!({"vo_spoolman": {"starting_weight": 750}}));
+    assert_eq!(scripts(&effects), vec!["VO_SPOOL_LIBRARY AUTO_CREATE=1 WEIGHT=750"]);
+    s.printer.merge(&json!({"vo_spool_library": {"starting_weight": 750}}));
     assert!(texts(&s, &v).join(" ").contains("750 g"));
     spool_act(&mut v, &mut s, StartingWeight);
     assert!(!targets(&s, &v).contains(&AutoCreate(false).into()));
@@ -1054,11 +1054,11 @@ fn registration_follows_the_printer_and_edits_starting_not_remaining_weight() {
     spool_act(&mut v, &mut s, WeighKey(Key::Digit(0)));
     assert_eq!(
         scripts(&spool_act(&mut v, &mut s, WeighKey(Key::Set))),
-        vec!["VO_SPOOLMAN_SLOT AUTO_CREATE=1 WEIGHT=0"]
+        vec!["VO_SPOOL_LIBRARY AUTO_CREATE=1 WEIGHT=0"]
     );
-    assert_eq!(scripts(&spool_act(&mut v, &mut s, AutoCreate(false))), vec!["VO_SPOOLMAN_SLOT AUTO_CREATE=0"]);
+    assert_eq!(scripts(&spool_act(&mut v, &mut s, AutoCreate(false))), vec!["VO_SPOOL_LIBRARY AUTO_CREATE=0"]);
     spool_act(&mut v, &mut s, StartingWeight);
-    s.printer.merge(&json!({"vo_spoolman": {"auto_create": false}}));
+    s.printer.merge(&json!({"vo_spool_library": {"auto_create": false}}));
     assert!(spool_act(&mut v, &mut s, WeighKey(Key::Set)).is_empty());
 }
 
@@ -1066,17 +1066,17 @@ fn registration_follows_the_printer_and_edits_starting_not_remaining_weight() {
 fn slots_as_locations_is_offered_when_the_printer_has_it() {
     use spool::SpoolAct::*;
     let (mut s, mut v) = load("spoolman-pick.json");
-    s.printer.merge(&json!({"vo_spoolman": {"auto_create": true, "starting_weight": 0}}));
+    s.printer.merge(&json!({"vo_spool_library": {"auto_create": true, "starting_weight": 0}}));
     spool_act(&mut v, &mut s, Pick(spool::Picker::Registration));
     assert!(!targets(&s, &v).contains(&Locations(true).into()));
     for auto in [true, false] {
-        s.printer.merge(&json!({"vo_spoolman": {"auto_create": auto, "locations": false}}));
+        s.printer.merge(&json!({"vo_spool_library": {"auto_create": auto, "locations": false}}));
         assert!(targets(&s, &v).contains(&Locations(true).into()));
     }
-    assert_eq!(scripts(&spool_act(&mut v, &mut s, Locations(true))), vec!["VO_SPOOLMAN_SLOT LOCATIONS=1"]);
-    s.printer.merge(&json!({"vo_spoolman": {"locations": true}}));
+    assert_eq!(scripts(&spool_act(&mut v, &mut s, Locations(true))), vec!["VO_SPOOL_LIBRARY LOCATIONS=1"]);
+    s.printer.merge(&json!({"vo_spool_library": {"locations": true}}));
     assert!(spool_act(&mut v, &mut s, Locations(true)).is_empty());
-    assert_eq!(scripts(&spool_act(&mut v, &mut s, Locations(false))), vec!["VO_SPOOLMAN_SLOT LOCATIONS=0"]);
+    assert_eq!(scripts(&spool_act(&mut v, &mut s, Locations(false))), vec!["VO_SPOOL_LIBRARY LOCATIONS=0"]);
 }
 
 #[test]
@@ -1095,7 +1095,7 @@ fn empty_inventory_search_and_failure_offer_different_actions() {
     assert_eq!(spool::shown(&s, spool_page(&v)).len(), s.spool_list.spools().len());
     s.spool_list = SpoolList::Loaded(Default::default());
     assert!(targets(&s, &v).contains(&Choose(None).into()), "the assigned spool can still be removed");
-    s.printer.merge(&json!({"vo_spoolman":{"spools":{},"auto_create":true,"starting_weight":0}}));
+    s.printer.merge(&json!({"vo_spool_library":{"spools":{},"auto_create":true,"starting_weight":0}}));
     let actions = targets(&s, &v);
     assert!(actions.contains(&Refresh.into()));
     assert!(actions.contains(&Pick(spool::Picker::Registration).into()));
@@ -1103,7 +1103,7 @@ fn empty_inventory_search_and_failure_offer_different_actions() {
         assert!(!actions.contains(&a.into()));
     }
     assert_eq!(spool_act(&mut v, &mut s, Refresh), vec![Effect::SpoolPage]);
-    s.printer.merge(&json!({"vo_spoolman":{"needs_spool":["slot1"]}}));
+    s.printer.merge(&json!({"vo_spool_library":{"needs_spool":["slot1"]}}));
     assert!(targets(&s, &v).contains(&Choose(None).into()));
     s.spool_list = SpoolList::Loading;
     assert!(spool_act(&mut v, &mut s, Refresh).is_empty());
@@ -1133,7 +1133,7 @@ fn archived_spools_count_as_none_and_a_slot_with_nothing_to_clear_offers_no_clea
     let (mut s, mut v) = load("spoolman-pick.json");
     act(&mut v, &mut s, BoxAction::OpenSpool(3));
     assert!(!targets(&s, &v).contains(&Choose(None).into()));
-    s.printer.merge(&json!({"vo_spoolman":{"needs_spool":["slot3"]}}));
+    s.printer.merge(&json!({"vo_spool_library":{"needs_spool":["slot3"]}}));
     assert!(targets(&s, &v).contains(&Choose(None).into()));
     assert!(texts(&s, &v).iter().any(|t| t == "Without tracking"));
 }
@@ -1150,7 +1150,7 @@ fn a_failed_request_says_why() {
 fn scrolling_spools_stops_at_the_fixed_actions_and_the_registration_picker_blocks_the_list() {
     use spool::SpoolAct::*;
     let (mut s, mut v) = load("spoolman-pick.json");
-    s.printer.merge(&json!({"vo_spoolman":{"auto_create":true,"starting_weight":0}}));
+    s.printer.merge(&json!({"vo_spool_library":{"auto_create":true,"starting_weight":0}}));
     let fonts = Fonts::new();
     let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
     let frame = build(&s, &look, &v, &fonts, None);
@@ -1189,7 +1189,7 @@ fn one_tap_gives_the_slot_that_spool_with_vo_uis_command() {
     // #18 is Elegoo PLA+ in red: the library's Elegoo PLA, in the spool's color.
     assert_eq!(
         scripts(&effects),
-        vec!["VO_SPOOLMAN_SLOT SLOT=1 SPOOL=18\nSAVE_VARIABLE VARIABLE=filament_slot1 VALUE='\"QFA60\"'\nSAVE_VARIABLE VARIABLE=color_slot1 VALUE=\"['D93A3A']\""]
+        vec!["VO_SPOOL_LIBRARY SLOT=1 SPOOL=18\nSAVE_VARIABLE VARIABLE=filament_slot1 VALUE='\"QFA60\"'\nSAVE_VARIABLE VARIABLE=color_slot1 VALUE=\"['D93A3A']\""]
     );
     assert!(effects.contains(&Effect::SpoolRows));
     assert_eq!(v.qbox.page, Page::Slots, "the page closes after a choice");
@@ -1207,7 +1207,7 @@ fn no_spool_asks_first_and_cancel_keeps_the_page() {
     assert!(spool_page(&v).ask.is_none());
     spool_act(&mut v, &mut s, spool::SpoolAct::Choose(None));
     let effects = spool_act(&mut v, &mut s, spool::SpoolAct::Answer(true));
-    assert_eq!(scripts(&effects), vec!["VO_SPOOLMAN_SLOT SLOT=1 SPOOL=0"]);
+    assert_eq!(scripts(&effects), vec!["VO_SPOOL_LIBRARY SLOT=1 SPOOL=0"]);
     assert_eq!(v.qbox.page, Page::Slots);
 }
 
@@ -1230,11 +1230,11 @@ fn a_change_during_a_print_asks_vo_uis_questions_for_the_loaded_slot_only() {
     assert!(spool_act(&mut v, &mut s, spool::SpoolAct::Answer(true)).is_empty(), "the second question");
     let effects = spool_act(&mut v, &mut s, spool::SpoolAct::Answer(true));
     // A slot the print may use keeps its filament.
-    assert_eq!(scripts(&effects), vec!["VO_SPOOLMAN_SLOT SLOT=1 SPOOL=21"]);
+    assert_eq!(scripts(&effects), vec!["VO_SPOOL_LIBRARY SLOT=1 SPOOL=21"]);
     // 1C isn't loaded, so its spool changes without a question.
     act(&mut v, &mut s, BoxAction::OpenSpool(2));
     let effects = spool_act(&mut v, &mut s, spool::SpoolAct::Choose(Some(21)));
-    assert_eq!(scripts(&effects), vec!["VO_SPOOLMAN_SLOT SLOT=2 SPOOL=21"]);
+    assert_eq!(scripts(&effects), vec!["VO_SPOOL_LIBRARY SLOT=2 SPOOL=21"]);
     // A slot the print doesn't use takes the spool's filament, as its Save would.
     let mut objects = s.printer.objects.clone();
     objects.push("vo_box_spare_slots".into());
@@ -1246,14 +1246,14 @@ fn a_change_during_a_print_asks_vo_uis_questions_for_the_loaded_slot_only() {
     let effects = spool_act(&mut v, &mut s, spool::SpoolAct::Choose(Some(15)));
     assert_eq!(
         scripts(&effects),
-        vec!["VO_SPOOLMAN_SLOT SLOT=2 SPOOL=15\nSAVE_VARIABLE VARIABLE=filament_slot2 VALUE='\"QFB01\"'\nSAVE_VARIABLE VARIABLE=color_slot2 VALUE=\"['2F6BFF']\""]
+        vec!["VO_SPOOL_LIBRARY SLOT=2 SPOOL=15\nSAVE_VARIABLE VARIABLE=filament_slot2 VALUE='\"QFB01\"'\nSAVE_VARIABLE VARIABLE=color_slot2 VALUE=\"['2F6BFF']\""]
     );
 }
 
 #[test]
-fn without_vo_spoolman_the_choice_sets_moonrakers_active_spool() {
+fn without_vo_spool_library_the_choice_sets_moonrakers_active_spool() {
     let (mut s, mut v) = load("spoolman-pick.json");
-    let objects: Vec<String> = s.printer.objects.iter().filter(|o| *o != "vo_spoolman").cloned().collect();
+    let objects: Vec<String> = s.printer.objects.iter().filter(|o| *o != "vo_spool_library").cloned().collect();
     s.printer.set_objects(&json!({ "objects": objects }));
     act(&mut v, &mut s, BoxAction::OpenSpool(1));
     assert!(spool_page(&v).active_only);
@@ -1331,10 +1331,149 @@ fn every_spool_page_draws() {
         "spoolman-pick-confirm.json",
         "spoolman-weight.json",
         "spoolman-pick-unavailable.json",
+        "spool-library-box.json",
+        "spool-library-box-uncounted.json",
+        "spool-library-spool.json",
+        "spool-library-spool-uncounted.json",
+        "spool-library-spool-waiting.json",
+        "spool-library-starting-weight.json",
+        "spool-library-delete.json",
+        "spool-library-stopped.json",
+        "spool-library-choose.json",
+        "spool-library-choose-none-found.json",
+        "spool-library-choose-empty.json",
+        "spools.json",
+        "spools-opened.json",
+        "spools-weight.json",
+        "spools-delete.json",
     ] {
         let (s, v) = load(name);
         assert!(!targets(&s, &v).is_empty(), "{name}");
     }
+}
+
+/// The page's own actions: what a tap can do besides the rail and Back.
+fn offered(s: &State, v: &View) -> Vec<spool::SpoolAct> {
+    targets(s, v)
+        .into_iter()
+        .filter_map(|a| match a {
+            Action::Box(BoxAction::Spool(a)) => Some(a),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_library_slot_shows_its_count_and_nothing_while_the_library_is_stopped() {
+    let (mut s, mut v) = load("spool-library-box.json");
+    let shown = texts(&s, &v);
+    for text in ["Spool #17", "988 g left", "85 g used"] {
+        assert!(shown.iter().any(|t| t.contains(text)), "{text}: {shown:?}");
+    }
+    // A slot with nothing counted still opens its spool.
+    act(&mut v, &mut s, BoxAction::Select(0));
+    assert!(texts(&s, &v).contains(&"0 g used".to_string()));
+    assert!(targets(&s, &v).contains(&BoxAction::OpenSpool(0).into()));
+    s.library.up = false;
+    assert!(!texts(&s, &v).iter().any(|t| t.contains("85 g used")));
+    assert!(!targets(&s, &v).iter().any(|a| matches!(a, Action::Box(BoxAction::OpenSpool(_)))));
+}
+
+#[test]
+fn a_library_spools_page_offers_what_applies() {
+    use spool::SpoolAct::*;
+    let (mut s, mut v) = load("spool-library-spool.json");
+    let all = offered(&s, &v);
+    for a in [WeighStart(17), Weigh(17), New, ChooseAnother, Delete(17)] {
+        assert!(all.contains(&a), "{a:?}");
+    }
+    // Automatic creation is a Spoolman server's, and the library asks nothing about a new tag.
+    s.printer.merge(&json!({"vo_spool_library": {"auto_create": true, "starting_weight": 1000, "needs_spool": [1]}}));
+    assert!(!offered(&s, &v).iter().any(|a| matches!(a, Pick(_) | AutoCreate(_) | StartingWeight | Choose(_))));
+    assert_eq!(spool_act(&mut v, &mut s, New), vec![Effect::GiveSpool(1, None)]);
+    // Delete asks first.
+    assert!(spool_act(&mut v, &mut s, Delete(17)).is_empty());
+    assert!(texts(&s, &v).contains(&"Delete spool #17?".to_string()));
+    assert!(spool_act(&mut v, &mut s, DeleteAnswer(false)).is_empty());
+    spool_act(&mut v, &mut s, Delete(17));
+    assert_eq!(spool_act(&mut v, &mut s, DeleteAnswer(true)), vec![Effect::DeleteSpool(17)]);
+    // Klipper gives slots their spools, and the weights need only the library.
+    s.printer.unanswered = true;
+    let left = offered(&s, &v);
+    assert!(!left.contains(&New) && !left.contains(&ChooseAnother) && left.contains(&Weigh(17)), "{left:?}");
+    let (s, v) = load("spool-library-spool-uncounted.json");
+    let few = offered(&s, &v);
+    assert!(few.contains(&New) && few.contains(&ChooseAnother), "{few:?}");
+    assert!(!few.iter().any(|a| matches!(a, Weigh(_) | WeighStart(_) | Delete(_))), "nothing to weigh or delete");
+}
+
+#[test]
+fn a_library_spools_weight_keeps_the_entry_until_its_saved() {
+    use crate::ui::keypad::Key;
+    use spool::SpoolAct::*;
+    let (mut s, mut v) = load("spool-library-spool.json");
+    spool_act(&mut v, &mut s, Weigh(17));
+    for digit in [7, 5, 0] {
+        spool_act(&mut v, &mut s, WeighKey(Key::Digit(digit)));
+    }
+    assert_eq!(spool_act(&mut v, &mut s, WeighKey(Key::Set)), vec![Effect::SpoolWeight(17, 750)]);
+    let entry = |v: &View| spool_page(v).weight.clone().map(|(_, entry, _)| entry);
+    assert_eq!(entry(&v).as_deref(), Some("750"));
+    assert!(spool_act(&mut v, &mut s, WeighKey(Key::Set)).is_empty(), "sent once");
+    act(&mut v, &mut s, BoxAction::Back);
+    // A spool holds no more than it started with.
+    spool_act(&mut v, &mut s, Weigh(17));
+    for digit in [1, 0, 0, 1] {
+        spool_act(&mut v, &mut s, WeighKey(Key::Digit(digit)));
+    }
+    assert!(spool_act(&mut v, &mut s, WeighKey(Key::Set)).is_empty());
+    act(&mut v, &mut s, BoxAction::Back);
+    // Without a starting weight a full spool is suggested, and nothing is saved until one is typed. 0 isn't one.
+    s.slot_spools.get_mut(&17).unwrap().initial_weight = None;
+    s.slot_spools.get_mut(&17).unwrap().remaining_weight = None;
+    spool_act(&mut v, &mut s, WeighStart(17));
+    assert_eq!(entry(&v).as_deref(), Some(""));
+    assert!(texts(&s, &v).contains(&"1000".to_string()));
+    assert!(spool_act(&mut v, &mut s, WeighKey(Key::Set)).is_empty());
+    spool_act(&mut v, &mut s, WeighKey(Key::Digit(0)));
+    assert!(spool_act(&mut v, &mut s, WeighKey(Key::Set)).is_empty());
+}
+
+#[test]
+fn another_spool_is_given_with_one_tap_and_search_is_the_librarys() {
+    use spool::SpoolAct::*;
+    let (mut s, mut v) = load("spool-library-choose.json");
+    assert!(offered(&s, &v).contains(&Choose(Some(9))));
+    assert_eq!(spool_act(&mut v, &mut s, Material(Some("PLA".into()))), vec![Effect::LibraryPages]);
+    assert!(spool_act(&mut v, &mut s, Material(Some("PLA".into()))).is_empty(), "the same list isn't read again");
+    let effects = spool_act(&mut v, &mut s, Choose(Some(9)));
+    assert!(matches!(&effects[..], [Effect::GiveSpool(1, Some(sp))] if sp.id == 9), "{effects:?}");
+    assert!(!spool_page(&v).lists(), "back on the slot's spool");
+    // Back from the list returns to the slot's spool, then to the slots.
+    assert_eq!(spool_act(&mut v, &mut s, ChooseAnother), vec![Effect::LibraryPages]);
+    act(&mut v, &mut s, BoxAction::Back);
+    assert!(!spool_page(&v).lists());
+    act(&mut v, &mut s, BoxAction::Back);
+    assert_eq!(v.qbox.page, Page::Slots);
+}
+
+#[test]
+fn a_spool_opened_on_the_spools_tab_has_only_its_weights_and_delete() {
+    use spool::SpoolAct::*;
+    let (mut s, mut v) = load("spools.json");
+    let list = offered(&s, &v);
+    assert!(list.contains(&Open(17)), "one in a slot is there too");
+    assert!(!list.iter().any(|a| matches!(a, Choose(_) | New | ChooseAnother)), "{list:?}");
+    assert!(texts(&s, &v).contains(&"1B".to_string()), "with its slot");
+    assert!(spool_act(&mut v, &mut s, Open(9)).iter().all(|e| !matches!(e, Effect::GiveSpool(..))));
+    let page = offered(&s, &v);
+    assert!([WeighStart(9), Weigh(9), Delete(9)].iter().all(|a| page.contains(a)), "{page:?}");
+    assert!(page.iter().all(|a| matches!(a, WeighStart(9) | Weigh(9) | Delete(9))), "{page:?}");
+    // Back is the list again, where it was.
+    act(&mut v, &mut s, BoxAction::Back);
+    assert!(offered(&s, &v).contains(&Open(9)));
+    s.library.pages.as_mut().unwrap().failed = Some(String::new());
+    assert!(!offered(&s, &v).iter().any(|a| matches!(a, Material(_))), "nothing to filter while it's unavailable");
 }
 
 fn backup_contract(s: &mut State, order: &[usize], candidates: &[usize]) {
@@ -1456,7 +1595,7 @@ fn backups_hide_clear_and_a_lone_handle() {
     let icons = |frame: &crate::ui::frame::Frame<Action>| {
         let handle = |step: &crate::ui::step::Step| {
             matches!(step, crate::ui::step::Step::Icon { icon: crate::gfx::icons::Icon::Move, x, .. }
-                if *x > crate::screens::frame::CONTENT.x)
+                if *x > crate::screens::frame::content().x)
         };
         frame.items.iter().filter(|item| handle(&item.step)).count()
     };
@@ -1490,6 +1629,63 @@ fn a_tangled_slot_offers_clear_tangled_instead_of_load() {
     assert!(offered.contains(&BoxAction::Load(2).into()));
     assert!(!offered.contains(&BoxAction::ClearTangled(2).into()));
     assert!(!texts(&s, &v).iter().any(|t| t == "Tangled" || t == "Clear Tangled"));
+}
+
+#[test]
+fn a_slot_the_box_stopped_feeding_offers_try_again() {
+    let (mut s, mut v) = load("box-slot-feed-stopped.json");
+    let shown = texts(&s, &v).join(" ");
+    assert!(shown.contains("The Box stopped feeding 1B."), "{shown}");
+    assert!(targets(&s, &v).contains(&BoxAction::FeedAgain.into()));
+    assert_eq!(scripts(&act(&mut v, &mut s, BoxAction::FeedAgain)), vec!["VO_BOX_FEED_RETRY"]);
+    // Another slot's panel doesn't have it.
+    act(&mut v, &mut s, BoxAction::Select(0));
+    assert!(!targets(&s, &v).contains(&BoxAction::FeedAgain.into()));
+    act(&mut v, &mut s, BoxAction::Select(1));
+    s.printer.merge(&json!({"vo_box_motion": {"feed_stopped": null}}));
+    assert!(!targets(&s, &v).contains(&BoxAction::FeedAgain.into()));
+    assert!(act(&mut v, &mut s, BoxAction::FeedAgain).is_empty());
+}
+
+#[test]
+fn a_slots_warning_shows_in_full_on_every_panel() {
+    use crate::data::i18n::{text, Language};
+    use crate::gfx::geom::Scale;
+    for (fixture, hint) in [
+        ("box-slot-feed-stopped.json", "Check that its spool turns freely, then try again."),
+        ("box-slot-tangled.json", "Free its filament, then clear Tangled."),
+    ] {
+        for scale in [Scale::of_800x480(), Scale::of_480x272()] {
+            let height = scale.h;
+            let renderer = crate::ui::frame::Renderer::with_scale(scale);
+            for language in [
+                Language::English,
+                Language::Russian,
+                Language::Hungarian,
+                Language::Chinese,
+                Language::Japanese,
+                Language::French,
+            ] {
+                let (mut s, v) = load(fixture);
+                s.system.prefs.language = language;
+                let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
+                let shown: String = build(&s, &look, &v, &renderer.fonts, None)
+                    .items
+                    .iter()
+                    .filter_map(|i| match &i.step {
+                        crate::ui::step::Step::Text { text, .. } => Some(text.as_ref()),
+                        _ => None,
+                    })
+                    .collect::<Vec<&str>>()
+                    .concat();
+                let bare = |s: &str| s.replace(' ', "");
+                assert!(
+                    bare(&shown).contains(&bare(text(language, hint))),
+                    "{fixture} {language:?} at {height}: {shown}"
+                );
+            }
+        }
+    }
 }
 
 /// Whether a frame draws a picture, which on these Box pages is only the Valve Tag mark.
@@ -1650,7 +1846,7 @@ fn a_slot_read_from_a_tag_gets_the_gold_chip_in_its_tiles_corner_and_beside_its_
     };
     let frame = build(&s, &look, &v, &fonts, None);
     // 1A and 1C, in Box 1's tiles. 1D's spool has gone, and 2A is on Box 2's tab.
-    let c = crate::screens::frame::CONTENT;
+    let c = crate::screens::frame::content();
     let tile = (c.w - 3.0 * 12.0) / 4.0;
     let corner = |k: f32| (c.x + k * (tile + 12.0) + tile - 10.0 - slots::CHIP.0, c.y + 46.0 + 12.0 + 10.0);
     assert_eq!(chips(&v), [corner(0.0), corner(2.0)]);
@@ -1699,4 +1895,157 @@ fn stop_goes_while_a_retry_waits() {
     s.box_sent = sent(BoxAction::StopFlow);
     assert!(!targets(&s, &v).contains(&BoxAction::StopFlow.into()));
     assert!(act(&mut v, &mut s, BoxAction::StopFlow).is_empty());
+}
+
+/// The color `text` is drawn in, whole or as the end of a line.
+fn ink_of(s: &State, v: &View, text: &str) -> crate::gfx::color::Color {
+    let fonts = Fonts::new();
+    let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
+    let frame = crate::screens::build(s, &look, v, &fonts, None);
+    let found = frame.items.iter().find_map(|item| match &item.step {
+        crate::ui::step::Step::Text { text: t, color, .. } if t == text => Some(*color),
+        _ => None,
+    });
+    found.unwrap_or_else(|| panic!("no {text}: {:?}", texts(s, v)))
+}
+
+#[test]
+fn a_low_spool_has_its_grams_in_the_warning_color_everywhere() {
+    let theme = Theme::dark(None);
+    let weighed = |s: &mut State, left: Option<f64>| {
+        for sp in s.slot_spools.values_mut() {
+            (sp.initial_weight, sp.remaining_weight) = (left.map(|_| 1000.0), left);
+            sp.used_weight = Some(1000.0 - left.unwrap_or(915.0));
+        }
+        s.spool = s.spool.take().map(|sp| crate::data::state::Spool { remaining_weight: left, ..sp });
+    };
+    for (left, own, low) in [
+        (Some(99.0), "99 g left", true),
+        (Some(99.4), "99 g left", true),
+        (Some(99.6), "100 g left", false),
+        (Some(100.0), "100 g left", false),
+        (Some(0.0), "0 g left", true),
+        (None, "85 g used", false),
+    ] {
+        let ink = |normal| if low { theme.warn } else { normal };
+        // The printer's own library: a slot's tile and its spool, the spool's page, Home, and the lists.
+        let (mut s, mut v) = load("spool-library-box.json");
+        weighed(&mut s, left);
+        assert_eq!(ink_of(&s, &v, own), ink(theme.ink_2), "{own} on a tile");
+        act(&mut v, &mut s, BoxAction::OpenSpool(1));
+        assert_eq!(ink_of(&s, &v, own), ink(theme.ink), "{own} on its page");
+        let (mut s, v) = load("spool-left-home.json");
+        weighed(&mut s, left);
+        assert_eq!(ink_of(&s, &v, own), ink(theme.ink), "{own} on Home");
+        // Spoolman's.
+        let shown = left.map(|w| crate::data::format::weight(w, s.language()));
+        let (mut s, v) = load("spoolman-box.json");
+        weighed(&mut s, left);
+        assert_eq!(ink_of(&s, &v, shown.as_deref().unwrap_or("—")), ink(theme.ink_2), "{left:?} from Spoolman");
+        if let Some(shown) = shown {
+            let (mut s, v) = load("spoolman-home.json");
+            weighed(&mut s, left);
+            assert_eq!(ink_of(&s, &v, &format!("{shown} left")), ink(theme.ink), "{shown} on Home");
+        }
+    }
+    for name in ["spools.json", "spool-library-choose.json"] {
+        let (mut s, v) = load(name);
+        assert_eq!(ink_of(&s, &v, "240 g left"), theme.ink, "{name}");
+        let pages = s.library.pages.as_mut().unwrap();
+        let low = crate::data::state::Spool { remaining_weight: Some(99.0), ..pages.find(8).unwrap().clone() };
+        pages.update(&low);
+        assert_eq!(ink_of(&s, &v, "99 g left"), theme.warn, "{name}");
+    }
+    let (mut s, v) = load("spoolman-pick.json");
+    let crate::data::state::SpoolList::Loaded(list) = &mut s.spool_list else { panic!("no list") };
+    list.iter_mut().for_each(|sp| sp.remaining_weight = Some(99.0));
+    assert_eq!(ink_of(&s, &v, "99 g"), theme.warn);
+}
+
+#[test]
+fn every_spool_with_its_grams_is_drawn_by_whats_left() {
+    use crate::ui::step::{filament_degrees, Step};
+    // Blue at 24 %, graphite at 68.8 %, and one with no weight.
+    for (name, left) in [
+        ("spools.json", vec![Some(0.24), Some(0.688), None]),
+        ("spool-library-choose.json", vec![Some(0.24), Some(0.688), None]),
+        ("spools-opened.json", vec![Some(0.688)]),
+        ("spoolman-pick.json", vec![Some(0.24), Some(0.688)]),
+        ("spool-left-external.json", vec![Some(0.06), Some(0.06)]),
+        ("spool-left-home.json", vec![Some(0.75)]),
+        ("spool-left-choice.json", vec![Some(0.25)]),
+        ("spool-left-print-setup.json", vec![Some(0.75), Some(0.5), Some(0.25), Some(0.2)]),
+        // 1B was refilled, so it has no spool until it's given one or its tag is read.
+        ("spool-left-runout.json", vec![Some(0.75), None, Some(0.06)]),
+        ("spool-left-runout-resuming.json", vec![Some(0.5)]),
+        // The spool that ran out, still counted, isn't the one being pushed in.
+        ("spool-left-runout-external.json", vec![None]),
+        ("spool-left-edit.json", vec![Some(0.75), Some(0.25), Some(0.06)]),
+        ("spool-left-tag.json", vec![Some(0.5)]),
+    ] {
+        let (s, v) = load(name);
+        let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
+        let frame = crate::screens::build(&s, &look, &v, &Fonts::new(), None);
+        let mut drawn: Vec<u16> = frame
+            .items
+            .iter()
+            .filter_map(|item| match &item.step {
+                Step::Spool(look) if look.present => Some(look.degrees),
+                _ => None,
+            })
+            .collect();
+        for left in left {
+            let degrees = filament_degrees(left);
+            let at = drawn.iter().position(|d| *d == degrees);
+            drawn.remove(at.unwrap_or_else(|| panic!("{name}: no spool at {left:?}, {drawn:?}")));
+        }
+    }
+}
+
+#[test]
+fn a_slot_jogs_both_ways_from_its_own_page_as_vo_ui_does() {
+    let (mut s, mut v) = load("box.json");
+    assert!(targets(&s, &v).contains(&BoxAction::OpenJog(1).into()));
+    act(&mut v, &mut s, BoxAction::OpenJog(1));
+    let offered = targets(&s, &v);
+    for (mm, script) in [(10, "VO_BOX_SLOT_JOG SLOT=1 DISTANCE=10"), (-10, "VO_BOX_SLOT_JOG SLOT=1 DISTANCE=-10")] {
+        assert!(offered.contains(&BoxAction::Jog(1, mm).into()));
+        assert_eq!(scripts(&act(&mut v, &mut s, BoxAction::Jog(1, mm))), [script]);
+    }
+    // A tap while the slot still moves, or once a print runs, sends nothing.
+    for busy in [json!({"vo_box_motion": {"busy": true}}), json!({"print_stats": {"state": "printing"}})] {
+        let (mut s, mut v) = load("box.json");
+        act(&mut v, &mut s, BoxAction::OpenJog(1));
+        s.printer.merge(&busy);
+        assert!(!targets(&s, &v).contains(&BoxAction::Jog(1, 10).into()), "{busy}");
+        assert!(act(&mut v, &mut s, BoxAction::Jog(1, 10)).is_empty(), "{busy}");
+    }
+    act(&mut v, &mut s, BoxAction::Back);
+    s.printer.merge(&json!({"print_stats": {"state": "printing"}}));
+    assert!(!targets(&s, &v).contains(&BoxAction::OpenJog(1).into()), "a printing print owns the slots");
+    // Stuck filament is worked free while a failed step waits, and the external spool has no motor.
+    let (s, mut v) = load("box-failed.json");
+    assert!(targets(&s, &v).contains(&BoxAction::OpenJog(1).into()));
+    v.qbox.selected = Some(EXTERNAL_SLOT);
+    assert!(!targets(&s, &v).contains(&BoxAction::OpenJog(EXTERNAL_SLOT).into()));
+}
+
+#[test]
+fn a_spools_page_clears_what_was_measured_of_its_filament_after_asking() {
+    use super::spool::SpoolAct;
+    let (mut s, mut v) = load("spools-opened-measured.json");
+    let clear = SpoolAct::Clear("QFA02".into());
+    assert!(targets(&s, &v).contains(&clear.clone().into()));
+    let tap = |v: &mut View, s: &mut State, a: SpoolAct| scripts(&act(v, s, BoxAction::Spool(a)));
+    assert!(tap(&mut v, &mut s, clear.clone()).is_empty(), "it asks first");
+    assert!(tap(&mut v, &mut s, SpoolAct::ClearAnswer(false)).is_empty());
+    tap(&mut v, &mut s, clear.clone());
+    assert_eq!(tap(&mut v, &mut s, SpoolAct::ClearAnswer(true)), ["VO_PRESSURE_CURVE_REMOVE FILAMENT=QFA02"]);
+    // A print that starts while it asks keeps its measurements.
+    tap(&mut v, &mut s, clear.clone());
+    s.printer.merge(&json!({"print_stats": {"state": "printing"}}));
+    assert!(tap(&mut v, &mut s, SpoolAct::ClearAnswer(true)).is_empty());
+    assert!(!targets(&s, &v).contains(&clear.clone().into()));
+    s.printer.merge(&json!({"print_stats": {"state": "standby"}, "vo_pressure_curve": {"curves": [], "flows": []}}));
+    assert!(!targets(&s, &v).contains(&clear.into()), "nothing left to clear");
 }

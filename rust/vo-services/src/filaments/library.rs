@@ -1,5 +1,6 @@
 //! The library database, `installer/filaments/schema.sql`, which the installer creates: the `merged` view read, and the
-//! `operator` table and `meta`'s report flag written. The service never creates tables.
+//! `operator` table and `meta`'s report flag written. The only tables the service creates are those for sharing
+//! ([`super::shared`]), which writes `operator` too.
 //!
 //! - `shipped` holds the release's filaments, each with the canonical hash of its values.
 //! - `operator` holds the operator's edits of shipped filaments (`edited`, with the hash of the shipped values they
@@ -11,7 +12,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::time::Duration;
 
-use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Transaction};
 use serde_json::{json, Map, Value};
 
 /// The letters of the operator's own IDs, in the order they're taken (`QFJ00` to `QFM99`). Neither QIDI's families nor
@@ -115,6 +116,20 @@ pub fn merged(connection: &Connection) -> Result<Vec<Filament>, Refusal> {
     Ok(out)
 }
 
+/// A filament's name, vendor, and type by its ID, None when it isn't in the library.
+pub fn described(connection: &Connection, id: &str) -> Result<Option<[Option<String>; 3]>, Refusal> {
+    let row = connection
+        .query_row("SELECT name, entry FROM merged WHERE id = ?1", [id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .optional()?;
+    Ok(row.map(|(name, entry)| {
+        let entry: Value = serde_json::from_str(&entry).unwrap_or_default();
+        let text = |key: &str| entry[key].as_str().map(str::to_string);
+        [Some(name), text("filament_vendor"), text("type")]
+    }))
+}
+
 /// The QIDI shape: the merged view as one object of display name to entry, in view order.
 pub fn qidi_shape(filaments: Vec<Filament>) -> Value {
     let named = |filament: Filament| (filament.name, Value::Object(filament.entry));
@@ -162,9 +177,9 @@ pub fn copy_text(filaments: Vec<Filament>, max_temp: Option<f64>, held: &BTreeSe
     qidi_text(offered(filaments, max_temp, held))
 }
 
-struct Shipped {
-    position: i64,
-    name: String,
+pub struct Shipped {
+    pub position: i64,
+    pub name: String,
     /// As stored: only the entries of edited filaments are looked into.
     entry: String,
     hash: String,
@@ -176,7 +191,7 @@ impl Shipped {
     }
 }
 
-fn shipped(connection: &Connection) -> Result<HashMap<String, Shipped>, Refusal> {
+pub fn shipped(connection: &Connection) -> Result<HashMap<String, Shipped>, Refusal> {
     let mut statement = connection.prepare("SELECT id, position, name, entry, hash FROM shipped")?;
     let rows = statement.query_map([], |row| {
         Ok((
@@ -203,12 +218,12 @@ fn shipped(connection: &Connection) -> Result<HashMap<String, Shipped>, Refusal>
     Ok(out)
 }
 
-struct Operator {
+pub struct Operator {
     origin: String,
     base_hash: Option<String>,
 }
 
-fn operator(connection: &Connection) -> Result<HashMap<String, Operator>, Refusal> {
+pub fn operator(connection: &Connection) -> Result<HashMap<String, Operator>, Refusal> {
     let mut statement = connection.prepare("SELECT id, origin, base_hash FROM operator")?;
     let rows = statement.query_map([], |row| {
         Ok((
@@ -267,7 +282,7 @@ pub fn slot_filaments(text: &str) -> Vec<(u32, String)> {
 }
 
 /// The slots holding `id`, as `slotN`.
-fn in_use(slots: &[(u32, String)], id: &str) -> Vec<String> {
+pub fn in_use(slots: &[(u32, String)], id: &str) -> Vec<String> {
     slots
         .iter()
         .filter(|(_, held)| held == id)
@@ -284,7 +299,7 @@ pub fn allocate(taken: &HashSet<&str>) -> Option<String> {
 }
 
 /// Every ID a new filament can't take: the merged view's, every row's in the tables, and every ID a release shipped.
-fn taken_ids<'a>(
+pub fn taken_ids<'a>(
     filaments: &'a [Filament],
     shipped: &'a HashMap<String, Shipped>,
     operator: &'a HashMap<String, Operator>,
@@ -345,7 +360,8 @@ pub fn library(
     Ok(json!({"filaments": items, "report": report, "next_id": next_id}))
 }
 
-fn item(
+/// A filament as `/api/library` lists it.
+pub fn item(
     filament: Filament,
     shipped: &HashMap<String, Shipped>,
     operator: &HashMap<String, Operator>,
@@ -391,7 +407,7 @@ pub fn is_filament_id(id: &str) -> bool {
 }
 
 /// A display name as saved: trimmed, not empty, without control characters.
-fn checked_name(value: Option<&Value>) -> Result<String, Refusal> {
+pub fn checked_name(value: Option<&Value>) -> Result<String, Refusal> {
     let name = value
         .and_then(Value::as_str)
         .ok_or_else(|| invalid("name must be text"))?
@@ -485,7 +501,7 @@ pub fn check_entry(entry: &Map<String, Value>) -> Result<(), Refusal> {
 /// `POST /api/save`: adds an own filament for a null ID, writes the edit of a shipped one, or updates an operator
 /// row. Answers the saved filament's ID.
 pub fn save(
-    connection: &mut Connection,
+    transaction: &Transaction,
     body: &Map<String, Value>,
     registry: &BTreeSet<String>,
 ) -> Result<String, Refusal> {
@@ -499,10 +515,9 @@ pub fn save(
         Some(Value::Object(entry)) => entry.clone(),
         _ => return Err(invalid("entry must be an object")),
     };
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let filaments = merged(&transaction)?;
-    let shipped = shipped(&transaction)?;
-    let operator = operator(&transaction)?;
+    let filaments = merged(transaction)?;
+    let shipped = shipped(transaction)?;
+    let operator = operator(transaction)?;
     let saved = match id {
         None => {
             let id = allocate(&taken_ids(&filaments, &shipped, &operator, registry))
@@ -560,11 +575,10 @@ pub fn save(
             id
         }
     };
-    transaction.commit()?;
     Ok(saved)
 }
 
-fn entry_text(entry: &Map<String, Value>) -> String {
+pub fn entry_text(entry: &Map<String, Value>) -> String {
     serde_json::to_string(entry).unwrap_or_default()
 }
 
@@ -586,14 +600,15 @@ fn requested_id(body: &Map<String, Value>) -> Result<String, Refusal> {
     }
 }
 
-/// `POST /api/delete`: deletes an own or retired filament no saved slot holds.
+/// `POST /api/delete`: deletes an own or retired filament no saved slot holds, after `before` has let go of its ID,
+/// which [`allocate`] gives out again.
 pub fn delete(
-    connection: &mut Connection,
+    transaction: &Transaction,
     body: &Map<String, Value>,
     slots: &[(u32, String)],
+    before: impl FnOnce(&str) -> Result<(), Refusal>,
 ) -> Result<String, Refusal> {
     let id = requested_id(body)?;
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let origin: Option<String> = transaction
         .query_row("SELECT origin FROM operator WHERE id = ?1", [&id], |row| row.get(0))
         .optional()?;
@@ -604,7 +619,7 @@ pub fn delete(
                 "{id} is Valve Oil's filament, edited. Reset it instead."
             )))
         }
-        None if shipped(&transaction)?.contains_key(&id) => {
+        None if shipped(transaction)?.contains_key(&id) => {
             return Err(invalid(format!("{id} is Valve Oil's filament and can't be deleted")))
         }
         None => return Err(Refusal::NotFound(format!("{id} isn't in the library"))),
@@ -613,28 +628,26 @@ pub fn delete(
     if !using.is_empty() {
         return Err(Refusal::InUse(using));
     }
+    before(&id)?;
     transaction.execute("DELETE FROM operator WHERE id = ?1", [&id])?;
-    transaction.commit()?;
     Ok(id)
 }
 
 /// `POST /api/reset`: deletes an edit, so the shipped filament shows again.
-pub fn reset(connection: &mut Connection, body: &Map<String, Value>) -> Result<String, Refusal> {
+pub fn reset(transaction: &Transaction, body: &Map<String, Value>) -> Result<String, Refusal> {
     let id = requested_id(body)?;
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let origin: Option<String> = transaction
         .query_row("SELECT origin FROM operator WHERE id = ?1", [&id], |row| row.get(0))
         .optional()?;
     if origin.as_deref() != Some("edited") {
         return Err(invalid(format!("{id} isn't an edited filament")));
     }
-    if !shipped(&transaction)?.contains_key(&id) {
+    if !shipped(transaction)?.contains_key(&id) {
         return Err(invalid(format!(
             "Valve Oil no longer ships {id}, so it has nothing to reset to"
         )));
     }
     transaction.execute("DELETE FROM operator WHERE id = ?1", [&id])?;
-    transaction.commit()?;
     Ok(id)
 }
 
@@ -711,13 +724,47 @@ pub(crate) mod tests {
 
     /// A new folder for a test, named apart from every earlier run's.
     pub fn temp(name: &str) -> std::path::PathBuf {
+        static NUMBER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let number = NUMBER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("vo-filaments-{name}-{}-{nanos}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("vo-filaments-{name}-{}-{nanos}-{number}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    fn changed(
+        connection: &mut Connection,
+        change: impl FnOnce(&Transaction) -> Result<String, Refusal>,
+    ) -> Result<String, Refusal> {
+        let transaction = connection.transaction()?;
+        let id = change(&transaction)?;
+        transaction.commit()?;
+        Ok(id)
+    }
+
+    fn save(
+        connection: &mut Connection,
+        body: &Map<String, Value>,
+        registry: &BTreeSet<String>,
+    ) -> Result<String, Refusal> {
+        changed(connection, |transaction| super::save(transaction, body, registry))
+    }
+
+    fn reset(connection: &mut Connection, body: &Map<String, Value>) -> Result<String, Refusal> {
+        changed(connection, |transaction| super::reset(transaction, body))
+    }
+
+    fn delete(
+        connection: &mut Connection,
+        body: &Map<String, Value>,
+        slots: &[(u32, String)],
+    ) -> Result<String, Refusal> {
+        changed(connection, |transaction| {
+            super::delete(transaction, body, slots, |_| Ok(()))
+        })
     }
 
     fn setup(name: &str) -> Connection {

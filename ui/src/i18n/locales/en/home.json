@@ -13,6 +13,7 @@
       "home_z": "Homing Z",
       "mesh": "Bed mesh",
       "measure_z": "Measuring the Z offset",
+      "measure_filament": "Measuring the filament",
       "prime": "Heating and prime line"
     },
     "stage_temp": "{{temp}}°",
@@ -37,7 +38,10 @@
     "flow": "Flow {{pct}}%",
     "printing": "Printing",
     "slicer": "Slicer",
-    "print_again": "Print again"
+    "print_again": "Print again",
+    "measuring_filament": "Measuring {{name}}",
+    "measuring_skip": "Skip",
+    "measured_pa": "Measured PA"
   },
   "runout": {
     "title": "{{slot}} ran out",
@@ -85,7 +89,7 @@
     },
     "z_offset": {
       "title": "The Z offset couldn't be measured",
-      "body": "The console says why. Resume prints with your saved Z offset, so check it first. To measure again, cancel and start over."
+      "body": "Resume prints with your saved Z offset, so check it first. To measure again, cancel and start over."
     },
     "paused_by_print": {
       "title": "The print paused itself",
@@ -122,7 +126,6 @@
     "starts": "Starts {{time}}",
     "cancel": "Cancel schedule",
     "not_started": "{{file}} didn't start at {{time}}.",
-    "print_started": "Another print started first.",
     "missed": "The printer was off or Klipper was stopped at that time."
   },
   "recent": {
@@ -170,6 +173,10 @@
     "title": "Tune",
     "z_step": "Z offset step",
     "flow": "Flow",
+    "flow_slowed": "Slowed to {{flow}} mm³/s",
+    "flow_let": "Don't limit",
+    "flow_hold": "Limit to {{flow}} mm³/s",
+    "flow_off": "No limit until this print ends",
     "z_offset": "Z offset",
     "aux_fan": "Aux fan",
     "exhaust_fan": "Exhaust fan",

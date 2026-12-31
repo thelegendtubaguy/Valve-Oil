@@ -1,6 +1,8 @@
 """Homing through Valve Oil's homing_override, on every printer."""
 from __future__ import annotations
 
+import types
+
 from installer.tests.gcode_flow import checks
 from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter
 from installer.tests.gcode_flow.qidi import BoxSetup
@@ -104,6 +106,39 @@ class HomingTests(checks.FlowTestCase):
                         self.assertLessEqual(km["print_max"][1], min(limit[0] for limit in REAR_LIMITS[printer_id]))
                     self.assertIn("x", printer.status("toolhead")["homed_axes"])
                     self.assertIn("y", printer.status("toolhead")["homed_axes"])
+
+    def test_every_home_logs_both_motors(self):
+        """A report of a print that carried on beside its part after a power loss couldn't be settled, since the log had
+        neither both motors' angles at one standstill nor where the toolhead stood before the home. Every X/Y home logs
+        both motors before it and after each axis, and the home after a print's motors-off still says how far off the
+        toolhead was, on every printer. The drivers' counters are read only where the config has TMC2240s."""
+        for printer_id in PRINTERS:
+            for command in ("G28", "G28 X Y"):
+                with self.subTest(printer=printer_id, command=command):
+                    printer = FlowPrinter(printer_id, box=BoxSetup())
+                    printer.idle()
+                    drivers = [printer.lookup_object("tmc2240 " + name, None) for name in ("stepper_x", "stepper_y")]
+                    for counter, driver in zip((100, 900), drivers):
+                        if driver is not None:
+                            driver.fields = types.SimpleNamespace(get_field=lambda name, value: value)
+                            driver.mcu_tmc = types.SimpleNamespace(get_register=lambda name, counter=counter: counter)
+                    printer.command(command)
+                    printer.command("M84")
+                    printer.command(command)
+                    checks.assert_no_errors(self, printer)
+                    log = checks.homes_log(printer)
+                    second = log[[i for i, line in enumerate(log) if line.startswith("before homing: ")][-1]:]
+                    motors = [line for line in second if "stepper_x " in line and "stepper_y " in line]
+                    self.assertEqual([line.split(":")[0] for line in motors],
+                                     ["before homing"] + ["after the %s home" % axis for axis in XY_TOUCHES[printer_id]])
+                    for line in motors:
+                        self.assertEqual("stepper_x counter 100, " in line and "stepper_y counter 900, " in line,
+                                         printer_id in ("plus5", "q2"))
+                    # Within the motors' whole steps.
+                    offsets = [line for line in second if " home found " in line]
+                    self.assertEqual(len(offsets), len(XY_TOUCHES[printer_id]))
+                    for line in offsets:
+                        self.assertRegex(line, r"[+-]0\.00\d mm off, with the motors off in between$")
 
     def test_motors_off_clears_qidis_homed_flag_and_says_nothing(self):
         """QIDI's M84 on the Plus 5 and Smart 5 printed "执行 M84：正在重置归零状态标志位..." at every motors-off,

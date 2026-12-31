@@ -274,7 +274,8 @@ const parseGcode = async (
   fileSize: number,
   sendProgress: (filePosition: number) => void,
   onDownload?: (received: number, total: number) => void,
-  askAbove?: number
+  askAbove?: number,
+  plate?: string | null
 ) => {
   const response = await fetch(url)
 
@@ -288,7 +289,7 @@ const parseGcode = async (
 
   // A sliced 3MF's G-code is read out of the archive; progress stays relative to the downloaded file's size.
   const { body, size } = is3mfUrl(url)
-    ? extract3mfGcode(await readArchive(response, onDownload))
+    ? extract3mfGcode(await readArchive(response, onDownload), plate)
     : { body: response.body, size: fileSize }
   if (askAbove != null && size > askAbove) {
     body.cancel().catch(() => {})

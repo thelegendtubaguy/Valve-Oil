@@ -40,7 +40,7 @@ CHECK_FILE = "/usr/local/lib/vo_screen_check.py"
 CHECK_PAYLOAD = Path(__file__).resolve().parents[1] / "system/vo_screen_check.py"
 QIDI_DROPIN_FILE = f"/etc/systemd/system/{QIDI_APP}.d/vo-screen.conf"
 BACKLIGHT_RULE_FILE = "/etc/udev/rules.d/99-vo-screen-backlight.rules"
-# The upright screens the VO screen draws on (rust/crates/vo-screen/src/panel/fb.rs), 480x272 scaled down to 9/16.
+# The upright screens the VO screen draws on (rust/crates/vo-screen/src/panel/fb.rs), 480x272 at 0.6.
 SIZES = ((800, 480), (480, 272))
 # The check's data line, which the installed copy carries the fallback screen's glyphs in.
 FONT_LINE = "FONT = None\n"

@@ -2,7 +2,7 @@
 //! come back as [`Action`]s, which the app carries out.
 //!
 //! To add a screen: give it a [`Tab`] or a [`Dialog`], a module with a `draw(ui, state, look, view)` that lays out in
-//! [`frame::CONTENT`] with the widgets in [`crate::ui::widgets`], the [`Action`]s its controls send, and a case in
+//! [`frame::content()`] with the widgets in [`crate::ui::widgets`], the [`Action`]s its controls send, and a case in
 //! [`build`]. The commands an action sends live in [`crate::app`], next to the Moonraker calls VO UI makes for them.
 
 pub mod bed_screws;
@@ -10,16 +10,24 @@ pub mod blank_tag;
 pub mod calibration;
 pub mod control;
 pub mod dry;
+pub mod filament_measure;
 pub mod files;
 pub mod frame;
+pub mod history;
 pub mod home;
+pub mod hotend;
 pub mod klipper;
+pub mod measure_charts;
+pub mod other_queues;
+pub mod peers;
+pub mod plate;
 pub mod preheat;
 pub mod print_flow;
 pub mod print_setup;
 pub mod printing;
 pub mod probe_notice;
 pub mod qbox;
+pub mod queue;
 pub mod saver;
 pub(crate) mod scroll;
 pub mod settings;
@@ -44,6 +52,8 @@ pub enum Tab {
     Home,
     Files,
     Box,
+    /// The printer's own spool library, while spools are kept there.
+    Spools,
     Control,
     Settings,
 }
@@ -59,6 +69,10 @@ pub enum Dialog {
     Calibration(calibration::Step),
     /// Ask before Bed screws moves the printer.
     BedScrews(bed_screws::Ask),
+    /// Ask before Pressure advance measures or removes a filament's result.
+    FilamentMeasure(filament_measure::Ask),
+    /// Ask before removing the operator's hotends with this name and what was measured with them.
+    RemoveHotend(String),
     /// Resume the print a power cut or a Klipper stop interrupted.
     ResumePrint,
     /// Discard that print, so it isn't offered again.
@@ -75,9 +89,13 @@ pub struct View {
     pub files: files::FilesView,
     /// The print setup, over Files, for the file in it.
     pub setup: Option<print_setup::Setup>,
+    /// Prints' Queue tab, and a queued print's page.
+    pub queue: queue::QueueView,
+    /// Prints' History tab, and a past print's page.
+    pub history: history::HistoryView,
     /// The print's pages, what's over them, and Tune's values on their way.
     pub print: print_flow::PrintView,
-    /// The Box tab's Box, slot, and page.
+    /// The Box tab's Box, slot, and page, and the Spools tab's page.
     pub qbox: qbox::BoxView,
     pub control: control::ControlView,
     /// Preheat, over Home.
@@ -86,6 +104,8 @@ pub struct View {
     pub dry: Option<dry::Dry>,
     /// Settings' tab, the keyboard, and its questions.
     pub settings: settings::Local,
+    /// The hotend choice, over the page it was opened from.
+    pub hotend: hotend::HotendView,
     /// The standby screen is up.
     pub standby: bool,
     /// A message at the top of the content area for a few seconds, as VO UI's toasts.
@@ -94,6 +114,8 @@ pub struct View {
     pub probe_notice: probe_notice::Ack,
     /// The blank spool tag questions put off or answered here.
     pub blank_tag: blank_tag::Asked,
+    /// The pairing request put aside and the offers answered here.
+    pub peers: peers::Local,
 }
 
 /// What a touch asks for.
@@ -140,6 +162,10 @@ pub enum Action {
     Calibration(calibration::Act),
     /// A touch on Settings → Calibration → Bed screws.
     BedScrews(bed_screws::Act),
+    /// A touch on Settings → Calibration → Pressure advance.
+    FilamentMeasure(filament_measure::Act),
+    /// On the hotend choice, and what opens it.
+    Hotend(hotend::Act),
     /// Klipper stopped's restarts.
     Klipper(klipper::Act),
     /// Something in Settings.
@@ -148,10 +174,18 @@ pub enum Action {
     ProbeNotice(probe_notice::Act),
     /// On the blank spool tag question, over the content.
     BlankTag(blank_tag::Act),
+    /// On Settings → Network → Paired printers, a pairing's question, or the offer to pair.
+    Peers(peers::Act),
     /// Home's resume of an interrupted print.
     PowerLoss(home::PowerLossAct),
     /// Home's scheduled print and the notice of one that didn't start.
     Schedule(home::ScheduleAct),
+    /// The queue, and what opens it.
+    Queue(queue::QueueAct),
+    /// Prints' History tab and a past print's page.
+    History(history::HistoryAct),
+    /// The build plate question.
+    Plate(plate::PlateAct),
 }
 
 /// The theme and the rail's logo for the printer's identity. Rebuilt when the identity changes.
@@ -225,25 +259,27 @@ pub fn status_line(s: &State) -> String {
     match job.state {
         JobState::Printing if p.status.contains_key("vo_start_stages") => {
             let stages = crate::data::start_stages::read(p).unwrap_or_default();
-            match stages.iter().find(|st| st.state == crate::data::start_stages::StageState::Now) {
-                Some(now) => match s.language() {
+            // Its own name, since a filament's would lose its capitals here.
+            let now = stages.iter().find(|st| st.state == crate::data::start_stages::StageState::Now);
+            match now.map(|now| crate::data::start_stages::label(&now.name, s.language())) {
+                Some(stage) => match s.language() {
                     crate::data::i18n::Language::Hungarian => {
-                        format!("Indítás · {}", now.label(s.language()).to_lowercase())
+                        format!("Indítás · {}", stage.to_lowercase())
                     }
                     crate::data::i18n::Language::English => {
-                        format!("Starting · {}", now.label(s.language()).to_lowercase())
+                        format!("Starting · {}", stage.to_lowercase())
                     }
                     crate::data::i18n::Language::French => {
-                        format!("Démarrage · {}", now.label(s.language()).to_lowercase())
+                        format!("Démarrage · {}", stage.to_lowercase())
                     }
                     crate::data::i18n::Language::Russian => {
-                        format!("Запуск · {}", now.label(s.language()).to_lowercase())
+                        format!("Запуск · {}", stage.to_lowercase())
                     }
                     crate::data::i18n::Language::Chinese => {
-                        format!("启动中 · {}", now.label(s.language()).to_lowercase())
+                        format!("启动中 · {}", stage.to_lowercase())
                     }
                     crate::data::i18n::Language::Japanese => {
-                        format!("開始中 · {}", now.label(s.language()).to_lowercase())
+                        format!("開始中 · {}", stage.to_lowercase())
                     }
                 },
                 None if !stages.is_empty() => crate::data::i18n::text(s.language(), "Starting").into(),
@@ -298,7 +334,7 @@ pub fn status_line(s: &State) -> String {
 /// "Printing · 47% · done at 17:03".
 fn printing_line(s: &State, job: &Job, pct: f64) -> String {
     match job.state {
-        JobState::Printing => match job.remaining(s.meta.get(&job.filename)) {
+        JobState::Printing => match job.remaining(s.job_meta()) {
             Some(left) => match s.language() {
                 crate::data::i18n::Language::Hungarian => {
                     format!("Nyomtatás · {pct}% · vége {}", format::clock(s.now + left, s.twelve_hour, s.language()))
@@ -357,9 +393,17 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
     let job = Job::read(&s.printer);
     let printing = job.state.active() && s.printer.klippy == Klippy::Ready;
     let setup = view.setup.as_ref().filter(|_| view.tab == Tab::Files);
+    let queued = queue::shown(s, view).filter(|_| setup.is_none());
     let back = match view.tab {
-        Tab::Files => setup.map(|p| (format::display_name(&p.filename), Action::Files(files::FilesAction::Back))),
-        Tab::Box => qbox::title(&view.qbox, s.language()).map(|t| (t, Action::Box(qbox::BoxAction::Back))),
+        Tab::Files => match (setup, &queued) {
+            (Some(p), _) => Some((print_setup::title(s, p), Action::Files(files::FilesAction::Back))),
+            (None, Some(q)) => Some((q.entry.name(s.language()), Action::Queue(queue::QueueAct::Back))),
+            (None, None) => history::shown(view)
+                .map(|item| (format::display_name(&item.job.filename), Action::History(history::HistoryAct::Back))),
+        },
+        Tab::Box | Tab::Spools => {
+            qbox::title(&view.qbox, s.language()).map(|t| (t, Action::Box(qbox::BoxAction::Back)))
+        }
         Tab::Home if !printing => match (&view.preheat, &view.dry) {
             (Some(_), _) => {
                 Some((crate::data::i18n::text(s.language(), "Preheat").into(), Action::Preheat(preheat::Act::Back)))
@@ -380,7 +424,7 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
     // Worked out once a frame: the bar, the page, and the start stages' memory each need it.
     let flow = print_flow::screen(s, &view.print, &job);
     let bar = home.then(|| print_flow::bar_for(s, &job, flow.as_ref())).flatten().unwrap_or_else(|| {
-        let own_title = view.tab == Tab::Settings || (files_tab && setup.is_none());
+        let own_title = view.tab == Tab::Settings || (files_tab && back.is_none());
         // The status line shows only under the printer's name, never beside a back button, Control's tabs, or a
         // page's own title.
         let shows_status = back.is_none() && view.tab != Tab::Control && !own_title;
@@ -403,7 +447,7 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
     }
     // Scrolling rows stay below the frame; keypads, questions and settings titles stay above it. The Box filament
     // page's strips scroll sideways under the rail, so it goes under the frame too, with its tag card over it.
-    let box_under = view.tab == Tab::Box && qbox::under_frame(&view.qbox) && !klipper::shown(s);
+    let box_under = qbox::shows(view.tab) && qbox::under_frame(&view.qbox) && !klipper::shown(s);
     if box_under {
         qbox::draw(&mut ui, s, &view.qbox);
     }
@@ -416,14 +460,20 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
         Tab::Home => match (&view.preheat, &view.dry) {
             (Some(p), _) => preheat::draw(&mut ui, s, p),
             (None, Some(d)) if dry::shows(s, d) => dry::draw(&mut ui, s, d),
-            _ => home::draw(&mut ui, s),
+            _ => home::draw(&mut ui, s, &view.print.plate),
         },
-        Tab::Files => match setup {
-            Some(p) => print_setup::draw(&mut ui, s, p),
-            None => files::draw(&mut ui, s, &view.files),
+        Tab::Files => match (setup, &view.queue.item, &queued) {
+            (Some(p), _, _) => print_setup::draw(&mut ui, s, p),
+            (None, Some(item), Some(q)) => queue::draw_item(&mut ui, s, item, q),
+            _ if view.files.tab == files::FilesTab::Queue => queue::draw(&mut ui, s, &view.queue),
+            _ if view.files.tab == files::FilesTab::History => match history::shown(view) {
+                Some(item) => history::draw_item(&mut ui, s, item),
+                None => history::draw(&mut ui, s, &view.history),
+            },
+            _ => files::draw(&mut ui, s, &view.files),
         },
-        Tab::Box if box_under => qbox::over(&mut ui, s, &view.qbox),
-        Tab::Box => {
+        Tab::Box | Tab::Spools if box_under => qbox::over(&mut ui, s, &view.qbox),
+        Tab::Box | Tab::Spools => {
             qbox::draw(&mut ui, s, &view.qbox);
             qbox::over(&mut ui, s, &view.qbox);
         }
@@ -433,6 +483,12 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
         let area = frame::frame(&mut ui, s, look, view, &bar);
         match setup {
             Some(p) => print_setup::over(&mut ui, s, p),
+            None if queued.is_some() => {}
+            None if history::shown(view).is_some() => {
+                if let Some(item) = history::shown(view).filter(|_| !klipper::shown(s)) {
+                    history::over(&mut ui, s, item);
+                }
+            }
             None => {
                 if !klipper::shown(s) {
                     files::title(&mut ui, s, &view.files, area);
@@ -444,7 +500,8 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
     if !matches!(flow, Some(print_flow::Screen::Start(_))) {
         print_flow::start::forget();
     }
-    let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
+    hotend::draw(&mut ui, s, &view.hotend);
+    let screen = crate::screens::frame::screen();
     match view.dialog {
         Some(Dialog::Estop) => {
             let (question, keep, stop) =
@@ -453,8 +510,8 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
                 &mut ui,
                 screen,
                 question,
-                Label::new(keep, 16.0),
-                (Label::new(stop, 16.0).icon(crate::gfx::icons::Icon::OctagonX, 20.0), ButtonKind::Danger),
+                Label::new(keep, 17.0),
+                (Label::new(stop, 17.0).icon(crate::gfx::icons::Icon::OctagonX, 20.0), ButtonKind::Danger),
                 Action::Dismiss,
                 Action::StopNow,
             )
@@ -465,8 +522,8 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
                 &mut ui,
                 screen,
                 question,
-                Label::new(keep, 16.0),
-                (Label::new(cancel, 16.0).icon(crate::gfx::icons::Icon::X, 20.0), ButtonKind::Danger),
+                Label::new(keep, 17.0),
+                (Label::new(cancel, 17.0).icon(crate::gfx::icons::Icon::X, 20.0), ButtonKind::Danger),
                 Action::Dismiss,
                 Action::CancelNow,
             )
@@ -479,8 +536,8 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
                 screen,
                 question,
                 detail,
-                Label::new(back, 16.0),
-                (Label::new(start, 16.0), ButtonKind::Primary),
+                Label::new(back, 17.0),
+                (Label::new(start, 17.0), ButtonKind::Primary),
                 Action::Dismiss,
                 Action::Calibration(calibration::Act::ConfirmRun),
             )
@@ -496,10 +553,43 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
                 screen,
                 question,
                 detail,
-                Label::new(back, 16.0),
-                (Label::new(start, 16.0), ButtonKind::Primary),
+                Label::new(back, 17.0),
+                (Label::new(start, 17.0), ButtonKind::Primary),
                 Action::Dismiss,
                 Action::BedScrews(confirm),
+            )
+        }
+        Some(Dialog::FilamentMeasure(ask)) => {
+            let (question, detail, confirm) = filament_measure::question(s, &view.settings.filament_measure, ask);
+            let (back, confirm) = (ui.tr("Back"), ui.tr(confirm));
+            let kind = match ask {
+                filament_measure::Ask::Measure(_) => ButtonKind::Primary,
+                filament_measure::Ask::Remove => ButtonKind::Danger,
+            };
+            widgets::confirm_body(
+                &mut ui,
+                screen,
+                &question,
+                &detail,
+                Label::new(back, 17.0),
+                (Label::new(confirm, 17.0), kind),
+                Action::Dismiss,
+                Action::FilamentMeasure(filament_measure::Act::Confirm(ask)),
+            )
+        }
+        Some(Dialog::RemoveHotend(ref name)) => {
+            let question = ui.tr("Remove {name}?").replace("{name}", name);
+            let (body, back, remove) =
+                (ui.tr("Everything measured with it is removed too."), ui.tr("Back"), ui.tr("Remove"));
+            widgets::confirm_body(
+                &mut ui,
+                screen,
+                &question,
+                body,
+                Label::new(back, 17.0),
+                (Label::new(remove, 17.0), ButtonKind::Danger),
+                Action::Dismiss,
+                Action::Hotend(hotend::Act::Remove(name.clone())),
             )
         }
         // VO UI's confirmations for the power-loss resume; Resume keeps VO UI's safety check.
@@ -508,15 +598,15 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
             let check = ui.tr(RESUME_CHECK);
             // The icon goes when the label wouldn't keep 16 px each side in its half of the card (`width` holds 12 of
             // them), as in Russian.
-            let iconed = Label::new(resume, 16.0).icon(crate::gfx::icons::Icon::Play, 20.0);
+            let iconed = Label::new(resume, 17.0).icon(crate::gfx::icons::Icon::Play, 20.0);
             let half = (440.0 - 40.0 - 12.0) / 2.0;
-            let resume_label = if iconed.width(&ui) + 8.0 <= half { iconed } else { Label::new(resume, 16.0) };
+            let resume_label = if iconed.width(&ui) + 8.0 <= half { iconed } else { Label::new(resume, 17.0) };
             widgets::confirm_body(
                 &mut ui,
                 screen,
                 question,
                 check,
-                Label::new(back, 16.0),
+                Label::new(back, 17.0),
                 (resume_label, ButtonKind::Primary),
                 Action::Dismiss,
                 Action::PowerLoss(home::PowerLossAct::Resume),
@@ -528,8 +618,8 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
                 &mut ui,
                 screen,
                 question,
-                Label::new(back, 16.0),
-                (Label::new(discard, 16.0).icon(crate::gfx::icons::Icon::X, 20.0), ButtonKind::Danger),
+                Label::new(back, 17.0),
+                (Label::new(discard, 17.0).icon(crate::gfx::icons::Icon::X, 20.0), ButtonKind::Danger),
                 Action::Dismiss,
                 Action::PowerLoss(home::PowerLossAct::Discard),
             )
@@ -541,8 +631,8 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
                 &mut ui,
                 screen,
                 question,
-                Label::new(back, 16.0),
-                (Label::new(start, 16.0), ButtonKind::Primary),
+                Label::new(back, 17.0),
+                (Label::new(start, 17.0), ButtonKind::Primary),
                 Action::Dismiss,
                 Action::Dry(dry::Act::Confirm),
             )
@@ -552,13 +642,20 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
     if home && view.dialog.is_none() {
         print_flow::overlay(&mut ui, s, &view.print);
     }
+    if let Some(take) = other_queues::take_shown(s, view) {
+        other_queues::draw_take(&mut ui, take, view.queue.take_sent);
+    }
     // Over the content, under a toast, which may say Klipper refused the answer.
     if let Some(question) = blank_tag::shown(s, view) {
         blank_tag::draw(&mut ui, &question);
     }
+    if let Some(shown) = peers::shown(s, view) {
+        peers::draw_over(&mut ui, s, shown);
+    }
     if let Some(toast) = &view.toast {
         // Over everything but the rail and the top bar, as VO UI's toasts are over its dialogs.
-        let area = Rect::new(frame::RAIL, frame::BAR, 800.0 - frame::RAIL, 480.0 - frame::BAR);
+        let area =
+            Rect::new(frame::RAIL, frame::BAR, 800.0 - frame::RAIL, crate::gfx::geom::screen_height() - frame::BAR);
         crate::ui::toast::toast(&mut ui, area, toast, Action::DismissToast);
     }
     // Over everything, the frame and toasts too, until Klipper says it was acknowledged.

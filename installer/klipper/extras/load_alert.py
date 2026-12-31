@@ -28,7 +28,7 @@
 # during the pause, the operator loading the external spool, takes over, and
 # the pause plays nothing more. The pause's reason is read as it settles and
 # reported in `pause` until the print resumes or is cancelled; the UIs word
-# it.
+# it. Its `error` is why the Z offset wasn't measured, for z_offset.
 #
 # The operator's own pause stays quiet: one from Klipper's pause_resume/pause
 # endpoint (Moonraker's Pause, from Valve Oil UI, the VO screen, Fluidd, or
@@ -143,6 +143,7 @@ SPOOL_CHOICE = "gcode_macro _VO_START_SPOOL_CHOICE"
 LOAD_RETRY = "gcode_macro _VO_START_LOAD_RETRY"
 RETRY_COMMAND = "_VO_START_LOAD_RETRY"
 UNMEASURED = "gcode_macro _VO_START_UNMEASURED"
+MEASURE_Z_OFFSET = "vo_measure_z_offset"
 STEP_LOSS = "vo_step_loss_monitor"
 STEP_LOSS_ACTIONS = ("pause", "recover")
 # QIDI's sub statuses that say why a print paused.
@@ -484,7 +485,8 @@ class LoadAlert:
             return
         self.pause_wait = {"since": time.time(), "free_since": None,
                            "step_loss": step_loss, "reason": None,
-                           "step": "", "start": None, "next_call": None,
+                           "step": "", "error": "",
+                           "start": None, "next_call": None,
                            "calls": 0, "tune": None, "light": False,
                            "taken_over": False}
         self._wake()
@@ -521,6 +523,9 @@ class LoadAlert:
     def _settle_pause(self, eventtime):
         wait = self.pause_wait
         wait["reason"], wait["step"] = self._reason(eventtime, wait)
+        if wait["reason"] == "z_offset":
+            wait["error"] = getattr(self.printer.lookup_object(
+                MEASURE_Z_OFFSET, None), "not_measured", "")
         wait["tune"] = self._tune()
         wait["light"] = self.has_light and self._light_on()
         wait["start"] = wait["next_call"] = eventtime
@@ -648,7 +653,7 @@ class LoadAlert:
         pause = None
         if wait is not None and wait["reason"] is not None:
             pause = {"reason": wait["reason"], "step": wait["step"],
-                     "since": wait["since"]}
+                     "error": wait["error"], "since": wait["since"]}
         return {"waiting": self.episode is not None, "pause": pause,
                 "pauses": self.pauses}
 

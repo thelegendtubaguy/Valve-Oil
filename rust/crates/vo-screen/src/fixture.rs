@@ -33,11 +33,14 @@
 //! ```
 //!
 //! Dry goes in `view.dry` (see `screens::dry::from_fixture`), and its empty-bed question is `view.dialog` `dry_bed`.
+//! The build plate question shows from `status.vo_print_queue` once a print has ended, and `view.plate` has what the
+//! operator did with it (see `screens::plate::from_fixture`).
 //!
 //! The Box tab's page goes in `view.box`: `{"selected": 1, "page": "edit", "slot": 1}`,
 //! `{"page": "heater", "box": 1, "temp": 45, "hours": 4}`, or `{"page": "spool", "slot": 1}` (see
 //! `screens::qbox::view_from_json`). Spoolman's spools go in `spoolman_spools`, as its API gives them, and Fluidd's
-//! Spoolman settings in `spoolman_settings`.
+//! Spoolman settings in `spoolman_settings`. The printer's own spool library is `spool_library` (true, false for one
+//! that's stopped, or `{"error": "..."}`) with its spools in `library_spools`.
 //!
 //! The probe Z offset notice shows from `status.vo_probe_offset_notice`, and `view.probe_notice` sets its
 //! acknowledgement (`"sending"`, or `{"error": "..."}` for a refusal). The blank spool tag question shows from
@@ -57,13 +60,23 @@
 //!
 //! Settings → Calibration → Bed screws goes in `view.bed_screws` (see `screens::bed_screws::from_fixture`), and its
 //! questions are `view.dialog` `bed_screws_check` and `bed_screws_by_hand`.
+//! Settings → Calibration → Filament goes in `view.filament_measure`, and its questions are `view.dialog`
+//! `measure_advance`, `measure_flow`, and `measure_remove`. The hotend choice goes in `view.hotend` (see
+//! `screens::hotend::from_fixture`), and its question is `view.dialog` `remove_hotend`.
+//!
+//! The pairing service's state goes in `peers`, as it answers `state`, `false` or nothing for one that's stopped, and
+//! `view.peers` opens Settings → Network's Paired printers page (see `screens::peers::from_fixture`), with the items that
+//! look the same in `peer_questions`, by kind, as the service answers `questions`. What's queued on the paired printers is
+//! `peer_queues`, as it answers `queue`, and `view.setup` with `other`, a printer's ID, has the print options for its print.
 //!
 //! Thumbnail paths are relative to the file; an `.svg` thumbnail is drawn as a PNG one would be. The screensavers'
 //! data goes in `saver` (see [`load_saver`]), and Settings' screensaver page opens with `view.picker`.
 
 use crate::data::job::{FileMeta, PastJob};
+use crate::data::spool_library::{Place, SpoolPages, Waiting};
 use crate::data::state::{BoxSent, Spool, SpoolList, State, Thumb};
 use crate::data::thumbs;
+use crate::screens::filament_measure;
 use crate::screens::files::{FilesView, Layout};
 use crate::screens::print_flow::{Knob, Overlay, Page, PauseDraft, Pending, PrintView, SlipPage, Z_STEP};
 use crate::screens::print_setup::{self, Setup};
@@ -118,7 +131,14 @@ pub fn from_value(v: &Value, dir: &Path) -> (State, View) {
         }
     }
     load_saver(&mut s, &v["saver"], dir);
-    s.spoolman = v["spoolman"].as_bool().unwrap_or(false);
+    // `spool_library` true, or `{"error": "..."}` for one whose spools can't be read, or false for one that's stopped.
+    if v["spoolman"] == true {
+        s.place = Some(Place::Spoolman);
+    } else if !v["spool_library"].is_null() {
+        s.place = Some(Place::Printer);
+        s.library.up = v["spool_library"] != false;
+        s.library.error = v["spool_library"]["error"].as_str().map(String::from);
+    }
     // `box_load_sent`: the slot whose Load was tapped and that the printer hasn't run yet.
     s.box_sent = v["box_load_sent"].as_u64().map(|slot| BoxSent { action: BoxAction::Load(slot as usize), id: 0 });
     // moonraker-timelapse's settings, as `machine.timelapse.get_settings` answers, and `server.webcams.list`'s webcams.
@@ -131,18 +151,46 @@ pub fn from_value(v: &Value, dir: &Path) -> (State, View) {
     s.spool = v["spool"].as_object().map(|o| Spool {
         id: o.get("id").and_then(Value::as_u64).unwrap_or(0),
         remaining_weight: o.get("remaining_weight").and_then(Value::as_f64),
+        used_weight: o
+            .get("initial_weight")
+            .and_then(Value::as_f64)
+            .zip(o.get("remaining_weight").and_then(Value::as_f64))
+            .map(|(start, left)| start - left),
         initial_weight: o.get("initial_weight").and_then(Value::as_f64),
         ..Spool::default()
     });
-    // `spoolman_spools`: Spoolman's spools as its API gives them, for the slots `vo_spoolman` names and the spool page's
+    // `spoolman_spools`: Spoolman's spools as its API gives them, for the slots `vo_spool_library` names and the spool page's
     // list; `spool_list` is `"loading"` or `{"error": "..."}` for a list that hasn't come.
+    // The library's go in `library_spools`, as the service gives them, newest first.
+    let own: Vec<Spool> = v["library_spools"].as_array().into_iter().flatten().filter_map(Spool::of_library).collect();
     let spools: Vec<Spool> = v["spoolman_spools"].as_array().into_iter().flatten().filter_map(Spool::parse).collect();
-    if let Some(ss) = crate::data::spoolman::slot_spools(&s.printer) {
-        for sp in spools.iter().filter(|sp| ss.spools.values().any(|id| *id == sp.id)) {
+    if let Some(ss) = s.slots().filter(|_| s.library.up || s.spoolman()) {
+        for sp in own.iter().chain(&spools).filter(|sp| ss.spools.values().any(|id| *id == sp.id)) {
             s.slot_spools.insert(sp.id, sp.clone());
         }
     }
-    if v["view"]["box"]["page"] == "spool" {
+    let page = &v["view"]["box"];
+    if s.own_spools() && (page["choosing"] == true || v["view"]["tab"] == "spools") {
+        let (search, material) = (page["search"].as_str().unwrap_or(""), page["material"].as_str());
+        let mut materials: Vec<String> = own.iter().filter_map(|sp| sp.material.clone()).collect();
+        materials.sort();
+        materials.dedup();
+        let mut pages = SpoolPages::new(search, material, Some(materials), 0);
+        // `library_next` is a token for a next page that hasn't come.
+        let shown = own.iter().filter(|sp| crate::data::spoolman::matches(sp, search));
+        let current = page["slot"].as_u64().and_then(|i| Some(*s.slots()?.spools.get(&(i as usize))?));
+        let shown = shown
+            .filter(|sp| Some(sp.id) != current)
+            .filter(|sp| material.is_none_or(|m| sp.material.as_deref() == Some(m)));
+        pages.take(0, shown.cloned().collect(), v["library_next"].as_str().map(String::from));
+        pages.failed = v["pages_error"].as_str().map(String::from);
+        s.library.pages = Some(pages);
+    }
+    if v["library_waiting"] == true {
+        let slot = page["slot"].as_u64().unwrap_or(0) as usize;
+        s.library.waiting = Some(Waiting { slot, from: None, give: None, until: None });
+    }
+    if page["page"] == "spool" && s.spoolman() {
         s.spool_list = match &v["spool_list"] {
             Value::String(l) if l == "loading" => SpoolList::Loading,
             Value::Object(o) => SpoolList::Failed(o.get("error").and_then(Value::as_str).unwrap_or("").to_string()),
@@ -165,6 +213,7 @@ pub fn from_value(v: &Value, dir: &Path) -> (State, View) {
     let tab = match v["view"]["tab"].as_str().unwrap_or("home") {
         "files" => Tab::Files,
         "box" => Tab::Box,
+        "spools" => Tab::Spools,
         "control" => Tab::Control,
         "settings" => Tab::Settings,
         _ => Tab::Home,
@@ -175,10 +224,19 @@ pub fn from_value(v: &Value, dir: &Path) -> (State, View) {
         Some("resume_print") => Some(Dialog::ResumePrint),
         Some("discard_print") => Some(Dialog::DiscardPrint),
         Some("dry_bed") => Some(Dialog::DryBed),
+        Some("measure_advance") => {
+            Some(Dialog::FilamentMeasure(filament_measure::Ask::Measure(filament_measure::Kind::Advance)))
+        }
+        Some("measure_flow") => {
+            Some(Dialog::FilamentMeasure(filament_measure::Ask::Measure(filament_measure::Kind::Flow)))
+        }
+        Some("remove_hotend") => Some(Dialog::RemoveHotend("Maker HF".into())),
+        Some("measure_remove") => Some(Dialog::FilamentMeasure(filament_measure::Ask::Remove)),
         Some("bed_screws_check") => Some(Dialog::BedScrews(crate::screens::bed_screws::Ask::Check)),
         _ => None,
     };
-    let (files, setup) = files_fixture(&mut s, v, dir);
+    let hotend = crate::screens::hotend::from_fixture(&v["view"]["hotend"], tab);
+    let (files, mut setup) = files_fixture(&mut s, v, dir);
     let qbox = crate::screens::qbox::view_from_json(&v["view"]["box"], &s);
     let control = crate::screens::control::from_fixture(&v["view"]["control"]);
     s.system = crate::data::system::System::from_fixture(v);
@@ -194,16 +252,53 @@ pub fn from_value(v: &Value, dir: &Path) -> (State, View) {
         }
         settings.motion.tick(now, true);
     }
+    s.peers = v["peers"].is_object().then(|| crate::data::peers::Peers::parse(&v["peers"]));
+    settings.peers = crate::screens::peers::from_fixture(&v["view"]["peers"], &v["peer_questions"], s.peers.as_ref());
     let standby = v["view"]["standby"].as_bool().unwrap_or(false);
     // `view.toast`: `{"text": "...", "tone": "ok" | "error"}`.
     let toast = v["view"]["toast"]["text"].as_str().map(|text| {
         let tone = if v["view"]["toast"]["tone"] == "error" { Tone::Error } else { Tone::Ok };
         Toast::new(text, tone, Instant::now())
     });
-    let print = print_view(&v["view"]["print"]);
+    // `peer_queues`: what the pairing service answers for the paired printers' queues, with the pictures in `thumbnails`.
+    s.others.queues = crate::data::other_queues::parse(&v["peer_queues"]);
+    let mut print = print_view(&v["view"]["print"]);
+    print.plate = crate::screens::plate::from_fixture(&v["view"]["plate"], &s);
+    for (file, size) in crate::screens::plate::pictures(&s) {
+        let path = v["thumbnails"][&file].as_str().map(|p| dir.join(p));
+        if let Some(image) = path.and_then(|p| crate::data::files::decode_thumb(&p, size)) {
+            s.queue_pictures.insert((file, size), std::rc::Rc::new(image));
+        }
+    }
     let preheat = crate::screens::preheat::from_fixture(&v["view"]["preheat"], &s);
     let dry = crate::screens::dry::from_fixture(&v["view"]["dry"], &s);
     let mut s = s;
+    // `view.setup.other`: the ID of the paired printer whose print, by the setup's file name, the options are for.
+    if let (Some(id), Some(setup)) = (v["view"]["setup"]["other"].as_str(), setup.as_mut()) {
+        let queue = s.others.queues.iter().find(|q| q.printer == id);
+        let print = queue.and_then(|q| q.prints.iter().find(|p| p.file == setup.filename)).cloned();
+        let name = s.peers.as_ref().and_then(|p| p.name_of(id)).unwrap_or("").to_string();
+        if let Some(print) = print {
+            if !v["view"]["setup"]["mapping"].is_object() {
+                setup.mapping = print.match_slots(&crate::data::qbox::derive(&s.printer).slots);
+            }
+            let from = crate::data::other_queues::From { printer: id.to_string(), name, print };
+            setup.other = Some(std::rc::Rc::new(from));
+        }
+    }
+    for q in &s.others.queues {
+        for print in q.prints.iter().filter(|print| print.picture) {
+            let Some(path) = v["thumbnails"][&print.file].as_str().map(|p| dir.join(p)) else { continue };
+            for size in
+                [crate::screens::files::LIST_THUMB, crate::screens::other_queues::HOME_PICTURE, print_setup::THUMB]
+            {
+                if let Some(image) = crate::data::files::decode_thumb(&path, size) {
+                    let key = (q.printer.clone(), print.id.clone(), size);
+                    s.others.pictures.insert(key, std::rc::Rc::new(image));
+                }
+            }
+        }
+    }
     if settings.picker || (tab == Tab::Settings && settings.pane == crate::screens::settings::Pane::Screen) {
         let r = crate::ui::frame::Renderer::new();
         let look = crate::screens::Look::new(&s.identity);
@@ -219,6 +314,7 @@ pub fn from_value(v: &Value, dir: &Path) -> (State, View) {
         },
     };
     let blank_tag = Default::default();
+    let history = crate::screens::history::from_fixture(&mut s, v);
     (
         s,
         View {
@@ -226,16 +322,20 @@ pub fn from_value(v: &Value, dir: &Path) -> (State, View) {
             dialog,
             files,
             setup,
+            queue: crate::screens::queue::from_fixture(&v["view"]["queue"]),
+            history,
             print,
             qbox,
             control,
             preheat,
             dry,
             settings,
+            hotend,
             standby,
             toast,
             probe_notice,
             blank_tag,
+            peers: Default::default(),
         },
     )
 }
@@ -244,9 +344,11 @@ pub fn from_value(v: &Value, dir: &Path) -> (State, View) {
 /// `usb` for a drive that's in while the share shows,
 /// and the bed mesh `profiles`; results come from `history`, metadata from `metadata`, and pictures from
 /// `thumbnails`. `view.files` is `{path, layout: "grid" | "list", sort: "newest" | "name" | "time", scroll,
-/// sorting}`, `share` the network share as its service answers `state`, and `view.setup` is `{filename, from, mapping: {"0": 1}, mesh, polar_cooler, later, choosing_mesh,
-/// starting, error, scroll}`; without a mapping the slots are matched as the print setup matches them. `later` is
-/// `{"day": 1, "hour": 9, "minute": 30}`, `day` counted from `now`'s.
+/// sorting}`, `share` the network share as its service answers `state`, and `view.setup` is `{filename, from, mapping:
+/// {"0": 1}, mesh, polar_cooler, later, queue, choosing_mesh, starting, error, scroll}`; without a mapping the slots are matched as the print setup matches them.
+/// `later` is `{"day": 1, "hour": 9, "minute": 30}`, `day` counted from `now`'s. The queue is `status.vo_print_queue`,
+/// its tab `view.files.tab` `queue`, and a queued print's page `view.queue` (see `screens::queue::from_fixture`).
+/// The past prints' tab is `view.files.tab` `history` (see `screens::history::from_fixture`).
 fn files_fixture(s: &mut State, v: &Value, dir: &Path) -> (FilesView, Option<Setup>) {
     use crate::data::files::{self, Sort};
     let f = &v["files"];
@@ -278,6 +380,8 @@ fn files_fixture(s: &mut State, v: &Value, dir: &Path) -> (FilesView, Option<Set
     let view = FilesView {
         tab: match fv["tab"].as_str() {
             Some("folders") => crate::screens::files::FilesTab::Folders,
+            Some("queue") => crate::screens::files::FilesTab::Queue,
+            Some("history") => crate::screens::files::FilesTab::History,
             Some("usb") => crate::screens::files::FilesTab::Usb,
             Some("share") => crate::screens::files::FilesTab::Share,
             _ => crate::screens::files::FilesTab::Files,
@@ -315,6 +419,7 @@ fn files_fixture(s: &mut State, v: &Value, dir: &Path) -> (FilesView, Option<Set
         setup.matched = true;
         setup.mesh = sv["mesh"].as_str().map(String::from);
         setup.polar_cooler = sv["polar_cooler"].as_bool();
+        setup.queue = sv["queue"] == true;
         setup.later = sv["later"].as_object().map(|w| crate::data::schedule::When {
             day: crate::data::saver::local_day(s.now) + w.get("day").and_then(Value::as_i64).unwrap_or(0),
             hour: w.get("hour").and_then(Value::as_u64).unwrap_or(12) as u32,
@@ -396,6 +501,7 @@ fn print_view(v: &Value) -> PrintView {
         z_step: v["z_step"].as_u64().map_or(Z_STEP, |i| i as usize),
         pending,
         list_top: v["list_top"].as_u64().unwrap_or(0) as usize,
+        skipping: v["skipping"] == true,
         ..PrintView::default()
     }
 }

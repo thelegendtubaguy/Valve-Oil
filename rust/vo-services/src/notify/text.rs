@@ -14,6 +14,7 @@ const REASON_CHARS: usize = 200;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Attention,
+    QueueRunout,
     Finished,
     Failed,
     Started,
@@ -22,8 +23,9 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 6] = [
+    pub const ALL: [Kind; 7] = [
         Kind::Attention,
+        Kind::QueueRunout,
         Kind::Finished,
         Kind::Failed,
         Kind::Started,
@@ -34,6 +36,7 @@ impl Kind {
     pub fn id(self) -> &'static str {
         match self {
             Kind::Attention => "attention",
+            Kind::QueueRunout => "queue_runout",
             Kind::Finished => "finished",
             Kind::Failed => "failed",
             Kind::Started => "started",
@@ -53,6 +56,7 @@ impl Kind {
             What::Resumed => Kind::Resumed,
             What::Finished => Kind::Finished,
             What::Cancelled => Kind::Cancelled,
+            What::QueueRunout { .. } => Kind::QueueRunout,
             What::Interrupted | What::Slipped | What::Error { .. } | What::Stopped { .. } => Kind::Failed,
         }
     }
@@ -60,7 +64,7 @@ impl Kind {
     /// Apprise's type, which picks the message's color or icon where a service shows one.
     pub fn apprise(self) -> &'static str {
         match self {
-            Kind::Attention => "warning",
+            Kind::Attention | Kind::QueueRunout => "warning",
             Kind::Finished => "success",
             Kind::Failed => "failure",
             Kind::Started | Kind::Cancelled | Kind::Resumed => "info",
@@ -94,40 +98,74 @@ impl Voice {
         Text { title, body }
     }
 
-    /// `event` in words, with how long a finished print took when that is known.
-    pub fn event(&self, event: &Event, took: Option<f64>) -> Text {
+    /// `event` in words, with how long a finished print took when that is known, and for a print that ended the file of
+    /// the queued one that waits for the plate.
+    pub fn event(&self, event: &Event, took: Option<f64>, next: Option<&str>) -> Text {
         let language = self.language;
         let file = if event.file.is_empty() {
             String::new()
         } else {
             display_name(&event.file)
         };
-        let lines = |rest: &str| {
-            let parts: Vec<&str> = [file.as_str(), rest]
-                .into_iter()
-                .filter(|part| !part.is_empty())
-                .collect();
-            parts.join("\n")
+        let lines = |rest: &[&str]| {
+            let parts = std::iter::once(file.as_str()).chain(rest.iter().copied());
+            parts.filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n")
         };
+        let next = next
+            .map(|next| say(language, NEXT).replace("{}", &display_name(next)))
+            .unwrap_or_default();
+        let ended = |rest: &str| lines(&[rest, &next]);
         let (title, body) = match &event.what {
             What::Started => (say(language, STARTED), file.clone()),
             What::Resumed => (say(language, RESUMED), file.clone()),
             What::Finished => {
                 let took = took.map(|seconds| duration(seconds, language)).unwrap_or_default();
-                (say(language, FINISHED), lines(&took))
+                (say(language, FINISHED), ended(&took))
             }
-            What::Cancelled => (say(language, CANCELLED), file.clone()),
-            What::Interrupted => (say(language, FAILED), lines(say(language, INTERRUPTED))),
-            What::Slipped => (say(language, FAILED), lines(text(language, "A motor slipped"))),
-            What::Error { message } => (say(language, FAILED), lines(&reason(message))),
-            What::Stopped { message } => (text(language, "Klipper stopped"), lines(&reason(message))),
-            What::Attention { error: Some(error), .. } => (text(language, "The QIDI Box stopped"), lines(error)),
+            What::Cancelled => (say(language, CANCELLED), ended("")),
+            What::Interrupted => (say(language, FAILED), ended(say(language, INTERRUPTED))),
+            What::Slipped => (say(language, FAILED), ended(text(language, "A motor slipped"))),
+            What::Error { message } => (say(language, FAILED), ended(&reason(message))),
+            What::Stopped { message } => (text(language, "Klipper stopped"), lines(&[&reason(message)])),
+            What::QueueRunout { filament } => {
+                let ran_out = say(language, RAN_OUT).replace("{}", filament);
+                let ran_out = if filament.is_empty() { "" } else { &ran_out };
+                let load = say(language, QUEUE_RUNOUT_BODY);
+                (say(language, QUEUE_RUNOUT), lines(&[ran_out, load]))
+            }
+            What::Attention {
+                reason,
+                error: Some(error),
+                ..
+            } if reason == "z_offset" => {
+                let (title, rest) = pause(language, reason);
+                (title, lines(&[error, rest]))
+            }
+            What::Attention { error: Some(error), .. } => (text(language, "The QIDI Box stopped"), lines(&[error])),
             What::Attention { reason, .. } => {
                 let (title, rest) = pause(language, reason);
-                (title, lines(rest))
+                (title, lines(&[rest]))
             }
         };
         self.titled(title, body)
+    }
+
+    /// Why `event` needs the operator, for the page of a paired printer, which says itself what happened and where.
+    pub fn why(&self, event: &Event) -> String {
+        let language = self.language;
+        let said = match &event.what {
+            What::Attention { error: Some(error), .. } => error.clone(),
+            What::Attention { reason, .. } => pause(language, reason).0.to_string(),
+            What::Interrupted => say(language, INTERRUPTED).to_string(),
+            What::Slipped => text(language, "A motor slipped").to_string(),
+            What::Error { message } | What::Stopped { message } => reason(message),
+            _ => String::new(),
+        };
+        if said.is_empty() && !event.file.is_empty() {
+            display_name(&event.file)
+        } else {
+            said
+        }
     }
 
     pub fn test(&self) -> Text {
@@ -168,7 +206,7 @@ fn pause(language: Language, reason: &str) -> (&str, &str) {
             text(language, "The Z offset couldn't be measured"),
             text(
                 language,
-                "The console says why. Resume prints with your saved Z offset, so check it first. To measure again, cancel and start over.",
+                "Resume prints with your saved Z offset, so check it first. To measure again, cancel and start over.",
             ),
         ),
         _ => (
@@ -311,6 +349,39 @@ const BOX_STEP_BODY: Words = [
     "Box カードで対処してから再開してください。",
     "Corrigez-le depuis la carte de la Box, puis reprenez.",
 ];
+const NEXT: Words = [
+    "Next is {}, once the build plate is clear.",
+    "Далее {}, как только стол освободится.",
+    "Ezután {} következik, amint üres az asztal.",
+    "热床清空后，下一个打印是 {}。",
+    "プレートが空になったら、次は {} です。",
+    "Ensuite {}, dès que le plateau est vide.",
+];
+const QUEUE_RUNOUT: Words = [
+    "A queued print needs a spool",
+    "Для печати в очереди нужна катушка",
+    "Egy sorban álló nyomtatáshoz tekercs kell",
+    "队列中的打印需要料盘",
+    "キュー内の印刷にスプールが必要です",
+    "Une impression de la file a besoin d’une bobine",
+];
+/// Takes the filament's name.
+const RAN_OUT: Words = [
+    "{} ran out.",
+    "Филамент {} закончился.",
+    "Elfogyott a filament ({}).",
+    "{} 已用尽。",
+    "{} がなくなりました。",
+    "La bobine de {} est vide.",
+];
+const QUEUE_RUNOUT_BODY: Words = [
+    "Load the same filament again, or choose another slot for this print.",
+    "Загрузите такой же филамент или выберите для этой печати другой слот.",
+    "Tölts be ugyanilyen filamentet, vagy válassz másik Box-helyet ehhez a nyomtatáshoz.",
+    "请装入相同的耗材，或为此打印选择其他槽位。",
+    "同じフィラメントを装填するか、この印刷に別のスロットを選んでください。",
+    "Chargez le même filament ou choisissez un autre emplacement pour cette impression.",
+];
 const TEST: Words = [
     "Test notification",
     "Пробное уведомление",
@@ -354,7 +425,7 @@ mod tests {
             language: Language::English,
             printer: "Garage Max".into(),
         };
-        let finished = voice.event(&event(What::Finished), Some(4980.0));
+        let finished = voice.event(&event(What::Finished), Some(4980.0), None);
         assert_eq!(finished.title, "Garage Max · Print finished");
         assert_eq!(finished.body, "cube\n1 h 23 m");
         let stopped = voice.event(
@@ -365,6 +436,7 @@ mod tests {
                 file: String::new(),
             },
             None,
+            None,
         );
         assert_eq!(stopped.title, "Garage Max · Klipper stopped");
         assert_eq!(stopped.body, "MCU 'mcu' shutdown: Timer too close");
@@ -372,6 +444,7 @@ mod tests {
             &event(What::Error {
                 message: r#"{"code":"key111", "msg":"Move out of range", "values":[]}"#.into(),
             }),
+            None,
             None,
         );
         assert_eq!(failed.title, "Print failed");
@@ -383,9 +456,27 @@ mod tests {
                 error: Some("Slot 1A is empty. (QDE_004_017)".into()),
             }),
             None,
+            None,
         );
         assert_eq!(paused.title, "The QIDI Box stopped");
         assert_eq!(paused.body, "cube\nSlot 1A is empty. (QDE_004_017)");
+        let unmeasured = Voice::default().event(
+            &event(What::Attention {
+                reason: "z_offset".into(),
+                since: 0.0,
+                error: Some("The test line is uneven.".into()),
+            }),
+            None,
+            None,
+        );
+        assert_eq!(unmeasured.title, "The Z offset couldn't be measured");
+        assert!(
+            unmeasured
+                .body
+                .starts_with("cube\nThe test line is uneven.\nResume prints"),
+            "{}",
+            unmeasured.body
+        );
     }
 
     #[test]
@@ -431,7 +522,62 @@ mod tests {
                 what: What::Stopped { message: String::new() },
                 file: String::new(),
             };
-            assert!(!voice.event(&stopped, None).body.is_empty());
+            assert!(!voice.event(&stopped, None, None).body.is_empty());
+        }
+    }
+
+    #[test]
+    fn the_message_that_a_print_ended_names_the_next_one() {
+        let next = Some("clips/cable_clip.gcode.3mf");
+        let body = |what: What, took| Voice::default().event(&event(what), took, next).body;
+        let line = "Next is cable_clip, once the build plate is clear.";
+        assert_eq!(body(What::Finished, Some(4980.0)), format!("cube\n1 h 23 m\n{line}"));
+        assert_eq!(body(What::Finished, None), format!("cube\n{line}"));
+        assert_eq!(body(What::Cancelled, None), format!("cube\n{line}"));
+        assert_eq!(body(What::Slipped, None), format!("cube\nA motor slipped\n{line}"));
+        for what in [What::Started, What::Resumed] {
+            assert_eq!(body(what, None), "cube");
+        }
+        let stopped = What::Stopped {
+            message: "Timer too close".into(),
+        };
+        assert_eq!(body(stopped, None), "cube\nTimer too close");
+    }
+
+    #[test]
+    fn a_queued_print_without_its_spool_is_named_with_the_filament_in_every_language() {
+        let words = |language, filament: &str| {
+            let voice = Voice {
+                language,
+                printer: String::new(),
+            };
+            let what = What::QueueRunout {
+                filament: filament.into(),
+            };
+            voice.event(&event(what), None, Some("next.gcode"))
+        };
+        let english = words(Language::English, "QIDI PLA Basic");
+        assert_eq!(english.title, "A queued print needs a spool");
+        assert_eq!(
+            english.body,
+            "cube\nQIDI PLA Basic ran out.\nLoad the same filament again, or choose another slot for this print."
+        );
+        for language in LANGUAGES {
+            let text = words(language, "QIDI PLA Basic");
+            assert!(
+                text.body.starts_with("cube\n") && text.body.contains("QIDI PLA Basic"),
+                "{language:?}"
+            );
+            assert_eq!(words(language, "").body.lines().count(), 2, "{language:?}");
+            for phrase in [NEXT, RAN_OUT] {
+                assert_eq!(say(language, phrase).matches("{}").count(), 1, "{language:?}");
+            }
+            for phrase in [NEXT, QUEUE_RUNOUT, RAN_OUT, QUEUE_RUNOUT_BODY] {
+                assert!(
+                    language == Language::English || say(language, phrase) != phrase[0],
+                    "{language:?}"
+                );
+            }
         }
     }
 }

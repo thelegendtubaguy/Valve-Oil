@@ -20,9 +20,10 @@ import unittest
 import zipfile
 from collections import OrderedDict
 from pathlib import Path
+from subprocess import CompletedProcess
 from unittest import mock
 
-from installer.runtime import filament_library, filaments_service, runner
+from installer.runtime import filament_library, filaments_service, moonraker_fixes, runner
 from installer.runtime.cli import resolve_runtime_paths
 from installer.runtime.compatibility import load_supported_upgrade_sources
 from installer.runtime.errors import InstallerError
@@ -738,6 +739,72 @@ class InstallRunTests(unittest.TestCase):
         self.install()
         self.assertEqual(read(self.qidi / "filament-0.4.json"), read(stock_file(self.FIRMWARE, "0.4")))
         self.assertNotIn("exported", self.meta())
+
+    def test_spools_stay_as_they_are_whatever_the_installer_does(self):
+        """qidi-box-heat-and-spools: installs, failed ones, and uninstall leave spools.db alone, and no backup has it."""
+        spools = self.data / "valve_oil/spools.db"
+        moonraker_conf = self.data / "config/moonraker.conf"
+        component = self.system / moonraker_fixes.SPOOL_LIBRARY_FILE.lstrip("/")
+        without_spoolman = moonraker_conf.read_bytes()
+        self.assertNotIn(b"[spoolman]", without_spoolman)
+        self.install()
+        self.assertEqual(component.read_bytes(), moonraker_fixes.SPOOL_LIBRARY_PAYLOAD.read_bytes())
+        # The service writes it. What the installer does with it can't depend on what it holds.
+        kept = b"SQLite format 3\x00" + b"the operator's spools" * 200
+        spools.write_bytes(kept)
+        spools.chmod(0o600)
+        found = spools.stat()
+
+        def unchanged():
+            now = spools.stat()
+            self.assertEqual((spools.read_bytes(), now.st_ino, now.st_mtime_ns, now.st_mode),
+                             (kept, found.st_ino, found.st_mtime_ns, found.st_mode))
+            self.assertEqual([path.name for path in spools.parent.glob("spools.db*")], ["spools.db"])
+
+        def left_out(backup_zip):
+            with zipfile.ZipFile(backup_zip) as backup:
+                self.assertIn("valve_oil/filaments.db", backup.namelist())
+                self.assertFalse([name for name in backup.namelist() if "spools" in name])
+
+        def update(run=self.host_run):
+            return run_install(
+                self.paths, MANIFEST, PlainReporter(io.StringIO()), input_stream=io.StringIO("yes\nno\n"),
+                urlopen=moonraker_urlopen(saved_variables_path=self.paths.config_root / "saved_variables.cfg"),
+                environ=self.env, run=run)
+
+        def moonraker_restart_fails(command, **kwargs):
+            if list(command)[-3:] == ["systemctl", "restart", "moonraker.service"] and not failed:
+                failed.append(component.read_bytes())
+                return CompletedProcess(command, 1, stdout="", stderr="restart failed")
+            return self.host_run(command, **kwargs)
+
+        # The component is there with a Spoolman server too, and finds the choice when Moonraker starts.
+        current = moonraker_fixes.spool_library_source()
+        for release, conf in enumerate((without_spoolman,
+                                        without_spoolman + b"\n[spoolman]\nserver: http://192.0.2.1:7912\n")):
+            with self.subTest("update", spoolman=conf != without_spoolman):
+                moonraker_conf.write_bytes(conf)
+                later = current + f"# release {release}\n"
+                with mock.patch.object(moonraker_fixes, "spool_library_source", return_value=later):
+                    failed = []
+                    before = component.read_bytes()
+                    with self.assertRaises(InstallerError):
+                        update(moonraker_restart_fails)
+                    self.assertEqual(failed, [later.encode()])
+                    self.assertEqual(component.read_bytes(), before)
+                    unchanged()
+                    left_out(update().backup_zip_path)
+                self.assertEqual(component.read_bytes(), later.encode())
+                self.assertEqual(moonraker_conf.read_bytes(), conf)
+                unchanged()
+        with self.subTest("uninstall"):
+            compatibility = load_supported_upgrade_sources(REPO_ROOT / "installer/supported_upgrade_sources.yaml")
+            result = run_uninstall(self.paths, MANIFEST, compatibility, PlainReporter(io.StringIO()),
+                                   input_stream=io.StringIO("yes\nyes\nno\n"), urlopen=moonraker_urlopen(),
+                                   environ=self.env, run=self.host_run)
+            self.assertFalse(component.exists())
+            left_out(result.backup_zip_path)
+            unchanged()
 
 
 class BackupMemberTests(unittest.TestCase):

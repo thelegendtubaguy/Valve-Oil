@@ -60,6 +60,10 @@
     "detail_length": "Extruding {{length}} mm of filament at {{factor}}% flow gives about <b>{{extruded}} mm</b> of extrusion.",
     "detail_speed": "At a {{layer}} mm layer height, the fastest it could print is about <b>{{speed}} mm/s</b>.",
     "pressure_advance": "Pressure advance",
+    "curve_for": "Curve for {{name}}",
+    "curve": "Curve",
+    "curve_ignores_file": "Pressure advance in the print file is ignored.",
+    "use_file": "Use the print file's",
     "smooth_time": "Smooth time",
     "smooth_time_label": "Pressure advance smooth time"
   },

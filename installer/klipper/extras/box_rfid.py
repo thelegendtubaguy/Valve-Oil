@@ -31,9 +31,12 @@
 #
 # VO_BOX_RFID_WRITE writes a filament (the slot's own unless given) to the
 # spool tag in a slot: QIDI's v1 block, then the library entry's name
-# (NAME_MAGIC, in MIFARE blocks 5-6 or NTAG pages 8-15). When another
-# printer's library has that name under another ID, its read gives the slot
-# its own ID, so tags for entries an operator added read the same anywhere.
+# (NAME_MAGIC, in MIFARE blocks 5-6 or NTAG pages 8-15). A read gives the
+# slot the ID here of the filament that had the tag's ID and name, on this
+# printer or a paired one, whatever it is called now (vo_filament_library's
+# tag_filament). Else, when this printer's library has the name under another
+# ID, the read gives that ID, so tags for entries an operator added read the
+# same anywhere.
 # With FORMAT=OPENSPOOL it writes an OpenSpool record instead, to an NTAG
 # with room for it: the entry's brand, type, the rest of its name as the
 # subtype, colors, and nozzle range. Only blank tags and tags already holding
@@ -78,7 +81,7 @@
 # back until the tag has been away from the reader, and gives it once that tag
 # was read twice, also when it has gone past again by then. A read that finds
 # only a tag that stayed accepts none, so the slot keeps its filament and
-# Spoolman spool, and the console says so.
+# spool, and the console says so.
 #
 # VO_BOX_RFID_TEST is the hardware test tool behind it: it scans a reader for
 # every tag it selects, or writes with every option exposed. Both publish
@@ -97,9 +100,9 @@
 # SLOT_READ_EVENT Klipper event: the slot, a short hash of the UID of the tag
 # QIDI accepted for it, its UID as hex and the profile, or None when QIDI
 # accepted no tag or its two confirming reads came from different tags.
-# vo_spoolman uses it to give the slot the Spoolman spool that tag belongs to,
-# and passes the UID only to Spoolman, which links tags by it; logs and saved
-# variables name tags by the hash.
+# vo_spool_library uses it to give the slot the spool that tag belongs to, and
+# passes the UID only to where spools are kept, the printer's spool library or
+# Spoolman. Logs and saved variables name tags by the hash.
 #
 # vo_box_motion's insert part runs the start-up read (_VO_BOX_START_UP), which
 # keeps Klipper busy until it ends, about 30 s for each slot with filament
@@ -757,6 +760,12 @@ class FilamentDatabase:
     def _library(self):
         library = self.printer.lookup_object("vo_filament_library", None)
         return library.entries() if library is not None else None
+
+    def id_for_tag(self, tag_id, tag_name):
+        """The ID here of the filament a tag with this ID and name is for, or
+        None when neither says."""
+        library = self.printer.lookup_object("vo_filament_library", None)
+        return (library.tag_filament(tag_id, tag_name) if library is not None else None) or self.id_for(tag_name)
 
     def list_name(self):
         return "the filament library" if self._library() is not None else "QIDI's filament list"
@@ -1763,7 +1772,7 @@ class BoxRfid:
         rfid = reader.rfid
         schedule = getattr(rfid, "_schedule_rfid_read", None)
         if schedule is None or not all(hasattr(rfid, name) for name in ("read_rfid_timer", "had_get_value")):
-            logging.info("vo_box_rfid: %s's slot reads aren't followed; Spoolman spools won't follow its tags",
+            logging.info("vo_box_rfid: %s's slot reads aren't followed; spools won't follow its tags",
                          reader.name)
             return
         session = {"start": None, "uids": [], "polls": [], "layout": None}
@@ -1885,8 +1894,8 @@ class BoxRfid:
         self._write_report(reason, reader.name, report)
 
     def named(self, block, name):
-        """BLOCK with its ID replaced by the ID this database has for NAME."""
-        filament_id = self.database.id_for(name) if name and block[2] >> 4 else None
+        """BLOCK with its ID replaced by the ID its filament has here, by the tag's ID and NAME."""
+        filament_id = self.database.id_for_tag(block_id(block), name) if name and block[2] >> 4 else None
         if filament_id is None or filament_id == block_id(block):
             return block
         return bytes([ord(filament_id[2]), int(filament_id[3:5])]) + bytes(block[2:])

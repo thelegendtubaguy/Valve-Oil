@@ -4,7 +4,7 @@
 // tag again. Klipper drops the question once it's answered, which closes this.
 import { useState } from 'react'
 import { Dialog, Spinner } from '../ui'
-import { Spool } from '../Spool'
+import { DrawnSlotSpool } from '../spoolman/DrawnSlotSpool'
 import { blankTagKey, blankTagNotNow, boxCommands, slotByIndex, useBox, type BlankTagQuestion } from '../../state/box'
 import { usePrinter } from '../../state/printer'
 import { useNozzleFilaments } from '../../state/filament-library'
@@ -63,7 +63,7 @@ export function BlankTagDialog({ question }: { question: BlankTagQuestion }) {
       <div className="grid grid-cols-1 gap-x-6 gap-y-3.5 md:grid-cols-[minmax(0,1fr)_minmax(0,358px)]">
         <div className="grid grid-cols-1 content-start gap-3.5">
           <div className="flex items-center gap-3">
-            <Spool slot={{ label: question.label, present: true, color: colors[0] ?? null, reading: false }} size={44} />
+            <DrawnSlotSpool index={question.slot} slot={{ label: question.label, present: true, color: colors[0] ?? null, reading: false }} size={44} />
             <div className="min-w-0">
               <div className="text-[15px] font-semibold">{filament?.name ?? t('box.filament_dialog.choose')}</div>
               <div className="text-ink-3">{colors.map((c) => colorLabel(c)).join(' · ')}</div>

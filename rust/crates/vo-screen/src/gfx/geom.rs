@@ -179,24 +179,41 @@ impl IRect {
     }
 }
 
-/// How the 800x480 CSS px screen sits on a panel: a device pixel is `CSS px * s + offset`.
+/// How the screen, 800 CSS px wide and `h` tall, sits on a panel: a device pixel is `CSS px * s + offset`.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Scale {
     pub s: f32,
     pub ox: i32,
     pub oy: i32,
+    /// The screen's height in CSS px, which screens lay out in.
+    pub h: i32,
+}
+
+thread_local! {
+    /// The height of the screen this thread lays out, from the renderer's scale ([`Scale::lay_out`]).
+    static HEIGHT: std::cell::Cell<i32> = const { std::cell::Cell::new(480) };
+}
+
+/// The height of the screen screens lay out in: 480, or 453 on a 480x272 panel.
+pub fn screen_height() -> f32 {
+    HEIGHT.with(|h| h.get()) as f32
 }
 
 impl Scale {
     /// An 800x480 panel: a CSS px is a device pixel.
     pub const fn of_800x480() -> Scale {
-        Scale { s: 1.0, ox: 0, oy: 0 }
+        Scale { s: 1.0, ox: 0, oy: 0, h: 480 }
     }
 
-    /// A 480x272 panel: the screen at 9/16, 450x270, with 15 px left and right and 1 px above and below. 9/16 keeps
-    /// every whole CSS px on an exact sixteenth of a device pixel.
+    /// A 480x272 panel: an 800x453 screen at 0.6, filling the panel. 0.6 keeps every whole CSS px on an exact fifth
+    /// of a device pixel, and the screen's last 0.2 device px is the panel's bottom row.
     pub const fn of_480x272() -> Scale {
-        Scale { s: 9.0 / 16.0, ox: 15, oy: 1 }
+        Scale { s: 0.6, ox: 0, oy: 0, h: 453 }
+    }
+
+    /// Screens built on this thread from now on lay out in this scale's screen.
+    pub fn lay_out(&self) {
+        HEIGHT.with(|h| h.set(self.h));
     }
 
     /// The scale for an upright panel `w` by `h`, None for a size it doesn't draw on.
@@ -206,7 +223,8 @@ impl Scale {
 
     /// The whole panel in device pixels: the screen and the margins around it.
     pub fn panel(&self) -> IRect {
-        IRect::new(0, 0, (800.0 * self.s) as i32 + 2 * self.ox, (480.0 * self.s) as i32 + 2 * self.oy)
+        let (w, h) = ((800.0 * self.s).round() as i32, (self.h as f32 * self.s).round() as i32);
+        IRect::new(0, 0, w + 2 * self.ox, h + 2 * self.oy)
     }
 
     pub fn x(&self, x: f32) -> f32 {
@@ -231,10 +249,11 @@ impl Scale {
         if *self == Scale::of_800x480() {
             return r;
         }
-        if r.w <= 0.0 || r.h <= 0.0 || r.x >= 800.0 || r.right() <= 0.0 || r.y >= 480.0 || r.bottom() <= 0.0 {
+        let h = self.h as f32;
+        if r.w <= 0.0 || r.h <= 0.0 || r.x >= 800.0 || r.right() <= 0.0 || r.y >= h || r.bottom() <= 0.0 {
             return Rect::new(self.x(r.x), self.y(r.y), 0.0, 0.0);
         }
-        let (at_left, at_top, at_right, at_bottom) = (r.x <= 0.0, r.y <= 0.0, r.right() >= 800.0, r.bottom() >= 480.0);
+        let (at_left, at_top, at_right, at_bottom) = (r.x <= 0.0, r.y <= 0.0, r.right() >= 800.0, r.bottom() >= h);
         let reach = [at_left, at_top, at_right, at_bottom].iter().filter(|t| **t).count() >= 2;
         let panel = self.panel();
         let edge = |css: f32, device: f32, at_screen_edge: bool, panel_edge: i32| {
@@ -282,8 +301,9 @@ mod tests {
         assert_eq!(Scale::of_800x480().panel(), IRect::new(0, 0, 800, 480));
         let q = Scale::of_480x272();
         assert_eq!(q.panel(), IRect::new(0, 0, 480, 272));
-        assert_eq!((q.x(0.0), q.y(0.0), q.x(800.0), q.y(480.0)), (15.0, 1.0, 465.0, 271.0));
-        assert_eq!(q.len(16.0), 9.0);
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
+        assert!(near(q.x(0.0), 0.0) && near(q.y(0.0), 0.0) && near(q.x(800.0), 480.0) && near(q.y(453.0), 271.8));
+        assert!(near(q.len(5.0), 3.0));
         let id = Scale::of_800x480();
         let r = Rect::new(-10.25, 3.0, 0.5, 700.0);
         assert_eq!(id.snap(r), r);
@@ -292,28 +312,34 @@ mod tests {
     #[test]
     fn boxes_snap_to_whole_pixels() {
         let q = Scale::of_480x272();
-        // Whole CSS px edges round to whole device pixels: 100 -> 71.25, 300 -> 183.75; 56.5 stays 32.78125.
-        assert_eq!(q.snap(Rect::new(100.0, 56.5, 200.0, 19.5)), Rect::new(71.0, 32.78125, 113.0, 44.0 - 32.78125));
-        // A side under a pixel grows to one, left or up, from its right or bottom edge; an empty one stays empty.
-        assert_eq!(q.snap(Rect::new(104.0, 100.0, 1.0, 16.0)), Rect::new(73.0, 57.0, 1.0, 9.0));
+        let near = |a: Rect, b: Rect| {
+            [(a.x, b.x), (a.y, b.y), (a.w, b.w), (a.h, b.h)].iter().all(|(a, b)| (a - b).abs() < 1e-3)
+        };
+        // Whole CSS px edges round to whole device pixels: 100 -> 60, 300 -> 180, 76 -> 45.6 -> 46; 56.5 stays 33.9.
+        let r = q.snap(Rect::new(100.0, 56.5, 200.0, 19.5));
+        assert!(near(r, Rect::new(60.0, 33.9, 120.0, 46.0 - 33.9)), "{r:?}");
+        // A side under a pixel grows to one, left or up, from its right or bottom edge; an empty one stays empty:
+        // 104 -> 62.4 -> 62 and 105 -> 63.
+        assert_eq!(q.snap(Rect::new(104.0, 100.0, 1.0, 16.0)), Rect::new(62.0, 60.0, 1.0, 10.0));
         assert_eq!(q.snap(Rect::new(10.0, 10.0, 0.0, 5.0)).w, 0.0);
     }
 
     #[test]
     fn boxes_on_two_screen_edges_fill_the_margins() {
         let q = Scale::of_480x272();
-        // The rail and its border line, the top bar and its bottom line, a scrim.
-        assert_eq!(q.snap(Rect::new(0.0, 0.0, 83.0, 480.0)), Rect::new(0.0, 0.0, 62.0, 272.0));
-        assert_eq!(q.snap(Rect::new(83.0, 0.0, 1.0, 480.0)), Rect::new(61.0, 0.0, 1.0, 272.0));
-        assert_eq!(q.snap(Rect::new(84.0, 0.0, 716.0, 55.0)), Rect::new(62.0, 0.0, 418.0, 32.0));
-        assert_eq!(q.snap(Rect::new(84.0, 55.0, 716.0, 1.0)), Rect::new(62.0, 32.0, 403.0, 1.0));
+        // The rail and its border line, the top bar and its bottom line, a scrim. The screen's 453 px end at 271.8,
+        // and a box on its bottom edge and another reaches the panel's last row.
+        assert_eq!(q.snap(Rect::new(0.0, 0.0, 83.0, 453.0)), Rect::new(0.0, 0.0, 50.0, 272.0));
+        assert_eq!(q.snap(Rect::new(83.0, 0.0, 1.0, 453.0)), Rect::new(49.0, 0.0, 1.0, 272.0));
+        assert_eq!(q.snap(Rect::new(84.0, 0.0, 716.0, 55.0)), Rect::new(50.0, 0.0, 430.0, 33.0));
+        assert_eq!(q.snap(Rect::new(84.0, 55.0, 716.0, 1.0)), Rect::new(50.0, 33.0, 430.0, 1.0));
         assert_eq!(q.snap(Rect::new(-5.0, -5.0, 900.0, 600.0)), Rect::new(0.0, 0.0, 480.0, 272.0));
-        // A tile at the screen's left edge alone keeps its size: 92 -> 51.75, so 15 to 67.
-        assert_eq!(q.snap(Rect::new(0.0, 200.0, 92.0, 92.0)), Rect::new(15.0, 114.0, 52.0, 51.0));
+        // A tile at the screen's left edge alone keeps its size: 92 -> 55.2, so 0 to 55.
+        assert_eq!(q.snap(Rect::new(0.0, 200.0, 92.0, 92.0)), Rect::new(0.0, 120.0, 55.0, 55.0));
         // A progress bar's track ends at the screen's edge alone, so a full fill, the same box, ends with it, and
-        // a fill at 99.9% ends a column short of it rather than a margin.
+        // a fill at 99.9% ends a column short of it.
         let track = q.snap(Rect::new(84.0, 52.0, 716.0, 3.0));
-        assert_eq!(track.right(), 465.0);
+        assert_eq!(track.right(), 480.0);
         let fill = (716.0f32 * 0.999).round();
         assert_eq!(q.snap(Rect::new(84.0, 52.0, fill, 3.0)).right(), track.right() - 1.0);
     }

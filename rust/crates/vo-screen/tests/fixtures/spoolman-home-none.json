@@ -25,7 +25,7 @@
   "vo_pause_timeout",
   "fan_generic chamber_circulation_fan",
   "vo_box_heat",
-  "vo_spoolman"
+  "vo_spool_library"
  ],
  "settings": {
   "extruder": {
@@ -189,7 +189,8 @@
     1796595720.0
    ]
   },
-  "vo_spoolman": {
+  "vo_spool_library": {
+   "place": "spoolman",
    "loaded_slot": "slot1",
    "spools": {
     "slot0": 7,

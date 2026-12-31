@@ -263,9 +263,9 @@
       },
       "must_include_order": [
         "{% set head = heat + [\"homing\"] if params.HEAT_FIRST|default(0)|int else [\"homing\"] %}",
-        "{% set prep_stages = [\"load\", \"clean_nozzle\"] + heat %}",
+        "{% set prep_stages = [\"load\"] + new + [\"clean_nozzle\"] + heat %}",
         "{% set prep_stages = heat + [\"clean_nozzle\"] %}",
-        "{% set prep_stages = [\"clean_nozzle\"] + heat %}",
+        "{% set prep_stages = new + [\"clean_nozzle\"] + heat %}",
         "{% set level = [\"level\", \"home_z\"] if printer.z_tilt is defined else [] %}",
         "_VO_START_STAGE PLAN={(head + prep_stages + level + finish)|join(\",\")}"
       ],
@@ -291,7 +291,7 @@
         "_VO_ENSURE_TOOL_MAPPINGS",
         "SET_GCODE_VARIABLE MACRO=OPTIMIZED_END_NOZZLE_COOLDOWN_START VARIABLE=reset_tool_mappings VALUE=0",
         "SAVE_VARIABLE VARIABLE=retained_tool_ready VALUE=0",
-        "_VO_START_PLAN BED={bed_target} CHAMBER={chamber_target} NOZZLE={first_layer_temp} PREP={\"reuse\" if reuse_loaded else (\"load\" if box_enabled else \"clean\")} MEASURE_Z={svv.vo_measure_z_offset|default(0)|int}"
+        "_VO_START_PLAN BED={bed_target} CHAMBER={chamber_target} NOZZLE={first_layer_temp} PREP={\"reuse\" if reuse_loaded else (\"load\" if box_enabled else \"clean\")} MEASURE_NEW={measure_new|int} MEASURE_Z={svv.vo_measure_z_offset|default(0)|int}"
       ],
       "must_not_include": [
         "BOX_PRINT_START",
@@ -438,7 +438,7 @@
       "condition": "the Box load failed: BOX_PRINT_START sent PAUSE, or the toolhead sensor detects no filament; print start stops there",
       "slice": {
         "start": "{% if load_paused or not filament_present %}",
-        "end": "VO_EXTRUSION_AND_FLUSH"
+        "end": "_VO_MEASURE_NEW_FILAMENT"
       },
       "must_include_order": [
         "SET_GCODE_VARIABLE MACRO=_VO_START_LOAD_RETRY VARIABLE=prep VALUE=\"{prep}\"",
@@ -459,9 +459,10 @@
       "source_macro": "_VO_START_AFTER_BOX_LOAD",
       "condition": "the Box load worked: BOX_PRINT_START sent no PAUSE and the toolhead sensor detects filament",
       "slice": {
-        "start": "VO_EXTRUSION_AND_FLUSH PURGETEMP={purge_temp} CHAMBER={chamber_target} PRE_SCRAPE=1"
+        "start": "_VO_MEASURE_NEW_FILAMENT T={tool} TEMP={first_layer_temp}"
       },
       "must_include_order": [
+        "_VO_MEASURE_NEW_FILAMENT T={tool} TEMP={first_layer_temp}",
         "VO_EXTRUSION_AND_FLUSH PURGETEMP={purge_temp} CHAMBER={chamber_target} PRE_SCRAPE=1",
         "_VO_START_STAGE STAGE=clean_nozzle",
         "{% if purge_temp > scrape_target %}",
@@ -575,6 +576,7 @@
       },
       "must_include_order": [
         "M118 Starting without QIDI Box filament prep",
+        "_VO_MEASURE_NEW_FILAMENT T={tool} TEMP={first_layer_temp}",
         "_VO_START_STAGE STAGE=clean_nozzle",
         "VO_WIPE_AND_SCRAPE_NOZZLE TARGET={scrape_target}",
         "_VO_START_STAGE STAGE=heat_bed",

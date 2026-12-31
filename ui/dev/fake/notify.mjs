@@ -35,7 +35,7 @@ export function install(fake) {
     destinations =
       name === 'set'
         ? [
-            { id: 1, name: 'My phone', service: 'ntfy', takes_photo: true, address: 'ntfys://g...x/', events: ['attention', 'finished', 'failed'], photo: true, last: { at: '2026-12-20T18:04:11Z', error: null } },
+            { id: 1, name: 'My phone', service: 'ntfy', takes_photo: true, address: 'ntfys://g...x/', events: ['attention', 'queue_runout', 'finished', 'failed'], photo: true, last: { at: '2026-12-20T18:04:11Z', error: null } },
             { id: 2, name: 'Workshop chat', service: 'Discord', takes_photo: true, address: 'discord://1...9/a...Q/', events: ['finished', 'started'], photo: false, last: { at: '2026-12-20T18:04:12Z', error: 'Failed to send to Discord: Unauthorized - Invalid Token.' } },
           ]
         : []

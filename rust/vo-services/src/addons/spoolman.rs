@@ -1,7 +1,8 @@
-//! Moonraker's Spoolman address, set from Valve Oil UI: the address is checked to reach a Spoolman, written into the
-//! one file Moonraker read it from, and Moonraker restarted while the printer is idle. Moonraker restarts in its own
-//! process, so only its answers tell whether it took the new file; the earlier file is put back only when Moonraker
-//! kept answering with the old address, or refused the restart.
+//! Where spools are kept, set from Valve Oil UI: in the printer's spool library, on a Spoolman server, or nowhere. A
+//! server's address is checked to reach a Spoolman and written into the one file Moonraker read it from. Without one, the
+//! `[spoolman]` section is removed and `spool_library.json` says whether Moonraker loads the library. Moonraker is then
+//! restarted while the printer is idle. It restarts in its own process, so only its answers tell whether it took the
+//! change; what was there before is put back only when Moonraker kept answering as before, or refused the restart.
 
 use std::fs;
 use std::io::{self, Write};
@@ -13,12 +14,17 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{json, Map, Value};
-use vo_common::{clock, net, paths, pytext};
+use vo_common::{clock, files, jobs, net, paths, pytext};
 use vo_moonraker::http::Error as HttpError;
 
 use super::{busy_state, log, moonraker, web, Refusal, MAX_SERVER_URL, MOONRAKER_PRINT_STATS};
 
 const MOONRAKER_CONF: &str = "/home/qidi/printer_data/config/moonraker.conf";
+/// Whether Moonraker loads the spool library when it has no `[spoolman]`: `{"enabled": true|false}`. Missing or
+/// unreadable means it does.
+const LIBRARY_CHOICE: &str = "/home/qidi/printer_data/valve_oil/spool_library.json";
+/// Moonraker's component for the spool library (`installer/runtime/`).
+const LIBRARY_COMPONENT: &str = "vo_spool_library";
 const LOOKUP_SECONDS: Duration = Duration::from_secs(3);
 const PROBE_SECONDS: Duration = Duration::from_secs(3);
 // Valve Oil UI waits SPOOLMAN_SAVE_SECONDS (90 s) for a save. The probe (at most about 15 s), the Moonraker reads
@@ -29,7 +35,41 @@ const MOONRAKER_READ: Duration = Duration::from_secs(2);
 /// reads them only when it starts, so the address changes with a restart after an edit.
 const SAVED_KEPT_SECONDS: f64 = 60.0;
 const ENTER: &str = "Enter an HTTP or HTTPS address without credentials, a query, or a fragment.";
-const BUSY: &str = "Spoolman can be configured only while the printer is idle.";
+const BUSY: &str = "Where spools are kept can be changed only while the printer is idle.";
+
+/// Where spools are kept, as a save names it: `"printer"`, a Spoolman server's address, or null.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Place {
+    Printer,
+    Server(String),
+    Off,
+}
+
+impl Place {
+    fn new(server: Option<String>, library: bool) -> Place {
+        match server {
+            Some(server) => Place::Server(server),
+            None if library => Place::Printer,
+            None => Place::Off,
+        }
+    }
+
+    fn server(&self) -> Option<&str> {
+        match self {
+            Place::Server(server) => Some(server),
+            _ => None,
+        }
+    }
+
+    /// `keeps` for the page.
+    fn name(&self) -> &'static str {
+        match self {
+            Place::Printer => "printer",
+            Place::Server(_) => "spoolman",
+            Place::Off => "off",
+        }
+    }
+}
 
 /// An address as given, split as `urllib.parse.urlsplit` splits one this module accepts.
 struct Address {
@@ -239,6 +279,20 @@ fn saved(config: &Value) -> Option<String> {
         .map(|section| saved_address(section.get("server")))
 }
 
+/// Whether the library keeps the spools while Moonraker has no `[spoolman]`.
+fn library_chosen() -> bool {
+    jobs::read_json(&paths::host(LIBRARY_CHOICE), 4096)
+        .is_none_or(|choice| choice.get("enabled") != Some(&json!(false)))
+}
+
+/// Whether Moonraker runs with the spool library.
+fn library_loaded() -> Result<bool, HttpError> {
+    let answer = moonraker().get_json("/server/info", MOONRAKER_READ)?;
+    Ok(answer["result"]["components"]
+        .as_array()
+        .is_some_and(|components| components.contains(&json!(LIBRARY_COMPONENT))))
+}
+
 /// Whether the printer is printing or calibrating. An answer without both states counts as busy, so Moonraker is
 /// never restarted on it.
 fn busy() -> bool {
@@ -311,7 +365,7 @@ fn shown_busy() -> bool {
     }
 }
 
-/// `{"server", "connected", "printer_busy"}` for the page.
+/// `{"keeps", "server", "connected", "printer_busy"}` for the page.
 pub fn status(config: Option<Value>) -> Result<Value, Refusal> {
     let server = match config {
         Some(config) => saved(&config),
@@ -323,7 +377,13 @@ pub fn status(config: Option<Value>) -> Result<Value, Refusal> {
             connected = answer["result"].get("spoolman_connected") == Some(&json!(true));
         }
     }
-    Ok(json!({"server": server, "connected": connected, "printer_busy": shown_busy()}))
+    let place = Place::new(server, library_chosen());
+    Ok(json!({
+        "keeps": place.name(),
+        "server": place.server(),
+        "connected": connected,
+        "printer_busy": shown_busy(),
+    }))
 }
 
 /// The one file to change: moonraker.conf, or the single file it includes with the spoolman section, inside the config
@@ -411,9 +471,28 @@ fn server_option(line: &str) -> Option<(usize, usize)> {
     }
 }
 
-/// `text` with the address set: a new `[spoolman]` section when there was none, or the one `server` option of the one
-/// spoolman section changed in place when it still holds `previous`.
-fn edit(text: &str, server: &str, previous: Option<&str>) -> Result<String, Refusal> {
+/// Where the section between `start`, its header, and `end`, the next one, stops: after its last option. Blank lines and
+/// comments after that stay, as they may describe the next section. The blank line above the section goes with it when
+/// another follows, so choosing a server and going back leaves no blank lines behind.
+fn section_span(text: &str, start: usize, end: usize) -> (usize, usize) {
+    let last = lines(&text[start..end])
+        .filter(|(_, line)| !line.trim().is_empty() && !line.trim_start().starts_with(['#', ';']))
+        .last()
+        .map_or(end, |(at, line)| (start + at + line.len() + 1).min(end));
+    let above = text[..start].strip_suffix('\n').unwrap_or("");
+    let blank = above.rfind('\n').map_or(0, |at| at + 1);
+    let next = &text[last..];
+    if start > 0 && above[blank..].trim().is_empty() && next.split('\n').next().unwrap_or("").trim().is_empty() {
+        (blank, last)
+    } else {
+        (start, last)
+    }
+}
+
+/// `text` with the address set or, without `server`, the `[spoolman]` section removed. An address goes in a new section
+/// when there was none, or in place of the one `server` option of the one spoolman section. That section is changed or
+/// removed only while it still holds `previous`.
+fn edit(text: &str, server: Option<&str>, previous: Option<&str>) -> Result<String, Refusal> {
     let headers: Vec<(usize, &str, usize)> = lines(text)
         .filter_map(|(at, line)| section_header(line).map(|(name, end)| (at, name, at + end)))
         .collect();
@@ -422,6 +501,9 @@ fn edit(text: &str, server: &str, previous: Option<&str>) -> Result<String, Refu
         .collect();
     match (previous, spools.as_slice()) {
         (None, []) => {
+            let Some(server) = server else {
+                return Ok(text.to_string());
+            };
             let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
             let separator = if text.ends_with(newline) {
                 newline.to_string()
@@ -437,9 +519,22 @@ fn edit(text: &str, server: &str, previous: Option<&str>) -> Result<String, Refu
             let options: Vec<(usize, usize)> = lines(section)
                 .filter_map(|(at, line)| server_option(line).map(|(from, to)| (at + from, at + to)))
                 .collect();
-            if let [(from, to)] = options.as_slice() {
-                if saved_address(Some(&json!(&section[*from..*to]))) == previous {
-                    return Ok(format!("{}{server}{}", &text[..start + from], &text[start + to..]));
+            let held = match options.as_slice() {
+                // A section with no address, which only its removal can change.
+                [] => Some(String::new()),
+                [(from, to)] => Some(saved_address(Some(&json!(&section[*from..*to])))),
+                _ => None,
+            };
+            if held.as_deref() == Some(previous) {
+                match (server, options.first()) {
+                    (Some(server), Some((from, to))) => {
+                        return Ok(format!("{}{server}{}", &text[..start + from], &text[start + to..]));
+                    }
+                    (Some(_), None) => {}
+                    (None, _) => {
+                        let (from, to) = section_span(text, headers[*index].0, end);
+                        return Ok(format!("{}{}", &text[..from], &text[to..]));
+                    }
                 }
             }
         }
@@ -450,91 +545,165 @@ fn edit(text: &str, server: &str, previous: Option<&str>) -> Result<String, Refu
     ))
 }
 
-/// Replace `path` with `text` in one rename, keeping its mode.
-fn replace(path: &Path, text: &str) -> io::Result<()> {
-    let mode = fs::metadata(path)?.permissions().mode() & 0o777;
+/// Replace `path` with `bytes` in one rename, keeping its mode.
+fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mode = match fs::metadata(path) {
+        Ok(metadata) => metadata.permissions().mode() & 0o777,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => 0o644,
+        Err(error) => return Err(error),
+    };
     let folder = path.parent().unwrap_or(Path::new("/"));
     let staged = folder.join(format!("tmp{}", std::process::id()));
     let result = (|| {
         let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&staged)?;
-        file.write_all(text.as_bytes())?;
+        file.write_all(bytes)?;
         file.set_permissions(fs::Permissions::from_mode(mode))?;
         file.sync_all()?;
-        fs::rename(&staged, path)
+        fs::rename(&staged, path)?;
+        files::sync_folder(path)
     })();
     let _ = fs::remove_file(&staged);
     result
 }
 
-/// Undo only the change made here: a file someone else changed since stays as they left it.
-fn restore(path: &Path, original: &str, updated: &str) -> Result<(), Refusal> {
-    let undone = match fs::read(path) {
-        Ok(bytes) if bytes == updated.as_bytes() => replace(path, original),
-        Ok(_) => Ok(()),
+/// What `path` holds, or None when it is missing.
+fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
-    };
-    undone.map_err(|_| {
-        Refusal::status(
-            500,
-            "Couldn't restore Moonraker's configuration. Check it before restarting Moonraker.",
-        )
-    })
+    }
 }
 
-/// The checks a save can make without the locks: the address, the printer, and Spoolman itself.
-pub fn check_request(body: &Map<String, Value>) -> Result<(String, Option<String>), Refusal> {
-    let server = address(body.get("server").unwrap_or(&Value::Null), false)?;
+/// A file a save changes, and what it held before.
+struct Change {
+    path: PathBuf,
+    original: Option<Vec<u8>>,
+    updated: Vec<u8>,
+}
+
+impl Change {
+    /// Undo only the change made here: a file someone else changed since stays as they left it.
+    fn restore(&self) -> io::Result<()> {
+        if read(&self.path)?.as_ref() != Some(&self.updated) {
+            return Ok(());
+        }
+        match &self.original {
+            Some(original) => replace(&self.path, original),
+            None => files::remove(&self.path),
+        }
+    }
+}
+
+/// Put every file back, trying each even when another fails.
+fn restore(changes: &[Change]) -> Result<(), Refusal> {
+    let failed = changes.iter().filter(|change| change.restore().is_err()).count();
+    if failed == 0 {
+        return Ok(());
+    }
+    Err(Refusal::status(
+        500,
+        "Couldn't restore Moonraker's configuration. Check it before restarting Moonraker.",
+    ))
+}
+
+fn save_failed(_: io::Error) -> Refusal {
+    Refusal::status(500, "Couldn't save Moonraker's configuration.")
+}
+
+/// The files that make Moonraker keep spools in `place` instead of `previous`, the saved choice first: a power cut
+/// between the two leaves Moonraker on the server it had. A server turns the library back on, so removing the section
+/// by hand later leaves the printer keeping spools, not an Off chosen before the server.
+fn changes(config: &Value, place: &Place, previous: &Place) -> Result<Vec<Change>, Refusal> {
+    let mut changes = Vec::new();
+    let library = *place != Place::Off;
+    if library_chosen() != library {
+        let path = paths::host(LIBRARY_CHOICE);
+        changes.push(Change {
+            original: read(&path).map_err(save_failed)?,
+            path,
+            updated: json!({"enabled": library}).to_string().into_bytes(),
+        });
+    }
+    if place.server() != previous.server() {
+        let path = config_file(config)?;
+        let original = fs::read_to_string(&path).map_err(save_failed)?;
+        let updated = edit(&original, place.server(), previous.server())?;
+        changes.push(Change {
+            path,
+            original: Some(original.into_bytes()),
+            updated: updated.into_bytes(),
+        });
+    }
+    Ok(changes)
+}
+
+/// The checks a save can make without the locks: the choice, the printer, and Spoolman itself.
+pub fn check_request(body: &Map<String, Value>) -> Result<(Place, Place), Refusal> {
+    let place = match body.get("server") {
+        Some(Value::Null) => Place::Off,
+        Some(Value::String(place)) if place == "printer" => Place::Printer,
+        server => Place::Server(address(server.unwrap_or(&Value::Null), false)?),
+    };
     let previous = match body.get("previous") {
-        Some(Value::Null) => None,
-        Some(Value::String(previous)) => Some(previous.clone()),
+        Some(Value::Null) => Place::Off,
+        Some(Value::String(place)) if place == "printer" => Place::Printer,
+        Some(Value::String(server)) => Place::Server(server.clone()),
         _ => return Err(Refusal::status(400, "Missing saved Spoolman address.")),
     };
     if busy() {
         return Err(Refusal::conflict(BUSY));
     }
-    check_spoolman(&server)?;
-    Ok((server, previous))
+    if let Some(server) = place.server() {
+        check_spoolman(server)?;
+    }
+    Ok((place, previous))
 }
 
-/// Write the address and restart Moonraker. Called with the add-on and installer locks held.
-pub fn apply(server: &str, previous: Option<&str>) -> Result<Value, Refusal> {
-    let applied = apply_now(server, previous);
+/// Write the choice and restart Moonraker. Called with the add-on and installer locks held.
+pub fn apply(place: &Place, previous: &Place) -> Result<Value, Refusal> {
+    let applied = apply_now(place, previous);
     forget_saved();
     applied
 }
 
-fn apply_now(server: &str, previous: Option<&str>) -> Result<Value, Refusal> {
+fn apply_now(place: &Place, previous: &Place) -> Result<Value, Refusal> {
     let config = config()?;
-    if saved(&config).as_deref() != previous {
+    if Place::new(saved(&config), library_chosen()) != *previous {
         return Err(Refusal::conflict(
-            "Spoolman's address changed. Reload this page before trying again.",
+            "Where spools are kept has changed. Reload this page before trying again.",
         ));
     }
-    if Some(server) == previous {
+    if place == previous {
         return status(Some(config));
     }
-    let path = config_file(&config)?;
-    let save_failed = || Refusal::status(500, "Couldn't save Moonraker's configuration.");
-    let original = fs::read(&path).map_err(|_| save_failed())?;
-    let original = String::from_utf8(original).map_err(|_| save_failed())?;
-    let updated = edit(&original, server, previous)?;
+    let changes = changes(&config, place, previous)?;
     if busy() {
         return Err(Refusal::conflict(BUSY));
     }
-    if fs::read(&path).map_err(|_| save_failed())? != original.as_bytes() {
-        return Err(Refusal::conflict(
-            "Moonraker's configuration changed. Reload this page before trying again.",
-        ));
+    for change in &changes {
+        if read(&change.path).map_err(save_failed)? != change.original {
+            return Err(Refusal::conflict(
+                "Moonraker's configuration changed. Reload this page before trying again.",
+            ));
+        }
     }
-    replace(&path, &updated).map_err(|_| save_failed())?;
+    for change in &changes {
+        let written = fs::create_dir_all(change.path.parent().unwrap_or(Path::new("/")))
+            .and_then(|()| replace(&change.path, &change.updated));
+        if let Err(error) = written {
+            restore(&changes)?;
+            return Err(save_failed(error));
+        }
+    }
     match moonraker().post_json("/server/restart", None, Duration::from_secs(3)) {
         Err(HttpError::Status(status, _)) => {
-            // Moonraker answered and refused, so it still runs on the old file.
+            // Moonraker answered and refused, so it still runs on the old files.
             log(&format!("Spoolman: Moonraker refused the restart ({status})"));
-            restore(&path, &original, &updated)?;
+            restore(&changes)?;
             return Err(Refusal::status(
                 503,
-                "Moonraker refused to restart, so the previous address was put back.",
+                "Moonraker refused to restart, so the previous setting was put back.",
             ));
         }
         Ok(answer) if answer.get("result") == Some(&json!("ok")) => {}
@@ -542,34 +711,44 @@ fn apply_now(server: &str, previous: Option<&str>) -> Result<Value, Refusal> {
         Ok(_) => log("Spoolman: restart acknowledgement not received (OSError)"),
         Err(error) => log(&format!("Spoolman: restart acknowledgement not received ({error})")),
     }
-    // Once Moonraker stops answering, it may have read the new file already, and putting the old one back would
-    // leave the two disagreeing.
-    let mut answered_throughout = true;
+    // Once Moonraker stops answering or has another address, it may have read the new files already, and putting the old
+    // ones back would leave the two disagreeing.
+    let mut answered_as_before = true;
     let deadline = Instant::now() + clock::seconds(RESTART_SECONDS);
     loop {
         match self::config() {
-            Ok(config) if saved(&config).as_deref() == Some(server) => return status(Some(config)),
-            Ok(_) => {}
-            Err(_) => answered_throughout = false,
+            Ok(config) => {
+                let server = saved(&config);
+                answered_as_before &= server.as_deref() == previous.server();
+                if server.as_deref() == place.server() {
+                    // Without a server, the configuration is the same for the library and Off.
+                    let loaded = if server.is_some() { Ok(false) } else { library_loaded() };
+                    match loaded {
+                        Ok(loaded) if loaded == (*place == Place::Printer) => return status(Some(config)),
+                        Ok(_) => {}
+                        Err(_) => answered_as_before = false,
+                    }
+                }
+            }
+            Err(_) => answered_as_before = false,
         }
         if Instant::now() >= deadline {
             break;
         }
         thread::sleep(clock::seconds(0.5));
     }
-    if answered_throughout {
-        // Moonraker kept answering with the old address, so it never restarted and still runs on the old file.
-        restore(&path, &original, &updated)?;
+    if answered_as_before {
+        // Moonraker kept answering as before, so it never restarted and still runs on the old files.
+        restore(&changes)?;
         return Err(Refusal::status(
             503,
-            "Moonraker didn't restart, so the previous address was put back. Check Moonraker and try again.",
+            "Moonraker didn't restart, so the previous setting was put back. Check Moonraker and try again.",
         ));
     }
-    log("Spoolman: Moonraker restarted but hasn't reported the new address yet");
+    log("Spoolman: Moonraker restarted but hasn't reported the new setting yet");
     Err(Refusal::status(
         503,
-        "The new address is saved, but Moonraker hasn't come back with it yet. Check Moonraker if Spoolman stays \
-         disconnected.",
+        "The new setting is saved, but Moonraker hasn't come back with it yet. Check Moonraker and reload this page.",
     ))
 }
 
@@ -630,13 +809,13 @@ mod tests {
 
     #[test]
     fn a_new_section_follows_the_files_line_ends() {
-        let edited = edit("[server]\r\nport: 7125\r\n", "http://s", None).unwrap();
+        let edited = edit("[server]\r\nport: 7125\r\n", Some("http://s"), None).unwrap();
         assert_eq!(
             edited,
             "[server]\r\nport: 7125\r\n\r\n[spoolman]\r\nserver: http://s\r\n"
         );
         assert_eq!(
-            edit("[server]", "http://s", None).unwrap(),
+            edit("[server]", Some("http://s"), None).unwrap(),
             "[server]\n\n[spoolman]\nserver: http://s\n"
         );
     }
@@ -644,12 +823,37 @@ mod tests {
     #[test]
     fn the_server_option_changes_in_place() {
         let text = "# Keep\n[spoolman]\nserver = previous.local:7912 # keep\nsync_rate: 6\n[other]\nserver: x\n";
-        let edited = edit(text, "http://new", Some("http://previous.local:7912")).unwrap();
+        let edited = edit(text, Some("http://new"), Some("http://previous.local:7912")).unwrap();
         assert_eq!(edited, text.replacen("previous.local:7912", "http://new", 1));
         let crlf = "[spoolman]\r\n  SERVER:http://a;c\r\n";
         assert_eq!(
-            edit(crlf, "http://b", Some("http://a")).unwrap(),
+            edit(crlf, Some("http://b"), Some("http://a")).unwrap(),
             "[spoolman]\r\n  SERVER:http://b;c\r\n"
+        );
+    }
+
+    #[test]
+    fn removing_the_section_undoes_adding_it() {
+        for text in ["[server]\nport: 7125\n", "[server]\r\nport: 7125\r\n", "[server]\n\n"] {
+            let added = edit(text, Some("http://s"), None).unwrap();
+            assert_eq!(edit(&added, None, Some("http://s")).unwrap(), text);
+        }
+    }
+
+    #[test]
+    fn removing_the_section_takes_its_options_and_keeps_the_rest() {
+        let text = "[server]\r\n\r\n# Above\r\n[spoolman] # mine\r\n# sync\r\nsync_rate: 6\r\nserver: http://a\r\nlist:\r\n  one\r\n\r\n# The timelapse\r\n[timelapse]\r\nserver: x\r\n";
+        assert_eq!(
+            edit(text, None, Some("http://a")).unwrap(),
+            "[server]\r\n\r\n# Above\r\n\r\n# The timelapse\r\n[timelapse]\r\nserver: x\r\n"
+        );
+        assert_eq!(
+            edit("[spoolman]\nserver: http://a", None, Some("http://a")).unwrap(),
+            ""
+        );
+        assert_eq!(
+            edit("[a]\n[spoolman]\nserver:\n[b]\n", None, Some("")).unwrap(),
+            "[a]\n[b]\n"
         );
     }
 
@@ -663,7 +867,10 @@ mod tests {
             ("[server]\n", Some("http://a")),
             ("[spoolman]\nserver: http://a x\n", Some("http://a")),
         ] {
-            assert!(edit(text, "http://b", previous).is_err(), "{text}");
+            assert!(edit(text, Some("http://b"), previous).is_err(), "{text}");
+            if previous.is_some() {
+                assert!(edit(text, None, previous).is_err(), "{text}");
+            }
         }
     }
 }

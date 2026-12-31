@@ -4,7 +4,7 @@
 
 <img src="../ui/public/valve-tag-mark.svg" alt="Valve Tag" width="48" align="right">
 
-A USB NFC reader plugged into the printer reads the external spool's tag, as a QIDI Box reads its slots' [spool tags](qidi-box.md#spool-tags). Hold the spool's tag to the reader and the external spool gets that filament and color, and with [Spoolman](spoolman.md#spools-with-tags) its spool too.
+A USB NFC reader plugged into the printer reads the external spool's tag, as a QIDI Box reads its slots' [spool tags](qidi-box.md#spool-tags). Hold the spool's tag to the reader and the external spool gets that filament and color, and its spool from the [spool library](qidi-box.md#the-spool-library) or [Spoolman](spoolman.md#spools-with-tags) too.
 
 This comes from [Valve Tag](https://github.com/brandonblock/valve-tag) by brandonblock, which built on [lanetag-klipper](https://github.com/DIEHARDave/lanetag-klipper). Valve Oil now includes it, so there's nothing else to install.
 

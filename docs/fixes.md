@@ -136,7 +136,7 @@ The homing guard, on by default on the Max 4:
 
 To turn the guard off, run `SAVE_VARIABLE VARIABLE=vo_homing_guard VALUE=0`. When reporting a homing problem, include the `vo_homing_guard:` lines from `klippy.log`.
 
-After each X or Y home, on every supported printer, `klippy.log` says how far the toolhead was from where Klipper had it, such as `Y home found the toolhead at Y=402.610 where Klipper had Y=403.000, -0.390 mm off`. A large difference points at a slip or skipped steps since the last home.
+After each X or Y home, on every supported printer, `klippy.log` says how far the toolhead was from where Klipper had it, such as `Y home found the toolhead at Y=402.610 where Klipper had Y=403.000, -0.390 mm off`. A large difference points at a slip or skipped steps since the last home. When the motors were off since then, as after a print, the line says so, since the toolhead could have been moved by hand. `printer_data/logs/vo_homes.log` keeps these lines for the last few hundred homes, with where both motors stood before and after each one, and marks each print start and each resume of an interrupted print. The [support bundle](troubleshooting.md#reporting-a-problem) includes it. A power cut or a Klipper restart ends the comparison with earlier homes. On the Plus 5, Smart 5, and Q2 the log can still show part of a shift between homes on either side of a power cut or a firmware restart, but not one of about 0.4 mm in both X and Y, about 0.8 mm in one of them, or a multiple of these. On the Max 4 it can't show any.
 
 ## Unknown Box filaments shutting Klipper down
 
@@ -168,7 +168,9 @@ A print that started on a tool with no slot on the connected USB Boxes, such as 
 
 ## Multi-plate 3MF files
 
-A 3MF file started without a plate number, for example from Fluidd, a reprint, or the job queue, prints the plate it was sliced on instead of plate 1. Before, files exported from a plate other than plate 1 failed with `3MF processing error: [Errno 2] No such file or directory`.
+A 3MF file started without a plate number, for example from Fluidd, its job queue, or a reprint, prints the plate it was sliced on instead of plate 1. Before, files exported from a plate other than plate 1 failed with `3MF processing error: [Errno 2] No such file or directory`.
+
+When the slicer sends every plate in one file and prints one of them, Valve Oil UI and the VO screen show the picture, the time left, and the filament of the plate that prints. Before, they showed the first plate's. The other plates go in the queue. See [Files with several plates](print-start.md#files-with-several-plates).
 
 ## Filaments a file uses
 

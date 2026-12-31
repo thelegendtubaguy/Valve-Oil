@@ -11,6 +11,7 @@ import { useStore } from '../../lib/store'
 import { poll, statusRequest, valveOil } from '../../state/valve-oil'
 import { voBrowserTimezone } from '../../qidi/vo-status'
 import { errorText, useBusy } from '../../lib/browser'
+import { local } from '../../lib/page'
 import { useStatusRead } from './status-read'
 import { parseTimeZone, zoneClock, zoneGroups, zoneLabel } from './time-zone'
 import { clockPick, type ClockPick } from './clock'
@@ -298,9 +299,9 @@ function IconRow() {
   )
 }
 
-// localStorage keys that aren't preferences: the dev server's Moonraker address, and this printer's name, color, and
-// icon as last shown, which the reset leaves as they are.
-const KEEP = new Set(['vo-moonraker', 'vo-identity'])
+// Kept keys that aren't preferences: the dev server's Moonraker address, this printer's name, color, and icon as last
+// shown, and the paired printers as last shown, which the reset leaves as they are.
+const KEEP = new Set(['vo-moonraker', 'vo-identity', 'vo-printers'])
 // Database keys the reset leaves: the printer's color and icon (identity.color, identity.icon) and the VO screen's
 // brightness and sleep (vo_screen.*), which aren't one browser's preferences.
 const KEEP_DB = new Set(['identity', 'vo_screen'])
@@ -317,7 +318,7 @@ async function resetPreferences() {
     const stored = await getItem<Record<string, unknown>>(VALVE_OIL_UI)
     await Promise.all(Object.keys(stored ?? {}).filter((key) => !KEEP_DB.has(key)).map((key) => deleteItem(VALVE_OIL_UI, key)))
     try {
-      for (const key of Object.keys(localStorage)) if (key.startsWith('vo-') && !KEEP.has(key)) localStorage.removeItem(key)
+      for (const key of local.keys()) if (key.startsWith('vo-') && !KEEP.has(key)) local.removeItem(key)
     } catch {
       // Private browsing can refuse storage; there's nothing kept there then.
     }

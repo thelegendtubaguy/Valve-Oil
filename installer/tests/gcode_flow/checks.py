@@ -71,6 +71,14 @@ class FlowTestCase(unittest.TestCase):
         self.assertEqual(unexpected, [], "a timer or event handler raised")
 
 
+def homes_log(printer) -> list[str]:
+    """vo_homes.log's lines so far without their times, however long this machine's disk takes."""
+    writer = printer.lookup_object("vo_homing_guard").home_shift.log.writer
+    if writer is not None:
+        writer.join()
+    return [line[20:] for line in (printer.root / "logs/vo_homes.log").read_text(encoding="utf-8").splitlines()]
+
+
 def chute(printer):
     km = printer.lookup_object("gcode_macro _km_globals").variables
     return km["park_x"], km["park_y"]

@@ -20,15 +20,18 @@ from .auto_update import (
     auto_update_enrolled,
     cached_latest_release,
     auto_update_status_lines,
+    copy_before_update,
     current_auto_update_checksum,
     disable_auto_updates,
     enable_auto_updates,
+    installation,
     selected_update_channel,
     prefetch_latest_release,
     newer_release,
     record_installer_failure,
     release_check_due,
     release_checksum_url,
+    release_wait,
     run_auto_update_check,
 )
 from .box_enablement import maybe_reconcile_tool_slots_after_box_count_change
@@ -357,7 +360,31 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
             if (checked_at is None and manifest is not None and not isinstance(latest, AutoUpdateError)
                     and release_checksum_url(env, channel) == DEFAULT_CHECKSUM_URL):
                 release_notes.prefetch(paths, installed=manifest.package.version, latest=latest[1])
-            with ExitStack() as held:
+            with ExitStack() as held, ExitStack() as waiting:
+                before = copy = None
+                if checking_only:
+                    with release_wait(paths):
+                        pass  # clears the copy of a run that stopped
+                else:
+                    before = installation(paths)
+                    if not waiting.enter_context(release_wait(paths)):
+                        reporter.line(messages.AUTO_UPDATE_SKIPPED_ANOTHER_RUN)
+                        return 0
+                    # The copy from a paired printer too, with the wait for one that is still downloading the release.
+                    copy = copy_before_update(paths, channel, latest)
+                waited = copy is not None and copy.waited
+                if waited and installation(paths) != before:
+                    reporter.line(messages.AUTO_UPDATE_SKIPPED_ANOTHER_RUN)
+                    return 0
+                if copy is not None and copy.left is not None:
+                    # The printer is in use, or the update window closed: only publish that the release still waits.
+                    reporter.line(copy.left)
+                    checking_only = True
+                elif waited:
+                    # A release published during the wait is the one to install.
+                    again = prefetch_latest_release(env, channel=channel)
+                    if not isinstance(again, AutoUpdateError):
+                        latest, checked_at = again, None
                 try:
                     held.enter_context(acquire_shared(paths.lock_path) if checking_only else acquire(paths.lock_path))
                 except LockAcquisitionError:
@@ -365,6 +392,11 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
                     # failed run here would only mark the service failed.
                     reporter.line(messages.AUTO_UPDATE_SKIPPED_ANOTHER_RUN)
                     reporter.debug(event="cli.complete", mode=args.mode, return_code=0, action="skipped-locked")
+                    return 0
+                if copy is None or copy.file is None:
+                    waiting.close()
+                if waited and installation(paths) != before:
+                    reporter.line(messages.AUTO_UPDATE_SKIPPED_ANOTHER_RUN)
                     return 0
                 reporter.debug(
                     event="cli.lock.acquired",
@@ -442,7 +474,7 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
                     )
                     return 0
                 result = run_auto_update_check(paths=paths, reporter=reporter, environ=env, enrolled=True, latest=latest,
-                                               checked_at=checked_at)
+                                               checked_at=checked_at, copy=copy)
                 if result.action == "firmware-update-started":
                     # The firmware update runs on its own and stops the services; nothing else runs beside it.
                     reporter.debug(event="cli.complete", mode=args.mode, return_code=0, action=result.action)

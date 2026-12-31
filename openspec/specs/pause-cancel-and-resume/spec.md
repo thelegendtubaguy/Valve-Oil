@@ -95,6 +95,10 @@ Valve Oil's cut, purge, cooldown, cleaning, calibration, and cancel helpers MUST
 - **AND** the print stays recorded as cancelled, and the error that ended the probing does not run the error cancellation
 - **AND** scripts started after the cancel, `CANCEL_PRINT` and the next print's mesh included, probe as before
 
+#### Scenario: Operator cancellation while a cancelled part is skipped
+- **WHEN** the operator cancels an unpaused print through Klipper's `pause_resume/cancel` endpoint after Klipper has moved nothing for long enough to leave its printing idle state, as while it skips a cancelled part, on every supported printer
+- **THEN** `CANCEL_PRINT` runs to its end, and the nozzle and bed turn off and the toolhead parks as for any other cancel
+
 #### Scenario: Error cancellation drops the bed and parks nothing
 - **WHEN** Valve Oil error cancellation executes
 - **THEN** heaters, fans, optional Box heat, pause state, and print state are cleaned up before base cancellation
@@ -294,7 +298,7 @@ A pause from Klipper's `pause_resume/pause` endpoint, or from a console script t
 - **THEN** no tune plays and no reason is reported
 
 ### Requirement: Pause reason
-While a print is paused without the operator asking, `vo_load_alert` SHALL report the reason, read once the pause settles and kept until the print resumes or is cancelled: `spool_choice`, `no_slot`, `tangled`, `external_runout`, `box_runout`, `reload_failed`, `box_step` with the Box step, `step_loss`, `z_offset`, or `paused_by_print`.
+While a print is paused without the operator asking, `vo_load_alert` SHALL report the reason, read once the pause settles and kept until the print resumes or is cancelled: `spool_choice`, `no_slot`, `tangled`, `external_runout`, `box_runout`, `reload_failed`, `box_step` with the Box step, `step_loss`, `z_offset` with why the Z offset wasn't measured, or `paused_by_print`.
 
 #### Scenario: A Box step fails
 - **WHEN** QIDI's Box code pauses the print with its task paused on `EXT_CUT`
@@ -484,7 +488,7 @@ Valve Oil's cancel of a paused print SHALL restore the G-code state named by the
 - **AND** a lone X or Z home on another printer is unchanged
 
 ### Requirement: Continue a Box runout without the operator
-Without a saved order, `vo_box_runout` SHALL decide a Box slot runout: `pause` pauses, `type` continues from the first offered slot of the same type in any color, and `type_color` from the first of the same type and color, a slot with the same filament, vendor, and color first. It SHALL skip the empty slot and the external spool and suppress the pause alert on success. Valve Oil UI and the VO screen SHALL offer it in Settings → Printer with a Box.
+Without a saved order, `vo_box_runout` SHALL decide a Box slot runout: `pause` pauses, `type` continues from the first offered slot of the same type in any color, and `type_color` from the first of the same type and color, a slot with the same filament, vendor, and color first, and among equals one that no queued print uses. It SHALL skip the empty slot and the external spool and suppress the pause alert on success. Valve Oil UI and the VO screen SHALL offer it in Settings → Printer with a Box.
 
 #### Scenario: Same type in another color
 - **WHEN** slot 1A with black PLA Matte runs out with `type`, 1B holds white PLA Silk, and 1C holds PLA-CF
@@ -497,6 +501,11 @@ Without a saved order, `vo_box_runout` SHALL decide a Box slot runout: `pause` p
 #### Scenario: Several spools in turn
 - **WHEN** 1A runs out and the print continues from 1B, and later 1B runs out while 1C holds PLA
 - **THEN** the print continues from 1C
+
+#### Scenario: A spool set aside for a queued print
+- **WHEN** 1A runs out with `type`, 1B and 1C hold the same filament as 1A, and a queued print uses 1B
+- **THEN** the print continues from 1C
+- **AND** with only 1B left, it continues from 1B
 
 ### Requirement: A Box runout waits for the toolhead sensor
 With a USB Box, Valve Oil SHALL have no distance-based runout (`AUTO_RELOAD_FUNC` does nothing), so a print uses the filament in the tube and the toolhead sensor takes the runout. It SHALL keep `auto_reload_detect` on, so a tool change after a slot runs out purges the rest at the chute. Until saved, `vo_box_runout` SHALL follow the settings it replaced (`vo_box_runout_auto_continue` on is `type`, `auto_reload_detect` on is `type_color`, else `pause`), and Klipper's first start SHALL save it.

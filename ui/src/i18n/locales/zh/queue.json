@@ -1,0 +1,101 @@
+{
+  "title": "队列",
+  "empty": "队列中没有打印任务。",
+  "prints_other": "{{count}} 个打印任务",
+  "plate_number": "盘 {{n}}",
+  "plates_other": "{{count}} 盘",
+  "count_other": "队列中 {{count}} 个",
+  "open": "打开队列",
+  "add": "添加到队列",
+  "added": "已将 {{name}} 添加到队列",
+  "added_files_other": "已将 {{count}} 个文件添加到队列",
+  "add_files": "添加文件",
+  "remove_all": "全部移除",
+  "remove_all_title": "从队列中移除所有打印任务？",
+  "remove_all_body": "文件会保留。",
+  "actions": "{{name}} 的操作",
+  "move": "移动 {{name}}",
+  "move_up": "上移",
+  "move_down": "下移",
+  "scheduled": "已预约在 {{time}}，到时排在队列首位",
+  "next": "下一个",
+  "next_print": "下一个打印",
+  "done_at": "{{time}} 完成",
+  "copies": "份数",
+  "rest_other": "其余 {{count}} 份将加入队列。",
+  "plate": {
+    "title": "热床已清空吗？",
+    "start_next": "是，开始下一个打印",
+    "start_named": "是，改为打印 {{name}}",
+    "again": "是，再次打印 {{name}}",
+    "again_short": "是，再次打印",
+    "not_now": "暂不",
+    "clear_start": "热床已清空，开始打印"
+  },
+  "video": {
+    "title": "正在完成延时摄影",
+    "waits": "延时摄影视频完成后开始",
+    "skip": "不要视频，直接开始"
+  },
+  "more": {
+    "open": "再打印几份",
+    "title": "再打印几份 {{name}}",
+    "number": "再打印份数",
+    "confirm_other": "接着再打印 {{count}} 份"
+  },
+  "missing": {
+    "empty": "{{slot}} 为空。需要 {{filament}}。",
+    "other": "{{slot}} 中是 {{has}}。需要 {{filament}}。",
+    "unknown": "{{slot}} 中是其他耗材。",
+    "no_slot": "请为 {{tool}} 选择槽位。",
+    "choose_slot": "选择槽位",
+    "choose_slots": "选择槽位"
+  },
+  "problem": {
+    "file_missing": "文件已删除。",
+    "file_changed": "文件已重新上传。请选择其槽位。",
+    "box_on": "“使用 QIDI Box”现已开启。请选择槽位。",
+    "box_off": "“使用 QIDI Box”现已关闭。请将其开启，或选择外部料盘。"
+  },
+  "short": {
+    "spools_other": "{{slot}} 及其备用料盘 {{backups}}",
+    "row": "{{slot}} 可能会用尽",
+    "print": "{{spools}} 可能会用尽。剩余 {{left}} g，需要 {{need}} g。",
+    "ahead_other": "{{spools}} 剩余 {{left}} g。此打印和之前的打印共需要 {{need}} g。",
+    "copies_other": "{{copies}} 份需要 {{need}} g。{{spools}} 剩余 {{left}} g，足够打印 {{enough}} 份。",
+    "copies_after_other": "{{copies}} 份需要 {{need}} g。之前的打印完成后，{{spools}} 将剩余 {{left}} g，足够打印 {{enough}} 份。",
+    "more_other": "再打印 {{copies}} 份需要 {{need}} g。此打印完成后，{{spools}} 将剩余 {{left}} g，足够打印 {{enough}} 份。"
+  },
+  "backup": {
+    "takes_over": "{{slot}} 用尽时由 {{to}} 接替",
+    "choose": "选择备用料盘",
+    "change": "更改",
+    "title": "{{slot}} 的备用料盘",
+    "needs": "{{slot}} 剩余 {{left}} g {{filament}}，而 {{name}} 需要 {{need}} g。",
+    "use": "用作备用",
+    "put_in": "将 {{type}} 料盘放入空槽位后，会显示在此处。"
+  },
+  "schedule_joins": "另一个打印先开始了，因此它将于 {{time}} 加入队列。",
+  "other": {
+    "print_here": "在此打印",
+    "waiting": "{{name}} 上等待中",
+    "going": "正在转到 {{name}}",
+    "take_back": "收回",
+    "from": "来自 {{name}}",
+    "clear_print": "热床已清空，在此打印",
+    "asking": "正在询问 {{name}}",
+    "copying": "正在从 {{name}} 复制",
+    "starting": "正在开始打印",
+    "failed": "{{file}} 未打印",
+    "reason": {
+      "taken": "它已在 {{name}} 上被取走、开始或移除。",
+      "taken_back": "它已在 {{name}} 上被收回。",
+      "away": "{{name}} 已停止响应。",
+      "changed": "{{name}} 上的文件在加入队列后有改动。",
+      "full": "此打印机没有足够的可用空间存放该文件。",
+      "busy": "另一个打印已先在此开始。",
+      "stopped": "打印开始前已停止。",
+      "refused": "Klipper 未开始打印。"
+    }
+  }
+}

@@ -75,7 +75,6 @@ import {
   hideDeleted,
   downloadFile,
   downloadZip,
-  enqueueJobs,
   makeDir,
   moveItem,
   rescanMeta,
@@ -91,11 +90,13 @@ import {
   type FileMeta,
   type HistoryJob,
 } from '../../state/files'
-import { client, usePrinter, useKlippyReady } from '../../state/printer'
+import { client, useKlippyReady } from '../../state/printer'
 import { FLUIDD, VALVE_OIL_UI, useDbItem } from '../../state/database'
 import { useBedDryHome, useJobActive } from '../../state/job'
 import { displayName, fmtDuration, fmtSize } from '../../lib/format'
 import { useSeen } from './seen'
+import { queueFiles } from './queue'
+import { usePrintQueue } from '../../state/print-queue'
 import { useMedia, useWide } from '../../lib/browser'
 import { gcode } from '../control/gcode'
 import { t, type MessageKey } from '../../i18n'
@@ -130,12 +131,11 @@ export function FileBrowser({ root, path, dirHref, editHref, previewHref, onPrin
   const label = rootLabel(root)
 
   const { dir, error, loading } = useDirectory(root, path)
-  const components = usePrinter((s) => s.server?.components ?? [])
   const klippyReady = useKlippyReady()
   // Printing and preheating wait for Klipper, for any print to end, and for a dry on the bed to end.
   const { printStart } = useBedDryHome()
   const cantStart = useJobActive() || !klippyReady || !printStart
-  const hasQueue = components.includes('job_queue')
+  const hasQueue = usePrintQueue() != null
 
   // Fluidd's own settings, so a sort, filter, or column choice made in either UI shows in both.
   const [filters, setFilters] = useDbItem<FilterType[]>(FLUIDD, `uiSettings.fileSystem.activeFilters.${root}`, [])
@@ -251,8 +251,9 @@ export function FileBrowser({ root, path, dirHref, editHref, previewHref, onPrin
   }
   const printables = (list: FsEntry[]) => list.filter((e) => e.kind === 'file' && isPrintable(e.name))
   const enqueue = (list: FsEntry[]) => {
-    const files = printables(list).map((e) => e.path)
-    if (files.length) attempt(async () => (await enqueueJobs(files), toast(files.length === 1 ? t('files.browser.queued_named', { name: displayName(files[0]) }) : t('history.queue.added_files', { count: files.length }))))
+    // The selection goes first, so a second press adds nothing twice.
+    if (list.every((e) => selected.has(e.path))) clear()
+    void attempt(() => queueFiles(printables(list).map((e) => e.path)))
   }
   const rescan = (list: FsEntry[]) => {
     const files = printables(list)
@@ -291,7 +292,7 @@ export function FileBrowser({ root, path, dirHref, editHref, previewHref, onPrin
     return [
       one?.kind === 'dir' && { label: t('files.browser.open'), icon: <Folder size={I} />, onSelect: () => go(one.path) },
       gcodes && file && isPrintable(file.name) && { label: t('files.menu.print'), icon: <Play size={I} />, onSelect: () => onPrint(file.path), disabled: cantStart },
-      gcodes && printable && hasQueue && { label: t('history.job.add_to_queue'), icon: <ListPlus size={I} />, onSelect: () => enqueue(list) },
+      gcodes && printable && hasQueue && { label: t('queue.add'), icon: <ListPlus size={I} />, onSelect: () => enqueue(list) },
       gcodes && file && file.meta?.first_layer_extr_temp != null && file.meta?.first_layer_bed_temp != null && { label: t('files.menu.preheat'), icon: <Flame size={I} />, onSelect: () => preheat(file), disabled: cantStart },
       gcodes && file && canPreview(file.name) && { label: t('files.menu.preview'), icon: <Box size={I} />, onSelect: () => void (location.hash = previewHref(file.path)) },
       file && (isImage(file.name) || isVideo(file.name)) && { label: t('files.menu.view'), icon: <Image size={I} />, onSelect: () => setViewing(file) },
@@ -386,7 +387,7 @@ export function FileBrowser({ root, path, dirHref, editHref, previewHref, onPrin
   const toolbar = picked.length ? (
     <SelectionBar count={picked.length} onClear={clear}>
       {gcodes && hasQueue && picked.some((e) => isPrintable(e.name)) && (
-        <PickedAction className="max-sm:hidden" icon={<ListPlus size={14} />} label={t('history.job.add_to_queue')} onClick={() => enqueue(picked)} />
+        <PickedAction className="max-sm:hidden" icon={<ListPlus size={14} />} label={t('queue.add')} onClick={() => enqueue(picked)} />
       )}
       <PickedAction className="max-[359px]:hidden" icon={<Download size={14} />} label={t('common.download')} onClick={() => download(picked)} />
       {!props.readonly && (

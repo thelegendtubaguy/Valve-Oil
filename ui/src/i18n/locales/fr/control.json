@@ -60,6 +60,10 @@
     "detail_length": "Extruder {{length}} mm de filament à {{factor}} % de débit donne environ <b>{{extruded}} mm</b> d’extrusion.",
     "detail_speed": "Avec des couches de {{layer}} mm, la vitesse d’impression maximale serait d’environ <b>{{speed}} mm/s</b>.",
     "pressure_advance": "Pressure advance",
+    "curve_for": "Courbe de {{name}}",
+    "curve": "Courbe",
+    "curve_ignores_file": "Le pressure advance du fichier d’impression est ignoré.",
+    "use_file": "Utiliser celui du fichier",
     "smooth_time": "Temps de lissage",
     "smooth_time_label": "Temps de lissage du pressure advance"
   },

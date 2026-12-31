@@ -439,9 +439,23 @@ pub fn save_script(slot: &Slot, picked: &Picked) -> Option<String> {
         lines.push(format!("SAVE_VARIABLE VARIABLE=filament_slot{i} VALUE='\"{filament}\"'"));
     }
     if let Some(c) = picked.color.filter(|c| Some(*c) != slot.color) {
-        lines.push(format!("SAVE_VARIABLE VARIABLE=color_slot{i} VALUE=\"['{}']\"", hex6(c)));
+        lines.push(save_colors(i, &[c]));
     }
     (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// The line that saves a slot's colors, more than one for a multicolor spool.
+pub fn save_colors(slot: usize, colors: &[Color]) -> String {
+    let list: Vec<String> = colors.iter().map(|c| format!("'{}'", hex6(*c))).collect();
+    format!("SAVE_VARIABLE VARIABLE=color_slot{slot} VALUE=\"[{}]\"", list.join(","))
+}
+
+/// The slot and the filaments its page offers, or None while its filament can't be set.
+pub fn editable(s: &super::state::State, slot: usize) -> Option<(Slot, &[Filament])> {
+    let b = super::box_model::derive(s);
+    let sl = b.slot(slot).filter(|sl| b.has_controller && super::box_model::edit_free(&b, sl))?.clone();
+    let db = s.filament_db.as_deref()?;
+    Some((sl, &db[..s.filament_offered.min(db.len())]))
 }
 
 /// What a slot given a Spoolman spool holds (`filament-choices.ts` `spoolFilament`), from the filaments `db` offers:

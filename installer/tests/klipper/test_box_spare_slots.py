@@ -103,7 +103,7 @@ def load_modules(ffi):
     stand_ins = {"extras": extras, "extras.force_move": force_move, "chelper": chelper,
                  "extras.homing": types.ModuleType("extras.homing")}
     # vo_box_motion's parts, which it imports from beside it as Klipper installs them.
-    for part in sorted(EXTRAS_ROOT.glob("box_motion_*.py")):
+    for part in sorted((*EXTRAS_ROOT.glob("box_motion_*.py"), EXTRAS_ROOT / "box_flow_record.py")):
         stand_ins["extras.vo_" + part.stem] = load_extra(part.stem, "extras.vo_" + part.stem)
     motion = load_extra("box_motion", "extras.vo_box_motion", stand_ins=stand_ins)
     stand_ins["extras.vo_box_motion"] = motion
@@ -439,7 +439,7 @@ class Printer:
         # vo_box_motion with its flow engine and insert part, whose run to the hub is recorded here.
         box = types.SimpleNamespace(
             printer=self, reactor=self.reactor, gcode=self.gcode, motion=self.motion,
-            takeover=Takeover(self.gcode),
+            takeover=Takeover(self.gcode), recorder=mock.Mock(),
             feed=types.SimpleNamespace(usable=lambda slot: True, refusal=lambda slot: None,
                                        armed=("mcu_box1", 0)),
             _variables=lambda: self.variables, _save=self.variables.__setitem__,

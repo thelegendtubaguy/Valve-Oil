@@ -29,6 +29,12 @@ pub fn width<A: Clone + PartialEq>(ui: &Ui<A>, segments: &[Segment<A>], pad: f32
     6.0 + inner + 3.0 * (segments.len().saturating_sub(1)) as f32
 }
 
+/// The padding either side of each choice, from `least` to `most`, that keeps the whole control within `room`.
+pub fn pad_for<A: Clone + PartialEq>(ui: &Ui<A>, segments: &[Segment<A>], room: f32, least: f32, most: f32) -> f32 {
+    let spare = room - width(ui, segments, 0.0);
+    (spare / (2.0 * segments.len().max(1) as f32)).floor().clamp(least, most)
+}
+
 /// Draws the control with its top-left at (x, y), each choice `h` tall and `pad` either side. Returns its width.
 pub fn segments<A: Clone + PartialEq>(
     ui: &mut Ui<A>,

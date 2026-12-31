@@ -271,6 +271,9 @@ function stepText(s: QidiBoxStepText, failed: boolean): string {
 
 // ---- actions: the commands the Fluidd fork sends ----
 
+/** The loaded Box slot whose feed stopped with no print running, until VO_BOX_FEED_RETRY or a full buffer. */
+export const feedStoppedSlot = (st: PrinterState['status']) => num(record(st.vo_box_motion).feed_stopped)
+
 export type SlotActions = { load: boolean; unload: boolean; eject: boolean; rfid: boolean; rfidHint: string | null; edit: boolean; writeTag: boolean; jog: boolean; cut: boolean; hint: string | null; tangled: boolean; leftOut: boolean }
 
 /**
@@ -595,9 +598,11 @@ export const boxCommands = {
   /** Never asks about the slot's blank tag again. */
   ignoreBlankTag: (slot: number) => gcode`VO_BOX_RFID_BLANK_TAG SLOT=${slot} IGNORE=1`,
   cut: () => 'VO_CUT_FILAMENT',
+  bladeReplaced: () => 'VO_BLADE_REPLACED',
   jog: (slot: number, mm: number) => gcode`VO_BOX_SLOT_JOG SLOT=${slot} DISTANCE=${mm}`,
   retry: () => 'FLOW_RETRY',
   clearTangled: (slot: number) => gcode`VO_BOX_TANGLE_CLEAR SLOT=${slot}`,
+  feedAgain: () => 'VO_BOX_FEED_RETRY',
   stop: () => 'FLOW_STOP',
   mapTool: (tool: number, slot: number) => gcode`SAVE_VARIABLE VARIABLE=value_t${tool} VALUE="'slot${slot}'"`,
   // QIDI's SET_ENABLE_INIT_READ_RFID only saves its variable, so that stays a direct save.
@@ -611,11 +616,28 @@ export const boxCommands = {
   clearTime: (boxNumber: number, heater: string, target: number) => `${gcode`BOX_STOP_DRYING BOX=${boxNumber}`}\n${heaterCommand(heater, target)}`,
 }
 
+// ---- the filament cutter's cuts (vo_cold_cut) ----
+
+/** Cuts counted in all and by the blade in use, with when counting started and when the blade was last replaced. */
+export type CutCount = { total: number; blade: number; since: number | null; replaced: number | null }
+
+/** The counts in vo_cold_cut's status, or null when it has none. */
+export function cutCount(value: unknown): CutCount | null {
+  const { total, blade, since, replaced } = record(record(value).cuts)
+  if (typeof total !== 'number' || typeof blade !== 'number') return null
+  return { total, blade, since: num(since), replaced: num(replaced) }
+}
+
 // ---- Box load and unload motion (vo_box_motion), the same settings on every printer, for all slots or one slot ----
 
 export type BoxMotionLimit = { min: number; max: number; unit: string }
 /** A slot's own saved settings, null or missing where it uses the setting for all slots, and what its flows use. */
-export type BoxMotionSlot = { settings: Record<string, unknown>; effective: Record<string, number> }
+export type BoxMotionSlot = {
+  settings: Record<string, unknown>
+  effective: Record<string, number>
+  /** The lengths the printer tuned the slot to from its loads and unloads. */
+  measured: Record<string, number>
+}
 /** `settings` are saved for all slots, null or missing where unset, and `defaults` are this printer's. */
 export type BoxMotion = {
   fields: string[]
@@ -643,7 +665,7 @@ export function boxMotion(value: unknown): BoxMotion | null {
   const slots: Record<number, BoxMotionSlot> = {}
   for (const [key, s] of Object.entries(record(m.slots))) {
     const n = qidiBoxSlotNumber(key)
-    if (n != null && n !== QIDI_BOX_EXTERNAL_SLOT) slots[n] = { settings: record(record(s).settings), effective: numbers(record(s).effective) }
+    if (n != null && n !== QIDI_BOX_EXTERNAL_SLOT) slots[n] = { settings: record(record(s).settings), effective: numbers(record(s).effective), measured: numbers(Object.fromEntries(Object.entries(record(record(s).measured)).map(([f, m]) => [f, record(m).value]))) }
   }
   return {
     fields: m.fields.filter((f): f is string => typeof f === 'string' && f in limits),
@@ -672,8 +694,12 @@ export const motionSavedInvalid = (m: BoxMotion, field: string, v: unknown) => i
 
 export const motionSaved = (m: BoxMotion, scope: BoxMotionScope): Record<string, unknown> => (scope === 'all' ? m.settings : (m.slots[scope]?.settings ?? {}))
 
-/** What a blank field uses: this printer's default for all slots, and the value for all slots for one slot. */
-export const motionBlank = (m: BoxMotion, scope: BoxMotionScope, field: string): number | undefined => (scope === 'all' ? m.defaults[field] : m.effective[field])
+/** The length the printer measured for a slot, unless a value saved for all slots is used instead. */
+export const motionMeasured = (m: BoxMotion, scope: BoxMotionScope, field: string): number | undefined =>
+  scope === 'all' || (isSet(m.settings[field]) && !motionSavedInvalid(m, field, m.settings[field])) ? undefined : m.slots[scope]?.measured[field]
+
+/** What a blank field uses: this printer's default for all slots, and what it measured or the value for all slots for one slot. */
+export const motionBlank = (m: BoxMotion, scope: BoxMotionScope, field: string): number | undefined => (scope === 'all' ? m.defaults[field] : (motionMeasured(m, scope, field) ?? m.effective[field]))
 
 /** The settings a slot has its own value for. */
 export const motionOwn = (m: BoxMotion, slot: number) => m.fields.filter((f) => isSet(m.slots[slot]?.settings[f]))
@@ -708,18 +734,13 @@ export function boxMotionCommand(m: BoxMotion, scope: BoxMotionScope, drafts: Re
 export const boxMotionFieldResetCommand = (scope: BoxMotionScope, field: string) => motionCommand(scope, [`${field.toUpperCase()}=${clearWord(scope)}`])
 
 /**
- * Unsets every saved value of the scope; for all slots, every slot's own values too. Null when nothing is saved, so
- * there is nothing to reset.
+ * Unsets every saved value of the scope, and what the printer measured, so it measures again; for all slots, every
+ * slot's too. Null when there is nothing to reset.
  */
 export function boxMotionResetCommand(m: BoxMotion, scope: BoxMotionScope): string | null {
-  const unset = (s: BoxMotionScope) => {
-    const saved = motionSaved(m, s)
-    const params = m.fields.filter((f) => isSet(saved[f])).map((f) => `${f.toUpperCase()}=${clearWord(s)}`)
-    return params.length ? [motionCommand(s, params)] : []
-  }
-  const slots = scope === 'all' ? Object.keys(m.slots).map(Number).sort((a, b) => a - b) : [scope]
-  const lines = [...(scope === 'all' ? unset('all') : []), ...slots.flatMap(unset)]
-  return lines.length ? lines.join('\n') : null
+  const slots = scope === 'all' ? Object.keys(m.slots).map(Number) : [scope]
+  const saved = m.fields.some((f) => isSet(motionSaved(m, scope)[f])) || slots.some((slot) => motionOwn(m, slot).length > 0 || Object.keys(m.slots[slot]?.measured ?? {}).length > 0)
+  return saved ? motionCommand(scope, ['RESET=1']) : null
 }
 
 /** Names as one list in the language shown: "1A, 1B, and 1C". */

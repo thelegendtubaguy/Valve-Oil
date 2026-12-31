@@ -30,7 +30,7 @@ mod body;
 mod clock;
 mod jobs;
 mod klipper;
-mod live;
+pub mod live;
 mod memory;
 mod screen;
 mod settings;

@@ -719,7 +719,7 @@ class Status(StatusCase):
         self.printer.write(f"{PRINTER_DATA}/.vo_thr_firmware_pending.json", "")
         state = body()
         self.assertEqual(state["update_now"]["blocked_by"], [{"code": "recovery_required", "message":
-                         "a THR firmware flash didn't finish; turn the printer off and on, or run ./install.sh, and "
+                         "a board firmware flash didn't finish; turn the printer off and on, or run ./install.sh, and "
                          "Valve Oil finishes it; an earlier install's recovery didn't complete; restore a backup with "
                          "./restore.sh first"}])
         self.write_json(FIRMWARE_RECORD, {"schema": 1, "id": "kept", "state": "failed"})
@@ -861,6 +861,15 @@ class StatusTimers(StatusCase):
         self.assertEqual(self.post("/api/check-now"), (409, {
             "error": "The update check can't start: an update check is running.",
             "blocked_by": [{"code": "check_running", "message": "an update check is running"}]}))
+        # One that waits for a paired printer's download holds a lock on the cache directory, and nothing up.
+        cache = self.printer.path("/home/qidi/.cache/valve-oil").stat()
+        self.printer.write("/proc/locks", f"1: FLOCK  ADVISORY  WRITE 4242 {os.major(cache.st_dev):02x}:"
+                                          f"{os.minor(cache.st_dev):02x}:{cache.st_ino} 0 EOF\n")
+        body = self.status()
+        for action in ("check_now", "update_now", "uninstall"):
+            self.assertNotIn("check_running", self.codes(body[action]["blocked_by"]))
+        self.printer.write("/proc/locks", "")
+        self.assertEqual(self.codes(self.status()["update_now"]["blocked_by"]), ["check_running"])
         # Each is asked again only once its cache runs out: 9 s for whether the check runs, 30 s for the next one,
         # 1.8 s and 6 s here. The refused POST changed nothing, so it kept both.
         calls = len(timer_calls())

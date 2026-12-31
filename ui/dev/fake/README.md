@@ -11,3 +11,8 @@ Plugins load in name order, so one that uses another's helpers reaches them when
 `accel.mjs` sets `fake.accel` (`sweep()` and `move()` drive the live accelerometer for a running test, and `holding`
 says whether `VO_SHAKETUNE_HOLD` runs), and `shaketune.mjs` sets `fake.shaketune` (`publish()` changes
 `vo_shaketune`'s status, `status()` reads it).
+
+`print-queue.mjs` sets `fake.printQueue` (`entry()` makes a queued print of a file and its slots, and `putFirst()` queues
+it) and `fake.timelapseSaving(progress, stop)`, which a plugin that saves a timelapse calls with its percent and how to
+give it up, and with null once it has ended. `spoolman.mjs` sets `fake.slotSpool(slot, grams)`, which weighs a slot's
+spool in the printer's library.

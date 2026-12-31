@@ -17,6 +17,11 @@ vo-http = { path = "crates/vo-http" }
 vo-moonraker = { path = "crates/vo-moonraker" }
 vo-screen = { path = "crates/vo-screen" }
 vo-share = { path = "crates/vo-share" }
+# The gossip between paired printers (`vo-services peers`): who is there, and news. It does no I/O of its own.
+foca = { version = "2.0.0", default-features = false, features = ["std"] }
+# What foca's interface takes and gives: packets, and what picks a printer.
+bytes = { version = "1", default-features = false }
+rand = { version = "0.10", default-features = false }
 libc = "0.2"
 # Compiles the SMB and NFS clients in crates/vo-share/vendor.
 cc = "1"
@@ -27,6 +32,8 @@ png = "0.17"
 resvg = { version = "0.45", default-features = false }
 rustybuzz = "0.20"
 tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
+# The sealing of what paired printers send each other (`vo-services peers`), and the crypto behind rustls.
+ring = "0.17"
 # Inflates the .gcode.3mf members the QIDI agent reads; pure Rust, as Python's zlib does it.
 miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 roxmltree = { version = "0.20", default-features = false, features = ["std"] }

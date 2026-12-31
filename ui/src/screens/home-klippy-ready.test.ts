@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 
 // The file's metadata reads, which have no server snapshot to render with: the file is there, without metadata.
-vi.mock('../state/files', async (original) => ({ ...(await original<typeof import('../state/files')>()), useGcodesFile: (name: string | null) => name, useFileMeta: () => undefined }))
+vi.mock('../state/files', async (original) => ({ ...(await original<typeof import('../state/files')>()), useGcodesFile: (name: string | null) => name, useFileMeta: () => undefined, useFilesMeta: () => ({}) }))
 
 import { printer, type KlippyState } from '../state/printer'
 import { t } from '../i18n'

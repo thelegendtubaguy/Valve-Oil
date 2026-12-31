@@ -1,0 +1,38 @@
+{
+ "now": 1796589120.0,
+ "objects": ["webhooks", "print_stats", "virtual_sdcard", "extruder", "heater_bed", "heater_generic chamber"],
+ "identity": {"name": "", "model": "QIDI Max 4", "color": null, "icon": null},
+ "view": {"tab": "settings", "pane": "network", "peers": {"tab": "sharing"}},
+ "status": {
+  "webhooks": {"state": "ready", "state_message": "Printer is ready"},
+  "print_stats": {"state": "standby", "filename": ""},
+  "extruder": {"temperature": 26.2, "target": 0},
+  "heater_bed": {"temperature": 25.1, "target": 0},
+  "heater_generic chamber": {"temperature": 24.3, "target": 0}
+ },
+ "wifi": {
+  "adapter": true,
+  "wifi": {"present": true, "up": true, "address": "192.168.1.166"},
+  "ethernet": {"present": false, "up": false, "address": null},
+  "scan": {"state": "done", "current": {"ssid": "Workshop", "frequency": 5180, "signal": -58, "security": "wpa"}, "networks": [{"ssid": "Workshop", "frequency": 5180, "signal": -58, "security": "wpa", "current": true}, {"ssid": "Workshop-2G", "frequency": 2437, "signal": -60, "security": "wpa", "current": false}, {"ssid": "Neighbors Wifi", "frequency": 2412, "signal": -82, "security": "wpa", "current": false}, {"ssid": "Guest", "frequency": 2462, "signal": -70, "security": "open", "current": false}]},
+  "join": {"state": "idle"},
+  "scan_allowed": true,
+  "blocked_by": []
+ },
+ "peers": {
+  "id": "5c1f7a52-0a51-4a47-9a3e-000000000000",
+  "name": "Max 4",
+  "model": "max4",
+  "release": "26.12.27.1",
+  "state": "idle",
+  "progress": null,
+  "share": {"filaments": true, "spools": true, "presets": true, "notifications": true, "alerts": true, "downloads": true},
+  "printers": [{"id": "5c1f7a52-0a51-4a47-9a3e-111111111111", "name": "Plus 5", "model": "plus5", "address": "192.168.1.52", "online": true, "last_seen": 1796900000, "state": "printing", "progress": 0.475, "release": "26.12.27.1", "update_needed": null}, {"id": "5c1f7a52-0a51-4a47-9a3e-222222222222", "name": "Garage", "model": "smart5", "address": "192.168.1.60", "online": false, "last_seen": 1796900000, "state": "idle", "progress": null, "release": "26.12.27.1", "update_needed": null}, {"id": "5c1f7a52-0a51-4a47-9a3e-333333333333", "name": "Q2", "model": "q2", "address": "192.168.1.71", "online": true, "last_seen": 1796900000, "state": "idle", "progress": null, "release": "26.12.27.1", "update_needed": {"kinds": ["spools"], "printer": "5c1f7a52-0a51-4a47-9a3e-333333333333"}}],
+  "found": [],
+  "pairing": null,
+  "ended": null,
+  "questions": {"filaments": 18, "presets": 2},
+  "not_shared": [{"kind": "notifications", "name": "Discord", "reason": "full"}]
+ },
+ "vo_screen": {"language": "fr"}
+}

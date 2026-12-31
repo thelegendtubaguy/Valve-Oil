@@ -127,14 +127,14 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, screen: Rect, d: &PauseDraft) {
             format!("{current} より後、{total} までのレイヤーを入力してください。")
         }
     });
-    let mut h = 20.0 + lh(20.0) + 8.0 + lh(14.0) + 12.0;
+    let mut h = 20.0 + lh(21.0) + 8.0 + lh(15.0) + 12.0;
     if next {
         h += 52.0 + if d.next { 48.0 } else { 0.0 };
     }
     if at {
         h += 52.0 + if d.at { 60.0 + 48.0 } else { 0.0 };
         if error.is_some() {
-            h += lh(13.0);
+            h += lh(14.0);
         }
     }
     h += 12.0 + 56.0 + 20.0;
@@ -151,9 +151,9 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, screen: Rect, d: &PauseDraft) {
         ui,
         inner.x,
         inner.y,
-        lh(20.0),
+        lh(21.0),
         ui.tr("Pause at layer"),
-        TextStyle::new(20.0, BOLD),
+        TextStyle::new(21.0, BOLD),
         ink,
         inner.w,
     );
@@ -165,9 +165,9 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, screen: Rect, d: &PauseDraft) {
         crate::data::i18n::Language::Chinese => format!("当前位于第 {current} 层，共 {total} 层。"),
         crate::data::i18n::Language::Japanese => format!("現在 {total} 層中 {current} 層目です。"),
     };
-    let mut y = inner.y + lh(20.0) + 8.0;
-    widgets::text(ui, inner.x, y, lh(14.0), &now, TextStyle::new(14.0, 400), ink_2);
-    y += lh(14.0) + 12.0;
+    let mut y = inner.y + lh(21.0) + 8.0;
+    widgets::text(ui, inner.x, y, lh(15.0), &now, TextStyle::new(15.0, 400), ink_2);
+    y += lh(15.0) + 12.0;
 
     let switch_row = |ui: &mut Ui<Action>, y: f32, label: &str, on: bool, e: PauseEdit| {
         let row = Rect::new(inner.x, y, inner.w, 52.0);
@@ -175,10 +175,10 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, screen: Rect, d: &PauseDraft) {
         widgets::text(
             ui,
             row.x,
-            row.center_y() - lh(15.0) / 2.0,
-            lh(15.0),
+            row.center_y() - lh(16.0) / 2.0,
+            lh(16.0),
             crate::data::i18n::text(ui.locale(), label),
-            TextStyle::new(15.0, SEMIBOLD),
+            TextStyle::new(16.0, SEMIBOLD),
             ink,
         );
         toggle::draw(ui, row.right() - toggle::WIDTH, row.center_y() - toggle::HEIGHT / 2.0, on, true);
@@ -188,10 +188,10 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, screen: Rect, d: &PauseDraft) {
         let lw = widgets::text(
             ui,
             row.x,
-            row.center_y() - lh(13.0) / 2.0,
-            lh(13.0),
+            row.center_y() - lh(14.0) / 2.0,
+            lh(14.0),
             ui.tr("Command"),
-            TextStyle::new(13.0, 400),
+            TextStyle::new(14.0, 400),
             ink_3,
         );
         let mut options: Vec<(String, Option<&'static str>)> =
@@ -205,7 +205,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, screen: Rect, d: &PauseDraft) {
             let b = Rect::new(x0 + i as f32 * (w + 8.0), row.y, w, row.h);
             let kind = if text == chosen { ButtonKind::On } else { ButtonKind::Plain };
             let action = call.map_or(Action::Print(PrintAction::Ignore), |c| act(pick(c)));
-            widgets::button(ui, b, kind, Label::new(text, 15.0), action, true);
+            widgets::button(ui, b, kind, Label::new(text, 16.0), action, true);
         }
     };
 
@@ -225,10 +225,10 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, screen: Rect, d: &PauseDraft) {
             widgets::text(
                 ui,
                 row.x,
-                row.center_y() - lh(15.0) / 2.0,
-                lh(15.0),
+                row.center_y() - lh(16.0) / 2.0,
+                lh(16.0),
                 ui.tr("Layer"),
-                TextStyle::new(15.0, SEMIBOLD),
+                TextStyle::new(16.0, SEMIBOLD),
                 ink,
             );
             let plus = Rect::new(row.right() - 52.0, row.y, 52.0, 52.0);
@@ -252,21 +252,21 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, screen: Rect, d: &PauseDraft) {
             );
             widgets::rounded(ui, value, 12.0, inset);
             let text = d.layer.to_string();
-            let style = TextStyle::new(20.0, BOLD);
+            let style = TextStyle::new(21.0, BOLD);
             let w = ui.measure(&text, &style);
             widgets::text(
                 ui,
                 value.center_x() - w / 2.0,
-                value.center_y() - lh(20.0) / 2.0,
-                lh(20.0),
+                value.center_y() - lh(21.0) / 2.0,
+                lh(21.0),
                 &text,
                 style,
                 ink,
             );
             y += 60.0;
             if let Some(e) = &error {
-                widgets::text_fit(ui, inner.x, y, lh(13.0), e, TextStyle::new(13.0, 400), bad, inner.w);
-                y += lh(13.0);
+                widgets::text_fit(ui, inner.x, y, lh(14.0), e, TextStyle::new(14.0, 400), bad, inner.w);
+                y += lh(14.0);
             }
             call_row(ui, y + 4.0, &d.at_call, PauseEdit::AtCall);
         }
@@ -278,7 +278,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, screen: Rect, d: &PauseDraft) {
         ui,
         Rect::new(row.x, row.y, half, row.h),
         ButtonKind::Plain,
-        Label::new(ui.tr("Cancel"), 16.0),
+        Label::new(ui.tr("Cancel"), 17.0),
         close,
         true,
     );
@@ -287,7 +287,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, screen: Rect, d: &PauseDraft) {
         ui,
         ok,
         ButtonKind::Primary,
-        Label::new(ui.tr("Accept"), 16.0),
+        Label::new(ui.tr("Accept"), 17.0),
         act(PauseEdit::Accept),
         error.is_none(),
     );

@@ -1,0 +1,112 @@
+{
+  "title": "Cola",
+  "empty": "No hay impresiones en la cola.",
+  "prints_one": "{{count}} impresión",
+  "prints_other": "{{count}} impresiones",
+  "plate_number": "Placa {{n}}",
+  "plates_one": "{{count}} placa",
+  "plates_other": "{{count}} placas",
+  "count_one": "{{count}} en cola",
+  "count_other": "{{count}} en cola",
+  "open": "Abrir la cola",
+  "add": "Añadir a la cola",
+  "added": "{{name}} está en la cola",
+  "added_files_one": "{{count}} archivo está en la cola",
+  "added_files_other": "{{count}} archivos están en la cola",
+  "add_files": "Añadir archivos",
+  "remove_all": "Quitar todas",
+  "remove_all_title": "¿Quitar todas las impresiones de la cola?",
+  "remove_all_body": "Los archivos se mantienen.",
+  "actions": "Acciones de {{name}}",
+  "move": "Mover {{name}}",
+  "move_up": "Subir",
+  "move_down": "Bajar",
+  "scheduled": "Programada para el {{time}}, luego primera en la cola",
+  "next": "Siguiente",
+  "next_print": "Siguiente impresión",
+  "done_at": "termina a las {{time}}",
+  "copies": "Copias",
+  "rest_one": "La otra va a la cola.",
+  "rest_other": "Las otras {{count}} van a la cola.",
+  "plate": {
+    "title": "¿Está vacía la cama?",
+    "start_next": "Sí, iniciar la siguiente",
+    "start_named": "Sí, pero iniciar {{name}}",
+    "again": "Sí, imprimir {{name}} de nuevo",
+    "again_short": "Sí, imprimir de nuevo",
+    "not_now": "Ahora no",
+    "clear_start": "Cama vacía, imprimir"
+  },
+  "video": {
+    "title": "Terminando el timelapse",
+    "waits": "Empieza cuando el vídeo del timelapse esté listo",
+    "skip": "Iniciar sin el vídeo"
+  },
+  "more": {
+    "open": "Imprimir más",
+    "title": "Imprimir más de {{name}}",
+    "number": "Cuántas más",
+    "confirm_one": "Imprimir {{count}} más a continuación",
+    "confirm_other": "Imprimir {{count}} más a continuación"
+  },
+  "missing": {
+    "empty": "{{slot}} está vacía. Necesita {{filament}}.",
+    "other": "{{slot}} tiene {{has}}. Necesita {{filament}}.",
+    "unknown": "{{slot}} tiene otro filamento.",
+    "no_slot": "Elige una ranura para {{tool}}.",
+    "choose_slot": "Elegir ranura",
+    "choose_slots": "Elegir ranuras"
+  },
+  "problem": {
+    "file_missing": "El archivo se eliminó.",
+    "file_changed": "El archivo se volvió a subir. Elige sus ranuras.",
+    "box_on": "Usar QIDI Box ahora está activado. Elige las ranuras.",
+    "box_off": "Usar QIDI Box ahora está desactivado. Actívalo o elige la bobina externa."
+  },
+  "short": {
+    "spools_one": "{{slot}} y su repuesto {{backups}}",
+    "spools_other": "{{slot}} y sus repuestos {{backups}}",
+    "row": "{{slot}} puede quedarse sin filamento",
+    "print": "Puede que no baste con {{spools}}. Quedan {{left}} g y se necesitan {{need}} g.",
+    "ahead_one": "En {{spools}} quedan {{left}} g. Esta impresión y las anteriores necesitan {{need}} g.",
+    "ahead_other": "En {{spools}} quedan {{left}} g. Esta impresión y las anteriores necesitan {{need}} g.",
+    "copies_one": "{{copies}} copias necesitan {{need}} g. En {{spools}} quedan {{left}} g, suficiente para {{enough}}.",
+    "copies_other": "{{copies}} copias necesitan {{need}} g. En {{spools}} quedan {{left}} g, suficiente para {{enough}}.",
+    "copies_after_one": "{{copies}} copias necesitan {{need}} g. Tras las impresiones anteriores, en {{spools}} quedarán {{left}} g, suficiente para {{enough}}.",
+    "copies_after_other": "{{copies}} copias necesitan {{need}} g. Tras las impresiones anteriores, en {{spools}} quedarán {{left}} g, suficiente para {{enough}}.",
+    "more_one": "Para {{copies}} más se necesitan {{need}} g. Tras esta impresión, en {{spools}} quedarán {{left}} g, suficiente para {{enough}}.",
+    "more_other": "Para {{copies}} más se necesitan {{need}} g. Tras esta impresión, en {{spools}} quedarán {{left}} g, suficiente para {{enough}}."
+  },
+  "backup": {
+    "takes_over": "{{to}} toma el relevo si {{slot}} se queda sin filamento",
+    "choose": "Elegir repuesto",
+    "change": "Cambiar",
+    "title": "Repuesto para {{slot}}",
+    "needs": "En {{slot}} quedan {{left}} g de {{filament}}, y {{name}} necesita {{need}} g.",
+    "use": "Usar como repuesto",
+    "put_in": "Pon una bobina de {{type}} en una ranura vacía y aparecerá aquí."
+  },
+  "schedule_joins": "Antes empezó otra impresión, así que esta entra en la cola el {{time}}.",
+  "other": {
+    "print_here": "Imprimir aquí",
+    "waiting": "En espera en {{name}}",
+    "going": "Va a {{name}}",
+    "take_back": "Recuperar",
+    "from": "De {{name}}",
+    "clear_print": "Cama vacía, imprimir aquí",
+    "asking": "Preguntando a {{name}}",
+    "copying": "Copiando de {{name}}",
+    "starting": "Iniciando la impresión",
+    "failed": "{{file}} no se imprimió",
+    "reason": {
+      "taken": "Ya se tomó, se inició o se quitó en {{name}}.",
+      "taken_back": "Se recuperó en {{name}}.",
+      "away": "{{name}} dejó de responder.",
+      "changed": "El archivo de {{name}} cambió después de ponerse en la cola.",
+      "full": "Esta impresora no tiene suficiente espacio libre para el archivo.",
+      "busy": "Antes empezó otra impresión aquí.",
+      "stopped": "Se detuvo antes de que empezara la impresión.",
+      "refused": "Klipper no la inició."
+    }
+  }
+}

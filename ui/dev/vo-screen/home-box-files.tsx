@@ -531,22 +531,23 @@ const FOLDERS = [
 ]
 const tone = (st: string) => (st === 'New' ? 'tone-accent' : st === 'Failed' ? 'tone-bad' : st === 'Cancelled' ? 'tone-warn' : '')
 
-/** Files, Folders, and USB (only while a drive is in) in the top bar, as Control's tabs; sort and view beside them. */
+/** Files, Folders, Queue (print-queue.tsx), and USB (only while a drive is in) in the top bar, as Control's tabs; sort and view beside them. */
 function FilesFrame({ tab, usb = true, grid, children }: { tab: 'files' | 'folders' | 'usb'; usb?: boolean; grid?: boolean; children: ReactNode }) {
   return (
     <Frame
       tab="files"
       title={
         <div className="flex items-center gap-2">
-          <Segments
+          <Segments<'files' | 'folders' | 'queue' | 'usb'>
             value={tab}
             options={[
               { value: 'files', label: <>Files</> },
               { value: 'folders', label: <>Folders</> },
+              { value: 'queue' as const, label: <>Queue</> },
               ...(usb ? [{ value: 'usb' as const, label: <>USB</> }] : []),
             ]}
           />
-          <button className="btn ml-auto h-[40px] px-3! text-[15px]!"><ArrowDownWideNarrow size={18} /> Newest</button>
+          <button className="btn ml-auto h-[40px] w-[44px] p-0!"><ArrowDownWideNarrow size={18} /></button>
           <div className="seg">
             <button className={`h-[38px]! w-[42px] justify-center p-0! ${grid ? chosen : ''}`}><LayoutGrid size={18} /></button>
             <button className={`h-[38px]! w-[42px] justify-center p-0! ${grid ? '' : chosen}`}><List size={18} /></button>

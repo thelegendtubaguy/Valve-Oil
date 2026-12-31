@@ -2,7 +2,7 @@
 //! picture, the print time against the slicer's estimate, the filament used, Print again and Done, and the heaters
 //! with what each is doing as they cool.
 
-use super::super::frame::CONTENT;
+use super::super::frame::content;
 use super::super::printing;
 use super::super::Action;
 use super::{PrintAction, SlipPage};
@@ -33,7 +33,7 @@ pub fn ending(state: JobState) -> (&'static str, Tone) {
 
 /// The two stats: (label, value, line under it).
 pub fn stats(s: &State, job: &Job) -> [(String, String, String); 2] {
-    let meta = s.meta.get(&job.filename);
+    let meta = s.job_meta();
     let slicer =
         meta.and_then(|m| m.estimated_time).filter(|e| *e > 0.0).map_or(String::new(), |e| match s.language() {
             crate::data::i18n::Language::Hungarian => {
@@ -92,7 +92,7 @@ pub fn stats(s: &State, job: &Job) -> [(String, String, String); 2] {
 }
 
 pub fn draw(ui: &mut Ui<Action>, s: &State, job: &Job) {
-    let (card, column) = CONTENT.split_right(COLUMN, GAP);
+    let (card, column) = content().split_right(COLUMN, GAP);
     widgets::card(ui, card);
     let inner = card.inset(16.0);
     let t = ui.theme;
@@ -101,23 +101,23 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, job: &Job) {
     // The title, and how it ended in a 14 px pill at the right.
     let (end, tone) = ending(job.state);
     let end = ui.tr(end);
-    let style = TextStyle::new(14.0, CONTROL);
+    let style = TextStyle::new(15.0, CONTROL);
     let pill_w = 9.0 + ui.measure(end, &style) + 11.0;
     printing::title(ui, inner, s, job, Some(pill_w));
     pill(ui, inner.right() - pill_w, inner.y, end, tone);
 
-    let pic = Rect::new(inner.x, inner.y + 51.0 + GAP, THUMB, THUMB);
+    let pic = Rect::new(inner.x, inner.y + printing::TITLE_H + GAP, THUMB, THUMB);
     let fraction = if job.state == JobState::Complete { 1.0 } else { job.height_fraction() as f32 };
     printing::thumb_fill(ui, pic, s, &job.filename, fraction);
     let x = pic.right() + 16.0;
     let w = inner.right() - x;
     // Each stat is an 11 px label, an 18 px value (leading-tight), and a 13 px line; 12 between, centred by the picture.
-    let one = lh(11.0) + 18.0 * 1.25 + lh(13.0);
+    let one = lh(12.5) + 19.0 * 1.25 + lh(14.0);
     let mut y = pic.y + (THUMB - (2.0 * one + GAP)) / 2.0;
     for (k, v, sub) in stats(s, job) {
         widgets::section_label(ui, x, y, &k);
-        widgets::text_fit(ui, x, y + lh(11.0), 18.0 * 1.25, &v, TextStyle::new(18.0, BOLD), ink, w);
-        widgets::text_fit(ui, x, y + lh(11.0) + 22.5, lh(13.0), &sub, TextStyle::new(13.0, 400), ink_2, w);
+        widgets::text_fit(ui, x, y + lh(12.5), 19.0 * 1.25, &v, TextStyle::new(19.0, BOLD), ink, w);
+        widgets::text_fit(ui, x, y + lh(12.5) + 22.5, lh(14.0), &sub, TextStyle::new(14.0, 400), ink_2, w);
         y += one + GAP;
     }
 
@@ -125,10 +125,10 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, job: &Job) {
     let message = s.printer.text("print_stats", "message").trim().to_string();
     if !message.is_empty() && job.state == JobState::Error {
         let top = pic.bottom() + GAP;
-        let h = (row.y - GAP - top).min(8.0 + 2.0 * lh(14.0) + 8.0);
+        let h = (row.y - GAP - top).min(8.0 + 2.0 * lh(15.0) + 8.0);
         printing::message_box(ui, Rect::new(inner.x, top, inner.w, h), &message, true);
     }
-    let repeat = Label::new(ui.tr("Print again"), 16.0).icon(Icon::RotateCcw, 20.0);
+    let repeat = Label::new(ui.tr("Print again"), 17.0).icon(Icon::RotateCcw, 20.0);
     let first = ((row.w - GAP) / 2.0).max(repeat.width(ui));
     let (again, done) = row.split_left(first, GAP);
     // Print again only for a file in the G-code folder, and not while the bed dries. QIDI's power-loss copy outside
@@ -138,7 +138,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, job: &Job) {
         let action = Action::PrintAgain(job.filename.clone());
         widgets::button(ui, again, ButtonKind::Primary, repeat, action, s.printer.ready());
     }
-    let label = Label::new(ui.tr("Done"), 16.0).icon(Icon::Check, 20.0);
+    let label = Label::new(ui.tr("Done"), 17.0).icon(Icon::Check, 20.0);
     widgets::button(ui, done, ButtonKind::Plain, label, Action::Print(PrintAction::Done), s.printer.ready());
 
     heaters(ui, column, s);
@@ -218,7 +218,7 @@ impl Slip {
     }
 
     pub fn draw(&self, ui: &mut Ui<Action>, s: &State, page: SlipPage) {
-        let (card, column) = CONTENT.split_right(COLUMN, GAP);
+        let (card, column) = content().split_right(COLUMN, GAP);
         widgets::card(ui, card);
         heaters(ui, column, s);
         let t = ui.theme;
@@ -235,11 +235,14 @@ impl Slip {
         } else {
             lang.select("Cancelling print automatically", "Принтер отменяет печать")
         };
-        line(ui, x + 56., 81., title, 20., BOLD, t.bad);
-        line(ui, x + 56., 109., &self.filename, 15., SEMIBOLD, t.ink_2);
+        line(ui, x + 56., 81., title, 21., BOLD, t.bad);
+        line(ui, x + 56., 109., &self.filename, 16., SEMIBOLD, t.ink_2);
         ui.push(Step::Box { r: Rect::new(x, 146., r.w, 1.), radius: 0., fill: t.line, ring: None });
-        line(ui, x, 162., &self.cause(s), 23., BOLD, t.ink);
         let row = Rect::new(x, r.bottom() - 54., r.w, 54.);
+        // Laid out for an 800x480 screen under the line at 146, and drawn closer on a shorter one.
+        let k = ((row.y - 17. - 146.) / (381. - 146.)).min(1.);
+        let down = |y: f32| 146. + (y - 146.) * k;
+        line(ui, x, down(162.), &self.cause(s), 23., BOLD, t.ink);
         let (label, icon, next) = if page == SlipPage::Details {
             let cycles = format!("{} {}", lang.select("Missed step cycles:", "Пропущено циклов:"), self.cycles);
             let events = [
@@ -249,14 +252,19 @@ impl Slip {
             ];
             for (i, (at, what)) in events.into_iter().enumerate() {
                 let Some(at) = at else { continue };
-                let y = 200. + i as f32 * 33.;
+                let y = down(200. + i as f32 * 33.);
                 let mut clock = format::clock(at, s.twelve_hour, lang);
                 let end = clock.find(' ').unwrap_or(clock.len());
                 clock.insert_str(end, &format!(":{:02}", at as u64 % 60));
-                line(ui, x, y, &clock, 16., SEMIBOLD, t.ink_2);
-                line(ui, x + 120., y, what, 16., SEMIBOLD, if i == 1 { t.bad } else { t.ink });
+                line(ui, x, y, &clock, 17., SEMIBOLD, t.ink_2);
+                line(ui, x + 120., y, what, 17., SEMIBOLD, if i == 1 { t.bad } else { t.ink });
             }
-            ui.push(Step::Box { r: Rect::new(x, 310., r.w, 71.), radius: 10., fill: t.inset, ring: None });
+            ui.push(Step::Box {
+                r: Rect::new(x, down(310.), r.w, down(381.) - down(310.)),
+                radius: 10.,
+                fill: t.inset,
+                ring: None,
+            });
             if let Some(mm) = self.belt_mm {
                 let belt = match lang {
                     Language::Hungarian => format!("Szíjelmozdulás: {mm:.1} mm"),
@@ -266,14 +274,14 @@ impl Slip {
                     Language::Chinese => format!("等效皮带行程：{mm:.1} mm"),
                     Language::Japanese => format!("ベルトの移動量に換算：{mm:.1} mm"),
                 };
-                line(ui, x + 12., 320., &belt, 16., SEMIBOLD, t.ink);
+                line(ui, x + 12., down(320.), &belt, 17., SEMIBOLD, t.ink);
             }
             line(
                 ui,
                 x + 12.,
-                346.,
+                down(346.),
                 lang.select("Actual toolhead shift unknown.", "Точное смещение головки неизвестно."),
-                16.,
+                17.,
                 400,
                 t.ink_2,
             );
@@ -282,38 +290,51 @@ impl Slip {
             line(
                 ui,
                 x,
-                201.,
+                down(201.),
                 lang.select("The printer lost the toolhead position.", "Принтер потерял положение головки."),
-                17.,
+                19.,
                 400,
                 t.ink_2,
             );
-            line(ui, x, 226., lang.select("This print can't resume.", "Продолжить печать нельзя."), 17., 400, t.ink_2);
-            ui.push(Step::Box { r: Rect::new(x, 270., r.w, 111.), radius: 10., fill: t.inset, ring: None });
+            line(
+                ui,
+                x,
+                down(226.),
+                lang.select("This print can't resume.", "Продолжить печать нельзя."),
+                19.,
+                400,
+                t.ink_2,
+            );
+            ui.push(Step::Box {
+                r: Rect::new(x, down(270.), r.w, down(381.) - down(270.)),
+                radius: 10.,
+                fill: t.inset,
+                ring: None,
+            });
             line(
                 ui,
                 x + 14.,
-                281.,
+                down(281.),
                 lang.select("Before moving the toolhead", "Перед перемещением головки"),
-                17.,
+                19.,
                 BOLD,
                 t.ink,
             );
             line(
                 ui,
                 x + 14.,
-                311.,
+                down(311.),
                 lang.select("Make sure the toolhead path is clear.", "Убедитесь, что путь головки свободен."),
-                16.,
+                17.,
                 400,
                 t.ink,
             );
             line(
                 ui,
                 x + 14.,
-                337.,
+                down(337.),
                 lang.select("Then home X and Y together.", "Затем выполните базирование X и Y."),
-                16.,
+                17.,
                 400,
                 t.ink,
             );
@@ -325,7 +346,7 @@ impl Slip {
                 x,
                 row.y + 14.,
                 lang.select("Wait for the printer to stop.", "Дождитесь остановки принтера."),
-                17.,
+                19.,
                 SEMIBOLD,
                 t.ink_2,
             );
@@ -348,11 +369,11 @@ fn pill(ui: &mut Ui<Action>, x: f32, y: f32, s: &str, tone: Tone) {
         Tone::Accent => (t.accent_tint, t.accent_ink),
         Tone::Muted => (t.inset, t.ink_2),
     };
-    let style = TextStyle::new(14.0, CONTROL);
+    let style = TextStyle::new(15.0, CONTROL);
     let w = 9.0 + ui.measure(s, &style) + 11.0;
-    let h = lh(14.0) + 8.0;
+    let h = lh(15.0) + 8.0;
     ui.push(Step::Box { r: Rect::new(x, y, w, h), radius: h / 2.0, fill, ring: None });
-    widgets::text(ui, x + 9.0, y + 4.0, lh(14.0), s, style, ink);
+    widgets::text(ui, x + 9.0, y + 4.0, lh(15.0), s, style, ink);
 }
 
 /// The mockup's `IdleRow` for each heater.
@@ -382,15 +403,15 @@ fn idle_row(ui: &mut Ui<Action>, r: Rect, s: &State, h: &Heater) {
         ui,
         inner.x + 12.0,
         inner.y,
-        lh(14.0),
+        lh(15.0),
         &crate::data::printer::heater_label(&h.object, s.language()),
-        TextStyle::new(14.0, SEMIBOLD),
+        TextStyle::new(15.0, SEMIBOLD),
         ink_2,
     );
     let (right, right_color) =
         if target > 0.0 { (format!("→ {target:.0}°"), accent_ink) } else { (ui.tr("Off").into(), ink_3) };
-    let style = TextStyle::new(13.0, 400);
-    widgets::text_right(ui, inner.right(), inner.y + (21.0 - lh(13.0)) / 2.0, lh(13.0), &right, style, right_color);
+    let style = TextStyle::new(14.0, 400);
+    widgets::text_right(ui, inner.right(), inner.y + (21.0 - lh(14.0)) / 2.0, lh(14.0), &right, style, right_color);
 
     // The reading row (28 px, leading-none) spread between the name row and the 30 px sparkline.
     let free = (inner.h - 21.0 - 28.0 - 30.0).max(0.0) / 2.0;
@@ -416,7 +437,7 @@ fn idle_row(ui: &mut Ui<Action>, r: Rect, s: &State, h: &Heater) {
         ui,
         inner.x,
         base,
-        &[(&reading, TextStyle::new(28.0, BOLD), ink, 0.0), (&doing, TextStyle::new(13.0, 400), ink_3, 8.0)],
+        &[(&reading, TextStyle::new(28.0, BOLD), ink, 0.0), (&doing, TextStyle::new(14.0, 400), ink_3, 8.0)],
     );
     if let Some(log) = log {
         let spark = Rect::new(inner.x, inner.bottom() - 30.0, inner.w, 30.0);

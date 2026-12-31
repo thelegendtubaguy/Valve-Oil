@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use vo_common::{clock, command};
 
-use super::units;
 use super::util::{is_file, unix_time};
+use super::{live, units};
 
 pub const TIMER: &str = "/etc/systemd/system/vo-auto-update.timer";
 const TIMER_OBJECT: &str = "/org/freedesktop/systemd1/unit/vo_2dauto_2dupdate_2etimer";
@@ -25,9 +25,10 @@ static NEXT_CHECK: Mutex<Cached<Option<String>>> = Mutex::new(Cached {
     until: None,
     value: None,
 });
-/// Whether the timer's update check runs now: its oneshot service is "activating" while it runs.
+/// Whether the timer's update check runs now: its oneshot service is "activating" while it runs. One that waits for a
+/// paired printer's download doesn't count, since Update now and an install go ahead of it.
 pub fn check_running() -> bool {
-    units::any_state([units::CHECK_SERVICE], &["activating"]) == [true]
+    units::any_state([units::CHECK_SERVICE], &["activating"]) == [true] && !live::waits_for_release()
 }
 
 /// When the update check's timer next runs it (ISO 8601 UTC), or None when it isn't scheduled or can't be read.

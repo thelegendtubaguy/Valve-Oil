@@ -13,7 +13,7 @@ const fresh = () => ({
   answer: null as null | ((method: string, params: Record<string, unknown>) => unknown),
   handlers: new Map<string, Set<Handler>>(),
   stateFns: new Set<(s: string) => void>(),
-  printer: { conn: 'open', server: { components: ['history', 'job_queue'] }, status: {} as Record<string, unknown>, historyRev: 0, fileRevs: {} },
+  printer: { conn: 'open', server: { components: ['history'] }, status: {} as Record<string, unknown>, historyRev: 0, fileRevs: {} },
 })
 // One fake for every copy of this module, as tests that reset modules load it again.
 const g = globalThis as { __voFakeMoonraker?: ReturnType<typeof fresh> }

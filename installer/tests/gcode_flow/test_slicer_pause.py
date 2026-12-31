@@ -3,8 +3,9 @@ hand, and the resume after it, on every printer and from both slicer packs."""
 from __future__ import annotations
 
 import unittest
+from unittest import mock
 
-from installer.tests.gcode_flow import checks, slicer
+from installer.tests.gcode_flow import checks, hardware, slicer
 from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter
 from installer.tests.gcode_flow.qidi import BoxSetup
 
@@ -107,6 +108,45 @@ class SlicerPauseTests(checks.FlowTestCase):
                             self.assertEqual(printer.status("extruder")["target"], PRINT_TEMPERATURE)
 
 
+class ZDriverModeTests(checks.FlowTestCase):
+    def z_driver_commands(self, value):
+        """The Z drivers' SET_TMC_FIELD VELOCITY= values through a Max 4 print that pauses and resumes."""
+        sent = []
+
+        class Driver(hardware.StepperDriver):
+            def __init__(self, config):
+                super().__init__(config)
+                stepper = config.get_name().split()[-1]
+                handlers = config.get_printer().lookup_object("gcode").mux_commands["SET_TMC_FIELD"][1]
+                handlers[stepper] = lambda gcmd: sent.append((stepper, gcmd.get_float("VELOCITY")))
+
+        variables = {} if value is None else {"vo_quiet_z_motors": value}
+        with mock.patch.object(hardware, "StepperDriver", Driver):
+            printer = FlowPrinter("max4", box=CASES["Box on"], variables=variables)
+            job = slicer.print_with_pause("orca", "max4")
+            printer.run("SET_PRINT_MAIN_STATUS MAIN_STATUS=printing")
+            printer.start_print(job.text, nozzle=PRINT_TEMPERATURE)
+            self.assertEqual(printer.status("print_stats_manager")["main_status"], "pausing")
+            printer.run("RESUME")
+            printer.reactor.advance(printer.reactor.monotonic())
+        checks.assert_no_errors(self, printer)
+        self.assertEqual(printer.status("print_stats")["state"], "complete")
+        self.assertEqual(printer.status("print_stats_manager")["main_status"], "printing")
+        return [velocity for stepper, velocity in sent if stepper == "stepper_z"], \
+            [velocity for stepper, velocity in sent if stepper == "stepper_z1"]
+
+    def test_quiet_z_motors_keeps_stealthchop_through_a_print_and_its_resume(self):
+        """QIDI's Max 4 status module switches both Z drivers to the louder SpreadCycle (VELOCITY=0) for `printing`,
+        a resume included. vo_quiet_z_motors = 1 must keep them out of it, or a resumed print turns loud again, and
+        both motors must always be in the same mode, since they carry one bed."""
+        stealthchop, spreadcycle = 9999999999., 0.
+        for value, expected in ((None, [spreadcycle, stealthchop, spreadcycle]),
+                                (0, [spreadcycle, stealthchop, spreadcycle]),
+                                (1, [stealthchop])):
+            with self.subTest(vo_quiet_z_motors=value):
+                self.assertEqual(self.z_driver_commands(value), (expected, expected))
+
+
 class StepLossMonitor:
     """vo_step_loss_monitor as RESUME reads it: the step cycles each X/Y motor slipped since X and Y were last homed,
     which homing both clears. Notes how many moves the toolhead had queued when the first axis homed. It takes the
@@ -175,6 +215,64 @@ class ResumeAfterASlipTests(checks.FlowTestCase):
                 checks.assert_no_errors(self, printer)
                 self.assertEqual(printer.status("print_stats")["state"], "complete")
                 self.assertEqual(self.homes(printer), [])
+
+
+class Smart5SlipTests(checks.FlowTestCase):
+    """The Smart 5's mainboard with Valve Oil's firmware counts the step cycles its X and Y motors lose, and
+    vo_step_loss_monitor reads them from its memory (firmware/smart5-mcu/step_loss.c)."""
+    CYCLES_X = 0x3650 + 80 + 56
+
+    def slipped(self, **variables):
+        """A print during which X falls 4 step cycles behind, 3.12 mm of belt."""
+        printer = FlowPrinter("smart5", box=CASES["no Box"], variables=variables,
+                              mainboard="02.01.01.110-valve-oil.1")
+        memory = printer.lookup_object("mcu").memory
+        memory.update({0x3650: 0x504c5356, 0x3654: 1})
+        monitor = printer.lookup_object("vo_step_loss_monitor")
+        self.assertTrue(monitor.get_status()["available"])
+        monitor.corexy = True  # as the printer's kinematics are, by their class's name
+
+        def slip(gcmd):
+            printer.reactor.pause(printer.reactor.monotonic() + 3.)
+            memory[self.CYCLES_X] = 4  # ahead of the mainboard's steps, which run against Klipper's
+            printer.reactor.pause(printer.reactor.monotonic() + 3.)
+        printer.gcode.register_command("TEST_SLIP", slip)
+        printer.start_print("G1 X155 Y150 E0.5 F3000\nTEST_SLIP\nG1 X160 Y150 E0.5 F3000\n"
+                            "G1 X150 Y150 E0.5 F3000", nozzle=PRINT_TEMPERATURE)
+        printer.reactor.advance(printer.reactor.monotonic() + 1.)
+        # The console names the slip, once, only with the monitor on.
+        slips = [line for line in printer.responses.lines if "stepper_x motor slipped 4 step cycles" in line]
+        self.assertEqual(len(slips), 1 if variables else 0, printer.responses.lines)
+        for line in slips:
+            printer.responses.lines.remove(line)
+        checks.assert_no_errors(self, printer)
+        return printer, monitor
+
+    def homes(self, printer):
+        return [c.line for c in printer.trace if c.name == "G28" and "O" not in c.line.split()[1:]]
+
+    def test_a_slip_is_only_logged_until_the_monitor_is_turned_on(self):
+        printer, monitor = self.slipped()
+        self.assertEqual(printer.status("print_stats")["state"], "complete")
+        self.assertEqual((monitor.get_status()["slipped_cycles"], monitor.message), ({}, None))
+        self.assertEqual(self.homes(printer), [])
+
+    def test_turned_on_a_slip_pauses_and_the_resume_homes_first(self):
+        printer, monitor = self.slipped(vo_step_loss_monitor=1)
+        self.assertEqual(printer.status("print_stats")["state"], "paused")
+        self.assertEqual(monitor.get_status()["slipped_cycles"], {"x": 4})
+        printer.set_filament_detected(True)
+        printer.run("RESUME")
+        printer.reactor.advance(printer.reactor.monotonic() + 1.)
+        self.assertEqual(printer.status("print_stats")["state"], "complete")
+        self.assertEqual(self.homes(printer), ["G28 X Y"])
+        self.assertEqual(monitor.get_status()["slipped_cycles"], {})
+
+    def test_recovery_corrects_the_position_and_the_print_goes_on(self):
+        printer, monitor = self.slipped(vo_step_loss_recovery=1)
+        self.assertEqual(printer.status("print_stats")["state"], "complete")
+        self.assertEqual(sum(c.name == "VO_STEP_LOSS_CORRECT" for c in printer.trace), 1)
+        self.assertEqual((self.homes(printer), monitor.get_status()["slipped_cycles"]), ([], {}))
 
 
 class PauseInsideACancelledPartTests(checks.FlowTestCase):

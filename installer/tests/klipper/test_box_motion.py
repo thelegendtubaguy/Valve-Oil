@@ -17,7 +17,7 @@ from installer.tests.klipper_fakes import KLIPPY, NEVER, CommandError, load_extr
 STEP_DIST = .01
 # Where each sensor sits along the filament path, in mm from the slot's inlet sensor.
 HUB_AT, TOOLHEAD_AT = 300., 1100.
-PROFILES = {"max4": (930, 240), "plus5": (720, 250), "smart5": (610, 250), "q2": (660, 350)}
+PROFILES = {"max4": (950, 240), "plus5": (820, 280), "smart5": (610, 250), "q2": (660, 350)}
 
 
 # ------------------------------------------------------------------ Klipper's C helpers
@@ -561,7 +561,8 @@ def load_module():
     chelper.get_ffi = lambda: (Ffi(), Ffi())
     # Its parts, which it imports from beside it as Klipper installs them.
     parts = {f"extras.vo_{name}": load_extra(name, f"extras.vo_{name}")
-             for name in ("box_motion_feed", "box_motion_insert", "box_motion_load", "box_motion_print")}
+             for name in ("box_flow_record", "box_motion_feed", "box_motion_insert", "box_motion_load",
+                          "box_motion_print")}
     return load_extra("box_motion", "extras.vo_box_motion", stand_ins={
         "extras": extras, "extras.force_move": FORCE_MOVE, "extras.homing": HOMING, "chelper": chelper, **parts})
 
@@ -932,14 +933,14 @@ class MotionSettingsTests(unittest.TestCase):
                                            "vo_box_load_fast_speed": 90, "vo_box_load_fast_speed_slot1": "fast"})
         status = motion.get_status()
         self.assertEqual(status["effective"]["park_length"], 260)
-        self.assertEqual(status["effective"]["hub_speed"], 150)
+        self.assertEqual(status["effective"]["hub_speed"], 125)
         # A slot's invalid value falls back to the value for all slots.
         self.assertEqual(status["slots"]["slot1"]["effective"]["fast_speed"], 90)
         self.assertEqual(status["settings"]["park_length"], 5000)
         self.assertIsNone(status["slots"]["slot1"]["settings"]["fast_speed"])
         self.assertEqual(sorted(status["problems"]), [
             "FAST_SPEED (slot 1): saved 'fast' is not a whole number from 10 to 150 mm/s; using 90",
-            "HUB_SPEED: saved 85.5 is not a whole number from 10 to 150 mm/s; using 150",
+            "HUB_SPEED: saved 85.5 is not a whole number from 10 to 150 mm/s; using 125",
             "PARK_LENGTH: saved 5000 is not a whole number from 260 to 1000 mm; using 260"])
         # The console says so when Klipper starts, once.
         reported = [line for line in printer.gcode.responses if line.startswith("Box motion: ")]
@@ -958,7 +959,7 @@ class MotionSettingsTests(unittest.TestCase):
         printer, motion = start(profile="max4")
         printer.gcode.run("VO_BOX_MOTION", SLOT=4, FAST_LENGTH=800)
         printer.gcode.run("VO_BOX_MOTION", FAST_LENGTH=1000)
-        self.assertEqual(motion.approach_limit(4), 240 + 130)
+        self.assertEqual(motion.approach_limit(4), 240 + 150)
         self.assertEqual(motion.approach_limit(0), 240)
 
     def test_a_printer_without_the_profile_values_uses_qidis_plus5_lengths(self):

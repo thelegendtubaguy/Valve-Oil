@@ -404,6 +404,7 @@ class PressureAdvanceTests(checks.FlowTestCase):
         stepper.name = "extruder"
         stepper.pressure_advance, stepper.pressure_advance_smooth_time = 0., .04
         applied, logged = [], []
+        stepper.curve = None
         stepper._set_pressure_advance = lambda pa, st: applied.append((pa, st)) or setattr(
             stepper, "pressure_advance", pa) or setattr(stepper, "pressure_advance_smooth_time", st)
         rollover = {}

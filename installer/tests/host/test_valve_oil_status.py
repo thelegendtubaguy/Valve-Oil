@@ -180,7 +180,7 @@ class UpdateNowRunTests(unittest.TestCase):
             mock.patch.object(update_now.safety, "ensure_no_recovery_sentinel"),
             mock.patch.object(update_now.safety, "ensure_printer_idle"),
             mock.patch.object(update_now.safety, "ensure_klipper_ready"),
-            mock.patch.object(update_now, "fetch_latest_checksum", return_value="a" * 64),
+            mock.patch.object(update_now, "fetch_latest_release", return_value=("a" * 64, None)),
             mock.patch.object(update_now, "run_latest_installer", side_effect=install),
         ]
         with contextlib.ExitStack() as stack:
@@ -188,6 +188,8 @@ class UpdateNowRunTests(unittest.TestCase):
                 stack.enter_context(seam)
             self.assertTrue(update_now.run_update_now(paths=paths, reporter=create_reporter(io.StringIO(), prefer_plain=True), environ={}))
         self.assertEqual(installs, [auto_update.DEFAULT_DEV_ARCHIVE_URL])
+        # vo-peers tells paired printers of the release from what GitHub answered.
+        self.assertEqual(auto_update.cached_latest_release(paths, auto_update.UpdateChannel.EXPERIMENTAL)[0], ("a" * 64, None))
         self.assertEqual(json.loads(auto_update.state_path(paths).read_text())["latest_channel"], "dev")
 
         auto_update.set_experimental_updates(paths, False)

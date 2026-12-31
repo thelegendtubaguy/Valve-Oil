@@ -83,6 +83,7 @@ Valve Oil only flashes board bootloader and firmware builds it recognizes. When 
 
 - **On a new install**, nothing is installed and no board is changed. The installer names the board, such as `THR: its bootloader is not supported yet (bootloader SHA-256 …). Nothing was installed and the board was not changed.`, and prints a link to a prefilled support issue. Open it and submit it. A new install is also refused when a Box listed in the touchscreen's Box setup isn't connected (connect it, or remove it in the Box setup), or when the boards can't be read because Klipper isn't ready.
 - **On an update**, an unsupported THR or mainboard keeps its firmware, and so does the other one of the two. Everything else updates, except the QIDI firmware. A printer warning, such as `The THR can't get Valve Oil's firmware yet.`, links to the prefilled issue. Once a release supports the board, the next install or automatic update flashes it.
+- **An unsupported Smart 5 mainboard** keeps its firmware, with the same warning, on a new install too, and everything else goes ahead. The [step-loss monitor](tools.md#xy-step-loss-monitor) then doesn't run.
 - **An unsupported USB Box** keeps its firmware, with the warning `Box N can't get the Valve Oil Box firmware yet.`, and the rest of the install goes ahead. The Box is [left out](qidi-box.md#a-box-thats-left-out) until a release supports it. See [QIDI Box firmware](firmware.md#qidi-box-firmware).
 
 An install after an uninstall counts as new.
@@ -264,6 +265,8 @@ Turn automatic updates on or off with the **Automatic updates** switch in Fluidd
 **Check now**, on Valve Oil UI's [Updates](valve-oil-ui.md#updates) screen, runs the check and asks GitHub straight away instead of waiting for the next check. It only looks, with automatic updates on or off, so it installs nothing and the printer can keep printing. The screen then shows what's waiting, and **Update now** installs it. Automatic updates still install it at their next check. It can't start while another check, an update, or an uninstall runs, and **Update now** and **Uninstall** can't start until it finishes.
 
 Automatic updates don't need the `qidi` password, so they keep working after you [change it](#the-qidi-password).
+
+[Paired printers](paired-printers.md#choose-what-to-share) tell each other about a new release and copy it from the first one that downloaded it. If the copy can't be had or doesn't match GitHub's checksum, the printer downloads it from GitHub.
 
 #### Experimental updates
 

@@ -13,7 +13,7 @@ use crate::gfx::color::Color;
 use crate::gfx::geom::Rect;
 use crate::gfx::icons::Icon;
 use crate::gfx::text::{baseline, TextStyle};
-use crate::screens::frame::CONTENT;
+use crate::screens::frame::content;
 use crate::screens::Action;
 use crate::ui::frame::Ui;
 use crate::ui::step::{Ring, Step};
@@ -157,8 +157,8 @@ impl HeaterSetup {
 
 pub fn draw(ui: &mut Ui<Action>, s: &State, b: &BoxModel, h: &HeaterSetup) {
     let Some(c) = b.climate(h.number) else { return };
-    widgets::card(ui, CONTENT);
-    let inner = CONTENT.inset(16.0);
+    widgets::card(ui, content());
+    let inner = content().inset(16.0);
     if heating(Some(c)).is_some() {
         running(ui, s, b, h, c, inner);
     } else {
@@ -226,10 +226,10 @@ fn off(ui: &mut Ui<Action>, s: &State, b: &BoxModel, h: &HeaterSetup, c: &Climat
                 format!("До {} °C — предел QIDI для {types} в {where_}.", gnum(max))
             }
         };
-        let st = TextStyle::new(14.0, REGULAR);
+        let st = TextStyle::new(15.0, REGULAR);
         for l in widgets::wrap(ui, &note, &st, inner.w, 2) {
-            widgets::text(ui, inner.x, y, lh(14.0), &l, st, ink_3);
-            y += lh(14.0);
+            widgets::text(ui, inner.x, y, lh(15.0), &l, st, ink_3);
+            y += lh(15.0);
         }
     }
     if b.can_time_heat {
@@ -243,7 +243,7 @@ fn off(ui: &mut Ui<Action>, s: &State, b: &BoxModel, h: &HeaterSetup, c: &Climat
         ui,
         start,
         ButtonKind::Primary,
-        Label::new(&label, 17.0).icon(Icon::Flame, 20.0),
+        Label::new(&label, 19.0).icon(Icon::Flame, 20.0),
         BoxAction::StartHeat.into(),
         ok,
     );
@@ -267,7 +267,7 @@ fn running(ui: &mut Ui<Action>, s: &State, b: &BoxModel, h: &HeaterSetup, c: &Cl
     });
     let p = panel.inset_xy(14.0, 12.0);
     let mut y = p.y;
-    ui.push(Step::Icon { icon: Icon::Flame, x: p.x, y: y + (lh(20.0) - 20.0) / 2.0, size: 20.0, color: accent_ink });
+    ui.push(Step::Icon { icon: Icon::Flame, x: p.x, y: y + (lh(21.0) - 20.0) / 2.0, size: 20.0, color: accent_ink });
     let title = match s.language() {
         crate::data::i18n::Language::Hungarian => format!("Fűtés {} °C-ra", gnum(target)),
         crate::data::i18n::Language::English => format!("Heating to {} °C", gnum(target)),
@@ -276,10 +276,10 @@ fn running(ui: &mut Ui<Action>, s: &State, b: &BoxModel, h: &HeaterSetup, c: &Cl
         crate::data::i18n::Language::Japanese => format!("{} °C に加熱中", gnum(target)),
         crate::data::i18n::Language::Russian => format!("Нагрев до {} °C", gnum(target)),
     };
-    widgets::text(ui, p.x + 20.0 + 8.0, y, lh(20.0), &title, TextStyle::new(20.0, BOLD), accent_ink);
-    now_right(ui, p.right(), y + lh(20.0) / 2.0, c);
-    y += lh(20.0) + 4.0;
-    let base = baseline(y, lh(15.0), 15.0);
+    widgets::text(ui, p.x + 20.0 + 8.0, y, lh(21.0), &title, TextStyle::new(21.0, BOLD), accent_ink);
+    now_right(ui, p.right(), y + lh(21.0) / 2.0, c);
+    y += lh(21.0) + 4.0;
+    let base = baseline(y, lh(16.0), 16.0);
     match left {
         Some(l) if l > 0.0 => {
             let time = match s.language() {
@@ -315,23 +315,23 @@ fn running(ui: &mut Ui<Action>, s: &State, b: &BoxModel, h: &HeaterSetup, c: &Cl
                 p.x,
                 base,
                 &[
-                    (&time, TextStyle::new(15.0, SEMIBOLD), ink, 0.0),
-                    (&ends, TextStyle::new(15.0, REGULAR), ink_2, 0.0),
+                    (&time, TextStyle::new(16.0, SEMIBOLD), ink, 0.0),
+                    (&ends, TextStyle::new(16.0, REGULAR), ink_2, 0.0),
                 ],
             )
         }
-        Some(_) => widgets::text(ui, p.x, y, lh(15.0), ui.tr("Ending"), TextStyle::new(15.0, SEMIBOLD), ink),
+        Some(_) => widgets::text(ui, p.x, y, lh(16.0), ui.tr("Ending"), TextStyle::new(16.0, SEMIBOLD), ink),
         None => widgets::text(
             ui,
             p.x,
             y,
-            lh(15.0),
+            lh(16.0),
             ui.tr("Holds until you turn it off."),
-            TextStyle::new(15.0, REGULAR),
+            TextStyle::new(16.0, REGULAR),
             ink_2,
         ),
     };
-    y += lh(15.0) + 10.0;
+    y += lh(16.0) + 10.0;
     let (fraction, caption) = progress(c, s.language());
     let track = Rect::new(p.x, y, p.w, 6.0);
     ui.push(Step::Box { r: track, radius: 3.0, fill: accent.with_alpha(0.18), ring: None });
@@ -340,13 +340,17 @@ fn running(ui: &mut Ui<Action>, s: &State, b: &BoxModel, h: &HeaterSetup, c: &Cl
         ui.push(Step::Box { r: Rect::new(track.x, track.y, w, track.h), radius: 3.0, fill: accent, ring: None });
     }
     y += 6.0 + 6.0;
-    widgets::text(ui, p.x, y, lh(13.0), &caption, TextStyle::new(13.0, REGULAR), ink_3);
+    widgets::text(ui, p.x, y, lh(14.0), &caption, TextStyle::new(14.0, REGULAR), ink_3);
 
-    let mut y = panel.bottom() + 14.0;
+    // 14 between the panel and the rows of choices, closer where the buttons would cover them (the Q2's screen).
+    let rows = if max > 0.0 { 1.0 + b.can_time_heat as u8 as f32 } else { 0.0 };
+    let room = inner.bottom() - 56.0 - 10.0 - panel.bottom() - rows * (lh(12.5) + 10.0 + CHIP);
+    let gap = if rows > 0.0 { (room / rows).clamp(4.0, 14.0) } else { 14.0 };
+    let mut y = panel.bottom() + gap;
     if max > 0.0 {
         y = field(ui, inner.x, y, "Change to");
         temps(ui, inner.x, y, inner.w, h.heat_to, max);
-        y += CHIP + 14.0;
+        y += CHIP + gap;
         if b.can_time_heat {
             let y = field(ui, inner.x, y, "Turn off after");
             turn_off_after(ui, inner.x, y, inner.w, h, left);
@@ -358,7 +362,7 @@ fn running(ui: &mut Ui<Action>, s: &State, b: &BoxModel, h: &HeaterSetup, c: &Cl
         ui,
         off,
         ButtonKind::Danger,
-        Label::new(ui.tr("Turn off"), 17.0),
+        Label::new(ui.tr("Turn off"), 19.0),
         BoxAction::HeatOff.into(),
         b.ready,
     );
@@ -369,7 +373,7 @@ fn running(ui: &mut Ui<Action>, s: &State, b: &BoxModel, h: &HeaterSetup, c: &Cl
             ui,
             change,
             ButtonKind::Primary,
-            Label::new(&label, 17.0).icon(Icon::Flame, 20.0),
+            Label::new(&label, 19.0).icon(Icon::Flame, 20.0),
             BoxAction::StartHeat.into(),
             ok,
         );
@@ -379,7 +383,7 @@ fn running(ui: &mut Ui<Action>, s: &State, b: &BoxModel, h: &HeaterSetup, c: &Cl
 /// A field's small uppercase label; returns where its control goes.
 fn field(ui: &mut Ui<Action>, x: f32, y: f32, label: &'static str) -> f32 {
     widgets::section_label(ui, x, y, ui.tr(label));
-    y + lh(11.0) + 10.0
+    y + lh(12.5) + 10.0
 }
 
 /// The filament types that set the limit, each once.
@@ -409,7 +413,7 @@ fn temps(ui: &mut Ui<Action>, x: f32, y: f32, w: f32, chosen: f64, max: f64) {
 
 fn chip(ui: &mut Ui<Action>, r: Rect, text: &str, on: bool, action: BoxAction) {
     let kind = if on { ButtonKind::On } else { ButtonKind::Plain };
-    widgets::button(ui, r, kind, Label::new(text, 16.0), action.into(), true);
+    widgets::button(ui, r, kind, Label::new(text, 17.0), action.into(), true);
 }
 
 /// Never, a few common lengths, or any whole number of hours from 1 to 24. While a timed heat runs and nothing's
@@ -443,13 +447,13 @@ fn turn_off_after(ui: &mut Ui<Action>, x: f32, y: f32, w: f32, h: &HeaterSetup, 
         ui,
         minus,
         ButtonKind::Plain,
-        Label::new(ui.tr(""), 20.0).icon(Icon::Minus, 20.0),
+        Label::new(ui.tr(""), 21.0).icon(Icon::Minus, 20.0),
         BoxAction::TurnOff(TurnOff::Hours(shown.saturating_sub(1).max(1))).into(),
         shown > 1,
     );
     ui.push(Step::Box { r: value, radius: 10.0, fill: inset, ring: Some(Ring::inset(t.line, 1.0)) });
-    let num = TextStyle::new(20.0, BOLD);
-    let unit = TextStyle::new(14.0, SEMIBOLD);
+    let num = TextStyle::new(21.0, BOLD);
+    let unit = TextStyle::new(15.0, SEMIBOLD);
     let n = shown.to_string();
     let hour = match ui.locale() {
         crate::data::i18n::Language::Hungarian => "ó",
@@ -461,13 +465,13 @@ fn turn_off_after(ui: &mut Ui<Action>, x: f32, y: f32, w: f32, h: &HeaterSetup, 
     };
     let (nw, uw) = (ui.measure(&n, &num), ui.measure(hour, &unit));
     let tx = value.center_x() - (nw + 5.0 + uw) / 2.0;
-    let base = baseline(value.center_y() - lh(20.0) / 2.0, lh(20.0), 20.0);
+    let base = baseline(value.center_y() - lh(21.0) / 2.0, lh(21.0), 21.0);
     widgets::text_runs(ui, tx, base, &[(&n, num, ink, 0.0), (hour, unit, ink_3, 5.0)]);
     widgets::button(
         ui,
         plus,
         ButtonKind::Plain,
-        Label::new(ui.tr(""), 20.0).icon(Icon::Plus, 20.0),
+        Label::new(ui.tr(""), 21.0).icon(Icon::Plus, 20.0),
         BoxAction::TurnOff(TurnOff::Hours((shown + 1).min(24))).into(),
         shown < 24,
     );
@@ -479,7 +483,7 @@ fn readings(ui: &mut Ui<Action>, r: Rect, c: &Climate) {
     let (ink, ink_3) = (t.ink, t.ink_3);
     ui.push(Step::Box { r, radius: 12.0, fill: t.inset, ring: Some(Ring::inset(t.line, 1.0)) });
     let mid = r.center_y();
-    let base = baseline(mid - lh(16.0) / 2.0, lh(16.0), 16.0);
+    let base = baseline(mid - lh(17.0) / 2.0, lh(17.0), 17.0);
     let mut x = r.x + 14.0;
     let temp = c.temperature.map_or("—".to_string(), |v| format!("{v:.0} °C"));
     let hum = c.humidity.map_or("—".to_string(), |v| format!("{v:.0}%"));
@@ -490,7 +494,7 @@ fn readings(ui: &mut Ui<Action>, r: Rect, c: &Climate) {
         ui.push(Step::Icon { icon, x, y: mid - 8.0, size: 16.0, color });
         x += 16.0 + 7.0;
         let runs =
-            [(value.as_str(), TextStyle::new(16.0, BOLD), ink, 0.0), (what, TextStyle::new(16.0, REGULAR), ink_3, 6.0)];
+            [(value.as_str(), TextStyle::new(17.0, BOLD), ink, 0.0), (what, TextStyle::new(17.0, REGULAR), ink_3, 6.0)];
         x += widgets::text_runs(ui, x, base, &runs) + 22.0;
     }
 }
@@ -499,8 +503,8 @@ fn readings(ui: &mut Ui<Action>, r: Rect, c: &Climate) {
 fn now_right(ui: &mut Ui<Action>, right: f32, mid: f32, c: &Climate) {
     let t = ui.theme;
     let ink = t.ink;
-    let style = TextStyle::new(15.0, SEMIBOLD);
-    let base = baseline(mid - lh(15.0) / 2.0, lh(15.0), 15.0);
+    let style = TextStyle::new(16.0, SEMIBOLD);
+    let base = baseline(mid - lh(16.0) / 2.0, lh(16.0), 16.0);
     let temp = c.temperature.map_or("—".to_string(), |v| format!("{v:.0} °C"));
     let hum = c.humidity.map_or("—".to_string(), |v| format!("{v:.0}%"));
     let hc = humidity_color(ui, c.humidity);
@@ -551,8 +555,8 @@ fn progress(c: &Climate, language: crate::data::i18n::Language) -> (f32, String)
 /// VO UI's `.hd-warn`: an orange-tinted note with a warning sign. Returns its height.
 fn warn(ui: &mut Ui<Action>, x: f32, y: f32, w: f32, text: &str, max_lines: usize) -> f32 {
     let t = ui.theme;
-    let style = TextStyle::new(15.0, REGULAR);
-    let line = 15.0 * 1.4;
+    let style = TextStyle::new(16.0, REGULAR);
+    let line = 16.0 * 1.4;
     let lines = widgets::wrap(ui, text, &style, w - 24.0 - 16.0 - 8.0, max_lines);
     let h = 20.0 + line * lines.len() as f32;
     ui.push(Step::Box { r: Rect::new(x, y, w, h), radius: 10.0, fill: t.warn.with_alpha(0.12), ring: None });

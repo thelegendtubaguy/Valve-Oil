@@ -29,9 +29,9 @@ pub(super) fn draw(
         }
         Calibration::Chopper | Calibration::Phase | Calibration::ZOffset => return false,
     };
-    widgets::text_right(ui, r.right(), r.y, 36.0, counter, TextStyle::new(19.0, BOLD), ui.theme.accent_ink);
+    widgets::text_right(ui, r.right(), r.y, 36.0, counter, TextStyle::new(20.0, BOLD), ui.theme.accent_ink);
     let bottom = Rect::new(r.x, r.bottom() - 36.0, r.w, 30.0);
-    widgets::centered_label(ui, bottom, &Label::new(detail, 18.0), CONTROL, 0.0, ui.theme.ink_2);
+    widgets::centered_label(ui, bottom, &Label::new(detail, 19.0), CONTROL, 0.0, ui.theme.ink_2);
     widgets::centered_label(
         ui,
         Rect::new(r.x, bottom.y - 36.0, r.w, 30.0),
@@ -100,7 +100,7 @@ type Point = (f32, f32);
 // Viewed from the door, minimum Y is the wide edge at the bottom of the screen.
 fn project(x: f32, y: f32) -> Point {
     let width = 460.0 - 120.0 * y;
-    (super::CONTENT.center_x() + (x - 0.5) * width, 351.0 - y * 162.0)
+    (super::content().center_x() + (x - 0.5) * width, 351.0 - y * 162.0)
 }
 
 /// Static paths are built once when the bed routine starts, not on every frame.
@@ -128,7 +128,6 @@ impl Plate {
 
 fn bed(ui: &mut Ui<Action>, grid: &Grid, frame: u8) {
     let t = ui.theme;
-    // A filled polygon forces the renderer to redraw the entire plate under a moving head.
     ui.push(Step::Polyline { points: grid.plate.outline.clone(), color: t.ink_3, width: 2.0, dash: None });
     for line in &grid.plate.lines {
         ui.push(Step::Polyline { points: line.clone(), color: t.line_strong, width: 1.0, dash: None });

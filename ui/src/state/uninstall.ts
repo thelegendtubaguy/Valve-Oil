@@ -6,6 +6,7 @@
 // page says so and leads to Fluidd. A printer that doesn't answer at all is still restarting its services.
 import { createStore, patcher, useStore } from '../lib/store'
 import { errorText } from '../lib/browser'
+import { session } from '../lib/page'
 import { record } from '../lib/json'
 import { parseVoStatus, parseVoStatusJob, type VoStatusBlocker, type VoStatusJob } from '../qidi/vo-status'
 import { blockedBy, poll, recentStatus, statusRequest, valveOil, type ValveOilState } from './valve-oil'
@@ -37,7 +38,7 @@ export const UNINSTALL_POLL_MS = 3000
 
 function loadStarted(): { jobId: string; startedAt: number } | null {
   try {
-    const { jobId, startedAt } = record(JSON.parse(sessionStorage.getItem(STARTED_KEY) ?? 'null'))
+    const { jobId, startedAt } = record(JSON.parse(session.getItem(STARTED_KEY) ?? 'null'))
     if (typeof jobId === 'string' && typeof startedAt === 'number') return { jobId, startedAt }
   } catch {
     // Unreadable or refused: this tab didn't start one.
@@ -47,8 +48,8 @@ function loadStarted(): { jobId: string; startedAt: number } | null {
 
 function saveStarted(started: { jobId: string; startedAt: number } | null) {
   try {
-    if (started) sessionStorage.setItem(STARTED_KEY, JSON.stringify(started))
-    else sessionStorage.removeItem(STARTED_KEY)
+    if (started) session.setItem(STARTED_KEY, JSON.stringify(started))
+    else session.removeItem(STARTED_KEY)
   } catch {
     // Private browsing can refuse storage; this page still knows.
   }

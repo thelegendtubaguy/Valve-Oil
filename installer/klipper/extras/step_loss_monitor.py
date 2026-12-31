@@ -8,6 +8,14 @@
 # QIDI's software never reads it. Homing slips the same way against the frame,
 # so each home leaves its own whole-cycle offset.
 #
+# The Smart 5's X and Y have no such drivers. Its mainboard switches the coils
+# itself, and Valve Oil's firmware for it (firmware/smart5-mcu/step_loss.c)
+# follows each rotor by the voltage its magnet makes and counts the cycles it
+# loses. This module reads those counts from the mainboard's memory
+# (MainboardDetector) and takes each as a position error. There a slip is only
+# written to klippy.log until the saved variable is turned on, which has it
+# handled as on the Max 4.
+#
 # This module asks each driver for its position error (function 0x39, the only
 # query it sends) through QIDI's cl_interface queue, one request at a time,
 # while X and Y are homed and enabled. It records a baseline per motor at rest
@@ -37,8 +45,29 @@
 # false and recovery is off. On printers without QIDI's closed-loop drivers it
 # does nothing.
 
+import importlib
+import importlib.util
 import logging
+import os
+import sys
 import time
+
+
+def _shared(name):
+    """Valve Oil's shared module installed beside this one as vo_<name>.py:
+    extras.vo_<name> in Klipper, else the source file next to this one (the
+    tests load this file on its own)."""
+    if __package__:
+        return importlib.import_module("%s.vo_%s" % (__package__, name))
+    key = "vo_" + name
+    if key not in sys.modules:
+        folder = os.path.dirname(os.path.abspath(__file__))
+        spec = importlib.util.spec_from_file_location(
+            key, os.path.join(folder, name + ".py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        sys.modules[key] = module
+    return sys.modules[key]
 
 ENABLE_VARIABLE = "vo_step_loss_monitor"
 RECOVERY_VARIABLE = "vo_step_loss_recovery"
@@ -105,12 +134,59 @@ def parse_reply(data):
     return int.from_bytes(data[3:7], "big", signed=True)
 
 
+class MainboardDetector:
+    """The step loss counts of Valve Oil's firmware for the Smart 5's
+    mainboard, which it keeps since the mainboard started: for each motor the
+    net cycles its rotor is ahead of its steps, and the moves it didn't turn
+    for at all, whose cycles nothing counts."""
+    FIRMWARE = "02.01.01.110-valve-oil."
+    STATE, MAGIC, VERSION = 0x3650, 0x504c5356, 1
+    MOTORS = {"y": STATE + 8, "x": STATE + 80}
+    CYCLES, STOPPED = 56, 64
+
+    def __init__(self, printer, mcu, steppers):
+        self.printer, self.mcu = printer, mcu
+        # The mainboard counts Klipper's steps, negated with an inverted dir
+        # pin. A rotor ahead of its steps is a negative position error.
+        self.signs = {name: 1 if stepper.get_dir_inverted()[0] else -1
+                      for name, stepper in steppers.items()}
+        self.ram = None
+
+    @classmethod
+    def find(cls, printer, steppers):
+        """The detector, or None on any other mainboard firmware."""
+        if None in steppers.values() \
+                or printer.lookup_object("cuc x", None) is None:
+            return None
+        mcu = steppers["x"].get_mcu()
+        version = str(mcu.get_status().get("mcu_version"))
+        if not version.startswith(cls.FIRMWARE):
+            return None
+        return cls(printer, mcu, steppers)
+
+    def read(self, name):
+        """(position error in counts, moves the motor didn't turn for)"""
+        if self.ram is None:
+            ram = _shared("mainboard_ram").reader(self.printer, self.mcu)
+            if (ram.word(self.STATE), ram.word(self.STATE + 4)) != (
+                    self.MAGIC, self.VERSION):
+                raise ValueError("no step loss counts in the mainboard")
+            self.ram = ram
+        motor = self.MOTORS[name]
+        cycles = self.ram.word(motor + self.CYCLES)
+        if cycles & 0x80000000:
+            cycles -= 1 << 32
+        return (self.signs[name] * cycles * CYCLE,
+                self.ram.word(motor + self.STOPPED))
+
+
 class StepLossMonitor:
     def __init__(self, config):
         self.printer = config.get_printer()
         self.reactor = self.printer.get_reactor()
         self.gcode = self.printer.lookup_object("gcode")
         self.cl = self.toolhead = self.motion_report = self.mcu = None
+        self.detector = None
         self.print_stats = self.stepper_enable = self.variables = None
         self.homing_override = self.status_manager = self.sdcard = None
         self.health = self.resonance = self.kin = None
@@ -126,6 +202,12 @@ class StepLossMonitor:
         # (stepper, send time) of the request in flight.
         self.waiting = None
         self.baseline = {}
+        # The mainboard's count of moves a motor didn't turn for, since the
+        # baseline, and the motors that did so since X and Y were last homed.
+        self.stops = {}
+        self.stopped = set()
+        # Whether the mainboard's last read got no answer.
+        self.unread = False
         self.over = {}
         # Send times of each motor's last read within the threshold and of
         # its first read over it.
@@ -169,16 +251,21 @@ class StepLossMonitor:
     def _ready(self):
         cl = self.printer.lookup_object("cl_interface", None)
         addrs = getattr(cl, "name2addr", None)
-        if not callable(getattr(cl, "send_command", None)) \
-                or not isinstance(addrs, dict) \
-                or not all(name in addrs for name in STEPPERS):
-            logging.info("vo_step_loss_monitor: no QIDI closed-loop X/Y"
-                         " drivers; monitor off")
-            return
-        self.cl = cl
-        self.addrs = {name: addrs[name] for name in STEPPERS}
         lookup = self.printer.lookup_object
         self.toolhead = lookup("toolhead")
+        if callable(getattr(cl, "send_command", None)) \
+                and isinstance(addrs, dict) \
+                and all(name in addrs for name in STEPPERS):
+            self.cl = cl
+            self.addrs = {name: addrs[name] for name in STEPPERS}
+        else:
+            self.detector = MainboardDetector.find(
+                self.printer, {name: self._stepper(name) for name in STEPPERS})
+            if self.detector is None:
+                logging.info("vo_step_loss_monitor: no QIDI closed-loop X/Y"
+                             " drivers or mainboard that counts slips; monitor"
+                             " off")
+                return
         self.motion_report = lookup("motion_report", None)
         self.mcu = lookup("mcu")
         self.print_stats = lookup("print_stats", None)
@@ -246,8 +333,10 @@ class StepLossMonitor:
         return _is_true(variables[name])
 
     def _enabled(self):
-        # Recovery needs the monitor's reads, so it keeps the monitor on.
-        return (self._variable(ENABLE_VARIABLE, default=True)
+        # Recovery needs the monitor's reads, so it keeps the monitor on. The
+        # mainboard's detector is newer than the drivers' reports, so a slip
+        # it counts is only logged until the operator turns the monitor on.
+        return (self._variable(ENABLE_VARIABLE, default=self.detector is None)
                 or self._recovery_enabled())
 
     def _recovery_enabled(self):
@@ -323,12 +412,14 @@ class StepLossMonitor:
         self.waiting = None
         self.confirm = None
         self.baseline = {}
+        self.stops = {}
         self.over = {}
         self.last_within = {}
         self.first_over = {}
 
     def _clear_slips(self):
         self.slipped = {}
+        self.stopped = set()
         self.message = None
 
     # --------------------------------------------------------------- events
@@ -341,17 +432,23 @@ class StepLossMonitor:
         self._clear_baseline()
         self.rehomed.update("xyz"[axis] for axis in homing_state.get_axes()
                             if axis < 3)
-        if self.slipped and {"x", "y"} <= self.rehomed:
+        if (self.slipped or self.stopped) and {"x", "y"} <= self.rehomed:
             self._clear_slips()
 
     def _strike_begin(self):
         self.striking = True
-        self._clear_baseline()
+        self._strike_baseline()
 
     def _strike_end(self, end_print_time=None):
         self.striking = False
         self.strike_end = end_print_time
-        self._clear_baseline()
+        self._strike_baseline()
+
+    def _strike_baseline(self):
+        # The mainboard's count is net, so a motor the lever pushed back and
+        # that then caught up counts as none. What is left moved the toolhead.
+        if self.detector is None:
+            self._clear_baseline()
 
     def _underrun(self, eventtime, late, axes):
         """The boards ran out of steps and ran the late ones at once, which
@@ -386,7 +483,8 @@ class StepLossMonitor:
             return self.reactor.NEVER
         if self._print_state(eventtime) not in ("printing", "paused"):
             self.recoveries = 0
-        if not self._enabled() or not self._xy_ready(eventtime):
+        if not (self.detector is not None or self._enabled()) \
+                or not self._xy_ready(eventtime):
             self.waiting = None
             self.underrun_reads = []
             self._clear_baseline()
@@ -396,6 +494,8 @@ class StepLossMonitor:
             self.underrun_reads = []
             self.confirm = None
             return eventtime + POLL_INTERVAL
+        if self.detector is not None:
+            return self._poll_detector(eventtime)
         if self.waiting is not None \
                 and eventtime < self.waiting[1] + REPLY_TIMEOUT:
             return self.waiting[1] + REPLY_TIMEOUT
@@ -411,6 +511,38 @@ class StepLossMonitor:
         self.waiting = (name, eventtime)
         self.cl.send_command(self.addrs[name], query_frame(self.addrs[name]))
         return eventtime + REPLY_TIMEOUT
+
+    def _poll_detector(self, eventtime):
+        self.underrun_reads = []
+        baseline = self.baseline
+        for name in STEPPERS:
+            sent = self.reactor.monotonic()
+            try:
+                value, stops = self.detector.read(name)
+            except ValueError as e:
+                logging.warning("vo_step_loss_monitor: %s; monitor off", e)
+                self.detector = None
+                return self.reactor.NEVER
+            except Exception as e:
+                # An error here would stop Klipper, and with it the print. The
+                # counts keep, so the next read shows a slip this one missed.
+                if not self.unread:
+                    logging.warning("vo_step_loss_monitor: the mainboard's"
+                                    " step loss counts can't be read: %s", e)
+                self.unread = True
+                return self.reactor.monotonic() + IDLE_INTERVAL
+            self.unread = False
+            if baseline is not self.baseline or self._busy():
+                # A home began while the mainboard answered.
+                break
+            now = self.reactor.monotonic()
+            if stops > self.stops.setdefault(name, stops):
+                self.stops[name] = stops
+                self._slip(name, None, sent, now)
+            self._check(name, value, sent, now)
+            if self.fresh_since is not None and sent >= self.fresh_since:
+                self.fresh[name] = self.fresh.get(name, 0) + 1
+        return eventtime + POLL_INTERVAL
 
     def _make_rx_handler(self, name):
         def handler(data):
@@ -445,7 +577,8 @@ class StepLossMonitor:
     def _check(self, name, value, sent, received):
         baseline = self.baseline.get(name)
         if baseline is None:
-            if self._at_rest(sent, received):
+            # A count doesn't swing with motion as a position error does.
+            if self.detector is not None or self._at_rest(sent, received):
                 self.baseline[name] = value
                 self.last_within[name] = sent
             return
@@ -457,15 +590,28 @@ class StepLossMonitor:
         self.over[name] = self.over.get(name, 0) + 1
         if self.over[name] == 1:
             self.first_over[name] = sent
-        if self.over[name] < CONFIRM_READS:
+        if self.detector is None and self.over[name] < CONFIRM_READS:
             return
         self.over[name] = 0
         cycles = int(round(deviation / float(CYCLE)))
         self.baseline[name] = baseline + cycles * CYCLE
-        self.slipped[name] = self.slipped.get(name, 0) + cycles
+        self._slip(name, cycles, sent, received)
+
+    def _slip(self, name, cycles, sent, received):
+        """A motor slipped by cycles, or None when it didn't turn at all."""
+        first_over = self.first_over.get(name, sent)
+        if not self._enabled():
+            logging.info("vo_step_loss_monitor: %s The monitor is off, so"
+                         " nothing else was done. %s",
+                         self._event(name, cycles),
+                         self._context(first_over, received))
+            return
+        if cycles is None:
+            self.stopped.add(name)
+        else:
+            self.slipped[name] = self.slipped.get(name, 0) + cycles
         self.rehomed = set()
-        self._report(name, cycles, received,
-                     self.first_over.get(name, sent),
+        self._report(name, cycles, received, first_over,
                      self.last_within.get(name))
 
     def _print_changed(self, old, new):
@@ -495,10 +641,20 @@ class StepLossMonitor:
             size += " (%.1f mm of belt)" % (distance,)
         return size
 
+    def _event(self, name, cycles):
+        what = "didn't turn for a move" if cycles is None \
+            else "slipped " + self._size(name, cycles)
+        return ("The stepper_%s motor %s, so the toolhead is no longer where"
+                " Klipper thinks it is. Home X and Y before moving it again."
+                % (name, what))
+
     def _summary(self):
         """The net slip of each motor since X and Y were last homed."""
-        slips = ["stepper_%s %s" % (name, self._size(name, self.slipped[name]))
-                 for name in STEPPERS if self.slipped.get(name)]
+        slips = ["stepper_%s %s" % (name, "more than was counted"
+                                    if name in self.stopped else
+                                    self._size(name, self.slipped[name]))
+                 for name in STEPPERS
+                 if self.slipped.get(name) or name in self.stopped]
         if not slips:
             return None
         return ("Since X and Y were last homed, %s slipped, so the toolhead is"
@@ -571,9 +727,7 @@ class StepLossMonitor:
                 last_within=None):
         printing = self._printing(eventtime)
         self.message = self._summary()
-        event = ("The stepper_%s motor slipped %s, so the toolhead is no"
-                 " longer where Klipper thinks it is. Home X and Y before"
-                 " moving it again." % (name, self._size(name, cycles)))
+        event = self._event(name, cycles)
         if first_over is None:
             first_over = eventtime
         context = self._context(first_over, eventtime)
@@ -581,7 +735,7 @@ class StepLossMonitor:
         if resonance:
             context = (context + " " + resonance).strip()
         logging.warning("vo_step_loss_monitor: %s Position error %+d counts"
-                        " from its baseline.%s", event, cycles * CYCLE,
+                        " from its baseline.%s", event, (cycles or 0) * CYCLE,
                         " " + context if context else "")
         action = self.action
         if printing and action is None:
@@ -592,12 +746,14 @@ class StepLossMonitor:
                 now = time.time()
                 cancellation = {
                     "filename": getattr(self.print_stats, "filename", ""),
-                    "motor": name, "cycles": abs(cycles),
-                    "belt_mm": self._belt_mm(name, cycles), "slipped": now,
+                    # A motor that didn't turn slipped at least one cycle.
+                    "motor": name, "cycles": abs(cycles or 1),
+                    "belt_mm": self._belt_mm(name, cycles) if cycles else None,
+                    "slipped": now,
                     "started": (now - (eventtime - started)
                                 if started is not None else None),
                 }
-            elif self._recovery_enabled() \
+            elif self._recovery_enabled() and not self.stopped \
                     and self.recoveries < RECOVERIES_PER_PRINT:
                 action = "recover"
             else:
@@ -683,7 +839,7 @@ class StepLossMonitor:
                 " slip. The print is paused.")
             self._try_script("RESTORE_GCODE_STATE NAME=" + RECOVER_STATE)
             self._pause()
-        elif self.slipped:
+        elif self.slipped or self.stopped:
             self.gcode.respond_raw(
                 "!! A motor slipped again while the position was being"
                 " corrected. The print is paused.")
@@ -717,6 +873,10 @@ class StepLossMonitor:
     def _correct(self, gcmd):
         self.toolhead.wait_moves()
         self._settle(gcmd)
+        if self.stopped:
+            raise gcmd.error("The stepper_%s motor didn't turn for a move, so"
+                             " how far it slipped isn't known. Home X and Y."
+                             % (min(self.stopped),))
         cycles = {name: self.slipped.get(name, 0) for name in STEPPERS}
         if not any(cycles.values()):
             gcmd.respond_info("No X/Y motor slip to correct.")
@@ -753,9 +913,15 @@ class StepLossMonitor:
             self.fresh_since = None
 
     def get_status(self, eventtime=None):
+        available = self.cl is not None or self.detector is not None
         return {
             "monitoring": bool(self.baseline),
-            "slipped_cycles": dict(self.slipped),
+            # Whether this printer's motors tell when they slip, and whether
+            # a slip pauses the print or is only logged.
+            "available": available,
+            "enabled": available and self._enabled(),
+            "slipped_cycles": dict({name: 1 for name in self.stopped},
+                                   **self.slipped),
             "cancellation": self.cancellation,
             "message": self.message,
         }

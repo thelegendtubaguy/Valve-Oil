@@ -3,7 +3,7 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { CircleAlert, CircleCheck, Hand, LoaderCircle, RotateCcw } from 'lucide-react'
 import { Choices, Dialog, Notice } from './ui'
-import { Spool } from './Spool'
+import { DrawnSlotSpool } from './spoolman/DrawnSlotSpool'
 import { toast } from './toast'
 import { boxCommands, tagSets, useTagFormat, type BoxState, type QidiBoxSlot, type TagFormat } from '../state/box'
 import { printer, runGcode, usePrinter } from '../state/printer'
@@ -150,7 +150,7 @@ export function TagWriteDialog({ box, slot, onClose }: { box: BoxState; slot: Qi
         }
       >
         <div className="flex items-center gap-3.5">
-          <Spool slot={preview} size={52} />
+          <DrawnSlotSpool index={slot.index} slot={preview} size={52} />
           <div className="min-w-0 flex-1">
             <div className="font-semibold">{filament?.name}</div>
             <ColorRow colors={colors} />

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useState, useSyncExternalStore } from 'react'
 import type { DashboardEditor } from '../../model'
+import { askBeforeUnload } from '../../../lib/page'
 import { HomeEditorController, type HomeEditorOptions } from './controller'
 import { HomeGridGuides, HomeEditorControls, HomeLayoutMenu, HomePanelDecoration, HomeTabDetachTarget } from './components'
 import './editor.css'
@@ -58,12 +59,8 @@ export function useHomeEditor(options: HomeEditorOptions) {
       window.removeEventListener('orientationchange', cancel)
     }
   }, [editing, controller, options.size])
-  useLayoutEffect(() => {
-    const unload = (event: BeforeUnloadEvent) => { if (controller.session.dirty) { event.preventDefault(); event.returnValue = '' } }
-    // Do not install on any other route. The route owner must call requestLeave before unmounting Home.
-    window.addEventListener('beforeunload', unload)
-    return () => window.removeEventListener('beforeunload', unload)
-  }, [controller])
+  // Do not install on any other route. The route owner must call requestLeave before unmounting Home.
+  useLayoutEffect(() => askBeforeUnload(() => controller.session.dirty), [controller])
 
   const controls = <><HomeEditorControls controller={controller} /><HomeTabDetachTarget controller={controller} /></>
   const editor: DashboardEditor | undefined = editing ? {

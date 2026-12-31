@@ -10,7 +10,6 @@ import {
   Box,
   Fan,
   Flame,
-  Folder,
   House,
   Layers,
   Move,
@@ -32,6 +31,8 @@ import { EXTRUDE } from './extrude'
 import { USB_INSTALL } from './usb-install'
 import { SPOOLMAN } from './spoolman'
 import { BED_SCREWS } from './bed-screws'
+import { PRINT_QUEUE } from './print-queue'
+import { PrintsIcon } from './prints-icon'
 import { SKEW } from './skew'
 import { ChoiceSheet, ColSpark, Keypad, PrintCard } from './parts'
 
@@ -49,7 +50,7 @@ if (accent) {
 type Tab = 'home' | 'files' | 'box' | 'control' | 'settings'
 const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
   { id: 'home', label: 'Home', icon: <House size={24} /> },
-  { id: 'files', label: 'Files', icon: <Folder size={24} /> },
+  { id: 'files', label: 'Prints', icon: <PrintsIcon size={24} /> },
   { id: 'box', label: 'Box', icon: <Box size={24} /> },
   { id: 'control', label: 'Control', icon: <Move size={24} /> },
   { id: 'settings', label: 'Settings', icon: <SlidersHorizontal size={24} /> },
@@ -283,6 +284,7 @@ const SCREENS: Record<string, () => ReactNode> = {
   ...SPOOLMAN,
   ...BED_SCREWS,
   ...SKEW,
+  ...PRINT_QUEUE,
 }
 
 function Index() {

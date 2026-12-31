@@ -34,6 +34,12 @@ describe('pauseReason', () => {
     expect(pauseReason({ ...ownPause, ...boxError(), print_stats: { state: 'printing' } })).toBeNull()
   })
 
+  it("carries why the Z offset wasn't measured", () => {
+    const error = 'The plate has no free spot for the test line.'
+    expect(pauseReason(paused({ reason: 'z_offset', step: '', error, since: 1 }))).toEqual({ reason: 'z_offset', step: '', error })
+    expect(pauseReason(paused({ reason: 'step_loss', step: '', error: '', since: 1 }))).toEqual({ reason: 'step_loss', step: '' })
+  })
+
   it('carries the Box step that stopped', () => {
     expect(pauseReason(paused({ reason: 'box_step', step: 'EXT_CUT', since: 1765300000 }))).toEqual({ reason: 'box_step', step: 'EXT_CUT' })
   })

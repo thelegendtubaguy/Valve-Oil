@@ -1,0 +1,112 @@
+{
+  "title": "Queue",
+  "empty": "No prints in the queue.",
+  "prints_one": "{{count}} print",
+  "prints_other": "{{count}} prints",
+  "plate_number": "Plate {{n}}",
+  "plates_one": "{{count}} plate",
+  "plates_other": "{{count}} plates",
+  "count_one": "{{count}} in queue",
+  "count_other": "{{count}} in queue",
+  "open": "Open the queue",
+  "add": "Add to queue",
+  "added": "{{name}} is in the queue",
+  "added_files_one": "{{count}} file is in the queue",
+  "added_files_other": "{{count}} files are in the queue",
+  "add_files": "Add files",
+  "remove_all": "Remove all",
+  "remove_all_title": "Remove every print from the queue?",
+  "remove_all_body": "The files stay.",
+  "actions": "Actions for {{name}}",
+  "move": "Move {{name}}",
+  "move_up": "Move up",
+  "move_down": "Move down",
+  "scheduled": "Scheduled for {{time}}, then first in the queue",
+  "next": "Next",
+  "next_print": "Next print",
+  "done_at": "done at {{time}}",
+  "copies": "Copies",
+  "rest_one": "The other one goes in the queue.",
+  "rest_other": "The other {{count}} go in the queue.",
+  "plate": {
+    "title": "Is the build plate clear?",
+    "start_next": "Yes, start next print",
+    "start_named": "Yes, start {{name}} instead",
+    "again": "Yes, print {{name}} again",
+    "again_short": "Yes, print again",
+    "not_now": "Not now",
+    "clear_start": "Plate is clear, start print"
+  },
+  "video": {
+    "title": "Finishing the timelapse",
+    "waits": "Starts when the timelapse video is done",
+    "skip": "Start without the video"
+  },
+  "more": {
+    "open": "Print more",
+    "title": "Print more of {{name}}",
+    "number": "How many more",
+    "confirm_one": "Print {{count}} more next",
+    "confirm_other": "Print {{count}} more next"
+  },
+  "missing": {
+    "empty": "{{slot}} is empty. Needs {{filament}}.",
+    "other": "{{slot}} has {{has}}. Needs {{filament}}.",
+    "unknown": "{{slot}} has another filament.",
+    "no_slot": "Choose a slot for {{tool}}.",
+    "choose_slot": "Choose slot",
+    "choose_slots": "Choose slots"
+  },
+  "problem": {
+    "file_missing": "The file was deleted.",
+    "file_changed": "The file was uploaded again. Choose its slots.",
+    "box_on": "Use QIDI Box is on now. Choose the slots.",
+    "box_off": "Use QIDI Box is off now. Turn it on, or choose the external spool."
+  },
+  "short": {
+    "spools_one": "{{slot}} and its backup {{backups}}",
+    "spools_other": "{{slot}} and its backups {{backups}}",
+    "row": "{{slot}} may run out",
+    "print": "{{spools}} may run out. {{left}} g left, needs {{need}} g.",
+    "ahead_one": "{{spools}} has {{left}} g left. This print and the ones before it need {{need}} g.",
+    "ahead_other": "{{spools}} have {{left}} g left. This print and the ones before it need {{need}} g.",
+    "copies_one": "{{copies}} copies need {{need}} g. {{spools}} has {{left}} g left, enough for {{enough}}.",
+    "copies_other": "{{copies}} copies need {{need}} g. {{spools}} have {{left}} g left, enough for {{enough}}.",
+    "copies_after_one": "{{copies}} copies need {{need}} g. {{spools}} has {{left}} g left after the prints before them, enough for {{enough}}.",
+    "copies_after_other": "{{copies}} copies need {{need}} g. {{spools}} have {{left}} g left after the prints before them, enough for {{enough}}.",
+    "more_one": "{{copies}} more need {{need}} g. {{spools}} has {{left}} g left after this print, enough for {{enough}}.",
+    "more_other": "{{copies}} more need {{need}} g. {{spools}} have {{left}} g left after this print, enough for {{enough}}."
+  },
+  "backup": {
+    "takes_over": "{{to}} takes over if {{slot}} runs out",
+    "choose": "Choose backup",
+    "change": "Change",
+    "title": "Backup for {{slot}}",
+    "needs": "{{slot}} has {{left}} g of {{filament}} left, and {{name}} needs {{need}} g.",
+    "use": "Use as backup",
+    "put_in": "Put a {{type}} spool in an empty slot and it shows here."
+  },
+  "schedule_joins": "Another print started first, so it joins the queue {{time}}.",
+  "other": {
+    "print_here": "Print here",
+    "waiting": "Waiting on {{name}}",
+    "going": "Going to {{name}}",
+    "take_back": "Take back",
+    "from": "From {{name}}",
+    "clear_print": "Plate is clear, print here",
+    "asking": "Asking {{name}}",
+    "copying": "Copying from {{name}}",
+    "starting": "Starting the print",
+    "failed": "{{file}} wasn't printed",
+    "reason": {
+      "taken": "It was already taken, started, or removed on {{name}}.",
+      "taken_back": "It was taken back on {{name}}.",
+      "away": "{{name}} stopped answering.",
+      "changed": "The file on {{name}} changed after it was queued.",
+      "full": "This printer doesn't have enough free space for the file.",
+      "busy": "Another print started here first.",
+      "stopped": "It was stopped before the print started.",
+      "refused": "Klipper didn't start it."
+    }
+  }
+}

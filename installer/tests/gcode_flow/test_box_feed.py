@@ -52,6 +52,10 @@ def settle(printer, seconds=3.):
 
 
 class BoxFeedTests(checks.FlowTestCase):
+    def heat(self, printer):
+        printer.operator("M109 S220")
+        self.assertTrue(printer.status("extruder")["can_extrude"])
+
     def test_every_printer_starts_with_a_feed_for_each_box_on_the_one_box_cfg(self):
         # The Q2's box_extras needs buffer_pin, which that box.cfg doesn't have, and its box_stepper lacks a method
         # box_autofeed needs. Klipper stopped at its start with a Box on a Q2 (issue #919).
@@ -222,6 +226,78 @@ class BoxFeedTests(checks.FlowTestCase):
                 self.assertIn("mcb_auto_abort", names)
                 settle(printer)
                 self.assertEqual(box.commands()[-1].name, "mcb_auto_start")
+                self.assertEqual(feed(printer).armed[1], 0)
+                checks.assert_no_errors(self, printer)
+
+    def test_a_retract_by_hand_pulls_the_loaded_slot_back_as_far_and_as_fast(self):
+        """The Plus 5, 2026-12-28: the Box only pushes, so a retract by hand filled the buffer."""
+        for printer_id in PRINTERS:
+            for state, script in {"standby": None, "paused": "PAUSE"}.items():
+                with self.subTest(printer=printer_id, state=state):
+                    printer, box = printer_with_box(printer_id)
+                    if script is not None:
+                        printer.start_print("\n".join(("G28", "M104 S220", "M109 S220", script, "")))
+                    settle(printer)
+                    self.heat(printer)
+                    slot, extruder = box.steppers["slot0"], box.extruder
+                    tip, before = box.filaments["slot0"].tip, (slot.get_mcu_position(), extruder.get_mcu_position())
+                    position = printer.status("gcode_move")["position"].e
+                    printer.operator("VO_RETRACT LENGTH=25 SPEED=5")
+                    moved = [(motor.get_mcu_position() - start) * motor.get_step_dist()
+                             for motor, start in zip((slot, extruder), before)]
+                    for distance in moved:
+                        self.assertAlmostEqual(distance, -25., delta=.05)
+                    self.assertAlmostEqual(box.filaments["slot0"].tip, tip - 25., delta=.1)
+                    self.assertEqual(slot.moves[-1].speed, 5.)
+                    self.assertAlmostEqual(printer.status("gcode_move")["position"].e, position)
+                    # The feed comes back for the next extrude, and the motor isn't left on without it.
+                    settle(printer)
+                    self.assertEqual(feed(printer).armed[1], 0)
+                    self.assertEqual(printer.status("print_stats")["state"], state)
+                    checks.assert_no_errors(self, printer)
+
+    def test_a_retract_moves_the_extruder_alone_without_a_loaded_slot_or_while_printing(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id, case="external spool"):
+                printer, box = printer_with_box(printer_id)
+                box.place("slot0", 500.)
+                box.place_external(60.)
+                settle(printer)
+                self.heat(printer)
+                before = box.steppers["slot0"].get_mcu_position()
+                printer.operator("VO_RETRACT LENGTH=25 SPEED=5")
+                self.assertEqual(box.steppers["slot0"].get_mcu_position(), before)
+                self.assertEqual(printer.toolhead.moves[-1].extrude, -25.)
+                checks.assert_no_errors(self, printer)
+            with self.subTest(printer=printer_id, case="printing"):
+                printer, box = printer_with_box(printer_id)
+                settle(printer)
+                before = box.steppers["slot0"].get_mcu_position()
+                printer.start_print("\n".join(("G28", "M104 S220", "M109 S220", "VO_RETRACT LENGTH=2 SPEED=30", "")))
+                self.assertEqual(box.steppers["slot0"].get_mcu_position(), before)
+                self.assertEqual(feed(printer).armed[1], 0)
+                checks.assert_no_errors(self, printer)
+
+    def test_a_feed_that_stops_with_no_print_running_says_so_until_its_tried_again(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer, box = printer_with_box(printer_id)
+                settle(printer)
+                self.assertIsNone(printer.status("vo_box_motion")["feed_stopped"])
+                box.set_buffer(asking=True)
+                settle(printer, 12.)
+                self.assertIsNone(feed(printer).armed)
+                self.assertEqual(printer.status("vo_box_motion")["feed_stopped"], 0)
+                self.assertIn("The Box stopped feeding 1A", "\n".join(printer.responses.lines))
+                fed = box.feeds.feeds
+                printer.operator("VO_BOX_FEED_RETRY")
+                self.assertIsNone(printer.status("vo_box_motion")["feed_stopped"])
+                settle(printer)
+                self.assertGreater(box.feeds.feeds, fed)
+                # Filled this time, the buffer stops asking, and nothing is left to say.
+                box.set_buffer(asking=False)
+                settle(printer, 10.)
+                self.assertIsNone(printer.status("vo_box_motion")["feed_stopped"])
                 self.assertEqual(feed(printer).armed[1], 0)
                 checks.assert_no_errors(self, printer)
 

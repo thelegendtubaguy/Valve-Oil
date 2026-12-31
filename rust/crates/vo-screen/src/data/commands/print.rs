@@ -57,6 +57,14 @@ pub fn pressure_advance(value: f64) -> String {
     format!("SET_PRESSURE_ADVANCE ADVANCE={}", gcode::number((value * 1000.0).round() / 1000.0))
 }
 
+/// Back to the print file's pressure advance, from a filament's curve.
+pub const CURVE_OFF: &str = "SET_PRESSURE_CURVE ENABLE=0";
+
+/// Holds this print to the loaded filament's max flow, or lets it go faster until it ends.
+pub fn hold_to_flow(on: bool) -> String {
+    format!("VO_MAX_FLOW_LIMIT ENABLE={}", on as u8)
+}
+
 /// A fan at a percentage: `M106 P<n> S<0-255>`, or `M106 S`/`M107` for a plain `[fan]`.
 pub fn fan(p: Option<i32>, percent: f64) -> String {
     let s255 = (percent.clamp(0.0, 100.0) / 100.0 * 255.0).round();

@@ -34,7 +34,8 @@ def load_manifest(path: Path = PATCH_MANIFEST) -> dict:
 
 
 def apply_patches(stock: bytes, spec: dict, label: str) -> bytes:
-    """Apply a manifest's hash-locked patches to the pinned stock image."""
+    """Apply a manifest's hash-locked patches to the pinned stock image, then append its `appended` entries in order:
+    the given bytes, or a copy of a part of the image so far."""
     if len(stock) != spec["size"] or sha256(stock) != spec["stock_sha256"]:
         raise ValueError(f"Unrecognized stock {label} image; no patch applied")
     patched = bytearray(stock)
@@ -49,6 +50,12 @@ def apply_patches(stock: bytes, spec: dict, label: str) -> bytes:
         elif sha256(current) != patch["before_sha256"]:
             raise ValueError(f"{label} preimage mismatch at {patch['offset']}")
         patched[offset:offset + len(after)] = after
+    for entry in spec.get("appended", ()):
+        if "copy" in entry:
+            start = int(entry["copy"], 0)
+            patched += patched[start:start + entry["size"]]
+        else:
+            patched += bytes.fromhex(entry["bytes"])
     if sha256(patched) != spec["patched_sha256"]:
         raise ValueError(f"Patched {label} checksum mismatch; no image generated")
     return bytes(patched)

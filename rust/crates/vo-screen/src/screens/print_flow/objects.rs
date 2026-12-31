@@ -4,7 +4,7 @@
 //! its outline, so names never cover other objects; beside it the list, each object with Leave out. Leaving one out
 //! asks first, in one line, and sends VO UI's `EXCLUDE_OBJECT`.
 
-use super::super::frame::CONTENT;
+use super::super::frame::content;
 use super::super::{scroll, Action};
 use super::{PrintAction, PrintView};
 use crate::data::printer::Printer;
@@ -129,10 +129,12 @@ fn bed(p: &Printer) -> (f64, f64, f64, f64) {
     (x0.max(0.0), y0.max(0.0), x1, y1)
 }
 
-pub(crate) const LIST: scroll::Rows = scroll::Rows {
-    area: Rect::new(CONTENT.x + MAP + 20.0 + GAP, CONTENT.y, CONTENT.w - MAP - 20.0 - GAP, CONTENT.h),
-    height: ROW,
-};
+pub(crate) fn list_rows() -> scroll::Rows {
+    scroll::Rows {
+        area: Rect::new(content().x + MAP + 20.0 + GAP, content().y, content().w - MAP - 20.0 - GAP, content().h),
+        height: ROW,
+    }
+}
 
 fn color(ui: &Ui<Action>, state: PartState) -> Color {
     match state {
@@ -145,7 +147,7 @@ fn color(ui: &Ui<Action>, state: PartState) -> Color {
 pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView) {
     let p = &s.printer;
     let all = parts(p, &s.outlines);
-    let map_card = Rect::new(CONTENT.x, CONTENT.y, MAP + 20.0, CONTENT.h);
+    let map_card = Rect::new(content().x, content().y, MAP + 20.0, content().h);
     widgets::card(ui, map_card);
     let picked = match &view.overlay {
         Some(super::Overlay::LeaveOut(name)) => Some(name.as_str()),
@@ -153,7 +155,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView) {
     };
     let toolhead = view.toolhead.map(|(at, _)| at);
     plate(ui, Rect::new(map_card.x + 10.0, map_card.y + 10.0, MAP, MAP), p, &all, picked, toolhead);
-    list(ui, LIST.area, &all, view.list_top);
+    list(ui, list_rows().area, &all, view.list_top);
 }
 
 /// The mockup's `ObjectsMap`.
@@ -211,7 +213,7 @@ fn plate(
                 let pad = 6.0;
                 ui.hit(Rect::new(lx - pad, ly - pad, hx - lx + 2.0 * pad, hy - ly + 2.0 * pad), ask(&part.name));
             }
-            let style = TextStyle::new(13.0, BOLD);
+            let style = TextStyle::new(14.0, BOLD);
             let name = label(&part.name);
             let w = ui.measure(&name, &style);
             if w + 4.0 <= hx - lx && 20.0 <= hy - ly {
@@ -285,8 +287,8 @@ fn list(ui: &mut Ui<Action>, r: Rect, all: &[(Part, PartState)], top: usize) {
     widgets::card(ui, r);
     let t = ui.theme;
     let (ink, ink_3, line) = (t.ink, t.ink_3, t.line);
-    let shown = LIST.shown();
-    let top = top.min(LIST.last_top(all.len()));
+    let shown = list_rows().shown();
+    let top = top.min(list_rows().last_top(all.len()));
     for (i, (part, state)) in all.iter().skip(top).take(shown).enumerate() {
         let row = Rect::new(r.x, r.y + i as f32 * ROW, r.w, ROW);
         if i > 0 {
@@ -299,20 +301,20 @@ fn list(ui: &mut Ui<Action>, r: Rect, all: &[(Part, PartState)], top: usize) {
         let gone = *state == PartState::LeftOut;
         let mut right = inner.right();
         if !gone {
-            let style = TextStyle::new(15.0, CONTROL);
+            let style = TextStyle::new(16.0, CONTROL);
             let w = ui.measure(ui.tr("Leave out"), &style) + 24.0;
             let b = Rect::new(inner.right() - w, mid - 25.0, w, 50.0);
-            widgets::button(ui, b, ButtonKind::Danger, Label::new(ui.tr("Leave out"), 15.0), ask(&part.name), true);
+            widgets::button(ui, b, ButtonKind::Danger, Label::new(ui.tr("Leave out"), 16.0), ask(&part.name), true);
             right = b.x - 10.0;
         }
         let x = inner.x + 14.0 + 10.0;
-        let (name_h, sub_h) = (16.0 * 1.25, 13.0 * 1.25);
+        let (name_h, sub_h) = (17.0 * 1.25, 14.0 * 1.25);
         let y = mid - (name_h + sub_h) / 2.0;
-        let style = TextStyle::new(16.0, BOLD);
+        let style = TextStyle::new(17.0, BOLD);
         let drawn =
             widgets::text_fit(ui, x, y, name_h, &label(&part.name), style, if gone { ink_3 } else { ink }, right - x);
         if gone {
-            let strike = baseline(y, name_h, 16.0) - 16.0 * 0.3;
+            let strike = baseline(y, name_h, style.size) - style.size * 0.3;
             ui.push(Step::Box {
                 r: Rect::new(x, strike.round() - 0.5, drawn, 1.5),
                 radius: 0.0,
@@ -325,7 +327,7 @@ fn list(ui: &mut Ui<Action>, r: Rect, all: &[(Part, PartState)], top: usize) {
             PartState::Printing => "Printing",
             PartState::LeftOut => "Left out",
         };
-        widgets::text(ui, x, y + name_h, sub_h, ui.tr(sub), TextStyle::new(13.0, 400), ink_3);
+        widgets::text_fit(ui, x, y + name_h, sub_h, ui.tr(sub), TextStyle::new(14.0, 400), ink_3, right - x);
     }
 }
 
@@ -342,8 +344,8 @@ pub fn ask_dialog(ui: &mut Ui<Action>, screen: Rect, name: &str) {
             crate::data::i18n::Language::Chinese => format!("将 {} 排除在打印之外吗？", label(name)),
             crate::data::i18n::Language::Japanese => format!("{} を印刷から除外しますか？", label(name)),
         },
-        Label::new(ui.tr("Keep it"), 16.0),
-        (Label::new(ui.tr("Leave out"), 16.0).icon(Icon::X, 20.0), ButtonKind::Danger),
+        Label::new(ui.tr("Keep it"), 17.0),
+        (Label::new(ui.tr("Leave out"), 17.0).icon(Icon::X, 20.0), ButtonKind::Danger),
         Action::Print(PrintAction::Close),
         Action::Print(PrintAction::LeaveOut(name.to_string())),
     );

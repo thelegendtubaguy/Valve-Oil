@@ -28,6 +28,10 @@
     "nozzle_reading": "{{temp}} / {{target}} °C",
     "nozzle_reading_no_target": "{{temp}} °C"
   },
+  "feed_stopped": {
+    "title": "A Box nem adagolja ezt: {{slot}}",
+    "hint": "Ellenőrizd, hogy a tekercse szabadon forog-e, majd próbáld újra."
+  },
   "step": {
     "heat": "Fúvóka fűtése",
     "heat_failed": "A fúvóka fűtése sikertelen",
@@ -100,6 +104,18 @@
     "auto_init_detect": "Észlelés indításkor",
     "auto_init_detect_help": "A Box minden indításkor leolvassa az összes rekesz száladatait. Ez kb. 1 perc."
   },
+  "cutter": {
+    "title": "Szálvágó",
+    "cuts_one": "{{count}} vágás",
+    "cuts_other": "{{count}} vágás",
+    "replaced": "Pengecsere: {{ago}}",
+    "started": "Számlálás kezdete: {{ago}}",
+    "total": "Összesen {{count}}",
+    "none": "Még nincs megszámolt vágás",
+    "blade_replaced": "Penge kicserélve",
+    "ask": "Kicserélted a vágó pengéjét?",
+    "ask_body": "Az új penge vágásait 0-tól számolja újra. Az összes vágás száma megmarad."
+  },
   "motion": {
     "title": "Betöltés és visszahúzás",
     "labels": {
@@ -119,18 +135,20 @@
       "feed_accel": "Adagolási gyorsulás",
       "feed_length": "Adagolási hossz"
     },
-    "reset_all_confirm": "Visszaállítod a Box összes mozgásbeállítását és az egyes rekeszek felülírásait az alapértékekre?",
+    "reset_all_confirm": "Visszaállítod a Box összes mozgásbeállítását és az egyes rekeszek felülírásait az alapértékekre? A nyomtató a következő betöltésektől újra megméri a hosszakat.",
     "reset_field": "{{name}} visszaállítása · {{value}}",
     "reset_slot": "Hely visszaállítása",
-    "reset_slot_confirm": "Törlöd a(z) {{slot}} rekesz összes egyedi beállítását?",
+    "reset_slot_confirm": "Törlöd a(z) {{slot}} rekesz összes egyedi beállítását? A nyomtató a következő betöltésektől újra megméri a hosszakat.",
     "slot_same": "Ugyanaz, mint minden rekeszre",
     "saved_invalid": "A mentett érték ({{value}}) hibás. Az Alkalmaz gomb törli.",
     "whole_number": "Egész szám ({{range}})",
     "locked": "Nyomtatás közben csak az adagolás beállításai módosíthatók.",
     "feed_title": "Adagolás nyomtatás közben",
     "feed_length_warning": "Hagyd az Adagolási hosszt {{value}} értéken, hacsak nincs okod megváltoztatni. A hosszabb tolás túltöltheti a Box pufferét, a rövidebb pedig üresen hagyhatja, és mindkettő leállíthatja a nyomtatást.",
-    "global_hint": "Minden rekeszre érvényes. Az üres mezők az alapértéket használják.",
-    "slot_hint": "Az üres mezők az általános beállítást követik."
+    "global_hint": "Minden rekeszre érvényes. Az üres mezők a nyomtató által mért értéket, annak híján az alapértéket használják.",
+    "slot_hint": "Az üres mezők az általános beállítást, annak híján a nyomtató által mért értéket követik.",
+    "measured": "A nyomtató mérte",
+    "measured_short": "mért"
   },
   "tools": {
     "title": "Eszközök"
@@ -183,10 +201,10 @@
     "eject": "Kiadás",
     "cut": "Vágás",
     "cut_title": "Szál elvágása a fejnél fűtés nélkül",
-    "jog_in": "Be",
-    "jog_out": "Ki",
-    "jog_in_title": "Be {{mm}} mm",
-    "jog_out_title": "Ki {{mm}} mm",
+    "jog_in": "Előre",
+    "jog_out": "Vissza",
+    "jog_in_title": "Előre {{mm}} mm a fej felé",
+    "jog_out_title": "Vissza {{mm}} mm a tekercs felé",
     "database_invalid": "Az anyagtár nem olvasható. Indítsd újra a gépet. Ha a hiba megmarad, telepítsd újra a Valve Oilt.",
     "reading": "RFID olvasása…",
     "from_tag": "Beállítás tekercscímkéről",
@@ -237,13 +255,31 @@
   },
   "filaments": {
     "title": "Filamentek",
+    "sections": "A tár szakaszai",
     "import_button": "Importálás",
     "export": "Exportálás",
     "search_label": "Filament keresése",
-    "yours": "Saját",
+    "filter": {
+      "show": "Megjelenítés",
+      "color_hint": "A meglévő tekercseid színei",
+      "count_one": "{{count}} filament",
+      "count_other": "{{count}} filament",
+      "found": "{{found}} / {{total}}",
+      "show_count_one": "{{count}} filament megjelenítése",
+      "show_count_other": "{{count}} filament megjelenítése",
+      "remove": "Szűrő eltávolítása: {{name}}"
+    },
+    "show": {
+      "spool": "Van belőle tekercs",
+      "slot": "Betöltve",
+      "yours": "Saját",
+      "fiber": "Szálerősített",
+      "support": "Támasz",
+      "flexible": "Rugalmas",
+      "heats_box": "Fűti a Boxot"
+    },
+    "your_spools": "Tekercseid",
     "no_match": "Nincs megfelelő filament.",
-    "no_heating": "Nincs fűtés",
-    "box_temp": "Box {{temp}} °C",
     "drying_value": "{{temp}} °C, {{hours}} ó",
     "origin": {
       "edited": "Szerkesztve",
@@ -310,8 +346,7 @@
       "item": "{{name}} ({{reason}})",
       "backup": "A QIDI eredeti fájljainak helye: {{path}}."
     },
-    "library_title": "Anyagtár",
-    "back_home": "Vissza a kezdőlapra"
+    "library_title": "Anyagtár"
   },
   "tag": {
     "title": "Tekercscímke írása · {{slot}}",

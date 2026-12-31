@@ -67,6 +67,15 @@ CLOSED_LOOP_ANSWERED = [
     "2026-11-22 12:00:10 - Stepper x software version: 03.01.10.15, hardware version: 9.1",
     "2026-11-22 12:05:00 - vo_closed_loop_watch: X closed-loop driver answered after 45 s: version 03.01.10.15, state idle",
 ]
+# The Q2 of issue #1023, and a Plus 5.
+SUPPLY_HIGH = [
+    "2026-11-22 12:00:40 - vo_toolhead_supply: the toolhead board's 3.3 V supply reads high, 4.09 V (1.2 V reference "
+    "1202 of 4095, temperature_sensor Toolhead_MCU 89.0 C, extruder 30.6 C)",
+]
+SUPPLY_NORMAL = [
+    "2026-11-22 12:00:40 - vo_toolhead_supply: the toolhead board's 3.3 V supply reads 3.33 V (1.2 V reference 1475 "
+    "of 4095, temperature_sensor Toolhead_MCU 28.7 C, extruder 27.0 C)",
+]
 
 
 def _log(lines: list[str], version: str = "26.11.22.2") -> Path:
@@ -98,6 +107,7 @@ class SignatureTest(unittest.TestCase):
             ("the THR stopped taking commands while probing", _log(THR_STALL), {"board_command_stall"}),
             ("Klipper kept resending the THR its commands", _log(THR_LOSS), {"board_link_losing_commands"}),
             ("a closed-loop driver didn't answer", _log(CLOSED_LOOP_SILENT), {"closed_loop_driver_not_answering"}),
+            ("the toolhead board's supply read high", _log(SUPPLY_HIGH), {"toolhead_supply_high"}),
         ):
             with self.subTest(name):
                 self.assertEqual(set(_found(path)), expected)
@@ -108,6 +118,7 @@ class SignatureTest(unittest.TestCase):
             ("an unload whose pull-backs moved", _log(CLEARED_UNLOAD)),
             ("Klipper's health lines without a stall", _log(HEALTH_ONLY)),
             ("closed-loop drivers that answered", _log(CLOSED_LOOP_ANSWERED)),
+            ("a normal toolhead supply", _log(SUPPLY_NORMAL)),
         ):
             with self.subTest(name):
                 self.assertEqual(_found(path), {})
@@ -137,6 +148,15 @@ class SignatureTest(unittest.TestCase):
         self.assertEqual(finding["severity"], "fault")
         self.assertEqual(finding["details"], ["Y: version None, state not ready"])
         self.assertTrue(finding["docs"].startswith(diagnostics.DOCS_URL + "#"))
+
+    def test_high_toolhead_supply_says_the_voltage_and_what_to_tell_qidi(self) -> None:
+        finding = _found(_log(SUPPLY_HIGH))["toolhead_supply_high"]
+        self.assertEqual(finding["severity"], "fault")
+        self.assertEqual(finding["meaning"], "The toolhead board's 3.3 V supply reads about 4.1 V. The board may be "
+                                             "faulty and cause incorrect temperature readings.")
+        self.assertEqual(finding["action"], "If you ask QIDI for a replacement, mention that your toolhead MCU is "
+                                            "reading hotter than it actually is.")
+        self.assertEqual(finding["details"], ["4.09 V"])
 
     def test_severity_follows_the_release_that_ran_and_the_one_installed(self) -> None:
         offset = LOGS / "step-clock-offset.log"

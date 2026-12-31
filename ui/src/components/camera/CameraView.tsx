@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Camera, RotateCcw } from 'lucide-react'
 import { stopImage, useOnScreen, usePageVisible, useWindowFocused } from '../visibility'
-import { stillEveryMs, useSnapshots } from '../camera-stills'
+import { stillEveryMs, useCameraSource, useSnapshots } from '../camera-stills'
 import { client } from '../../state/printer'
 import { readLocal, saveLocal } from '../../lib/browser'
+import { resolveAddress } from '../../lib/page'
 import { t } from '../../i18n'
 import type { Webcam } from './webcams'
 
@@ -35,9 +36,9 @@ function useFullScreen() {
 /** The widest a camera of this shape can be and stay under the height Home's layout caps it at, if any. */
 export const camMaxWidth = (ratio: number) => `calc(var(--cam-max-h, 100000px) * ${ratio})`
 
-const shapeKey = (cam: Webcam) => `vo-camera-shape:${cam.stream_url}`
+const shapeKey = (cam: Webcam, base = '') => `vo-camera-shape:${base}${cam.stream_url}`
 /** The width over height this browser last measured in the camera's stream. */
-export const savedShape = (cam: Webcam) => Number(readLocal(shapeKey(cam))) || null
+export const savedShape = (cam: Webcam, base?: string) => Number(readLocal(shapeKey(cam, base))) || null
 
 /** The camera's width over height: Moonraker's aspect_ratio ("4:3"), turned for a 90° or 270° rotation. */
 export function cameraRatio(cam: Webcam, measured?: number | null) {
@@ -48,10 +49,12 @@ export function cameraRatio(cam: Webcam, measured?: number | null) {
 
 /**
  * One camera's stream with its name and Full screen. `fit` gives it the camera's own shape, and in a row of cameras a
- * share of the width in proportion to that shape, so cameras side by side are the same height. `name` replaces the
- * name tag, for a camera picker.
+ * share of the width in proportion to that shape, so cameras side by side are the same height. Without it the camera is
+ * shown whole in a 16:9 frame. `name` replaces the
+ * name tag, for a camera picker. `base` is the web server of a camera that isn't the shown printer's, on a page with
+ * many of them.
  */
-export function CameraView({ cam, toggle, fit, name }: { cam: Webcam; toggle?: ReactNode; fit?: boolean; name?: ReactNode }) {
+export function CameraView({ cam, toggle, fit, name, base }: { cam: Webcam; toggle?: ReactNode; fit?: boolean; name?: ReactNode; base?: string }) {
   const [failed, setFailed] = useState(false)
   const [exhausted, setExhausted] = useState(false)
   const [retryKey, setRetryKey] = useState(0)
@@ -59,7 +62,7 @@ export function CameraView({ cam, toggle, fit, name }: { cam: Webcam; toggle?: R
   const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   // The stream's own size, once its first frame arrives, so the card takes the camera's shape without letterboxing.
   // The shape last measured in this browser comes first, so a reload doesn't change the card's height.
-  const [measured, setMeasured] = useState<number | null>(() => savedShape(cam))
+  const [measured, setMeasured] = useState<number | null>(() => savedShape(cam, base))
   const [shapeRead, setShapeRead] = useState(false)
   const img = useRef<HTMLImageElement | null>(null)
   const canvas = useRef<HTMLCanvasElement | null>(null)
@@ -68,7 +71,11 @@ export function CameraView({ cam, toggle, fit, name }: { cam: Webcam; toggle?: R
   // camera capturing at full rate on the printer and sends every frame over its Wi-Fi.
   const pageVisible = usePageVisible()
   const onScreen = useOnScreen(fs.box)
-  const live = pageVisible && onScreen
+  const seen = pageVisible && onScreen
+  const at = (url: string) => resolveAddress(url, base ?? client.httpBase)
+  const source = useCameraSource(at(cam.stream_url), seen, base != null)
+  const live = seen && source.known
+  const streamUrl = source.at(at(cam.stream_url))
   const clearRetry = () => {
     if (retryTimer.current) clearTimeout(retryTimer.current)
     retryTimer.current = null
@@ -86,9 +93,8 @@ export function CameraView({ cam, toggle, fit, name }: { cam: Webcam; toggle?: R
     setFailed(false)
     setExhausted(false)
     setShapeRead(false)
-    setRetryKey(0)
     return clearRetry
-  }, [cam.stream_url])
+  }, [streamUrl])
   // Paused, a retry waits; back, the stream starts again on a new connection, so the browser can't show a cached frame.
   // The new address is set in the same render that shows the image again, so the stream is asked for once.
   const [wasLive, setWasLive] = useState(live)
@@ -103,16 +109,17 @@ export function CameraView({ cam, toggle, fit, name }: { cam: Webcam; toggle?: R
     if (!live) clearRetry()
   }, [live])
   // An adaptive camera shows stills at its FPS target, and at its target for an unfocused page while this one isn't
-  // focused, as Fluidd does, rather than its full-rate stream.
-  const adaptive = cam.service === 'mjpegstreamer-adaptive'
+  // focused, as Fluidd does, rather than its full-rate stream. So does one whose stream would pass through a printer
+  // that prints.
+  const adaptive = cam.service === 'mjpegstreamer-adaptive' || source.stills
   const focused = useWindowFocused()
-  const stills = useSnapshots(adaptive && live ? new URL(cam.snapshot_url, client.httpBase + '/').toString() : null, stillEveryMs(focused ? cam.target_fps : cam.target_fps_idle))
+  const stills = useSnapshots(adaptive && live ? source.at(at(cam.snapshot_url)) : null, stillEveryMs(source.stills ? 1 : focused ? cam.target_fps : cam.target_fps_idle))
   const still = live && !stills.failed ? stills.image : null
   const unavailable = adaptive ? live && stills.failed : failed
   const readShape = (el: HTMLImageElement | null) => {
     if (!el?.naturalWidth || !el.naturalHeight) return false
     const shape = el.naturalWidth / el.naturalHeight
-    saveLocal(shapeKey(cam), String(shape))
+    saveLocal(shapeKey(cam, base), String(shape))
     setMeasured(shape)
     setShapeRead(true)
     return true
@@ -126,7 +133,7 @@ export function CameraView({ cam, toggle, fit, name }: { cam: Webcam; toggle?: R
     // readShape is made anew each render, and what it reads changes only with the stream, which is listed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fit, shapeRead, showing, cam.stream_url])
-  const srcUrl = new URL(cam.stream_url, client.httpBase + '/')
+  const srcUrl = new URL(streamUrl)
   if (retryKey) srcUrl.searchParams.set('vo_retry', String(retryKey))
   const src = srcUrl.toString()
   // An image created during an abandoned render would start a stream without ever running its cleanup.
@@ -148,8 +155,8 @@ export function CameraView({ cam, toggle, fit, name }: { cam: Webcam; toggle?: R
     // readShape is made anew each render, and what it reads changes only with the still, which is listed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [still, fit, shapeRead])
-  const transform = [cam.flip_horizontal ? 'scaleX(-1)' : '', cam.flip_vertical ? 'scaleY(-1)' : '', cam.rotation ? `rotate(${cam.rotation}deg)` : ''].join(' ')
-  const size = fs.page ? 'fixed inset-0 z-80' : fs.full ? 'relative' : fit ? 'relative min-w-0 flex-(--cam-flex) rounded-[10px] @max-[480px]:w-full @max-[480px]:flex-none' : 'relative aspect-video rounded-[10px] wide:aspect-auto wide:min-h-0 wide:flex-1'
+  const transform = [cam.flip_horizontal ? 'scaleX(-1)' : '', cam.flip_vertical ? 'scaleY(-1)' : '', cam.rotation ? `rotate(${cam.rotation}deg)` : '', !fit && !fs.full && cam.rotation % 180 ? 'scale(0.5625)' : ''].join(' ')
+  const size = fs.page ? 'fixed inset-0 z-80' : fs.full ? 'relative' : fit ? 'relative min-w-0 flex-(--cam-flex) rounded-[10px] @max-[480px]:w-full @max-[480px]:flex-none' : 'relative aspect-video w-full rounded-[10px]'
   const ratio = cameraRatio(cam, measured)
   return (
     <div ref={fs.box} className={`overflow-hidden bg-[#14161b] ${size}`} style={fit && !fs.full ? { aspectRatio: ratio, '--cam-flex': `${ratio} 1 0`, maxWidth: camMaxWidth(ratio) } as CSSProperties : undefined} onDoubleClick={fs.toggle}>
@@ -170,6 +177,7 @@ export function CameraView({ cam, toggle, fit, name }: { cam: Webcam; toggle?: R
             clearRetry()
             const attempt = ++failures.current
             setFailed(true)
+            source.check()
             const delays = [1000, 3000, 8000]
             if (attempt <= delays.length) {
               retryTimer.current = setTimeout(() => {

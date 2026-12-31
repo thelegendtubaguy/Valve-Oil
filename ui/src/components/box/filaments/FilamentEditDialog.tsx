@@ -5,6 +5,9 @@ import { useId, useMemo, useState, type ReactNode } from 'react'
 import { Dialog, DialogActions, Notice, SectionLabel, ToggleLabel } from '../../ui'
 import { draftDifferences, draftOf, draftProblems, fullName, type DraftField, type FilamentDraft, type ValueProblem, type VoFilament } from '../../../state/filament-library-model'
 import { t } from '../../../i18n'
+import { MeasuredChips } from '../../tune/MeasuredChips'
+import { useMeasuredHere } from '../../tune/use-measured'
+import { draftLabel, draftValue } from './draft-text'
 
 export function FilamentEditDialog({ filament, initial, names, vendors, types, maxTemp, busy, onSave, onReset, onClose }: {
   /** The filament edited, or null for a new one. */
@@ -22,6 +25,7 @@ export function FilamentEditDialog({ filament, initial, names, vendors, types, m
 }) {
   const [d, setD] = useState<FilamentDraft>({ ...initial })
   const set = <K extends keyof FilamentDraft>(k: K, v: FilamentDraft[K]) => setD((x) => ({ ...x, [k]: v }))
+  const here = useMeasuredHere()
   const num = (v: string) => (v.trim() === '' || !Number.isFinite(Number(v)) ? null : Number(v))
 
   const problems = draftProblems(d, names)
@@ -37,18 +41,12 @@ export function FilamentEditDialog({ filament, initial, names, vendors, types, m
     : p.kind === 'at_least' ? t('box.filaments.edit.at_least', { n: p.n })
     : p.kind === 'range' ? t('box.filaments.edit.range', { min: p.min, max: p.max })
     : t('box.filaments.edit.already_listed', { name: p.name })
-  const shownValue = (k: DraftField, value: FilamentDraft[DraftField]) =>
-    typeof value === 'boolean' ? (value ? t('common.yes') : t('common.no'))
-    : value == null ? '–'
-    : k.endsWith('Hours') ? `${value} ${t('common.hours_unit')}`
-    : typeof value === 'number' ? `${value} °C`
-    : value
   // Valve Oil's value under a field that differs from it.
-  const was = (k: DraftField) => (shipped && differs.has(k) ? t('box.filaments.edit.shipped_value', { value: shownValue(k, shipped[k]) }) : undefined)
+  const was = (k: DraftField) => (shipped && differs.has(k) ? t('box.filaments.edit.shipped_value', { value: draftValue(k, shipped[k]) }) : undefined)
 
   const save = () => valid && !busy && onSave({ ...d, vendor: d.vendor.trim(), name: d.name.trim(), type: d.type.trim() })
-  const field = (k: DraftField, label: string, input: (id: string) => ReactNode, hint?: string, className?: string) => (
-    <Field label={label} error={problemText(problems[k])} hint={was(k) ?? hint} accent={was(k) != null} className={className}>
+  const field = (k: DraftField, input: (id: string) => ReactNode, hint?: string, className?: string) => (
+    <Field label={draftLabel(k)} error={problemText(problems[k])} hint={was(k) ?? hint} accent={was(k) != null} className={className}>
       {input}
     </Field>
   )
@@ -75,29 +73,37 @@ export function FilamentEditDialog({ filament, initial, names, vendors, types, m
         </Notice>
       )}
       <form className="grid grid-cols-2 gap-x-3 gap-y-3" onSubmit={(e) => (e.preventDefault(), save())}>
-        {field('vendor', t('box.picker.brand'), (id) => <ListInput id={id} value={d.vendor} options={vendors} onChange={(v) => set('vendor', v)} />, undefined, 'col-span-2 sm:col-span-1')}
-        {field('name', t('common.filament'), (id) => <input id={id} className="field" spellCheck={false} value={d.name} onChange={(e) => set('name', e.target.value)} />, undefined, 'col-span-2 sm:col-span-1')}
-        {field('type', t('box.filaments.edit.type'), (id) => <ListInput id={id} value={d.type} options={types} onChange={(v) => set('type', v)} />, undefined, filament ? 'col-span-2 sm:col-span-1' : 'col-span-2')}
+        {field('vendor', (id) => <ListInput id={id} value={d.vendor} options={vendors} onChange={(v) => set('vendor', v)} />, undefined, 'col-span-2 sm:col-span-1')}
+        {field('name', (id) => <input id={id} className="field" spellCheck={false} value={d.name} onChange={(e) => set('name', e.target.value)} />, undefined, 'col-span-2 sm:col-span-1')}
+        {field('type', (id) => <ListInput id={id} value={d.type} options={types} onChange={(v) => set('type', v)} />, undefined, filament ? 'col-span-2 sm:col-span-1' : 'col-span-2')}
         {filament && (
           <Field label="ID" error={null} className="col-span-2 sm:col-span-1">
             {(id) => <input id={id} className="field code" disabled value={filament.id} />}
           </Field>
         )}
-        {field('nozzleMin', t('box.filaments.edit.nozzle_min'), (id) => <Unit id={id} value={d.nozzleMin} unit="°C" onChange={(v) => set('nozzleMin', num(v))} />)}
-        {field('nozzleMax', t('box.filaments.edit.nozzle_max'), (id) => <Unit id={id} value={d.nozzleMax} unit="°C" onChange={(v) => set('nozzleMax', num(v))} />, maxTemp == null ? undefined : beyond ? t('box.filaments.edit.beyond_nozzle', { max: maxTemp }) : t('box.filaments.edit.nozzle_limit_hint', { max: maxTemp }))}
-        {field('boxMax', t('box.filaments.edit.box_max'), (id) => <Unit id={id} value={d.boxMax} unit="°C" onChange={(v) => set('boxMax', num(v))} />, t('box.filaments.edit.box_max_hint'))}
-        {field('chamber', t('common.chamber'), (id) => <Unit id={id} value={d.chamber} unit="°C" onChange={(v) => set('chamber', num(v))} />)}
+        {field('nozzleMin', (id) => <Unit id={id} value={d.nozzleMin} unit="°C" onChange={(v) => set('nozzleMin', num(v))} />)}
+        {field('nozzleMax', (id) => <Unit id={id} value={d.nozzleMax} unit="°C" onChange={(v) => set('nozzleMax', num(v))} />, maxTemp == null ? undefined : beyond ? t('box.filaments.edit.beyond_nozzle', { max: maxTemp }) : t('box.filaments.edit.nozzle_limit_hint', { max: maxTemp }))}
+        {field('boxMax', (id) => <Unit id={id} value={d.boxMax} unit="°C" onChange={(v) => set('boxMax', num(v))} />, t('box.filaments.edit.box_max_hint'))}
+        {field('chamber', (id) => <Unit id={id} value={d.chamber} unit="°C" onChange={(v) => set('chamber', num(v))} />)}
         <div className="col-span-2 grid gap-1">
-          <ToggleLabel className="gap-3 font-medium" checked={d.support} onChange={(v) => set('support', v)} label={t('box.filaments.edit.support')} />
+          <ToggleLabel className="gap-3 font-medium" checked={d.support} onChange={(v) => set('support', v)} label={draftLabel('support')} />
           {was('support') && <span className="text-[11.5px] text-accent">{was('support')}</span>}
         </div>
         <SectionLabel className="col-span-2 mt-1">{t('box.filaments.edit.drying')}</SectionLabel>
-        {field('boxDryTemp', t('box.filaments.edit.box_dry_temp'), (id) => <Unit id={id} value={d.boxDryTemp} unit="°C" onChange={(v) => set('boxDryTemp', num(v))} />)}
-        {field('boxDryHours', t('box.filaments.edit.box_dry_hours'), (id) => <Unit id={id} value={d.boxDryHours} unit={t('common.hours_unit')} onChange={(v) => set('boxDryHours', num(v))} />)}
-        {field('bedDryTemp', t('box.filaments.edit.bed_dry_temp'), (id) => <Unit id={id} value={d.bedDryTemp} unit="°C" onChange={(v) => set('bedDryTemp', num(v))} />)}
-        {field('bedDryHours', t('box.filaments.edit.bed_dry_hours'), (id) => <Unit id={id} value={d.bedDryHours} unit={t('common.hours_unit')} onChange={(v) => set('bedDryHours', num(v))} />)}
+        {field('boxDryTemp', (id) => <Unit id={id} value={d.boxDryTemp} unit="°C" onChange={(v) => set('boxDryTemp', num(v))} />)}
+        {field('boxDryHours', (id) => <Unit id={id} value={d.boxDryHours} unit={t('common.hours_unit')} onChange={(v) => set('boxDryHours', num(v))} />)}
+        {field('bedDryTemp', (id) => <Unit id={id} value={d.bedDryTemp} unit="°C" onChange={(v) => set('bedDryTemp', num(v))} />)}
+        {field('bedDryHours', (id) => <Unit id={id} value={d.bedDryHours} unit={t('common.hours_unit')} onChange={(v) => set('bedDryHours', num(v))} />)}
         <button type="submit" hidden />
       </form>
+      {filament && here.of(filament.id) && (
+        <div className="mt-4 grid gap-2">
+          <SectionLabel>{t('tune.filament.measured_here')}</SectionLabel>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <MeasuredChips here={here} filament={filament.id} missing={false} edit />
+          </div>
+        </div>
+      )}
       <div className="mt-4 text-[12.5px] text-ink-3">{t('box.filaments.edit.listed_as', { name: fullName(d) })}</div>
     </Dialog>
   )

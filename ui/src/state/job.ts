@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { useTicking } from '../lib/browser'
 import { at, num, record, text } from '../lib/json'
-import { printerNow, usePrinter, type PrinterState } from './printer'
+import { printerNow, usePrinter, type PrinterState, type Status } from './printer'
 import { bedDry, bedDryHome, bedDryLeft } from './bed-dry'
 import type { FileMeta, HistoryJob } from './files'
 import { startStages } from './start-stages'
@@ -40,31 +40,34 @@ export function usePauseReason() {
 
 export type JobState = 'printing' | 'paused' | 'complete' | 'cancelled' | 'error' | 'standby'
 
-export function useJob() {
-  return usePrinter((s) => {
-    const ps = s.status.print_stats ?? {}
-    const vsd = s.status.virtual_sdcard ?? {}
-    const ds = s.status.display_status ?? {}
-    return {
-      state: (ps.state ?? 'standby') as JobState,
-      filename: text(ps.filename),
-      printDuration: num(ps.print_duration) ?? 0,
-      totalDuration: num(ps.total_duration) ?? 0,
-      filamentUsed: num(ps.filament_used) ?? 0,
-      message: text(ps.message),
-      currentLayer: num(record(ps.info).current_layer),
-      totalLayers: num(record(ps.info).total_layer),
-      fileProgress: num(vsd.progress) ?? 0,
-      displayProgress: num(ds.progress) ?? 0,
-      displayMessage: typeof ds.message === 'string' ? ds.message : null,
-      speedFactor: num(s.status.gcode_move?.speed_factor) ?? 1,
-      extrudeFactor: num(s.status.gcode_move?.extrude_factor) ?? 1,
-      zOffset: num(at(s.status.gcode_move?.homing_origin, 2)) ?? 0,
-    }
-  })
+/** The print a printer's status tells of, the shown printer's or another's. */
+export function jobOf(status: Status) {
+  const ps = status.print_stats ?? {}
+  const vsd = status.virtual_sdcard ?? {}
+  const ds = status.display_status ?? {}
+  return {
+    state: (ps.state ?? 'standby') as JobState,
+    filename: text(ps.filename),
+    /** The plate printed of a `.3mf`, for metaOfPlate. */
+    plate: text(ps.plateindex),
+    printDuration: num(ps.print_duration) ?? 0,
+    totalDuration: num(ps.total_duration) ?? 0,
+    filamentUsed: num(ps.filament_used) ?? 0,
+    message: text(ps.message),
+    currentLayer: num(record(ps.info).current_layer),
+    totalLayers: num(record(ps.info).total_layer),
+    fileProgress: num(vsd.progress) ?? 0,
+    displayProgress: num(ds.progress) ?? 0,
+    displayMessage: typeof ds.message === 'string' ? ds.message : null,
+    speedFactor: num(status.gcode_move?.speed_factor) ?? 1,
+    extrudeFactor: num(status.gcode_move?.extrude_factor) ?? 1,
+    zOffset: num(at(status.gcode_move?.homing_origin, 2)) ?? 0,
+  }
 }
 
-export type Job = ReturnType<typeof useJob>
+export const useJob = () => usePrinter((s) => jobOf(s.status))
+
+export type Job = ReturnType<typeof jobOf>
 
 /** Progress 0..1; QIDI's M73 display progress when the slicer sends it, else file position. */
 export function jobProgress(job: Pick<Job, 'displayProgress' | 'fileProgress'>): number {
@@ -89,6 +92,9 @@ export function remainingSeconds(job: Job, meta: FileMeta | null | undefined): n
 export function isActive(state: unknown) {
   return state === 'printing' || state === 'paused'
 }
+
+/** Nothing runs, is paused, or is being unpacked from a 3MF. */
+export const betweenPrints = (state: unknown) => state === 'standby' || state === 'complete' || state === 'cancelled' || state === 'error'
 
 /**
  * A paused print's RESUME while it runs, or null. Klipper reports the print paused until RESUME's

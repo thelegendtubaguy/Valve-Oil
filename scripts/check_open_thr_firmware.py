@@ -888,6 +888,48 @@ class Checks:
                 f" {starts} homing starts each (QIDI's {found[0][0]} when homing counts from the first reading,"
                 f" {found[1][0]} from 5 ms later, {found[2][0]} when reads are held up 0.72 ms)")
 
+    def check_b_recording(self) -> str:
+        """`record_cs1237` sends every reading with its clock, through homing too, and nothing is sent without it."""
+        taken = []
+
+        def counts(clock):
+            taken.append(clock)
+            return ZERO_COUNTS + len(taken) % 1000
+        board = ready_board(self.image, Chip())
+        board.chip.counts = counts
+
+        def records():
+            board.collect()
+            found = [m for m in board.messages if m["#name"] == "sensor_bulk_data"]
+            board.messages = [m for m in board.messages if m["#name"] != "sensor_bulk_data"]
+            return found
+        board.home()
+        board.run(50 * MS)
+        board.end_homing()
+        require(not records(), "Readings were sent before anything asked for them")
+        board.send("record_cs1237 oid=0 enable=1")
+        board.run(100 * MS)
+        board.home()
+        require(board.homing_result(100 * MS) is None, "Homing ended with nothing on the nozzle")
+        board.end_homing()  # Its `query_cs1237 rest_ticks=0` must not end the recording
+        board.run(100 * MS)
+        board.ask("query_cs1237_read oid=0 reg=0 read_len=0", "query_cs1237_data")
+        board.send("record_cs1237 oid=0 enable=0")
+        found = records()
+        require([m["sequence"] for m in found] == list(range(len(found))), "A message was lost")
+        data = b"".join(bytes(m["data"]) for m in found)
+        got = [(clock, low | high << 16) for clock, low, high in struct.iter_unpack("<IHB", data)]
+        sent = {(ZERO_COUNTS + n % 1000) & 0xFFFFFF: clock for n, clock in enumerate(taken, 1)}
+        late = [(clock - sent[reading]) & 0xFFFFFFFF for clock, reading in got]
+        gaps = [b[0] - a[0] for a, b in zip(got, got[1:])]
+        require(len(got) > 350, f"Only {len(got)} readings came")
+        require(max(gaps) < 1.5 * Chip.PERIODS[3], f"A reading is missing, {max(gaps) / MS:.2f} ms apart")
+        require(max(late) < MS // 10, f"A reading's clock was {max(late) / MS:.3f} ms late")
+        board.run(50 * MS)
+        require(not records(), "Readings were sent after the recording ended")
+        finish(board)
+        return f"{len(got)} readings in a row, through homing, with clocks at most {max(late) * 1000 / MS:.0f} us late"
+
     def check_c_never_answers(self) -> str:
         took = []
         for command, reply in ((f"query_cs1237_begin oid=0 config={QIDI_CONFIG}", "query_cs1237_begin_read"),

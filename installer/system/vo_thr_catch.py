@@ -1,9 +1,10 @@
-"""Valve Oil THR catch, for vo-thr-firmware.service, which finishes an interrupted THR flash at boot.
+"""Valve Oil board catch, for vo-thr-firmware.service, which finishes an interrupted flash of the THR, or the Smart 5's
+mainboard, at boot.
 
-A THR bootloader stays after power-on only if a packet reaches it within its startup window, four to ten seconds
+Its bootloader stays after power-on only if a packet reaches it within its startup window, four to ten seconds
 after power-on depending on the build; one that answered an identity request is then held for ten seconds by each
-identity request. This runs as root with Python's standard library only (python3 -I -S). It gives the THR's serial port
-to the dialout group, as udev does later in boot, so the THR tool can open it as the printer's user; sends only
+identity request. This runs as root with Python's standard library only (python3 -I -S). It gives the board's serial
+port to the dialout group, as udev does later in boot, so the board's tool can open it as the printer's user; sends only
 identity requests, never a start or data packet; and records in CATCH whether and when the bootloader answered and
 when it last sent (scripts/flash_thr_firmware.py read_catch).
 
@@ -12,6 +13,7 @@ when it last sent (scripts/flash_thr_firmware.py read_catch).
            answering bootloader until the unit joins it (or HOLD_LIMIT seconds pass).
   (none)   the unit's first step: stops an early catch still holding, compiled or not, and keeps its record, or catches
            now if none ran.
+  /dev/... after either: the board's serial port, the THR's unless given.
 
 Installed by Valve Oil at /usr/local/lib/vo_thr_catch.py.
 """
@@ -81,15 +83,15 @@ def raw_115200(fd):
     termios.tcflush(fd, termios.TCIOFLUSH)
 
 
-def catch(hold):
+def catch(hold, device=DEVICE):
     """Catch, and with hold, keep an answering bootloader held until SIGTERM or HOLD_LIMIT."""
     stop = []
     signal.signal(signal.SIGTERM, lambda signum, frame: stop.append(signum))
     result = {"started": elapsed()}
     try:
-        shutil.chown(DEVICE, group="dialout")
-        os.chmod(DEVICE, 0o660)
-        fd = os.open(DEVICE, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+        shutil.chown(device, group="dialout")
+        os.chmod(device, 0o660)
+        fd = os.open(device, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
         received = bytearray()  # everything that came back, for the record
         try:
             raw_115200(fd)
@@ -156,15 +158,18 @@ def join():
 
 
 def main():
-    if sys.argv[1:] == ["--early"]:
+    arguments = sys.argv[1:]
+    early = "--early" in arguments
+    device = next((argument for argument in arguments if argument.startswith("/dev/")), DEVICE)
+    if early:
         with open(PID, "w") as handle:
             handle.write(f"{os.getpid()}\n")
         try:
-            catch(hold=True)
+            catch(hold=True, device=device)
         finally:
             os.unlink(PID)
     elif not join():
-        catch(hold=False)
+        catch(hold=False, device=device)
 
 
 if __name__ == "__main__":

@@ -12,7 +12,7 @@ and for the module, which prints `summary` to Klipper's console. The design is i
 - It exits 0 on success, 1 with the reason as the last line of standard error, or 2 on a wrong command line.
 - It refuses a capture without its `{"end": true}` record.
 
-The analysis ports Shake&Tune (Frix-x/klippain-shaketune, main 354ee4b), and Klipper v0.14's `shaper_calibrate.py`
+The analysis ports Shake&Tune (Frix-x/klippain-shaketune, main 354ee4b, with the later fixes listed below), and Klipper v0.14's `shaper_calibrate.py`
 and `shaper_defs.py` from this repository's `klipper/`. It also ports WobbleScope's corrections to Shake&Tune
 (mjonuschat/wobblescope v0.4.5, GPL-3.0-or-later, `docs/differences-from-shaketune.md` and `crates/core/src/`), listed
 under "Where it differs from upstream".
@@ -22,6 +22,7 @@ under "Where it differs from upstream".
 | `capture.rs` | the capture file (`.vost`, version 1), with its cruise and rest windows |
 | `dsp.rs` | numpy's helpers, Klipper's `_psd` / `calc_freq_response` / `normalize_to_frequencies`, Shake&Tune's `compute_spectrogram` |
 | `shaper.rs` | `shaper_defs.py` (with `mathutil.pseudo_inverse` for MZV), `fit_shaper`, `find_best_shaper` |
+| `recording.rs` | v7.1's `lost_samples.py`: lost readings and a frozen accelerometer |
 | `common.rs` | `common_func.py`: `compute_mechanical_parameters`, `detect_peaks`, and WobbleScope's peak and resonance helpers |
 | `input_shaper.rs`, `belts.rs`, `static_freq.rs`, `vibrations.rs`, `axes_map.rs` | the five computations |
 | `result.rs` | the result file |
@@ -62,6 +63,17 @@ above 150 Hz, a damping ratio too high for some shapers, an all-zero recording, 
 | Vibration measurement names | the whole-number part of the angle and speed | the decimal too (`sp12_50` is 12.5 mm/s) |
 | Motors' differences | in Python's set order | keys sorted |
 
+From Shake&Tune v7.1 (151a6f1) and its branch `v7.1/resonance-above-graph` (0ebf13e):
+
+| Tool | 354ee4b | Here |
+|---|---|---|
+| all | readings lost between the accelerometer and Klipper shift every frequency and raise the whole spectrum | holes in the times are filled in a straight line, and a warning gives the share lost. Over 5% lost, or a hole over 0.2 s, is too much to fill well. A warning says the result isn't reliable, and `input_shaper` recommends no shaper. Upstream fills up to half the readings. |
+| all | an accelerometer that freezes partway gives a normal result | the same three values for over 1 s, or for the whole recording, count as frozen, with the same warning and no shaper. Upstream stops with an error. |
+| vibrations | | a step whose recording froze or lost too many readings is left out, and a warning lists its speed |
+| vibrations | a speed missing for one motor counts as no energy | interpolated from that motor's other speeds |
+| input shaper | the main resonance is the strongest bin up to half the sample rate | the strongest up to the test's end frequency (`max_freq` without one). Upstream searches up to `max_freq`. |
+| input shaper | a resonance past the end of the test gets a damping ratio from its slope | a resonance that hasn't fallen to half, or to a valley, by the test's end has none, so `zeta` is 0.1, and a warning says the resonance may be higher |
+
 WobbleScope's corrections, each ported from the WobbleScope file named in the module's header:
 
 | Tool | Upstream | Here |
@@ -77,6 +89,7 @@ WobbleScope's corrections, each ported from the WobbleScope file named in the mo
 | input shaper | the damping ratio's width runs over a second peak | it stops at a valley from which the spectrum climbs at least 10% of the peak before falling to half. Valleys are judged on a 3-bin moving average, which WobbleScope doesn't use, as a sweep's PSD ripples by more than 10% from bin to bin. With the test's `hz_per_sec`, when the sweep moves at most 1.3 Hz inside twice the usual window, the ratio comes from a PSD with that window. |
 | input shaper | an all-zero recording fails | reported as flat, with no shapers |
 | axes map | two moves on one accelerometer axis, or several of noise, stop with an error, and moves of noise give a map | "unable to determine correctly!", and "no motion seen" when X and Y stay under a quarter of `min(speed, √(accel × segment_length))` (`speed` from the capture, 80 mm/s without it). Neither suggests a map, and neither is an error. |
+| axes map | noise in a Z move that only the bed makes can integrate to more velocity than X and Y have, which then count as noise | no move counts for more than `min(speed, √(accel × segment_length))` (v0.6.0) |
 | axes map | a weak Z move that wiggles X's axis takes it | a move with under a quarter of the velocity of another on the same accelerometer axis is noise |
 | axes map | Z from the Z move, or from X × Y when that is noise | Z from gravity when one accelerometer axis carries 90% of it, the X and Y moves are confident and perpendicular to it, and the Z move is noise, not confident, or agrees. Z is signed so it reads +g, and shown as computed. WobbleScope also asks that gravity reads positive and that X × Y points up, which fails on QIDI's `y, z, -x` mount, whose X × Y points down. |
 | axes map | one baseline for a whole move | with the capture's rest windows, the rest before the move up to its middle and the rest after it from there, and only the move and 0.15 s either side integrated |
@@ -110,10 +123,10 @@ Floats have 5 significant digits. Non-numbers are null. Indices are integers int
 | `shapers` | each shaper type's fit, in Klipper's order (zv, mzv, ei, 2hump_ei, 3hump_ei): `name`, `freq` (Hz), `vals` (its response on `calibration_data.freq_bins`, 0–1), `vibrs` (remaining vibrations, 0–1), `smoothing`, `score`, `max_accel` (mm/s²) |
 | `shaper_table_data` | `shapers` (`type` in capitals, `frequency`, `vibrations` 0–1, `smoothing`, `max_accel`, the same order as `shapers`), `recommendations` (upstream's lines), `damping_ratio` |
 | `shaper_choices` | Klipper's choice first, then the performance one if there is one, in capitals |
-| `recommended` | `[{"role": "performance" \| "low_vibrations" \| "best", "type": "mzv", "freq": 45.6}]`: what `VO_SHAKETUNE_APPLY` takes |
+| `recommended` | `[{"role": "performance" \| "low_vibrations" \| "best", "type": "mzv", "freq": 45.6}]`: what `VO_SHAKETUNE_APPLY` takes. Empty for a recording that froze or lost too many readings, as are `shaper_choices` and `recommendations`. |
 | `peaks`, `peaks_freqs` | detected peaks as indices into `calibration_data.freq_bins`, and their frequencies |
 | `peaks_threshold` | [detection, effect] power levels |
-| `fr`, `zeta` | resonant frequency and damping ratio. `zeta` is 0.1 when it can't be estimated. |
+| `fr`, `zeta` | resonant frequency, inside the tested range, and damping ratio. `zeta` is 0.1 when it can't be estimated. |
 | `t`, `bins`, `pdata` | the spectrogram, under upstream's names. `t` holds **frequencies** (Hz, up to `max_freq`), `bins` holds **times** (s), and `pdata[i][j]` is the power at `t[i]` and `bins[j]`. It is max-pooled to at most 300 × 300, with `t` and `bins` the mean of each pooled range. |
 | `test_params`, `max_smoothing`, `scv`, `max_freq`, `max_scale` | the test's settings, from the capture |
 | `compat` | always false |

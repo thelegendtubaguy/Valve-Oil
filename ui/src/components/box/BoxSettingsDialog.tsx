@@ -6,6 +6,7 @@ import { Dialog, Toggle } from '../ui'
 import { boxCommands, type BoxSetting, type BoxState } from '../../state/box'
 import { usePrinter, useKlippyReady } from '../../state/printer'
 import { BoxMotion } from './BoxMotion'
+import { CutterBlade } from './CutterBlade'
 import { t, type MessageKey } from '../../i18n'
 import { send } from '../control/common'
 import { record } from '../../lib/json'
@@ -32,6 +33,7 @@ export function BoxSettingsDialog({ box, open, onClose }: { box: BoxState; open:
           </label>
         ))}
       </div>
+      <CutterBlade />
       {hasMotion && (
         <div className="mt-1 border-t border-line pt-4">
           <BoxMotion />

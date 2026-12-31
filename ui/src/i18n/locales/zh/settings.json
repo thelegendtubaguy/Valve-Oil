@@ -93,6 +93,10 @@
       "label": "网络",
       "sub": "Wi-Fi 与以太网"
     },
+    "printers": {
+      "label": "已配对的打印机",
+      "sub": "共享耗材、料盘和更新"
+    },
     "touchscreen": {
       "label": "触摸屏",
       "sub": "亮度、休眠和屏保"
@@ -224,6 +228,7 @@
     "remove": "移除预设",
     "empty": "还没有预设。为每种打印的材料添加一个，例如 PLA 或 PETG。",
     "remove_confirm": "确定要移除预设 {{name}} 吗？",
+    "removed": "此预设已被移除。",
     "sets_nothing": "不设置任何项",
     "move_up": "上移",
     "move_down": "下移",
@@ -322,6 +327,7 @@
     "no_answer": "打印机上的通知服务没有响应。",
     "event": {
       "attention": "打印需要你处理",
+      "queue_runout": "队列中打印的料盘已用尽",
       "finished": "打印已完成",
       "failed": "打印失败或 Klipper 已停止",
       "started": "打印已开始",
@@ -659,6 +665,8 @@
     "vo_measure_z_offset": "每次打印前测量 Z 偏移",
     "vo_measure_z_offset_sub": "需要在切片软件中使用 Valve Oil 的起始 G-code。",
     "vo_measure_z_offset_pause": "无法测量 Z 偏移时暂停",
+    "vo_measure_new_filaments": "打印时测量新耗材",
+    "vo_measure_new_filaments_sub": "打印首次使用新耗材时，会增加约 12 分钟。",
     "vo_keep_loaded_between_prints": "打印结束后保持 Box 耗材加载",
     "vo_motors_off_minutes": "空闲时关闭电机",
     "vo_motors_off_minutes_sub": "打印任务运行或暂停时除外。",
@@ -689,6 +697,15 @@
     "vo_box_fan_threshold_sub": "Box 空气温度高于此值时其循环风扇运行。",
     "vo_box_fan_hysteresis": "风扇回差",
     "vo_box_fan_hysteresis_sub": "Box 空气温度低于该温度多少后，风扇开始其一分钟的续转。",
+    "vo_box_left_fan_speed": "Box {{n}} 左侧风扇",
+    "vo_box_right_fan_speed": "Box {{n}} 右侧风扇",
+    "vo_box_fan_ramp_start": "风扇开始加速的温度",
+    "vo_box_fan_ramp_start_sub": "加热板高于此温度时，设为低于 100% 的风扇会加快。",
+    "vo_box_fan_ramp_full": "风扇全速的温度",
+    "vo_exhaust_fan_frequency": "排风扇 PWM 频率",
+    "vo_exhaust_fan_frequency_sub": "改变风扇低于 100% 时的声音。",
+    "vo_box_fan_frequency": "循环风扇 PWM 频率",
+    "vo_box_fan_frequency_sub": "改变风扇低于 100% 时的声音。",
     "vo_box_heater_pwm_cycle_time": "加热器开关周期",
     "vo_box_heater_pwm_cycle_time_sub": "每个 Box 加热器一次开-关循环的秒数。较短可避免灯光闪烁。",
     "vo_load_alert_tune": "外部料盘加载提示音",

@@ -11,7 +11,7 @@ use crate::gfx::color::Color;
 use crate::gfx::geom::Rect;
 use crate::gfx::icons::Icon;
 use crate::gfx::text::TextStyle;
-use crate::screens::frame::{CONTENT, RAIL};
+use crate::screens::frame::{content, RAIL};
 use crate::screens::scroll;
 use crate::screens::{Action, Look};
 use crate::ui::frame::Ui;
@@ -48,7 +48,7 @@ pub fn brightness_at(fraction: f32) -> f64 {
 
 /// The part of Settings → Screen that scrolls.
 pub fn viewport() -> Rect {
-    CONTENT
+    content()
 }
 
 /// The rows' height: Brightness, Language, both Sleep rows, and Screensaver in one card, then 10 px and the printer's
@@ -69,7 +69,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, look: &Look, local: &Local) {
 }
 
 fn draw_rows(ui: &mut Ui<Action>, s: &State, look: &Look, scroll: f32) {
-    let c = Rect::new(CONTENT.x, CONTENT.y - scroll, CONTENT.w, CONTENT.h);
+    let c = Rect::new(content().x, content().y - scroll, content().w, content().h);
     let top = Rect::new(c.x, c.y, c.w, 52.0 * 4.0 + 54.0);
     widgets::card(ui, top);
 
@@ -98,13 +98,13 @@ fn draw_rows(ui: &mut Ui<Action>, s: &State, look: &Look, scroll: f32) {
             (Language::Japanese, _) => format!("{m} 分"),
         })
         .collect();
-    let widths: Vec<f32> = labels.iter().map(|l| 32.0 + ui.measure(l, &TextStyle::new(16.0, CONTROL))).collect();
+    let widths: Vec<f32> = labels.iter().map(|l| 32.0 + ui.measure(l, &TextStyle::new(17.0, CONTROL))).collect();
     let mut x = r.right() - widths.iter().sum::<f32>() - 6.0 * (widths.len() - 1) as f32;
     for ((minutes, label), w) in SLEEP_CHOICES.iter().zip(&labels).zip(&widths) {
         let on = s.system.prefs.sleep_minutes == *minutes;
         let kind = if on { ButtonKind::On } else { ButtonKind::Plain };
         let b = Rect::new(x, r.center_y() - 22.0, *w, 44.0);
-        widgets::button(ui, b, kind, Label::new(label, 16.0), Action::Settings(Act::Sleep(*minutes)), true);
+        widgets::button(ui, b, kind, Label::new(label, 17.0), Action::Settings(Act::Sleep(*minutes)), true);
         x += w + 6.0;
     }
 
@@ -116,7 +116,7 @@ fn draw_rows(ui: &mut Ui<Action>, s: &State, look: &Look, scroll: f32) {
         ui,
         b,
         if on { ButtonKind::On } else { ButtonKind::Plain },
-        Label::new(ui.tr(if on { "On" } else { "Off" }), 15.0),
+        Label::new(ui.tr(if on { "On" } else { "Off" }), 16.0),
         Action::Settings(Act::SleepDuringPrint(!on)),
         true,
     );
@@ -130,7 +130,7 @@ fn draw_rows(ui: &mut Ui<Action>, s: &State, look: &Look, scroll: f32) {
     widgets::card(ui, bottom);
     let r = row(ui, Rect::new(bottom.x, bottom.y, bottom.w, 56.0), "Printer name", None, true);
     let name = s.identity.title();
-    let style = TextStyle::new(16.0, CONTROL);
+    let style = TextStyle::new(17.0, CONTROL);
     let w = (16.0 + ui.measure(name, &style).min(300.0) + 12.0 + 17.0 + 16.0).max(200.0);
     let b = Rect::new(r.right() - w, r.center_y() - 24.0, w, 48.0);
     name_button(ui, b, name);
@@ -178,7 +178,7 @@ pub fn choices(ui: &mut Ui<Action>, s: &State, choose: Option<Choose>) {
             chosen: language == s.system.prefs.language,
         })
         .collect();
-    let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
+    let screen = crate::screens::frame::screen();
     let cols = list.len().div_ceil(6);
     picker::grid(ui, screen, ui.tr("Language"), &list, cols, Action::Settings(Act::Choose(None)));
 }
@@ -190,8 +190,8 @@ fn name_button(ui: &mut Ui<Action>, b: Rect, name: &str) {
     let fill = if ui.is_pressed(&action) { t.hover_2 } else { t.inset };
     let (line_strong, ink, ink_3) = (t.line_strong, t.ink, t.ink_3);
     ui.push(Step::Box { r: b, radius: 10.0, fill, ring: Some(crate::ui::step::Ring::outset(line_strong, 1.0)) });
-    let style = TextStyle::new(16.0, CONTROL);
-    let lh = widgets::lh(16.0);
+    let style = TextStyle::new(17.0, CONTROL);
+    let lh = widgets::lh(17.0);
     widgets::text_fit(ui, b.x + 16.0, b.center_y() - lh / 2.0, lh, name, style, ink, b.w - 16.0 - 12.0 - 17.0 - 16.0);
     ui.push(Step::Icon {
         icon: Icon::Pencil,

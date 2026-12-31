@@ -2,12 +2,12 @@
 
 [← Back to the README](../README.md)
 
-Valve Oil puts its own firmware on the printer's boards, with fixes for QIDI's: the toolhead board (THR) on every printer, the mainboard on the Max 4, and each USB QIDI Box. Every install and update, automatic ones included, flashes each board that doesn't have it yet, without asking. A board that already has it is left alone.
+Valve Oil puts its own firmware on the printer's boards, with fixes for QIDI's: the toolhead board (THR) on every printer, the mainboard on the Max 4 and Smart 5, and each USB QIDI Box. Every install and update, automatic ones included, flashes each board that doesn't have it yet, without asking. A board that already has it is left alone.
 
 | Board | QIDI Max 4 | QIDI Plus 5 | QIDI Smart 5 | QIDI Q2 |
 |---|---|---|---|---|
-| Toolhead board (THR) | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.6` | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.6` | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.6` | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.6` |
-| Mainboard | [Valve Oil's](#mainboard-closed-loop-reply-fix), `02.01.01.12-valve-oil.1` | QIDI's, `02.01.01.12` | QIDI's, `02.01.01.110`, [left alone](#mainboard-closed-loop-reply-fix) | QIDI's, `02.01.01.09`, [left alone](#mainboard-closed-loop-reply-fix) |
+| Toolhead board (THR) | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.7` | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.7` | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.7` | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.7` |
+| Mainboard | [Valve Oil's](#mainboard-firmware), `02.01.01.12-valve-oil.1` | QIDI's, `02.01.01.12` | [Valve Oil's](#mainboard-firmware), `02.01.01.110-valve-oil.1` | QIDI's, `02.01.01.09`, [left alone](#mainboard-firmware) |
 | USB QIDI Box | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.5` | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.5` | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.5` | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.5` |
 | Closed-loop X/Y motor drivers | [QIDI's, updated with a QIDI firmware update](#closed-loop-motor-drivers) | none | none | none |
 
@@ -21,7 +21,7 @@ Valve Oil flashes only bootloaders and firmware it recognizes. It keeps a copy o
 
 The THR and mainboard firmware are built for the newest QIDI firmware Valve Oil supports. On an older QIDI firmware, they're flashed once Valve Oil has [updated the QIDI firmware](install.md#qidi-firmware-updates). USB Boxes are flashed on any supported firmware.
 
-A board whose bootloader or firmware Valve Oil doesn't recognize is never flashed. On a new install that stops the install; on an update it gets a printer warning with a prefilled support issue. See [Boards Valve Oil doesn't support yet](install.md#boards-valve-oil-doesnt-support-yet).
+A board whose bootloader or firmware Valve Oil doesn't recognize is never flashed. On a new install that stops the install, except for the Smart 5's mainboard, which the printer works without. On an update it gets a printer warning with a prefilled support issue. See [Boards Valve Oil doesn't support yet](install.md#boards-valve-oil-doesnt-support-yet).
 
 [Uninstalling](install.md#uninstall) Valve Oil puts QIDI's firmware back on each board. To put it back on one board while Valve Oil stays installed, use that board's `restore` below.
 
@@ -58,7 +58,7 @@ cd ~/valve-oil
 Valve Oil finishes a THR flash that something interrupts, such as the installer being stopped, the SSH session closing, or the printer losing power.
 
 - While the installer is still running, it finishes the flash before it goes on.
-- Otherwise, turn the printer off with its power switch, wait 10 seconds, and turn it on again. Valve Oil finishes the flash before Klipper and the touchscreen start. `./install.sh` and `./thr-firmware.sh install` or `restore` finish it too. Until then, Klipper can't reach the THR, and the installer's other commands stop with `A THR firmware flash didn't finish`.
+- Otherwise, turn the printer off with its power switch, wait 10 seconds, and turn it on again. Valve Oil finishes the flash before Klipper and the touchscreen start. `./install.sh` and `./thr-firmware.sh install` or `restore` finish it too. Until then, Klipper can't reach the THR, and the installer's other commands stop with `A board firmware flash didn't finish`.
 - If Valve Oil's firmware can't be put on, or the power went off just as it was finished, the THR gets QIDI's firmware back. The printer works on it. Fluidd, Valve Oil UI, and the VO screen show that the THR is waiting for its firmware, and the next install or update tries again.
 - **If the THR doesn't answer with its new firmware,** the installer says to turn the printer off, wait 10 seconds, and turn it on again. That puts QIDI's firmware back. Restarting only the printer's computer doesn't. Installs and updates then leave that THR on QIDI's firmware and say why, until a release with a newer THR firmware. To try the same one again, run `./thr-firmware.sh install`.
 - **If the THR still doesn't answer after that,** turn the printer off and on again. Every start tries once more, and the printer can't print until one works. A THR that never answers needs a programmer on its SWD pins. [Report it](troubleshooting.md#reporting-a-problem) first.
@@ -98,15 +98,19 @@ cd ~/valve-oil
 
 **If a flash fails:** see [Valve Oil QIDI Box firmware](../firmware/BOX_FIRMWARE.md).
 
-## Mainboard closed-loop reply fix
+<a id="mainboard-closed-loop-reply-fix"></a>
+
+## Mainboard firmware
 
 On the Max 4, the mainboard passes Klipper the answers from the closed-loop X and Y motor drivers. QIDI's mainboard firmware delays most of those answers by about 70 ms. Valve Oil's passes them on straight away, about ten times faster. The [X/Y step-loss monitor](tools.md#xy-step-loss-monitor) and Klipper's checks of the drivers work with either. Homing takes as long as before.
 
-**When it's flashed:** on the Max 4, by every install and update. On an older QIDI firmware, it's flashed after Valve Oil has [updated the QIDI firmware](install.md#qidi-firmware-updates).
+On the Smart 5, the mainboard drives the X and Y motors itself. Valve Oil's firmware makes it notice when one of them loses steps, which the [X/Y step-loss monitor](tools.md#xy-step-loss-monitor) uses. Nothing else about the mainboard changes.
+
+**When it's flashed:** on the Max 4 and Smart 5, by every install and update. On an older QIDI firmware, it's flashed after Valve Oil has [updated the QIDI firmware](install.md#qidi-firmware-updates).
 
 **On the Plus 5,** whose motors aren't closed-loop, the mainboard keeps QIDI's firmware. Valve Oil flashes QIDI's image only if a QIDI firmware it delivers changes the mainboard's version.
 
-**On the Smart 5,** the mainboard is a different chip with no closed-loop drivers. Valve Oil neither reads nor flashes it, and `./mainboard-firmware.sh` stops without touching it.
+**On a Smart 5 whose mainboard Valve Oil doesn't know,** the mainboard keeps the firmware it has, and everything else is installed as usual. A printer warning then has a link to report the board, so a later release can support it.
 
 **On the Q2,** whose X and Y motors aren't closed-loop, Valve Oil neither reads nor flashes the mainboard, which keeps QIDI's `02.01.01.09`, and `./mainboard-firmware.sh` stops without touching it.
 
@@ -119,9 +123,11 @@ cd ~/valve-oil
 ./mainboard-firmware.sh restore   # put QIDI's stock mainboard firmware back
 ```
 
-The script asks you to type `FLASH`. After `restore` on the Max 4, the next install, or the next update check with automatic updates on, flashes Valve Oil's mainboard firmware again.
+The script asks you to type `FLASH`. After `restore` on the Max 4 or Smart 5, the next install, or the next update check with automatic updates on, flashes Valve Oil's mainboard firmware again.
 
-**If a flash fails:** see [Mainboard firmware](../firmware/MAINBOARD_FIRMWARE.md).
+**If a flash fails on the Max 4 or Plus 5:** see [Mainboard firmware](../firmware/MAINBOARD_FIRMWARE.md).
+
+**If a flash is interrupted on the Smart 5:** turn the printer off with its power switch, wait 10 seconds, and turn it on again. Valve Oil finishes the flash before Klipper starts. `./install.sh` and `./mainboard-firmware.sh rescue` finish it too. It works as it does for [the THR](#if-a-thr-flash-is-interrupted), including putting QIDI's firmware back on a mainboard that doesn't answer with the new one.
 
 ## Closed-loop motor drivers
 

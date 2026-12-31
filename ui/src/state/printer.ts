@@ -2,6 +2,7 @@ import { MoonrakerClient, resolveMoonrakerOrigin, type ConnectionState } from '.
 import { createStore, useStore } from '../lib/store'
 import { isRecord, record, strings } from '../lib/json'
 import { readLocal, saveLocal } from '../lib/browser'
+import { printerBase } from '../lib/page'
 import { misreadGcodeNumber } from '../components/control/gcode'
 import { t } from '../i18n'
 import { START_SPOOL_CHOICE_OBJECT } from './start-spool-choice'
@@ -61,7 +62,7 @@ export const client = new MoonrakerClient(resolveMoonrakerOrigin())
  * to the web server that served it. In development the dev server proxies them to the printer or the fake
  * (vite.config.ts), so the page's own origin is used there too.
  */
-export const serviceOrigin = () => (import.meta.env.DEV ? location.origin : client.httpBase)
+export const serviceOrigin = () => (import.meta.env.DEV ? printerBase() : client.httpBase)
 
 // ---- the last state this browser saw, to start from: a page shows the printer as it last was while Klipper's live
 // state is read again (about a second and a half on a Max 4), as it does while Klipper restarts. Screens draw at

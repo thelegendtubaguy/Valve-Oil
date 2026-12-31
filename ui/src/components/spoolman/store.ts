@@ -1,11 +1,13 @@
 import { createStore, patcher, useStore } from '../../lib/store'
 import { client, printer, runGcode } from '../../state/printer'
+import { printerOrigin } from '../../state/peers'
 import { RpcError } from '../../moonraker/client'
 import { t } from '../../i18n'
 import { errorText } from '../../lib/browser'
 import { record } from '../../lib/json'
 import { onPageShown } from '../visibility'
-import { isSpool, slotSpools, isSpoolId, spoolChange, spoolmanUrl, unwrapProxy, type RawSpool } from './spoolman'
+import { isSpool, slotSpools, isSpoolId, spoolChange, spoolmanUrl, type RawSpool } from './spoolman'
+import { spoolsProxy } from './proxy'
 
 type SpoolmanState = {
   connected: boolean
@@ -36,13 +38,10 @@ class InvalidSpoolmanResponse extends TypeError {
   }
 }
 
-async function proxy(path: string) {
-  const reply = await client.call('server.spoolman.proxy', { request_method: 'GET', path, use_v2_response: true })
-  return unwrapProxy(reply)
-}
+const proxy = (path: string) => spoolsProxy('GET', path)
 
 /** The spool, null when Spoolman has none by that ID, or undefined when its reply isn't one. */
-async function readSpool(id: number) {
+export async function readSpool(id: number) {
   try {
     const spool = await proxy(`/v1/spool/${id}`)
     if (spool === null || (isSpool(spool) && spool.id === id)) return spool
@@ -54,7 +53,7 @@ async function readSpool(id: number) {
 }
 
 function assignedIds() {
-  const slots = slotSpools(printer.get().status.vo_spoolman)
+  const slots = slotSpools(printer.get().status.vo_spool_library, 'spoolman')
   const ids = new Set(slots?.spools.values())
   const { activeSpool } = store.get()
   if (activeSpool != null) ids.add(activeSpool)
@@ -68,6 +67,9 @@ function apply(rows: Map<number, RawSpool>, id: number, spool: RawSpool | null) 
 
 let session: Inventory | undefined
 let pickers = 0
+// What on the page needs Spoolman's whole list, and what only the slots' spools.
+let cards = 0
+let watchers = 0
 
 // One lifetime per link. A late reply cannot publish into another printer's inventory.
 class Inventory {
@@ -79,8 +81,12 @@ class Inventory {
   private live = false
   // A refresh came while the page was hidden.
   private missed = false
+  // Moonraker has said it reaches Spoolman.
+  private ready = false
+  // The whole list has been read, and every change since is in it.
+  private listed = false
 
-  /** Asks Moonraker whether it reaches Spoolman and forwards its changes, then reads the inventory. */
+  /** Asks Moonraker whether it reaches Spoolman and forwards its changes, then reads what the page needs. */
   async start() {
     let status: { spoolman_connected?: unknown; vo_spool_changes?: unknown } | undefined
     try {
@@ -93,14 +99,23 @@ class Inventory {
       return void patch({ failed: true })
     }
     this.live = status?.vo_spool_changes === true
-    if (!document.hidden) void this.links()
+    this.ready = true
+    if (!document.hidden && cards) void this.links()
+    void this.refresh()
+  }
+
+  /** The first card is on the page, whose list hasn't been read for the slots alone. */
+  card() {
+    if (!this.ready || this.listed) return
+    patch({ connected: false })
+    void this.links()
     void this.refresh()
   }
 
   /** The page is back in view: what was missed while hidden, a read that failed, or the polling. */
   visible() {
     const { connected } = store.get()
-    if (!connected) void this.links()
+    if (!connected && cards) void this.links()
     if (this.missed || !this.live || !connected) void this.refresh()
   }
 
@@ -110,7 +125,7 @@ class Inventory {
     const info = proxy('/v1/info')
     const [address, version] = await Promise.allSettled([config, info])
     if (session !== this) return
-    if (address.status === 'fulfilled') patch({ url: spoolmanUrl(address.value.config?.spoolman?.server, client.httpBase) ?? null })
+    if (address.status === 'fulfilled') patch({ url: spoolmanUrl(address.value.config?.spoolman?.server, printerOrigin()) ?? null })
     if (version.status === 'fulfilled') {
       const v = version.value
       if (v && typeof v === 'object' && 'version' in v && typeof v.version === 'string') patch({ version: v.version })
@@ -155,11 +170,11 @@ class Inventory {
     }
     const changes = new Map<number, RawSpool | null>()
     this.changes = changes
-    const { connected, spools } = store.get()
-    const full = !connected || pickers > 0
+    const { spools } = store.get()
+    const first = cards > 0 && !this.listed
+    const full = first || pickers > 0
     try {
-      if (!full && !assignedIds().size) return
-      const active = !connected ? this.active('server.spoolman.get_spool_id') : undefined
+      const active = first ? this.active('server.spoolman.get_spool_id') : undefined
       const [list] = await Promise.all([full ? proxy('/v1/spool') : spools, active])
       if (session !== this) return
       if (!Array.isArray(list)) throw new InvalidSpoolmanResponse()
@@ -177,8 +192,10 @@ class Inventory {
       if (session !== this) return
       // Only the last event per ID matters, including a deletion during a detail read.
       for (const [id, spool] of changes) apply(rows, id, spool)
-      patch({ spools: [...rows.values()], connected: true, error: null, catalogReady: full && pickers > 0, failed: false })
+      this.listed ||= first
+      patch({ spools: [...rows.values()], connected: this.listed || !cards, error: null, catalogReady: full && pickers > 0, failed: false })
     } catch (e) {
+      this.listed = false
       if (session === this) patch({ connected: false, error: e instanceof InvalidSpoolmanResponse ? null : errorText(e), catalogReady: false, failed: true })
     } finally {
       this.changes = undefined
@@ -228,15 +245,15 @@ export function watchCatalog() {
   }
 }
 
-let cards = 0
 let unsubscribe: () => void
-export function startSpoolman() {
-  if (++cards === 1) {
+/** Reads the slots' spools while anything on the page shows them. */
+export function startSlotSpools() {
+  if (++watchers === 1) {
     const off = [
       onPageShown(() => session?.visible()),
       client.onState((state) => connect(state === 'open')),
       client.on('notify_active_spool_set', ([data]) => session?.setActive(record(data).spool_id)),
-      client.on('notify_vo_spoolman_changed', ([event]) => session?.changed(event)),
+      client.on('notify_vo_spool_library_changed', ([event]) => session?.changed(event)),
       client.on('notify_spoolman_status_changed', ([data]) => {
         const { spoolman_connected: online } = record(data)
         if (typeof online === 'boolean') connect(online)
@@ -249,8 +266,24 @@ export function startSpoolman() {
     connect(client.state === 'open')
   }
   return () => {
-    if (--cards === 0) unsubscribe()
+    if (--watchers === 0) unsubscribe()
   }
+}
+
+/** The same, with Spoolman's whole list, the active spool, and the links to Spoolman. */
+export function startSpoolman() {
+  if (++cards === 1) session?.card()
+  const stop = startSlotSpools()
+  return () => {
+    cards--
+    stop()
+  }
+}
+
+/** The same, with the spools to choose from kept current. */
+export function startCatalog() {
+  const stop = [watchCatalog(), startSpoolman()]
+  return () => stop.forEach((end) => end())
 }
 
 export async function setActiveSpool(id: number | null) {
@@ -264,16 +297,15 @@ export async function setActiveSpool(id: number | null) {
  * Spoolman leaves the list.
  */
 export async function setSpoolWeight(id: number, grams: number) {
-  const reply = await client.call('server.spoolman.proxy', { request_method: 'PATCH', path: `/v1/spool/${id}`, body: { remaining_weight: grams }, use_v2_response: true })
-  const spool = unwrapProxy(reply)
+  const spool = await spoolsProxy('PATCH', `/v1/spool/${id}`, { body: { remaining_weight: grams } })
   if (spool === null) session?.changed({ resource: 'spool', type: 'deleted', payload: { id } })
   else if (isSpool(spool) && spool.id === id) session?.changed({ resource: 'spool', type: 'updated', payload: spool })
 }
 
 /**
- * Gives a QIDI Box slot (16: the external spool) its spool through vo_spoolman; null leaves it without one. `filament`
+ * Gives a QIDI Box slot (16: the external spool) its spool through vo_spool_library; null leaves it without one. `filament`
  * holds any lines that set the slot's filament from the spool, sent in the same script.
  */
 export async function setSlotSpool(slot: number, id: number | null, filament: readonly string[] = []) {
-  await runGcode([`VO_SPOOLMAN_SLOT SLOT=${slot} SPOOL=${id ?? 0}`, ...filament].join('\n'))
+  await runGcode([`VO_SPOOL_LIBRARY SLOT=${slot} SPOOL=${id ?? 0}`, ...filament].join('\n'))
 }

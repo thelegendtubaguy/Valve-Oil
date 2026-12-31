@@ -11,6 +11,7 @@ import { Card, Empty, ErrorNotice, Loading, Notice, Spinner, Toggle } from '../u
 import { usePageVisible } from '../visibility'
 import { statusRequest } from '../../state/valve-oil'
 import { errorText, useBusy } from '../../lib/browser'
+import { movedHref, pageHostname } from '../../lib/page'
 import { VoStatusRequestError } from '../../qidi/vo-status'
 import { joinable, parseWifi, showWifiSwitch, WIFI_BLOCKERS, WIFI_CONNECT_MS, WIFI_POLL_MS, wifiBand, wifiBars, wifiPasswordProblem, type NetworkLink, type WifiBlocker, type WifiJoin, type WifiNetwork, type WifiStatus } from './wifi'
 import { CardFooter, Row, SettingsCard, WaitingCard } from './common'
@@ -83,7 +84,7 @@ export function NetworkSettings() {
     setError('')
     setSwitching(true)
     // A page that reaches the printer over Wi-Fi loses it when Wi-Fi goes off, maybe before the answer comes.
-    const viaWifi = !enabled && wifi.wifi.address != null && window.location.hostname === wifi.wifi.address ? wifi.ethernet.address : null
+    const viaWifi = !enabled && wifi.wifi.address != null && pageHostname() === wifi.wifi.address ? wifi.ethernet.address : null
     try {
       const parsed = parseWifi(await statusRequest('/wifi-power', 'POST', undefined, { enabled }))
       if (parsed) setWifi(parsed)
@@ -175,7 +176,7 @@ export function NetworkSettings() {
         <div className="grid grid-cols-1 gap-2.5">
           {movedTo && (
             <Notice tone="info" onClose={() => setMovedTo(null)}>
-              {tr('settings.network.moved', { address: <a href={`${window.location.protocol}//${movedTo}${window.location.pathname}`}>{movedTo}</a> })}
+              {tr('settings.network.moved', { address: <a href={movedHref(movedTo)}>{movedTo}</a> })}
             </Notice>
           )}
           {wifi && joining && <JoiningNotice join={wifi.join} lost={lost} />}

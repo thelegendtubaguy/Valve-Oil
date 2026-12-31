@@ -63,8 +63,15 @@ class SaveVariables(Status):
 
 
 class Stepper:
-    def __init__(self, name):
+    def __init__(self, name, mcu=None):
         self.name = name
+        self.mcu = mcu
+
+    def get_mcu(self):
+        return self.mcu
+
+    def get_dir_inverted(self):
+        return True, True  # as on the Smart 5
 
     def get_name(self):
         return self.name
@@ -81,13 +88,14 @@ class CoreXYKinematics:
         return {"homed_axes": self.toolhead.status["homed_axes"]}
 
     def get_steppers(self):
-        return [Stepper("stepper_x"), Stepper("stepper_y"), Stepper("stepper_z")]
+        return [Stepper(name, self.toolhead.mcu) for name in ("stepper_x", "stepper_y", "stepper_z")]
 
 
 class Toolhead(Status):
     def __init__(self, **status):
         super().__init__(**status)
         self.position = [100., 100., 5., 0.]
+        self.mcu = None
 
     def get_kinematics(self):
         return CoreXYKinematics(self)
@@ -151,6 +159,40 @@ class Gcode:
         self.commands[command](GCmd(self))
 
 
+class Mainboard:
+    """The Smart 5's mainboard with Valve Oil's firmware: the step loss detector's counts, as debug_read answers them."""
+    MOTORS = {"y": 0x3650 + 8, "x": 0x3650 + 80}
+
+    def __init__(self, printer, version="02.01.01.110-valve-oil.1", magic=0x504c5356):
+        self.printer, self.version = printer, version
+        self.memory = {0x3650: magic, 0x3654: 1}
+        self.on_read = None
+        for name in self.MOTORS:
+            self.count(name)
+
+    def count(self, name, cycles=0, stopped=0):
+        """cycles: how far the rotor is ahead of the mainboard's steps, which run against Klipper's."""
+        self.memory[self.MOTORS[name] + 56] = cycles & 0xffffffff
+        self.memory[self.MOTORS[name] + 64] = stopped
+
+    def estimated_print_time(self, eventtime):
+        return eventtime
+
+    def get_status(self, eventtime=None):
+        return {"mcu_version": self.version}
+
+    def lookup_query_command(self, command, response):
+        assert (command, response) == ("debug_read order=%c addr=%u", "debug_result val=%u")
+        return self
+
+    def send(self, args):
+        order, address = args
+        assert order == 2
+        if self.on_read:
+            self.on_read()
+        return {"val": self.memory[address]}
+
+
 class HomingState:
     def __init__(self, axes):
         self.axes = axes
@@ -177,7 +219,7 @@ class SdCard:
 
 
 class Printer:
-    def __init__(self, closed_loop=True, enabled=True, recovery=False, health=None, resonance=None):
+    def __init__(self, closed_loop=True, enabled=True, recovery=False, health=None, resonance=None, mainboard=None):
         self.reactor = Reactor()
         self.reactor.on_pause = self._advance
         self.errors = None
@@ -208,6 +250,11 @@ class Printer:
         if enabled is not None:
             self.objects["save_variables"].status["variables"][
                 "vo_step_loss_monitor"] = 1 if enabled else 0
+        self.mainboard = None
+        if mainboard is not None:
+            closed_loop = False
+            self.mainboard = self.toolhead.mcu = Mainboard(self, **mainboard)
+            self.objects["cuc x"] = object()
         if closed_loop:
             self.objects["cl_interface"] = self.cl
         if health is not None:
@@ -216,6 +263,8 @@ class Printer:
             self.objects["vo_resonance_sweep"] = types.SimpleNamespace(progress=resonance)
         for obj in self.objects["motion_report"], self.objects["mcu"]:
             obj.__dict__.update(obj.status)
+        if self.mainboard is not None:
+            self.objects["mcu"] = self.mainboard
         self.monitor = step_loss_monitor.load_config(self)
         self.objects["vo_step_loss_monitor"] = self.monitor
         self.warnings = printer_warnings.PrinterWarnings(self)
@@ -241,6 +290,10 @@ class Printer:
 
     def lookup_object(self, name, default=None):
         return self.objects.get(name, default)
+
+    def add_object(self, name, obj):
+        assert name not in self.objects
+        self.objects[name] = obj
 
     def register_event_handler(self, event, handler):
         self.handlers.setdefault(event, []).append(handler)
@@ -269,6 +322,8 @@ class Printer:
         self.reactor.now = max(self.reactor.now, timer.waketime)
         before = len(self.cl.sent)
         timer.waketime = timer.callback(self.reactor.now)
+        while self.mainboard and self.reactor.callbacks:
+            self.reactor.callbacks.pop(0)(self.reactor.now)
         if len(self.cl.sent) == before or not self.answering:
             return None
         addr = self.cl.sent[-1][1]
@@ -586,6 +641,142 @@ class StepLossMonitorTest(unittest.TestCase):
         printer = Printer(enabled=False, recovery=True)
         printer.reads({"x": 0, "y": 0}, 4)
         self.assertNotEqual(printer.cl.sent, [])
+
+
+class MainboardDetectorTest(unittest.TestCase):
+    """The Smart 5, whose mainboard counts the cycles its motors lose."""
+
+    def printer(self, *, enabled=None, version="02.01.01.110-valve-oil.1", **kwargs):
+        printer = Printer(mainboard={"version": version}, enabled=enabled, **kwargs)
+        # Homing against the frame slips, so the counts aren't zero.
+        printer.mainboard.count("x", -6, 2)
+        printer.mainboard.count("y", 1)
+        return printer
+
+    def test_a_slip_is_only_logged_until_the_monitor_is_turned_on(self) -> None:
+        printer = self.printer()
+        printer.reads(None, 4)
+        with self.assertLogs(level=logging.INFO) as logs:
+            printer.mainboard.count("x", -7, 2)
+            printer.reads(None, 3)
+            printer.mainboard.count("y", 1, 1)
+            printer.reads(None, 3)
+        slips = [record.getMessage() for record in logs.records]
+        self.assertEqual(len(slips), 2, slips)
+        self.assertIn("stepper_x motor slipped 1 step cycle (0.8 mm of belt)", slips[0])
+        self.assertIn("stepper_y motor didn't turn for a move", slips[1])
+        self.assertIn("nothing else was done", slips[0])
+        self.assertEqual((printer.gcode.scripts, printer.gcode.console, printer.banner()), ([], [], []))
+        status = printer.monitor.get_status()
+        self.assertEqual((status["available"], status["enabled"], status["slipped_cycles"], status["message"]),
+                         (True, False, {}, None))
+
+    def test_turned_on_a_slip_pauses_the_print_and_warns_until_rehomed(self) -> None:
+        printer = self.printer(enabled=True)
+        printer.trapq.velocity = 300.  # counts are read while the toolhead moves too
+        printer.reads(None, 2)
+        self.assertEqual(printer.gcode.scripts, [])
+        printer.mainboard.count("x", -9, 2)
+        printer.read(None)
+        self.assertEqual(printer.gcode.scripts, ["PAUSE"])
+        self.assertIn("slipped 3 step cycles (2.3 mm of belt)", printer.gcode.console[0])
+        self.assertEqual(printer.banner(), ["xy_step_loss"])
+        printer.home()
+        self.assertEqual(printer.banner(), [])
+        self.assertTrue(printer.monitor.get_status()["enabled"])
+
+    def test_a_home_changes_the_counts_without_a_slip(self) -> None:
+        printer = self.printer(enabled=True)
+        printer.reads(None, 3)
+        printer.send_event("homing:home_rails_begin", HomingState([0]), [])
+        printer.mainboard.count("x", -12, 5)
+        printer.reads(None, 2)
+        printer.send_event("homing:home_rails_end", HomingState([0]), [])
+        printer.reads(None, 3)
+        # A home that begins while the mainboard answers is ignored too.
+        def home():
+            printer.mainboard.on_read = None
+            printer.send_event("homing:home_rails_begin", HomingState([0]), [])
+            printer.mainboard.count("x", -18, 6)
+        printer.mainboard.on_read = home
+        printer.read(None)
+        printer.send_event("homing:home_rails_end", HomingState([0]), [])
+        printer.reads(None, 3)
+        self.assertEqual((printer.gcode.scripts, printer.gcode.console), ([], []))
+
+    def test_an_unanswered_read_never_stops_klipper(self) -> None:
+        printer = self.printer(enabled=True)
+        printer.reads(None, 2)
+        def silent():
+            raise CommandError("Unable to obtain 'debug_result' response")
+        printer.mainboard.on_read = silent
+        with self.assertLogs(level=logging.WARNING) as logs:
+            printer.read(None)
+            printer.mainboard.count("x", -7, 2)
+            printer.read(None)
+        self.assertEqual(len(logs.records), 1)
+        self.assertEqual(printer.gcode.scripts, [])
+        printer.mainboard.on_read = None
+        printer.reads(None, 2)
+        self.assertEqual(printer.gcode.scripts, ["PAUSE"])
+
+    def test_what_a_cutter_strike_leaves_is_a_slip(self) -> None:
+        for left, scripts in ((-6, []), (-7, ["PAUSE"])):
+            with self.subTest(left=left):
+                printer = self.printer(enabled=True)
+                printer.reads(None, 2)
+                printer.send_event("vo_cold_cut:strike_begin")
+                printer.mainboard.count("x", -8, 2)  # pushed back by the lever
+                printer.reads(None, 2)
+                self.assertEqual(printer.gcode.scripts, [])
+                printer.mainboard.count("x", left, 2)
+                printer.send_event("vo_cold_cut:strike_end", printer.reactor.now)
+                printer.reads(None, 4)
+                self.assertEqual(printer.gcode.scripts, scripts)
+
+    def test_recovery_moves_klippers_position_to_where_the_motors_are(self) -> None:
+        printer = self.printer(recovery=True)
+        printer.gcode.macros["_VO_STEP_LOSS_RECOVER"] = lambda: printer.gcode.commands["VO_STEP_LOSS_CORRECT"](
+            GCmd(printer.gcode))
+        printer.reads(None, 2)
+        # The mainboard counts against Klipper's steps, so a rotor 4 cycles ahead of them there is 3.12 mm of belt behind.
+        printer.mainboard.count("x", -2, 2)
+        printer.read(None)
+        self.assertEqual(printer.gcode.scripts, ["_VO_STEP_LOSS_RECOVER"])
+        self.assertEqual([round(value, 2) for value in printer.toolhead.position[:2]], [98.44, 98.44])
+        self.assertEqual(printer.banner(), [])
+
+    def test_a_motor_that_didnt_turn_is_never_corrected(self) -> None:
+        printer = self.printer(recovery=True)
+        printer.reads(None, 2)
+        printer.mainboard.count("x", -6, 3)
+        printer.read(None)
+        self.assertEqual(printer.gcode.scripts, ["PAUSE"])
+        with self.assertRaisesRegex(CommandError, "didn't turn"):
+            printer.gcode.commands["VO_STEP_LOSS_CORRECT"](GCmd(printer.gcode))
+        self.assertEqual(printer.toolhead.position[:2], [100., 100.])
+        self.assertEqual(printer.monitor.get_status()["slipped_cycles"], {"x": 1})
+
+    def test_during_print_start_a_slip_cancels(self) -> None:
+        printer = self.printer(enabled=True)
+        printer.status_manager.status["main_status"] = "print_start"
+        printer.reads(None, 2)
+        printer.mainboard.count("y", 1, 1)
+        printer.read(None)
+        self.assertIn("CANCEL_PRINT", printer.gcode.scripts)
+
+    def test_qidis_mainboard_firmware_has_no_counts_and_is_not_asked(self) -> None:
+        printer = self.printer(version="02.01.01.110")
+        self.assertEqual(printer.reactor.timers, [])
+        self.assertFalse(printer.monitor.get_status()["available"])
+
+    def test_a_mainboard_without_the_counts_turns_the_monitor_off(self) -> None:
+        printer = self.printer()
+        printer.mainboard.memory[0x3650] = 0
+        with self.assertLogs(level=logging.WARNING):
+            printer.read(None)
+        self.assertFalse(printer.monitor.get_status()["available"])
+        self.assertEqual(printer.reactor.timers[0].waketime, NEVER)
 
 
 class ClosedLoopLogTest(unittest.TestCase):

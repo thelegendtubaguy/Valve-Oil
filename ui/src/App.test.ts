@@ -124,3 +124,15 @@ describe('the warning that Valve Oil needs to be installed again', () => {
     expect(el.textContent).toContain('installed again')
   })
 })
+
+it('leaves out what is waiting while an update installs it, and keeps other warnings', () => {
+  vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: false, addEventListener: () => {}, removeEventListener: () => {} } as unknown as MediaQueryList)
+  const warning = (id: string) => ({ id, level: 'warning', title: `${id}.`, message: '' })
+  const waiting = ['valve_oil_release_waiting', 'valve_oil_firmware_waiting', 'valve_oil_board_waiting'].map(warning)
+  const report = (...warnings: unknown[]) => act(() => printer.set((s) => ({ ...s, conn: 'open', klippy: 'ready', status: { ...s.status, vo_printer_warnings: { warnings } } })))
+  const el = render(createElement(Warnings)).container
+  report(...waiting, warning('shaper'))
+  for (const w of waiting) expect(el.textContent).toContain(w.title)
+  report(warning('valve_oil_update_running'), ...waiting, warning('shaper'))
+  expect(el.textContent!.trim()).toBe('shaper.')
+})

@@ -21,7 +21,7 @@ impl App {
             Gesture::Drag { from, .. } => from,
             Gesture::Release => return false,
         };
-        if !blank_tag::AREA.contains(at.0, at.1) || blank_tag::shown(&self.state, &self.view).is_none() {
+        if !blank_tag::area().contains(at.0, at.1) || blank_tag::shown(&self.state, &self.view).is_none() {
             return false;
         }
         let hit = self.hits.iter().rev().find(|(r, _)| r.contains(at.0, at.1)).map(|(_, a)| a.clone());

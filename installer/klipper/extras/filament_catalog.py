@@ -25,7 +25,7 @@ CATALOG = _Catalog(json.loads(r"""
   "Snapmaker": "OrcaSlicer resources/profiles/Snapmaker/filament, the single-color profiles",
   "fields": "QIDI filament-0.4.json entry for the same kind of material",
   "qidi_series": "IDs in QIDI's own series that QIDI's printer database lacks",
-  "generics": "Generic filaments QIDI's database lacks, from its own brand's entry for the material",
+  "generics": "Generic filaments QIDI's database lacks, from its entry for the material, with OrcaSlicer's Generic or the listed brands' nozzle temperatures for a type it has nothing of",
   "elegoo_codes": "Savion/elegoo-rfid-editor src/lib/materials.ts (MIT)",
   "creality_codes": "Creality's tag-writer material table",
   "tigertag_codes": "TigerTag-Project/TigerTag-RFID-Guide database/ (CC0)"
@@ -9000,6 +9000,948 @@ _FILAMENTS = r"""
    "type": "TPU"
   }
  },
+ "Generic ABS-GF": {
+  "nozzles": [
+   "0.4",
+   "0.6",
+   "0.8"
+  ],
+  "entry": {
+   "box_temperature_range_high": [
+    "45"
+   ],
+   "box_temperature_range_low": [
+    "0"
+   ],
+   "chamber_temperatures": "0",
+   "filament_dev_ams_drying_ams_limitations": [
+    "1"
+   ],
+   "filament_dev_ams_drying_heat_distortion_temperature": [
+    "90"
+   ],
+   "filament_dev_ams_drying_temperature": [
+    "65",
+    "65"
+   ],
+   "filament_dev_ams_drying_time": [
+    "12",
+    "12"
+   ],
+   "filament_dev_chamber_drying_bed_temperature": [
+    "90"
+   ],
+   "filament_dev_chamber_drying_time": [
+    "12.0"
+   ],
+   "filament_dev_drying_cooling_temperature": [
+    "75"
+   ],
+   "filament_id": "QFH04",
+   "filament_is_support": "0",
+   "filament_vendor": "Generic",
+   "nozzle_temperature": [
+    240,
+    280
+   ],
+   "type": "ABS-GF"
+  }
+ },
+ "Generic ASA": {
+  "nozzles": [
+   "0.2",
+   "0.4",
+   "0.6",
+   "0.8"
+  ],
+  "entry": {
+   "box_temperature_range_high": [
+    "45"
+   ],
+   "box_temperature_range_low": [
+    "0"
+   ],
+   "chamber_temperatures": "55",
+   "filament_dev_ams_drying_ams_limitations": [
+    "1"
+   ],
+   "filament_dev_ams_drying_heat_distortion_temperature": [
+    "100"
+   ],
+   "filament_dev_ams_drying_temperature": [
+    "65",
+    "65"
+   ],
+   "filament_dev_ams_drying_time": [
+    "12",
+    "12"
+   ],
+   "filament_dev_chamber_drying_bed_temperature": [
+    "90"
+   ],
+   "filament_dev_chamber_drying_time": [
+    "12.0"
+   ],
+   "filament_dev_drying_cooling_temperature": [
+    "85"
+   ],
+   "filament_id": "QFH01",
+   "filament_is_support": "0",
+   "filament_vendor": "Generic",
+   "nozzle_temperature": [
+    240,
+    280
+   ],
+   "type": "ASA"
+  }
+ },
+ "Generic ASA-Aero": {
+  "nozzles": [
+   "0.4",
+   "0.6"
+  ],
+  "entry": {
+   "box_temperature_range_high": [
+    "45"
+   ],
+   "box_temperature_range_low": [
+    "0"
+   ],
+   "chamber_temperatures": "60",
+   "filament_dev_ams_drying_ams_limitations": [
+    "1"
+   ],
+   "filament_dev_ams_drying_heat_distortion_temperature": [
+    "100"
+   ],
+   "filament_dev_ams_drying_temperature": [
+    "65",
+    "65"
+   ],
+   "filament_dev_ams_drying_time": [
+    "12",
+    "12"
+   ],
+   "filament_dev_chamber_drying_bed_temperature": [
+    "90"
+   ],
+   "filament_dev_chamber_drying_time": [
+    "12.0"
+   ],
+   "filament_dev_drying_cooling_temperature": [
+    "70"
+   ],
+   "filament_id": "QFH02",
+   "filament_is_support": "0",
+   "filament_vendor": "Generic",
+   "nozzle_temperature": [
+    240,
+    280
+   ],
+   "type": "ASA-AERO"
+  }
+ },
+ "Generic ASA-CF": {
+  "nozzles": [
+   "0.4",
+   "0.6",
+   "0.8"
+  ],
+  "entry": {
+   "box_temperature_range_high": [
+    "45"
+   ],
+   "box_temperature_range_low": [
+    "0"
+   ],
+   "chamber_temperatures": "55",
+   "filament_dev_ams_drying_ams_limitations": [
+    "1"
+   ],
+   "filament_dev_ams_drying_heat_distortion_temperature": [
+    "100"
+   ],
+   "filament_dev_ams_drying_temperature": [
+    "65",
+    "65"
+   ],
+   "filament_dev_ams_drying_time": [
+    "12",
+    "12"
+   ],
+   "filament_dev_chamber_drying_bed_temperature": [
+    "90"
+   ],
+   "filament_dev_chamber_drying_time": [
+    "12.0"
+   ],
+   "filament_dev_drying_cooling_temperature": [
+    "95"
+   ],
+   "filament_id": "QFH03",
+   "filament_is_support": "0",
+   "filament_vendor": "Generic",
+   "nozzle_temperature": [
+    260,
+    280
+   ],
+   "type": "ASA-CF"
+  }
+ },
+ "Generic PA": {
+  "nozzles": [
+   "0.4",
+   "0.6",
+   "0.8"
+  ],
+  "entry": {
+   "box_temperature_range_high": [
+    "55"
+   ],
+   "box_temperature_range_low": [
+    "0"
+   ],
+   "chamber_temperatures": "0",
+   "filament_dev_ams_drying_ams_limitations": [
+    "1"
+   ],
+   "filament_dev_ams_drying_heat_distortion_temperature": [
+    "90"
+   ],
+   "filament_dev_ams_drying_temperature": [
+    "65",
+    "65"
+   ],
+   "filament_dev_ams_drying_time": [
+    "12",
+    "12"
+   ],
+   "filament_dev_chamber_drying_bed_temperature": [
+    "90"
+   ],
+   "filament_dev_chamber_drying_time": [
+    "12.0"
+   ],
+   "filament_dev_drying_cooling_temperature": [
+    "65"
+   ],
+   "filament_id": "QFH06",
+   "filament_is_support": "0",
+   "filament_vendor": "Generic",
+   "nozzle_temperature": [
+    240,
+    280
+   ],
+   "type": "PA"
+  }
+ },
+ "Generic PA-CF": {
+  "nozzles": [
+   "0.4",
+   "0.6",
+   "0.8"
+  ],
+  "entry": {
+   "box_temperature_range_high": [
+    "65"
+   ],
+   "box_temperature_range_low": [
+    "0"
+   ],
+   "chamber_temperatures": "55",
+   "filament_dev_ams_drying_ams_limitations": [
+    "1"
+   ],
+   "filament_dev_ams_drying_heat_distortion_temperature": [
+    "165"
+   ],
+   "filament_dev_ams_drying_temperature": [
+    "65",
+    "65"
+   ],
+   "filament_dev_ams_drying_time": [
+    "12",
+    "12"
+   ],
+   "filament_dev_chamber_drying_bed_temperature": [
+    "90"
+   ],
+   "filament_dev_chamber_drying_time": [
+    "18"
+   ],
+   "filament_dev_drying_cooling_temperature": [
+    "150"
+   ],
+   "filament_id": "QFH07",
+   "filament_is_support": "0",
+   "filament_vendor": "Generic",
+   "nozzle_temperature": [
+    260,
+    300
+   ],
+   "type": "PA-CF"
+  }
+ },
+ "Generic PA12-CF": {
+  "nozzles": [
+   "0.4",
+   "0.6",
+   "0.8"
+  ],
+  "entry": {
+   "box_temperature_range_high": [
+    "65"
+   ],
+   "box_temperature_range_low": [
+    "0"
+   ],
+   "chamber_temperatures": "55",
+   "filament_dev_ams_drying_ams_limitations": [
+    "1"
+   ],
+   "filament_dev_ams_drying_heat_distortion_temperature": [
+    "165"
+   ],
+   "filament_dev_ams_drying_temperature": [
+    "65",
+    "65"
+   ],
+   "filament_dev_ams_drying_time": [
+    "12",
+    "12"
+   ],
+   "filament_dev_chamber_drying_bed_temperature": [
+    "90"
+   ],
+   "filament_dev_chamber_drying_time": [
+    "18"
+   ],
+   "filament_dev_drying_cooling_temperature": [
+    "150"
+   ],
+   "filament_id": "QFH10",
+   "filament_is_support": "0",
+   "filament_vendor": "Generic",
+   "nozzle_temperature": [
+    280,
+    300
+   ],
+   "type": "PA12-CF"
+  }
+ },
+ "Generic PA6-CF": {
+  "nozzles": [
+   "0.4",
+   "0.6",
+   "0.8"
+  ],
+  "entry": {
+   "box_temperature_range_high": [
+    "65"
+   ],
+   "box_temperature_range_low": [
+    "0"
+   ],
+   "chamber_temperatures": "55",
+   "filament_dev_ams_drying_ams_limitations": [
+    "1"
+   ],
+   "filament_dev_ams_drying_heat_distortion_temperature": [
+    "165"
+   ],
+   "filament_dev_ams_drying_temperature": [
+    "65",
+    "65"
+   ],
+   "filament_dev_ams_drying_time": [
+    "12",
+    "12"
+   ],
+   "filament_dev_chamber_drying_bed_temperature": [
+    "90"
+   ],
+   "filament_dev_chamber_drying_time": [
+    "18"
+   ],
+   "filament_dev_drying_cooling_temperature": [
+    "150"
+   ],
+   "filament_id": "QFH08",
+   "filament_is_support": "0",
+   "filament_vendor": "Generic",
+   "nozzle_temperature": [
+    280,
+    300
+   ],
+   "type": "PA6-CF"
+  }
+ },
+ "Generic PA6-GF": {
+  "nozzles": [
+   "0.4",
+   "0.6",
+   "0.8"
+  ],
+  "entry": {
+   "box_temperature_range_high": [
+    "65"
+   ],
+   "box_temperature_range_low": [
+    "0"
+   ],
+   "chamber_temperatures": "55",
+   "filament_dev_ams_drying_ams_limitations": [
+    "1"
+   ],
+   "filament_dev_ams_drying_heat_distortion_temperature": [
+    "165"
+   ],
+   "filament_dev_ams_drying_temperature": [
+    "65",
+    "65"
+   ],
+   "filament_dev_ams_drying_time": [
+    "12",
+    "12"
+   ],
+   "filament_dev_chamber_drying_bed_temperature": [
+    "90"
+   ],
+   "filament_dev_chamber_drying_time": [
+    "16"
+   ],
+   "filament_dev_drying_cooling_temperature": [
+    "150"
+   ],
+   "filament_id": "QFH09",
+   "filament_is_support": "0",
+   "filament_vendor": "Generic",
+   "nozzle_temperature": [
+    260,
+    300
+   ],
+   "type": "PA6-GF"
+  }
+ },
+ "Generic PAHT": {
+  "nozzles": [
+   "0.4",
+   "0.6",
+   "0.8"
+  ],
+  "entry": {
+   "box_temperature_range_high": [
+    "55"
+   ],
+   "box_temperature_range_low": [
+    "0"
+   ],
+   "chamber_temperatures": "0",
+   "filament_dev_ams_drying_ams_limitations": [
+    "1"
+   ],
+   "filament_dev_ams_drying_heat_distortion_temperature": [
+    "90"
+   ],
+   "filament_dev_ams_drying_temperature": [
+    "65",
+    "65"
+   ],
+   "filament_dev_ams_drying_time": [
+    "12",
+    "12"
+   ],
+   "filament_dev_chamber_drying_bed_temperature": [
+    "90"
+   ],
+   "filament_dev_chamber_drying_time": [
+    "12.0"
+   ],
+   "filament_dev_drying_cooling_temperature": [
+    "65"
+   ],
+   "filament_id": "QFH11",
+   "filament_is_support": "0",
+   "filament_vendor": "Generic",
+   "nozzle_temperature": [
+    250,
+    290
+   ],
+   "type": "PAHT"
+  }
+ },
+ "Generic PAHT-CF": {
+  "nozzles": [
+   "0.4",
+   "0.6",
+   "0.8"
+  ],
+  "entry": {
+   "box_temperature_range_high": [
+    "65"
+   ],
+   "box_temperature_range_low": [
+    "0"
+   ],
+   "chamber_temperatures": "55",
+   "filament_dev_ams_drying_ams_limitations": [
+    "1"
+   ],
+   "filament_dev_ams_drying_heat_distortion_temperature": [
+    "165"
+   ],
+   "filament_dev_ams_drying_temperature": [
+    "65",
+    "65"
+   ],
+   "filament_dev_ams_drying_time": [
+    "12",
+    "12"
+   ],
+   "filament_dev_chamber_drying_bed_temperature": [
+    "90"
+   ],
+   "filament_dev_chamber_drying_time": [
+    "16"
+   ],
+   "filament_dev_drying_cooling_temperature": [
+    "150"
+   ],
+   "filament_id": "QFH12",
+   "filament_is_support": "0",
+   "filament_vendor": "Generic",
+   "nozzle_temperature": [
+    300,
+    320
+   ],
+   "type": "PAHT-CF"
+  }
+ },
+ "Generic PAHT-GF": {
+  "nozzles": [
+   "0.4",
+   "0.6",
+   "0.8"
+  ],
+  "entry": {
+   "box_temperature_range_high": [
+    "65"
+   ],
+   "box_temperature_range_low": [
+    "0"
+   ],
+   "chamber_temperatures": "55",
+   "filament_dev_ams_drying_ams_limitations": [
+    "1"
+   ],
+   "filament_dev_ams_drying_heat_distortion_temperature": [
+    "165"
+   ],
+   "filament_dev_ams_drying_temperature": [
+    "65",
+    "65"
+   ],
+   "filament_dev_ams_drying_time": [
+    "12",
+    "12"
+   ],
+   "filament_dev_chamber_drying_bed_temperature": [
+    "90"
+   ],
+   "filament_dev_chamber_drying_time": [
+    "16"
+   ],
+   "filament_dev_drying_cooling_temperature": [
+    "150"
+   ],
+   "filament_id": "QFH13",
+   "filament_is_support": "0",
+   "filament_vendor": "Generic",
+   "nozzle_temperature": [
+    300,
+    320
+   ],
+   "type": "PAHT-GF"
+  }
+ },
+ "Generic PC-CF": {
+  "nozzles": [
+   "0.4",
+   "0.6",
+   "0.8"
+  ],
+  "entry": {
+   "box_temperature_range_high": [
+    "65"
+   ],
+   "box_temperature_range_low": [
+    "0"
+   ],
+   "chamber_temperatures": "60",
+   "filament_dev_ams_drying_ams_limitations": [
+    "1"
+   ],
+   "filament_dev_ams_drying_heat_distortion_temperature": [
+    "105"
+   ],
+   "filament_dev_ams_drying_temperature": [
+    "65",
+    "65"
+   ],
+   "filament_dev_ams_drying_time": [
+    "12",
+    "12"
+   ],
+   "filament_dev_chamber_drying_bed_temperature": [
+    "90"
+   ],
+   "filament_dev_chamber_drying_time": [
+    "12.0"
+   ],
+   "filament_dev_drying_cooling_temperature": [
+    "90"
+   ],
+   "filament_id": "QFH16",
+   "filament_is_support": "0",
+   "filament_vendor": "Generic",
+   "nozzle_temperature": [
+    250,
+    300
+   ],
+   "type": "PC-CF"
+  }
+ },
+ "Generic PC-FR": {
+  "nozzles": [
+   "0.2",
+   "0.4",
+   "0.6",
+   "0.8"
+  ],
+  "entry": {
+   "box_temperature_range_high": [
+    "50"
+   ],
+   "box_temperature_range_low": [
+    "0"
+   ],
+   "chamber_temperatures": "55",
+   "filament_dev_ams_drying_ams_limitations": [
+    "1"
+   ],
+   "filament_dev_ams_drying_heat_distortion_temperature": [
+    "90"
+   ],
+   "filament_dev_ams_drying_temperature": [
+    "65",
+    "65"
+   ],
+   "filament_dev_ams_drying_time": [
+    "12",
+    "12"
+   ],
+   "filament_dev_chamber_drying_bed_temperature": [
+    "90"
+   ],
+   "filament_dev_chamber_drying_time": [
+    "12.0"
+   ],
+   "filament_dev_drying_cooling_temperature": [
+    "75"
+   ],
+   "filament_id": "QFH18",
+   "filament_is_support": "0",
+   "filament_vendor": "Generic",
+   "nozzle_temperature": [
+    260,
+    290
+   ],
+   "type": "PC-FR"
+  }
+ },
+ "Generic PC-GF": {
+  "nozzles": [
+   "0.4",
+   "0.6",
+   "0.8"
+  ],
+  "entry": {
+   "box_temperature_range_high": [
+    "65"
+   ],
+   "box_temperature_range_low": [
+    "0"
+   ],
+   "chamber_temperatures": "60",
+   "filament_dev_ams_drying_ams_limitations": [
+    "1"
+   ],
+   "filament_dev_ams_drying_heat_distortion_temperature": [
+    "105"
+   ],
+   "filament_dev_ams_drying_temperature": [
+    "65",
+    "65"
+   ],
+   "filament_dev_ams_drying_time": [
+    "12",
+    "12"
+   ],
+   "filament_dev_chamber_drying_bed_temperature": [
+    "90"
+   ],
+   "filament_dev_chamber_drying_time": [
+    "12.0"
+   ],
+   "filament_dev_drying_cooling_temperature": [
+    "90"
+   ],
+   "filament_id": "QFH17",
+   "filament_is_support": "0",
+   "filament_vendor": "Generic",
+   "nozzle_temperature": [
+    250,
+    300
+   ],
+   "type": "PC-GF"
+  }
+ },
+ "Generic PC/ABS-FR": {
+  "nozzles": [
+   "0.2",
+   "0.4",
+   "0.6",
+   "0.8"
+  ],
+  "entry": {
+   "box_temperature_range_high": [
+    "50"
+   ],
+   "box_temperature_range_low": [
+    "0"
+   ],
+   "chamber_temperatures": "55",
+   "filament_dev_ams_drying_ams_limitations": [
+    "1"
+   ],
+   "filament_dev_ams_drying_heat_distortion_temperature": [
+    "90"
+   ],
+   "filament_dev_ams_drying_temperature": [
+    "65",
+    "65"
+   ],
+   "filament_dev_ams_drying_time": [
+    "12",
+    "12"
+   ],
+   "filament_dev_chamber_drying_bed_temperature": [
+    "90"
+   ],
+   "filament_dev_chamber_drying_time": [
+    "12.0"
+   ],
+   "filament_dev_drying_cooling_temperature": [
+    "75"
+   ],
+   "filament_id": "QFH19",
+   "filament_is_support": "0",
+   "filament_vendor": "Generic",
+   "nozzle_temperature": [
+    240,
+    280
+   ],
+   "type": "PC-ABS-FR"
+  }
+ },
+ "Generic PEBA": {
+  "nozzles": [
+   "0.4",
+   "0.6"
+  ],
+  "entry": {
+   "box_temperature_range_high": [
+    "0"
+   ],
+   "box_temperature_range_low": [
+    "0"
+   ],
+   "chamber_temperatures": "0",
+   "filament_dev_ams_drying_ams_limitations": [
+    "1"
+   ],
+   "filament_dev_ams_drying_heat_distortion_temperature": [
+    "45"
+   ],
+   "filament_dev_ams_drying_temperature": [
+    "65",
+    "65"
+   ],
+   "filament_dev_ams_drying_time": [
+    "12",
+    "12"
+   ],
+   "filament_dev_chamber_drying_bed_temperature": [
+    "90"
+   ],
+   "filament_dev_chamber_drying_time": [
+    "12.0"
+   ],
+   "filament_dev_drying_cooling_temperature": [
+    "40"
+   ],
+   "filament_id": "QFH20",
+   "filament_is_support": "0",
+   "filament_vendor": "Generic",
+   "nozzle_temperature": [
+    230,
+    260
+   ],
+   "type": "PEBA"
+  }
+ },
+ "Generic PET": {
+  "nozzles": [
+   "0.2",
+   "0.4",
+   "0.6",
+   "0.8"
+  ],
+  "entry": {
+   "box_temperature_range_high": [
+    "45"
+   ],
+   "box_temperature_range_low": [
+    "0"
+   ],
+   "chamber_temperatures": "0",
+   "filament_dev_ams_drying_ams_limitations": [
+    "1"
+   ],
+   "filament_dev_ams_drying_heat_distortion_temperature": [
+    "75"
+   ],
+   "filament_dev_ams_drying_temperature": [
+    "65",
+    "65"
+   ],
+   "filament_dev_ams_drying_time": [
+    "12",
+    "12"
+   ],
+   "filament_dev_chamber_drying_bed_temperature": [
+    "80"
+   ],
+   "filament_dev_chamber_drying_time": [
+    "12.0"
+   ],
+   "filament_dev_drying_cooling_temperature": [
+    "55"
+   ],
+   "filament_id": "QFH21",
+   "filament_is_support": "0",
+   "filament_vendor": "Generic",
+   "nozzle_temperature": [
+    250,
+    280
+   ],
+   "type": "PET"
+  }
+ },
+ "Generic PET-CF": {
+  "nozzles": [
+   "0.4",
+   "0.6",
+   "0.8"
+  ],
+  "entry": {
+   "box_temperature_range_high": [
+    "65"
+   ],
+   "box_temperature_range_low": [
+    "0"
+   ],
+   "chamber_temperatures": "0",
+   "filament_dev_ams_drying_ams_limitations": [
+    "1"
+   ],
+   "filament_dev_ams_drying_heat_distortion_temperature": [
+    "165"
+   ],
+   "filament_dev_ams_drying_temperature": [
+    "65",
+    "65"
+   ],
+   "filament_dev_ams_drying_time": [
+    "12",
+    "12"
+   ],
+   "filament_dev_chamber_drying_bed_temperature": [
+    "90"
+   ],
+   "filament_dev_chamber_drying_time": [
+    "12.0"
+   ],
+   "filament_dev_drying_cooling_temperature": [
+    "150"
+   ],
+   "filament_id": "QFH22",
+   "filament_is_support": "0",
+   "filament_vendor": "Generic",
+   "nozzle_temperature": [
+    280,
+    320
+   ],
+   "type": "PET-CF"
+  }
+ },
+ "Generic PET-GF": {
+  "nozzles": [
+   "0.4",
+   "0.6",
+   "0.8"
+  ],
+  "entry": {
+   "box_temperature_range_high": [
+    "50"
+   ],
+   "box_temperature_range_low": [
+    "0"
+   ],
+   "chamber_temperatures": "0",
+   "filament_dev_ams_drying_ams_limitations": [
+    "1"
+   ],
+   "filament_dev_ams_drying_heat_distortion_temperature": [
+    "165"
+   ],
+   "filament_dev_ams_drying_temperature": [
+    "65",
+    "65"
+   ],
+   "filament_dev_ams_drying_time": [
+    "12",
+    "12"
+   ],
+   "filament_dev_chamber_drying_bed_temperature": [
+    "90"
+   ],
+   "filament_dev_chamber_drying_time": [
+    "12.0"
+   ],
+   "filament_dev_drying_cooling_temperature": [
+    "150"
+   ],
+   "filament_id": "QFH23",
+   "filament_is_support": "0",
+   "filament_vendor": "Generic",
+   "nozzle_temperature": [
+    280,
+    320
+   ],
+   "type": "PET-GF"
+  }
+ },
  "Generic PETG-CF": {
   "nozzles": [
    "0.4",
@@ -9045,6 +9987,618 @@ _FILAMENTS = r"""
     270
    ],
    "type": "PETG-CF"
+  }
+ },
+ "Generic PETG-GF": {
+  "nozzles": [
+   "0.4",
+   "0.6",
+   "0.8"
+  ],
+  "entry": {
+   "box_temperature_range_high": [
+    "45"
+   ],
+   "box_temperature_range_low": [
+    "0"
+   ],
+   "chamber_temperatures": "0",
+   "filament_dev_ams_drying_ams_limitations": [
+    "1"
+   ],
+   "filament_dev_ams_drying_heat_distortion_temperature": [
+    "75"
+   ],
+   "filament_dev_ams_drying_temperature": [
+    "65",
+    "65"
+   ],
+   "filament_dev_ams_drying_time": [
+    "12",
+    "12"
+   ],
+   "filament_dev_chamber_drying_bed_temperature": [
+    "80"
+   ],
+   "filament_dev_chamber_drying_time": [
+    "12.0"
+   ],
+   "filament_dev_drying_cooling_temperature": [
+    "55"
+   ],
+   "filament_id": "QFH24",
+   "filament_is_support": "0",
+   "filament_vendor": "Generic",
+   "nozzle_temperature": [
+    240,
+    270
+   ],
+   "type": "PETG-GF"
+  }
+ },
+ "Generic PLA-Aero": {
+  "nozzles": [
+   "0.4",
+   "0.6"
+  ],
+  "entry": {
+   "box_temperature_range_high": [
+    "0"
+   ],
+   "box_temperature_range_low": [
+    "0"
+   ],
+   "chamber_temperatures": "0",
+   "filament_dev_ams_drying_ams_limitations": [
+    "1"
+   ],
+   "filament_dev_ams_drying_heat_distortion_temperature": [
+    "45"
+   ],
+   "filament_dev_ams_drying_temperature": [
+    "45",
+    "45"
+   ],
+   "filament_dev_ams_drying_time": [
+    "12",
+    "12"
+   ],
+   "filament_dev_chamber_drying_bed_temperature": [
+    "70"
+   ],
+   "filament_dev_chamber_drying_time": [
+    "12.0"
+   ],
+   "filament_dev_drying_cooling_temperature": [
+    "45"
+   ],
+   "filament_id": "QFH25",
+   "filament_is_support": "0",
+   "filament_vendor": "Generic",
+   "nozzle_temperature": [
+    210,
+    260
+   ],
+   "type": "PLA-AERO"
+  }
+ },
+ "Generic PLA-CF": {
+  "nozzles": [
+   "0.4",
+   "0.6",
+   "0.8"
+  ],
+  "entry": {
+   "box_temperature_range_high": [
+    "0"
+   ],
+   "box_temperature_range_low": [
+    "0"
+   ],
+   "chamber_temperatures": "0",
+   "filament_dev_ams_drying_ams_limitations": [
+    "1"
+   ],
+   "filament_dev_ams_drying_heat_distortion_temperature": [
+    "45"
+   ],
+   "filament_dev_ams_drying_temperature": [
+    "45",
+    "45"
+   ],
+   "filament_dev_ams_drying_time": [
+    "12",
+    "12"
+   ],
+   "filament_dev_chamber_drying_bed_temperature": [
+    "70"
+   ],
+   "filament_dev_chamber_drying_time": [
+    "12.0"
+   ],
+   "filament_dev_drying_cooling_temperature": [
+    "45"
+   ],
+   "filament_id": "QFH26",
+   "filament_is_support": "0",
+   "filament_vendor": "Generic",
+   "nozzle_temperature": [
+    210,
+    250
+   ],
+   "type": "PLA-CF"
+  }
+ },
+ "Generic PPA-CF": {
+  "nozzles": [
+   "0.4",
+   "0.6",
+   "0.8"
+  ],
+  "entry": {
+   "box_temperature_range_high": [
+    "65"
+   ],
+   "box_temperature_range_low": [
+    "0"
+   ],
+   "chamber_temperatures": "55",
+   "filament_dev_ams_drying_ams_limitations": [
+    "1"
+   ],
+   "filament_dev_ams_drying_heat_distortion_temperature": [
+    "165"
+   ],
+   "filament_dev_ams_drying_temperature": [
+    "65",
+    "65"
+   ],
+   "filament_dev_ams_drying_time": [
+    "12",
+    "12"
+   ],
+   "filament_dev_chamber_drying_bed_temperature": [
+    "90"
+   ],
+   "filament_dev_chamber_drying_time": [
+    "18"
+   ],
+   "filament_dev_drying_cooling_temperature": [
+    "150"
+   ],
+   "filament_id": "QFH28",
+   "filament_is_support": "0",
+   "filament_vendor": "Generic",
+   "nozzle_temperature": [
+    280,
+    320
+   ],
+   "type": "PPA-CF"
+  }
+ },
+ "Generic PPS-CF": {
+  "nozzles": [
+   "0.4",
+   "0.6",
+   "0.8"
+  ],
+  "entry": {
+   "box_temperature_range_high": [
+    "65"
+   ],
+   "box_temperature_range_low": [
+    "0"
+   ],
+   "chamber_temperatures": "60",
+   "filament_dev_ams_drying_ams_limitations": [
+    "1"
+   ],
+   "filament_dev_ams_drying_heat_distortion_temperature": [
+    "165"
+   ],
+   "filament_dev_ams_drying_temperature": [
+    "65",
+    "65"
+   ],
+   "filament_dev_ams_drying_time": [
+    "12",
+    "12"
+   ],
+   "filament_dev_chamber_drying_bed_temperature": [
+    "90"
+   ],
+   "filament_dev_chamber_drying_time": [
+    "16"
+   ],
+   "filament_dev_drying_cooling_temperature": [
+    "150"
+   ],
+   "filament_id": "QFH29",
+   "filament_is_support": "0",
+   "filament_vendor": "Generic",
+   "nozzle_temperature": [
+    300,
+    350
+   ],
+   "type": "PPS-CF"
+  }
+ },
+ "Generic PPS-GF": {
+  "nozzles": [
+   "0.4",
+   "0.6",
+   "0.8"
+  ],
+  "entry": {
+   "box_temperature_range_high": [
+    "65"
+   ],
+   "box_temperature_range_low": [
+    "0"
+   ],
+   "chamber_temperatures": "55",
+   "filament_dev_ams_drying_ams_limitations": [
+    "1"
+   ],
+   "filament_dev_ams_drying_heat_distortion_temperature": [
+    "165"
+   ],
+   "filament_dev_ams_drying_temperature": [
+    "65",
+    "65"
+   ],
+   "filament_dev_ams_drying_time": [
+    "12",
+    "12"
+   ],
+   "filament_dev_chamber_drying_bed_temperature": [
+    "90"
+   ],
+   "filament_dev_chamber_drying_time": [
+    "16"
+   ],
+   "filament_dev_drying_cooling_temperature": [
+    "150"
+   ],
+   "filament_id": "QFH30",
+   "filament_is_support": "0",
+   "filament_vendor": "Generic",
+   "nozzle_temperature": [
+    300,
+    350
+   ],
+   "type": "PPS-GF"
+  }
+ },
+ "Generic PVA": {
+  "nozzles": [
+   "0.2",
+   "0.4",
+   "0.6",
+   "0.8"
+  ],
+  "entry": {
+   "box_temperature_range_high": [
+    "0"
+   ],
+   "box_temperature_range_low": [
+    "0"
+   ],
+   "chamber_temperatures": "0",
+   "filament_dev_ams_drying_ams_limitations": [
+    "1"
+   ],
+   "filament_dev_ams_drying_heat_distortion_temperature": [
+    "45"
+   ],
+   "filament_dev_ams_drying_temperature": [
+    "45",
+    "45"
+   ],
+   "filament_dev_ams_drying_time": [
+    "12",
+    "12"
+   ],
+   "filament_dev_chamber_drying_bed_temperature": [
+    "70"
+   ],
+   "filament_dev_chamber_drying_time": [
+    "12.0"
+   ],
+   "filament_dev_drying_cooling_temperature": [
+    "45"
+   ],
+   "filament_id": "QFH31",
+   "filament_is_support": "1",
+   "filament_vendor": "Generic",
+   "nozzle_temperature": [
+    190,
+    240
+   ],
+   "type": "PVA"
+  }
+ },
+ "Generic Support For ABS": {
+  "nozzles": [
+   "0.2",
+   "0.4",
+   "0.6",
+   "0.8"
+  ],
+  "entry": {
+   "box_temperature_range_high": [
+    "45"
+   ],
+   "box_temperature_range_low": [
+    "0"
+   ],
+   "chamber_temperatures": "55",
+   "filament_dev_ams_drying_ams_limitations": [
+    "1"
+   ],
+   "filament_dev_ams_drying_heat_distortion_temperature": [
+    "90"
+   ],
+   "filament_dev_ams_drying_temperature": [
+    "65",
+    "65"
+   ],
+   "filament_dev_ams_drying_time": [
+    "12",
+    "12"
+   ],
+   "filament_dev_chamber_drying_bed_temperature": [
+    "90"
+   ],
+   "filament_dev_chamber_drying_time": [
+    "12.0"
+   ],
+   "filament_dev_drying_cooling_temperature": [
+    "75"
+   ],
+   "filament_id": "QFH05",
+   "filament_is_support": "1",
+   "filament_vendor": "Generic",
+   "nozzle_temperature": [
+    240,
+    270
+   ],
+   "type": "ABS-S"
+  }
+ },
+ "Generic Support For PAHT": {
+  "nozzles": [
+   "0.4",
+   "0.6",
+   "0.8"
+  ],
+  "entry": {
+   "box_temperature_range_high": [
+    "65"
+   ],
+   "box_temperature_range_low": [
+    "0"
+   ],
+   "chamber_temperatures": "0",
+   "filament_dev_ams_drying_ams_limitations": [
+    "1"
+   ],
+   "filament_dev_ams_drying_heat_distortion_temperature": [
+    "45"
+   ],
+   "filament_dev_ams_drying_temperature": [
+    "45",
+    "45"
+   ],
+   "filament_dev_ams_drying_time": [
+    "12",
+    "12"
+   ],
+   "filament_dev_chamber_drying_bed_temperature": [
+    "70"
+   ],
+   "filament_dev_chamber_drying_time": [
+    "12.0"
+   ],
+   "filament_dev_drying_cooling_temperature": [
+    "45"
+   ],
+   "filament_id": "QFH14",
+   "filament_is_support": "1",
+   "filament_vendor": "Generic",
+   "nozzle_temperature": [
+    260,
+    280
+   ],
+   "type": "PAHT-S"
+  }
+ },
+ "Generic Support For PET/PA": {
+  "nozzles": [
+   "0.4",
+   "0.6",
+   "0.8"
+  ],
+  "entry": {
+   "box_temperature_range_high": [
+    "65"
+   ],
+   "box_temperature_range_low": [
+    "0"
+   ],
+   "chamber_temperatures": "0",
+   "filament_dev_ams_drying_ams_limitations": [
+    "1"
+   ],
+   "filament_dev_ams_drying_heat_distortion_temperature": [
+    "90"
+   ],
+   "filament_dev_ams_drying_temperature": [
+    "65",
+    "65"
+   ],
+   "filament_dev_ams_drying_time": [
+    "12",
+    "12"
+   ],
+   "filament_dev_chamber_drying_bed_temperature": [
+    "90"
+   ],
+   "filament_dev_chamber_drying_time": [
+    "16"
+   ],
+   "filament_dev_drying_cooling_temperature": [
+    "75"
+   ],
+   "filament_id": "QFH15",
+   "filament_is_support": "1",
+   "filament_vendor": "Generic",
+   "nozzle_temperature": [
+    260,
+    280
+   ],
+   "type": "PA-S"
+  }
+ },
+ "Generic Support For PLA": {
+  "nozzles": [
+   "0.2",
+   "0.4",
+   "0.6",
+   "0.8"
+  ],
+  "entry": {
+   "box_temperature_range_high": [
+    "0"
+   ],
+   "box_temperature_range_low": [
+    "0"
+   ],
+   "chamber_temperatures": "0",
+   "filament_dev_ams_drying_ams_limitations": [
+    "1"
+   ],
+   "filament_dev_ams_drying_heat_distortion_temperature": [
+    "45"
+   ],
+   "filament_dev_ams_drying_temperature": [
+    "45",
+    "45"
+   ],
+   "filament_dev_ams_drying_time": [
+    "12",
+    "12"
+   ],
+   "filament_dev_chamber_drying_bed_temperature": [
+    "70"
+   ],
+   "filament_dev_chamber_drying_time": [
+    "12.0"
+   ],
+   "filament_dev_drying_cooling_temperature": [
+    "45"
+   ],
+   "filament_id": "QFH27",
+   "filament_is_support": "1",
+   "filament_vendor": "Generic",
+   "nozzle_temperature": [
+    190,
+    240
+   ],
+   "type": "PLA-S"
+  }
+ },
+ "Generic TPU-Aero": {
+  "nozzles": [
+   "0.4",
+   "0.6"
+  ],
+  "entry": {
+   "box_temperature_range_high": [
+    "0"
+   ],
+   "box_temperature_range_low": [
+    "0"
+   ],
+   "chamber_temperatures": "0",
+   "filament_dev_ams_drying_ams_limitations": [
+    "1"
+   ],
+   "filament_dev_ams_drying_heat_distortion_temperature": [
+    "45"
+   ],
+   "filament_dev_ams_drying_temperature": [
+    "65",
+    "65"
+   ],
+   "filament_dev_ams_drying_time": [
+    "12",
+    "12"
+   ],
+   "filament_dev_chamber_drying_bed_temperature": [
+    "90"
+   ],
+   "filament_dev_chamber_drying_time": [
+    "16"
+   ],
+   "filament_dev_drying_cooling_temperature": [
+    "40"
+   ],
+   "filament_id": "QFH32",
+   "filament_is_support": "0",
+   "filament_vendor": "Generic",
+   "nozzle_temperature": [
+    230,
+    270
+   ],
+   "type": "TPU-AERO"
+  }
+ },
+ "Generic TPU-GF": {
+  "nozzles": [
+   "0.4",
+   "0.6",
+   "0.8"
+  ],
+  "entry": {
+   "box_temperature_range_high": [
+    "0"
+   ],
+   "box_temperature_range_low": [
+    "0"
+   ],
+   "chamber_temperatures": "0",
+   "filament_dev_ams_drying_ams_limitations": [
+    "1"
+   ],
+   "filament_dev_ams_drying_heat_distortion_temperature": [
+    "45"
+   ],
+   "filament_dev_ams_drying_temperature": [
+    "65",
+    "65"
+   ],
+   "filament_dev_ams_drying_time": [
+    "12",
+    "12"
+   ],
+   "filament_dev_chamber_drying_bed_temperature": [
+    "90"
+   ],
+   "filament_dev_chamber_drying_time": [
+    "16"
+   ],
+   "filament_dev_drying_cooling_temperature": [
+    "40"
+   ],
+   "filament_id": "QFH33",
+   "filament_is_support": "0",
+   "filament_vendor": "Generic",
+   "nozzle_temperature": [
+    240,
+    270
+   ],
+   "type": "TPU-GF"
   }
  },
  "Polymaker ASA": {

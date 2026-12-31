@@ -60,6 +60,10 @@
     "detail_length": "フィラメント {{length}} mm をフロー {{factor}}% で押し出すと、約 <b>{{extruded}} mm</b> の押し出しになります。",
     "detail_speed": "レイヤー高さ {{layer}} mm の場合、印刷できる最高速度は約 <b>{{speed}} mm/s</b> です。",
     "pressure_advance": "プレッシャーアドバンス",
+    "curve_for": "{{name}} のカーブ",
+    "curve": "カーブ",
+    "curve_ignores_file": "印刷ファイルのプレッシャーアドバンスは無視されます。",
+    "use_file": "印刷ファイルの値を使う",
     "smooth_time": "スムーズタイム",
     "smooth_time_label": "プレッシャーアドバンスのスムーズタイム"
   },

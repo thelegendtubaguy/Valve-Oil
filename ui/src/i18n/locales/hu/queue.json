@@ -1,0 +1,112 @@
+{
+  "title": "Nyomtatási sor",
+  "empty": "Nincs nyomtatás a sorban.",
+  "prints_one": "{{count}} nyomtatás",
+  "prints_other": "{{count}} nyomtatás",
+  "plate_number": "{{n}}. tálca",
+  "plates_one": "{{count}} tálca",
+  "plates_other": "{{count}} tálca",
+  "count_one": "{{count}} a sorban",
+  "count_other": "{{count}} a sorban",
+  "open": "Nyomtatási sor megnyitása",
+  "add": "Sorba állítás",
+  "added": "Sorba állítva · {{name}}",
+  "added_files_one": "{{count}} fájl a nyomtatási sorba került",
+  "added_files_other": "{{count}} fájl a nyomtatási sorba került",
+  "add_files": "Fájlok hozzáadása",
+  "remove_all": "Összes eltávolítása",
+  "remove_all_title": "Eltávolítod az összes nyomtatást a sorból?",
+  "remove_all_body": "A fájlok megmaradnak.",
+  "actions": "Műveletek · {{name}}",
+  "move": "Mozgatás · {{name}}",
+  "move_up": "Feljebb",
+  "move_down": "Lejjebb",
+  "scheduled": "{{time}} időpontra ütemezve, utána első a sorban",
+  "next": "Következő",
+  "next_print": "Következő nyomtatás",
+  "done_at": "vége {{time}}",
+  "copies": "Példányok",
+  "rest_one": "A másik a sorba kerül.",
+  "rest_other": "A többi {{count}} a sorba kerül.",
+  "plate": {
+    "title": "Üres az asztal?",
+    "start_next": "Igen, következő indítása",
+    "start_named": "Igen, inkább {{name}} indítása",
+    "again": "Igen, {{name}} újranyomtatása",
+    "again_short": "Igen, még egyszer",
+    "not_now": "Most nem",
+    "clear_start": "Üres az asztal, indítás"
+  },
+  "video": {
+    "title": "Készül a timelapse videó",
+    "waits": "Akkor indul, ha elkészült a timelapse videó",
+    "skip": "Indítás videó nélkül"
+  },
+  "more": {
+    "open": "Még több nyomtatása",
+    "title": "További példányok · {{name}}",
+    "number": "További példányok száma",
+    "confirm_one": "Még {{count}} nyomtatása ezután",
+    "confirm_other": "Még {{count}} nyomtatása ezután"
+  },
+  "missing": {
+    "empty": "{{slot}} üres. {{filament}} kell bele.",
+    "other": "{{slot}} helyen {{has}} van. {{filament}} kell bele.",
+    "unknown": "{{slot}} helyen másik szál van.",
+    "no_slot": "Válassz helyet a(z) {{tool}} számára.",
+    "choose_slot": "Hely választása",
+    "choose_slots": "Helyek választása"
+  },
+  "problem": {
+    "file_missing": "A fájlt törölték.",
+    "file_changed": "A fájlt újra feltöltötték. Válaszd ki a helyeit.",
+    "box_on": "A QIDI Box használata most be van kapcsolva. Válaszd ki a helyeket.",
+    "box_off": "A QIDI Box használata most ki van kapcsolva. Kapcsold be, vagy válaszd a külső tekercset."
+  },
+  "short": {
+    "spools_one": "{{slot}} és a tartalék {{backups}}",
+    "spools_other": "{{slot}} és a tartalék {{backups}}",
+    "row": "{{slot}} kifogyhat",
+    "print": "{{spools}} kifogyhat. Még {{left}} g van, {{need}} g kell.",
+    "ahead_one": "{{spools}} helyen még {{left}} g van. Ehhez és az előtte lévő nyomtatásokhoz {{need}} g kell.",
+    "ahead_other": "{{spools}} helyen még {{left}} g van. Ehhez és az előtte lévő nyomtatásokhoz {{need}} g kell.",
+    "copies_one": "{{copies}} példányhoz {{need}} g kell. {{spools}} helyen még {{left}} g van, ez {{enough}} példányra elég.",
+    "copies_other": "{{copies}} példányhoz {{need}} g kell. {{spools}} helyen még {{left}} g van, ez {{enough}} példányra elég.",
+    "copies_after_one": "{{copies}} példányhoz {{need}} g kell. Az előttük lévő nyomtatások után {{spools}} helyen {{left}} g marad, ez {{enough}} példányra elég.",
+    "copies_after_other": "{{copies}} példányhoz {{need}} g kell. Az előttük lévő nyomtatások után {{spools}} helyen {{left}} g marad, ez {{enough}} példányra elég.",
+    "more_one": "Még {{copies}} példányhoz {{need}} g kell. A mostani nyomtatás után {{spools}} helyen {{left}} g marad, ez {{enough}} példányra elég.",
+    "more_other": "Még {{copies}} példányhoz {{need}} g kell. A mostani nyomtatás után {{spools}} helyen {{left}} g marad, ez {{enough}} példányra elég."
+  },
+  "backup": {
+    "takes_over": "{{to}} veszi át, ha {{slot}} kifogy",
+    "choose": "Tartalék választása",
+    "change": "Módosítás",
+    "title": "{{slot}} tartaléka",
+    "needs": "{{slot}} helyen még {{left}} g {{filament}} van, de a(z) {{name}} nyomtatásához {{need}} g kell.",
+    "use": "Legyen ez a tartalék",
+    "put_in": "Tegyél egy {{type}} tekercset egy üres helyre, és itt megjelenik."
+  },
+  "schedule_joins": "Előbb egy másik nyomtatás indult el, ezért ez {{time}} időpontban a sorba kerül.",
+  "other": {
+    "print_here": "Nyomtatás itt",
+    "waiting": "Várakozik itt: {{name}}",
+    "going": "Ide megy: {{name}}",
+    "take_back": "Visszavétel",
+    "from": "Innen: {{name}}",
+    "clear_print": "Üres az asztal, nyomtatás itt",
+    "asking": "Kérés: {{name}}",
+    "copying": "Másolás innen: {{name}}",
+    "starting": "A nyomtatás indítása",
+    "failed": "{{file}} nem lett kinyomtatva",
+    "reason": {
+      "taken": "Itt már elvitték, elindították vagy eltávolították: {{name}}.",
+      "taken_back": "Itt visszavették: {{name}}.",
+      "away": "{{name}} már nem válaszol.",
+      "changed": "A fájl megváltozott, miután itt a sorba került: {{name}}.",
+      "full": "Ezen a nyomtatón nincs elég szabad hely a fájlnak.",
+      "busy": "Itt előbb egy másik nyomtatás indult el.",
+      "stopped": "Leállt, mielőtt a nyomtatás elindult volna.",
+      "refused": "A Klipper nem indította el."
+    }
+  }
+}

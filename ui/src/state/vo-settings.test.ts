@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { HOTEND_FAN_PINS, LOAD_ALERT_TUNES, VO_SETTINGS, meshGridCommand, meshGridRange, meshGridStatus, meshGridValues, voSettingCommand, voSettingSave, voSettingValue, voWindowCommand, voWindowValid, voWindowValue, type MeshGridStatus, type VoHourWindow, type VoSettingContext, type VoValueSetting } from './vo-settings'
+import { HOTEND_FAN_PINS, LOAD_ALERT_TUNES, VO_SETTINGS, boxFansSlowed, meshGridCommand, meshGridRange, meshGridStatus, meshGridValues, voSettingCommand, voSettingSave, voSettingValue, voWindowCommand, voWindowValid, voWindowValue, type MeshGridStatus, type VoHourWindow, type VoNumber, type VoSettingContext, type VoValueSetting } from './vo-settings'
 
 const setting = (name: string) => {
   const s = VO_SETTINGS.find((x) => x.name === name)
@@ -38,6 +38,9 @@ describe('Valve Oil settings', () => {
     expect(voSettingValue(setting('vo_step_loss_monitor'), {})).toBe(true)
     expect(voSettingValue(setting('vo_step_loss_recovery'), {})).toBe(false)
     expect(voSettingValue(setting('vo_step_loss_monitor'), { vo_step_loss_monitor: 0 })).toBe(false)
+    // On the Smart 5 it's off until it's saved on.
+    expect(voSettingValue(setting('vo_step_loss_monitor'), {}, { vo_step_loss_monitor: { enabled: false } })).toBe(false)
+    expect(voSettingValue(setting('vo_step_loss_monitor'), { vo_step_loss_monitor: 1 }, { vo_step_loss_monitor: { enabled: false } })).toBe(true)
     expect(voSettingValue(setting('vo_box_humidity_warning'), { vo_box_humidity_warning: 'on' })).toBe(true)
     const allTypes = setting('vo_box_humidity_all_types')
     expect(voSettingValue(allTypes, {})).toBe(false)
@@ -163,7 +166,8 @@ describe('Valve Oil settings', () => {
 
   it('leaves out settings the printer has no use for', () => {
     const shown = (c: VoSettingContext) => VO_SETTINGS.filter((s) => !s.when || s.when(c)).map((s) => s.name)
-    const max4 = shown({ closedLoop: true, box: true, meshGrid: true, objects: ['heater_generic chamber', 'fan_generic auxiliary_cooling_fan', 'fan_generic chamber_circulation_fan', 'output_pin caselight', 'output_pin polar_cooler', 'vo_pause_timeout', 'vo_bed_mesh_fade', 'vo_box_humidity', 'box_heater_fan heater_fan_a_box1', 'vo_resonance_sweep', 'vo_box_link_monitor', 'vo_load_alert', 'vo_finish_light', 'neopixel RGB', 'vo_motors_off', 'vo_max4_fans', 'vo_box_runout_continue', 'vo_quiet_hours', 'vo_beeper', 'vo_measure_z_offset'] })
+    // With four Boxes.
+    const max4 = shown({ closedLoop: true, box: true, meshGrid: true, measuresFilament: true, boxFanSlowed: true, objects: [...[1, 2, 3, 4].flatMap((n) => [`box_heater_fan heater_fan_a_box${n}`, `box_heater_fan heater_fan_b_box${n}`]), 'heater_generic chamber', 'fan_generic auxiliary_cooling_fan', 'fan_generic chamber_circulation_fan', 'output_pin caselight', 'output_pin polar_cooler', 'vo_pause_timeout', 'vo_bed_mesh_fade', 'vo_box_humidity', 'vo_resonance_sweep', 'vo_box_link_monitor', 'vo_load_alert', 'vo_finish_light', 'neopixel RGB', 'vo_motors_off', 'vo_max4_fans', 'vo_box_runout_continue', 'vo_quiet_hours', 'vo_beeper', 'vo_measure_z_offset'] })
     expect(max4).toHaveLength(VO_SETTINGS.length)
     // An RS-485 Box has no fans or heater in Klipper for the USB Box settings to change.
     expect(shown({ closedLoop: false, box: true, objects: [] }).filter((name) => /^vo_box_(fan|heater)_/.test(name))).toEqual([])
@@ -173,10 +177,58 @@ describe('Valve Oil settings', () => {
     expect(shown({ closedLoop: false, box: false, meshGrid: true, objects: [] })).toEqual(expect.arrayContaining(['vo_bed_mesh_min', 'vo_bed_mesh_max', 'vo_bed_mesh_probe_count']))
     // The auxiliary fan's speed while the chamber heats needs a chamber heater, which the Smart 5 doesn't have.
     expect(shown({ closedLoop: false, box: false, objects: ['fan_generic auxiliary_cooling_fan'] })).not.toContain('vo_chamber_heat_aux_fan')
+    // The step-loss settings follow what the motors can tell, not the closed-loop drivers alone.
+    expect(shown({ closedLoop: false, stepLoss: true, box: false, objects: [] }).filter((name) => name.startsWith('vo_step_loss'))).toEqual(['vo_step_loss_monitor', 'vo_step_loss_recovery'])
     // The fan settings follow vo_max4_fans, which only the Max 4's config loads, not the closed-loop drivers.
     const fans = (c: VoSettingContext) => shown(c).filter((name) => name === 'vo_hotend_fan_pin' || name === 'vo_board_fan_speed')
     expect(fans({ closedLoop: true, box: false, objects: [] })).toEqual([])
     expect(fans({ closedLoop: false, box: false, objects: ['vo_max4_fans'] })).toEqual(['vo_hotend_fan_pin', 'vo_board_fan_speed'])
+  })
+
+  it("offers each USB Box's two fan speeds, and the ramp once one of them is below full speed", () => {
+    const objects = ['box_heater_fan heater_fan_a_box1', 'box_heater_fan heater_fan_b_box1', 'box_heater_fan heater_fan_a_box3', 'box_heater_fan heater_fan_b_box3', 'box_heater_fan board_fan_box1']
+    const shown = (variables: Record<string, unknown>, box = true) => {
+      const c: VoSettingContext = { closedLoop: false, box, objects }
+      return VO_SETTINGS.filter((s) => !s.when || s.when({ ...c, boxFanSlowed: boxFansSlowed(c, variables) })).map((s) => s.name).filter((name) => /_fan_(speed|ramp)/.test(name))
+    }
+    const speeds = ['vo_box1_left_fan_speed', 'vo_box1_right_fan_speed', 'vo_box3_left_fan_speed', 'vo_box3_right_fan_speed']
+    expect(shown({})).toEqual(speeds)
+    expect(shown({ vo_box3_right_fan_speed: 100 })).toEqual(speeds)
+    expect(shown({ vo_box3_right_fan_speed: 60 })).toEqual([...speeds, 'vo_box_fan_ramp_start', 'vo_box_fan_ramp_full'])
+    // A Box this printer doesn't have.
+    expect(shown({ vo_box2_left_fan_speed: 60 })).toEqual(speeds)
+    expect(shown({ vo_box1_left_fan_speed: 60 }, false)).toEqual([])
+    expect(voSettingCommand(setting('vo_box1_left_fan_speed'), 0)).toBe('SAVE_VARIABLE VARIABLE=vo_box1_left_fan_speed VALUE=0')
+    expect(setting('vo_box3_right_fan_speed').boxTitle).toEqual({ key: 'vo_box_right_fan_speed', n: 3 })
+  })
+
+  it("takes vo_box_circulation's variable names, ranges, and defaults", async () => {
+    const { readFileSync } = await import('node:fs')
+    const source = readFileSync(new URL('../../../installer/klipper/extras/box_circulation.py', import.meta.url), 'utf8')
+    const constant = (name: string) => source.match(new RegExp(`^${name} = (.*)$`, 'm'))?.[1]
+    const pair = (name: string) => constant(name)?.replace(/[()]/g, '').split(',').map(Number)
+    expect(constant('SPEED_VARIABLE')).toBe('"vo_box%s_%s_fan_speed"')
+    expect(constant('SIDES')).toBe('{"a": "left", "b": "right"}')
+    const speed = setting('vo_box2_left_fan_speed') as VoNumber
+    expect([speed.min, speed.max]).toEqual(pair('SPEED_RANGE'))
+    const ramp = [setting('vo_box_fan_ramp_start'), setting('vo_box_fan_ramp_full')] as VoNumber[]
+    expect(ramp.map((s) => `"${s.name}"`)).toEqual([constant('RAMP_START_VARIABLE'), constant('RAMP_FULL_VARIABLE')])
+    expect(ramp.map((s) => s.default)).toEqual(pair('DEFAULT_RAMP'))
+    for (const s of ramp) expect([s.min, s.max]).toEqual(pair('RAMP_RANGE'))
+  })
+
+  it("takes vo_fan_frequency's variable names and range, each only with the fans it sets", async () => {
+    const { readFileSync } = await import('node:fs')
+    const source = readFileSync(new URL('../../../installer/klipper/extras/fan_frequency.py', import.meta.url), 'utf8')
+    const names = [...source.matchAll(/^ {4}"(vo_[a-z_]+)":$/gm)].map((m) => m[1])
+    const range = source.match(/^FREQUENCY_RANGE = \((.*)\)$/m)?.[1].split(',').map(Number)
+    const settings = VO_SETTINGS.filter((s): s is VoNumber => s.kind === 'number' && s.unit === 'Hz')
+    expect(settings.map((s) => s.name)).toEqual(names)
+    for (const s of settings) expect([[s.min, s.max], s.default, s.restart]).toEqual([range, 100, true])
+    const shown = (box: boolean, ...objects: string[]) => settings.filter((s) => s.when?.({ closedLoop: false, box, objects })).map((s) => s.name)
+    expect(shown(true)).toEqual([])
+    expect(shown(false, 'fan_generic chamber_circulation_fan')).toEqual(['vo_exhaust_fan_frequency'])
+    expect(shown(true, 'box_heater_fan heater_fan_a_box1')).toEqual(['vo_box_fan_frequency'])
   })
 
   it('reads quiet hours as vo_quiet_hours does', () => {
@@ -240,7 +292,8 @@ describe('Valve Oil settings', () => {
     const doc = readFileSync(new URL('../../../docs/settings.md', import.meta.url), 'utf8')
     const table = doc.slice(doc.indexOf('## Saved settings'), doc.indexOf('## Commands'))
     const documented = [...table.matchAll(/^\| \[`(vo_[a-z0-9_]+)`\]/gm)].map((m) => m[1]).sort()
-    expect(variableNames().sort()).toEqual(documented)
+    // The docs give Box 1's of the settings each Box has.
+    expect([...new Set(variableNames().map((name) => name.replace(/^vo_box\d_/, 'vo_box1_')))].sort()).toEqual(documented)
   })
 
   it('has the default docs/settings.md gives each setting', async () => {

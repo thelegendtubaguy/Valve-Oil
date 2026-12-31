@@ -1,9 +1,11 @@
 import { useState } from 'react'
 import { ListPlus, Play, Trash2 } from 'lucide-react'
 import { Dialog, SectionLabel, KV } from '../ui'
-import { attempt, toast } from '../toast'
+import { attempt } from '../toast'
 import { PrintDialog } from '../PrintDialog'
-import { queueActions, useComponent } from '../../state/history'
+import { queueFiles } from '../files/queue'
+import { usePrintQueue } from '../../state/print-queue'
+import { useBusy } from '../../lib/browser'
 import { useJobActive } from '../../state/job'
 import { displayName, fmtDateTime, fmtLength } from '../../lib/format'
 import { useFileMeta, useGcodesFile } from '../../state/files'
@@ -18,7 +20,8 @@ const SUMMARY = new Set(['status', 'start_time', 'end_time', 'print_duration', '
 /** One job: what happened, the file's slicer data, auxiliary data, and Print again, Add to queue, and Delete. */
 export function JobDialog({ job, onClose }: { job: Job; onClose: () => void }) {
   const [print, setPrint] = useState(false)
-  const hasQueue = useComponent('job_queue')
+  const hasQueue = usePrintQueue() != null
+  const [adding, whileAdding] = useBusy()
   const printing = useJobActive()
   const hasValue = (c: Column) => (c.kind !== 'colors' ? cellText(job, c) != null : columnColors(job, c) != null)
   const details = historyColumns([job]).filter((c) => !SUMMARY.has(c.key) && c.key !== 'user' && !c.key.startsWith('auxiliary_data.') && hasValue(c))
@@ -29,11 +32,7 @@ export function JobDialog({ job, onClose }: { job: Job; onClose: () => void }) {
   const printable = resumed || (!!file && !!job.exists)
   const fileMeta = useFileMeta(resumed ? file : null)
 
-  const enqueue = () =>
-    attempt(async () => {
-      await queueActions.post([file!])
-      toast(t('history.job.added_to_queue', { name: displayName(job.filename) }))
-    })
+  const enqueue = () => whileAdding(() => attempt(() => queueFiles([file!])))
 
   if (print && file) return <PrintDialog filename={file} onClose={() => (setPrint(false), onClose())} />
 
@@ -54,8 +53,8 @@ export function JobDialog({ job, onClose }: { job: Job; onClose: () => void }) {
             <Trash2 size={15} /> <span className="max-sm:hidden">{t('common.delete')}</span>
           </button>
           {hasQueue && printable && (
-            <button className="btn max-sm:flex-1" onClick={enqueue}>
-              <ListPlus size={15} /> {t('history.job.add_to_queue')}
+            <button className="btn max-sm:flex-1" disabled={adding} onClick={enqueue}>
+              <ListPlus size={15} /> {t('queue.add')}
             </button>
           )}
           {printable && (

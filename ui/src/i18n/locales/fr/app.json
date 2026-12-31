@@ -2,7 +2,9 @@
   "details": "Détails",
   "nav": {
     "home": "Accueil",
+    "printers": "Imprimantes",
     "files": "Fichiers",
+    "library": "Bibliothèque",
     "control": "Contrôle",
     "console": "Console",
     "tune": "Réglages fins",
@@ -143,7 +145,6 @@
     "start": "Lancer l’impression",
     "layers": "Couches de {{n}} mm",
     "modified": "modifié {{ago}}",
-    "busy": "Une impression est en cours. Lancez celle-ci quand elle sera terminée.",
     "box_off": "La QIDI Box est désactivée. Activez-la depuis la carte de la Box.",
     "unnamed": "Ce fichier n’indique pas les filaments qu’il utilise, donc tous les filaments de son projet de tranchage sont listés. Ceux laissés sans emplacement gardent le dernier emplacement attribué.",
     "none_of_type": "Aucun filament {{type}} n’est chargé dans la Box.",

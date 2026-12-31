@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
@@ -11,6 +12,8 @@ vi.mock('../../state/box', async () => {
   const model = await vi.importActual<typeof import('../../state/box-model')>('../../state/box-model')
   return { slotByIndex: model.slotByIndex, useBox: () => data.box }
 })
+// 2B's spool has a quarter left, and what's left on the others isn't known.
+vi.mock('../spoolman/slot-left', () => ({ useSlotLeft: (slot: number) => (slot === 5 ? 0.25 : undefined) }))
 
 import { deriveBox } from '../../state/box-model'
 import { runoutStatus } from '../../state/runout'
@@ -69,6 +72,13 @@ describe('the runout card after the Box couldn’t feed a slot', () => {
     expect(rows([7, 16])).toEqual([true, true])
     expect(rows([5, 7, 16])).toEqual([false, false, true])
     expect(rows([2, 5, 7])).toEqual([false, false, true])
+  })
+
+  it("draws what's left on each slot's spool", () => {
+    data.box = box({ color_slot5: ['FF8800'], color_slot7: ['FF8800'] })
+    const html = renderToStaticMarkup(createElement(RunoutContinue, { runout: runoutStatus({ ...RUNOUT, choices: [5, 7] }, 'paused')!, resuming: false }))
+    // The filament's highlight is a wedge on a used spool and a whole circle on a full one.
+    expect(html.match(/<\w+(?=[^>]*fill="url)/g)).toEqual(['<path', '<circle'])
   })
 
   it('says Resume carries on from the slot a Box load during the pause moved the tool to', () => {

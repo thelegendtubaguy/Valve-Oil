@@ -215,6 +215,9 @@ def synthetic_manifest(name):
         if "before_sha256" in entry:
             entry["before_sha256"] = hashlib.sha256(stock[offset:offset + len(value)]).hexdigest()
         patched[offset:offset + len(value)] = value
+    for entry in spec.get("appended", ()):
+        start = int(entry.get("copy", "0"), 0)
+        patched += patched[start:start + entry["size"]] if "copy" in entry else bytes.fromhex(entry["bytes"])
     stock = bytes(stock)
     spec["stock_sha256"] = hashlib.sha256(stock).hexdigest()
     spec["patched_sha256"] = hashlib.sha256(patched).hexdigest()

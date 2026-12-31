@@ -48,7 +48,8 @@ openspec/changes/add-valve-oil-filament-library/design.md, "Contract"):
 It reports the entries whose values differ between printers' target-firmware
 lists. The library takes the newest list's.
 
-Without slicer profiles it keeps the catalog and writes only the library.
+Without slicer profiles it keeps the vendors' filaments and writes the rest of
+the catalog (QIDI_SERIES and GENERICS) and the library.
 
 Usage:
   generate_filament_catalog.py [--orca-profiles <OrcaSlicer>/resources/profiles \\
@@ -138,10 +139,53 @@ MACHINE_COPIES = ("Snapmaker J1 ", "Snapmaker Dual ")
 # without an entry the touchscreen and Fluidd show them as Unknown and QIDI's flows heat them to 240 C, too cold for
 # ASA. Each keeps QIDI's ID and stands until QIDI's database has the name or the ID.
 QIDI_SERIES = {"Polymaker ASA": ("QFL23", "Polymaker", "QIDI ASA")}
-# Generic filaments QIDI's database lacks, for spools of a brand the library doesn't have, with the QIDI entry whose
-# fields fit them, nozzle temperatures included. Their IDs are Valve Oil's own (QFH), since a number after QIDI's
-# Generic IDs (QFG90) could become another QIDI filament. Each stands until QIDI's database has the name.
-GENERICS = {"Generic PETG-CF": ("QFH00", "Generic", "QIDI PETG-CF")}
+# Generic filaments QIDI's database lacks, for spools of a brand the library doesn't have: one for every type but
+# those in QIDI_ONLY. Each has the QIDI entry whose fields fit it, nozzle temperatures included, or for a type QIDI
+# makes nothing of, that type, whether it's a support, and its nozzle temperatures. Those are OrcaSlicer's Generic
+# profile's (PA-CF, PPA-CF, PVA), else the range of the brands here that make it. Loading heats to the maximum, so PA
+# takes the brands' 280 °C over OrcaSlicer's 300, and PAHT keeps QIDI UltraPA's range, since Elegoo's has PLA's.
+# Their IDs are Valve Oil's own (QFH), since a number after QIDI's Generic IDs (QFG90) could become another QIDI
+# filament. Each stands until QIDI's database has the name.
+GENERICS = {
+    "Generic PETG-CF": ("QFH00", "QIDI PETG-CF"),
+    "Generic ASA": ("QFH01", "QIDI ASA"),
+    "Generic ASA-Aero": ("QFH02", "QIDI ASA-Aero"),
+    "Generic ASA-CF": ("QFH03", "QIDI ASA-CF20 Core"),
+    "Generic ABS-GF": ("QFH04", "QIDI ABS-GF25"),
+    "Generic Support For ABS": ("QFH05", "Generic ABS", "ABS-S", True, (240, 270)),
+    "Generic PA": ("QFH06", "QIDI UltraPA", "PA", False, (240, 280)),
+    "Generic PA-CF": ("QFH07", "QIDI PA6-CF", "PA-CF", False, (260, 300)),
+    "Generic PA6-CF": ("QFH08", "QIDI PA6-CF"),
+    "Generic PA6-GF": ("QFH09", "QIDI PAHT-GF", "PA6-GF", False, (260, 300)),
+    "Generic PA12-CF": ("QFH10", "QIDI PA12-CF"),
+    "Generic PAHT": ("QFH11", "QIDI UltraPA", "PAHT", False, (250, 290)),
+    "Generic PAHT-CF": ("QFH12", "QIDI PAHT-CF"),
+    "Generic PAHT-GF": ("QFH13", "QIDI PAHT-GF"),
+    "Generic Support For PAHT": ("QFH14", "QIDI Support For PAHT"),
+    "Generic Support For PET/PA": ("QFH15", "QIDI Support For PET/PA"),
+    "Generic PC-CF": ("QFH16", "Generic PC", "PC-CF", False, (250, 300)),
+    "Generic PC-GF": ("QFH17", "Generic PC", "PC-GF", False, (250, 300)),
+    "Generic PC-FR": ("QFH18", "QIDI PC/ABS-FR", "PC-FR", False, (260, 290)),
+    "Generic PC/ABS-FR": ("QFH19", "QIDI PC/ABS-FR"),
+    "Generic PEBA": ("QFH20", "QIDI PEBA 95A"),
+    "Generic PET": ("QFH21", "Generic PETG", "PET", False, (250, 280)),
+    "Generic PET-CF": ("QFH22", "QIDI PET-CF"),
+    "Generic PET-GF": ("QFH23", "QIDI PET-GF"),
+    "Generic PETG-GF": ("QFH24", "QIDI PETG-GF"),
+    "Generic PLA-Aero": ("QFH25", "Generic PLA", "PLA-AERO", False, (210, 260)),
+    "Generic PLA-CF": ("QFH26", "QIDI PLA-CF"),
+    "Generic Support For PLA": ("QFH27", "Generic PLA", "PLA-S", True, (190, 240)),
+    "Generic PPA-CF": ("QFH28", "QIDI PA6-CF", "PPA-CF", False, (280, 320)),
+    "Generic PPS-CF": ("QFH29", "QIDI PPS-CF"),
+    "Generic PPS-GF": ("QFH30", "QIDI PPS-GF"),
+    "Generic PVA": ("QFH31", "Generic PLA", "PVA", True, (190, 240)),
+    "Generic TPU-Aero": ("QFH32", "QIDI TPU-Aero"),
+    "Generic TPU-GF": ("QFH33", "QIDI TPU-GF"),
+}
+GENERICS_SOURCE = ("Generic filaments QIDI's database lacks, from its entry for the material, with OrcaSlicer's Generic "
+                   "or the listed brands' nozzle temperatures for a type it has nothing of")
+# Types that are QIDI products by name, which no other brand makes.
+QIDI_ONLY = {"UltraPA", "UltraPA-CF25"}
 
 # QIDI 0.2 mm omits filled, particle, silk, and flexible filaments; 0.8 mm omits silk and PEBA.
 # Both omit Aero (foaming) filaments, and 0.2 mm omits PA supports.
@@ -303,6 +347,37 @@ def vendor_filaments(profiles: dict, brand: str) -> dict:
     return {base: profile for base, profile in chosen.items() if base not in other_diameter}
 
 
+def own_filaments(qidi: dict) -> dict:
+    """QIDI_SERIES and GENERICS that QIDI's database QIDI lacks."""
+    used = {entry["filament_id"] for entry in qidi.values()}
+    generics = {name: (filament_id, "Generic", *rest) for name, (filament_id, *rest) in GENERICS.items()}
+    filaments = {}
+    for name, (filament_id, vendor, template, *own) in {**QIDI_SERIES, **generics}.items():
+        if name in qidi or filament_id in used:
+            continue  # QIDI's database has it now
+        entry = copy.deepcopy(qidi[template])
+        entry.update(filament_id=filament_id, filament_vendor=vendor)
+        if own:
+            kind, support, nozzle = own
+            entry.update(type=kind, filament_is_support=str(int(support)), nozzle_temperature=list(nozzle))
+        nozzles = [n for n in NOZZLES if not (n == "0.2" and NOT_02.search(name))
+                   and not (n == "0.8" and NOT_08.search(name))]
+        filaments[name] = {"nozzles": nozzles, "entry": dict(sorted(entry.items()))}
+    return filaments
+
+
+def with_own(catalog: dict, qidi: dict) -> dict:
+    """CATALOG with QIDI_SERIES and GENERICS as they are now, and the vendors' filaments kept."""
+    kept = {name: item for name, item in catalog["filaments"].items()
+            if name not in QIDI_SERIES and name not in GENERICS}
+    filaments = {**kept, **own_filaments(qidi)}
+    ids = [item["entry"]["filament_id"] for item in filaments.values()]
+    if len(ids) != len(set(ids)):
+        raise ValueError("filament ID collision")
+    sources = {**catalog["sources"], "generics": GENERICS_SOURCE}
+    return {**catalog, "sources": sources, "filaments": dict(sorted(filaments.items()))}
+
+
 def build(args, qidi: dict) -> dict:
     """The catalog from the vendors' profiles, with QIDI's database QIDI."""
     previous = read_catalog()
@@ -348,14 +423,7 @@ def build(args, qidi: dict) -> dict:
             nozzles = [n for n in NOZZLES if not (n == "0.2" and NOT_02.search(material))
                        and not (n == "0.8" and NOT_08.search(material))]
             filaments[name] = {"nozzles": nozzles, "entry": dict(sorted(entry.items()))}
-    for name, (filament_id, vendor, template) in {**QIDI_SERIES, **GENERICS}.items():
-        if name in qidi or filament_id in used:
-            continue  # QIDI's database has it now
-        entry = copy.deepcopy(qidi[template])
-        entry.update(filament_id=filament_id, filament_vendor=vendor)
-        nozzles = [n for n in NOZZLES if not (n == "0.2" and NOT_02.search(name))
-                   and not (n == "0.8" and NOT_08.search(name))]
-        filaments[name] = {"nozzles": nozzles, "entry": dict(sorted(entry.items()))}
+    filaments.update(own_filaments(qidi))
     for name, old in previous["filaments"].items():
         if name in QIDI_SERIES or name in GENERICS:
             continue
@@ -376,7 +444,7 @@ def build(args, qidi: dict) -> dict:
                     "Snapmaker": "OrcaSlicer resources/profiles/Snapmaker/filament, the single-color profiles",
                     "fields": "QIDI filament-0.4.json entry for the same kind of material",
                     "qidi_series": "IDs in QIDI's own series that QIDI's printer database lacks",
-                    "generics": "Generic filaments QIDI's database lacks, from its own brand's entry for the material",
+                    "generics": GENERICS_SOURCE,
                     "elegoo_codes": "Savion/elegoo-rfid-editor src/lib/materials.ts (MIT)",
                     "creality_codes": "Creality's tag-writer material table",
                     "tigertag_codes": "TigerTag-Project/TigerTag-RFID-Guide database/ (CC0)"},
@@ -566,10 +634,10 @@ def main() -> int:
     rebuild = any((args.orca_profiles, args.elegoo_profiles, args.bambu_profiles, args.only, args.tigertag_database))
     try:
         lists = target_lists()
-        catalog = build(args, newest_list(lists)["entries"]) if rebuild else read_catalog()
-        if rebuild:
-            OUTPUT.write_text(catalog_text(catalog), encoding="utf-8")
-            print(f"Wrote {OUTPUT.relative_to(ROOT)}: {len(catalog['filaments'])} filaments")
+        qidi = newest_list(lists)["entries"]
+        catalog = build(args, qidi) if rebuild else with_own(read_catalog(), qidi)
+        OUTPUT.write_text(catalog_text(catalog), encoding="utf-8")
+        print(f"Wrote {OUTPUT.relative_to(ROOT)}: {len(catalog['filaments'])} filaments")
         library = write_library(catalog, lists)
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         print(f"Catalog generation failed: {error}", file=sys.stderr)

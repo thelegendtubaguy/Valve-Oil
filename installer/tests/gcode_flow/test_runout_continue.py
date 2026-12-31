@@ -675,6 +675,28 @@ class RunoutAutoContinueTests(checks.FlowTestCase):
                 self.assertEqual(printer.status("print_stats")["state"], "complete")
                 self.assertEqual(printer.variables()["value_t0"], picked)
 
+    def test_a_queued_prints_spool_is_left_for_it_when_another_is_as_good(self):
+        """1B is set aside for the next print. Taking it would leave that print without its filament for no reason,
+        and pausing with it loaded would stop the print that is running."""
+        same = dict(slot0=(PLA_MATTE, BLACK), slot1=(PLA_MATTE, BLACK))
+        queued = {"vo_print_queue": [{
+            "id": "next", "file": "next.gcode", "size": 1, "mtime": 1, "copies": 1, "mesh_profile": None,
+            "polar_cooler": None, "tools": {0: {"slot": 1, "held": (PLA_MATTE, "1", str([BLACK])),
+                                                  "filament": ("PLA", "PLA Matte", "QIDI", BLACK)}}}]}
+        cases = {
+            "another holds the same filament": (dict(same, slot2=(PLA_MATTE, BLACK)), {}, "slot2"),
+            "a different color isn't as good": (dict(same, slot2=(PLA_MATTE, WHITE)), {}, "slot1"),
+            "only the queued print's is left": (dict(same, slot2=(PETG_BASIC, BLACK)), {}, "slot1"),
+            "the operator's order comes first": (dict(same, slot2=(PLA_MATTE, BLACK)),
+                                                 {"vo_box_backups": {"0": [1, 2]}}, "slot1"),
+        }
+        for case, (slots, variables, picked) in cases.items():
+            with self.subTest(case):
+                printer = self.runout(slots={**filaments(**slots), **queued, **variables})
+                checks.assert_no_errors(self, printer)
+                self.assertEqual(printer.status("print_stats")["state"], "complete")
+                self.assertEqual(printer.variables()["value_t0"], picked)
+
     def test_a_print_runs_through_one_spool_after_another(self):
         slots = filaments(slot0=(PLA_MATTE, BLACK), slot1=(PLA_SILK, WHITE), slot2=(PLA_BASIC, BLACK))
         printer = self.runout(slots=slots, runouts=("slot0", "slot1"))

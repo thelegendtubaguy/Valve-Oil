@@ -38,6 +38,24 @@ pub fn request(
     route: &str,
     body: Option<&Value>,
 ) -> Result<Answer, String> {
+    parse_response(&exchange(address, service, timeout, method, route, body)?)
+}
+
+/// The bytes at `route` of a service, such as a picture's, or None when it answers that there are none.
+pub fn bytes(address: &str, service: &str, timeout: Duration, route: &str) -> Result<Option<Vec<u8>>, String> {
+    let (status, body) = split_response(&exchange(address, service, timeout, "GET", route, None)?)?;
+    Ok((status == 200).then_some(body))
+}
+
+/// Sends one request and reads the whole response.
+fn exchange(
+    address: &str,
+    service: &str,
+    timeout: Duration,
+    method: &str,
+    route: &str,
+    body: Option<&Value>,
+) -> Result<Vec<u8>, String> {
     let addr: SocketAddr = address.parse().map_err(|e| format!("{address}: {e}"))?;
     let mut sock = TcpStream::connect_timeout(&addr, timeout).map_err(|e| format!("{service} service: {e}"))?;
     sock.set_read_timeout(Some(timeout)).ok();
@@ -54,11 +72,22 @@ pub fn request(
         .map_err(|e| format!("{service} service: {e}"))?;
     let mut raw = Vec::new();
     sock.take(MAX_BODY as u64).read_to_end(&mut raw).map_err(|e| format!("{service} service: {e}"))?;
-    parse_response(&raw)
+    Ok(raw)
 }
 
 /// An HTTP/1.1 response with `Connection: close`: status line, headers, and the body to the end (or chunked).
 pub fn parse_response(raw: &[u8]) -> Result<Answer, String> {
+    let (status, body) = split_response(raw)?;
+    let body = if body.iter().all(u8::is_ascii_whitespace) {
+        Value::Null
+    } else {
+        serde_json::from_slice(&body).map_err(|e| format!("status service: {e}"))?
+    };
+    Ok(Answer { status, body })
+}
+
+/// A response's status and its body's bytes.
+fn split_response(raw: &[u8]) -> Result<(u16, Vec<u8>), String> {
     let split = raw.windows(4).position(|w| w == b"\r\n\r\n").ok_or("status service: no response headers")?;
     let head = String::from_utf8_lossy(&raw[..split]);
     let mut lines = head.split("\r\n");
@@ -74,12 +103,7 @@ pub fn parse_response(raw: &[u8]) -> Result<Answer, String> {
     if chunked {
         body = dechunk(&body);
     }
-    let body = if body.iter().all(u8::is_ascii_whitespace) {
-        Value::Null
-    } else {
-        serde_json::from_slice(&body).map_err(|e| format!("status service: {e}"))?
-    };
-    Ok(Answer { status, body })
+    Ok((status, body))
 }
 
 fn dechunk(mut data: &[u8]) -> Vec<u8> {
@@ -116,6 +140,8 @@ mod tests {
             b"HTTP/1.1 409 Conflict\r\nTransfer-Encoding: chunked\r\n\r\n6\r\n{\"a\":1\r\n1\r\n}\r\n0\r\n\r\n";
         assert_eq!(parse_response(chunked).unwrap(), Answer { status: 409, body: json!({"a": 1}) });
         assert!(parse_response(b"garbage").is_err());
+        let picture = b"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\n\r\n\x89PNG\r\n\r\n";
+        assert_eq!(split_response(picture).unwrap(), (200, b"\x89PNG\r\n\r\n".to_vec()));
     }
 
     #[test]

@@ -420,6 +420,7 @@ class InsertMotion:
             hub_speed = min(hub_speed, READ_SPEED)
             park_speed = min(park_speed, READ_SPEED)
         self.running = slot
+        self.box.recorder.begin("hub", slot)
         try:
             if rfid is not None:
                 self._clear_reader(slot, rfid)
@@ -439,6 +440,15 @@ class InsertMotion:
                 self._check_up()
                 rail.move(-values["park_length"], park_speed,
                           values["park_accel"])
+            if not reached:
+                self.box.recorder.paused(None, dict(
+                    zip(("code", "message"),
+                        (HUB_MISSED[0], HUB_MISSED[1] % (label,)))))
+                self.box.recorder.end("failed")
+            self.box.recorder.finished()
+        except Exception:
+            self.box.recorder.end("failed")
+            raise
         finally:
             if rfid is not None:
                 rfid.spool_stopped(slot)

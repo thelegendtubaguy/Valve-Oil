@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check THR transfer safety offline; optionally execute a captured bootloader."""
+"""Check the serial boards' transfer safety offline, the THR's by default; optionally execute a captured bootloader."""
 from __future__ import annotations
 
 import argparse
@@ -16,23 +16,32 @@ from pathlib import Path
 from unittest.mock import patch
 
 import flash_thr_firmware as tool
-from thr_bootloaders import FIRST, HALTS, PROFILES, RESTARTS, identify_bootloader
+from build_box_firmware import board_spec
+from thr_bootloaders import FIRST, HALTS, MAINBOARD_PROFILES, PROFILES, RESTARTS, identify_bootloader
 
 
 class NativeBoard:
+    """The board a captured bootloader is from, running that bootloader's own code."""
+
     def __init__(self, boot: bytes, application: bytes):
         self.profile = identify_bootloader(boot)
+        self.mainboard = self.profile.sha256 in MAINBOARD_PROFILES
+        board = tool.MAINBOARD if self.mainboard else tool.THR
+        self.bootloader, self.base, self.region = board.bootloader, board.application, board.region
+        self.end = self.base + self.region
         from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_MODE_MCLASS, UC_HOOK_CODE
-        from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC
+        from unicorn.arm_const import UC_CPU_ARM_CORTEX_M7, UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC
         self.r0, self.r1, self.r2 = UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2
         self.sp, self.lr, self.pc = UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC
         self.uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
-        for address, size in ((0x08000000, 0x20000), (0x20000000, 0x10000),
-                              (0x40000000, 0x30000), (0xe000e000, 0x2000)):
+        if self.mainboard:
+            self.uc.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_M7)
+        for address, size in ((self.bootloader, self.end - self.bootloader), (0x20000000, 0x10000),
+                              (0x40000000, 0x400000 if self.mainboard else 0x30000), (0xe000e000, 0x2000)):
             self.uc.mem_map(address, size)
-        self.uc.mem_write(0x08000000, boot)
-        self.uc.mem_write(0x08008000, b"\xff" * 0x18000)
-        self.uc.mem_write(0x08008000, application)
+        self.uc.mem_write(self.bootloader, boot)
+        self.uc.mem_write(self.base, b"\xff" * self.region)
+        self.uc.mem_write(self.base, application)
         self.boot = boot
         self.sent, self.erases, self.writes, self.jumps, self.resets, self.halts = [], [], [], [], [], []
         self.uc.hook_add(UC_HOOK_CODE, self.hook)
@@ -67,12 +76,13 @@ class NativeBoard:
             self.ret()
         elif address == self.profile.program_hook:
             destination, value = uc.reg_read(self.r0), uc.reg_read(self.r1)
-            assert 0x08008000 <= destination <= 0x0801fffc and destination % 4 == 0
-            word = struct.pack("<I", value)
-            previous = bytes(uc.mem_read(destination, 4))
-            assert all((old & new) == new for old, new in zip(previous, word))
-            uc.mem_write(destination, word)
-            self.writes.append(destination)
+            # The THR's programs a word, the mainboard's a buffer.
+            data = bytes(uc.mem_read(value, uc.reg_read(self.r2))) if self.mainboard else struct.pack("<I", value)
+            assert self.base <= destination <= self.end - len(data) and destination % 4 == len(data) % 4 == 0
+            previous = bytes(uc.mem_read(destination, len(data)))
+            assert all((old & new) == new for old, new in zip(previous, data))
+            uc.mem_write(destination, data)
+            self.writes += range(destination, destination + len(data), 4)
             self.ret()
         elif address == self.profile.send_hook:
             raw = bytes(uc.mem_read(uc.reg_read(self.r0), uc.reg_read(self.r1)))
@@ -81,7 +91,7 @@ class NativeBoard:
             self.ret()
         elif address in (self.profile.jump_hook, self.profile.reset_hook):
             if address == self.profile.jump_hook:
-                self.jumps.append(0x08008000)
+                self.jumps.append(self.base)
             elif self.profile.after_session == HALTS:
                 # This build's reset code starts with an undefined instruction: the core faults and stays there.
                 self.halts.append(address)
@@ -96,11 +106,17 @@ class NativeBoard:
         for address in self.profile.receive_flags:
             self.uc.mem_write(address, b"\x01")
         self.call(self.profile.dispatch)
-        assert bytes(self.uc.mem_read(0x08000000, 0x8000)) == self.boot
+        assert bytes(self.uc.mem_read(self.bootloader, len(self.boot))) == self.boot
         return self.sent[start:]
 
     def application(self, size):
-        return bytes(self.uc.mem_read(0x08008000, size))
+        return bytes(self.uc.mem_read(self.base, size))
+
+    def erased_for(self, image):
+        """The pages a start of this image erases: every one on the THR, those the image needs on the mainboard."""
+        start, end, page = self.profile.erase_range
+        return list(range(start, start + (len(image) // 1024 + page // 1024) // (page // 1024) * page if self.mainboard
+                          else end, page))
 
     def timeout(self):
         self.uc.mem_write(self.profile.session_timer, b"\x00" * 4)
@@ -203,7 +219,7 @@ class Peer:
 
 def run_tool(manifest, arguments):
     """The flashing tool's main with the THR manifest the images belong to."""
-    name, _ = tool.manifest_for_stock(manifest["thr"]["stock_sha256"])
+    name, _ = tool.manifest_for_stock(board_spec(manifest)["stock_sha256"])
     return tool.main([*arguments, "--manifest", name])
 
 
@@ -297,10 +313,12 @@ def check_admission(stock, patched, boot, manifest, profile):
 
 
 def check_capture(stock, boot, manifest):
-    flash = boot + stock + b"\xff" * (0x18000 - len(stock))
+    target = tool.serial_board(manifest)
+    region = stock + b"\xff" * (target.region - len(stock))
+    identifiers = {address for _, address, _ in target.id_registers}
     commands = []
     addresses = []
-    constants = {"MCU": "stm32f103xe", "SERIAL_BAUD": 500000, "CLOCK_FREQ": 72000000}
+    constants = {"SERIAL_BAUD": 500000, **dict(target.constants)}
     parser = SimpleNamespace(get_constants=lambda: constants, get_version_info=lambda: ("vendor", "build"),
                              create_command=lambda text: text)
 
@@ -319,10 +337,12 @@ def check_capture(stock, boot, manifest):
         _, order, address = command.split()
         address, order = int(address.split("=")[1]), int(order.split("=")[1])
         addresses.append(address)
-        if address in (0xe000ed00, 0xe0042000, 0x1ffff7e0):
-            return {"val": {0xe000ed00: 0x410fc241, 0xe0042000: 0x21040414, 0x1ffff7e0: 128}[address]}
-        assert order == 2 and 0x08000000 <= address <= 0x0801fffc, "Read escaped flash/ID-register allowlist"
-        return {"val": int.from_bytes(flash[address - 0x08000000:address - 0x08000000 + 4], "little")}
+        if address in identifiers:
+            return {"val": 128}
+        for start, data in ((target.application, region), (target.bootloader, boot)):
+            if order == 2 and 0 <= address - start <= len(data) - 4:
+                return {"val": int.from_bytes(data[address - start:address - start + 4], "little")}
+        raise AssertionError("Read escaped flash/ID-register allowlist")
 
     class Reader:
         # The reads klipper_debug_read sends many at a time arrive through the registered debug_result handler.
@@ -359,7 +379,7 @@ def check_capture(stock, boot, manifest):
         supported = tool.digest(boot) in tool.thr_bootloaders.ADMITTED_BOOTLOADERS
         assert status == (0 if supported else tool.UNSUPPORTED_BOOTLOADER)
         # A known board's flash is read once; any other is read again one word at a time before it is reported.
-        flash_reads = Counter(address for address in addresses if 0x08000000 <= address < 0x08020000)
+        flash_reads = Counter(address for address in addresses if address not in identifiers)
         assert flash_reads and set(flash_reads.values()) == {1 if supported else 2}
         assert (directory / "bootloader.bin").read_bytes() == boot
         assert (directory / "application.bin").read_bytes() == stock
@@ -381,15 +401,15 @@ def check_capture(stock, boot, manifest):
             else:
                 raise AssertionError("Changed bootloader was accepted by readback verification")
         else:
-            assert (directory / "application-region.bin").read_bytes() == flash[0x8000:]
+            assert (directory / "application-region.bin").read_bytes() == region
             try:
                 tool.application_session(manifest, reset=True, expected_boot=boot, capture_root=Path(temporary))
             except ValueError:
                 pass
             else:
                 raise AssertionError("Unknown bootloader reset was admitted")
-            capture, = Path(temporary).glob("unsupported-thr-*")
-            assert (capture / "application-region.bin").read_bytes() == flash[0x8000:]
+            capture, = Path(temporary).glob("unsupported-*")
+            assert (capture / "application-region.bin").read_bytes() == region
 
 
 def client(peer, profile):
@@ -408,10 +428,10 @@ def check_transfer(stock, patched, boot, manifest, profile):
             assert actual == image
             assert data_packets(peer) == packets(image) + (mode != "normal")
             if board:
-                assert board.erases == list(range(*profile.erase_range))
+                assert board.erases == board.erased_for(image)
                 padded_end = (len(image) + 1023) // 1024 * 1024
                 assert board.application(padded_end)[len(image):] == profile.final_padding * (padded_end - len(image))
-                assert board.application(0x18000)[padded_end:] == b"\xff" * (0x18000 - padded_end)
+                assert not board.application(board.region)[padded_end:].strip(b"\xff")
             results.append({"image_sha256": tool.digest(image), "mode": mode, "packets": data_packets(peer)})
     for mode in ("first-lost-ack", "first-bad-reply") if profile.after_session != HALTS else ():
         board = NativeBoard(boot, stock) if boot else None
@@ -452,7 +472,7 @@ def check_interruption(stock, patched, boot, manifest, profile):
     assert board.receive(tool.encode(1, b"\x01\x00" + len(patched).to_bytes(4, "big")))
     data = patched[:1024]
     assert board.receive(tool.encode(2, b"\x00\x00\x00\x00\x04\x00" + data))
-    partial = board.application(0x18000)
+    partial = board.application(board.region)
     board.timeout()
     assert board.application(2048) == b"\xff" * 2048
     if profile.after_session == HALTS:
@@ -461,7 +481,7 @@ def check_interruption(stock, patched, boot, manifest, profile):
     else:
         if profile.after_session == RESTARTS:
             assert board.resets and not board.jumps
-            board = NativeBoard(boot, board.application(0x18000))
+            board = NativeBoard(boot, board.application(board.region))
         else:
             assert not (board.resets or board.jumps or board.halts)
         peer = Peer(board=board)
@@ -517,15 +537,16 @@ def main():
     parser.add_argument("--bootloader-backup", type=Path, action="append", default=[],
                         help="captured image; repeat to check multiple exact profiles")
     parser.add_argument("--manifest", default=tool.MANIFEST.name, choices=tool.MANIFESTS,
-                        help="THR manifest in firmware/ the images belong to (default: Max 4 and Plus 5)")
+                        help="manifest in firmware/ the images belong to (default: the THR of a Max 4 or Plus 5)")
     args = parser.parse_args()
     manifest = json.loads((tool.FIRMWARE / args.manifest).read_text())
     stock, patched = args.stock_image.read_bytes(), args.patched_image.read_bytes()
-    assert tool.admitted_image(stock, manifest) == manifest["thr"]["stock_sha256"]
-    assert tool.admitted_image(patched, manifest) == manifest["thr"]["patched_sha256"]
+    assert tool.admitted_image(stock, manifest) == board_spec(manifest)["stock_sha256"]
+    assert tool.admitted_image(patched, manifest) == board_spec(manifest)["patched_sha256"]
+    profiles = PROFILES if tool.serial_board(manifest) is tool.THR else MAINBOARD_PROFILES
     reports = []
     captures = [(path.read_bytes(), None) for path in args.bootloader_backup]
-    for boot, profile in captures or [(None, profile) for profile in PROFILES.values()]:
+    for boot, profile in captures or [(None, profile) for profile in profiles.values()]:
         profile = identify_bootloader(boot) if boot else profile
         if boot:
             check_admission(stock, patched, boot, manifest, profile)
@@ -536,7 +557,7 @@ def main():
         else:
             fixture = b"\x00" * 0x8000
             fixture_profile = replace(profile, sha256=tool.digest(fixture))
-            with (patch.dict(PROFILES, {fixture_profile.sha256: fixture_profile}),
+            with (patch.dict(profiles, {fixture_profile.sha256: fixture_profile}),
                   patch.object(tool.thr_bootloaders, "ADMITTED_BOOTLOADERS", frozenset((fixture_profile.sha256,)))):
                 check_admission(stock, patched, fixture, manifest, fixture_profile)
                 check_capture(stock, fixture, manifest)

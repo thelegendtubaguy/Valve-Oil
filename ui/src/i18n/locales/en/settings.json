@@ -93,6 +93,10 @@
       "label": "Network",
       "sub": "Wi-Fi and Ethernet"
     },
+    "printers": {
+      "label": "Paired printers",
+      "sub": "Shared filaments, spools, and updates"
+    },
     "touchscreen": {
       "label": "Touchscreen",
       "sub": "Brightness, sleep, and screensaver"
@@ -224,6 +228,7 @@
     "remove": "Remove preset",
     "empty": "No presets yet. Add one for each material you print, such as PLA or PETG.",
     "remove_confirm": "Are you sure you want to remove the preset {{name}}?",
+    "removed": "This preset was removed.",
     "sets_nothing": "Sets nothing",
     "move_up": "Move up",
     "move_down": "Move down",
@@ -322,6 +327,7 @@
     "no_answer": "The notification service on the printer didn't answer.",
     "event": {
       "attention": "The print needs you",
+      "queue_runout": "A queued print's spool ran out",
       "finished": "The print finished",
       "failed": "The print failed or Klipper stopped",
       "started": "The print started",
@@ -659,6 +665,8 @@
     "vo_measure_z_offset": "Measure Z offset before each print",
     "vo_measure_z_offset_sub": "Needs Valve Oil's start G-code in your slicer.",
     "vo_measure_z_offset_pause": "Pause if the Z offset can't be measured",
+    "vo_measure_new_filaments": "Measure new filaments during prints",
+    "vo_measure_new_filaments_sub": "Adds about 12 minutes the first time a print uses one.",
     "vo_keep_loaded_between_prints": "Keep Box filament loaded after a print",
     "vo_motors_off_minutes": "Motors off when idle",
     "vo_motors_off_minutes_sub": "Unless a print is running or paused.",
@@ -689,6 +697,15 @@
     "vo_box_fan_threshold_sub": "Box air temperature above which its circulation fans run.",
     "vo_box_fan_hysteresis": "Fan margin",
     "vo_box_fan_hysteresis_sub": "How far the Box air falls below that temperature before the fans start their minute's run-on.",
+    "vo_box_left_fan_speed": "Box {{n}} left fan",
+    "vo_box_right_fan_speed": "Box {{n}} right fan",
+    "vo_box_fan_ramp_start": "Fans speed up from",
+    "vo_box_fan_ramp_start_sub": "Heating plate temperature above which a fan set below 100% gets faster.",
+    "vo_box_fan_ramp_full": "Full fan speed at",
+    "vo_exhaust_fan_frequency": "Exhaust fan PWM frequency",
+    "vo_exhaust_fan_frequency_sub": "Changes how the fan sounds below 100%.",
+    "vo_box_fan_frequency": "Circulation fan PWM frequency",
+    "vo_box_fan_frequency_sub": "Changes how the fans sound below 100%.",
     "vo_box_heater_pwm_cycle_time": "Heater switching cycle",
     "vo_box_heater_pwm_cycle_time_sub": "Seconds per on-off cycle of each Box heater. Shorter can stop lights flickering.",
     "vo_load_alert_tune": "External spool load tune",

@@ -58,7 +58,7 @@ def load_modules(ffi):
     stand_ins = {"extras": extras, "extras.force_move": force_move, "chelper": chelper,
                  "extras.homing": types.ModuleType("extras.homing")}
     # vo_box_motion's parts, which it imports from beside it as Klipper installs them.
-    for part in sorted(EXTRAS_ROOT.glob("box_motion_*.py")):
+    for part in sorted((*EXTRAS_ROOT.glob("box_motion_*.py"), EXTRAS_ROOT / "box_flow_record.py")):
         stand_ins["extras.vo_" + part.stem] = load_extra(part.stem, "extras.vo_" + part.stem)
     motion = load_extra("box_motion", "extras.vo_box_motion", stand_ins=stand_ins)
     stand_ins["extras.vo_box_motion"] = motion

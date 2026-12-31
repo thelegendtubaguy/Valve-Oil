@@ -252,8 +252,10 @@ impl Renderer {
         r
     }
 
-    /// Draws on a panel the screen sits on at `scale` from now on; the next frame is drawn whole.
+    /// Draws on a panel the screen sits on at `scale` from now on, and screens built on this thread lay out in its
+    /// screen; the next frame is drawn whole.
     pub fn set_scale(&mut self, scale: Scale) {
+        scale.lay_out();
         self.scale = scale;
         self.whole = true;
         self.last.clear();
@@ -468,7 +470,7 @@ mod tests {
         assert!(panel.bgra == reference.bgra, "partial redraw differs from a whole redraw");
     }
 
-    /// On a small panel, a frame lands inside the margins, a change redraws a part a scale squared the size, and
+    /// On a small panel, a frame lands where the scale puts it, a change redraws a part a scale squared the size, and
     /// drawing it in part gives the pixels drawing it whole does.
     #[test]
     fn small_panels_draw_the_screen_scaled() {
@@ -488,9 +490,9 @@ mod tests {
         let mut reference = MemoryPanel::new(480, 272);
         whole.draw(frame(&fonts, "42°"), bg, &mut reference);
         assert!(panel.bgra == reference.bgra, "partial redraw differs from a whole redraw");
-        // The box's top-left corner at (100, 62) is at (71.25, 35.875); left of it is the page.
+        // The box's top-left corner at (100, 62) is at (60, 37.2); left of it is the page.
         let px = |x: usize, y: usize| &reference.bgra[(y * 480 + x) * 4..][..3];
-        assert_eq!(px(60, 60), [bg.b, bg.g, bg.r]);
+        assert_eq!(px(55, 60), [bg.b, bg.g, bg.r]);
         assert_ne!(px(100, 60), [bg.b, bg.g, bg.r]);
     }
 

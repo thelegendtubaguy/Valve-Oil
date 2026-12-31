@@ -78,8 +78,8 @@ impl Axes {
             return (x, y);
         }
         // From the touched pixel's centre.
-        let Scale { s, ox, oy } = self.scale;
-        (((x + 0.5 - ox as f32) / s).clamp(0.0, 799.0), ((y + 0.5 - oy as f32) / s).clamp(0.0, 479.0))
+        let Scale { s, ox, oy, h } = self.scale;
+        (((x + 0.5 - ox as f32) / s).clamp(0.0, 799.0), ((y + 0.5 - oy as f32) / s).clamp(0.0, h as f32 - 1.0))
     }
 }
 
@@ -316,22 +316,18 @@ mod tests {
     fn a_smaller_panel_touches_the_logical_screen() {
         let q2 = q2();
         let near = |(x, y): (f32, f32), (ex, ey): (f32, f32)| (x - ex).abs() <= 1.0 && (y - ey).abs() <= 1.0;
-        assert!(near(q2.upright(240, 136), (400.0, 240.0)), "{:?}", q2.upright(240, 136));
-        // The picture's corners: device pixels 15 to 464 across and 1 to 270 down.
-        assert!(near(q2.upright(15, 1), (0.0, 0.0)), "{:?}", q2.upright(15, 1));
-        assert!(near(q2.upright(464, 270), (799.0, 479.0)), "{:?}", q2.upright(464, 270));
-        assert!(near(q2.upright(464, 1), (799.0, 0.0)) && near(q2.upright(15, 270), (0.0, 479.0)));
-        // The margins act on the nearest edge pixel.
-        assert_eq!(q2.upright(0, 0), (0.0, 0.0));
-        assert_eq!(q2.upright(479, 271), (799.0, 479.0));
-        assert_eq!(q2.upright(7, 136).0, 0.0);
-        assert_eq!(q2.upright(472, 136).0, 799.0);
-        // A touch is read at its pixel's centre: device pixel 15 is CSS px 0 to 1.78, read as 0.89.
-        assert_eq!(q2.upright(15, 1), (0.5 / 0.5625, 0.5 / 0.5625));
+        assert!(near(q2.upright(240, 136), (400.0, 226.7)), "{:?}", q2.upright(240, 136));
+        // The panel's corners are the screen's: 800x453 CSS px over 480x272 device pixels.
+        assert!(near(q2.upright(0, 0), (0.0, 0.0)), "{:?}", q2.upright(0, 0));
+        assert!(near(q2.upright(479, 271), (799.0, 452.0)), "{:?}", q2.upright(479, 271));
+        assert!(near(q2.upright(479, 0), (799.0, 0.0)) && near(q2.upright(0, 271), (0.0, 452.0)));
+        // A touch is read at its pixel's centre: device pixel 0 is CSS px 0 to 1.67, read as 0.83.
+        let (x, y) = q2.upright(0, 0);
+        assert!((x - 0.5 / 0.6).abs() < 1e-3 && (y - 0.5 / 0.6).abs() < 1e-3, "{x},{y}");
         // A CSS px point touched on the device pixel it falls in reads back within a CSS px.
         let scale = Scale::of_480x272();
         for lx in (0..800).step_by(7) {
-            for ly in (0..480).step_by(7) {
+            for ly in (0..453).step_by(7) {
                 let (lx, ly) = (lx as f32, ly as f32);
                 let raw = (scale.x(lx).floor() as i32, scale.y(ly).floor() as i32);
                 assert!(near(q2.upright(raw.0, raw.1), (lx, ly)), "{lx},{ly}: {:?}", q2.upright(raw.0, raw.1));
@@ -345,18 +341,13 @@ mod tests {
         let turned = Axes::new((0, 271), (0, 479), 272, 480, Scale::of_480x272());
         // Upright (x, y) is framebuffer (y, 479 - x).
         let at = |x: i32, y: i32| turned.upright(y, 479 - x);
-        let read = |px: f32, offset: f32| (px + 0.5 - offset) / 0.5625;
-        assert_eq!(at(240, 136), (read(240.0, 15.0), read(136.0, 1.0)));
-        // The picture's corners.
-        assert_eq!(at(15, 1), (read(15.0, 15.0), read(1.0, 1.0)));
-        assert_eq!(at(464, 270), (799.0, 479.0));
-        assert_eq!(at(464, 1), (799.0, read(1.0, 1.0)));
-        assert_eq!(at(15, 270), (read(15.0, 15.0), 479.0));
-        // The margins act on the nearest edge pixel.
-        assert_eq!(at(0, 0), (0.0, 0.0));
-        assert_eq!(at(479, 271), (799.0, 479.0));
-        assert_eq!(at(7, 136).0, 0.0);
-        assert_eq!(at(472, 136).0, 799.0);
+        let read = |px: f32| (px + 0.5) / 0.6;
+        assert_eq!(at(240, 136), (read(240.0), read(136.0)));
+        // The panel's corners, the far ones held to the screen's last CSS px.
+        assert_eq!(at(0, 0), (read(0.0), read(0.0)));
+        assert_eq!(at(479, 271), (799.0, 452.0));
+        assert_eq!(at(479, 0), (799.0, read(0.0)));
+        assert_eq!(at(0, 271), (read(0.0), 452.0));
     }
 
     #[test]

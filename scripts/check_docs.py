@@ -8,6 +8,8 @@
   every vo_ saved variable Valve Oil's Klipper code reads without writing is one of them or listed in STATE_VARIABLES.
 - Commands: every VO_ command, a [gcode_macro VO_...] or one a module registers, is in docs/settings.md, or listed
   in INTERNAL_COMMANDS. Commands only macros call are named _VO_.
+- Ports: every port vo-peers names (rust/vo-services/src/peers/mod.rs), other than on 127.0.0.1, is in the table under
+  "Network and ports" in docs/paired-printers.md, so an operator can let paired printers through a firewall.
 - Files and services: every vo- systemd unit and .vo_ state file the installer names is in docs/under-the-hood.md.
 """
 from __future__ import annotations
@@ -30,15 +32,27 @@ HISTORY = re.compile(r"\b(?:before|since|until|from) (?:v?26\.\d+\.\d+\.\d+|26\.
 
 # vo_ saved variables Valve Oil writes from Python and reads back: state, not settings.
 STATE_VARIABLES = {
+    "vo_box_measured": "how far each Box slot's last loads and unloads went, which its lengths are tuned from",
     "vo_box_hub_slot": "the slot whose filament is in the Box hub",
+    "vo_cuts": "how many cuts the filament cutter has made, in all and since VO_BLADE_REPLACED",
+    "vo_hotend": "the hotend VO_HOTEND chose",
+    "vo_hotends": "the hotends VO_HOTEND added",
+    "vo_max_flows": "each filament's measured max flow and the temperature it was measured at",
+    "vo_pressure_curves": "each filament's measured pressure advance and the temperature it was measured at",
+    "vo_print_queue": "the prints waiting for the build plate, with their choices and filaments",
+    "vo_print_queue_last": "what the last print started with, to print it again",
+    "vo_print_queue_take": "the last print taken from a paired printer that started here",
     "vo_print_schedule": "the print VO_PRINT_SCHEDULE holds, its time, and its one-print choices",
     "vo_print_schedule_notice": "why the scheduled print didn't start, until dismissed",
-    "vo_spoolman_spools": "each slot's Spoolman spool, set with VO_SPOOLMAN_SLOT",
+    "vo_unmeasured_filaments": "filaments a print couldn't measure, and which measurement failed, so none tries again",
+    "vo_spoolman_spools": "each slot's Spoolman spool, set with VO_SPOOL_LIBRARY",
     "vo_spoolman_tags": "each spool tag's Spoolman spool",
-    "vo_spoolman_untracked": "VO_SPOOLMAN_SLOT SPOOL=0: the new tag each slot goes without a spool for",
-    "vo_spoolman_slot_filament": "whether each Box slot held filament when vo_spoolman last looked",
-    "vo_spoolman_auto_create": "VO_SPOOLMAN_SLOT AUTO_CREATE: whether new spools are created, and their starting grams (0 for the catalog)",
-    "vo_spoolman_locations": "VO_SPOOLMAN_SLOT LOCATIONS: whether each slot's spool has the slot as its location in Spoolman",
+    "vo_spoolman_untracked": "VO_SPOOL_LIBRARY SPOOL=0: the new tag each slot goes without a spool for",
+    "vo_spoolman_slot_filament": "whether each Box slot held filament when vo_spool_library last looked, and whether Spoolman's active spool has to be cleared",
+    "vo_spoolman_auto_create": "VO_SPOOL_LIBRARY AUTO_CREATE: whether new spools are created, and their starting grams (0 for the catalog)",
+    "vo_spoolman_locations": "VO_SPOOL_LIBRARY LOCATIONS: whether each slot's spool has the slot as its location in Spoolman",
+    "vo_spool_library_spools": "each slot's spool in the spool library, set with VO_SPOOL_LIBRARY",
+    "vo_spool_library_tags": "which slots' spools in the spool library have a tag, which were given to an empty slot, and tags a new spool takes at their next read",
 }
 # VO_ macros only other macros call. They predate the _VO_ rule; new ones are named _VO_ instead.
 INTERNAL_COMMANDS = {
@@ -47,6 +61,12 @@ INTERNAL_COMMANDS = {
     "VO_SAVE_CONFIG_QD", "VO_UNLOAD_FILAMENT", "VO_WAIT_BED", "VO_WAIT_CHAMBER", "VO_WAIT_HOTEND",
     "VO_WIPE_AND_SCRAPE_NOZZLE", "VO_WIPE_NOZZLE_DROP",
 }
+
+# vo-peers' constants, and each port one names, alone or in an address.
+PEERS = REPO_ROOT / "rust/vo-services/src/peers/mod.rs"
+PORT_CONSTANT = re.compile(r"^\s*(?:pub(?:\([^)]*\))? )?const (\w+): ([^=;]+)=([^;]+);", re.MULTILINE)
+LOOPBACK = re.compile(r"127\.0\.0\.1:\d+")
+PORT_NUMBER = re.compile(r"(?:\d+(?:\.\d+){3}|[A-Za-z][\w.-]*|[\]}]):(\d{2,5})\b")  # after an address or a host
 
 problems: list[str] = []
 
@@ -181,6 +201,34 @@ def check_under_the_hood() -> None:
                             "listed. Add it to a row saying what it holds")
 
 
+def peer_ports(source: str) -> dict[str, str]:
+    """Each port a constant names, and the constant. One on 127.0.0.1 never leaves the printer, so it isn't among them."""
+    ports = {}
+    for name, kind, value in PORT_CONSTANT.findall(source):
+        # A number of its own or at the end of an address, or the one in an address given as text.
+        found = re.findall(r"\d+", value.replace("_", ""))[-1:] if "u16" in kind or "SocketAddr" in kind else \
+            PORT_NUMBER.findall(LOOPBACK.sub("", value))
+        ports.update(dict.fromkeys(found, name))
+    return ports
+
+
+def check_ports() -> None:
+    page = DOCS / "paired-printers.md"
+    ports = peer_ports(PEERS.read_text(encoding="utf-8")) if PEERS.exists() else {}
+    if not ports:
+        problems.append(f"{rel(PEERS)} names no port. Keep vo-peers' ports there as constants, or point PEERS in "
+                        "scripts/check_docs.py at the file that has them")
+        return
+    text = page.read_text(encoding="utf-8") if page.exists() else ""
+    section = re.search(r"^## Network and ports$(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
+    table = "\n".join(re.findall(r"^\|.*$", section.group(1), re.MULTILINE)) if section else ""
+    for port, name in sorted(ports.items(), key=lambda item: int(item[0])):
+        if not re.search(rf"\b{port}\b", table):
+            problems.append(f"docs/paired-printers.md: the table under \"Network and ports\" lacks port {port} "
+                            f"({name} in {rel(PEERS)}). Add a row with its direction, what uses it, and whether it's "
+                            "encrypted")
+
+
 def main() -> int:
     check_links()
     check_history()
@@ -189,6 +237,7 @@ def main() -> int:
     check_settings(settings_md, klipper)
     check_commands(settings_md, klipper)
     check_under_the_hood()
+    check_ports()
     if problems:
         for problem in problems:
             print(problem, file=sys.stderr)

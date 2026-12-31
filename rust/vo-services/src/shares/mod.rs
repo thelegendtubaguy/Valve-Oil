@@ -36,6 +36,7 @@ use vo_http::{ActionCheck, Reply, Request, Server};
 use vo_share::{is_plain_path, is_print_file, Kind, Target};
 
 use place::Place;
+pub use run::must_wait;
 use run::{Event, News, Next};
 
 const LISTEN: &str = "127.0.0.1:7139";

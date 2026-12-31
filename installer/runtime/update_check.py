@@ -440,7 +440,7 @@ def _update_boards(paths, found: Findings, *, reporter, environ, urlopen, run, d
         if to_read:
             try:
                 reports = read_session(paths, reporter, [(board.id, board.kind, board.box) for board in to_read],
-                                       environ=environ, input_stream=None, **seams)
+                                       environ=environ, input_stream=None, printer=printer, **seams)
             except ThrFirmwareError as exc:
                 # The printer wasn't idle and ready: nothing was stopped, and the next check tries again.
                 reporter.line("The boards were not read: " + exc.message)

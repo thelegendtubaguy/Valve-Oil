@@ -5,7 +5,7 @@ mod drawing;
 mod motion;
 pub use motion::Motion;
 
-use super::frame::CONTENT;
+use super::frame::content;
 use super::Action;
 use crate::data::commands::Call;
 use crate::data::state::State;
@@ -409,7 +409,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &CalibrationView, motion: &Mot
     let phase = has_phase(s);
     let chopper = has_chopper(s);
     let extra = u8::from(phase) + u8::from(chopper);
-    let area = CONTENT;
+    let area = content();
     // While input shaper sweeps or the mesh probes, the page shows the measurement in place of the steps.
     if let Some(step) = view.running().filter(|&step| match step {
         Step::InputShaper => true,
@@ -480,7 +480,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &CalibrationView, motion: &Mot
             format!("{}. {}", index + 1, ui.tr(title))
         };
         let top = (height - 36.0) / 2.0;
-        widgets::text(ui, r.x + 14.0, r.y + top, 20.0, &title, TextStyle::new(16.0, BOLD), ui.theme.ink);
+        widgets::text(ui, r.x + 14.0, r.y + top, 20.0, &title, TextStyle::new(17.0, BOLD), ui.theme.ink);
         let color = if status == "Done" {
             ui.theme.good
         } else if row == current {
@@ -492,7 +492,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &CalibrationView, motion: &Mot
             Some(live) if row == Step::Chopper => live.as_str(),
             _ => ui.tr(status),
         };
-        widgets::text(ui, r.x + 14.0, r.y + top + 21.0, 16.0, text, TextStyle::new(13.0, CONTROL), color);
+        widgets::text(ui, r.x + 14.0, r.y + top + 21.0, 16.0, text, TextStyle::new(14.0, CONTROL), color);
         // Optional chopper tuning keeps its own button on its row, since it is never the step the page offers next.
         let optional = row == Step::Chopper && row != current && !chopper_active(s);
         if row != current && (status == "Done" || optional) && can_run(s, view, row) {
@@ -506,7 +506,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &CalibrationView, motion: &Mot
                 ui,
                 Rect::new(r.right() - 216.0, r.y + (height - 44.0) / 2.0, 210.0, 44.0),
                 ButtonKind::Plain,
-                Label::new(ui.tr(label), 14.0),
+                Label::new(ui.tr(label), 15.0),
                 action(Act::Again(row)),
                 true,
             );
@@ -528,7 +528,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &CalibrationView, motion: &Mot
                 Step::InputShaper => "Shakes the toolhead along X and then Y, measures how the printer resonates, and saves the input shaper that cancels it. Takes about 5 minutes.",
                 Step::Chopper => "Runs each X and Y motor across a range of speeds, then tries the driver's chopper settings at its loudest speed and saves settings only when they measure quieter. Takes up to about 25 minutes a motor.",
                 Step::Phase if phase_stale => "Chopper tuning changed the motor settings, so calibrate phase correction again.",
-                Step::Phase => "Moves the toolhead along each X and Y motor's diagonal at a range of speeds, measures each motor's ripple, and saves a correction that cancels it. Takes about 12 minutes.",
+                Step::Phase => "Moves the toolhead along each X and Y motor's diagonal at a range of speeds, measures each motor's ripple, and saves a correction that cancels it. Takes about 15 minutes.",
                 Step::Bed => "",
                 Step::ZOffset => "Start a print and watch the first layer. If it's too high or too low, adjust Z offset in Print → Tune while it prints. The printer keeps the new offset when the print ends.",
             })
@@ -554,7 +554,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &CalibrationView, motion: &Mot
     } else {
         detail
     };
-    let style = TextStyle::new(13.0, CONTROL);
+    let style = TextStyle::new(14.0, CONTROL);
     for (index, line) in widgets::wrap(ui, &detail, &style, area.w, 4).iter().enumerate() {
         widgets::text(ui, area.x, y + index as f32 * 18.0, 18.0, line, style, ui.theme.ink_2);
     }
@@ -577,24 +577,29 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &CalibrationView, motion: &Mot
             ui,
             Rect::new(area.right() - 260.0, area.bottom() - 54.0, 260.0, 48.0),
             ButtonKind::Primary,
-            Label::new(ui.tr(button), 15.0),
+            Label::new(ui.tr(button), 16.0),
             action(act),
             true,
         );
     }
     // Bed screws, beside the step's button, between prints where the printer has a tool for them.
     let bed_screws = super::bed_screws::available(s) && !s.printer.job_active() && !busy(view);
+    let mut x = area.x;
     if bed_screws {
-        super::bed_screws::entry(ui, area.x, area.bottom() - 6.0);
+        x = super::bed_screws::entry(ui, x, area.bottom() - 6.0) + 10.0;
+    }
+    let filament = super::filament_measure::available(s) && !s.printer.job_active() && !busy(view);
+    if filament {
+        super::filament_measure::entry(ui, x, area.bottom() - 6.0);
     }
     if let Some(reason) = blocked(s, current).filter(|_| !busy(view) && current != Step::ZOffset) {
         widgets::text(
             ui,
             area.x,
-            area.bottom() - if bed_screws { 76.0 } else { 28.0 },
+            area.bottom() - if bed_screws || filament { 76.0 } else { 28.0 },
             16.0,
             ui.tr(reason),
-            TextStyle::new(12.0, CONTROL),
+            TextStyle::new(13.5, CONTROL),
             ui.theme.warn,
         );
     }

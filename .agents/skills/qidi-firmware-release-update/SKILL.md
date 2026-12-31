@@ -113,6 +113,8 @@ git log --oneline --grep 'firmware' -- installer/stock/qidi-$PRINTER-defaults | 
    ```
 
    If it changed, find out what it sends, reads or publishes differently, and whether the release has new driver firmware that needs it. Bring what the Max 4 needs into `klipper/klippy/extras/closed_loop.py`.
+
+   If a Smart 5 release has new mainboard (MCU) firmware, phase correction stays off on it. Find the motor structs in the new image, as `openspec/observations/qidi-platform.md` describes them for `02.01.01.110`, and check them on a printer with `debug_read`. Then add the version to `CUC_FIRMWARE` in `installer/klipper/extras/phase_correction.py`, with its addresses if they moved.
 6. **Pinned QIDI builds.** Find what pins the previous firmware and update each one that changed.
 
    ```bash

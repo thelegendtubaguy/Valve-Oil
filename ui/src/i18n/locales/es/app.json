@@ -2,7 +2,9 @@
   "details": "Detalles",
   "nav": {
     "home": "Inicio",
+    "printers": "Impresoras",
     "files": "Archivos",
+    "library": "Biblioteca",
     "control": "Control",
     "console": "Consola",
     "tune": "Afinar",
@@ -143,7 +145,6 @@
     "start": "Imprimir",
     "layers": "Capas de {{n}} mm",
     "modified": "modificado {{ago}}",
-    "busy": "Hay una impresión en curso. Inicia esta cuando termine.",
     "box_off": "El QIDI Box está desactivado. Actívalo desde la tarjeta del Box.",
     "unnamed": "Este archivo no indica qué filamentos usa, así que aparecen todos los filamentos de su proyecto del slicer. Los que queden sin ranura mantienen la última ranura asignada.",
     "none_of_type": "No hay filamento {{type}} cargado en el Box.",

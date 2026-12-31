@@ -28,6 +28,8 @@ Automatic updates and **Update now** don't install anything while Klipper isn't 
 - `/home/qidi/vo-klipper exists and isn't Valve Oil's Klipper. Move it away first.`: move that folder somewhere else, then run the installer again.
 - `QIDI's klipper.service isn't the unit Valve Oil's Klipper launcher was made for.`: [report it](#reporting-a-problem) with the [printer details](#printer-details).
 
+**`This printer runs an old QIDI firmware that keeps its files in /home/mks`** on a Q2 or Q2C. The printer is on QIDI firmware 1.1.1 or older, where only the `mks` login may work. Update it to `01.01.03.04` with QIDI's update first, in the order [QIDI's guide](https://wiki.qidi3d.com/en/Q2/firmware-update) gives, since skipping a version can damage a board. Then log in as `qidi` and install Valve Oil again.
+
 **`sudo authentication through the mks account failed.`** on the Q2: the installer asked for the password of QIDI's `mks` account, through which it reaches root there, and the one entered was wrong. Run it again and enter the `mks` password. See [The `qidi` password](install.md#the-qidi-password).
 
 **`The printer has <N> MB of memory free, and an install needs 120 MB.`** or **`The printer ran out of memory, so the update stopped before it finished.`** Restart the printer, then run the installer or **Update now** again. The installer counts available memory and half the free swap, and doesn't start below 120 MB. When memory is short, it first stops the [OctoEverywhere or Obico add-on](addons.md#updating) until it's done. If the message comes back right after a restart, stop programs you installed yourself alongside Klipper, such as OctoApp, and try again. See [The printer running low on memory](#the-printer-running-low-on-memory).
@@ -42,7 +44,7 @@ Automatic updates and **Update now** don't install anything while Klipper isn't 
 
 ## The USB installer
 
-**The Valve Oil package isn't listed under Firmware → Offline Update in QIDI's app.** The drive must be formatted FAT32, with the `QD_Update` folder at its top level as the zip has it. Each printer lists only its own package, named `QD_MAX4_…` on the Max 4, `QD_PLUS5_…` on the Plus 5, `S5_…` on the Smart 5, and `QD_Q2_…` on the Q2.
+**The Valve Oil package isn't listed under Firmware → Offline Update in QIDI's app.** The drive must be formatted FAT32, with the `QD_Update` folder at its top level as the zip has it. Each printer lists only its own package, named `QD_MAX4_…` on the Max 4, `QD_PLUS5_…` on the Plus 5, `S5_…` on the Smart 5, and `QD_Q2_…` on the Q2. A Q2 on QIDI firmware 1.1.1 or older lists no Valve Oil package. [Update QIDI's firmware](https://wiki.qidi3d.com/en/Q2/firmware-update) first.
 
 **QIDI's app came back after the package installed, and Valve Oil's installer never appeared.** The installer can take several minutes to appear while the touchscreen app restarts and Klipper gets ready. If it never does, the drive has a log of why in `valve-oil/logs`, and the printer has one in `~/printer_data/logs`.
 
@@ -114,6 +116,10 @@ On the Max 4, the update stopped with `The closed-loop motor driver update faile
 ## Fluidd and Valve Oil UI can't connect to the printer
 
 If the pages load but can't connect, Moonraker isn't running. Over SSH, `systemctl status moonraker` shows why, and the end of `~/printer_data/logs/moonraker.log` usually names the error. If only the touchscreen is frozen, [restart it](fluidd.md#restart-the-touchscreen-app).
+
+## A paired printer isn't found or isn't answering
+
+See [A printer isn't found or isn't answering](paired-printers.md#a-printer-isnt-found-or-isnt-answering), and [Network and ports](paired-printers.md#network-and-ports) for what to allow in a firewall.
 
 ## Klipper says `Can not update MCU 'mcu' config as it is shutdown`
 
@@ -263,6 +269,12 @@ Klipper had to send a board, usually the toolhead board (THR), its commands agai
 
 Turn the printer off and reseat the board's cable at both ends. Where screws hold a plug, loosen them, push the plug fully in, and tighten them again. Check the cable for damage where it bends. If it keeps happening, replace the cable or contact QIDI support.
 
+### The toolhead board's 3.3 V supply reads high
+
+The toolhead board's 3.3 V supply reads over 3.6 V. The board may be faulty and cause incorrect temperature readings. **Toolhead MCU** then shows more than the board's real temperature, about 60 °C more on [one Q2](https://github.com/thelegendtubaguy/valve-oil/issues/1023). If you ask QIDI for a replacement, mention that your toolhead MCU is reading hotter than it actually is.
+
+Valve Oil measures the supply once each time Klipper starts, while nothing prints and every heater is off, and writes it to `klippy.log`. The support bundle has it too.
+
 ### A closed-loop motor driver isn't answering
 
 On the Max 4, the X or Y closed-loop motor driver went more than 30 seconds without answering Klipper as ready. The console and the printer warnings say which, for example `The Y closed-loop motor driver has been silent or not ready for over 30 seconds`, and the warning stays until the driver answers. A driver that stops answering during a print doesn't stop the print, so check the part for a layer shift. X and Y [don't home](#x-or-y-wont-home-because-of-a-motor-driver) while a driver isn't answering.
@@ -329,7 +341,9 @@ Open a [GitHub issue](https://github.com/thelegendtubaguy/valve-oil/issues/new/c
 
 The quickest way is **Open an issue**, under **Report a problem** on Valve Oil UI's [Updates](valve-oil-ui.md#updates) screen or on its [Diagnostics](valve-oil-ui.md#diagnostics) tab. It has you download the support bundle, `valve-oil-support-<printer>-<time>.zip`, before it opens the bug report form with the printer details filled in. Drag the zip into the form's **Logs and files**. **Download support bundle**, beside it, downloads the same bundle on its own.
 
-The bundle holds the printer's logs, the kernel's messages about USB devices and drives, which show a USB drive, Box, or board dropping off the printer's USB, the kernel's warnings and errors and its messages about memory and serial ports, what the toolhead, mainboard, and Box firmware tools printed in their last three runs, the printer's Klipper config files, your cameras' settings with the camera service's config and log, your browser and the version of Valve Oil UI it has open, the last print's record and its slicer settings, how long the printer has been up, its free disk space, and whether its services are running and how often they restarted, the output of the last update, add-on change, and QIDI firmware update, the newest install and uninstall logs, the USB installer's hand-off log, the [memory log](#the-printer-running-low-on-memory) with a list of what holds the printer's memory as the bundle is made, the last [Diagnostics](#diagnostics) report with when it ran and on which release, and the printer details, with the Max 4's [stored motor driver faults](#faults-stored-in-the-motor-drivers). Logs and config files can show the printer's network addresses, camera addresses can hold a password, and the last print's name is in it, so look through it before you attach it. It doesn't include what the installer printed over SSH, so paste that in yourself.
+The bundle holds the printer's logs, the kernel's messages about USB devices and drives, which show a USB drive, Box, or board dropping off the printer's USB, the kernel's warnings and errors and its messages about memory and serial ports, what the toolhead, mainboard, and Box firmware tools printed in their last three runs, the printer's Klipper config files, your cameras' settings with the camera service's config and log, your browser and the version of Valve Oil UI it has open, the last print's record and its slicer settings, how long the printer has been up, its free disk space, and whether its services are running and how often they restarted, the output of the last update, add-on change, and QIDI firmware update, the newest install and uninstall logs, the USB installer's hand-off log, the [memory log](#the-printer-running-low-on-memory) with a list of what holds the printer's memory as the bundle is made, the last [Diagnostics](#diagnostics) report with when it ran and on which release, what your QIDI Box did, and the printer details, with the Max 4's [stored motor driver faults](#faults-stored-in-the-motor-drivers). Logs and config files can show the printer's network addresses, camera addresses can hold a password, and the names of your prints are in it, so look through it before you attach it. It doesn't include what the installer printed over SSH, so paste that in yourself.
+
+For a QIDI Box problem, such as a load that failed, the bundle has the replay of it. You can also attach just that one. Open **History → Box** in Valve Oil UI, select the line that went wrong, and press [**Save replay**](valve-oil-ui.md#what-the-box-did).
 
 For a board Valve Oil doesn't support yet, use the link in the installer's output or in the board's printer warning instead. It opens the support form with the board's report filled in.
 
@@ -399,12 +413,13 @@ except Exception as exc:
 PY
 ```
 
-It prints the installed Valve Oil version, QIDI's firmware versions for every board, the firmware Klipper says the mainboard, the THR, and each USB Box actually run (**Boards running**, which shows a Valve Oil build such as `open-valve-oil.6`), how many USB Boxes `box.cfg` lists, the kernel, whether automatic updates, zram, and QIDI AI detection are on, whether Valve Oil has saved toolhead board firmware backups, and Klipper's state.
+It prints the installed Valve Oil version, QIDI's firmware versions for every board, the firmware Klipper says the mainboard, the THR, and each USB Box actually run (**Boards running**, which shows a Valve Oil build such as `open-valve-oil.7`), how many USB Boxes `box.cfg` lists, the kernel, whether automatic updates, zram, and QIDI AI detection are on, whether Valve Oil has saved toolhead board firmware backups, and Klipper's state.
 
 ### Logs
 
 - **Support bundle:** **Download support bundle**, under **Report a problem** on Valve Oil UI's **Updates** screen, downloads `valve-oil-support-<printer>-<time>.zip`. It holds most of the logs below. See [Reporting a problem](#reporting-a-problem).
 - **`klippy.log`:** in Fluidd, open **Configuration**, switch the file list to **logs**, and download `klippy.log`, or copy `~/printer_data/logs/klippy.log` over SSH. Get it right after the problem, before restarting Klipper again, since each restart starts a new log. If it's too big to attach, zip it.
+- **X/Y homing log:** `~/printer_data/logs/vo_homes.log`, for a print that came out shifted. It says where each X and Y home found the toolhead, back to well before the newest `klippy.log`.
 - **Installer log:** each install, update, and uninstall saves `valve-oil-<run>-<date>.log` in `~/printer_data/logs`. The USB installer also saves it on the drive as `valve-oil-install.log`.
 - **Installer output:** copy everything the installer printed, from the command to the end. For more detail, run it again with `--debug`, for example `~/valve-oil/install.sh --debug`.
 - **Automatic update output:** `journalctl -u vo-auto-update.service --since "2 days ago"`.

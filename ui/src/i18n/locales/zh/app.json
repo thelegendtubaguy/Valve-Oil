@@ -2,7 +2,9 @@
   "details": "详情",
   "nav": {
     "home": "首页",
+    "printers": "打印机",
     "files": "文件",
+    "library": "资料库",
     "control": "控制",
     "console": "控制台",
     "tune": "调校",
@@ -143,7 +145,6 @@
     "start": "开始打印",
     "layers": "{{n}} mm 层",
     "modified": "修改于 {{ago}}",
-    "busy": "有打印任务正在运行。请在其结束后再开始此打印。",
     "box_off": "QIDI Box 已关闭。请在 Box 卡片中将其开启。",
     "unnamed": "此文件未说明使用哪些耗材，因此列出了其切片项目中的所有耗材。未指定槽位的耗材将保留上一次映射的槽位。",
     "none_of_type": "Box 中未加载 {{type}} 耗材。",

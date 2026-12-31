@@ -24,6 +24,8 @@ vi.mock('../../state/box', async () => {
     blankTagNotNow: (key: string) => notNow.push(key),
   }
 })
+// 2A's spool has a quarter left.
+vi.mock('../spoolman/slot-left', () => ({ useSlotLeft: (slot: number) => (slot === 4 ? 0.25 : undefined) }))
 
 import { BlankTagDialog } from './BlankTagDialog'
 
@@ -52,6 +54,11 @@ describe("a Box spool's blank tag question", () => {
     const el = dialog()
     expect(el.textContent).toContain('2A’s spool has a blank tag')
     expect(el.textContent).toContain('the tag is written the next time it comes past the reader')
+  })
+
+  it("draws what's left on the slot's spool", () => {
+    // The filament's highlight is a wedge, and a whole circle on a full spool.
+    expect(dialog({ color_slot4: ['FF8800'] }).querySelector('svg [fill^="url"]')?.tagName.toLowerCase()).toBe('path')
   })
 
   it("starts on the slot's filament and colors, and sets the slot and writes the tag with them", async () => {

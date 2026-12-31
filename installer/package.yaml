@@ -7,7 +7,7 @@ package:
   # moves to this id (earlier_names).
   id: valve-oil
   display_name: Valve Oil
-  version: "26.12.27.4"
+  version: "26.12.28.1"
 # Each firmware version belongs to exactly one printer; patch variants are keyed by firmware version.
 # target_firmware is the QIDI firmware this release brings the printer to: its newest listed firmware, downloaded only
 # from this project's mirror release and checked against the archive's size and SHA-256. Every other listed firmware
@@ -311,12 +311,13 @@ install:
       - "print_guard.cfg"
       - "probe_offset_notice.cfg"
       - "box_circulation.cfg"
+      - "fan_frequency.cfg"
       - "box_rfid.cfg"
       - "box_flow_recovery.cfg"
       - "box_watch.cfg"
       - "cold_cut.cfg"
       - "box485_monitor.cfg"
-      - "spoolman.cfg"
+      - "spool_library.cfg"
       - "usb_tag_reader.cfg"
       - "macro_status.cfg"
       - "klipper_fixes.cfg"
@@ -331,6 +332,7 @@ install:
       - "update_lights.cfg"
       - "quiet_hours.cfg"
       - "skew.cfg"
+      - "pressure_curve.cfg"
       - "motors_off.cfg"
       - "lights.cfg"
       - "load_alert.cfg"
@@ -378,6 +380,9 @@ install:
     - id: box_motion
       source: "klipper/extras/box_motion.py"
       destination: "klippy/extras/vo_box_motion.py"
+    - id: box_flow_record
+      source: "klipper/extras/box_flow_record.py"
+      destination: "klippy/extras/vo_box_flow_record.py"
     - id: box_motion_feed
       source: "klipper/extras/box_motion_feed.py"
       destination: "klippy/extras/vo_box_motion_feed.py"
@@ -435,6 +440,9 @@ install:
     - id: box_circulation
       source: "klipper/extras/box_circulation.py"
       destination: "klippy/extras/vo_box_circulation.py"
+    - id: fan_frequency
+      source: "klipper/extras/fan_frequency.py"
+      destination: "klippy/extras/vo_fan_frequency.py"
     - id: box_rfid
       source: "klipper/extras/box_rfid.py"
       destination: "klippy/extras/vo_box_rfid.py"
@@ -459,21 +467,27 @@ install:
     - id: box485_monitor
       source: "klipper/extras/box485_monitor.py"
       destination: "klippy/extras/vo_box485_monitor.py"
-    - id: spoolman
-      source: "klipper/extras/spoolman.py"
-      destination: "klippy/extras/vo_spoolman.py"
+    - id: spool_library
+      source: "klipper/extras/spool_library.py"
+      destination: "klippy/extras/vo_spool_library.py"
     - id: probe_test
       source: "klipper/extras/probe_test.py"
       destination: "klippy/extras/vo_probe_test.py"
     - id: chamber_exhaust_guard
       source: "klipper/extras/chamber_exhaust_guard.py"
       destination: "klippy/extras/vo_chamber_exhaust_guard.py"
+    - id: mainboard_ram
+      source: "klipper/extras/mainboard_ram.py"
+      destination: "klippy/extras/vo_mainboard_ram.py"
     - id: step_loss_monitor
       source: "klipper/extras/step_loss_monitor.py"
       destination: "klippy/extras/vo_step_loss_monitor.py"
     - id: closed_loop_watch
       source: "klipper/extras/closed_loop_watch.py"
       destination: "klippy/extras/vo_closed_loop_watch.py"
+    - id: toolhead_supply
+      source: "klipper/extras/toolhead_supply.py"
+      destination: "klippy/extras/vo_toolhead_supply.py"
     - id: homing_guard
       source: "klipper/extras/homing_guard.py"
       destination: "klippy/extras/vo_homing_guard.py"
@@ -498,6 +512,12 @@ install:
     - id: skew
       source: "klipper/extras/skew.py"
       destination: "klippy/extras/vo_skew.py"
+    - id: pressure_curve
+      source: "klipper/extras/pressure_curve.py"
+      destination: "klippy/extras/vo_pressure_curve.py"
+    - id: pressure_curve_fit
+      source: "klipper/extras/pressure_curve_fit.py"
+      destination: "klippy/extras/vo_pressure_curve_fit.py"
     - id: motors_off
       source: "klipper/extras/motors_off.py"
       destination: "klippy/extras/vo_motors_off.py"
@@ -535,9 +555,15 @@ install:
     - id: print_choice
       source: "klipper/extras/print_choice.py"
       destination: "klippy/extras/vo_print_choice.py"
+    - id: print_starter
+      source: "klipper/extras/print_starter.py"
+      destination: "klippy/extras/vo_print_starter.py"
     - id: print_schedule
       source: "klipper/extras/print_schedule.py"
       destination: "klippy/extras/vo_print_schedule.py"
+    - id: print_queue
+      source: "klipper/extras/print_queue.py"
+      destination: "klippy/extras/vo_print_queue.py"
     - id: start_stages
       source: "klipper/extras/start_stages.py"
       destination: "klippy/extras/vo_start_stages.py"

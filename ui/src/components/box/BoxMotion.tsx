@@ -6,7 +6,7 @@ import { RotateCcw } from 'lucide-react'
 import { confirm, SectionLabel, Notice } from '../ui'
 import { qidiBoxSlotLabel } from '../../qidi/qidi-box'
 import { runGcode, usePrinter, useKlippyReady } from '../../state/printer'
-import { boxMotion, boxMotionCommand, boxMotionFieldResetCommand, boxMotionResetCommand, motionBlank, motionDraftInvalid, motionOwn, motionSaved, motionSavedInvalid, type BoxMotion as Motion, type BoxMotionScope as Scope } from '../../state/box-model'
+import { boxMotion, boxMotionCommand, boxMotionFieldResetCommand, boxMotionResetCommand, motionBlank, motionDraftInvalid, motionMeasured, motionOwn, motionSaved, motionSavedInvalid, type BoxMotion as Motion, type BoxMotionScope as Scope } from '../../state/box-model'
 import { t, type MessageKey } from '../../i18n'
 import { useJobActive } from '../../state/job'
 import { errorText } from '../../lib/browser'
@@ -100,6 +100,7 @@ export function BoxMotion() {
                   />
                   <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-[12px] font-semibold text-ink-3">{motion.limits[f].unit}</span>
                 </span>
+                {value === '' && motionMeasured(motion, scope, f) != null && <span className="text-[11px] text-ink-3">{t('box.motion.measured')}</span>}
                 {(bad || wrong) && <span className="text-[11px] text-bad">{bad ? t('box.motion.saved_invalid', { value: String(saved[f]) }) : t('box.motion.whole_number', { range: limitText(f) })}</span>}
               </label>
               {/* Outside the label, whose clicks go to the field. */}
@@ -151,14 +152,16 @@ export function BoxMotion() {
     )
   }
 
-  // A slot's own values, which differ from the settings for all slots.
+  // A slot's own values and what the printer measured for it, which differ from the settings for all slots.
   const summary = (slot: number) => {
     const own = motionOwn(motion, slot)
-    if (!own.length) return t('box.motion.slot_same')
+    const measured = motion.fields.filter((f) => !own.includes(f) && motionMeasured(motion, slot, f) != null)
+    if (!own.length && !measured.length) return t('box.motion.slot_same')
     const saved = motion.slots[slot].settings
-    return own.map((f) => (
+    return [...own, ...measured].map((f) => (
       <span key={f} className="mr-3 inline-block whitespace-nowrap">
-        {label(f)} <b className="text-accent-ink">{String(saved[f])}</b> {motion.limits[f].unit}
+        {label(f)} <b className={own.includes(f) ? 'text-accent-ink' : ''}>{String(own.includes(f) ? saved[f] : motionMeasured(motion, slot, f))}</b> {motion.limits[f].unit}
+        {!own.includes(f) && <span className="text-ink-3"> {t('box.motion.measured_short')}</span>}
       </span>
     ))
   }

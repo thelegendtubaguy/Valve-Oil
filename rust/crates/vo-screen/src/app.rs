@@ -9,13 +9,21 @@
 mod bed_screws;
 mod blank_tag;
 mod dry;
+mod filament_measure;
+mod history;
+mod hotend;
+mod other_queues;
 mod pace;
+mod peers;
+mod plate;
 mod power_loss;
 mod print_flow;
 mod probe;
 mod probe_notice;
+mod queue;
 mod saver;
 pub(crate) mod shares;
+mod spool_library;
 mod system;
 
 use crate::data::box_model::TagFormat;
@@ -24,8 +32,9 @@ use crate::data::format;
 use crate::data::job::{FileMeta, PastJob};
 use crate::data::moonraker::{self, Incoming, Moonraker};
 use crate::data::printer::{self as data_printer, Asleep, Klippy};
+use crate::data::spool_library::Place;
 use crate::data::state::{BoxSent, Spool, SpoolList, State, Thumb};
-use crate::data::thumbs::{self, Decoded};
+use crate::data::thumbs::{self, Decoded, Picture};
 use crate::gfx::geom::Rect;
 use crate::panel::fb::Framebuffer;
 use crate::panel::touch::{self, Gesture, Gestures, Touch};
@@ -71,7 +80,7 @@ const META_RETRY: Duration = Duration::from_secs(60);
 pub enum Event {
     Moonraker(Incoming),
     Touch(Touch, Instant),
-    Thumb(String, Option<Decoded>),
+    Thumb(String, Picture, Option<Decoded>),
     /// The filament library's copy and its modified time: None when it couldn't be read or isn't JSON.
     FilamentDb(crate::data::filaments::LibraryRead, Option<std::time::SystemTime>),
     /// A line from the control file (`VO_SCREEN_CONTROL`), for measuring: `tap X Y`, or `standby`.
@@ -84,6 +93,12 @@ pub enum Event {
     Saver(saver::Loaded),
     /// The network share's service answered.
     Share(shares::Reply),
+    /// The pairing service's state, or None once it can't be reached.
+    Peers(Option<Value>),
+    /// The pairing service answered.
+    PeersReply(peers::Reply),
+    /// A picture for Home's queued print decoded.
+    QueuePicture(plate::Decoded),
 }
 
 /// What a request was for, so its reply goes to the right place.
@@ -115,6 +130,8 @@ enum Req {
     SpoolmanSettings,
     /// The filament left set on a spool.
     SpoolWeight,
+    /// The printer's own spool library.
+    Library(spool_library::LibraryReq),
     Action,
     /// Dry's `VO_BED_DRY`, which answers once heating has started.
     BedDry,
@@ -130,8 +147,14 @@ enum Req {
     /// The tag format last written, `box.tag_format`.
     TagFormat,
     Files(files::FilesReq),
+    /// A change to the queue from its page, for the entry with this ID.
+    Queue(String),
+    /// For Prints' History tab.
+    Past(history::PastReq),
     /// For the print's screens (`print_flow`).
     Print(print_flow::Reply),
+    /// An answer to the build plate question, or to the wait for the timelapse.
+    Plate(plate::Reply),
     /// The Box heaters' configured limits.
     BoxSettings,
     /// Recent console lines.
@@ -190,6 +213,7 @@ pub fn run() -> ExitCode {
     if let Some(path) = std::env::var_os("VO_SCREEN_CONTROL") {
         control_reader(PathBuf::from(path), tx.clone());
     }
+    peers::follow(tx.clone());
     // The printer's model name comes with the first status-service answer (`system_tick`).
     let mr = Moonraker::start_for(moonraker::default_socket(), tx.clone(), Event::Moonraker, App::handles);
     let scale = fb.scale;
@@ -278,8 +302,15 @@ pub struct App {
     pictures_for: Option<Vec<String>>,
     /// A touch came in this pass of the loop, so its frame comes before other work.
     touched: bool,
-    /// The file Klipper's job names, to notice when it changes.
+    /// The file Klipper's job names, and its plate, to notice when they change.
     job_file: String,
+    job_plate: String,
+    /// The job's file changed since its metadata was read.
+    job_stale: bool,
+    /// The picture each of [`State::thumbs`] shows or is being decoded from.
+    pictures: HashMap<String, Picture>,
+    /// The Box slot whose feed was stopped at the last status, so a toast says it once.
+    feed_stopped: Option<usize>,
     /// Files whose metadata Moonraker refused, and when: asked again after [`META_RETRY`], or sooner when Moonraker
     /// says the file changed, the job's file changes, or Moonraker reconnects.
     meta_refused: HashMap<String, Instant>,
@@ -311,13 +342,21 @@ pub struct App {
     trimmed_at: Option<Instant>,
     log: Option<std::fs::File>,
     files: files::Work,
+    /// Prints' History tab.
+    history: history::Work,
     shares: shares::Work,
+    peers: peers::Work,
+    others: other_queues::Work,
+    /// The queue's files, for their metadata and Home's pictures.
+    queue_files: plate::Work,
     /// Settings', Klipper stopped's, and standby's timers and requests.
     sys: system::Local,
     /// The objects their outlines were last asked for, while the Objects page shows.
     outlines_for: Option<Value>,
-    /// The spools `vo_spoolman` last said the slots have, to notice when that changes.
+    /// The spools `vo_spool_library` last said the slots have, to notice when that changes.
     slot_spool_ids: std::collections::BTreeSet<u64>,
+    /// The last list of the library's spools read.
+    library_run: u64,
 }
 
 impl App {
@@ -357,6 +396,10 @@ impl App {
             pictures_for: None,
             touched: false,
             job_file: String::new(),
+            job_plate: String::new(),
+            job_stale: false,
+            pictures: HashMap::new(),
+            feed_stopped: None,
             meta_refused: HashMap::new(),
             started,
             listing: false,
@@ -374,10 +417,15 @@ impl App {
             trimmed_at: None,
             log,
             files: files::Work::default(),
+            history: history::Work::default(),
             shares: shares::Work::default(),
+            peers: peers::Work::default(),
+            others: other_queues::Work::default(),
+            queue_files: plate::Work::default(),
             sys: system::Local::new(),
             outlines_for: None,
             slot_spool_ids: Default::default(),
+            library_run: 0,
         }
     }
 
@@ -422,9 +470,11 @@ impl App {
                 self.gesture(g);
             }
             self.print_tick(now);
+            self.queue_tick(now);
             self.uninstall_tick(now);
             self.probe_notice_tick(now);
             self.blank_tag_tick();
+            self.library_waits(now);
             if self.trim_at.is_some_and(|at| now >= at) {
                 // A screen left behind, or every screen drawn once: what it ran no longer needs to stay mapped.
                 self.trim_at = None;
@@ -543,6 +593,7 @@ impl App {
             self.view.settings.motion.due(),
             self.gestures.hold_due(),
             self.view.print.due(),
+            self.queue_due(),
             self.view.settings.uninstall_hold.map(|h| h.due()),
             self.view.control.due(),
             self.view.toast.as_ref().map(|t| t.until),
@@ -554,6 +605,7 @@ impl App {
             self.clock_frame_at,
             self.probe_notice_due(),
             self.share_due(),
+            self.library_due(),
             (self.warm.is_some() && !self.first_ready).then(Instant::now),
         ]
         .into_iter()
@@ -563,6 +615,8 @@ impl App {
 
     fn draw(&mut self, now: Instant) {
         self.files_fetch();
+        self.others_fetch();
+        self.pages_fetch();
         self.dirty = false;
         // The frame shows Klipper's status as it is now, whatever it's drawn for.
         self.pace.drew(now);
@@ -724,10 +778,18 @@ impl App {
                     self.tap = tap.map(|tap| probe::Tap { handled: Some(Instant::now()), ..tap });
                 }
             }
-            Event::Thumb(name, decoded) => {
-                self.loading.remove(&format!("thumb:{name}"));
-                if let Some(d) = decoded {
-                    self.state.thumbs.insert(name, Thumb::from(d));
+            Event::Thumb(name, picture, decoded) => {
+                // Unless another version of the file, or another plate, was asked for meanwhile.
+                if self.pictures.get(&name) == Some(&picture) {
+                    match decoded {
+                        Some(d) => {
+                            self.state.thumbs.insert(name, Thumb::from(d));
+                        }
+                        None => {
+                            self.pictures.remove(&name);
+                            self.state.thumbs.remove(&name);
+                        }
+                    }
                     self.keep_job_files();
                     self.dirty = true;
                 }
@@ -743,6 +805,9 @@ impl App {
             Event::Status(reply) => self.status_reply(reply),
             Event::Saver(loaded) => self.saver_loaded(loaded),
             Event::Share(reply) => self.share_reply(reply),
+            Event::Peers(state) => self.peers_state(state),
+            Event::PeersReply(reply) => self.peers_reply(reply),
+            Event::QueuePicture(decoded) => self.queue_picture(decoded),
             Event::Control(line) => {
                 let words: Vec<&str> = line.split_whitespace().collect();
                 if words[..] == ["standby"] {
@@ -809,7 +874,7 @@ impl App {
         if self.probe_notice_shown() {
             return self.probe_notice_gesture(g);
         }
-        if self.blank_tag_gesture(&g) {
+        if self.blank_tag_gesture(&g) || self.peers_gesture(&g) || self.hotend_gesture(&g) {
             return;
         }
         let hit = |hits: &[(Rect, Action)], x: f32, y: f32| {
@@ -820,8 +885,10 @@ impl App {
                 self.pressed = hit(&self.hits, x, y);
                 self.uninstall_press((x, y));
                 self.print_press();
+                self.plate_press();
                 self.time_zone_press();
                 self.timelapse_press();
+                self.peers_press();
                 self.screen_press();
                 qbox::press(&mut self.view, &self.state, x, y);
                 self.dry_press(x, y);
@@ -850,8 +917,10 @@ impl App {
                 }
                 self.view.print.cancel_hold = None;
                 self.print_drag(from, to);
+                self.plate_drag(from, to);
                 self.time_zone_drag(from, to);
                 self.timelapse_drag(from, to);
+                self.peers_drag(from, to);
                 self.screen_drag(from, to);
                 self.box_drag(from, to);
                 self.dry_drag(from, to);
@@ -895,10 +964,19 @@ impl App {
                 }
                 self.view.tab = tab;
                 self.view.dialog = None;
+                self.view.hotend = Default::default();
                 self.view.preheat = None;
                 self.view.dry = None;
                 self.files_tab();
                 self.leave_print_pages();
+                if tab == Tab::Spools {
+                    self.view.qbox.page = qbox::Page::Spool(qbox::spool::SpoolPage::tab(&self.state));
+                    if self.state.own_spools() {
+                        self.pages_read();
+                    } else {
+                        self.spool_page_opened();
+                    }
+                }
                 if tab == Tab::Box {
                     // The rail opens the Box tab on its slots, never on a page left open earlier.
                     self.view.qbox.page = qbox::Page::Slots;
@@ -954,7 +1032,10 @@ impl App {
             }
             Action::PrintAgain(name) => {
                 self.leave_print_pages();
-                self.open_setup(&name, Tab::Home);
+                // Only the plate that printed, of a file with several.
+                let last = crate::data::print_queue::queue(&self.state.printer).and_then(|q| q.last);
+                let plate = last.filter(|last| last.file == name).and_then(|last| last.plate);
+                self.open_setup(&name, plate, Tab::Home);
             }
             Action::Files(a) => self.files_act(a),
             Action::Tune => self.open_tune(),
@@ -1011,10 +1092,13 @@ impl App {
             Action::Calibration(calibration::Act::OpenPrintTune) if self.state.printer.job_active() => self.open_tune(),
             Action::Calibration(_) => {}
             Action::BedScrews(a) => self.bed_screws_act(a),
+            Action::FilamentMeasure(a) => self.filament_measure_act(a),
+            Action::Hotend(a) => self.hotend_act(a),
             Action::Klipper(a) => self.klipper_act(a),
             Action::Settings(a) => self.settings_act(a),
             Action::ProbeNotice(a) => self.probe_notice_act(a),
             Action::BlankTag(a) => self.blank_tag_act(a),
+            Action::Peers(a) => self.peers_act(a),
             Action::PowerLoss(a) => self.power_loss_act(a),
             // As VO UI's `attempt`: a refusal shows as a toast.
             Action::Schedule(a) => self.send(Call::gcode(
@@ -1024,6 +1108,9 @@ impl App {
                 }
                 .into(),
             )),
+            Action::Queue(a) => self.queue_act(a),
+            Action::History(a) => self.history_act(a),
+            Action::Plate(a) => self.plate_act(a),
         }
         self.spool_page_left();
     }
@@ -1121,6 +1208,13 @@ impl App {
                     let call = commands::spool_weight(id, grams);
                     self.request(call.method, call.params, Req::SpoolWeight);
                 }
+                Effect::StartingWeight(id, grams) => {
+                    let call = commands::starting_weight(id, grams);
+                    self.request(call.method, call.params, Req::SpoolWeight);
+                }
+                Effect::GiveSpool(slot, spool) => self.give_spool(slot, spool.map(|spool| *spool)),
+                Effect::DeleteSpool(id) => self.delete_spool(id),
+                Effect::LibraryPages => self.pages_read(),
                 Effect::Sort(order) => {
                     self.send(commands::spool_sort(&order));
                     self.state.spool_sort = order;
@@ -1132,7 +1226,7 @@ impl App {
 
     /// The spool page opened: Spoolman's list, Fluidd's Spoolman settings, and the slots' spools.
     fn spool_page_opened(&mut self) {
-        if !self.state.spoolman {
+        if !self.state.spoolman() {
             return;
         }
         self.state.spool_list = SpoolList::Loading;
@@ -1146,11 +1240,12 @@ impl App {
     /// Reads the slots' spools through Moonraker's Spoolman proxy, one at a time: every one with `all`, else those not
     /// read yet. Spools no slot has any more are let go.
     fn read_slot_spools(&mut self, all: bool) {
-        let ids: std::collections::BTreeSet<u64> = match crate::data::spoolman::slot_spools(&self.state.printer) {
-            Some(ss) if self.state.spoolman && self.state.connected => ss.spools.values().copied().collect(),
-            _ => Default::default(),
-        };
+        let ids = self.slot_spool_wants();
         self.state.slot_spools.retain(|id, _| ids.contains(id));
+        self.state.library.gone.retain(|id| ids.contains(id));
+        if ids.is_empty() {
+            self.state.library.error = None;
+        }
         self.slot_spool_ids = ids.clone();
         for id in ids {
             if (all || !self.state.slot_spools.contains_key(&id)) && self.loading.insert(format!("spool:{id}")) {
@@ -1168,9 +1263,15 @@ impl App {
         if self.state.spool.as_ref().is_some_and(|a| a.id == spool.id) {
             self.state.spool = Some(spool.clone());
         }
+        self.state.library.gone.remove(&spool.id);
+        self.state.library.error = None;
+        if let Some(pages) = &mut self.state.library.pages {
+            pages.update(&spool);
+        }
         if let SpoolList::Loaded(list) = &mut self.state.spool_list {
-            if let Some(row) = list.iter_mut().find(|r| r.id == spool.id) {
-                *row = spool;
+            match list.iter_mut().find(|r| r.id == spool.id) {
+                Some(row) => *row = spool,
+                None => list.push(spool),
             }
         }
         self.dirty = true;
@@ -1178,10 +1279,14 @@ impl App {
 
     /// The spool page was left: its list goes.
     fn spool_page_left(&mut self) {
-        let showing = self.view.tab == Tab::Box && matches!(self.view.qbox.page, qbox::Page::Spool(_));
+        let showing = qbox::shows(self.view.tab) && matches!(self.view.qbox.page, qbox::Page::Spool(_));
         if !showing && self.state.spool_list != SpoolList::Closed {
             self.state.spool_list = SpoolList::Closed;
         }
+        if self.view.tab != Tab::Spools && matches!(&self.view.qbox.page, qbox::Page::Spool(p) if p.slot.is_none()) {
+            self.view.qbox.page = qbox::Page::Slots;
+        }
+        self.pages_left();
     }
 
     /// A tag write's command ended: its card says how, or a toast does when the card was closed.
@@ -1249,6 +1354,9 @@ impl App {
                 self.view.control.forced = None;
                 self.files_reset();
                 self.lights_disconnected();
+                self.queue_unwatched();
+                // Files may change before it is back.
+                self.job_files_stale(|_| true);
                 self.spools_lost();
                 self.dry_lost();
                 self.dirty = true;
@@ -1285,6 +1393,7 @@ impl App {
         if self.state.spool_list != SpoolList::Closed {
             self.state.spool_list = SpoolList::Failed(String::new());
         }
+        self.library_lost();
     }
 
     /// Klipper went away (or Moonraker did): its objects are listed and subscribed again once it's ready.
@@ -1292,6 +1401,7 @@ impl App {
         self.state.printer.unanswered = true;
         self.view.print.recovery.disconnected = true;
         self.view.print.recovery.frame_at = None;
+        self.plate_lost();
         self.listing = false;
         self.listing_ready = false;
         self.subscribed = None;
@@ -1380,8 +1490,21 @@ impl App {
                     .as_array()
                     .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect::<Vec<_>>())
                     .unwrap_or_default();
-                self.state.spoolman = components.iter().any(|c| c == "spoolman");
-                if self.state.spoolman {
+                self.state.place = Place::from_components(&components);
+                // A spool page opened for another place has nothing to show.
+                if matches!(&self.view.qbox.page, qbox::Page::Spool(p) if !p.shows(&self.state)) {
+                    self.view.qbox.page = qbox::Page::Slots;
+                    // The Spools tab goes with it, and opens again on the other place's.
+                    if self.view.tab == Tab::Spools {
+                        self.view.tab = Tab::Home;
+                    }
+                }
+                self.spool_page_left();
+                if self.state.own_spools() {
+                    self.state.spool = None;
+                    self.library_status_ask();
+                }
+                if self.state.spoolman() {
                     self.request("server.spoolman.get_spool_id", Value::Null, Req::SpoolId);
                     // A spool page left open through a reconnect reads its list again.
                     if matches!(self.state.spool_list, SpoolList::Failed(_)) {
@@ -1436,6 +1559,7 @@ impl App {
                 self.request("server.temperature_store", json!({"include_monitors": false}), Req::TempStore);
                 self.request("printer.objects.query", json!({"objects": {"configfile": ["settings"]}}), Req::Settings);
                 self.after_status();
+                self.queue_changed();
                 self.load_filament_list();
                 if self.box_or_controller() {
                     self.request(
@@ -1446,7 +1570,8 @@ impl App {
                 }
             }
             Req::Resubscribe => {
-                self.state.printer.merge_owned(v.get_mut("status").map(Value::take).unwrap_or_default())
+                self.state.printer.merge_owned(v.get_mut("status").map(Value::take).unwrap_or_default());
+                self.queue_changed();
             }
             Req::Settings => {
                 self.state.printer.set_settings(&v["status"]["configfile"]["settings"]);
@@ -1463,10 +1588,10 @@ impl App {
             Req::Meta(name) => {
                 self.loading.remove(&format!("meta:{name}"));
                 self.meta_refused.remove(&name);
-                let meta = FileMeta::parse(&name, &v);
-                self.load_thumbnail(&name, &meta);
-                self.state.meta.insert(name, meta);
+                self.state.meta.insert(name.clone(), FileMeta::parse(&name, &v));
+                self.load_thumbnail(&name);
                 self.keep_job_files();
+                self.queue_fetch();
             }
             Req::Fluidd | Req::FluiddPresets | Req::Identity | Req::Screen => {}
             Req::System(r) => self.system_reply(r, v),
@@ -1483,14 +1608,9 @@ impl App {
                         self.roots.insert(name.to_string(), paths::host(path));
                     }
                 }
-                if let Some(job) = self.state.last_job.clone() {
-                    self.load_thumbnail(&job.filename, &job.meta);
-                }
-                let current: Vec<(String, FileMeta)> =
-                    self.state.meta.iter().map(|(k, m)| (k.clone(), m.clone())).collect();
-                for (name, meta) in current {
-                    self.load_thumbnail(&name, &meta);
-                }
+                self.load_thumbnail(&self.job_file.clone());
+                self.load_last_thumbnail();
+                self.queue_fetch();
             }
             Req::SpoolId => match v["spool_id"].as_u64() {
                 Some(id) => self.request(
@@ -1526,8 +1646,16 @@ impl App {
             }
             Req::SlotSpool(id) => {
                 self.loading.remove(&format!("spool:{id}"));
-                if let Some(spool) = crate::data::spoolman::unwrap_proxy(&v).ok().and_then(Spool::parse) {
-                    self.spool_read(spool);
+                let own = self.state.own_spools();
+                match crate::data::spoolman::unwrap_proxy(&v) {
+                    Ok(row) => {
+                        if let Some(spool) = if own { Spool::of_library(row) } else { Spool::parse(row) } {
+                            self.spool_read(spool);
+                        }
+                    }
+                    Err(e) if own => self.library_spool_refused(id, &v, &e),
+                    Err(_) if v["error"]["status_code"] == 404 => self.opened_deleted(id),
+                    Err(_) => {}
                 }
             }
             Req::SpoolmanSettings => {
@@ -1536,16 +1664,24 @@ impl App {
                 self.state.spool_warn = crate::data::spoolman::Warn::from_value(&v["value"]);
             }
             Req::SpoolWeight => match crate::data::spoolman::unwrap_proxy(&v) {
+                Ok(r) if self.state.own_spools() => {
+                    if let Some(spool) = Spool::of_library(r) {
+                        self.spool_read(spool);
+                    }
+                    self.weight_answered(true);
+                }
                 Ok(r) => {
                     if let Some(spool) = Spool::parse(r) {
                         self.spool_read(spool);
                     }
                 }
+                Err(e) if self.state.own_spools() => self.weight_refused(&v, &e),
                 Err(e) => {
                     self.note(format_args!("refused: {e}"));
                     self.toast(Toast::error(e, Instant::now()));
                 }
             },
+            Req::Library(why) => self.library_reply(why, &v),
             Req::Action => {}
             Req::BedDry => self.dry_started(),
             Req::Calibration(id) if id == self.view.settings.calibration.command_id => {
@@ -1562,7 +1698,10 @@ impl App {
                 self.state.tag_format = TagFormat::from_value(&v["value"]);
             }
             Req::Files(r) => self.files_reply(r, v),
+            Req::Queue(_) => {}
+            Req::Past(r) => self.history_reply(r, v),
             Req::Print(why) => self.print_reply(why, None),
+            Req::Plate(why) => self.plate_reply(why, None),
             Req::Move => self.move_done(),
             Req::ProbeNotice => self.probe_notice_answered(None),
             Req::BlankTag(slot, tag) => self.blank_tag_answered(slot, &tag, None),
@@ -1596,9 +1735,7 @@ impl App {
         self.state.last_job = job;
         self.power_loss_check();
         self.keep_job_files();
-        if let Some(job) = self.state.last_job.clone() {
-            self.load_thumbnail(&job.filename, &job.meta);
-        }
+        self.load_last_thumbnail();
         self.dirty = true;
     }
 
@@ -1646,6 +1783,7 @@ impl App {
             Req::Meta(name) => {
                 self.loading.remove(&format!("meta:{name}"));
                 self.meta_refused.insert(name, Instant::now());
+                self.queue_fetch();
             }
             Req::Objects | Req::Subscribe | Req::Resubscribe => self.klippy_lost(),
             Req::BoxSettings => {
@@ -1665,12 +1803,16 @@ impl App {
             }
             Req::SlotSpool(id) => {
                 self.loading.remove(&format!("spool:{id}"));
+                self.library_spool_refused(id, &Value::Null, message);
+                self.dirty = true;
             }
             // Never saved: Fluidd's defaults.
             Req::SpoolmanSettings => {
                 self.state.spool_sort = Default::default();
                 self.state.spool_warn = Default::default();
             }
+            Req::Library(why) => self.library_refused(why, &Value::Null, message),
+            Req::SpoolWeight if self.state.own_spools() => self.weight_refused(&Value::Null, message),
             Req::SpoolWeight => {
                 self.note(format_args!("refused: {message}"));
                 self.toast(Toast::error(message, Instant::now()));
@@ -1692,6 +1834,8 @@ impl App {
             Req::Calibration(_) => {}
             Req::BedScrews(id) => self.bed_screws_answered(id, Some(message)),
             Req::Files(r) => self.files_refused(r, message),
+            Req::Queue(id) => self.queue_refused(&id, message),
+            Req::Past(r) => self.history_refused(r, code, message),
             Req::ProbeNotice => {
                 self.note(format_args!("refused: {message}"));
                 self.probe_notice_answered(Some(message));
@@ -1700,6 +1844,10 @@ impl App {
             Req::Print(why) => {
                 self.note(format_args!("refused: {message}"));
                 self.print_reply(why, Some(message));
+            }
+            Req::Plate(why) => {
+                self.note(format_args!("refused: {message}"));
+                self.plate_reply(why, Some(message));
             }
             Req::RecordedLayer(job) => self.power_loss_layer(job, None),
             Req::PowerLossResume(job) => {
@@ -1723,6 +1871,8 @@ impl App {
                 | "notify_history_changed"
                 | "notify_filelist_changed"
                 | "notify_active_spool_set"
+                | "notify_spoolman_status_changed"
+                | "notify_vo_spool_library_changed"
                 | "notify_gcode_response"
                 | "notify_timelapse_event"
         )
@@ -1736,6 +1886,7 @@ impl App {
             let rgb =
                 status.get(crate::data::lights::LIGHT_MACRO).and_then(|o| o.get("effect")).and_then(Value::as_str);
             let rgb_on = rgb.map(|effect| effect != "off");
+            let queue = status.get(crate::data::print_queue::OBJECT).is_some();
             self.state.printer.merge_owned(status);
             if let Some(v) = caselight {
                 self.light_status_changed(system::SleepLight::Case, v > 0.0);
@@ -1744,6 +1895,9 @@ impl App {
                 self.light_status_changed(system::SleepLight::Rgb, on);
             }
             self.after_status();
+            if queue {
+                self.queue_changed();
+            }
             self.pace.status();
             return;
         }
@@ -1768,6 +1922,7 @@ impl App {
             }
             "notify_history_changed" => {
                 self.files_history(params);
+                self.history_changed(params);
                 // A job added or finished comes with the notification, metadata and all; anything else is read.
                 let change = &params[0];
                 let job = matches!(change["action"].as_str(), Some("added" | "finished"))
@@ -1807,7 +1962,23 @@ impl App {
                 if image {
                     self.saver_image_look();
                 }
+                self.job_file_changed(params);
+                self.queue_file_changed(params);
+                self.history_files_changed(params);
                 self.files_changed(params)
+            }
+            // The library's active spool is the loaded slot's.
+            "notify_active_spool_set" if self.state.own_spools() => {}
+            "notify_spoolman_status_changed" if self.state.own_spools() => {
+                self.library_connected(params[0]["spoolman_connected"] == true);
+            }
+            "notify_vo_spool_library_changed" if self.state.own_spools() => self.library_changed(&params[0]),
+            "notify_vo_spool_library_changed" if self.state.spoolman() => self.server_changed(&params[0]),
+            // Changes were missed while Spoolman was away.
+            "notify_spoolman_status_changed" if self.state.spoolman() => {
+                if params[0]["spoolman_connected"] == true && self.state.spool_list != SpoolList::Closed {
+                    self.spool_page_opened();
+                }
             }
             "notify_active_spool_set" => self.request("server.spoolman.get_spool_id", Value::Null, Req::SpoolId),
             // A timelapse setting changed in VO UI or Fluidd. Its frames and renders come here too, and change nothing.
@@ -1832,69 +2003,138 @@ impl App {
     fn after_status(&mut self) {
         self.dry_status();
         self.bed_screws_status();
+        self.plate_status(Instant::now());
+        self.take_status();
         let printer = &self.state.printer;
         if self.state.box_sent.as_ref().is_some_and(|sent| crate::data::box_model::sent_runs(printer, &sent.action)) {
             self.state.box_sent = None;
         }
         let now = Instant::now();
-        if self.state.spoolman {
-            let ids: std::collections::BTreeSet<u64> = crate::data::spoolman::slot_spools(&self.state.printer)
-                .map(|ss| ss.spools.into_values().collect())
-                .unwrap_or_default();
-            if ids != self.slot_spool_ids {
+        // The Box page shows it until it feeds again. The toast is for whoever extrudes from another page.
+        let stopped = crate::data::box_model::feed_stopped(printer);
+        if stopped != self.feed_stopped {
+            self.feed_stopped = stopped;
+            if let Some(slot) = stopped {
+                let fix = "Check that its spool turns freely, then tap Try again under Box.";
+                let text = crate::data::box_model::feed_stopped_text(slot, fix, self.state.language());
+                self.toast(Toast::error(text, now));
+            }
+        }
+        if self.state.place.is_some() {
+            if self.slot_spool_wants() != self.slot_spool_ids {
                 self.read_slot_spools(false);
             }
+            self.library_status();
         }
         self.dirty |= self.view.control.settle(&self.state.printer, now);
         let name = self.state.printer.text("print_stats", "filename");
         if name != self.job_file {
             self.view.print.recovery = Default::default();
             self.job_file = name.to_string();
+            self.job_stale = false;
             self.meta_refused.clear();
             self.keep_job_files();
+            // A queued print's metadata was read before it started, and its picture wasn't.
+            self.load_thumbnail(&self.job_file.clone());
+        }
+        let plate = self.state.printer.text("print_stats", "plateindex");
+        if plate != self.job_plate {
+            self.job_plate = plate.to_string();
+            self.load_thumbnail(&self.job_file.clone());
         }
         self.view.print.recovery.reported(&self.state.printer);
         let name = &self.job_file;
         if name.is_empty()
-            || self.state.meta.contains_key(name)
+            || (self.state.meta.contains_key(name) && !self.job_stale)
             || self.meta_refused.get(name).is_some_and(|at| now.duration_since(*at) < META_RETRY)
             || !self.loading.insert(format!("meta:{name}"))
         {
             return;
         }
         let name = name.clone();
+        self.job_stale = false;
         self.request("server.files.metadata", json!({ "filename": name }), Req::Meta(name));
     }
 
-    /// Thumbnails and metadata are kept for the job's file and the last print's only, the two Home and the print's
-    /// screens show, so they don't pile up with every file printed.
-    fn keep_job_files(&mut self) {
-        let job = self.state.printer.text("print_stats", "filename");
-        let last = self.state.last_job.as_ref().map(|j| j.filename.as_str());
-        let keep = |name: &String| name == job || Some(name.as_str()) == last;
-        self.state.thumbs.retain(|name, _| keep(name));
-        self.state.meta.retain(|name, _| keep(name));
+    /// Moonraker says a file or a folder changed.
+    fn job_file_changed(&mut self, params: &Value) {
+        for key in ["item", "source_item"] {
+            let item = &params[0][key];
+            let Some(path) = item["path"].as_str().filter(|_| item["root"].as_str() == Some("gcodes")) else {
+                continue;
+            };
+            let inside = format!("{path}/");
+            self.job_files_stale(|file| path.is_empty() || file == path || file.starts_with(&inside));
+        }
     }
 
-    fn load_thumbnail(&mut self, name: &str, meta: &FileMeta) {
-        if self.state.thumbs.contains_key(name) {
-            return;
+    /// A file sent again under the same name has other metadata and another picture. The job's file is read again at
+    /// the next status, showing what was read until then. The last print's goes, as history has what it printed, and a
+    /// queued one the queue reads again.
+    fn job_files_stale(&mut self, hit: impl Fn(&str) -> bool) {
+        if !self.job_file.is_empty() && hit(&self.job_file) {
+            self.job_stale = true;
         }
+        let mut meta = std::mem::take(&mut self.state.meta);
+        meta.retain(|name, _| *name == self.job_file || self.queue_has(name) || !hit(name));
+        self.state.meta = meta;
+    }
+
+    /// Whether the file is the job's or the last print's, the two Home and the print's screens show.
+    fn is_job_file(&self, name: &str) -> bool {
+        let last = self.state.last_job.as_ref().map(|j| j.filename.as_str());
+        name == self.state.printer.text("print_stats", "filename") || Some(name) == last
+    }
+
+    /// Thumbnails are kept for the job's file and the last print's only, and metadata for those and the queued files, so
+    /// they don't pile up with every file printed.
+    fn keep_job_files(&mut self) {
+        let mut thumbs = std::mem::take(&mut self.state.thumbs);
+        thumbs.retain(|name, _| self.is_job_file(name));
+        self.state.thumbs = thumbs;
+        let mut pictures = std::mem::take(&mut self.pictures);
+        pictures.retain(|name, _| self.is_job_file(name));
+        self.pictures = pictures;
+        let mut meta = std::mem::take(&mut self.state.meta);
+        meta.retain(|name, _| self.is_job_file(name) || self.queue_has(name));
+        self.state.meta = meta;
+    }
+
+    /// Decodes the picture of the job's file or the last print's, unless it's the one there or on its way.
+    fn load_thumbnail(&mut self, name: &str) {
+        let last = self.state.last_job.as_ref().filter(|job| job.filename == name);
+        let job = name == self.state.printer.text("print_stats", "filename");
+        // History doesn't say which plate the last print was of, and the queue does.
+        let printed = crate::data::print_queue::queue(&self.state.printer).and_then(|q| q.last);
+        let plate = printed.filter(|last| last.file == name).and_then(|last| last.plate);
+        let plate = plate.map(|plate| plate.to_string()).unwrap_or_default();
+        let meta = if job { self.state.job_meta() } else { self.state.meta.get(name).map(|meta| meta.plate(&plate)) };
+        let meta = meta.or(last.map(|job| job.meta.plate(&plate)));
+        let Some(meta) = meta.filter(|_| job || last.is_some()) else { return };
         let (Some(root), Some(thumb)) = (self.roots.get("gcodes"), meta.thumbnail_for(thumbs::SIZE as u32)) else {
             return;
         };
-        if !self.loading.insert(format!("thumb:{name}")) {
+        let picture = Picture { path: root.join(meta.thumbnail_path(thumb)), modified: meta.modified };
+        if self.pictures.get(name) == Some(&picture) {
             return;
         }
-        let path = root.join(meta.thumbnail_path(thumb));
-        let (tx, name) = (self.tx.clone(), name.to_string());
+        self.pictures.insert(name.to_string(), picture.clone());
+        let (tx, name, file) = (self.tx.clone(), name.to_string(), root.join(name));
         std::thread::Builder::new()
             .name("thumbnail".into())
             .stack_size(256 * 1024)
             .spawn(move || {
-                let _ = tx.send(Event::Thumb(name, thumbs::decode_file(&path)));
+                thumbs::wait_written(&file, &picture.path);
+                let decoded = thumbs::decode_file(&picture.path);
+                let _ = tx.send(Event::Thumb(name, picture, decoded));
             })
             .ok();
+    }
+
+    fn load_last_thumbnail(&mut self) {
+        if let Some(name) = self.state.last_job.as_ref().map(|job| job.filename.clone()) {
+            self.load_thumbnail(&name);
+        }
     }
 
     /// The filament library's copy, which a slot's filament page offers. Read after every Klipper start, as Klipper
@@ -1957,7 +2197,7 @@ mod tests {
 
     fn thumb() -> Decoded {
         let img = || crate::gfx::image::Image::from_bgra(1, 1, 1, vec![0, 0, 0, 255]);
-        Decoded { image: img(), faded: img(), part: (0.0, 1.0) }
+        Decoded { image: img(), faded: img(), small: img(), small_faded: img(), part: (0.0, 1.0) }
     }
 
     fn metadata_asked(app: &App) -> usize {
@@ -1971,14 +2211,93 @@ mod tests {
         for i in 0..20 {
             let name = format!("part{i}.gcode");
             app.notify("notify_status_update", json!([{"print_stats": {"filename": name}}]));
-            app.handle(Event::Thumb(name.clone(), Some(thumb())));
             app.reply(Req::Meta(name.clone()), json!({"estimated_time": 60}));
+            let picture = Picture { path: name.clone().into(), modified: None };
+            app.pictures.insert(name.clone(), picture.clone());
+            app.handle(Event::Thumb(name, picture, Some(thumb())));
         }
         let mut kept: Vec<&String> = app.state.thumbs.keys().chain(app.state.meta.keys()).collect();
         kept.sort();
         kept.dedup();
         assert_eq!(kept.len(), 2, "{kept:?}");
         assert!(kept.contains(&&"part19.gcode".to_string()) && kept.contains(&&last));
+    }
+
+    /// What Moonraker has of a 3MF with these plates: (index, estimate).
+    fn plates(modified: f64, plates: &[(u64, u64)]) -> Value {
+        let mut meta = json!({"modified": modified, "estimated_time": plates[0].1, "thumbnails": [
+            {"width": 512, "height": 512, "relative_path": format!(".thumbs/toy.gcode/plate_{}.png", plates[0].0)}]});
+        if plates.len() > 1 {
+            meta["vo_plates"] =
+                plates.iter().map(|(index, time)| json!({"index": index, "estimated_time": time})).collect();
+        }
+        meta
+    }
+
+    fn meta_answered(app: &mut App, meta: Value) {
+        let id = *app.pending.iter().find(|(_, r)| matches!(r, Req::Meta(_))).expect("metadata asked").0;
+        app.moonraker(Incoming::Reply { id, result: Ok(meta) });
+    }
+
+    fn picture(app: &App) -> &str {
+        app.pictures["toy.gcode.3mf"].path.file_name().unwrap().to_str().unwrap()
+    }
+
+    #[test]
+    fn a_file_sent_again_under_the_same_name_shows_its_own_estimate_and_picture() {
+        let mut app = app();
+        app.roots.insert("gcodes".into(), "/nonexistent".into());
+        let status =
+            |state: &str| json!([{"print_stats": {"filename": "toy.gcode.3mf", "plateindex": "1", "state": state}}]);
+        app.notify("notify_status_update", status("printing"));
+        meta_answered(&mut app, plates(1.0, &[(1, 22680)]));
+        assert_eq!((picture(&app), app.state.job_meta().unwrap().estimated_time), ("plate_1.png", Some(22680.0)));
+        let first = app.pictures["toy.gcode.3mf"].clone();
+        app.handle(Event::Thumb("toy.gcode.3mf".into(), first.clone(), Some(thumb())));
+
+        // Another plate of the project, sent under the project's name.
+        let update = json!([{"print_stats": {"filename": "toy.gcode.3mf", "plateindex": "2", "state": "printing"}}]);
+        app.notify("notify_status_update", update.clone());
+        assert_eq!(metadata_asked(&app), 0);
+        let change = json!([{"action": "create_file", "item": {"root": "gcodes", "path": "toy.gcode.3mf"}}]);
+        app.notify("notify_filelist_changed", change.clone());
+        app.notify("notify_status_update", update.clone());
+        app.notify("notify_status_update", update.clone());
+        assert_eq!(metadata_asked(&app), 1, "asked once");
+        meta_answered(&mut app, plates(2.0, &[(2, 14040)]));
+        assert_eq!((picture(&app), app.state.job_meta().unwrap().estimated_time), ("plate_2.png", Some(14040.0)));
+
+        // A picture decoded for the file replaced comes too late, and one that can't be read leaves none.
+        app.state.thumbs.clear();
+        app.handle(Event::Thumb("toy.gcode.3mf".into(), first, Some(thumb())));
+        assert!(app.state.thumbs.is_empty());
+        let second = app.pictures["toy.gcode.3mf"].clone();
+        app.handle(Event::Thumb("toy.gcode.3mf".into(), second, Some(thumb())));
+        assert!(app.state.thumbs.contains_key("toy.gcode.3mf"));
+
+        // The same plate, sliced again.
+        app.notify("notify_filelist_changed", change);
+        app.notify("notify_status_update", update.clone());
+        meta_answered(&mut app, plates(3.0, &[(2, 9000)]));
+        assert_eq!(app.pictures["toy.gcode.3mf"].modified, Some(3.0));
+
+        // Changes can be missed while Moonraker is away.
+        app.moonraker(Incoming::Disconnected);
+        app.moonraker(Incoming::Connected);
+        app.notify("notify_status_update", update);
+        assert_eq!(metadata_asked(&app), 1);
+    }
+
+    #[test]
+    fn a_file_with_several_plates_shows_the_one_printing() {
+        let mut app = app();
+        app.roots.insert("gcodes".into(), "/nonexistent".into());
+        let status = |plate: &str| json!([{"print_stats": {"filename": "toy.gcode.3mf", "plateindex": plate, "state": "printing"}}]);
+        app.notify("notify_status_update", status("2"));
+        meta_answered(&mut app, plates(1.0, &[(1, 22680), (2, 14040)]));
+        assert_eq!((picture(&app), app.state.job_meta().unwrap().estimated_time), ("plate_2.png", Some(14040.0)));
+        app.notify("notify_status_update", status("1"));
+        assert_eq!((picture(&app), app.state.job_meta().unwrap().estimated_time), ("plate_1.png", Some(22680.0)));
     }
 
     #[test]
@@ -2096,6 +2415,28 @@ mod tests {
     }
 
     #[test]
+    fn a_stopped_box_feed_is_said_once_on_any_page() {
+        let mut app = app();
+        let (state, view) = crate::fixture::load(Path::new("tests/fixtures/control-move.json")).unwrap();
+        app.state = state;
+        app.view = view;
+        let status = |app: &mut App, slot: Value| {
+            app.notify("notify_status_update", json!([{"vo_box_motion": {"feed_stopped": slot}}]));
+        };
+        status(&mut app, json!(null));
+        assert!(app.view.toast.is_none());
+        status(&mut app, json!(1));
+        let said = "The Box stopped feeding 1B. Check that its spool turns freely, then tap Try again under Box.";
+        assert_eq!(app.view.toast.as_ref().map(|t| t.text.as_str()), Some(said));
+        app.act(Action::DismissToast);
+        status(&mut app, json!(1));
+        assert!(app.view.toast.is_none(), "not again while it stays stopped");
+        status(&mut app, json!(null));
+        status(&mut app, json!(1));
+        assert!(app.view.toast.is_some(), "it stopped again");
+    }
+
+    #[test]
     fn a_box_load_waits_until_its_own_flow_runs() {
         let (mut app, id) = load_tapped();
         // It shows from the tap, and still after leaving the page, a status, and another slot's flow.
@@ -2140,7 +2481,7 @@ mod tests {
         }
     }
 
-    fn asked(app: &App, which: fn(&Req) -> bool) -> usize {
+    pub(super) fn asked(app: &App, which: fn(&Req) -> bool) -> usize {
         app.pending.values().filter(|r| which(r)).count()
     }
 
@@ -2510,7 +2851,7 @@ mod tests {
         assert_eq!(box_edit(&app).list_y, y);
     }
 
-    fn spool_app(fixture: &str) -> App {
+    pub(super) fn spool_app(fixture: &str) -> App {
         let mut app = app();
         let (state, view) = crate::fixture::load(&Path::new("tests/fixtures").join(fixture)).unwrap();
         app.state = state;
@@ -2593,7 +2934,7 @@ mod tests {
         app.loading.clear();
         app.state
             .printer
-            .merge(&json!({"vo_spoolman": {"spools": {"slot0": 7, "slot1": 18, "slot2": 12, "slot4": 15}}}));
+            .merge(&json!({"vo_spool_library": {"spools": {"slot0": 7, "slot1": 18, "slot2": 12, "slot4": 15}}}));
         app.read_slot_spools(false);
         assert!(!app.state.slot_spools.contains_key(&3), "no slot has #3 any more");
         assert_eq!(asked(&app, |r| matches!(r, Req::SlotSpool(18))), 1);

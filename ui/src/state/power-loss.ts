@@ -50,7 +50,7 @@ export function powerLossOffer(newest: HistoryJob | null | undefined, layerRespo
 const handled = createStore<string[]>([])
 
 /** The resume to offer for the newest job in history, read again when history changes and when Klipper is ready. */
-export function usePowerLossOffer(newest: HistoryJob | null | undefined): PowerLossOffer | null {
+export function usePowerLossOffer(newest: HistoryJob | null | undefined): PowerLossOffer | null | undefined {
   const klippy = usePrinter((s) => s.klippy)
   const printState = usePrinter((s) => s.status.print_stats?.state as string | undefined)
   const historyRev = usePrinter((s) => s.historyRev)
@@ -69,7 +69,8 @@ export function usePowerLossOffer(newest: HistoryJob | null | undefined): PowerL
       live = false
     }
   }, [interrupted, klippy, historyRev])
-  if (!interrupted || gone.includes(interrupted) || answer?.jobId !== interrupted) return null
+  if (!interrupted || gone.includes(interrupted)) return null
+  if (answer?.jobId !== interrupted) return undefined
   return powerLossOffer(newest, answer.response, printState, klippy)
 }
 

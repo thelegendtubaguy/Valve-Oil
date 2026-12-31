@@ -22,7 +22,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from installer.runtime import klipper_tree, static_build, yaml_twin
+from installer.runtime import klipper_tree, static_build, vo_services, yaml_twin
 from installer.runtime.manifest import load_manifest
 from installer.runtime.naming import (
     ARCHIVE_NAME,
@@ -188,7 +188,7 @@ def check_bundle(archive_path: Path, workspace: Path) -> None:
     box_help = run_command([str(bundle_root / "box-firmware.sh"), "--help"], cwd=bundle_root, env=os.environ.copy())
     if box_tool_help.returncode != 0 or box_help.returncode != 0 or "rescue" not in box_help.stdout:
         raise SystemExit(box_tool_help.stdout + box_tool_help.stderr + box_help.stdout + box_help.stderr)
-    for relative in ("mainboard-firmware.sh", "scripts/flash_mcu_firmware.py", "scripts/build_mcu_firmware.py", "firmware/max4-mcu-valve-oil-v1.json", "firmware/MAINBOARD_FIRMWARE.md"):
+    for relative in ("mainboard-firmware.sh", "scripts/flash_mcu_firmware.py", "scripts/build_mcu_firmware.py", "firmware/max4-mcu-valve-oil-v1.json", "firmware/smart5-mcu-valve-oil-v1.json", "firmware/MAINBOARD_FIRMWARE.md"):
         if not (bundle_root / relative).is_file():
             raise SystemExit("bundle is missing mainboard firmware support: " + relative)
     mainboard_tool_help = run_command([sys.executable, str(bundle_root / "scripts/flash_mcu_firmware.py"), "--help"], cwd=bundle_root, env=os.environ.copy())
@@ -274,7 +274,7 @@ def check_parsed_twins(bundle_root: Path) -> None:
 
 
 def check_klipper_tree(bundle_root: Path, manifest) -> None:
-    """Valve Oil's Klipper is in the bundle with a C helper library built from its sources and the pinned
+    """Valve Oil's Klipper is in the bundle with a C helper library built from its sources and
     vo_klippy.so, and makes a whole tree for every printer on every firmware with a list of QIDI's modules."""
     source = bundle_root / "klipper"
     if not (source / "klippy/klippy.py").is_file():
@@ -283,8 +283,11 @@ def check_klipper_tree(bundle_root: Path, manifest) -> None:
     if not library.is_file() or klipper_tree.sha256_file(library) != klipper_tree.CHELPER_SHA256:
         raise SystemExit("bundle Klipper C helper library doesn't match installer/runtime/klipper_tree.py")
     library = bundle_root / "installer" / klipper_tree.CHELPER_PAYLOAD_SUBDIR / klipper_tree.VO_KLIPPY_PAYLOAD.name
-    if not library.is_file() or klipper_tree.sha256_file(library) != klipper_tree.VO_KLIPPY_SHA256:
-        raise SystemExit("bundle vo_klippy.so doesn't match installer/runtime/klipper_tree.py")
+    if not library.is_file() or not library.read_bytes().startswith(b"\x7fELF"):
+        raise SystemExit("bundle smoke test is missing vo_klippy.so")
+    program = bundle_root / "installer/system/vo_services/vo-services"
+    if not program.is_file() or not vo_services.recognized(program.read_bytes()):
+        raise SystemExit("bundle smoke test is missing vo-services")
     for firmware, modules in manifest.system_optimizations.klipper_tree.qidi_modules:
         printer = manifest.printer_for_firmware(firmware)
         try:

@@ -1,0 +1,99 @@
+{
+  "choose": "Choisir une imprimante",
+  "not_answering": "Ne répond pas",
+  "this_printer": "Cette imprimante",
+  "no_answer": "Le service d’association n’est pas disponible.",
+  "others": "Autres imprimantes",
+  "away": "{{name}} ne répond pas",
+  "pair": "Associer",
+  "not_now": "Pas maintenant",
+  "accept": "Accepter",
+  "decline": "Refuser",
+  "unpair": "Dissocier",
+  "offer": {
+    "title": "{{name}} est sur votre réseau",
+    "body": "Associez les imprimantes pour partager les filaments, les bobines, les préréglages et les mises à jour."
+  },
+  "pairing": {
+    "title": "Associer avec {{name}} ?",
+    "asking": "Association avec {{name}}",
+    "compare_asked": "Acceptez seulement si {{name}} affiche le même numéro.",
+    "compare_asking": "Acceptez sur {{name}} si le même numéro s’y affiche.",
+    "waiting": "En attente de {{name}}…",
+    "all": "Ces imprimantes seront toutes associées : {{names}}.",
+    "control": "Toute personne qui peut ouvrir l’une de ces imprimantes peut contrôler l’autre.",
+    "control_all": "Toute personne qui peut ouvrir l’une de ces imprimantes peut toutes les contrôler.",
+    "shared": "Elles partageront ces éléments : {{kinds}}. Modifiez cela dans {{place}}.",
+    "share": "Partager",
+    "paired": "Associée à {{name}}"
+  },
+  "ended": {
+    "declined": "{{name}} a refusé.",
+    "timeout": "Personne n’a répondu à temps sur {{name}}.",
+    "restarted": "L’une des imprimantes a redémarré avant la fin de l’association.",
+    "unreachable": "{{name}} ne répond plus.",
+    "changed": "Quelque chose sur le réseau a modifié ce que les imprimantes ont envoyé, elles n’ont donc pas été associées.",
+    "unpaired": "Cette imprimante a été dissociée.",
+    "other": "L’association avec {{name}} n’a pas abouti."
+  },
+  "alert": {
+    "finished": "Impression terminée sur {{name}}",
+    "failed": "Échec de l’impression sur {{name}}",
+    "paused": "Impression en pause sur {{name}}",
+    "klipper": "Klipper s’est arrêté sur {{name}}",
+    "more": "{{n}} de plus"
+  },
+  "share": {
+    "filaments": "Filaments",
+    "spools": "Bobines",
+    "presets": "Préréglages de température",
+    "notifications": "Services de notification",
+    "alerts": "Alertes",
+    "downloads": "Téléchargements des mises à jour",
+    "queue": "File d’impression"
+  },
+  "settings": {
+    "none": "Aucune autre imprimante Valve Oil trouvée.",
+    "found": "Sur votre réseau",
+    "add": "Ajouter par adresse",
+    "address": "Adresse",
+    "unpair_title": "Dissocier {{name}} ?",
+    "unpair_self": "Dissocier cette imprimante ?",
+    "unpair_body": "Elle garde ses filaments, bobines, préréglages et services de notification. Les changements suivants ne sont pas partagés.",
+    "update_needed": "Mise à jour nécessaire pour partager : {{kinds}}.",
+    "not_shared": "{{name}} n’est pas partagé.",
+    "full": "Une imprimante accepte au plus 10 services de notification."
+  },
+  "same": {
+    "strip": "Certains éléments semblent identiques sur deux imprimantes.",
+    "review": "Vérifier",
+    "title": "Éléments qui semblent identiques",
+    "join": "Fusionner",
+    "keep_both": "Garder les deux",
+    "other_differs": "D’autres paramètres diffèrent.",
+    "name_for": "Nouveau nom pour celui de {{name}}",
+    "name_taken": "Il faut un autre nom.",
+    "join_n": "Fusionner ({{n}})"
+  },
+  "overview": {
+    "none": "Aucune imprimante associée."
+  },
+  "stats": {
+    "title": "Statistiques d’impression",
+    "period": "Période",
+    "days": "{{n}} j",
+    "all": "Toutes les imprimantes",
+    "time": "Durée d’impression",
+    "finished": "Terminées : {{n}} sur {{total}}",
+    "since": "Depuis le {{date}}",
+    "update": "{{name}} comptera ici une fois à jour et sans impression en cours.",
+    "empty": "Aucune impression sur cette période.",
+    "longest": "Impression la plus longue",
+    "busiest": "Imprimante la plus active",
+    "reach": "Filament bout à bout",
+    "reach_eiffel": "{{n}}× la hauteur de la tour Eiffel",
+    "reach_bridge": "{{n}}× la longueur du pont du Golden Gate",
+    "reach_everest": "{{n}}× la hauteur de l’Everest",
+    "reach_marathon": "{{n}}× un marathon"
+  }
+}

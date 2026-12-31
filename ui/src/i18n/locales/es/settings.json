@@ -93,6 +93,10 @@
       "label": "Red",
       "sub": "Wi-Fi y Ethernet"
     },
+    "printers": {
+      "label": "Impresoras emparejadas",
+      "sub": "Filamentos, bobinas y actualizaciones compartidos"
+    },
     "touchscreen": {
       "label": "Pantalla táctil",
       "sub": "Brillo, reposo y salvapantallas"
@@ -224,6 +228,7 @@
     "remove": "Quitar preajuste",
     "empty": "Aún no hay preajustes. Añade uno para cada material que imprimes, como PLA o PETG.",
     "remove_confirm": "¿Seguro que quieres quitar el preajuste {{name}}?",
+    "removed": "Este preajuste se quitó.",
     "sets_nothing": "No fija nada",
     "move_up": "Subir",
     "move_down": "Bajar",
@@ -322,6 +327,7 @@
     "no_answer": "El servicio de notificaciones de la impresora no respondió.",
     "event": {
       "attention": "La impresión te necesita",
+      "queue_runout": "La bobina de una impresión en cola se quedó sin filamento",
       "finished": "La impresión terminó",
       "failed": "La impresión falló o Klipper se detuvo",
       "started": "La impresión empezó",
@@ -661,6 +667,8 @@
     "vo_measure_z_offset": "Medir el offset Z antes de cada impresión",
     "vo_measure_z_offset_sub": "Requiere el G-code de inicio de Valve Oil en tu laminador.",
     "vo_measure_z_offset_pause": "Pausar si no se puede medir el offset Z",
+    "vo_measure_new_filaments": "Medir los filamentos nuevos durante las impresiones",
+    "vo_measure_new_filaments_sub": "Añade unos 12 minutos la primera vez que una impresión usa uno.",
     "vo_keep_loaded_between_prints": "Dejar cargado el filamento del Box al terminar",
     "vo_motors_off_minutes": "Apagar los motores en reposo",
     "vo_motors_off_minutes_sub": "Salvo con una impresión en curso o en pausa.",
@@ -691,6 +699,15 @@
     "vo_box_fan_threshold_sub": "Temperatura del aire del Box por encima de la cual funcionan sus ventiladores de circulación.",
     "vo_box_fan_hysteresis": "Margen de los ventiladores",
     "vo_box_fan_hysteresis_sub": "Cuánto baja el aire del Box por debajo de esa temperatura antes de que los ventiladores empiecen su minuto extra.",
+    "vo_box_left_fan_speed": "Ventilador izquierdo del Box {{n}}",
+    "vo_box_right_fan_speed": "Ventilador derecho del Box {{n}}",
+    "vo_box_fan_ramp_start": "Los ventiladores aceleran desde",
+    "vo_box_fan_ramp_start_sub": "Temperatura de la placa calefactora a partir de la cual acelera un ventilador ajustado por debajo del 100 %.",
+    "vo_box_fan_ramp_full": "Ventiladores al máximo a",
+    "vo_exhaust_fan_frequency": "Frecuencia PWM del ventilador de extracción",
+    "vo_exhaust_fan_frequency_sub": "Cambia cómo suena el ventilador por debajo del 100 %.",
+    "vo_box_fan_frequency": "Frecuencia PWM de los ventiladores de circulación",
+    "vo_box_fan_frequency_sub": "Cambia cómo suenan los ventiladores por debajo del 100 %.",
     "vo_box_heater_pwm_cycle_time": "Ciclo de conmutación del calentador",
     "vo_box_heater_pwm_cycle_time_sub": "Segundos de cada ciclo de encendido y apagado de cada calentador del Box. Más corto puede evitar que las luces parpadeen.",
     "vo_load_alert_tune": "Melodía al cargar el carrete externo",

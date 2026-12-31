@@ -138,7 +138,8 @@ class Printer:
         self.enables = {"slot%d" % slot: Enable() for slot in slots}
         self.objects["stepper_enable"] = types.SimpleNamespace(lookup_enable=self.enables.__getitem__)
         self.objects["vo_print_guard"] = types.SimpleNamespace(run_in_print=self.scripts.append)
-        self.gcode = types.SimpleNamespace(respond_raw=self.raw.append)
+        self.gcode = types.SimpleNamespace(respond_raw=self.raw.append, respond_info=lambda text: None,
+                                           register_command=lambda name, handler, desc=None: None)
         self.takeover = Takeover()
         hardware = Hardware(slots, self.autofeed)
         self.owner = types.SimpleNamespace(

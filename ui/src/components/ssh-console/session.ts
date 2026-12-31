@@ -6,7 +6,7 @@ import type { IBuffer, IMarker } from '@xterm/xterm'
 import { createStore, patcher, useStore } from '../../lib/store'
 import { printer } from '../../state/printer'
 import { isActive } from '../../state/job'
-import { readLocal } from '../../lib/browser'
+import { local, readLocal } from '../../lib/page'
 import { stopsPrint } from './commands'
 import { copyText } from '../console/clipboard'
 import {
@@ -74,8 +74,8 @@ export type SessionStore = {
 
 const write = (key: string, value: string | null) => {
   try {
-    if (value === null) localStorage.removeItem(key)
-    else localStorage.setItem(key, value)
+    if (value === null) local.removeItem(key)
+    else local.setItem(key, value)
   } catch {
     // Private browsing can refuse storage; the console still works for this page.
   }

@@ -38,14 +38,20 @@ pub struct PlannedRun {
 /// `measure_arms`' order: per motor and repeat the speeds shuffled, per speed the arms shuffled, and within an arm
 /// the + and − strokes back to back, the first direction random per speed.
 pub fn plan(speeds_per_motor: &[usize], repeats: usize, seed: u64) -> Vec<PlannedRun> {
+    let motors: Vec<_> = speeds_per_motor.iter().map(|&count| (count, ARMS.to_vec())).collect();
+    plan_arms(&motors, repeats, seed)
+}
+
+/// `plan` with each motor's own arms.
+pub fn plan_arms(motors: &[(usize, Vec<&'static str>)], repeats: usize, seed: u64) -> Vec<PlannedRun> {
     let mut rng = SplitMix(seed);
     let mut out = Vec::new();
-    for (motor, &count) in speeds_per_motor.iter().enumerate() {
+    for (motor, (count, arms)) in motors.iter().enumerate() {
         for rep in 0..repeats {
-            let mut cells: Vec<usize> = (0..count).collect();
+            let mut cells: Vec<usize> = (0..*count).collect();
             rng.shuffle(&mut cells);
             for speed in cells {
-                let mut order = ARMS.to_vec();
+                let mut order = arms.clone();
                 rng.shuffle(&mut order);
                 let dirs = if rng.uniform() < 0.5 { [1, -1] } else { [-1, 1] };
                 for arm in order {

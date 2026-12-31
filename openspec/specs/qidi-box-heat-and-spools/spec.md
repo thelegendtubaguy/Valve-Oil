@@ -19,13 +19,13 @@ Normal install and update SHALL patch QIDI's Moonraker Spoolman component, indep
 - **THEN** its Spoolman websocket is opened without keepalive pings
 
 #### Scenario: A spool picked in Fluidd is the loaded slot's spool
-- **WHEN** a client sets the active spool through Moonraker's Spoolman endpoint and Klipper reports a loaded slot through `vo_spoolman`
-- **THEN** Moonraker passes the spool to `VO_SPOOLMAN_SLOT` for that slot without delaying the response
-- **AND** nothing is sent to Klipper when it has no `vo_spoolman` object or no loaded slot
+- **WHEN** a client sets the active spool through Moonraker's Spoolman endpoint and Klipper reports a loaded slot through `vo_spool_library`
+- **THEN** Moonraker passes the spool to `VO_SPOOL_LIBRARY` for that slot without delaying the response
+- **AND** nothing is sent to Klipper when it has no `vo_spool_library` object or no loaded slot
 
 #### Scenario: Klipper asks for a Box spool tag's spool
-- **WHEN** `vo_spoolman` asks Moonraker for the spool of a tag UID read in a Box slot
-- **THEN** Moonraker answers `_VO_SPOOLMAN_TAG` with the spool Spoolman lists that UID among the tags of, or with none when Spoolman is disconnected, fails, predates tag links, or links the UID to no spool
+- **WHEN** `vo_spool_library` asks Moonraker for the spool of a tag UID read in a Box slot
+- **THEN** Moonraker answers `_VO_SPOOL_LIBRARY_TAG` with the spool Spoolman lists that UID among the tags of, or with none when Spoolman is disconnected, fails, predates tag links, or links the UID to no spool
 - **AND** a slot, tag, or UID that isn't in the form Klipper sends reaches neither Spoolman nor Klipper
 
 #### Scenario: The Box reports a scan
@@ -43,15 +43,26 @@ Normal install and update SHALL patch QIDI's Moonraker Spoolman component, indep
 - **AND** uninstall restores an unchanged patched file and restarts Moonraker
 
 ### Requirement: Configure Spoolman from Valve Oil
-Valve Oil SHALL let an operator configure an existing Spoolman server in Settings → Add-ons without installing Spoolman. It SHALL accept HTTP and HTTPS base URLs, including a reverse-proxy path prefix, without embedded credentials, query, or fragment.
+Valve Oil SHALL let an operator choose in Settings → Add-ons where spools are kept, which is on the printer, on an existing Spoolman server, or nowhere. A printer with neither a Spoolman server nor a saved choice SHALL keep them itself, and an install or update SHALL keep the choice. For a server it SHALL accept HTTP and HTTPS base URLs, including a reverse-proxy path prefix, without embedded credentials, query, or fragment.
 
 #### Scenario: An idle printer applies a reachable address
-- **WHEN** an operator saves a new, reachable address while the printer is idle
+- **WHEN** an operator saves a new, reachable server address while the printer is idle
 - **THEN** Valve Oil changes only the `[spoolman]` server setting in Moonraker's configuration and requests a Moonraker restart
-- **AND** existing spool assignments and unrelated settings are preserved
+- **AND** the slots' Spoolman spools and unrelated settings are preserved
+
+#### Scenario: Changing between the printer and a server
+- **WHEN** an operator changes from the printer's library to a Spoolman server, or back, while the printer is idle
+- **THEN** Moonraker restarts with the new choice, without a question about slots
+- **AND** each slot has the spool it last had there, and one that has emptied since has none
+- **AND** no slot is ever charged to the other's spool of the same number
+
+#### Scenario: Spools are turned off
+- **WHEN** an operator chooses to keep no spools while the printer is idle
+- **THEN** Valve Oil removes Moonraker's `[spoolman]` section if there is one, keeps the rest of its configuration, and requests a Moonraker restart
+- **AND** neither UI shows spools, and the library's spools are kept for when it is chosen again
 
 #### Scenario: A save cannot safely proceed
-- **WHEN** the address is invalid or unreachable, the saved address no longer matches the operator's copy, or the printer is printing, paused, or its state cannot be verified
+- **WHEN** the address is invalid or unreachable, the saved choice no longer matches the operator's copy, or the printer is printing, paused, or its state cannot be verified
 - **THEN** Valve Oil reports the problem without writing the configuration or restarting Moonraker
 
 #### Scenario: HTTPS identity cannot be verified
@@ -160,13 +171,17 @@ Valve Oil's configuration SHALL keep an operator-assigned Spoolman spool for eac
 - **THEN** the change is applied once Moonraker accepts it, without console errors
 
 #### Scenario: Assigning spools
-- **WHEN** the operator runs `VO_SPOOLMAN_SLOT` with a slot number and spool ID, with only a spool ID, or with `RESET=1`
+- **WHEN** the operator runs `VO_SPOOL_LIBRARY`, also answering to its earlier names `VO_SPOOLMAN_SLOT` and `TLTG_SPOOLMAN_SLOT`, with a slot number and spool ID, with only a spool ID, or with `RESET=1`
 - **THEN** the named slot, the loaded slot, or every slot is assigned or cleared, the assignment is saved, and the active spool is updated immediately
 - **AND** a spool assigned to a slot leaves any other slot, and `RESET=1` also forgets every tag's spool
 - **AND** without parameters the command lists the assignments and the loaded slot, and names a missing Moonraker Spoolman connection
 
+#### Scenario: A spool is deleted
+- **WHEN** a spool a slot or tag has is deleted while Moonraker is connected to Spoolman or the library, including during a print or pause
+- **THEN** the slot and the tag no longer have it, and the print carries on
+
 ### Requirement: Spoolman spools follow spool tags
-On USB Boxes running the Valve Oil Box firmware, and for the external spool read on a USB tag reader, a spool assigned to a slot SHALL become the spool of the tag last read in that slot, a tag read in a slot SHALL give the slot that tag's spool, and tags SHALL be told apart by their UIDs without the UIDs being recorded. A tag Spoolman links to a spool SHALL have that spool, whatever Valve Oil had recorded for it, and the UID SHALL go only to the configured Spoolman.
+On USB Boxes running the Valve Oil Box firmware, and for the external spool read on a USB tag reader, a spool assigned to a slot SHALL become the spool of the tag last read in that slot, a tag read in a slot SHALL give the slot that tag's spool, and tags SHALL be told apart by their UIDs. A tag Spoolman links to a spool SHALL have that spool, whatever Valve Oil had recorded for it, and the UID SHALL be kept only by the configured Spoolman or the printer's spool library.
 
 #### Scenario: A tagged spool is inserted
 - **WHEN** QIDI's read of a slot accepts a tag that has a spool, or the USB tag reader applies one to the external spool
@@ -212,6 +227,10 @@ On USB Boxes running the Valve Oil Box firmware, and for the external spool read
 #### Scenario: A registration is interrupted
 - **WHEN** a service disconnects or restarts during registration, including during a print or pause
 - **THEN** printing and slot reads continue, no unconfirmed new assignment takes effect and another scan cannot blindly repeat an uncertain spool creation
+
+#### Scenario: A tag's UID stays private
+- **WHEN** a tag is read or becomes a spool's
+- **THEN** its UID appears in no log, saved variable, or support bundle
 
 ### Requirement: QIDI Box processor temperature
 Valve Oil's configuration SHALL provide a temperature sensor named `BoxN_MCU` for the processor of each USB QIDI Box Klipper is configured with, numbered as that Box's MCU, and none when no Box is configured. These sensors SHALL set no temperature limits.
@@ -824,7 +843,7 @@ Valve Oil SHALL offer, off by default and in both UIs, to set the location of ea
 - **THEN** the print and the slots' spools are unaffected, and the locations catch up once they are connected again, without losing what a spool's location was before
 
 ### Requirement: Setting the filament left on a Spoolman spool
-Valve Oil UI's Spool selection and the VO screen's spool page SHALL each let an operator set how much filament is left on the spool the slot or the active spool has, in whole grams between none and the spool's initial weight, and Spoolman SHALL record it. A spool whose initial weight Spoolman doesn't know SHALL offer no way to set it.
+Valve Oil UI's Spool selection and the VO screen's spool page SHALL each let an operator set how much filament is left on the spool the slot or the active spool has, and both UIs' Spools page on any spool, in whole grams between none and the spool's initial weight, and Spoolman SHALL record it. A spool whose initial weight Spoolman doesn't know SHALL offer no way to set it.
 
 #### Scenario: Filament left set after weighing
 - **WHEN** an operator sets the filament left on a slot's spool in either UI
@@ -957,3 +976,178 @@ Valve Oil SHALL leave out of every filament picker and tag decode each library e
 #### Scenario: Limit raised
 - **WHEN** Klipper starts with a `max_temp` that reaches an entry
 - **THEN** pickers offer it again
+
+### Requirement: Spool library on the printer
+While spools are kept on the printer, Valve Oil SHALL count the filament used from the spool in each QIDI Box slot and from the external spool, with or without a Box, without asking the operator anything or writing to the console. A spool's use SHALL be the grams its extruded length makes, from a typical density for its material and a 1.75 mm diameter. The library MUST NOT delay, pause, or fail a print, or stop Klipper or Moonraker from starting.
+
+#### Scenario: A spool is used for the first time
+- **WHEN** a slot whose spool the library doesn't know is loaded, or the external spool is
+- **THEN** the library starts counting a new spool with the slot's filament and colors, and with its tag when it has one
+
+#### Scenario: A tagged spool comes back
+- **WHEN** a tagged spool is taken out, and its tag is later read in any slot or by the USB tag reader
+- **THEN** its use carries on from where it was, however long it was out
+
+#### Scenario: An untagged spool is taken out
+- **WHEN** a Box slot's untagged spool is taken out
+- **THEN** a spool the operator gave a weight is kept to pick when it goes back in, and one without is dropped
+- **AND** a spool that runs out while loaded is charged for the filament still feeding first
+
+#### Scenario: The external spool is changed
+- **WHEN** the external spool is changed for an untagged one
+- **THEN** use is counted on the same spool until the operator starts a new one, since the printer can't tell
+
+#### Scenario: A slot's filament is corrected
+- **WHEN** the operator changes the filament or color of a slot whose spool is counted
+- **THEN** the spool takes them too
+
+#### Scenario: The library doesn't answer
+- **WHEN** the library's service is stopped or restarts, or its file can't be read, including during a print or pause
+- **THEN** the print carries on, the slots show no use, and a file that can't be read is left as it is
+- **AND** use of a spool already in its slot is charged once the library answers, unless Moonraker restarted first
+- **AND** a slot loaded meanwhile is counted from when the library answers
+
+#### Scenario: Power is lost
+- **WHEN** the printer loses power during a print
+- **THEN** the library opens again with every spool, missing at most the last few minutes of use
+
+#### Scenario: Update and uninstall
+- **WHEN** Valve Oil is updated, or QIDI's firmware is, or Valve Oil is uninstalled and installed again
+- **THEN** every spool is still in the library
+
+#### Scenario: Another device asks for the library
+- **WHEN** a device on the network that isn't a printer sharing spools with this one asks for the library without going through Moonraker
+- **THEN** it can't read or change it
+
+### Requirement: A slot shows its spool's use
+While spools are kept on the printer, Valve Oil UI and the VO screen SHALL each show the use of a slot's spool where they show the slot's filament, and of the external spool where they show that. Wherever either draws a spool, also one kept in Spoolman, the drawing SHALL be filled with the filament that's left, clockwise from the top like a clock. Less than 100 g left SHALL show in the warning color. Neither SHALL add a message or question for it, and Fluidd SHALL show and ask nothing about it.
+
+#### Scenario: No weight entered
+- **WHEN** a slot's spool has no starting weight
+- **THEN** both UIs show the grams used from it, and the drawn spool is full
+
+#### Scenario: Weight entered
+- **WHEN** a slot's spool has a starting weight
+- **THEN** both UIs show the grams left on it, never below 0
+- **AND** the drawn filament goes round from 12 o'clock by the share that's left, so to 6 o'clock on a half-used spool
+- **AND** it never goes round less than a fifth, even with nothing left, so the filament's color can always be told
+
+#### Scenario: Nearly empty
+- **WHEN** a spool's grams left, in the whole grams shown, are below 100
+- **THEN** both UIs show them in the warning color wherever they show them, and in the normal text color otherwise
+
+#### Scenario: Picking a slot for a print or after a runout
+- **WHEN** an operator picks the slot a print uses or continues from
+- **THEN** each slot's spool is drawn with what's left on it
+
+#### Scenario: Nothing counted yet
+- **WHEN** a slot has filament whose spool hasn't been loaded or known before
+- **THEN** both UIs show 0 g used and a full spool, and the slot's spool can be opened
+
+### Requirement: Changing the library's spools
+From a slot or the external spool, Valve Oil UI and the VO screen SHALL each let an operator set the starting weight and the filament left of its spool, start a new spool, give it another spool the library has, and delete a spool. Each SHALL also have a Spools page in its main navigation while spools are kept on the printer or a Spoolman server. With the library, an operator can set the weights of any spool there and delete it.
+
+#### Scenario: Setting a weight
+- **WHEN** an operator enters what's left on a spool, its starting weight, or both, including while a print uses it
+- **THEN** both UIs show what's left without a reload, and later use is taken off it
+- **AND** with only what's left entered, the starting weight is that plus what was used
+
+#### Scenario: Starting a new spool
+- **WHEN** an operator starts a new spool for a slot or the external spool
+- **THEN** its use starts from 0 on a new spool, which takes over the slot's tag when it has one
+
+#### Scenario: Giving a slot an earlier spool
+- **WHEN** an operator picks a spool from the library for a slot
+- **THEN** the slot has that spool and its filament, any other slot loses it, and a tag read in the slot becomes that spool's
+
+#### Scenario: The spool's filament was changed since
+- **WHEN** an operator picks a spool whose filament was renamed in the filament library
+- **THEN** the slot gets that filament under its new name
+- **AND** when the filament was deleted, the slot gets one as for a Spoolman spool, and never a later filament that was given the same ID
+
+#### Scenario: Finding an earlier spool
+- **WHEN** an operator opens the Spools page, or the list to choose a slot's spool from
+- **THEN** the most recently used come first, more follow as the operator scrolls, and a search by number, brand, name, or material covers all of them
+
+#### Scenario: A slot's spool with no tag and no weight
+- **WHEN** a slot counts on a spool that has neither a tag nor an entered weight
+- **THEN** the Spools page lists it while the slot has it
+
+#### Scenario: Deleting a spool
+- **WHEN** an operator deletes a spool and confirms
+- **THEN** it is gone from both UIs, and its number is never given to another spool
+
+#### Scenario: A change can't be saved
+- **WHEN** the library can't save a change, or the spool was deleted meanwhile
+- **THEN** the UI says why and keeps what the operator entered
+
+#### Scenario: A spool in no slot
+- **WHEN** an operator opens a spool that is in no slot on the Spools page
+- **THEN** its weights can be changed and it can be deleted, without putting it in a slot
+
+#### Scenario: Spools kept on a Spoolman server
+- **WHEN** an operator opens the Spools page while a Spoolman server keeps the spools
+- **THEN** it lists Spoolman's unarchived spools with the slot each is in, to search, sort, and filter as when choosing a slot's spool, and follows changes made in Spoolman
+- **AND** opening one shows its details and offers to set the filament left where Spoolman can take it, and nothing else about the spool can be changed there
+
+#### Scenario: Spoolman can't be reached from the Spools page
+- **WHEN** Spoolman doesn't answer, or Moonraker's connection is lost, while the Spools page is open
+- **THEN** it says Spoolman isn't available and gives the reason, and lists the spools again once it is back or the operator retries
+
+#### Scenario: An open spool is deleted in Spoolman
+- **WHEN** the spool open on the Spools page is deleted in Spoolman, also while the connection was away
+- **THEN** the page goes back to the list and says the spool was deleted
+
+#### Scenario: Spools kept nowhere
+- **WHEN** spools are kept nowhere
+- **THEN** neither UI has the Spools page, and the filament library is still in Valve Oil UI's main navigation
+
+### Requirement: Size and speed of the spool library
+The library SHALL take at most 100 bytes of storage for each spool, averaged over a large library, and at most 250 bytes while spools are shared with paired printers. The time and memory used to read a tag, charge a spool, or show a page of spools SHALL NOT grow in step with the number of spools, anywhere on the printer or in either UI. Neither UI SHALL load the whole library.
+
+#### Scenario: A million spools
+- **WHEN** the library holds a million tagged spools
+- **THEN** it takes at most 100 MB, and reading a tag, charging a spool, and opening or searching the list of spools show no wait the operator would notice
+
+#### Scenario: What a UI reads
+- **WHEN** Valve Oil UI or the VO screen shows the slots
+- **THEN** it reads only the slots' and the external spool's own spools
+- **AND** the list of spools is read a page at a time, only while it is open, and searched and sorted on the printer
+- **AND** the Filaments page reads only the colors the spools of each filament have, put together on the printer
+
+#### Scenario: Printing
+- **WHEN** a print uses the library's spools
+- **THEN** each spool's use is written at most once a minute, and nothing is written while nothing is extruded
+- **AND** each paired printer sharing spools writes it at most once a minute too
+
+#### Scenario: Sharing a large library
+- **WHEN** a paired printer has the library already and one spool changes
+- **THEN** only that spool is sent, whatever the library holds
+
+### Requirement: USB QIDI Box circulation fan speed
+Valve Oil's configuration SHALL let an operator set the speed of each circulation fan of each USB QIDI Box, from 0 to 100% and 100% unless changed, without a restart and with no lowest speed enforced, also while the Box heats. When the fans run SHALL be unchanged, except that a fan whose speed was just changed runs for about 20 seconds. Valve Oil UI SHALL offer the settings, and the VO screen SHALL NOT.
+
+#### Scenario: Finding a quiet speed
+- **WHEN** an operator changes Box 1's left fan to 60% while the Box is off and cool
+- **THEN** that fan runs at 60% for about 20 seconds and stops, and the right fan stays off
+- **AND** the speed is kept after a Klipper restart, which doesn't start the fan
+
+#### Scenario: No setting saved
+- **WHEN** an operator has set no Box fan speed
+- **THEN** the fans run at full speed as QIDI runs them, and Valve Oil UI doesn't show the two heating plate temperatures
+
+#### Scenario: Unusable value
+- **WHEN** a saved speed is not a number from 0 to 100
+- **THEN** that fan runs at full speed and `klippy.log` says the value was ignored
+
+### Requirement: Slowed Box circulation fans follow the heating plate
+A circulation fan set below 100% SHALL run at its set speed up to 80 °C on its own side of the heating plate and rise evenly to full speed at 100 °C, and SHALL run at full speed while that side's sensor gives no reading. An operator SHALL be able to change both temperatures for every Box. The heating plate limit SHALL be unchanged.
+
+#### Scenario: The heating plate gets hot
+- **WHEN** both fans of a heating Box are set to 60% and the left side of its plate reads 90 °C and the right side 75 °C
+- **THEN** the left fan runs at 80% and the right fan at 60%
+- **AND** each runs at full speed once its side reads 100 °C, during a print or not
+
+#### Scenario: The plate sensor fails
+- **WHEN** a slowed fan's plate sensor gives no reading
+- **THEN** that fan runs at full speed, and the other fan follows its own sensor

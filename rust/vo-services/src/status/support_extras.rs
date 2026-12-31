@@ -20,9 +20,11 @@ const PRINTER_DATA: &str = "/home/qidi/printer_data";
 
 /// Valve Oil's filament library, and the copy of it in QIDI's format that the VO screen reads.
 const FILAMENT_LIBRARY: &str = "/home/qidi/printer_data/valve_oil/filaments.db";
+const BOX_FLOWS: &str = "/home/qidi/printer_data/valve_oil/box_flows.db";
 const FILAMENT_COPY: &str = "/home/qidi/printer_data/valve_oil/qidi-filaments.json";
-/// A library is a few hundred kilobytes; one far past that is left out rather than held in memory.
-const FILAMENT_LIBRARY_BYTES: u64 = 16 * 1024 * 1024;
+/// A library is a few hundred kilobytes, and the Box flow records a few megabytes. One far past that is left out rather
+/// than held in memory.
+const DATABASE_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Each board firmware tool's folder of runs, one folder per run (`thr-vnsg3qzf`), in the printer's data folder.
 const BOARD_RUNS: [&str; 3] = [
@@ -71,6 +73,7 @@ pub fn add(archive: &mut ZipWriter) -> io::Result<()> {
     config(archive);
     cameras(archive)?;
     filament_library(archive, &host(FILAMENT_LIBRARY), &host(FILAMENT_COPY))?;
+    database(archive, "valve-oil/box_flows.db", &host(BOX_FLOWS))?;
     last_print(archive)?;
     archive.add_bytes("system.txt", system().as_bytes())
 }
@@ -198,20 +201,29 @@ fn cameras(archive: &mut ZipWriter) -> io::Result<()> {
 /// Valve Oil's filament library as `valve-oil/filaments.db`, a copy SQLite makes with what its write-ahead log holds,
 /// and the VO screen's copy's size and modified time as `valve-oil/filament-copy.txt`. Without a library, as before an
 /// install that brings it, both are left out, as missing files are.
-fn filament_library(archive: &mut ZipWriter, database: &Path, copy: &Path) -> io::Result<()> {
-    if !plain_file(database) {
+fn filament_library(archive: &mut ZipWriter, library: &Path, copy: &Path) -> io::Result<()> {
+    if !plain_file(library) {
         return Ok(());
     }
-    match library_snapshot(database, &host(super::jobs::STATE_DIR)) {
-        Ok(bytes) => archive.add_bytes("valve-oil/filaments.db", &bytes)?,
-        Err(error) => log(&format!("Support bundle left out valve-oil/filaments.db: {error}")),
-    }
+    database(archive, "valve-oil/filaments.db", library)?;
     archive.add_bytes("valve-oil/filament-copy.txt", copy_details(copy).as_bytes())
 }
 
-/// The library's bytes as one file, through `VACUUM INTO` a temporary file in `dir`, read-only on the library, so
+/// One of Valve Oil's databases, as `name`.
+fn database(archive: &mut ZipWriter, name: &str, path: &Path) -> io::Result<()> {
+    if !plain_file(path) {
+        return Ok(());
+    }
+    match snapshot(path, &host(super::jobs::STATE_DIR)) {
+        Ok(mut copy) => archive.add_file(name, &mut copy)?,
+        Err(error) => log(&format!("Support bundle left out {name}: {error}")),
+    }
+    Ok(())
+}
+
+/// A copy of a database as one file, already removed from its folder, made with `VACUUM INTO` a temporary file in `dir`, read-only on the database, so
 /// changes still in its write-ahead log are in it and a write while the bundle is made doesn't tear it.
-fn library_snapshot(database: &Path, dir: &Path) -> Result<Vec<u8>, String> {
+fn snapshot(database: &Path, dir: &Path) -> Result<File, String> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let connection = Connection::open_with_flags(database, flags).map_err(|error| error.to_string())?;
     connection
@@ -219,7 +231,7 @@ fn library_snapshot(database: &Path, dir: &Path) -> Result<Vec<u8>, String> {
         .map_err(|error| error.to_string())?;
     fs::create_dir_all(dir).map_err(|error| error.to_string())?;
     let path = dir.join(format!(
-        "tmp-filaments-{}-{}.db",
+        "tmp-database-{}-{}.db",
         std::process::id(),
         super::jobs::uuid4()
     ));
@@ -227,15 +239,16 @@ fn library_snapshot(database: &Path, dir: &Path) -> Result<Vec<u8>, String> {
     let made = connection
         .execute("VACUUM INTO ?1", [target])
         .map_err(|error| error.to_string());
-    let bytes = made.and_then(|_| {
-        let size = fs::metadata(&path).map_err(|error| error.to_string())?.len();
-        if size > FILAMENT_LIBRARY_BYTES {
+    let copy = made.and_then(|_| {
+        let copy = File::open(&path).map_err(|error| error.to_string())?;
+        let size = copy.metadata().map_err(|error| error.to_string())?.len();
+        if size > DATABASE_BYTES {
             return Err(format!("it is {size} bytes"));
         }
-        fs::read(&path).map_err(|error| error.to_string())
+        Ok(copy)
     });
     let _ = fs::remove_file(&path);
-    bytes
+    copy
 }
 
 /// The VO screen's copy's path, size, and modified time, or why they can't be read.
@@ -441,10 +454,10 @@ mod tests {
             .unwrap();
         // The writer stays open, so the row is still in the write-ahead log.
         assert!(dir.join("filaments.db-wal").exists());
-        let bytes = library_snapshot(&database, &dir.join("state")).unwrap();
-        let snapshot = dir.join("snapshot.db");
-        fs::write(&snapshot, &bytes).unwrap();
-        let read = Connection::open(&snapshot).unwrap();
+        let mut copy = snapshot(&database, &dir.join("state")).unwrap();
+        let copied = dir.join("snapshot.db");
+        io::copy(&mut copy, &mut File::create(&copied).unwrap()).unwrap();
+        let read = Connection::open(&copied).unwrap();
         let name: String = read
             .query_row("SELECT name FROM merged WHERE id = 'QFJ00'", [], |row| row.get(0))
             .unwrap();
@@ -453,7 +466,7 @@ mod tests {
         assert_eq!(fs::read_dir(dir.join("state")).unwrap().count(), 0);
         drop(writer);
         // A missing library is left out, and the copy's details say it's missing.
-        assert!(library_snapshot(&dir.join("missing.db"), &dir.join("state")).is_err());
+        assert!(snapshot(&dir.join("missing.db"), &dir.join("state")).is_err());
         let copy = dir.join("qidi-filaments.json");
         assert_eq!(copy_details(&copy), format!("{}: missing\n", copy.display()));
         fs::write(&copy, "{}\n").unwrap();

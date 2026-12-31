@@ -755,7 +755,7 @@ class BoxSpareSlots:
             raise gcmd.error("VO_BOX_SLOT_EJECT: the print uses slot %s or "
                              "may switch to it." % (label,))
         self.ejects[slot] = {"moved": 0., "clear": False, "free": False,
-                             "failed": False, "more": False}
+                             "failed": False, "more": False, "began": None}
         self.order.append(slot)
         self._wake()
         if self._eject_waits(eventtime):
@@ -841,6 +841,8 @@ class BoxSpareSlots:
             eject["moved"] += EJECT_RAMP
             eject["more"] = True
         self.active[slot] = "eject"
+        if eject["began"] is None:
+            eject["began"] = eventtime
         logging.info("vo_box_spare_slots: ejecting %s", slot_label(slot))
 
     def _eject_released(self, slot):
@@ -877,11 +879,20 @@ class BoxSpareSlots:
                        % (label, EJECT_LIMIT))
             logging.warning("vo_box_spare_slots: %s", message)
             self.gcode.respond_raw("!! " + message)
+            self._record_eject(slot, eject, message)
             return
+        self._record_eject(slot, eject)
         if self._variables().get("slot%d" % slot) != EMPTY:
             self._save("slot%d" % slot, EMPTY)
         logging.info("vo_box_spare_slots: %s ejected", label)
         self.gcode.respond_info("Box slot %s ejected." % (label,))
+
+    def _record_eject(self, slot, eject, error=None):
+        recorder = getattr(self.printer.lookup_object("vo_box_motion", None),
+                           "recorder", None)
+        if recorder is not None and eject["began"] is not None:
+            recorder.past("eject", slot, eject["began"], -eject["moved"],
+                          "inlet", error is None, error)
 
     def get_status(self, eventtime):
         moving = set(self.active)

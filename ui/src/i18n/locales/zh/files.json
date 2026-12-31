@@ -92,7 +92,6 @@
     "moved_items_other": "已移动 {{count}} 个项目",
     "preparing_zip": "正在准备 zip 压缩包…",
     "created": "已创建 {{name}}",
-    "queued_named": "已将 {{name}} 添加到打印队列",
     "refreshed_named": "已刷新 {{name}} 的元数据",
     "refreshed_files_other": "已刷新 {{count}} 个文件的元数据",
     "copy_locked": "fluidd.cfg 为只读，因此不能替换。",

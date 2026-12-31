@@ -28,6 +28,8 @@ pub struct KeypadLook<'s> {
     pub range: &'s str,
     /// The entry: digits, or "Off".
     pub entry: &'s str,
+    /// Shown faint while nothing is entered: what the value would usually be.
+    pub hint: &'s str,
     /// The entry is the value the keypad opened with, which the first digit replaces (drawn selected).
     pub selected: bool,
     /// The entry was refused: the range shows in red, as VO UI refuses a target with the range in a message.
@@ -66,7 +68,7 @@ const ENTRY_SIZE: f32 = 34.0;
 /// The keypad's card, centred in `screen`.
 pub fn keypad_card(screen: Rect) -> Rect {
     let entry_h = lh(ENTRY_SIZE) + 16.0;
-    let h = PAD + lh(18.0) + GAP + entry_h + GAP + 4.0 * KEY_H + 3.0 * KEY_GAP + GAP + KEY_H + PAD;
+    let h = PAD + lh(19.0) + GAP + entry_h + GAP + 4.0 * KEY_H + 3.0 * KEY_GAP + GAP + KEY_H + PAD;
     screen.center(W, h)
 }
 
@@ -82,9 +84,9 @@ pub fn keypad<A: Clone + PartialEq>(ui: &mut Ui<A>, screen: Rect, look: &KeypadL
     let (ink, ink_3, bad, inset, accent, tint) = (t.ink, t.ink_3, t.bad, t.inset, t.accent, t.accent_tint);
 
     // The title and the range on one baseline.
-    let base = baseline(inner.y, lh(18.0), 18.0);
-    widgets::text(ui, inner.x, inner.y, lh(18.0), look.title, TextStyle::new(18.0, BOLD), ink);
-    let range_style = TextStyle::new(14.0, 400);
+    let base = baseline(inner.y, lh(19.0), 19.0);
+    widgets::text(ui, inner.x, inner.y, lh(19.0), look.title, TextStyle::new(19.0, BOLD), ink);
+    let range_style = TextStyle::new(15.0, 400);
     let rw = ui.measure(look.range, &range_style);
     ui.push(Step::Text {
         x: inner.right() - rw,
@@ -95,7 +97,7 @@ pub fn keypad<A: Clone + PartialEq>(ui: &mut Ui<A>, screen: Rect, look: &KeypadL
     });
 
     // The entry, right-aligned before the cursor.
-    let entry = Rect::new(inner.x, inner.y + lh(18.0) + GAP, inner.w, lh(ENTRY_SIZE) + 16.0);
+    let entry = Rect::new(inner.x, inner.y + lh(19.0) + GAP, inner.w, lh(ENTRY_SIZE) + 16.0);
     widgets::rounded(ui, entry, 12.0, inset);
     let cursor_x = entry.right() - 16.0 - 34.0;
     let style = TextStyle::new(ENTRY_SIZE, BOLD);
@@ -106,6 +108,10 @@ pub fn keypad<A: Clone + PartialEq>(ui: &mut Ui<A>, screen: Rect, look: &KeypadL
         widgets::rounded(ui, sel, 6.0, tint);
     }
     widgets::text(ui, cursor_x - 2.0 - tw, text_top, lh(ENTRY_SIZE), look.entry, style, ink);
+    if look.entry.is_empty() && !look.hint.is_empty() {
+        let w = ui.measure(look.hint, &style);
+        widgets::text(ui, cursor_x - 6.0 - w, text_top, lh(ENTRY_SIZE), look.hint, style, ink_3.with_alpha(0.6));
+    }
     ui.push(Step::Box {
         r: Rect::new(cursor_x, entry.center_y() - 17.0, 3.0, 34.0),
         radius: 0.0,
@@ -138,9 +144,9 @@ pub fn keypad<A: Clone + PartialEq>(ui: &mut Ui<A>, screen: Rect, look: &KeypadL
         let (col, row) = ((i % 3) as f32, (i / 3) as f32);
         let kr = Rect::new(inner.x + col * (kw + KEY_GAP), grid_y + row * (KEY_H + KEY_GAP), kw, KEY_H);
         let label = match key {
-            Key::Digit(d) => Label::new(digits[*d as usize], 20.0),
-            Key::Off => Label::new(ui.tr("Off"), 20.0),
-            _ => Label::new(ui.tr(""), 20.0).icon(Icon::Delete, 22.0),
+            Key::Digit(d) => Label::new(digits[*d as usize], 21.0),
+            Key::Off => Label::new(ui.tr("Off"), 21.0),
+            _ => Label::new(ui.tr(""), 21.0).icon(Icon::Delete, 22.0),
         };
         widgets::button(ui, kr, ButtonKind::Plain, label, on_key(*key), true);
     }
@@ -150,12 +156,12 @@ pub fn keypad<A: Clone + PartialEq>(ui: &mut Ui<A>, screen: Rect, look: &KeypadL
         ui,
         Rect::new(row.x, row.y, half, KEY_H),
         ButtonKind::Plain,
-        Label::new(ui.tr("Cancel"), 16.0),
+        Label::new(ui.tr("Cancel"), 17.0),
         on_key(Key::Cancel),
         true,
     );
     let set = Rect::new(row.x + half + KEY_GAP, row.y, half, KEY_H);
-    widgets::button(ui, set, ButtonKind::Primary, Label::new(ui.tr("Set"), 16.0), on_key(Key::Set), look.can_set);
+    widgets::button(ui, set, ButtonKind::Primary, Label::new(ui.tr("Set"), 17.0), on_key(Key::Set), look.can_set);
 }
 
 #[cfg(test)]

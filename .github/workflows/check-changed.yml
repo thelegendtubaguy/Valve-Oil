@@ -26,18 +26,21 @@ concurrency:
   group: check-changed-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
+# Each action is pinned to a commit, since its owner can move a tag. Only the two jobs that publish can write to the
+# repository, and they build nothing and run no action but GitHub's own.
 jobs:
   # Every chosen check but the core tests and the Rust check, which run alongside on runners of their own.
   check-changed:
+    needs: programs
     runs-on: ubuntu-latest
     steps:
       - &checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           # The base commit for the diff, and the release tags the version and changelog checks compare with.
           fetch-depth: 0
       - &setup-python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.11'
       - &base
@@ -77,7 +80,7 @@ jobs:
         id: plan
         run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --skip core-tests --skip rust --skip shares --plan --github-output "$GITHUB_OUTPUT"
       - if: steps.plan.outputs.node == 'true' || steps.plan.outputs.openspec == 'true'
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version-file: ui/.nvmrc
           cache: npm
@@ -90,7 +93,7 @@ jobs:
         run: python3 -m pip install -r firmware/check-requirements.txt
       - if: steps.plan.outputs.firmware == 'true'
         name: Restore QIDI's pinned release
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/valve-oil/qidi
           key: stock-max4-${{ hashFiles('firmware/thr-02.02.01.08.json') }}
@@ -98,7 +101,7 @@ jobs:
       # setup-python has no 3.9 for the runner image, so uv installs a standalone build of it.
       - if: steps.plan.outputs.bundle == 'true'
         name: Install uv
-        uses: astral-sh/setup-uv@v10.4.2
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - if: steps.plan.outputs.bundle == 'true'
         name: Install Python 3.9 for the bundle
         run: |
@@ -106,11 +109,17 @@ jobs:
           echo "VO_PYC_PYTHON=$(uv python find 3.9)" >> "$GITHUB_ENV"
       - if: steps.plan.outputs.bundle == 'true'
         name: Restore download cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/valve-oil/downloads
           key: installer-downloads-${{ hashFiles('installer/package.yaml') }}
           restore-keys: installer-downloads-
+      - if: steps.plan.outputs.bundle == 'true'
+        name: Get vo-services and vo_klippy.so
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vo-programs
+          path: ~/.cache/valve-oil/vo-services-builds/${{ needs.programs.outputs.key }}
       - name: Install test requirements
         run: python3 -m pip install -r installer/tests/requirements.txt
       - name: Run checks
@@ -121,13 +130,13 @@ jobs:
   core-test-times:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/cache/restore@v6
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/test-durations.json
           # Never saved under this key, so the latest is restored.
           key: test-durations-latest
           restore-keys: test-durations-
-      - uses: actions/cache/restore@v6
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/printer-test-durations.json
           key: printer-test-durations-latest
@@ -138,7 +147,7 @@ jobs:
           for times in build/test-durations.json build/printer-test-durations.json; do
             [ -f "$times" ] || echo '{}' > "$times"
           done
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: core-test-times
           path: |
@@ -173,7 +182,7 @@ jobs:
       # (scripts/run_installer_core_tests.py).
       - if: steps.plan.outputs.run == 'true'
         name: Get the test times
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: core-test-times
           path: build
@@ -183,14 +192,14 @@ jobs:
       # Under a new key each time, as a saved cache can't be changed.
       - if: steps.plan.outputs.run == 'true'
         name: Save the test times
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/test-durations.json
           key: test-durations-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
       - if: steps.plan.outputs.run != 'true'
         name: No core tests to run
         run: mkdir -p build && echo '{}' > build/core-tests-plan-${{ matrix.shard }}.json
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: core-tests-plan-${{ matrix.shard }}
           path: build/core-tests-plan-${{ matrix.shard }}.json
@@ -218,14 +227,14 @@ jobs:
         run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --only core-tests --plan --github-output "$GITHUB_OUTPUT"
       - if: steps.plan.outputs.run == 'true'
         name: Get the test times
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: core-test-times
           path: build
       # Each file is checked against its pinned sha256 before a run uses it.
       - if: steps.plan.outputs.run == 'true'
         name: Restore QIDI's modules
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/valve-oil/qidi-modules
           key: qidi-modules-${{ hashFiles('installer/package.yaml', 'installer/tests/fixtures/qidi_box/q2.json', 'installer/tests/gcode_flow/qidi_modules.py') }}
@@ -239,14 +248,14 @@ jobs:
           --senders-out build/gcode-senders-${{ matrix.shard }}.json
       - if: steps.plan.outputs.run == 'true'
         name: Save the test times
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/printer-test-durations.json
           key: printer-test-durations-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
       - if: steps.plan.outputs.run != 'true'
         name: No core tests to run
         run: mkdir -p build && echo '{}' > build/printer-tests-plan-${{ matrix.shard }}.json
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: printer-tests-plan-${{ matrix.shard }}
           path: |
@@ -257,16 +266,67 @@ jobs:
   # The safety check (scripts/check_safety.py) isn't one of check_changed's checks. The maintainer runs it by hand
   # (openspec/contracts/safety/README.md).
 
-  # vo-services on arm64, where its pinned build container runs natively (scripts/build_vo_services.py).
-  rust:
+  # The printers' vo-services and vo_klippy.so, which aren't in the repository, built on arm64, where their pinned build
+  # container runs natively (scripts/build_vo_services.py), for the jobs that make a bundle. Each source is built once
+  # and cached by its hash. A pull request's cache stays its own, so what dev and main publish is built from their own
+  # source by their own runs, or by an earlier push to main.
+  programs:
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    outputs:
+      key: ${{ steps.key.outputs.key }}
     steps:
       - *checkout
       - *setup-python
       - *base
       - name: Plan
         id: plan
-        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --only rust --only shares --plan --github-output "$GITHUB_OUTPUT"
+        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --only rust --only shares --only bundle --plan --github-output "$GITHUB_OUTPUT"
+      - name: Name this source's build
+        id: key
+        env:
+          NEEDED: ${{ github.event_name == 'push' || steps.plan.outputs.run == 'true' }}
+        run: |
+          echo "key=$(python3 scripts/build_vo_services.py --key)" >> "$GITHUB_OUTPUT"
+          echo "needed=$NEEDED" >> "$GITHUB_OUTPUT"
+      - if: steps.key.outputs.needed == 'true'
+        name: Restore this source's build
+        id: built
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/valve-oil/vo-services-builds/${{ steps.key.outputs.key }}
+          key: vo-programs-${{ steps.key.outputs.key }}
+      - if: steps.key.outputs.needed == 'true' && steps.built.outputs.cache-hit != 'true'
+        name: Restore crate downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/valve-oil/cargo
+          key: vo-programs-cargo-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: vo-programs-cargo-
+      - if: steps.key.outputs.needed == 'true'
+        name: Build vo-services and vo_klippy.so
+        run: python3 scripts/build_vo_services.py
+      - if: steps.key.outputs.needed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vo-programs
+          path: ~/.cache/valve-oil/vo-services-builds/${{ steps.key.outputs.key }}
+          if-no-files-found: error
+          retention-days: 1
+      - name: Check the network share
+        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --only shares
+
+  # vo-services' tests on arm64, as the printers are.
+  rust:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - *setup-python
+      - *base
+      - name: Plan
+        id: plan
+        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --only rust --plan --github-output "$GITHUB_OUTPUT"
       - if: steps.plan.outputs.run == 'true'
         name: Install the Rust toolchain rust/rust-toolchain.toml pins
         run: |
@@ -279,23 +339,18 @@ jobs:
           rustup toolchain install "$toolchain" --profile minimal --component rustfmt --component clippy
       - if: steps.plan.outputs.run == 'true'
         name: Restore crate downloads
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cache/valve-oil/cargo
+          path: ~/.cargo/registry
           key: cargo-${{ hashFiles('rust/Cargo.lock') }}
           restore-keys: cargo-
-      # The interface tests' times last run (as the core tests'), and the digests of vo-services builds earlier CI runs
-      # made, by a hash of their source: scripts/build_vo_services.py skips the container build when this source was
-      # built before. Saved under a new key each run; a run restores the latest.
+      # The interface tests' times last run (as the core tests'). Saved under a new key each run; a run restores the
+      # latest.
       - if: steps.plan.outputs.run == 'true'
-        name: Restore test times and earlier builds
-        uses: actions/cache@v6
+        name: Restore test times
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            build/interface-test-durations.json
-            ~/.cache/valve-oil/vo-services-builds
+          path: build/interface-test-durations.json
           key: rust-runs-${{ github.run_id }}
           restore-keys: rust-runs-
       # cffi, for the Klipper tests that load vo_klippy.so
@@ -304,18 +359,18 @@ jobs:
         run: python3 -m pip install -r installer/tests/requirements.txt
       - if: steps.plan.outputs.run == 'true'
         name: Run the Rust checks
-        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --only rust --only shares
+        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --only rust
 
   # Every check passed. The core test shards planned alike, so none of the tests went unrun, and each of Valve Oil's
   # Klipper modules that sends G-code sent some in one of them, or is listed as not covered. A pull request run then
   # records the tree it checked and the commit it merged with, so the push that merges it onto that commit needn't
   # check them again (Choose what to compare with).
   checks:
-    needs: [check-changed, core-tests, printer-tests, rust]
+    needs: [check-changed, core-tests, printer-tests, programs, rust]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: '*-tests-plan-*'
           path: plans
@@ -349,7 +404,7 @@ jobs:
           echo "name=$name" >> "$GITHUB_OUTPUT"
           echo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > tested.txt
       - if: github.event_name == 'pull_request'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.tested.outputs.name }}
           path: tested.txt
@@ -357,13 +412,14 @@ jobs:
 
   # The dev prerelease's bundle, built alongside the checks so publishing waits only for them.
   dev-bundle:
+    needs: programs
     if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - *setup-python
       # The printers' Python 3.9 compiles the bundle's runtime; uv installs a standalone build of it.
-      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Install Python 3.9 for the bundle
         run: |
           uv python install 3.9
@@ -371,22 +427,27 @@ jobs:
       - name: Capture short sha
         id: sha
         run: echo "short_sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version-file: ui/.nvmrc
           cache: npm
           cache-dependency-path: ui/package-lock.json
       - name: Restore download cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/valve-oil/downloads
           key: installer-downloads-${{ hashFiles('installer/package.yaml') }}
           restore-keys: installer-downloads-
+      - name: Get vo-services and vo_klippy.so
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vo-programs
+          path: ~/.cache/valve-oil/vo-services-builds/${{ needs.programs.outputs.key }}
       - name: Install test requirements
         run: python3 -m pip install -r installer/tests/requirements.txt
       - name: Build dev installer bundle and USB drive image
         run: python3 scripts/build_installer_bundle.py --output-dir dist --channel dev --build-id '${{ steps.sha.outputs.short_sha }}' --usb-image --pyc-python "$VO_PYC_PYTHON"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dev-installer
           path: |
@@ -428,8 +489,8 @@ jobs:
       group: publish-dev-installer
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dev-installer
           path: dist
@@ -438,36 +499,38 @@ jobs:
           git tag --force prerelease "${GITHUB_SHA}"
           git push --force origin refs/tags/prerelease
       - name: Publish prerelease
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: prerelease
-          name: prerelease
-          prerelease: true
-          make_latest: false
-          overwrite_files: true
-          files: |
-            dist/valve-oil-dev.tar.gz
-            dist/valve-oil-dev.tar.gz.sha256
-            dist/valve-oil-usb-dev.zip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view prerelease >/dev/null 2>&1 \
+            || gh release create prerelease --prerelease --latest=false --title prerelease --notes ''
+          gh release upload prerelease --clobber \
+            dist/valve-oil-dev.tar.gz \
+            dist/valve-oil-dev.tar.gz.sha256 \
+            dist/valve-oil-usb-dev.zip \
             dist/valve-oil-usb-dev.zip.sha256
 
-  # The release, published once the checks for the push to main pass. When the pull request run already checked this
-  # tree, they take about a minute (Choose what to compare with).
-  publish-release-installer:
-    needs: [checks]
+  # The release's bundle and USB drive image, built alongside the checks so publishing waits only for them.
+  release-bundle:
+    needs: programs
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    outputs:
+      version: ${{ steps.version.outputs.package_version }}
     steps:
       - *checkout
       - *setup-python
       # The printers' Python 3.9 compiles the bundle's runtime; uv installs a standalone build of it.
-      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Install Python 3.9 for the bundle
         run: |
           uv python install 3.9
           echo "VO_PYC_PYTHON=$(uv python find 3.9)" >> "$GITHUB_ENV"
+      - name: Get vo-services and vo_klippy.so
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vo-programs
+          path: ~/.cache/valve-oil/vo-services-builds/${{ needs.programs.outputs.key }}
       - name: Install test requirements
         run: python3 -m pip install -r installer/tests/requirements.txt
       - name: Validate installer compatibility metadata
@@ -481,34 +544,6 @@ jobs:
           manifest = load_manifest(Path('installer/package.yaml'))
           print(f"package_version={manifest.package.version}")
           PY
-      - name: Compare previous package version
-        run: |
-          current='${{ steps.version.outputs.package_version }}'
-          if git cat-file -e HEAD^:installer/package.yaml 2>/dev/null; then
-            git show HEAD^:installer/package.yaml > previous-package.yaml
-            previous=$(python3 - <<'PY'
-          from pathlib import Path
-          in_package = False
-          for line in Path('previous-package.yaml').read_text(encoding='utf-8').splitlines():
-              if line == 'package:':
-                  in_package = True
-                  continue
-              if in_package and line and not line.startswith(' '):
-                  break
-              if in_package and line.startswith('  version:'):
-                  print(line.split(':', 1)[1].strip().strip(chr(34)).strip(chr(39)))
-                  break
-          else:
-              raise SystemExit('Could not read package.version from previous-package.yaml')
-          PY
-            )
-            rm -f previous-package.yaml
-            if [ "$current" = "$previous" ]; then
-              echo "package.version matches the previous commit; continuing only if release tag v$current is missing."
-            fi
-          else
-            echo "No previous installer/package.yaml found; treating this as the first installer release."
-          fi
       - name: Verify release tag does not already exist
         run: |
           git fetch --tags --force
@@ -516,93 +551,61 @@ jobs:
             echo "Tag v${{ steps.version.outputs.package_version }} already exists"
             exit 1
           fi
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version-file: ui/.nvmrc
           cache: npm
           cache-dependency-path: ui/package-lock.json
       - name: Restore download cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/valve-oil/downloads
           key: installer-downloads-${{ hashFiles('installer/package.yaml') }}
           restore-keys: installer-downloads-
       - name: Build release installer bundle and USB drive image
         run: python3 scripts/build_installer_bundle.py --output-dir dist --channel release --smoke-test --usb-image --pyc-python "$VO_PYC_PYTHON"
-      - name: Create draft release and upload assets
-        id: create_release
-        uses: actions/github-script@v9
+      - run: cp installer/release/install-latest.sh dist/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          script: |
-            const tag = `v${process.env.PACKAGE_VERSION}`;
-            // GitHub's What's Changed list, edited afterwards; printers show it on the Updates page. The dev to main PR,
-            // titled with the version, isn't a change.
-            const notes = await github.rest.repos.generateReleaseNotes({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              tag_name: tag,
-              target_commitish: context.sha,
-            });
-            const releasePr = /^\* \d+(\.\d+){3}\S* by @\S+ in \S+\/pull\/\d+\s*$/;
-            const body = notes.data.body.split('\n').filter((line) => !releasePr.test(line)).join('\n');
-            const response = await github.rest.repos.createRelease({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              tag_name: tag,
-              name: tag,
-              draft: true,
-              prerelease: false,
-              target_commitish: context.sha,
-              body,
-            });
-            core.setOutput('release_id', response.data.id.toString());
-            core.setOutput('upload_url', response.data.upload_url);
-        env:
-          PACKAGE_VERSION: ${{ steps.version.outputs.package_version }}
-      - name: Upload release assets
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          UPLOAD_URL: ${{ steps.create_release.outputs.upload_url }}
-        run: |
-          python3 - <<'PY'
-          import json, os, pathlib, urllib.parse, urllib.request
-          upload_url = os.environ['UPLOAD_URL'].split('{', 1)[0]
-          token = os.environ['GITHUB_TOKEN']
-          files = [
-              'dist/valve-oil.tar.gz',
-              'dist/valve-oil.tar.gz.sha256',
-              'dist/valve-oil-${{ steps.version.outputs.package_version }}.tar.gz',
-              'dist/valve-oil-${{ steps.version.outputs.package_version }}.tar.gz.sha256',
-              'dist/tltg-optimized-macros.tar.gz',
-              'dist/tltg-optimized-macros.tar.gz.sha256',
-              'dist/valve-oil-usb-${{ steps.version.outputs.package_version }}.zip',
-              'dist/valve-oil-usb-${{ steps.version.outputs.package_version }}.zip.sha256',
-              'installer/release/install-latest.sh',
-          ]
-          for raw_path in files:
-              path = pathlib.Path(raw_path)
-              url = upload_url + '?name=' + urllib.parse.quote(path.name)
-              # Streamed: the USB drive image is several hundred MB. The body goes
-              # into Request() before Content-Length is set: assigning
-              # request.data (as urlopen(data=...) does) drops Content-Length,
-              # urllib falls back to chunked encoding, and GitHub answers 400.
-              with path.open('rb') as handle:
-                  request = urllib.request.Request(url, data=handle, method='POST')
-                  request.add_header('Authorization', f'Bearer {token}')
-                  request.add_header('Content-Type', 'application/octet-stream')
-                  request.add_header('Content-Length', str(path.stat().st_size))
-                  with urllib.request.urlopen(request, timeout=1800) as response:
-                      response.read()
-          PY
+          name: release-installer
+          path: dist
+          # The files are compressed already, and the USB drive image is over 1 GB.
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  # The release, published once the checks for the push to main pass. When the pull request run already checked this
+  # tree, they take about a minute (Choose what to compare with).
+  publish-release-installer:
+    needs: [checks, release-bundle]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-installer
+          path: dist
+      # gh uploads the files to a draft and publishes it once they're all there.
       - name: Publish release
-        uses: actions/github-script@v9
-        with:
-          script: |
-            await github.rest.repos.updateRelease({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              release_id: Number(process.env.RELEASE_ID),
-              draft: false,
-            });
         env:
-          RELEASE_ID: ${{ steps.create_release.outputs.release_id }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.release-bundle.outputs.version }}
+        run: |
+          # GitHub's What's Changed list, edited afterwards; printers show it on the Updates page. The dev to main PR,
+          # titled with the version, isn't a change.
+          gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name="v$VERSION" -f target_commitish="$GITHUB_SHA" \
+            --jq .body > generated.md
+          grep -vE '^\* [0-9]+(\.[0-9]+){3}\S* by @\S+ in \S+/pull/[0-9]+\s*$' generated.md > notes.md
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file notes.md --latest \
+            dist/valve-oil.tar.gz \
+            dist/valve-oil.tar.gz.sha256 \
+            "dist/valve-oil-$VERSION.tar.gz" \
+            "dist/valve-oil-$VERSION.tar.gz.sha256" \
+            dist/tltg-optimized-macros.tar.gz \
+            dist/tltg-optimized-macros.tar.gz.sha256 \
+            "dist/valve-oil-usb-$VERSION.zip" \
+            "dist/valve-oil-usb-$VERSION.zip.sha256" \
+            dist/install-latest.sh

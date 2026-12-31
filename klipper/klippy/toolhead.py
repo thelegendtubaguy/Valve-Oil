@@ -632,11 +632,18 @@ class ToolHead:
     def wait_moves(self):
         self._flush_lookahead()
         eventtime = self.reactor.monotonic()
-        while (not self.special_queuing_state
-               or self.print_time >= self._estimated_print_time(eventtime)):
+        while 1:
+            # Valve Oil: wake as the queued moves end. Checking every 100 ms,
+            # as upstream does, ended a wait up to 100 ms after them.
+            remaining = self.print_time - self._estimated_print_time(eventtime)
+            if self.special_queuing_state and remaining < 0.:
+                break
             if not self.can_pause:
                 break
-            eventtime = self.reactor.pause(eventtime + 0.100)
+            wait = .100
+            if remaining >= 0.:
+                wait = min(wait, remaining + .001)
+            eventtime = self.reactor.pause(eventtime + wait)
     # Valve Oil: motion planned outside the lookahead, whose planner appends
     # it to the trapq itself (the resonance test, planned by vo_klippy.so,
     # where Python's lookahead held Klippy's one core). Unlike the

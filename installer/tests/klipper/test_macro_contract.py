@@ -611,8 +611,8 @@ class MacroContractTests(unittest.TestCase):
         # moves straight forward into the area from behind it (test_phase_correction.py), keeping X inside whichever
         # rear window the toolhead is in, then to the calibration centre inside the area. On the Plus 5 the area ends
         # in front of the rear window behind Y320, on the Max 4 in front of those behind Y384 and Y399, and on the Q2
-        # in front of Y270, behind which the toolhead fits only in line with the chute. The Smart 5's X/Y drivers have
-        # no angle phase correction can read, so it is unavailable there and the Smart 5 sets no area.
+        # in front of Y270, behind which the toolhead fits only in line with the chute, and on the Smart 5 in front of
+        # the one behind Y180.
         for printer, limits in REAR_LIMITS.items():
             with self.subTest(printer=printer):
                 options = {}
@@ -626,9 +626,6 @@ class MacroContractTests(unittest.TestCase):
                             option = re.match(r"^(\w+)\s*[:=]\s*(.*?)\s*$", line.split("#")[0])
                             if option:
                                 options[option.group(1)] = option.group(2)
-                if printer == "smart5":
-                    self.assertNotIn("calibration_area", options)
-                    continue
                 x0, y0, x1, y1 = map(float, options["calibration_area"].split(","))
                 cx, cy = map(float, options["calibration_center"].split(","))
                 self.assertTrue(x0 <= cx <= x1 and y0 <= cy <= y1)

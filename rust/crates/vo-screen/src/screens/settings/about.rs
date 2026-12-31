@@ -5,7 +5,7 @@
 use crate::data::state::State;
 use crate::gfx::geom::Rect;
 use crate::gfx::text::TextStyle;
-use crate::screens::frame::CONTENT;
+use crate::screens::frame::content;
 use crate::screens::Action;
 use crate::ui::frame::Ui;
 use crate::ui::step::Step;
@@ -42,7 +42,7 @@ pub fn rows(s: &State) -> Vec<(&'static str, Option<String>, Option<String>)> {
 }
 
 pub fn draw(ui: &mut Ui<Action>, s: &State) {
-    let c = CONTENT;
+    let c = content();
     let t = ui.theme;
     let (line, ink, ink_2, ink_3) = (t.line, t.ink, t.ink_2, t.ink_3);
     let rows = rows(s);
@@ -64,18 +64,18 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
             ui.push(Step::Box { r: Rect::new(row.x, row.y, row.w, 1.0), radius: 0.0, fill: line, ring: None });
         }
         let inner = row.inset_xy(16.0, 0.0);
-        let style = TextStyle::new(15.0, 400);
-        widgets::text(ui, inner.x, inner.center_y() - lh(15.0) / 2.0, lh(15.0), ui.tr(name), style, ink_2);
+        let style = TextStyle::new(16.0, 400);
+        widgets::text(ui, inner.x, inner.center_y() - lh(16.0) / 2.0, lh(16.0), ui.tr(name), style, ink_2);
         let (text, color, weight) = match value {
             Some(v) => (v.clone(), ink, SEMIBOLD),
             None if waiting && i < 2 => ("…".to_string(), ink_3, 400),
             None => (ui.tr("Unknown").to_string(), ink_3, 400),
         };
-        let h = lh(15.0) + note.as_ref().map_or(0.0, |_| lh(12.0));
+        let h = lh(16.0) + note.as_ref().map_or(0.0, |_| lh(13.5));
         let top = inner.center_y() - h / 2.0;
-        widgets::text_right(ui, inner.right(), top, lh(15.0), &text, TextStyle::new(15.0, weight), color);
+        widgets::text_right(ui, inner.right(), top, lh(16.0), &text, TextStyle::new(16.0, weight), color);
         if let Some(n) = note {
-            widgets::text_right(ui, inner.right(), top + lh(15.0), lh(12.0), n, TextStyle::new(12.0, 400), ink_3);
+            widgets::text_right(ui, inner.right(), top + lh(16.0), lh(13.5), n, TextStyle::new(13.5, 400), ink_3);
         }
     }
 }

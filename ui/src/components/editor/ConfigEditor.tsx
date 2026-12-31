@@ -8,6 +8,7 @@ import { baseName, configService, isLocked, joinPath, parentOf, rootProps } from
 import { useJobActive } from '../../state/job'
 import { useTheme } from '../../lib/theme'
 import { errorText, useBusy } from '../../lib/browser'
+import { askBeforeUnload } from '../../lib/page'
 import type { EditorHandle } from './codemirror'
 import { t } from '../../i18n'
 
@@ -30,9 +31,7 @@ if (typeof window !== 'undefined') {
       if (guard === g) guard = null
     } else location.hash = g.hash
   })
-  window.addEventListener('beforeunload', (e) => {
-    if (dirty.size) e.preventDefault()
-  })
+  askBeforeUnload(() => dirty.size > 0)
 }
 
 function confirmDiscard() {

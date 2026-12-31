@@ -1,33 +1,28 @@
 #!/usr/bin/env python3
-"""Build vo-services, Valve Oil's services' program, and vo_klippy.so, Valve Oil's Klipper library, for the printers
-and check them against the committed builds.
+"""Build vo-services, Valve Oil's services' program, and vo_klippy.so, Valve Oil's Klipper library, for the printers.
 
-The printers run `installer/system/vo_services/vo-services`, a static aarch64-unknown-linux-musl program built from
-`rust/`, which also builds in four files from elsewhere in the checkout, `scripts/fonts/Montserrat-VF.ttf`,
-`scripts/fonts/NotoSansSC-VF.ttf`, `ui/public/favicon.svg`, and `ui/public/valve-tag-mark.svg`, for the VO screen. This script builds it in Rust's
-Alpine image for arm64, pinned by digest, whose toolchain is the one `rust/rust-toolchain.toml` names and whose native
-target is the printers'. The image's gcc and musl build C
-dependencies for the same target, and the script adds cmake and make at pinned versions for those built with CMake,
-such as libjpeg-turbo, in a local image named for its recipe. The build is `--locked`, in a fresh target directory,
-with fixed paths inside the container, so the same source gives the same bytes. With `--install` it copies the build
-over the committed one; without, it fails when the two differ.
+Neither build is in the repository. `scripts/build_installer_bundle.py` and the checks that run the printers' program
+ask this script for them (`builds()`), and it builds them only when this machine hasn't built the same source before.
 
-The same container builds `rust/crates/vo-klippy` as `installer/system/klipper_tree/vo_klippy.so`, which the installer
-puts in Valve Oil's Klipper tree beside c_helper.so (installer/runtime/klipper_tree.py) and Klipper's Python, a glibc
-program, loads with cffi. It builds in a target directory of its own with `-C target-feature=-crt-static`, since a
-musl target makes no shared library while linking statically, and that flag reaches no other build. The crate uses no
-C library of its own, so the library needs none. The build fails unless it names no shared library it needs, exports
-only `vo_bulk_` and `vo_sweep_` functions, and leaves to the process that loads it only the symbols in
-LIBRARY_UNDEFINED, which glibc provides or which are weak and may stay unset. Without `--install` it also fails when VO_KLIPPY_SHA256 in
-installer/runtime/klipper_tree.py isn't the build's.
+vo-services is a static aarch64-unknown-linux-musl program built from `rust/`, which also builds in the files
+OUTSIDE_SOURCES names, for the VO screen. This script builds it in Rust's Alpine image for arm64, pinned by digest,
+whose toolchain is the one `rust/rust-toolchain.toml` names and whose native target is the printers'. The image's gcc
+and musl build C dependencies for the same target, and the script adds cmake and make at pinned versions for those
+built with CMake, such as libjpeg-turbo, in a local image named for its recipe. The build is `--locked`, in a fresh
+target directory, with fixed paths inside the container, so the same source gives the same bytes.
+
+The same container builds `rust/crates/vo-klippy` as `vo_klippy.so`, which the installer puts in Valve Oil's Klipper
+tree beside c_helper.so (installer/runtime/klipper_tree.py) and Klipper's Python, a glibc program, loads with cffi. It
+builds in a target directory of its own with `-C target-feature=-crt-static`, since a musl target makes no shared
+library while linking statically, and that flag reaches no other build. The crate uses no C library of its own, so the
+library needs none. The build fails unless it names no shared library it needs, exports only `vo_bulk_` and
+`vo_sweep_` functions, and leaves to the process that loads it only the symbols in LIBRARY_UNDEFINED, which glibc
+provides or which are weak and may stay unset.
 
 Docker runs the arm64 image natively on an Apple silicon Mac or an arm64 Linux runner, and through emulation
-elsewhere. Crate downloads are kept in ~/.cache/valve-oil/cargo (`VO_CACHE_DIR` moves it).
-
-Since the same source gives the same bytes, each build's digest is kept in ~/.cache/valve-oil/vo-services-builds/
-under a hash of what it was built from: rust/'s files, the two files from outside it, and this script. A check of
-source already built here compares with those digests without building again; `--rebuild` builds anyway. CI keeps
-the digests its own runs built (.github/workflows/check-changed.yml), so it builds only source it hasn't built.
+elsewhere. Crate downloads are kept in ~/.cache/valve-oil/cargo (`VO_CACHE_DIR` moves it), and the last KEEP builds in
+~/.cache/valve-oil/vo-services-builds/, each in a folder named by `source_key()`, a hash of what it was built from.
+CI builds each source once and passes the folder between its jobs (.github/workflows/check-changed.yml).
 """
 from __future__ import annotations
 
@@ -45,12 +40,13 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from installer.runtime import klipper_tree  # noqa: E402
 from scripts.vo_cache import cache_dir  # noqa: E402
 
 WORKSPACE = REPO_ROOT / "rust"
-PROGRAM = REPO_ROOT / "installer/system/vo_services/vo-services"
-LIBRARY = klipper_tree.VO_KLIPPY_PAYLOAD
+PROGRAM = "vo-services"
+LIBRARY = "vo_klippy.so"
+# How many sources' builds are kept, at about 12 MB each.
+KEEP = 10
 LIBRARY_PACKAGE = "vo-klippy"
 # The library's functions Klipper calls through cffi, and the only symbols it may export.
 LIBRARY_EXPORT_PREFIXES = ("vo_bulk_", "vo_sweep_")
@@ -160,10 +156,10 @@ def library_problems(dynamic: str, symbols: str) -> list[str]:
     return problems
 
 
-def build(output_dir: Path, repo: Path = REPO_ROOT, package: str = "vo-services") -> Path:
-    """Build the program and the Klipper library into output_dir and return the program's path."""
+def build(output_dir: Path, repo: Path = REPO_ROOT) -> None:
+    """Build the program and the Klipper library into output_dir."""
     if shutil.which("docker") is None:
-        raise SystemExit("docker is required")
+        raise SystemExit("Building vo-services needs Docker (https://docs.docker.com/get-docker/).")
     if pinned_toolchain() != TOOLCHAIN:
         raise SystemExit(f"rust/rust-toolchain.toml names {pinned_toolchain()}, but the build image carries {TOOLCHAIN}")
     image = build_image()
@@ -195,7 +191,7 @@ def build(output_dir: Path, repo: Path = REPO_ROOT, package: str = "vo-services"
             # The image's toolchain, without the components rust-toolchain.toml asks for on the host.
             "-e", f"RUSTUP_TOOLCHAIN={TOOLCHAIN}",
             "-e", f"TARGET={TARGET}",
-            "-e", f"PACKAGE={package}",
+            "-e", f"PACKAGE={PROGRAM}",
             "-e", f"CARGO_TARGET_{TARGET.upper().replace('-', '_')}_RUSTFLAGS={rustflags}",
             "-e", f"LIBRARY_PACKAGE={LIBRARY_PACKAGE}",
             "-e", f"LIBRARY_RUSTFLAGS={library_rustflags}",
@@ -206,70 +202,54 @@ def build(output_dir: Path, repo: Path = REPO_ROOT, package: str = "vo-services"
         ],
         check=True,
     )
-    return output_dir / package
+    problems = library_problems((output_dir / "vo_klippy.dynamic").read_text(),
+                                (output_dir / "vo_klippy.dyn-syms").read_text())
+    if problems:
+        raise SystemExit("vo_klippy.so can't load in Klipper's Python on the printers:\n"
+                         + "\n".join(f"  - {problem}" for problem in problems))
+
+
+def builds(rebuild: bool = False) -> Path:
+    """The folder with this source's PROGRAM and LIBRARY, built now when this machine doesn't have them."""
+    kept = cache_dir("vo-services-builds")
+    folder = kept / source_key()
+    if rebuild or not all((folder / name).is_file() for name in (PROGRAM, LIBRARY)):
+        print("Building vo-services and vo_klippy.so, which takes a few minutes", file=sys.stderr, flush=True)
+        folder.mkdir(parents=True, exist_ok=True)
+        # On the same disk as the folder, so each file is renamed into place whole.
+        with tempfile.TemporaryDirectory(prefix=".building-", dir=kept) as temporary:
+            build(Path(temporary))
+            for name in (PROGRAM, LIBRARY):
+                os.replace(Path(temporary) / name, folder / name)
+    os.utime(folder)
+    forget_old(kept)
+    return folder
+
+
+def forget_old(kept: Path) -> None:
+    """Remove all but the KEEP builds used last."""
+    folders = [path for path in kept.iterdir() if re.fullmatch(r"[0-9a-f]{64}", path.name) and path.is_dir()]
+    for folder in sorted(folders, key=lambda path: path.stat().st_mtime, reverse=True)[KEEP:]:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--install", action="store_true",
-                        help=f"copy the builds to {PROGRAM.relative_to(REPO_ROOT)} and {LIBRARY.relative_to(REPO_ROOT)} "
-                             "instead of comparing with them")
-    parser.add_argument("--output-dir", type=Path, help="keep the build here (default: a temporary directory)")
+    parser.add_argument("--output-dir", type=Path, help="also copy the builds here")
     parser.add_argument("--rebuild", action="store_true", help="build even when this source was built here before")
+    parser.add_argument("--key", action="store_true", help="print the name of this source's folder and build nothing")
     args = parser.parse_args(argv)
-    key = source_key()
-    built_before = cache_dir("vo-services-builds") / key
-    if not (args.install or args.output_dir or args.rebuild) and built_before.is_file():
-        digests = dict(line.split(" ", 1) for line in built_before.read_text().splitlines() if " " in line)
-        if set(digests) == {PROGRAM.name, LIBRARY.name}:
-            print(f"vo-services {digests[PROGRAM.name]}, vo_klippy.so {digests[LIBRARY.name]} "
-                  "(built from this source before; --rebuild builds them again)")
-            return compare(digests[PROGRAM.name], digests[LIBRARY.name])
-    with tempfile.TemporaryDirectory(prefix="vo-services-build-") as temporary:
-        output_dir = args.output_dir or Path(temporary)
-        built = build(output_dir)
-        library = output_dir / LIBRARY.name
-        digest, library_digest = sha256(built), sha256(library)
-        print(f"vo-services {digest} ({built.stat().st_size} bytes)")
-        print(f"vo_klippy.so {library_digest} ({library.stat().st_size} bytes)")
-        problems = library_problems((output_dir / "vo_klippy.dynamic").read_text(),
-                                    (output_dir / "vo_klippy.dyn-syms").read_text())
-        if problems:
-            print("vo_klippy.so can't load in Klipper's Python on the printers:", file=sys.stderr)
-            for problem in problems:
-                print(f"  - {problem}", file=sys.stderr)
-            return 1
-        built_before.parent.mkdir(parents=True, exist_ok=True)
-        built_before.write_text(f"{PROGRAM.name} {digest}\n{LIBRARY.name} {library_digest}\n")
-        if args.install:
-            for source, destination in ((built, PROGRAM), (library, LIBRARY)):
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(source, destination)
-            if klipper_tree.VO_KLIPPY_SHA256 != library_digest:
-                print(f"Set VO_KLIPPY_SHA256 in installer/runtime/klipper_tree.py to {library_digest!r}.",
-                      file=sys.stderr)
-            return 0
-    return compare(digest, library_digest)
-
-
-def compare(digest: str, library_digest: str) -> int:
-    """0 when the committed program and library are the builds with these digests, and klipper_tree.py pins the
-    library's."""
-    status = 0
-    for path, expected in ((PROGRAM, digest), (LIBRARY, library_digest)):
-        if not path.is_file():
-            print(f"{path.relative_to(REPO_ROOT)} is missing; run scripts/build_vo_services.py --install.",
-                  file=sys.stderr)
-            status = 1
-        elif sha256(path) != expected:
-            print(f"{path.relative_to(REPO_ROOT)} ({sha256(path)}) is not the build of rust/; "
-                  "run scripts/build_vo_services.py --install and commit it.", file=sys.stderr)
-            status = 1
-    if klipper_tree.VO_KLIPPY_SHA256 != library_digest:
-        print(f"installer/runtime/klipper_tree.py pins vo_klippy.so as {klipper_tree.VO_KLIPPY_SHA256!r}, but the build "
-              f"is {library_digest!r}.", file=sys.stderr)
-        status = 1
-    return status
+    if args.key:
+        print(source_key())
+        return 0
+    folder = builds(args.rebuild)
+    for name in (PROGRAM, LIBRARY):
+        path = folder / name
+        print(f"{path} {sha256(path)} ({path.stat().st_size} bytes)")
+        if args.output_dir:
+            args.output_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, args.output_dir / name)
+    return 0
 
 
 if __name__ == "__main__":

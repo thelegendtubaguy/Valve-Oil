@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Cpu,
+  Disc3,
   Ellipsis,
   ExternalLink,
   Folder,
@@ -11,6 +12,7 @@ import {
   MonitorSmartphone,
   Moon,
   Move,
+  Printer3d,
   RefreshCw,
   SlidersHorizontal,
   SquareTerminal,
@@ -22,6 +24,7 @@ import { href, useRoute, useSubPath, type Route } from './lib/router'
 import { homeEditing } from './lib/home-interaction'
 import type { DashboardRoutes } from './dashboard/model'
 import { client, usePrinter } from './state/printer'
+import { overviewHref, useAwayPrinter, useHasOverview, useMenu, usePrinterOrigin } from './state/peers'
 import { useJobActive, useResuming, jobProgress } from './state/job'
 import { blankTagKey, useBlankTagQuestion, useBoxBusy } from './state/box'
 import { dismissReinstall, useWarnings } from './state/warnings'
@@ -29,9 +32,13 @@ import type { VoPrinterWarning } from './qidi/vo-printer-warnings'
 import { shaperWarning, supportsCalibration } from './components/tune/full-calibration'
 import { Toasts, attempt } from './components/toast'
 import { UploadsPanel } from './components/Upload'
+import { PrinterAlerts } from './components/printers/Alerts'
+import { OtherPrinters, PrinterMenu } from './components/printers/PrinterMenu'
+import { PairingHost } from './components/printers/PairingHost'
+import { OfferStrip, SameItemsStrip } from './components/printers/Strips'
 import { BedScrewsDialog, ManualProbeDialog } from './components/tune/HelperDialogs'
-import { AskHost, Loading, Notice, confirm, useModalFocus } from './components/ui'
-import { LogoMark } from './components/Logo'
+import { AskHost, Loading, Notice, Strip, confirm, useModalFocus } from './components/ui'
+import { NoPrinter } from './components/printers/NoPrinter'
 import { PrinterLogo } from './components/PrinterLogo'
 import { NotificationsButton } from './components/Notifications'
 import { ProbeOffsetNoticeDialog } from './components/ProbeOffsetNotice'
@@ -45,6 +52,7 @@ import { UninstallScreen } from './components/updates/Uninstall'
 import { useMedia } from './lib/browser'
 import { useResize } from './lib/resize'
 import { useStore } from './lib/store'
+import { useSpoolPlace } from './components/spoolman/library-store'
 import { installStepText, installTitle } from './components/updates/Install'
 import { fluiddUrl } from './lib/links'
 import { useTheme } from './lib/theme'
@@ -57,6 +65,7 @@ import { LoadBoundary } from './lib/load-recovery'
 
 // Every route loads its own screen when first opened.
 const HomeScreen = lazy(() => import('./screens/Home').then((m) => ({ default: m.HomeScreen })))
+const PrintersScreen = lazy(() => import('./screens/Printers').then((m) => ({ default: m.PrintersScreen })))
 const UpdatesScreen = lazy(() => import('./screens/Updates').then((m) => ({ default: m.UpdatesScreen })))
 const FilesScreen = lazy(() => import('./screens/Files').then((m) => ({ default: m.FilesScreen })))
 const ControlScreen = lazy(() => import('./screens/Control').then((m) => ({ default: m.ControlScreen })))
@@ -73,11 +82,13 @@ const ScreenWindowHost = lazy(() => import('./components/system/ScreenWindow'))
 const BlankTagDialog = lazy(() => import('./components/box/BlankTagDialog').then((m) => ({ default: m.BlankTagDialog })))
 
 // Labels are message keys, looked up while rendering.
-type NavItem = { route: Route; labelKey: MessageKey; icon: ReactNode; mobile?: boolean }
+type NavItem = { route: Route; path?: string; labelKey: MessageKey; icon: ReactNode; mobile?: boolean }
 const I = 22
 const NAV: NavItem[] = [
   { route: 'home', labelKey: 'app.nav.home', icon: <House size={I} />, mobile: true },
+  { route: 'printers', labelKey: 'app.nav.printers', icon: <Printer3d size={I} /> },
   { route: 'files', labelKey: 'app.nav.files', icon: <Folder size={I} />, mobile: true },
+  { route: 'filaments', labelKey: 'app.nav.library', icon: <Disc3 size={I} /> },
   { route: 'control', labelKey: 'app.nav.control', icon: <Move size={I} />, mobile: true },
   { route: 'console', labelKey: 'app.nav.console', icon: <SquareTerminal size={I} /> },
   { route: 'tune', labelKey: 'app.nav.tune', icon: <Grid3x3 size={I} /> },
@@ -90,9 +101,20 @@ const NAV_END: NavItem[] = [
 ]
 
 const SCREENS: DashboardRoutes = {
-  home: HomeScreen, files: FilesScreen, filaments: FilamentsScreen,
+  home: HomeScreen, printers: PrintersScreen, files: FilesScreen, filaments: FilamentsScreen,
   control: ControlScreen, console: ConsoleScreen, tune: TuneScreen,
   history: HistoryScreen, system: SystemScreen, settings: SettingsScreen, updates: UpdatesScreen,
+}
+
+/** Where an entry leads. Printers is the first printer's page, whichever printer is shown. */
+const navHref = (n: NavItem) => (n.route === 'printers' ? overviewHref() : href(n.route, n.path ?? ''))
+
+/** The navigation's entries that this printer has, but for those at its end. */
+export function useNav() {
+  const overview = useHasOverview()
+  // Library opens on the spools, and has only the filament library while they're kept nowhere.
+  const spoolPlace = useSpoolPlace()
+  return NAV.filter((n) => n.route !== 'printers' || overview).map((n) => (n.route === 'filaments' && spoolPlace ? { ...n, path: 'spools' } : n))
 }
 
 export function App() {
@@ -110,15 +132,19 @@ export function App() {
   // Uninstalling removes Valve Oil UI itself, so nothing else on the page is used until it ends.
   const uninstalling = useUninstallShown()
   useApplyIdentity()
+  const origin = usePrinterOrigin()
   const railRef = useMoreBelow<HTMLElement>()
+  const nav = useNav()
   const stripsRef = useMoreBelow<HTMLDivElement>()
 
   const Screen = SCREENS[route]
   let body: ReactNode
   // Updates talks to Valve Oil's status service, not Moonraker, so it stays up while an update restarts Moonraker.
-  if (route !== 'updates' && conn !== 'open' && !keepScreens) body = <NotReady title={conn === 'connecting' ? t('app.conn.connecting') : t('app.conn.unreachable')} detail={t('app.conn.trying', { url: client.wsUrl })} />
+  // Printers is about all the paired printers, so it stays up whatever the shown one does.
+  const waits = route !== 'updates' && route !== 'printers'
+  if (waits && conn !== 'open' && !keepScreens) body = <NotReady connecting={conn === 'connecting'} />
   // On a fresh page, wait for Klipper's first answer, so the screen doesn't draw empty and then rearrange itself.
-  else if (route !== 'updates' && klippy === 'unknown' && !hadKlipper) body = <Loading className="py-16" size={24} />
+  else if (waits && klippy === 'unknown' && !hadKlipper) body = <Loading className="py-16" size={24} />
   // Every other screen stays up while Klipper restarts or is stopped, as in Fluidd: it shows what Klipper last
   // reported, the camera keeps running, and the strip above says what Klipper is doing.
   else body = <Suspense fallback={<Loading className="py-16" size={24} />}><Screen /></Suspense>
@@ -129,17 +155,19 @@ export function App() {
         <a href={href('home')} className="rail-logo" title="Valve Oil" aria-label={t('app.nav.home')}>
           <PrinterLogo height={40} />
         </a>
-        {NAV.map((n) => (
+        {nav.map((n) => (
           <RailItem key={n.route} item={n} on={route === n.route} />
         ))}
         <div className="mt-auto" />
         {NAV_END.map((n) => (
           <RailItem key={n.route} item={n} on={route === n.route} />
         ))}
-        <a href={fluiddUrl()} className="rail-item" title={t('app.nav.open_fluidd')}>
-          <ExternalLink size={18} />
-          Fluidd
-        </a>
+        {origin && (
+          <a href={fluiddUrl(origin)} className="rail-item" title={t('app.nav.open_fluidd')}>
+            <ExternalLink size={18} />
+            Fluidd
+          </a>
+        )}
       </aside>
       <main className="flex min-w-0 flex-1 flex-col">
         <TopBar />
@@ -149,17 +177,20 @@ export function App() {
             <UpdateBanner />
             <Warnings />
             {klippy !== 'ready' && klippy !== 'unknown' && conn === 'open' && route !== 'updates' && <KlippyStrip />}
-            {conn !== 'open' && connLost && keepScreens && route !== 'updates' && <ConnStrip />}
+            {conn !== 'open' && connLost && (keepScreens || route === 'printers') && route !== 'updates' && <ConnStrip />}
+            <OfferStrip />
+            <SameItemsStrip />
           </div>
         </div>
         <PageScroller>
           {/* A screen that can't load, as after an update under this tab, doesn't take the rest of the page with it. */}
           <LoadBoundary key={route}>{body}</LoadBoundary>
         </PageScroller>
-        <MobileNav nav={NAV} route={route} />
+        <MobileNav nav={nav} route={route} />
       </main>
-      {/* Toasts, uploads, and the minimized SSH console stack up from the page's bottom, so none covers another. */}
+      {/* Alerts, toasts, uploads, and the minimized SSH console stack up from the page's bottom, so none covers another. */}
       <div className="page-foot">
+        <PrinterAlerts />
         <Toasts />
         {/* Uploads started on any screen keep showing their progress here. */}
         <UploadsPanel />
@@ -176,6 +207,8 @@ export function App() {
       <ProbeOffsetNoticeDialog />
       {/* A spool with a blank tag asks which filament it is wherever the operator is. */}
       <BlankTagHost />
+      {/* So does another printer that wants to pair. */}
+      <PairingHost />
       <AskHost />
       <ScreenHost />
     </div>
@@ -278,9 +311,9 @@ function WindowButton({ popped, label, icon, onClick }: { popped: boolean; label
   )
 }
 
-function RailItem({ item, on }: { item: NavItem; on: boolean }) {
+export function RailItem({ item, on }: { item: NavItem; on: boolean }) {
   return (
-    <a href={href(item.route)} className={`rail-item ${on ? 'on' : ''}`} aria-current={on ? 'page' : undefined}>
+    <a href={navHref(item)} className={`rail-item ${on ? 'on' : ''}`} aria-current={on ? 'page' : undefined}>
       {item.icon}
       {t(item.labelKey)}
       {item.route === 'updates' && <UpdatingBadge />}
@@ -294,6 +327,7 @@ function MobileNav({ nav, route }: { nav: NavItem[]; route: Route }) {
   const panelRef = useRef<HTMLDivElement>(null)
   const screenOpen = useStore(screenWindow, (s) => s.popped)
   const consoleOpen = useStore(launcher, (l) => l.popped)
+  const origin = usePrinterOrigin()
   const main = nav.filter((n) => n.mobile)
   const rest = [...nav.filter((n) => !n.mobile), ...NAV_END]
   const inRest = rest.some((n) => n.route === route)
@@ -314,7 +348,7 @@ function MobileNav({ nav, route }: { nav: NavItem[]; route: Route }) {
             onClick={(e) => e.stopPropagation()}
           >
             {rest.map((n) => (
-              <a key={n.route} href={href(n.route)} className={`rail-item ${route === n.route ? 'on' : ''}`} onClick={() => setMore(false)}>
+              <a key={n.route} href={navHref(n)} className={`rail-item ${route === n.route ? 'on' : ''}`} onClick={() => setMore(false)}>
                 {n.icon}
                 {t(n.labelKey)}
               </a>
@@ -327,10 +361,12 @@ function MobileNav({ nav, route }: { nav: NavItem[]; route: Route }) {
               <SquareTerminal size={I} />
               {t('app.topbar.ssh_console')}
             </button>
-            <a href={fluiddUrl()} className="rail-item" onClick={() => setMore(false)}>
-              <ExternalLink size={20} />
-              Fluidd
-            </a>
+            {origin && (
+              <a href={fluiddUrl(origin)} className="rail-item" onClick={() => setMore(false)}>
+                <ExternalLink size={20} />
+                Fluidd
+              </a>
+            )}
           </div>
         </div>
       )}
@@ -383,15 +419,6 @@ function UpdateBanner() {
         <span className="text-ink-2">{t('updates.dont_power_off')}</span>
       </Notice>
     </Strip>
-  )
-}
-
-/** A strip across the top of every screen, under the top bar. */
-function Strip({ className = '', role, children }: { className?: string; role?: 'status'; children: ReactNode }) {
-  return (
-    <div className={`border-b border-line bg-page px-3.5 py-2 md:px-[18px] ${className}`} role={role}>
-      {children}
-    </div>
   )
 }
 
@@ -508,7 +535,10 @@ function TopBar() {
   const model = useStore(valveOil, (s) => s.status?.printer.name ?? null)
   const screenPopped = useStore(screenWindow, (s) => s.popped)
   const consolePopped = useStore(launcher, (l) => l.popped)
-  const name = own.trim()
+  const menu = useMenu()
+  // With paired printers the name is the menu of them, so it's always there.
+  const paired = menu.printers.length > 0
+  const name = own.trim() || (paired ? (menu.printers.find((p) => p.id === menu.shown)?.name ?? model ?? t('printers.this_printer')) : '')
   // The buttons end the first row with the emergency stop, whatever the printer is doing. What doesn't fit beside them
   // goes on lines under the printer's name, and a phone has the name and state in a row of their own.
   return (
@@ -527,7 +557,9 @@ function TopBar() {
           </>
         )}
         <div className="topbar-state max-sm:order-1 max-sm:flex max-sm:w-full max-sm:flex-wrap max-sm:items-center max-sm:gap-2 max-sm:empty:hidden sm:contents [&_.pill]:max-w-full [&_.pill]:[overflow-wrap:anywhere] [&_.pill]:whitespace-normal">
-          {name && (
+          {paired ? (
+            <PrinterMenu name={name} printers={menu.printers} shown={menu.shown} />
+          ) : name && (
             // Shrinks no further than its first letters, which tell printers apart.
             <span className="max-w-max flex-[1000_1_0%] truncate leading-8 font-semibold text-ink-2 max-sm:leading-6" style={{ minWidth: `${Math.min(name.length, 10)}ch` }} title={name}>
               {name}
@@ -568,6 +600,9 @@ function TopBar() {
   )
 }
 
+/** The warnings about a waiting release, QIDI firmware, or board firmware. */
+const UPDATE_WAITING = /^valve_oil_(release|firmware|board)_waiting$/
+
 /**
  * The printer's warnings. A phone or a short window shows the start of the most serious one, with a button for the rest,
  * so they leave room for the page.
@@ -575,9 +610,10 @@ function TopBar() {
 export function Warnings() {
   const small = useMedia('(max-width: 767px), (max-height: 640px)')
   const [all, setAll] = useState(false)
-  // Klipper's word that an update is running repeats the update banner, or on Updates its card.
+  // While an update runs, Klipper's word that it does repeats the update banner, or on Updates its card, and what's
+  // waiting is being installed.
   const running = useUpdateRunning()
-  const reported = useWarnings().filter((w) => !(running && w.id === 'valve_oil_update_running'))
+  const reported = useWarnings().filter((w) => !(running && (w.id === 'valve_oil_update_running' || UPDATE_WAITING.test(w.id))))
   const warnings = small ? [...reported].sort((a, b) => Number(b.level === 'error') - Number(a.level === 'error')) : reported
   const folded = small && !all
   const [clipped, setClipped] = useState(false)
@@ -653,13 +689,12 @@ const more = (to: string, text: string, external?: boolean) => (
   </>
 )
 
-function NotReady({ title, detail }: { title: string; detail: string }) {
+function NotReady({ connecting }: { connecting: boolean }) {
+  const away = useAwayPrinter()
   return (
-    <div role="status" className="mx-auto mt-[8vh] grid w-full max-w-[560px] justify-items-center gap-3 p-6 text-center">
-      <LogoMark height={84} />
-      <div className="mt-2 text-[20px] font-bold">{title}</div>
-      <div className="whitespace-pre-line text-ink-2">{detail}</div>
-    </div>
+    <NoPrinter title={away ? t('printers.away', { name: away.name }) : connecting ? t('app.conn.connecting') : t('app.conn.unreachable')} detail={away ? undefined : t('app.conn.trying', { url: client.wsUrl })}>
+      {away && !away.first && <OtherPrinters />}
+    </NoPrinter>
   )
 }
 
@@ -669,10 +704,11 @@ function klippyTitle(klippy: string) {
 
 /** Above every screen but Updates while the connection is lost: the screens show the printer as it last was. */
 function ConnStrip() {
+  const away = useAwayPrinter()
   return (
     <Strip role="status">
       <Notice tone="bad" icon={<LoaderCircle size={16} className="spin" />}>
-        <b>{t('app.conn.unreachable')}</b> <span className="text-ink-2">{t('app.conn.trying', { url: client.wsUrl })}</span>
+        <b>{away ? t('printers.away', { name: away.name }) : t('app.conn.unreachable')}</b> {!away && <span className="text-ink-2">{t('app.conn.trying', { url: client.wsUrl })}</span>}
       </Notice>
     </Strip>
   )

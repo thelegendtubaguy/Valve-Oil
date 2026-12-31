@@ -4,6 +4,7 @@ on every printer: the load to the hub, the toolhead sensor, and the load cell, w
 the Q2's profile."""
 from __future__ import annotations
 
+import json
 import logging
 import math
 import sys
@@ -346,11 +347,73 @@ class UnloadTests(checks.FlowTestCase):
                 self.assertEqual(printer.responses.errors, ["!! " + error])
                 self.assertFalse(printer.is_shutdown())
 
+    def slow_pulls(self, printer, free=True):
+        """Collect each slow pull's mm; with FREE, the filament that slipped comes along from there on."""
+        loads, pulls = box(printer).loads, []
+        original = loads._pull_slowly
+
+        def pull(rail, slot, label):
+            if free:
+                printer.vendor.hardware.filaments["slot%d" % slot].held = None
+            result = original(rail, slot, label)
+            pulls.append(result[1])
+            return result
+        loads._pull_slowly = pull
+        return pulls
+
+    def test_an_unload_that_slipped_is_brought_back_by_one_slow_pull(self):
+        for printer_id in PRINTERS:
+            for left in (160., 480.):
+                with self.subTest(printer=printer_id, left=left):
+                    printer = loaded(printer_id, held=Path().hub + left)
+                    self.runout(printer).sensor_enabled = True
+                    pulls = self.slow_pulls(printer)
+                    self.assertIsNone(flow(printer, "UNLOAD_FILAMENT_CONTROL SLOT=0"))
+                    # One move that ends as the hub clears, not at its limit.
+                    self.assertEqual(len(pulls), 1)
+                    self.assertAlmostEqual(pulls[0], left, delta=8.)
+                    self.assertEqual(len([move for move in box(printer).motion.trapq.moves if round(move.peak) == 20]), 1)
+                    self.assertAlmostEqual(tip(printer, "slot0"), Path().hub - values(printer, "slot0")["park_length"],
+                                           delta=8.)
+                    self.assertEqual(printer.variables()["last_load_slot"], "slot16")
+                    self.assertIn("// Box: 1A's motor slipped as it unloaded. A slower pull brought its filament back.",
+                                  printer.responses.lines)
+                    self.assertFalse(task(printer)["is_paused"])
+                    record = json.loads(box(printer).recorder.waiting[-1][1])
+                    self.assertEqual(record["result"], "recovered")
+                    self.assertEqual([(move["speed"], move["hit"]) for move in record["moves"]
+                                      if move.get("sensor") == "hub"],
+                                     [(values(printer, "slot0")["unload_speed"], False), (20., True)])
+                    self.assert_motors_handed_back(printer)
+                    checks.assert_no_errors(self, printer)
+
+    def test_an_unload_that_didnt_slip_has_no_slow_pull(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = loaded(printer_id)
+                pulls = self.slow_pulls(printer)
+                self.assertIsNone(flow(printer, "UNLOAD_FILAMENT_CONTROL SLOT=0"))
+                self.assertEqual(pulls, [])
+
+    def test_a_piece_in_the_hub_ends_the_slow_pull_as_the_filament_leaves_its_inlet(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = loaded(printer_id)
+                # What the hub sees isn't the filament that is pulled.
+                printer.vendor.hardware.place("slot1", Path().hub + 5., held=Path().hub + 5.)
+                pulls = self.slow_pulls(printer, free=False)
+                error = flow(printer, "UNLOAD_FILAMENT_CONTROL SLOT=0")
+                self.assertIn("It's out of its feeder; push it back into the inlet to load it again.", error)
+                self.assertLess(pulls[0], 499.)
+                self.assertAlmostEqual(tip(printer, "slot0"), 0., delta=8.)
+                self.assertTrue(task(printer)["is_paused"])
+                checks.assert_no_errors(self, printer, codes=("QDE_004_009",))
+
     def test_an_unload_whose_hub_never_clears_stops(self):
         for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):
                 printer = loaded(printer_id, held=Path().hub + 10.)
-                self.assertIsNotNone(flow(printer, "UNLOAD_FILAMENT_CONTROL SLOT=0"))
+                self.assertIn("1A's motor ran back 2000 mm to unload", flow(printer, "UNLOAD_FILAMENT_CONTROL SLOT=0"))
                 self.assertTrue(printer.vendor.hardware.detects("hub"))
                 self.assertFalse(printer.vendor.hardware.detects("toolhead"))
                 self.assertEqual(task(printer)["current_step"], "BOX_UNLOAD")

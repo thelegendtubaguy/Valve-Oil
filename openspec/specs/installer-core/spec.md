@@ -563,6 +563,11 @@ The installer SHALL admit QIDI Q2 firmware `01.01.03.04` under firmware key `q2-
 - **THEN** nothing is installed and QIDI's firmware isn't updated
 - **AND** the installer says the Q2 runs `01.01.03.02`, that the release supports `01.01.03.04` on it, and to update the printer to `01.01.03.04` with QIDI's update on its touchscreen first, then install Valve Oil again
 
+#### Scenario: Q2 firmware from before QIDI moved its files to /home/qidi is refused
+- **WHEN** an install over SSH, with `sudo` or without, runs on a printer that has `/home/mks/printer_data` and no `/home/qidi/printer_data`, as a Q2 on firmware `1.1.1` or older does
+- **THEN** nothing is installed
+- **AND** the installer says the QIDI firmware is too old, names the firmware to update a Q2 or Q2C to first, and links QIDI's guide for the order to update in
+
 #### Scenario: Q2 stock macro names the other printers' library provides
 - **WHEN** the common macros, the project's Q2 slicer packs, or QIDI's Q2 macros call a stock macro name that the Q2's stock configuration does not define
 - **THEN** the Q2 macro folder's compatibility file defines it, so no call reaches a name nothing defines
@@ -623,6 +628,7 @@ Valve Oil's configuration SHALL preserve firmware-scoped peripheral ownership, s
 - **THEN** Moonraker and Fluidd receive temperature sensors named `AP_Board_SOC`, `Toolhead_MCU`, and `Mainboard_MCU`
 - **AND** the AP-board sensor reads the Linux SoC thermal zone
 - **AND** the toolhead sensor reads the THR MCU internal sensor
+- **AND** no toolhead reading that sensor gives stops Klipper or a print
 - **AND** the confirmed GD32F425 mainboard uses the datasheet's uncalibrated typical conversion instead of Klipper's incompatible STM32F407 calibration path
 - **AND** the approximate mainboard sensor is observational and uses broad bounds so normal readings do not trigger a machine shutdown
 

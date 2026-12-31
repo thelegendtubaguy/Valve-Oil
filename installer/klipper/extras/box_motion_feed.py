@@ -61,7 +61,14 @@
 #   toolhead sensor takes the runout (issue #799). Between prints, while
 #   paused, and once QIDI's pause or print end or Valve Oil's cancel has set
 #   its main status, the feed only stops. It stays stopped until the buffer is
-#   full, a print starts or resumes, or a load.
+#   full, a print starts or resumes, a load, or VO_BOX_FEED_RETRY. With no
+#   print running and filament at the inlet, vo_box_motion's feed_stopped
+#   names the slot meanwhile, for Valve Oil UI and the VO screen.
+# - The Box only pushes, so a retract by hand (VO_RETRACT LENGTH= SPEED=, the
+#   UIs' Retract) turns the loaded slot's and the extruder's motors together,
+#   as an unload does. The slot pulls back as far and as fast, and the buffer
+#   keeps what it held. With no Box slot loaded, or while a print prints, the
+#   extruder retracts alone.
 #
 # A Box not on the Valve Oil Box firmware gets no feed. QIDI's 02.03.01.21
 # has the same USB name, so the Box monitor can't keep it out of box.cfg. Its
@@ -116,6 +123,7 @@ WRAP_MESSAGE = "Detected wrapping filament,please check the filament."
 PRINT_STOPPING = ("pausing", "print_completing", "cancelling")
 # vo_box_motion's takeover triggers (box_motion.BUFFER, AUTO_FEED, SLOT_SYNC).
 BUFFER, AUTO_FEED, SLOT_SYNC = "buffer", "auto_feed", "slot_sync"
+RETRACT_STATE = "_vo_retract"
 BOX_MCU = re.compile(r"^mcu_box(\d+)$")
 SLOT_NAME = re.compile(r"^slot(\d+)$")
 
@@ -158,6 +166,8 @@ class BoxFeed:
         self.rejected = 0
         # The slot whose feed stopped because its Box can't feed it.
         self.gave_up = None
+        # That slot while the operator has to be told, or None.
+        self.stuck = None
         # Whether a pause, print end, or cancel has started.
         self.stopping = False
         self.pushes = 0
@@ -168,6 +178,13 @@ class BoxFeed:
         self.left_out = {}
         # Whether a USB Box has slots but no feed device.
         self.missing = False
+        self.gcode.register_command(
+            "VO_RETRACT", self.cmd_RETRACT,
+            desc="Retract LENGTH mm at SPEED mm/s, and the loaded QIDI Box "
+                 "slot with it")
+        self.gcode.register_command(
+            "VO_BOX_FEED_RETRY", self.cmd_FEED_RETRY,
+            desc="Feed the loaded QIDI Box slot again after its Box stopped")
         owner.takeover.cut(BUFFER, self._buffer)
         owner.takeover.cut(AUTO_FEED)
         # The Q2's box_extras runs the loaded slot's slot_sync at klippy:ready,
@@ -308,7 +325,7 @@ class BoxFeed:
     def _buffer(self, eventtime, state):
         self.wants = int(int(state) == self.polarity)
         if not self.wants:
-            self.gave_up = None
+            self.gave_up = self.stuck = None
         if self.armed is not None:
             try:
                 self.armed[0].send("set_limit", self.wants)
@@ -398,6 +415,14 @@ class BoxFeed:
             logging.info("vo_box_motion: %d pushes left the buffer asking "
                          "for %s with no print running; its feed stopped",
                          WRAP_PUSHES, label)
+            # With the inlet clear, the extruder has only the tail to pull.
+            if inlet is not False:
+                self.stuck = slot
+                self.gcode.respond_info(
+                    "The Box stopped feeding %s, because its buffer stayed "
+                    "empty after %d pushes. Check that its spool turns "
+                    "freely, then run VO_BOX_FEED_RETRY."
+                    % (label, WRAP_PUSHES))
         elif inlet is False:
             logging.info("vo_box_motion: %d pushes left the buffer asking "
                          "with %s's inlet clear; its feed stopped and the "
@@ -433,7 +458,7 @@ class BoxFeed:
     def _print_changed(self, old, new):
         self.stopping = False
         if new == "printing":
-            self.gave_up = None
+            self.gave_up = self.stuck = None
 
     def _main_status(self, old, new):
         self.stopping = new in PRINT_STOPPING
@@ -443,7 +468,9 @@ class BoxFeed:
         if self.printer.is_shutdown():
             return self.reactor.NEVER
         try:
-            slot = self._loaded_slot()
+            slot = self.loaded_slot()
+            if slot != self.stuck:
+                self.stuck = None
             if slot is None:
                 if self.armed is not None and self._state() != "printing" \
                         and self._free(self.armed[1]):
@@ -464,7 +491,7 @@ class BoxFeed:
         return self.owner.engine.flow is None and not motion.queue.busy() \
             and not motion.geared(slot)
 
-    def _loaded_slot(self):
+    def loaded_slot(self):
         """The Box slot loaded to the toolhead, or None."""
         engine = self.owner.engine
         variables = self.owner._variables()
@@ -480,6 +507,51 @@ class BoxFeed:
             return None
         slot = int(match.group(1))
         return slot if slot in self.owner.motion.hardware.slots else None
+
+    # ----------------------------------------------------------- commands
+    def cmd_FEED_RETRY(self, gcmd):
+        if self.stuck is None:
+            gcmd.respond_info("The Box's feed isn't stopped.")
+            return
+        # _check arms it, once no Box move runs.
+        self.gave_up = self.stuck = None
+
+    def _retract_slot(self):
+        """The slot a retract by hand pulls back too, or None."""
+        if self._state() == "printing":
+            return None
+        flow = self.owner.engine.flow
+        if flow is not None and not flow.paused:
+            return None
+        slot = self.loaded_slot()
+        # One a failed load left tied to the extruder follows it already.
+        if slot is None or self.owner.motion.geared(slot):
+            return None
+        extruder = self.printer.lookup_object("extruder")
+        # Klipper refuses the move with a cold nozzle.
+        if not extruder.get_heater().can_extrude:
+            return None
+        return slot
+
+    def cmd_RETRACT(self, gcmd):
+        extruder = self.printer.lookup_object("extruder")
+        length = gcmd.get_float("LENGTH", above=0.,
+                                maxval=extruder.max_e_dist)
+        speed = gcmd.get_float("SPEED", above=0.)
+        slot = self._retract_slot()
+        if slot is None:
+            self.gcode.run_script_from_command(
+                "SAVE_GCODE_STATE NAME=%s\nM83\nG1 E-%.5f F%.3f\n"
+                "RESTORE_GCODE_STATE NAME=%s"
+                % (RETRACT_STATE, length, speed * 60., RETRACT_STATE))
+            return
+        # As fast as both motors go.
+        values = self.owner.values(slot)
+        speed = min(speed, extruder.max_e_velocity, values["unload_speed"])
+        accel = min(extruder.max_e_accel, values["unload_accel"])
+        with self.owner.motion.borrow(slot) as rail:
+            rail.pull(length, speed, accel, lambda: False)
+        self.owner.loads.record_hub(slot, True)
 
     # -------------------------------------------------------------- feeds
     def _device(self, slot):
@@ -555,7 +627,8 @@ class BoxFeed:
         device.send("set_limit", self.wants)
         # Before the start, whose rejection may come while it's sent.
         self.armed, device.bound, self.pushes = (device, slot), slot, 0
-        self.armed_with, self.gave_up, self.rejected = push, None, 0
+        self.armed_with, self.rejected = push, 0
+        self.gave_up = self.stuck = None
         device.stopped = None
         self._start_pushes(device, slot)
         logging.info("vo_box_motion: feeding %s, %s mm a push at %s mm/s and "

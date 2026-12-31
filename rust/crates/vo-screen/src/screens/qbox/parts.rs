@@ -12,16 +12,28 @@ use crate::ui::step::Step;
 use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD, CONTROL};
 
 /// Keep the entire row available for the slot controls.
+/// The tag hint's size over a slot panel's buttons.
+pub const HINT: f32 = 14.0;
+
 pub fn rfid_hint(ui: &mut Ui<Action>, b: &BoxModel, row: Rect) {
-    let h = lh(13.0);
+    let h = lh(HINT);
     let hint = model::rfid_hint(b, ui.locale());
-    widgets::text(ui, row.x, row.y - 8.0 - h, h, &hint, TextStyle::new(13.0, CONTROL), ui.theme.ink_2);
+    widgets::text(ui, row.x, row.y - 8.0 - h, h, &hint, TextStyle::new(HINT, CONTROL), ui.theme.ink_2);
 }
 
 /// VO UI's `Spool` for a slot, `size` across and centred at (cx, cy): the filament's color and windings, the loaded
-/// ring, the slot's label on the hub when `label`, and the dashed orange ring while its tag is read.
-pub fn slot_spool(ui: &mut Ui<Action>, cx: f32, cy: f32, size: f32, slot: &Slot, loaded: bool, label: bool) {
-    widgets::spool(ui, cx, cy, size, slot.color, slot.present, loaded && slot.present && slot.color.is_some());
+/// ring, the slot's label on the hub when `label`, what's `left` on it, and the dashed orange ring while its tag is read.
+pub fn slot_spool(
+    ui: &mut Ui<Action>,
+    (cx, cy): (f32, f32),
+    size: f32,
+    slot: &Slot,
+    loaded: bool,
+    label: bool,
+    left: Option<f32>,
+) {
+    let loaded = loaded && slot.present && slot.color.is_some();
+    widgets::spool_left(ui, (cx, cy), size, slot.color, slot.present, loaded, left);
     spool_label(ui, cx, cy, size, slot, label);
 }
 

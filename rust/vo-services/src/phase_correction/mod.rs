@@ -8,6 +8,7 @@
 //! which makes each run this asks for and records it to a capture. `README.md` describes the files and actions.
 
 mod calibrate;
+mod check;
 mod lockin;
 mod metrics;
 mod models;

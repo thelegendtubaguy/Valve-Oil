@@ -18,7 +18,7 @@ use crate::gfx::color::Color;
 use crate::gfx::geom::Rect;
 use crate::gfx::icons::Icon;
 use crate::gfx::text::TextStyle;
-use crate::screens::frame::{CONTENT, RAIL};
+use crate::screens::frame::{content, RAIL};
 use crate::screens::{scroll, Action};
 use crate::ui::frame::Ui;
 use crate::ui::step::{Ring, Step as Draw};
@@ -312,7 +312,7 @@ pub const SET_AND_WRITE: &str = "Set and write tag";
 
 // ---- layout ---------------------------------------------------------------------------------------------------------
 
-const LABEL: f32 = 16.5; // lh(11.0), a section label's line
+const LABEL: f32 = 18.75; // lh(12.5), a section label's line
 const LABEL_GAP: f32 = 6.0;
 const CARD_W: f32 = 164.0;
 const CARD_H: f32 = 56.0;
@@ -326,13 +326,13 @@ const LIST_PAD: f32 = 4.0;
 
 /// Where the strip under the page's first label sits, `h` tall.
 fn strip(h: f32) -> Rect {
-    Rect::new(STRIP_X, CONTENT.y + LABEL + LABEL_GAP, STRIP_W, h)
+    Rect::new(STRIP_X, content().y + LABEL + LABEL_GAP, STRIP_W, h)
 }
 
 /// The Brand and Filament pages' list, under their label, with room for the chips' edges at either end.
 pub(crate) fn list_viewport() -> Rect {
-    let top = CONTENT.y + LABEL + LABEL_GAP - LIST_PAD;
-    Rect::new(CONTENT.x, top, CONTENT.w, CONTENT.bottom() + LIST_PAD - top)
+    let top = content().y + LABEL + LABEL_GAP - LIST_PAD;
+    Rect::new(content().x, top, content().w, content().bottom() + LIST_PAD - top)
 }
 
 pub(crate) fn list_limit(n: usize, h: f32) -> f32 {
@@ -384,7 +384,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, b: &BoxModel, e: &Edit) {
 
 /// The summary: Same as, the four rows, and Read tag, Write tag, the picked filament, and Save.
 fn summary(ui: &mut Ui<Action>, s: &State, b: &BoxModel, e: &Edit, slot: &Slot, enabled: bool) {
-    let (top, bottom) = CONTENT.split_bottom(52.0, 10.0);
+    let (top, bottom) = content().split_bottom(52.0, 10.0);
     bottom_row(ui, s, b, e, slot, bottom, enabled);
 
     let mut y = top.y;
@@ -395,24 +395,29 @@ fn summary(ui: &mut Ui<Action>, s: &State, b: &BoxModel, e: &Edit, slot: &Slot, 
         let hits = ui.hit_count();
         let db = database(s, b);
         let max = max_scroll(ui, s, b, e, Scroll::SameAs);
-        let mut x = CONTENT.x - e.same_as_x.clamp(0.0, max);
+        let mut x = content().x - e.same_as_x.clamp(0.0, max);
         for sl in others {
             let r = Rect::new(x, y, CARD_W, CARD_H);
             x += CARD_W + STRIP_GAP;
             if r.right() < STRIP_X || r.x > 800.0 {
                 continue;
             }
-            same_as_card(ui, db, e, sl, r, enabled);
+            same_as_card(ui, db, e, (sl, s.slot_left(sl.index)), r, enabled);
         }
         ui.clip_hits(hits, strip(CARD_H));
         y += CARD_H + 4.0 + 12.0;
     }
 
     let rows = summary_rows(ui, s, b, e);
-    let card = Rect::new(top.x, y, top.w, rows.len() as f32 * 52.0);
+    // 52 tall, or as tall as the room above the tag hint over the bottom row allows (the Q2's screen).
+    let one = e.tag_only || e.blank.is_some();
+    let hint = !one && slot.index != EXTERNAL_SLOT && model::slot_actions(b, slot).rfid_needs_unload;
+    let room = if hint { bottom.y - 8.0 - lh(parts::HINT) - 6.0 } else { top.bottom() } - y;
+    let row_h = (room / rows.len().max(1) as f32).floor().clamp(44.0, 52.0);
+    let card = Rect::new(top.x, y, top.w, rows.len() as f32 * row_h);
     widgets::card(ui, card);
     for (i, (step, value)) in rows.into_iter().enumerate() {
-        let r = Rect::new(card.x, card.y + i as f32 * 52.0, card.w, 52.0);
+        let r = Rect::new(card.x, card.y + i as f32 * row_h, card.w, row_h);
         summary_row(ui, r, i == 0, step, value, enabled);
     }
 }
@@ -466,24 +471,24 @@ fn summary_row(ui: &mut Ui<Action>, r: Rect, first: bool, step: Step, value: Val
     ui.push(Draw::Icon { icon: Icon::ChevronRight, x: chevron, y: cy - 10.0, size: 20.0, color: ink_3 });
     let x = inner.x + 90.0 + 12.0;
     let room = chevron - 12.0 - x;
-    let style = TextStyle::new(17.0, SEMIBOLD);
-    let top = cy - lh(17.0) / 2.0;
+    let style = TextStyle::new(19.0, SEMIBOLD);
+    let top = cy - lh(19.0) / 2.0;
     match value {
         Value::Material(family, sub) => {
-            let w = widgets::text_fit(ui, x, top, lh(17.0), &family, style, ink, room);
+            let w = widgets::text_fit(ui, x, top, lh(19.0), &family, style, ink, room);
             if let Some(sub) = sub {
                 let rest = format!("· {sub}");
-                widgets::text_fit(ui, x + w + 8.0, top, lh(17.0), &rest, style, ink_3, (room - w - 8.0).max(0.0));
+                widgets::text_fit(ui, x + w + 8.0, top, lh(19.0), &rest, style, ink_3, (room - w - 8.0).max(0.0));
             }
         }
         Value::Text(text) => {
-            widgets::text_fit(ui, x, top, lh(17.0), &text, style, ink, room);
+            widgets::text_fit(ui, x, top, lh(19.0), &text, style, ink, room);
         }
         Value::Color(c, name) => {
             let sw = Rect::new(x, cy - 12.0, 24.0, 24.0);
             let ring = Some(Ring::inset(Color::hex_alpha(0xffffff, 0.2), 1.0));
             ui.push(Draw::Box { r: sw, radius: 6.0, fill: c.unwrap_or(Color::TRANSPARENT), ring });
-            widgets::text_fit(ui, sw.right() + 8.0, top, lh(17.0), &name, style, ink, (room - 32.0).max(0.0));
+            widgets::text_fit(ui, sw.right() + 8.0, top, lh(19.0), &name, style, ink, (room - 32.0).max(0.0));
         }
     }
     if enabled {
@@ -491,12 +496,20 @@ fn summary_row(ui: &mut Ui<Action>, r: Rect, first: bool, step: Step, value: Val
     }
 }
 
-/// A Same as card: the slot's spool with its label, the filament without its brand, and the brand under it.
-fn same_as_card(ui: &mut Ui<Action>, db: Option<&[Filament]>, e: &Edit, sl: &Slot, r: Rect, enabled: bool) {
+/// A Same as card: the slot's spool with what's `left` on it and its label, the filament without its brand, and the
+/// brand under it.
+fn same_as_card(
+    ui: &mut Ui<Action>,
+    db: Option<&[Filament]>,
+    e: &Edit,
+    (sl, left): (&Slot, Option<f32>),
+    r: Rect,
+    enabled: bool,
+) {
     let copied = sl.filament_id == e.picked.filament && sl.color == e.picked.color;
     let kind = if copied { ButtonKind::On } else { ButtonKind::Plain };
-    widgets::button(ui, r, kind, Label::new("", 14.0), BoxAction::SameAs(sl.index).into(), enabled);
-    parts::slot_spool(ui, r.x + 8.0 + 19.0, r.center_y(), 38.0, sl, false, true);
+    widgets::button(ui, r, kind, Label::new("", 15.0), BoxAction::SameAs(sl.index).into(), enabled);
+    parts::slot_spool(ui, (r.x + 8.0 + 19.0, r.center_y()), 38.0, sl, false, true, left);
     let id = sl.filament_id.as_deref().unwrap_or_default();
     let (name, brand) = match db.and_then(|db| db.iter().find(|f| f.id == id)) {
         Some(f) => (filaments::short_name(f).to_string(), f.vendor.clone()),
@@ -508,8 +521,8 @@ fn same_as_card(ui: &mut Ui<Action>, db: Option<&[Filament]>, e: &Edit, sl: &Slo
     let x = r.x + 8.0 + 38.0 + 8.0;
     let w = r.right() - 8.0 - x;
     let top = r.center_y() - (17.5 + 15.0) / 2.0;
-    widgets::text_fit(ui, x, top, 17.5, &name, TextStyle::new(14.0, CONTROL), ink, w);
-    widgets::text_fit(ui, x, top + 17.5, 15.0, &brand, TextStyle::new(12.0, CONTROL), t.ink_3, w);
+    widgets::text_fit(ui, x, top, 17.5, &name, TextStyle::new(15.0, CONTROL), ink, w);
+    widgets::text_fit(ui, x, top + 17.5, 15.0, &brand, TextStyle::new(13.5, CONTROL), t.ink_3, w);
 }
 
 /// The bottom row: Read tag, Write tag, the picked filament, and Save, or the picked filament and a primary Write
@@ -524,7 +537,7 @@ fn bottom_row(ui: &mut Ui<Action>, s: &State, b: &BoxModel, e: &Edit, slot: &Slo
         } else {
             ("Write tag", BoxAction::WriteTag, b.can_write_tag)
         };
-        let style = TextStyle::new(16.0, widgets::CONTROL);
+        let style = TextStyle::new(17.0, widgets::CONTROL);
         let w = (20.0 + 18.0 + 7.0 + ui.measure(ui.tr(text), &style) + 20.0).max(160.0);
         let rect = Rect::new(bottom.right() - w, bottom.y, w, 52.0);
         let on = enabled && can && e.picked.filament.is_some() && e.picked.color.is_some();
@@ -532,14 +545,14 @@ fn bottom_row(ui: &mut Ui<Action>, s: &State, b: &BoxModel, e: &Edit, slot: &Slo
             ui,
             rect,
             ButtonKind::Primary,
-            Label::new(ui.tr(text), 16.0).icon(Icon::WriteTag, 18.0),
+            Label::new(ui.tr(text), 17.0).icon(Icon::WriteTag, 18.0),
             action.into(),
             on,
         );
         rect
     } else {
         if slot.index != EXTERNAL_SLOT {
-            let style = TextStyle::new(15.0, widgets::CONTROL);
+            let style = TextStyle::new(16.0, widgets::CONTROL);
             if a.rfid_needs_unload {
                 parts::rfid_hint(ui, b, bottom);
             } else if slot.present && !a.left_out {
@@ -548,7 +561,7 @@ fn bottom_row(ui: &mut Ui<Action>, s: &State, b: &BoxModel, e: &Edit, slot: &Slo
                     ui,
                     Rect::new(bottom.x, bottom.y, w, 52.0),
                     ButtonKind::Plain,
-                    Label::new(ui.tr("Read tag"), 15.0).icon(Icon::Nfc, 18.0),
+                    Label::new(ui.tr("Read tag"), 16.0).icon(Icon::Nfc, 18.0),
                     BoxAction::ReadTag(slot.index).into(),
                     a.rfid,
                 );
@@ -563,7 +576,7 @@ fn bottom_row(ui: &mut Ui<Action>, s: &State, b: &BoxModel, e: &Edit, slot: &Slo
                     ui,
                     Rect::new(left, bottom.y, w, 52.0),
                     ButtonKind::Plain,
-                    Label::new(ui.tr("Write tag"), 15.0).icon(Icon::WriteTag, 18.0),
+                    Label::new(ui.tr("Write tag"), 16.0).icon(Icon::WriteTag, 18.0),
                     BoxAction::WriteTag.into(),
                     on,
                 );
@@ -575,21 +588,21 @@ fn bottom_row(ui: &mut Ui<Action>, s: &State, b: &BoxModel, e: &Edit, slot: &Slo
             ui,
             save,
             ButtonKind::Primary,
-            Label::new(ui.tr("Save"), 16.0),
+            Label::new(ui.tr("Save"), 17.0),
             BoxAction::Save.into(),
             enabled && e.picked.filament.is_some(),
         );
         save
     };
     let name = picked_label(s.language(), picked_data_name(s, b, e));
-    let name_style = TextStyle::new(15.0, SEMIBOLD);
+    let name_style = TextStyle::new(16.0, SEMIBOLD);
     let max_w = primary.x - 12.0 - left - 34.0 - 8.0;
     let fitted = ui.fit(&name, &name_style, max_w.max(0.0));
     let w = ui.measure(&fitted, &name_style);
     let start = if one { left } else { primary.x - 12.0 - w - 8.0 - 34.0 };
     let mid = bottom.center_y();
     widgets::spool(ui, start + 17.0, mid, 34.0, e.picked.color, true, false);
-    widgets::text(ui, start + 42.0, mid - lh(15.0) / 2.0, lh(15.0), &fitted, name_style, ui.theme.ink);
+    widgets::text(ui, start + 42.0, mid - lh(16.0) / 2.0, lh(16.0), &fitted, name_style, ui.theme.ink);
 }
 
 /// The Material page: the families, then the picked family's types when it has several.
@@ -611,7 +624,7 @@ pub(crate) fn material_choices(
     type_act: impl Fn(String) -> Action,
     enabled: bool,
 ) {
-    let c = CONTENT;
+    let c = content();
     let family = filaments::family_of(kind).to_string();
     let pairs = |v: Vec<String>| v.into_iter().map(|x| (x.clone(), x)).collect::<Vec<_>>();
     let families = pairs(filaments::families(offer));
@@ -733,18 +746,18 @@ pub(crate) fn list_choices(
     let grid = Rect::new(v.x, v.y + LIST_PAD - scroll, v.w, 0.0);
     parts::chip_grid(ui, grid, Some(v), LIST_COLS, h, 16.0, options, value, make, enabled);
     scroll::clip(ui, v, hits, RAIL);
-    widgets::section_label(ui, CONTENT.x, CONTENT.y, label);
+    widgets::section_label(ui, content().x, content().y, label);
 }
 
 /// How wide an In use swatch is: its slots' labels, with the check in front when it's the picked color.
 fn in_use_width(ui: &Ui<Action>, labels: &str, on: bool) -> f32 {
-    let text = ui.measure(labels, &TextStyle::new(13.0, BOLD)) + if on { 16.0 + 4.0 } else { 0.0 };
+    let text = ui.measure(labels, &TextStyle::new(14.0, BOLD)) + if on { 16.0 + 4.0 } else { 0.0 };
     (text + 16.0).max(70.0)
 }
 
 /// The Color page: In use as a sideways strip, then the whole palette at once.
 fn color_page(ui: &mut Ui<Action>, s: &State, b: &BoxModel, e: &Edit, enabled: bool) {
-    let c = CONTENT;
+    let c = content();
     let mut y = c.y;
     let used = in_use(b);
     if !used.is_empty() {
@@ -763,14 +776,14 @@ fn color_page(ui: &mut Ui<Action>, s: &State, b: &BoxModel, e: &Edit, enabled: b
             }
             swatch(ui, r, *color, on, enabled);
             let ink = if color.luma() > 0.5 { Color::hex(0x222222) } else { Color::WHITE };
-            let style = TextStyle::new(13.0, BOLD);
+            let style = TextStyle::new(14.0, BOLD);
             let tw = ui.measure(labels, &style) + if on { 20.0 } else { 0.0 };
             let mut tx = r.center_x() - tw / 2.0;
             if on {
                 ui.push(Draw::Icon { icon: Icon::Check, x: tx, y: r.center_y() - 8.0, size: 16.0, color: ink });
                 tx += 20.0;
             }
-            widgets::text(ui, tx, r.center_y() - lh(13.0) / 2.0, lh(13.0), labels, style, ink);
+            widgets::text(ui, tx, r.center_y() - lh(14.0) / 2.0, lh(14.0), labels, style, ink);
         }
         ui.clip_hits(hits, strip(SWATCH_H));
         y += SWATCH_H + 4.0 + 12.0;

@@ -2,9 +2,11 @@
 // slot a printing print doesn't use also ejects and edits while it prints (slotActions). A slot marked Tangled says so,
 // with Clear Tangled, and doesn't load until it's cleared. A slot on a Box left out until it has the Valve Oil Box
 // firmware shows no Load or tag buttons; the printer warning above every screen says why.
-// The external spool shows what the USB spool tag reader last did while one is plugged in.
+// The external spool shows what the USB spool tag reader last did while one is plugged in. While spools are kept on the
+// printer, what's used from the slot's spool or left on it opens the spool's page. What this printer measured of the
+// filament shows with Clear.
 import { lazy, Suspense, useState } from 'react'
-import { ArrowDown, ArrowUp, Flame, Nfc, Pencil, RefreshCw, Tag } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Flame, Nfc, Pencil, RefreshCw, Tag } from 'lucide-react'
 import { Spool } from '../Spool'
 import { Notice } from '../ui'
 import { SLOT_SPOOL } from './BoxUnits'
@@ -17,11 +19,19 @@ import { BackupButton } from './BackupDialog'
 import { BoxButton } from './Operation'
 import { FilamentDialog } from './FilamentDialog'
 import { TagChip } from './TagChip'
+import { brandedName } from './filament-choices'
+import { SlotSpool } from '../spoolman/SlotSpool'
+import { useSlotSpool } from '../spoolman/library-store'
+import { useSlotLeft } from '../spoolman/slot-left'
+import { ClearMeasured } from '../tune/ClearMeasured'
+import { MeasuredChips } from '../tune/MeasuredChips'
+import { useMeasuredHere } from '../tune/use-measured'
 import { t } from '../../i18n'
 import { record } from '../../lib/json'
 
 // Loaded when first opened, as few people write tags.
 const TagWriteDialog = lazy(() => import('../TagWriteDialog').then((m) => ({ default: m.TagWriteDialog })))
+const SpoolPage = lazy(() => import('../spoolman/SpoolPage').then((m) => ({ default: m.SpoolPage })))
 
 const JOG = 10
 
@@ -93,14 +103,14 @@ function TagReaderRow() {
   )
 }
 
-/** Load or Unload, Eject, and Cut, as fit where the slot's filament is, and In/Out. */
+/** Load or Unload, Eject, and Cut, as fit where the slot's filament is, and Pull back and Feed, which point as the filament path above does. */
 function SlotActions({ box, slot }: { box: BoxState; slot: QidiBoxSlot }) {
   const a = slotActions(box, slot)
   const ready = usePrinter((s) => s.conn === 'open' && s.klippy === 'ready')
   const isBox = slot.index !== QIDI_BOX_EXTERNAL_SLOT
   const shown = shownButtons(box, slot)
   const loads = shown.load || shown.unload
-  const jogs = box.canJog && isBox
+  const jogs = box.canJog && isBox && box.printState !== 'printing'
   const row = loads || shown.eject || shown.cut || jogs
   return (
     <div className={a.rfidHint ? 'mt-1' : row ? 'mt-3.5' : ''}>
@@ -122,11 +132,11 @@ function SlotActions({ box, slot }: { box: BoxState; slot: QidiBoxSlot }) {
           )}
           {jogs && (
             <span className="inline-flex">
-              <button className="btn btn-sm rounded-r-none! px-2!" disabled={!a.jog} onClick={() => send(boxCommands.jog(slot.index, JOG))} title={t('box.slot.jog_in_title', { mm: JOG })} aria-label={t('box.slot.jog_in_title', { mm: JOG })}>
-                <ArrowUp size={14} /> {t('box.slot.jog_in')}
+              <button className="btn btn-sm rounded-r-none! px-2!" disabled={!a.jog} onClick={() => send(boxCommands.jog(slot.index, -JOG))} title={t('box.slot.jog_out_title', { mm: JOG })} aria-label={t('box.slot.jog_out_title', { mm: JOG })}>
+                <ArrowLeft size={14} /> {t('box.slot.jog_out')}
               </button>
-              <button className="btn btn-sm ml-px rounded-l-none! px-2!" disabled={!a.jog} onClick={() => send(boxCommands.jog(slot.index, -JOG))} title={t('box.slot.jog_out_title', { mm: JOG })} aria-label={t('box.slot.jog_out_title', { mm: JOG })}>
-                <ArrowDown size={14} /> {t('box.slot.jog_out')}
+              <button className="btn btn-sm ml-px rounded-l-none! px-2!" disabled={!a.jog} onClick={() => send(boxCommands.jog(slot.index, JOG))} title={t('box.slot.jog_in_title', { mm: JOG })} aria-label={t('box.slot.jog_in_title', { mm: JOG })}>
+                {t('box.slot.jog_in')} <ArrowRight size={14} />
               </button>
             </span>
           )}
@@ -143,15 +153,20 @@ function SlotActions({ box, slot }: { box: BoxState; slot: QidiBoxSlot }) {
 export function SlotPanel({ box, slot }: { box: BoxState; slot: QidiBoxSlot }) {
   const [editOpen, setEditOpen] = useState(false)
   const [tagOpen, setTagOpen] = useState(false)
+  const [spoolOpen, setSpoolOpen] = useState(false)
+  // An empty slot has a spool only when it was given one.
+  const held = useSlotSpool(slot.index)
+  const spool = held && (slot.present || held.id != null) ? held : null
+  const left = useSlotLeft(slot.index)
   const status = usePrinter((s) => s.conn === 'open' && s.klippy === 'ready' ? s.status.vo_box_runout_continue : undefined)
   const { order, candidates, offered } = backupSource(status, slot.index)
   const backups = order.length ? `${t('box.backups.title')} · ${order.map(qidiBoxSlotLabel).join(' → ')}` : null
   const isBox = slot.index !== QIDI_BOX_EXTERNAL_SLOT
+  const here = useMeasuredHere()
   // The external spool while its filament isn't at the toolhead: an empty spool and its saved filament dimmed.
   const idle = externalIdle(box, slot)
-  // The filament as one name: the vendor, then its name, unless the name already starts with it ("QIDI PLA Basic").
   const name = slot.name ?? slot.type
-  const filament = !slot.present ? t('box.empty') : name ? (slot.vendor && !name.toLowerCase().startsWith(slot.vendor.toLowerCase()) ? `${slot.vendor} ${name}` : name) : t('box.unknown_filament')
+  const filament = !slot.present ? t('box.empty') : name ? brandedName(slot.vendor, name) : t('box.unknown_filament')
   // A saved backup order comes before the runout setting, Pause included. Without one, Pause shows no line.
   const runout = backups ?? runoutText(box, slot)
   // The format of the NFC tag the spool was read from, which a gold chip beside its name marks and its line names.
@@ -169,15 +184,15 @@ export function SlotPanel({ box, slot }: { box: BoxState; slot: QidiBoxSlot }) {
           the rest of the card and wraps rather than being cut. */}
       <div className="@container">
         <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3">
-          {/* 44 px with its ring, as tall as the two lines beside it, and the same size as the slots' spools. */}
+          {/* The same size as the slots' spools, and smaller in a narrow card, which leaves the name the room. */}
           <div className="row-span-2">
-            <Spool slot={idle ? { ...slot, present: false } : slot} size={SLOT_SPOOL} label={false} loaded={box.loadedSlot === slot.index} />
+            <Spool slot={idle ? { ...slot, present: false } : slot} size={SLOT_SPOOL} label={false} loaded={box.loadedSlot === slot.index} left={left} className="h-auto w-13 @min-[20rem]:w-[70px]" />
           </div>
-          <div className="section-label col-start-2 self-center">{slotOverline(box, slot)}</div>
+          <div className="section-label col-start-2 self-end">{slotOverline(box, slot)}</div>
           <TagButtons box={box} slot={slot} onWrite={() => setTagOpen(true)} />
           {/* The filament's name is its edit button: material, brand, and color. The tag chip follows it, outside the
               button, which hides its own icons while it's disabled. */}
-          <div className="col-span-2 col-start-2 row-start-2 flex min-w-0 items-center gap-2 @min-[24rem]:col-end-3">
+          <div className="col-span-2 col-start-2 row-start-2 flex min-w-0 items-center self-start gap-2 @min-[24rem]:col-end-3">
             {box.canEditFilament && slot.present ? (
               <button type="button" className="sp-edit min-w-0" disabled={!slotActions(box, slot).edit} onClick={() => setEditOpen(true)} title={t('box.slot.change_filament')}>
                 <span className={`min-w-0 [overflow-wrap:anywhere] ${idle ? 'text-ink-3' : ''}`}>{filament}</span>
@@ -190,14 +205,21 @@ export function SlotPanel({ box, slot }: { box: BoxState; slot: QidiBoxSlot }) {
           </div>
         </div>
       </div>
-      {details.length > 0 && (
-        <div className="mt-2.5 flex flex-wrap gap-x-3.5 gap-y-1 text-[12.5px] text-ink-3">
+      {(details.length > 0 || spool) && (
+        <div className="mt-2.5 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[12.5px] text-ink-3">
+          {spool && <SlotSpool spool={spool} onOpen={() => setSpoolOpen(true)} />}
           {details.map((d) => (
             <span key={d.key} className={`inline-flex items-center gap-1 ${d.cls ?? ''}`}>
               {d.icon}
               {d.text}
             </span>
           ))}
+        </div>
+      )}
+      {slot.present && !idle && here.of(slot.filamentId) && (
+        <div className="mt-2 flex flex-wrap items-center gap-1">
+          <MeasuredChips here={here} filament={slot.filamentId} missing={false} edit />
+          <ClearMeasured here={here} filament={slot.filamentId} />
         </div>
       )}
       {!isBox && <TagReaderRow />}
@@ -207,6 +229,11 @@ export function SlotPanel({ box, slot }: { box: BoxState; slot: QidiBoxSlot }) {
       {tagOpen && (
         <Suspense fallback={null}>
           <TagWriteDialog box={box} slot={slot} onClose={() => setTagOpen(false)} />
+        </Suspense>
+      )}
+      {spoolOpen && (
+        <Suspense fallback={null}>
+          <SpoolPage key={slot.index} slot={slot} onClose={() => setSpoolOpen(false)} />
         </Suspense>
       )}
     </section>

@@ -1,0 +1,99 @@
+{
+  "choose": "Elegir una impresora",
+  "not_answering": "No responde",
+  "this_printer": "Esta impresora",
+  "no_answer": "El servicio de emparejamiento no está disponible.",
+  "others": "Otras impresoras",
+  "away": "{{name}} no responde",
+  "pair": "Emparejar",
+  "not_now": "Ahora no",
+  "accept": "Aceptar",
+  "decline": "Rechazar",
+  "unpair": "Desemparejar",
+  "offer": {
+    "title": "{{name}} está en tu red",
+    "body": "Empareja las impresoras para compartir filamentos, bobinas, preajustes y actualizaciones."
+  },
+  "pairing": {
+    "title": "¿Emparejar con {{name}}?",
+    "asking": "Emparejando con {{name}}",
+    "compare_asked": "Acepta solo si {{name}} muestra el mismo número.",
+    "compare_asking": "Acepta en {{name}} si muestra el mismo número.",
+    "waiting": "Esperando a {{name}}…",
+    "all": "Se emparejarán todas estas impresoras: {{names}}.",
+    "control": "Quien pueda abrir una de estas impresoras podrá controlar la otra.",
+    "control_all": "Quien pueda abrir una de estas impresoras podrá controlarlas todas.",
+    "shared": "Compartirán {{kinds}}. Puedes cambiarlo en {{place}}.",
+    "share": "Compartir",
+    "paired": "Emparejada con {{name}}"
+  },
+  "ended": {
+    "declined": "{{name}} rechazó el emparejamiento.",
+    "timeout": "Nadie respondió a tiempo en {{name}}.",
+    "restarted": "Una de las impresoras se reinició antes de terminar el emparejamiento.",
+    "unreachable": "{{name}} dejó de responder.",
+    "changed": "Algo en la red cambió lo que se enviaron las impresoras, así que no se emparejaron.",
+    "unpaired": "Esta impresora se desemparejó.",
+    "other": "El emparejamiento con {{name}} no terminó."
+  },
+  "alert": {
+    "finished": "Impresión terminada en {{name}}",
+    "failed": "La impresión falló en {{name}}",
+    "paused": "Impresión en pausa en {{name}}",
+    "klipper": "Klipper se detuvo en {{name}}",
+    "more": "{{n}} más"
+  },
+  "share": {
+    "filaments": "Filamentos",
+    "spools": "Bobinas",
+    "presets": "Preajustes de temperatura",
+    "notifications": "Servicios de notificación",
+    "alerts": "Alertas",
+    "downloads": "Descargas de actualizaciones",
+    "queue": "Cola de impresión"
+  },
+  "settings": {
+    "none": "No se encontraron otras impresoras con Valve Oil.",
+    "found": "En tu red",
+    "add": "Añadir por dirección",
+    "address": "Dirección",
+    "unpair_title": "¿Desemparejar {{name}}?",
+    "unpair_self": "¿Desemparejar esta impresora?",
+    "unpair_body": "Conserva sus filamentos, bobinas, preajustes y servicios de notificación. Los cambios posteriores no se comparten.",
+    "update_needed": "Necesita una actualización para compartir {{kinds}}.",
+    "not_shared": "{{name}} no se comparte.",
+    "full": "Una impresora admite como máximo 10 servicios de notificación."
+  },
+  "same": {
+    "strip": "Algunos elementos parecen iguales en dos impresoras.",
+    "review": "Revisar",
+    "title": "Elementos que parecen iguales",
+    "join": "Unir",
+    "keep_both": "Conservar ambos",
+    "other_differs": "Otros ajustes son diferentes.",
+    "name_for": "Nombre nuevo para el de {{name}}",
+    "name_taken": "Hace falta otro nombre.",
+    "join_n": "Unir {{n}}"
+  },
+  "overview": {
+    "none": "No hay impresoras emparejadas."
+  },
+  "stats": {
+    "title": "Estadísticas de impresión",
+    "period": "Periodo",
+    "days": "{{n}} días",
+    "all": "Todas las impresoras",
+    "time": "Tiempo de impresión",
+    "finished": "Terminadas: {{n}} de {{total}}",
+    "since": "Desde el {{date}}",
+    "update": "{{name}} contará aquí cuando esté actualizada y no esté imprimiendo.",
+    "empty": "No se imprimió nada en este periodo.",
+    "longest": "Impresión más larga",
+    "busiest": "Impresora más activa",
+    "reach": "Filamento de punta a punta",
+    "reach_eiffel": "{{n}}× la altura de la Torre Eiffel",
+    "reach_bridge": "{{n}}× la longitud del puente Golden Gate",
+    "reach_everest": "{{n}}× la altura del monte Everest",
+    "reach_marathon": "{{n}}× un maratón"
+  }
+}

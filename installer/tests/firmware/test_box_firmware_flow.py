@@ -758,7 +758,8 @@ class MainboardFirmwareFlowTests(UsbBoardFlowCases, unittest.TestCase):
         paths, reporter = harness.printer_home(
             "mainboard-firmware-flow-", config={"MCU_ID.cfg": "[mcu]\nserial: /dev/serial/by-id/mcu\n"},
             firmware=harness.qidi_firmware(firmware, soc_prefix),
-            bundle={"scripts/flash_mcu_firmware.py": TOOL, mainboard_firmware.MANIFEST: json.dumps(manifest)})
+            bundle={"scripts/flash_mcu_firmware.py": TOOL, mainboard_firmware.MANIFEST: json.dumps(manifest),
+                    **{path: (REPO_ROOT / path).read_text() for path in BOARD_MANIFEST_PATHS["mcu"][1:]}})
         return paths, Printer(manifest, stock, boot, {"mcu": kind}, **kwargs), reporter
 
     one_board = fixture
@@ -856,9 +857,9 @@ class MainboardFirmwareFlowTests(UsbBoardFlowCases, unittest.TestCase):
         self.assertEqual(self.execute(paths, printer, reporter, "install"), 0)
         self.assertEqual((printer.transfers, self.identity(printer)), ([("mcu", False)], "stock"))
 
-    def test_smart5_mainboard_is_left_alone(self):
-        # No manifest pins a Smart 5 mainboard image, so every action stops before any read or service change.
-        paths, printer, reporter = self.fixture("stock", soc_prefix="S5_SOC_", firmware="01.01.02.01")
+    def test_q2_mainboard_is_left_alone(self):
+        # No manifest pins a Q2 mainboard image, so every action stops before any read or service change.
+        paths, printer, reporter = self.fixture("stock", soc_prefix="QD_Q2_SOC_", firmware="01.01.03.04")
         for action in ("status", "install", "restore"):
             with self.subTest(action=action), self.assertRaises(mainboard_firmware.MainboardFirmwareError):
                 self.execute(paths, printer, reporter, action)
@@ -883,6 +884,8 @@ class MainboardFirmwareFlowTests(UsbBoardFlowCases, unittest.TestCase):
             if "mcu" not in managed_boards(REPO_ROOT, printer):
                 continue
             pinned = pinned_board_image(REPO_ROOT, printer, "mcu")
+            if printer.id == "smart5":
+                continue  # its own image, which the THR's tool programs
             cases += [(pinned.firmware, build, build in ("stock", pinned.build)) for build in images]
         seen = []
 
@@ -950,6 +953,7 @@ class Boards(harness.Host):
         self.boards = dict(boards)
         # Image specs that differ from the Max 4's, by board kind (the Smart 5's THR).
         self.specs = specs or {}
+        self.bootloaders = {}  # admitted bootloaders that differ from the Max 4's, by board kind
         self.commands = {}
         self.heaters = ["extruder", "heater_bed", "heater_generic chamber"]
         self.snapshots = []
@@ -970,7 +974,7 @@ class Boards(harness.Host):
         boot, app = self.boards[name]
         kind = self.kind(name)
         spec = self.specs.get(kind) or image_spec_of(kind)
-        bootloaders = (sorted(thr_bootloaders.ADMITTED_BOOTLOADERS) if kind == "thr"
+        bootloaders = ([self.bootloaders[kind]] if kind in self.bootloaders else sorted(thr_bootloaders.PROFILES) if kind == "thr"
                        else [entry["sha256"] for entry in BOARD_MANIFESTS[kind]["bootloaders"]])
         return {"bootloader_sha256": bootloaders[0] if boot == "admitted" else UNKNOWN,
                 **({"bootloader_build": bootloaders[0]} if boot == "inert" else {}),
@@ -1007,7 +1011,7 @@ class Boards(harness.Host):
             self.on_snapshot(kwargs)
         assert all(state in ("inactive", "failed") for state in self.states.values()), "serial access while services run"
         tool = Path(command[1]).name
-        name = ("thr" if tool == "flash_thr_firmware.py" else "mcu" if tool == "flash_mcu_firmware.py"
+        name = ("mcu" if "smart5-mcu-valve-oil-v1.json" in command else "thr" if tool == "flash_thr_firmware.py" else "mcu" if tool == "flash_mcu_firmware.py"
                 else {usb: box for box, usb in BOARD_USB.items()}[command[command.index("--usb") + 1]])
         self.snapshots.append(name)
         self.commands[name] = command
@@ -1244,23 +1248,43 @@ class BoardAdmissionTests(unittest.TestCase):
         self.assertEqual((len(printer.snapshots), printer.stops, starting), (reads, stops, []))
         self.assertEqual({status.state for status in admission.boards}, {board_firmware.CURRENT})
 
-    def test_smart5_gets_its_own_thr_image_and_its_mainboard_is_left_alone(self):
-        # The Smart 5's THR runs 02.02.01.09 under its own manifest; its i.MX RT mainboard isn't read or flashed.
-        smart5_thr = json.loads((REPO_ROOT / "firmware/thr-02.02.01.09.json").read_text())
-        paths, printer, reporter = self.fixture({"thr": ("admitted", "stock"), "box1": ("admitted", "stock")},
-                                                firmware="01.01.02.01", soc_prefix="S5_SOC_",
-                                                specs={"thr": smart5_thr["thr"]})
+    def smart5(self, mcu, **kwargs):
+        specs = {"thr": json.loads((REPO_ROOT / "firmware/thr-02.02.01.09.json").read_text())["thr"],
+                 "mcu": json.loads((REPO_ROOT / "firmware/smart5-mcu-valve-oil-v1.json").read_text())["mcu"]}
+        paths, printer, reporter = self.fixture(
+            {"thr": ("admitted", "stock"), "mcu": mcu, "box1": ("admitted", "stock")}, firmware="01.01.02.01",
+            soc_prefix="S5_SOC_", specs=specs, **kwargs)
+        printer.bootloaders = {"mcu": thr_bootloaders.SMART5_MAINBOARD.sha256}
         printer.heaters = ["extruder", "heater_bed"]  # no chamber heater
+        return paths, printer, reporter, specs
+
+    def test_smart5_gets_its_own_thr_and_mainboard_images(self):
+        paths, printer, reporter, specs = self.smart5(("admitted", "stock"))
         board_printer, admission = self.preflight(paths, printer, reporter)
         self.assertEqual(board_printer.id, "smart5")
-        self.assertEqual([status.board for status in admission.boards], ["thr", "box1"])
+        self.assertEqual([status.board for status in admission.boards], ["thr", "mcu", "box1"])
         self.assertTrue(admission.admitted)
-        self.assertEqual(sorted(printer.snapshots), ["box1", "thr"])
-        thr_read = printer.commands["thr"]
-        self.assertEqual(thr_read[thr_read.index("--manifest") + 1], "thr-02.02.01.09.json")
+        self.assertEqual(sorted(printer.snapshots), ["box1", "mcu", "thr"])
+        for board, manifest in (("thr", "thr-02.02.01.09.json"), ("mcu", "smart5-mcu-valve-oil-v1.json")):
+            read = printer.commands[board]
+            self.assertEqual(read[read.index("--manifest") + 1], manifest)
         calls, delivery = self.deliver(paths, printer, reporter, board_printer, admission)
-        self.assertEqual(calls, [("thr", None, smart5_thr["thr"]["patched_sha256"]), ("box", (1,), None)])
+        self.assertEqual(calls, [("thr", None, specs["thr"]["patched_sha256"]), ("mcu", True, "patched"), ("box", (1,), None)])
         self.assertEqual({status.state for status in delivery.admission.boards}, {board_firmware.CURRENT})
+
+    def test_a_smart5_mainboard_this_release_doesnt_know_keeps_its_firmware_and_stops_nothing_else(self):
+        for mcu in (("unknown", "stock"), ("admitted", "unknown")):
+            for existing in (False, True):
+                with self.subTest(mcu=mcu, existing=existing):
+                    paths, printer, reporter, _ = self.smart5(mcu, existing=existing)
+                    board_printer, admission = self.preflight(paths, printer, reporter)
+                    self.assertTrue(admission.admitted and admission.delivery_admitted)
+                    self.assertIn(admission.board("mcu").state, board_firmware.UNADMITTED_STATES)
+                    calls, delivery = self.deliver(paths, printer, reporter, board_printer, admission)
+                    self.assertEqual([call[0] for call in calls], ["thr", "box"])
+                    self.assertEqual({result.board: result.outcome for result in delivery.results}["mcu"], "not_admitted")
+                    self.assertIn("the rest of Valve Oil works without it", reporter.stream.getvalue())
+                    self.assertTrue(board_firmware.load_board_admission(paths).delivery_admitted)
 
     def test_q2_gets_the_max4_thr_image_and_the_box_build_and_its_mainboard_is_left_alone(self):
         # The Q2's THR runs the Max 4's 02.02.01.08 image, and its Boxes, on the 02.03.01.13 its package carries, get

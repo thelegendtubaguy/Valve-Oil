@@ -80,6 +80,10 @@ EJECT_SPEED, EJECT_ACCEL = 100., 50.
 # pull-back's pieces, between which it checks the slot's inlet.
 HUB_CLEAR_LIMIT = 1500.
 STRANDED_PIECE = 40.
+# An unload whose pull-back ran out slipped on its filament, or a piece broke
+# off in the hub. One more pull, slow enough to grip, brings slipped filament
+# the rest of the way: 160 mm on a Max 4 (2026-12-28).
+SLOW_LIMIT, SLOW_SPEED, SLOW_ACCEL = 500., 20., 100.
 # The unload's pull out of the toolhead: how far past the extruder retract
 # length it may go, mm, its speed, which QIDI's own retracts use, mm/s, and
 # its acceleration, mm/s^2, unless the unload's is lower.
@@ -130,6 +134,10 @@ EXTERNAL_RETRY = 5.
 SLOT_EMPTY, SLOT_PARKED, SLOT_LOADED, SLOT_LOADING = 0, 1, 2, 3
 SLOT_FAILED, SLOT_LOAD_FAILED = -1, -2
 STATE = "vo_box_load"
+# What a command's flow is recorded as (vo_box_flow_record).
+KINDS = {"LOAD": "load", "UNLOAD": "unload", "EJECT": "eject"}
+# vo_box_motion's kinds of measured distance.
+PUSH, PULL = "push", "pull"
 
 
 def _number(value):
@@ -154,6 +162,8 @@ class LoadFlows:
         self.printer = box.printer
         self.gcode = box.gcode
         self.reactor = box.reactor
+        # The slot a load has geared to the extruder, for the record.
+        self.geared_slot = None
         # Saved filament IDs already reported as not in the library.
         self.unknown_ids = set()
         for step, method in STEP_METHODS.items():
@@ -198,7 +208,7 @@ class LoadFlows:
         logging.info("vo_box_motion: %s", message)
         self.gcode.respond_info(message)
 
-    def _record_hub(self, slot, before):
+    def record_hub(self, slot, before):
         """vo_box_loaded_slot's record of the slot that fed the hub."""
         tracker = self.printer.lookup_object("vo_box_loaded_slot", None)
         record = getattr(tracker, "record_motion", None)
@@ -211,9 +221,10 @@ class LoadFlows:
 
     def _extrude(self, script):
         """Extruder moves in relative extrusion, keeping the G-code state."""
-        self.engine.run_gcode(
-            "SAVE_GCODE_STATE NAME=%s\nM83\n%s\nM400\n"
-            "RESTORE_GCODE_STATE NAME=%s" % (STATE, script, STATE))
+        with self.box.recorder.extruding(self.geared_slot):
+            self.engine.run_gcode(
+                "SAVE_GCODE_STATE NAME=%s\nM83\n%s\nM400\n"
+                "RESTORE_GCODE_STATE NAME=%s" % (STATE, script, STATE))
 
     def _top(self, slot):
         """The top of SLOT's filament's nozzle range, °C. A saved filament ID
@@ -479,24 +490,29 @@ class LoadFlows:
                 "load. Unload it first." % (label,), LOAD_FAILED)
         engine.save(self._name(slot), SLOT_LOADING)
         values = self.box.values(slot)
+        empty = not engine.toolhead_filament()
         with self.box.motion.borrow(slot) as rail:
             if not hub:
                 reached = rail.home(HUB, HUB_LIMIT, values["hub_speed"],
                                     values["hub_accel"]).triggered
-                self._record_hub(slot, False)
+                self.record_hub(slot, False)
                 if not reached:
                     engine.save(self._name(slot), SLOT_LOAD_FAILED)
                     return engine.fail(
                         "%s's filament didn't reach the Box hub within "
                         "%.0f mm." % (label, HUB_LIMIT), LOAD_FAILED)
             engine.save("last_load_slot", self._name(slot))
-            tripped = rail.home(TOOLHEAD, values["fast_length"],
-                                values["fast_speed"],
-                                values["load_accel"]).triggered
+            home = rail.home(TOOLHEAD, values["fast_length"],
+                             values["fast_speed"], values["load_accel"])
+            pushed, tripped = home.moved, home.triggered
             if not tripped:
-                tripped = rail.home(TOOLHEAD, self.box.approach_limit(slot),
-                                    values["approach_speed"],
-                                    values["load_accel"]).triggered
+                home = rail.home(TOOLHEAD, self.box.approach_limit(slot),
+                                 values["approach_speed"],
+                                 values["load_accel"])
+                pushed, tripped = pushed + home.moved, home.triggered
+        if tripped and empty and not hub:
+            # From the hub's sensor to the toolhead's, in one go.
+            self.box.measure(PUSH, slot, pushed)
         if not tripped and not self._stall_recovery(slot):
             engine.run_gcode("MOVE_TO_TRASH")
             engine.save(self._name(slot), SLOT_LOAD_FAILED)
@@ -523,9 +539,11 @@ class LoadFlows:
                 engine.run_gcode("MOVE_TO_TRASH")
                 return True
         self.box.motion.gear(slot)
+        self.geared_slot = slot
         try:
             self._move(self._stall_shake(first[1]))
         finally:
+            self.geared_slot = None
             self.box.motion.ungear(slot)
         tripped = self._push(slot, "push after the shake")
         engine.run_gcode("MOVE_TO_TRASH")
@@ -543,6 +561,7 @@ class LoadFlows:
                      position[0], position[1],
                      "the toolhead sensor tripped" if tripped
                      else "no trip")
+        self.box.recorder.mark("recovery", how=name, worked=tripped)
         if tripped:
             self._respond("Box load of %s recovered at the %s."
                           % (self.engine.slot_label(slot), name))
@@ -561,11 +580,12 @@ class LoadFlows:
         """Toolhead moves in the printer's frame, keeping the G-code state
         and acceleration."""
         _speed, accel = self._limits()
-        self.engine.run_gcode(
-            "SAVE_GCODE_STATE NAME=%s\n_VO_KNOWN_FRAME\nM83\nM204 S%d\n%s\n"
-            "M400\nM204 S%d\nRESTORE_GCODE_STATE NAME=%s"
-            % (STATE, min(SHAKE_ACCEL, accel), "\n".join(moves), accel,
-               STATE))
+        with self.box.recorder.extruding(self.geared_slot):
+            self.engine.run_gcode(
+                "SAVE_GCODE_STATE NAME=%s\n_VO_KNOWN_FRAME\nM83\nM204 S%d\n"
+                "%s\nM400\nM204 S%d\nRESTORE_GCODE_STATE NAME=%s"
+                % (STATE, min(SHAKE_ACCEL, accel), "\n".join(moves), accel,
+                   STATE))
 
     def _retry_moves(self, x, y, via_y):
         """QIDI's way to a retry position: along Y to VIA_Y, along X, then
@@ -629,6 +649,7 @@ class LoadFlows:
         engine, label = self.engine, self.engine.slot_label(slot)
         motion = self.box.motion
         motion.gear(slot)
+        self.geared_slot = slot
         try:
             engine.save("slot_sync", self._name(slot))
             engine.run_gcode("M106 S0")
@@ -637,11 +658,14 @@ class LoadFlows:
             if not passed:
                 diff_mv = max(diff_mv - DIFF_MV_STEP, DIFF_MV_FLOOR)
                 engine.save("diff_mv", round(diff_mv, 3))
+                self.box.recorder.mark("recovery", how="shake at the "
+                                       "load-cell check", worked=None)
                 self._move(self._cell_shake())
                 engine.run_gcode("MOVE_TO_TRASH")
                 passed = self._check(LOAD_CELL_CHECK, diff_mv,
                                      "second check after the shake")
             if not passed:
+                self.geared_slot = None
                 motion.ungear(slot)
                 engine.save("slot_sync", "slot-1")
                 engine.run_gcode("MOVE_TO_TRASH")
@@ -651,6 +675,8 @@ class LoadFlows:
             if motion.geared(slot):
                 motion.ungear(slot)
             raise
+        finally:
+            self.geared_slot = None
         if motion.geared(slot):
             motion.ungear(slot)
         if not passed:
@@ -747,6 +773,8 @@ class LoadFlows:
                      "%.0f mm", name, diff_mv,
                      "responded" if state["passed"] else "no response",
                      extruded)
+        self.box.recorder.mark("load_cell", mm=extruded,
+                               passed=state["passed"])
         return state["passed"]
 
     # --------------------------------------------------------------- unload
@@ -783,14 +811,21 @@ class LoadFlows:
                 return True
             cleared = rail.home(HUB, -HUB_CLEAR_LIMIT, values["unload_speed"],
                                 values["unload_accel"]).triggered
-            self._record_hub(slot, True)
+            slowly = 0.
+            if not cleared:
+                cleared, slowly = self._pull_slowly(rail, slot, label)
+            self.record_hub(slot, True)
             if not cleared:
                 return engine.fail(
                     "%s's motor ran back %.0f mm to unload, but the "
                     "Box hub's sensor still detects filament. The motor "
                     "may be slipping, or a piece broke off in the hub. "
                     "Check that %s's filament moved back, and clear the "
-                    "hub." % (label, HUB_CLEAR_LIMIT, label),
+                    "hub.%s" % (
+                        label, HUB_CLEAR_LIMIT + slowly, label,
+                        "" if self._inlet(slot) else
+                        " It's out of its feeder; push it back into the "
+                        "inlet to load it again."),
                     HUB_STUCK)
             engine.save_none_loaded()
             rail.move(-values["park_length"], values["park_speed"],
@@ -799,6 +834,25 @@ class LoadFlows:
         logging.info("vo_box_motion: %s unloaded and parked %s mm behind "
                      "the hub", label, values["park_length"])
         return True
+
+    def _pull_slowly(self, rail, slot, label):
+        """RAIL's one slow pull after a pull-back that ran out, until the hub
+        clears. It also ends when SLOT's inlet does, as the filament has left
+        its feeder. Returns whether the hub cleared, and how far it pulled."""
+        engine = self.engine
+        moved = rail.back(
+            SLOW_LIMIT, SLOW_SPEED, SLOW_ACCEL,
+            lambda: not engine.hub_filament() or not self._inlet(slot), HUB)
+        cleared = not engine.hub_filament()
+        logging.info("vo_box_motion: %s pulled back slowly %.0f mm: hub %s, "
+                     "inlet %s", label, moved, "clear" if cleared
+                     else "still detected",
+                     "filament" if self._inlet(slot) else "clear")
+        self.box.recorder.mark("recovery", how="slow pull", worked=cleared)
+        if cleared:
+            self._respond("Box: %s's motor slipped as it unloaded. A slower "
+                          "pull brought its filament back." % (label,))
+        return cleared, moved
 
     def _pull_out(self, rail, pulled, values):
         """RAIL's pull with the extruder until the toolhead sensor clears.
@@ -809,6 +863,7 @@ class LoadFlows:
                 values["unload_extruder_length"] + PULL_PAST, PULL_SPEED,
                 min(PULL_ACCEL, values["unload_accel"]),
                 lambda: not self.engine.toolhead_filament())
+            self._measure_pull(rail.slot, result)
             if pulled is not None:
                 pulled(result)
             if not result.cleared:
@@ -818,6 +873,18 @@ class LoadFlows:
         except Exception:
             rail.switch_off()
             raise
+
+    def _measure_pull(self, slot, result):
+        """How far SLOT's filament was pulled until it cleared the toolhead
+        sensor, with the pulls of this flow that stopped before it did."""
+        flow = self.engine.flow
+        data = {} if flow is None else flow.data
+        before = data.get("pulled", 0.)
+        if not result.cleared:
+            data["pulled"] = before + result.pulled
+            return
+        data["pulled"] = 0.
+        self.box.measure(PULL, slot, before + result.cleared_at)
 
     def _named_hub_slot(self):
         """(the slot whose filament is at the hub, by vo_box_flow_recovery's
@@ -882,7 +949,7 @@ class LoadFlows:
             hub = engine.hub_filament()
             cleared = rail.home(INLET, -EJECT_LIMIT, EJECT_SPEED,
                                 EJECT_ACCEL).triggered
-            self._record_hub(slot, hub)
+            self.record_hub(slot, hub)
         if not cleared:
             engine.save(self._name(slot), SLOT_FAILED)
             return engine.fail(
@@ -946,6 +1013,18 @@ class LoadFlows:
         self._respond("Box: %s's filament is stopped between the Box hub and "
                       "the toolhead (%s). Pulling it back out of the hub."
                       % (label, reason))
+        self.box.recorder.begin("unload", slot, slot)
+        try:
+            return self._pull_stranded(action, slot, label)
+        except Exception as e:
+            self.box.recorder.paused(None, {"message": str(e)})
+            self.box.recorder.end("failed")
+            raise
+        finally:
+            self.box.recorder.finished()
+
+    def _pull_stranded(self, action, slot, label):
+        engine = self.engine
         values = self.box.values(slot)
         moved, cleared = 0., False
         with self.box.motion.borrow(slot) as rail:
@@ -956,7 +1035,7 @@ class LoadFlows:
                                    values["unload_speed"],
                                    values["unload_accel"])
                 moved, cleared = moved - result.moved, result.triggered
-            self._record_hub(slot, True)
+            self.record_hub(slot, True)
             if not cleared:
                 if not self._inlet(slot):
                     raise self.printer.command_error(
@@ -1108,7 +1187,7 @@ class LoadFlows:
                                     else slot)
         engine.run(flow_id, slot, unloading_slot=unloading, cold=bool(cold),
                    temperature=temperature, on_complete=self._complete,
-                   scope=self._scope)
+                   scope=self._scope, kind=KINDS[action])
 
     def _why_nothing(self, action, slot, unknown):
         engine = self.engine

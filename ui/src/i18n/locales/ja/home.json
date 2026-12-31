@@ -13,6 +13,7 @@
       "home_z": "Z をホーミング中",
       "mesh": "ベッドメッシュ",
       "measure_z": "Z オフセットを測定中",
+      "measure_filament": "フィラメントを測定中",
       "prime": "加熱とプライムライン"
     },
     "stage_temp": "{{temp}}°",
@@ -37,7 +38,10 @@
     "flow": "フロー {{pct}}%",
     "printing": "印刷中",
     "slicer": "スライサー",
-    "print_again": "もう一度印刷"
+    "print_again": "もう一度印刷",
+    "measuring_filament": "{{name}}を測定中",
+    "measuring_skip": "スキップ",
+    "measured_pa": "測定した PA"
   },
   "runout": {
     "title": "{{slot}}のフィラメントが切れました",
@@ -85,7 +89,7 @@
     },
     "z_offset": {
       "title": "Z オフセットを測定できませんでした",
-      "body": "理由はコンソールに表示されます。再開すると保存済みの Z オフセットで印刷するため、先に確認してください。測定し直すには、キャンセルしてもう一度開始します。"
+      "body": "再開すると保存済みの Z オフセットで印刷するため、先に確認してください。測定し直すには、キャンセルしてもう一度開始します。"
     },
     "paused_by_print": {
       "title": "印刷が自動的に一時停止しました",
@@ -122,7 +126,6 @@
     "starts": "{{time}} に開始",
     "cancel": "予約をキャンセル",
     "not_started": "{{file}} は {{time}} に開始されませんでした。",
-    "print_started": "先に別の印刷が開始されました。",
     "missed": "その時刻にプリンターの電源が切れていたか、Klipper が停止していました。"
   },
   "recent": {
@@ -170,6 +173,10 @@
     "title": "チューニング",
     "z_step": "Z オフセットのステップ",
     "flow": "フロー",
+    "flow_slowed": "{{flow}} mm³/s に減速中",
+    "flow_let": "制限しない",
+    "flow_hold": "{{flow}} mm³/s に制限",
+    "flow_off": "この印刷が終わるまで制限なし",
     "z_offset": "Z オフセット",
     "aux_fan": "補助ファン",
     "exhaust_fan": "排気ファン",

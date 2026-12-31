@@ -60,6 +60,10 @@
     "detail_length": "Extruir {{length}} mm de filamento con un flujo del {{factor}}% da unos <b>{{extruded}} mm</b> de extrusión.",
     "detail_speed": "Con una altura de capa de {{layer}} mm, lo más rápido que podría imprimir es unos <b>{{speed}} mm/s</b>.",
     "pressure_advance": "Pressure advance",
+    "curve_for": "Curva de {{name}}",
+    "curve": "Curva",
+    "curve_ignores_file": "Se ignora el pressure advance del archivo de impresión.",
+    "use_file": "Usar el del archivo",
     "smooth_time": "Tiempo de suavizado",
     "smooth_time_label": "Tiempo de suavizado de pressure advance"
   },

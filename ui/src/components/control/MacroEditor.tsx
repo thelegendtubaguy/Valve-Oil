@@ -3,6 +3,7 @@ import { ArrowLeft, Play, Save, Trash2 } from 'lucide-react'
 import { Card, Empty, Field, Loading, Notice, Segmented, Spinner, confirm } from '../ui'
 import { attempt, toast } from '../toast'
 import { useBusy } from '../../lib/browser'
+import { askBeforeUnload } from '../../lib/page'
 import { href, navigate, setLeaveGuard } from '../../lib/router'
 import { printer as printerStore, runGcode, usePrinter } from '../../state/printer'
 import { useJobActive } from '../../state/job'
@@ -188,11 +189,10 @@ function Editor({ original, start }: { original: string | null; start: Draft }) 
       confirm({ title: t('editor.unsaved'), body: t('control.macro_editor.unsaved_body'), confirm: t('editor.discard'), danger: true }).then((leave) => (leave ? proceed() : stay()))
       return false
     })
-    const unload = (e: BeforeUnloadEvent) => latest.current.dirty && !done.current && e.preventDefault()
-    window.addEventListener('beforeunload', unload)
+    const stopAsking = askBeforeUnload(() => latest.current.dirty && !done.current)
     return () => {
       setLeaveGuard(null)
-      window.removeEventListener('beforeunload', unload)
+      stopAsking()
     }
   }, [])
 

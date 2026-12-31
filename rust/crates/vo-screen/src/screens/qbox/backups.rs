@@ -7,7 +7,7 @@ use crate::data::qbox::Slot;
 use crate::gfx::geom::Rect;
 use crate::gfx::icons::Icon;
 use crate::gfx::text::TextStyle;
-use crate::screens::frame::{CONTENT, RAIL};
+use crate::screens::frame::{content, RAIL};
 use crate::screens::{scroll, Action};
 use crate::ui::frame::Ui;
 use crate::ui::step::{Ring, Step};
@@ -16,9 +16,15 @@ use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD, REGULAR};
 const OBJECT: &str = "vo_box_runout_continue";
 const ROW: f32 = 52.0;
 const GAP: f32 = 8.0;
-const SOURCE: Rect = Rect::new(CONTENT.x, CONTENT.y, CONTENT.w, ROW);
-const FOOT: Rect = Rect::new(CONTENT.x, CONTENT.y + CONTENT.h - ROW, CONTENT.w, ROW);
-const LIST: Rect = Rect::new(CONTENT.x, SOURCE.y + ROW + 12.0, CONTENT.w, CONTENT.h - 2.0 * (ROW + 12.0));
+fn source_row() -> Rect {
+    Rect::new(content().x, content().y, content().w, ROW)
+}
+fn foot_row() -> Rect {
+    Rect::new(content().x, content().y + content().h - ROW, content().w, ROW)
+}
+fn list_rect() -> Rect {
+    Rect::new(content().x, source_row().y + ROW + 12.0, content().w, content().h - 2.0 * (ROW + 12.0))
+}
 
 /// The printer-confirmed backup state for one source slot. A candidates key, including an empty list, proves this
 /// firmware supports editing that source.
@@ -84,15 +90,15 @@ impl Editor {
     }
 
     fn max_top(&self) -> f32 {
-        scroll::overflow(self.content_height(), LIST.h)
+        scroll::overflow(self.content_height(), list_rect().h)
     }
 
     fn row_y(&self, index: usize) -> f32 {
-        LIST.y + index as f32 * (ROW + GAP) - self.top
+        list_rect().y + index as f32 * (ROW + GAP) - self.top
     }
 
     pub fn press(&mut self, x: f32, y: f32) {
-        if !LIST.contains(x, y) {
+        if !list_rect().contains(x, y) {
             self.drag = None;
             return;
         }
@@ -101,7 +107,7 @@ impl Editor {
             .iter()
             .enumerate()
             .find_map(|(index, slot)| {
-                Rect::new(LIST.x, self.row_y(index), 56.0, ROW).contains(x, y).then_some(Drag::Order(*slot))
+                Rect::new(list_rect().x, self.row_y(index), 56.0, ROW).contains(x, y).then_some(Drag::Order(*slot))
             })
             .or(Some(Drag::Scroll(self.top)));
     }
@@ -110,7 +116,7 @@ impl Editor {
         match self.drag {
             Some(Drag::Order(slot)) => {
                 let Some(from_index) = self.order.iter().position(|candidate| *candidate == slot) else { return false };
-                let at = ((to.1 - LIST.y + self.top) / (ROW + GAP)).floor().max(0.0) as usize;
+                let at = ((to.1 - list_rect().y + self.top) / (ROW + GAP)).floor().max(0.0) as usize;
                 let to_index = at.min(self.order.len().saturating_sub(1));
                 if from_index == to_index {
                     return false;
@@ -145,47 +151,54 @@ pub fn draw(ui: &mut Ui<Action>, b: &BoxModel, editor: &Editor, current: bool) {
     let hits = ui.hit_count();
     for (index, slot) in editor.order.iter().enumerate() {
         let y = editor.row_y(index);
-        if y + ROW > LIST.y && y < LIST.bottom() {
+        if y + ROW > list_rect().y && y < list_rect().bottom() {
             let available = editor.original.candidates.contains(slot);
             let handle = editor.order.len() > 1;
-            row(ui, Rect::new(LIST.x, y, LIST.w, ROW), index + 1, b.slot(*slot).filter(|_| available), *slot, handle);
+            row(
+                ui,
+                Rect::new(list_rect().x, y, list_rect().w, ROW),
+                index + 1,
+                b.slot(*slot).filter(|_| available),
+                *slot,
+                handle,
+            );
         }
     }
     let candidates: Vec<usize> =
         editor.original.candidates.iter().copied().filter(|slot| !editor.order.contains(slot)).collect();
     let mut index = editor.order.len();
     if candidates.is_empty() && index == 0 {
-        widgets::section_label(ui, LIST.x, LIST.y, ui.tr("No matching spools"));
+        widgets::section_label(ui, list_rect().x, list_rect().y, ui.tr("No matching spools"));
     }
     if !candidates.is_empty() {
         let y = editor.row_y(index);
-        widgets::section_label(ui, LIST.x, y, ui.tr("Add backup"));
+        widgets::section_label(ui, list_rect().x, y, ui.tr("Add backup"));
         index += 1;
         for slot in candidates {
             let y = editor.row_y(index);
-            if y + ROW > LIST.y && y < LIST.bottom() {
-                candidate_row(ui, Rect::new(LIST.x, y, LIST.w, ROW), b.slot(slot), slot);
+            if y + ROW > list_rect().y && y < list_rect().bottom() {
+                candidate_row(ui, Rect::new(list_rect().x, y, list_rect().w, ROW), b.slot(slot), slot);
             }
             index += 1;
         }
     }
-    scroll::clip(ui, LIST, hits, RAIL);
-    widgets::card(ui, SOURCE);
-    widgets::section_label(ui, SOURCE.x + 14.0, SOURCE.center_y() - lh(11.0) / 2.0, ui.tr("Source"));
+    scroll::clip(ui, list_rect(), hits, RAIL);
+    widgets::card(ui, source_row());
+    widgets::section_label(ui, source_row().x + 14.0, source_row().center_y() - lh(12.5) / 2.0, ui.tr("Source"));
     if let Some(slot) = b.slot(editor.source) {
-        slot_line(ui, slot, SOURCE.x + 104.0, SOURCE.y + 8.0, SOURCE.w - 120.0, false);
+        slot_line(ui, slot, source_row().x + 104.0, source_row().y + 8.0, source_row().w - 120.0, false);
     }
 
-    let save = Rect::new(FOOT.right() - 140.0, FOOT.y, 140.0, FOOT.h);
+    let save = Rect::new(foot_row().right() - 140.0, foot_row().y, 140.0, foot_row().h);
     if !current || editor.order.len() > 1 {
         let hint = ui.tr(if current { "Drag to reorder" } else { "Reopen to refresh" });
-        widgets::centered_label(ui, FOOT.inset_xy(save.w, 0.0), &Label::new(hint, 14.0), REGULAR, 0.0, t.ink_2);
+        widgets::centered_label(ui, foot_row().inset_xy(save.w, 0.0), &Label::new(hint, 15.0), REGULAR, 0.0, t.ink_2);
     }
     widgets::button(
         ui,
         save,
         ButtonKind::Primary,
-        Label::new(ui.tr("Save"), 16.0),
+        Label::new(ui.tr("Save"), 17.0),
         BoxAction::BackupSave.into(),
         current && editor.can_save(),
     );
@@ -202,17 +215,17 @@ fn row(ui: &mut Ui<Action>, r: Rect, number: usize, slot: Option<&Slot>, action_
     widgets::text(
         ui,
         r.x + 56.0,
-        r.center_y() - lh(16.0) / 2.0,
-        lh(16.0),
+        r.center_y() - lh(17.0) / 2.0,
+        lh(17.0),
         &number.to_string(),
-        TextStyle::new(16.0, BOLD),
+        TextStyle::new(17.0, BOLD),
         t.accent_ink,
     );
     if let Some(slot) = slot {
         slot_line(ui, slot, r.x + 92.0, r.y + 8.0, r.w - 160.0, true);
     } else {
         let label = format!("{} · {}", crate::data::qbox::slot_label(action_slot), ui.tr("Unavailable"));
-        widgets::text(ui, r.x + 92.0, r.y + 16.0, lh(16.0), &label, TextStyle::new(16.0, BOLD), t.warn);
+        widgets::text(ui, r.x + 92.0, r.y + 16.0, lh(17.0), &label, TextStyle::new(17.0, BOLD), t.warn);
     }
     {
         let remove = Rect::new(r.right() - 52.0, r.y + 4.0, 48.0, 44.0);
@@ -220,7 +233,7 @@ fn row(ui: &mut Ui<Action>, r: Rect, number: usize, slot: Option<&Slot>, action_
             ui,
             remove,
             ButtonKind::Plain,
-            Label::new("", 15.0).icon(Icon::X, 18.0),
+            Label::new("", 16.0).icon(Icon::X, 18.0),
             BoxAction::BackupRemove(action_slot).into(),
             true,
         );
@@ -228,7 +241,7 @@ fn row(ui: &mut Ui<Action>, r: Rect, number: usize, slot: Option<&Slot>, action_
 }
 
 fn candidate_row(ui: &mut Ui<Action>, r: Rect, slot: Option<&Slot>, index: usize) {
-    widgets::button(ui, r, ButtonKind::Plain, Label::new("", 15.0), BoxAction::BackupAdd(index).into(), true);
+    widgets::button(ui, r, ButtonKind::Plain, Label::new("", 16.0), BoxAction::BackupAdd(index).into(), true);
     if let Some(slot) = slot {
         let t = ui.theme;
         ui.push(Step::Icon { icon: Icon::Plus, x: r.x + 18.0, y: r.center_y() - 9.0, size: 18.0, color: t.accent_ink });
@@ -246,15 +259,15 @@ fn slot_line(ui: &mut Ui<Action>, slot: &Slot, x: f32, y: f32, width: f32, dim: 
         ring: Some(Ring::inset(t.line, 1.0)),
     });
     let label = &slot.label;
-    widgets::text(ui, x + 44.0, y, lh(15.0), label, TextStyle::new(15.0, BOLD), if dim { t.ink } else { t.accent_ink });
+    widgets::text(ui, x + 44.0, y, lh(16.0), label, TextStyle::new(16.0, BOLD), if dim { t.ink } else { t.accent_ink });
     let name = model::filament_name(slot, ui.locale()).unwrap_or_else(|| ui.tr("Unknown filament").into());
     widgets::text_fit(
         ui,
         x + 44.0,
-        y + lh(15.0),
-        lh(13.0),
+        y + lh(16.0),
+        lh(14.0),
         &name,
-        TextStyle::new(13.0, REGULAR),
+        TextStyle::new(14.0, REGULAR),
         t.ink_2,
         width - 44.0,
     );

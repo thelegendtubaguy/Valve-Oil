@@ -8,7 +8,7 @@ If you installed an add-on with its own installer, Fluidd shows it as installed 
 
 The add-ons are [OctoEverywhere](#octoeverywhere), [Obico](#obico), [Tailscale](#tailscale), and [ZeroTier](#zerotier).
 
-Valve Oil's Add-ons page also lets you [connect to Spoolman](spoolman.md#setting-it-up). It does not install Spoolman on the printer.
+Valve Oil UI's Add-ons page also sets [where spools are kept](spoolman.md#where-spools-are-kept), on the printer or in a Spoolman you run. It doesn't install Spoolman on the printer.
 
 OctoEverywhere and Obico both give remote access to Fluidd and the camera, print notifications, and AI failure detection, so only one of them can be installed at a time. To switch, remove the one you have first. Fluidd's **Install** for the other says which one to remove.
 

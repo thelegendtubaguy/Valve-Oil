@@ -4,7 +4,7 @@ The source is klipper/ in the repository. Its c_helper.so is built from klipper/
 toolchain by scripts/build_klipper_chelper.py and shipped prebuilt, because QIDI's printers have no compiler; Klipper
 rebuilds the library only when a source file is newer than it, so the installer keeps the library the newest file.
 Beside it goes vo_klippy.so, Valve Oil's Rust library for Klipper (rust/crates/vo-klippy), built by
-scripts/build_vo_services.py and shipped prebuilt too.
+scripts/build_vo_services.py when a bundle is built.
 
 The installer builds the tree in /home/qidi/vo-klipper for the detected printer and firmware: klipper/klippy, the
 printer's files from klipper/printers/<printer>/klippy over it, Valve Oil's own Klipper modules where QIDI's tree has
@@ -44,12 +44,12 @@ TREE_ROOT = "/home/qidi/vo-klipper"
 CHELPER_PAYLOAD_SUBDIR = "system/klipper_tree"
 CHELPER_PAYLOAD = Path(__file__).resolve().parents[1] / CHELPER_PAYLOAD_SUBDIR / "c_helper.so"
 # klipper/klippy/chelper's sources and the library scripts/build_klipper_chelper.py builds from them.
-CHELPER_SOURCES_SHA256 = "5837ce57101d01aabf95e3be72019d284b4fa5fd4aa41d19365bde6ceb324d1e"
-CHELPER_SHA256 = "390baeebd44e7276b62aceeebcbfedf8482c75176a54506fa4aa59fe2e93e2dd"
-CHELPER_SIZE = 432328
-# Valve Oil's Rust library for Klipper, which scripts/build_vo_services.py builds from rust/crates/vo-klippy.
+CHELPER_SOURCES_SHA256 = "bdd31a338ed212a7e6663aa8a4d4dc45f5d4b147bf2c281b75aa23afb0677f4f"
+CHELPER_SHA256 = "46ae36f9f65da22d0071093f12d98a37c010b6903f7dc5dd8a8b52a033089a57"
+CHELPER_SIZE = 439776
+# Valve Oil's Rust library for Klipper, which scripts/build_vo_services.py builds from rust/crates/vo-klippy for the
+# bundle.
 VO_KLIPPY_PAYLOAD = Path(__file__).resolve().parents[1] / CHELPER_PAYLOAD_SUBDIR / "vo_klippy.so"
-VO_KLIPPY_SHA256 = "13f84d3fa624e38ff4c1936a7878f51f46a4b062bf05e70c0a5bd8e69c804113"
 # The upstream release the tree is built on (klipper/README.md); klippy/.version adds the package version.
 KLIPPER_VERSION = "v0.14.0"
 
@@ -140,6 +140,13 @@ def sha256_file(path: Path) -> str:
     return file_digest.sha256_file(path)
 
 
+def _vo_klippy_sha256() -> str:
+    try:
+        return sha256_file(VO_KLIPPY_PAYLOAD)
+    except OSError as exc:
+        raise KlipperTreeError(f"The package's {VO_KLIPPY_PAYLOAD.name} is missing: {exc}") from exc
+
+
 @dataclass(frozen=True)
 class Plan:
     """What the tree holds for one printer and firmware."""
@@ -168,7 +175,7 @@ class Plan:
             hashes.update((f"klippy/{path}", pin.sha256) for path, pin in self.qidi_modules)
             hashes[VERSION_FILE] = hashlib.sha256(_version_bytes(self.version)).hexdigest()
             hashes[CHELPER] = CHELPER_SHA256
-            hashes[VO_KLIPPY] = VO_KLIPPY_SHA256
+            hashes[VO_KLIPPY] = _vo_klippy_sha256()
             object.__setattr__(self, "_expected", hashes)
         return dict(hashes)
 
@@ -376,8 +383,8 @@ def stage(tree: Plan, target: Path, *, qidi_klippy: Path, soc: dict, chelper: Pa
         compile_modules(target, python)
     # Before the C helper library, which has to be the newest file beside it.
     written[VO_KLIPPY] = _copy(VO_KLIPPY_PAYLOAD, target / VO_KLIPPY)
-    if written[VO_KLIPPY] != VO_KLIPPY_SHA256:
-        raise KlipperTreeError("The package's Valve Oil Klipper library doesn't match its checksum.")
+    if written[VO_KLIPPY] != tree.expected()[VO_KLIPPY]:
+        raise KlipperTreeError("The package's Valve Oil Klipper library changed while it was being installed.")
     library = target / CHELPER
     written[CHELPER] = _copy(chelper, library)
     if written[CHELPER] != CHELPER_SHA256:

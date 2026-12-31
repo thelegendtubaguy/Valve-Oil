@@ -96,7 +96,6 @@
     "moved_items_other": "{{count}} éléments déplacés",
     "preparing_zip": "Préparation du zip…",
     "created": "{{name}} créé",
-    "queued_named": "{{name}} ajouté à la file d’attente",
     "refreshed_named": "Métadonnées de {{name}} actualisées",
     "refreshed_files_one": "Métadonnées de {{count}} fichier actualisées",
     "refreshed_files_other": "Métadonnées de {{count}} fichiers actualisées",

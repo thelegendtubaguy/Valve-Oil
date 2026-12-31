@@ -21,6 +21,7 @@ upstream's names and values.
 | `calibrate.rs` | `calibrate.py`: `point_steps`, `check_refine`, `point_retry`, `weak_retry`, `drive`, `calibrate_motor` |
 | `models.rs` | `models.py`: the table model, `low_hold`, `point_weight`, `interval_checks` |
 | `profiles.rs` | `profiles.py`: `validate_points`, `continuous`, `check_limits`, `speed_slope`, `build`, `tables_id`, `backup_previous` |
+| `check.rs` | Valve Oil's own: once a motor's points are measured, `compare` runs with no correction, the previous tables and the new ones at speeds between the calibrated ones, and the best per harmonic and direction. The previous ones stay unless the new ones beat them in both repeats by 5 % and 0.05 µm. After OpenCreator's ripple calibration |
 | `verify.rs` | `verify.py`: the randomised plan, `disp_spectrum`, `band_disp_um`, `binned`, `compare`, `pairs`, `total`, `disturbed`, `drop_keys`, `unreadable`, `worse_harmonics`, `sweep_curves`, `link_report` |
 | `metrics.rs` | `metrics.py` |
 | `num.rs` | Python's and numpy's rounding, `%g`, complex division and medians where the results depend on them |
@@ -60,7 +61,8 @@ folder holds at most one capture. Klipper removes the session folder when the se
   "harmonics": [1, 2, 4],
   "motors": [
     {"name": "stepper_x", "period_mm": 0.78, "u": [0.5, 0.5, 0.0], "mcu": "mcu",
-     "fingerprint": {"step_dist": 0.00609375, "phases": 128, "driver": "tmc2240", "wavetable": "default", "...": "..."}}
+     "fingerprint": {"step_dist": 0.00609375, "phases": 128, "driver": "tmc2240", "wavetable": "default", "...": "..."},
+     "previous": true}
   ],
   "speeds": null,
   "max_speed": 250.0, "accel": 4000.0,
@@ -84,7 +86,7 @@ folder holds at most one capture. Klipper removes the session folder when the se
 | `session` | the stamp the reports are named by (`calibration-<session>.json`, `verify-<session>.json`) |
 | `results_dir` | where `profile.json`, `profile.prev.json`, the reports and `progress.json` go |
 | `harmonics` | the configured harmonics, ascending integers 1–8. Calibration calibrates all of them. |
-| `motors` | in the order they are measured. `period_mm` is the electrical period in mm of motor travel (phases × step distance). `u` is the toolhead's displacement (x, y, z) per mm of this motor with the other motors still (upstream `motor_vector`), and its z must be 0. `mcu` names the motor's MCU for `link` (optional). `fingerprint` is upstream's driver fingerprint, stored with the motor's tables. |
+| `motors` | in the order they are measured. `period_mm` is the electrical period in mm of motor travel (phases × step distance). `u` is the toolhead's displacement (x, y, z) per mm of this motor with the other motors still (upstream `motor_vector`), and its z must be 0. `mcu` names the motor's MCU for `link` (optional). `fingerprint` is upstream's driver fingerprint, stored with the motor's tables. `previous` says the profile has tables for the motor that were measured with this fingerprint, so a calibration compares the new ones with them (optional, false). |
 | `speeds` | motor speeds in mm/s, or null for upstream's defaults (`CAL_FE` for calibration, `VER_FE` for verification, times `period_mm`, rounded to 0.1). At most 15, each finite and above 0. |
 | `max_speed` | the highest toolhead speed (mm/s), `MAX_SPEED=` or `calibration_max_speed` |
 | `accel` | the stroke acceleration in motor mm/s², `ACCEL=` or `calibration_accel` |
@@ -122,14 +124,14 @@ Klipper checks every move against the same box before queuing it and fails the s
 |---|---|
 | `run` | the run's number in the session, from 1. The capture must carry it. |
 | `motor`, `speed`, `dir` | the motor, its speed in mm/s, and its direction (1 or −1) |
-| `kind` | `probe`, `check` or `refine` (calibration), or `verify` |
-| `arm` | verification only: `off` or `on` |
+| `kind` | `probe`, `check`, `refine` or `compare` (calibration), or `verify` |
+| `arm` | `off` or `on` in a verification, `off`, `previous` or `new` in a calibration's `compare` runs, else null |
 | `start`, `end` | the stroke's toolhead X, Y. Klipper travels to `start` (the previous stroke's `end` when they match). |
 | `toolhead_speed`, `accel` | the stroke's toolhead speed (mm/s) and acceleration (mm/s²). Klipper sets `max_accel` to `accel` and `minimum_cruise_ratio` to 0 for the stroke, with input shaping off. |
 | `cruise` | the constant-speed part of the stroke, in seconds from the stroke move's start: `[v/a, v/a + cruise length/v]` |
 | `settle` | seconds of dwell after the travel to `start`, of capture before the stroke, and of capture after it (upstream's `SETTLE_TRAVEL`, `SETTLE_PRE`, `SETTLE_POST`) |
 | `tables` | the correction during this run. An object puts the filter on for each motor named, with exactly these tables in the profile's layout (an empty list is no correction for that harmonic, but the filter stays on with its 2 µs step compression), and every other motor off. Null puts the correction off for every motor. Calibration probes are constant tables, `[[0.0, mag, pha]]`, the same in both directions. The filter's speed parameters follow upstream's `speed_params` from these tables. |
-| `progress` | `done` and `total` for the status. Calibration counts points (a speed in one direction, `2 × speeds` per motor) and verification counts runs. |
+| `progress` | `done` and `total` for the status. Calibration counts points (a speed in one direction, `2 × speeds` per motor), with its `compare` runs counted as points by the time they take, and verification counts runs. |
 | `messages` | console lines since the last action. The first run's begin with the plan (skipped speeds, speeds, about how long). Later ones carry each speed's points and retries once both its directions are done, and warnings. |
 
 ### `done`
@@ -141,7 +143,7 @@ Klipper checks every move against the same box before queuing it and fails the s
 ```
 
 `profile` is null when nothing in the profile changed: always after a verification, and after a calibration in which
-no motor got a usable table. `accepted` lists the motors whose tables were replaced, `kept` those that kept their
+no motor got a usable table or none that measured better. `accepted` lists the motors whose tables were replaced, `kept` those that kept their
 previous tables. Klipper loads the profile and switches the correction on when `profile` isn't null. `summary` is
 the console's closing lines.
 
@@ -236,7 +238,7 @@ that warn. Per motor:
 | `accel` | the stroke acceleration used, motor mm/s² |
 | `speeds` | the measured speeds, ascending |
 | `skipped` | `[{"speed", "reason"}]`, the speeds not measured, such as lacking room |
-| `kept_previous` | true when nothing usable was measured and the motor kept its previous tables |
+| `kept_previous` | true when the motor's tables didn't change, as nothing usable or nothing better was measured |
 | `points` | one per speed, direction and harmonic, below |
 | `curve` | per speed: `{"speed", "off_um", "on_um", "change"}`, before and after over the harmonics (RSS) and both directions (RMS), with skipped points unchanged (upstream `calibration_curve`) |
 | `summary` | the headline (upstream `calibration_summary`): `change` (fraction, −0.89 is 89 % less), `off_um` and `on_um` averaged over log speed, `lo` and `hi` speeds, `worst` and `best` `{"speed", "change", "off_um", "on_um"}`, `ok`, `n`, `refined`, `skipped`, `skipped_big`. Null without an accepted point. |
@@ -245,6 +247,7 @@ that warn. Per motor:
 | `tables_id` | upstream's `tables_id` of `tables`, or null |
 | `interval_checks` | `{"intervals": [...], "dips": [...]}`, upstream's warnings on speeds between which the correction is interpolated |
 | `axes_check` | upstream's `axes_verdict` over the uncorrected runs, or null |
+| `check` | what the `compare` runs measured, or null without usable new tables: the `speeds`, the `repeats`, and per harmonic and direction in `picks` the `arm` kept (`off`, `previous` or `new`) with each arm's vibration `um` |
 
 A point:
 

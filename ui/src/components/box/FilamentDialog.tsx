@@ -7,11 +7,12 @@ import { useMemo, useState } from 'react'
 import { Nfc } from 'lucide-react'
 import { Dialog, DialogActions, SectionLabel } from '../ui'
 import { Spool } from '../Spool'
+import { DrawnSlotSpool } from '../spoolman/DrawnSlotSpool'
 import { useStore } from '../../lib/store'
 import { boxCommands, filamentLists, slotActions, QIDI_BOX_EXTERNAL_SLOT, type BoxState, type QidiBoxSlot } from '../../state/box'
 import { useNozzleFilaments } from '../../state/filament-library'
 import { ColorSwatches, FilamentPicker } from './FilamentPicker'
-import { colorLabel, inUseColors, libraryFilament, sameAsSlots, sameColor, slotSaveLines } from './filament-choices'
+import { colorLabel, inUseColors, libraryFilament, sameAsSlots, sameColor, slotSaveLines, slotTitle } from './filament-choices'
 import { send } from '../control/common'
 import { t } from '../../i18n'
 
@@ -40,14 +41,12 @@ export function FilamentDialog({ box, slot, onClose }: { box: BoxState; slot: Qi
     onClose()
   }
 
-  const boxNumber = Math.floor(slot.index / 4) + 1
-  const title = slot.index === QIDI_BOX_EXTERNAL_SLOT ? t('box.external_spool') : t('box.box_slot', { box: boxNumber, slot: slot.label })
   return (
     <Dialog
       open
       onClose={onClose}
       size="wide"
-      title={title}
+      title={slotTitle(slot)}
       footer={
         <>
           {a.rfidHint ? (
@@ -77,7 +76,7 @@ export function FilamentDialog({ box, slot, onClose }: { box: BoxState; slot: Qi
                 const on = s.filamentId === filament && sameColor(s.color, color)
                 return (
                   <button key={s.index} type="button" disabled={busy} aria-pressed={on} onClick={() => copy(s)} className={`btn h-auto! flex-none justify-start! gap-2.5! py-2! pr-4! pl-2! text-left ${on ? 'tool-on' : ''}`}>
-                    <Spool slot={{ label: s.label, present: true, color: s.color, reading: false }} size={34} label />
+                    <DrawnSlotSpool index={s.index} slot={{ label: s.label, present: true, color: s.color, reading: false }} size={34} label />
                     <span className="grid leading-tight">
                       <span className="text-[13px] font-semibold whitespace-nowrap">{nameOf(s.filamentId, s.name ?? s.filamentId)}</span>
                       <span className="text-[12px] whitespace-nowrap text-ink-3">{colorLabel(s.color)}</span>

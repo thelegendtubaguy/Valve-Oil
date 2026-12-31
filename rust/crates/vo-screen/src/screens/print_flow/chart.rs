@@ -55,17 +55,17 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, screen: Rect) {
 
     // Temperatures, last 10 minutes, and close.
     let head = Rect::new(inner.x, inner.y, inner.w, 44.0);
-    let base = baseline(head.center_y() - lh(18.0) / 2.0, lh(18.0), 18.0);
-    let title_style = TextStyle::new(18.0, BOLD);
+    let base = baseline(head.center_y() - lh(19.0) / 2.0, lh(19.0), 19.0);
+    let title_style = TextStyle::new(19.0, BOLD);
     let w = widgets::text_runs(ui, head.x, base, &[(ui.tr("Temperatures"), title_style, ink, 0.0)]);
     widgets::text_runs(
         ui,
         head.x + w + 12.0,
         base,
-        &[(ui.tr("Last 10 minutes"), TextStyle::new(13.0, 400), ink_3, 0.0)],
+        &[(ui.tr("Last 10 minutes"), TextStyle::new(14.0, 400), ink_3, 0.0)],
     );
     let x_button = Rect::new(head.right() - 44.0, head.y, 44.0, 44.0);
-    widgets::button(ui, x_button, ButtonKind::Plain, Label::new(ui.tr(""), 16.0).icon(Icon::X, 20.0), close, true);
+    widgets::button(ui, x_button, ButtonKind::Plain, Label::new(ui.tr(""), 17.0).icon(Icon::X, 20.0), close, true);
 
     // The chart.
     let heaters: Vec<Heater> = s.printer.heaters(false).into_iter().take(4).collect();
@@ -94,7 +94,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, screen: Rect) {
     let y = |v: f32| ((c.y + 6.0 + (CHART_H - 12.0) * (1.0 - v / top)) * 10.0).round() / 10.0;
     let step = grid_step(top);
     let mut g = step;
-    let label_style = TextStyle::new(12.0, 400);
+    let label_style = TextStyle::new(13.5, 400);
     while g < top {
         let gy = y(g);
         ui.push(Step::Box {
@@ -136,14 +136,14 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, screen: Rect) {
         let now = p.num(&h.object, "temperature").map_or("—".to_string(), |v| format!("{v:.0}°"));
         // The name and reading keep their width and − target + give way, as the mockup's flex row shrinks them.
         let text_w = ui
-            .measure(&crate::data::printer::heater_label(&h.object, s.language()), &TextStyle::new(13.0, SEMIBOLD))
-            .max(ui.measure(&now, &TextStyle::new(16.0, BOLD)));
+            .measure(&crate::data::printer::heater_label(&h.object, s.language()), &TextStyle::new(14.0, SEMIBOLD))
+            .max(ui.measure(&now, &TextStyle::new(17.0, BOLD)));
         let k = ((inner.right() - tx - text_w - 6.0 - 12.0) / 122.0).clamp(0.6, 1.0);
         let (bw, vw) = (40.0 * k, 48.0 * k);
         let plus = Rect::new(inner.right() - bw, inner.y, bw, 44.0);
         let target_box = Rect::new(plus.x - 6.0 - vw, inner.y, vw, 44.0);
         let minus = Rect::new(target_box.x - 6.0 - bw, inner.y, bw, 44.0);
-        let (h1, h2) = (13.0 * 1.25, 16.0 * 1.25);
+        let (h1, h2) = (14.0 * 1.25, 17.0 * 1.25);
         let top_y = inner.center_y() - (h1 + h2) / 2.0;
         let name_w = minus.x - 6.0 - tx;
         widgets::text_fit(
@@ -152,18 +152,18 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, screen: Rect) {
             top_y,
             h1,
             &crate::data::printer::heater_label(&h.object, s.language()),
-            TextStyle::new(13.0, SEMIBOLD),
+            TextStyle::new(14.0, SEMIBOLD),
             ink_2,
             name_w,
         );
-        widgets::text_fit(ui, tx, top_y + h1, h2, &now, TextStyle::new(16.0, BOLD), ink, name_w);
+        widgets::text_fit(ui, tx, top_y + h1, h2, &now, TextStyle::new(17.0, BOLD), ink, name_w);
         let step = |up: bool| Action::Print(PrintAction::Step(knob.clone(), up));
         let (down, up) = (next(s, view, &knob, false), next(s, view, &knob, true));
-        widgets::button(ui, minus, ButtonKind::Plain, Label::new(ui.tr("−"), 20.0), step(false), down.is_some());
-        widgets::button(ui, plus, ButtonKind::Plain, Label::new(ui.tr("+"), 20.0), step(true), up.is_some());
+        widgets::button(ui, minus, ButtonKind::Plain, Label::new(ui.tr("−"), 21.0), step(false), down.is_some());
+        widgets::button(ui, plus, ButtonKind::Plain, Label::new(ui.tr("+"), 21.0), step(true), up.is_some());
         let text = value_text(&knob, shown(s, view, &knob));
         let text = crate::data::i18n::text(s.language(), &text);
-        let style = TextStyle::new(15.0, BOLD);
+        let style = TextStyle::new(16.0, BOLD);
         let fitted = ui.fit(text, &style, target_box.w);
         let w = ui.measure(&fitted, &style);
         ui.hit(target_box, Action::Print(PrintAction::Keypad(h.object.clone())));
@@ -171,8 +171,8 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, screen: Rect) {
         widgets::text(
             ui,
             target_box.center_x() - w / 2.0,
-            target_box.center_y() - lh(15.0) / 2.0,
-            lh(15.0),
+            target_box.center_y() - lh(16.0) / 2.0,
+            lh(16.0),
             &fitted,
             style,
             color,
@@ -229,6 +229,7 @@ pub fn keypad(ui: &mut Ui<Action>, s: &State, screen: Rect, heater: &str, entry:
     let (title, span, _, _) = keypad_state(s, heater, entry);
     let on = |k: Key| Action::Print(PrintAction::Key(k));
     let look = keypad::KeypadLook {
+        hint: "",
         title: &title,
         range: &span,
         entry,

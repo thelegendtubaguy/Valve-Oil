@@ -7,6 +7,10 @@
 //! - The damping ratio's width stops where the spectrum turns up again towards a second peak, and comes from a PSD
 //!   with twice the usual window when the sweep moves slowly enough that the longer window doesn't blur the peak.
 //! - A recording with no signal is reported as flat.
+//!
+//! The resonance is searched for inside the tested range only. One still rising at its end has no damping ratio, and the
+//! result warns (Shake&Tune v7.1 and its branch `v7.1/resonance-above-graph`). A recording that froze or lost too many
+//! readings recommends no shaper.
 
 use serde_json::{json, Value};
 
@@ -14,7 +18,7 @@ use super::capture::{Capture, Samples};
 use super::common::{detect_peaks, shaper_resonance};
 use super::dsp::{max, response_and_spectrogram, usual_window, CalibrationData, Welch};
 use super::shaper::{find_best_shaper, max_damping, top_test_freq, AUTOTUNE_SHAPERS, MAX_SHAPER_FREQ};
-use super::{param_f64, param_opt_f64, Output};
+use super::{load, param_f64, param_opt_f64, Output};
 
 const PEAKS_DETECTION_THRESHOLD: f64 = 0.05;
 const PEAKS_EFFECT_THRESHOLD: f64 = 0.12;
@@ -59,7 +63,7 @@ pub fn analyze(capture: &mut Capture) -> Result<Output, String> {
     let params = capture.params.clone();
     let scv = param_f64(&params, "scv", 5.);
     let max_smoothing = param_opt_f64(&params, "max_smoothing");
-    let samples = capture.load(first)?;
+    let samples = load(capture, first, &mut out)?;
     let hz_per_sec = params.get("test_params").and_then(|t| param_opt_f64(t, "hz_per_sec"));
 
     // _calibrate_shaper
@@ -85,8 +89,8 @@ pub fn analyze(capture: &mut Capture) -> Result<Output, String> {
         ));
     }
     let mechanical = match damping_spectrum(&samples, hz_per_sec) {
-        Some(long) => shaper_resonance(&long.psd_sum, &long.freq_bins),
-        None => shaper_resonance(&calibration.psd_sum, &calibration.freq_bins),
+        Some(long) => shaper_resonance(&long.psd_sum, &long.freq_bins, tested.unwrap_or(max_freq)),
+        None => shaper_resonance(&calibration.psd_sum, &calibration.freq_bins, tested.unwrap_or(max_freq)),
     };
     drop(samples);
     let fr = mechanical.fr;
@@ -157,11 +161,15 @@ pub fn analyze(capture: &mut Capture) -> Result<Output, String> {
         }
     }
 
-    out.say("Recommended filters:");
     let mut recommendations = Vec::new();
-    let shaper_choices: Vec<String>;
+    let mut shaper_choices = Vec::new();
     let mut recommended = Vec::new();
+    if !out.unreliable() {
+        out.say("Recommended filters:");
+    }
     match perf {
+        // A calibration uses what is recommended here
+        _ if out.unreliable() => {}
         Some((name, accel, freq)) if name != choice.name && accel >= klipper_accel => {
             let perf_line = format!("    -> For performance: {} @ {freq:.1} Hz", name.to_uppercase());
             let low_line = format!(
@@ -192,6 +200,11 @@ pub fn analyze(capture: &mut Capture) -> Result<Output, String> {
             "The best shaper is at {:.1} Hz, the highest frequency the search tried. The resonance may be higher, so \
              test up to a higher frequency.",
             choice.freq
+        ));
+    } else if let (true, Some(fr)) = (mechanical.max_above_range, fr) {
+        out.warn(&format!(
+            "The strongest vibration is at {fr:.1} Hz, at the end of the tested range. The resonance may be higher, so \
+             test up to a higher frequency."
         ));
     }
 
@@ -270,6 +283,7 @@ fn flat_result(
 
 #[cfg(test)]
 mod tests {
+    use super::super::recording::tests::without;
     use super::super::reference::{measurement, synthetic};
     use super::*;
 
@@ -377,12 +391,96 @@ mod tests {
         );
     }
 
+    fn warned(out: &Output, text: &str) -> bool {
+        out.warnings.iter().any(|w| w.contains(text))
+    }
+
+    #[test]
+    fn a_vibration_above_the_tested_range_isnt_the_resonance() {
+        let fields = json!({"tones": [[260.0, 10000.0]], "sweep": {"f_start": 5.0, "f_end": 135.0,
+            "accel_per_hz": 60.0, "modes": [[50.0, 0.05, 0.5]]}});
+        let params = json!({"axis": "x", "scv": 5.0, "max_freq": 200.0,
+            "test_params": {"min_freq": 5.0, "max_freq": 135.0, "hz_per_sec": 1.0}});
+        let spec = measurement("X", 1600., 130., 5, fields);
+        let out = analyze(&mut synthetic("input_shaper", params, &[spec], &[])).unwrap();
+        assert!((out.data["fr"].as_f64().unwrap() - 50.).abs() < 1.);
+        let zeta = out.data["zeta"].as_f64().unwrap();
+        assert!((0.04..0.08).contains(&zeta), "{zeta}");
+        assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+    }
+
+    #[test]
+    fn a_resonance_past_the_end_of_the_test_is_warned_about() {
+        for resonance in [140.0, 150.0] {
+            let out = sweep(5., 135., 1., json!([[resonance, 0.05, 0.5]]), 135.);
+            assert_eq!(out.data["zeta"], json!(0.1), "{resonance}");
+            assert!(warned(&out, "at the end of the tested range"), "{:?}", out.warnings);
+        }
+        let inside = sweep(5., 135., 1., json!([[120.0, 0.05, 0.5]]), 135.);
+        assert!(inside.data["zeta"].as_f64().unwrap() < 0.08);
+        assert!(inside.warnings.is_empty(), "{:?}", inside.warnings);
+    }
+
+    /// The result of a 50 Hz resonance's recording once `change` has been at it.
+    fn changed(change: impl Fn(Samples) -> Samples) -> Output {
+        let sweep = json!({"f_start": 5.0, "f_end": 135.0, "accel_per_hz": 60.0, "modes": [[50.0, 0.05, 0.5]]});
+        let spec = measurement("X", 1600., 130., 5, json!({"sweep": sweep}));
+        let params = json!({"axis": "x", "scv": 5.0, "max_freq": 200.0,
+            "test_params": {"min_freq": 5.0, "max_freq": 135.0, "hz_per_sec": 1.0}});
+        let samples = change(super::super::reference::synth(&spec));
+        let bytes = super::super::capture::write("input_shaper", &params, &[("X".into(), samples)], true);
+        super::super::run(&mut Capture::open(Box::new(std::io::Cursor::new(bytes))).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_few_lost_readings_dont_change_the_shaper() {
+        let whole = changed(|s| s);
+        assert!(whole.warnings.is_empty(), "{:?}", whole.warnings);
+        let lossy = changed(|s| without(&s, |block| block % 200 == 7));
+        assert!(
+            warned(&lossy, "readings were lost (0.5%) and filled in"),
+            "{:?}",
+            lossy.warnings
+        );
+        assert_eq!(lossy.data["fr"], whole.data["fr"]);
+        let (a, b) = (&whole.data["recommended"], &lossy.data["recommended"]);
+        assert_eq!(a.as_array().unwrap().len(), b.as_array().unwrap().len());
+        for (a, b) in a.as_array().unwrap().iter().zip(b.as_array().unwrap()) {
+            assert_eq!(a["type"], b["type"]);
+            assert!((a["freq"].as_f64().unwrap() - b["freq"].as_f64().unwrap()).abs() < 1.);
+        }
+    }
+
+    #[test]
+    fn an_unreliable_recording_recommends_no_shaper() {
+        let lossy = changed(|s| without(&s, |block| block % 10 == 7));
+        assert!(warned(
+            &lossy,
+            "Too many of the accelerometer's readings were lost (10.0%)"
+        ));
+        let frozen = changed(|mut s| {
+            for column in [&mut s.x, &mut s.y, &mut s.z] {
+                let last = column[42000];
+                column[42000..].fill(last);
+            }
+            s
+        });
+        assert!(warned(&frozen, "The accelerometer stopped measuring"));
+        for out in [lossy, frozen] {
+            assert_eq!(out.data["recommended"], json!([]));
+            assert_eq!(out.data["shaper_choices"], json!([]));
+            assert_eq!(out.data["shaper_table_data"]["recommendations"], json!([]));
+            assert_eq!(out.data["shapers"].as_array().unwrap().len(), 5);
+            assert!(!out.summary.iter().any(|line| line.starts_with("Recommended")));
+        }
+    }
+
     #[test]
     fn an_all_zero_recording_is_reported_as_flat() {
         let spec = measurement("X", 1600., 3., 5, json!({"noise": 0.0, "gravity": [0.0, 0.0, 0.0]}));
         let params = json!({"axis": "x", "scv": 5.0, "max_freq": 200.0,
             "test_params": {"min_freq": 5.0, "max_freq": 100.0, "hz_per_sec": 1.0}});
-        let out = analyze(&mut synthetic("input_shaper", params, &[spec], &[])).unwrap();
+        let out = super::super::run(&mut synthetic("input_shaper", params, &[spec], &[])).unwrap();
         assert_eq!(out.data["flat"], json!(true));
         assert_eq!(out.data["shapers"], json!([]));
         assert_eq!(out.warnings.len(), 1);

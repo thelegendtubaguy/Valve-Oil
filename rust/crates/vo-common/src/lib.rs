@@ -9,6 +9,7 @@ pub mod listen;
 pub mod net;
 pub mod notify;
 pub mod paths;
+pub mod plates;
 pub mod pyjson;
 pub mod pytext;
 pub mod root;

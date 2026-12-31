@@ -35,7 +35,8 @@ async function page({ fail = false, rows }: { fail?: boolean; rows?: ReturnType<
   printer.set((s) => ({ ...s, conn: 'open' }))
   const store = await import('./store')
   store.startSpoolman()
-  const { SpoolSelectionDialog, SpoolWeightDialog } = await import('./SpoolSelectionDialog')
+  const { SpoolSelectionDialog } = await import('./SpoolSelectionDialog')
+  const { SpoolWeightDialog } = await import('./SpoolWeightDialog')
   const { SpoolmanCard } = await import('./SpoolmanCard')
   const { toSpool } = await import('./spoolman')
   const { t } = await import('../../i18n')
@@ -45,7 +46,7 @@ async function page({ fail = false, rows }: { fail?: boolean; rows?: ReturnType<
     await act(() => vi.advanceTimersByTimeAsync(0))
     return container
   }
-  const slots = (status: Record<string, unknown>) => act(() => printer.set((s) => ({ ...s, conn: 'open', status: { ...s.status, vo_spoolman: status } })))
+  const slots = (status: Record<string, unknown>) => act(() => printer.set((s) => ({ ...s, conn: 'open', status: { ...s.status, vo_spool_library: { place: 'spoolman', ...status } } })))
   return { sent, list, store, selection, slots, SpoolmanCard, SpoolWeightDialog, toSpool, t }
 }
 
@@ -80,7 +81,7 @@ it('offers slots as locations when the printer has it, and sends the choice', as
   const before = vi.mocked(client.call).mock.calls.length
   await click(row()!)
   const sent = vi.mocked(client.call).mock.calls.slice(before)
-  expect(JSON.stringify(sent)).toContain('VO_SPOOLMAN_SLOT LOCATIONS=1')
+  expect(JSON.stringify(sent)).toContain('VO_SPOOL_LIBRARY LOCATIONS=1')
 })
 
 it('brings the current spool into view once, not again when the list updates', async () => {
@@ -108,7 +109,7 @@ it('sets the filament left with Set, and Spool selection shows the new weight', 
   const field = dialog.querySelector<HTMLInputElement>(`input[aria-label="${title}"]`)!
   expect(field.value).toBe('612')
   expect(field.max).toBe('1000')
-  expect(text(dialog)).toContain(p.t('spoolman.weight.range', { max: 1000 }))
+  expect(text(dialog)).toContain(p.t('spoolman.weight.range', { min: 0, max: 1000 }))
 
   await click(button(dialog, p.t('spoolman.weight.set'))!)
   expect(p.sent).toEqual([{ request_method: 'PATCH', path: '/v1/spool/3', body: { remaining_weight: 612 }, use_v2_response: true }])
@@ -188,4 +189,21 @@ it('offers to refresh a list with no spools to choose from, archived ones includ
     expect(html).not.toContain(p.t('spoolman.select.search_label'))
     expect(html).not.toContain(p.t('spoolman.select.clear_filters'))
   }
+})
+
+it("draws a Spoolman spool with what's left and has its grams in amber below 100, on its card and in Spool selection", async () => {
+  vi.useFakeTimers()
+  const red = { ...filament, color_hex: 'FF0000' }
+  const unknown = spool(8, 0, { initial_weight: null, remaining_weight: null, filament: { ...red, weight: null } })
+  const p = await page({ rows: [...[[3, 99.4], [4, 0], [5, 100], [6, 99.6]].map(([id, left]) => spool(id, left, { filament: red })), unknown] })
+  const amber = (el: Element) => [...el.querySelectorAll('.text-warn')].map(text)
+  const list = await p.selection(null)
+  expect(amber(list.ownerDocument.body).sort()).toEqual(['0 g', '99.4 g'])
+  const card = render(createElement(p.SpoolmanCard, {})).container
+  p.slots({ loaded_slot: 'slot0', spools: { slot0: 3, slot1: 5, slot2: 8 } })
+  await act(() => vi.advanceTimersByTimeAsync(0))
+  expect(amber(card)).toEqual(['99 g'])
+  // Two are drawn part of the way round, and the one whose weight isn't known all the way. None has a ring that says it.
+  expect([...card.querySelectorAll('[fill^="url"]')].map((x) => x.tagName.toLowerCase())).toEqual(['path', 'path', 'circle'])
+  expect(document.querySelector('[stroke="var(--accent)"]')).toBeNull()
 })

@@ -95,6 +95,10 @@
 # before the toolhead did, which nothing can pull back to the Box, and moves
 # the slot's tools with move_tools().
 #
+# Of two slots the setting likes as well, it takes the one no queued print
+# uses. With only a queued print's slot left it takes that one, since a
+# running print comes before one that waits.
+#
 # When the toolhead sensor runs out, VO_FILAMENT_SENSOR_RUNOUT pauses with
 # box_filament_exhausted and the backup order or the setting continues the print by
 # itself once Klipper's G-code lock is free, so the pause alert stays quiet
@@ -510,13 +514,41 @@ class BoxRunoutContinue:
 
     def _match_first(self, ran, eventtime, resolved):
         """Box slots in order, with any holding the same filament, vendor,
-        and color as `ran` first."""
+        and color as `ran` first, and among equals those no queued print
+        (vo_print_queue) uses."""
         ran_out = self.filament(ran, eventtime, resolved)
-        numbers = list(range(self.box_count() * 4))
-        if ran_out[1] and ran_out[3]:
-            numbers.sort(key=lambda n: self.filament(
-                n, eventtime, resolved)[1:] != ran_out[1:])
-        return numbers
+        known = ran_out[1] and ran_out[3]
+        queue = self.printer.lookup_object("vo_print_queue", None)
+        queued = queue.slots_in_use(eventtime) if queue is not None else ()
+        return sorted(range(self.box_count() * 4), key=lambda n: (
+            bool(known) and self.filament(
+                n, eventtime, resolved)[1:] != ran_out[1:], n in queued))
+
+    def takes_over(self, slot, eventtime):
+        """The Box slots a print that starts on `slot` goes on to by itself,
+        one runout after another, as pick() would choose them."""
+        resolved = self._resolved(eventtime)
+        available = self.available_types(eventtime)
+        orders, mode = self.orders(), self.mode()
+        chain, ran, order = [], slot, None
+        while True:
+            kind, _, _, color = self.filament(ran, eventtime, resolved)
+            order = orders.get(str(ran)) if order is None else order
+            if order is None and mode == "pause" or not kind:
+                return chain
+            left = [n for n in (self._match_first(ran, eventtime, resolved)
+                                if order is None else order)
+                    if n != slot and n not in chain
+                    and same_type(available.get(n), kind)
+                    and (order is not None or mode == "type" or color
+                         and self.filament(n, eventtime, resolved)[3]
+                         == color)]
+            if not left:
+                return chain
+            ran = left[0]
+            chain.append(ran)
+            if order is not None:
+                order = order[order.index(ran) + 1:]
 
     def orders(self):
         saved = self.variables().get(BACKUPS, {})
@@ -560,9 +592,13 @@ class BoxRunoutContinue:
                 and not self._paused() and self.continuing is None
                 and self.box_count() > 0)
 
-    def available_types(self, eventtime):
+    def moving(self, eventtime):
+        """The Box slots whose filament moves, or is about to."""
         spare = self._status("vo_box_spare_slots", eventtime)
-        busy = set(spare.get("moving", ())) | set(spare.get("queued", ()))
+        return set(spare.get("moving", ())) | set(spare.get("queued", ()))
+
+    def available_types(self, eventtime):
+        busy = self.moving(eventtime)
         resolved = self._resolved(eventtime)
         tangled = self.tangled()
         types = {}
@@ -1050,6 +1086,8 @@ class BoxRunoutContinue:
         self._save("value_t%d" % (tool,), "slot%d" % (number,))
         logging.info("vo_box_runout_continue: T%d prints from slot%d", tool,
                      number)
+        self.printer.send_event("vo_box_runout_continue:start_slot", tool,
+                                number)
         gcmd.respond_info("T%d prints from %s." % (tool, slot_label(number)))
         following = self._start_tool()
         if following is not None:

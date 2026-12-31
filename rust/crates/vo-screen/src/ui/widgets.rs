@@ -5,7 +5,7 @@
 //! Sizes are CSS pixels on the upright 800x480 screen, the mockups' units.
 
 use super::frame::Ui;
-use super::step::{Item, Ring, SpoolLook, Step};
+use super::step::{filament_degrees, Item, Ring, SpoolLook, Step};
 use crate::data::printer::TempLog;
 use crate::gfx::color::Color;
 use crate::gfx::geom::Rect;
@@ -22,12 +22,38 @@ pub const SEMIBOLD: u16 = 600;
 pub const CONTROL: u16 = 650;
 pub const BOLD: u16 = 700;
 
-/// `.section-label`: 11 px bold capitals spaced 0.07 em.
-pub const SECTION_LABEL: TextStyle = TextStyle::new(11.0, BOLD).tracking(0.07);
+/// `.section-label`: bold capitals spaced 0.07 em, 12.5 px where VO UI's are 11.
+pub const SECTION_LABEL: TextStyle = TextStyle::new(12.5, BOLD).tracking(0.07);
+
+/// The VO screen's text sizes run a step or two over VO UI's (`openspec/specs/valve-oil-screen/spec.md`). This is
+/// VO UI's size for one of the VO screen's, which a line too long for its space falls back to.
+pub fn vo_ui_size(size: f32) -> f32 {
+    const SIZES: [(f32, f32); 10] = [
+        (12.5, 11.0),
+        (13.5, 12.5),
+        (14.0, 13.0),
+        (15.0, 14.0),
+        (16.0, 15.0),
+        (17.0, 16.0),
+        (18.0, 16.0),
+        (19.0, 18.0),
+        (20.0, 19.0),
+        (21.0, 20.0),
+    ];
+    SIZES.iter().find(|(vo_screen, _)| *vo_screen == size).map_or(size, |(_, vo_ui)| *vo_ui)
+}
+
+/// `style`, or at VO UI's size where `s` is wider than `width` at the VO screen's.
+pub fn fitting<A: Clone + PartialEq>(ui: &Ui<A>, s: &str, style: TextStyle, width: f32) -> TextStyle {
+    if ui.measure(s, &style) <= width {
+        return style;
+    }
+    TextStyle { size: vo_ui_size(style.size), ..style }
+}
 
 /// The height of a line of text at `size` where nothing sets one: Tailwind's base `line-height: 1.5`, which VO UI
 /// and the mockups inherit. Classes such as `leading-tight` (1.25) and `leading-none` (1) set their own.
-pub fn lh(size: f32) -> f32 {
+pub const fn lh(size: f32) -> f32 {
     1.5 * size
 }
 
@@ -54,7 +80,8 @@ pub fn text<A: Clone + PartialEq>(
     w
 }
 
-/// Text cut to `width` with an ellipsis (CSS `truncate`). Returns the width drawn.
+/// Text cut to `width` with an ellipsis (CSS `truncate`), at VO UI's size first where it's too wide at the VO
+/// screen's. Returns the width drawn.
 pub fn text_fit<A: Clone + PartialEq>(
     ui: &mut Ui<A>,
     x: f32,
@@ -65,6 +92,7 @@ pub fn text_fit<A: Clone + PartialEq>(
     color: Color,
     width: f32,
 ) -> f32 {
+    let style = fitting(ui, s, style, width);
     let fitted = ui.fit(s, &style, width);
     text(ui, x, top, line_height, &fitted, style, color)
 }
@@ -142,7 +170,7 @@ pub fn rounded<A: Clone + PartialEq>(ui: &mut Ui<A>, r: Rect, radius: f32, fill:
 /// `.section-label`, its line box at `top`. Returns its width.
 pub fn section_label<A: Clone + PartialEq>(ui: &mut Ui<A>, x: f32, top: f32, s: &str) -> f32 {
     let color = ui.theme.ink_3;
-    text(ui, x, top, lh(11.0), &s.to_uppercase(), SECTION_LABEL, color)
+    text(ui, x, top, lh(SECTION_LABEL.size), &s.to_uppercase(), SECTION_LABEL, color)
 }
 
 /// The looks of `.btn`.
@@ -206,12 +234,24 @@ pub fn centered_label<A: Clone + PartialEq>(
     gap: f32,
     color: Color,
 ) {
+    // At VO UI's size where the label is too wide for the button at the VO screen's.
+    let old = Label { size: vo_ui_size(label.size), ..*label };
+    let label = if !label.stacked && label.width(ui) > r.w && old.width(ui) < label.width(ui) { &old } else { label };
     let style = TextStyle::new(label.size, weight);
     if label.stacked {
         let line = lh(label.size);
         let icon_h = if label.icon.is_some() { label.icon_size + 2.0 } else { 0.0 };
         let max_lines = ((r.h - icon_h) / line).floor().max(1.0) as usize;
-        let lines = wrap(ui, label.text, &style, r.w - 24.0, max_lines);
+        let mut lines = wrap(ui, label.text, &style, r.w - 24.0, max_lines);
+        let (old_style, old_line) = (TextStyle::new(vo_ui_size(label.size), weight), lh(vo_ui_size(label.size)));
+        let old_lines =
+            wrap(ui, label.text, &old_style, r.w - 24.0, ((r.h - icon_h) / old_line).floor().max(1.0) as usize);
+        let (style, line) = if old_lines.len() < lines.len() {
+            lines = old_lines;
+            (old_style, old_line)
+        } else {
+            (style, line)
+        };
         let height = icon_h + lines.len() as f32 * line;
         let mut y = r.center_y() - height / 2.0;
         if let Some(icon) = label.icon {
@@ -292,12 +332,18 @@ pub fn row_widths(available: f32, minimum: &[f32]) -> Vec<f32> {
     minimum.iter().map(|w| w + spare).collect()
 }
 
-/// Size localized actions before placing them; narrow rows put icons above their labels.
+/// Size localized actions before placing them. A row too narrow for its labels draws them at VO UI's size, and one
+/// too narrow for those puts icons above their labels.
 pub fn button_row<A: Clone + PartialEq>(ui: &mut Ui<A>, r: Rect, gap: f32, buttons: &[(ButtonKind, Label, A, bool)]) {
     let available = r.w - gap * buttons.len().saturating_sub(1) as f32;
-    let stacked = buttons.iter().map(|(_, label, _, _)| label.width(ui)).sum::<f32>() > available;
-    let labels: Vec<Label> =
-        buttons.iter().map(|(_, label, _, _)| if stacked { label.stacked() } else { *label }).collect();
+    let fits = |labels: &[Label]| labels.iter().map(|label| label.width(ui)).sum::<f32>() <= available;
+    let mut labels: Vec<Label> = buttons.iter().map(|(_, label, _, _)| *label).collect();
+    if !fits(&labels) {
+        labels = labels.into_iter().map(|label| Label { size: vo_ui_size(label.size), ..label }).collect();
+        if !fits(&labels) {
+            labels = labels.into_iter().map(Label::stacked).collect();
+        }
+    }
     let widths = row_widths(available, &labels.iter().map(|label| label.width(ui)).collect::<Vec<_>>());
     let mut x = r.x;
     for (((kind, _, action, enabled), label), width) in buttons.iter().zip(labels).zip(widths) {
@@ -331,9 +377,9 @@ pub enum Tone {
     Muted,
 }
 
-/// The size `.pill` takes for `s`: 9 px left, 11 px right, 4 px above and below 12.5 px text.
+/// The size `.pill` takes for `s`: 9 px left, 11 px right, 4 px above and below 13.5 px text.
 pub fn pill_size<A: Clone + PartialEq>(ui: &Ui<A>, s: &str) -> (f32, f32) {
-    (9.0 + ui.measure(s, &TextStyle::new(12.5, CONTROL)) + 11.0, lh(12.5) + 8.0)
+    (9.0 + ui.measure(s, &TextStyle::new(13.5, CONTROL)) + 11.0, lh(13.5) + 8.0)
 }
 
 /// `.pill` with its top-left at (x, y). Returns its width.
@@ -348,21 +394,21 @@ pub fn pill<A: Clone + PartialEq>(ui: &mut Ui<A>, x: f32, y: f32, s: &str, tone:
     };
     let (w, h) = pill_size(ui, s);
     ui.push(Step::Box { r: Rect::new(x, y, w, h), radius: h / 2.0, fill, ring });
-    text(ui, x + 9.0, y + 4.0, lh(12.5), s, TextStyle::new(12.5, CONTROL), ink);
+    text(ui, x + 9.0, y + 4.0, lh(13.5), s, TextStyle::new(13.5, CONTROL), ink);
     w
 }
 
-/// The width `.chip-xs` takes for `s`: 5 px each side of 11 px text.
+/// The width `.chip-xs` takes for `s`: 5 px each side of 12.5 px text.
 pub fn chip_width<A: Clone + PartialEq>(ui: &Ui<A>, s: &str) -> f32 {
-    ui.measure(s, &TextStyle::new(11.0, SEMIBOLD)) + 10.0
+    ui.measure(s, &TextStyle::new(12.5, SEMIBOLD)) + 10.0
 }
 
 /// `.chip-xs`, a small tag beside a name, with its middle at `mid`.
 pub fn chip<A: Clone + PartialEq>(ui: &mut Ui<A>, x: f32, mid: f32, s: &str) {
     let t = ui.theme;
-    let r = Rect::new(x, mid - 8.0, chip_width(ui, s), 16.0);
+    let r = Rect::new(x, mid - 9.0, chip_width(ui, s), 18.0);
     ui.push(Step::Box { r, radius: 4.0, fill: t.inset, ring: Some(Ring::inset(t.line, 1.0)) });
-    text(ui, x + 5.0, mid - lh(11.0) / 2.0, lh(11.0), s, TextStyle::new(11.0, SEMIBOLD), t.ink_2);
+    text(ui, x + 5.0, mid - lh(12.5) / 2.0, lh(12.5), s, TextStyle::new(12.5, SEMIBOLD), t.ink_2);
 }
 
 /// `.rail-item`: an icon over its name, in the accent on its tint when it's the screen shown.
@@ -376,10 +422,13 @@ pub fn rail_item<A: Clone + PartialEq>(ui: &mut Ui<A>, r: Rect, icon: Icon, name
     if fill.a > 0 {
         ui.push(Step::Box { r, radius: 12.0, fill, ring: None });
     }
-    let size = 13.0;
+    let lines: Vec<&str> = name.lines().collect();
+    // 15 px, smaller for a label that wouldn't fit across the item or, under the icon, down it, never under 13.
+    let widest = |size: f32| lines.iter().map(|l| ui.measure(l, &TextStyle::new(size, CONTROL))).fold(0.0, f32::max);
+    let fits = |size: f32| widest(size) <= r.w - 6.0 && 28.0 + size * 1.1 * lines.len() as f32 <= r.h - 4.0;
+    let size = [15.0, 14.0, 13.0].into_iter().find(|&size| fits(size)).unwrap_or(13.0);
     let line = size * 1.1;
     let style = TextStyle::new(size, CONTROL);
-    let lines: Vec<&str> = name.lines().collect();
     let top = r.center_y() - (24.0 + 4.0 + line * lines.len() as f32) / 2.0;
     ui.push(Step::Icon { icon, x: r.center_x() - 12.0, y: top, size: 24.0, color: ink });
     for (row, text) in lines.into_iter().enumerate() {
@@ -412,7 +461,7 @@ pub fn swatch<A: Clone + PartialEq>(ui: &mut Ui<A>, x: f32, y: f32, color: Color
     ui.push(Step::Box { r: Rect::new(x, y, 4.0, 18.0), radius: 2.0, fill: color, ring: None });
 }
 
-/// A spool `size` across (VO UI's `Spool`, without the 3 px padding), centred at (cx, cy).
+/// A full spool `size` across (VO UI's `Spool`, without the 3 px padding), centred at (cx, cy).
 pub fn spool<A: Clone + PartialEq>(
     ui: &mut Ui<A>,
     cx: f32,
@@ -422,6 +471,19 @@ pub fn spool<A: Clone + PartialEq>(
     present: bool,
     loaded: bool,
 ) {
+    spool_left(ui, (cx, cy), size, color, present, loaded, None);
+}
+
+/// [`spool`] with what's `left` of its filament, 0 to 1, or None when that isn't known.
+pub fn spool_left<A: Clone + PartialEq>(
+    ui: &mut Ui<A>,
+    (cx, cy): (f32, f32),
+    size: f32,
+    color: Option<Color>,
+    present: bool,
+    loaded: bool,
+    left: Option<f32>,
+) {
     let t = ui.theme;
     ui.push(Step::Spool(SpoolLook {
         cx,
@@ -430,6 +492,7 @@ pub fn spool<A: Clone + PartialEq>(
         color,
         present,
         loaded,
+        degrees: filament_degrees(left),
         surface: t.surface,
         ink_3: t.ink_3,
         line_strong: t.line_strong,
@@ -604,6 +667,52 @@ fn no_line_end(c: char) -> bool {
     matches!(c, '（' | '【' | '《' | '「' | '『' | '〈' | '“' | '‘')
 }
 
+/// [`wrap`] in `height`, lines `leading` times the text's size apart, at VO UI's size where the text needs more lines
+/// than fit at the VO screen's. Returns the lines, their style, and their line height.
+pub fn wrap_in<A: Clone + PartialEq>(
+    ui: &Ui<A>,
+    text: &str,
+    style: TextStyle,
+    width: f32,
+    height: f32,
+    leading: f32,
+) -> (Vec<String>, TextStyle, f32) {
+    let room = |size: f32| ((height / (size * leading)).floor() as usize).max(1);
+    let lines = wrap(ui, text, &style, width, room(style.size) + 1);
+    if lines.len() <= room(style.size) {
+        return (lines, style, style.size * leading);
+    }
+    let small = TextStyle { size: vo_ui_size(style.size), ..style };
+    (wrap(ui, text, &small, width, room(small.size)), small, small.size * leading)
+}
+
+/// `style`, or VO UI's size where `text` takes one line at it and two at the VO screen's.
+pub fn one_line<A: Clone + PartialEq>(ui: &Ui<A>, text: &str, style: TextStyle, width: f32) -> TextStyle {
+    let small = TextStyle { size: vo_ui_size(style.size), ..style };
+    if wrap(ui, text, &style, width, 2).len() > 1 && wrap(ui, text, &small, width, 2).len() == 1 {
+        small
+    } else {
+        style
+    }
+}
+
+/// [`wrap`], at VO UI's size where the text needs more than `max_lines` at the VO screen's. Returns the lines and the
+/// style they take.
+pub fn wrap_fit<A: Clone + PartialEq>(
+    ui: &Ui<A>,
+    s: &str,
+    style: TextStyle,
+    width: f32,
+    max_lines: usize,
+) -> (Vec<String>, TextStyle) {
+    let style = if wrap(ui, s, &style, width, max_lines + 1).len() > max_lines {
+        TextStyle { size: vo_ui_size(style.size), ..style }
+    } else {
+        style
+    };
+    (wrap(ui, s, &style, width, max_lines), style)
+}
+
 /// Text broken into at most `max_lines` lines of `width` at spaces for Latin text and between CJK characters, the
 /// last cut with an ellipsis when the text doesn't fit (CSS `line-clamp`). Chinese closing punctuation stays off the
 /// start of a line and opening punctuation off its end.
@@ -712,7 +821,7 @@ pub fn dim<A: Clone + PartialEq>(ui: &mut Ui<A>, screen: Rect) {
 }
 
 /// A one-line question with two answers, as the mockups' confirm dialogs ask (`CancelAsk`): a card 440 wide in the
-/// middle of `screen`, the question in 20 px bold, and the two buttons 56 tall. Touching outside the card sends
+/// middle of `screen`, the question in 21 px bold, and the two buttons 56 tall. Touching outside the card sends
 /// `dismiss`.
 pub fn confirm<A: Clone + PartialEq>(
     ui: &mut Ui<A>,
@@ -726,7 +835,7 @@ pub fn confirm<A: Clone + PartialEq>(
     confirm_with(ui, screen, question, None, keep, act, on_keep, on_act)
 }
 
-/// [`confirm`] with a line under the question, in 15 px wrapped to at most three lines, for a confirmation VO UI
+/// [`confirm`] with a line under the question, in 16 px wrapped to at most three lines, for a confirmation VO UI
 /// words with a safety check (the power-loss resume's).
 #[allow(clippy::too_many_arguments)]
 pub fn confirm_body<A: Clone + PartialEq>(
@@ -754,22 +863,30 @@ fn confirm_with<A: Clone + PartialEq>(
     on_act: A,
 ) {
     const W: f32 = 440.0;
-    let body_style = TextStyle::new(15.0, 400);
+    let body_style = TextStyle::new(16.0, 400);
     let lines = body.map_or(Vec::new(), |b| wrap(ui, b, &body_style, W - 40.0, 3));
-    let body_h = if lines.is_empty() { 0.0 } else { 8.0 + lines.len() as f32 * lh(15.0) };
+    let body_h = if lines.is_empty() { 0.0 } else { 8.0 + lines.len() as f32 * lh(16.0) };
     dim(ui, screen);
     ui.hit(screen, on_keep.clone());
-    let h = 20.0 + lh(20.0) + body_h + 12.0 + 8.0 + 56.0 + 20.0;
+    // A question that a smaller size doesn't fit on one line takes two.
+    let style = TextStyle::new(21.0, BOLD);
+    let small = fitting(ui, question, style, W - 40.0);
+    let long = ui.measure(question, &small) > W - 40.0;
+    let asked = if long { wrap(ui, question, &style, W - 40.0, 2) } else { vec![question.to_string()] };
+    let asked_h = asked.len() as f32 * lh(21.0);
+    let h = 20.0 + asked_h + body_h + 12.0 + 8.0 + 56.0 + 20.0;
     let r = screen.center(W, h);
     card(ui, r);
     ui.hit(r, on_keep.clone());
     let inner = r.inset(20.0);
     let (ink, ink_2) = (ui.theme.ink, ui.theme.ink_2);
-    text_fit(ui, inner.x, inner.y, lh(20.0), question, TextStyle::new(20.0, BOLD), ink, inner.w);
-    let mut y = inner.y + lh(20.0) + 8.0;
+    for (i, line) in asked.iter().enumerate() {
+        text_fit(ui, inner.x, inner.y + i as f32 * lh(21.0), lh(21.0), line, style, ink, inner.w);
+    }
+    let mut y = inner.y + asked_h + 8.0;
     for line in &lines {
-        text(ui, inner.x, y, lh(15.0), line, body_style, ink_2);
-        y += lh(15.0);
+        text(ui, inner.x, y, lh(16.0), line, body_style, ink_2);
+        y += lh(16.0);
     }
     let row = Rect::new(inner.x, inner.bottom() - 56.0, inner.w, 56.0);
     let half = (row.w - 12.0) / 2.0;

@@ -13,6 +13,7 @@
       "home_z": "Z 轴回零",
       "mesh": "热床网格",
       "measure_z": "正在测量 Z 偏移",
+      "measure_filament": "正在测量耗材",
       "prime": "加热并绘制引料线"
     },
     "stage_temp": "{{temp}}°",
@@ -37,7 +38,10 @@
     "flow": "流量 {{pct}}%",
     "printing": "打印中",
     "slicer": "切片软件",
-    "print_again": "再次打印"
+    "print_again": "再次打印",
+    "measuring_filament": "正在测量 {{name}}",
+    "measuring_skip": "跳过",
+    "measured_pa": "实测 PA"
   },
   "runout": {
     "title": "{{slot}} 已用尽",
@@ -85,7 +89,7 @@
     },
     "z_offset": {
       "title": "无法测量 Z 偏移",
-      "body": "原因见控制台。继续将使用已保存的 Z 偏移打印，请先检查。要重新测量，请取消并重新开始打印。"
+      "body": "继续将使用已保存的 Z 偏移打印，请先检查。要重新测量，请取消并重新开始打印。"
     },
     "paused_by_print": {
       "title": "打印自行暂停",
@@ -122,7 +126,6 @@
     "starts": "{{time}} 开始",
     "cancel": "取消预约",
     "not_started": "{{file}} 未在 {{time}} 开始。",
-    "print_started": "另一个打印先开始了。",
     "missed": "当时打印机已关闭或 Klipper 已停止。"
   },
   "recent": {
@@ -170,6 +173,10 @@
     "title": "微调",
     "z_step": "Z 偏移步长",
     "flow": "流量",
+    "flow_slowed": "已减速至 {{flow}} mm³/s",
+    "flow_let": "不限制",
+    "flow_hold": "限制到 {{flow}} mm³/s",
+    "flow_off": "本次打印结束前不限制",
     "z_offset": "Z 偏移",
     "aux_fan": "辅助风扇",
     "exhaust_fan": "排风扇",

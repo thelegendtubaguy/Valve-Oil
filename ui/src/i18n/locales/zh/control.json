@@ -60,6 +60,10 @@
     "detail_length": "以 {{factor}}% 流量挤出 {{length}} mm 耗材，约可挤出 <b>{{extruded}} mm</b>。",
     "detail_speed": "在 {{layer}} mm 层高下，最快打印速度约为 <b>{{speed}} mm/s</b>。",
     "pressure_advance": "压力提前",
+    "curve_for": "{{name}} 的曲线",
+    "curve": "曲线",
+    "curve_ignores_file": "打印文件中的压力提前值将被忽略。",
+    "use_file": "使用打印文件的值",
     "smooth_time": "平滑时间",
     "smooth_time_label": "压力提前平滑时间"
   },

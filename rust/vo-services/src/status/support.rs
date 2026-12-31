@@ -240,6 +240,17 @@ fn driver_fault_lines(status: &Value) -> Vec<String> {
         .collect()
 }
 
+/// The toolhead board's supply as Klipper measured it since it started (installer/klipper/extras/toolhead_supply.py);
+/// none when Klipper doesn't answer or doesn't measure it.
+fn toolhead_supply_line() -> Option<String> {
+    let read = live::objects(&["vo_toolhead_supply=volts"]).ok()?;
+    let volts = read.get("vo_toolhead_supply")?.get("volts")?;
+    Some(match volts.as_f64() {
+        Some(volts) => format!("Toolhead board's 3.3 V supply: {volts:.2} V"),
+        None => "Toolhead board's 3.3 V supply: not measured since Klipper started".to_string(),
+    })
+}
+
 fn fault_name(fault: &str) -> String {
     match DRIVER_FAULTS.iter().find(|(id, _)| *id == fault) {
         Some((_, name)) => name.to_string(),
@@ -322,10 +333,9 @@ fn newest_log(dir: &Path, prefix: &str, suffix: &str) -> Option<(String, PathBuf
 }
 
 /// What a support issue needs, by its name in the bundle: Klipper's and Moonraker's logs, today's and the last rotated
-/// one, Valve Oil's Box link log, memory log, and Klipper modules report, the newest install and uninstall logs and the
-/// USB hand-off's log, the boot animation's log of the last boot, the camera service's log, and what Valve Oil's own
-/// runs wrote. The last
-/// Diagnostics report goes in dated ([`dated_diagnostics`]).
+/// one, Valve Oil's X/Y homing log, Box link log, memory log, and Klipper modules report, the newest install and
+/// uninstall logs and the USB hand-off's log, the boot animation's log of the last boot, the camera service's log, and
+/// what Valve Oil's own runs wrote. The last Diagnostics report goes in dated ([`dated_diagnostics`]).
 fn files() -> Vec<(String, PathBuf)> {
     let logs = host(LOGS);
     let mut files = Vec::new();
@@ -340,6 +350,10 @@ fn files() -> Vec<(String, PathBuf)> {
         "logs/valve-oil-usb-handoff.log".into(),
         logs.join("valve-oil-usb-handoff.log"),
     ));
+    // Weeks of X/Y homes, which klippy.log's newest part can miss (installer/klipper/extras/homing_guard.py).
+    for name in ["vo_homes.log", "vo_homes.log.1"] {
+        files.push((format!("logs/{name}"), logs.join(name)));
+    }
     files.push(("logs/vo_box_link.log".into(), logs.join("vo_box_link.log")));
     files.push(("logs/vo_memory.log".into(), host(super::memory::LOG)));
     files.extend(newest_log(&logs, "vo_memory.log.", ""));
@@ -405,6 +419,7 @@ pub fn bundle(status: &Value, browser: &Browser) -> io::Result<File> {
     let mut archive = ZipWriter::new(file);
     let mut details = vec![printer_details(status, firmware_manifest().as_ref())];
     details.extend(driver_fault_lines(status));
+    details.extend(toolhead_supply_line());
     archive.add_bytes("printer-details.txt", (details.join("\n") + "\n").as_bytes())?;
     archive.add_bytes(
         "valve-oil-status.json",

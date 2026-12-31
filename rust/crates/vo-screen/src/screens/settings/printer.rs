@@ -5,16 +5,20 @@
 //! Play beside it, and its light is a switch, as is the light when a print finishes. Skew correction opens a list of Off
 //! and the skew profiles, which VO UI's Tune → Skew adds, once there is one. The bed mesh's area and probe
 //! points (`vo_bed_mesh_grid`) are a card of their own, each X and Y a value that opens the number keypad. Polar cooler
-//! attached is a switch on printers with the cooler's pin. Quiet hours are a card of their own: the switch, the start
+//! attached is a switch on printers with the cooler's pin, the filament cutter's cuts are counted with Blade replaced
+//! beside them, and the fitted hotend and measuring new filaments during prints on those that measure. Quiet hours are a card of their own: the switch, the start
 //! and end hours each opening a grid of the day's hours, the print speed and exhaust fan limit as − value +, and the
 //! lights and beeper switches, the rows under the switch dimmed while it's off, as VO UI dims them.
 
+use super::super::{filament_measure, hotend};
 use super::{open_button, row, row_height, stepper, Act, Choose, MeshKeypad};
 use crate::data::box_model::{runout_mode, RunoutMode};
+use crate::data::control;
 use crate::data::files;
 use crate::data::gcode;
-use crate::data::i18n::Language;
+use crate::data::i18n::{plural, Language};
 use crate::data::lights::CASELIGHT_PIN;
+use crate::data::measured;
 use crate::data::mesh_grid::{self, Field, Grid};
 use crate::data::printer::Printer;
 use crate::data::qbox;
@@ -23,7 +27,7 @@ use crate::data::state::State;
 use crate::gfx::geom::Rect;
 use crate::gfx::icons::Icon;
 use crate::gfx::text::TextStyle;
-use crate::screens::frame::{CONTENT, RAIL};
+use crate::screens::frame::{content, RAIL};
 use crate::screens::scroll;
 use crate::screens::Action;
 use crate::ui::frame::Ui;
@@ -121,6 +125,14 @@ const MEASURE_Z_OFFSET: &str = "vo_measure_z_offset";
 const MEASURE_Z_OFFSET_TITLE: &str = "Measure Z offset before each print";
 const MEASURE_Z_OFFSET_SUB: &str = "Needs Valve Oil's start G-code in your slicer.";
 const MEASURE_Z_OFFSET_PAUSE_TITLE: &str = "Pause if the Z offset can't be measured";
+
+/// Whether prints measure a filament the first time they use it: off unless saved on.
+pub fn measure_new_filaments(p: &Printer) -> bool {
+    switch(p, "vo_measure_new_filaments", false)
+}
+const HOTEND_TITLE: &str = "Hotend";
+const MEASURE_NEW_FILAMENTS_TITLE: &str = "Measure new filaments during prints";
+const MEASURE_NEW_FILAMENTS_SUB: &str = "Adds about 12 minutes the first time a print uses one.";
 
 const FINISH_LIGHT_TITLE: &str = "Breathe the RGB light when a print finishes";
 
@@ -274,12 +286,12 @@ pub fn hour_label(s: &State, hour: u32) -> String {
 
 /// The width of an hour's button, as [`open_button`] draws it.
 fn hour_button_w(ui: &Ui<Action>, s: &State, hour: u32) -> f32 {
-    16.0 + ui.measure(&hour_label(s, hour), &TextStyle::new(16.0, CONTROL)) + 10.0 + 18.0 + 12.0
+    16.0 + ui.measure(&hour_label(s, hour), &TextStyle::new(17.0, CONTROL)) + 10.0 + 18.0 + 12.0
 }
 
 /// The width of the start and end hours with the word between them.
 fn hours_controls_w(ui: &Ui<Action>, s: &State, [start, end]: [u32; 2]) -> f32 {
-    let to = ui.measure(hours_to(ui.locale()), &TextStyle::new(16.0, 400));
+    let to = ui.measure(hours_to(ui.locale()), &TextStyle::new(17.0, 400));
     hour_button_w(ui, s, start) + 10.0 + to + 10.0 + hour_button_w(ui, s, end)
 }
 
@@ -289,12 +301,12 @@ fn hours_error(ui: &Ui<Action>, s: &State, hours: [u32; 2]) -> Vec<String> {
         return Vec::new();
     }
     let width = viewport().w - 32.0 - hours_controls_w(ui, s, hours) - GAP;
-    widgets::wrap(ui, ui.tr(QUIET_INVALID), &TextStyle::new(13.0, 400), width, 2)
+    widgets::wrap(ui, ui.tr(QUIET_INVALID), &TextStyle::new(14.0, 400), width, 2)
 }
 
 fn quiet_row_height(ui: &Ui<Action>, s: &State, row: QuietRow, hours: [u32; 2]) -> f32 {
     match row {
-        QuietRow::Hours => ROW.max(12.0 + lh(16.0) + hours_error(ui, s, hours).len() as f32 * lh(13.0)),
+        QuietRow::Hours => ROW.max(12.0 + lh(17.0) + hours_error(ui, s, hours).len() as f32 * lh(14.0)),
         _ => row_height(ui, viewport().w, quiet_title(row).1.map(|sub| ui.tr(sub)), ROW),
     }
 }
@@ -357,20 +369,20 @@ fn hours_row(ui: &mut Ui<Action>, s: &State, at: Rect, hours: [u32; 2], ready: b
     ui.push(Step::Box { r: Rect::new(at.x, at.y, at.w, 1.0), radius: 0.0, fill: line, ring: None });
     let inner = Rect::new(at.x, at.y + 1.0, at.w, at.h - 1.0).inset_xy(16.0, 6.0);
     let error = hours_error(ui, s, hours);
-    let mut y = inner.center_y() - (lh(16.0) + error.len() as f32 * lh(13.0)) / 2.0;
-    widgets::text(ui, inner.x, y, lh(16.0), hours_title(ui), TextStyle::new(16.0, SEMIBOLD), ink);
-    y += lh(16.0);
+    let mut y = inner.center_y() - (lh(17.0) + error.len() as f32 * lh(14.0)) / 2.0;
+    widgets::text(ui, inner.x, y, lh(17.0), hours_title(ui), TextStyle::new(17.0, SEMIBOLD), ink);
+    y += lh(17.0);
     for l in &error {
-        widgets::text(ui, inner.x, y, lh(13.0), l, TextStyle::new(13.0, 400), bad);
-        y += lh(13.0);
+        widgets::text(ui, inner.x, y, lh(14.0), l, TextStyle::new(14.0, 400), bad);
+        y += lh(14.0);
     }
     let cy = inner.center_y();
     let pick = |end| Action::Settings(Act::Choose(Some(Choose::QuietHour(end))));
     let end = open_button(ui, inner.right(), cy, &hour_label(s, hours[1]), pick(1), ready);
     let to = hours_to(ui.locale());
-    let style = TextStyle::new(16.0, 400);
+    let style = TextStyle::new(17.0, 400);
     let to_x = end.x - 10.0 - ui.measure(to, &style);
-    widgets::text(ui, to_x, cy - lh(16.0) / 2.0, lh(16.0), to, style, ink_2);
+    widgets::text(ui, to_x, cy - lh(17.0) / 2.0, lh(17.0), to, style, ink_2);
     open_button(ui, to_x - 10.0, cy, &hour_label(s, hours[0]), pick(0), ready);
 }
 
@@ -391,6 +403,51 @@ fn polar_cooler_row(p: &Printer) -> bool {
 }
 
 const POLAR_COOLER_TITLE: &str = "Polar cooler attached";
+
+const CUTTER_TITLE: &str = "Filament cutter";
+const BLADE_REPLACED: &str = "Blade replaced";
+
+/// How many cuts the blade in use made and since when, as VO UI's `CutterBlade` says it. None without a count.
+fn cutter_text(s: &State) -> Option<String> {
+    let cuts = control::cut_count(&s.printer)?;
+    let language = s.language();
+    let ago = |at| crate::data::format::ago(at, s.now, language);
+    let (blade, total) = (cuts.blade, cuts.total);
+    let made = match language {
+        Language::English => format!("{blade} {}", if blade == 1 { "cut" } else { "cuts" }),
+        Language::French => format!("{blade} {}", if blade < 2 { "coupe" } else { "coupes" }),
+        Language::Russian => format!("{blade} {}", plural(blade, "рез", "реза", "резов")),
+        Language::Hungarian => format!("{blade} vágás"),
+        Language::Chinese => format!("已切割 {blade} 次"),
+        Language::Japanese => format!("{blade} 回カット"),
+    };
+    let since = |at| match language {
+        Language::English => format!("Counting started {}", ago(at)),
+        Language::French => format!("Comptage commencé {}", ago(at)),
+        Language::Russian => format!("Начало подсчёта: {}", ago(at)),
+        Language::Hungarian => format!("Számlálás kezdete: {}", ago(at)),
+        Language::Chinese => format!("开始计数：{}", ago(at)),
+        Language::Japanese => format!("カウント開始: {}", ago(at)),
+    };
+    let replaced = |at| match language {
+        Language::English => format!("Blade replaced {} · {total} in total", ago(at)),
+        Language::French => format!("Lame remplacée {} · {total} au total", ago(at)),
+        Language::Russian => format!("Замена лезвия: {} · Всего {total}", ago(at)),
+        Language::Hungarian => format!("Pengecsere: {} · Összesen {total}", ago(at)),
+        Language::Chinese => format!("刀片更换：{} · 共 {total} 次", ago(at)),
+        Language::Japanese => format!("刃の交換: {} · 合計 {total} 回", ago(at)),
+    };
+    Some(match (cuts.replaced, cuts.since) {
+        (Some(at), _) => format!("{made} · {}", replaced(at)),
+        (None, _) if total == 0 => crate::data::i18n::text(language, "No cuts counted yet").to_string(),
+        (None, Some(at)) => format!("{made} · {}", since(at)),
+        (None, None) => made,
+    })
+}
+
+fn cutter_row_height(ui: &Ui<Action>, text: &str) -> f32 {
+    row_height(ui, viewport().w, Some(text), ROW)
+}
 
 /// The runout row shows with `vo_box_runout_continue` and a Box (VO UI's `when`).
 fn runout_row(p: &Printer) -> bool {
@@ -459,7 +516,7 @@ pub fn mesh_entry(grid: &Grid, k: &MeshKeypad) -> Option<f64> {
 
 /// The width of a row's X and Y values, with their letters and the gap between them.
 fn mesh_controls_w(ui: &Ui<Action>) -> f32 {
-    let letter = |l| ui.measure(l, &TextStyle::new(15.0, SEMIBOLD));
+    let letter = |l| ui.measure(l, &TextStyle::new(16.0, SEMIBOLD));
     letter("X") + letter("Y") + 2.0 * (MESH_AXIS_GAP + MESH_VALUE_W) + GAP
 }
 
@@ -470,7 +527,7 @@ fn mesh_row_height(ui: &Ui<Action>, grid: &Grid, f: Field) -> f32 {
 }
 
 fn mesh_note_height() -> f32 {
-    lh(13.0) + 24.0
+    lh(14.0) + 24.0
 }
 
 fn mesh_card_height(ui: &Ui<Action>, grid: &Grid) -> f32 {
@@ -485,7 +542,7 @@ fn mesh_card(ui: &mut Ui<Action>, grid: &Grid, y: f32, enabled: bool) -> f32 {
     widgets::card(ui, card);
     let t = ui.theme;
     let (ink_3, line) = (t.ink_3, t.line);
-    let letter_style = TextStyle::new(15.0, SEMIBOLD);
+    let letter_style = TextStyle::new(16.0, SEMIBOLD);
     let mut top = y;
     for (i, f) in Field::ALL.into_iter().enumerate() {
         let h = mesh_row_height(ui, grid, f);
@@ -498,17 +555,17 @@ fn mesh_card(ui: &mut Ui<Action>, grid: &Grid, y: f32, enabled: bool) -> f32 {
         let mut x = r.right() - mesh_controls_w(ui);
         for (axis, letter) in ["X", "Y"].into_iter().enumerate() {
             let lw = ui.measure(letter, &letter_style);
-            widgets::text(ui, x, r.center_y() - lh(15.0) / 2.0, lh(15.0), letter, letter_style, ink_3);
+            widgets::text(ui, x, r.center_y() - lh(16.0) / 2.0, lh(16.0), letter, letter_style, ink_3);
             x += lw + MESH_AXIS_GAP;
             let value = mesh_value(f, grid.value(f)[axis]);
             let b = Rect::new(x, r.center_y() - 22.0, MESH_VALUE_W, 44.0);
             let action = Action::Settings(Act::MeshOpen(f, axis));
-            widgets::button(ui, b, ButtonKind::Plain, Label::new(&value, 16.0), action, enabled);
+            widgets::button(ui, b, ButtonKind::Plain, Label::new(&value, 17.0), action, enabled);
             x += MESH_VALUE_W + GAP;
         }
         if reset {
             let label = mesh_reset_label(ui.locale(), f, grid.configured(f));
-            let label = Label::new(&label, 15.0).icon(Icon::RotateCcw, 16.0);
+            let label = Label::new(&label, 16.0).icon(Icon::RotateCcw, 16.0);
             let w = label.width(ui) + 32.0;
             let b = Rect::new(c.x + 16.0, upper.bottom() - 2.0, w, 40.0);
             widgets::button(ui, b, ButtonKind::Plain, label, Action::Settings(Act::MeshReset(f)), enabled);
@@ -517,7 +574,7 @@ fn mesh_card(ui: &mut Ui<Action>, grid: &Grid, y: f32, enabled: bool) -> f32 {
     }
     ui.push(Step::Box { r: Rect::new(c.x, top, c.w, 1.0), radius: 0.0, fill: line, ring: None });
     let note = ui.tr(MESH_RESTART);
-    widgets::text_fit(ui, c.x + 16.0, top + 12.0, lh(13.0), note, TextStyle::new(13.0, 400), ink_3, c.w - 32.0);
+    widgets::text_fit(ui, c.x + 16.0, top + 12.0, lh(14.0), note, TextStyle::new(14.0, 400), ink_3, c.w - 32.0);
     card.bottom()
 }
 
@@ -537,6 +594,7 @@ pub fn mesh_keypad(ui: &mut Ui<Action>, s: &State, k: Option<&MeshKeypad>) {
     let title = format!("{} {}", ui.tr(mesh_title(k.field)), ["X", "Y"][k.axis]);
     let value = k.entry.parse::<u32>().ok();
     let look = KeypadLook {
+        hint: "",
         title: &title,
         range: &range,
         entry: &k.entry,
@@ -545,13 +603,13 @@ pub fn mesh_keypad(ui: &mut Ui<Action>, s: &State, k: Option<&MeshKeypad>) {
         can_set: mesh_entry(&grid, k).is_some(),
         off: false,
     };
-    let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
+    let screen = crate::screens::frame::screen();
     keypad::keypad(ui, screen, &look, |key| Action::Settings(Act::MeshKey(key)));
 }
 
 fn control_row_height(ui: &Ui<Action>, width: f32, title: &'static str, controls: f32) -> f32 {
-    let needed = ui.measure(ui.tr(title), &TextStyle::new(16.0, SEMIBOLD)) + controls + GAP;
-    ROW + if needed > width - 32.0 { lh(16.0) + 6.0 } else { 0.0 }
+    let needed = ui.measure(ui.tr(title), &TextStyle::new(17.0, SEMIBOLD)) + controls + GAP;
+    ROW + if needed > width - 32.0 { lh(17.0) + 6.0 } else { 0.0 }
 }
 
 fn control_row(ui: &mut Ui<Action>, card: Rect, title: &'static str) -> Rect {
@@ -565,7 +623,7 @@ fn control_row(ui: &mut Ui<Action>, card: Rect, title: &'static str) -> Rect {
 
 /// Each choice's value and label, and the width of its button.
 fn choice_widths<T>(ui: &Ui<Action>, choices: &[(T, String)]) -> (Vec<f32>, f32) {
-    let widths: Vec<f32> = choices.iter().map(|(_, l)| 32.0 + ui.measure(l, &TextStyle::new(16.0, CONTROL))).collect();
+    let widths: Vec<f32> = choices.iter().map(|(_, l)| 32.0 + ui.measure(l, &TextStyle::new(17.0, CONTROL))).collect();
     let total = widths.iter().sum::<f32>() + 6.0 * (widths.len() - 1) as f32;
     (widths, total)
 }
@@ -593,7 +651,7 @@ fn choice_row<T: Copy + PartialEq>(
     for ((value, label), w) in choices.iter().zip(&widths) {
         let kind = if *value == chosen { ButtonKind::On } else { ButtonKind::Plain };
         let b = Rect::new(x, r.center_y() - 22.0, *w, 44.0);
-        widgets::button(ui, b, kind, Label::new(label, 16.0), Action::Settings(act(*value)), enabled);
+        widgets::button(ui, b, kind, Label::new(label, 17.0), Action::Settings(act(*value)), enabled);
         x += w + 6.0;
     }
     card.bottom()
@@ -646,8 +704,8 @@ fn chamber_aux_fan_choices(ui: &Ui<Action>) -> Vec<(u32, String)> {
 fn tune_widths(ui: &Ui<Action>, s: &State) -> (&'static str, f32, f32) {
     let chosen = tune(&s.printer);
     let name = TUNES.iter().find(|(id, _)| *id == chosen).map_or("", |(_, n)| *n);
-    let play_w = 32.0 + 16.0 + 8.0 + ui.measure(ui.tr("Play"), &TextStyle::new(16.0, CONTROL));
-    let tune_w = 56.0 + ui.measure(ui.tr(name), &TextStyle::new(16.0, CONTROL));
+    let play_w = 32.0 + 16.0 + 8.0 + ui.measure(ui.tr("Play"), &TextStyle::new(17.0, CONTROL));
+    let tune_w = 56.0 + ui.measure(ui.tr(name), &TextStyle::new(17.0, CONTROL));
     (name, play_w, tune_w)
 }
 
@@ -671,11 +729,17 @@ fn card_heights(ui: &Ui<Action>, s: &State, quiet: Option<[u32; 2]>) -> Vec<f32>
     if s.printer.has(MEASURE_Z_OFFSET) {
         cards.push(2.0 * ROW);
     }
+    if measured::known(&s.printer) {
+        cards.push(if filament_measure::supported(s) { 2.0 * ROW } else { ROW });
+    }
     if polar_cooler_row(&s.printer) {
         cards.push(ROW);
     }
     if runout_row(&s.printer) {
         cards.push(choice_row_height(ui, RUNOUT_TITLE, &runout_choices(ui)));
+    }
+    if let Some(text) = cutter_text(s) {
+        cards.push(cutter_row_height(ui, &text));
     }
     let (has_tune, has_light) = alert_rows(&s.printer);
     if has_tune {
@@ -695,7 +759,7 @@ fn card_heights(ui: &Ui<Action>, s: &State, quiet: Option<[u32; 2]>) -> Vec<f32>
 
 /// The part of Settings → Printer that scrolls.
 pub fn viewport() -> Rect {
-    CONTENT
+    content()
 }
 
 /// How far Settings → Printer's rows overflow its viewport.
@@ -765,6 +829,22 @@ fn draw_rows(ui: &mut Ui<Action>, s: &State, top: f32, quiet: Option<[u32; 2]>) 
         y = card.bottom() + GAP;
     }
 
+    if measured::known(&s.printer) {
+        let supported = filament_measure::supported(s);
+        let card = Rect::new(c.x, y, c.w, if supported { 2.0 * ROW } else { ROW });
+        widgets::card(ui, card);
+        let r = row(ui, Rect::new(c.x, y, c.w, ROW), HOTEND_TITLE, None, true);
+        hotend::entry(ui, s, r.right(), r.center_y());
+        if supported {
+            let at = Rect::new(c.x, y + ROW, c.w, ROW);
+            let r = row(ui, at, MEASURE_NEW_FILAMENTS_TITLE, Some(ui.tr(MEASURE_NEW_FILAMENTS_SUB)), false);
+            let on = measure_new_filaments(&s.printer);
+            let (tx, ty) = (r.right() - toggle::WIDTH, r.center_y() - toggle::HEIGHT / 2.0);
+            toggle::toggle(ui, tx, ty, on, at, Action::Settings(Act::MeasureNewFilaments(!on)), ready);
+        }
+        y = card.bottom() + GAP;
+    }
+
     if polar_cooler_row(&s.printer) {
         let card = Rect::new(c.x, y, c.w, ROW);
         widgets::card(ui, card);
@@ -780,11 +860,25 @@ fn draw_rows(ui: &mut Ui<Action>, s: &State, top: f32, quiet: Option<[u32; 2]>) 
         y = choice_row(ui, y, RUNOUT_TITLE, &modes, runout_mode(&s.printer), Act::BoxRunout, ready) + GAP;
     }
 
+    if let Some(text) = cutter_text(s) {
+        let card = Rect::new(c.x, y, c.w, cutter_row_height(ui, &text));
+        widgets::card(ui, card);
+        let r = row(ui, card, CUTTER_TITLE, Some(&text), true);
+        // A blade that hasn't cut has nothing to start again.
+        if control::cut_count(&s.printer).is_some_and(|cuts| cuts.blade > 0) {
+            let label = Label::new(ui.tr(BLADE_REPLACED), 17.0);
+            let w = label.width(ui) + 32.0;
+            let b = Rect::new(r.right() - w, r.center_y() - 22.0, w, 44.0);
+            widgets::button(ui, b, ButtonKind::Plain, label, Action::Settings(Act::BladeReplaced), ready);
+        }
+        y = card.bottom() + GAP;
+    }
+
     let (has_tune, has_light) = alert_rows(&s.printer);
     if has_tune {
         let chosen = tune(&s.printer);
         let (name, play_w, _) = tune_widths(ui, s);
-        let play_label = Label::new(ui.tr("Play"), 16.0).icon(Icon::Play, 16.0);
+        let play_label = Label::new(ui.tr("Play"), 17.0).icon(Icon::Play, 16.0);
         let height = tune_row_height(ui, s);
         let card = Rect::new(c.x, y, c.w, height + if has_light { ROW } else { 0.0 });
         widgets::card(ui, card);
@@ -859,7 +953,7 @@ pub fn choices(ui: &mut Ui<Action>, s: &State, choose: Option<Choose>, quiet: Op
             chosen: *id == chosen,
         })
         .collect();
-    let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
+    let screen = crate::screens::frame::screen();
     picker::picker(ui, screen, ui.tr("External spool load tune"), &list, Action::Settings(Act::Choose(None)));
 }
 
@@ -874,7 +968,7 @@ fn skew_picker(ui: &mut Ui<Action>, s: &State) {
             chosen: name == chosen,
         })
         .collect();
-    let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
+    let screen = crate::screens::frame::screen();
     let cols = list.len().div_ceil(6).max(2);
     picker::grid(ui, screen, ui.tr(SKEW_TITLE), &list, cols, Action::Settings(Act::Choose(None)));
 }
@@ -889,7 +983,7 @@ fn quiet_hour_picker(ui: &mut Ui<Action>, s: &State, end: usize, quiet: Option<[
         .map(|(label, h)| Choice { label, action: Action::Settings(Act::QuietHour(end, h)), chosen: h == shown })
         .collect();
     let title = ui.tr(if end == 0 { "Start hour" } else { "End hour" });
-    let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
+    let screen = crate::screens::frame::screen();
     picker::grid(ui, screen, title, &list, 6, Action::Settings(Act::Choose(None)));
 }
 
@@ -1012,6 +1106,24 @@ mod tests {
     }
 
     #[test]
+    fn the_cutters_cuts_are_worded_as_vo_ui_words_them() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/settings-printer.json");
+        let (mut s, _) = crate::fixture::load(&path).unwrap();
+        let (now, day) = (s.now, 86400.0);
+        let mut text = |cuts: serde_json::Value| {
+            s.printer.merge(&json!({"vo_cold_cut": {"cuts": cuts}}));
+            cutter_text(&s)
+        };
+        assert_eq!(text(json!(null)), None);
+        let none = json!({"total": 0, "blade": 0, "since": null, "replaced": null});
+        assert_eq!(text(none).unwrap(), "No cuts counted yet");
+        let first = json!({"total": 1, "blade": 1, "since": now - 3.0 * day, "replaced": null});
+        assert_eq!(text(first).unwrap(), "1 cut · Counting started 3 days ago");
+        let replaced = json!({"total": 453, "blade": 41, "since": now - 90.0 * day, "replaced": now - 3.0 * day});
+        assert_eq!(text(replaced).unwrap(), "41 cuts · Blade replaced 3 days ago · 453 in total");
+    }
+
+    #[test]
     fn hours_show_on_the_printers_clock_and_equal_hours_say_why() {
         let path =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/settings-printer-quiet-hours.json");
@@ -1062,7 +1174,9 @@ mod tests {
             expected.push(Action::Settings(Act::MeshReset(Field::Count)));
             expected.push(Action::Settings(Act::MeasureZOffset(true)));
             expected.push(Action::Settings(Act::MeasureZOffsetPause(false)));
+            expected.push(Action::Settings(Act::MeasureNewFilaments(true)));
             expected.push(Action::Settings(Act::PolarCoolerAttached(false)));
+            expected.push(Action::Settings(Act::BladeReplaced));
             expected.extend(RunoutMode::ALL.map(|m| Action::Settings(Act::BoxRunout(m))));
             expected.extend([
                 Action::Settings(Act::PlayTune),

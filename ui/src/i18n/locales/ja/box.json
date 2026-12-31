@@ -28,6 +28,10 @@
     "nozzle_reading": "{{temp}} / {{target}} °C",
     "nozzle_reading_no_target": "{{temp}} °C"
   },
+  "feed_stopped": {
+    "title": "Box が {{slot}} の送りを停止しました",
+    "hint": "スプールが回ることを確認して、もう一度試してください。"
+  },
   "step": {
     "heat": "ノズルを加熱中",
     "heat_failed": "ノズルの加熱に失敗しました",
@@ -100,6 +104,17 @@
     "auto_init_detect": "起動時に検出",
     "auto_init_detect_help": "起動するたびに、Box が全スロットのフィラメント情報を読み取ります。約1分かかります。"
   },
+  "cutter": {
+    "title": "フィラメントカッター",
+    "cuts_other": "{{count}} 回カット",
+    "replaced": "刃の交換: {{ago}}",
+    "started": "カウント開始: {{ago}}",
+    "total": "合計 {{count}} 回",
+    "none": "まだカットしていません",
+    "blade_replaced": "刃を交換した",
+    "ask": "カッターの刃を交換しましたか？",
+    "ask_body": "新しい刃のカット回数を 0 から数え直します。合計はそのまま残ります。"
+  },
   "motion": {
     "title": "ロード/アンロードの動作",
     "labels": {
@@ -119,18 +134,20 @@
       "feed_accel": "送り出し加速度",
       "feed_length": "送り出し距離"
     },
-    "reset_all_confirm": "Box の動作設定とスロットごとの上書きをすべて既定値にリセットしますか？",
+    "reset_all_confirm": "Box の動作設定とスロットごとの上書きをすべて既定値にリセットしますか？次回のロードから長さを測り直します。",
     "reset_field": "{{name}}を {{value}} にリセット",
     "reset_slot": "スロットをリセット",
-    "reset_slot_confirm": "スロット {{slot}} の上書きをすべてクリアしますか？",
+    "reset_slot_confirm": "スロット {{slot}} の上書きをすべてクリアしますか？次回のロードから長さを測り直します。",
     "slot_same": "全スロットと同じ",
     "saved_invalid": "保存されている値 {{value}} は無効です。「適用」でクリアされます",
     "whole_number": "整数 {{range}}",
     "locked": "印刷中に変更できるのは、送り出しの設定だけです。",
     "feed_title": "印刷中の送り出し",
     "feed_length_warning": "理由がない限り、送り出し距離は {{value}} のままにしてください。長くすると Box のバッファーがあふれ、短くすると空になることがあり、どちらも印刷が止まる原因になります。",
-    "global_hint": "すべてのスロットに適用。空欄の項目は既定値を使います。",
-    "slot_hint": "空欄の項目は全体設定に従います。"
+    "global_hint": "すべてのスロットに適用。空欄の項目はプリンターの測定値を使い、なければ既定値を使います。",
+    "slot_hint": "空欄の項目は全体設定に従い、なければプリンターの測定値を使います。",
+    "measured": "プリンターが測定",
+    "measured_short": "測定値"
   },
   "tools": {
     "title": "ツール"
@@ -183,10 +200,10 @@
     "eject": "排出",
     "cut": "カット",
     "cut_title": "加熱せずにツールヘッドでフィラメントをカット",
-    "jog_in": "送り",
-    "jog_out": "戻し",
-    "jog_in_title": "{{mm}} mm 送る",
-    "jog_out_title": "{{mm}} mm 戻す",
+    "jog_in": "送る",
+    "jog_out": "戻す",
+    "jog_in_title": "ツールヘッド側へ {{mm}} mm 送る",
+    "jog_out_title": "スプール側へ {{mm}} mm 戻す",
     "database_invalid": "フィラメントライブラリを読み取れませんでした。プリンターを再起動し、このメッセージが消えない場合は Valve Oil を再インストールしてください。",
     "reading": "RFID を読み取り中…",
     "from_tag": "スプールのタグから設定",
@@ -237,13 +254,29 @@
   },
   "filaments": {
     "title": "フィラメント",
+    "sections": "ライブラリのセクション",
     "import_button": "インポート",
     "export": "エクスポート",
     "search_label": "フィラメントを検索",
-    "yours": "ユーザー定義",
+    "filter": {
+      "show": "表示",
+      "color_hint": "お持ちのスプールの色",
+      "count_other": "{{count}} 件のフィラメント",
+      "found": "{{total}} 件中 {{found}} 件",
+      "show_count_other": "{{count}} 件のフィラメントを表示",
+      "remove": "{{name}} の絞り込みを解除"
+    },
+    "show": {
+      "spool": "スプールあり",
+      "slot": "スロットにあり",
+      "yours": "ユーザー定義",
+      "fiber": "繊維入り",
+      "support": "サポート",
+      "flexible": "フレキシブル",
+      "heats_box": "Box を加熱"
+    },
+    "your_spools": "手持ちのスプール",
     "no_match": "一致するフィラメントはありません。",
-    "no_heating": "加熱なし",
-    "box_temp": "Box {{temp}} °C",
     "drying_value": "{{temp}} °C、{{hours}}時間",
     "origin": {
       "edited": "編集済み",
@@ -308,8 +341,7 @@
       "item": "{{name}}（{{reason}}）",
       "backup": "変更前の QIDI のファイルは {{path}} に保存されています。"
     },
-    "library_title": "フィラメントライブラリ",
-    "back_home": "ホームに戻る"
+    "library_title": "フィラメントライブラリ"
   },
   "tag": {
     "title": "{{slot}}のスプールのタグに書き込む",

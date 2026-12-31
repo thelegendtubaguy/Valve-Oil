@@ -1,5 +1,5 @@
 """A print scheduled to start at a set time (vo_print_schedule): it starts at its time with the choices made for it,
-any print that starts first drops it, it survives a Klipper restart but never starts late, and a schedule dropped
+once another print starts first it joins the queue instead, it survives a Klipper restart but never starts late, and a schedule dropped
 without the operator leaves a notice saying why."""
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from installer.tests.klipper_fakes import CommandError, Reactor, load_extra
 
 print_schedule = load_extra("print_schedule")
 print_choice = load_extra("print_choice")
+print_queue = load_extra("print_queue")
 
 DAY = 24 * 3600.
 
@@ -94,8 +95,10 @@ class _Printer:
                 sdcard_dirname=gcodes, cache_dir=os.path.join(os.path.dirname(gcodes), ".cache") + "/"),
             "bed_mesh": types.SimpleNamespace(get_status=lambda eventtime: {"profiles": {"cold plate": {}}}),
             "output_pin polar_cooler": object(),
+            "webhooks": types.SimpleNamespace(register_endpoint=lambda path, handler: None),
         }
-        self.objects["vo_print_choice"] = print_choice.load_config(types.SimpleNamespace(get_printer=lambda: self))
+        for name, module in (("vo_print_choice", print_choice), ("vo_print_queue", print_queue)):
+            self.objects[name] = module.load_config(types.SimpleNamespace(get_printer=lambda: self))
 
     def get_reactor(self):
         return self.reactor
@@ -183,7 +186,8 @@ class PrintScheduleTest(unittest.TestCase):
         gcmd = self.schedule(FILE="/parts/my \"cube\".gcode", AT=self.clock + 3600, SLOTS="1:16,0:3",
                              MESH_PROFILE="cold plate", POLAR_COOLER=0)
         self.assertIn("will start at", gcmd.info[0])
-        self.assertEqual(self.status(), {"file": 'parts/my "cube".gcode', "at": self.clock + 3600, "notice": None})
+        self.assertEqual(self.status(), {"file": 'parts/my "cube".gcode', "at": self.clock + 3600,
+                                         "joins_queue": False, "notice": None})
         self.assertEqual(self.saved()["vo_print_schedule"]["slots"], {0: 3, 1: 16})
         self.advance(3599)
         self.assertEqual(self.printer.scripts, [])
@@ -193,7 +197,7 @@ class PrintScheduleTest(unittest.TestCase):
             "SAVE_VARIABLE VARIABLE=value_t1 VALUE=\"'slot16'\"",
             'VO_PRINT_CHOICE FILE="parts/my \\"cube\\".gcode" MESH_PROFILE="cold plate" POLAR_COOLER=0',
             'SDCARD_PRINT_FILE FILENAME="parts/my \\"cube\\".gcode"'))])
-        self.assertEqual(self.status(), {"file": "", "at": None, "notice": None})
+        self.assertEqual(self.status(), {"file": "", "at": None, "joins_queue": False, "notice": None})
         self.assertIsNone(self.saved()["vo_print_schedule"])
 
     def test_without_choices_only_the_file_starts(self) -> None:
@@ -201,31 +205,76 @@ class PrintScheduleTest(unittest.TestCase):
         self.advance(61)
         self.assertEqual(self.printer.scripts, ['SDCARD_PRINT_FILE FILENAME="cube.gcode"'])
 
-    def test_a_print_that_starts_first_drops_the_schedule(self) -> None:
-        at = self.clock + 3600
-        self.schedule(FILE="cube.gcode", AT=at)
-        for first in ("printing", "extracting"):
-            with self.subTest(first):
-                self.printer.set_state(first)
-                self.assertEqual(self.status(), {"file": "", "at": None, "notice": {
-                    "file": "cube.gcode", "at": at, "reason": "print_started", "message": ""}})
-                self.assertEqual(self.saved()["vo_print_schedule_notice"]["reason"], "print_started")
-                self.printer.set_state("complete")
-                self.advance(3700)
-                self.assertEqual(self.printer.scripts, [])
-                # The next print clears the notice.
-                self.printer.set_state("printing")
-                self.assertIsNone(self.status()["notice"])
-                self.printer.set_state("complete")
+    def queued(self):
+        return [entry["file"] for entry in self.printer.objects["vo_print_queue"].entries]
+
+    def test_once_another_print_started_it_joins_the_queue_at_its_time(self) -> None:
+        """The other print's part is on the bed, whether that print still runs then or ended long before."""
+        for first, ended in (("printing", True), ("extracting", True), ("printing", False)):
+            with self.subTest(first=first, ended=ended):
+                self.boot()
                 at = self.clock + 3600
-                self.schedule(FILE="cube.gcode", AT=at)
+                self.schedule(FILE="other.gcode", AT=self.clock + 7200)
+                self.schedule(FILE="cube.gcode", AT=at, SLOTS="0:3", MESH_PROFILE="cold plate")
+                self.printer.set_state(first)
+                if ended:
+                    self.printer.set_state("complete")
+                self.assertEqual(self.status(), {"file": "cube.gcode", "at": at, "joins_queue": True, "notice": None})
+                self.advance(3590)
+                self.assertEqual(self.queued(), [])
+                self.advance(20)
+                self.assertEqual(self.queued(), ["cube.gcode"])
+                entry = self.printer.objects["vo_print_queue"].entries[0]
+                self.assertEqual((entry["tools"][0]["slot"], entry["mesh_profile"]), (3, "cold plate"))
+                self.assertEqual(self.status()["file"], "")
+                self.printer.set_state("complete")
+                self.advance(DAY)
+                self.assertEqual(self.printer.scripts, [])
+
+    def test_its_time_passing_with_the_printer_off_still_queues_it(self) -> None:
+        """It starts nothing, so it's never too late for the queue."""
+        for saved_before_the_queue in (False, True):
+            with self.subTest(saved_before_the_queue=saved_before_the_queue):
+                self.boot()
+                self.schedule(FILE="cube.gcode", AT=self.clock + 3600, SLOTS="0:3")
+                self.printer.set_state("printing")
+                saved = dict(self.saved())
+                if saved_before_the_queue:
+                    saved["vo_print_schedule"] = {key: value for key, value in saved["vo_print_schedule"].items()
+                                                  if key != "entry"}
+                self.clock += DAY
+                self.boot(saved)
+                self.advance(0)
+                self.assertEqual(self.queued(), ["cube.gcode"])
+                self.assertIsNone(self.status()["notice"])
+                entry = self.printer.objects["vo_print_queue"].entries[0]
+                self.assertEqual(entry["tools"][0]["slot"], None if saved_before_the_queue else 3)
+                self.assertEqual(self.printer.scripts, [])
+
+    def test_a_queue_that_cannot_be_saved_is_tried_again(self) -> None:
+        self.schedule(FILE="cube.gcode", AT=self.clock + 60)
+        self.printer.set_state("printing")
+        queue = self.printer.objects["vo_print_queue"]
+        put_first, queue.put_first = queue.put_first, lambda entry: 1 / 0
+        self.advance(61)
+        self.assertEqual(self.status()["file"], "cube.gcode")
+        queue.put_first = put_first
+        self.advance(print_schedule.RETRY)
+        self.assertEqual((self.queued(), self.status()["file"]), (["cube.gcode"], ""))
+
+    def test_cancelled_after_another_print_started_it_joins_nothing(self) -> None:
+        self.schedule(FILE="cube.gcode", AT=self.clock + 60)
+        self.printer.set_state("printing")
+        self.schedule(CANCEL=1)
+        self.advance(3600)
+        self.assertEqual(self.queued(), [])
 
     def test_a_resume_does_not_count_as_a_print_starting(self) -> None:
         self.printer.print_stats.state = "paused"
         self.module.schedule = {"file": "cube.gcode", "at": self.clock + 60, "slots": {}, "mesh_profile": None,
-                                "polar_cooler": None}
+                                "polar_cooler": None, "queued": False}
         self.printer.set_state("printing")
-        self.assertEqual(self.status()["file"], "cube.gcode")
+        self.assertFalse(self.status()["joins_queue"])
 
     def test_a_schedule_the_printer_cannot_keep_is_refused(self) -> None:
         cases = (
@@ -256,7 +305,7 @@ class PrintScheduleTest(unittest.TestCase):
         self.schedule(CANCEL=1)
         self.advance(1000)
         self.assertEqual(self.printer.scripts, [])
-        self.assertEqual(self.status(), {"file": "", "at": None, "notice": None})
+        self.assertEqual(self.status(), {"file": "", "at": None, "joins_queue": False, "notice": None})
         self.assertIsNone(self.saved()["vo_print_schedule"])
 
     def test_it_survives_a_restart_and_starts_within_the_grace(self) -> None:
@@ -275,7 +324,7 @@ class PrintScheduleTest(unittest.TestCase):
         self.boot(saved)
         self.advance(3600)
         self.assertEqual(self.printer.scripts, [])
-        self.assertEqual(self.status(), {"file": "", "at": None, "notice": {
+        self.assertEqual(self.status(), {"file": "", "at": None, "joins_queue": False, "notice": {
             "file": "cube.gcode", "at": at, "reason": "missed", "message": ""}})
         # The notice survives a restart until it's dismissed.
         self.boot(dict(self.saved()))
@@ -295,7 +344,7 @@ class PrintScheduleTest(unittest.TestCase):
         self.printer.refusal = None
         self.advance(print_schedule.RETRY)
         self.assertIn("SDCARD_PRINT_FILE", self.printer.scripts[-1])
-        self.assertEqual(self.status(), {"file": "", "at": None, "notice": None})
+        self.assertEqual(self.status(), {"file": "", "at": None, "joins_queue": False, "notice": None})
 
         self.printer.set_state("complete")
         at = self.clock + 60

@@ -28,6 +28,10 @@
     "nozzle_reading": "{{temp}} / {{target}} °C",
     "nozzle_reading_no_target": "{{temp}} °C"
   },
+  "feed_stopped": {
+    "title": "Box 已停止为 {{slot}} 送料",
+    "hint": "请确认料盘能自由转动，然后重试。"
+  },
   "step": {
     "heat": "正在加热喷嘴",
     "heat_failed": "加热喷嘴失败",
@@ -100,6 +104,17 @@
     "auto_init_detect": "启动时检测",
     "auto_init_detect_help": "每次启动时，Box 会读取每个槽位的耗材信息，约需 1 分钟。"
   },
+  "cutter": {
+    "title": "耗材切刀",
+    "cuts_other": "已切割 {{count}} 次",
+    "replaced": "刀片更换：{{ago}}",
+    "started": "开始计数：{{ago}}",
+    "total": "共 {{count}} 次",
+    "none": "尚无切割记录",
+    "blade_replaced": "已更换刀片",
+    "ask": "已更换切刀刀片？",
+    "ask_body": "新刀片的切割次数从 0 重新计数，总次数保留。"
+  },
   "motion": {
     "title": "加载/卸载运动",
     "labels": {
@@ -119,18 +134,20 @@
       "feed_accel": "送料加速度",
       "feed_length": "送料长度"
     },
-    "reset_all_confirm": "将所有 Box 运动设置和每个槽位的覆盖值重置为默认值？",
+    "reset_all_confirm": "将所有 Box 运动设置和每个槽位的覆盖值重置为默认值？打印机会从下次加载起重新测量长度。",
     "reset_field": "将{{name}}重置为 {{value}}",
     "reset_slot": "重置槽位",
-    "reset_slot_confirm": "清除槽位 {{slot}} 的所有覆盖值？",
+    "reset_slot_confirm": "清除槽位 {{slot}} 的所有覆盖值？打印机会从下次加载起重新测量长度。",
     "slot_same": "与所有槽位相同",
     "saved_invalid": "保存的值 {{value}} 无效；应用即可清除",
     "whole_number": "整数 {{range}}",
     "locked": "打印期间只能更改送料设置。",
     "feed_title": "打印时送料",
     "feed_length_warning": "除非有理由更改，否则请将送料长度保持为 {{value}}。每次送料过长可能使 Box 的缓冲器过满，过短可能使其变空，两者都可能导致打印停止。",
-    "global_hint": "适用于所有槽位。留空的字段使用默认值。",
-    "slot_hint": "留空的字段跟随全局设置。"
+    "global_hint": "适用于所有槽位。留空的字段使用打印机测得的值，没有时使用默认值。",
+    "slot_hint": "留空的字段跟随全局设置，没有时使用打印机测得的值。",
+    "measured": "由打印机测得",
+    "measured_short": "测得"
   },
   "tools": {
     "title": "工具"
@@ -184,9 +201,9 @@
     "cut": "切割",
     "cut_title": "在工具头处切割耗材，不加热",
     "jog_in": "送入",
-    "jog_out": "送出",
-    "jog_in_title": "送入 {{mm}} mm",
-    "jog_out_title": "送出 {{mm}} mm",
+    "jog_out": "退回",
+    "jog_in_title": "向工具头送入 {{mm}} mm",
+    "jog_out_title": "向料盘退回 {{mm}} mm",
     "database_invalid": "无法读取耗材库。请重启打印机；如果此消息仍然出现，请重新安装 Valve Oil。",
     "reading": "正在读取 RFID…",
     "from_tag": "从料盘的标签设置",
@@ -237,13 +254,29 @@
   },
   "filaments": {
     "title": "耗材",
+    "sections": "资料库分区",
     "import_button": "导入",
     "export": "导出",
     "search_label": "搜索耗材",
-    "yours": "你的",
+    "filter": {
+      "show": "显示",
+      "color_hint": "你现有料盘的颜色",
+      "count_other": "{{count}} 种耗材",
+      "found": "{{found}} / {{total}}",
+      "show_count_other": "显示 {{count}} 种耗材",
+      "remove": "取消按{{name}}筛选"
+    },
+    "show": {
+      "spool": "有料盘",
+      "slot": "在槽位中",
+      "yours": "你的",
+      "fiber": "含纤维",
+      "support": "支撑",
+      "flexible": "柔性",
+      "heats_box": "Box 加热"
+    },
+    "your_spools": "你的料盘",
     "no_match": "没有匹配的耗材。",
-    "no_heating": "不加热",
-    "box_temp": "Box {{temp}} °C",
     "drying_value": "{{temp}} °C，{{hours}} 小时",
     "origin": {
       "edited": "已编辑",
@@ -308,8 +341,7 @@
       "item": "{{name}}（{{reason}}）",
       "backup": "QIDI 文件的原样保存在 {{path}}。"
     },
-    "library_title": "耗材库",
-    "back_home": "返回首页"
+    "library_title": "耗材库"
   },
   "tag": {
     "title": "写入 {{slot}} 的料盘标签",

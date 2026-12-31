@@ -78,7 +78,8 @@ def build():
     force_move = load_source("vo_test_pull_force_move", KLIPPY / "extras/force_move.py",
                              stand_ins={"chelper": chelper})
     parts = {f"extras.vo_{name}": load_extra(name, f"extras.vo_{name}")
-             for name in ("box_motion_feed", "box_motion_insert", "box_motion_load", "box_motion_print")}
+             for name in ("box_flow_record", "box_motion_feed", "box_motion_insert", "box_motion_load",
+                          "box_motion_print")}
     k.box_motion = load_extra("box_motion", "extras.vo_box_motion", stand_ins={
         "extras": extras, "extras.force_move": force_move, "extras.homing": homing, "chelper": chelper, **parts})
     slots = {"extras": extras, "extras.vo_box_motion": k.box_motion}

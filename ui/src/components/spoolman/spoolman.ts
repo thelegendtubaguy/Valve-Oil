@@ -1,10 +1,11 @@
 // Spoolman logic ported from the Fluidd fork's Spoolman store and card (src/store/spoolman/, src/components/widgets/
-// spoolman/), plus the per-slot spools Valve Oil's vo_spoolman Klipper module reports. Setting keys and sort keys
-// follow Fluidd's uiSettings.spoolman, so both UIs share them in the `fluidd` database namespace.
+// spoolman/), plus the per-slot spools Valve Oil's vo_spool_library Klipper module reports. The printer's own spool
+// library answers in the same shapes (library.ts). Setting keys and sort keys follow Fluidd's uiSettings.spoolman, so
+// both UIs share them in the `fluidd` database namespace.
 import type { MessageKey } from '../../i18n'
 import { collator } from '../files/fs'
 import { isRecord, record, strings } from '../../lib/json'
-import { QIDI_BOX_EXTERNAL_SLOT } from '../../qidi/qidi-box'
+import { QIDI_BOX_EXTERNAL_SLOT, qidiBoxSlotLabel } from '../../qidi/qidi-box'
 
 // ---- Spoolman's API shapes, as Moonraker's proxy passes them through ----
 
@@ -26,6 +27,8 @@ export type RawFilament = {
   settings_bed_temp?: number
   color_hex?: string
   multi_color_hexes?: string
+  /** In the printer's library, the filament library's ID. A Spoolman server puts IDs of its own there. */
+  external_id?: string
 }
 
 export type RawSpool = {
@@ -45,6 +48,10 @@ export type RawSpool = {
   lot_nr?: string
   comment?: string
   archived: boolean
+  /** A spool another printer started, with its number there. `id` is this printer's own, which every call takes. */
+  started_on?: { id: string; name?: string; spool: number }
+  /** The paired printer that has it in a slot, in the list of all spools. One with an `id` below 0 is known only from there. */
+  loaded_on?: { id: string; name?: string; slot: number }
 }
 
 /** A spool with the values Fluidd derives: its display name, colors, lengths from weights, and how full it is. */
@@ -99,6 +106,30 @@ export function toSpool(spool: RawSpool): Spool {
   }
 }
 
+/**
+ * A spool's number as the operator knows it: "#17", or "Max 4 #17" for one started on another printer, which `nameOf`
+ * names as it's called now while the two are paired.
+ */
+export function spoolNumber({ id, started_on: from }: Pick<Spool, 'id' | 'started_on'>, nameOf: (printer: string) => string | undefined): string {
+  const name = from && (nameOf(from.id) ?? from.name)
+  return name ? `${name} #${from.spool}` : `#${id}`
+}
+
+/** The paired printer and slot a spool is in, "Max 4 · 1A", or null when it's in none. */
+export function loadedOn({ loaded_on: at }: Pick<Spool, 'loaded_on'>, nameOf: (printer: string) => string | undefined): string | null {
+  return at ? [nameOf(at.id) ?? at.name, qidiBoxSlotLabel(at.slot)].filter(Boolean).join(' · ') : null
+}
+
+/** Whether a spool is known only from another printer's slot, so there's nothing to open or change here. */
+export const onlyThere = ({ id }: Pick<Spool, 'id'>) => id < 0
+
+/** How much of a spool is left, 0 to 1, or undefined while its starting weight isn't known. */
+export const spoolLeft = (spool: Spool | null | undefined) => (spool?.progress == null ? undefined : Math.min(100, Math.max(0, spool.progress)) / 100)
+
+const LOW_GRAMS = 100
+/** Whether so little is left on a spool that its grams are amber, by the whole grams shown. One whose weight isn't known never is. */
+export const isLow = (spool: Spool | null | undefined) => spool?.remaining_weight != null && Math.round(spool.remaining_weight) < LOW_GRAMS
+
 // ---- Moonraker's proxy ----
 
 export const isSpoolId = (id: unknown): id is number => typeof id === 'number' && Number.isSafeInteger(id) && id > 0
@@ -111,6 +142,9 @@ export function unwrapProxy(value: unknown): unknown {
   if (isRecord(error) && error.status_code === 404) return null
   throw new Error(isRecord(error) && typeof error.message === 'string' ? error.message : String(error))
 }
+
+/** A row of the library's list, which may also be what's only in a paired printer's slot. */
+export const isListed = (value: unknown): value is RawSpool => isSpool(value) || (isRecord(value) && isRecord(value.loaded_on) && typeof value.id === 'number' && value.id < 0 && isSpool({ ...value, id: 1 }))
 
 export function isSpool(value: unknown): value is RawSpool {
   if (!isRecord(value) || !isSpoolId(value.id) || typeof value.archived !== 'boolean') return false
@@ -151,15 +185,16 @@ export function isLoopback(hostname: string) {
 
 /**
  * Spoolman's address from moonraker.conf's [spoolman] server, as the browser reaches it. A loopback address means
- * Spoolman runs on the printer, so it's the printer's address from here.
+ * Spoolman runs on the printer, so it's the printer's address from here, and there is none until that is known.
  */
-export function spoolmanUrl(server: string | undefined, moonrakerOrigin: string): string | undefined {
+export function spoolmanUrl(server: string | undefined, printerOrigin: string | null | undefined): string | undefined {
   if (typeof server !== 'string' || !server.trim()) return undefined
   try {
     const url = new URL(/^https?:\/\//.test(server) ? server : `http://${server}`)
     if (url.username || url.password || url.search || url.hash) return undefined
     if (isLoopback(url.hostname)) {
-      const api = new URL(moonrakerOrigin).hostname
+      if (!printerOrigin) return undefined
+      const api = new URL(printerOrigin).hostname
       if (!isLoopback(api)) url.hostname = api
     }
     return url.toString()
@@ -286,12 +321,12 @@ export function registration(status: Record<string, unknown> | undefined) {
 
 /** Without an entry the switch keeps the saved starting weight. An entry of 0 uses the catalog's. */
 export function registrationCommand(on: boolean, entry?: string) {
-  if (entry === undefined) return `VO_SPOOLMAN_SLOT AUTO_CREATE=${on ? 1 : 0}`
+  if (entry === undefined) return `VO_SPOOL_LIBRARY AUTO_CREATE=${on ? 1 : 0}`
   const grams = entry.trim() === '' ? 0 : wholeGrams(entry, 100000)
-  return grams == null ? null : `VO_SPOOLMAN_SLOT AUTO_CREATE=1 WEIGHT=${grams}`
+  return grams == null ? null : `VO_SPOOL_LIBRARY AUTO_CREATE=1 WEIGHT=${grams}`
 }
 
-// ---- per-slot spools from vo_spoolman ----
+// ---- per-slot spools from vo_spool_library ----
 
 /** `needsSpool`: slots whose spool tag belongs to no spool yet, so they have none. */
 export type SlotSpools = { loadedSlot: number | null; spools: Map<number, number>; needsSpool: Set<number> }
@@ -304,10 +339,14 @@ const slotNumber = (v: unknown) => {
   return n >= 0 && n <= QIDI_BOX_EXTERNAL_SLOT ? n : null
 }
 
-/** vo_spoolman's status: `spools` maps 'slotN' to a spool ID, `loaded_slot` is 'slotN' or null, `needs_spool` lists
- * 'slotN's with a new spool tag and no spool. */
-export function slotSpools(status: Record<string, unknown> | undefined): SlotSpools | null {
-  if (!status) return null
+/** Where spools are kept: in the printer's library or on a Spoolman server. */
+export type SpoolPlace = 'library' | 'spoolman'
+
+/** vo_spool_library's status: `spools` maps 'slotN' to a spool ID, `loaded_slot` is 'slotN' or null, `needs_spool` lists
+ * 'slotN's with a new spool tag and no spool, and `place` says whose spools they are. Null unless they're `place`'s, as
+ * each place numbers its own. */
+export function slotSpools(status: Record<string, unknown> | undefined, place: SpoolPlace): SlotSpools | null {
+  if (status?.place !== place) return null
   const spools = new Map<number, number>()
   for (const [k, v] of Object.entries(record(status.spools))) {
     const slot = slotNumber(k)
@@ -322,7 +361,7 @@ export function slotSpools(status: Record<string, unknown> | undefined): SlotSpo
 }
 
 /** Changes when the loaded slot, a slot's spool or the slots needing a spool change. Registration settings share
- * vo_spoolman's status but don't change which spools a slot list needs. */
+ * vo_spool_library's status but don't change which spools a slot list needs. */
 export function assignmentKey(slots: SlotSpools | null): string | null {
   return slots && `${slots.loadedSlot}:${[...slots.spools].join()}:${[...slots.needsSpool].join()}`
 }

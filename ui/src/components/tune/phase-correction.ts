@@ -131,7 +131,7 @@ export function progressGrids(p: Progress, harmonics: number[] = []): ProgressGr
   const add = (m: string) => !motors.includes(m) && motors.push(m)
   for (const x of p.points) add(x.motor)
   for (const x of p.runs) add(x.motor)
-  if (p.current) add(p.current.motor)
+  if (p.current && p.current.kind !== 'compare') add(p.current.motor)
   return motors.map((motor) => {
     const speeds = new Set<number>()
     const cells = new Map<string, GridCell>()
@@ -162,7 +162,8 @@ export function progressGrids(p: Progress, harmonics: number[] = []): ProgressGr
         cells.set(k, { row, speed: Number(sp), before: mean(a.off), after: mean(a.on), ok: true, count: a.off.length + a.on.length })
       }
     }
-    const cur = p.current?.motor === motor ? p.current : null
+    // A calibration's comparing runs are at speeds between its points, so they have no cells here.
+    const cur = p.current?.motor === motor && p.current.kind !== 'compare' ? p.current : null
     if (cur) speeds.add(cur.speed)
     return {
       motor,

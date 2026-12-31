@@ -36,6 +36,10 @@
 #   encoder, at a motor disable, a home, RESET_MOTOR_POSITION_ERROR and a
 #   driver boot. So it is read once after each of those and never at idle, as
 #   each read is several frames on the drivers' shared bus.
+# - The Smart 5 has no X/Y drivers. Its mainboard switches the coils itself and
+#   looks up their currents by its own step count, so the angle is that count,
+#   read from the mainboard's memory with Klipper's debug_read (CucAngle). It
+#   starts over at angle 0 at a mainboard boot and nothing else re-seeds it.
 # - Homing and probing moves are muted. Acceleration, minimum cruise ratio,
 #   square corner velocity and input shaping are restored however a
 #   measurement ends.
@@ -50,6 +54,7 @@ import math
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import time
@@ -75,6 +80,7 @@ def _shared(name):
 
 
 accel_capture = _shared("accel_capture")
+mainboard_ram = _shared("mainboard_ram")
 
 ANALYZER = "/usr/local/lib/valve-oil/vo-services"
 RESULTS_FOLDER = "vo_phase_correction"
@@ -161,6 +167,21 @@ CL_GRID_SLACK = 1.5
 DRIVER_CHECK_SECONDS = 5.
 DRIVER_CHECKS = 12
 CL_SET_RUN_CURRENT = 0x83
+
+# The Smart 5's mainboard, whose memory layout is known only for this firmware
+# and Valve Oil's builds of it, which move none of it.
+# Each motor's struct is found by its step pin. The coil currents follow
+# sine and cosine tables of 1024 entries at (step count * scale) mod 1024, and
+# the scale is 256 / microsteps, so 128 steps a cycle at QIDI's 32 microsteps.
+CUC_DRIVER = "qidi-cuc"
+CUC_FIRMWARE = "02.01.01.110"
+CUC_MOTORS = {"GPIO2.23": 0x200021dc, "GPIO4.25": 0x200020a8}
+CUC_POSITION, CUC_SCALE, CUC_CURRENT = 0x28, 0x2c, 0x3c
+# The sine and cosine tables and the function that samples the current, which
+# show the struct is where this firmware has it.
+CUC_LAYOUT = ((0x30, 0x20000044), (0x34, 0x20001044), (0x11c, 0x2e51))
+CUC_NEEDS_SCALE = 8
+CUC_PHASES = 128
 
 WHY_TEXT = {
     "not calibrated": "it isn't calibrated",
@@ -528,6 +549,70 @@ class ClosedLoopAngle:
         raise DriverError(problem)
 
 
+class CucAngle:
+    """A motor's electrical angle from the Smart 5's mainboard, which drives
+    the coils itself from its step count."""
+    closed_loop = False
+
+    def __init__(self, stepper):
+        self.stepper = stepper
+        self.ram = self.base = None
+        # The mainboard's part of the fingerprint. Read at Klipper's start, at
+        # idle and for a command, never during a home, which lowers the
+        # current.
+        self.settings = None
+
+    def has(self, name):
+        return False
+
+    def phases(self):
+        return CUC_PHASES
+
+    def dir_sign(self):
+        # The mainboard's count is Klipper's, negated with an inverted dir pin.
+        return -1 if self.stepper.get_dir_inverted()[0] else 1
+
+    def _word(self, offset):
+        return self.ram.word(self.base + offset)
+
+    def open(self, ram, base):
+        """Raise DriverError unless the struct is where this firmware has it
+        and the motor runs the microsteps the angle is known for."""
+        self.ram, self.base = ram, base
+        if any(self._word(offset) != value for offset, value in CUC_LAYOUT):
+            raise DriverError("%s's data isn't where the mainboard's firmware"
+                              " keeps it" % (self.stepper.get_name(),))
+        scale = self._word(CUC_SCALE)
+        if scale != CUC_NEEDS_SCALE:
+            raise DriverError("%s isn't on 32 microsteps on the mainboard"
+                              % (self.stepper.get_name(),))
+        self.read_settings()
+
+    def read_settings(self):
+        self.settings = None
+        current, = struct.unpack("<f", struct.pack(
+            "<I", self._word(CUC_CURRENT)))
+        scale = self._word(CUC_SCALE)
+        self.settings = {
+            "firmware": CUC_FIRMWARE, "run_current": round(current, 3),
+            "microsteps": 256 // scale if scale else 0}
+
+    def fingerprint(self):
+        fp = {"step_dist": round(self.stepper.get_step_dist(), 9),
+              "dir_inverted": bool(self.stepper.get_dir_inverted()[0]),
+              "phases": self.phases(), "driver": CUC_DRIVER}
+        fp.update(self.settings or {})
+        return fp
+
+    def read(self):
+        """(mcu_position, angle in counts of 1024) at standstill."""
+        count = self._word(CUC_POSITION)
+        mcu_pos = self.stepper.get_mcu_position()
+        if self._word(CUC_POSITION) != count:
+            raise DriverError("its step count moved between reads")
+        return mcu_pos, (count * CUC_NEEDS_SCALE) & 1023
+
+
 class Motor:
     """One corrected stepper: its angle reference, its filter and what was
     last pushed to it."""
@@ -691,6 +776,7 @@ class PhaseCorrection:
         self.ffi = self.lib = None
         self.toolhead = None
         self.motors = []
+        self.motor_ram = None
         self.chip_name = self.chip = None
         self.available = False
         self.reason = "Klipper hasn't started yet."
@@ -848,6 +934,37 @@ class PhaseCorrection:
             return None
         return ClosedLoopAngle(self.printer, stepper, axis, cl, closed)
 
+    def _cuc_source(self, name, stepper):
+        """The angle source of a stepper the Smart 5's mainboard drives, or
+        None. It asks the mainboard nothing. _open_cuc does."""
+        if not name.startswith("stepper_") or self.printer.lookup_object(
+                "cuc " + name[len("stepper_"):], None) is None:
+            return None
+        return CucAngle(stepper)
+
+    def _open_cuc(self, name, stepper, source):
+        """Find the motor in the mainboard's memory. Raises SessionError when
+        the mainboard isn't the one known."""
+        mcu = stepper.get_mcu()
+        version = mcu.get_status().get("mcu_version")
+        if version != CUC_FIRMWARE and not str(version).startswith(
+                CUC_FIRMWARE + "-valve-oil."):
+            raise SessionError(
+                "The mainboard runs firmware %s. Phase correction knows where"
+                " only %s keeps the X/Y motors' angle." % (
+                    version, CUC_FIRMWARE))
+        base = CUC_MOTORS.get(getattr(stepper, "_step_pin", None))
+        if base is None:
+            raise SessionError("%s isn't on the mainboard's X or Y step pin."
+                               % (name,))
+        if self.motor_ram is None:
+            self.motor_ram = mainboard_ram.reader(self.printer, mcu)
+        try:
+            source.open(self.motor_ram, base)
+        except (DriverError, self.printer.command_error) as e:
+            raise SessionError("Phase correction can't read the X/Y motors'"
+                               " angle from the mainboard (%s)." % (e,))
+
     def _find_hardware(self):
         kin = self.toolhead.get_kinematics()
         steppers = {s.get_name(): s for s in kin.get_steppers()}
@@ -871,13 +988,15 @@ class PhaseCorrection:
                     source = TmcAngle(steppers[name], tmc, driver)
                 break
             if source is None:
-                source = self._closed_loop_source(name, steppers[name])
+                source = (self._closed_loop_source(name, steppers[name])
+                          or self._cuc_source(name, steppers[name]))
             if source is None:
                 self.supported = False
                 raise SessionError(
                     "%s's driver has no microstep counter Klipper can read;"
-                    " phase correction needs Trinamic drivers, or the Max 4's"
-                    " closed-loop drivers, on X and Y." % (name,))
+                    " phase correction needs Trinamic drivers, the Max 4's"
+                    " closed-loop drivers, or the Smart 5's mainboard, on X"
+                    " and Y." % (name,))
             motors.append(Motor(name, steppers[name], source))
         if not all(hasattr(steppers[name], "set_position_filter")
                    and hasattr(steppers[name], "set_max_error")
@@ -895,6 +1014,9 @@ class PhaseCorrection:
         except (AttributeError, ImportError, OSError):
             raise SessionError("Valve Oil's Klipper's step generator has no"
                                " phase correction.")
+        for motor in motors:
+            if isinstance(motor.source, CucAngle):
+                self._open_cuc(motor.name, motor.stepper, motor.source)
         self.chip_name, self.chip = self._find_chip()
         if self.chip is None:
             raise SessionError("Phase correction needs a toolhead"
@@ -1055,6 +1177,8 @@ class PhaseCorrection:
         standstill. Without them the motor isn't corrected; they are tried
         again where its angle is. Returns the problem or None."""
         source = motor.source
+        if isinstance(source, CucAngle):
+            return self._refresh_cuc(motor)
         if not source.closed_loop or not (
                 source.settings is None or source.stale or motor.setup_diffs
                 or not source.is_set_up()):
@@ -1072,6 +1196,20 @@ class PhaseCorrection:
         if self.settle_checked is not None:
             self.settle_checked.discard(motor.name)
         return problem
+
+    def _refresh_cuc(self, motor):
+        """Read the current and microsteps the Smart 5's mainboard drives the
+        motor with. Returns the problem or None."""
+        try:
+            motor.source.read_settings()
+        except Exception as e:
+            logging.info("vo_phase_correction: reading %s's settings from the"
+                         " mainboard failed: %s", motor.name, e)
+            motor.ref = None
+            return str(e)
+        if self.settle_checked is not None:
+            self.settle_checked.discard(motor.name)
+        return None
 
     def _closed_loop_reseeded(self, motor):
         """The driver re-seeded the motor's angle from its encoder."""
@@ -1122,7 +1260,7 @@ class PhaseCorrection:
         entry = self.profile_tables.get(motor.name)
         if entry is None:
             return None
-        if motor.source.closed_loop and motor.source.settings is None:
+        if getattr(motor.source, "settings", True) is None:
             # Not known to differ. The motor has no angle until they're read.
             return []
         if (self.setup_held or self.suspended) \
@@ -1463,8 +1601,13 @@ class PhaseCorrection:
             # A closed-loop angle can't change at idle, and each read is
             # several frames on the drivers' bus. Only settings written since
             # are read, above.
-            if motor.lost or not self.enabled or motor.source.closed_loop \
+            if motor.source.closed_loop \
                     or motor.name not in self.profile_tables:
+                continue
+            if isinstance(motor.source, CucAngle):
+                self._refresh_cuc(motor)
+                read = True
+            if motor.lost or not self.enabled:
                 continue
             try:
                 powered = enable.lookup_enable(motor.name).is_motor_enabled()
@@ -1927,7 +2070,10 @@ class PhaseCorrection:
             "motors": [{"name": m.name, "period_mm": m.period(),
                         "u": vectors[m.name],
                         "mcu": m.stepper.get_mcu().get_name(),
-                        "fingerprint": m.source.fingerprint()}
+                        "fingerprint": m.source.fingerprint(),
+                        # Tables to compare the new ones with, measured with
+                        # the setup the motor has now
+                        "previous": self._diffs(m) == []}
                        for m in motors],
             "speeds": speeds, "max_speed": max_speed, "accel": accel,
             "max_velocity": status['max_velocity'],

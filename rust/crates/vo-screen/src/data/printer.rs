@@ -83,6 +83,9 @@ pub struct Printer {
     pub logs: HashMap<String, TempLog>,
     /// Samples taken so far on the shared clock.
     pub clock: u64,
+    /// The extruder's last speed above 0 in mm/s, which a travel move or retraction keeps, so what shows the flow being
+    /// printed doesn't blink out many times a second.
+    pub extruding: f64,
     /// `configfile.settings` for the sections the screens read (lower-case names).
     pub settings: Map<String, Value>,
     /// Objects (and their fields, or null for all) a screen on show needs besides [`SUBSCRIBE`], such as the
@@ -135,8 +138,13 @@ const SUBSCRIBE: &[&str] = &[
     // A print scheduled to start later and the notice of one that didn't, which Home shows; they change only when a
     // print is scheduled, starts, or is dropped.
     super::schedule::OBJECT,
+    // The prints waiting for the build plate, which change when one is queued, starts, or its filament comes or goes, and
+    // the timelapse the next one waits for.
+    super::print_queue::OBJECT,
     // Settings → Printer's skew profiles, which change only when one is saved or chosen and as a print starts and ends.
     super::skew::OBJECT,
+    // Settings → Printer's count of the filament cutter's cuts, which changes with each one.
+    super::control::COLD_CUT,
 ];
 /// Object types subscribed in full: every object whose name starts with one of these.
 const SUBSCRIBE_TYPES: &[&str] = &["heater_generic ", "box_stepper ", "aht20_f "];
@@ -148,6 +156,12 @@ const SUBSCRIBE_FIELDS: &[(&str, &[&str])] = &[
     ("vo_step_loss_monitor", &["cancellation", "slipped_cycles"]),
     ("fan", &["speed"]),
     ("motion_report", &["live_velocity", "live_extruder_velocity"]),
+    // What was measured of each filament, which prints, Tune, spools, and Filament's page show, and a measurement's
+    // progress.
+    (
+        super::measured::OBJECT,
+        &["supported", "running", "kind", "stage", "progress", "steps", "result", "filament", "curves", "flows"],
+    ),
     // The print's speed, flow, and Z offset, not the positions that change with every move.
     ("gcode_move", &["speed_factor", "extrude_factor", "homing_origin"]),
     // Whether a file prints and how far through it is, not the file position that changes with every line.
@@ -160,7 +174,7 @@ const SUBSCRIBE_FIELDS: &[(&str, &[&str])] = &[
     ("multi_color_controller", &["box", "extra", "box_warning_info"]),
     // The running or paused Box flow (its steps, slot, purge or wipe, last error, and why it paused the print), a slot
     // move outside a flow, and a tool change, not the motion settings.
-    (crate::data::box_model::MOTION, &["task", "busy", "tool_change"]),
+    (crate::data::box_model::MOTION, &["task", "busy", "tool_change", "feed_stopped"]),
     // The tag write under way, the slots read from a tag, and the blank spool tags to ask about, not each reader's
     // last poll.
     ("vo_box_rfid", &["job", "slot_tags", "blank_tags"]),
@@ -186,7 +200,7 @@ const BOX_EXTRAS_FIELDS: &[&str] = &["b_endstop_state"];
 const HEATER_FIELDS: &[&str] = &["temperature", "target"];
 /// Objects subscribed while the screen sleeps, whatever it shows: what wakes it (a pause, the probe Z offset notice,
 /// Klipper's by-hand bed screws helper),
-/// what standby acts on (the lights, the print's file), and what the Clock and the charts read.
+/// what standby acts on (the lights, the print's file), what the Clock and the charts read, and what a touch shows first.
 const ASLEEP: &[(&str, Option<&[&str]>)] = &[
     ("webhooks", None),
     ("print_stats", None),
@@ -200,6 +214,9 @@ const ASLEEP: &[(&str, Option<&[&str]>)] = &[
     ("display_status", Some(&["progress"])),
     ("vo_load_alert", Some(&["pause"])),
     ("bed_screws", Some(&["is_active"])),
+    // The build plate question is the first thing a touch shows, so the queue is current then, but for the timelapse's
+    // progress, which changes every few seconds.
+    (super::print_queue::OBJECT, Some(&["entries", "next", "last", "waiting", "error", "takes_over"])),
 ];
 /// Configuration sections kept from `configfile.settings`: heater limits, the bed's size, and its screws.
 const SETTINGS: &[&str] = &[
@@ -356,6 +373,10 @@ impl Printer {
         let Value::Object(objects) = status else { return };
         for (name, fields) in objects {
             let Value::Object(fields) = fields else { continue };
+            if name == "motion_report" {
+                let speed = fields.get("live_extruder_velocity").and_then(Value::as_f64);
+                self.extruding = speed.filter(|speed| *speed > 0.0).unwrap_or(self.extruding);
+            }
             if name == "webhooks" {
                 if let Some(state) = fields.get("state").and_then(Value::as_str) {
                     self.klippy = Klippy::parse(state);
@@ -653,6 +674,17 @@ mod tests {
     }
 
     #[test]
+    fn a_sleeping_screen_follows_the_queue_but_not_the_timelapses_progress() {
+        let mut p = Printer::default();
+        let queue = crate::data::print_queue::OBJECT;
+        p.set_objects(&json!({"objects": ["webhooks", "print_stats", queue]}));
+        assert_eq!(p.subscription()["objects"][queue], Value::Null);
+        p.asleep = Some(Asleep::Readings);
+        let fields = p.subscription()["objects"][queue].clone();
+        assert_eq!(fields, json!(["entries", "next", "last", "waiting", "error", "takes_over"]));
+    }
+
+    #[test]
     fn heaters_come_from_klipper_in_vo_ui_order() {
         let p = max4();
         let names: Vec<(String, usize)> = p.heaters(false).into_iter().map(|h| (h.name, h.series)).collect();
@@ -801,7 +833,7 @@ mod tests {
             &json!({"objects": ["vo_box_motion", "multi_color_controller", "box_extras", "fan", "vo_box_rfid"]}),
         );
         let sub = p.subscription();
-        assert_eq!(sub["objects"]["vo_box_motion"], json!(["task", "busy", "tool_change"]));
+        assert_eq!(sub["objects"]["vo_box_motion"], json!(["task", "busy", "tool_change", "feed_stopped"]));
         assert_eq!(sub["objects"]["multi_color_controller"], json!(["box", "extra", "box_warning_info"]));
         assert_eq!(sub["objects"]["box_extras"], json!(["b_endstop_state"]));
         assert_eq!(sub["objects"]["fan"], json!(["speed"]));

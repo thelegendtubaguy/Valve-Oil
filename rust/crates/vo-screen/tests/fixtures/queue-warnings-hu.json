@@ -1,0 +1,790 @@
+{
+ "now": 1796589120.0,
+ "objects": [
+  "webhooks",
+  "print_stats",
+  "virtual_sdcard",
+  "display_status",
+  "gcode_move",
+  "motion_report",
+  "extruder",
+  "heater_bed",
+  "heater_generic chamber",
+  "fan_generic cooling_fan",
+  "fan_generic auxiliary_cooling_fan",
+  "save_variables",
+  "box_extras",
+  "multi_color_controller",
+  "box_stepper slot0",
+  "box_stepper slot1",
+  "box_stepper slot2",
+  "box_stepper slot3",
+  "aht20_f heater_box1",
+  "heater_generic heater_box1",
+  "filament_switch_sensor filament_switch_sensor",
+  "vo_pause_timeout",
+  "output_pin polar_cooler",
+  "bed_mesh",
+  "vo_spool_library",
+  "vo_print_queue",
+  "box_stepper slot4",
+  "box_stepper slot5",
+  "box_stepper slot6",
+  "box_stepper slot7",
+  "vo_print_schedule"
+ ],
+ "settings": {
+  "extruder": {
+   "filament_diameter": 1.75,
+   "max_temp": 360
+  }
+ },
+ "identity": {
+  "name": "",
+  "model": "QIDI Max 4",
+  "color": null,
+  "icon": null
+ },
+ "confirm_estop": false,
+ "status": {
+  "webhooks": {
+   "state": "ready",
+   "state_message": "Printer is ready"
+  },
+  "print_stats": {
+   "state": "printing",
+   "filename": "planter_ribbed.gcode",
+   "print_duration": 7100.0,
+   "total_duration": 7300.0,
+   "filament_used": 6000.0
+  },
+  "extruder": {
+   "temperature": 41.3,
+   "target": 0,
+   "power": 0
+  },
+  "heater_bed": {
+   "temperature": 33.2,
+   "target": 0,
+   "power": 0
+  },
+  "heater_generic chamber": {
+   "temperature": 26.1,
+   "target": 0,
+   "power": 0
+  },
+  "fan_generic cooling_fan": {
+   "speed": 0
+  },
+  "fan_generic auxiliary_cooling_fan": {
+   "speed": 0
+  },
+  "save_variables": {
+   "variables": {
+    "box_count": 2,
+    "enable_box": 1,
+    "slot_sync": "slot1",
+    "value_t1": "slot1",
+    "last_load_slot": "slot1",
+    "vo_polar_cooler_attached": 1,
+    "enable_polar_cooler": 0
+   }
+  },
+  "box_stepper slot0": {
+   "runout_button": 0,
+   "rfid_state": 0
+  },
+  "box_stepper slot1": {
+   "runout_button": 0,
+   "rfid_state": 0
+  },
+  "box_stepper slot2": {
+   "runout_button": 0,
+   "rfid_state": 0
+  },
+  "box_stepper slot3": {
+   "runout_button": 0,
+   "rfid_state": 0
+  },
+  "box_extras": {
+   "boxes": [
+    {
+     "dry_state": 1,
+     "end_time": 1796595720.0,
+     "filament_info": [
+      {
+       "index": 0,
+       "filament_str": "QIDI PLA Matte",
+       "filament_type": "PLA",
+       "vendor_str": "QIDI",
+       "color_rgb_str": [
+        "#2B2F36"
+       ]
+      },
+      {
+       "index": 1,
+       "filament_str": "QIDI PLA Matte",
+       "filament_type": "PLA",
+       "vendor_str": "QIDI",
+       "color_rgb_str": [
+        "#F2F2F2"
+       ]
+      },
+      {
+       "index": 2,
+       "filament_str": "Polymaker PETG",
+       "filament_type": "PETG",
+       "vendor_str": "Polymaker",
+       "color_rgb_str": [
+        "#F2803A"
+       ]
+      },
+      {
+       "index": 3,
+       "filament_str": "Elegoo PLA",
+       "filament_type": "PLA",
+       "color_rgb_str": [
+        "#4FAE6A"
+       ],
+       "vendor_str": "Elegoo"
+      }
+     ]
+    },
+    {
+     "dry_state": 1,
+     "end_time": 1796595720.0,
+     "filament_info": [
+      {
+       "index": 0,
+       "filament_str": "Elegoo PLA",
+       "filament_type": "PLA",
+       "vendor_str": "Elegoo",
+       "color_rgb_str": [
+        "#4FAE6A"
+       ]
+      },
+      {
+       "index": 1,
+       "filament_str": "QIDI PLA Matte",
+       "filament_type": "PLA",
+       "vendor_str": "QIDI",
+       "color_rgb_str": [
+        "#F2F2F2"
+       ]
+      },
+      {
+       "index": 2,
+       "filament_str": "",
+       "filament_type": "",
+       "vendor_str": "",
+       "color_rgb_str": [
+        ""
+       ]
+      },
+      {
+       "index": 3,
+       "filament_str": "",
+       "filament_type": "",
+       "color_rgb_str": [
+        ""
+       ],
+       "vendor_str": ""
+      }
+     ]
+    }
+   ],
+   "b_endstop_state": 0
+  },
+  "multi_color_controller": {},
+  "aht20_f heater_box1": {
+   "humidity": 14,
+   "temperature": 26.2
+  },
+  "heater_generic heater_box1": {
+   "temperature": 55.1,
+   "target": 55,
+   "power": 0.3
+  },
+  "filament_switch_sensor filament_switch_sensor": {
+   "filament_detected": true,
+   "enabled": true
+  },
+  "vo_pause_timeout": {
+   "resuming": false
+  },
+  "vo_spool_library": {
+   "place": "library",
+   "loaded_slot": null,
+   "spools": {
+    "slot0": 21,
+    "slot1": 22,
+    "slot2": 23
+   },
+   "needs_spool": [],
+   "auto_create": false,
+   "starting_weight": 0
+  },
+  "vo_print_queue": {
+   "entries": [
+    {
+     "id": "e5",
+     "file": "gridfinity_bin_2x3.gcode",
+     "copies": 1,
+     "slots": {
+      "0": 6
+     },
+     "missing": [
+      "0"
+     ],
+     "ran_out": [],
+     "filaments": {
+      "0": {
+       "type": "PLA",
+       "name": "PLA Basic",
+       "vendor": "Bambu Lab",
+       "color": "#D8343A"
+      }
+     },
+     "problem": "",
+     "mesh_profile": null,
+     "polar_cooler": null
+    },
+    {
+     "id": "d4",
+     "file": "drawer_divider_long_version_v3.gcode",
+     "copies": 1,
+     "slots": {
+      "0": 0,
+      "1": 1,
+      "2": 2,
+      "3": 3,
+      "4": 4,
+      "5": 5
+     },
+     "missing": [],
+     "ran_out": [],
+     "filaments": {
+      "0": {
+       "type": "PLA",
+       "name": "QIDI PLA Matte",
+       "vendor": "",
+       "color": "#F2F2F2"
+      },
+      "1": {
+       "type": "PETG",
+       "name": "PETG",
+       "vendor": "Polymaker",
+       "color": "#F2803A"
+      },
+      "2": {
+       "type": "PLA",
+       "name": "PLA",
+       "vendor": "Elegoo",
+       "color": "#4FAE6A"
+      },
+      "3": {
+       "type": "PLA",
+       "name": "QIDI PLA Matte",
+       "vendor": "",
+       "color": "#F2F2F2"
+      },
+      "4": {
+       "type": "PETG",
+       "name": "PETG",
+       "vendor": "Polymaker",
+       "color": "#F2803A"
+      },
+      "5": {
+       "type": "PLA",
+       "name": "PLA",
+       "vendor": "Elegoo",
+       "color": "#4FAE6A"
+      }
+     },
+     "problem": "",
+     "mesh_profile": null,
+     "polar_cooler": null
+    },
+    {
+     "id": "b2",
+     "file": "cable_clip.gcode",
+     "copies": 100,
+     "slots": {
+      "0": 0
+     },
+     "missing": [],
+     "ran_out": [],
+     "filaments": {
+      "0": {
+       "type": "PLA",
+       "name": "QIDI PLA Matte",
+       "vendor": "",
+       "color": "#2B2F36"
+      }
+     },
+     "problem": "",
+     "mesh_profile": null,
+     "polar_cooler": null
+    },
+    {
+     "id": "f6",
+     "file": "phone_dock.gcode",
+     "copies": 1,
+     "slots": {
+      "0": 2
+     },
+     "missing": [],
+     "ran_out": [],
+     "filaments": {
+      "0": {
+       "type": "PETG",
+       "name": "PETG",
+       "vendor": "Polymaker",
+       "color": "#F2803A"
+      }
+     },
+     "problem": "file_missing",
+     "mesh_profile": null,
+     "polar_cooler": null
+    },
+    {
+     "id": "c3",
+     "file": "wall_hook.gcode",
+     "copies": 1,
+     "slots": {
+      "0": 2
+     },
+     "missing": [],
+     "ran_out": [],
+     "filaments": {
+      "0": {
+       "type": "PETG",
+       "name": "PETG",
+       "vendor": "Polymaker",
+       "color": "#F2803A"
+      }
+     },
+     "problem": "",
+     "mesh_profile": null,
+     "polar_cooler": null
+    },
+    {
+     "id": "g7",
+     "file": "planter_ribbed.gcode",
+     "copies": 1,
+     "slots": {
+      "0": null
+     },
+     "missing": [
+      "0"
+     ],
+     "ran_out": [],
+     "filaments": {
+      "0": {
+       "type": "",
+       "name": "",
+       "vendor": "",
+       "color": ""
+      }
+     },
+     "problem": "",
+     "mesh_profile": null,
+     "polar_cooler": null
+    }
+   ],
+   "next": "d4",
+   "last": null,
+   "takes_over": {},
+   "error": "",
+   "saving": null,
+   "waiting": null
+  },
+  "virtual_sdcard": {
+   "progress": 0.47
+  },
+  "display_status": {
+   "progress": 0.47
+  },
+  "box_stepper slot4": {
+   "runout_button": 0,
+   "rfid_state": 0
+  },
+  "box_stepper slot5": {
+   "runout_button": 0,
+   "rfid_state": 0
+  },
+  "box_stepper slot6": {
+   "runout_button": 1,
+   "rfid_state": 0
+  },
+  "box_stepper slot7": {
+   "runout_button": 1,
+   "rfid_state": 0
+  },
+  "vo_print_schedule": {
+   "file": "cable_clip_x8.gcode",
+   "at": 1796611800.0,
+   "joins_queue": true,
+   "notice": null
+  }
+ },
+ "history": {
+  "jobs": [
+   {
+    "job_id": "headphone_stand.gcode5",
+    "filename": "headphone_stand.gcode",
+    "status": "completed",
+    "start_time": 1796347920.0,
+    "end_time": 1796348020.0,
+    "print_duration": 100,
+    "metadata": {}
+   },
+   {
+    "job_id": "headphone_stand.gcode2",
+    "filename": "headphone_stand.gcode",
+    "status": "completed",
+    "start_time": 1796337120.0,
+    "end_time": 1796337220.0,
+    "print_duration": 100,
+    "metadata": {}
+   },
+   {
+    "job_id": "planter_ribbed.gcode3",
+    "filename": "planter_ribbed.gcode",
+    "status": "completed",
+    "start_time": 1796081520.0,
+    "end_time": 1796081620.0,
+    "print_duration": 100,
+    "metadata": {}
+   },
+   {
+    "job_id": "drawer_divider_long_version_v3.gcode3",
+    "filename": "drawer_divider_long_version_v3.gcode",
+    "status": "cancelled",
+    "start_time": 1795563120.0,
+    "end_time": 1795563220.0,
+    "print_duration": 100,
+    "metadata": {}
+   },
+   {
+    "job_id": "phone_dock.gcode3",
+    "filename": "phone_dock.gcode",
+    "status": "error",
+    "start_time": 1795044720.0,
+    "end_time": 1795044820.0,
+    "print_duration": 100,
+    "metadata": {}
+   }
+  ]
+ },
+ "metadata": {
+  "headphone_stand.gcode": {
+   "estimated_time": 17160,
+   "filament_type": "PLA;PETG",
+   "filament_colors": [
+    "#F2F2F2",
+    "#F2803A"
+   ],
+   "slicer": "OrcaSlicer",
+   "layer_height": 0.2,
+   "filament_weight_total": 122.0,
+   "thumbnails": [
+    {
+     "width": 300,
+     "height": 300,
+     "relative_path": ".thumbs/headphone_stand.gcode.png"
+    }
+   ],
+   "filament_weights": [
+    45.0,
+    77.0
+   ],
+   "used_extruders": [
+    0,
+    1
+   ]
+  },
+  "planter_ribbed.gcode": {
+   "estimated_time": 15120,
+   "filament_type": "PLA",
+   "filament_colors": [
+    "#5AA469"
+   ],
+   "slicer": "OrcaSlicer",
+   "layer_height": 0.2,
+   "filament_weight_total": 38.2,
+   "thumbnails": [
+    {
+     "width": 300,
+     "height": 300,
+     "relative_path": ".thumbs/planter_ribbed.gcode.png"
+    }
+   ]
+  },
+  "cable_clip_x8.gcode": {
+   "estimated_time": 2280,
+   "filament_type": "PETG",
+   "filament_colors": [
+    "#F2803A"
+   ],
+   "slicer": "OrcaSlicer",
+   "layer_height": 0.2,
+   "filament_weight_total": 9.0,
+   "thumbnails": [
+    {
+     "width": 300,
+     "height": 300,
+     "relative_path": ".thumbs/cable_clip_x8.gcode.png"
+    }
+   ]
+  },
+  "drawer_divider_long_version_v3.gcode": {
+   "estimated_time": 7500,
+   "filament_type": "PLA;PETG",
+   "filament_colors": [
+    "#2B2F36",
+    "#F2803A"
+   ],
+   "slicer": "OrcaSlicer",
+   "layer_height": 0.2,
+   "filament_weight_total": 60.0,
+   "thumbnails": [
+    {
+     "width": 300,
+     "height": 300,
+     "relative_path": ".thumbs/drawer_divider_long_version_v3.gcode.png"
+    }
+   ]
+  },
+  "gridfinity_bin_2x3.gcode": {
+   "estimated_time": 4920,
+   "filament_type": "PLA",
+   "filament_colors": [
+    "#3F82CF"
+   ],
+   "slicer": "OrcaSlicer",
+   "layer_height": 0.2,
+   "filament_weight_total": 30.0,
+   "thumbnails": [
+    {
+     "width": 300,
+     "height": 300,
+     "relative_path": ".thumbs/gridfinity_bin_2x3.gcode.png"
+    }
+   ]
+  },
+  "phone_dock.gcode": {
+   "estimated_time": 11400,
+   "filament_type": "PETG",
+   "filament_colors": [
+    "#C94558"
+   ],
+   "slicer": "OrcaSlicer",
+   "layer_height": 0.2,
+   "filament_weight_total": 80.0,
+   "thumbnails": [
+    {
+     "width": 300,
+     "height": 300,
+     "relative_path": ".thumbs/phone_dock.gcode.png"
+    }
+   ]
+  },
+  "cable_clip.gcode": {
+   "estimated_time": 2280,
+   "filament_type": "PLA",
+   "filament_colors": [
+    "#2B2F36"
+   ],
+   "slicer": "OrcaSlicer",
+   "layer_height": 0.2,
+   "filament_weight_total": 14.0,
+   "thumbnails": [
+    {
+     "width": 300,
+     "height": 300,
+     "relative_path": ".thumbs/cable_clip.gcode.png"
+    }
+   ],
+   "filament_weights": [
+    14.0
+   ],
+   "used_extruders": [
+    0
+   ]
+  },
+  "wall_hook.gcode": {
+   "estimated_time": 4320,
+   "filament_type": "PETG",
+   "filament_colors": [
+    "#F2803A"
+   ],
+   "slicer": "OrcaSlicer",
+   "layer_height": 0.2,
+   "filament_weight_total": 41.0,
+   "thumbnails": [
+    {
+     "width": 300,
+     "height": 300,
+     "relative_path": ".thumbs/wall_hook.gcode.png"
+    }
+   ],
+   "filament_weights": [
+    41.0
+   ],
+   "used_extruders": [
+    0
+   ]
+  }
+ },
+ "thumbnails": {
+  "headphone_stand.gcode": "thumb-stand.svg",
+  "planter_ribbed.gcode": "thumb-planter.svg",
+  "cable_clip_x8.gcode": "thumb-stand.svg",
+  "drawer_divider_long_version_v3.gcode": "thumb-planter.svg",
+  "gridfinity_bin_2x3.gcode": "thumb-planter.svg",
+  "phone_dock.gcode": "thumb-stand.svg",
+  "cable_clip.gcode": "thumb-clip.svg",
+  "wall_hook.gcode": "thumb-hook.svg"
+ },
+ "files": {
+  "listing": {
+   "path": "",
+   "dirs": [
+    {
+     "dirname": "Calibration",
+     "modified": 1795689120.0
+    },
+    {
+     "dirname": "USB",
+     "modified": 1796588120.0
+    }
+   ],
+   "files": [
+    {
+     "filename": "headphone_stand.gcode",
+     "modified": 1796329920.0,
+     "size": 1000
+    },
+    {
+     "filename": "planter_ribbed.gcode",
+     "modified": 1796070720.0,
+     "size": 1000
+    },
+    {
+     "filename": "cable_clip_x8.gcode",
+     "modified": 1795811520.0,
+     "size": 1000
+    },
+    {
+     "filename": "drawer_divider_long_version_v3.gcode",
+     "modified": 1795552320.0,
+     "size": 1000
+    },
+    {
+     "filename": "gridfinity_bin_2x3.gcode",
+     "modified": 1795293120.0,
+     "size": 1000
+    },
+    {
+     "filename": "phone_dock.gcode",
+     "modified": 1795033920.0,
+     "size": 1000
+    }
+   ]
+  },
+  "profiles": [
+   "default"
+  ]
+ },
+ "view": {
+  "tab": "files",
+  "files": {
+   "tab": "queue"
+  },
+  "queue": {
+   "scroll": 1000
+  }
+ },
+ "spool_library": true,
+ "library_spools": [
+  {
+   "id": 21,
+   "archived": false,
+   "registered": "2026-12-06T18:32:00Z",
+   "first_used": "2026-12-06T18:32:00Z",
+   "last_used": "2026-12-06T18:32:00Z",
+   "used_weight": 969.0,
+   "filament": {
+    "id": 21,
+    "registered": "2026-12-01T10:00:00Z",
+    "name": "PLA Matte",
+    "material": "PLA",
+    "vendor": {
+     "id": 17,
+     "registered": "2026-12-01T10:00:00Z",
+     "name": "QIDI"
+    },
+    "density": 1.24,
+    "diameter": 1.75,
+    "color_hex": "2B2F36",
+    "external_id": "QFA02"
+   },
+   "initial_weight": 1000.0,
+   "remaining_weight": 31.0
+  },
+  {
+   "id": 22,
+   "archived": false,
+   "registered": "2026-12-06T18:32:00Z",
+   "first_used": "2026-12-06T18:32:00Z",
+   "last_used": "2026-12-06T18:32:00Z",
+   "used_weight": 250.0,
+   "filament": {
+    "id": 22,
+    "registered": "2026-12-01T10:00:00Z",
+    "name": "PLA Matte",
+    "material": "PLA",
+    "vendor": {
+     "id": 17,
+     "registered": "2026-12-01T10:00:00Z",
+     "name": "QIDI"
+    },
+    "density": 1.24,
+    "diameter": 1.75,
+    "color_hex": "F2F2F2",
+    "external_id": "QFA02"
+   },
+   "initial_weight": 1000.0,
+   "remaining_weight": 750.0
+  },
+  {
+   "id": 23,
+   "archived": false,
+   "registered": "2026-12-06T18:32:00Z",
+   "first_used": "2026-12-06T18:32:00Z",
+   "last_used": "2026-12-06T18:32:00Z",
+   "used_weight": 850.0,
+   "filament": {
+    "id": 23,
+    "registered": "2026-12-01T10:00:00Z",
+    "name": "PETG",
+    "material": "PETG",
+    "vendor": {
+     "id": 17,
+     "registered": "2026-12-01T10:00:00Z",
+     "name": "Polymaker"
+    },
+    "density": 1.24,
+    "diameter": 1.75,
+    "color_hex": "F2803A",
+    "external_id": "QFA02"
+   },
+   "initial_weight": 1000.0,
+   "remaining_weight": 150.0
+  }
+ ],
+ "vo_screen": {
+  "language": "hu"
+ }
+}

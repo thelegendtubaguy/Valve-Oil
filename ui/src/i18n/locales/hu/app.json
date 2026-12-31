@@ -2,7 +2,9 @@
   "details": "Részletek",
   "nav": {
     "home": "Kezdőlap",
+    "printers": "Nyomtatók",
     "files": "Fájlok",
+    "library": "Tár",
     "control": "Vezérlés",
     "console": "Konzol",
     "tune": "Finomhangolás",
@@ -143,7 +145,6 @@
     "start": "Nyomtatás indítása",
     "layers": "{{n}} mm-es rétegek",
     "modified": "módosítva {{ago}}",
-    "busy": "Nyomtatás folyik. Ezt a feladatot utána indítsd.",
     "box_off": "A QIDI Box ki van kapcsolva. A Box kártyán kapcsolhatod be.",
     "unnamed": "A fájl nem jelzi, mely szálakat használja, ezért a szeletelőprojekt összes szála látszik. Ahol nem választasz rekeszt, az utolsó hozzárendelés marad érvényben.",
     "none_of_type": "Nincs {{type}} szál a Boxban.",

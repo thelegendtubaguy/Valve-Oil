@@ -222,7 +222,7 @@ Normal install and update SHALL install the package's Klipper tree (`klipper/`, 
 - **WHEN** `scripts/build_klipper_chelper.py` builds `klipper/klippy/chelper` with the printers' toolchain
 - **THEN** the library and the digest of its sources match the package's pinned build
 - **AND** the tree's prepared C declarations are the ones cffi makes from the declarations in `klippy/chelper/__init__.py`
-- **AND** `scripts/build_vo_services.py` builds the tree's `vo_klippy.so` to the package's pinned build, linked against no shared library, and the tree's prepared C declarations include its functions
+- **AND** `scripts/build_vo_services.py` builds the tree's `vo_klippy.so`, linked against no shared library, and the tree's prepared C declarations include its functions
 
 #### Scenario: Klipper starts without parsing its C declarations
 - **WHEN** Valve Oil's Klipper opens its C helper library
@@ -247,6 +247,13 @@ Normal install and update SHALL make Klipper keep each G-code template it compil
 #### Scenario: Uninstall removes the cache
 - **WHEN** uninstall finds the package's path file and module
 - **THEN** it removes the path file, then the module and the cache file, and restarts Klipper, leaving QIDI's virtualenv as it was
+
+### Requirement: Valve Oil's Klipper sends a board on a UART nothing before its session
+Valve Oil's Klipper SHALL send a board on a UART nothing, and keep the port at the board's speed, before the first message of its own session.
+
+#### Scenario: Klipper connects to the Smart 5's mainboard
+- **WHEN** Klipper opens the mainboard's port, at a start or for another try
+- **THEN** the first bytes the mainboard gets are Klipper's `identify` at 500000 baud
 
 ### Requirement: Valve Oil's Klipper answers status queries at once
 Valve Oil's Klipper SHALL answer a status query that isn't a subscription with the objects' status when it is asked, rather than at the next pass of its subscription updates, and SHALL keep sending each subscriber every change once a second as before.
@@ -399,6 +406,13 @@ While the toolhead moves, Valve Oil's Klipper SHALL send the boards motor steps 
 #### Scenario: Short lines the acceleration keeps slow
 - **WHEN** a print file on Valve Oil's Klipper has many short lines that the acceleration keeps well below their commanded speed, such as infill of 0.4 mm lines at F27000
 - **THEN** the toolhead keeps moving through them while Klipper has read moves past the planned ones, and stops at the end of the planned moves only when it hasn't
+
+### Requirement: Waits for the toolhead end with its moves
+A wait for the toolhead's queued moves, such as `M400`, SHALL end within 5 ms after the last of them on Valve Oil's Klipper while its main loop is free, and SHALL NOT end before it.
+
+#### Scenario: M400 after moves
+- **WHEN** a macro or the print file runs `M400` while moves are queued
+- **THEN** the next command runs once the toolhead has stopped, without a further wait
 
 ### Requirement: Long main-loop blocks are logged
 On Valve Oil's Klipper, Valve Oil's configuration SHALL log each block of Klipper's main loop by one task lasting 0.4 s or more, with its length and the calls the main thread was running during it.

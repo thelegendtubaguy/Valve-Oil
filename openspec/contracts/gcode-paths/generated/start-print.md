@@ -127,7 +127,7 @@ Forbidden patterns:
 
 Condition: `staggered_start_heating && BEDTEMP or CHAMBER is provided`
 
-Source: `installer/klipper/macros/start_end.cfg:99-100`
+Source: `installer/klipper/macros/start_end.cfg:101-102`
 
 Direct visible macro calls in branch slice:
 
@@ -145,7 +145,7 @@ Forbidden patterns:
 
 Condition: `staggered_start_heating && prior no-argument slicer invocation`
 
-Source: `installer/klipper/macros/start_end.cfg:102-102`
+Source: `installer/klipper/macros/start_end.cfg:104-104`
 
 Direct visible macro calls in branch slice:
 
@@ -163,7 +163,7 @@ Forbidden patterns:
 
 Condition: `staggered_start_heating is disabled`
 
-Source: `installer/klipper/macros/start_end.cfg:105-119`
+Source: `installer/klipper/macros/start_end.cfg:107-121`
 
 Direct visible macro calls in branch slice:
 
@@ -282,7 +282,7 @@ Forbidden patterns:
 
 Condition: `all Valve Oil starts: print start's homing plans with the filament prep's branch as it would go, and the filament prep plans the branch it takes`
 
-Source: `installer/klipper/macros/start_stages.cfg:14-33`
+Source: `installer/klipper/macros/start_stages.cfg:15-35`
 
 Direct visible macro calls in branch slice:
 
@@ -291,9 +291,9 @@ Direct visible macro calls in branch slice:
 Ordered invariants:
 
 - `{% set head = heat + ["homing"] if params.HEAT_FIRST|default(0)|int else ["homing"] %}`
-- `{% set prep_stages = ["load", "clean_nozzle"] + heat %}`
+- `{% set prep_stages = ["load"] + new + ["clean_nozzle"] + heat %}`
 - `{% set prep_stages = heat + ["clean_nozzle"] %}`
-- `{% set prep_stages = ["clean_nozzle"] + heat %}`
+- `{% set prep_stages = new + ["clean_nozzle"] + heat %}`
 - `{% set level = ["level", "home_z"] if printer.z_tilt is defined else [] %}`
 - `_VO_START_STAGE PLAN={(head + prep_stages + level + finish)|join(",")}`
 
@@ -310,7 +310,7 @@ Forbidden patterns:
 
 Condition: `all Valve Oil starts`
 
-Source: `installer/klipper/macros/filament.cfg:261-397`
+Source: `installer/klipper/macros/filament.cfg:261-400`
 
 Direct visible macro calls in branch slice:
 
@@ -325,7 +325,7 @@ Ordered invariants:
 - `_VO_ENSURE_TOOL_MAPPINGS`
 - `SET_GCODE_VARIABLE MACRO=OPTIMIZED_END_NOZZLE_COOLDOWN_START VARIABLE=reset_tool_mappings VALUE=0`
 - `SAVE_VARIABLE VARIABLE=retained_tool_ready VALUE=0`
-- `_VO_START_PLAN BED={bed_target} CHAMBER={chamber_target} NOZZLE={first_layer_temp} PREP={"reuse" if reuse_loaded else ("load" if box_enabled else "clean")} MEASURE_Z={svv.vo_measure_z_offset|default(0)|int}`
+- `_VO_START_PLAN BED={bed_target} CHAMBER={chamber_target} NOZZLE={first_layer_temp} PREP={"reuse" if reuse_loaded else ("load" if box_enabled else "clean")} MEASURE_NEW={measure_new|int} MEASURE_Z={svv.vo_measure_z_offset|default(0)|int}`
 
 Forbidden patterns:
 
@@ -336,7 +336,7 @@ Forbidden patterns:
 
 Condition: `Box enabled and either no Box attached (prints from the external spool and leaves the Box off), the USB Box stack loaded with the start tool's slot on no connected USB Box, or filament at the toolhead with the Box hub clear (the external spool's; a print with no tool changes prints from it, others pause to ask before any Box motion, and RESUME prints every filament from it); a later start on a Box slot or normal end turns the Box back on. A file that uses several tools with one on no connected USB Box pauses before anything loads to ask for its slot, and goes on through _VO_START_LOAD_RETRY`
 
-Source: `installer/klipper/macros/filament.cfg:292-392`
+Source: `installer/klipper/macros/filament.cfg:292-395`
 
 Direct visible macro calls in branch slice:
 
@@ -390,7 +390,7 @@ Forbidden patterns:
 
 Condition: `RESUME while print start waits on the external spool question: prep runs again from the external spool, then the print resumes unless prep stopped again`
 
-Source: `installer/klipper/macros/filament.cfg:676-680`
+Source: `installer/klipper/macros/filament.cfg:681-685`
 
 Direct visible macro calls in branch slice:
 
@@ -413,7 +413,7 @@ Forbidden patterns:
 
 Condition: `vo_keep_loaded_between_prints == 1 and retained physical state is proven`
 
-Source: `installer/klipper/macros/filament.cfg:398-447`
+Source: `installer/klipper/macros/filament.cfg:401-450`
 
 Direct visible macro calls in branch slice:
 
@@ -474,7 +474,7 @@ Forbidden patterns:
 
 Condition: `box_enabled and retention is disabled or retained physical state is not proven`
 
-Source: `installer/klipper/macros/filament.cfg:448-458`
+Source: `installer/klipper/macros/filament.cfg:451-461`
 
 Direct visible macro calls in branch slice:
 
@@ -500,7 +500,7 @@ Forbidden patterns:
 
 Condition: `the Box load failed: BOX_PRINT_START sent PAUSE, or the toolhead sensor detects no filament; print start stops there`
 
-Source: `installer/klipper/macros/filament.cfg:534-550`
+Source: `installer/klipper/macros/filament.cfg:538-554`
 
 Direct visible macro calls in branch slice:
 
@@ -526,7 +526,7 @@ Forbidden patterns:
 
 Condition: `the Box load worked: BOX_PRINT_START sent no PAUSE and the toolhead sensor detects filament`
 
-Source: `installer/klipper/macros/filament.cfg:551-609`
+Source: `installer/klipper/macros/filament.cfg:555-614`
 
 Direct visible macro calls in branch slice:
 
@@ -548,6 +548,7 @@ Direct visible macro calls in branch slice:
 
 Ordered invariants:
 
+- `_VO_MEASURE_NEW_FILAMENT T={tool} TEMP={first_layer_temp}`
 - `VO_EXTRUSION_AND_FLUSH PURGETEMP={purge_temp} CHAMBER={chamber_target} PRE_SCRAPE=1`
 - `_VO_START_STAGE STAGE=clean_nozzle`
 - `{% if purge_temp > scrape_target %}`
@@ -587,7 +588,7 @@ Forbidden patterns:
 
 Condition: `RESUME after a failed Box load or once each tool with no Box slot has one: prep runs again from the load, and the print resumes only if it got through`
 
-Source: `installer/klipper/macros/filament.cfg:615-618`
+Source: `installer/klipper/macros/filament.cfg:620-623`
 
 Direct visible macro calls in branch slice:
 
@@ -608,7 +609,7 @@ Forbidden patterns:
 
 Condition: `no failed load, external spool question, or unmeasured Z offset is pending`
 
-Source: `installer/klipper/macros/filament.cfg:622-635`
+Source: `installer/klipper/macros/filament.cfg:627-640`
 
 Direct visible macro calls in branch slice:
 
@@ -628,7 +629,7 @@ Forbidden patterns:
 
 Condition: `the Z offset measurement failed with vo_measure_z_offset_pause on; the prep is done, and the print file stops after its line`
 
-Source: `installer/klipper/macros/filament.cfg:639-646`
+Source: `installer/klipper/macros/filament.cfg:644-651`
 
 Direct visible macro calls in branch slice:
 
@@ -650,7 +651,7 @@ Forbidden patterns:
 
 Condition: `RESUME after a failed Z offset measurement: the print goes on to the prime line with the saved offset`
 
-Source: `installer/klipper/macros/filament.cfg:657-670`
+Source: `installer/klipper/macros/filament.cfg:662-675`
 
 Direct visible macro calls in branch slice:
 
@@ -676,7 +677,7 @@ Forbidden patterns:
 
 Condition: `!box_available || !enable_box || start tool on no connected USB Box; Use QIDI Box on with no Box attached reaches it with the Box turned off and left off`
 
-Source: `installer/klipper/macros/filament.cfg:459-519`
+Source: `installer/klipper/macros/filament.cfg:462-523`
 
 Direct visible macro calls in branch slice:
 
@@ -699,6 +700,7 @@ Direct visible macro calls in branch slice:
 Ordered invariants:
 
 - `M118 Starting without QIDI Box filament prep`
+- `_VO_MEASURE_NEW_FILAMENT T={tool} TEMP={first_layer_temp}`
 - `_VO_START_STAGE STAGE=clean_nozzle`
 - `VO_WIPE_AND_SCRAPE_NOZZLE TARGET={scrape_target}`
 - `_VO_START_STAGE STAGE=heat_bed`
@@ -782,7 +784,7 @@ Forbidden patterns:
 
 Condition: `the polar cooler was turned on or off for this print in Valve Oil UI's print dialog; without a choice the step does nothing`
 
-Source: `installer/klipper/macros/print_choice.cfg:18-20`
+Source: `installer/klipper/macros/print_choice.cfg:23-25`
 
 Direct visible macro calls in branch slice:
 
@@ -1046,7 +1048,7 @@ Forbidden patterns:
 
 Condition: `PRE_SCRAPE=1 selects mixed-speed start wiping; omitted or zero retains fast non-start cleanup`
 
-Source: `installer/klipper/macros/filament.cfg:866-912`
+Source: `installer/klipper/macros/filament.cfg:871-917`
 
 Direct visible macro calls in branch slice:
 

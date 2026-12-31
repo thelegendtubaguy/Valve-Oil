@@ -15,6 +15,7 @@ from .auto_update import (
     auto_updates_configured,
     enrollment_path,
     remove_auto_update_units,
+    remove_kept_releases,
     remove_state as remove_auto_update_state,
     set_experimental_updates,
 )
@@ -875,6 +876,7 @@ def _remove_update_check(*, paths: RuntimePaths, reporter, input_stream, environ
     remove_status(paths)
     remove_auto_update_state(paths)
     update_check.remove_files(paths)
+    remove_kept_releases(paths)
     update_folder.remove_copy(paths)
     update_window.remove_settings(paths)
     if system_root_allowed(paths=paths, environ=environ):

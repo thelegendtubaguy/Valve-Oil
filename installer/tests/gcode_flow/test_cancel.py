@@ -299,6 +299,44 @@ class CancelTests(checks.FlowTestCase):
                 self.assertEqual(printer.status("print_stats")["state"], "complete")
                 self.assertGreater(homing.probing_moves - touches, 3)
 
+    def test_stop_while_a_cancelled_part_is_skipped_turns_the_heaters_off_and_parks(self):
+        """Plus 5, 2026-12-30: a print was cancelled while Klipper skipped the rest of a cancelled part, and the nozzle
+        stayed at 220°C and the bed at 60°C. With no moves for a while Klipper's idle_timeout leaves Printing, and
+        pause_resume/cancel ends the file print before it runs CANCEL_PRINT, so QIDI's check in CANCEL_PRINT found no
+        active print and stopped it."""
+        lines = two_parts()
+        lines.insert(lines.index("EXCLUDE_OBJECT_START NAME=part_1") + 20, "EXCLUDE_OBJECT NAME=part_1")
+        for printer_id in (*FIRMWARE, "q2"):
+            with self.subTest(printer=printer_id):
+                printer = self.printer(printer_id)
+                reactor, idle = printer.reactor, printer.lookup_object("idle_timeout")
+                stopped = {}
+
+                def cancel(eventtime):
+                    stopped.update(moves=len(printer.toolhead.moves), trace=len(printer.trace),
+                                   at=tuple(printer.toolhead.get_position()[:3]), idle=idle.state,
+                                   printing=printer.status("virtual_sdcard")["is_active"])
+                    printer.lookup_object("webhooks").call("pause_resume/cancel")
+                run_script = printer.gcode.run_script
+
+                # Klipper takes a few ms to read each line, and nothing else passes the time while it skips moves.
+                def read_line(script):
+                    run_script(script)
+                    if "outer wall" in script and printer.status("exclude_object")["excluded_objects"] and not stopped:
+                        reactor.pause(reactor.monotonic() + .02)
+                        if idle.state != "Printing":
+                            reactor.register_callback(cancel)
+                            printer.gcode.run_script = run_script
+                printer.gcode.run_script = read_line
+                printer.start_print("\n".join(lines), nozzle=PRINT_TEMPERATURE, at=(150., 150., 2.))
+
+                self.assertEqual((stopped["idle"], stopped["printing"]), ("Ready", True))
+                checks.assert_no_errors(self, printer)
+                self.assertEqual(printer.status("print_stats")["state"], "cancelled")
+                self.assertEqual(printer.status("extruder")["target"], 0.)
+                self.assertEqual(printer.status("heater_bed")["target"], 0.)
+                self.assert_parked(printer, stopped, drop=BED_DROP, chute=True)
+
     def test_a_cold_nozzle_and_a_new_print_keep_their_fan(self):
         """The cooldown is for a hot nozzle only, and must never turn the fan off during the next print or after the
         operator set it."""

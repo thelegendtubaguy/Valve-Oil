@@ -22,6 +22,8 @@ pub enum Icon {
     ArrowUpFromLine,
     ArrowUpNarrowWide,
     ArrowUpToLine,
+    /// VO UI's own: a boat, for Prints.
+    Boat,
     Box,
     Check,
     ChevronDown,
@@ -30,7 +32,9 @@ pub enum Icon {
     CircleAlert,
     CircleCheck,
     CircleX,
+    Clock,
     Delete,
+    Disc3,
     Droplets,
     Eject,
     Eye,
@@ -47,12 +51,14 @@ pub enum Icon {
     LayoutGrid,
     Lightbulb,
     List,
+    ListPlus,
     LoaderCircle,
     Lock,
     LockOpen,
     Minus,
     Monitor,
     Moon,
+    MoveHorizontal,
     Move,
     Nfc,
     OctagonX,
@@ -69,17 +75,21 @@ pub enum Icon {
     Scissors,
     Search,
     Shapes,
+    SkipForward,
     SlidersHorizontal,
     Snowflake,
     Square,
+    Spline,
     SquareCheck,
     Thermometer,
+    Trash,
     Wifi,
     WifiHigh,
     WifiLow,
     WifiZero,
     X,
     TriangleAlert,
+    Undo2,
     /// VO UI's own Write spool tag icon (`WriteTagIcon`): the NFC waves with a pen.
     WriteTag,
 }
@@ -113,6 +123,10 @@ const DATA: &[(Icon, &str)] = &[
     ),
     (Icon::ArrowUpToLine, r#"<path d="M5 3h14"/><path d="m18 13-6-6-6 6"/><path d="M12 7v14"/>"#),
     (
+        Icon::Boat,
+        r#"<path d="M2 13h3l1.5 2H15l7-3c-.4 4-2.5 7.5-5 9H6c-2.2-1.5-3.6-4.5-4-8z"/><path d="M8 15V7h6v8"/><path d="M6.5 7h9"/><path d="M10 7V3h2v4"/>"#,
+    ),
+    (
         Icon::Box,
         r#"<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>"#,
     ),
@@ -130,6 +144,7 @@ const DATA: &[(Icon, &str)] = &[
     (Icon::Circle, r#"<circle cx="12" cy="12" r="10"/>"#),
     (Icon::CircleCheck, r#"<circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/>"#),
     (Icon::CircleX, r#"<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/>"#),
+    (Icon::Clock, r#"<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>"#),
     (
         Icon::CircleAlert,
         r#"<circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/>"#,
@@ -137,6 +152,10 @@ const DATA: &[(Icon, &str)] = &[
     (
         Icon::Delete,
         r#"<path d="M10 5a2 2 0 0 0-1.344.519l-6.328 5.74a1 1 0 0 0 0 1.481l6.328 5.741A2 2 0 0 0 10 19h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/><path d="m12 9 6 6"/><path d="m18 9-6 6"/>"#,
+    ),
+    (
+        Icon::Disc3,
+        r#"<circle cx="12" cy="12" r="10"/><path d="M6 12c0-1.7.7-3.2 1.8-4.2"/><circle cx="12" cy="12" r="2"/><path d="M18 12c0 1.7-.7 3.2-1.8 4.2"/>"#,
     ),
     (
         Icon::Droplets,
@@ -195,6 +214,10 @@ const DATA: &[(Icon, &str)] = &[
         Icon::List,
         r#"<path d="M3 5h.01"/><path d="M3 12h.01"/><path d="M3 19h.01"/><path d="M8 5h13"/><path d="M8 12h13"/><path d="M8 19h13"/>"#,
     ),
+    (
+        Icon::ListPlus,
+        r#"<path d="M16 5H3"/><path d="M11 12H3"/><path d="M16 19H3"/><path d="M18 9v6"/><path d="M21 12h-6"/>"#,
+    ),
     (Icon::LoaderCircle, r#"<path d="M21 12a9 9 0 1 1-6.219-8.56"/>"#),
     (Icon::Lock, r#"<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>"#),
     (Icon::LockOpen, r#"<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/>"#),
@@ -251,6 +274,10 @@ const DATA: &[(Icon, &str)] = &[
         r#"<path d="M8.3 10a.7.7 0 0 1-.626-1.079L11.4 3a.7.7 0 0 1 1.198-.043L16.3 8.9a.7.7 0 0 1-.572 1.1Z"/><rect x="3" y="14" width="7" height="7" rx="1"/><circle cx="17.5" cy="17.5" r="3.5"/>"#,
     ),
     (
+        Icon::SkipForward,
+        r#"<path d="M21 4v16"/><path d="M6.029 4.285A2 2 0 0 0 3 6v12a2 2 0 0 0 3.029 1.715l9.997-5.998a2 2 0 0 0 .003-3.432z"/>"#,
+    ),
+    (
         Icon::SlidersHorizontal,
         r#"<path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/>"#,
     ),
@@ -259,6 +286,7 @@ const DATA: &[(Icon, &str)] = &[
         Icon::Snowflake,
         r#"<path d="m10 20-1.25-2.5L6 18"/><path d="M10 4 8.75 6.5 6 6"/><path d="m14 20 1.25-2.5L18 18"/><path d="m14 4 1.25 2.5L18 6"/><path d="m17 21-3-6h-4"/><path d="m17 3-3 6 1.5 3"/><path d="M2 12h6.5L10 9"/><path d="m20 10-1.5 2 1.5 2"/><path d="M22 12h-6.5L14 15"/><path d="m4 10 1.5 2L4 14"/><path d="m7 21 3-6-1.5-3"/><path d="m7 3 3 6h4"/>"#,
     ),
+    (Icon::MoveHorizontal, r#"<path d="m18 8 4 4-4 4"/><path d="M2 12h20"/><path d="m6 8-4 4 4 4"/>"#),
     (Icon::Minus, r#"<path d="M5 12h14"/>"#),
     (Icon::Plus, r#"<path d="M5 12h14"/><path d="M12 5v14"/>"#),
     (
@@ -266,7 +294,12 @@ const DATA: &[(Icon, &str)] = &[
         r#"<path d="M6 8.32a7.43 7.43 0 0 1 0 7.36"/><path d="M9.46 6.21a11.76 11.76 0 0 1 0 11.58"/><path d="m20.5 12.5-6.6 6.6-3 .9.9-3 6.6-6.6a1.5 1.5 0 0 1 2.1 2.1Z"/>"#,
     ),
     (Icon::SquareCheck, r#"<rect width="18" height="18" x="3" y="3" rx="2"/><path d="m16 9-5.5 5.5L8 12"/>"#),
+    (Icon::Spline, r#"<circle cx="19" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><path d="M5 17A12 12 0 0 1 17 5"/>"#),
     (Icon::Thermometer, r#"<path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"/>"#),
+    (
+        Icon::Trash,
+        r#"<path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>"#,
+    ),
     (
         Icon::Wifi,
         r#"<path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/>"#,
@@ -282,6 +315,7 @@ const DATA: &[(Icon, &str)] = &[
         Icon::TriangleAlert,
         r#"<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>"#,
     ),
+    (Icon::Undo2, r#"<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/>"#),
 ];
 
 impl Icon {

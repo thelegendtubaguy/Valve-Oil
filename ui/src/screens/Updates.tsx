@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { CircleCheck, Cpu, Download, ExternalLink, Info, LoaderCircle, RefreshCw, TriangleAlert } from 'lucide-react'
 import { Card, Dialog, ErrorNotice, KV, Notice } from '../components/ui'
 import { DashboardPage, regionPage, type Placement } from '../dashboard'
-import { JobView, RunningBox } from '../components/settings/job-view'
+import { JobView } from '../components/settings/job-view'
 import { HourSelect, PendingToggleRow } from '../components/settings/common'
 import { fmtDateTime, fmtTime } from '../lib/format'
 import { InstallStepsCard, InstallerLogsCard, dismissedInstall, visibleInstall } from '../components/updates/Install'
@@ -156,14 +156,18 @@ export function UpdatesScreen() {
   const left = extraWide ? 3 : 1
 
   const progress = s.status?.progress ?? null
-  const hasSteps = !!view && visibleInstall(progress, dismissedInstallId)
+  const updating = view?.updating === true
+  // An update shows once, at the top: as the installer's steps, or before the installer reports them, as the step the
+  // update is on. A stopped install from before it waits until it ends.
+  const hasSteps = !!view && (updating ? progress?.state === 'running' : visibleInstall(progress, dismissedInstallId))
+  const reconnect = reconnecting(s) && <ReconnectNotice s={s} />
   const ids = !view ? ['status'] : [
-    ...(hasSteps ? ['steps'] : []),
+    ...(hasSteps ? ['steps'] : updating ? ['running'] : []),
     'release', ...(view.boards.length ? ['boards'] : []), 'logs',
   ]
   const placements: Placement[] = ids.map((id, y) => ({
     id, x: wide && (id === 'boards' || id === 'logs') ? left : 0,
-    y, width: wide ? id === 'status' || id === 'steps' ? columns : id === 'boards' || id === 'logs' ? columns - left : left : 1,
+    y, width: wide ? id === 'status' || id === 'steps' || id === 'running' ? columns : id === 'boards' || id === 'logs' ? columns - left : left : 1,
     sizing: 'intrinsic',
   }))
   const definition = regionPage({
@@ -178,7 +182,8 @@ export function UpdatesScreen() {
           {s.expectUpdate && reconnecting(s) && !hasSteps && <div className="mt-2 font-medium text-warn">{t('updates.dont_power_off')}</div>}
         </Card>
       ),
-      steps: () => <InstallStepsCard progress={progress} onDismiss={setDismissedInstallId} />,
+      steps: () => <InstallStepsCard progress={progress} reconnect={reconnect} onDismiss={setDismissedInstallId} />,
+      running: () => <RunningCard update={view?.update ?? null} reconnect={reconnect} />,
       release: () => view && <ValveOilCard s={s} view={view} />,
       boards: () => view && <BoardsCard view={view} />,
       logs: () => <InstallerLogsCard progress={progress} />,
@@ -293,8 +298,9 @@ function ValveOilCard({ s, view }: { s: ValveOilState; view: VoStatusView }) {
   return (
     <Card>
       <div className="section-label">Valve Oil{view.printerName ? ` · ${view.printerName}` : ''}</div>
-      <div className="mt-1 flex items-center gap-2.5 text-[22px] font-bold tracking-[-0.01em]">
-        {view.updating || !s.fresh ? (
+      {/* While an update runs, the card at the top says so, and this one keeps to what's installed and the settings. */}
+      {!view.updating && <div className="mt-1 flex items-center gap-2.5 text-[22px] font-bold tracking-[-0.01em]">
+        {!s.fresh ? (
           <LoaderCircle size={22} className="spin flex-none text-accent-ink" />
         ) : view.waiting.length > 0 || view.sourceChanged ? (
           <Download size={22} className="flex-none text-accent-ink" />
@@ -302,8 +308,8 @@ function ValveOilCard({ s, view }: { s: ValveOilState; view: VoStatusView }) {
           <CircleCheck size={22} className="flex-none text-good" />
         )}
         {/* Until this screen's own answer arrives, what the page has may be from when it loaded, so it says nothing either way. */}
-        {view.updating ? t('updates.card.updating') : !s.fresh ? t('updates.card.checking') : view.waiting.length > 0 || view.sourceChanged ? t('updates.card.waiting') : t('updates.card.up_to_date')}
-      </div>
+        {!s.fresh ? t('updates.card.checking') : view.waiting.length > 0 || view.sourceChanged ? t('updates.card.waiting') : t('updates.card.up_to_date')}
+      </div>}
 
       <div className="mt-3 rounded-xl well px-3.5 py-1">
         <KV
@@ -330,7 +336,7 @@ function ValveOilCard({ s, view }: { s: ValveOilState; view: VoStatusView }) {
       <CheckHoursRow s={s} />
       {view.updateWindow && <UpdateWindow window={view.updateWindow} disabled={autoUpdateDisabled(s)} pending={s.windowPending} error={s.windowError} />}
 
-      <CardRow
+      {!view.updating && <CardRow
         title={t('updates.card.waiting')}
         sub={
           !s.fresh
@@ -352,16 +358,12 @@ function ValveOilCard({ s, view }: { s: ValveOilState; view: VoStatusView }) {
           )
         }
         note={!view.updateNow.allowed && blockedText(view.updateNow.blockedBy)}
-      />
-      {s.fresh && releaseNotes && <WhatsChanged item={releaseNotes} />}
+      />}
+      {s.fresh && !view.updating && releaseNotes && <WhatsChanged item={releaseNotes} />}
 
       <div className="mt-1 grid grid-cols-1 gap-2 empty:hidden">
         {notice && <Notice tone={view.notice === 'next_check' || view.notice === 'window' ? 'info' : 'warn'}>{notice}</Notice>}
-        {reconnecting(s) && (
-          <Notice tone="info" icon={<LoaderCircle size={15} className="spin" />}>
-            {reconnectText(s)}
-          </Notice>
-        )}
+        {reconnecting(s) && !view.updating && <ReconnectNotice s={s} />}
         <ErrorNotice error={s.autoUpdateError && t('updates.card.auto_error', { error: s.autoUpdateError })} onClose={clearAutoUpdateError} />
         <ErrorNotice error={s.experimentalError && t('updates.card.experimental_error', { error: s.experimentalError })} onClose={clearExperimentalError} />
         <ErrorNotice
@@ -369,12 +371,12 @@ function ValveOilCard({ s, view }: { s: ValveOilState; view: VoStatusView }) {
           onClose={clearUpdateNowError}
         />
         {view.checkFailed != null && <Notice tone="warn">{view.checkFailed ? t('updates.card.check_failed_message', { message: view.checkFailed }) : t('updates.card.check_failed')}</Notice>}
-        {update && <UpdateProgress update={update} recoveryRequired={recoveryRequired} />}
+        {update && !view.updating && <UpdateResult update={update} recoveryRequired={recoveryRequired} />}
       </div>
 
       {view.supportIssueUrl && <ReportRow />}
 
-      <UninstallRow s={s} />
+      {!view.updating && <UninstallRow s={s} />}
 
       <CheckNowRow s={s} view={view} />
 
@@ -495,7 +497,7 @@ function CheckNowRow({ s, view }: { s: ValveOilState; view: VoStatusView }) {
     <div className="mt-3 grid gap-2 border-t border-line pt-2">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <div className={`flex-1 basis-[120px] text-[12px] ${checking ? 'shimmer text-ink-2' : 'text-ink-3'}`}>{when}</div>
-        {check && (
+        {check && !view.updating && (
           <button className="btn btn-sm ml-auto" disabled={checkNowDisabled(s)} onClick={() => void checkNow()}>
             {checking ? <LoaderCircle size={13} className="spin" /> : <RefreshCw size={13} />}
             {t('updates.card.check_now')}
@@ -512,33 +514,51 @@ function CheckNowRow({ s, view }: { s: ValveOilState; view: VoStatusView }) {
   )
 }
 
-function UpdateProgress({ update, recoveryRequired }: { update: VoUpdateView; recoveryRequired: boolean }) {
+/** The printer isn't answering, which an update's restarts make it do. */
+const ReconnectNotice = ({ s }: { s: ValveOilState }) => (
+  <Notice tone="info" icon={<LoaderCircle size={15} className="spin" />}>
+    {reconnectText(s)}
+  </Notice>
+)
+
+/** The update running now, before the installer reports its steps (InstallStepsCard): the step it's on, and its log. */
+function RunningCard({ update, reconnect }: { update: VoUpdateView | null; reconnect: ReactNode }) {
+  return (
+    <Card>
+      <div className="flex items-center gap-2.5 text-[20px] font-bold tracking-[-0.01em]">
+        <LoaderCircle size={20} className="spin flex-none text-accent-ink" />
+        <span className="min-w-0">{t(`updates.progress.running.${update?.kind ?? 'other'}`)}</span>
+      </div>
+      <div className="bar live mt-3">
+        <i style={{ width: '100%' }} />
+      </div>
+      <div className="mt-3 font-medium [overflow-wrap:anywhere]">{update?.stepLabel || t('updates.progress.starting')}</div>
+      {update?.resumed && <div className="text-[12.5px] text-ink-3">{t('updates.progress.resumed')}</div>}
+      {reconnect && <div className="mt-3">{reconnect}</div>}
+      <div className="mt-3">
+        <JobView id={update?.id ?? ''} failed={false} log={update?.log ?? []} show={t('updates.progress.show_log')} hide={t('updates.progress.hide_log')}>
+          <div className="font-medium text-warn">{t('updates.dont_power_off')}</div>
+        </JobView>
+      </div>
+    </Card>
+  )
+}
+
+/** How the last update ended, until it's closed. */
+function UpdateResult({ update, recoveryRequired }: { update: VoUpdateView; recoveryRequired: boolean }) {
+  if (update.state === 'running') return null
   return (
     <JobView id={update.id} failed={update.state === 'failed'} log={update.log} show={t('updates.progress.show_log')} hide={t('updates.progress.hide_log')}>
-      {update.state === 'running' ? (
-        <RunningBox title={t(`updates.progress.running.${update.kind}`)}>
-          <div className="task run -mx-1 [overflow-wrap:anywhere]">
-            <span className="ic">
-              <LoaderCircle size={15} className="spin" />
-            </span>
-            <span className="shimmer">{update.stepLabel || t('updates.progress.starting')}</span>
-            <span />
-          </div>
-          {update.resumed && <div className="text-[12px] text-ink-3">{t('updates.progress.resumed')}</div>}
-          <div className="font-medium text-warn">{t('updates.dont_power_off')}</div>
-        </RunningBox>
-      ) : (
-        <Notice tone={update.state === 'succeeded' ? 'good' : update.state === 'interrupted' ? 'warn' : 'bad'} onClose={() => dismissUpdate(update.id)}>
-          <div>
-            <b>{update.state === 'failed' && update.firmware ? t('updates.progress.firmware_failed') : t(`updates.progress.result.${update.state}.${update.kind}`)}</b>
-            {update.finishedAt && <span className="text-[12px] text-ink-2"> · {fmtDateTime(update.finishedAt)}</span>}
-          </div>
-          {update.stepLabel && <div className="text-ink-2">{t('updates.progress.stopped_at', { step: update.stepLabel })}</div>}
-          {update.message && <div className="text-ink-2">{update.message}</div>}
-          {update.state === 'interrupted' && <div className="text-ink-2">{t('updates.progress.finish_hint')}</div>}
-          {update.canContinue && !recoveryRequired && <div className="text-ink-2">{t('updates.progress.continue_hint')}</div>}
-        </Notice>
-      )}
+      <Notice tone={update.state === 'succeeded' ? 'good' : update.state === 'interrupted' ? 'warn' : 'bad'} onClose={() => dismissUpdate(update.id)}>
+        <div>
+          <b>{update.state === 'failed' && update.firmware ? t('updates.progress.firmware_failed') : t(`updates.progress.result.${update.state}.${update.kind}`)}</b>
+          {update.finishedAt && <span className="text-[12px] text-ink-2"> · {fmtDateTime(update.finishedAt)}</span>}
+        </div>
+        {update.stepLabel && <div className="text-ink-2">{t('updates.progress.stopped_at', { step: update.stepLabel })}</div>}
+        {update.message && <div className="text-ink-2">{update.message}</div>}
+        {update.state === 'interrupted' && <div className="text-ink-2">{t('updates.progress.finish_hint')}</div>}
+        {update.canContinue && !recoveryRequired && <div className="text-ink-2">{t('updates.progress.continue_hint')}</div>}
+      </Notice>
     </JobView>
   )
 }

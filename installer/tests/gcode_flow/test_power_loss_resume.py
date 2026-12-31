@@ -66,6 +66,35 @@ class PowerLossResumeTests(checks.FlowTestCase):
                 self.assertEqual([m.end[:2] for m in printed if m.end[0] < 90], [])
                 self.assertEqual(sum(1 for m in printed if m.end[0] > 90), 20)
 
+    def test_the_homes_log_reads_right_across_a_resume(self):
+        """QIDI's own virtual_sdcard says whether a print starts or resumes from its saved state. The resume sets
+        Klipper's position to the record's and counts every axis homed, so its home, after an earlier one in the same
+        Klipper, gave how far the record was from the toolhead as how far the toolhead was off, 347 mm on a Max 4."""
+        lines = two_parts()
+        lost_at = sum(len(line) + 1 for line in lines[:5 + WALL_LINES - 20])
+        for printer_id, motors_off in itertools.product((*FIRMWARE, "q2"), (True, False)):
+            with self.subTest(printer=printer_id, motors_off=motors_off):
+                printer = FlowPrinter(printer_id, box=BoxSetup())
+                printer.print_file("G28 X Y\n" + ("M84\n" if motors_off else ""))
+                (printer.root / ".cache/job.gcode").write_text("\n".join(lines), encoding="utf-8")
+                printer.job_lines = lines
+                printer.command("SDCARD_POWER_OFF_CONTINUES_PINT_FILE STATE=%s" % (saved_state(lost_at, []),))
+                log = checks.homes_log(printer)
+                self.assertRegex(log[0], r"^Klipper ready \d+ s after the printer started: stepper_x 0\.\d+ mm a step")
+                marks = [line for line in log if line.startswith(("print ", "before homing"))]
+                self.assertEqual([line.split(":")[0] for line in marks],
+                                 ["print starts", "before homing", "print resumes from its saved state",
+                                  "before homing"])
+                # The record's X45 Y80 stands apart from the offset, and the motors lost nothing.
+                resumed = [line for line in log[log.index("print resumes from its saved state"):]
+                           if " home found " in line or "no earlier" in line]
+                self.assertEqual({line[0] for line in resumed}, {"X", "Y"})
+                between = r", with the motors off in between" if motors_off else ""
+                for line in resumed:
+                    self.assertRegex(line, r"^([XY]) home found the toolhead at \1=-?[\d.]+, [+-]0\.00\d mm off from where "
+                                           r"the steps since the last \1 home put it%s\. Klipper's position was set "
+                                           r"since then and had (X=45\.000|Y=80\.000)$" % between)
+
     def test_a_power_loss_inside_a_filament_change_in_a_cancelled_part_finishes_the_change(self):
         """Power lost during a filament change that runs inside a cancelled part (OrcaSlicer writes the change inside
         the label of the part printed before it): QIDI's resume restarts 4 KiB back, inside that part. The change has

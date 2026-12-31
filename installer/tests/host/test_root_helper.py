@@ -20,6 +20,7 @@ from pathlib import Path
 from unittest import mock
 
 from installer.runtime import bootstrap, sudo
+from installer.runtime.manifest import load_manifest
 
 
 def _no_run(*args, **kwargs):
@@ -188,6 +189,52 @@ class HandOverTests(unittest.TestCase):
                 mock.patch.object(bootstrap, "run_as_printer_user", side_effect=AssertionError("ran here")):
             self.assertEqual(bootstrap.main(["install", "--yes"]), 3)
         again.assert_called_once_with(["install", "--yes"])
+
+
+class OldQidiFirmwareTests(unittest.TestCase):
+    """A Q2 on QIDI firmware up to 1.1.1 has /home/mks/printer_data and no /home/qidi. An install there, with sudo or
+    without, says to update QIDI's firmware rather than failing on the missing folder."""
+
+    def setUp(self) -> None:
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.new = Path(home.name, "qidi/printer_data")
+        self.old = Path(home.name, "mks/printer_data")
+        for name, path in (("DEFAULT_PRINTER_DATA_ROOT", self.new), ("OLD_PRINTER_DATA_ROOT", self.old)):
+            patch = mock.patch.object(bootstrap, name, str(path))
+            patch.start()
+            self.addCleanup(patch.stop)
+        environ = mock.patch.dict(os.environ)
+        environ.start()
+        self.addCleanup(environ.stop)
+        os.environ.pop(bootstrap.PRINTER_DATA_ROOT_ENV, None)
+
+    def test_the_install_stops_before_anything_runs(self) -> None:
+        self.old.mkdir(parents=True)
+        for uid in (0, 1001):
+            with self.subTest(uid=uid), mock.patch.object(bootstrap.os, "geteuid", return_value=uid), \
+                    mock.patch.object(bootstrap, "start_root_helper", side_effect=AssertionError("went on")), \
+                    mock.patch.object(sys, "stderr", io.StringIO()) as stderr:
+                self.assertEqual(bootstrap.main(["install"]), 1)
+                self.assertEqual(stderr.getvalue(), f"{bootstrap.OLD_QIDI_FIRMWARE}\n")
+        self.assertFalse(self.new.exists())
+
+    def test_current_firmware_goes_on(self) -> None:
+        # /home/mks is a link to /home/qidi there.
+        self.new.mkdir(parents=True)
+        self.old.parent.symlink_to(self.new.parent)
+        bootstrap.refuse_old_qidi_firmware()
+
+    def test_neither_folder_is_left_to_the_later_checks(self) -> None:
+        bootstrap.refuse_old_qidi_firmware()
+
+    def test_names_the_firmware_the_release_updates_the_q2_to(self) -> None:
+        manifest = load_manifest(Path(bootstrap.__file__).resolve().parents[1] / "package.yaml")
+        targets = {printer.id: printer.target_firmware.version for printer in manifest.printers
+                   if printer.id in ("q2", "q2c")}
+        self.assertEqual(set(targets), {"q2", "q2c"})
+        for printer, version in targets.items():
+            self.assertIn(f"QIDI firmware {version.removeprefix(printer + '-')} first", bootstrap.OLD_QIDI_FIRMWARE)
 
 
 class InstallPriorityTests(unittest.TestCase):

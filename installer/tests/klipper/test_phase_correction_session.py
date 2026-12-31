@@ -1,7 +1,7 @@
 """A phase correction calibration and verification end to end, in batch mode, with every part real but the printer.
 
 Valve Oil's Klipper (this tree, with its step filter) runs vo_phase_correction, which runs the printers' vo-services
-build (installer/system/vo_services/vo-services, aarch64 Linux) as its analysis. The accelerometer samples a simulated
+build (the one VO_SERVICES_BIN names, aarch64 Linux) as its analysis. The accelerometer samples a simulated
 toolhead (fixtures/phase_shift/vo_test_phase_correction_fakes.py): each motor's rotor runs off its steps by a known
 error at H1, H2 and H4 of its electrical angle, and the steps carry whatever the motor's installed filter shifts them
 by, through the C helper's own phase_shift_eval. So the correction only cancels the error if the module reads the
@@ -12,10 +12,11 @@ angle, places the strokes, writes the captures and applies the tables the way th
 - an analysis that fails partway leaves acceleration, minimum cruise ratio, square corner velocity and input shaping
   as they were, and no profile
 The speeds are cut to two to keep the run short. Batch mode needs Linux, a C compiler, cffi and greenlet, and the
-analysis an aarch64 host, as in the arm64 k14-smoke container."""
+analysis an aarch64 host and VO_SERVICES_BIN, as in the arm64 k14-smoke container."""
 from __future__ import annotations
 
 import json
+import os
 import platform
 import re
 import subprocess
@@ -28,8 +29,8 @@ from installer.tests.helpers import REPO_ROOT
 from installer.tests.klipper import test_phase_correction_steps as steps
 from installer.tests.klipper import test_phase_shift_steps as batch
 
-ANALYZER = REPO_ROOT / "installer/system/vo_services/vo-services"
-CAN_RUN = batch.CAN_RUN and platform.machine() in ("aarch64", "arm64")
+ANALYZER = Path(os.environ.get("VO_SERVICES_BIN", ""))
+CAN_RUN = batch.CAN_RUN and platform.machine() in ("aarch64", "arm64") and ANALYZER.is_file()
 AREA = (10., 10., 316., 310.)
 # Fails the third invocation, the analysis of the second run, as a crash would.
 FAILING = """#!/usr/bin/env python3
@@ -71,7 +72,7 @@ def states(log: str) -> dict:
         r"vo_test_phase_correction_fakes state (.*)", log))}
 
 
-@unittest.skipUnless(CAN_RUN, "needs batch mode (" + batch.WHY_NOT + ") on an aarch64 host for vo-services")
+@unittest.skipUnless(CAN_RUN, "needs batch mode (" + batch.WHY_NOT + ") on an aarch64 host, and VO_SERVICES_BIN")
 class PhaseCorrectionSessionTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:

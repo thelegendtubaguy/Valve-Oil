@@ -81,7 +81,7 @@ fn resume_waits_for_the_external_spools_load() {
 fn runout_first_frame_and_delayed_reply() {
     let mut a = runout();
     let first = labels(&a);
-    assert!(first.contains("Выберите катушку") && first.contains("Загрузить и продолжить"), "{first}");
+    assert!(first.contains("Выбрать катушку") && first.contains("Загрузить и продолжить"), "{first}");
     for label in ["Рекомендуется", "Новая катушка", "Внешняя катушка"] {
         assert!(first.contains(label), "{first}");
     }
@@ -111,7 +111,7 @@ fn runout_first_frame_and_delayed_reply() {
     a.print_tick(answered + runout::ANSWER_GRACE);
     // Answered with no work reported and still paused: the choices come back.
     let back = labels(&a);
-    assert!(back.contains("Выберите катушку") && !back.contains("не подтвердил"), "{back}");
+    assert!(back.contains("Выбрать катушку") && !back.contains("не подтвердил"), "{back}");
     a.print_act(PrintAction::Continue(4));
     assert_eq!(requests(&a), 1);
 }
@@ -143,7 +143,7 @@ fn runout_choices_stay_through_a_disconnect_with_nothing_sent() {
     let mut a = runout();
     a.moonraker(crate::data::moonraker::Incoming::Disconnected);
     let offline = labels(&a);
-    assert!(offline.contains("Выберите катушку") && !offline.contains("не подтвердил"), "{offline}");
+    assert!(offline.contains("Выбрать катушку") && !offline.contains("не подтвердил"), "{offline}");
     a.print_act(PrintAction::Continue(4));
     assert_eq!(requests(&a), 0);
     a.state.connected = true;
@@ -151,7 +151,7 @@ fn runout_choices_stay_through_a_disconnect_with_nothing_sent() {
         Req::Subscribe,
         json!({"status":{"vo_box_runout_continue":{"runout":true,"runout_slot":3,"choices":[3,16]}}}),
     );
-    assert!(labels(&a).contains("Выберите катушку"));
+    assert!(labels(&a).contains("Выбрать катушку"));
     assert_eq!(requests(&a), 0);
 }
 
@@ -177,7 +177,7 @@ fn a_refused_resubscribe_keeps_the_request_in_flight() {
         json!({"status":{"vo_box_runout_continue":{"runout":true,"runout_slot":3,"choices":[3,4,16]}}}),
     );
     assert!(a.view.print.recovery.pending.is_none());
-    assert!(labels(&a).contains("Выберите катушку"));
+    assert!(labels(&a).contains("Выбрать катушку"));
 }
 
 #[test]
@@ -586,4 +586,34 @@ fn a_tool_with_no_slot_offers_box_slots_and_never_resume() {
     assert!(card.contains("Пауза · Для T4 нет слота Box") && card.contains("В файле для T4 указан PLA"), "{card}");
     tap(&mut a, PrintAction::Continue(3));
     assert!(a.view.print.recovery.pending.is_some_and(|q| q.slot == 3 && q.load));
+}
+
+/// A print measures a new filament itself, at its start and at a filament change, and Skip ends either.
+#[test]
+fn skip_ends_a_prints_measurement_and_is_ready_for_the_next() {
+    use crate::screens::filament_measure::Act;
+    for (fixture, paused) in
+        [("printing-measuring.json", false), ("print-start-measuring.json", false), ("printing-measuring.json", true)]
+    {
+        let mut a = app();
+        (a.state, a.view) = crate::fixture::load(&Path::new("tests/fixtures").join(fixture)).unwrap();
+        let skip = Action::FilamentMeasure(Act::Stop);
+        let offers = |a: &App| frame(a).hits.iter().any(|(_, act)| *act == skip);
+        if paused {
+            a.state.printer.merge(&json!({"print_stats": {"state": "paused"}}));
+            assert!(!offers(&a), "the pause's own card has its place");
+            continue;
+        }
+        assert!(offers(&a) && labels(&a).contains("Measuring QIDI PLA Matte"), "{fixture}");
+        a.act(skip.clone());
+        assert_eq!(a.pending.values().filter(|r| matches!(r, Req::Action)).count(), 1);
+        assert!(!offers(&a), "once is enough");
+        a.print_tick(Instant::now());
+        assert!(!offers(&a), "until it ends");
+        for running in [false, true] {
+            a.state.printer.merge(&json!({"vo_pressure_curve": {"running": running}}));
+            a.print_tick(Instant::now());
+            assert_eq!(offers(&a), running, "{fixture}");
+        }
+    }
 }

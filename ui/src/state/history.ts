@@ -1,6 +1,6 @@
-// Print history, job queue, and timelapse state for the History screen, kept current from Moonraker's notifications
-// (notify_history_changed, notify_job_queue_changed, notify_timelapse_event) as Fluidd's history, jobQueue, and
-// timelapse stores are.
+// Print history and timelapse state for the History screen, kept current from Moonraker's notifications
+// (notify_history_changed, notify_timelapse_event) as Fluidd's history and timelapse stores are. Its queue is
+// Klipper's (print-queue.ts).
 import { useEffect, useMemo } from 'react'
 import { afterKlipperAnswers, client, printer, usePrinter } from './printer'
 import { Read, useRead } from './file-cache'
@@ -8,12 +8,12 @@ import { rootList, useWithoutDeleted, type HistoryJob } from './files'
 import { createStore, useStore } from '../lib/store'
 import { toast } from '../components/toast'
 import { t } from '../i18n'
-import type { Job, QueuedJob, QueueState, TimelapseFile, TimelapseSettings, Totals } from '../components/history/logic'
+import type { Job, TimelapseFile, TimelapseSettings, Totals } from '../components/history/logic'
 
 /** Fluidd loads this many recent jobs on connect (Globals.JOB_HISTORY_LOAD); Load all fetches the rest. */
 export const HISTORY_LOAD = 100
 
-/** Whether Moonraker loaded a component (history, job_queue, timelapse). */
+/** Whether Moonraker loaded a component (history, timelapse). */
 export function useComponent(name: string): boolean | null {
   return usePrinter((s) => (s.server ? s.server.components.includes(name) : null))
 }
@@ -153,30 +153,6 @@ export async function resetTotals() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Job queue
-
-type QueueStoreState = { state: QueueState | null; jobs: QueuedJob[]; loaded: boolean }
-export const queue = createStore<QueueStoreState>({ state: null, jobs: [], loaded: false })
-export const useQueue = <S>(selector: (s: QueueStoreState) => S): S => useStore(queue, selector)
-
-type QueueStatus = { queued_jobs: QueuedJob[]; queue_state: QueueState }
-const applyQueue = (r: QueueStatus) => queue.set({ state: r.queue_state, jobs: r.queued_jobs ?? [], loaded: true })
-
-export async function loadQueue() {
-  applyQueue(await client.call<QueueStatus>('server.job_queue.status'))
-}
-
-export const queueActions = {
-  /** Adds files to the end of the queue; with reset, replaces the queue with them (Moonraker API 1.1.0). */
-  post: async (filenames: string[], reset = false) => applyQueue(await client.call<QueueStatus>('server.job_queue.post_job', reset ? { filenames, reset: true } : { filenames })),
-  remove: async (jobIds: string[]) => applyQueue(await client.call<QueueStatus>('server.job_queue.delete_job', { job_ids: jobIds })),
-  clear: async () => applyQueue(await client.call<QueueStatus>('server.job_queue.delete_job', { all: true })),
-  pause: async () => applyQueue(await client.call<QueueStatus>('server.job_queue.pause')),
-  start: async () => applyQueue(await client.call<QueueStatus>('server.job_queue.start')),
-  jump: async (jobId: string) => applyQueue(await client.call<QueueStatus>('server.job_queue.jump', { job_id: jobId })),
-}
-
-// ---------------------------------------------------------------------------------------------------------------
 // Timelapse
 
 export type RenderStatus =
@@ -249,13 +225,12 @@ export function useTimelapseFiles(): TimelapseFile[] | null {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Wiring. Notifications are taken from the start; what only the History screen shows (its jobs, totals, the queue,
+// Wiring. Notifications are taken from the start; what only the History screen shows (its jobs, totals, and
 // timelapse settings) is read when it opens, and again on reconnect only while it's open or when it next opens.
 
 let feeds = 0
 let historyStale = true
 let totalsStale = true
-let queueStale = true
 let timelapseStale = true
 
 function components() {
@@ -279,10 +254,6 @@ function reload() {
     totalsStale = false
     loadTotals()
   }
-  if (c.includes('job_queue') && queueStale) {
-    queueStale = false
-    loadQueue().catch(() => (queueStale = true))
-  }
   if (c.includes('timelapse') && timelapseStale) {
     timelapseStale = false
     loadTimelapse().catch(() => (timelapseStale = true))
@@ -303,18 +274,13 @@ client.on('notify_history_changed', (p) => {
   totalsStale = true
   if (feeds > 0) reload()
 })
-client.on('notify_job_queue_changed', (p) => {
-  const e = p[0] as { queue_state?: QueueState; updated_queue?: QueuedJob[] | null } | undefined
-  if (!e) return
-  queue.set((s) => ({ ...s, loaded: s.loaded || e.updated_queue != null, state: e.queue_state ?? s.state, jobs: e.updated_queue ?? s.jobs }))
-})
 client.on('notify_timelapse_event', (p) => onTimelapseEvent(p[0] as TimelapseEvent))
 // Changes can be missed while disconnected. server.info arrives after the socket opens, naming the components.
 let wasOpen = false
 printer.subscribe(() => {
   const s = printer.get()
   if (s.conn !== 'open') {
-    if (wasOpen) historyStale = totalsStale = queueStale = timelapseStale = true
+    if (wasOpen) historyStale = totalsStale = timelapseStale = true
     wasOpen = false
     return
   }

@@ -15,7 +15,7 @@ export interface PauseReason {
   reason: PauseReasonCode | 'box_error'
   /** QIDI's Box step the Box stopped on (EXT_CUT, ...) for box_step, else ''. */
   step: string
-  /** The Box's own words for box_error. */
+  /** The Box's own words for box_error, or why the Z offset wasn't measured for z_offset. */
   error?: string
 }
 
@@ -28,5 +28,6 @@ export function pauseReason(status: Status): PauseReason | null {
   const pause = record(status.vo_load_alert?.pause)
   const reason = CARD_REASONS.find((r) => r === pause.reason)
   if (!reason) return null
-  return { reason, step: typeof pause.step === 'string' ? pause.step : '' }
+  const error = typeof pause.error === 'string' && pause.error ? { error: pause.error } : {}
+  return { reason, step: typeof pause.step === 'string' ? pause.step : '', ...error }
 }

@@ -4,7 +4,7 @@
 //! page opens by itself when Klipper's `BED_SCREWS_ADJUST` helper starts from the console or Valve Oil UI's Tools menu.
 //! Valve Oil UI's Tune → Bed → Bed leveling sends the same commands in the same order and shows the same states.
 
-use super::frame::CONTENT;
+use super::frame::content;
 use super::settings::Act as SettingsAct;
 use super::Action;
 use crate::data::commands::Call;
@@ -358,10 +358,10 @@ const DIAL: f32 = 64.0;
 pub fn title(ui: &mut Ui<Action>, r: Rect) {
     let ink = ui.theme.ink;
     let back = Rect::new(r.x, r.center_y() - 19.0, 44.0, 38.0);
-    let label = Label::new("", 15.0).icon(Icon::ArrowLeft, 20.0);
+    let label = Label::new("", 16.0).icon(Icon::ArrowLeft, 20.0);
     widgets::button(ui, back, ButtonKind::Plain, label, Action::Settings(SettingsAct::Back), true);
     let x = back.right() + 8.0;
-    widgets::text(ui, x, r.center_y() - lh(18.0) / 2.0, lh(18.0), ui.tr("Bed screws"), TextStyle::new(18.0, BOLD), ink);
+    widgets::text(ui, x, r.center_y() - lh(19.0) / 2.0, lh(19.0), ui.tr("Bed screws"), TextStyle::new(19.0, BOLD), ink);
 }
 
 /// What a screw's corner shows.
@@ -377,7 +377,7 @@ enum Cell<'t> {
 }
 
 pub fn draw(ui: &mut Ui<Action>, s: &State, view: &BedScrewsView) {
-    let area = CONTENT;
+    let area = content();
     let map = Rect::new(area.x, area.y, area.w - SIDE - 12.0, area.h);
     let side = Rect::new(map.right() + 12.0, area.y, SIDE, area.h);
     if helper_active(s) {
@@ -459,7 +459,7 @@ fn bed_map(ui: &mut Ui<Action>, area: Rect, screws: &[Screw], cells: &[Cell]) {
     let front = ui.tr("Front").to_uppercase();
     let style = widgets::SECTION_LABEL;
     let w = ui.measure(&front, &style);
-    widgets::text(ui, bed.center_x() - w / 2.0, bed.bottom() + 4.0, lh(11.0), &front, style, ink_3);
+    widgets::text(ui, bed.center_x() - w / 2.0, bed.bottom() + 4.0, lh(12.5), &front, style, ink_3);
     if screws.is_empty() {
         return;
     }
@@ -479,17 +479,17 @@ fn screw_cell(ui: &mut Ui<Action>, inner: Rect, name: &str, cell: Cell, right: b
     let t = ui.theme;
     let (ink, ink_2, ink_3, good, accent_ink) = (t.ink, t.ink_2, t.ink_3, t.good, t.accent_ink);
     // The text's lines: (text, size, weight, color, line height).
-    let mut lines: Vec<(String, f32, u16, Color, f32)> = vec![(name.to_string(), 14.0, SEMIBOLD, ink_2, 14.0 * 1.25)];
-    let small = |s: &str, c: Color| (s.to_string(), 13.0, 400u16, c, 13.0 * 1.25);
+    let mut lines: Vec<(String, f32, u16, Color, f32)> = vec![(name.to_string(), 15.0, SEMIBOLD, ink_2, 15.0 * 1.25)];
+    let small = |s: &str, c: Color| (s.to_string(), 14.0, 400u16, c, 14.0 * 1.25);
     match cell {
         Cell::Idle => {}
         Cell::Waiting => lines.push(small(ui.tr("Waiting"), ink_3)),
-        Cell::Probing => lines.push((ui.tr("Probing…").into(), 13.0, SEMIBOLD, accent_ink, 13.0 * 1.25)),
+        Cell::Probing => lines.push((ui.tr("Probing…").into(), 14.0, SEMIBOLD, accent_ink, 14.0 * 1.25)),
         Cell::Probed => lines.push(small(ui.tr("Probed"), ink_3)),
-        Cell::Here => lines.push((ui.tr("Nozzle here").into(), 13.0, SEMIBOLD, accent_ink, 13.0 * 1.25)),
-        Cell::Accepted => lines.push((ui.tr("Accepted").into(), 13.0, SEMIBOLD, good, 13.0 * 1.25)),
+        Cell::Here => lines.push((ui.tr("Nozzle here").into(), 14.0, SEMIBOLD, accent_ink, 14.0 * 1.25)),
+        Cell::Accepted => lines.push((ui.tr("Accepted").into(), 14.0, SEMIBOLD, good, 14.0 * 1.25)),
         Cell::Result(turn) if turn.base => {
-            lines.push((ui.tr("Base").into(), 20.0, BOLD, ink_2, 20.0 * 1.25));
+            lines.push((ui.tr("Base").into(), 21.0, BOLD, ink_2, 21.0 * 1.25));
             lines.push(small(ui.tr("Don't turn"), ink_3));
         }
         Cell::Result(turn) => {
@@ -510,13 +510,13 @@ fn screw_cell(ui: &mut Ui<Action>, inner: Rect, name: &str, cell: Cell, right: b
     let h = DIAL.max(text_h);
     let top = if rear { inner.y } else { inner.bottom() - h };
     let dial_x = if right { inner.right() - DIAL } else { inner.x };
-    let dial_cy = top + h / 2.0;
+    let dial_cy = (top + h / 2.0).round();
     dial(ui, dial_x + DIAL / 2.0, dial_cy, cell);
     // Up to a few pixels past the middle: the cell across the bed is as narrow.
     let width = inner.w / 2.0 - DIAL - 4.0;
     let mut y = dial_cy - text_h / 2.0;
     for (text, size, weight, color, line_h) in lines {
-        let style = TextStyle::new(size, weight);
+        let style = widgets::fitting(ui, &text, TextStyle::new(size, weight), width);
         let fitted = ui.fit(&text, &style, width);
         if right {
             widgets::text_right(ui, dial_x - 12.0, y, line_h, &fitted, style, color);
@@ -601,9 +601,9 @@ fn dial(ui: &mut Ui<Action>, cx: f32, cy: f32, cell: Cell) {
 
 /// A card at the top of the side with a title and wrapped lines under it. Returns the card.
 fn card_text(ui: &mut Ui<Action>, side: Rect, heading: &'static str, body: &'static str) -> Rect {
-    let style = TextStyle::new(13.0, 400);
+    let style = TextStyle::new(14.0, 400);
     let lines = widgets::wrap(ui, ui.tr(body), &style, side.w - 28.0, 5);
-    let h = 14.0 + lh(17.0) * 1.0 + 4.0 + lines.len() as f32 * 13.0 * 1.375 + 14.0;
+    let h = 14.0 + lh(19.0) * 1.0 + 4.0 + lines.len() as f32 * 14.0 * 1.375 + 14.0;
     let r = Rect::new(side.x, side.y, side.w, h);
     widgets::card(ui, r);
     let (ink, ink_2) = (ui.theme.ink, ui.theme.ink_2);
@@ -611,23 +611,23 @@ fn card_text(ui: &mut Ui<Action>, side: Rect, heading: &'static str, body: &'sta
         ui,
         r.x + 14.0,
         r.y + 14.0,
-        lh(17.0),
+        lh(19.0),
         ui.tr(heading),
-        TextStyle::new(17.0, BOLD),
+        TextStyle::new(19.0, BOLD),
         ink,
         r.w - 28.0,
     );
-    let mut y = r.y + 14.0 + lh(17.0) + 4.0;
+    let mut y = r.y + 14.0 + lh(19.0) + 4.0;
     for l in lines {
-        widgets::text(ui, r.x + 14.0, y, 13.0 * 1.375, &l, style, ink_2);
-        y += 13.0 * 1.375;
+        widgets::text(ui, r.x + 14.0, y, 14.0 * 1.375, &l, style, ink_2);
+        y += 14.0 * 1.375;
     }
     r
 }
 
 /// The reason nothing can start, at the side's foot.
 fn reason(ui: &mut Ui<Action>, side: Rect, why: &'static str) {
-    let style = TextStyle::new(12.0, CONTROL);
+    let style = TextStyle::new(13.5, CONTROL);
     let lines = widgets::wrap(ui, ui.tr(why), &style, side.w, 3);
     let warn = ui.theme.warn;
     let mut y = side.bottom() - lines.len() as f32 * 16.0;
@@ -652,14 +652,14 @@ fn tilt_result(ui: &mut Ui<Action>, s: &State, above: Rect) {
     } else {
         ink
     };
-    let h = 12.0 + lh(11.0) + 2.0 + lh(15.0) + if tolerance.is_some() { lh(13.0) } else { 0.0 } + 12.0;
+    let h = 12.0 + lh(12.5) + 2.0 + lh(16.0) + if tolerance.is_some() { lh(14.0) } else { 0.0 } + 12.0;
     let r = Rect::new(above.x, above.bottom() + 10.0, above.w, h);
     widgets::card(ui, r);
     let x = r.x + 14.0;
     let mut y = r.y + 12.0;
     widgets::section_label(ui, x, y, ui.tr("Z tilt deviation"));
-    y += lh(11.0) + 2.0;
-    let (style, bold) = (TextStyle::new(15.0, 400), TextStyle::new(15.0, BOLD));
+    y += lh(12.5) + 2.0;
+    let (style, bold) = (TextStyle::new(16.0, 400), TextStyle::new(16.0, BOLD));
     let last = format!("{last:.3}");
     let room = r.w - 28.0 - ui.measure(&last, &bold) - ui.measure(" mm", &style);
     let mut before: Vec<String> = passes[..passes.len() - 1].iter().map(|d| format!("{d:.3} → ")).collect();
@@ -673,13 +673,13 @@ fn tilt_result(ui: &mut Ui<Action>, s: &State, above: Rect) {
             break;
         }
     }
-    let mut pen = x + widgets::text(ui, x, y, lh(15.0), &before.concat(), style, ink_2);
-    pen += widgets::text(ui, pen, y, lh(15.0), &last, bold, color);
-    widgets::text(ui, pen, y, lh(15.0), " mm", style, ink_2);
-    y += lh(15.0);
+    let mut pen = x + widgets::text(ui, x, y, lh(16.0), &before.concat(), style, ink_2);
+    pen += widgets::text(ui, pen, y, lh(16.0), &last, bold, color);
+    widgets::text(ui, pen, y, lh(16.0), " mm", style, ink_2);
+    y += lh(16.0);
     if let Some(tolerance) = tolerance {
         let text = format!("{} {tolerance:.3} mm", ui.tr("Tolerance"));
-        widgets::text(ui, x, y, lh(13.0), &text, TextStyle::new(13.0, 400), ink_2);
+        widgets::text(ui, x, y, lh(14.0), &text, TextStyle::new(14.0, 400), ink_2);
     }
 }
 
@@ -723,14 +723,14 @@ fn results_side(ui: &mut Ui<Action>, s: &State, side: Rect, turns: &[Turn]) {
     let level = to_turn == 0;
     let deviation = format!("{} {:.3} mm", lang.select("Max deviation", "Макс. отклонение"), max_deviation(turns));
     let hint = "Turn each screw the way its arrow shows, then check again. 01:15 is one full turn and a quarter.";
-    let style = TextStyle::new(13.0, 400);
+    let style = TextStyle::new(14.0, 400);
     let lines = if level { Vec::new() } else { widgets::wrap(ui, ui.tr(hint), &style, side.w - 28.0, 5) };
     let (_, pill_h) = widgets::pill_size(ui, &deviation);
     let h = 14.0
-        + lh(20.0)
+        + lh(21.0)
         + 8.0
         + pill_h
-        + if lines.is_empty() { 0.0 } else { 8.0 + lines.len() as f32 * 13.0 * 1.375 }
+        + if lines.is_empty() { 0.0 } else { 8.0 + lines.len() as f32 * 14.0 * 1.375 }
         + 14.0;
     let r = Rect::new(side.x, side.y, side.w, h);
     widgets::card(ui, r);
@@ -739,22 +739,22 @@ fn results_side(ui: &mut Ui<Action>, s: &State, side: Rect, turns: &[Turn]) {
         ui.push(Step::Icon {
             icon: Icon::Check,
             x: r.x + 14.0,
-            y: y + (lh(20.0) - 22.0) / 2.0,
+            y: y + (lh(21.0) - 22.0) / 2.0,
             size: 22.0,
             color: good,
         });
-        let style = TextStyle::new(20.0, BOLD);
-        widgets::text_fit(ui, r.x + 14.0 + 30.0, y, lh(20.0), ui.tr("Bed is level"), style, good, r.w - 58.0);
+        let style = TextStyle::new(21.0, BOLD);
+        widgets::text_fit(ui, r.x + 14.0 + 30.0, y, lh(21.0), ui.tr("Bed is level"), style, good, r.w - 58.0);
     } else {
         let heading = turn_screws(lang, to_turn);
-        widgets::text_fit(ui, r.x + 14.0, y, lh(20.0), &heading, TextStyle::new(20.0, BOLD), ink, r.w - 28.0);
+        widgets::text_fit(ui, r.x + 14.0, y, lh(21.0), &heading, TextStyle::new(21.0, BOLD), ink, r.w - 28.0);
     }
-    y += lh(20.0) + 8.0;
+    y += lh(21.0) + 8.0;
     widgets::pill(ui, r.x + 14.0, y, &deviation, if level { Tone::Good } else { Tone::Warn });
     y += pill_h + 8.0;
     for l in lines {
-        widgets::text(ui, r.x + 14.0, y, 13.0 * 1.375, &l, style, ink_2);
-        y += 13.0 * 1.375;
+        widgets::text(ui, r.x + 14.0, y, 14.0 * 1.375, &l, style, ink_2);
+        y += 14.0 * 1.375;
     }
     tilt_result(ui, s, r);
     if let Some(why) = blocked(s) {
@@ -799,9 +799,9 @@ fn running_side(ui: &mut Ui<Action>, s: &State, side: Rect, stage: Stage, first:
     let at = stages.iter().position(|(st, _)| *st == stage).unwrap_or(0);
     let total = stages.len();
     let row = 30.0;
-    let style = TextStyle::new(17.0, BOLD);
+    let style = TextStyle::new(19.0, BOLD);
     let heading = widgets::wrap(ui, ui.tr("Checking bed screws…"), &style, side.w - 28.0, 2);
-    let line = 17.0 * 1.25;
+    let line = 19.0 * 1.25;
     let h = 14.0 + heading.len() as f32 * line + 6.0 + stages.len() as f32 * row + 8.0 + 8.0 + 14.0;
     let r = Rect::new(side.x, side.y, side.w, h);
     widgets::card(ui, r);
@@ -842,20 +842,20 @@ fn running_side(ui: &mut Ui<Action>, s: &State, side: Rect, stage: Stage, first:
         } else {
             (400, ink_3)
         };
-        let style = TextStyle::new(15.0, weight);
+        let style = TextStyle::new(16.0, weight);
         let counting = st == Stage::Probing && now && count > 0;
         let counter = format!("{} / {count}", probing + 1);
-        let counter_w = if counting { ui.measure(&counter, &TextStyle::new(15.0, BOLD)) + 8.0 } else { 0.0 };
+        let counter_w = if counting { ui.measure(&counter, &TextStyle::new(16.0, BOLD)) + 8.0 } else { 0.0 };
         let room = r.w - 28.0 - 34.0 - counter_w;
-        widgets::text_fit(ui, x + 34.0, cy - lh(15.0) / 2.0, lh(15.0), ui.tr(name), style, color, room);
+        widgets::text_fit(ui, x + 34.0, cy - lh(16.0) / 2.0, lh(16.0), ui.tr(name), style, color, room);
         if counting {
             widgets::text_right(
                 ui,
                 r.right() - 14.0,
-                cy - lh(15.0) / 2.0,
-                lh(15.0),
+                cy - lh(16.0) / 2.0,
+                lh(16.0),
                 &counter,
-                TextStyle::new(15.0, BOLD),
+                TextStyle::new(16.0, BOLD),
                 accent_ink,
             );
         }
@@ -875,12 +875,12 @@ fn failed_side(ui: &mut Ui<Action>, s: &State, side: Rect, phase: &Phase) {
         Phase::Failed(m) => m.clone(),
         _ => ui.tr("The connection was lost before the check finished.").to_string(),
     };
-    let style = TextStyle::new(14.0, 400);
+    let style = TextStyle::new(15.0, 400);
     let lines = widgets::wrap(ui, &message, &style, side.w - 28.0, 6);
-    let heading_style = TextStyle::new(18.0, BOLD);
+    let heading_style = TextStyle::new(19.0, BOLD);
     let heading = widgets::wrap(ui, ui.tr("Check stopped"), &heading_style, side.w - 56.0, 2);
-    let line = 18.0 * 1.25;
-    let h = 14.0 + heading.len() as f32 * line + 6.0 + lines.len() as f32 * 14.0 * 1.375 + 14.0;
+    let line = 19.0 * 1.25;
+    let h = 14.0 + heading.len() as f32 * line + 6.0 + lines.len() as f32 * 15.0 * 1.375 + 14.0;
     let r = Rect::new(side.x, side.y, side.w, h);
     widgets::card(ui, r);
     let mut y = r.y + 14.0;
@@ -891,8 +891,8 @@ fn failed_side(ui: &mut Ui<Action>, s: &State, side: Rect, phase: &Phase) {
     }
     y += 6.0;
     for l in lines {
-        widgets::text(ui, r.x + 14.0, y, 14.0 * 1.375, &l, style, ink_2);
-        y += 14.0 * 1.375;
+        widgets::text(ui, r.x + 14.0, y, 15.0 * 1.375, &l, style, ink_2);
+        y += 15.0 * 1.375;
     }
     tilt_result(ui, s, r);
     if let Some(why) = blocked(s) {
@@ -914,63 +914,70 @@ fn by_hand_side(ui: &mut Ui<Action>, s: &State, side: Rect, list: &[Screw], curr
     } else {
         of
     };
-    let h = 14.0 + lh(11.0) + 2.0 + 22.0 * 1.25 + lh(14.0) + 10.0 + lh(15.0) + 6.0 + 8.0 + 14.0;
+    let h = 14.0 + lh(12.5) + 2.0 + 22.0 * 1.25 + lh(15.0) + 10.0 + lh(16.0) + 6.0 + 8.0 + 14.0;
     let r = Rect::new(side.x, side.y, side.w, h);
     widgets::card(ui, r);
     let x = r.x + 14.0;
     let mut y = r.y + 14.0;
     widgets::section_label(ui, x, y, ui.tr("Screw"));
-    y += lh(11.0) + 2.0;
+    y += lh(12.5) + 2.0;
     widgets::text_fit(ui, x, y, 22.0 * 1.25, &name, TextStyle::new(22.0, BOLD), ink, r.w - 28.0);
     y += 22.0 * 1.25;
-    widgets::text_fit(ui, x, y, lh(14.0), &position, TextStyle::new(14.0, 400), ink_2, r.w - 28.0);
-    y += lh(14.0) + 10.0;
-    widgets::section_label(ui, x, y + (lh(15.0) - lh(11.0)) / 2.0, ui.tr("Accepted screws"));
+    widgets::text_fit(ui, x, y, lh(15.0), &position, TextStyle::new(15.0, 400), ink_2, r.w - 28.0);
+    y += lh(15.0) + 10.0;
+    widgets::section_label(ui, x, y + (lh(16.0) - lh(12.5)) / 2.0, ui.tr("Accepted screws"));
     let of = format!(" {} {total}", lang.select("of", "из"));
-    let small = TextStyle::new(13.0, 400);
-    let left = widgets::text_right(ui, r.right() - 14.0, y + 1.0, lh(15.0), &of, small, ink_3);
-    widgets::text_right(ui, left, y, lh(15.0), &count.min(total).to_string(), TextStyle::new(15.0, BOLD), ink);
-    y += lh(15.0) + 6.0;
+    let small = TextStyle::new(14.0, 400);
+    let left = widgets::text_right(ui, r.right() - 14.0, y + 1.0, lh(16.0), &of, small, ink_3);
+    widgets::text_right(ui, left, y, lh(16.0), &count.min(total).to_string(), TextStyle::new(16.0, BOLD), ink);
+    y += lh(16.0) + 6.0;
     widgets::bar(ui, Rect::new(x, y, r.w - 28.0, 8.0), count.min(total) as f32 / total as f32);
     let hint = "Slide a sheet of paper under the nozzle and turn the screw until it drags slightly. Press Adjusted if you turned it a lot, or Accept to go on.";
-    let style = TextStyle::new(13.0, 400);
+    let abort = Rect::new(side.x, side.bottom() - 44.0, side.w, 44.0);
+    let row = Rect::new(side.x, abort.y - 10.0 - 52.0, side.w, 52.0);
+    // In the room above the buttons, at VO UI's size and closer where it needs more lines than that at the VO
+    // screen's.
     let mut y = r.bottom() + 10.0;
-    for l in widgets::wrap(ui, ui.tr(hint), &style, side.w, 6) {
-        widgets::text(ui, side.x, y, 13.0 * 1.375, &l, style, ink_2);
-        y += 13.0 * 1.375;
+    let room = row.y - 8.0 - y;
+    let (mut lines, mut style, mut line) =
+        widgets::wrap_in(ui, ui.tr(hint), TextStyle::new(14.0, 400), side.w, room, 1.375);
+    if style.size < 14.0 && widgets::wrap(ui, ui.tr(hint), &style, side.w, 99).len() > lines.len() {
+        (lines, style, line) = widgets::wrap_in(ui, ui.tr(hint), style, side.w, room, 1.25);
+    }
+    for l in lines {
+        widgets::text(ui, side.x, y, line, &l, style, ink_2);
+        y += line;
     }
     if !s.connected || s.printer.klippy != Klippy::Ready {
         return;
     }
     // Drawn but off until Klipper has answered this connection, so they don't come and go after a reconnect.
     let ready = s.printer.ready();
-    let abort = Rect::new(side.x, side.bottom() - 44.0, side.w, 44.0);
-    let row = Rect::new(side.x, abort.y - 10.0 - 52.0, side.w, 52.0);
     widgets::button_row(
         ui,
         row,
         10.0,
         &[
-            (ButtonKind::Plain, Label::new(ui.tr("Adjusted"), 15.0), action(Act::Adjusted), ready),
-            (ButtonKind::Primary, Label::new(ui.tr("Accept"), 15.0), action(Act::Accept), ready),
+            (ButtonKind::Plain, Label::new(ui.tr("Adjusted"), 16.0), action(Act::Adjusted), ready),
+            (ButtonKind::Primary, Label::new(ui.tr("Accept"), 16.0), action(Act::Accept), ready),
         ],
     );
-    let label = Label::new(ui.tr("Abort"), 14.0).icon(Icon::X, 17.0);
+    let label = Label::new(ui.tr("Abort"), 15.0).icon(Icon::X, 17.0);
     widgets::button(ui, abort, ButtonKind::Danger, label, action(Act::Abort), ready);
 }
 
-/// Calibration's way in, at the foot of its page on the left: "Bed screws" and a chevron.
-pub fn entry(ui: &mut Ui<Action>, x: f32, bottom: f32) {
+/// Calibration's way in, at the foot of its page on the left: "Bed screws" and a chevron. Gives its right edge.
+pub fn entry(ui: &mut Ui<Action>, x: f32, bottom: f32) -> f32 {
     let t = ui.theme;
     let (ink, ink_3) = (t.ink, t.ink_3);
     let text = ui.tr("Bed screws");
-    let style = TextStyle::new(15.0, CONTROL);
+    let style = TextStyle::new(16.0, CONTROL);
     let w = 16.0 + 18.0 + 8.0 + ui.measure(text, &style) + 8.0 + 18.0 + 14.0;
     let r = Rect::new(x, bottom - 48.0, w, 48.0);
-    widgets::button(ui, r, ButtonKind::Plain, Label::new("", 15.0), action(Act::Open), true);
+    widgets::button(ui, r, ButtonKind::Plain, Label::new("", 16.0), action(Act::Open), true);
     ui.push(Step::Icon { icon: Icon::Scale, x: r.x + 16.0, y: r.center_y() - 9.0, size: 18.0, color: ink });
     let tx = r.x + 16.0 + 18.0 + 8.0;
-    widgets::text(ui, tx, r.center_y() - lh(15.0) / 2.0, lh(15.0), text, style, ink);
+    widgets::text(ui, tx, r.center_y() - lh(16.0) / 2.0, lh(16.0), text, style, ink);
     ui.push(Step::Icon {
         icon: Icon::ChevronRight,
         x: r.right() - 14.0 - 18.0,
@@ -978,6 +985,7 @@ pub fn entry(ui: &mut Ui<Action>, x: f32, bottom: f32) {
         size: 18.0,
         color: ink_3,
     });
+    r.right()
 }
 
 /// From a state file's `view.bed_screws`: `{"open": true, "phase": "probing", "probed": 1}` (see
@@ -1149,7 +1157,7 @@ mod tests {
         let (mut lines, mut color) = (Vec::new(), None);
         for item in ui.finish().items {
             if let Step::Text { text, style, color: c, .. } = item.step {
-                if style.size == 15.0 && style.weight == BOLD {
+                if style.size == 16.0 && style.weight == BOLD {
                     color = Some(c);
                 }
                 lines.push(text);
@@ -1185,7 +1193,7 @@ mod tests {
     fn a_long_z_tilt_run_keeps_its_first_and_latest_passes() {
         let passes: Vec<f64> = (0..31).map(|i| 0.9 - i as f64 / 100.0).collect();
         let (lines, _) = tilt_card(&state(tilted(&passes, false)));
-        assert_eq!((lines[1].as_str(), lines[2].as_str()), ("0.900 → … → 0.610 → ", "0.600"));
+        assert_eq!((lines[1].as_str(), lines[2].as_str()), ("0.900 → … → ", "0.600"));
         // Heights too wide for the card still draw.
         let (lines, _) = tilt_card(&state(tilted(&[123456789.0; 3], false)));
         assert_eq!(lines[1], "123456789.000 → … → ");

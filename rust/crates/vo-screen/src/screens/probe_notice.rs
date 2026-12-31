@@ -196,14 +196,14 @@ const CARD_W: f32 = 680.0;
 const PAD: f32 = 28.0;
 const ICON: f32 = 34.0;
 const TITLE_SIZE: f32 = 26.0;
-const BODY_SIZE: f32 = 17.0;
-const ERROR_SIZE: f32 = 15.0;
+const BODY_SIZE: f32 = 19.0;
+const ERROR_SIZE: f32 = 16.0;
 const BUTTON_H: f32 = 60.0;
 const GAP: f32 = 14.0;
 
 /// Draws the notice over the whole screen, rail and top bar too.
 pub fn draw(ui: &mut Ui<Action>, notice: &Notice, ack: &Ack) {
-    let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
+    let screen = crate::screens::frame::screen();
     let t = ui.theme;
     ui.push(Step::Box {
         r: screen,
@@ -288,10 +288,10 @@ pub fn draw(ui: &mut Ui<Action>, notice: &Notice, ack: &Ack) {
     }
     let action = Action::ProbeNotice(Act::Acknowledge);
     if ack.busy() {
-        let label = Label::new(ui.tr("Confirming…"), 18.0).icon(Icon::LoaderCircle, 20.0);
+        let label = Label::new(ui.tr("Confirming…"), 19.0).icon(Icon::LoaderCircle, 20.0);
         widgets::button(ui, button, ButtonKind::Primary, label, action, false);
     } else {
-        widgets::button(ui, button, ButtonKind::Primary, Label::new(ui.tr("I understand"), 18.0), action, true);
+        widgets::button(ui, button, ButtonKind::Primary, Label::new(ui.tr("I understand"), 19.0), action, true);
     }
 }
 

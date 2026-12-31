@@ -26,8 +26,10 @@
     </script>
     <script>
       // This printer's name, accent color, and tab icon as last shown (src/state/identity.ts), before the first paint.
+      // Through a paired printer its key has its ID in front (src/lib/page.ts).
       try {
-        const look = JSON.parse(localStorage.getItem('vo-identity'))
+        const through = /^\/printer\/([^/]+)\//.exec(location.pathname)
+        const look = JSON.parse(localStorage.getItem(`${through ? `${through[1]}:` : ''}vo-identity`))
         if (typeof look.title === 'string') document.title = look.title
         if (typeof look.css === 'string') {
           const style = document.createElement('style')

@@ -92,6 +92,10 @@ Thumbnails and the G-code preview's download SHALL be requested so the browser k
 - **WHEN** a file is uploaded again with a different picture
 - **THEN** Home and Files show the new thumbnail without a page reload
 
+#### Scenario: One plate of a file with several
+- **WHEN** a print of a `.gcode.3mf` archive with several plates is started on a plate other than the first
+- **THEN** Home shows that plate's thumbnail, time left, and filament
+
 ### Requirement: Search shows every match
 A search in Files SHALL list every matching file in the chosen sort order.
 
@@ -223,6 +227,14 @@ VO UI's Box card SHALL show a Box slot's Unload and Eject while its filament is 
 - **THEN** the card shows Tangled, Eject, and Clear Tangled, and no Load
 - **AND** Clear Tangled clears the mark, and Load shows again
 
+### Requirement: A stopped Box feed shows with Try again
+While the Box has stopped feeding the loaded slot with no print running, VO UI's Box card and Control's Extruder card SHALL say which slot, what to check, and offer Try again, which has the Box feed it again. They SHALL stop showing it once the Box feeds the slot again, another slot is loaded, or a print starts.
+
+#### Scenario: The spool is caught while extruding by hand
+- **WHEN** an operator extrudes from a loaded slot whose spool can't turn
+- **THEN** the cards say the Box stopped feeding that slot and to check that its spool turns freely
+- **AND** Try again has the Box feed the slot, and the notice goes
+
 ### Requirement: A pressed Box button waits for the printer
 From the press of Load, Unload, Eject, Cut, Retry, or Stop, VO UI's Box and External spool cards and the VO screen SHALL mark the button and say they're waiting for the printer, and SHALL send no other Box command except Stop. The wait SHALL last until the printer runs the command, finishes it, or refuses it, however long that takes, and SHALL end when Moonraker or Klipper is lost.
 
@@ -342,6 +354,10 @@ While `vo_load_alert` reports a pause reason other than `box_runout` or `spool_c
 #### Scenario: A Box step failed
 - **WHEN** the reason is `box_step`
 - **THEN** the card names the Box step and shows the Box's last error when there is one
+
+#### Scenario: The Z offset can't be measured
+- **WHEN** the reason is `z_offset`
+- **THEN** the card says the Z offset couldn't be measured and why
 
 #### Scenario: The operator's own pause
 - **WHEN** no reason is reported
@@ -763,6 +779,34 @@ VO UI's Filaments page SHALL open on every printer, with or without a Box, and S
 #### Scenario: Nothing to report from the migration
 - **WHEN** the install imported no filament, left none out, and found every saved slot's filament
 - **THEN** the Filaments page shows no migration report
+
+### Requirement: Finding a filament on the Filaments page
+VO UI's Filaments page SHALL group the library's entries by material and SHALL filter them by search, material, brand, color, and what or where they are, such as in a slot. An entry's colors SHALL be those of the operator's spools of it and of the slots holding it, as the library has none.
+
+#### Scenario: Finding a filament
+- **WHEN** an operator picks two brands and a material
+- **THEN** the page lists that material's entries of either brand, says how many there are, and shows each pick with a way to take it off
+
+#### Scenario: Options that find nothing
+- **WHEN** no entry the other filters leave has a filter's option
+- **THEN** that option isn't offered, unless it is picked, and the others show how many entries they would find
+
+#### Scenario: Finding a filament by color
+- **WHEN** an operator picks red
+- **THEN** the page lists the entries with a red spool or in a slot with red filament
+
+#### Scenario: Filaments at hand come first
+- **WHEN** the page lists a material's entries
+- **THEN** those in a slot come first, then those with a spool, then the rest by brand
+
+#### Scenario: Colors from a Spoolman server's spools
+- **WHEN** a Spoolman server keeps the spools
+- **THEN** each unarchived spool counts for the entry a slot given that spool would get, and a spool of a material the library lacks for none
+- **AND** the page still lists the entries, with the slots' colors, while Spoolman can't be read
+
+#### Scenario: Colors without spools
+- **WHEN** spools are kept nowhere
+- **THEN** only the slots give the entries colors
 
 ### Requirement: Box slot materials come from the filament library by family
 VO UI's filament and spool tag dialogs SHALL offer the filament library's materials as families, and SHALL show the chosen family's types under it when it has more than one. Each support filament SHALL sit in the family it supports, and every nylon type in PA.

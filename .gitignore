@@ -10,3 +10,6 @@ build/
 dist/
 .pi-subagents/
 vo-local/
+# scripts/build_vo_services.py builds these, and the bundle takes them from its cache.
+/installer/system/vo_services/vo-services
+/installer/system/klipper_tree/vo_klippy.so

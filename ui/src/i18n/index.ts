@@ -9,6 +9,7 @@
 // a language falls back to English.
 import { first as englishFirst, loaders } from 'virtual:vo-messages'
 import { createStore } from '../lib/store'
+import { local } from '../lib/page'
 import type { en } from './en'
 import { PRINTER_CLOCK_KEY, resolveLanguage, savedChoice, savedClock, STORAGE_KEY, type ClockHours, type Lang, type LangChoice } from './preference'
 export { LANGUAGES, browserLanguage, type ClockHours, type Lang, type LangChoice } from './preference'
@@ -104,8 +105,8 @@ export const initLanguage = () => apply(savedChoice())
 /** Switches language and remembers the choice in this browser. */
 export async function setLanguage(choice: LangChoice) {
   try {
-    if (choice === 'auto') localStorage.removeItem(STORAGE_KEY)
-    else localStorage.setItem(STORAGE_KEY, choice)
+    if (choice === 'auto') local.removeItem(STORAGE_KEY)
+    else local.setItem(STORAGE_KEY, choice)
   } catch {
     // Private browsing without storage: the choice lasts until the page reloads.
   }
@@ -118,7 +119,7 @@ export const clockStore = createStore<ClockHours>(savedClock())
 /** Takes the printer's clock, and keeps it in this browser for the next load. */
 export function setClock(hours: 12 | 24) {
   try {
-    localStorage.setItem(PRINTER_CLOCK_KEY, String(hours))
+    local.setItem(PRINTER_CLOCK_KEY, String(hours))
   } catch {
     // Private browsing without storage: the next load starts on the browser's clock until the printer says.
   }

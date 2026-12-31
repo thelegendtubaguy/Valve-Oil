@@ -13,6 +13,7 @@
       "home_z": "Haciendo home en Z",
       "mesh": "Malla de la cama",
       "measure_z": "Midiendo el offset Z",
+      "measure_filament": "Midiendo el filamento",
       "prime": "Calentando y línea de cebado"
     },
     "stage_temp": "{{temp}}°",
@@ -37,7 +38,10 @@
     "flow": "Flujo {{pct}}%",
     "printing": "Impresión",
     "slicer": "Slicer",
-    "print_again": "Imprimir de nuevo"
+    "print_again": "Imprimir de nuevo",
+    "measuring_filament": "Midiendo {{name}}",
+    "measuring_skip": "Omitir",
+    "measured_pa": "PA medido"
   },
   "runout": {
     "title": "{{slot}} se quedó sin filamento",
@@ -85,7 +89,7 @@
     },
     "z_offset": {
       "title": "No se pudo medir el offset Z",
-      "body": "La consola dice por qué. Reanudar imprime con el offset Z guardado, así que revísalo antes. Para medir de nuevo, cancela y vuelve a empezar."
+      "body": "Reanudar imprime con el offset Z guardado, así que revísalo antes. Para medir de nuevo, cancela y vuelve a empezar."
     },
     "paused_by_print": {
       "title": "La impresión se pausó sola",
@@ -122,7 +126,6 @@
     "starts": "Empieza el {{time}}",
     "cancel": "Cancelar programación",
     "not_started": "{{file}} no empezó el {{time}}.",
-    "print_started": "Antes empezó otra impresión.",
     "missed": "La impresora estaba apagada o Klipper estaba detenido a esa hora."
   },
   "recent": {
@@ -170,6 +173,10 @@
     "title": "Afinar",
     "z_step": "Paso de offset Z",
     "flow": "Flujo",
+    "flow_slowed": "Reducido a {{flow}} mm³/s",
+    "flow_let": "No limitar",
+    "flow_hold": "Limitar a {{flow}} mm³/s",
+    "flow_off": "Sin límite hasta que termine esta impresión",
     "z_offset": "Offset Z",
     "aux_fan": "Ventilador aux.",
     "exhaust_fan": "Ventilador de extracción",

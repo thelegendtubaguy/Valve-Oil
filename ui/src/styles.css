@@ -199,7 +199,9 @@
   @media (width < 40rem) {
     .page-head:has(nav.seg) > h1 { flex: 1 1 auto; }
     .page-head-tools:has(> nav.seg) { display: contents; }
-    .page-head-tools > nav.seg { order: 1; width: 100%; }
+    /* The tabs fill a line of their own, so they need no break before them. */
+    .page-head:has(nav.seg + *)::after { content: none; }
+    .page-head-tools > nav.seg { order: 1; width: 100%; margin-top: 0; }
   }
 
   .btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 7px 13px; border-radius: 10px; border: 0;
@@ -286,9 +288,74 @@
   @keyframes bs-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
   @media (prefers-reduced-motion: reduce) { .bs-reader, .bs-tag { animation: none; } }
 
+  /* The distances of a Box load: a Box, the hub, and the toolhead on one line, with each part's field under it. On a
+     narrow card the fields stack under the drawing, each marked as its part of the line is. */
+  .ld { container-type: inline-size; padding: 18px 16px 16px; border-radius: 12px; background: var(--inset); box-shadow: inset 0 0 0 1px var(--line); }
+  .ld-grid { display: grid; align-items: center; grid-template-columns: 150px 34px minmax(120px, 1fr) 44px minmax(150px, 2fr) minmax(120px, 1fr) 44px;
+    grid-template-areas: "box . . . total total ." "box lead park hub fast slow tool" "box . fpark . ffast fslow ."; row-gap: 10px; }
+  .ld-total { grid-area: total; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: center; column-gap: 8px; font-size: 13px; color: var(--ink-2); }
+  .ld-total b { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; color: var(--ink); }
+  .ld-total i { flex: 0 0 100%; height: 8px; margin-top: 6px; border: 1.5px solid var(--ink-3); border-bottom: 0; border-radius: 4px 4px 0 0; }
+  .ld-count { color: var(--ink-3); }
+  .ld-box { grid-area: box; width: 100%; align-self: start; margin-top: 14px; }
+  .ld-shell { fill: color-mix(in srgb, var(--ink) 9%, var(--surface)); stroke: color-mix(in srgb, var(--ink) 24%, transparent); }
+  .ld-window { fill: var(--inset); stroke: color-mix(in srgb, var(--ink) 16%, transparent); }
+  .ld-spool { fill: color-mix(in srgb, var(--ink) 26%, var(--surface)); }
+  .ld-spool.on { fill: var(--accent); }
+  .ld-spool path { stroke: rgb(0 0 0 / 0.22); }
+  .ld-flange { fill: color-mix(in srgb, var(--ink) 45%, var(--surface)); }
+  .ld-lead { grid-area: lead; position: relative; height: 6px; background: var(--accent); }
+  /* The end of the parked filament. */
+  .ld-lead::after { content: ""; position: absolute; right: -7px; top: -4px; width: 14px; height: 14px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--inset); z-index: 1; }
+  .ld-seg { height: 14px; background-repeat: repeat-x; }
+  .ld-seg.park { grid-area: park; background: radial-gradient(circle, var(--ink-3) 1.6px, transparent 2.1px) 0 50% / 9px 14px repeat-x; }
+  .ld-seg.fast, .ld-seg.slow { --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14'%3E%3Cpath d='M4 2l5 5-5 5' fill='none' stroke='%23000' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background: var(--accent); -webkit-mask: var(--chevron) 0 50% / 11px 14px repeat-x; mask: var(--chevron) 0 50% / 11px 14px repeat-x; animation: ld-run 0.5s linear infinite; }
+  .ld-seg.fast { grid-area: fast; }
+  .ld-seg.slow { grid-area: slow; opacity: 0.6; -webkit-mask-size: 26px 14px; mask-size: 26px 14px; animation: ld-creep 3s linear infinite; }
+  @keyframes ld-run { to { -webkit-mask-position: 11px 50%; mask-position: 11px 50%; } }
+  @keyframes ld-creep { to { -webkit-mask-position: 26px 50%; mask-position: 26px 50%; } }
+  @keyframes ld-creep-narrow { to { -webkit-mask-position: 17px 50%; mask-position: 17px 50%; } }
+  @media (prefers-reduced-motion: reduce) { .ld-seg.fast, .ld-seg.slow { animation: none; } }
+  .ld-stop { grid-area: hub; position: relative; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--surface); box-shadow: inset 0 0 0 1.5px var(--line-strong); }
+  .ld-stop.last { grid-area: tool; }
+  .ld-stop svg { width: 28px; height: 28px; fill: none; stroke: var(--ink); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .ld-stop b { position: absolute; top: 50px; font-size: 12.5px; white-space: nowrap; color: var(--ink-2); }
+  .ld-stop.last b { right: 0; }
+  .ld-field { position: relative; align-self: start; justify-self: center; width: 118px; }
+  .ld-field.park { grid-area: fpark; }
+  .ld-field.fast { grid-area: ffast; }
+  .ld-field.slow { grid-area: fslow; }
+  .ld-name { display: flex; justify-content: center; white-space: nowrap; margin-bottom: 4px; font-size: 13px; font-weight: 700; text-align: center; color: var(--ink); }
+  .ld-note { display: block; margin-top: 4px; font-size: 12px; text-align: center; }
+  .ld-field > .iconbtn { position: absolute; right: -32px; bottom: 5px; }
+  @container (max-width: 700px) {
+    .ld-grid { column-gap: 0; row-gap: 12px; grid-template-columns: 84px 14px minmax(0, 1fr) 34px minmax(0, 1.7fr) minmax(0, 0.9fr) 34px;
+      grid-template-areas: "total total total total total total total" "box lead park hub fast slow tool" "fpark fpark fpark fpark fpark fpark fpark" "ffast ffast ffast ffast ffast ffast ffast" "fslow fslow fslow fslow fslow fslow fslow"; }
+    .ld-total i { display: none; }
+    .ld-box { margin: 0; align-self: center; }
+    .ld-stop { width: 34px; height: 34px; }
+    .ld-stop svg { width: 22px; height: 22px; }
+    .ld-stop b { top: 38px; font-size: 11.5px; }
+    .ld-field { justify-self: stretch; width: auto; padding-right: 34px; }
+    .ld-field.park { margin-top: 18px; }
+    .ld-field label { display: grid; grid-template-columns: minmax(0, 1fr) 118px; align-items: center; }
+    .ld-name { justify-content: start; white-space: normal; margin: 0; text-align: left; }
+    .ld-seg.fast, .ld-seg.slow { margin: 0 3px; }
+    .ld-seg.slow { -webkit-mask-size: 17px 14px; mask-size: 17px 14px; animation-name: ld-creep-narrow; }
+    .ld-note { text-align: right; }
+    .ld-field > .iconbtn { right: 0; bottom: auto; top: 5px; }
+  }
+
   /* Phase correction's live grid: a cell's before over its after, popping in once as its point finishes. */
   .pc-cell { grid-template-rows: 1fr 1fr; }
   .pc-cell-in { animation: pc-cell-in 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+  .curve-now { transition: transform 0.28s linear; }
+  .curve-pulse { transform-box: fill-box; transform-origin: center; animation: curve-pulse 1.8s ease-out infinite; }
+  @keyframes curve-pulse { from { transform: scale(0.6); opacity: 0.55; } to { transform: scale(2.1); opacity: 0; } }
+  .force-in { transform-box: fill-box; transform-origin: bottom; animation: force-in 0.45s cubic-bezier(0.2, 0.8, 0.3, 1.1) backwards; }
+  @keyframes force-in { from { transform: scaleY(0); opacity: 0.2; } to { transform: none; } }
+  @media (prefers-reduced-motion: reduce) { .curve-now { transition: none; } .curve-pulse { animation: none; opacity: 0.25; } .force-in { animation: none; } }
   @keyframes pc-cell-in { from { transform: scale(0.55); opacity: 0; } to { transform: none; opacity: 1; } }
   @media (prefers-reduced-motion: reduce) { .pc-cell-in { animation: none; } }
 
@@ -390,6 +457,7 @@
   .dialog-backdrop { position: fixed; inset: 0; background: rgb(0 0 0 / 0.55); backdrop-filter: blur(2px); display: grid; place-items: center; z-index: 60; padding: 16px; text-align: start; font-size: 13.5px; font-weight: 400; color: var(--ink); }
   /* The title and buttons stay in view and what's between them scrolls. A window too short for that scrolls it all. */
   .dialog { display: flex; flex-direction: column; width: min(560px, 100%); max-height: calc(100dvh - 32px); overflow: auto; overflow-wrap: break-word; background: var(--surface); border-radius: 16px; box-shadow: var(--shadow-overlay); }
+  .dialog:focus-visible { outline: none; }
   .dialog.wide { width: min(880px, 100%); }
   .dialog.full { width: min(1280px, 100%); height: calc(100dvh - 32px); }
   .dialog-head { display: flex; flex: none; align-items: center; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }

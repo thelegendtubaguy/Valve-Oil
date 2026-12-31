@@ -1,8 +1,10 @@
-// Print history, job queue, and timelapse logic for the History screen. Column keys, defaults, and the stored column
+// Print history, queue, and timelapse logic for the History screen. Column keys, defaults, and the stored column
 // settings follow Fluidd (src/components/widgets/history/JobHistory.vue, src/store/config/getters.ts), so both UIs
 // share `uiSettings.tableHeaders.*` in the `fluidd` database namespace.
 import type { FileMeta, HistoryJob } from '../../state/files'
-import { fmtDateTime, fmtDuration, fmtLength, fmtSize, fmtWeight } from '../../lib/format'
+import { metaOfPlate } from '../../state/plates'
+import type { QueuedPrint } from '../../state/print-queue'
+import { fmtAgo, fmtDateTime, fmtDuration, fmtLength, fmtSize, fmtWeight } from '../../lib/format'
 import { inEnglish, locale, t, type MessageKey } from '../../i18n'
 
 export type AuxData = { provider: string; name: string; value: unknown; description: string; units: string | null }
@@ -49,6 +51,12 @@ export function statusLabel(status: string): string {
   if (status === 'in_progress' || status === 'printing') return t('history.status.in_progress')
   if (KNOWN_STATUSES.has(status)) return t(`history.status.${status}` as MessageKey)
   return pretty(status)
+}
+
+/** "Last print, finished 2 h ago", for a print that has ended. */
+export function lastPrintText({ status, end_time }: HistoryJob, autoCancelled: boolean): string {
+  const how = status === 'completed' ? 'finished' : autoCancelled ? 'auto_cancelled' : status === 'cancelled' ? 'cancelled' : 'failed'
+  return t(`home.ready.last_${how}`, { ago: end_time ? fmtAgo(end_time) : '' })
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -350,39 +358,21 @@ export function statusBreakdown(jobs: Job[]): { group: StatusGroup; label: strin
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Job queue
+// Queue
 
-export type QueuedJob = { filename: string; job_id: string; time_added: number; time_in_queue: number }
-export type QueueState = 'ready' | 'loading' | 'starting' | 'paused'
-
-/** Fluidd's JobQueueBrowser totals: filament, weight, and time from each queued file's metadata. */
-export function queueTotals(jobs: QueuedJob[], meta: (filename: string) => FileMeta | null | undefined) {
-  const t = { filamentLength: 0, filamentWeight: 0, time: 0, withoutFile: 0 }
-  for (const j of jobs) {
-    const m = meta(j.filename)
-    if (!m) {
-      t.withoutFile++
-      continue
-    }
-    t.filamentLength += m.filament_total ?? 0
-    t.filamentWeight += m.filament_weight_total ?? 0
-    t.time += m.estimated_time ?? 0
+/** How many prints are queued, every copy counted, and how long they take, as far as their files say. */
+export function queueTotals(entries: readonly QueuedPrint[], metas: Record<string, FileMeta | null | undefined>) {
+  return {
+    prints: entries.reduce((sum, e) => sum + e.copies, 0),
+    seconds: entries.reduce((sum, e) => sum + e.copies * (metaOfPlate(metas[e.file], e.plate)?.estimated_time ?? 0), 0),
   }
-  return t
 }
 
-/** The order after moving one queued job; the queue is reordered by posting it again with reset. */
-export function moveJob(jobs: QueuedJob[], from: number, to: number): string[] {
-  const list = jobs.map((j) => j.filename)
-  if (from < 0 || from >= list.length) return list
-  const [f] = list.splice(from, 1)
-  list.splice(Math.max(0, Math.min(list.length, to)), 0, f)
-  return list
-}
-
-/** Fluidd's multiply: every selected file, the given number of times over. */
-export function multiplyFilenames(filenames: string[], copies: number): string[] {
-  return Array.from({ length: Math.max(0, Math.floor(copies)) }).flatMap(() => filenames)
+/** The order with one print moved to place `to`, as Klipper moves it. */
+export function movedPrint<T extends { id: string }>(entries: readonly T[], id: string, to: number): T[] {
+  const moved = entries.filter((e) => e.id === id)
+  const rest = entries.filter((e) => e.id !== id)
+  return [...rest.slice(0, to), ...moved, ...rest.slice(to)]
 }
 
 // ---------------------------------------------------------------------------------------------------------------

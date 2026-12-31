@@ -1,6 +1,7 @@
 // A print scheduled to start later (Valve Oil's vo_print_schedule), from the print dialog's Later. The printer holds one
 // schedule at a time and, at its time, saves the dialog's Box slots, sends its VO_PRINT_CHOICE, and starts the file, as
-// Start does now. A schedule dropped without the operator cancelling it leaves a notice saying why, until dismissed.
+// Start does now. Once another print has started, it joins the queue at its time instead. A schedule dropped without the
+// operator cancelling it leaves a notice saying why, until dismissed.
 // Nothing here touches Moonraker, so tests import it directly.
 import { gcode } from '../components/control/gcode'
 import { isRecord } from '../lib/json'
@@ -10,17 +11,18 @@ export const PRINT_SCHEDULE_OBJECT = 'vo_print_schedule'
 /** How far ahead a print may be scheduled, as Klipper's MAX_AHEAD. */
 export const SCHEDULE_MAX_AHEAD_MS = 7 * 24 * 3600 * 1000
 
-export type PrintSchedule = { file: string; at: number }
-export type ScheduleNoticeReason = 'print_started' | 'missed' | 'failed'
+/** `joinsQueue` once another print has started, whose part may still be on the plate at its time. */
+export type PrintSchedule = { file: string; at: number; joinsQueue: boolean }
+export type ScheduleNoticeReason = 'missed' | 'failed'
 export type ScheduleNotice = { file: string; at: number; reason: ScheduleNoticeReason; message: string }
 
 /** The scheduled print from vo_print_schedule's status, with its time in epoch seconds, or null without one. */
 export function printSchedule(status: unknown): PrintSchedule | null {
   if (!isRecord(status) || typeof status.file !== 'string' || !status.file || typeof status.at !== 'number') return null
-  return { file: status.file, at: status.at }
+  return { file: status.file, at: status.at, joinsQueue: status.joins_queue === true }
 }
 
-const REASONS: readonly string[] = ['print_started', 'missed', 'failed']
+const REASONS: readonly string[] = ['missed', 'failed']
 
 /** The notice of a schedule the printer dropped, or null without one. */
 export function scheduleNotice(status: unknown): ScheduleNotice | null {

@@ -386,6 +386,23 @@ class SlotStepper:
         return found
 
 
+class CurveStepper:
+    """The extruder's motor with Valve Oil's SET_PRESSURE_CURVE (klipper/klippy/kinematics/extruder.py): each curve it
+    is given is a new object, and `curves` holds the (flows, extras, name) of each, None as one is turned off."""
+
+    def __init__(self, printer, stepper):
+        self.stepper, self.curve, self.curves = stepper, None, []
+        printer.lookup_object("gcode").register_command("SET_PRESSURE_CURVE", self.cmd_SET_PRESSURE_CURVE)
+
+    def cmd_SET_PRESSURE_CURVE(self, gcmd):
+        if not gcmd.get_int("ENABLE", 1):
+            self.curve = None
+        else:
+            flows, extras = ([float(value) for value in gcmd.get(name).split(",")] for name in ("FLOW", "EXTRA"))
+            self.curve = (flows, extras, gcmd.get("NAME", ""))
+        self.curves.append(self.curve)
+
+
 class ExtruderMotor(SlotStepper):
     """Klipper's MCU_stepper of the extruder, on the extruder's motion queue, whose moves are the toolhead's
     (BoxHardware._extruded), until a Valve Oil module hands it another. It counts as on throughout."""
@@ -556,10 +573,12 @@ class Pin:
 
 
 class Board:
-    """A board as Klipper's MCU: its name, oids, clock, pins, and the commands sent to it."""
+    """A board as Klipper's MCU: its name, firmware version, oids, clock, pins, memory, and the commands sent to it.
+    memory holds the words debug_read reads, by address."""
 
-    def __init__(self, printer, name):
-        self.printer, self.name = printer, name
+    def __init__(self, printer, name, version=None):
+        self.printer, self.name, self.version = printer, name, version
+        self.memory: dict[int, int] = {}
         self.reactor = printer.get_reactor()
         self.sent: list[McuCommand] = []
         self.config_cmds: list[str] = []
@@ -574,7 +593,7 @@ class Board:
         return self.printer
 
     def get_status(self, eventtime=None):
-        return {}
+        return {} if self.version is None else {"mcu_version": self.version}
 
     def create_oid(self):
         self._next_oid += 1
@@ -640,6 +659,8 @@ class Board:
             callback()
 
     def receive(self, name, params):
+        if name == "debug_read":
+            return {"val": self.memory.get(params["addr"], 0)}
         self.sent.append(McuCommand(self.name, name, dict(params), self.reactor.monotonic(),
                                     tuple(getattr(self.printer, "stack", ()))))
 
@@ -655,15 +676,12 @@ class BoxMcu(Board):
     slot it was last armed on, and doesn't tell Klipper."""
 
     def __init__(self, box, name, version=VALVE_OIL_FIRMWARE):
-        super().__init__(box.printer, name)
-        self.box, self.version = box, version
+        super().__init__(box.printer, name, version)
+        self.box = box
         self.feed = None
         self.pins: dict[str, list] = {}
         self._armed_slot = None
         self._timer = None
-
-    def get_status(self, eventtime=None):
-        return {"mcu_version": self.version}
 
     def add_config_cmd(self, cmd, is_init=False, on_restart=False):
         super().add_config_cmd(cmd, is_init, on_restart)
@@ -991,7 +1009,7 @@ class BoxHardware:
         if self.mcus:
             extruder = self.printer.lookup_object("extruder")
             self.extruder = ExtruderMotor(self, extruder)
-            extruder.extruder_stepper = SimpleNamespace(stepper=self.extruder)
+            extruder.extruder_stepper = CurveStepper(self.printer, self.extruder)
         self.place_parked()
         handlers = self.printer.lookup_object("gcode").ready_gcode_handlers
         strike = handlers.get(CUTTER_STRIKE)

@@ -1,14 +1,16 @@
 {
   "change_spool": "Change spool",
   "setup": {
+    "title": "Keep spools",
+    "printer": "On the printer",
+    "server": "Spoolman server",
     "address": "Spoolman server address",
     "save": "Save and connect",
-    "not_configured": "Not configured",
     "connecting": "Saving and reconnecting…",
     "disconnected": "Address saved, but Moonraker isn't connected to Spoolman.",
-    "unavailable": "Couldn't read Spoolman settings.",
+    "unavailable": "Couldn't read the spool settings.",
     "busy": "Wait until the printer and its add-ons are idle to save.",
-    "stale": "The saved address changed. Reload this page before trying again.",
+    "stale": "The saved choice changed. Reload this page before trying again.",
     "inventory": "If this is a different inventory, check the slot assignments on Home before printing. Spool IDs are kept."
   },
   "active_spool": "Active spool",
@@ -62,8 +64,24 @@
   "weight": {
     "edit": "Set filament left",
     "title": "Filament left on spool #{{id}}",
-    "range": "0 to {{max}} g",
+    "range": "{{min}} to {{max}} g",
     "set": "Set"
+  },
+  "library": {
+    "used_one": "{{count}} g used",
+    "used_other": "{{count}} g used",
+    "left_one": "{{count}} g left",
+    "left_other": "{{count}} g left",
+    "spool": "Spool",
+    "starting_weight": "Starting weight",
+    "left_label": "Left",
+    "choose": "Choose a spool",
+    "delete_title": "Delete spool {{number}}?",
+    "deleted": "This spool was deleted.",
+    "no_answer": "The spool library didn't answer. Try again.",
+    "unavailable": "The spool library isn't available.",
+    "none": "No spools yet",
+    "no_others": "No other spools"
   },
   "sort": {
     "id": "ID",

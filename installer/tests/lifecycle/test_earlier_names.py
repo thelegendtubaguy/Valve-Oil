@@ -8,9 +8,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from installer.runtime import earlier_names, valve_oil_status
+from installer.runtime import earlier_names, runner, valve_oil_status
 from installer.runtime.cli import resolve_runtime_paths
 from installer.runtime.compatibility import load_supported_upgrade_sources
+from installer.runtime.errors import InstallerError
 from installer.runtime.manifest import load_manifest
 from installer.runtime.reporter import PlainReporter
 from installer.runtime.runner import run_install
@@ -128,6 +129,25 @@ class EarlierNamesTests(unittest.TestCase):
                                   input_stream=io.StringIO("Y\n"),
                                   urlopen=moonraker_urlopen(saved_variables_path=self.paths.config_root / "saved_variables.cfg"))
                 self.assertEqual([name for name in retired if (extras / name).exists()], [])
+
+    def test_a_failed_update_puts_retired_modules_back(self) -> None:
+        # The earlier release's config, which the failed update puts back, still has their sections.
+        self.install()
+        extras = self.paths.managed_klipper_root / "klippy/extras"
+        for name in earlier_names.RETIRED_KLIPPER_MODULES:
+            (extras / name).write_text(f"# an earlier release's {name}\n", encoding="utf-8")
+        gone = []
+
+        def fail(**options):
+            gone.extend(name for name in earlier_names.RETIRED_KLIPPER_MODULES if not (extras / name).exists())
+            raise InstallerError("host failed")
+
+        with mock.patch.object(runner, "maybe_apply_system_optimizations", side_effect=fail):
+            with self.assertRaises(InstallerError):
+                self.install()
+        self.assertEqual(gone, list(earlier_names.RETIRED_KLIPPER_MODULES))
+        for name in earlier_names.RETIRED_KLIPPER_MODULES:
+            self.assertEqual((extras / name).read_text(encoding="utf-8"), f"# an earlier release's {name}\n")
 
     def test_an_earlier_release_update_check_keeps_the_files_it_writes_after_the_install(self) -> None:
         # The earlier update check holds only the earlier lock and started its run under the earlier names.

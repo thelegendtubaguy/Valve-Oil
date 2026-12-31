@@ -1,7 +1,6 @@
 import { SettingsFrame } from './system'
 
-// A Plus 5, which has chopper tuning and phase correction. A printer without them (Max 4, Smart 5) leaves their rows
-// out and keeps 50 px rows. Chopper tuning is optional: it is never the step the page offers next, so its row keeps
+// A Plus 5, which has chopper tuning. A printer without it (Max 4, Smart 5) leaves its row out and keeps 50 px rows. Chopper tuning is optional: it is never the step the page offers next, so its row keeps
 // its own button, and a save it makes asks for phase correction again.
 const steps = ['Input shaper', 'Chopper tuning · Optional', 'Phase correction', 'Full bed mesh', 'Print Z offset']
 type Example = readonly [number, readonly string[], string, string | null, Readonly<Record<number, string>>]

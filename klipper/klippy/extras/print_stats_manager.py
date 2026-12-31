@@ -84,6 +84,14 @@ class PrintStatusManager:
     def get_sub_status(self):
         return self.current_sub_status
 
+    def _vo_quiet_z_motors(self):
+        # Valve Oil: vo_quiet_z_motors = 1 leaves the Z drivers in printer.cfg's
+        # StealthChop while printing. Read each time the status changes to
+        # printing, so a print start or a resume takes it up.
+        save_variables = self.printer.lookup_object('save_variables', None)
+        variables = getattr(save_variables, 'allVariables', None) or {}
+        return variables.get('vo_quiet_z_motors', 0) == 1
+
     def set_main_status(self, main_status, sub_status="", keep_sub=False):
         if main_status not in self.main_status_list:
             raise self.printer.command_error("Main status '%s' not valid" % main_status)
@@ -94,7 +102,7 @@ class PrintStatusManager:
         main_changed = (main_status != old_main)
         sub_changed = (not keep_sub and sub_status != old_sub)
         if main_changed:
-            if main_status == "printing":
+            if main_status == "printing" and not self._vo_quiet_z_motors():
                 self.gcode.run_script_from_command(
                     "SET_TMC_FIELD STEPPER=stepper_z FIELD=tpwmthrs VELOCITY=0\n"
                     "SET_TMC_FIELD STEPPER=stepper_z1 FIELD=tpwmthrs VELOCITY=0")

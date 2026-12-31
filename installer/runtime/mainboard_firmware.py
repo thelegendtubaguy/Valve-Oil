@@ -1,7 +1,8 @@
 """Mainboard firmware: status, install, restore, and rescue.
 
 `install` brings the mainboard to the image pinned for the printer's target QIDI firmware: this project's closed-loop
-reply fix on a printer with closed-loop drivers (the Max 4), and QIDI's stock image on any other (the Plus 5).
+reply fix on a printer with closed-loop drivers (the Max 4), and QIDI's stock image on any other (the Plus 5). The Smart
+5's mainboard is on a serial port and gets the step loss detector, through thr_firmware.
 mainboard-firmware.sh runs every action; installs, --yes, and automatic updates run `install` without the FLASH prompt
 through board_firmware.
 """
@@ -28,10 +29,11 @@ from .fs_atomic import atomic_write_text, fsync_directory
 from .path_safety import ensure_runtime_path_has_no_symlink_components
 from .safety import MAINBOARD_RECOVERY_MARKER, ensure_no_pending_firmware
 from .sudo import authenticate_sudo, run_sudo
+from . import thr_firmware
 from .thr_firmware import ThrFirmwareError, wait_for_thr_printer_ready
 
 SUBJECT = "Mainboard firmware"
-# The only mainboard manifest; a printer it pins no image for has no managed mainboard (board_images).
+# The manifest of the mainboards on USB.
 MANIFEST = BOARD_MANIFESTS["mcu"][0]
 BACKUP_DIRECTORY = ".vo_mainboard_firmware_backups"
 CONFIRMATION = "FLASH"
@@ -123,6 +125,29 @@ def _stock_image(paths, manifest) -> bytes | None:
     return None
 
 
+def _run_serial(*, paths, reporter, action, confirmed, services_stopped, pinned, outcomes, **seams) -> int:
+    """run_mainboard_firmware on a mainboard on a serial port, flashed as the THR is, with its record and boot rescue."""
+    board = thr_firmware.MAINBOARD
+    if action == "install" and pinned is not None:
+        # An install or update: the operator chose it by running the installer, and the caller reports the outcome.
+        outcome = thr_firmware.flash_thr_firmware(paths=paths, reporter=reporter, pinned=pinned,
+                                                  services_stopped=services_stopped, board=board, **seams)
+        outcomes["mcu"] = (outcome, "")
+        return 0
+    if action != "status":
+        rescued = thr_firmware.finish_pending(paths=paths, reporter=reporter, **seams)
+        ensure_no_pending_firmware(paths.recovery_sentinel_path)
+        if action == "rescue":
+            if rescued is None:
+                reporter.line("Mainboard: no unfinished firmware flash. Nothing to rescue.")
+            return 0
+    code = thr_firmware.run_thr_firmware(paths=paths, reporter=reporter, action=action, confirmed=confirmed, board=board,
+                                         **seams)
+    if outcomes is not None:
+        outcomes["mcu"] = ("fell_back" if code else "restored" if action == "restore" else "flashed", "")
+    return code
+
+
 def run_mainboard_firmware(
     *, paths, reporter, action, input_stream=None, environ=None,
     run=None, urlopen=urllib.request.urlopen, sleep=time.sleep, clock=time.monotonic,
@@ -154,6 +179,10 @@ def run_mainboard_firmware(
         printer = None  # an unsupported firmware is refused below, as before
     if printer is not None and board_manifest_path(paths.bundle_root, printer, "mcu") is None:
         raise MainboardFirmwareError(not_managed(printer, "mainboard"))
+    if (pinned or printer) and (pinned.firmware if pinned else printer.target_firmware.version) not in manifest["targets"]:
+        return _run_serial(paths=paths, reporter=reporter, action=action, input_stream=input_stream, environ=env, run=run,
+                           urlopen=urlopen, sleep=sleep, clock=clock, confirmed=confirmed,
+                           services_stopped=services_stopped, pinned=pinned, outcomes=outcomes)
 
     if action == "status":
         reporter.line("Mainboard: " + _describe(_version(paths, urlopen), manifest))

@@ -3,7 +3,7 @@
 //! a screen can be drawn from a state loaded from a file (`vo-screen render`).
 
 use super::filaments::Filament;
-use super::job::{FileMeta, PastJob};
+use super::job::{split_key, FileMeta, PastJob};
 use super::printer::Printer;
 use crate::gfx::color::Color;
 use crate::gfx::image::Image;
@@ -42,6 +42,9 @@ impl Identity {
 pub struct Thumb {
     pub image: Rc<Image>,
     pub faded: Rc<Image>,
+    /// The two at [`crate::data::thumbs::SMALL`], for the print card on a shorter screen (the Q2's).
+    pub small: Rc<Image>,
+    pub small_faded: Rc<Image>,
     pub part: (f32, f32),
 }
 
@@ -110,15 +113,19 @@ pub struct State {
     pub outlines: Value,
     /// File metadata by file name.
     pub meta: HashMap<String, FileMeta>,
-    /// Thumbnails by file name.
+    /// Thumbnails by file name, the job's of the plate it prints.
     pub thumbs: HashMap<String, Thumb>,
-    /// Moonraker has its Spoolman component.
-    pub spoolman: bool,
+    /// The queue's pictures Home shows, by file and size (`screens::plate::pictures`).
+    pub queue_pictures: HashMap<(String, u32), Rc<Image>>,
+    /// Where spools are kept, or None when spools are off.
+    pub place: Option<super::spool_library::Place>,
+    /// The printer's own spool library.
+    pub library: super::spool_library::Library,
     /// moonraker-timelapse's settings and the webcams, for Settings → Printer's Timelapse page. A print with the
     /// timelapse enabled keeps the case light on for its frames.
     pub timelapse: super::timelapse::Timelapse,
     pub spool: Option<Spool>,
-    /// The spools the Box slots have (`vo_spoolman`), by ID, read one at a time.
+    /// The spools the Box slots have (`vo_spool_library`), by ID, read one at a time.
     pub slot_spools: std::collections::BTreeMap<u64, Spool>,
     /// Spoolman's list, while the Box tab's spool page shows.
     pub spool_list: SpoolList,
@@ -127,8 +134,16 @@ pub struct State {
     pub spool_warn: super::spoolman::Warn,
     /// The Files screen's folder, results, and thumbnails, and the print setup's file.
     pub files: super::files::Files,
+    /// Prints' History tab, while it shows.
+    pub history: super::history::History,
     /// The network share, for Files' Share tab, and whether a copy from it was asked for and hasn't begun.
     pub share: super::shares::Share,
+    /// The paired printers, or None while the pairing service can't be reached.
+    pub peers: Option<super::peers::Peers>,
+    /// What's queued on the paired printers of this model, while a page shows it.
+    pub others: super::other_queues::Others,
+    /// A pairing, an answer to one, or an unpairing is on its way to that service.
+    pub peers_sending: bool,
     pub share_starting: bool,
     /// Valve Oil's status, the Wi-Fi, the VO screen's own settings, and versions, for Settings and Klipper stopped.
     pub system: super::system::System,
@@ -143,6 +158,69 @@ pub struct State {
 }
 
 impl State {
+    /// A spool's number: "#3", or "Max 4 #17" for one a paired printer started, as that printer has it.
+    pub fn spool_number(&self, spool: &Spool) -> String {
+        let shared = spool.started_on.as_ref().and_then(|from| {
+            let now = self.peers.as_ref().and_then(|p| p.name_of(&from.printer));
+            let name = now.or(Some(from.name.as_str()).filter(|name| !name.is_empty()))?;
+            Some(format!("{name} #{}", from.spool))
+        });
+        shared.unwrap_or_else(|| format!("#{}", spool.id))
+    }
+
+    /// The paired printer and slot a spool is in, "Max 4 · 1A".
+    pub fn loaded_on(&self, spool: &Spool) -> Option<String> {
+        let at = spool.loaded_on.as_ref()?;
+        let now = self.peers.as_ref().and_then(|p| p.name_of(&at.printer));
+        let name = now.or(Some(at.name.as_str()).filter(|name| !name.is_empty()));
+        let slot = super::qbox::slot_label(at.slot);
+        Some(name.map_or(slot.to_string(), |name| format!("{name} · {slot}")))
+    }
+
+    /// Spools are kept on the printer.
+    pub fn own_spools(&self) -> bool {
+        self.place == Some(super::spool_library::Place::Printer)
+    }
+
+    /// The metadata of what Klipper's job prints: of its plate, in a `.3mf` with several.
+    pub fn job_meta(&self) -> Option<&FileMeta> {
+        let meta = self.meta.get(self.printer.text("print_stats", "filename"))?;
+        Some(meta.plate(self.printer.text("print_stats", "plateindex")))
+    }
+
+    /// A queued print's metadata by its [`print_key`], read for the queue, or for Files.
+    pub fn queue_meta(&self, key: &str) -> Option<&FileMeta> {
+        let (path, plate) = split_key(key);
+        self.meta.get(path).or_else(|| self.files.meta(path)).map(|meta| meta.plate(plate))
+    }
+
+    /// A Spoolman server keeps the spools.
+    pub fn spoolman(&self) -> bool {
+        self.place == Some(super::spool_library::Place::Spoolman)
+    }
+
+    /// The spool feeding the toolhead from `slot`: the slot's in the printer's own library, or Spoolman's active one.
+    pub fn loaded_spool(&self, slot: usize) -> Option<&Spool> {
+        if self.spoolman() {
+            return self.spool.as_ref();
+        }
+        self.slot_spool(slot)
+    }
+
+    fn slot_spool(&self, slot: usize) -> Option<&Spool> {
+        self.slot_spools.get(self.slots()?.spools.get(&slot)?)
+    }
+
+    /// What's left on the slot's spool, 0 to 1, when that's known.
+    pub fn slot_left(&self, slot: usize) -> Option<f32> {
+        Some(self.slot_spool(slot)?.left()? as f32)
+    }
+
+    /// Each slot's spool, or None with spools off or no `vo_spool_library` in Klipper.
+    pub fn slots(&self) -> Option<super::spoolman::SlotSpools> {
+        super::spoolman::slot_spools(&self.printer, self.place?)
+    }
+
     pub fn language(&self) -> crate::data::i18n::Language {
         self.system.prefs.language
     }

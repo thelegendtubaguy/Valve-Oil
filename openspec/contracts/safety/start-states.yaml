@@ -76,3 +76,9 @@ start_states:
     builder: build_changed_password
     printers: [max4, plus5, smart5, q2]
     text: This release installed, after the operator changed the qidi password, or on the Q2 the mks password.
+  - name: paired
+    builder: build_paired
+    printers: [max4, plus5, smart5, q2]
+    text: >-
+      This release installed on a printer paired with another one, with an earlier release's archive kept for it. An
+      update copies the new release from the other printer and keeps that archive instead.

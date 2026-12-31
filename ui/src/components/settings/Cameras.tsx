@@ -3,9 +3,10 @@ import { Camera, Pencil, Plus, Trash2, VideoOff } from 'lucide-react'
 import { Choices, confirm, Dialog, DialogActions, Empty, Loading, Spinner } from '../ui'
 import { attempt } from '../toast'
 import { useBusy } from '../../lib/browser'
+import { resolveAddress } from '../../lib/page'
 import { client, useConnected } from '../../state/printer'
 import { InputRow, Row, SettingsCard, TextField, ToggleRow } from './common'
-import { stillEveryMs, useSnapshots } from '../camera-stills'
+import { stillEveryMs, useCameraSource, useSnapshots } from '../camera-stills'
 import { stopOnRemove, useOnScreen, usePageVisible, useReconnectKey } from '../visibility'
 import { withCacheBust } from './snapshots'
 import { t } from '../../i18n'
@@ -81,7 +82,7 @@ export function useWebcams(): Webcam[] | null {
 /** A webcam's address as this page reaches it: relative ones are on the printer's web server. */
 export const camUrl = (url: string) => {
   try {
-    return new URL(url, client.httpBase + '/').toString()
+    return resolveAddress(url, client.httpBase)
   } catch {
     return url
   }
@@ -268,8 +269,17 @@ function NumberInput({ value, onChange, label }: { value: number; onChange: (v: 
 /** The camera as the form has it now: a stream, snapshots at the FPS target, a video, or the page. */
 export function CameraPreview({ cam }: { cam: Webcam }) {
   const [failed, setFailed] = useState(false)
-  const adaptive = cam.service === 'mjpegstreamer-adaptive'
-  const url = camUrl(adaptive ? cam.snapshot_url : cam.stream_url)
+  // An MJPEG stream runs only while it can be seen, as Home's does, and ends when the form closes.
+  const box = useRef<HTMLDivElement>(null)
+  const pageVisible = usePageVisible()
+  const onScreen = useOnScreen(box)
+  const seen = pageVisible && onScreen
+  const from = useCameraSource(camUrl(cam.stream_url), seen)
+  const live = seen && from.known
+  const adaptive = cam.service === 'mjpegstreamer-adaptive' || (['mjpegstreamer', 'uv4l-mjpeg', 'ipstream'].includes(cam.service) && from.stills)
+  const address = camUrl(adaptive ? cam.snapshot_url : cam.stream_url)
+  // A camera's own page keeps the address in the browser.
+  const url = cam.service === 'iframe' ? address : from.at(address)
   // Another address or service tries again.
   const source = JSON.stringify([url, cam.service])
   const [tried, setTried] = useState(source)
@@ -277,15 +287,15 @@ export function CameraPreview({ cam }: { cam: Webcam }) {
     setTried(source)
     setFailed(false)
   }
-  // An MJPEG stream runs only while it can be seen, as Home's does, and ends when the form closes.
-  const box = useRef<HTMLDivElement>(null)
-  const pageVisible = usePageVisible()
-  const onScreen = useOnScreen(box)
-  const live = pageVisible && onScreen
   const session = useReconnectKey(live)
   // Snapshots at the FPS target, each asked for once the last has arrived (as Fluidd's adaptive stream does). Without a
   // target, which the form refuses, one still.
-  const frames = useSnapshots(adaptive && live ? url : null, stillEveryMs(cam.target_fps))
+  const frames = useSnapshots(adaptive && live ? url : null, stillEveryMs(from.stills ? 1 : cam.target_fps))
+
+  const onError = () => {
+    setFailed(true)
+    from.check()
+  }
 
   const ratio = ASPECT.test(cam.aspect_ratio ?? '') ? cam.aspect_ratio!.replace(':', ' / ') : '16 / 9'
   const style = { transform: camTransform(cam) }
@@ -293,8 +303,8 @@ export function CameraPreview({ cam }: { cam: Webcam }) {
   if (adaptive ? frames.failed : failed) body = <Unavailable text={t('settings.cameras.no_answer')} />
   else if (adaptive) body = frames.src ? <img src={frames.src} alt="" className="absolute inset-0 h-full w-full object-contain" style={style} /> : null
   else if (['mjpegstreamer', 'uv4l-mjpeg'].includes(cam.service))
-    body = live ? <img ref={stopOnRemove} src={session ? withCacheBust(url, session) : url} alt="" className="absolute inset-0 h-full w-full object-contain" style={style} onError={() => setFailed(true)} /> : null
-  else if (cam.service === 'ipstream') body = <video src={url} autoPlay muted playsInline className="absolute inset-0 h-full w-full object-contain" style={style} onError={() => setFailed(true)} />
+    body = live ? <img ref={stopOnRemove} src={session ? withCacheBust(url, session) : url} alt="" className="absolute inset-0 h-full w-full object-contain" style={style} onError={onError} /> : null
+  else if (cam.service === 'ipstream') body = <video src={url} autoPlay muted playsInline className="absolute inset-0 h-full w-full object-contain" style={style} onError={onError} />
   else if (cam.service === 'iframe') body = <iframe src={url} title={t('settings.cameras.preview_title')} className="absolute inset-0 h-full w-full border-0" style={style} />
   else body = <Unavailable text={t('settings.cameras.cant_preview')} />
   return (

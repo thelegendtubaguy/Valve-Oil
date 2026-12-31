@@ -12,7 +12,8 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Map, Value};
 use vo_common::paths;
 
-use super::calibrate::{self, Lock, MotorPlan, Record, Request, Step};
+use super::calibrate::{self, Lock, MotorPlan, MotorResult, Record, Request, Step};
+use super::check;
 use super::lockin::{displacement_um, phasor_um, Axes, Cruise};
 use super::models::Tables;
 use super::num::{fmt_g, pyround, C};
@@ -181,9 +182,12 @@ impl State {
 struct Expected {
     motor: usize,
     speed: usize,
+    /// the speed in mm/s
+    v: f64,
     dir: i32,
     request: Option<Request>,
-    arm: Option<&'static str>,
+    /// a verification's or a calibration check's arm and repeat
+    arm: Option<(&'static str, usize)>,
 }
 
 /// The session folder's files.
@@ -192,6 +196,8 @@ pub struct Session {
     pub setup: Setup,
     pub state: State,
     pub motors: Vec<MotorPlan>,
+    /// calibration: per motor, the speeds and strokes its new tables are checked at
+    pub checks: Vec<Vec<(f64, f64)>>,
 }
 
 fn read_json(path: &Path, limit: u64, what: &str) -> Result<Value, String> {
@@ -260,6 +266,7 @@ pub fn start(dir: &Path) -> Outcome {
         Ok(m) => m,
         Err(Failure(message)) => return fail_without_session(dir, &message),
     };
+    let checks = check_speeds(&setup, &motors);
     let mut session = Session {
         dir: dir.to_path_buf(),
         setup,
@@ -268,6 +275,7 @@ pub fn start(dir: &Path) -> Outcome {
             ..State::default()
         },
         motors,
+        checks,
     };
     if session.setup.mode == Mode::Verify {
         for m in &session.setup.motors {
@@ -304,11 +312,13 @@ pub fn next(dir: &Path, capture: &Path) -> Outcome {
         Ok(m) => m,
         Err(Failure(message)) => return fail_without_session(dir, &message),
     };
+    let checks = check_speeds(&setup, &motors);
     let mut session = Session {
         dir: dir.to_path_buf(),
         setup,
         state,
         motors,
+        checks,
     };
     let analysed = session.analyse(capture);
     let _ = std::fs::remove_file(capture);
@@ -316,6 +326,13 @@ pub fn next(dir: &Path, capture: &Path) -> Outcome {
         Ok(()) => session.advance(),
         Err(Failure(message)) => session.fail(&message),
     }
+}
+
+fn check_speeds(setup: &Setup, motors: &[MotorPlan]) -> Vec<Vec<(f64, f64)>> {
+    if setup.mode == Mode::Verify {
+        return Vec::new();
+    }
+    motors.iter().map(|m| check::speeds(&m.geometry, &m.plan)).collect()
 }
 
 fn random_seed() -> u64 {
@@ -391,28 +408,65 @@ impl Session {
                     } => Ok(Expected {
                         motor,
                         speed,
+                        v: self.motors[motor].plan[speed].0,
                         dir,
                         request: Some(request),
                         arm: None,
                     }),
-                    Step::Done(_) => Err(Failure("The session expects no capture.".into())),
+                    Step::Done(results) => self.expected_arm(&self.check_plan(&results), &self.checks),
                 }
             }
             Mode::Verify => {
-                let planned = self.verify_plan();
-                let index = self.state.rows.len();
-                let run = planned
-                    .get(index)
-                    .ok_or_else(|| Failure("The session expects no capture.".into()))?;
-                Ok(Expected {
-                    motor: run.motor,
-                    speed: run.speed,
-                    dir: run.dir,
-                    request: None,
-                    arm: Some(run.arm),
-                })
+                let speeds: Vec<_> = self.motors.iter().map(|m| m.plan.clone()).collect();
+                self.expected_arm(&self.verify_plan(), &speeds)
             }
         }
+    }
+
+    fn expected_arm(&self, planned: &[PlannedRun], speeds: &[Vec<(f64, f64)>]) -> Result<Expected, Failure> {
+        let run = planned
+            .get(self.state.rows.len())
+            .ok_or_else(|| Failure("The session expects no capture.".into()))?;
+        Ok(Expected {
+            motor: run.motor,
+            speed: run.speed,
+            v: speeds[run.motor][run.speed].0,
+            dir: run.dir,
+            request: None,
+            arm: Some((run.arm, run.rep)),
+        })
+    }
+
+    /// A motor's tables in use before this calibration, when they were measured with the setup it has now.
+    pub fn previous_tables(&self, mi: usize) -> Option<Tables> {
+        let motor = &self.setup.motors[mi];
+        if !motor.previous {
+            return None;
+        }
+        self.setup.profile_tables(&motor.name).ok().filter(profiles::has_tables)
+    }
+
+    /// The runs that compare a finished calibration's tables: each motor with new ones, the arms in random order.
+    fn check_plan(&self, results: &[MotorResult]) -> Vec<PlannedRun> {
+        self.check_runs(|mi| profiles::has_tables(&results[mi].tables))
+    }
+
+    fn check_runs(&self, usable: impl Fn(usize) -> bool) -> Vec<PlannedRun> {
+        let motors: Vec<(usize, Vec<&'static str>)> = (0..self.motors.len())
+            .map(|mi| {
+                let mut arms = vec![check::OFF, check::NEW];
+                if self.previous_tables(mi).is_some() {
+                    arms.push(check::PREVIOUS);
+                }
+                (if usable(mi) { self.checks[mi].len() } else { 0 }, arms)
+            })
+            .collect();
+        verify::plan_arms(&motors, check::REPEATS, self.state.seed)
+    }
+
+    /// Check runs as calibration points, which the progress counts in, by the time they take.
+    fn check_points(runs: usize) -> usize {
+        (runs as f64 * super::plan::VER_SEC_PER_RUN / (super::plan::CAL_SEC_PER_SPEED / 2.0)).ceil() as usize
     }
 
     fn verify_plan(&self) -> Vec<PlannedRun> {
@@ -425,13 +479,13 @@ impl Session {
         let Expected {
             motor: mi,
             speed: si,
+            v,
             dir,
             request,
             arm,
         } = self.expected()?;
         let motor = &self.motors[mi];
         let m = motor.geometry.clone();
-        let v = motor.plan[si].0;
         let file = File::open(path).map_err(|e| Failure(format!("Can't read the capture {}: {e}", path.display())))?;
         let mut capture =
             Capture::open_as(Box::new(file), CAPTURE_FORMAT, "a phase correction capture").map_err(Failure)?;
@@ -531,10 +585,11 @@ impl Session {
                     lock: Lock { z, noise },
                 });
             }
-            (None, Some(arm)) => {
+            (None, Some((arm, rep))) => {
                 let hs = self.setup.harmonics.clone();
                 let (z, noise) = cruise.lockin(&hs, fe);
-                if arm == verify::REFERENCE {
+                let verifying = self.setup.mode == Mode::Verify;
+                if verifying && arm == verify::REFERENCE {
                     let point = cruise.axes(m.u, &hs, v, m.period);
                     self.state.axes.entry(m.name.clone()).or_default().push(point);
                 }
@@ -559,16 +614,18 @@ impl Session {
                 let harm = dh.values().filter_map(Value::as_f64).map(|x| x * x).sum::<f64>().sqrt();
                 let spectrum = cruise.spectrum();
                 let band = super::lockin::band_disp_um(&spectrum, super::lockin::BAND_HZ.0, super::lockin::BAND_HZ.1);
-                let run = &self.verify_plan()[self.state.rows.len()];
-                self.state.rows.push(
-                    json!({"motor": m.name, "rep": run.rep, "speed": v, "dir": dir, "arm": arm,
+                self.state
+                    .rows
+                    .push(json!({"motor": m.name, "rep": rep, "speed": v, "dir": dir, "arm": arm,
                     "disp_h": dh, "noise_h": nh, "z_h": zh, "phasor_um": ph, "disp_harm": harm, "disp_band": band,
                     "band_hz": [super::lockin::BAND_HZ.0,
                                 pyround(super::lockin::BAND_HZ.1.min(cruise.fmax()), 1)],
                     "out_of_band": oob, "tx_bytes": tx,
                     "cs_actual": p.get("cs_actual").cloned().unwrap_or(Value::Null),
-                    "stealth": p.get("stealth").cloned().unwrap_or(Value::Null)}),
-                );
+                    "stealth": p.get("stealth").cloned().unwrap_or(Value::Null)}));
+                if !verifying {
+                    return Ok(());
+                }
                 let key = format!("{mi}/{si}/{arm}");
                 let edges = super::lockin::spec_edges();
                 let entry = self
@@ -626,9 +683,12 @@ impl Session {
         total: usize,
         messages: Vec<String>,
     ) -> Value {
-        let motor = &self.motors[mi];
-        let m = &motor.geometry;
-        let (v, delta) = motor.plan[si];
+        let m = &self.motors[mi].geometry;
+        let (v, delta) = if kind == check::KIND {
+            self.checks[mi][si]
+        } else {
+            self.motors[mi].plan[si]
+        };
         let length = length.unwrap_or(delta);
         let (start, end) = m.stroke(dir, length);
         let cruise = m.cruise_window(v, length);
@@ -663,7 +723,9 @@ impl Session {
             .collect();
         let minutes = match self.setup.mode {
             Mode::Calibrate => {
-                self.motors.iter().map(|m| m.plan.len()).sum::<usize>() as f64 * super::plan::CAL_SEC_PER_SPEED / 60.0
+                let speeds = self.motors.iter().map(|m| m.plan.len()).sum::<usize>() as f64;
+                let checks = self.check_runs(|_| true).len() as f64;
+                (speeds * super::plan::CAL_SEC_PER_SPEED + checks * super::plan::VER_SEC_PER_RUN) / 60.0
             }
             Mode::Verify => self.verify_plan().len() as f64 * super::plan::VER_SEC_PER_RUN / 60.0,
         };
@@ -686,6 +748,15 @@ impl Session {
     fn advance_calibration(&mut self) -> Result<Value, Failure> {
         let replay = calibrate::replay(&self.motors, &self.setup.harmonics, &self.state.records).map_err(Failure)?;
         let messages = self.new_messages(&replay.messages);
+        let results = match &replay.step {
+            Step::Run { .. } => None,
+            Step::Done(results) => Some(results),
+        };
+        let planned = match results {
+            None => self.check_runs(|_| true),
+            Some(results) => self.check_plan(results),
+        };
+        let total = replay.total + Self::check_points(planned.len());
         let points: Vec<Value> = replay
             .rows
             .iter()
@@ -718,21 +789,53 @@ impl Session {
                     request.length,
                     tables,
                     replay.done,
-                    replay.total,
+                    total,
                     messages,
                 );
-                self.write_progress(&action, replay.done, replay.total, points, Vec::new())?;
+                self.write_progress(&action, replay.done, total, points, Vec::new())?;
                 Ok(action)
             }
             Step::Done(results) => {
+                let measured = self.state.rows.len();
+                if let Some(run) = planned.get(measured) {
+                    let name = self.setup.motors[run.motor].name.clone();
+                    let hs = &self.setup.harmonics;
+                    let tables = match run.arm {
+                        check::NEW => Some(results[run.motor].tables.clone()),
+                        check::PREVIOUS => self.previous_tables(run.motor),
+                        _ => None,
+                    };
+                    let tables = match tables {
+                        Some(t) => {
+                            profiles::check_limits(&t, hs, &name).map_err(Failure)?;
+                            json!({name: tables_json(&t, hs)})
+                        }
+                        None => Value::Null,
+                    };
+                    let done = replay.done + Self::check_points(planned.len()) * measured / planned.len();
+                    let action = self.run_action(
+                        run.motor,
+                        run.speed,
+                        run.dir,
+                        check::KIND,
+                        Some(run.arm),
+                        None,
+                        tables,
+                        done,
+                        total,
+                        messages,
+                    );
+                    self.write_progress(&action, done, total, points, Vec::new())?;
+                    return Ok(action);
+                }
                 let finished = report::finish_calibration(self, &results)?;
                 self.state.ended = Some("done".into());
                 let mut messages = messages;
                 messages.extend(finished.summary.iter().cloned());
                 let action = json!({"action": "done", "profile": finished.profile, "report": finished.report,
                     "accepted": finished.accepted, "kept": finished.kept, "summary": finished.summary,
-                    "messages": messages, "progress": {"done": replay.done, "total": replay.total}});
-                self.write_progress(&action, replay.done, replay.total, points, Vec::new())?;
+                    "messages": messages, "progress": {"done": total, "total": total}});
+                self.write_progress(&action, total, total, points, Vec::new())?;
                 Ok(action)
             }
         }

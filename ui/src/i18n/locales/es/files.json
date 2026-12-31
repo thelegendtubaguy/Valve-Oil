@@ -96,7 +96,6 @@
     "moved_items_other": "Se movieron {{count}} elementos",
     "preparing_zip": "Preparando el zip…",
     "created": "Se creó {{name}}",
-    "queued_named": "Se añadió {{name}} a la cola de trabajos",
     "refreshed_named": "Se actualizaron los metadatos de {{name}}",
     "refreshed_files_one": "Se actualizaron los metadatos de {{count}} archivo",
     "refreshed_files_other": "Se actualizaron los metadatos de {{count}} archivos",

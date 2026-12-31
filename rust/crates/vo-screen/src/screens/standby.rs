@@ -51,12 +51,12 @@ const HALF_GAP: f32 = 12.0;
 const WAKE_GAP: f32 = 28.0;
 
 fn column_height() -> f32 {
-    NAME_ROW + 12.0 + CLOCK + 12.0 + lh(17.0) + WAKE_GAP + lh(14.0)
+    NAME_ROW + 12.0 + CLOCK + 12.0 + lh(19.0) + WAKE_GAP + lh(15.0)
 }
 
 /// How far the column can move each way and stay 24 px inside the screen.
 pub fn room<A: Clone + PartialEq>(ui: &Ui<A>, s: &State, look: &Look) -> (f32, f32) {
-    let name_w = ui.measure(s.identity.title(), &TextStyle::new(20.0, SEMIBOLD)).min(600.0)
+    let name_w = ui.measure(s.identity.title(), &TextStyle::new(21.0, SEMIBOLD)).min(600.0)
         + look.mark.as_ref().map_or(0.0, |m| m.width as f32 + 12.0);
     let half_w = if s.twelve_hour {
         let widest = format::halves(s.language()).map(|half| ui.measure(half, &TextStyle::new(HALF, BOLD)));
@@ -65,9 +65,9 @@ pub fn room<A: Clone + PartialEq>(ui: &Ui<A>, s: &State, look: &Look) -> (f32, f
         0.0
     };
     let clock_w = ui.measure("88:88", &TextStyle::new(CLOCK, BOLD)) + half_w;
-    let temps_w = ui.measure(&temperatures(s), &TextStyle::new(17.0, 400));
+    let temps_w = ui.measure(&temperatures(s), &TextStyle::new(19.0, 400));
     let w = name_w.max(clock_w).max(temps_w);
-    (((800.0 - w) / 2.0 - 24.0).max(0.0), ((480.0 - column_height()) / 2.0 - 24.0).max(0.0))
+    (((800.0 - w) / 2.0 - 24.0).max(0.0), ((crate::gfx::geom::screen_height() - column_height()) / 2.0 - 24.0).max(0.0))
 }
 
 pub fn draw<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State, look: &Look) {
@@ -78,16 +78,16 @@ pub fn draw<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State, look: &Look) {
 pub fn draw_at<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State, look: &Look, dx: f32, dy: f32) {
     let t = ui.theme;
     let (ink, ink_2, ink_3) = (t.ink, t.ink_2, t.ink_3);
-    let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
+    let screen = crate::screens::frame::screen();
     ui.push(Step::Box { r: screen, radius: 0.0, fill: Color::BLACK, ring: None });
 
     // The column: the name row, 12, the 120 px clock, 12, the temperatures, then "Tap to wake", centred and moved.
-    let temps_h = lh(17.0);
-    let top = ((480.0 - column_height()) / 2.0 + dy).round();
+    let temps_h = lh(19.0);
+    let top = ((crate::gfx::geom::screen_height() - column_height()) / 2.0 + dy).round();
     let cx = 400.0 + dx;
 
     let name = s.identity.title();
-    let name_style = TextStyle::new(20.0, SEMIBOLD);
+    let name_style = TextStyle::new(21.0, SEMIBOLD);
     let name_w = ui.measure(name, &name_style).min(600.0);
     let mark = look.mark.clone();
     let mark_w = mark.as_ref().map_or(0.0, |m| m.width as f32 + 12.0);
@@ -99,7 +99,7 @@ pub fn draw_at<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State, look: &Look, dx:
         ui.push(Step::Image { image: m, x: x as i32, y: y as i32, clip, radii: [0.0; 4], opacity: 1.0 });
         x += w + 12.0;
     }
-    widgets::text_fit(ui, x, top + (NAME_ROW - lh(20.0)) / 2.0, lh(20.0), name, name_style, ink_2, 600.0);
+    widgets::text_fit(ui, x, top + (NAME_ROW - lh(21.0)) / 2.0, lh(21.0), name, name_style, ink_2, 600.0);
 
     // On a 12-hour printer, AM or PM goes beside the digits, smaller, on their baseline, on the side the language
     // writes it.
@@ -115,15 +115,15 @@ pub fn draw_at<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State, look: &Look, dx:
     widgets::text_runs(ui, cx - w / 2.0, baseline(top + NAME_ROW + 12.0, CLOCK, CLOCK), &runs);
 
     let temps = temperatures(s);
-    let style = TextStyle::new(17.0, 400);
+    let style = TextStyle::new(19.0, 400);
     let w = ui.measure(&temps, &style);
     let temps_top = top + NAME_ROW + 12.0 + CLOCK + 12.0;
     widgets::text(ui, cx - w / 2.0, temps_top, temps_h, &temps, style, ink_3);
 
     let wake = ui.tr("Tap to wake");
-    let style = TextStyle::new(14.0, 400);
+    let style = TextStyle::new(15.0, 400);
     let w = ui.measure(wake, &style);
-    widgets::text(ui, cx - w / 2.0, temps_top + temps_h + WAKE_GAP, lh(14.0), wake, style, ink_3);
+    widgets::text(ui, cx - w / 2.0, temps_top + temps_h + WAKE_GAP, lh(15.0), wake, style, ink_3);
 }
 
 #[cfg(test)]

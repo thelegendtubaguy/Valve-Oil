@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Check timed THR transfer recovery and rescue against captured bootloaders.
+"""Check timed transfer recovery and rescue of the serial boards against captured bootloaders, the THR's, or with the
+Smart 5 mainboard's manifest that board's.
 
 Each run transfers the patched image through the real bootloader code (check_thr_flashing.NativeBoard) on a timed link
 and injects one fault:
@@ -33,11 +34,14 @@ from pathlib import Path
 import check_open_thr_firmware as application
 import check_thr_flashing as native
 import flash_thr_firmware as tool
+from build_box_firmware import board_spec
 from thr_bootloaders import HALTS, RESTARTS, WAITS, identify_bootloader
 
 UART_SECONDS_PER_BYTE = 10 / 115200
 # A reply that follows an erase comes this much later per page erased: 48 pages took 0.63 s on a Max 4's THR.
 ERASE_SECONDS_PER_PAGE = 0.013
+# The Smart 5 mainboard's sectors: 19 of them and 73 packets' programming took 3.4 s of a transfer.
+MAINBOARD_ERASE_SECONDS_PER_PAGE = 0.15
 DURATIONS = (0.5, 3, 6, 9.5, 10.5, 12, 14, 15.5, 17, 25, 40)
 QUICK_DURATIONS = (3, 12)
 RESCUE_DELAYS = (0.5, 3, 12, 40)
@@ -128,7 +132,7 @@ class TimedLink:
         elif self.board.resets:
             # When it reset, by the board's own ticks: advance() moves the link's clock to the end of its step first.
             self.resets.append(self.ticks / 1000 / self.rate)
-            self.board = native.NativeBoard(self.boot, self.board.application(0x18000))
+            self.board = native.NativeBoard(self.boot, self.board.application(self.board.region))
         elif self.board.jumps:
             self.state = self.holds()
             if self.state == "test" and self.loops_after is not None:
@@ -137,14 +141,14 @@ class TimedLink:
                 self.unheld_erases += 1
 
     def holds(self):
-        flash = self.board.application(0x18000)
+        flash = self.board.application(self.board.region)
         return next((name for name, image in self.images.items() if flash.startswith(image)), "bricked")
 
     def power_cycle(self):
         """Power is lost and comes back, or a watchdog resets the board: it starts its bootloader again over what its
         flash holds."""
         self.restart = self.erased_at = None
-        flash = self.board.application(0x18000)
+        flash = self.board.application(self.board.region)
         self.board = native.NativeBoard(self.boot, flash)
         self.state = "bootloader"
         self.queue.clear()
@@ -179,7 +183,7 @@ class TimedLink:
                 self.erased_at = self.ticks
             self.settle()
             if not self.dropping("rx"):
-                self.pending.append((self.now + pages * ERASE_SECONDS_PER_PAGE, b"".join(replies)))
+                self.pending.append((self.now + pages * (MAINBOARD_ERASE_SECONDS_PER_PAGE if self.board.mainboard else ERASE_SECONDS_PER_PAGE), b"".join(replies)))
         if self.last_packet:
             self.last_packet = False
             raise Killed()
@@ -437,15 +441,20 @@ def main():
     parser.add_argument("--patched-image", required=True, type=Path)
     parser.add_argument("--bootloader-backup", required=True, type=Path, action="append",
                         help="captured image; repeat for several builds")
-    parser.add_argument("--manifest", default=tool.MANIFEST.name, choices=tool.MANIFESTS)
+    parser.add_argument("--manifest", default=tool.MANIFEST.name, choices=tool.MANIFESTS,
+                        help="the board and its images (default: the THR of a Max 4 or Plus 5)")
     parser.add_argument("--quick", action="store_true", help="3 s and 12 s faults only")
     parser.add_argument("--silent-only", action="store_true", help="only images that never answer")
     args = parser.parse_args()
     manifest = json.loads((tool.FIRMWARE / args.manifest).read_text())
     stock, patched = (path.read_bytes() for path in (args.stock_image, args.patched_image))
-    assert tool.admitted_image(stock, manifest) == manifest["thr"]["stock_sha256"]
-    assert tool.admitted_image(patched, manifest) == manifest["thr"]["patched_sha256"]
-    broken = broken_images(patched)
+    assert tool.admitted_image(stock, manifest) == board_spec(manifest)["stock_sha256"]
+    assert tool.admitted_image(patched, manifest) == board_spec(manifest)["patched_sha256"]
+    if tool.serial_board(manifest) is tool.THR:
+        broken = broken_images(patched)
+    else:  # an image the board starts and that never answers, and one a watchdog resets
+        dead = patched[:0x2000] + bytes(64) + patched[0x2040:]
+        broken = {"hangs": (dead, None), "resets": (dead, 1.6)}
     reports, avoidable = [], []
     for path in args.bootloader_backup:
         boot = path.read_bytes()

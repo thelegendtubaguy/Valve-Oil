@@ -202,7 +202,11 @@ class SerialReader:
                              self.warn_prefix, e)
                 self.reactor.pause(self.reactor.monotonic() + 5.)
                 continue
-            stk500v2_leave(serial_dev, self.reactor)
+            # Valve Oil: upstream sends a few bytes at 115200 here, to take an
+            # AVR programmer out of its bootloader. No board on these printers
+            # is one, and the Smart 5's mainboard, which runs at 500000, could
+            # ignore everything sent for over a minute after them.
+            util.clear_hupcl(serial_dev.fileno())
             ret = self._start_session(serial_dev)
             if ret:
                 break
@@ -372,24 +376,6 @@ class SerialRetryCommand:
             reactor.pause(reactor.monotonic() + retry_delay)
             retries -= 1
             retry_delay *= 2.
-
-# Attempt to place an AVR stk500v2 style programmer into normal mode
-def stk500v2_leave(ser, reactor):
-    logging.debug("Starting stk500v2 leave programmer sequence")
-    util.clear_hupcl(ser.fileno())
-    origbaud = ser.baudrate
-    # Request a dummy speed first as this seems to help reset the port
-    ser.baudrate = 2400
-    ser.read(1)
-    # Send stk500v2 leave programmer sequence
-    ser.baudrate = 115200
-    reactor.pause(reactor.monotonic() + 0.100)
-    ser.read(4096)
-    ser.write(b'\x1b\x01\x00\x01\x0e\x11\x04')
-    reactor.pause(reactor.monotonic() + 0.050)
-    res = ser.read(4096)
-    logging.debug("Got %s from stk500v2", repr(res))
-    ser.baudrate = origbaud
 
 def cheetah_reset(serialport, reactor):
     # Fysetc Cheetah v1.2 boards have a weird stateful circuitry for

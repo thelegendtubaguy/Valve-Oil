@@ -17,7 +17,8 @@
     "vo_pause_timeout",
     "vo_load_alert",
     "vo_finish_light",
-    "vo_box_runout_continue"
+    "vo_box_runout_continue",
+    "vo_start_stages"
   ],
   "settings": {
     "extruder": {
@@ -68,19 +69,19 @@
     "print_stats": {
       "state": "paused",
       "filename": "headphone_stand.gcode",
-      "print_duration": 8040,
-      "total_duration": 8100,
-      "filament_used": 18230,
+      "print_duration": 0,
+      "total_duration": 780,
+      "filament_used": 0,
       "info": {
-        "current_layer": 128,
+        "current_layer": 0,
         "total_layer": 272
       }
     },
     "virtual_sdcard": {
-      "progress": 0.47
+      "progress": 0.0
     },
     "display_status": {
-      "progress": 0.47
+      "progress": 0.0
     },
     "gcode_move": {
       "speed_factor": 1.0,
@@ -140,7 +141,25 @@
       "pause": {
         "reason": "z_offset",
         "step": "",
-        "since": 1796588820.0
+        "since": 1796588820.0,
+        "error": "The plate has no free spot for the test line."
+      }
+    },
+    "vo_start_stages": {
+      "stages": [
+        "heat_bed",
+        "homing",
+        "clean_nozzle",
+        "level",
+        "mesh",
+        "measure_z",
+        "prime"
+      ],
+      "current": 4,
+      "details": {
+        "heat_bed": "60",
+        "mesh": "",
+        "prime": "250"
       }
     }
   },

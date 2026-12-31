@@ -60,6 +60,10 @@
     "detail_length": "{{length}} mm филамента при потоке {{factor}}% дают около <b>{{extruded}} mm</b> экструзии.",
     "detail_speed": "При высоте слоя {{layer}} mm максимальная скорость печати — около <b>{{speed}} mm/s</b>.",
     "pressure_advance": "Pressure advance",
+    "curve_for": "Кривая для {{name}}",
+    "curve": "Кривая",
+    "curve_ignores_file": "Pressure advance из файла печати не используется.",
+    "use_file": "Использовать значения из файла",
     "smooth_time": "Время сглаживания",
     "smooth_time_label": "Время сглаживания pressure advance"
   },

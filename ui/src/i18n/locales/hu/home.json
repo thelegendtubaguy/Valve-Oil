@@ -13,6 +13,7 @@
       "home_z": "Z nullázása",
       "mesh": "Asztaltérkép",
       "measure_z": "Z-eltolás mérése",
+      "measure_filament": "Filament mérése",
       "prime": "Fűtés és kezdőcsík"
     },
     "stage_temp": "{{temp}}°",
@@ -37,7 +38,10 @@
     "flow": "Anyagáram {{pct}}%",
     "printing": "Nyomtatás",
     "slicer": "Szeletelő",
-    "print_again": "Újranyomtatás"
+    "print_again": "Újranyomtatás",
+    "measuring_filament": "Mérés: {{name}}",
+    "measuring_skip": "Kihagyás",
+    "measured_pa": "Mért PA"
   },
   "runout": {
     "title": "{{slot}} kifogyott",
@@ -85,7 +89,7 @@
     },
     "z_offset": {
       "title": "Nem sikerült megmérni a Z-eltolást",
-      "body": "A konzol megmondja, miért. A folytatás a mentett Z-eltolással nyomtat, ezért előbb ellenőrizd. Új méréshez szakítsd meg, és indítsd újra."
+      "body": "A folytatás a mentett Z-eltolással nyomtat, ezért előbb ellenőrizd. Új méréshez szakítsd meg, és indítsd újra."
     },
     "paused_by_print": {
       "title": "A nyomtatás magától megállt",
@@ -122,7 +126,6 @@
     "starts": "Kezdés {{time}}",
     "cancel": "Ütemezés törlése",
     "not_started": "A(z) {{file}} nyomtatása nem indult el {{time}} időpontban.",
-    "print_started": "Előbb egy másik nyomtatás indult el.",
     "missed": "A nyomtató ki volt kapcsolva, vagy a Klipper le volt állítva abban az időpontban."
   },
   "recent": {
@@ -170,6 +173,10 @@
     "title": "Finomhangolás",
     "z_step": "Z-eltolás lépése",
     "flow": "Anyagáram",
+    "flow_slowed": "{{flow}} mm³/s-ra lassítva",
+    "flow_let": "Ne korlátozza",
+    "flow_hold": "Korlátozás: {{flow}} mm³/s",
+    "flow_off": "Nincs korlát a nyomtatás végéig",
     "z_offset": "Z-eltolás",
     "aux_fan": "Segédhűtő",
     "exhaust_fan": "Elszívó",

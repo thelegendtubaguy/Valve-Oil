@@ -96,7 +96,6 @@
     "moved_items_other": "Moved {{count}} items",
     "preparing_zip": "Preparing the zip…",
     "created": "Created {{name}}",
-    "queued_named": "Added {{name}} to the job queue",
     "refreshed_named": "Refreshed {{name}}’s metadata",
     "refreshed_files_one": "Refreshed the metadata of {{count}} file",
     "refreshed_files_other": "Refreshed the metadata of {{count}} files",

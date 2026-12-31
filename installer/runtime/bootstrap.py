@@ -13,6 +13,15 @@ from pathlib import Path
 
 PRINTER_DATA_ROOT_ENV = "VO_PRINTER_DATA_ROOT"
 DEFAULT_PRINTER_DATA_ROOT = "/home/qidi/printer_data"
+# QIDI's Q2 firmware up to 1.1.1 keeps printer_data here. Later firmware links /home/mks to /home/qidi.
+OLD_PRINTER_DATA_ROOT = "/home/mks/printer_data"
+OLD_QIDI_FIRMWARE = (
+    "This printer runs an old QIDI firmware that keeps its files in /home/mks, and Valve Oil doesn't support it. "
+    "Nothing was installed.\n"
+    "Update a Q2 or Q2C to QIDI firmware 01.01.03.04 first. An old one may have to go through the versions between, "
+    "in the order QIDI gives at https://wiki.qidi3d.com/en/Q2/firmware-update\n"
+    "Then log in as qidi and install Valve Oil again."
+)
 BUNDLE_DIRECTORY = "valve-oil"  # naming.BUNDLE_ROOT_NAME; this module imports nothing from the bundle but bundle_swap
 
 
@@ -225,6 +234,14 @@ def _helper_reply(conn: socket.socket, **message) -> None:
 
 
 
+def refuse_old_qidi_firmware() -> None:
+    """Stop on a QIDI firmware from before printer_data moved to /home/qidi, whose version the installer can't read."""
+    if PRINTER_DATA_ROOT_ENV in os.environ or os.path.isdir(DEFAULT_PRINTER_DATA_ROOT):
+        return
+    if os.path.isdir(OLD_PRINTER_DATA_ROOT):
+        raise BootstrapError(OLD_QIDI_FIRMWARE)
+
+
 def run_as_printer_user(bundle_root: Path) -> Path:
     """Switch a root run to the user who owns printer_data; return the bundle to run.
 
@@ -330,6 +347,7 @@ def main(argv: list[str] | None = None) -> int:
         if code is not None:
             return code
     try:
+        refuse_old_qidi_firmware()
         helper = start_root_helper()
         bundle_root = run_as_printer_user(bundle_root)
     except (BootstrapError, OSError) as exc:

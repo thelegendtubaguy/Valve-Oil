@@ -93,6 +93,10 @@
       "label": "ネットワーク",
       "sub": "Wi-Fi と有線 LAN"
     },
+    "printers": {
+      "label": "ペアリングしたプリンター",
+      "sub": "フィラメント、スプール、アップデートの共有"
+    },
     "touchscreen": {
       "label": "タッチスクリーン",
       "sub": "明るさ、スリープ、スクリーンセーバー"
@@ -224,6 +228,7 @@
     "remove": "プリセットを削除",
     "empty": "まだプリセットはありません。PLA や PETG など、印刷する材料ごとに追加してください。",
     "remove_confirm": "プリセット {{name}} を削除してもよろしいですか？",
+    "removed": "このプリセットは削除されています。",
     "sets_nothing": "設定なし",
     "move_up": "上へ移動",
     "move_down": "下へ移動",
@@ -322,6 +327,7 @@
     "no_answer": "プリンターの通知サービスが応答しませんでした。",
     "event": {
       "attention": "印刷に対応が必要なとき",
+      "queue_runout": "キュー内の印刷のスプールが切れたとき",
       "finished": "印刷が完了したとき",
       "failed": "印刷が失敗したとき、または Klipper が停止したとき",
       "started": "印刷を開始したとき",
@@ -659,6 +665,8 @@
     "vo_measure_z_offset": "印刷のたびに Z オフセットを測定",
     "vo_measure_z_offset_sub": "スライサーに Valve Oil の開始 G-code が必要です。",
     "vo_measure_z_offset_pause": "Z オフセットを測定できないときは一時停止",
+    "vo_measure_new_filaments": "印刷中に新しいフィラメントを測定",
+    "vo_measure_new_filaments_sub": "新しいフィラメントを初めて使う印刷は約 12 分長くなります。",
     "vo_keep_loaded_between_prints": "印刷後も Box のフィラメントをロードしたままにする",
     "vo_motors_off_minutes": "待機中にモーターをオフ",
     "vo_motors_off_minutes_sub": "印刷の実行中または一時停止中を除きます。",
@@ -689,6 +697,15 @@
     "vo_box_fan_threshold_sub": "Box 内の空気がこの温度を超えると循環ファンが回ります。",
     "vo_box_fan_hysteresis": "ファンのマージン",
     "vo_box_fan_hysteresis_sub": "Box 内の空気がその温度からどれだけ下がったら、ファンが1分間の余熱運転を始めるか。",
+    "vo_box_left_fan_speed": "Box {{n}} 左ファン",
+    "vo_box_right_fan_speed": "Box {{n}} 右ファン",
+    "vo_box_fan_ramp_start": "ファンの加速開始温度",
+    "vo_box_fan_ramp_start_sub": "ヒータープレートがこの温度を超えると、100% 未満に設定したファンが速くなります。",
+    "vo_box_fan_ramp_full": "ファンが全速になる温度",
+    "vo_exhaust_fan_frequency": "排気ファンの PWM 周波数",
+    "vo_exhaust_fan_frequency_sub": "100% 未満でのファンの音が変わります。",
+    "vo_box_fan_frequency": "循環ファンの PWM 周波数",
+    "vo_box_fan_frequency_sub": "100% 未満でのファンの音が変わります。",
     "vo_box_heater_pwm_cycle_time": "ヒーターのスイッチング周期",
     "vo_box_heater_pwm_cycle_time_sub": "各 Box ヒーターのオン/オフ1周期の秒数です。短くすると照明のちらつきが止まることがあります。",
     "vo_load_alert_tune": "外部スプールのロード時のメロディ",

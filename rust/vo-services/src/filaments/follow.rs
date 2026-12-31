@@ -37,6 +37,8 @@ pub struct Inputs {
 
 /// The library side of the copy.
 pub trait Library {
+    /// Take over what paired printers changed, once it may be. The round's copy has it.
+    fn settle(&self) {}
     /// The filament IDs saved slots hold.
     fn held(&self) -> BTreeSet<String>;
     /// Write the copy for `inputs`.
@@ -212,6 +214,7 @@ impl Follower {
     /// Follow changes until the process ends: a round, then up to 30 s until the next, or less when a change comes.
     pub fn run(&self, library: &dyn Library, printer: &dyn Printer) {
         loop {
+            library.settle();
             self.round(library, printer);
             let mut pending = self.lock();
             if !pending.woken {

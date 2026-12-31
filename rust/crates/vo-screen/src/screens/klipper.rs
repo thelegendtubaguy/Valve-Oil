@@ -4,7 +4,7 @@
 //! starts there are no buttons, and during a Valve Oil update neither restart is offered, since one could interrupt a
 //! board flash.
 
-use super::frame::CONTENT;
+use super::frame::content;
 use super::Action;
 use crate::data::printer::Klippy;
 use crate::data::state::State;
@@ -48,7 +48,7 @@ pub fn lines(message: &str) -> Vec<&str> {
 pub fn draw(ui: &mut Ui<Action>, s: &State) {
     let t = ui.theme;
     let (ink, ink_2, ink_3, bad, bad_tint, inset) = (t.ink, t.ink_2, t.ink_3, t.bad, t.bad_tint, t.inset);
-    let r = CONTENT;
+    let r = content();
     let klippy = s.printer.klippy;
     ui.push(Step::Box { r, radius: 14.0, fill: t.surface, ring: Some(Ring::outset(t.line, 1.0)) });
     ui.push(Step::Box {
@@ -63,7 +63,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
     let tile = Rect::new(inner.x, inner.y, 48.0, 48.0);
     ui.push(Step::Box { r: tile, radius: 12.0, fill: bad_tint, ring: None });
     ui.push(Step::Icon { icon: Icon::TriangleAlert, x: tile.x + 11.0, y: tile.y + 11.0, size: 26.0, color: bad });
-    let head = lh(22.0) + lh(14.0);
+    let head = lh(22.0) + lh(15.0);
     let hx = tile.right() + 12.0;
     let hy = tile.center_y() - head / 2.0;
     let hw = inner.right() - hx;
@@ -72,7 +72,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
         Klippy::Startup => "The printer can be used once Klipper is ready.",
         _ => "The printer won't move or heat until Klipper restarts.",
     });
-    widgets::text_fit(ui, hx, hy + lh(22.0), lh(14.0), meaning, TextStyle::new(14.0, 400), ink_2, hw);
+    widgets::text_fit(ui, hx, hy + lh(22.0), lh(15.0), meaning, TextStyle::new(15.0, 400), ink_2, hw);
 
     let updating = s.system.updates.running();
     let buttons = klippy != Klippy::Startup && !updating;
@@ -116,7 +116,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
             ui,
             left,
             ButtonKind::Primary,
-            Label::new(ui.tr("Firmware restart"), 17.0).icon(Icon::RefreshCw, 20.0),
+            Label::new(ui.tr("Firmware restart"), 19.0).icon(Icon::RefreshCw, 20.0),
             Action::Klipper(Act::FirmwareRestart),
             true,
         );
@@ -124,7 +124,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
             ui,
             right,
             ButtonKind::Plain,
-            Label::new(ui.tr("Restart Klipper"), 17.0),
+            Label::new(ui.tr("Restart Klipper"), 19.0),
             Action::Klipper(Act::Restart),
             true,
         );
@@ -163,16 +163,16 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
             },
             None => ui.tr("Valve Oil is updating.").to_string(),
         };
-        let y = row.center_y() - lh(15.0);
-        widgets::text_fit(ui, row.x, y, lh(15.0), &text, TextStyle::new(15.0, 600), ink_2, row.w);
+        let y = row.center_y() - lh(16.0);
+        widgets::text_fit(ui, row.x, y, lh(16.0), &text, TextStyle::new(16.0, 600), ink_2, row.w);
         let warn = t.warn;
         widgets::text_fit(
             ui,
             row.x,
-            y + lh(15.0),
-            lh(15.0),
+            y + lh(16.0),
+            lh(16.0),
             ui.tr("Don't turn the printer off until it finishes."),
-            TextStyle::new(15.0, 500),
+            TextStyle::new(16.0, 500),
             warn,
             row.w,
         );

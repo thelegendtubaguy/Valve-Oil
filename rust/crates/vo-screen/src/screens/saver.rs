@@ -140,7 +140,7 @@ pub fn draw<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State, look: &Look) {
 
 /// `saver` as it looks now, whether or not it has anything to show (the screensaver page draws each one).
 pub fn draw_as<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State, look: &Look, saver: Saver) {
-    let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
+    let screen = crate::screens::frame::screen();
     if saver == Saver::Clock {
         let (dx, dy) = standby::room(ui, s, look);
         // Steps at the frame rate and on whole pixels, so a frame is the same however it was reached.
@@ -169,7 +169,7 @@ pub fn draw_as<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State, look: &Look, sav
 fn image<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
     let Some(img) = s.saver.image() else { return };
     let (w, h) = (img.width as f32, img.height as f32);
-    let (x, y) = (((800.0 - w) / 2.0).round(), ((480.0 - h) / 2.0).round());
+    let (x, y) = (((800.0 - w) / 2.0).round(), ((crate::gfx::geom::screen_height() - h) / 2.0).round());
     let clip = Rect::new(x, y, w, h);
     ui.push(Step::Image { image: img.clone(), x: x as i32, y: y as i32, clip, radii: [0.0; 4], opacity: 1.0 });
 }
@@ -181,10 +181,10 @@ fn logo<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State, look: &Look) {
     let name = s.identity.title();
     let name_style = TextStyle::new(38.0, BOLD);
     let sub = format!("{} · {}", format::clock(s.now, s.twelve_hour, s.language()), status_line(s));
-    let sub_style = TextStyle::new(19.0, SEMIBOLD);
+    let sub_style = TextStyle::new(20.0, SEMIBOLD);
     let tw = ui.measure(name, &name_style).max(ui.measure(&sub, &sub_style)).min(560.0);
     let (bw, bh) = (92.0 + 16.0 + tw, 92.0);
-    let (rx, ry) = ((800.0 - bw).max(1.0) as f64, (480.0 - bh));
+    let (rx, ry) = ((800.0 - bw).max(1.0) as f64, (crate::gfx::geom::screen_height() as f64 - bh));
     // Steps at the frame rate, so a frame is the same however it was reached.
     let tt = (s.now * LOGO_FPS).floor() / LOGO_FPS;
     let (px, py) = (2.0 * rx / LOGO_SPEED, 2.0 * ry / LOGO_SPEED * 1.37);
@@ -207,9 +207,9 @@ fn logo<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State, look: &Look) {
         ui.push(Step::Image { image: mark.clone(), x: ix as i32, y: iy as i32, clip, radii: [0.0; 4], opacity: 1.0 });
     }
     let tx = x + 92.0 + 16.0;
-    let top = y + (92.0 - lh(38.0) - lh(19.0)) / 2.0;
+    let top = y + (92.0 - lh(38.0) - lh(20.0)) / 2.0;
     widgets::text_fit(ui, tx, top, lh(38.0), name, name_style, color, tw);
-    widgets::text_fit(ui, tx, top + lh(38.0), lh(19.0), &sub, sub_style, t.ink_3, tw);
+    widgets::text_fit(ui, tx, top + lh(38.0), lh(20.0), &sub, sub_style, t.ink_3, tw);
 }
 
 // ---- Gallery: recent finished prints one at a time, their picture on one side and what they were on the other ----
@@ -248,7 +248,7 @@ fn gallery<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
     let total = pw + gap + text_w;
     let left = ((800.0 - total) / 2.0).max(24.0) + ox;
     let (px, tx) = if right { (left + text_w + gap, left) } else { (left, left + pw + gap) };
-    let py = ((480.0 - ph) / 2.0 + oy).round();
+    let py = ((crate::gfx::geom::screen_height() - ph) / 2.0 + oy).round();
     match picture {
         Some(img) => {
             let clip = Rect::new(px.round(), py, pw, ph);
@@ -275,8 +275,8 @@ fn gallery<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
     let name = title(&item.filename);
     let name_style = TextStyle::new(30.0, BOLD);
     let name_lines = widgets::wrap(ui, &name, &name_style, text_w, 2);
-    let block = lh(11.0) + 6.0 + name_lines.len() as f32 * lh(30.0) + 16.0 + lh(17.0) + 6.0 + lh(17.0);
-    let mut y = ((480.0 - block) / 2.0 + oy).round();
+    let block = lh(12.5) + 6.0 + name_lines.len() as f32 * lh(30.0) + 16.0 + lh(19.0) + 6.0 + lh(19.0);
+    let mut y = ((crate::gfx::geom::screen_height() - block) / 2.0 + oy).round();
     let when = match s.language() {
         crate::data::i18n::Language::Hungarian => {
             format!("Nyomtatva {}", format::ago(item.end_time, s.now, s.language()))
@@ -294,18 +294,18 @@ fn gallery<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
         }
     };
     widgets::section_label(ui, tx, y, &when);
-    y += lh(11.0) + 6.0;
+    y += lh(12.5) + 6.0;
     for line in &name_lines {
         widgets::text(ui, tx, y, lh(30.0), line, name_style, t.ink);
         y += lh(30.0);
     }
     y += 16.0;
-    let body = TextStyle::new(17.0, REGULAR);
+    let body = TextStyle::new(19.0, REGULAR);
     let mut fx = tx;
     if let Some(c) = item.color {
         ui.push(Step::Circle {
             cx: tx + 7.0,
-            cy: y + lh(17.0) / 2.0,
+            cy: y + lh(19.0) / 2.0,
             r: 7.0,
             fill: Some(c),
             stroke: Some((Color::WHITE.with_alpha(0.25), 1.0, None)),
@@ -313,14 +313,14 @@ fn gallery<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
         fx += 24.0;
     }
     if let Some(f) = &item.filament {
-        widgets::text_fit(ui, fx, y, lh(17.0), f, body, t.ink_2, text_w - (fx - tx));
+        widgets::text_fit(ui, fx, y, lh(19.0), f, body, t.ink_2, text_w - (fx - tx));
     }
-    y += lh(17.0) + 6.0;
+    y += lh(19.0) + 6.0;
     let mut facts = vec![format::duration(item.print_duration, s.language())];
     if let Some(g) = item.weight {
         facts.push(format::weight(g, s.language()));
     }
-    widgets::text(ui, tx, y, lh(17.0), &facts.join(" · "), body, t.ink_2);
+    widgets::text(ui, tx, y, lh(19.0), &facts.join(" · "), body, t.ink_2);
 
     let count = match s.language() {
         crate::data::i18n::Language::Hungarian => format!("{} / {}", (slide % items.len() as u64) + 1, items.len()),
@@ -330,9 +330,9 @@ fn gallery<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
         crate::data::i18n::Language::Chinese => format!("{} / {}", (slide % items.len() as u64) + 1, items.len()),
         crate::data::i18n::Language::Japanese => format!("{} / {}", (slide % items.len() as u64) + 1, items.len()),
     };
-    let cs = TextStyle::new(14.0, SEMIBOLD);
+    let cs = TextStyle::new(15.0, SEMIBOLD);
     let cw = ui.measure(&count, &cs);
-    let line_y = (480.0 - 28.0 + oy.min(0.0)).round();
+    let line_y = (crate::gfx::geom::screen_height() - 28.0 + oy.min(0.0)).round();
     let bar = Rect::new(tx, line_y, text_w - cw - 12.0, 3.0);
     ui.push(Step::Box { r: bar, radius: 1.5, fill: Color::WHITE.with_alpha(0.1).over(Color::BLACK), ring: None });
     let done = ((s.now.rem_euclid(SLIDE)).floor() / SLIDE) as f32;
@@ -344,7 +344,7 @@ fn gallery<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
             ring: None,
         });
     }
-    widgets::text(ui, bar.right() + 12.0, line_y + 1.5 - lh(14.0) / 2.0, lh(14.0), &count, cs, t.ink_3);
+    widgets::text(ui, bar.right() + 12.0, line_y + 1.5 - lh(15.0) / 2.0, lh(15.0), &count, cs, t.ink_3);
 }
 
 /// A file's name as a title: "phone_stand_v3.gcode" reads "Phone stand v3".
@@ -407,8 +407,8 @@ fn spools<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
     }
     let rows = shown.len() as f32;
     let r = 52.0;
-    let row_h = 26.0 + (r + 6.0) * 2.0 + 8.0 + lh(16.0);
-    let room_y = (480.0 - 24.0 * 2.0 - rows * row_h) / (rows + 1.0);
+    let row_h = 26.0 + (r + 6.0) * 2.0 + 8.0 + lh(17.0);
+    let room_y = (crate::gfx::geom::screen_height() - 24.0 * 2.0 - rows * row_h) / (rows + 1.0);
     let (dx, dy) = drift(s.now, 28.0, (room_y / 2.0).min(60.0));
     // Wrapped before it becomes an f32, which can't place a window's corners apart at billions of degrees.
     let turn = ((s.now * SPOOL_FPS).floor() / SPOOL_FPS * HUB_TURN).rem_euclid(360.0) as f32;
@@ -429,18 +429,18 @@ fn spools<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
             };
             if !text.is_empty() {
                 let x =
-                    widgets::text_right(ui, right, top - 2.0, lh(14.0), &text, TextStyle::new(14.0, REGULAR), t.ink_3);
+                    widgets::text_right(ui, right, top - 2.0, lh(15.0), &text, TextStyle::new(15.0, REGULAR), t.ink_3);
                 ui.push(Step::Icon {
                     icon: Icon::Droplets,
                     x: x - 20.0,
-                    y: top - 2.0 + (lh(14.0) - 14.0) / 2.0,
+                    y: top - 2.0 + (lh(15.0) - 14.0) / 2.0,
                     size: 14.0,
                     color: t.ink_3,
                 });
                 right = x - 20.0 - 12.0;
             }
         }
-        let line_y = top + lh(11.0) / 2.0;
+        let line_y = top + lh(12.5) / 2.0;
         let line = Rect::new(left + lw + 12.0, line_y, (right - (left + lw + 12.0)).max(0.0), 1.0);
         ui.push(Step::Box { r: line, radius: 0.0, fill: Color::WHITE.with_alpha(0.08).over(Color::BLACK), ring: None });
 
@@ -456,13 +456,13 @@ fn spools<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
             let kind =
                 if slot.present { slot.kind.clone().unwrap_or_else(|| "—".into()) } else { ui.tr("Empty").into() };
             let brand = if slot.present { slot.vendor.clone().unwrap_or_default() } else { String::new() };
-            let (ls, ks, bs) = (TextStyle::new(13.0, BOLD), TextStyle::new(16.0, BOLD), TextStyle::new(14.0, REGULAR));
+            let (ls, ks, bs) = (TextStyle::new(14.0, BOLD), TextStyle::new(17.0, BOLD), TextStyle::new(15.0, REGULAR));
             let (lw2, kw) = (ui.measure(&slot.label, &ls), ui.measure(&kind, &ks));
             let bw = if brand.is_empty() { 0.0 } else { 8.0 + ui.measure(&brand, &bs) };
             let w = (lw2 + 8.0 + kw + bw).min(cell - 8.0);
             let mut x = cx - w / 2.0;
             let ty = cy + r + 8.0;
-            let base = ty + lh(16.0) * 0.75;
+            let base = ty + lh(17.0) * 0.75;
             let kind_color = if slot.present { t.ink } else { t.ink_3 };
             x += widgets::text_runs(ui, x, base, &[(&slot.label, ls, t.ink_3, 0.0), (&kind, ks, kind_color, 8.0)]);
             if !brand.is_empty() {
@@ -517,12 +517,12 @@ fn stats<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
     ];
     big.rotate_left((swap % 3) as usize);
 
-    let head_h = lh(11.0);
-    let nums_h = 66.0 + 8.0 + lh(16.0);
+    let head_h = lh(12.5);
+    let nums_h = 66.0 + 8.0 + lh(17.0);
     let week_h = 84.0;
     let block = head_h + 40.0 + nums_h + 56.0 + week_h;
-    let (dx, dy) = drift(s.now, 40.0, ((480.0 - block) / 2.0 - 16.0).max(0.0));
-    let top = ((480.0 - block) / 2.0 + dy).round();
+    let (dx, dy) = drift(s.now, 40.0, ((crate::gfx::geom::screen_height() - block) / 2.0 - 16.0).max(0.0));
+    let top = ((crate::gfx::geom::screen_height() - block) / 2.0 + dy).round();
 
     let mut head = s.identity.title().to_string();
     if let Some(since) = s.saver.since {
@@ -553,9 +553,9 @@ fn stats<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
         let x = cx - (vw + uw) / 2.0;
         let base = nums_top + 66.0 * 0.8;
         widgets::text_runs(ui, x, base, &[(value, vs, t.ink, 0.0), (unit, us, t.accent, 4.0)]);
-        let ws = TextStyle::new(16.0, SEMIBOLD);
+        let ws = TextStyle::new(17.0, SEMIBOLD);
         let ww = ui.measure(what, &ws);
-        widgets::text(ui, cx - ww / 2.0, nums_top + 66.0 + 8.0, lh(16.0), what, ws, t.ink_3);
+        widgets::text(ui, cx - ww / 2.0, nums_top + 66.0 + 8.0, lh(17.0), what, ws, t.ink_3);
     }
 
     let Some(week) = s.saver.week else { return };
@@ -573,10 +573,10 @@ fn stats<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
         let bar_bottom = week_top + 62.0;
         ui.push(Step::Box { r: Rect::new(x, bar_bottom - h, bw, h), radius: 5.0, fill, ring: None });
         let letter = saver::weekday_letter(today - (6 - i as i64), language);
-        let ls = TextStyle::new(12.0, SEMIBOLD);
+        let ls = TextStyle::new(13.5, SEMIBOLD);
         let lw = ui.measure(letter, &ls);
         let lc = if is_today { t.accent_ink } else { t.ink_3 };
-        widgets::text(ui, x + bw / 2.0 - lw / 2.0, bar_bottom + 6.0, lh(12.0), letter, ls, lc);
+        widgets::text(ui, x + bw / 2.0 - lw / 2.0, bar_bottom + 6.0, lh(13.5), letter, ls, lc);
     }
     let hours = week.iter().sum::<f64>() / 3600.0;
     let sx = left + bars_w + 16.0;
@@ -587,9 +587,9 @@ fn stats<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
         ui,
         sx,
         week_top + 18.0 + lh(26.0),
-        lh(14.0),
+        lh(15.0),
         ui.tr("this week"),
-        TextStyle::new(14.0, REGULAR),
+        TextStyle::new(15.0, REGULAR),
         t.ink_3,
     );
 }
@@ -601,9 +601,9 @@ fn rain<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
     let t = ui.theme;
     let lines = &rain.lines;
     let tick = (s.now * RAIN_FPS).floor() as i64;
-    let rows = (480.0 / RAIN_STEP).ceil() as i64;
-    let style = TextStyle::new(12.0, 500);
-    let head_style = TextStyle::new(12.0, BOLD);
+    let rows = (crate::gfx::geom::screen_height() / RAIN_STEP).ceil() as i64;
+    let style = TextStyle::new(13.5, 500);
+    let head_style = TextStyle::new(13.5, BOLD);
     let head_color = Color::hex(0xfff6e6);
     // Four columns, each running two streams half a cycle apart, so every column always has one falling. A column's
     // two streams share its cycle and are each at most half of it long, so they never overlap.
@@ -648,21 +648,21 @@ fn rain<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
     }
     // The file and the time, on a dark backing, in a corner that changes every few minutes.
     let name = format::display_name(&rain.file);
-    let (ns, cs) = (TextStyle::new(13.0, REGULAR), TextStyle::new(15.0, SEMIBOLD));
+    let (ns, cs) = (TextStyle::new(14.0, REGULAR), TextStyle::new(16.0, SEMIBOLD));
     let clock = format::clock(s.now, s.twelve_hour, s.language());
     let name = ui.fit(&name, &ns, 260.0);
     let w = 8.0 + ui.measure(&name, &ns) + 12.0 + ui.measure(&clock, &cs) + 8.0;
-    let h = lh(15.0) + 8.0;
+    let h = lh(16.0) + 8.0;
     let corner = (s.now / CORNER).floor() as i64 % 4;
     let (x, y) = match corner {
-        0 => (800.0 - 20.0 - w, 480.0 - 16.0 - h),
-        1 => (20.0, 480.0 - 16.0 - h),
+        0 => (800.0 - 20.0 - w, crate::gfx::geom::screen_height() - 16.0 - h),
+        1 => (20.0, crate::gfx::geom::screen_height() - 16.0 - h),
         2 => (20.0, 16.0),
         _ => (800.0 - 20.0 - w, 16.0),
     };
     let backing = Rect::new(x, y, w, h);
     ui.push(Step::Box { r: backing.inset(-6.0), radius: 10.0, fill: Color::BLACK, ring: None });
-    let base = y + 4.0 + lh(15.0) * 0.78;
+    let base = y + 4.0 + lh(16.0) * 0.78;
     widgets::text_runs(ui, x + 8.0, base, &[(&name, ns, t.ink_3, 0.0), (&clock, cs, t.ink_2, 12.0)]);
 }
 

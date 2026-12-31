@@ -96,7 +96,6 @@
     "moved_items_other": "{{count}} elem áthelyezve",
     "preparing_zip": "ZIP készítése…",
     "created": "Létrehozva · {{name}}",
-    "queued_named": "Sorba állítva · {{name}}",
     "refreshed_named": "Metaadatok frissítve · {{name}}",
     "refreshed_files_one": "{{count}} fájl metaadatai frissültek",
     "refreshed_files_other": "{{count}} fájl metaadatai frissültek",

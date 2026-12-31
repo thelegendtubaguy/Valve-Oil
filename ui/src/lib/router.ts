@@ -2,8 +2,8 @@ import { useSyncExternalStore } from 'react'
 import { homeLeave, setHomeNavigationCancel } from './home-interaction'
 
 // Hash routes: #/<route>[/<sub>/<path>...]. Each segment is URI-encoded, so file paths with spaces survive.
-export type Route = 'home' | 'files' | 'filaments' | 'control' | 'console' | 'tune' | 'history' | 'system' | 'settings' | 'updates'
-const ROUTES: Route[] = ['home', 'files', 'filaments', 'control', 'console', 'tune', 'history', 'system', 'settings', 'updates']
+export type Route = 'home' | 'printers' | 'files' | 'filaments' | 'control' | 'console' | 'tune' | 'history' | 'system' | 'settings' | 'updates'
+const ROUTES: Route[] = ['home', 'printers', 'files', 'filaments', 'control', 'console', 'tune', 'history', 'system', 'settings', 'updates']
 
 function segments(hash = accepted): string[] {
   return hash
@@ -47,7 +47,7 @@ function entryIndex() {
   const stored = state[historyKey]
   const fresh = typeof stored !== 'number' || stored === acceptedIndex && location.hash !== accepted
   const index = fresh ? acceptedIndex + 1 : stored as number
-  if (fresh) history.replaceState({ ...state, [historyKey]: index }, '', location.href)
+  if (fresh) history.replaceState({ ...state, [historyKey]: index }, '')
   return index
 }
 // A screen with unsaved changes (the macro editor) decides whether a route change goes ahead: it returns true to let it,

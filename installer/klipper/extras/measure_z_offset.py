@@ -367,6 +367,8 @@ class MeasureZOffset:
         self.reactor = self.printer.get_reactor()
         self.gcode = self.printer.lookup_object("gcode")
         self.epoch = None
+        # Why the print start's measurement failed, for vo_load_alert's pause.
+        self.not_measured = ""
         self.gcode.register_command(
             "_VO_MEASURE_START_Z_OFFSET", self.cmd_START,
             desc="Measure the print's Z offset with a test line, when the "
@@ -633,6 +635,7 @@ class MeasureZOffset:
     def cmd_START(self, gcmd):
         if not self._on(SETTING, False):
             return
+        self.not_measured = ""
         temperature = gcmd.get_float("TEMP", above=0.)
         self.epoch = getattr(self.gcode, "abort_epoch", None)
         saved = self.printer.lookup_object(
@@ -657,6 +660,8 @@ class MeasureZOffset:
                 gcmd.respond_info("Z offset not measured: %s. Printing with "
                                   "the saved %.3f mm." % (e, saved))
                 return
+            reason = str(e)
+            self.not_measured = "%s%s." % (reason[:1].upper(), reason[1:])
             self.gcode.run_script_from_command(
                 "SET_GCODE_VARIABLE MACRO=%s VARIABLE=pending VALUE=1"
                 % UNMEASURED_MACRO)

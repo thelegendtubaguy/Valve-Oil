@@ -384,7 +384,7 @@
       "condition": "the Box load failed: BOX_PRINT_START sent PAUSE, or the toolhead sensor detects no filament; print start stops there",
       "slice": {
         "start": "{% if load_paused or not filament_present %}",
-        "end": "VO_EXTRUSION_AND_FLUSH"
+        "end": "_VO_MEASURE_NEW_FILAMENT"
       },
       "must_include_order": [
         "SET_GCODE_VARIABLE MACRO=_VO_START_LOAD_RETRY VARIABLE=prep VALUE=\"{prep}\"",
@@ -405,9 +405,10 @@
       "source_macro": "_VO_START_AFTER_BOX_LOAD",
       "condition": "the Box load worked: BOX_PRINT_START sent no PAUSE and the toolhead sensor detects filament",
       "slice": {
-        "start": "VO_EXTRUSION_AND_FLUSH PURGETEMP={purge_temp} CHAMBER={chamber_target} PRE_SCRAPE=1"
+        "start": "_VO_MEASURE_NEW_FILAMENT T={tool} TEMP={first_layer_temp}"
       },
       "must_include_order": [
+        "_VO_MEASURE_NEW_FILAMENT T={tool} TEMP={first_layer_temp}",
         "VO_EXTRUSION_AND_FLUSH PURGETEMP={purge_temp} CHAMBER={chamber_target} PRE_SCRAPE=1",
         "{% if purge_temp > scrape_target %}",
         "TEMPERATURE_WAIT SENSOR=extruder MAXIMUM={purge_temp}",
@@ -514,6 +515,7 @@
       },
       "must_include_order": [
         "M118 Starting without QIDI Box filament prep",
+        "_VO_MEASURE_NEW_FILAMENT T={tool} TEMP={first_layer_temp}",
         "VO_WIPE_AND_SCRAPE_NOZZLE TARGET={scrape_target}",
         "VO_WAIT_BED S={bed_target} STATUS=wait_bed_temp",
         "VO_WAIT_CHAMBER S={chamber_target} STATUS=wait_chamber_temp MINIMUM={params.CHAMBER_MIN_TEMP|default(0)|float}",

@@ -1,0 +1,99 @@
+{
+  "choose": "Choose a printer",
+  "not_answering": "Not answering",
+  "this_printer": "This printer",
+  "no_answer": "The pairing service isn't available.",
+  "others": "Other printers",
+  "away": "{{name}} isn't answering",
+  "pair": "Pair",
+  "not_now": "Not now",
+  "accept": "Accept",
+  "decline": "Decline",
+  "unpair": "Unpair",
+  "offer": {
+    "title": "{{name}} is on your network",
+    "body": "Pair the printers to share filaments, spools, presets, and updates."
+  },
+  "pairing": {
+    "title": "Pair with {{name}}?",
+    "asking": "Pairing with {{name}}",
+    "compare_asked": "Accept only if {{name}} shows the same number.",
+    "compare_asking": "Accept on {{name}} if it shows the same number.",
+    "waiting": "Waiting for {{name}}…",
+    "all": "These printers will all be paired: {{names}}.",
+    "control": "Whoever can open one of these printers can control the other.",
+    "control_all": "Whoever can open one of these printers can control all of them.",
+    "shared": "They'll share {{kinds}}. Change this in {{place}}.",
+    "share": "Share",
+    "paired": "Paired with {{name}}"
+  },
+  "ended": {
+    "declined": "{{name}} declined.",
+    "timeout": "Nobody answered on {{name}} in time.",
+    "restarted": "One of the printers restarted before pairing was done.",
+    "unreachable": "{{name}} stopped answering.",
+    "changed": "Something on the network changed what the printers sent, so they weren't paired.",
+    "unpaired": "This printer was unpaired.",
+    "other": "Pairing with {{name}} didn't finish."
+  },
+  "alert": {
+    "finished": "Print finished on {{name}}",
+    "failed": "Print failed on {{name}}",
+    "paused": "Print paused on {{name}}",
+    "klipper": "Klipper stopped on {{name}}",
+    "more": "{{n}} more"
+  },
+  "share": {
+    "filaments": "Filaments",
+    "spools": "Spools",
+    "presets": "Temperature presets",
+    "notifications": "Notification services",
+    "alerts": "Alerts",
+    "downloads": "Update downloads",
+    "queue": "Print queue"
+  },
+  "settings": {
+    "none": "No other Valve Oil printers found.",
+    "found": "On your network",
+    "add": "Add by address",
+    "address": "Address",
+    "unpair_title": "Unpair {{name}}?",
+    "unpair_self": "Unpair this printer?",
+    "unpair_body": "It keeps its filaments, spools, presets, and notification services. Later changes aren't shared.",
+    "update_needed": "Needs an update to share {{kinds}}.",
+    "not_shared": "{{name}} isn't shared.",
+    "full": "A printer holds at most 10 notification services."
+  },
+  "same": {
+    "strip": "Some items look the same on two printers.",
+    "review": "Review",
+    "title": "Items that look the same",
+    "join": "Join",
+    "keep_both": "Keep both",
+    "other_differs": "Other settings differ.",
+    "name_for": "New name for {{name}}'s",
+    "name_taken": "Another name is needed.",
+    "join_n": "Join {{n}}"
+  },
+  "overview": {
+    "none": "No printers are paired."
+  },
+  "stats": {
+    "title": "Print statistics",
+    "period": "Period",
+    "days": "{{n}} days",
+    "all": "All printers",
+    "time": "Time printing",
+    "finished": "{{n}} of {{total}} finished",
+    "since": "Since {{date}}",
+    "update": "{{name}} counts here once it's up to date and isn't printing.",
+    "empty": "Nothing was printed in this time.",
+    "longest": "Longest print",
+    "busiest": "Busiest printer",
+    "reach": "Filament end to end",
+    "reach_eiffel": "{{n}}× the height of the Eiffel Tower",
+    "reach_bridge": "{{n}}× the length of the Golden Gate Bridge",
+    "reach_everest": "{{n}}× the height of Mount Everest",
+    "reach_marathon": "{{n}}× a marathon"
+  }
+}

@@ -1,6 +1,9 @@
 import { useEffect } from 'react'
 import { createStore, useStore } from '../../lib/store'
-import { client } from '../../state/printer'
+import { text } from '../../lib/json'
+import { useGcodesFile, type FileMeta } from '../../state/files'
+import { plateCount } from '../../state/plates'
+import { client, usePrinter } from '../../state/printer'
 import type { ParsedGcode } from './types'
 import type { ParseGcodeWorkerRequestMessage, ParseGcodeWorkerResponseMessage } from '../../workers/parseGcode.worker'
 import type { PreviewErrorCode } from '../../workers/preview-error'
@@ -14,6 +17,8 @@ export type PreviewFile = {
   path: string
   /** The file's modified time when it was loaded, so a re-uploaded file loads again. */
   modified: number
+  /** The plate shown of a 3MF with several, null for its first. */
+  plate: string | null
   size: number
   /** `large`: the G-code inside a 3MF is above the size the load was allowed, so it waits for a tap. */
   phase: 'download' | 'parse' | 'ready' | 'error' | 'cancelled' | 'large'
@@ -65,9 +70,9 @@ function stop(path: string) {
  * Downloads and parses a file in a worker, replacing an earlier load of the same path. With `askAbove`, G-code larger
  * than that many bytes, as a 3MF's can be well beyond its download, stops as `large` before it's parsed.
  */
-export function loadGcode(path: string, size: number, modified: number, askAbove?: number) {
+export function loadGcode(path: string, size: number, modified: number, askAbove?: number, plate = files.get().find((f) => f.path === path)?.plate ?? null) {
   stop(path)
-  const entry: PreviewFile = { path, modified, size, phase: /\.3mf$/i.test(path) ? 'download' : 'parse', received: 0, parsed: 0, data: null, error: null }
+  const entry: PreviewFile = { path, modified, plate, size, phase: /\.3mf$/i.test(path) ? 'download' : 'parse', received: 0, parsed: 0, data: null, error: null }
   files.set((all) => {
     const rest = all.filter((f) => f.path !== path)
     // Drop the oldest beyond the number kept, along with any parse still running for it.
@@ -110,7 +115,7 @@ export function loadGcode(path: string, size: number, modified: number, askAbove
   }
   // The modified time in the URL lets the browser keep the file. A reload or another tab takes it from the browser's
   // cache rather than Moonraker, and a file uploaded again under the same name is a new URL.
-  const message: ParseGcodeWorkerRequestMessage = { action: 'parse', url: `${client.fileUrl('gcodes', path)}?v=${modified}`, fileSize: size, askAbove }
+  const message: ParseGcodeWorkerRequestMessage = { action: 'parse', url: `${client.fileUrl('gcodes', path)}?v=${modified}`, fileSize: size, askAbove, plate }
   worker.postMessage(message)
 }
 
@@ -133,12 +138,19 @@ export function usePreviewFile(path: string | null): PreviewFile | null {
 /** Whether the operator asked to load `path`: the answer is kept with the path it was for, so another file asks again. */
 export const askedToLoad = (askedFor: string | null, path: string | null) => path != null && askedFor === path
 
-export function useAutoLoad(path: string | null, size: number | undefined, modified: number | undefined, enabled = true, askAbove?: number) {
+export function useAutoLoad(path: string | null, size: number | undefined, modified: number | undefined, enabled = true, askAbove?: number, plate: string | null = null) {
   const file = usePreviewFile(path)
   useEffect(() => {
     if (!enabled || !path || size == null || modified == null) return
     const allowedNow = file?.phase === 'large' && (askAbove == null || (file.gcodeSize ?? Infinity) <= askAbove)
-    if (file && file.modified === modified && !allowedNow) return
-    loadGcode(path, size, modified, askAbove)
-  }, [enabled, path, size, modified, file, askAbove])
+    if (file && file.modified === modified && file.plate === plate && !allowedNow) return
+    loadGcode(path, size, modified, askAbove, plate)
+  }, [enabled, path, size, modified, file, askAbove, plate])
+}
+
+/** The plate the preview shows of a file with several: the one Klipper prints or printed last from it, else the first. */
+export function usePreviewPlate(path: string | null, meta: FileMeta | null | undefined): string | null {
+  const [filename, plate] = usePrinter((s) => [text(s.status.print_stats?.filename), text(s.status.print_stats?.plateindex)] as const)
+  const loaded = useGcodesFile(filename)
+  return path && plate && loaded === path && plateCount(meta) > 1 ? plate : null
 }

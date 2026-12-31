@@ -5,6 +5,7 @@ import { App } from './App'
 import { startPrinterConnection } from './state/printer'
 import { startUpdateCheck } from './lib/update-check'
 import { startValveOilStatus } from './state/valve-oil'
+import { startPeers } from './state/peers'
 import { startPrinterClock } from './state/printer-clock'
 import { clockStore, initLanguage, languageStore } from './i18n'
 import { useStore } from './lib/store'
@@ -14,6 +15,7 @@ startPrinterConnection()
 startUpdateCheck()
 startValveOilStatus()
 startPrinterClock()
+startPeers()
 startLoadRecovery()
 
 /**

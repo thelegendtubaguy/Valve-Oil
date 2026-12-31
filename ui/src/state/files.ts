@@ -8,6 +8,7 @@ import { recentJobs } from './history'
 import { toast } from '../components/toast'
 import { baseName, extOf, isLocked, joinPath, parentOf, rootProps, type FsEntry } from '../components/files/fs'
 import { errorText, saveBlob, saveUrl } from '../lib/browser'
+import { askBeforeUnload } from '../lib/page'
 import { fmtSize } from '../lib/format'
 import { record } from '../lib/json'
 import { t } from '../i18n'
@@ -210,6 +211,34 @@ export function useFileMeta(filename: string | null | undefined): FileMeta | nul
   if (entry) last.current = { name: filename, meta: entry.meta }
   else if (last.current?.name === filename) return last.current.meta
   return entry?.meta
+}
+
+const NO_METAS: Record<string, FileMeta | null | undefined> = {}
+/** The metadata of several files by name, each as useFileMeta gives one's. */
+export function useFilesMeta(names: readonly string[]): Record<string, FileMeta | null | undefined> {
+  const open = useConnected()
+  const key = [...new Set(names)].sort().join('\n')
+  const files = useMemo(() => (key ? key.split('\n') : []), [key])
+  const subscribe = useMemo(
+    () => (fn: () => void) => {
+      const off = files.map((f) => subscribeMeta(f)(fn))
+      return () => off.forEach((stop) => stop())
+    },
+    [files],
+  )
+  const last = useRef<{ files: string[]; entries: (MetaEntry | undefined)[]; metas: Record<string, FileMeta | null | undefined> }>({ files: [], entries: [], metas: NO_METAS })
+  const metas = useSyncExternalStore(subscribe, () => {
+    const entries = files.map((f) => metaCache.get(f))
+    if (last.current.files !== files || entries.some((e, i) => e !== last.current.entries[i])) {
+      // While a changed file is read again, what it showed stays.
+      last.current = { files, entries, metas: Object.fromEntries(files.map((f, i) => [f, entries[i] ? entries[i].meta : last.current.metas[f]])) }
+    }
+    return last.current.metas
+  })
+  useEffect(() => {
+    if (open) for (const f of files) if (!metaFresh(metaCache.get(f))) void fetchMeta(f)
+  }, [files, open, metas])
+  return metas
 }
 
 /**
@@ -541,10 +570,6 @@ export async function rescanMeta(filename: string) {
   return m
 }
 
-export async function enqueueJobs(filenames: string[]) {
-  await client.call('server.job_queue.post_job', { filenames })
-}
-
 /** A file's contents as text, never cached, for the editor. */
 export async function readText(root: string, path: string): Promise<string> {
   const r = await fetch(client.fileUrl(root, path), { cache: 'no-store' })
@@ -655,6 +680,11 @@ export function clearUploads() {
   uploads.set((list) => list.filter(isPending))
 }
 
+// Every upload goes through uploadOne, also one that isn't in the list. Closing the tab, reloading it, or going to another
+// printer would end it.
+let sending = 0
+if (typeof window !== 'undefined') askBeforeUnload(() => sending > 0 || uploads.get().some(isPending))
+
 /** Uploads one file into a folder of a root, without the upload list, for a file Valve Oil UI makes itself. */
 export function uploadFile(file: File, root: string, dir: string): Promise<void> {
   return uploadOne(file, root, dir, false)
@@ -667,6 +697,7 @@ function uploadOne(file: File, root: string, dir: string, print: boolean, id?: n
   if (dir) form.append('path', dir)
   if (print) form.append('print', 'true')
   form.append('file', file, file.name)
+  sending++
   return new Promise<void>((resolve, reject) => {
     const xhr = new XMLHttpRequest()
     xhr.open('POST', `${client.httpBase}/server/files/upload`)
@@ -686,7 +717,7 @@ function uploadOne(file: File, root: string, dir: string, print: boolean, id?: n
     xhr.onerror = () => reject(new Error(t('files.ops.upload_failed')))
     xhr.onabort = () => reject(new DOMException('Cancelled', 'AbortError'))
     xhr.send(form)
-  })
+  }).finally(() => sending--)
 }
 
 /**

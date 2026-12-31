@@ -4,7 +4,7 @@
 //! says the printer is getting ready, and once it heats, to put the spools on the bed. The filament rows open the Box
 //! slot picker's Material, Brand, and Filament pages. Home shows the running dry, from either client.
 
-use super::frame::CONTENT;
+use super::frame::content;
 use super::qbox::edit;
 use super::qbox::Step;
 use super::{scroll, Action};
@@ -24,7 +24,7 @@ const TEMP_STEP: f64 = 5.0;
 const HOURS_STEP: f64 = 1.0;
 const GAP: f32 = 12.0;
 /// A section label's line, and the gap under it.
-const LABEL: f32 = 16.5;
+const LABEL: f32 = 18.75;
 const LABEL_GAP: f32 = 6.0;
 const ROW: f32 = 56.0;
 const STEPPER: f32 = 64.0;
@@ -266,7 +266,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, d: &Dry) {
 /// Getting ready, or the spools' turn with Done.
 fn message(ui: &mut Ui<Action>, text: &str, done: bool) {
     let t = ui.theme;
-    let c = CONTENT;
+    let c = content();
     let style = TextStyle::new(22.0, BOLD);
     let block = 40.0 + 16.0 + lh(22.0) + if done { 24.0 + 56.0 } else { 0.0 };
     let top = c.center_y() - block / 2.0;
@@ -276,14 +276,14 @@ fn message(ui: &mut Ui<Action>, text: &str, done: bool) {
     widgets::text(ui, c.center_x() - w / 2.0, top + 56.0, lh(22.0), &fitted, style, t.ink);
     if done {
         let r = Rect::new(c.center_x() - 110.0, top + 56.0 + lh(22.0) + 24.0, 220.0, 56.0);
-        let label = Label::new(ui.tr("Done"), 17.0).icon(Icon::Check, 20.0);
+        let label = Label::new(ui.tr("Done"), 19.0).icon(Icon::Check, 20.0);
         widgets::button(ui, r, ButtonKind::Primary, label, act_of(Act::Done), true);
     }
 }
 
 /// The choices: the filament's rows on the left, the temperature and time on the right, and Start under them.
 fn summary(ui: &mut Ui<Action>, s: &State, d: &Dry) {
-    let c = CONTENT;
+    let c = content();
     let (top, bottom) = c.split_bottom(56.0, GAP);
     let (left, right) = top.split_left((top.w - GAP) / 2.0, GAP);
     let ready = s.printer.ready();
@@ -310,13 +310,13 @@ fn summary(ui: &mut Ui<Action>, s: &State, d: &Dry) {
     stepper(ui, Rect::new(right.x, y, right.w, STEPPER), &hours, (down.is_some(), up.is_some()), Act::Hours);
 
     let start = Rect::new(bottom.right() - 220.0, bottom.y, 220.0, bottom.h);
-    let label = Label::new(ui.locale().select("Start", "Начать"), 17.0).icon(Icon::Play, 20.0);
+    let label = Label::new(ui.locale().select("Start", "Начать"), 19.0).icon(Icon::Play, 20.0);
     widgets::button(ui, start, ButtonKind::Primary, label, act_of(Act::Start), ready);
     // The filament picked, in full, beside Start.
     if let Some(f) = database(s).and_then(|db| d.current(db)) {
-        let style = TextStyle::new(16.0, SEMIBOLD);
-        let top = bottom.center_y() - lh(16.0) / 2.0;
-        widgets::text_fit(ui, bottom.x, top, lh(16.0), &f.name, style, ui.theme.ink_2, start.x - GAP - bottom.x);
+        let style = TextStyle::new(17.0, SEMIBOLD);
+        let top = bottom.center_y() - lh(17.0) / 2.0;
+        widgets::text_fit(ui, bottom.x, top, lh(17.0), &f.name, style, ui.theme.ink_2, start.x - GAP - bottom.x);
     }
 }
 
@@ -361,18 +361,18 @@ fn row(ui: &mut Ui<Action>, r: Rect, first: bool, step: Step, value: Value) {
     ui.push(Draw::Icon { icon: Icon::ChevronRight, x: chevron, y: cy - 10.0, size: 20.0, color: ink_3 });
     let x = inner.x + 90.0 + 12.0;
     let room = chevron - 12.0 - x;
-    let style = TextStyle::new(17.0, SEMIBOLD);
-    let top = cy - lh(17.0) / 2.0;
+    let style = TextStyle::new(19.0, SEMIBOLD);
+    let top = cy - lh(19.0) / 2.0;
     match value {
         Value::Material(family, sub) => {
-            let w = widgets::text_fit(ui, x, top, lh(17.0), &family, style, ink, room);
+            let w = widgets::text_fit(ui, x, top, lh(19.0), &family, style, ink, room);
             if let Some(sub) = sub {
                 let rest = format!("· {sub}");
-                widgets::text_fit(ui, x + w + 8.0, top, lh(17.0), &rest, style, ink_3, (room - w - 8.0).max(0.0));
+                widgets::text_fit(ui, x + w + 8.0, top, lh(19.0), &rest, style, ink_3, (room - w - 8.0).max(0.0));
             }
         }
         Value::Text(text) => {
-            widgets::text_fit(ui, x, top, lh(17.0), &text, style, ink, room);
+            widgets::text_fit(ui, x, top, lh(19.0), &text, style, ink, room);
         }
     }
     ui.hit(r, action);

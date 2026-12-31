@@ -405,11 +405,6 @@ class PackageTreeTests(unittest.TestCase):
         ffi.emit_python_code(str(generated))
         self.assertIn(generated.read_text(encoding="utf-8"), prepared)
 
-    def test_the_package_ships_the_pinned_vo_klippy(self):
-        # scripts/build_vo_services.py builds it from rust/crates/vo-klippy and prints the digest to pin.
-        self.assertTrue(klipper_tree.VO_KLIPPY_PAYLOAD.is_file())
-        self.assertEqual(klipper_tree.sha256_file(klipper_tree.VO_KLIPPY_PAYLOAD), klipper_tree.VO_KLIPPY_SHA256)
-
     def test_the_vo_klippy_build_is_refused_unless_glibcs_python_can_load_it(self):
         from scripts import build_vo_services as build
 
@@ -444,7 +439,7 @@ class PackageTreeTests(unittest.TestCase):
         no_exports = "".join(line + "\n" for line in symbols.splitlines() if " vo_" not in line)
         self.assertEqual(build.library_problems(dynamic, no_exports), ["it exports none of the library's functions"])
 
-    def test_vo_klippy_is_staged_as_pinned_and_older_than_the_c_helper_library(self):
+    def test_vo_klippy_is_staged_as_packaged_and_older_than_the_c_helper_library(self):
         root = temp_path("vo-klipper-vo-klippy-")
         manifest, tree_source = fake_klipper_tree(root, load_manifest(REPO_ROOT / "installer/package.yaml"), FIRMWARE,
                                                   unit=False)
@@ -457,15 +452,22 @@ class PackageTreeTests(unittest.TestCase):
             klipper_tree.stage(tree, target, qidi_klippy=qidi, soc=SOC)
             self.assertEqual((target / klipper_tree.VO_KLIPPY).read_bytes(), klipper_tree.VO_KLIPPY_PAYLOAD.read_bytes())
             self.assertEqual(klipper_tree.read_marker(target)["files"][klipper_tree.VO_KLIPPY]["sha256"],
-                             klipper_tree.VO_KLIPPY_SHA256)
+                             klipper_tree.sha256_file(klipper_tree.VO_KLIPPY_PAYLOAD))
             # Klipper rebuilds c_helper.so when anything beside it is newer, and the printers have no compiler.
             self.assertTrue(klipper_tree.chelper_newest(target))
             self.assertEqual(klipper_tree.state(target, tree), klipper_tree.CURRENT)
-            # A library that isn't the pinned build makes no tree.
-            with mock.patch.object(klipper_tree, "VO_KLIPPY_SHA256", "0" * 64), \
+            # A library that isn't the one the plan was made with makes no tree, and neither does a package without one.
+            other = root / "other_vo_klippy.so"
+            other.write_bytes(b"\x7fELF another build")
+            with mock.patch.object(klipper_tree, "VO_KLIPPY_PAYLOAD", other), \
                     self.assertRaises(klipper_tree.KlipperTreeError):
-                klipper_tree.stage(tree, root / "unpinned", qidi_klippy=qidi, soc=SOC)
-            self.assertFalse((root / "unpinned" / klipper_tree.MARKER).exists())
+                klipper_tree.stage(tree, root / "changed", qidi_klippy=qidi, soc=SOC)
+            self.assertFalse((root / "changed" / klipper_tree.MARKER).exists())
+            unmade = klipper_tree.plan(source=klipper_tree.TREE_SOURCE, printer="max4", firmware=FIRMWARE,
+                                       package_version="test", extra_modules=(), qidi_modules=pins)
+            with mock.patch.object(klipper_tree, "VO_KLIPPY_PAYLOAD", root / "missing.so"), \
+                    self.assertRaises(klipper_tree.KlipperTreeError):
+                unmade.expected()
             # No module of Valve Oil's takes its place.
             module = root / "module.py"
             module.write_text("# a module\n", encoding="utf-8")

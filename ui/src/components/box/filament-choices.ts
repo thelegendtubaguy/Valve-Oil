@@ -1,6 +1,6 @@
 // What the Box slot filament and spool tag dialogs offer, from Valve Oil's filament library and the Box's slots:
 // material families with their types under them, brands Generic first, filaments named by what sets them apart, the named
-// palette, Same as, and In use, and the filament a slot given a Spoolman spool holds. The VO screen keeps the same rules
+// palette, Same as, and In use, and the filament a slot given a spool holds. The VO screen keeps the same rules
 // in `rust/crates/vo-screen/src/data/filaments.rs`.
 import { QIDI_BOX_EXTERNAL_SLOT, type QidiBoxSlot, type QidiFilament } from '../../qidi/qidi-box'
 import { t, type MessageKey } from '../../i18n'
@@ -72,6 +72,9 @@ export function filamentForType(database: readonly QidiFilament[], type: string,
   return productsOf(database, type, brand ?? null)[0]
 }
 
+/** A filament's brand and name as one, unless the name already starts with the brand ("QIDI PLA Basic"). */
+export const brandedName = (vendor: string | null | undefined, name: string) => (vendor && !name.toLowerCase().startsWith(vendor.toLowerCase()) ? `${vendor} ${name}` : name)
+
 /** A filament named without the brand and the type already chosen: QIDI PLA Matte Basic is Matte Basic, Bambu PLA stays PLA. */
 export function productLabel(f: QidiFilament) {
   const drop = (name: string, prefix: string) => (prefix && name.startsWith(`${prefix} `) && name.length > prefix.length + 1 ? name.slice(prefix.length + 1) : name)
@@ -132,9 +135,14 @@ export function inUseColors(slots: readonly QidiBoxSlot[], edited: number): InUs
   return [...out.values()]
 }
 
+/** A slot's name as its dialogs' title. */
+export const slotTitle = (slot: Pick<QidiBoxSlot, 'index' | 'label'>) => (slot.index === QIDI_BOX_EXTERNAL_SLOT ? t('box.external_spool') : t('box.box_slot', { box: Math.floor(slot.index / 4) + 1, slot: slot.label }))
+
 // ---- saving ----
 
 export type SlotChoice = { filament: string | null; color: string | null }
+
+const colorsLine = (index: number, colors: readonly string[]) => `SAVE_VARIABLE VARIABLE=color_slot${index} VALUE="[${colors.map((c) => `'${c.slice(1).toUpperCase()}'`).join(',')}]"`
 
 /** The SAVE_VARIABLE lines that save a slot's choice, only for what changed: its QF filament ID and a one-element RGB list. */
 export function slotSaveLines(index: number, choice: SlotChoice, saved: SlotChoice) {
@@ -142,23 +150,29 @@ export function slotSaveLines(index: number, choice: SlotChoice, saved: SlotChoi
   const lines: string[] = []
   if (filament == null) return lines
   if (filament !== saved.filament) lines.push(`SAVE_VARIABLE VARIABLE=filament_slot${index} VALUE='"${filament}"'`)
-  if (color != null && !sameColor(color, saved.color)) lines.push(`SAVE_VARIABLE VARIABLE=color_slot${index} VALUE="['${color.slice(1).toUpperCase()}']"`)
+  if (color != null && !sameColor(color, saved.color)) lines.push(colorsLine(index, [color]))
   return lines
 }
 
-// ---- a Spoolman spool's filament ----
+// ---- a spool's filament ----
 
 const sameText = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+
+const hexColor = (color: string | undefined) => (color && /^#[0-9a-f]{6}/i.test(color) ? color.slice(0, 7).toUpperCase() : null)
 
 /**
  * What a slot given a Spoolman spool holds, from the filaments `database` offers: a filament of the spool's material,
  * and the spool's color. The filament is the one the spool's vendor and name make, else the slot's own when it's that
  * material from that vendor, else the vendor's first of that material, else the material's as a type choice lands on
  * it. Null when the spool has no material or none in the database is it, so the slot keeps what it has. Names compare
- * whatever their case. The VO screen's `spool_filament` does the same.
+ * whatever their case. A spool from the printer's library (`library`) names its filament by ID, which finds one renamed
+ * since, and goes by the rest once that filament is gone. The VO screen's `spool_filament` does the same.
  */
-export function spoolFilament(database: readonly QidiFilament[], slot: Pick<QidiBoxSlot, 'filamentId'>, spool: Spool): SlotChoice | null {
+export function spoolFilament(database: readonly QidiFilament[], slot: Pick<QidiBoxSlot, 'filamentId'>, spool: Spool, library = false): SlotChoice | null {
   const f = spool.filament
+  const color = hexColor(f.colors?.[0])
+  const byId = library ? libraryFilament(database, f.external_id) : undefined
+  if (byId) return { filament: byId.id, color }
   const material = f.material?.trim()
   const vendor = f.vendor?.name?.trim() || null
   const name = f.name?.trim() || null
@@ -170,18 +184,21 @@ export function spoolFilament(database: readonly QidiFilament[], slot: Pick<Qidi
   const named = name != null ? ofMaterial.find((d) => byVendor(d) && [d.name, shortName(d), productLabel(d)].some((n) => sameText(n, name))) : undefined
   const own = ofMaterial.find((d) => (vendor == null || byVendor(d)) && d.id === slot.filamentId)
   const filament = named ?? own ?? ofMaterial.find(byVendor) ?? filamentForType(database, ofMaterial[0].type, null)
-  if (!filament) return null
-  const color = f.colors?.[0]
-  return { filament: filament.id, color: color && /^#[0-9a-f]{6}/i.test(color) ? color.slice(0, 7).toUpperCase() : null }
+  return filament ? { filament: filament.id, color } : null
 }
 
 /**
  * The lines that set slot `index`'s filament from `spool`, as its Save would, or none when the slot can't be edited now,
- * the library has none of the spool's material, or nothing changes.
+ * the library has none of the spool's material, or nothing changes. A spool from the printer's library (`library`) gives
+ * the slot all its colors, since the library takes a slot's colors back when they change.
  */
-export function spoolSlotLines(box: BoxState, database: readonly QidiFilament[], index: number | null, spool: Spool | null): string[] {
+export function spoolSlotLines(box: BoxState, database: readonly QidiFilament[], index: number | null, spool: Spool | null, library = false): string[] {
   const slot = slotByIndex(box, index)
   if (!slot || !spool || !box.canEditFilament || (box.busy && !box.spareSlots.includes(slot.index))) return []
-  const choice = spoolFilament(database, slot, spool)
-  return choice ? slotSaveLines(slot.index, choice, { filament: slot.filamentId, color: slot.color }) : []
+  const choice = spoolFilament(database, slot, spool, library)
+  if (!choice) return []
+  const saved = { filament: slot.filamentId, color: slot.color }
+  const colors = (spool.filament.colors ?? []).map(hexColor).filter((c) => c != null)
+  if (!library || !colors.length) return slotSaveLines(slot.index, choice, saved)
+  return [...slotSaveLines(slot.index, { ...choice, color: null }, saved), colorsLine(slot.index, colors)]
 }

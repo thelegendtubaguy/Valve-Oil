@@ -10,6 +10,7 @@ import { SlotPanel } from '../box/SlotPanel'
 import { ToolMapDialog } from '../box/ToolMapDialog'
 import { FilamentRail } from '../box/FilamentRail'
 import { Operation, PauseError } from '../box/Operation'
+import { FeedStoppedNotice } from '../box/FeedStoppedNotice'
 import { Card, Notice, Toggle } from '../ui'
 import { boxCommands, slotByIndex, useBox, boxSwitch, QIDI_BOX_EXTERNAL_SLOT, type BoxState } from '../../state/box'
 import { useKlippyReady } from '../../state/printer'
@@ -60,6 +61,7 @@ export function BoxDeck() {
           {(box.task || box.sent) && <Operation box={box} />}
           {box.pauseError && <PauseError error={box.pauseError} />}
           <FilamentRail box={box} onSelect={setSelected} />
+          <FeedStoppedNotice />
           {!box.flowPaused &&
             box.warnings.map((w) => (
               <Notice key={w} tone="warn" icon={<CircleAlert size={15} />}>

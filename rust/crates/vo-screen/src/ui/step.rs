@@ -1,7 +1,7 @@
 //! Drawing steps: a frame is the list of these, in paint order. Each knows the pixels it can touch and, for flat
 //! boxes, the area it paints in one color, which is what lets a change be redrawn without redrawing its card.
 
-use crate::gfx::canvas::{rrect_path, Canvas};
+use crate::gfx::canvas::{Canvas, Wedge};
 use crate::gfx::color::Color;
 use crate::gfx::geom::{IRect, Rect, Scale};
 use crate::gfx::icons::Icon;
@@ -48,6 +48,8 @@ pub enum Step {
     Image { image: Rc<Image>, x: i32, y: i32, clip: Rect, radii: [f32; 4], opacity: f32 },
     /// A line through points, `width` wide, solid or dashed (on, off).
     Polyline { points: Rc<[(f32, f32)]>, color: Color, width: f32, dash: Option<(f32, f32)> },
+    /// The area under a line through points, each right of the one before, down to `floor`, fading towards it.
+    Fade { points: Rc<[(f32, f32)]>, floor: f32, color: Color },
     /// A circle, filled and/or stroked (color, width, dash).
     Circle { cx: f32, cy: f32, r: f32, fill: Option<Color>, stroke: Option<(Color, f32, Option<(f32, f32)>)> },
     /// A filament spool as VO UI's `SpoolGlyph` draws it.
@@ -110,12 +112,24 @@ pub struct SpoolLook {
     pub present: bool,
     /// The slot feeding the toolhead: a dashed accent ring around it.
     pub loaded: bool,
+    /// How far round the filament goes ([`filament_degrees`]).
+    pub degrees: u16,
     pub surface: Color,
     pub ink_3: Color,
     pub line_strong: Color,
     pub accent: Color,
     /// Device pixels to a CSS px, for the glyph's fixed insets, strokes and dashes.
     pub scale: f32,
+}
+
+/// How far round the filament goes on a spool with `left` of it, 0 to 1, clockwise from noon in degrees, by the rule of
+/// VO UI's `SpoolGlyph`: half is noon to 6, and never less than a fifth, so its color can always be told. One whose use
+/// isn't known is full.
+///
+/// In whole degrees, about half a pixel at a Box slot's edge, so a print draws its spool again only when it looks
+/// different.
+pub fn filament_degrees(left: Option<f32>) -> u16 {
+    (left.unwrap_or(1.0).clamp(0.2, 1.0) * 360.0).round() as u16
 }
 
 fn hash_f32<H: Hasher>(v: f32, h: &mut H) {
@@ -168,6 +182,14 @@ impl Step {
                     hash_f32(*b, h);
                 }
             }
+            Step::Fade { points, floor, color } => {
+                for (x, y) in points.iter() {
+                    hash_f32(*x, h);
+                    hash_f32(*y, h);
+                }
+                hash_f32(*floor, h);
+                hash_color(color, h);
+            }
             Step::Circle { cx, cy, r, fill, stroke } => {
                 [*cx, *cy, *r].iter().for_each(|v| hash_f32(*v, h));
                 fill.hash(h);
@@ -182,7 +204,7 @@ impl Step {
             }
             Step::Spool(s) => {
                 [s.cx, s.cy, s.r].iter().for_each(|v| hash_f32(*v, h));
-                (s.color, s.present, s.loaded, s.surface, s.ink_3, s.line_strong, s.accent).hash(h);
+                (s.color, s.present, s.loaded, s.degrees, s.surface, s.ink_3, s.line_strong, s.accent).hash(h);
                 hash_f32(s.scale, h);
             }
             Step::Polygon { points, fill, stroke } => {
@@ -238,6 +260,11 @@ impl Step {
                     return IRect::default();
                 }
                 Rect::new(x0, y0, x1 - x0, y1 - y0).inset(-width).outer().grow(1)
+            }
+            Step::Fade { points, floor, .. } => {
+                let (Some(first), Some(last)) = (points.first(), points.last()) else { return IRect::default() };
+                let top = points.iter().fold(*floor, |top, p| top.min(p.1));
+                Rect::new(first.0, top, last.0 - first.0, floor - top).outer()
             }
             Step::Circle { cx, cy, r, stroke, .. } => {
                 let w = stroke.map_or(0.0, |(_, w, _)| w);
@@ -390,6 +417,9 @@ impl Step {
                 width: stroke(*width),
                 dash: dash(*d),
             },
+            Step::Fade { points, floor, color } => {
+                Step::Fade { points: points.iter().map(point).collect(), floor: scale.y(*floor), color: *color }
+            }
             Step::Circle { cx, cy, r, fill, stroke: o } => {
                 Step::Circle { cx: scale.x(*cx), cy: scale.y(*cy), r: scale.len(*r), fill: *fill, stroke: outline(*o) }
             }
@@ -400,6 +430,7 @@ impl Step {
                 color,
                 present,
                 loaded,
+                degrees,
                 surface,
                 ink_3,
                 line_strong,
@@ -412,6 +443,7 @@ impl Step {
                 color: *color,
                 present: *present,
                 loaded: *loaded,
+                degrees: *degrees,
                 surface: *surface,
                 ink_3: *ink_3,
                 line_strong: *line_strong,
@@ -449,24 +481,27 @@ impl Step {
             Step::Image { image, x, y, clip, radii, opacity } => c.image(image, *x, *y, *clip, *radii, *opacity),
             // Sparklines move every few seconds, so a cached layer would mostly be drawn and thrown away.
             Step::Polyline { points, color, width, dash } => c.polyline(points, *width, *color, *dash),
+            Step::Fade { points, floor, color } => c.fade_under(points, *floor, *color),
             Step::Circle { cx, cy, r, fill, stroke } => c.circle(*cx, *cy, *r, *fill, *stroke),
             Step::Spool(s) => {
                 // Kept by its look and where it sits inside a pixel, not where it is: a scrolling column of spools
                 // moves by whole pixels, and each is drawn once rather than in every frame of the scroll.
                 let bounds = self.bounds(c.fonts);
-                let (fx, fy) = (s.cx - s.cx.floor(), s.cy - s.cy.floor());
+                // On the smaller panel a scroll lands anywhere in a pixel, so that's taken to a quarter of one.
+                let within = |v: f32| ((v - v.floor()) * 4.0).round() / 4.0;
+                let (fx, fy) = (within(s.cx), within(s.cy));
                 let (kx, ky) = (s.cx.floor() as i32 - bounds.x, s.cy.floor() as i32 - bounds.y);
                 let mut h = crate::gfx::hash::FxHasher::default();
                 "spool".hash(&mut h);
                 hash_f32(s.r, &mut h);
-                (s.color, s.present, s.loaded, s.surface, s.ink_3, s.line_strong, s.accent).hash(&mut h);
+                (s.color, s.present, s.loaded, s.degrees, s.surface, s.ink_3, s.line_strong, s.accent).hash(&mut h);
                 (fx.to_bits(), fy.to_bits(), kx, ky, bounds.w, bounds.h).hash(&mut h);
                 let at = SpoolLook { cx: fx + kx as f32, cy: fy + ky as f32, ..*s };
                 c.layer(h.finish(), bounds, |c| draw_spool(c, &at))
             }
             Step::Polygon { points, fill, stroke } => {
-                if let (Some(fill), Some(path)) = (fill, polygon_path(points)) {
-                    c.fill_path(&path, *fill, tiny_skia::FillRule::EvenOdd);
+                if let Some(fill) = fill {
+                    c.polygon(points, *fill);
                 }
                 if let Some((color, width, dash)) = stroke {
                     let mut closed: Vec<(f32, f32)> = points.to_vec();
@@ -516,19 +551,30 @@ fn draw_spool(c: &mut Canvas, s: &SpoolLook) {
         c.circle(cx, cy, r - 2.0 * k, None, Some((stroke, line(1.5), dash)));
         return;
     };
+    let (hub, full) = (r * 0.38, r - 3.0 * k);
     let light = ((color.r as u32) << 16 | (color.g as u32) << 8 | color.b as u32) > 0x999999;
-    let outline = color.luma() < 0.25;
-    c.circle(cx, cy, r - 3.0 * k, Some(color), outline.then_some((s.ink_3, line(1.2), None)));
-    // The highlight: white from 0.5 to 0 across the first 60% of a gradient centred up and left of the middle, drawn
-    // at 0.5. In the circle's bounding box: centre at (0.35, 0.3), radius 0.8 of its side.
-    let side = 2.0 * (r - 3.0 * k);
-    let (fx, fy, gr) = (cx - side / 2.0 + 0.35 * side, cy - side / 2.0 + 0.3 * side, 0.8 * side);
-    c.highlight(cx, cy, r - 3.0 * k, (fx, fy, gr), 0.25, 0.6);
-    let ring = if light { Color::hex_alpha(0x000000, 2.0 / 15.0) } else { Color::hex_alpha(0xffffff, 2.0 / 15.0) };
-    for i in 0..4 {
-        c.circle(cx, cy, r * 0.44 + i as f32 * r * 0.11, None, Some((ring, line(1.0), None)));
+    let outline = (color.luma() < 0.25).then_some((s.ink_3, line(1.2), None));
+    let part = (s.degrees < 360).then(|| Wedge::new(cx, cy, s.degrees as f32));
+    if part.is_some() {
+        c.circle(cx, cy, full, Some(s.surface), Some((s.line_strong, line(1.5), None)));
     }
-    c.circle(cx, cy, r * 0.38, Some(s.surface), None);
+    c.within(part, |c| {
+        c.circle(cx, cy, full, Some(color), outline);
+        // The highlight: white from 0.5 to 0 across the first 60% of a gradient centred up and left of the middle,
+        // drawn at 0.5. In the circle's bounding box: centre at (0.35, 0.3), radius 0.8 of its side.
+        let side = 2.0 * full;
+        let (fx, fy, gr) = (cx - full + 0.35 * side, cy - full + 0.3 * side, 0.8 * side);
+        c.highlight(cx, cy, full, (fx, fy, gr), 0.25, 0.6);
+        let ring = if light { Color::hex_alpha(0x000000, 2.0 / 15.0) } else { Color::hex_alpha(0xffffff, 2.0 / 15.0) };
+        for at in (0..4).map(|i| r * 0.44 + i as f32 * r * 0.11).filter(|at| *at < full) {
+            c.circle(cx, cy, at, None, Some((ring, line(1.0), None)));
+        }
+    });
+    if let (Some(part), Some((ink, width, _))) = (part, outline) {
+        // The two straight edges, meeting under the hub.
+        c.polyline(&[(cx, cy - full), (cx, cy), (cx + part.end.0 * full, cy + part.end.1 * full)], width, ink, None);
+    }
+    c.circle(cx, cy, hub, Some(s.surface), None);
     if s.loaded {
         c.circle(cx, cy, r + k, None, Some((s.accent, line(1.5), Some((3.0 * k, 3.0 * k)))));
     }
@@ -574,22 +620,6 @@ impl Item {
         bounds.hash(&mut h);
         Item { step, bounds, hash: h.finish() }
     }
-}
-
-fn polygon_path(points: &[(f32, f32)]) -> Option<tiny_skia::Path> {
-    let (first, rest) = points.split_first()?;
-    let mut pb = tiny_skia::PathBuilder::new();
-    pb.move_to(first.0, first.1);
-    for (x, y) in rest {
-        pb.line_to(*x, *y);
-    }
-    pb.close();
-    pb.finish()
-}
-
-/// A rounded rectangle path, re-exported for widgets that draw their own shapes.
-pub fn rounded(r: Rect, radius: f32) -> Option<tiny_skia::Path> {
-    rrect_path(r, [radius; 4])
 }
 
 #[cfg(test)]
@@ -651,6 +681,15 @@ mod tests {
 
     const SMALL: Scale = Scale::of_480x272();
 
+    /// Equal within a thousandth of a pixel, as 0.6 is in floating point.
+    fn near(a: f32, b: f32) -> bool {
+        (a - b).abs() < 1e-3
+    }
+
+    fn near_rect(a: Rect, b: Rect) -> bool {
+        near(a.x, b.x) && near(a.y, b.y) && near(a.w, b.w) && near(a.h, b.h)
+    }
+
     fn resize(image: &Rc<Image>, w: usize, h: usize) -> Rc<Image> {
         Rc::new(image.resized(w, h))
     }
@@ -663,6 +702,7 @@ mod tests {
             color: Some(Color::hex(0xd03030)),
             present: true,
             loaded: true,
+            degrees: 360,
             surface: Color::hex(0x161c25),
             ink_3: Color::hex(0x808080),
             line_strong: Color::hex(0x404040),
@@ -697,6 +737,7 @@ mod tests {
                 opacity: 1.0,
             },
             Step::Polyline { points: points.clone(), color: Color::WHITE, width: 2.0, dash: Some((4.0, 4.0)) },
+            Step::Fade { points: points.clone(), floor: 60.0, color: Color::WHITE },
             Step::Circle {
                 cx: 200.0,
                 cy: 100.0,
@@ -707,6 +748,64 @@ mod tests {
             Step::Spool(spool(1.0)),
             Step::Polygon { points, fill: Some(Color::WHITE), stroke: Some((Color::BLACK, 1.5, None)) },
         ]
+    }
+
+    /// `step` moved right by `dx` and down by `dy`, a picture by whole pixels.
+    fn moved(mut step: Step, dx: f32, dy: f32) -> Step {
+        let along = |points: &Rc<[(f32, f32)]>| points.iter().map(|&(x, y)| (x + dx, y + dy)).collect();
+        match &mut step {
+            Step::Box { r, .. } => (r.x, r.y) = (r.x + dx, r.y + dy),
+            Step::Text { x, baseline: y, .. } | Step::Icon { x, y, .. } => (*x, *y) = (*x + dx, *y + dy),
+            Step::Image { x, y, clip, .. } => {
+                (*x, *y) = (*x + dx as i32, *y + dy as i32);
+                (clip.x, clip.y) = (clip.x + dx, clip.y + dy);
+            }
+            Step::Polyline { points, .. } | Step::Polygon { points, .. } => *points = along(points),
+            Step::Fade { points, floor, .. } => (*points, *floor) = (along(points), *floor + dy),
+            Step::Circle { cx, cy, .. } => (*cx, *cy) = (*cx + dx, *cy + dy),
+            Step::Spool(s) => (s.cx, s.cy) = (s.cx + dx, s.cy + dy),
+            Step::ShelfSpool(s) => (s.cx, s.cy) = (s.cx + dx as i32, s.cy + dy as i32),
+        }
+        step
+    }
+
+    /// Wherever a step sits inside a pixel, a part of it gives the pixels drawing it whole does. The renderer draws only
+    /// what changed, and that in bands, so a step is cut at other places in a partial redraw than in a full one.
+    #[test]
+    fn every_kind_draws_the_same_cut_anywhere() {
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f32 / (1u64 << 53) as f32
+        };
+        let (fonts, icons) = (Fonts::new(), crate::gfx::icons::Icons::default());
+        let draw = |step: &Step, region: IRect| {
+            let mut buf = vec![0u32; (region.w * region.h) as usize];
+            let mut c = Canvas::new(&mut buf, region, &fonts, &icons);
+            c.clear(Color::hex(0x0b0f15));
+            step.draw(&mut c);
+            buf
+        };
+        for case in 0..400 {
+            let (dx, dy) = (next() * 400.0, next() * 250.0);
+            for step in every_kind() {
+                let step = moved(step, dx, dy);
+                let whole_area = step.bounds(&fonts).grow(2);
+                let whole = draw(&step, whole_area);
+                let mut within = |start: i32, len: i32| start + (next() * len as f32) as i32;
+                let (x, y) = (within(whole_area.x, whole_area.w - 1), within(whole_area.y, whole_area.h - 1));
+                let (w, h) = (within(1, whole_area.right() - x), within(1, whole_area.bottom() - y));
+                let part_area = IRect::new(x, y, w, h).intersect(&whole_area);
+                let part = draw(&step, part_area);
+                for (row, line) in part.chunks_exact(part_area.w as usize).enumerate() {
+                    let from = (part_area.y - whole_area.y) as usize + row;
+                    let from = from * whole_area.w as usize + (part_area.x - whole_area.x) as usize;
+                    assert!(whole[from..][..line.len()] == *line, "case {case}: {step:?} cut to {part_area:?}");
+                }
+            }
+        }
     }
 
     /// At 800x480 `scaled` gives back the step as recorded.
@@ -725,17 +824,17 @@ mod tests {
             fill: Color::WHITE,
             ring: Some(Ring::outset(Color::BLACK, 3.0)),
         };
-        // 100 -> 71.25, 56 -> 32.5, 300 -> 183.75; 156.5 isn't whole, so it stays at 89.03125.
+        // 100 -> 60, 56 -> 33.6, 300 -> 180; 156.5 isn't whole, so it stays at 93.9.
         let Step::Box { r, radius, fill, ring } = step.scaled(&SMALL, &Fonts::new(), &mut resize) else { panic!() };
-        assert_eq!(r, Rect::new(71.0, 33.0, 113.0, 89.03125 - 33.0));
-        assert_eq!((radius, fill), (7.875, Color::WHITE));
+        assert!(near_rect(r, Rect::new(60.0, 34.0, 120.0, 93.9 - 34.0)), "{r:?}");
+        assert!(near(radius, 8.4) && fill == Color::WHITE);
         assert_eq!(ring, Some(Ring::outset(Color::BLACK, 2.0)));
         let screen = Step::Box { r: Rect::new(0.0, 0.0, 800.0, 480.0), radius: 0.0, fill: Color::WHITE, ring: None };
         let Step::Box { r, .. } = screen.scaled(&SMALL, &Fonts::new(), &mut resize) else { panic!() };
         assert_eq!(r, Rect::new(0.0, 0.0, 480.0, 272.0));
-        let rail = Step::Box { r: Rect::new(-1.0, 0.0, 85.0, 481.0), radius: 0.0, fill: Color::WHITE, ring: None };
+        let rail = Step::Box { r: Rect::new(-1.0, 0.0, 85.0, 454.0), radius: 0.0, fill: Color::WHITE, ring: None };
         let Step::Box { r, .. } = rail.scaled(&SMALL, &Fonts::new(), &mut resize) else { panic!() };
-        assert_eq!(r, Rect::new(0.0, 0.0, 62.0, 272.0));
+        assert_eq!(r, Rect::new(0.0, 0.0, 50.0, 272.0));
     }
 
     /// An empty box, or one wholly off the screen, stays out of sight: it neither grows to a pixel nor reaches into
@@ -804,31 +903,31 @@ mod tests {
         let scaled = |text: &str, style: TextStyle| {
             let step = Step::Text { x: 10.0, baseline: 20.0, text: text.into(), style, color: Color::WHITE };
             let Step::Text { style: device, .. } = step.scaled(&SMALL, &fonts, &mut resize) else { panic!() };
-            let (planned, drawn) = (fonts.measure(text, &style) * 9.0 / 16.0, fonts.measure(text, &device));
+            let (planned, drawn) = (fonts.measure(text, &style) * SMALL.s, fonts.measure(text, &device));
             (device, planned, drawn)
         };
-        for style in [TextStyle::new(13.0, 700).tracking(0.07), TextStyle::new(14.0, 600)] {
+        for style in [TextStyle::new(13.0, 700).tracking(0.07), TextStyle::new(13.0, 600)] {
             let (device, planned, drawn) = scaled("EXTRUDER", style);
             assert_eq!(device.size, MIN_TEXT);
             assert!(device.tracking < style.tracking && device.tracking > MIN_TRACKING, "{device:?}");
             assert!(drawn <= planned + 1e-3 && planned - drawn < 0.5, "{drawn} for {planned}");
         }
         // A section label would need tracking tighter than the bound: it stops there and is raised less.
-        let label = crate::ui::widgets::SECTION_LABEL;
+        let label = TextStyle::new(11.0, 700).tracking(0.07);
         let (device, planned, drawn) = scaled("EXTRUDER", label);
         assert_eq!(device.tracking, MIN_TRACKING);
-        assert!(device.size > label.size * 9.0 / 16.0 && device.size < MIN_TEXT, "{device:?}");
+        assert!(device.size > label.size * SMALL.s && device.size < MIN_TEXT, "{device:?}");
         assert!(drawn <= planned + 0.001 && planned - drawn < 0.5, "{drawn} for {planned}");
         // Text tracked tighter than the bound already has no room to be raised: it is only scaled.
         let tight = TextStyle::new(11.0, 700).tracking(-0.06);
         let (device, planned, drawn) = scaled("EXTRUDER", tight);
-        assert_eq!((device.size, device.tracking), (11.0 * 9.0 / 16.0, -0.06));
+        assert_eq!((device.size, device.tracking), (11.0 * SMALL.s, -0.06));
         assert!(drawn <= planned + 1e-3, "{drawn} for {planned}");
         // Empty text is only scaled.
-        assert_eq!(scaled("", tight).0.size, 11.0 * 9.0 / 16.0);
+        assert_eq!(scaled("", tight).0.size, 11.0 * SMALL.s);
         // Text that scales to the smallest size or more is only scaled.
         let (device, ..) = scaled("EXTRUDER", TextStyle::new(15.0, 700).tracking(0.07));
-        assert_eq!((device.size, device.tracking), (15.0 * 9.0 / 16.0, 0.07));
+        assert_eq!((device.size, device.tracking), (15.0 * SMALL.s, 0.07));
     }
 
     #[test]
@@ -841,14 +940,15 @@ mod tests {
             color: Color::WHITE,
         };
         let Step::Text { x, baseline, style, .. } = text.scaled(&SMALL, &Fonts::new(), &mut resize) else { panic!() };
-        assert_eq!((x, baseline, style.size, style.weight, style.tracking), (79.125, 74.6875, 18.0, 700, 0.05));
+        assert!(near(x, 68.4) && near(baseline, 78.6) && near(style.size, 19.2), "{x} {baseline} {style:?}");
+        assert_eq!((style.weight, style.tracking), (700, 0.05));
         let icon = Step::Icon { icon: Icon::ArrowDown, x: 101.0, y: 33.0, size: 22.0, color: Color::WHITE };
         let scaled = icon.scaled(&SMALL, &Fonts::new(), &mut resize);
         let Step::Icon { x, y, size, .. } = scaled else { panic!() };
-        // 71.8125, 19.5625, 12.375, each rounded.
-        assert_eq!((x, y, size), (72.0, 20.0, 12.0));
+        // 60.6, 19.8, 13.2, each rounded.
+        assert_eq!((x, y, size), (61.0, 20.0, 13.0));
         let fonts = Fonts::new();
-        assert_eq!(scaled.bounds(&fonts), IRect::new(72, 20, 12, 12));
+        assert_eq!(scaled.bounds(&fonts), IRect::new(61, 20, 13, 13));
         let region = IRect::new(60, 10, 40, 40);
         let px = pixels(&scaled, region);
         let drawn = (0..px.len()).filter(|&i| px[i] != px[0]).fold(IRect::default(), |acc, i| {
@@ -876,12 +976,12 @@ mod tests {
         let Step::Image { image, x, y, clip, radii, opacity } = step.scaled(&SMALL, &Fonts::new(), &mut cache) else {
             panic!()
         };
-        // The picture is 71.8125 to 94.3125 across and 29.125 to 46 down; the clip snaps as a box does, to 71..95 and
-        // 29..46, inside the picture's whole pixels.
-        assert_eq!(asked, [(7, 24, 18)]);
-        assert_eq!((image.width, image.height, x, y), (24, 18, 71, 29));
-        assert_eq!(clip, Rect::new(71.0, 29.0, 24.0, 17.0));
-        assert_eq!((radii, opacity), ([6.75, 0.0, 6.75, 0.0], 0.5));
+        // The picture is 60.6 to 84.6 across and 30 to 48 down; the clip snaps as a box does, to 59..86 and 30..48,
+        // and is held inside the picture's whole pixels, 60..85 and 30..49.
+        assert_eq!(asked, [(7, 25, 19)]);
+        assert_eq!((image.width, image.height, x, y), (25, 19, 60, 30));
+        assert_eq!(clip, Rect::new(60.0, 30.0, 25.0, 18.0));
+        assert!(near(radii[0], 7.2) && radii[1] == 0.0 && near(radii[2], 7.2) && opacity == 0.5);
     }
 
     #[test]
@@ -910,7 +1010,7 @@ mod tests {
             assert!(clip.w >= 22.0 && clip.h >= 16.0, "{clip:?}");
         }
         asked.dedup();
-        assert_eq!(asked, [(24, 18)]);
+        assert_eq!(asked, [(25, 19)]);
     }
 
     #[test]
@@ -920,25 +1020,29 @@ mod tests {
         let Step::Polyline { points: p, width, dash, .. } = line.scaled(&SMALL, &Fonts::new(), &mut resize) else {
             panic!()
         };
-        assert_eq!((&p[..], width, dash), (&[(15.0, 10.0), (33.0, 28.0)][..], 1.0, Some((4.5, 2.25))));
+        let (a, b) = (p[0], p[1]);
+        assert!(near(a.0, 0.0) && near(a.1, 9.6) && near(b.0, 19.2) && near(b.1, 28.8), "{p:?}");
+        let (on, off) = dash.unwrap();
+        assert!(width == 1.0 && near(on, 4.8) && near(off, 2.4));
         let shape = Step::Polygon { points, fill: None, stroke: Some((Color::WHITE, 4.0, None)) };
         let Step::Polygon { stroke, .. } = shape.scaled(&SMALL, &Fonts::new(), &mut resize) else { panic!() };
-        assert_eq!(stroke, Some((Color::WHITE, 2.25, None)));
+        assert!(matches!(stroke, Some((Color::WHITE, w, None)) if near(w, 2.4)), "{stroke:?}");
         let circle = Step::Circle { cx: 16.0, cy: 0.0, r: 32.0, fill: None, stroke: Some((Color::WHITE, 0.5, None)) };
         let Step::Circle { cx, cy, r, stroke, .. } = circle.scaled(&SMALL, &Fonts::new(), &mut resize) else {
             panic!()
         };
-        assert_eq!((cx, cy, r, stroke), (24.0, 1.0, 18.0, Some((Color::WHITE, 1.0, None))));
+        assert!(near(cx, 9.6) && near(cy, 0.0) && near(r, 19.2), "{cx} {cy} {r}");
+        assert_eq!(stroke, Some((Color::WHITE, 1.0, None)));
         let Step::Spool(s) = Step::Spool(spool(1.0)).scaled(&SMALL, &Fonts::new(), &mut resize) else { panic!() };
-        // Its strokes keep a whole pixel, as other strokes do: an empty slot's dashed ring is 1 px, not 0.84.
-        let region = IRect::new(50, 15, 45, 40);
+        // Its strokes keep a whole pixel, as other strokes do: an empty slot's dashed ring is 1 px, not 0.9.
+        let region = IRect::new(40, 15, 45, 45);
         let empty = SpoolLook { present: false, color: None, ..s };
         let ring = Step::Circle {
             cx: s.cx,
             cy: s.cy,
             r: s.r - 2.0 * s.scale,
             fill: None,
-            stroke: Some((s.line_strong, 1.0, Some((2.25, 2.25)))),
+            stroke: Some((s.line_strong, 1.0, Some((4.0 * s.scale, 4.0 * s.scale)))),
         };
         let fonts = Fonts::new();
         let icons = crate::gfx::icons::Icons::default();
@@ -947,8 +1051,70 @@ mod tests {
         c.clear(Color::BLACK);
         draw_spool(&mut c, &empty);
         assert!(buf == pixels(&ring, region));
-        assert_eq!((s.cx, s.cy, s.r, s.scale), (71.25, 34.75, 13.5, 0.5625));
-        assert_ne!(Step::Spool(spool(1.0)).key(), Step::Spool(spool(0.5625)).key());
+        assert!(near(s.cx, 60.0) && near(s.cy, 36.0) && near(s.r, 14.4) && near(s.scale, 0.6), "{s:?}");
+        assert_ne!(Step::Spool(spool(1.0)).key(), Step::Spool(spool(0.6)).key());
+    }
+
+    #[test]
+    fn a_spool_fills_like_a_clock() {
+        for (left, degrees) in [
+            (Some(1.0), 360),
+            (Some(0.75), 270),
+            (Some(0.5), 180),
+            (Some(0.25), 90),
+            (Some(0.2), 72),
+            (Some(0.02), 72),
+            (Some(0.0), 72),
+            (Some(-0.1), 72),
+            (Some(1.2), 360),
+            (None, 360),
+        ] {
+            assert_eq!(filament_degrees(left), degrees, "{left:?}");
+        }
+    }
+
+    /// At each hour, halfway between the hub and the rim: the filament up to where it ends, and the surface after it.
+    #[test]
+    fn the_filament_goes_round_from_noon_without_a_seam_when_full() {
+        for scale in [1.0, 0.5625] {
+            for color in [0xd03030, 0xf0f0f0, 0x101010] {
+                let r = 31.0 * scale;
+                let drawn = |left: Option<f32>| {
+                    let color = Some(Color::hex(color));
+                    let look = SpoolLook { r, color, loaded: false, degrees: filament_degrees(left), ..spool(scale) };
+                    let bounds = Step::Spool(look).bounds(&Fonts::new());
+                    let pixels = pixels(&Step::Spool(look), bounds);
+                    move |degrees: f32, out: f32| {
+                        let (sin, cos) = degrees.to_radians().sin_cos();
+                        let (x, y) = ((look.cx + out * sin).floor() as i32, (look.cy - out * cos).floor() as i32);
+                        pixels[((y - bounds.y) * bounds.w + x - bounds.x) as usize]
+                    }
+                };
+                let surface = pixels(
+                    &Step::Box { r: Rect::new(0.0, 0.0, 4.0, 4.0), radius: 0.0, fill: spool(1.0).surface, ring: None },
+                    IRect::new(1, 1, 1, 1),
+                )[0];
+                for (left, end) in
+                    [(Some(0.75), 270.0), (Some(0.5), 180.0), (Some(0.25), 90.0), (Some(0.2), 72.0), (Some(0.0), 72.0)]
+                {
+                    let at = drawn(left);
+                    for degrees in (0..12).map(|hour| hour as f32 * 30.0 + 20.0) {
+                        let filled = at(degrees, r * 0.66) != surface;
+                        assert_eq!(filled, degrees < end, "{left:?} at {degrees} of {color:06x} at {scale}");
+                    }
+                }
+                // Full is the same whether that's known or not, and noon looks like the rest of the ring.
+                let (full, unknown) = (drawn(Some(1.0)), drawn(None));
+                for degrees in 0..360 {
+                    assert_eq!(full(degrees as f32, r * 0.66), unknown(degrees as f32, r * 0.66));
+                }
+                let near =
+                    |a: u32, b: u32| a.to_le_bytes().iter().zip(b.to_le_bytes()).all(|(a, b)| a.abs_diff(b) < 24);
+                for out in [r * 0.5, r * 0.66, r * 0.8] {
+                    assert!(near(full(359.0, out), full(352.0, out)) && near(full(1.0, out), full(8.0, out)));
+                }
+            }
+        }
     }
 
     /// A scaled spool, drawn without the layer that clips it to its bounds, changes no pixel outside them.
@@ -966,8 +1132,17 @@ mod tests {
         .into_iter()
         .enumerate()
         {
-            for r in [12.0, 24.0, 33.0] {
-                let look = SpoolLook { cx: 100.0 + i as f32 * 0.3, cy: 60.25, r, color, present, loaded, ..spool(1.0) };
+            for (r, left) in [(12.0, 1.0), (24.0, 1.0), (33.0, 1.0), (12.0, 0.02), (24.0, 0.4), (33.0, 0.5)] {
+                let look = SpoolLook {
+                    cx: 100.0 + i as f32 * 0.3,
+                    cy: 60.25,
+                    r,
+                    color,
+                    present,
+                    loaded,
+                    degrees: filament_degrees(Some(left)),
+                    ..spool(1.0)
+                };
                 let step = Step::Spool(look).scaled(&SMALL, &Fonts::new(), &mut resize);
                 let Step::Spool(look) = &step else { panic!() };
                 let bounds = step.bounds(&fonts);

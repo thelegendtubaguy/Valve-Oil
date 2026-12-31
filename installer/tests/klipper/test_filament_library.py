@@ -239,6 +239,35 @@ class FilamentLibraryTests(unittest.TestCase):
                 self.assertEqual(len(printer.gcode.responses), 1)
                 self.assertIn("QIDI's filament list", printer.gcode.responses[0])
 
+    def test_a_tags_id_and_name_lead_to_the_filament_that_had_them(self):
+        """A pair that two filaments had is that of the one that had it on this printer, and one that doesn't settle
+        reads as before. A database from an earlier release has no pairs."""
+        attic = ("QFJ04", "Attic PETG", entry("QFJ04", "Attic", "PETG", (220, 250)))
+        writer = self.database(own=(OWN, attic))
+        printer, library, _qidi = self.start()
+        self.assertIsNone(library.tag_filament("QFJ00", "MyBrand PETG HT"))
+        # Klipper reads the view's columns alone.
+        writer.execute("CREATE TABLE tag_names (tag_id, tag_name, id, own)")
+        writer.executemany("INSERT INTO tag_names VALUES (?, ?, ?, ?)", [
+            ("QFJ00", "MyBrand PETG HT", "QFJ00", 1), ("QFJ00", "MyBrand PETG", "QFJ00", 1),
+            ("QFJ00", "Attic PETG", "QFJ04", 0), ("QFJ04", "Attic PETG", "QFJ04", 1),
+            ("QFJ00", "Shared name", "QFJ04", 0), ("QFJ00", "Shared name", "QFJ00", 1),
+            ("QFJ07", "Elsewhere", "QFJ04", 0), ("QFJ07", "Elsewhere", "QFJ00", 0),
+            ("QFJ08", "Deleted", "QFJ08", 1)])
+        writer.commit()
+        printer.tick(library_module.CHECK_TIME)
+        for tag_id, name, found in (("QFJ00", "MyBrand PETG", "QFJ00"), ("QFJ00", "Attic PETG", "QFJ04"),
+                                    ("QFJ04", "Attic PETG", "QFJ04"), ("QFJ00", "Shared name", "QFJ00"),
+                                    ("QFJ07", "Elsewhere", None), ("QFJ08", "Deleted", None),
+                                    ("QFJ01", "Attic PETG", None)):
+            with self.subTest(tag_id=tag_id, name=name):
+                self.assertEqual(library.tag_filament(tag_id, name), found)
+        # A tag read looks only in memory, and one while another connection writes keeps what was read.
+        writer.execute("BEGIN IMMEDIATE")
+        writer.execute("DELETE FROM tag_names")
+        self.assertEqual(library.tag_filament("QFJ00", "Attic PETG"), "QFJ04")
+        writer.rollback()
+
     def test_a_library_change_reaches_qidi_at_the_next_check(self):
         """An operator edits filaments in Valve Oil UI while Klipper runs. QIDI's Box code takes the change within
         a check, without a restart, and the library isn't read again while nothing changes."""

@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 
 use super::capture::Capture;
 use super::dsp::spectrogram;
-use super::{param_f64, Output};
+use super::{load, param_f64, Output};
 
 pub fn analyze(capture: &mut Capture) -> Result<Output, String> {
     let names = capture.names();
@@ -17,7 +17,7 @@ pub fn analyze(capture: &mut Capture) -> Result<Output, String> {
     }
     let params = capture.params.clone();
     let max_freq = param_f64(&params, "max_freq", 200.);
-    let samples = capture.load(first)?;
+    let samples = load(capture, first, &mut out)?;
     let (pdata, bins, t) = spectrogram(&samples, max_freq)?;
     let field = |name: &str| params.get(name).cloned().unwrap_or(Value::Null);
     out.data = json!({

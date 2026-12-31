@@ -1,3 +1,5 @@
+import { local } from '../lib/page'
+
 // Shared by the parser-time document script and the application's language selector.
 export const LANGUAGES = [
   { code: 'en', name: 'English' },
@@ -17,7 +19,7 @@ const isLang = (v: unknown): v is Lang => LANGUAGES.some((l) => l.code === v)
 
 export function savedChoice(): LangChoice {
   try {
-    const v = localStorage.getItem(STORAGE_KEY)
+    const v = local.getItem(STORAGE_KEY)
     return isLang(v) ? v : 'auto'
   } catch {
     return 'auto'
@@ -50,8 +52,8 @@ const OLD_CLOCK_KEY = 'vo-clock'
 
 export function savedClock(): ClockHours {
   try {
-    localStorage.removeItem(OLD_CLOCK_KEY)
-    const v = localStorage.getItem(PRINTER_CLOCK_KEY)
+    local.removeItem(OLD_CLOCK_KEY)
+    const v = local.getItem(PRINTER_CLOCK_KEY)
     return v === '12' ? 12 : v === '24' ? 24 : null
   } catch {
     return null

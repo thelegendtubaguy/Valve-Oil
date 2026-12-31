@@ -1,10 +1,10 @@
 """The firmware each board must end on: the image its firmware manifest pins for the printer's target QIDI firmware.
 
 The THR gets this project's build on every printer, and so does the USB Box wherever its manifest pins it. The mainboard
-build fixes closed-loop motor replies, so it goes only to printers with closed-loop drivers; the Plus 5 mainboard is
-pinned to QIDI's stock image. A board no manifest pins for the printer's target firmware is not managed there: it is
-neither read nor flashed, as the Smart 5's i.MX RT mainboard, which this project's tools can't read, or a Box on a
-firmware line no Valve Oil image is built from.
+build for the Max 4 fixes closed-loop motor replies, so it goes only to printers with closed-loop drivers; the Plus 5
+mainboard is pinned to QIDI's stock image. The Smart 5's, which drives the X and Y coils itself, gets a step loss
+detector. A board no manifest pins for the printer's target firmware is not managed there: it is
+neither read nor flashed, as the Q2's mainboard, or a Box on a firmware line no Valve Oil image is built from.
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from .models import Manifest, PrinterSpec
 BOARD_MANIFESTS = {
     "thr": ("firmware/thr-02.02.01.08.json", "firmware/thr-02.02.01.09.json"),
     "box": ("firmware/max4-box-valve-oil-v5.json",),
-    "mcu": ("firmware/max4-mcu-valve-oil-v1.json",),
+    "mcu": ("firmware/max4-mcu-valve-oil-v1.json", "firmware/smart5-mcu-valve-oil-v1.json"),
 }
 
 
@@ -195,9 +195,9 @@ def validate_board_targets(manifest: Manifest, bundle_root: Path) -> None:
                 if carried != stock_version and firmware not in carried_for:
                     raise ManifestValidationError(f"{path} is built from {board} {stock_version}, but "
                                                   f"{printer.display_name} firmware {firmware} carries {carried}.")
-                if (board == "mcu" and image["build"] == "patched"
+                if ("reply_lengths" in board_spec(board_manifest) and image["build"] == "patched"
                         and printer.target_firmware.board_version("closed_loop") is None):
-                    raise ManifestValidationError(f"{path} pins this project's mainboard build for "
+                    raise ManifestValidationError(f"{path} pins the closed-loop reply fix for "
                                                   f"{printer.display_name}, which has no closed-loop drivers.")
             # A predecessor is QIDI's image of an earlier version that a package of a firmware the release updates
             # from carries; it is replaced by the pinned image, which a target package carries.

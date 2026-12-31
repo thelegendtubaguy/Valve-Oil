@@ -1,6 +1,6 @@
 """vo-services, the native program Valve Oil's background services run from, one subcommand each.
 
-The package carries the build of rust/ in installer/system/vo_services/ (scripts/build_vo_services.py makes it). The
+The bundle carries the build of rust/ in installer/system/vo_services/ (scripts/build_vo_services.py makes it). The
 installer puts it at PROGRAM_FILE as a guarded host patch, owned by root and writable only by root, in a root-owned
 directory, so a service running as qidi can't replace what a root service runs. A new build is written beside it and
 renamed into place, so a running service keeps the old file until it restarts. The installer recognizes a package
@@ -28,8 +28,8 @@ LABEL = "Valve Oil services program"
 # hasn't fallen back (vo_screen_service.py), so a restart leaves it stopped otherwise. The SSH console and the network
 # share restart through their sockets (ssh_console.py, shares_service.py), which restart them only while they run.
 UNITS = ("vo-qidi-block.service", "vo-remote-screen.service", "vo-qidi-agent.service", "vo-addons.service",
-         "vo-status.service", "vo-filaments.service", "vo-notify.service", "vo-screen.service", "vo-ssh-console.socket",
-         "vo-shares.socket")
+         "vo-status.service", "vo-filaments.service", "vo-notify.service", "vo-peers.service", "vo-screen.service",
+         "vo-ssh-console.socket", "vo-shares.socket")
 UNRECOGNIZED = f"Existing {PROGRAM_FILE} is not Valve Oil's program and was preserved."
 
 

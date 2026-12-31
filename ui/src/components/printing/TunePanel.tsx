@@ -5,6 +5,7 @@ import { send, useHomedAxes, usePercent, useZOffset } from '../control/common'
 import { fanLabel } from '../control/Outputs'
 import { useKlippyReady, usePrinter } from '../../state/printer'
 import { gcode, zAdjustGcode } from '../control/gcode'
+import { FlowLimit, PressureCurve, usePressureCurve } from '../control/PressureCurve'
 import { t, type MessageKey } from '../../i18n'
 
 // The in-print Tune panel, as the touchscreen's Tune screen: speed, flow, pressure advance (where Klipper reports it),
@@ -27,7 +28,10 @@ const NO_FANS: typeof PART_FAN_ONLY = []
 
 export function TuneDialog({ onClose }: { onClose: () => void }) {
   const [zStep, setZStep] = useState(Z_STEPS[1])
-  const hasPa = usePrinter((s) => typeof s.status.extruder?.pressure_advance === 'number')
+  const ready = useKlippyReady()
+  // The value isn't used while the filament's own curve is.
+  const curve = usePressureCurve()
+  const hasPa = usePrinter((s) => typeof s.status.extruder?.pressure_advance === 'number') && curve == null
   const fans = usePrinter((s) => {
     const qidi = QIDI_FANS.filter((f) => s.objects.includes(f.obj))
     return qidi.length ? qidi : s.objects.includes('fan') ? PART_FAN_ONLY : NO_FANS
@@ -47,6 +51,8 @@ export function TuneDialog({ onClose }: { onClose: () => void }) {
           {hasPa && <PressureAdvanceTile />}
           <ZOffsetTile step={zStep} />
         </div>
+        <FlowLimit />
+        {curve != null && <PressureCurve name={curve} disabled={!ready} />}
         {fans.length > 0 && (
           <div className="grid gap-2.5 sm:grid-cols-3">
             {fans.map((f) => (

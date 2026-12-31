@@ -38,12 +38,19 @@
 
 import contextlib
 import logging
+import time
 
 CUT_STATE = "vo_cut_filament"
 CUT_MACRO = "_VO_CUT_FILAMENT_MOTION"
 STRIKE_MACRO = "_VO_CUTTER_STRIKE_MOTION"
 STRIKE_BEGIN_EVENT = "vo_cold_cut:strike_begin"
 STRIKE_END_EVENT = "vo_cold_cut:strike_end"
+# Every press of the cutter, saved as {"total", "blade", "since",
+# "replaced"}: the presses counted since the time SINCE, those since the
+# blade was replaced, and when it was, None if never. Times are seconds since
+# 1970. SINCE is the first press counted, as Klipper can start before the
+# clock is right.
+CUTS = "vo_cuts"
 
 
 class ColdCut:
@@ -60,6 +67,10 @@ class ColdCut:
             "_VO_CUTTER_STRIKE", self.cmd_VO_CUTTER_STRIKE,
             desc="Press the cutter and pull the filament back at any nozzle "
                  "temperature, then leave the cutter, also after an error")
+        self.gcode.register_command(
+            "VO_BLADE_REPLACED", self.cmd_VO_BLADE_REPLACED,
+            desc="Start counting the filament cutter's cuts again for a new "
+                 "blade")
 
     def _status(self, name):
         obj = self.printer.lookup_object(name, None)
@@ -153,6 +164,53 @@ class ColdCut:
             self.gcode.run_script_from_command(leave)
         finally:
             self.printer.send_event(STRIKE_END_EVENT, self._strike_end_time())
+            self._count_cut()
+
+    # ---------------------------------------------------------------- count
+    def cuts(self):
+        """The saved counts, with 0 for any that can't be read."""
+        saved = getattr(self.printer.lookup_object("save_variables", None),
+                        "allVariables", {}).get(CUTS)
+        saved = saved if isinstance(saved, dict) else {}
+
+        def whole(name, default):
+            value = saved.get(name)
+            return value if type(value) is int and value >= 0 else default
+        return {"total": whole("total", 0), "blade": whole("blade", 0),
+                "since": whole("since", None),
+                "replaced": whole("replaced", None)}
+
+    def _save_cuts(self, cuts):
+        self.printer.lookup_object("save_variables").cmd_SAVE_VARIABLE(
+            self.gcode.create_gcode_command(
+                "SAVE_VARIABLE", "SAVE_VARIABLE",
+                {"VARIABLE": CUTS, "VALUE": repr(cuts)}))
+
+    def _count_cut(self):
+        """Count a press. An error here only loses it."""
+        if self.printer.is_shutdown():
+            return
+        try:
+            cuts = self.cuts()
+            cuts["total"] += 1
+            cuts["blade"] += 1
+            if cuts["since"] is None:
+                cuts["since"] = int(time.time())
+            self._save_cuts(cuts)
+        except Exception:
+            logging.exception("vo_cold_cut: counting the cut failed")
+
+    def cmd_VO_BLADE_REPLACED(self, gcmd):
+        cuts = self.cuts()
+        before = cuts["blade"]
+        cuts["blade"], cuts["replaced"] = 0, int(time.time())
+        self._save_cuts(cuts)
+        gcmd.respond_info("Counting cuts for the new blade. The last one made "
+                          "%d, and the printer has made %d in all."
+                          % (before, cuts["total"]))
+
+    def get_status(self, eventtime=None):
+        return {"cuts": self.cuts()}
 
     def _strike_end_time(self):
         """The print time the strike's queued moves end, or None."""

@@ -272,7 +272,7 @@ class InsertTests(checks.FlowTestCase):
                 printer.command("RELOAD_ALL")
 
                 for slot in ("slot1", "slot3"):
-                    self.assert_hub_run(hub_run(printer, slot), expected_hub_run(printer, slot, fastest=150.))
+                    self.assert_hub_run(hub_run(printer, slot), expected_hub_run(printer, slot, fastest=125.))
                     self.assertEqual(printer.variables()[slot], 1)
                 self.assertEqual((printer.vendor.slot_loads, printer.vendor.qidi_moves), ([], []))
                 checks.assert_no_errors(self, printer)

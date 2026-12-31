@@ -4,7 +4,7 @@
 Downloads the release the THR manifest pins, kept between runs in the cache scripts/vo_cache.py names, checks the THR
 image the bundle carries and its transfer safety, checks the Box and mainboard patches against the stock images the
 release holds, and checks each Box image a printer's package carries in place of the stock image (read from that
-package's restore set). scripts/build_open_thr_firmware.py builds the THR image from source, which needs Docker. Needs
+package's restore set), and the Smart 5's mainboard image and its transfers. scripts/build_open_thr_firmware.py builds the THR image from source, which needs Docker. Needs
 firmware/check-requirements.txt.
 """
 from __future__ import annotations
@@ -51,7 +51,7 @@ def stock_archive(manifest: dict) -> Path:
     return stock
 
 
-def carried_image(sha256: str) -> bytes:
+def packaged_image(sha256: str) -> bytes:
     """QIDI's board image a printer's package carries, from the restore set installer/package.yaml pins it in."""
     from installer.runtime.manifest import load_manifest
     from scripts.usb_drive_image import fetch_restore_image
@@ -104,8 +104,17 @@ def main() -> int:
         carried = []
         for entry in board_manifest[board].get("carried", ()):
             carried += ["--carried-image", BUILD / f"carried-{board}-{entry['version']}.bin"]
-            carried[-1].write_bytes(carried_image(entry["sha256"]))
+            carried[-1].write_bytes(packaged_image(entry["sha256"]))
         run(f"scripts/check_{board}_firmware.py", "--stock-image", image, *carried)
+
+    smart5 = REPO_ROOT / "firmware/smart5-mcu-valve-oil-v1.json"
+    stock_mcu, patched_mcu = BUILD / "stock-smart5-mcu.bin", BUILD / "patched-smart5-mcu.bin"
+    stock_mcu.write_bytes(packaged_image(json.loads(smart5.read_text())["mcu"]["stock_sha256"]))
+    run("scripts/check_smart5_mcu_firmware.py", "--stock-image", stock_mcu)
+    patched_mcu.unlink(missing_ok=True)
+    run("scripts/build_mcu_firmware.py", "--stock-image", stock_mcu, "--output", patched_mcu)
+    run("scripts/check_thr_flashing.py", "--manifest", smart5.name, "--stock-image", stock_mcu, "--patched-image",
+        patched_mcu)
 
     print("Firmware checks passed.")
     return 0

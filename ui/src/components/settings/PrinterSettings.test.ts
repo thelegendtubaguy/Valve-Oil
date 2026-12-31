@@ -5,18 +5,21 @@ import { act, render } from '../../test/dom'
 import type { PrinterState } from '../../state/printer'
 
 const sent = vi.hoisted(() => [] as string[])
-const data = vi.hoisted(() => ({ printer: null as unknown as PrinterState }))
-vi.mock('../control/common', () => ({ send: (gcode: string) => sent.push(gcode) }))
+const data = vi.hoisted(() => ({ printer: null as unknown as PrinterState, box: false }))
+vi.mock('../control/common', async (original) => ({ ...(await original<typeof import('../control/common')>()), send: (gcode: string) => sent.push(gcode) }))
 vi.mock('../../state/printer', () => ({ usePrinter: <T,>(select: (s: PrinterState) => T) => select(data.printer), useKlippyReady: () => true }))
-vi.mock('../../state/box', () => ({ useBoxPresent: () => false }))
+vi.mock('../../state/box', () => ({ useBoxPresent: () => data.box }))
 vi.mock('./fluidd', () => ({ useUiSetting: () => [false, () => {}] }))
 
 import { PrinterSettings } from './PrinterSettings'
 
-function page(variables: Record<string, unknown> = {}) {
+const QUIET = ['vo_quiet_hours', 'fan_generic chamber_circulation_fan', 'neopixel RGB', 'vo_beeper']
+
+function page(variables: Record<string, unknown> = {}, objects = QUIET, box = false) {
+  data.box = box
   data.printer = {
     conn: 'open', klippy: 'ready', console: [], commands: [], settings: {},
-    objects: ['vo_quiet_hours', 'fan_generic chamber_circulation_fan', 'neopixel RGB', 'vo_beeper'],
+    objects,
     status: { save_variables: { variables } },
   } as unknown as PrinterState
   sent.length = 0
@@ -56,5 +59,24 @@ describe('Quiet hours in Settings → Printer', () => {
     pick(hourSelect(el, 'End hour'), 9)
     expect(sent).toEqual(['SAVE_VARIABLE VARIABLE=vo_quiet_hours_start VALUE=8\nSAVE_VARIABLE VARIABLE=vo_quiet_hours_end VALUE=9'])
     expect(el.textContent).not.toContain('Pick a different start and end hour.')
+  })
+})
+
+describe('Box fan speeds in Settings → Printer', () => {
+  const fans = ['box_heater_fan heater_fan_a_box1', 'box_heater_fan heater_fan_b_box1']
+  const slider = (el: Element, label: string) => el.querySelector<HTMLInputElement>(`input[type="range"][aria-label="${label}"]`)!
+
+  it("shows a slider for each of a Box's fans at its saved speed", () => {
+    const el = page({ vo_box1_right_fan_speed: 60 }, fans, true)
+    expect(slider(el, 'Box 1 left fan').value).toBe('100')
+    expect(slider(el, 'Box 1 right fan').value).toBe('60')
+    expect(el.textContent).not.toContain('Box 2 left fan')
+  })
+
+  it('offers the heating plate temperatures once a fan is set below full speed', () => {
+    expect(page({}, fans, true).textContent).not.toContain('Full fan speed at')
+    const el = page({ vo_box1_left_fan_speed: 60 }, fans, true)
+    expect(el.textContent).toContain('Fans speed up from')
+    expect(el.textContent).toContain('Full fan speed at')
   })
 })

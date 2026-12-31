@@ -1,5 +1,9 @@
 # THR firmware changelog
 
+## open-valve-oil.7
+
+- `record_cs1237 oid=%c enable=%c` sends every load cell reading, 1,280 a second, with the board clock it was found at. It is off until something asks for it, and homing, probing, and the other load cell commands work the same while it is on.
+
 ## open-valve-oil.6
 
 - Load cell queries are answered before the THR acknowledges them, as on QIDI's image. Klipper sent every zero and configuration again, and some readings, because the reply came after the acknowledgement. Each repeat took about 10 ms and left a `got {...}` warning in `klippy.log`. A query now waits up to 12 ms for the chip, and a reply that takes longer comes later as before.

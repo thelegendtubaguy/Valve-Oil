@@ -18,7 +18,9 @@ use crate::ui::frame::Ui;
 use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD};
 
 /// What the card covers: everything but the rail and the top bar.
-pub const AREA: Rect = Rect::new(RAIL, BAR, 800.0 - RAIL, 480.0 - BAR);
+pub fn area() -> Rect {
+    Rect::new(RAIL, BAR, 800.0 - RAIL, crate::gfx::geom::screen_height() - BAR)
+}
 pub const BODY: &str =
     "Which filament is it? The slot is set to it now, and the tag is written the next time it comes past the reader.";
 pub const CHOOSE: &str = "Choose filament";
@@ -108,14 +110,14 @@ const CARD_W: f32 = 600.0;
 const PAD: f32 = 24.0;
 const ICON: f32 = 30.0;
 const TITLE_SIZE: f32 = 21.0;
-const BODY_SIZE: f32 = 16.0;
+const BODY_SIZE: f32 = 17.0;
 const BUTTON_H: f32 = 56.0;
 
 /// Draws the question over the content area.
 pub fn draw(ui: &mut Ui<Action>, q: &BlankTag) {
     let t = ui.theme;
-    widgets::dim(ui, AREA);
-    ui.hit(AREA, Action::BlankTag(Act::Covered));
+    widgets::dim(ui, area());
+    ui.hit(area(), Action::BlankTag(Act::Covered));
 
     let inner_w = CARD_W - 2.0 * PAD;
     let title_x = ICON + 12.0;
@@ -125,7 +127,7 @@ pub fn draw(ui: &mut Ui<Action>, q: &BlankTag) {
     let body = widgets::wrap(ui, ui.tr(BODY), &body_style, inner_w, 4);
     let title_h = (title_lines.len() as f32 * lh(TITLE_SIZE)).max(ICON);
     let h = PAD + title_h + 12.0 + body.len() as f32 * lh(BODY_SIZE) + 22.0 + BUTTON_H + PAD;
-    let card = AREA.center(CARD_W, h);
+    let card = area().center(CARD_W, h);
     widgets::card(ui, card);
     let inner = card.inset(PAD);
 
@@ -154,11 +156,11 @@ pub fn draw(ui: &mut Ui<Action>, q: &BlankTag) {
         row,
         10.0,
         &[
-            (ButtonKind::Plain, Label::new(ignore, 15.0), Action::BlankTag(Act::Ignore(q.slot, q.tag.clone())), true),
-            (ButtonKind::Plain, Label::new(later, 15.0), Action::BlankTag(Act::Later(q.slot, q.tag.clone())), true),
+            (ButtonKind::Plain, Label::new(ignore, 16.0), Action::BlankTag(Act::Ignore(q.slot, q.tag.clone())), true),
+            (ButtonKind::Plain, Label::new(later, 16.0), Action::BlankTag(Act::Later(q.slot, q.tag.clone())), true),
             (
                 ButtonKind::Primary,
-                Label::new(choose, 15.0).icon(Icon::WriteTag, 18.0),
+                Label::new(choose, 16.0).icon(Icon::WriteTag, 18.0),
                 Action::BlankTag(Act::Choose(q.slot)),
                 true,
             ),

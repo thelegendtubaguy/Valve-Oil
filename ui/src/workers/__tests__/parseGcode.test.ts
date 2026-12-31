@@ -471,6 +471,19 @@ describe('3MF archives', () => {
     expect(await new Response(body).text()).toBe('G1 X1\n')
   })
 
+  it('reads the plate asked for of several, else the first', async () => {
+    const archive = zip([
+      { name: 'Metadata/plate_1.gcode', data: text('G1 X1\n') },
+      { name: 'Metadata/plate_12.gcode', data: text('G1 X12\n') },
+      { name: 'Metadata/plate_2.gcode', data: text('G1 X2\n') }
+    ])
+    const read = (plate?: string) => new Response(extract3mfGcode(archive, plate).body).text()
+
+    expect(await read('2')).toBe('G1 X2\n')
+    expect(await read()).toBe('G1 X1\n')
+    expect(await read('7')).toBe('G1 X1\n')
+  })
+
   it('refuses an archive without G-code or a zip directory', () => {
     expect(() => extract3mfGcode(zip([{ name: '3D/3dmodel.model', data: text('<model/>') }]))).toThrow()
     expect(() => extract3mfGcode(new ArrayBuffer(64))).toThrow()

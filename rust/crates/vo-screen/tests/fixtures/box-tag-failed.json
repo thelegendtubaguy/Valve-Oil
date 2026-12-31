@@ -3947,7 +3947,8 @@
   "BOX_START_DRYING",
   "BOX_STOP_DRYING",
   "VO_BOX_RFID_WRITE",
-  "VO_CUT_FILAMENT"
+  "VO_CUT_FILAMENT",
+  "VO_BOX_SLOT_JOG"
  ],
  "filament_database": {
   "QIDI PLA Basic": {

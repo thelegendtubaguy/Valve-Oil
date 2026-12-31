@@ -270,6 +270,25 @@ On a printer with QIDI's closed-loop X/Y motor drivers, Valve Oil's Klipper conf
 - **WHEN** a driver reports no firmware version while its firmware update runs
 - **THEN** nothing is said
 
+### Requirement: Toolhead board supply reading
+Once per Klipper start, while nothing prints and every heater is off, Valve Oil's Klipper configuration SHALL read the toolhead board's 3.3 V supply from the toolhead chip's own voltage reference and write it to `klippy.log`. The support bundle SHALL include it. The reading SHALL NOT stop Klipper or a print, and SHALL NOT change how the toolhead's temperatures are read. The Diagnostics check SHALL find a supply over 3.6 V.
+
+#### Scenario: A normal supply
+- **WHEN** Klipper starts and the supply reads 3.33 V
+- **THEN** `klippy.log` and the support bundle have the voltage, and Diagnostics lists nothing for it
+
+#### Scenario: A supply over 3.6 V
+- **WHEN** the supply reads 4.09 V
+- **THEN** Diagnostics says the supply reads about 4.1 V, that the board may be faulty and cause incorrect temperature readings, and what to mention when asking QIDI for a replacement
+
+#### Scenario: A print starts first
+- **WHEN** a print or a heater starts before the supply was read
+- **THEN** it is read once the print has ended and every heater is off
+
+#### Scenario: The board doesn't answer the reading
+- **WHEN** the reading fails
+- **THEN** `klippy.log` says so and Klipper carries on
+
 ### Requirement: Diagnostics check
 Valve Oil UI SHALL offer a Diagnostics check that reads the printer's logs for every known fault signature within a bounded size and time, and lists each one found with what it means, what to do, and a docs link. It SHALL offer the result as a report to download. The same check SHALL run on a log file outside the printer.
 

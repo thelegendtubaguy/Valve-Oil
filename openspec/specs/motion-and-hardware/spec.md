@@ -88,7 +88,7 @@ On the Max 4, the toolhead top speed SHALL keep every CoreXY motor at or below 8
 - **AND** a request at or below it, and requests that set only acceleration or corner velocity, are applied unchanged
 
 ### Requirement: X/Y step-loss monitor
-The X/Y step-loss monitor SHALL be on unless its saved variable turns it off while recovery is off, and SHALL stay inert on printers without QIDI's closed-loop X/Y drivers. While on, it SHALL report an X or Y motor slip from the drivers' position error, measured against a baseline taken after each home, and SHALL send the drivers nothing but the position-error query. Correcting Klipper's position for a slip SHALL stay off until its own saved variable enables it.
+The X/Y step-loss monitor SHALL be on unless its saved variable turns it off while recovery is off, and SHALL stay inert on printers that can't count slips. While on, it SHALL report an X or Y motor slip from the drivers' position error, measured against a baseline taken after each home, and SHALL send the drivers nothing but the position-error query. Correcting Klipper's position for a slip SHALL stay off until its own saved variable enables it.
 
 #### Scenario: Only position-error queries, one at a time
 - **WHEN** the monitor is on and X and Y are homed with their motors on, outside homing and driver firmware upgrades
@@ -152,6 +152,23 @@ The X/Y step-loss monitor SHALL be on unless its saved variable turns it off whi
 #### Scenario: Disabled or unsupported monitor sends nothing
 - **WHEN** the saved variable is false, X or Y is not homed, or the printer has no QIDI closed-loop X/Y drivers
 - **THEN** the monitor sends nothing to the drivers
+
+### Requirement: Step-loss monitor on the Smart 5
+On a Smart 5 whose mainboard runs Valve Oil's firmware, the X/Y step-loss monitor SHALL take slips from the mainboard's counts. It SHALL be off until its saved variable or recovery turns it on, and while off SHALL only log what the mainboard counts.
+
+#### Scenario: A slip on the Smart 5 with the monitor off
+- **WHEN** the Smart 5's mainboard counts a slip while X and Y are homed and neither the monitor nor recovery is turned on
+- **THEN** `klippy.log` gets the motor and the slip, and there is no console message, warning, pause, or home before a resume
+
+#### Scenario: A slip on the Smart 5 with the monitor on
+- **WHEN** the same count comes with the monitor turned on
+- **THEN** it is handled as a slip the Max 4's drivers report, on the first read that shows it
+- **AND** a motor that didn't turn for a move pauses or cancels the print, and its position is never corrected
+
+#### Scenario: Homes and cutter strikes on the Smart 5
+- **WHEN** X or Y homes, or the cutter is pressed
+- **THEN** what the mainboard counts during a home is no slip
+- **AND** only the net cycles left once a cutter strike has ended are a slip
 
 ### Requirement: Position-error replies stay out of klippy.log
 On printers with closed-loop X/Y drivers, `klippy.log` SHALL get no line for each position-error or temperature reply, and SHALL get one for every other reply from a driver.
@@ -706,3 +723,18 @@ While quiet hours run with `vo_quiet_hours_beeper` on, the beeper SHALL play not
 #### Scenario: A song in the print file
 - **WHEN** the print file plays M300 notes inside quiet hours
 - **THEN** the beeper stays silent and the print carries on
+
+### Requirement: Fan PWM frequency
+Valve Oil's configuration SHALL let an operator set the PWM frequency of the exhaust fan, and one for the circulation fans of every USB QIDI Box, from 30 to 1000 Hz, taking effect when Klipper next starts. Without a setting, a fan SHALL keep its configured frequency, QIDI's 100 Hz. Other fans, and fans on hardware PWM, SHALL be unchanged. Valve Oil UI SHALL offer each setting on a printer with the fans it is for, and the VO screen SHALL NOT.
+
+#### Scenario: Another exhaust fan frequency
+- **WHEN** an operator sets the exhaust fan to 250 Hz and restarts Klipper
+- **THEN** the exhaust fan runs at 250 Hz below full speed, and the Box, part cooling, and auxiliary fans keep theirs
+
+#### Scenario: Changed during a print
+- **WHEN** an operator changes a frequency while a print runs or is paused
+- **THEN** the fan and the print carry on unchanged, and the new frequency applies at the next Klipper start
+
+#### Scenario: Unusable value
+- **WHEN** a saved frequency is not a number from 30 to 1000
+- **THEN** the fan keeps its configured frequency and `klippy.log` says the value was ignored

@@ -92,7 +92,6 @@
     "moved_items_other": "{{count}}個の項目を移動しました",
     "preparing_zip": "zip を準備しています…",
     "created": "{{name}}を作成しました",
-    "queued_named": "{{name}}をジョブキューに追加しました",
     "refreshed_named": "{{name}}のメタデータを更新しました",
     "refreshed_files_other": "{{count}}個のファイルのメタデータを更新しました",
     "copy_locked": "fluidd.cfg は読み取り専用のため、置き換えできません。",

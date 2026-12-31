@@ -1,0 +1,101 @@
+{
+  "title": "キュー",
+  "empty": "キューに印刷はありません。",
+  "prints_other": "{{count}}件の印刷",
+  "plate_number": "プレート {{n}}",
+  "plates_other": "{{count}} プレート",
+  "count_other": "キューに{{count}}件",
+  "open": "キューを開く",
+  "add": "キューに追加",
+  "added": "{{name}}をキューに追加しました",
+  "added_files_other": "{{count}}個のファイルをキューに追加しました",
+  "add_files": "ファイルを追加",
+  "remove_all": "すべて削除",
+  "remove_all_title": "キューからすべての印刷を削除しますか？",
+  "remove_all_body": "ファイルは残ります。",
+  "actions": "{{name}}の操作",
+  "move": "{{name}}を移動",
+  "move_up": "上へ移動",
+  "move_down": "下へ移動",
+  "scheduled": "{{time}}に予約済み、その後キューの最初に入ります",
+  "next": "次",
+  "next_print": "次の印刷",
+  "done_at": "{{time}}に終了",
+  "copies": "コピー数",
+  "rest_other": "残りの{{count}}個はキューに入ります。",
+  "plate": {
+    "title": "プレートは空ですか？",
+    "start_next": "はい、次の印刷を開始",
+    "start_named": "はい、先に{{name}}を開始",
+    "again": "はい、{{name}}をもう一度印刷",
+    "again_short": "はい、もう一度",
+    "not_now": "後で",
+    "clear_start": "プレートは空です。印刷を開始"
+  },
+  "video": {
+    "title": "タイムラプスを作成中",
+    "waits": "タイムラプスの動画が完成したら開始します",
+    "skip": "動画なしで開始"
+  },
+  "more": {
+    "open": "追加で印刷",
+    "title": "{{name}}を追加で印刷",
+    "number": "追加する数",
+    "confirm_other": "続けてあと{{count}}個印刷"
+  },
+  "missing": {
+    "empty": "{{slot}}は空です。{{filament}}が必要です。",
+    "other": "{{slot}}には{{has}}が入っています。{{filament}}が必要です。",
+    "unknown": "{{slot}}には別のフィラメントが入っています。",
+    "no_slot": "{{tool}}のスロットを選んでください。",
+    "choose_slot": "スロットを選択",
+    "choose_slots": "スロットを選択"
+  },
+  "problem": {
+    "file_missing": "ファイルは削除されています。",
+    "file_changed": "ファイルが再アップロードされました。スロットを選んでください。",
+    "box_on": "「QIDI Box を使用」がオンになっています。スロットを選んでください。",
+    "box_off": "「QIDI Box を使用」がオフになっています。オンにするか、外部スプールを選んでください。"
+  },
+  "short": {
+    "spools_other": "{{slot}}とバックアップの{{backups}}",
+    "row": "{{slot}}は途中で切れる可能性があります",
+    "print": "{{spools}}は途中で切れる可能性があります。残り {{left}} g、必要量 {{need}} g です。",
+    "ahead_other": "{{spools}}の残りは {{left}} g です。この印刷とその前の印刷に {{need}} g 必要です。",
+    "copies_other": "{{copies}}個に {{need}} g 必要です。{{spools}}の残りは {{left}} g で、{{enough}}個分です。",
+    "copies_after_other": "{{copies}}個に {{need}} g 必要です。前の印刷の後、{{spools}}の残りは {{left}} g になり、{{enough}}個分です。",
+    "more_other": "あと{{copies}}個に {{need}} g 必要です。この印刷の後、{{spools}}の残りは {{left}} g になり、{{enough}}個分です。"
+  },
+  "backup": {
+    "takes_over": "{{slot}}が切れたら{{to}}に切り替わります",
+    "choose": "バックアップを選択",
+    "change": "変更",
+    "title": "{{slot}}のバックアップ",
+    "needs": "{{slot}}の{{filament}}は残り {{left}} g で、{{name}}には {{need}} g 必要です。",
+    "use": "バックアップに使用",
+    "put_in": "空のスロットに {{type}} のスプールを入れると、ここに表示されます。"
+  },
+  "schedule_joins": "先に別の印刷が開始されたため、{{time}}にキューに入ります。",
+  "other": {
+    "print_here": "ここで印刷",
+    "waiting": "{{name}}で待機中",
+    "going": "{{name}}へ送信中",
+    "take_back": "取り戻す",
+    "from": "{{name}}から",
+    "clear_print": "プレートは空です。ここで印刷",
+    "asking": "{{name}}に確認中",
+    "copying": "{{name}}からコピー中",
+    "starting": "印刷を開始中",
+    "failed": "{{file}}は印刷されませんでした",
+    "reason": {
+      "taken": "{{name}}ですでに引き取られたか、開始または削除されています。",
+      "taken_back": "{{name}}で取り戻されました。",
+      "away": "{{name}}が応答しなくなりました。",
+      "changed": "キューに追加した後に、{{name}}のファイルが変更されました。",
+      "full": "このプリンターにはファイルを保存する空き容量が足りません。",
+      "busy": "先に別の印刷がここで開始されました。",
+      "stopped": "印刷が始まる前に停止されました。",
+      "refused": "Klipper が印刷を開始しませんでした。"
+    }
+  }
+}

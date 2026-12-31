@@ -1,4 +1,4 @@
-//! Files' Share tab, with the network share's service on the printer (`vo-services shares`), as VO UI uses it: its state
+//! Prints' Share tab, with the network share's service on the printer (`vo-services shares`), as VO UI uses it: its state
 //! when Files opens, each second while a file is being copied, and otherwise never; a folder when it's opened; and a copy
 //! when a file is picked, which then opens the print setup. Its answers can take as long as the server's limits, so
 //! each request has a thread of its own, and at most one is out for each kind.
@@ -214,7 +214,7 @@ impl App {
         }
         self.shares.mine = None;
         match &copy.state {
-            CopyState::Done if self.view.setup.is_none() => self.open_setup(&copy.file, Tab::Files),
+            CopyState::Done if self.view.setup.is_none() => self.open_setup(&copy.file, None, Tab::Files),
             CopyState::Failed(why) if why.code == "printing" => {
                 let stopped = "The copy stopped because the printer started something else.";
                 self.toast(Toast::error(text(self.state.language(), stopped), Instant::now()));

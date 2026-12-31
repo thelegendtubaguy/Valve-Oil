@@ -28,6 +28,10 @@
     "nozzle_reading": "{{temp}} / {{target}} °C",
     "nozzle_reading_no_target": "{{temp}} °C"
   },
+  "feed_stopped": {
+    "title": "The Box stopped feeding {{slot}}",
+    "hint": "Check that its spool turns freely, then try again."
+  },
   "step": {
     "heat": "Heating nozzle",
     "heat_failed": "Heating nozzle failed",
@@ -100,6 +104,18 @@
     "auto_init_detect": "Detection on startup",
     "auto_init_detect_help": "On every startup, the Box reads the filament information of every slot, which takes about 1 minute."
   },
+  "cutter": {
+    "title": "Filament cutter",
+    "cuts_one": "{{count}} cut",
+    "cuts_other": "{{count}} cuts",
+    "replaced": "Blade replaced {{ago}}",
+    "started": "Counting started {{ago}}",
+    "total": "{{count}} in total",
+    "none": "No cuts counted yet",
+    "blade_replaced": "Blade replaced",
+    "ask": "Replaced the cutter's blade?",
+    "ask_body": "Cuts are counted from 0 again for the new blade. The total stays."
+  },
   "motion": {
     "title": "Load/unload motion",
     "labels": {
@@ -119,18 +135,20 @@
       "feed_accel": "Feed accel",
       "feed_length": "Feed length"
     },
-    "reset_all_confirm": "Reset all Box motion settings and every slot override to the defaults?",
+    "reset_all_confirm": "Reset all Box motion settings and every slot override to the defaults? The printer measures its lengths again from the next loads.",
     "reset_field": "Reset {{name}} to {{value}}",
     "reset_slot": "Reset slot",
-    "reset_slot_confirm": "Clear every override for slot {{slot}}?",
+    "reset_slot_confirm": "Clear every override for slot {{slot}}? The printer measures its lengths again from the next loads.",
     "slot_same": "Same as all slots",
     "saved_invalid": "Saved value {{value}} is invalid; Apply clears it",
     "whole_number": "Whole number {{range}}",
     "locked": "While printing, only the settings for feeding the print can be changed.",
     "feed_title": "Feeding the print",
     "feed_length_warning": "Leave Feed length at {{value}} unless you have a reason to change it. A longer push can overfill the Box’s buffer and a shorter one can leave it empty, and either can stop a print.",
-    "global_hint": "All slots. Blank fields use the default.",
-    "slot_hint": "Blank fields follow the global setting."
+    "global_hint": "All slots. Blank fields use what the printer measured, or else the default.",
+    "slot_hint": "Blank fields follow the global setting, or else what the printer measured.",
+    "measured": "Measured by the printer",
+    "measured_short": "measured"
   },
   "tools": {
     "title": "Tools"
@@ -183,10 +201,10 @@
     "eject": "Eject",
     "cut": "Cut",
     "cut_title": "Cut the filament at the toolhead without heating",
-    "jog_in": "In",
-    "jog_out": "Out",
-    "jog_in_title": "In {{mm}} mm",
-    "jog_out_title": "Out {{mm}} mm",
+    "jog_in": "Feed",
+    "jog_out": "Pull back",
+    "jog_in_title": "Feed {{mm}} mm toward the toolhead",
+    "jog_out_title": "Pull back {{mm}} mm toward the spool",
     "database_invalid": "The filament library couldn’t be read. Restart the printer, and reinstall Valve Oil if this message stays.",
     "reading": "Reading RFID…",
     "from_tag": "Set from the spool’s tag",
@@ -237,13 +255,31 @@
   },
   "filaments": {
     "title": "Filaments",
+    "sections": "Library sections",
     "import_button": "Import",
     "export": "Export",
     "search_label": "Search filaments",
-    "yours": "Yours",
+    "filter": {
+      "show": "Show",
+      "color_hint": "Colors of the spools you have",
+      "count_one": "{{count}} filament",
+      "count_other": "{{count}} filaments",
+      "found": "{{found}} of {{total}}",
+      "show_count_one": "Show {{count}} filament",
+      "show_count_other": "Show {{count}} filaments",
+      "remove": "Stop filtering by {{name}}"
+    },
+    "show": {
+      "spool": "Have a spool",
+      "slot": "In a slot",
+      "yours": "Yours",
+      "fiber": "Fiber-filled",
+      "support": "Support",
+      "flexible": "Flexible",
+      "heats_box": "Heats the Box"
+    },
+    "your_spools": "Your spools",
     "no_match": "No filaments match.",
-    "no_heating": "No heating",
-    "box_temp": "Box {{temp}} °C",
     "drying_value": "{{temp}} °C, {{hours}} h",
     "origin": {
       "edited": "Edited",
@@ -310,8 +346,7 @@
       "item": "{{name}} ({{reason}})",
       "backup": "QIDI's files as they were are kept in {{path}}."
     },
-    "library_title": "Filament library",
-    "back_home": "Back to Home"
+    "library_title": "Filament library"
   },
   "tag": {
     "title": "Write {{slot}}’s spool tag",

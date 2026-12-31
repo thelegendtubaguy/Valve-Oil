@@ -5,7 +5,7 @@ import { render } from '../../test/dom'
 import type { Webcam } from './webcams'
 
 const stills = vi.hoisted(() => ({ image: null as HTMLImageElement | null }))
-vi.mock('../camera-stills', () => ({ useSnapshots: (url: string | null) => ({ src: null, image: url ? stills.image : null, failed: false }), stillEveryMs: () => 66 }))
+vi.mock('../camera-stills', () => ({ useSnapshots: (url: string | null) => ({ src: null, image: url ? stills.image : null, failed: false }), stillEveryMs: () => 66, useCameraSource: () => ({ at: (url: string) => url, known: true, stills: false, check: () => {} }) }))
 vi.mock('../../state/printer', () => ({ client: { httpBase: 'http://printer.test' } }))
 vi.mock('../../lib/browser', () => ({ readLocal: () => null, saveLocal: () => {} }))
 vi.mock('../../i18n', () => ({ t: (key: string) => key }))

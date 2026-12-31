@@ -68,6 +68,12 @@ No computer handy? [Install from a USB drive](docs/install.md#install-from-a-usb
 
 [Print start and end →](docs/print-start.md)
 
+### Print queue
+- Line up prints before or during a print, each with its Box slots, bed mesh, and number of copies.
+- When a print ends, start the next one with a tap once the build plate is clear. Nothing starts until you say so.
+
+[Queue prints →](docs/print-start.md#queue-prints)
+
 ### QIDI Box
 - Faster, tunable loading and unloading.
 - Cut, unload, and eject filament without heating the nozzle.
@@ -75,6 +81,7 @@ No computer handy? [Install from a USB drive](docs/install.md#install-from-a-usb
 - Edit QIDI's filament list from Fluidd, including brands such as Bambu, Overture, and Polymaker.
 - Read Anycubic, Elegoo, Bambu Lab, Creality, TigerTag, OpenTag3D, OpenSpool, and Snapmaker spool tags, with Anycubic's, Elegoo's, Bambu Lab's, Creality's, and Snapmaker's filaments in QIDI's list, and [write your own spool tags](docs/qidi-box.md#writing-spool-tags).
 - Read the external spool's tag on a [USB NFC reader](docs/usb-tag-reader.md), from [Valve Tag](https://github.com/brandonblock/valve-tag).
+- See how much filament each spool has used and what's left, with a [spool library](docs/qidi-box.md#the-spool-library) on the printer that remembers every tagged spool.
 
 [QIDI Box →](docs/qidi-box.md)
 
@@ -83,6 +90,12 @@ No computer handy? [Install from a USB drive](docs/install.md#install-from-a-usb
 - [FilaMan](docs/spoolman.md#using-filaman) works in place of Spoolman.
 
 [Spoolman →](docs/spoolman.md)
+
+### Paired printers
+- Control every Valve Oil printer on your network from one address.
+- Share your filaments, spools, temperature presets, and notification services between them, and download each update once.
+
+[Paired printers →](docs/paired-printers.md)
 
 ### Current Fluidd
 - [This project's build of current Fluidd](https://github.com/thelegendtubaguy/fluidd), replacing the old Fluidd QIDI ships (1.30.5 on the Max 4), which QIDI no longer updates. Your settings carry over.
@@ -119,7 +132,7 @@ No computer handy? [Install from a USB drive](docs/install.md#install-from-a-usb
 ### Fixes for QIDI bugs
 - The real error instead of a bare `MCU shutdown`.
 - Fewer Boxes dropping with `Lost communication with MCU 'mcu_boxN'`.
-- Multi-plate 3MF files print the right plate from Fluidd, reprints, and the job queue.
+- Multi-plate 3MF files print the right plate from Fluidd, its job queue, and reprints.
 - On the Max 4, a top speed that keeps the X/Y motors from skipping on fast diagonal moves.
 - A probe point whose samples never agree fails the mesh instead of hanging print start.
 
@@ -131,6 +144,7 @@ No computer handy? [Install from a USB drive](docs/install.md#install-from-a-usb
 - [Quiet hours](docs/settings.md#quiet-hours) that slow prints, hold the exhaust fan down, and keep the lights and beeper off every night between two hours.
 - On the Max 4, an optional monitor that pauses the print when an X or Y motor slips, or corrects the position and keeps printing.
 - Input shaper calibration with newer Klipper's sweeping resonance test, with a switch back to QIDI's.
+- [Pressure advance](docs/tools.md#pressure-advance) and [max flow](docs/tools.md#max-flow) measured for each filament with the nozzle's load cell and used for every print with it, with no test prints.
 - [Skew profiles](docs/tools.md#skew-correction) that correct slanted prints, from the line a skew test's calculator gives you.
 - A bed soak test that shows how long the bed and chamber take to reach temperature and the bed to stop moving.
 - Shake&Tune's belt comparison, input shaper graphs, vibrations profile, and accelerometer check, built in and drawn in Valve Oil UI, without slowing Klipper down, and the toolhead's accelerometer live while you watch.

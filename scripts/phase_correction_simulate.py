@@ -46,13 +46,14 @@ FINGERPRINT = {"step_dist": 0.00609375, "phases": 128, "driver": "tmc2240", "mre
 
 
 def setup(mode: str, session: str, *, motors=("stepper_x", "stepper_y"), speeds=None, profile=None, seed=None,
-          repeats=3, center=(162.0, 162.0)) -> dict:
-    """A Plus 5-like setup.json."""
+          repeats=3, center=(162.0, 162.0), previous=False) -> dict:
+    """A Plus 5-like setup.json. `previous`: the profile's tables were measured with the driver setup there is now."""
     return {
         "format": "vo-phase-correction-setup", "version": 1, "mode": mode, "session": session,
         "results_dir": RESULTS, "harmonics": [1, 2, 4],
         "motors": [{"name": n, "period_mm": PERIOD, "u": MOTORS[n]["u"], "mcu": "mcu",
-                    "fingerprint": dict(FINGERPRINT, dir_inverted=n == "stepper_x")} for n in motors],
+                    "fingerprint": dict(FINGERPRINT, dir_inverted=n == "stepper_x"), "previous": previous}
+                   for n in motors],
         "speeds": speeds, "max_speed": 250.0, "accel": 4000.0, "max_velocity": 500.0, "max_accel": 20000.0,
         "accel_chip": "lis2dw", "accel_rate": FS, "center": list(center),
         "axis_minimum": [0.0, 0.0], "axis_maximum": [326.0, 325.0],

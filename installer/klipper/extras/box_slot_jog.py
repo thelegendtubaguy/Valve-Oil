@@ -32,8 +32,8 @@ class BoxSlotJog:
         self.reactor = self.printer.get_reactor()
         self.printer.lookup_object("gcode").register_command(
             "VO_BOX_SLOT_JOG", self.cmd_VO_BOX_SLOT_JOG,
-            desc="Move a QIDI Box slot's filament in (+) or out (-) by "
-                 "DISTANCE mm")
+            desc="Move a QIDI Box slot's filament toward the toolhead (+) or "
+                 "back toward the spool (-) by DISTANCE mm")
 
     def _status(self, name):
         obj = self.printer.lookup_object(name, None)
@@ -108,9 +108,10 @@ class BoxSlotJog:
         if blocker is not None:
             raise gcmd.error("Box slot not moved: %s" % blocker)
         self.move(slot, distance, speed)
-        gcmd.respond_info("Box slot %s moved %s %.1f mm"
-                          % (slot_label(slot), "in" if distance > 0 else "out",
-                             abs(distance)))
+        gcmd.respond_info("Box slot %s moved %.1f mm %s"
+                          % (slot_label(slot), abs(distance),
+                             "toward the toolhead" if distance > 0
+                             else "back toward the spool"))
 
 
 def load_config(config):

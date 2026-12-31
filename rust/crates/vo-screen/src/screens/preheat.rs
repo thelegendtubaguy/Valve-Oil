@@ -4,7 +4,7 @@
 //! off, as Control's does.
 
 use super::control as screen;
-use super::frame::CONTENT;
+use super::frame::content;
 use super::Action;
 use crate::data::commands::Call;
 use crate::data::control::{self, Fan, Preset, AUX_FAN};
@@ -209,17 +209,17 @@ fn icon_of(object: &str) -> Icon {
 }
 
 pub fn draw(ui: &mut Ui<Action>, s: &State, page: &Preheat) {
-    let (left, right) = CONTENT.split_left(COLUMN, GAP);
+    let (left, right) = content().split_left(COLUMN, GAP);
     presets(ui, s, page, left);
     let (card, buttons) = right.split_bottom(56.0, GAP);
     targets(ui, s, page, card);
-    let cool_w = 12.0 + 18.0 + 6.0 + ui.measure(ui.tr("Cool down"), &TextStyle::new(16.0, widgets::CONTROL)) + 20.0;
+    let cool_w = 12.0 + 18.0 + 6.0 + ui.measure(ui.tr("Cool down"), &TextStyle::new(17.0, widgets::CONTROL)) + 20.0;
     let (cool, heat) = buttons.split_left(cool_w, GAP);
     widgets::button(
         ui,
         cool,
         ButtonKind::Plain,
-        Label::new(ui.tr("Cool down"), 16.0).icon(Icon::Snowflake, 18.0),
+        Label::new(ui.tr("Cool down"), 17.0).icon(Icon::Snowflake, 18.0),
         ui_act(Act::CoolDown),
         true,
     );
@@ -227,7 +227,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, page: &Preheat) {
         ui,
         heat,
         ButtonKind::Primary,
-        Label::new(ui.tr("Heat"), 17.0).icon(Icon::Flame, 19.0),
+        Label::new(ui.tr("Heat"), 19.0).icon(Icon::Flame, 19.0),
         ui_act(Act::Heat),
         page.any_on(),
     );
@@ -238,16 +238,16 @@ fn presets(ui: &mut Ui<Action>, s: &State, page: &Preheat, r: Rect) {
     let t = ui.theme;
     let (ink, ink_2, ink_3, accent_ink) = (t.ink, t.ink_2, t.ink_3, t.accent_ink);
     widgets::section_label(ui, r.x, r.y, ui.tr("Presets"));
-    let top = r.y + lh(11.0) + 8.0;
+    let top = r.y + lh(12.5) + 8.0;
     let list: Vec<&Preset> = s.presets.iter().take(MAX_PRESETS).collect();
     if list.is_empty() {
-        let style = TextStyle::new(14.0, 400);
+        let style = TextStyle::new(15.0, 400);
         let mut y = top;
         for line in
             widgets::wrap(ui, ui.tr("No presets yet. Add them in Valve Oil UI’s Temperatures card."), &style, r.w, 4)
         {
-            widgets::text(ui, r.x, y, lh(14.0), &line, style, ink_3);
-            y += lh(14.0);
+            widgets::text(ui, r.x, y, lh(15.0), &line, style, ink_3);
+            y += lh(15.0);
         }
         return;
     }
@@ -257,15 +257,15 @@ fn presets(ui: &mut Ui<Action>, s: &State, page: &Preheat, r: Rect) {
         let b = Rect::new(r.x, top + i as f32 * (h + 8.0), r.w, h);
         let on = page.preset == Some(i);
         let kind = if on { ButtonKind::On } else { ButtonKind::Plain };
-        widgets::button(ui, b, kind, Label::new(ui.tr(""), 16.0), ui_act(Act::Preset(i)), true);
-        let name_h = lh(18.0);
-        let line_h = lh(13.0);
+        widgets::button(ui, b, kind, Label::new(ui.tr(""), 17.0), ui_act(Act::Preset(i)), true);
+        let name_h = lh(19.0);
+        let line_h = lh(14.0);
         let y = b.center_y() - (name_h + line_h) / 2.0;
         let name_color = if on { accent_ink } else { ink };
-        widgets::text_fit(ui, b.x + 16.0, y, name_h, &preset.name, TextStyle::new(18.0, BOLD), name_color, b.w - 32.0);
+        widgets::text_fit(ui, b.x + 16.0, y, name_h, &preset.name, TextStyle::new(19.0, BOLD), name_color, b.w - 32.0);
         let line_color = if on { accent_ink } else { ink_2 };
         let line = summary(s, preset);
-        widgets::text_fit(ui, b.x + 16.0, y + name_h, line_h, &line, TextStyle::new(13.0, 500), line_color, b.w - 32.0);
+        widgets::text_fit(ui, b.x + 16.0, y + name_h, line_h, &line, TextStyle::new(14.0, 500), line_color, b.w - 32.0);
     }
 }
 
@@ -290,7 +290,7 @@ fn targets(ui: &mut Ui<Action>, s: &State, page: &Preheat, r: Rect) {
         } else {
             crate::data::printer::heater_label(object, s.language())
         };
-        widgets::text(ui, row.x + 48.0, cy - lh(17.0) / 2.0, lh(17.0), &name, TextStyle::new(17.0, SEMIBOLD), ink);
+        widgets::text(ui, row.x + 48.0, cy - lh(19.0) / 2.0, lh(19.0), &name, TextStyle::new(19.0, SEMIBOLD), ink);
         let (down, up) = steps(s, object, *value);
         let plus = Rect::new(row.right() - 16.0 - 52.0, cy - 26.0, 52.0, 52.0);
         let field = Rect::new(plus.x - 8.0 - 100.0, cy - 26.0, 100.0, 52.0);

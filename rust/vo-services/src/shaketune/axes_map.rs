@@ -4,6 +4,8 @@
 //! - X and Y moves that stay under a quarter of the velocity a move reaches are "no motion seen", and two moves on one
 //!   accelerometer axis, several moves of noise, or a computed axis with no direction are "unable to determine". Neither
 //!   suggests an `axes_map`, and neither is an error.
+//! - No move's velocity counts for more than the move can reach (WobbleScope v0.6.0), so noise in a Z move that only
+//!   the bed makes doesn't hide X and Y.
 //! - A weak move that only repeats another move's accelerometer axis is noise, as a Z move is on a printer whose bed
 //!   moves in Z.
 //! - Z comes from gravity when the X and Y moves are perpendicular to it and the Z move is weak or agrees, and is shown
@@ -16,7 +18,7 @@ use serde_json::{json, Value};
 
 use super::capture::{Capture, Samples, Window};
 use super::dsp::{convolve, mean, median, Mode};
-use super::{param_f64, Output};
+use super::{load, param_f64, Output};
 
 const MACHINE_AXES: [&str; 3] = ["x", "y", "z"];
 const NOISE_CONFIDENCE_THRESHOLD: f64 = 0.3;
@@ -471,7 +473,7 @@ pub fn analyze(capture: &mut Capture) -> Result<Output, String> {
         let Some(i) = MACHINE_AXES.iter().position(|a| *a == axis) else {
             continue;
         };
-        let samples = capture.load(name)?;
+        let samples = load(capture, name, &mut out)?;
         axes[i] = Some(process_axis(&samples, inverse.as_ref(), capture.rest(name)));
     }
     let mut axes: Vec<Axis> = axes
@@ -482,17 +484,20 @@ pub fn analyze(capture: &mut Capture) -> Result<Output, String> {
 
     let gravity = mean(&axes.iter().map(|a| a.gravity).collect::<Vec<_>>());
     let noise = mean(&axes.iter().map(|a| a.noise_level).collect::<Vec<_>>());
+    // The peak velocity a healthy move reaches
+    let expected = accel
+        .filter(|a| *a > 0.)
+        .map(|a| speed.min((a * segment_length).sqrt()));
     let peak_mags: Vec<f64> = axes
         .iter()
         .map(|a| a.peak_velocities.iter().fold(0f64, |m, v| m.max(v.abs())))
+        // Noise can integrate into far more than a move reaches, and X and Y would then look like noise beside it
+        .map(|peak| peak.min(expected.unwrap_or(f64::INFINITY)))
         .collect();
 
-    // No motion: X and Y both under a quarter of the peak velocity a healthy move reaches, min(speed, √(accel × 30 mm)).
-    // Upstream builds a map from the noise.
-    let no_motion = accel.filter(|a| *a > 0.).is_some_and(|a| {
-        let expected = speed.min((a * segment_length).sqrt());
-        peak_mags[0] < NO_MOTION_SHARE * expected && peak_mags[1] < NO_MOTION_SHARE * expected
-    });
+    // No motion: X and Y both under a quarter of the peak velocity a healthy move reaches. Upstream builds a map from
+    // the noise.
+    let no_motion = expected.is_some_and(|e| peak_mags[0] < NO_MOTION_SHARE * e && peak_mags[1] < NO_MOTION_SHARE * e);
     let mut state = MapState::Complete;
     let mut problem: Option<String> = None;
     // A machine axis that doesn't move the accelerometer, as a bed slinger's (upstream), or one that only repeats
@@ -864,6 +869,18 @@ mod tests {
         assert!(out
             .summary
             .contains(&"    Your current axes_map configuration is already correct!".to_string()));
+    }
+
+    #[test]
+    fn noise_no_move_could_reach_doesnt_hide_x_and_y() {
+        // The bed's Z move shakes the accelerometer into 8 times the velocity of X and Y, on two axes at once
+        let out = run(
+            [([0., 1., 0.], 1.), ([0., 0., 1.], 1.), ([0., 0.7, 0.7], 8.)],
+            QIDI_GRAVITY,
+            None,
+        );
+        assert_eq!(out.data["formatted_direction_vector"], "y, z, -x", "{:?}", out.summary);
+        assert_eq!(out.data["z_from_gravity"], true);
     }
 
     #[test]

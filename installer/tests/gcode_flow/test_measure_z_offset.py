@@ -87,7 +87,9 @@ class MeasuredPrint(checks.FlowTestCase):
         self.assertIn(reason, shown.group(1))
         self.assertTrue(shown.group(2).startswith("The print is paused"))
         printer.reactor.advance(printer.reactor.monotonic() + 2.)
-        self.assertEqual(printer.status("vo_load_alert")["pause"]["reason"], "z_offset")
+        pause = printer.status("vo_load_alert")["pause"]
+        self.assertEqual(pause["reason"], "z_offset")
+        self.assertEqual(pause["error"].lower(), shown.group(1).lower() + ".")
 
 
 class SpotTests(checks.FlowTestCase):

@@ -13,9 +13,19 @@
 #include "pyhelper.h" // errorf
 #include "trapq.h" // move_get_distance
 
+// Valve Oil: one straight piece of a pressure advance curve. From
+// extruder velocity "start_v" up to the next piece's, the additional
+// filament is "offset + pressure_advance * velocity".
+struct pa_piece {
+    double start_v, offset, pressure_advance;
+};
+
 struct pa_params {
     double pressure_advance, active_print_time;
     struct list_node node;
+    // Valve Oil: with pieces, they replace pressure_advance
+    int num_pieces;
+    struct pa_piece pieces[];
 };
 
 // Without pressure advance, the extruder stepper position is:
@@ -56,6 +66,63 @@ extruder_integrate_time(double base, double start_v, double half_accel
     return ei - si;
 }
 
+// Calculate the definitive integral of the extruder over the part of a
+// move that has one pressure advance
+static double
+pa_part_integrate(struct move *m, double pressure_advance, double base
+                  , double start, double end, double time_offset)
+{
+    // Calculate base position and velocity with pressure advance
+    base += pressure_advance * m->start_v;
+    double start_v = m->start_v + pressure_advance * 2. * m->half_accel;
+    // Calculate definitive integral
+    double ha = m->half_accel;
+    double iext = extruder_integrate(base, start_v, ha, start, end);
+    double wgt_ext = extruder_integrate_time(base, start_v, ha, start, end);
+    return wgt_ext - time_offset * iext;
+}
+
+// Valve Oil: calculate the definitive integral with a pressure advance
+// curve, by splitting the time range where the velocity enters another
+// piece of the curve. Each piece integrates exactly.
+static double
+pa_curve_integrate(struct move *m, struct pa_params *pa, double base
+                   , double start, double end, double time_offset)
+{
+    double accel = 2. * m->half_accel, res = 0.;
+    double v = m->start_v + accel * start;
+    int i = 0, last = pa->num_pieces - 1;
+    while (i < last && v >= pa->pieces[i + 1].start_v)
+        i++;
+    while (start < end) {
+        struct pa_piece *p = &pa->pieces[i];
+        double part_end = end;
+        int next = i;
+        if (accel > 0. && i < last) {
+            double t = (pa->pieces[i + 1].start_v - m->start_v) / accel;
+            if (t < end) {
+                part_end = t;
+                next = i + 1;
+            }
+        } else if (accel < 0. && i > 0) {
+            double t = (p->start_v - m->start_v) / accel;
+            if (t < end) {
+                part_end = t;
+                next = i - 1;
+            }
+        }
+        if (part_end > start) {
+            res += pa_part_integrate(m, p->pressure_advance, base + p->offset
+                                     , start, part_end, time_offset);
+            start = part_end;
+        }
+        if (next == i)
+            break;
+        i = next;
+    }
+    return res;
+}
+
 // Calculate the definitive integral of extruder for a given move
 static double
 pa_move_integrate(struct move *m, struct list_head *pa_list
@@ -74,16 +141,12 @@ pa_move_integrate(struct move *m, struct list_head *pa_list
                 !list_is_first(&pa->node, pa_list)) {
             pa = list_prev_entry(pa, node);
         }
+        if (pa->num_pieces)
+            return pa_curve_integrate(m, pa, base, start, end, time_offset);
         pressure_advance = pa->pressure_advance;
     }
-    // Calculate base position and velocity with pressure advance
-    base += pressure_advance * m->start_v;
-    double start_v = m->start_v + pressure_advance * 2. * m->half_accel;
-    // Calculate definitive integral
-    double ha = m->half_accel;
-    double iext = extruder_integrate(base, start_v, ha, start, end);
-    double wgt_ext = extruder_integrate_time(base, start_v, ha, start, end);
-    return wgt_ext - time_offset * iext;
+    return pa_part_integrate(m, pressure_advance, base, start, end
+                             , time_offset);
 }
 
 // Calculate the definitive integral of the extruder over a range of moves
@@ -135,9 +198,10 @@ extruder_calc_position(struct stepper_kinematics *sk, struct move *m
     return m->start_pos.x + area * es->inv_half_smooth_time2;
 }
 
-void __visible
-extruder_set_pressure_advance(struct stepper_kinematics *sk, double print_time
-                              , double pressure_advance, double smooth_time)
+// Set the smooth time and free the pressure advance parameters step
+// generation no longer needs
+static void
+extruder_set_smooth_time(struct stepper_kinematics *sk, double smooth_time)
 {
     struct extruder_stepper *es = container_of(sk, struct extruder_stepper, sk);
     double hst = smooth_time * .5, old_hst = es->half_smooth_time;
@@ -156,12 +220,22 @@ extruder_set_pressure_advance(struct stepper_kinematics *sk, double print_time
         first_pa = next_pa;
     }
 
-    if (! hst)
-        return;
-    es->inv_half_smooth_time2 = 1. / (hst * hst);
+    if (hst)
+        es->inv_half_smooth_time2 = 1. / (hst * hst);
+}
 
-    if (list_last_entry(&es->pa_list, struct pa_params, node)->pressure_advance
-            == pressure_advance) {
+void __visible
+extruder_set_pressure_advance(struct stepper_kinematics *sk, double print_time
+                              , double pressure_advance, double smooth_time)
+{
+    struct extruder_stepper *es = container_of(sk, struct extruder_stepper, sk);
+    extruder_set_smooth_time(sk, smooth_time);
+    if (!es->half_smooth_time)
+        return;
+
+    struct pa_params *last = list_last_entry(
+            &es->pa_list, struct pa_params, node);
+    if (!last->num_pieces && last->pressure_advance == pressure_advance) {
         // Retain old pa_params
         return;
     }
@@ -171,6 +245,41 @@ extruder_set_pressure_advance(struct stepper_kinematics *sk, double print_time
     pa->pressure_advance = pressure_advance;
     pa->active_print_time = print_time;
     list_add_tail(&pa->node, &es->pa_list);
+}
+
+// Valve Oil: use a pressure advance curve. "velocity" and "extra" are
+// the curve's points, the additional filament (mm) at each extruder
+// velocity (mm/s), both rising and starting at 0. The last piece carries
+// on past the last point.
+int __visible
+extruder_set_pressure_curve(struct stepper_kinematics *sk, double print_time
+                            , const double *velocity, const double *extra
+                            , int num_points, double smooth_time)
+{
+    struct extruder_stepper *es = container_of(sk, struct extruder_stepper, sk);
+    int i, num_pieces = num_points - 1;
+    if (num_pieces < 1 || !(smooth_time > 0.) || velocity[0] || extra[0])
+        return -1;
+    for (i = 0; i < num_pieces; i++)
+        if (!(velocity[i + 1] > velocity[i]) || !(extra[i + 1] >= extra[i]))
+            return -1;
+    struct pa_params *pa = malloc(
+        sizeof(*pa) + num_pieces * sizeof(pa->pieces[0]));
+    if (!pa)
+        return -1;
+    memset(pa, 0, sizeof(*pa));
+    pa->active_print_time = print_time;
+    pa->num_pieces = num_pieces;
+    for (i = 0; i < num_pieces; i++) {
+        struct pa_piece *p = &pa->pieces[i];
+        p->start_v = velocity[i];
+        p->pressure_advance = ((extra[i + 1] - extra[i])
+                               / (velocity[i + 1] - velocity[i]));
+        p->offset = extra[i] - p->pressure_advance * velocity[i];
+    }
+    extruder_set_smooth_time(sk, smooth_time);
+    list_add_tail(&pa->node, &es->pa_list);
+    return 0;
 }
 
 struct stepper_kinematics * __visible

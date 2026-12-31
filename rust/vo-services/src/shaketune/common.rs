@@ -79,13 +79,20 @@ pub fn resonance_in_range(psd: &[f64], freqs: &[f64], min_freq: f64) -> Mechanic
     }
 }
 
-/// The resonance of an input shaper test: the strongest bin, with its damping ratio measured from a width that stops
-/// where the spectrum turns up again towards a second peak (WobbleScope's `estimate_damping`). Upstream measures two
-/// close peaks as one wide one.
-pub fn shaper_resonance(psd: &[f64], freqs: &[f64]) -> Mechanical {
-    let mut out = compute_mechanical_parameters(psd, freqs, None);
-    if let Some(peak) = out.index {
-        out.zeta = damping_ratio(psd, freqs, peak, true);
+/// The resonance of an input shaper test: the strongest bin up to `end`, the highest frequency tested, with its damping
+/// ratio measured from a width that stops where the spectrum turns up again towards a second peak (WobbleScope's
+/// `estimate_damping`). Upstream measures two close peaks as one wide one. Past `end` the spectrum falls because the
+/// test stopped, so a resonance that hasn't fallen by then has no damping ratio, and `max_above_range` tells so.
+pub fn shaper_resonance(psd: &[f64], freqs: &[f64], end: f64) -> Mechanical {
+    let bins = freqs.iter().take_while(|&&f| f <= end).count();
+    let mut out = compute_mechanical_parameters(&psd[..bins], &freqs[..bins], None);
+    let Some(peak) = out.index else { return out };
+    out.zeta = None;
+    if let Some((_, Edge::Half(above) | Edge::Valley(above))) = edges(psd, peak, true) {
+        out.max_above_range = above >= bins;
+        if !out.max_above_range {
+            out.zeta = damping_ratio(psd, freqs, peak, true);
+        }
     }
     out
 }
@@ -375,7 +382,7 @@ mod tests {
         let (_, two) = single_mode(54., 0.05);
         let psd: Vec<f64> = one.iter().zip(&two).map(|(a, b)| a + 0.9 * b).collect();
         let merged = compute_mechanical_parameters(&psd, &freqs, None).zeta.unwrap();
-        let alone = shaper_resonance(&psd, &freqs).zeta.unwrap();
+        let alone = shaper_resonance(&psd, &freqs, 200.).zeta.unwrap();
         assert!((alone - 0.05).abs() < 0.015, "{alone}");
         assert!(merged > 1.5 * alone, "{merged} {alone}");
     }

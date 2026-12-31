@@ -181,7 +181,6 @@ FILAMENT_RETENTION_DEFAULT_ENABLED = "End-of-print QIDI Box filament retention e
 PROBE_OFFSET_RESET = ("WARNING: The probe's Z offset was {old:.3f} mm and is now QIDI's {stock:.3f} mm, so prints come out "
                       "{shift:.3f} mm {direction} the bed than before. Set the Z offset only with the print Z offset from now "
                       "on. Prints won't start until you acknowledge this in Valve Oil UI or on the VO screen.")
-BOX_MOTION_DEFAULTS_SAVED = "QIDI Box load and unload motion defaults saved in saved_variables.cfg."
 BOX_MOTION_PREVIOUS_DEFAULTS_UPDATED = "QIDI Box load and unload settings still at earlier defaults updated to the current defaults."
 BOX_FAN_TEMPERATURE_CARRIED_OVER = (
     "The QIDI Box fan temperature you set in box.cfg, {found:g} °C, is now \"Circulation fans start above\" in Valve Oil "

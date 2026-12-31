@@ -3924,6 +3924,7 @@
  },
  "commands": [
   "VO_CUT_FILAMENT",
+  "VO_BOX_SLOT_JOG",
   "BOX_START_DRYING",
   "BOX_STOP_DRYING",
   "VO_BOX_SLOT_EJECT"

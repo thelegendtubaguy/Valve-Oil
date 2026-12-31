@@ -250,6 +250,21 @@ class PhaseShiftTest(unittest.TestCase):
 
 
 @unittest.skipIf(CC is None, "no C compiler")
+class PrinterStepperTest(unittest.TestCase):
+    def test_a_printers_own_stepper_has_the_same_motor_steppers(self) -> None:
+        """The Smart 5 has its own stepper.py for its homing G-code. Its MCU_stepper, with the filter, is the common one."""
+        def motor_stepper(path: Path) -> str:
+            source = path.read_text()
+            return source[source.index("class MCU_stepper:"):source.index("class GenericPrinterRail:")]
+
+        common = motor_stepper(REPO_ROOT / "klipper/klippy/stepper.py")
+        own = sorted((REPO_ROOT / "klipper/printers").glob("*/klippy/stepper.py"))
+        self.assertTrue(own)
+        for path in own:
+            with self.subTest(printer=path.parts[-3]):
+                self.assertEqual(motor_stepper(path), common)
+
+
 class PositionFilterTest(unittest.TestCase):
     """itersolve's position filter on a cartesian X stepper over a trapq."""
 

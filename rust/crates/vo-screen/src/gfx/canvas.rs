@@ -10,7 +10,6 @@ use crate::gfx::icons::{Icons, Mask};
 use crate::gfx::image::Image;
 use crate::gfx::text::{Fonts, TextStyle};
 use std::rc::Rc;
-use tiny_skia::{FillRule, Paint, Path, PathBuilder, PixmapMut, Transform};
 
 /// Cached layers kept at most; a screen has a few spools.
 const LAYER_LIMIT: usize = 48;
@@ -32,44 +31,13 @@ fn coverage(icons: &Icons, n: usize) -> std::cell::RefMut<'_, Vec<f32>> {
 /// The coverage buffer's room kept: a Box spool's circle, about 130 px square.
 const COVERAGE_KEPT: usize = 16 * 1024;
 
-/// How far a Bézier control point sits along a quarter circle's tangent.
-const KAPPA: f32 = 0.552_284_8;
-
 pub struct Canvas<'a> {
-    pixmap: PixmapMut<'a>,
+    data: &'a mut [u32],
     region: IRect,
     pub fonts: &'a Fonts,
     pub icons: &'a Icons,
-}
-
-/// A path for a rectangle with each corner rounded by its own radius: top-left, top-right, bottom-right, bottom-left.
-pub fn rrect_path(r: Rect, radii: [f32; 4]) -> Option<Path> {
-    if r.w <= 0.0 || r.h <= 0.0 {
-        return None;
-    }
-    let limit = r.w.min(r.h) / 2.0;
-    let [tl, tr, br, bl] = radii.map(|v| v.clamp(0.0, limit));
-    let (x0, y0, x1, y1) = (r.x, r.y, r.right(), r.bottom());
-    let mut pb = PathBuilder::new();
-    pb.move_to(x0 + tl, y0);
-    pb.line_to(x1 - tr, y0);
-    if tr > 0.0 {
-        pb.cubic_to(x1 - tr + tr * KAPPA, y0, x1, y0 + tr - tr * KAPPA, x1, y0 + tr);
-    }
-    pb.line_to(x1, y1 - br);
-    if br > 0.0 {
-        pb.cubic_to(x1, y1 - br + br * KAPPA, x1 - br + br * KAPPA, y1, x1 - br, y1);
-    }
-    pb.line_to(x0 + bl, y1);
-    if bl > 0.0 {
-        pb.cubic_to(x0 + bl - bl * KAPPA, y1, x0, y1 - bl + bl * KAPPA, x0, y1 - bl);
-    }
-    pb.line_to(x0, y0 + tl);
-    if tl > 0.0 {
-        pb.cubic_to(x0, y0 + tl - tl * KAPPA, x0 + tl - tl * KAPPA, y0, x0 + tl, y0);
-    }
-    pb.close();
-    pb.finish()
+    /// What circles and highlights are cut to ([`Canvas::within`]).
+    part: Option<Wedge>,
 }
 
 /// A rounded rectangle measured pixel by pixel: which pixels it covers whole, and how much of the others.
@@ -193,20 +161,6 @@ impl RoundedRect {
             (outside - d2.sqrt()).clamp(0.0, 1.0)
         }
     }
-}
-
-/// A circle's path.
-pub fn circle_path(cx: f32, cy: f32, r: f32) -> Option<Path> {
-    PathBuilder::from_circle(cx, cy, r.max(0.01))
-}
-
-/// tiny-skia's paint for a color. It writes red, green, blue, alpha, so it is given the color with red and blue
-/// changed over, and what it draws lands in the canvas's order.
-fn paint(color: Color) -> Paint<'static> {
-    let mut p = Paint::default();
-    p.set_color(tiny_skia::Color::from_rgba8(color.b, color.g, color.r, color.a));
-    p.anti_alias = true;
-    p
 }
 
 /// An opaque pixel as the canvas stores it: B, G, R, 255 bytes in memory.
@@ -425,66 +379,99 @@ fn shade_row(
     }
 }
 
-/// Coverage of a line through points that only move right, as a sparkline's do, column by column: in each pixel
-/// column the line is a vertical run as thick as the stroke across its slope, covering each pixel by how much of it
-/// the run overlaps. One square root a column instead of one a pixel.
-fn sweep_columns(points: &[(f32, f32)], half: f32, area: IRect, cov: &mut [f32]) {
-    let mut seg = 0;
-    for px in area.x..area.right() {
-        let x = px as f32 + 0.5;
-        if x < points[0].0 - half || x > points[points.len() - 1].0 + half {
-            continue;
-        }
-        while seg + 2 < points.len() && points[seg + 1].0 < x {
-            seg += 1;
-        }
-        let ((ax, ay), (bx, by)) = (points[seg], points[seg + 1]);
-        let slope = (by - ay) / (bx - ax);
-        let y = ay + (x.clamp(ax, bx) - ax) * slope;
-        // A run as thick as the stroke measured across the line, and at least the segment's rise in this column.
-        let thick = half * (1.0 + slope * slope).sqrt().min(4.0);
-        let rise = (slope.abs() / 2.0).min(4.0);
-        let (top, bottom) = (y - thick - rise, y + thick + rise);
-        for py in (top.floor() as i32).max(area.y)..(bottom.ceil() as i32).min(area.bottom()) {
-            let c = (bottom.min(py as f32 + 1.0) - top.max(py as f32)).clamp(0.0, 1.0);
-            let slot = &mut cov[((py - area.y) * area.w + px - area.x) as usize];
-            if c > *slot {
-                *slot = c;
-            }
-        }
+/// How far off the screen's origin a polygon is worked out, either way. Past it, no panel shows it.
+const POLYGON_REACH: f32 = 4096.0;
+
+/// Adds one edge of a polygon, from (ax, ay) to (bx, by), to pixel row `py`'s running areas: once they are summed from
+/// the left, each pixel holds the area the edges left of it and through it enclose there. `row` starts at column
+/// `left` and has two columns more than the polygon.
+fn add_edge(row: &mut [f32], left: f32, py: f32, (ax, ay): (f32, f32), (bx, by): (f32, f32)) {
+    let (top, bottom) = (ay.min(by).max(py), ay.max(by).min(py + 1.0));
+    if top >= bottom {
+        return;
+    }
+    let last = (row.len() - 2) as f32;
+    let slope = (bx - ax) / (by - ay);
+    let column = |y: f32| (ax + (y - ay) * slope - left).max(0.0).min(last);
+    let (x0, x1) = (column(top), column(bottom));
+    let (x0, x1) = (x0.min(x1), x0.max(x1));
+    // How much of the row's height it crosses, up or down.
+    let height = if by > ay { bottom - top } else { top - bottom };
+    let (first, end) = (x0 as usize, x1.ceil() as usize);
+    if end <= first + 1 {
+        let right = height * ((x0 + x1) / 2.0 - first as f32);
+        row[first] += height - right;
+        row[first + 1] += right;
+        return;
+    }
+    // It crosses several pixels: each takes the area left of it so far, less what the pixels before took.
+    let per_px = height / (x1 - x0);
+    let mut before = 0.0;
+    let mut covered = 0.0;
+    for (i, slot) in row[first..=end].iter_mut().enumerate() {
+        let (from, to) = ((first + i) as f32, (first + i + 1) as f32);
+        let (enter, leave) = (x0.max(from), x1.min(to));
+        // The edge's height inside this pixel counts from where it runs, and the height before it counts whole.
+        let area = if leave > enter {
+            let inside = per_px * (leave - enter);
+            let area = before + inside * (to - (enter + leave) / 2.0);
+            before += inside;
+            area
+        } else {
+            height
+        };
+        *slot += area - covered;
+        covered = area;
+    }
+}
+
+/// A slice of the plane from noon at a centre clockwise to `end`, its edges smooth.
+#[derive(Clone, Copy)]
+pub struct Wedge {
+    cx: f32,
+    cy: f32,
+    /// The direction of the edge it ends at, one long.
+    pub end: (f32, f32),
+    /// It reaches past 6 o'clock.
+    more: bool,
+}
+
+impl Wedge {
+    pub fn new(cx: f32, cy: f32, degrees: f32) -> Wedge {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        Wedge { cx, cy, end: (sin, -cos), more: degrees > 180.0 }
+    }
+
+    /// How much of the pixel centred at (x, y) it covers, from the distances to its two edges.
+    #[inline]
+    fn coverage(&self, x: f32, y: f32) -> f32 {
+        let (dx, dy) = (x - self.cx, y - self.cy);
+        // Right of noon, and before the end.
+        let (after, before) = (dx, dx * self.end.1 - dy * self.end.0);
+        let inside = if self.more { after.max(before) } else { after.min(before) };
+        (inside + 0.5).clamp(0.0, 1.0)
     }
 }
 
 impl<'a> Canvas<'a> {
     /// A canvas drawing `region` of the screen into `data`, `region.w * region.h` pixels.
     pub fn new(data: &'a mut [u32], region: IRect, fonts: &'a Fonts, icons: &'a Icons) -> Canvas<'a> {
-        let bytes: &'a mut [u8] = bytemuck::cast_slice_mut(data);
-        let pixmap =
-            PixmapMut::from_bytes(bytes, region.w as u32, region.h as u32).expect("canvas buffer matches its region");
-        Canvas { pixmap, region, fonts, icons }
+        assert_eq!(data.len() as i64, region.area(), "canvas buffer matches its region");
+        Canvas { data, region, fonts, icons, part: None }
     }
 
     pub fn region(&self) -> IRect {
         self.region
     }
 
-    fn transform(&self) -> Transform {
-        Transform::from_translate(-self.region.x as f32, -self.region.y as f32)
-    }
-
     /// The pixels, row by row, as packed u32s.
     fn pixels(&mut self) -> &mut [u32] {
-        bytemuck::cast_slice_mut(self.pixmap.data_mut())
+        self.data
     }
 
     pub fn clear(&mut self, color: Color) {
         let px = pack(color);
         fill_span(self.pixels(), px);
-    }
-
-    pub fn fill_path(&mut self, path: &Path, color: Color, rule: FillRule) {
-        let t = self.transform();
-        self.pixmap.fill_path(path, &paint(color), rule, t, None);
     }
 
     /// A rectangle in one color, its edges anti-aliased.
@@ -547,17 +534,26 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// Cuts the circles and highlights `draw` draws to `part`, when there is one.
+    pub fn within(&mut self, part: Option<Wedge>, draw: impl FnOnce(&mut Canvas)) {
+        self.part = part;
+        draw(self);
+        self.part = None;
+    }
+
     /// Blends a coverage buffer covering `area` (row by row, 0 to 1) in one color.
     fn blend_coverage(&mut self, area: IRect, cov: &[f32], color: Color) {
         let (stride, ox, oy) = (self.region.w as usize, self.region.x, self.region.y);
         let (src, ca) = (pack(color), color.a as f32);
+        let part = self.part;
         let px = self.pixels();
         for y in 0..area.h as usize {
             // The region origin can be negative, so subtract it before widening.
             let row = &mut px[((area.y - oy) as usize + y) * stride + (area.x - ox) as usize..][..area.w as usize];
-            for (p, c) in row.iter_mut().zip(&cov[y * area.w as usize..][..area.w as usize]) {
+            for (x, (p, c)) in row.iter_mut().zip(&cov[y * area.w as usize..][..area.w as usize]).enumerate() {
                 if *c > 0.0 {
-                    *p = blend(*p, src, (c * ca + 0.5) as u32);
+                    let at = |w: Wedge| w.coverage((area.x + x as i32) as f32 + 0.5, (area.y + y as i32) as f32 + 0.5);
+                    *p = blend(*p, src, (c * part.map_or(1.0, at) * ca + 0.5) as u32);
                 }
             }
         }
@@ -583,11 +579,6 @@ impl<'a> Canvas<'a> {
         }
         let icons = self.icons;
         let mut cov = coverage(icons, (area.w * area.h) as usize);
-        if dash.is_none() && points.windows(2).all(|p| p[1].0 > p[0].0) {
-            sweep_columns(points, half, area, &mut cov);
-            self.blend_coverage(area, &cov, color);
-            return;
-        }
         let (inner, outer) = ((half - 0.5).max(0.0), half + 0.5);
         let mut along = 0.0;
         for pair in points.windows(2) {
@@ -601,7 +592,14 @@ impl<'a> Canvas<'a> {
             for py in seg.y..seg.bottom() {
                 let y = py as f32 + 0.5;
                 let line = &mut cov[((py - area.y) * area.w) as usize..][..area.w as usize];
-                for px in seg.x..seg.right() {
+                // Only where the row passes near the segment, a pixel more each way: a steep line's box is mostly empty.
+                let (mut from, mut to) = (seg.x, seg.right());
+                if dy != 0.0 {
+                    let (middle, near) = (ax + (y - ay) * dx / dy, outer * len / dy.abs());
+                    (from, to) =
+                        (from.max((middle - near).floor() as i32 - 1), to.min((middle + near).ceil() as i32 + 1));
+                }
+                for px in from..to {
                     let x = px as f32 + 0.5;
                     let t = (((x - ax) * dx + (y - ay) * dy) * inv).clamp(0.0, 1.0);
                     let (qx, qy) = (ax + t * dx - x, ay + t * dy - y);
@@ -626,6 +624,78 @@ impl<'a> Canvas<'a> {
         self.blend_coverage(area, &cov, color);
     }
 
+    /// A closed shape through `points` in one color, by how much of each pixel it covers; what it goes round twice is
+    /// left out (SVG's `evenodd`). Each row is summed from the shape's own left edge, wherever the region starts, so a
+    /// part of it draws as the whole does.
+    pub fn polygon(&mut self, points: &[(f32, f32)], color: Color) {
+        let Some(&end) = points.last() else { return };
+        if color.a == 0 || points.iter().any(|(x, y)| !x.is_finite() || !y.is_finite()) {
+            return;
+        }
+        let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for &(x, y) in points {
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+        }
+        let reach = |v: f32| v.clamp(-POLYGON_REACH, POLYGON_REACH);
+        let shape = Rect::new(reach(x0), reach(y0), reach(x1) - reach(x0), reach(y1) - reach(y0)).outer();
+        let area = shape.intersect(&self.region);
+        if area.is_empty() {
+            return;
+        }
+        let icons = self.icons;
+        let (width, size) = (shape.w as usize + 2, (area.w * area.h) as usize);
+        let mut buffer = coverage(icons, size + width);
+        let (cov, row) = buffer.split_at_mut(size);
+        let skip = (area.x - shape.x) as usize;
+        for (py, line) in (area.y..).zip(cov.chunks_exact_mut(area.w as usize)) {
+            row.fill(0.0);
+            let mut from = end;
+            for &to in points {
+                add_edge(row, shape.x as f32, py as f32, from, to);
+                from = to;
+            }
+            let mut sum: f32 = row[..skip].iter().sum();
+            for (c, step) in line.iter_mut().zip(&row[skip..]) {
+                sum += step;
+                // Once round is 1, twice 0 again.
+                *c = (sum - 2.0 * (sum / 2.0).round()).abs();
+            }
+        }
+        self.blend_coverage(area, cov, color);
+    }
+
+    /// The area between a line through `points`, each right of the one before, and `floor` below it, in a color that fades
+    /// from the line's highest point down to almost nothing at the floor. Worked out from each pixel's place, so a part
+    /// of it draws as the whole does.
+    pub fn fade_under(&mut self, points: &[(f32, f32)], floor: f32, color: Color) {
+        let (Some(first), Some(last)) = (points.first(), points.last()) else { return };
+        let top = points.iter().fold(f32::MAX, |top, p| top.min(p.1));
+        let area = Rect::new(first.0, top, last.0 - first.0, floor - top).outer().intersect(&self.region);
+        if points.len() < 2 || floor <= top || area.is_empty() {
+            return;
+        }
+        let icons = self.icons;
+        let mut cov = coverage(icons, (area.w * area.h) as usize);
+        let mut at = 1;
+        for px in area.x..area.right() {
+            let x = px as f32 + 0.5;
+            let across = (last.0.min(x + 0.5) - first.0.max(x - 0.5)).clamp(0.0, 1.0);
+            while at < points.len() - 1 && points[at].0 < x {
+                at += 1;
+            }
+            let ((x0, y0), (x1, y1)) = (points[at - 1], points[at]);
+            let share = if x1 > x0 { ((x - x0) / (x1 - x0)).clamp(0.0, 1.0) } else { 1.0 };
+            let line = y0 + (y1 - y0) * share;
+            for py in area.y..area.bottom() {
+                let y = py as f32;
+                let down = (floor.min(y + 1.0) - line.max(y)).clamp(0.0, 1.0);
+                let fade = 1.0 - 0.93 * ((y + 0.5 - top) / (floor - top)).clamp(0.0, 1.0);
+                cov[((py - area.y) * area.w + px - area.x) as usize] = across * down * fade;
+            }
+        }
+        self.blend_coverage(area, &cov, color);
+    }
+
     /// A circle, filled and/or stroked `width` wide on its edge, the stroke dashed (on, off) around it from its
     /// rightmost point clockwise, as SVG dashes a circle.
     pub fn circle(
@@ -641,10 +711,9 @@ impl<'a> Canvas<'a> {
         if area.is_empty() {
             return;
         }
-        let n = (area.w * area.h) as usize;
-        let icons = self.icons;
-        let mut cov = coverage(icons, n);
         if let Some(color) = fill {
+            let icons = self.icons;
+            let mut cov = coverage(icons, (area.w * area.h) as usize);
             let (inside, outside) = ((r - 0.5).max(0.0).powi(2), (r + 0.5).powi(2));
             for py in area.y..area.bottom() {
                 let dy = py as f32 + 0.5 - cy;
@@ -666,39 +735,53 @@ impl<'a> Canvas<'a> {
         if let Some((color, width, dash)) = stroke {
             let half = width / 2.0;
             let (near, far) = ((r - half - 0.5).max(0.0).powi(2), (r + half + 0.5).powi(2));
+            let (stride, ox, oy) = (self.region.w as usize, self.region.x, self.region.y);
+            let (src, ca) = (pack(color), color.a as f32);
+            let part = self.part;
+            let pixels = self.pixels();
             for py in area.y..area.bottom() {
                 let dy = py as f32 + 0.5 - cy;
-                for px in area.x..area.right() {
-                    let dx = px as f32 + 0.5 - cx;
-                    let d2 = dx * dx + dy * dy;
-                    let mut c = 0.0;
-                    if d2 > near && d2 < far {
-                        c = (half + 0.5 - (d2.sqrt() - r).abs()).clamp(0.0, 1.0);
-                        if let Some((on, off)) = dash {
-                            if c > 0.0
-                                && (dy.atan2(dx).rem_euclid(std::f32::consts::TAU) * r).rem_euclid(on + off) >= on
-                            {
-                                c = 0.0;
-                            }
+                let row = &mut pixels[(py - oy) as usize * stride..][..stride];
+                // Only the two ends of the row that the ring crosses, a pixel more each way.
+                let across = |d2: f32| (d2 - dy * dy).max(0.0).sqrt();
+                let (outer, hollow) = (across(far) + 1.0, (across(near) - 2.0).max(0.0));
+                let left = ((cx - outer).floor() as i32, (cx - hollow).ceil() as i32);
+                let right = (((cx + hollow).floor() as i32).max(left.1), (cx + outer).ceil() as i32);
+                for (from, to) in [left, right] {
+                    for px in from.max(area.x)..to.min(area.right()) {
+                        let dx = px as f32 + 0.5 - cx;
+                        let d2 = dx * dx + dy * dy;
+                        if d2 <= near || d2 >= far {
+                            continue;
+                        }
+                        let c = (half + 0.5 - (d2.sqrt() - r).abs()).clamp(0.0, 1.0);
+                        let gap = |(on, off): (f32, f32)| {
+                            (dy.atan2(dx).rem_euclid(std::f32::consts::TAU) * r).rem_euclid(on + off) >= on
+                        };
+                        if c > 0.0 && !dash.is_some_and(gap) {
+                            let p = &mut row[(px - ox) as usize];
+                            let shows = part.map_or(1.0, |w| w.coverage(px as f32 + 0.5, py as f32 + 0.5));
+                            *p = blend(*p, src, (c * shows * ca + 0.5) as u32);
                         }
                     }
-                    cov[((py - area.y) * area.w + px - area.x) as usize] = c;
                 }
             }
-            self.blend_coverage(area, &cov, color);
         }
     }
 
     /// A circle filled with white fading from `alpha` at (fx, fy) to nothing at `fade` of `gr` from it, as the
     /// spool's highlight (a radial gradient) draws it.
     pub fn highlight(&mut self, cx: f32, cy: f32, r: f32, (fx, fy, gr): (f32, f32, f32), alpha: f32, fade: f32) {
+        let reach = fade * gr;
         let area = Rect::new(cx - r - 1.0, cy - r - 1.0, 2.0 * r + 2.0, 2.0 * r + 2.0).outer().intersect(&self.region);
+        // Nothing shows past where it has faded.
+        let area = area.intersect(&Rect::new(fx - reach, fy - reach, 2.0 * reach, 2.0 * reach).outer());
         if area.is_empty() {
             return;
         }
         let icons = self.icons;
         let mut cov = coverage(icons, (area.w * area.h) as usize);
-        let reach = (fade * gr).powi(2);
+        let reach = reach.powi(2);
         for py in area.y..area.bottom() {
             for px in area.x..area.right() {
                 let (x, y) = (px as f32 + 0.5, py as f32 + 0.5);
@@ -1067,8 +1150,93 @@ mod tests {
         }
     }
 
-    /// Drawing a region gives the same pixels as cutting that region out of the whole screen, for every kind of drawing
-    /// but tiny-skia's polygon fill, so damage grows an area only to hold a polygon whole (`ui::damage`).
+    /// How much of each pixel a polygon covers matches counting 32 by 32 points in it, for shapes with steep and flat
+    /// edges, shared pixels, and a middle gone round twice.
+    #[test]
+    fn a_polygon_covers_each_pixel_by_its_area() {
+        let shapes: [&[(f32, f32)]; 4] = [
+            &[(3.25, 2.5), (20.75, 2.5), (20.75, 9.25), (3.25, 9.25)],
+            &[(2.3, 14.1), (27.9, 3.2), (11.6, 17.7)],
+            &[(5.2, 5.1), (5.7, 5.3), (5.4, 5.9)],
+            &[(14.3, 1.2), (20.9, 18.4), (3.1, 7.6), (26.2, 7.9), (7.4, 18.2)],
+        ];
+        for points in shapes {
+            let got = draw(IRect::new(0, 0, 30, 20), |c| {
+                c.clear(Color::BLACK);
+                c.polygon(points, Color::WHITE);
+            });
+            // How many times the shape goes round a point.
+            let turns = |x: f32, y: f32| -> i32 {
+                let edges = points.iter().zip(points.iter().cycle().skip(1));
+                let crossed = edges
+                    .filter(|((ax, ay), (bx, by))| (*ay > y) != (*by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax);
+                crossed.map(|((_, ay), (_, by))| if by > ay { 1 } else { -1 }).sum()
+            };
+            for (i, px) in got.iter().enumerate() {
+                let (x, y) = ((i % 30) as f32, (i / 30) as f32);
+                let at = |n: usize| (n as f32 + 0.5) / 32.0;
+                let counts: Vec<i32> = (0..32 * 32).map(|n| turns(x + at(n % 32), y + at(n / 32)).abs()).collect();
+                // Where a shape crosses itself, "not at all" and "twice" in one pixel add up as "once" would.
+                if counts.contains(&0) && counts.contains(&2) {
+                    continue;
+                }
+                let want = counts.iter().filter(|n| **n == 1).count() as f32 / 1024.0;
+                let got = px.to_le_bytes()[0] as f32 / 255.0;
+                assert!((want - got).abs() <= 0.04, "{points:?} at {x}, {y}: {got}, not {want}");
+            }
+        }
+    }
+
+    /// A solid line covers each pixel by the distance from its centre to the line, whichever way the line runs and
+    /// however steep it is.
+    #[test]
+    fn lines_are_as_thick_at_any_slope() {
+        let region = IRect::new(0, 0, 90, 90);
+        let arc = |way: f32| -> Vec<(f32, f32)> {
+            (0..=12).map(|i| i as f32 * way * 0.13).map(|a| (45.0 + 32.0 * a.sin(), 45.0 - 32.0 * a.cos())).collect()
+        };
+        let mut lines = vec![arc(1.0), arc(-1.0), vec![(10.0, 70.0), (14.0, 12.0), (19.5, 66.0), (60.0, 61.0)]];
+        for slope in [0.0, 0.3, 1.0, 2.7, 11.0, 60.0] {
+            let run = 60.0 / (1.0f32 + slope * slope).sqrt();
+            lines.push(vec![(12.3, 12.2), (12.3 + run, 12.2 + run * slope)]);
+        }
+        lines.push(vec![(30.4, 10.0), (30.4, 70.0)]);
+        for points in &lines {
+            for width in [1.0f32, 2.0, 3.0, 6.0] {
+                let got = draw(region, |c| {
+                    c.clear(Color::BLACK);
+                    c.polyline(points, width, Color::WHITE, None);
+                });
+                for (i, px) in got.iter().enumerate() {
+                    let (x, y) = ((i % 90) as f32 + 0.5, (i / 90) as f32 + 0.5);
+                    let away = points.windows(2).map(|p| {
+                        let ((ax, ay), (dx, dy)) = (p[0], (p[1].0 - p[0].0, p[1].1 - p[0].1));
+                        let t = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+                        (ax + t * dx - x).hypot(ay + t * dy - y)
+                    });
+                    let want = (width / 2.0 + 0.5 - away.fold(f32::MAX, f32::min)).clamp(0.0, 1.0);
+                    let got = px.to_le_bytes()[0] as f32 / 255.0;
+                    assert!((want - got).abs() <= 0.01, "{points:?}, {width} wide, at {x}, {y}: {got}, not {want}");
+                }
+            }
+        }
+    }
+
+    /// Points far off any panel, or none at all, draw what shows of them and take no room for the rest.
+    #[test]
+    fn a_polygon_far_off_the_screen_draws_what_shows() {
+        let region = IRect::new(0, 0, 8, 8);
+        let white = draw(region, |c| c.clear(Color::WHITE));
+        let far = [(-1e9, -1e9), (1e9, -1e9), (1e9, 1e9), (-1e9, 1e9)];
+        assert!(draw(region, |c| c.polygon(&far, Color::WHITE)) == white);
+        let blank = draw(region, |_| {});
+        for points in [&[][..], &[(1.0, 1.0)], &[(1.0, 1.0), (5.0, 5.0)], &[(1.0, 1.0), (f32::NAN, 5.0), (5.0, 1.0)]] {
+            assert!(draw(region, |c| c.polygon(points, Color::WHITE)) == blank, "{points:?}");
+        }
+    }
+
+    /// Drawing a region gives the same pixels as cutting that region out of the whole screen, for every kind of drawing.
+    /// `ui::step`'s tests cut each kind at many fractional positions.
     #[test]
     fn regions_match_the_whole() {
         let scene = |c: &mut Canvas| {
@@ -1083,6 +1251,8 @@ mod tests {
             c.text(20.5, 50.0, "41° Ag", &TextStyle::new(20.0, 700), Color::hex(0xf0f0f0));
             c.icon(crate::gfx::icons::Icon::House, 80.0, 20.0, 24.0, Color::hex(0xf2b05a));
             c.polyline(&[(12.0, 65.0), (60.0, 61.3), (105.0, 66.7)], 2.0, Color::hex(0x3987e5), None);
+            c.fade_under(&[(12.3, 60.0), (60.0, 31.3), (105.6, 26.7)], 68.4, Color::hex_alpha(0xf2b05a, 0.5));
+            c.polygon(&[(14.3, 30.2), (70.6, 25.7), (52.1, 72.4)], Color::hex_alpha(0x3987e5, 0.6));
             c.circle(40.0, 40.0, 12.0, Some(Color::hex(0xf2f2f2)), Some((Color::hex(0xf2b05a), 1.5, Some((3.0, 3.0)))));
             c.highlight(40.0, 40.0, 9.0, (36.0, 35.0, 14.4), 0.25, 0.6);
             c.layer(7, IRect::new(62, 28, 30, 30), |c| {

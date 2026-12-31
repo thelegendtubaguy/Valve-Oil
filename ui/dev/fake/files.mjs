@@ -229,9 +229,6 @@ cors_domains:
 
 [history]
 
-[job_queue]
-load_on_startup: False
-
 [timelapse]
 output_path: ~/printer_data/timelapse/
 frame_path: /tmp/timelapse/printer

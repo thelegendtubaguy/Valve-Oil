@@ -1,6 +1,6 @@
 # THR firmware
 
-Valve Oil's toolhead board (THR) firmware is `open-valve-oil.6`, built from Klipper's source in [`thr-open/`](thr-open/README.md). Every supported printer gets the same image, on every admitted bootloader. Its SHA-256 is `82f5b687a4c4bb03714aac9e71f0364035c8ddf017da3a3a60d5e9e4c7472f4b`. What it does differently from QIDI's is in [Toolhead board firmware](../docs/firmware.md#toolhead-board-firmware), and why it is built this way is in its [design](../openspec/changes/archive/2026-12-22-open-thr-firmware/design.md).
+Valve Oil's toolhead board (THR) firmware is `open-valve-oil.7`, built from Klipper's source in [`thr-open/`](thr-open/README.md). Every supported printer gets the same image, on every admitted bootloader. Its SHA-256 is `fe18f129f13d9fabb155a940fa56c27e6fa4e4d9dd38417bf350a5ba43c6d87c`. What it does differently from QIDI's is in [Toolhead board firmware](../docs/firmware.md#toolhead-board-firmware), and why it is built this way is in its [design](../openspec/changes/archive/2026-12-22-open-thr-firmware/design.md).
 
 ## The manifests
 
@@ -8,13 +8,14 @@ There is one manifest for each of QIDI's THR images, which is what a printer goe
 
 - QIDI's image, by size, version, and SHA-256;
 - the image to flash, the same in both, and the QIDI firmware it is flashed on (`targets`);
-- the earlier images a printer can still hold (`superseded`): `open-valve-oil.5`, `open-valve-oil.4`, `open-valve-oil.3`, `open-valve-oil.2`, `open-valve-oil.1`, and the images Valve Oil made by patching QIDI's;
+- the earlier images a printer can still hold (`superseded`): `open-valve-oil.6`, `open-valve-oil.5`, `open-valve-oil.4`, `open-valve-oil.3`, `open-valve-oil.2`, `open-valve-oil.1`, and the images Valve Oil made by patching QIDI's;
 - `original_bytes`, QIDI's own bytes where any of those patches changed them.
 
 The patched images aren't built anymore. A printer that holds one moves to the open image. The flash needs QIDI's image to fall back to, and when no copy is in the THR firmware backups or `~/update`, it is rebuilt from the image on the board by putting `original_bytes` back. The result is used only when its SHA-256 is that of QIDI's image.
 
 | Earlier image | Reports | SHA-256 |
 |---|---|---|
+| `open-valve-oil.6` | `open-valve-oil.6` | `82f5b687…` |
 | `open-valve-oil.5` (dev builds only) | `open-valve-oil.5` | `39a0d71b…` |
 | `open-valve-oil.4` (dev builds only) | `open-valve-oil.4` | `68a9666b…` |
 | `open-valve-oil.3` (test printers only) | `open-valve-oil.3` | `7acc1318…` |

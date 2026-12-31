@@ -162,7 +162,7 @@ describe('icon files', () => {
 describe("index.html's first paint", () => {
   const script = [...read('../../index.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]).find((s) => s.includes('vo-identity'))!
 
-  function paint(saved: string | null) {
+  function paint(saved: string | null, pathname = '/valve-oil/', key = 'vo-identity') {
     const page = { title: 'Valve Oil UI', icon: './favicon.svg', styles: [] as { id: string; textContent: string }[] }
     const document = {
       set title(v: string) { page.title = v },
@@ -171,7 +171,7 @@ describe("index.html's first paint", () => {
       head: { appendChild: (el: { id: string; textContent: string }) => page.styles.push(el) },
       querySelector: () => ({ setAttribute: (_name: string, value: string) => { page.icon = value } }),
     }
-    runInNewContext(script, { document, localStorage: { getItem: () => saved } })
+    runInNewContext(script, { document, location: { pathname }, localStorage: { getItem: (k: string) => (k === key ? saved : null) } })
     return page
   }
 
@@ -179,6 +179,12 @@ describe("index.html's first paint", () => {
     const icon = iconHref('<svg/>')
     const page = paint(JSON.stringify({ title: 'Max 4 left · Valve Oil', css: accentCss('#00bcd4'), icon }))
     expect(page).toEqual({ title: 'Max 4 left · Valve Oil', icon, styles: [{ id: 'vo-accent', textContent: accentCss('#00bcd4') }] })
+  })
+
+  it("applies the shown printer's look through a paired printer, not the first one's", () => {
+    const saved = JSON.stringify({ title: 'Plus 5 · Valve Oil' })
+    expect(paint(saved, '/printer/p5/valve-oil/', 'p5:vo-identity').title).toBe('Plus 5 · Valve Oil')
+    expect(paint(saved, '/printer/p5/valve-oil/').title).toBe('Valve Oil UI')
   })
 
   it.each([null, '', 'not json', 'null', '42'])('keeps the defaults for %j', (saved) => {

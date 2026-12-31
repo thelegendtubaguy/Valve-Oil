@@ -24,7 +24,7 @@ import { useAnchored } from '../../lib/anchored'
 import { useMedia, useScrollEdges, useTicking } from '../../lib/browser'
 import { useStore } from '../../lib/store'
 import { useTheme } from '../../lib/theme'
-import { client } from '../../state/printer'
+import { usePrinterOrigin } from '../../state/peers'
 import { t, type MessageKey } from '../../i18n'
 import { WindowButton } from '../system/floating-window'
 import { toast } from '../toast'
@@ -350,7 +350,7 @@ function ContextMenu({ at, onClose, onFind }: { at: { x: number; y: number }; on
 
 function StatusStrip() {
   const phase = useSession((s) => s.console.phase)
-  const host = new URL(client.httpBase).hostname
+  const origin = usePrinterOrigin()
   const label: MessageKey =
     phase === 'attached' ? 'common.connected' : phase === 'locked' ? 'system.ssh.status.locked' : phase === 'connecting' ? 'system.ssh.status.connecting' : 'system.ssh.status.offline'
   return (
@@ -358,7 +358,7 @@ function StatusStrip() {
       <span className="text-ink-2">{t(label)}</span>
       <span className="sep" />
       {/* i18n-ignore: the user and the printer's address */}
-      <span className="code truncate text-[12px]">qidi@{host}</span>
+      <span className="code truncate text-[12px]">{origin ? `qidi@${new URL(origin).hostname}` : 'qidi'}</span>
       <span className="flex-1" />
     </div>
   )

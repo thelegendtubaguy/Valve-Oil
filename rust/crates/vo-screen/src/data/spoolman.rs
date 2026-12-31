@@ -1,8 +1,9 @@
-//! Spoolman's spools as the screens use them: a compact row per spool, parsed from what Moonraker's Spoolman proxy
-//! passes through, `vo_spoolman`'s spool for each Box slot, and VO UI's search, material filter, sort, and checks before
+//! Spools as the screens use them: a compact row per spool, parsed from what Moonraker's Spoolman proxy
+//! passes through, `vo_spool_library`'s spool for each Box slot, and VO UI's search, material filter, sort, and checks before
 //! a spool changes during a print (`ui/src/components/spoolman/spoolman.ts`), ported with the same cases in its tests.
 
 use super::printer::Printer;
+use super::spool_library::Place;
 use crate::data::qbox::EXTERNAL_SLOT;
 use crate::gfx::color::Color;
 use serde_json::{json, Value};
@@ -11,10 +12,11 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-/// The `vo_spoolman` object Valve Oil's Klipper module reports the slots' spools in.
-pub const OBJECT: &str = "vo_spoolman";
+/// The `vo_spool_library` object Valve Oil's Klipper module reports the slots' spools in.
+pub const OBJECT: &str = "vo_spool_library";
 /// Its fields the screens read.
-pub const FIELDS: &[&str] = &["spools", "needs_spool", "loaded_slot", "auto_create", "starting_weight", "locations"];
+pub const FIELDS: &[&str] =
+    &["place", "spools", "needs_spool", "loaded_slot", "auto_create", "starting_weight", "locations"];
 
 /// A spool, with the values VO UI derives from Spoolman's (`toSpool`) and nothing the screens don't show or sort by.
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -27,6 +29,10 @@ pub struct Spool {
     pub vendor: Option<String>,
     pub material: Option<String>,
     pub color: Option<Color>,
+    /// Every color, and the filament's ID in the filament library, of the printer's own spools only
+    /// (`Spool::of_library`). A Spoolman server keeps IDs of its own there.
+    pub colors: Vec<Color>,
+    pub filament_id: Option<String>,
     pub comment: Option<String>,
     pub location: Option<String>,
     /// Grams.
@@ -40,6 +46,26 @@ pub struct Spool {
     pub first_used: Option<f64>,
     pub last_used: Option<f64>,
     pub archived: bool,
+    /// The paired printer it was started on, when that's another one (`Spool::of_library`).
+    pub started_on: Option<Box<StartedOn>>,
+    /// The paired printer that has it in a slot, in the library's list.
+    pub loaded_on: Option<Box<LoadedOn>>,
+}
+
+/// The slot of a paired printer a spool is in.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoadedOn {
+    pub printer: String,
+    pub name: String,
+    pub slot: usize,
+}
+
+/// Where a spool shared by a paired printer was started, and its number there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StartedOn {
+    pub printer: String,
+    pub name: String,
+    pub spool: u64,
 }
 
 /// Grams to millimetres of filament (`weightToLength`).
@@ -75,6 +101,8 @@ impl Spool {
             vendor,
             material: text(&f["material"]),
             color,
+            colors: Vec::new(),
+            filament_id: None,
             comment: text(&v["comment"]),
             location: text(&v["location"]),
             remaining_weight,
@@ -84,13 +112,26 @@ impl Spool {
             first_used: v["first_used"].as_str().and_then(parse_time),
             last_used: v["last_used"].as_str().and_then(parse_time),
             archived: v["archived"].as_bool().unwrap_or(false),
+            started_on: None,
+            loaded_on: None,
         })
+    }
+
+    /// Known only from another printer's slot, so there's nothing to open or change here. It has no number, which is 0.
+    pub fn only_there(&self) -> bool {
+        self.id == 0 && self.loaded_on.is_some()
     }
 
     /// How full the spool is, 0 to 1, when Spoolman knows (VO UI's `progress`).
     pub fn left(&self) -> Option<f64> {
         let (initial, used) = (self.initial_weight?, self.used_weight?);
         (initial > 0.0).then(|| ((initial - used) / initial).clamp(0.0, 1.0))
+    }
+
+    /// Little enough is left to say so in the warning color, by the rule of VO UI: under 100 g, in the
+    /// whole grams shown. Never when what's left isn't known.
+    pub fn low(&self) -> bool {
+        self.remaining_weight.is_some_and(|left| left.round() < 100.0)
     }
 
     /// The filament left can be set: Spoolman takes `remaining_weight` only with an initial weight.
@@ -162,7 +203,7 @@ pub fn proxy(method: &str, path: &str, body: Option<Value>) -> Value {
 
 // ---- the slots' spools ---------------------------------------------------------------------------------------------
 
-/// `vo_spoolman`'s status: each slot's spool, the slots whose new tag has no spool yet, and the loaded slot.
+/// `vo_spool_library`'s status: each slot's spool, the slots whose new tag has no spool yet, and the loaded slot.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct SlotSpools {
     pub loaded: Option<usize>,
@@ -170,18 +211,30 @@ pub struct SlotSpools {
     pub needs_spool: BTreeSet<usize>,
 }
 
+impl SlotSpools {
+    /// The slot the spool is in.
+    pub fn of(&self, id: u64) -> Option<usize> {
+        self.spools.iter().find(|(_, spool)| **spool == id).map(|(slot, _)| *slot)
+    }
+}
+
 fn slot_number(v: &Value) -> Option<usize> {
     let n: usize = v.as_str()?.strip_prefix("slot")?.parse().ok()?;
     (n <= EXTERNAL_SLOT).then_some(n)
 }
 
-/// The slots' spools, or None when Klipper has no `vo_spoolman` (VO UI's `slotSpools`).
-pub fn slot_spools(p: &Printer) -> Option<SlotSpools> {
+/// The slots' spools in the place in use, or None when Klipper has no `vo_spool_library` (VO UI's `slotSpools`).
+/// Klipper's are another place's until it has followed a change, and their numbers mean other spools here. The
+/// printer's library then has nothing to show, and a Spoolman server's slots go without a spool.
+pub fn slot_spools(p: &Printer, place: Place) -> Option<SlotSpools> {
     if !p.has(OBJECT) {
         return None;
     }
     let st = p.status.get(OBJECT)?;
     let mut out = SlotSpools { loaded: slot_number(&st["loaded_slot"]), ..SlotSpools::default() };
+    if st["place"].as_str() != Some(place.id()) {
+        return (place == Place::Spoolman).then_some(out);
+    }
     for (k, v) in st["spools"].as_object().into_iter().flatten() {
         if let (Some(slot), Some(id)) = (slot_number(&Value::String(k.clone())), v.as_u64().filter(|id| *id > 0)) {
             out.spools.insert(slot, id);
@@ -364,6 +417,16 @@ impl Spools {
         let places: Rc<[usize]> = places.into();
         *shown = Some((query.to_string(), material.map(String::from), order.clone(), places.clone()));
         places
+    }
+
+    pub fn push(&mut self, spool: Spool) {
+        *self.shown.get_mut() = None;
+        self.list.push(spool);
+    }
+
+    pub fn remove(&mut self, id: u64) {
+        *self.shown.get_mut() = None;
+        self.list.retain(|spool| spool.id != id);
     }
 }
 
@@ -586,16 +649,21 @@ mod tests {
     }
 
     #[test]
-    fn slot_spools_read_vo_spoolman() {
+    fn slot_spools_read_vo_spool_library() {
         let mut p = Printer::default();
-        assert_eq!(slot_spools(&p), None);
+        assert_eq!(slot_spools(&p, Place::Spoolman), None);
         p.set_objects(&json!({"objects": [OBJECT]}));
-        p.merge(&json!({OBJECT: {"loaded_slot": "slot1", "spools": {"slot1": 3, "slot16": 7, "slot2": 0, "slot99": 5},
+        p.merge(&json!({OBJECT: {"place": "spoolman", "loaded_slot": "slot1", "spools": {"slot1": 3, "slot16": 7, "slot2": 0, "slot99": 5},
                                  "needs_spool": ["slot2", "slot1"]}}));
-        let s = slot_spools(&p).unwrap();
+        let s = slot_spools(&p, Place::Spoolman).unwrap();
         assert_eq!(s.loaded, Some(1));
         assert_eq!(s.spools, BTreeMap::from([(1, 3), (16, 7)]));
         assert_eq!(s.needs_spool, BTreeSet::from([2]));
+        // Another place's numbers aren't this place's spools.
+        assert_eq!(slot_spools(&p, Place::Printer), None);
+        p.merge(&json!({OBJECT: {"place": "library"}}));
+        let other = slot_spools(&p, Place::Spoolman).unwrap();
+        assert_eq!((other.loaded, other.spools.len(), other.needs_spool.len()), (Some(1), 0, 0));
     }
 
     #[test]

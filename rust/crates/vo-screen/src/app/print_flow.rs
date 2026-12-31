@@ -64,6 +64,10 @@ impl App {
             calls.push(commands::print("cancel"));
             changed = true;
         }
+        if v.skipping && !crate::screens::filament_measure::running(&self.state) {
+            v.skipping = false;
+            changed = true;
+        }
         if v.resume_sent.is_some_and(|at| now.duration_since(at) > BUSY_AT_MOST) {
             v.resume_sent = None;
             changed = true;
@@ -165,7 +169,7 @@ impl App {
         let v = &mut self.view.print;
         let (Some(base), true) = (v.drag_from, v.page == Page::Objects) else { return };
         let (count, _) = objects::count(&self.state.printer);
-        self.dirty |= objects::LIST.drag(&mut v.list_top, base, from, to, count);
+        self.dirty |= objects::list_rows().drag(&mut v.list_top, base, from, to, count);
     }
 
     pub(super) fn leave_print_pages(&mut self) {
@@ -253,6 +257,8 @@ impl App {
                     self.send(Call::gcode(crate::data::control::polar_cooler_switch(on)));
                 }
             }
+            PrintAction::CurveOff => self.send(Call::gcode(cmd::CURVE_OFF.to_string())),
+            PrintAction::HoldToFlow(on) => self.send(Call::gcode(cmd::hold_to_flow(on))),
             PrintAction::Ask(name) => self.view.print.overlay = Some(Overlay::LeaveOut(name)),
             PrintAction::LeaveOut(name) => {
                 self.view.print.overlay = None;
@@ -263,8 +269,11 @@ impl App {
             PrintAction::SpoolPage(page) => self.view.print.recovery.page = page,
             PrintAction::Slip(at, page) => {
                 self.view.print.slip = Some((at, page));
+                // With prints queued, the build plate question follows, which needs the print that ended.
+                let asks = page == pf::SlipPage::Home && crate::screens::plate::waiting_prints(&self.state).is_some();
+                self.view.print.plate.asked |= asks;
                 // Home stands in for Done, so QIDI's cancel doesn't leave the file loaded behind it.
-                if page == pf::SlipPage::Home && pf::file_loaded(&Job::read(&self.state.printer)) {
+                if !asks && page == pf::SlipPage::Home && pf::file_loaded(&Job::read(&self.state.printer)) {
                     self.view.print.leave();
                     self.send(Call::gcode(cmd::RESET_FILE.to_string()));
                 }

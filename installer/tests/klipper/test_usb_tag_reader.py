@@ -231,6 +231,15 @@ class ModuleTest(unittest.TestCase):
         self.assertEqual(self.variables(), {"filament_slot16": "QFB54", "color_slot16": ["FAFAFA"]})
         self.assertIsNone(self.printer.events[-1][4])  # no profile, as from a Box slot
 
+    def test_a_tag_written_on_another_printer_sets_its_own_filament(self):
+        self.printer.library.data["Attic PLA"] = entry("QFJ04", "Attic")
+        self.printer.library.tag_names = {("QFJ00", "Attic"): "QFJ04"}
+        self.open()
+        area = box_rfid.qidi_block("QFJ00", ["FF0000"]) + box_rfid.name_field("Attic")
+        self.tap(Tag("ntag", BLANK_NTAG[:16] + area + BLANK_NTAG[64:]))
+        self.assertEqual(self.variables(), {"filament_slot16": "QFJ04", "color_slot16": ["FF0000"]})
+        self.assertEqual(self.status()["last"]["filament"], "Attic PLA")
+
     def test_a_snapmaker_spool_sets_the_external_spool(self):
         self.open()
         self.tap(Tag("classic", blocks=SNAPMAKER_BLOCKS, snapmaker=True))

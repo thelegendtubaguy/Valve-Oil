@@ -1,0 +1,99 @@
+{
+  "choose": "选择打印机",
+  "not_answering": "无响应",
+  "this_printer": "本打印机",
+  "no_answer": "配对服务不可用。",
+  "others": "其他打印机",
+  "away": "{{name}} 没有响应",
+  "pair": "配对",
+  "not_now": "暂不",
+  "accept": "接受",
+  "decline": "拒绝",
+  "unpair": "取消配对",
+  "offer": {
+    "title": "{{name}} 在你的网络中",
+    "body": "将打印机配对后，可以共享耗材、料盘、预设和更新。"
+  },
+  "pairing": {
+    "title": "与 {{name}} 配对？",
+    "asking": "正在与 {{name}} 配对",
+    "compare_asked": "只有 {{name}} 显示相同的数字时才接受。",
+    "compare_asking": "如果 {{name}} 显示相同的数字，请在它上面接受。",
+    "waiting": "正在等待 {{name}}…",
+    "all": "以下打印机将全部配对：{{names}}。",
+    "control": "能打开其中一台打印机的人，也能控制另一台。",
+    "control_all": "能打开其中任意一台打印机的人，就能控制所有打印机。",
+    "shared": "它们将共享{{kinds}}。可在{{place}}中更改。",
+    "share": "共享",
+    "paired": "已与 {{name}} 配对"
+  },
+  "ended": {
+    "declined": "{{name}} 已拒绝。",
+    "timeout": "{{name}} 上无人及时响应。",
+    "restarted": "配对完成前，其中一台打印机重新启动了。",
+    "unreachable": "{{name}} 停止响应。",
+    "changed": "网络中有东西更改了打印机发送的内容，因此未配对。",
+    "unpaired": "本打印机已被取消配对。",
+    "other": "与 {{name}} 的配对未完成。"
+  },
+  "alert": {
+    "finished": "{{name}} 打印已完成",
+    "failed": "{{name}} 打印失败",
+    "paused": "{{name}} 打印已暂停",
+    "klipper": "{{name}} 的 Klipper 已停止",
+    "more": "另外 {{n}} 条"
+  },
+  "share": {
+    "filaments": "耗材",
+    "spools": "料盘",
+    "presets": "温度预设",
+    "notifications": "通知服务",
+    "alerts": "提醒",
+    "downloads": "更新下载",
+    "queue": "打印队列"
+  },
+  "settings": {
+    "none": "未找到其他 Valve Oil 打印机。",
+    "found": "在你的网络中",
+    "add": "按地址添加",
+    "address": "地址",
+    "unpair_title": "取消与 {{name}} 的配对？",
+    "unpair_self": "取消本打印机的配对？",
+    "unpair_body": "它会保留自己的耗材、料盘、预设和通知服务。之后的更改不再共享。",
+    "update_needed": "需要更新才能共享：{{kinds}}。",
+    "not_shared": "{{name}} 未共享。",
+    "full": "一台打印机最多保存 10 个通知服务。"
+  },
+  "same": {
+    "strip": "两台打印机上有些项目看起来相同。",
+    "review": "查看",
+    "title": "看起来相同的项目",
+    "join": "合并",
+    "keep_both": "保留两者",
+    "other_differs": "其他设置不同。",
+    "name_for": "{{name}} 上那一项的新名称",
+    "name_taken": "需要使用其他名称。",
+    "join_n": "合并 {{n}} 项"
+  },
+  "overview": {
+    "none": "没有已配对的打印机。"
+  },
+  "stats": {
+    "title": "打印统计",
+    "period": "时间段",
+    "days": "{{n}} 天",
+    "all": "所有打印机",
+    "time": "打印时长",
+    "finished": "已完成 {{n}} / {{total}}",
+    "since": "自 {{date}} 起",
+    "update": "{{name}} 更新到最新版本且未在打印时，才会计入这里。",
+    "empty": "这段时间没有打印。",
+    "longest": "最长的打印",
+    "busiest": "最忙的打印机",
+    "reach": "耗材首尾相连",
+    "reach_eiffel": "埃菲尔铁塔高度的 {{n}} 倍",
+    "reach_bridge": "金门大桥长度的 {{n}} 倍",
+    "reach_everest": "珠穆朗玛峰高度的 {{n}} 倍",
+    "reach_marathon": "马拉松全程的 {{n}} 倍"
+  }
+}

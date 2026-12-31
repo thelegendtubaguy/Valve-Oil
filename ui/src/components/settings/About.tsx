@@ -3,6 +3,7 @@ import { ExternalLink, Info } from 'lucide-react'
 import { Card, KV } from '../ui'
 import { fluiddUrl } from '../../lib/links'
 import { client, useConnected } from '../../state/printer'
+import { usePrinterOrigin } from '../../state/peers'
 import { readValveOilOnce, useValveOil, useValveOilView } from '../../state/valve-oil'
 import { href } from '../../lib/router'
 import { t } from '../../i18n'
@@ -26,7 +27,7 @@ function useVersions(): Versions {
   }, [open])
   // Fluidd's build writes release_info.json beside its index; Valve Oil installs its fork's build at the web root.
   useEffect(() => {
-    fetch(fluiddUrl('release_info.json'), { cache: 'no-store' })
+    fetch(`${client.httpBase}/fluidd/release_info.json`, { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((r: { version?: unknown } | null) => typeof r?.version === 'string' && setV((x) => ({ ...x, fluidd: r.version as string })))
       .catch(() => {})
@@ -40,6 +41,7 @@ export function AboutSettings() {
   const s = useValveOil()
   const view = useValveOilView()
   const v = useVersions()
+  const origin = usePrinterOrigin()
   // [id, label, value, note]
   const rows: [string, string, string | undefined, string?][] = [
     ['valve_oil_ui', 'Valve Oil UI', __APP_VERSION__],
@@ -67,9 +69,11 @@ export function AboutSettings() {
         <a className="btn btn-sm" href="https://github.com/thelegendtubaguy/Valve-Oil" target="_blank" rel="noopener noreferrer">
           {t('settings.about.github')} <ExternalLink size={13} />
         </a>
-        <a className="btn btn-sm" href={fluiddUrl()} target="_blank" rel="noopener noreferrer">
-          {t('app.nav.open_fluidd')} <ExternalLink size={13} />
-        </a>
+        {origin && (
+          <a className="btn btn-sm" href={fluiddUrl(origin)} target="_blank" rel="noopener noreferrer">
+            {t('app.nav.open_fluidd')} <ExternalLink size={13} />
+          </a>
+        )}
       </div>
     </Card>
   )

@@ -267,18 +267,16 @@ class InstallerCompatibilityTests(unittest.TestCase):
     def test_board_images_are_pinned_for_each_target_firmware(self) -> None:
         validate_board_targets(self.manifest, REPO_ROOT)
         # The THR gets this project's build everywhere, the Box wherever its manifest pins it; the mainboard build only
-        # with closed-loop drivers, and the Smart 5's i.MX RT mainboard is not managed. The Q2 and Q2C share the Max 4's
+        # with closed-loop drivers, and on the Smart 5, whose mainboard drives X and Y itself. The Q2 and Q2C share the Max 4's
         # THR image, and their Boxes get the same Box build, from QIDI's 02.03.01.21 in place of the 02.03.01.13 their
         # packages carry; no Valve Oil image is built from their mainboard.
         expected = {"max4": {"thr": True, "box": True, "mcu": True}, "plus5": {"thr": True, "box": True, "mcu": False},
-                    "smart5": {"thr": True, "box": True}, "q2": {"thr": True, "box": True},
+                    "smart5": {"thr": True, "box": True, "mcu": True}, "q2": {"thr": True, "box": True},
                     "q2c": {"thr": True, "box": True}}
         self.assertEqual({printer.id: {board: pinned_board_image(REPO_ROOT, printer, board).is_project_build
                                        for board in managed_boards(REPO_ROOT, printer)}
                           for printer in self.manifest.printers}, expected)
         smart5 = next(printer for printer in self.manifest.printers if printer.id == "smart5")
-        with self.assertRaises(ValueError):
-            pinned_board_image(REPO_ROOT, smart5, "mcu")
         # Only the Q2's and Q2C's packages carry Box firmware no Box manifest is built from; the Box manifest lists it as
         # carried.
         built_from = {json.loads((REPO_ROOT / path).read_text())["box"]["stock_version"] for path in BOARD_MANIFESTS["box"]}
@@ -287,6 +285,8 @@ class InstallerCompatibilityTests(unittest.TestCase):
         q2 = next(printer for printer in self.manifest.printers if printer.id == "q2")
         self.assertEqual([board_manifest_path(REPO_ROOT, q2, board) for board in ("thr", "mcu", "box")],
                          ["firmware/thr-02.02.01.08.json", None, "firmware/max4-box-valve-oil-v5.json"])
+        with self.assertRaises(ValueError):
+            pinned_board_image(REPO_ROOT, q2, "mcu")
         q2_firmware = q2.target_firmware.version
         plus5 = next(printer for printer in self.manifest.printers if printer.target_firmware.board_version("closed_loop") is None)
         changes = {

@@ -63,18 +63,18 @@ const MOTION_LIMITS = {
   feed_accel: [20, 100, 'mm/s²'],
   feed_length: [5, 120, 'mm'],
 }
-// Each printer's defaults (--box-motion max4|q2) differ only in the fast push, its path length. The Max 4 has its
-// release values saved for all slots; the Q2 has none.
-const QIDI_MOTION = { hub_speed: 85, hub_accel: 50, fast_speed: 100, approach_speed: 10, load_accel: 100, unload_extruder_length: 120, unload_speed: 100, unload_accel: 50, park_length: 260, park_speed: 80, park_accel: 50, feed_speed: 26, feed_accel: 40, feed_length: 18 }
+// Each printer's defaults (--box-motion max4|q2) differ only in the fast push, its path length. The Max 4 has measured
+// its first Box's loads; the Q2 has measured none.
+const DEFAULT_MOTION = { hub_speed: 125, hub_accel: 300, fast_speed: 125, approach_speed: 25, load_accel: 300, unload_extruder_length: 55, unload_speed: 125, unload_accel: 300, park_length: 260, park_speed: 125, park_accel: 300, feed_speed: 26, feed_accel: 40, feed_length: 18 }
 const MOTION_PRINTERS = {
-  max4: { defaults: { ...QIDI_MOTION, fast_length: 930 }, settings: { fast_length: 950, approach_speed: 25, unload_extruder_length: 55 } },
-  q2: { defaults: { ...QIDI_MOTION, fast_length: 660 }, settings: {} },
+  max4: { defaults: { ...DEFAULT_MOTION, fast_length: 950 }, measured: { slot0: { fast_length: 976, unload_extruder_length: 61 }, slot1: { fast_length: 979 }, slot2: { fast_length: 976 }, slot3: { fast_length: 976 } } },
+  q2: { defaults: { ...DEFAULT_MOTION, fast_length: 660 }, measured: {} },
 }
 const motionValid = (k, v) => Number.isInteger(v) && v >= MOTION_LIMITS[k][0] && v <= MOTION_LIMITS[k][1]
 const motionWhy = (k, v) => (typeof v === 'number' && Number.isInteger(v) ? `${v} is outside ${MOTION_LIMITS[k][0]}–${MOTION_LIMITS[k][1]} ${MOTION_LIMITS[k][2]}` : `${JSON.stringify(v)} is not a whole number`)
 
 // vo_box_motion's effective values and problems, from the saved settings for all slots and each slot's own.
-function motionStatus(defaults, settings, own) {
+function motionStatus(defaults, settings, own, lengths) {
   const fields = Object.keys(MOTION_LIMITS)
   const problems = []
   const pick = (k, v, fallback, where) => {
@@ -89,7 +89,9 @@ function motionStatus(defaults, settings, own) {
     Object.entries(own).map(([slot, values]) => {
       const n = slot.replace('slot', '')
       const mine = Object.fromEntries(fields.map((k) => [k, values[k] ?? null]))
-      return [slot, { settings: mine, effective: Object.fromEntries(fields.map((k) => [k, pick(k, mine[k], effective[k], ` (slot ${n})`)])) }]
+      const tuned = (k) => (all[k] != null && motionValid(k, all[k]) ? effective[k] : (lengths[slot]?.[k] ?? effective[k]))
+      const measured = Object.fromEntries(Object.entries(lengths[slot] ?? {}).map(([k, value]) => [k, { value, flows: 10, shortest: value + 25, longest: value + 40 }]))
+      return [slot, { settings: mine, measured, effective: Object.fromEntries(fields.map((k) => [k, pick(k, mine[k], tuned(k), ` (slot ${n})`)])) }]
     }),
   )
   return {
@@ -107,6 +109,7 @@ export function install(fake) {
   const { set, state, pushConsole, rpcError } = fake
   const st = () => state.status
   const vars = () => st().save_variables.variables
+  let measured = {}
 
   // Added to the core's list, so slots and tag writes resolve them too.
   for (const [k, v] of Object.entries(EXTRA_FILAMENTS)) if (!(k in fake.filaments)) fake.filaments[k] = v
@@ -138,10 +141,11 @@ export function install(fake) {
     const own = Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`slot${i}`, {}]))
     own.slot5 = { fast_speed: 70, approach_speed: 20 }
     own.slot3 = { unload_accel: 'abc' }
-    Object.assign(s.vo_box_motion, motionStatus(printer.defaults, printer.settings, own))
+    measured = { ...printer.measured }
+    Object.assign(s.vo_box_motion, motionStatus(printer.defaults, {}, own, measured))
   })
 
-  // VO_BOX_MOTION [SLOT=<n>] <KEY>=<value>: a number within the setting's limits, `default` for all slots, or
+  // VO_BOX_MOTION [SLOT=<n>] RESET=1 clears the settings and the measured lengths, and [SLOT=<n>] <KEY>=<value> saves: a number within the setting's limits, `default` for all slots, or
   // `global` for one slot. Nothing is saved unless every value is good.
   fake.gcode((C, _p, _words, line) => {
     if (C !== 'VO_BOX_MOTION') return false
@@ -153,6 +157,12 @@ export function install(fake) {
     const changes = {}
     for (const [K, raw] of Object.entries(p)) {
       if (K === 'SLOT') continue
+      if (K === 'RESET') {
+        for (const k of m.fields) changes[k] = null
+        if (slot) delete measured[slot]
+        else measured = {}
+        continue
+      }
       const k = K.toLowerCase()
       const lim = MOTION_LIMITS[k]
       if (!lim) throw rpcError(`Unknown Box motion setting ${K}`)
@@ -171,9 +181,23 @@ export function install(fake) {
     const own = Object.fromEntries(Object.entries(m.slots).map(([key, v]) => [key, v.settings]))
     const settings = slot ? m.settings : { ...m.settings, ...changes }
     if (slot) own[slot] = { ...own[slot], ...changes }
-    const next = motionStatus(m.defaults, settings, own)
+    else if (p.RESET) for (const key of Object.keys(own)) own[key] = {}
+    const next = motionStatus(m.defaults, settings, own, measured)
     set('vo_box_motion', { settings: next.settings, effective: next.effective, slots: next.slots, problems: next.problems })
     pushConsole(slot ? `// Box motion for slot ${p.SLOT} saved.` : '// Box motion saved for all slots.')
+    return true
+  })
+  // VO_RETRACT pulls the loaded slot back with the extruder. `VO_BOX_FEED_STOPPED` stops the loaded slot's feed as an
+  // empty buffer does with no print running, and VO_BOX_FEED_RETRY starts it again.
+  fake.commands({ VO_RETRACT: 'Retract the filament at the toolhead', VO_BOX_FEED_RETRY: 'Feed the loaded Box slot again' })
+  fake.gcode((C, p) => {
+    if (C === 'VO_RETRACT') pushConsole(`// Retracted ${p.LENGTH} mm.`)
+    else if (C === 'VO_BOX_FEED_RETRY') set('vo_box_motion', { feed_stopped: null })
+    else if (C === 'VO_BOX_FEED_STOPPED') {
+      const slot = /^slot(\d+)$/.exec(st().save_variables.variables.slot_sync)
+      if (!slot) throw rpcError('VO_BOX_FEED_STOPPED: no Box slot is loaded.')
+      set('vo_box_motion', { feed_stopped: Number(slot[1]) })
+    } else return false
     return true
   })
   // VO_BOX_SLOT_EJECT SLOT=<n>: backs a slot the print doesn't use out of its inlet in 3 seconds, while printing.

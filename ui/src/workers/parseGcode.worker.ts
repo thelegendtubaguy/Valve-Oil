@@ -10,6 +10,8 @@ export type ParseGcodeWorkerRequestMessage = {
   fileSize: number
   /** G-code larger than this, in bytes, isn't parsed; the worker answers `large` instead. */
   askAbove?: number
+  /** The plate to read of a 3MF with several, else its first. */
+  plate?: string | null
 }
 
 export type ParseGcodeWorkerResultMessage = { action: 'result' } & ParsedGcode
@@ -39,7 +41,7 @@ self.onmessage = async (event: MessageEvent<ParseGcodeWorkerRequestMessage>) => 
 
   try {
     if (message.action === 'parse') {
-      const result = await parseGcode(message.url, message.fileSize, (filePosition) => post({ action: 'progress', filePosition }), sendDownload, message.askAbove)
+      const result = await parseGcode(message.url, message.fileSize, (filePosition) => post({ action: 'progress', filePosition }), sendDownload, message.askAbove, message.plate)
 
       post(
         { action: 'result', ...result },

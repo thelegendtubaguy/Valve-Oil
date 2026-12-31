@@ -262,6 +262,14 @@ describe("a Spoolman spool's filament", () => {
     expect(spoolFilament(LIB, slot, spool('PETG', 'Polymaker', undefined, {}))?.color).toBeNull()
   })
 
+  it("goes by the filament's ID for a spool of the printer's library alone, and by the rest once that filament is gone", () => {
+    const renamed = spool('PLA', 'Fennec', 'Fennec PETG', { external_id: 'QFB12', color_hex: '1BAF7A' })
+    expect(spoolFilament(LIB, slot, renamed, true)).toEqual({ filament: 'QFB12', color: '#1BAF7A' })
+    // A Spoolman server puts its own IDs there.
+    expect(spoolFilament(LIB, slot, renamed)?.filament).toBe('QFA01')
+    expect(spoolFilament(LIB, slot, spool('PETG', 'Polymaker', undefined, { external_id: 'QFZ99' }), true)?.filament).toBe('QFB12')
+  })
+
   describe('the lines a choice adds', () => {
     const s1: QidiBoxSlot = { index: 1, label: '1B', present: true, filamentId: 'QFA01', color: '#F2F2F2' } as QidiBoxSlot
     const box = (over: Partial<BoxState> = {}) => ({ slots: [s1], canEditFilament: true, busy: false, spareSlots: [], ...over }) as BoxState
@@ -272,6 +280,11 @@ describe("a Spoolman spool's filament", () => {
         `SAVE_VARIABLE VARIABLE=color_slot1 VALUE="['1E88E5']"`,
       ])
       expect(spoolSlotLines(box(), LIB, 1, spool('PLA', 'QIDI', undefined, { color_hex: 'f2f2f2' }))).toEqual([])
+    })
+
+    it("save all the colors of a spool of the printer's library, which takes the slot's colors back", () => {
+      const two = spool('PETG', 'Polymaker', undefined, { external_id: 'QFB12', multi_color_hexes: 'D93A3A,2F6BFF' })
+      expect(spoolSlotLines(box(), LIB, 1, two, true)).toEqual([`SAVE_VARIABLE VARIABLE=filament_slot1 VALUE='"QFB12"'`, `SAVE_VARIABLE VARIABLE=color_slot1 VALUE="['D93A3A','2F6BFF']"`])
     })
 
     it('are none for a slot a print may use, no slot, no spool, or no library', () => {

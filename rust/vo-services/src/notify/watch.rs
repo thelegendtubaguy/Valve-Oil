@@ -8,13 +8,15 @@ use serde_json::{json, Map, Value};
 use vo_screen::data::box_model;
 
 /// The Klipper objects and fields followed.
-pub const OBJECTS: [(&str, &[&str]); 5] = [
+pub const OBJECTS: [(&str, &[&str]); 6] = [
     ("print_stats", &["state", "filename", "message"]),
     ("webhooks", &["state", "state_message"]),
     ("vo_load_alert", &["pause"]),
     (box_model::MOTION, &["task"]),
     ("vo_step_loss_monitor", &["cancellation"]),
+    (QUEUE, &["entries", "next"]),
 ];
+const QUEUE: &str = "vo_print_queue";
 /// How long an ended print waits for a better reason, in seconds: a print error or a slipped motor also cancels the
 /// print, and a Klipper stop can follow either.
 const SETTLE: f64 = 5.0;
@@ -25,7 +27,7 @@ const IDLE_STOP: f64 = 30.0;
 pub enum What {
     Started,
     /// The print paused without the operator asking, with `vo_load_alert`'s reason, when it paused, and the Box's own
-    /// words when the Box paused it.
+    /// words when the Box paused it, or why the Z offset wasn't measured.
     Attention {
         reason: String,
         since: f64,
@@ -46,6 +48,11 @@ pub enum What {
     /// Klipper stopped, with or without a print.
     Stopped {
         message: String,
+    },
+    /// A spool ran out during a print, and a queued print has its filament in no other slot. The event's file is the
+    /// queued print's.
+    QueueRunout {
+        filament: String,
     },
 }
 
@@ -76,11 +83,13 @@ pub struct Seen {
     /// When the pause last told began.
     pub pause: Option<f64>,
     pub stopped: bool,
+    /// The queued prints a spool ran out for, by their IDs, while they are queued.
+    pub runouts: Vec<String>,
 }
 
 impl Seen {
     pub fn json(&self) -> Value {
-        json!({"print": self.print, "pause": self.pause, "stopped": self.stopped})
+        json!({"print": self.print, "pause": self.pause, "stopped": self.stopped, "runouts": self.runouts})
     }
 
     pub fn parse(value: &Value) -> Option<Seen> {
@@ -89,6 +98,14 @@ impl Seen {
             print: value.get("print")?.as_str().map(str::to_string),
             pause: value.get("pause")?.as_f64(),
             stopped: value.get("stopped")?.as_bool()?,
+            // Missing in what a release before the queue kept.
+            runouts: value
+                .get("runouts")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|id| id.as_str().map(str::to_string))
+                .collect(),
         })
     }
 }
@@ -119,6 +136,28 @@ impl Watch {
 
     pub fn seen(&self) -> Option<&Seen> {
         self.seen.as_ref()
+    }
+
+    /// The file of the running or last print, empty when it was cleared; None while Klipper doesn't say.
+    pub fn file(&self) -> Option<&str> {
+        self.status.get("print_stats")?;
+        (self.text("webhooks", "state") == "ready").then(|| self.text("print_stats", "filename"))
+    }
+
+    /// The file of the queued print that can start once the plate is clear, while no print runs.
+    pub fn next(&self) -> Option<&str> {
+        let running = matches!(self.text("print_stats", "state"), "printing" | "paused" | "extracting");
+        if running || self.text("webhooks", "state") != "ready" {
+            return None;
+        }
+        let id = self.status.get(QUEUE)?.get("next")?.as_str()?;
+        let next = self.queued()?.iter().find(|entry| entry["id"] == id)?;
+        next["file"].as_str()
+    }
+
+    /// The queued prints; None while Klipper doesn't say.
+    fn queued(&self) -> Option<&Vec<Value>> {
+        self.status.get(QUEUE)?.get("entries")?.as_array()
     }
 
     /// When [`Watch::look`] is due without a change.
@@ -176,9 +215,13 @@ impl Watch {
         ))
     }
 
-    /// Why the Box paused the print with no failed step to retry, as Home's pause card says it. A pause with a screen
-    /// of its own keeps its reason.
-    fn box_error(&self, reason: &str) -> Option<String> {
+    /// Why the Box paused the print with no failed step to retry, or why the Z offset wasn't measured, as Home's pause
+    /// card says it. A pause with a screen of its own keeps its reason.
+    fn error(&self, reason: &str) -> Option<String> {
+        if reason == "z_offset" {
+            let error = self.status.get("vo_load_alert")?.get("pause")?.get("error")?.as_str()?;
+            return (!error.is_empty()).then(|| error.to_string());
+        }
         if matches!(reason, "spool_choice" | "tangled" | "box_runout" | "box_step") {
             return None;
         }
@@ -220,11 +263,14 @@ impl Watch {
         let ready = klipper == "ready" && !state.is_empty();
         let Some(mut seen) = self.seen.clone() else {
             if stopped || ready {
-                self.seen = Some(Seen {
+                let mut seen = Seen {
                     print: active.filter(|_| ready),
                     pause: self.pause().map(|(since, _)| since),
                     stopped,
-                });
+                    runouts: Vec::new(),
+                };
+                self.look_at_queue(&mut seen, &mut Vec::new());
+                self.seen = Some(seen);
                 self.followed = ready;
             }
             return events;
@@ -248,6 +294,7 @@ impl Watch {
                 self.pending = None;
             }
             self.look_at_print(now, &state, active, &mut seen, &mut events);
+            self.look_at_queue(&mut seen, &mut events);
             self.followed = true;
         } else {
             // Starting, or not connected.
@@ -307,7 +354,7 @@ impl Watch {
         match (state, self.pause()) {
             ("paused", Some((since, reason))) if seen.pause != Some(since) => {
                 seen.pause = Some(since);
-                let error = self.box_error(&reason);
+                let error = self.error(&reason);
                 events.push(Event {
                     what: What::Attention { reason, since, error },
                     file,
@@ -321,6 +368,37 @@ impl Watch {
         }
     }
 
+    /// Klipper keeps a runout in the queued print's status, so it is found here however long the print took to go on
+    /// from another spool or Moonraker was away.
+    fn look_at_queue(&self, seen: &mut Seen, events: &mut Vec<Event>) {
+        let Some(entries) = self.queued() else { return };
+        seen.runouts
+            .retain(|id| entries.iter().any(|entry| entry["id"] == id.as_str()));
+        for entry in entries {
+            let (Some(id), Some(file)) = (entry["id"].as_str(), entry["file"].as_str()) else {
+                continue;
+            };
+            let ran_out = entry["ran_out"].as_array().filter(|tools| !tools.is_empty());
+            let Some(tools) = ran_out.filter(|_| !seen.runouts.iter().any(|told| told == id)) else {
+                continue;
+            };
+            let mut filaments: Vec<String> = Vec::new();
+            for tool in tools.iter().filter_map(Value::as_str) {
+                let name = filament_name(&entry["filaments"][tool]);
+                if !name.is_empty() && !filaments.contains(&name) {
+                    filaments.push(name);
+                }
+            }
+            seen.runouts.push(id.to_string());
+            events.push(Event {
+                what: What::QueueRunout {
+                    filament: filaments.join(", "),
+                },
+                file: file.to_string(),
+            });
+        }
+    }
+
     /// The pending end, now told.
     fn told(&mut self, seen: &mut Seen) -> Option<Event> {
         let event = self.pending.take()?.event;
@@ -328,6 +406,20 @@ impl Watch {
         seen.pause = None;
         seen.stopped = matches!(event.what, What::Stopped { .. });
         Some(event)
+    }
+}
+
+/// A queued print's filament as both UIs name it, such as "QIDI PLA Basic", or its type without a name.
+fn filament_name(filament: &Value) -> String {
+    let text = |field: &str| filament[field].as_str().unwrap_or("");
+    let named: Vec<&str> = [text("vendor"), text("name")]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect();
+    if named.is_empty() {
+        text("type").to_string()
+    } else {
+        named.join(" ")
     }
 }
 
@@ -425,7 +517,8 @@ mod tests {
                 json!({"print_stats": {"state": "paused"},
                        "vo_box_motion": {"task": {"is_paused": false, "pause_error":
                            {"code": "QDE_004_017", "message": "Slot 1A is empty."}}},
-                       "vo_load_alert": {"pause": {"reason": reason, "step": "", "since": 100.5}}}),
+                       "vo_load_alert": {"pause": {"reason": reason, "step": "", "error": "The test line is uneven.",
+                                                   "since": 100.5}}}),
             );
             match &events[..] {
                 [What::Attention { error, .. }] => error.clone(),
@@ -442,6 +535,7 @@ mod tests {
         );
         assert_eq!(pause("tangled"), None);
         assert_eq!(pause("box_step"), None);
+        assert_eq!(pause("z_offset").as_deref(), Some("The test line is uneven."));
     }
 
     #[test]
@@ -574,6 +668,126 @@ mod tests {
         watch.subscribed(map(printer("complete")));
         assert_eq!(whats(&mut watch, 30.0), [What::Finished]);
         assert_eq!(whats(&mut watch, 31.0), []);
+    }
+
+    /// The status of a queue with prints named by their IDs, each with the tools whose spool ran out.
+    fn queue(entries: &[(&str, &[&str])]) -> Value {
+        let filament = json!({"type": "PLA", "name": "PLA Basic", "vendor": "QIDI", "color": "#D02020"});
+        let entries: Vec<Value> = entries
+            .iter()
+            .map(|(id, ran_out)| {
+                json!({"id": id, "file": format!("{id}.gcode"), "missing": ran_out, "ran_out": ran_out,
+                       "filaments": {"0": filament, "1": filament}})
+            })
+            .collect();
+        let next = entries
+            .iter()
+            .find(|entry| entry["missing"] == json!([]))
+            .map(|entry| entry["id"].clone());
+        json!({"vo_print_queue": {"entries": entries, "next": next}})
+    }
+
+    fn runouts(events: &[Event]) -> Vec<(&str, &str)> {
+        let mut told = Vec::new();
+        for event in events {
+            match &event.what {
+                What::QueueRunout { filament } => told.push((event.file.as_str(), filament.as_str())),
+                other => panic!("{other:?}"),
+            }
+        }
+        told
+    }
+
+    #[test]
+    fn a_spool_that_ran_out_is_told_once_for_each_queued_print_that_needs_it() {
+        let mut watch = following("printing");
+        assert_eq!(
+            change(&mut watch, 1.0, queue(&[("clip", &[]), ("hook", &[]), ("box", &[])])),
+            []
+        );
+        // The print goes on from another spool, and never pauses here.
+        watch.changed(&map(queue(&[("clip", &["0", "1"]), ("hook", &["0"]), ("box", &[])])));
+        let events = watch.look(2.0);
+        assert_eq!(
+            runouts(&events),
+            [("clip.gcode", "QIDI PLA Basic"), ("hook.gcode", "QIDI PLA Basic")]
+        );
+        assert_eq!(watch.look(3.0), []);
+        // Nor again once the spool is back and another runs out, but for a print it wasn't told for.
+        assert_eq!(
+            change(&mut watch, 4.0, queue(&[("clip", &[]), ("hook", &[]), ("box", &[])])),
+            []
+        );
+        watch.changed(&map(queue(&[("clip", &["1"]), ("box", &["0"])])));
+        assert_eq!(runouts(&watch.look(5.0)), [("box.gcode", "QIDI PLA Basic")]);
+        assert_eq!(
+            watch.seen().unwrap().runouts,
+            ["clip", "box"],
+            "a print that left the queue is forgotten"
+        );
+    }
+
+    #[test]
+    fn a_queued_print_whose_spool_was_taken_out_tells_nothing() {
+        let mut watch = following("printing");
+        let mut taken = queue(&[("clip", &["0"])]);
+        taken["vo_print_queue"]["entries"][0]["ran_out"] = json!([]);
+        assert_eq!(change(&mut watch, 1.0, taken), []);
+    }
+
+    #[test]
+    fn a_restart_repeats_no_runout_and_loses_none() {
+        let mut watch = following("printing");
+        change(&mut watch, 1.0, queue(&[("clip", &["0"]), ("hook", &[])]));
+        // The service restarts, and another spool ran out meanwhile.
+        let mut watch = restarted(&watch);
+        let mut status = map(printer("printing"));
+        status.extend(map(queue(&[("clip", &["0"]), ("hook", &["0"])])));
+        watch.subscribed(status.clone());
+        assert_eq!(runouts(&watch.look(0.0)), [("hook.gcode", "QIDI PLA Basic")]);
+        // Moonraker does.
+        watch.subscribed(status.clone());
+        assert_eq!(watch.look(1.0), []);
+        // Klipper does, without its queue at first, which ends the print.
+        watch.gone(2.0);
+        watch.subscribed(map(json!({"webhooks": {"state": "startup"}})));
+        assert_eq!(watch.look(3.0), []);
+        status.extend(map(printer("standby")));
+        watch.subscribed(status);
+        let ended: Vec<What> = watch
+            .look(4.0)
+            .into_iter()
+            .chain(watch.look(60.0))
+            .map(|event| event.what)
+            .collect();
+        assert_eq!(ended, [What::Interrupted]);
+        // What a release before the queue kept is read too.
+        let kept = json!({"print": null, "pause": null, "stopped": false});
+        assert_eq!(Seen::parse(&kept), Some(Seen::default()));
+    }
+
+    #[test]
+    fn a_runout_before_the_first_look_tells_nothing() {
+        let mut watch = Watch::default();
+        let mut status = map(printer("printing"));
+        status.extend(map(queue(&[("clip", &["0"])])));
+        watch.subscribed(status);
+        assert_eq!(watch.look(0.0), []);
+        assert_eq!(watch.look(1.0), []);
+    }
+
+    #[test]
+    fn the_next_print_is_the_first_that_can_start_while_none_runs() {
+        let mut watch = following("printing");
+        change(&mut watch, 1.0, queue(&[("clip", &["0"]), ("hook", &[])]));
+        assert_eq!(watch.next(), None);
+        change(&mut watch, 2.0, json!({"print_stats": {"state": "complete"}}));
+        assert_eq!(watch.next(), Some("hook.gcode"));
+        change(&mut watch, 3.0, queue(&[("clip", &["0"])]));
+        assert_eq!(watch.next(), None);
+        change(&mut watch, 4.0, queue(&[("hook", &[])]));
+        change(&mut watch, 5.0, json!({"webhooks": {"state": "shutdown"}}));
+        assert_eq!(watch.next(), None);
     }
 
     #[test]

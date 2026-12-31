@@ -1,8 +1,8 @@
 /*
- * Valve Oil THR catch, compiled: what `vo_thr_catch.py --early` does, without Python's start-up time.
+ * Valve Oil board catch, compiled: what `vo_thr_catch.py --early` does, without Python's start-up time.
  *
- * The systemd generator (vo-thr-catch) starts it about a second after the kernel while a THR firmware flash is
- * unfinished. A THR bootloader stays after power-on only if a packet reaches it within its startup window, four to ten
+ * The systemd generator (vo-thr-catch) starts it about a second after the kernel while a flash of the THR, or the
+ * Smart 5's mainboard, is unfinished. Its bootloader stays after power-on only if a packet reaches it within its startup window, four to ten
  * seconds after power-on depending on the build, and Python takes about 0.4 s to start on these printers. This catches
  * and holds exactly as vo_thr_catch.py does and writes the same record to CATCH; vo_thr_catch.py (the unit's first
  * step) stops it with SIGTERM once the unit runs. It sends only identity requests, never a start or data packet.
@@ -10,7 +10,8 @@
  * The installer compiles it on the printer with the printer's own gcc and installs it at /usr/local/lib/vo_thr_catch;
  * when it can't, the generator starts vo_thr_catch.py --early instead.
  *
- *   --early  catch, and hold an answering bootloader until SIGTERM or HOLD_LIMIT seconds pass.
+ *   --early [device]  catch, and hold an answering bootloader until SIGTERM or HOLD_LIMIT seconds pass. The device is
+ *            the board's serial port, the THR's unless given.
  *   --check  print the sha256 of the source it was built from and touch nothing: the installer's test that the build
  *            runs, and whether the installed one is current.
  */
@@ -175,8 +176,9 @@ static int write_record(double started, double first_sent, double last_sent, dou
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--check"))
         return puts(SOURCE_SHA256) < 0;
-    if (argc != 2 || strcmp(argv[1], "--early"))
+    if (argc < 2 || argc > 3 || strcmp(argv[1], "--early"))
         return 2;
+    const char *device = argc == 3 ? argv[2] : DEVICE;
 
     struct sigaction action;
     memset(&action, 0, sizeof action);
@@ -196,17 +198,17 @@ int main(int argc, char **argv) {
     int fd = -1;
     if (!dialout)
         failed = "no dialout group", error = ENOENT;
-    else if (chown(DEVICE, (uid_t)-1, dialout->gr_gid) || chmod(DEVICE, 0660))
-        failed = DEVICE, error = errno;
-    else if ((fd = open(DEVICE, O_RDWR | O_NOCTTY | O_NONBLOCK)) < 0)
-        failed = DEVICE, error = errno;
+    else if (chown(device, (uid_t)-1, dialout->gr_gid) || chmod(device, 0660))
+        failed = device, error = errno;
+    else if ((fd = open(device, O_RDWR | O_NOCTTY | O_NONBLOCK)) < 0)
+        failed = device, error = errno;
     else if (raw_115200(fd))
-        failed = DEVICE, error = errno;
+        failed = device, error = errno;
     if (!failed) {
         double end = monotonic() + SECONDS;
         while (monotonic() < end && reply_size < 0 && !stop) {
             if (write(fd, IDENTITY, sizeof IDENTITY) < 0) {
-                failed = DEVICE, error = errno;
+                failed = device, error = errno;
                 break;
             }
             last_sent = elapsed();
@@ -234,7 +236,7 @@ int main(int argc, char **argv) {
             if (stop)
                 break;
             if (write(fd, IDENTITY, sizeof IDENTITY) < 0) {
-                failed = DEVICE, error = errno;
+                failed = device, error = errno;
                 break;
             }
             last_sent = elapsed();

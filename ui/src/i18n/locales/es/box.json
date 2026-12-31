@@ -28,6 +28,10 @@
     "nozzle_reading": "{{temp}} / {{target}} °C",
     "nozzle_reading_no_target": "{{temp}} °C"
   },
+  "feed_stopped": {
+    "title": "El Box dejó de alimentar {{slot}}",
+    "hint": "Comprueba que su bobina gire libremente y vuelve a intentarlo."
+  },
   "step": {
     "heat": "Calentando la boquilla",
     "heat_failed": "No se pudo calentar la boquilla",
@@ -100,6 +104,18 @@
     "auto_init_detect": "Detección al arrancar",
     "auto_init_detect_help": "En cada arranque, el Box lee la información del filamento de todas las ranuras, lo que tarda alrededor de 1 minuto."
   },
+  "cutter": {
+    "title": "Cortador de filamento",
+    "cuts_one": "{{count}} corte",
+    "cuts_other": "{{count}} cortes",
+    "replaced": "Cuchilla cambiada: {{ago}}",
+    "started": "Recuento iniciado: {{ago}}",
+    "total": "{{count}} en total",
+    "none": "Aún no se ha contado ningún corte",
+    "blade_replaced": "Cuchilla cambiada",
+    "ask": "¿Has cambiado la cuchilla del cortador?",
+    "ask_body": "Los cortes se cuentan de nuevo desde 0 para la cuchilla nueva. El total se conserva."
+  },
   "motion": {
     "title": "Movimiento de carga/descarga",
     "labels": {
@@ -119,18 +135,20 @@
       "feed_accel": "Acel. de alimentación",
       "feed_length": "Longitud de alimentación"
     },
-    "reset_all_confirm": "¿Restablecer todos los ajustes de movimiento del Box y cada ajuste por ranura a los valores predeterminados?",
+    "reset_all_confirm": "¿Restablecer todos los ajustes de movimiento del Box y cada ajuste por ranura a los valores predeterminados? La impresora vuelve a medir sus longitudes en las próximas cargas.",
     "reset_field": "Restablecer {{name}} a {{value}}",
     "reset_slot": "Restablecer ranura",
-    "reset_slot_confirm": "¿Borrar todos los ajustes propios de la ranura {{slot}}?",
+    "reset_slot_confirm": "¿Borrar todos los ajustes propios de la ranura {{slot}}? La impresora vuelve a medir sus longitudes en las próximas cargas.",
     "slot_same": "Igual que todas las ranuras",
     "saved_invalid": "El valor guardado {{value}} no es válido; Aplicar lo borra",
     "whole_number": "Número entero {{range}}",
     "locked": "Durante la impresión solo se pueden cambiar los ajustes de alimentación de la impresión.",
     "feed_title": "Alimentación durante la impresión",
     "feed_length_warning": "Deja Longitud de alimentación en {{value}} salvo que tengas un motivo para cambiarla. Un empuje más largo puede llenar de más el búfer del Box y uno más corto puede dejarlo vacío, y ambos pueden detener una impresión.",
-    "global_hint": "Todas las ranuras. Los campos vacíos usan el valor predeterminado.",
-    "slot_hint": "Los campos vacíos siguen el ajuste general."
+    "global_hint": "Todas las ranuras. Los campos vacíos usan lo que midió la impresora o, si no, el valor predeterminado.",
+    "slot_hint": "Los campos vacíos siguen el ajuste general o, si no, lo que midió la impresora.",
+    "measured": "Medido por la impresora",
+    "measured_short": "medido"
   },
   "tools": {
     "title": "Herramientas"
@@ -183,10 +201,10 @@
     "eject": "Expulsar",
     "cut": "Cortar",
     "cut_title": "Cortar el filamento en el cabezal sin calentar",
-    "jog_in": "Entrar",
-    "jog_out": "Sacar",
-    "jog_in_title": "Entrar {{mm}} mm",
-    "jog_out_title": "Sacar {{mm}} mm",
+    "jog_in": "Avanzar",
+    "jog_out": "Retroceder",
+    "jog_in_title": "Avanzar {{mm}} mm hacia el cabezal",
+    "jog_out_title": "Retroceder {{mm}} mm hacia la bobina",
     "database_invalid": "No se pudo leer la biblioteca de filamentos. Reinicia la impresora y, si el mensaje sigue, vuelve a instalar Valve Oil.",
     "reading": "Leyendo RFID…",
     "from_tag": "Definido desde la etiqueta de la bobina",
@@ -237,13 +255,33 @@
   },
   "filaments": {
     "title": "Filamentos",
+    "sections": "Secciones de la biblioteca",
     "import_button": "Importar",
     "export": "Exportar",
     "search_label": "Buscar filamentos",
-    "yours": "Tuyos",
+    "filter": {
+      "show": "Mostrar",
+      "color_hint": "Colores de las bobinas que tienes",
+      "count_one": "{{count}} filamento",
+      "count_many": "{{count}} filamentos",
+      "count_other": "{{count}} filamentos",
+      "found": "{{found}} de {{total}}",
+      "show_count_one": "Mostrar {{count}} filamento",
+      "show_count_many": "Mostrar {{count}} filamentos",
+      "show_count_other": "Mostrar {{count}} filamentos",
+      "remove": "Dejar de filtrar por {{name}}"
+    },
+    "show": {
+      "spool": "Con bobina",
+      "slot": "En una ranura",
+      "yours": "Tuyos",
+      "fiber": "Con fibra",
+      "support": "Soporte",
+      "flexible": "Flexible",
+      "heats_box": "Calienta el Box"
+    },
+    "your_spools": "Tus bobinas",
     "no_match": "Ningún filamento coincide.",
-    "no_heating": "Sin calentar",
-    "box_temp": "Box {{temp}} °C",
     "drying_value": "{{temp}} °C, {{hours}} h",
     "origin": {
       "edited": "Editado",
@@ -310,8 +348,7 @@
       "item": "{{name}} ({{reason}})",
       "backup": "Los archivos de QIDI tal como estaban se guardan en {{path}}."
     },
-    "library_title": "Biblioteca de filamentos",
-    "back_home": "Volver a Inicio"
+    "library_title": "Biblioteca de filamentos"
   },
   "tag": {
     "title": "Escribir la etiqueta de la bobina de {{slot}}",

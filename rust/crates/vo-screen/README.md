@@ -10,7 +10,7 @@ here too.
 ## Build and check
 
 It builds and checks with the rest of `rust/` (`rust/README.md`). In `rust/`, `cargo test -p vo-screen` runs its
-tests, and `python3 scripts/build_vo_services.py --install` rebuilds the printers' program, which is committed. The
+tests, and `python3 scripts/build_vo_services.py` builds the printers' program. The
 crate keeps its own `rustfmt.toml`. It talks to Moonraker through `vo_moonraker` (`src/data/moonraker.rs` adapts it to
 the app's events) and names printer paths and devices through `vo_common`, so the interface tests can stand files in
 for the framebuffer, touchscreen, and backlight.
@@ -22,9 +22,10 @@ cargo run --release -p vo-services -- screen render crates/vo-screen/tests/fixtu
 ```
 
 `render` draws a state saved as JSON (see `src/fixture.rs` for what it holds) to a PNG at the panel's 800x480, to
-compare with the screen's mockup. `--panel 480x272` draws it on a 480x272 panel instead. Screens are laid out on 800x480
-whatever the panel; on 480x272 the renderer draws them at 9/16, 450x270, with 15 px margins left and right and 1 px
-above and below (`gfx::geom::Scale`), and other sizes are refused. `--repeat N` times a frame where nothing changed,
+compare with the screen's mockup. `--panel 480x272` draws it on a 480x272 panel instead. Screens are 800 CSS px wide
+on every panel and as tall as the panel's screen: 480 on 800x480, and 453 on 480x272, which the renderer draws at 0.6
+to fill the panel (`gfx::geom::Scale`). Other sizes are refused. A screen lays out in `frame::content()` and covers
+`frame::screen()`, which follow the panel's height, so it fits both without a layout of its own for either. `--repeat N` times a frame where nothing changed,
 `--whole N` a frame drawn whole, `--profile N` each kind of drawing step, `--bands N` each kind as the renderer draws
 it, a band at a time (both at 800x480 whatever the panel), and `--updates N` frames as a print's status changes them.
 Keep comparison output out of the repository.
@@ -81,13 +82,25 @@ again with it. Measure and fit text in the language it is drawn in, and add a
 `-ru`, `-hu`, `-zh`, or `-ja` fixture (`"language": "ru"`) for a screen whose labels might not fit
 in that language. Every fixture's layout test runs in all five.
 
+The print queue's wording isn't in those tables. `src/data/queue_text.rs` reads it from VO UI's own messages,
+`ui/src/i18n/locales/<language>/queue.json`, so both say the same. `src/data/history_text.rs` reads the History tab's from
+`history.json`, and the slicer data's names from `files.json`.
+
+Prints' tabs are Files, Folders, Queue, History, Share, and USB, in that order (`screens::files::title`). Queue shows on a
+printer that keeps one, Share while a share is set up and the printer is free, and USB while a drive is in. They have to
+fit beside Sort and the grid/list switch in every language, also while Stop shows, so they stand closer, then get smaller,
+and last one button takes the switch's place.
+
 Memory has the least room of the budget. A screen drops what it holds when the operator leaves it, and two seconds
 after a screen is left, `panel::memory::trim_program` drops the program's pages the new screen doesn't run, which the
 other services' code and the start-up warm-up would otherwise keep counted. Files drops its pictures and a big
-folder's listing. It keeps what saves Moonraker work on the next visit and costs little to hold, which is the print
+folder's listing. History reads 25 prints at a time as it scrolls, keeps about 300 B of each, and drops them all with the
+tab. Files keeps what saves Moonraker work on the next visit and costs little to hold, which is the print
 history (kept current by Moonraker's history notices), each file's slicer time for sorting by time (kept until
-`notify_filelist_changed` names the file or its modified time changes), the metadata of the files on the screen, and
-a listing of up to 300 files and folders.
+`notify_filelist_changed` names the file or its modified time changes), the metadata of the files on the screen, a
+listing of up to 300 files and folders, and the queued files' metadata, with the few pictures Home shows of them. Prints
+queued on paired printers (`src/data/other_queues.rs`) are held only while Home, the Queue tab, or their print options show
+them, with only the pictures on the screen.
 
 ## Measuring on a printer
 
@@ -95,7 +108,7 @@ a listing of up to 300 files and folders.
 Home with a print's status stream (`bench/print_relay.py`, which passes Moonraker through and replaces Klipper's
 status with a print's once a second, as Klipper sends it, so nothing moves or heats), Files, Box, Settings, and
 standby. It stops the touchscreen app that runs, the installed VO screen or QIDI's, while it runs and starts it after.
-Copy `installer/system/vo_services/vo-services` and both files to a folder in `/tmp` on the printer (not `/dev/shm`,
+Copy `vo-services` from the folder `python3 scripts/build_vo_services.py` prints and both files to a folder in `/tmp` on the printer (not `/dev/shm`,
 which can't run programs) and run `sh measure.sh <folder> [seconds] [screens]`. `TAPS` sets how many times it taps
 each way (10) and `GAP` the seconds between taps (1.5). `SAVER` runs it with that screensaver in place of the saved
 one, through the relay with Klipper's own status, so standby can be measured with each. With `VO_SCREEN_LOG` set, as the bench sets it, each tap's frame

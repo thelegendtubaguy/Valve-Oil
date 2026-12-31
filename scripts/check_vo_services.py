@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The `rust` check of vo-services' source, its interface tests, its license notices, and its committed build.
+"""The `rust` check of vo-services' source, its interface tests, and its license notices.
 
 1. `cargo fmt --check`, `cargo clippy -D warnings`, and `cargo test` in rust/, on this machine's toolchain, which
    rust/rust-toolchain.toml pins.
@@ -8,10 +8,8 @@
 3. The Klipper tests that cross-check vo_klippy.so's functions against Klipper's own Python, with a build of the
    library for this machine named by VO_KLIPPY_LIB. They need cffi (installer/tests/requirements.txt).
 4. scripts/rust_licenses.py --check.
-5. scripts/build_vo_services.py, which builds the printers' program and vo_klippy.so in its pinned container and
-   fails when the committed installer/system/vo_services/vo-services or installer/system/klipper_tree/vo_klippy.so
-   isn't that build, as after a source change without a rebuild. It runs alongside the rest, from the start, and
-   prints when they're done.
+
+It doesn't build the printers' program, which CI does for every change to it (scripts/build_vo_services.py).
 """
 from __future__ import annotations
 
@@ -19,7 +17,6 @@ import argparse
 import os
 import subprocess
 import sys
-import threading
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -74,18 +71,6 @@ def main(argv: list[str] | None = None) -> int:
                         help="interface test modules to run at once (default: one per CPU)")
     args = parser.parse_args(argv)
 
-    # The container build shares nothing with the host's cargo, so it runs from the start; its output, captured,
-    # prints at the end.
-    reproducible: dict[str, object] = {}
-
-    def build_in_container() -> None:
-        result = subprocess.run([sys.executable, "scripts/build_vo_services.py"], cwd=REPO_ROOT,
-                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        reproducible.update(returncode=result.returncode, output=result.stdout)
-
-    container = threading.Thread(target=build_in_container)
-    container.start()
-
     cargo = ["cargo"]
     failed = []
     for name, command in (
@@ -109,12 +94,6 @@ def main(argv: list[str] | None = None) -> int:
     if not step("license notices", [sys.executable, "scripts/rust_licenses.py", "--check"]):
         failed.append("license notices")
 
-    container.join()
-    print("-- reproducible build: scripts/build_vo_services.py", flush=True)
-    print(reproducible["output"], end="", flush=True)
-    if reproducible["returncode"]:
-        print("-- reproducible build failed", flush=True)
-        failed.append("reproducible build")
     if failed:
         print(f"Failed: {', '.join(failed)}", file=sys.stderr)
         return 1

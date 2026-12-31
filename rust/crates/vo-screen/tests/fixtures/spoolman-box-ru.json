@@ -30,7 +30,7 @@
   "box_stepper slot7",
   "aht20_f heater_box2",
   "heater_generic heater_box2",
-  "vo_spoolman"
+  "vo_spool_library"
  ],
  "settings": {
   "extruder": {
@@ -312,7 +312,8 @@
    "target": 0,
    "power": 0
   },
-  "vo_spoolman": {
+  "vo_spool_library": {
+   "place": "spoolman",
    "loaded_slot": "slot1",
    "spools": {
     "slot0": 7,
@@ -3945,6 +3946,7 @@
  },
  "commands": [
   "VO_CUT_FILAMENT",
+  "VO_BOX_SLOT_JOG",
   "BOX_START_DRYING",
   "BOX_STOP_DRYING"
  ],

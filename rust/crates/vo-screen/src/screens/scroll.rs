@@ -49,7 +49,7 @@ impl Rows {
 pub fn clip(ui: &mut Ui<Action>, v: Rect, hits: usize, left: f32) {
     ui.clip_hits(hits, v);
     let page = ui.theme.page;
-    for (y, bottom) in [(BAR, v.y), (v.bottom(), 480.0)] {
+    for (y, bottom) in [(BAR, v.y), (v.bottom(), crate::gfx::geom::screen_height())] {
         let r = Rect::new(left, y, 800.0 - left, bottom - y);
         ui.push(Step::Box { r, radius: 0.0, fill: page, ring: None });
     }

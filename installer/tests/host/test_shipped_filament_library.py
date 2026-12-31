@@ -77,6 +77,31 @@ class ShippedLibraryTest(unittest.TestCase):
                 if entry["type"] in expected:
                     self.assertEqual(temperatures, {expected[entry["type"]]})
 
+    def test_every_type_has_a_generic_for_a_brand_the_library_lacks(self):
+        types = {}
+        for filament in self.library["filaments"]:
+            types.setdefault(filament["entry"]["type"], set()).add(filament["entry"]["filament_vendor"])
+        self.assertEqual({kind for kind, vendors in types.items() if "Generic" not in vendors}, generator.QIDI_ONLY)
+        for kind in generator.QIDI_ONLY:
+            self.assertEqual(types[kind], {"QIDI"})
+
+    def test_a_generic_heats_within_what_the_brands_of_its_type_take(self):
+        """Loading heats to the maximum, so a Generic goes no hotter than a listed filament of its type, and a support
+        stays one."""
+        entries = [filament["entry"] for filament in self.library["filaments"]]
+        for name, item in self.catalog["filaments"].items():
+            if name not in generator.GENERICS:
+                continue
+            entry = item["entry"]
+            others = [e for e in entries if e["type"] == entry["type"] and e["filament_vendor"] != "Generic"]
+            with self.subTest(name):
+                # The only listed PAHT, Elegoo's, has PLA's range, too cold for a nylon.
+                hottest = 290 if entry["type"] == "PAHT" else max(e["nozzle_temperature"][1] for e in others)
+                self.assertLessEqual(entry["nozzle_temperature"][1], hottest)
+                self.assertEqual({e["filament_is_support"] for e in others}, {entry["filament_is_support"]})
+                self.assertEqual({tuple(e["box_temperature_range_high"]) for e in others},
+                                 {tuple(entry["box_temperature_range_high"])})
+
     def test_a_type_without_a_bed_drying_temperature_fails_generation(self):
         with self.assertRaisesRegex(ValueError, "BED_DRYING"):
             generator.with_bed_drying({"type": "HIPS", "filament_dev_chamber_drying_bed_temperature": ["70"]})

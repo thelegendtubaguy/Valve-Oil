@@ -13,6 +13,7 @@ pub(crate) mod capture;
 mod common;
 pub(crate) mod dsp;
 mod input_shaper;
+mod recording;
 mod result;
 mod shaper;
 mod static_freq;
@@ -28,7 +29,8 @@ use std::path::Path;
 use serde_json::Value;
 use vo_common::paths;
 
-use capture::Capture;
+use capture::{Capture, Samples};
+use recording::Faults;
 
 const USAGE: &str = "usage: vo-services shaketune analyze <capture.vost> <result.json>";
 
@@ -38,6 +40,8 @@ pub struct Output {
     pub summary: Vec<String>,
     pub warnings: Vec<String>,
     pub data: Value,
+    /// Those of the recordings the result comes from
+    faults: Vec<Faults>,
 }
 
 impl Output {
@@ -49,6 +53,48 @@ impl Output {
         self.summary.push(line.to_string());
         self.warnings.push(line.to_string());
     }
+
+    /// Whether a recording the result comes from froze or lost too many readings.
+    fn unreliable(&self) -> bool {
+        self.faults.iter().any(Faults::unreliable)
+    }
+
+    fn warn_of_faults(&mut self) {
+        // A flat recording has its own warning
+        if self.data["flat"] != Value::Bool(true) && self.faults.iter().any(|f| f.stuck) {
+            self.warn(
+                "The accelerometer stopped measuring during the test, so this result isn't reliable. Run the test \
+                 again, and check the toolhead's cable if it happens again.",
+            );
+        }
+        let lost: f64 = self.faults.iter().map(|f| f.lost).sum();
+        if lost == 0. {
+            return;
+        }
+        let percent = 100. * lost / self.faults.iter().map(|f| f.total).sum::<f64>();
+        let share = if percent < 0.1 {
+            "under 0.1%".to_string()
+        } else {
+            format!("{percent:.1}%")
+        };
+        if self.faults.iter().any(Faults::too_many_lost) {
+            self.warn(&format!(
+                "Too many of the accelerometer's readings were lost ({share}), so this result isn't reliable. Run the \
+                 test again, and check the toolhead's cable if it happens again."
+            ));
+        } else {
+            self.warn(&format!(
+                "Some of the accelerometer's readings were lost ({share}) and filled in."
+            ));
+        }
+    }
+}
+
+/// A measurement's samples with lost readings filled in. Its faults go to `out`.
+fn load(capture: &mut Capture, name: &str, out: &mut Output) -> Result<Samples, String> {
+    let (samples, faults) = recording::repair(capture.load(name)?);
+    out.faults.push(faults);
+    Ok(samples)
 }
 
 fn param_f64(params: &Value, name: &str, default: f64) -> f64 {
@@ -61,14 +107,16 @@ fn param_opt_f64(params: &Value, name: &str) -> Option<f64> {
 
 /// Runs the capture's tool.
 fn run(capture: &mut Capture) -> Result<Output, String> {
-    match capture.tool.as_str() {
+    let mut out = match capture.tool.as_str() {
         "input_shaper" => input_shaper::analyze(capture),
         "belts" => belts::analyze(capture),
         "static_freq" => static_freq::analyze(capture),
         "vibrations" => vibrations::analyze(capture),
         "axes_map" => axes_map::analyze(capture),
         other => Err(format!("The capture's tool {other} isn't one Shake&Tune has.")),
-    }
+    }?;
+    out.warn_of_faults();
+    Ok(out)
 }
 
 /// Lowers this process's CPU and I/O priority, so Klipper's host isn't kept waiting.

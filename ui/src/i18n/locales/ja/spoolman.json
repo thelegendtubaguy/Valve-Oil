@@ -1,14 +1,16 @@
 {
   "change_spool": "スプールを変更",
   "setup": {
+    "title": "スプールの管理",
+    "printer": "プリンター",
+    "server": "Spoolman サーバー",
     "address": "Spoolman サーバーのアドレス",
     "save": "保存して接続",
-    "not_configured": "未設定",
     "connecting": "保存して再接続しています…",
     "disconnected": "アドレスは保存しましたが、Moonraker が Spoolman に接続していません。",
-    "unavailable": "Spoolman の設定を読み取れませんでした。",
+    "unavailable": "スプールの設定を読み取れませんでした。",
     "busy": "保存するには、プリンターとアドオンが待機状態になるまでお待ちください。",
-    "stale": "保存済みのアドレスが変更されています。このページを再読み込みしてからもう一度お試しください。",
+    "stale": "保存済みの設定が変更されています。このページを再読み込みしてからもう一度お試しください。",
     "inventory": "別の在庫に切り替えた場合は、印刷前にホームでスロットの割り当てを確認してください。スプール ID はそのまま残ります。"
   },
   "active_spool": "使用中のスプール",
@@ -62,8 +64,22 @@
   "weight": {
     "edit": "フィラメント残量を設定",
     "title": "スプール #{{id}} のフィラメント残量",
-    "range": "0〜{{max}} g",
+    "range": "{{min}}〜{{max}} g",
     "set": "設定"
+  },
+  "library": {
+    "used_other": "{{count}} g 使用",
+    "left_other": "残り {{count}} g",
+    "spool": "スプール",
+    "starting_weight": "開始時の重量",
+    "left_label": "残量",
+    "choose": "スプールを選択",
+    "delete_title": "スプール {{number}} を削除しますか？",
+    "deleted": "このスプールは削除されています。",
+    "no_answer": "スプールライブラリが応答しませんでした。もう一度お試しください。",
+    "unavailable": "スプールライブラリを利用できません。",
+    "none": "まだスプールがありません",
+    "no_others": "ほかのスプールはありません"
   },
   "sort": {
     "id": "ID",

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Circle, CircleCheck, CircleX, Eye, LoaderCircle, ScrollText } from 'lucide-react'
 import { Card, Empty, Notice } from '../ui'
 import { LogButtons, RefreshButton, useLogFiles, type LogFile } from '../system/bits'
@@ -58,9 +58,10 @@ function useNow(running: boolean) {
 
 /**
  * The install running now, step by step, as the touchscreen shows it, whether it was started over SSH, from a USB drive,
- * or by automatic updates. An install that stopped stays here for a day, with its log, until it's closed.
+ * or by automatic updates. An install that stopped stays here for a day, with its log, until it's closed. `reconnect`
+ * says the printer isn't answering, while it isn't.
  */
-export function InstallStepsCard({ progress, onDismiss }: { progress: VoStatusProgress | null; onDismiss: (started: string | null) => void }) {
+export function InstallStepsCard({ progress, reconnect, onDismiss }: { progress: VoStatusProgress | null; reconnect: ReactNode; onDismiss: (started: string | null) => void }) {
   const [viewing, setViewing] = useState(false)
   const running = progress?.state === 'running'
   const now = useNow(running)
@@ -119,6 +120,7 @@ export function InstallStepsCard({ progress, onDismiss }: { progress: VoStatusPr
         })}
       </ol>
 
+      {running && reconnect && <div className="mt-3">{reconnect}</div>}
       <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
         {running ? (
           <span className="min-w-[min(100%,260px)] flex-1 font-medium text-warn">{t('updates.install.dont_turn_off')}</span>

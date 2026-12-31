@@ -3,15 +3,16 @@
 // and refuses a time that has passed or is more than 7 days ahead and a print running or paused; `CANCEL=1` cancels
 // it and `DISMISS=1` dismisses the notice. At its time the fake saves the slots, sends VO_PRINT_CHOICE, and starts the
 // print, trying again every 30 seconds while the start is refused and dropping the schedule 10 minutes after its time.
-// Any other print start drops it with a notice. `VO_PRINT_SCHEDULE_DROP REASON=print_started|missed|failed` drops the
-// schedule (or a made-up one an hour ago) with that notice, for Home's notice.
+// Once any other print has started, the schedule stays with `joins_queue: true`, and at its time becomes the queue's
+// first entry (print-queue.mjs) without starting. `VO_PRINT_SCHEDULE_DROP REASON=missed|failed` drops the schedule (or a
+// made-up one an hour ago) with that notice, for Home's notice.
 import { params } from './print-choice.mjs'
+import { startPrint } from './print-queue.mjs'
 
 const OBJECT = 'vo_print_schedule'
 const MAX_AHEAD = 7 * 24 * 3600
 const GRACE = 10 * 60
 const RETRY_MS = 30_000
-const quoted = (value) => `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
 
 export function install(fake) {
   const { set, rpcError, pushConsole, now } = fake
@@ -21,15 +22,15 @@ export function install(fake) {
   let timer = null
 
   fake.status((status) => {
-    status[OBJECT] = { file: '', at: null, notice: null }
+    status[OBJECT] = { file: '', at: null, joins_queue: false, notice: null }
   })
   fake.commands({
     VO_PRINT_SCHEDULE: 'Schedule a print to start at a set time',
-    VO_PRINT_SCHEDULE_DROP: 'Fake Moonraker: drops the scheduled print with a notice: REASON=print_started|missed|failed',
+    VO_PRINT_SCHEDULE_DROP: 'Fake Moonraker: drops the scheduled print with a notice: REASON=missed|failed',
   })
 
   function publish() {
-    set(OBJECT, { file: schedule?.file ?? '', at: schedule?.at ?? null })
+    set(OBJECT, { file: schedule?.file ?? '', at: schedule?.at ?? null, joins_queue: schedule?.queued ?? false })
   }
   function clear() {
     schedule = null
@@ -52,23 +53,22 @@ export function install(fake) {
   async function check() {
     if (!schedule) return
     if (now() < schedule.at) return arm()
+    if (schedule.queued) {
+      fake.printQueue.putFirst(schedule.entry)
+      return clear()
+    }
     if (now() > schedule.at + GRACE) return lastError ? drop('failed', lastError) : drop('missed')
     if (fake.printing()) return void (timer = setTimeout(() => void check(), RETRY_MS))
-    const { file, slots, mesh, polar } = schedule
-    const lines = Object.entries(slots).map(([tool, slot]) => `SAVE_VARIABLE VARIABLE=value_t${tool} VALUE="'slot${slot}'"`)
-    const words = [mesh != null ? `MESH_PROFILE=${quoted(mesh)}` : null, polar != null ? `POLAR_COOLER=${polar}` : null].filter(Boolean)
-    if (words.length) lines.push(`VO_PRINT_CHOICE FILE=${quoted(file)} ${words.join(' ')}`)
+    const { file } = schedule
     starting = true
     try {
-      if (lines.length) await fake.handlers['printer.gcode.script']({ script: lines.join('\n') })
-      await fake.handlers['printer.print.start']({ filename: file })
+      await startPrint(fake, schedule)
       pushConsole(`// Started ${file}, as scheduled`)
       set(OBJECT, { notice: null })
       clear()
     } catch (e) {
       lastError = e instanceof Error ? e.message : String(e)
       pushConsole(`// ${file} didn't start as scheduled: ${lastError}. Trying again in 30 seconds.`)
-      if (words.length) void Promise.resolve(fake.handlers['printer.gcode.script']({ script: 'VO_PRINT_CHOICE CLEAR=1' })).catch(() => {})
       timer = setTimeout(() => void check(), RETRY_MS)
     } finally {
       starting = false
@@ -105,7 +105,9 @@ export function install(fake) {
       if (!Number.isInteger(tool) || !Number.isInteger(slot) || slot < 0 || slot > 16) throw rpcError('SLOTS takes tool:slot pairs, such as 0:3,1:16.')
       slots[tool] = slot
     }
-    schedule = { file, at, slots, mesh: p.MESH_PROFILE ?? null, polar: p.POLAR_COOLER == null ? null : Number(p.POLAR_COOLER) }
+    const mesh = p.MESH_PROFILE ?? null
+    const polar = p.POLAR_COOLER == null ? null : Number(p.POLAR_COOLER)
+    schedule = { file, at, slots, mesh, polar, queued: false, entry: fake.printQueue.entry(file, slots, mesh, polar) }
     lastError = ''
     publish()
     set(OBJECT, { notice: null })
@@ -114,12 +116,15 @@ export function install(fake) {
     return true
   })
 
-  // Any other print start drops the schedule, since that print's part is then on the bed.
-  fake.wrap('printer.print.start', async (p, ws, next) => {
-    const result = await next(p, ws)
+  // Any other print's part is then on the bed, so the schedule no longer starts by itself.
+  fake.wrap('printer.print.start', (p, ws, next) => {
+    const result = next(p, ws)
     if (!starting) {
       set(OBJECT, { notice: null })
-      if (schedule) drop('print_started')
+      if (schedule && !schedule.queued) {
+        schedule = { ...schedule, queued: true }
+        publish()
+      }
     }
     return result
   })

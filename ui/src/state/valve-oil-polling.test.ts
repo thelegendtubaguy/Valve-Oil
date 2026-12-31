@@ -24,7 +24,7 @@ function statusBody(extra: Record<string, unknown> = {}) {
   }
 }
 
-async function page(options: { clock404?: boolean } = {}) {
+async function page(options: { clock404?: boolean; clockDown?: boolean } = {}) {
   const listeners: Record<string, (() => void)[]> = {}
   const doc = {
     hidden: false,
@@ -37,6 +37,7 @@ async function page(options: { clock404?: boolean } = {}) {
       const path = new URL(url).pathname.replace('/vo-status/api', '')
       asked.push(`${init.method ?? 'GET'} ${path}`)
       if (path === '/clock' && options.clock404) return new Response('{"error":"not found"}', { status: 404, headers: { 'Content-Type': 'application/json' } })
+      if (path === '/clock' && options.clockDown) return new Response('<html>502 Bad Gateway</html>', { status: 502, headers: { 'Content-Type': 'text/html' } })
       const body = path === '/clock' ? { clock } : statusBody()
       return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
     }),
@@ -176,4 +177,14 @@ it('stops asking an older status service with no clock, also when the tab is sho
   }
   await vi.advanceTimersByTimeAsync(600_000)
   expect(p.count('GET /clock')).toBe(1)
+})
+
+it('asks for the clock once a minute while the status service is down', async () => {
+  const p = await page({ clockDown: true })
+  const { startPrinterClock } = await import('./printer-clock')
+  startPrinterClock()
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(p.count('GET /clock')).toBe(1)
+  await vi.advanceTimersByTimeAsync(180_000)
+  expect(p.count('GET /clock')).toBe(4)
 })

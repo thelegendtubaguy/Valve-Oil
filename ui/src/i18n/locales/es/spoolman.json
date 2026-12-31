@@ -1,14 +1,16 @@
 {
   "change_spool": "Cambiar bobina",
   "setup": {
+    "title": "Registro de bobinas",
+    "printer": "En la impresora",
+    "server": "Servidor Spoolman",
     "address": "Dirección del servidor Spoolman",
     "save": "Guardar y conectar",
-    "not_configured": "Sin configurar",
     "connecting": "Guardando y conectando…",
     "disconnected": "Dirección guardada, pero Moonraker no está conectado a Spoolman.",
-    "unavailable": "No se pudo leer la configuración de Spoolman.",
+    "unavailable": "No se pudieron leer los ajustes de las bobinas.",
     "busy": "Espera a que la impresora y los complementos estén inactivos para guardar.",
-    "stale": "La dirección guardada cambió. Recarga la página antes de volver a intentarlo.",
+    "stale": "La opción guardada cambió. Recarga la página antes de volver a intentarlo.",
     "inventory": "Si es otro inventario, revisa las asignaciones en Inicio antes de imprimir. Se conservan los ID de las bobinas."
   },
   "active_spool": "Bobina activa",
@@ -62,8 +64,24 @@
   "weight": {
     "edit": "Indicar el filamento restante",
     "title": "Filamento restante en la bobina #{{id}}",
-    "range": "De 0 a {{max}} g",
+    "range": "De {{min}} a {{max}} g",
     "set": "Aplicar"
+  },
+  "library": {
+    "used_one": "{{count}} g usado",
+    "used_other": "{{count}} g usados",
+    "left_one": "{{count}} g restante",
+    "left_other": "{{count}} g restantes",
+    "spool": "Bobina",
+    "starting_weight": "Peso inicial",
+    "left_label": "Restante",
+    "choose": "Elegir una bobina",
+    "delete_title": "¿Eliminar la bobina {{number}}?",
+    "deleted": "Esta bobina se eliminó.",
+    "no_answer": "La biblioteca de bobinas no respondió. Vuelve a intentarlo.",
+    "unavailable": "La biblioteca de bobinas no está disponible.",
+    "none": "Aún no hay bobinas",
+    "no_others": "No hay otras bobinas"
   },
   "sort": {
     "id": "ID",

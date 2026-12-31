@@ -484,7 +484,7 @@ def fake_klipper_tree(system_root: Path, manifest, firmware: str, *, unit: bool 
         klipper_tree, TREE_SOURCE=source, CHELPER_PAYLOAD=library,
         CHELPER_SHA256=hashlib.sha256(library.read_bytes()).hexdigest(),
         CHELPER_SOURCES_SHA256=klipper_tree.chelper_sources_sha256(source),
-        VO_KLIPPY_PAYLOAD=vo_klippy, VO_KLIPPY_SHA256=hashlib.sha256(vo_klippy.read_bytes()).hexdigest(),
+        VO_KLIPPY_PAYLOAD=vo_klippy,
     )
     return pinned, patch
 

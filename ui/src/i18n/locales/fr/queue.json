@@ -1,0 +1,112 @@
+{
+  "title": "File d’attente",
+  "empty": "Aucune impression dans la file.",
+  "prints_one": "{{count}} impression",
+  "prints_other": "{{count}} impressions",
+  "plate_number": "Plateau {{n}}",
+  "plates_one": "{{count}} plateau",
+  "plates_other": "{{count}} plateaux",
+  "count_one": "{{count}} en file",
+  "count_other": "{{count}} en file",
+  "open": "Ouvrir la file",
+  "add": "Ajouter à la file",
+  "added": "{{name}} est dans la file",
+  "added_files_one": "{{count}} fichier est dans la file",
+  "added_files_other": "{{count}} fichiers sont dans la file",
+  "add_files": "Ajouter des fichiers",
+  "remove_all": "Tout retirer",
+  "remove_all_title": "Retirer toutes les impressions de la file ?",
+  "remove_all_body": "Les fichiers restent.",
+  "actions": "Actions pour {{name}}",
+  "move": "Déplacer {{name}}",
+  "move_up": "Monter",
+  "move_down": "Descendre",
+  "scheduled": "Programmée pour le {{time}}, puis première dans la file",
+  "next": "Suivante",
+  "next_print": "Impression suivante",
+  "done_at": "fin à {{time}}",
+  "copies": "Copies",
+  "rest_one": "L’autre va dans la file.",
+  "rest_other": "Les {{count}} autres vont dans la file.",
+  "plate": {
+    "title": "Le plateau est-il vide ?",
+    "start_next": "Oui, lancer la suivante",
+    "start_named": "Oui, mais lancer {{name}}",
+    "again": "Oui, réimprimer {{name}}",
+    "again_short": "Oui, réimprimer",
+    "not_now": "Pas maintenant",
+    "clear_start": "Plateau vide, lancer l’impression"
+  },
+  "video": {
+    "title": "Finalisation du timelapse",
+    "waits": "Démarre quand la vidéo du timelapse est prête",
+    "skip": "Lancer sans la vidéo"
+  },
+  "more": {
+    "open": "En imprimer plus",
+    "title": "Imprimer plus de copies de {{name}}",
+    "number": "Combien en plus",
+    "confirm_one": "Imprimer {{count}} de plus ensuite",
+    "confirm_other": "Imprimer {{count}} de plus ensuite"
+  },
+  "missing": {
+    "empty": "{{slot}} est vide. Il faut {{filament}}.",
+    "other": "{{slot}} contient {{has}}. Il faut {{filament}}.",
+    "unknown": "{{slot}} contient un autre filament.",
+    "no_slot": "Choisissez un emplacement pour {{tool}}.",
+    "choose_slot": "Choisir",
+    "choose_slots": "Choisir les emplacements"
+  },
+  "problem": {
+    "file_missing": "Le fichier a été supprimé.",
+    "file_changed": "Le fichier a été envoyé à nouveau. Choisissez ses emplacements.",
+    "box_on": "Utiliser la QIDI Box est maintenant activé. Choisissez les emplacements.",
+    "box_off": "Utiliser la QIDI Box est maintenant désactivé. Activez-le, ou choisissez la bobine externe."
+  },
+  "short": {
+    "spools_one": "{{slot}} et son relais {{backups}}",
+    "spools_other": "{{slot}} et ses relais {{backups}}",
+    "row": "{{slot}} risque de se vider",
+    "print": "Filament peut-être insuffisant dans {{spools}}. Il reste {{left}} g, il en faut {{need}} g.",
+    "ahead_one": "Il reste {{left}} g dans {{spools}}. Cette impression et celles d’avant demandent {{need}} g.",
+    "ahead_other": "Il reste {{left}} g dans {{spools}}. Cette impression et celles d’avant demandent {{need}} g.",
+    "copies_one": "{{copies}} copies demandent {{need}} g. Il reste {{left}} g dans {{spools}}, assez pour {{enough}}.",
+    "copies_other": "{{copies}} copies demandent {{need}} g. Il reste {{left}} g dans {{spools}}, assez pour {{enough}}.",
+    "copies_after_one": "{{copies}} copies demandent {{need}} g. Après les impressions d’avant, il restera {{left}} g dans {{spools}}, assez pour {{enough}}.",
+    "copies_after_other": "{{copies}} copies demandent {{need}} g. Après les impressions d’avant, il restera {{left}} g dans {{spools}}, assez pour {{enough}}.",
+    "more_one": "Il faut {{need}} g pour {{copies}} de plus. Après cette impression, il restera {{left}} g dans {{spools}}, assez pour {{enough}}.",
+    "more_other": "Il faut {{need}} g pour {{copies}} de plus. Après cette impression, il restera {{left}} g dans {{spools}}, assez pour {{enough}}."
+  },
+  "backup": {
+    "takes_over": "{{to}} prend le relais si {{slot}} se vide",
+    "choose": "Choisir un relais",
+    "change": "Changer",
+    "title": "Relais pour {{slot}}",
+    "needs": "Il reste {{left}} g de {{filament}} dans {{slot}}, et {{name}} demande {{need}} g.",
+    "use": "Utiliser comme relais",
+    "put_in": "Mettez une bobine de {{type}} dans un emplacement vide et elle apparaîtra ici."
+  },
+  "schedule_joins": "Une autre impression a démarré avant, donc celle-ci entre dans la file le {{time}}.",
+  "other": {
+    "print_here": "Imprimer ici",
+    "waiting": "En attente sur {{name}}",
+    "going": "Va vers {{name}}",
+    "take_back": "Reprendre",
+    "from": "De {{name}}",
+    "clear_print": "Plateau vide, imprimer ici",
+    "asking": "Demande à {{name}}",
+    "copying": "Copie depuis {{name}}",
+    "starting": "Lancement de l’impression",
+    "failed": "{{file}} n’a pas été imprimé",
+    "reason": {
+      "taken": "Elle a déjà été prise, lancée ou retirée sur {{name}}.",
+      "taken_back": "Elle a été reprise sur {{name}}.",
+      "away": "{{name}} ne répond plus.",
+      "changed": "Le fichier sur {{name}} a changé après sa mise en file.",
+      "full": "Cette imprimante n’a pas assez d’espace libre pour le fichier.",
+      "busy": "Une autre impression a démarré ici avant.",
+      "stopped": "Elle a été arrêtée avant le début de l’impression.",
+      "refused": "Klipper ne l’a pas lancée."
+    }
+  }
+}

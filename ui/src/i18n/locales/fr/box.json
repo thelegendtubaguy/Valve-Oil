@@ -28,6 +28,10 @@
     "nozzle_reading": "{{temp}} / {{target}} °C",
     "nozzle_reading_no_target": "{{temp}} °C"
   },
+  "feed_stopped": {
+    "title": "La Box n’alimente plus {{slot}}",
+    "hint": "Vérifiez que sa bobine tourne librement, puis réessayez."
+  },
   "step": {
     "heat": "Chauffe de la buse",
     "heat_failed": "Échec de la chauffe de la buse",
@@ -100,6 +104,18 @@
     "auto_init_detect": "Détection au démarrage",
     "auto_init_detect_help": "À chaque démarrage, la Box lit les informations du filament de chaque emplacement, ce qui prend environ 1 minute."
   },
+  "cutter": {
+    "title": "Coupe-filament",
+    "cuts_one": "{{count}} coupe",
+    "cuts_other": "{{count}} coupes",
+    "replaced": "Lame remplacée {{ago}}",
+    "started": "Comptage commencé {{ago}}",
+    "total": "{{count}} au total",
+    "none": "Aucune coupe comptée pour l’instant",
+    "blade_replaced": "Lame remplacée",
+    "ask": "Avez-vous remplacé la lame du coupe-filament ?",
+    "ask_body": "Les coupes repartent de 0 pour la nouvelle lame. Le total est conservé."
+  },
   "motion": {
     "title": "Mouvements de chargement/déchargement",
     "labels": {
@@ -119,18 +135,20 @@
       "feed_accel": "Accél. d’alimentation",
       "feed_length": "Longueur d’alimentation"
     },
-    "reset_all_confirm": "Remettre tous les réglages de mouvement de la Box et toutes les valeurs par emplacement aux valeurs par défaut ?",
+    "reset_all_confirm": "Remettre tous les réglages de mouvement de la Box et toutes les valeurs par emplacement aux valeurs par défaut ? L’imprimante mesurera à nouveau ses longueurs aux prochains chargements.",
     "reset_field": "Remettre {{name}} à {{value}}",
     "reset_slot": "Réinitialiser l’emplacement",
-    "reset_slot_confirm": "Effacer toutes les valeurs propres à l’emplacement {{slot}} ?",
+    "reset_slot_confirm": "Effacer toutes les valeurs propres à l’emplacement {{slot}} ? L’imprimante mesurera à nouveau ses longueurs aux prochains chargements.",
     "slot_same": "Comme tous les emplacements",
     "saved_invalid": "La valeur enregistrée {{value}} est invalide ; Appliquer l’efface",
     "whole_number": "Nombre entier {{range}}",
     "locked": "Pendant une impression, seuls les réglages d’alimentation de l’impression sont modifiables.",
     "feed_title": "Alimentation pendant l’impression",
     "feed_length_warning": "Laissez Longueur d’alimentation à {{value}}, sauf si vous avez une raison de la changer. Une poussée plus longue peut trop remplir le tampon de la Box et une plus courte peut le laisser vide, et les deux peuvent arrêter une impression.",
-    "global_hint": "Tous les emplacements. Les champs vides prennent la valeur par défaut.",
-    "slot_hint": "Les champs vides suivent le réglage général."
+    "global_hint": "Tous les emplacements. Les champs vides prennent ce que l’imprimante a mesuré, ou sinon la valeur par défaut.",
+    "slot_hint": "Les champs vides suivent le réglage général, ou sinon ce que l’imprimante a mesuré.",
+    "measured": "Mesuré par l’imprimante",
+    "measured_short": "mesuré"
   },
   "tools": {
     "title": "Outils"
@@ -185,8 +203,8 @@
     "cut_title": "Couper le filament dans la tête sans chauffer",
     "jog_in": "Avancer",
     "jog_out": "Reculer",
-    "jog_in_title": "Avancer de {{mm}} mm",
-    "jog_out_title": "Reculer de {{mm}} mm",
+    "jog_in_title": "Avancer de {{mm}} mm vers la tête",
+    "jog_out_title": "Reculer de {{mm}} mm vers la bobine",
     "database_invalid": "La bibliothèque de filaments n’a pas pu être lue. Redémarrez l’imprimante, et réinstallez Valve Oil si ce message reste.",
     "reading": "Lecture du RFID…",
     "from_tag": "Défini par l’étiquette de la bobine",
@@ -237,13 +255,33 @@
   },
   "filaments": {
     "title": "Filaments",
+    "sections": "Sections de la bibliothèque",
     "import_button": "Importer",
     "export": "Exporter",
     "search_label": "Rechercher un filament",
-    "yours": "Les vôtres",
+    "filter": {
+      "show": "Afficher",
+      "color_hint": "Couleurs des bobines que vous avez",
+      "count_one": "{{count}} filament",
+      "count_many": "{{count}} filaments",
+      "count_other": "{{count}} filaments",
+      "found": "{{found}} sur {{total}}",
+      "show_count_one": "Afficher {{count}} filament",
+      "show_count_many": "Afficher {{count}} filaments",
+      "show_count_other": "Afficher {{count}} filaments",
+      "remove": "Ne plus filtrer par {{name}}"
+    },
+    "show": {
+      "spool": "Avec une bobine",
+      "slot": "Dans un emplacement",
+      "yours": "Les vôtres",
+      "fiber": "Chargé en fibres",
+      "support": "Support",
+      "flexible": "Flexible",
+      "heats_box": "Chauffe la Box"
+    },
+    "your_spools": "Vos bobines",
     "no_match": "Aucun filament ne correspond.",
-    "no_heating": "Pas de chauffe",
-    "box_temp": "Box {{temp}} °C",
     "drying_value": "{{temp}} °C, {{hours}} h",
     "origin": {
       "edited": "Modifié",
@@ -310,8 +348,7 @@
       "item": "{{name}} ({{reason}})",
       "backup": "Les fichiers QIDI d’origine sont conservés dans {{path}}."
     },
-    "library_title": "Bibliothèque de filaments",
-    "back_home": "Retour à l’Accueil"
+    "library_title": "Bibliothèque de filaments"
   },
   "tag": {
     "title": "Écrire l’étiquette de la bobine de {{slot}}",

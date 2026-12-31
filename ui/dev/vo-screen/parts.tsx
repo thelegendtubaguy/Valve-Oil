@@ -27,8 +27,8 @@ import {
 } from 'lucide-react'
 import { HeaterTile, Spool } from './main'
 
-export const STAND = '/dev/vo-screen/thumb-stand.svg'
-export const PLANTER = '/dev/vo-screen/thumb-planter.svg'
+import { PLANTER, STAND } from './thumbs'
+export { PLANTER, STAND }
 
 // ---- made-up but plausible data -------------------------------------------------------------------------------------
 

@@ -10,6 +10,7 @@ a flow runs only what that hardware models; a step that needs more raises Harnes
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 from dataclasses import dataclass, field
 from typing import Callable
@@ -179,6 +180,35 @@ def _print_steps(run):
 def _ended(printer_id, text):
     """A print file's moves followed by the pack's end G-code, as a print ends."""
     return text.rstrip("\n") + "\n" + "\n".join(_end(printer_id)) + "\n"
+
+
+def _queued_print_steps(run):
+    """A queued print the operator cleared the plate for while the last print's timelapse was still being saved. It
+    starts from a timer, minutes after the answer, so anything can have happened since."""
+    def request(path, **params):
+        return run.printer.lookup_object("webhooks").call("vo_print_queue/" + path, **params)
+
+    def queued(r):
+        printer = r.printer
+        gcodes = printer.root / "gcodes"
+        gcodes.mkdir(exist_ok=True)
+        (gcodes / "queued.gcode").write_text(whole_print(r.printer_id), encoding="utf-8")
+        printer.lookup_object("virtual_sdcard").sdcard_dirname = str(gcodes)
+        _print_start_frame(printer)
+        r.queued_id = request("change", action="add", file="queued.gcode", slots={"0": 0})["id"]
+        request("timelapse", progress=50)
+
+    def confirmed(r):
+        # An event before it may have started another print, taken the slot's filament, or restarted Klipper, and
+        # then the start is refused.
+        with contextlib.suppress(r.printer.command_error):
+            request("start", id=r.queued_id)
+        r.printer.reactor.advance(r.printer.reactor.monotonic() + 5.)
+
+    def saved(r):
+        request("timelapse", progress=None)
+        r.printer.reactor.advance(r.printer.reactor.monotonic() + 5.)
+    return [("a print is queued", queued), ("the plate is clear", confirmed), ("the timelapse is saved", saved)]
 
 
 def _tool_change_steps(run):
@@ -480,6 +510,7 @@ BOX_STARTS = ("box", "box_no_filament", "box_motors_off_part")
 FLOWS = {flow.name: flow for flow in (
     Flow("print", _print_steps, ("no_box", "box", "box_off", "enable_box_no_box", "external_with_box", "at_chute",
                                  "after_error_cancel", "motors_off_part", "no_filament")),
+    Flow("queued_print", _queued_print_steps, ("box",)),
     Flow("tool_change", _tool_change_steps, ("box", "no_box")),
     Flow("tool_change_failed", _failed_tool_change_steps, ("box_caught", "box_load_jams")),
     Flow("same_slot_change_unfinished", _same_slot_change_steps, ("box_same_slot",)),

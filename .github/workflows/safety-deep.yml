@@ -24,8 +24,8 @@ jobs:
         shard: [1, 2, 3, 4, 5, 6]
         shards: [6]
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.11'
       - name: Install test requirements
@@ -34,13 +34,13 @@ jobs:
       # (installer/tests/safety/ordering/events.py operator_commands), so a run whose code matches skips trying every
       # command again. Saved under a new key each run; a run restores the latest.
       - name: Restore the ordering check's operator commands
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/safety-ordering
           key: safety-ordering-${{ matrix.printer }}-${{ github.run_id }}-${{ matrix.shard }}
           restore-keys: safety-ordering-${{ matrix.printer }}-
       - name: Restore QIDI's modules
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/valve-oil/qidi-modules
           key: qidi-modules-${{ hashFiles('installer/package.yaml', 'installer/tests/fixtures/qidi_box/q2.json', 'installer/tests/gcode_flow/qidi_modules.py') }}

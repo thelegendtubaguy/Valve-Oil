@@ -2,21 +2,21 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import importlib.util
 import json
-import sys
 import types
 import unittest
 
 from installer.runtime import moonraker_spoolman
-from installer.tests.helpers import FIXTURES_ROOT, temp_path
+from installer.tests.helpers import FIXTURES_ROOT
+from installer.tests.moonraker_fakes import Response, Server, load_spoolman
 
 STOCK = (FIXTURES_ROOT / "moonraker_spoolman.py").read_text()
 UID, TAG = "60F20C3B", "1a2b3c4d"
-MODULE = "moonraker.components.spoolman"
 # The last release that wrote each version of the file, the fixture its lookup is in, and the SHA-256 of the whole file
 # it wrote over STOCK.
 RELEASED = {
+    "26.12.27.1": ("moonraker_spoolman_26_12_27_1_lookup.py",
+                   "dfb3021256d753a5b0e8b8d441a4fc6611bdc74627777f1c1e1a1ab00e0c1181"),
     "26.12.26.2": ("moonraker_spoolman_26_12_26_2_lookup.py",
                    "a19f2e194d548564e5342b8a14ef649211f6df43bfbd40ad9a1d25ab7d951ad4"),
     "26.12.22.4": ("moonraker_spoolman_26_12_21_1_lookup.py",
@@ -36,6 +36,12 @@ def sha256(text):
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+def with_blocks(text, blocks):
+    for before, after in blocks:
+        text = text.replace("\n".join(before) + "\n", "\n".join(after) + "\n", 1)
+    return text
+
+
 def released_files(stock):
     """The file each release in RELEASED wrote over QIDI's, by release."""
     find = "\n".join(moonraker_spoolman.FIND_STOCK) + "\n"
@@ -45,121 +51,15 @@ def released_files(stock):
         if release == "26.12.06.1":
             lookup = lookup.replace(', "openspool"):', "):", 1)
         text = stock.replace(find, lookup + find, 1)
-        for before, after in moonraker_spoolman.BLOCKS:
-            if before not in (moonraker_spoolman.FIND_STOCK, moonraker_spoolman.REMOTE_STOCK):
-                text = text.replace("\n".join(before) + "\n", "\n".join(after) + "\n", 1)
-        files[release] = text.replace("\n".join(moonraker_spoolman.REMOTE_STOCK) + "\n",
-                                      "\n".join(moonraker_spoolman.SCAN_REMOTE) + "\n", 1)
+        remote = moonraker_spoolman.LOCATIONS_REMOTE if release == "26.12.27.1" else moonraker_spoolman.SCAN_REMOTE
+        files[release] = with_blocks(text, moonraker_spoolman.RELEASED_BLOCKS + (
+            (moonraker_spoolman.REMOTE_STOCK, remote),))
         assert sha256(files[release]) == written, f"{release} wrote another file"
     return files
 
 
-class Response:
-    def __init__(self, status_code=200, body=None):
-        self.status_code, self.body = status_code, body
-
-    def raise_for_status(self):
-        if self.has_error():
-            raise OSError(self.status_code)
-
-    def has_error(self):
-        return self.status_code >= 400
-
-    def json(self):
-        return self.body
-
-
-class HttpClient:
-    def __init__(self, response):
-        self.response, self.urls = response, []
-
-    async def get(self, url, headers=None, **kwargs):
-        self.urls.append(url)
-        if isinstance(self.response, Exception):
-            raise self.response
-        return self.response
-
-
-class KlippyApis:
-    def __init__(self):
-        self.gcode = []
-
-    async def run_gcode(self, script, default=None):
-        self.gcode.append(script)
-
-
-class Server:
-    """What Moonraker's Spoolman component looks up and registers at load."""
-
-    def __init__(self, loop, response):
-        self.loop, self.remote_methods, self.events, self.notifications = loop, {}, [], []
-        self.http_client, self.klippy_apis = HttpClient(response), KlippyApis()
-
-    def get_app_args(self):
-        return {"instance_uuid": "printer"}
-
-    def get_event_loop(self):
-        return types.SimpleNamespace(register_timer=lambda callback: None, create_task=self.loop.create_task)
-
-    def lookup_component(self, name):
-        if name == "http_client":
-            return self.http_client
-        if name == "klippy_apis":
-            return self.klippy_apis
-        return types.SimpleNamespace(register_auxiliary_field=lambda field: None, register_feed=lambda name: None)
-
-    def register_remote_method(self, name, callback):
-        self.remote_methods[name] = callback
-
-    def register_notification(self, event, notify_name=None):
-        self.notifications.append((event, f"notify_{notify_name or event.split(':')[-1]}"))
-
-    def send_event(self, name, payload):
-        self.events.append((name, payload))
-
-    def register_event_handler(self, *args):
-        pass
-
-    def register_endpoint(self, *args):
-        pass
-
-
-def load(text):
-    """The patched component, imported with stand-ins for the Moonraker and Tornado modules it imports."""
-    common = types.ModuleType("moonraker.common")
-    common.RequestType = types.SimpleNamespace(GET=1, POST=2)
-    common.HistoryFieldData = lambda *args, **kwargs: types.SimpleNamespace(tracker=None)
-    utils = types.ModuleType("moonraker.utils")
-    utils.json_wrapper = types.ModuleType("moonraker.utils.json_wrapper")
-    setattr(utils.json_wrapper, "loads", json.loads)
-    tornado = types.ModuleType("tornado")
-    tornado.version_info = (6, 3, 3)
-    tornado.websocket = types.ModuleType("tornado.websocket")
-    packages = {"moonraker": types.ModuleType("moonraker"), "moonraker.components": types.ModuleType("moonraker.components")}
-    for package in packages.values():
-        package.__path__ = []
-    modules = {**packages, "moonraker.common": common, "moonraker.utils": utils,
-               "moonraker.utils.json_wrapper": utils.json_wrapper, "tornado": tornado,
-               "tornado.websocket": tornado.websocket}
-    saved = {name: sys.modules.get(name) for name in (*modules, MODULE)}
-    sys.modules.update(modules)
-    try:
-        path = temp_path("vo-moonraker-spoolman-") / "spoolman.py"
-        path.write_text(text)
-        spec = importlib.util.spec_from_file_location(MODULE, path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-    finally:
-        for name, previous in saved.items():
-            if previous is None:
-                sys.modules.pop(name, None)
-            else:
-                sys.modules[name] = previous
-    return module
-
-
 class MoonrakerSpoolmanTests(unittest.TestCase):
-    component = load(moonraker_spoolman.patch_spoolman(STOCK))
+    component = load_spoolman(moonraker_spoolman.patch_spoolman(STOCK))
 
     def test_upstream_spool_change_reaches_moonraker_clients(self):
         async def run():
@@ -167,13 +67,13 @@ class MoonrakerSpoolmanTests(unittest.TestCase):
             config = types.SimpleNamespace(get_server=lambda: server, get=lambda name: "https://spoolman.example",
                                            getint=lambda name, default=None, minval=None: default)
             manager = self.component.SpoolManager(config)
-            self.assertIn(("vo_spoolman:spool_changed", "notify_vo_spoolman_changed"), server.notifications)
+            self.assertIn(("vo_spool_library:spool_changed", "notify_vo_spool_library_changed"), server.notifications)
             change = {"resource": "spool", "type": "updated", "payload": {"id": 7, "remaining_weight": 490}}
             manager._decode_message(json.dumps(change))
             filament = {"resource": "filament", "type": "updated", "payload": {"id": 2}}
             manager._decode_message(json.dumps(filament))
             manager._decode_message(json.dumps({"resource": "setting", "type": "updated", "payload": {"id": 1}}))
-            self.assertEqual(server.events, [("vo_spoolman:spool_changed", change)])
+            self.assertEqual(server.events, [("vo_spool_library:spool_changed", change)])
             deleted = []
             manager.spool_id = 7
             manager.pending_reports[7] = 15
@@ -182,7 +82,12 @@ class MoonrakerSpoolmanTests(unittest.TestCase):
             manager._decode_message(json.dumps(removed))
             self.assertEqual(deleted, [None])
             self.assertNotIn(7, manager.pending_reports)
-            self.assertEqual(server.events[-1], ("vo_spoolman:spool_changed", removed))
+            self.assertEqual(server.events[-1], ("vo_spool_library:spool_changed", removed))
+            # The slot and tags in Klipper lose it too, and only a deleted spool.
+            await asyncio.gather(*manager._vo_slot_tasks)
+            self.assertEqual(server.klippy_apis.gcode, ["VO_SPOOL_LIBRARY FORGET=7"])
+            manager._decode_message(json.dumps(dict(removed, payload={"id": "7 SLOT=0"})))
+            self.assertFalse(manager._vo_slot_tasks)
             status = await manager._handle_status_request(None)
             self.assertIs(status["vo_spool_changes"], True)
         asyncio.run(run())
@@ -207,7 +112,7 @@ class MoonrakerSpoolmanTests(unittest.TestCase):
         spool = {"id": 146, "tags": [{"uid": UID, "format": "ntag"}]}
         urls, gcode = self.find(Response(body=[spool]))
         self.assertEqual(urls, ["http://spoolman.local:7912/api/v1/spool?tag=" + UID])
-        self.assertEqual(gcode, ["_VO_SPOOLMAN_TAG SLOT=5 TAG=%s SPOOL=146" % TAG])
+        self.assertEqual(gcode, ["_VO_SPOOL_LIBRARY_TAG SLOT=5 TAG=%s SPOOL=146" % TAG])
 
     def test_without_a_spool_from_spoolman_the_read_stands(self):
         """Every way of not getting a spool is answered with SPOOL=0, so the read's message isn't held back. A Spoolman
@@ -219,7 +124,7 @@ class MoonrakerSpoolmanTests(unittest.TestCase):
             with self.subTest(response=response, connected=connected):
                 urls, gcode = self.find(response, connected)
                 self.assertEqual(len(urls), (1 if isinstance(response, Exception) else 2) * int(connected))
-                self.assertEqual(gcode, ["_VO_SPOOLMAN_TAG SLOT=5 TAG=%s SPOOL=0" % TAG])
+                self.assertEqual(gcode, ["_VO_SPOOL_LIBRARY_TAG SLOT=5 TAG=%s SPOOL=0" % TAG])
 
     def test_a_card_uids_spool_is_found_without_a_tag_link(self):
         """Tools that provision OpenSpool tags record the UID in the spool's card_uids extra instead of linking a
@@ -228,7 +133,7 @@ class MoonrakerSpoolmanTests(unittest.TestCase):
         urls, gcode = self.find(Response(body=spools))
         self.assertEqual(urls, ["http://spoolman.local:7912/api/v1/spool?tag=" + UID,
                                 "http://spoolman.local:7912/api/v1/spool"])
-        self.assertEqual(gcode, ["_VO_SPOOLMAN_TAG SLOT=5 TAG=%s SPOOL=15" % TAG])
+        self.assertEqual(gcode, ["_VO_SPOOL_LIBRARY_TAG SLOT=5 TAG=%s SPOOL=15" % TAG])
 
     def test_only_a_slot_tag_and_uid_as_klipper_sends_them_reach_spoolman_and_klipper(self):
         for params in ({"uid": "60F20C3B&limit=1"}, {"uid": "60f20c3b"}, {"tag": "1A2B3C4D SPOOL=9"}, {"slot": 17},
@@ -239,19 +144,17 @@ class MoonrakerSpoolmanTests(unittest.TestCase):
     def test_earlier_releases_patch_gains_the_lookup_and_others_are_left_alone(self):
         patched = moonraker_spoolman.patch_spoolman(STOCK)
         self.assertEqual(moonraker_spoolman.patch_spoolman(patched), patched)
-        earlier = STOCK
-        for stock, change in moonraker_spoolman.EARLIER_BLOCKS:
-            earlier = earlier.replace("\n".join(stock) + "\n", "\n".join(change) + "\n", 1)
+        earlier = with_blocks(STOCK, moonraker_spoolman.EARLIER_BLOCKS)
         self.assertNotIn("vo_spoolman_find_tag", earlier)
-        self.assertEqual(moonraker_spoolman.patch_spoolman(earlier), patched)
-        previous = STOCK
-        for stock, change in moonraker_spoolman.PREVIOUS_BLOCKS:
-            previous = previous.replace("\n".join(stock) + "\n", "\n".join(change) + "\n", 1)
-        self.assertEqual(moonraker_spoolman.patch_spoolman(previous), patched)
-        before_scans = STOCK
-        for stock, change in moonraker_spoolman.BLOCKS:
-            before_scans = before_scans.replace("\n".join(stock) + "\n", "\n".join(change) + "\n", 1)
-        self.assertEqual(moonraker_spoolman.patch_spoolman(before_scans), patched)
+        # As 26.11.22.3 through 26.12.03.2 wrote it.
+        self.assertEqual(sha256(earlier), "f0afcc4dca41af7fd3665bc244dc896bb8f397ee59ee634ee1706ff4e2652936")
+        first_lookup = with_blocks(earlier, moonraker_spoolman.FIRST_LOOKUP)
+        notifying = with_blocks(STOCK, moonraker_spoolman.RELEASED_BLOCKS + moonraker_spoolman.FIRST_LOOKUP)
+        for written in (earlier, first_lookup, notifying):
+            self.assertEqual(moonraker_spoolman.patch_spoolman(written), patched)
+        # A lookup no version wrote isn't left beside this one.
+        with self.assertRaises(moonraker_spoolman.MoonrakerSpoolmanError):
+            moonraker_spoolman.patch_spoolman(first_lookup.replace("0 <= slot <= 16", "0 <= slot < 16", 1))
         with self.assertRaises(moonraker_spoolman.MoonrakerSpoolmanError):
             moonraker_spoolman.patch_spoolman(patched.replace("_vo_scan", "_custom_scan", 1))
         with self.assertRaises(moonraker_spoolman.MoonrakerSpoolmanError):
@@ -263,7 +166,9 @@ class MoonrakerSpoolmanTests(unittest.TestCase):
             moonraker_spoolman.patch_spoolman(partial)
 
     def test_an_install_written_by_a_recent_release_upgrades_to_this_generation(self):
-        """Releases 26.12.24.1 through 26.12.26.2 wrote no spool locations, 26.12.21.1 through 26.12.22.4 wrote a scan that doesn't name Snapmaker tags, 26.12.19.1 and
+        """Release 26.12.27.1 wrote a scan that names Klipper's module for Spoolman and doesn't tell it of a deleted
+        spool, 26.12.23.1 through 26.12.26.2 one without spool locations too, 26.12.21.1 through 26.12.22.4 one that
+        doesn't name Snapmaker tags, 26.12.19.1 and
         26.12.20.1 wrote a lookup that let a failed spool-list check pass, 26.12.17.2 and 26.12.18.1 wrote one
         without card_uids, releases back to 26.12.14.1 wrote one that also refused slot 16, and 26.12.06.1 wrote
         that one without OpenSpool tags. The whole file each release wrote is recognized and upgraded, not refused."""
@@ -273,15 +178,16 @@ class MoonrakerSpoolmanTests(unittest.TestCase):
                 self.assertEqual(patched, moonraker_spoolman.patch_spoolman(STOCK))
                 self.assertIn("_vo_extra", patched)
                 self.assertIn("0 <= slot <= 16", patched)
-                load(patched)  # the upgraded file compiles and imports
+                load_spoolman(patched)  # the upgraded file compiles and imports
 
     def test_a_change_to_the_patch_keeps_the_version_it_replaces(self):
         """An update refuses a file an earlier release wrote once the patch no longer recognizes it."""
         self.assertEqual(
             sha256(moonraker_spoolman.patch_spoolman(STOCK)),
-            "dfb3021256d753a5b0e8b8d441a4fc6611bdc74627777f1c1e1a1ab00e0c1181",
-            "The patch writes a different file. If a release wrote the one it replaces, add that one to earlier_scans in "
-            "moonraker_spoolman.py and to RELEASED here, then update this hash.")
+            "0a7c2c3357be8eb1a5d9bc642921e8a9a4fd7488ee2067c9164845d1bcf67bab",
+            "The patch writes a different file. If a release wrote the one it replaces, add that one to GENERATIONS in "
+            "moonraker_spoolman.py and to RELEASED here, then update this hash and SPOOLMAN_SHA256 in "
+            "vo_moonraker_fixes.py.")
 
 
 class RegistrationTests(unittest.IsolatedAsyncioTestCase):
@@ -310,7 +216,7 @@ class RegistrationTests(unittest.IsolatedAsyncioTestCase):
         self.manager.database = self
 
     async def query(self, objects, default):
-        return {"vo_spoolman": {"tag_reads": {"slot%d" % slot: self.current for slot in (0, 1, 2, 3, 16)}}}
+        return {"vo_spool_library": {"tag_reads": {"slot%d" % slot: self.current for slot in (0, 1, 2, 3, 16)}}}
 
     async def get_item(self, namespace, key, default):
         return self.pending.get(key, default)
@@ -479,7 +385,7 @@ class LocationTests(unittest.IsolatedAsyncioTestCase):
         self.manager.database = self
 
     async def query(self, objects, default):
-        return {"vo_spoolman": {"spools": dict(self.slots), "locations": self.on}}
+        return {"vo_spool_library": {"spools": dict(self.slots), "locations": self.on}}
 
     async def get_item(self, namespace, key, default):
         return self.name if namespace == "fluidd" else json.loads(json.dumps(self.kept.get(key, default)))

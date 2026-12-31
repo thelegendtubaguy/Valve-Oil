@@ -84,7 +84,7 @@ impl Courier {
     pub fn publish(&self, kind: Kind, text: &Text, pause: Option<f64>) {
         let mut queue = lock(&self.queue);
         for destination in self.store.all() {
-            if destination.kinds.contains(&kind) {
+            if destination.wants(kind) {
                 queue.push(Message {
                     destination: destination.id,
                     text: text.clone(),

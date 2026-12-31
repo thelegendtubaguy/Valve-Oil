@@ -47,13 +47,13 @@ def children(pid: int) -> list[int]:
     return [int(line.split()[0]) for line in listed.splitlines() if int(line.split()[1]) == pid]
 
 
-def connections(server_port: int) -> list[str]:
-    """This machine's connections to a port of its own, from the client's side, in any state. Linux only."""
-    found = []
+def connections(server_port: int) -> dict[str, str]:
+    """This machine's connections to a port of its own, each client's address and the state it's in. Linux only."""
+    found = {}
     for line in Path("/proc/net/tcp").read_text().splitlines()[1:]:
         fields = line.split()
         if int(fields[2].rpartition(":")[2], 16) == server_port:
-            found.append(fields[3])
+            found[fields[1]] = fields[3]
     return found
 
 
@@ -82,6 +82,9 @@ class Shares:
                                   password=PASSWORD)
         self.server.trickle_seconds = SCALE
         self.addCleanup(self.server.close)
+        # Linux lists a closed connection for a minute, so a port just given out can still have some to the last server
+        # that had it.
+        self.earlier = set(connections(self.server.port)) if LINUX else set()
         self.start()
 
     def start(self) -> None:
@@ -151,12 +154,16 @@ class Shares:
     def files(self) -> list[str]:
         return sorted(str(path.relative_to(self.gcodes)) for path in self.gcodes.rglob("*") if path.is_file())
 
+    def assert_no_connections(self, message: str = "") -> None:
+        left = {client: state for client, state in connections(self.server.port).items() if client not in self.earlier}
+        self.assertEqual(left, {}, message)
+
     def assert_nothing_left(self, message: str = "") -> None:
         self.assertEqual(children(self.pid), [], message)
         passing = self.printer.path(PASSING)
         self.assertEqual(list(passing.iterdir()) if passing.exists() else [], [], message)
         if LINUX:
-            self.assertEqual(connections(self.server.port), [], message)
+            self.assert_no_connections(message)
             targets = [os.readlink(link) for link in self.descriptors()]
             self.assertEqual([target for target in targets if "(deleted)" in target], [], message)
 
@@ -346,7 +353,7 @@ class Ending(Shares):
         os.kill(self.pid, signal.SIGSTOP)
         wait_until(lambda: not alive(worker), (COPY + 1) * SCALE + 1.0, "the worker's own alarm")
         if LINUX:
-            self.assertEqual(connections(self.server.port), [])
+            self.assert_no_connections()
         os.kill(self.pid, signal.SIGCONT)
         self.server.fault = None
         wait_until(lambda: self.state()["copy"]["state"] == "failed", 2, "the service notices")
@@ -362,7 +369,7 @@ class Ending(Shares):
         # Only Linux tells a process that its parent is gone. Elsewhere its alarm ends it.
         wait_until(lambda: not alive(worker), 1.0 if LINUX else (COPY + 1) * SCALE + 1.0, "the worker")
         if LINUX:
-            self.assertEqual(connections(self.server.port), [])
+            self.assert_no_connections()
         self.server.fault = None
         self.start()
         self.assertEqual(self.copied()["state"], "done")

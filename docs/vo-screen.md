@@ -59,7 +59,7 @@ Open **Settings → Calibration** after installing Valve Oil or flashing the too
 
 1. **Input shaper** runs [Shake&Tune's input shaper calibration](tools.md#shaketune) on X and then Y, and uses and saves each axis's low vibrations shaper. Turn the heaters off first. While it shakes, the screen shows the axis and the frequency the test has reached.
 2. **Chopper tuning**, on the Plus 5, Q2, and Q2C, tunes each X and Y motor's [driver settings](tools.md#chopper-tuning). It's optional, so it has its own **Run chopper tuning** button and the steps after it don't wait for it. If it saves new settings, phase correction shows **Calibrate again** and runs next. The screen shows the motor and how far it has got.
-3. **Phase correction**, on the Max 4, Plus 5, and Q2 with [Valve Oil's Klipper](klipper.md), measures each X and Y motor and saves a [correction](tools.md#phase-correction).
+3. **Phase correction**, with [Valve Oil's Klipper](klipper.md), measures each X and Y motor and saves a [correction](tools.md#phase-correction).
 4. **Full bed mesh** levels the bed with Z tilt on the Max 4, Plus 5 and Q2, then probes the whole bed and saves the mesh as the `default` profile. It doesn't heat, and it leaves the print Z offset as it was. The screen marks each point as it's probed, with the front of the bed at the bottom.
 5. **Print Z offset**. Start a print and watch the first layer. If it's too high or too low, adjust Z offset in **Print → Tune** while it prints. The printer keeps the new offset when the print ends.
 
@@ -69,13 +69,23 @@ The screen stays awake while a step runs, even if you leave the tab. If Klipper 
 
 **Bed screws**, at the foot of the page, checks the bed screws and shows how far to turn each one. See [Bed screws](tools.md#bed-screws).
 
+**Filament**, beside it, measures the loaded filament's [pressure advance](tools.md#pressure-advance) and [max flow](tools.md#max-flow).
+
 ## Time zone
 
 The VO screen's clock is in the printer's [time zone](settings.md#time-zone). **Settings → About** shows it with the printer's time, and tapping it lists the zones by region, each with its time now. Tapping one sets the printer's zone, and the clock follows. Under it, **Clock** picks the printer's [clock](settings.md#clock), 12-hour or 24-hour, or the one the time zone gives, for the VO screen, Valve Oil UI, and Fluidd.
 
 ## Printer settings
 
-The VO screen's **Settings → Printer** has **Motors off when idle**, [**Skew correction**](tools.md#skew-correction) once you've saved a skew profile, the [auxiliary fan's speed while the chamber heats](print-start.md#auxiliary-fan-while-heating-the-chamber) on printers with a chamber heater, the [bed mesh area and probe points](print-start.md#bed-mesh-area-and-probe-points), [**Polar cooler attached**](print-start.md#polar-cooler) on the Max 4 and Plus 5, [**When a spool runs out**](qidi-box.md#when-a-spool-runs-out) with a QIDI Box, the [load alert](qidi-box.md#load-alert)'s tune with **Play** and its RGB light, the [finished print light](print-start.md#finished-print-light), and **Timelapse**. **Timelapse** opens the [timelapse](https://github.com/mainsail-crew/moonraker-timelapse) settings that Valve Oil UI's Settings → Timelapse and Fluidd's timelapse settings have, in tabs: **Capture**, **Parking** while **Park Head** is on, and **Render**. Drag a tab's list to see the rest of it. A setting your `moonraker.conf` sets is shown but can't be changed. A change on any of them shows on the others.
+The VO screen's **Settings → Printer** has **Motors off when idle**, [**Skew correction**](tools.md#skew-correction) once you've saved a skew profile, the [auxiliary fan's speed while the chamber heats](print-start.md#auxiliary-fan-while-heating-the-chamber) on printers with a chamber heater, the [bed mesh area and probe points](print-start.md#bed-mesh-area-and-probe-points), [**Polar cooler attached**](print-start.md#polar-cooler) on the Max 4 and Plus 5, [**When a spool runs out**](qidi-box.md#when-a-spool-runs-out) with a QIDI Box, the [**Filament cutter**](qidi-box.md#how-many-cuts-the-blade-has-made)'s cuts with **Blade replaced**, the [load alert](qidi-box.md#load-alert)'s tune with **Play** and its RGB light, the [finished print light](print-start.md#finished-print-light), and **Timelapse**. **Timelapse** opens the [timelapse](https://github.com/mainsail-crew/moonraker-timelapse) settings that Valve Oil UI's Settings → Timelapse and Fluidd's timelapse settings have, in tabs: **Capture**, **Parking** while **Park Head** is on, and **Render**. Drag a tab's list to see the rest of it. A setting your `moonraker.conf` sets is shown but can't be changed. A change on any of them shows on the others.
+
+## Prints and the queue
+
+**Prints** has the printer's files and folders, and those on a USB drive or [network share](network-shares.md). Its **Queue** tab has the prints waiting to start. Tap one to change its place, copies, or slots, or to remove it. See [Queue prints](print-start.md#queue-prints).
+
+The **History** tab has the past prints, newest first. Tap one for its times, filament, and slicer settings. **Print again** opens its print options, and shows only while its file is still on the printer. **Delete** takes the print out of the history and leaves its file.
+
+After a print ends with others queued, the screen asks whether the build plate is clear. The question doesn't wake a sleeping screen. It's there when you touch it.
 
 ## A Box slot's filament
 
@@ -83,7 +93,11 @@ A slot's **Filament** button on the VO screen's **Box** tab opens a page with th
 
 **Same as** along the top copies another slot's filament and color in one tap, for a spool that will run out into the next slot. **Color** shows **In use**, the colors the slots already hold, above the palette. Drag either row sideways when it runs past the edge. Nothing is saved until you tap **Save**.
 
-## A Box slot's Spoolman spool
+## Spools
+
+Each slot's card on the **Box** tab shows at its top right how much its spool has used, or has left once it has a weight. Tap it to set the weights, start a new spool, or choose another one, as in [the spool library](qidi-box.md#the-spool-library).
+
+The **Spools** tab lists every spool the printer knows, in a slot or not. Tap one to set its weights or delete it. To give a slot a spool, start from the slot's card. With [Spoolman](spoolman.md) set up, the tab lists [Spoolman's spools](spoolman.md#browsing-your-spools), and tapping one shows its details and sets the filament left. The tab is gone while [**Keep spools**](spoolman.md#where-spools-are-kept) is **Off**.
 
 With [Spoolman](spoolman.md) set up, each slot's card on the **Box** tab has a spool button at its top right with the slot's spool and how much is left on it. It opens Spoolman's spools, with the slot's own spool marked. Filter them by material, sort them, or search with the magnifier at the top. Tap a spool to make it the slot's spool, or **Unassign spool** below the list to clear it. During a print, a change to the loaded slot's spool asks first when the spool's material doesn't match the print's or it hasn't enough left, as Valve Oil UI does. The pencil on the slot's own spool [sets the filament left](spoolman.md#setting-the-filament-left) on it.
 
@@ -95,7 +109,7 @@ While the bed dries, Home shows the temperature, the time left, and **Stop** in 
 
 ## Tuning a print
 
-During a print, **Tune** sets the speed, flow, pressure advance, Z offset, and fans, as Valve Oil UI's **Tune** does. **Z step** under Z offset sets how far each tap moves it. Pressure advance changes by 0.001 a tap. If your filament profile in the slicer sets pressure advance, the print sets it again from the G-code, so turn it off there to tune it from the printer.
+During a print, **Tune** sets the speed, flow, pressure advance, Z offset, and fans, as Valve Oil UI's **Tune** does. **Z step** under Z offset sets how far each tap moves it. Pressure advance changes by 0.001 a tap. If your filament profile in the slicer sets pressure advance, the print sets it again from the G-code, so turn it off there to tune it from the printer. With a filament the printer has [measured](tools.md#pressure-advance), Tune shows its curve instead, and the print's card says **Measured PA**.
 
 Set the heater targets from the print screen. Tap a heater to open the temperature chart, then use − and + or tap the target to type one. In Valve Oil UI they're on Home's **Temperatures** card.
 

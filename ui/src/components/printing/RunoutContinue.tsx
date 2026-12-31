@@ -4,6 +4,7 @@ import { resumeSlot, retryOffered, type RunoutStatus } from '../../state/runout'
 import { QIDI_BOX_EXTERNAL_SLOT, qidiBoxSlotLabel } from '../../qidi/qidi-box'
 import { t } from '../../i18n'
 import { PlayIcon, PrintAlert } from './PrintAlert'
+import { DrawnSlotSpool } from '../spoolman/DrawnSlotSpool'
 import { send } from '../control/common'
 import { useKlippyReady } from '../../state/printer'
 
@@ -59,7 +60,7 @@ export function RunoutContinue({ runout, resuming }: { runout: RunoutStatus; res
           </span>
         ) : (
           <>
-            {s?.color ? <span className="swatch flex-none" style={{ background: s.color }} /> : null}
+            {s && <DrawnSlotSpool index={index} slot={s} size={26} label={false} className="-my-1" />}
             <span className="min-w-0">
               <span className="font-semibold">{label(index)}</span>
               <span className="opacity-80"> · {index === runout.slot ? t('home.runout.refilled') : (s?.name ?? s?.type ?? t('box.unknown_filament'))}</span>

@@ -479,12 +479,17 @@ pub fn decode_thumb(path: &Path, size: u32) -> Option<Image> {
         let pixmap = crate::gfx::svg::render(std::str::from_utf8(&data).ok()?, size, size)?;
         Image::from_pixmap(&pixmap, id)
     } else {
-        let (w, h) = png_size(&data)?;
-        let scale = size as f32 / w.max(h) as f32;
-        let (fw, fh) = (((w as f32 * scale).round() as usize).max(1), ((h as f32 * scale).round() as usize).max(1));
-        Image::from_png_fit(&data, id, fw, fh, MAX_SIDE)?
+        return decode_png(&data, id, size);
     };
     Some(image.over(Theme::dark(None).inset))
+}
+
+/// [`decode_thumb`] for a PNG that isn't a file here.
+pub fn decode_png(data: &[u8], id: u64, size: u32) -> Option<Image> {
+    let (w, h) = png_size(data)?;
+    let scale = size as f32 / w.max(h) as f32;
+    let (fw, fh) = (((w as f32 * scale).round() as usize).max(1), ((h as f32 * scale).round() as usize).max(1));
+    Some(Image::from_png_fit(data, id, fw, fh, MAX_SIDE)?.over(Theme::dark(None).inset))
 }
 
 /// A PNG's width and height from its header.

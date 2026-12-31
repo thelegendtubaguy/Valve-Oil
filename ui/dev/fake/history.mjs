@@ -1,5 +1,5 @@
-// History screen fakes: print history with QIDI-shaped metadata, Moonraker's job queue, and moonraker-timelapse (its
-// settings, frames during a print, renders, saved frames, and a `timelapse` folder of videos and thumbnails).
+// History screen fakes: print history with QIDI-shaped metadata, and moonraker-timelapse (its settings, frames during
+// a print, renders, saved frames, and a `timelapse` folder of videos and thumbnails).
 //
 // The timelapse folders are listed through server.files.list and get_directory and served at /server/files/timelapse/;
 // other roots fall through to the handlers this wraps.
@@ -145,77 +145,6 @@ export function install(fake) {
     },
   })
 
-  // ---------------- job queue ----------------
-  const q = { state: 'paused', jobs: [] }
-  let qid = 0x4a10
-  const queued = (filename, ago = 0) => ({ filename, job_id: (qid++).toString(16).toUpperCase().padStart(10, '0'), time_added: now() - ago, time_in_queue: ago })
-  q.jobs.push(queued('spool_holder.gcode', 3600), queued('cable_clip_x12.gcode', 3500), queued('wall_hook.gcode', 1200), queued('old/bracket_v1.gcode', 900))
-  const qStatus = () => {
-    for (const j of q.jobs) j.time_in_queue = now() - j.time_added
-    return { queued_jobs: q.jobs, queue_state: q.state }
-  }
-  const qChanged = (action) => {
-    broadcast('notify_job_queue_changed', [{ action, updated_queue: action === 'state_changed' ? null : qStatus().queued_jobs, queue_state: q.state }])
-    return qStatus()
-  }
-  const startPrint = (filename) => {
-    set('print_stats', { filename, state: 'printing', print_duration: 0, total_duration: 0, filament_used: 0, message: '', info: { current_layer: 1, total_layer: 240 } })
-    set('virtual_sdcard', { progress: 0, is_active: true })
-    set('display_status', { progress: 0 })
-    set('idle_timeout', { state: 'Printing' })
-  }
-  // Moonraker loads the next job when the queue is started with the printer idle, and after each print while ready.
-  let loading = null
-  const loadNext = () => {
-    if (!q.jobs.length || fake.printing() || loading) return
-    q.state = 'loading'
-    qChanged('state_changed')
-    loading = setTimeout(() => {
-      loading = null
-      const j = q.jobs.shift()
-      q.state = 'ready'
-      qChanged('job_loaded')
-      if (j) startPrint(j.filename)
-    }, 1200)
-  }
-  fake.handle({
-    'server.job_queue.status': qStatus,
-    'server.job_queue.post_job': (p) => {
-      const names = p.filenames ?? (p.filename ? [p.filename] : [])
-      if (p.reset) {
-        // Reordering re-posts the same files; keep each file's queued time.
-        const old = [...q.jobs]
-        q.jobs = names.map((n) => {
-          const i = old.findIndex((j) => j.filename === n)
-          return i >= 0 ? old.splice(i, 1)[0] : queued(n)
-        })
-      } else q.jobs.push(...names.map((n) => queued(n)))
-      return qChanged('jobs_added')
-    },
-    'server.job_queue.delete_job': (p) => {
-      if (p.all) q.jobs = []
-      else {
-        const ids = new Set(p.job_ids ?? [p.job_id])
-        q.jobs = q.jobs.filter((j) => !ids.has(j.job_id))
-      }
-      return qChanged('jobs_removed')
-    },
-    'server.job_queue.pause': () => ((q.state = 'paused'), qChanged('state_changed')),
-    'server.job_queue.start': () => {
-      if (loading) return qStatus()
-      q.state = 'ready'
-      qChanged('state_changed')
-      loadNext()
-      return qStatus()
-    },
-    'server.job_queue.jump': (p) => {
-      const i = q.jobs.findIndex((j) => j.job_id === p.job_id)
-      if (i < 0) throw fake.rpcError(`Invalid job id: ${p.job_id}`)
-      q.jobs.unshift(...q.jobs.splice(i, 1))
-      return qChanged('jobs_added')
-    },
-  })
-
   // ---------------- timelapse ----------------
   // The Max 4's moonraker-timelapse settings, as Moonraker reports them.
   const tl = {
@@ -249,15 +178,26 @@ export function install(fake) {
     const started = { action: 'render', status: 'started', msg: 'Rendering Video...', framecount: tl.frames, settings: { framerate: tl.settings.output_framerate, crf: tl.settings.constant_rate_factor, pixelformat: tl.settings.pixelformat } }
     broadcast('notify_timelapse_event', [started])
     ;(async () => {
-      for (let p = 0; p <= 100; p += 10) {
+      let stopped = false
+      const stop = () => void (stopped = true)
+      fake.timelapseSaving(0, stop)
+      for (let p = 0; p <= 100 && !stopped; p += 10) {
         await fake.sleep(450)
+        fake.timelapseSaving(p, stop)
         broadcast('notify_timelapse_event', [{ action: 'render', status: 'running', progress: p }])
+      }
+      if (stopped) {
+        // The operator started a queued print without the video (print-queue.mjs).
+        tl.rendering = false
+        broadcast('notify_timelapse_event', [{ action: 'render', status: 'error', msg: 'Rendering Video failed' }])
+        return fake.timelapseSaving(null)
       }
       const b = addRender(print, now(), 180000 + tl.frames * 3000)
       fileEvent('create_file', `${b}.mp4`)
       fileEvent('create_file', `${b}.jpg`)
       tl.rendering = false
       broadcast('notify_timelapse_event', [{ action: 'render', status: 'success', msg: `Rendering Video successful: ${b}.mp4`, filename: `${b}.mp4`, printfile: print, previewimage: `${b}.jpg`, framecount: tl.frames }])
+      fake.timelapseSaving(null)
     })()
     return started
   }
@@ -342,7 +282,7 @@ export function install(fake) {
     return true
   })
 
-  // ---------------- live: jobs, queue, and frames follow the simulated print ----------------
+  // ---------------- live: jobs and frames follow the simulated print ----------------
   let current = null
   let last = null
   setInterval(() => {
@@ -386,7 +326,6 @@ export function install(fake) {
       const finished = current
       current = null
       if (finished.status === 'completed' && tl.settings.enabled && tl.settings.autorender) render()
-      if (q.state === 'ready') setTimeout(loadNext, 2000)
     }
     last = ps.state
   }, 1000)

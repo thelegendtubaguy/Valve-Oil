@@ -72,7 +72,7 @@ Valve Oil wrote its MPC from Kalico's control law and calibration steps, startin
 
 ### Shake&Tune
 
-- Source: <https://github.com/Frix-x/klippain-shaketune> (main `354ee4b`, with fixes from open pull requests and forks)
+- Source: <https://github.com/Frix-x/klippain-shaketune> (main `354ee4b`, with fixes from open pull requests, forks, and v7.1.0)
 - License: GPL-3.0
 - Paths:
   - `installer/klipper/extras/shaketune.py`
@@ -116,7 +116,7 @@ Its license file names no copyright holder. The project is Anton Vinogradov's. V
   - `rust/vo-services/src/shaketune/`
   - `scripts/shaketune_reference.py`
 
-WobbleScope is a port of Shake&Tune by Morton Jonuschat (mjonuschat). Its repository carries no copyright line of its own, and its `LICENSE` and `Cargo.toml` give GPL-3.0-or-later. Valve Oil ported its corrections to Shake&Tune's analysis into the Rust analysis and the reference script on 2026-12-08, as `rust/vo-services/src/shaketune/README.md` lists. Each module's header names the WobbleScope files it ports from.
+WobbleScope is a port of Shake&Tune by Morton Jonuschat (mjonuschat). Its repository carries no copyright line of its own, and its `LICENSE` and `Cargo.toml` give GPL-3.0-or-later. Valve Oil ported its corrections to Shake&Tune's analysis into the Rust analysis and the reference script on 2026-12-08, as `rust/vo-services/src/shaketune/README.md` lists, and one from v0.6.0 on 2026-12-30. Each module's header names the WobbleScope files it ports from.
 
 ### Valve Tag
 
@@ -207,7 +207,7 @@ Vendored dependency versions and artifact hashes are recorded in `installer/runt
 
 ## Rust crates in vo-services
 
-`installer/system/vo_services/vo-services`, the program Valve Oil's services run from, is built from [`rust/`](rust/) by [`scripts/build_vo_services.py`](scripts/build_vo_services.py), with the crates below linked into it unmodified. Their license texts, as each crate ships them, are in [`LICENSES/vo-services-crates.txt`](LICENSES/vo-services-crates.txt). `libsqlite3-sys` includes SQLite, which is in the public domain. `turbojpeg-sys` includes libjpeg-turbo, built from its source and linked in, under the IJG License and the Modified (3-clause) BSD License, whose texts are in the same file. This software is based in part on the work of the Independent JPEG Group.
+`installer/system/vo_services/vo-services` in the release bundle, the program Valve Oil's services run from, is built from [`rust/`](rust/) by [`scripts/build_vo_services.py`](scripts/build_vo_services.py), with the crates below linked into it unmodified. Their license texts, as each crate ships them, are in [`LICENSES/vo-services-crates.txt`](LICENSES/vo-services-crates.txt). `libsqlite3-sys` includes SQLite, which is in the public domain. `turbojpeg-sys` includes libjpeg-turbo, built from its source and linked in, under the IJG License and the Modified (3-clause) BSD License, whose texts are in the same file. This software is based in part on the work of the Independent JPEG Group.
 
 <!-- rust-crates:begin (scripts/rust_licenses.py writes this section) -->
 | Crate | Version | License | Source |
@@ -234,6 +234,7 @@ Vendored dependency versions and artifact hashes are recorded in `installer/runt
 | fdeflate | 0.3.7 | MIT OR Apache-2.0 | <https://github.com/image-rs/fdeflate> |
 | flate2 | 1.1.11 | MIT OR Apache-2.0 | <https://github.com/rust-lang/flate2-rs> |
 | float-cmp | 0.9.0 | MIT | <https://github.com/mikedilger/float-cmp> |
+| foca | 2.0.0 | MPL-2.0 | <https://caio.co/de/foca/> |
 | foldhash | 0.2.0 | Zlib | <https://github.com/orlp/foldhash> |
 | gcd | 2.3.0 | MIT/Apache-2.0 | <https://github.com/frewsxcv/rust-gcd> |
 | getrandom | 0.2.17 | MIT OR Apache-2.0 | <https://github.com/rust-random/getrandom> |
@@ -263,6 +264,8 @@ Vendored dependency versions and artifact hashes are recorded in `installer/runt
 | primal-check | 0.3.4 | MIT OR Apache-2.0 | <https://github.com/huonw/primal> |
 | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 | <https://github.com/dtolnay/proc-macro2> |
 | quote | 1.0.47 | MIT OR Apache-2.0 | <https://github.com/dtolnay/quote> |
+| rand | 0.10.5 | MIT OR Apache-2.0 | <https://github.com/rust-random/rand> |
+| rand_core | 0.10.1 | MIT OR Apache-2.0 | <https://github.com/rust-random/rand_core> |
 | resvg | 0.45.1 | Apache-2.0 OR MIT | <https://github.com/linebender/resvg> |
 | rgb | 0.8.53 | MIT | <https://github.com/kornelski/rust-rgb> |
 | ring | 0.17.14 | Apache-2.0 AND ISC | <https://github.com/briansmith/ring> |
@@ -275,7 +278,7 @@ Vendored dependency versions and artifact hashes are recorded in `installer/runt
 | rustybuzz | 0.20.1 | MIT | <https://github.com/harfbuzz/rustybuzz> |
 | serde | 1.0.229 | MIT OR Apache-2.0 | <https://github.com/serde-rs/serde> |
 | serde_core | 1.0.229 | MIT OR Apache-2.0 | <https://github.com/serde-rs/serde> |
-| serde_json | 1.0.154 | MIT OR Apache-2.0 | <https://github.com/serde-rs/json> |
+| serde_json | 1.0.157 | MIT OR Apache-2.0 | <https://github.com/serde-rs/json> |
 | sha1_smol | 1.0.1 | BSD-3-Clause | <https://github.com/mitsuhiko/sha1-smol> |
 | simd-adler32 | 0.3.10 | MIT | <https://github.com/mcountryman/simd-adler32> |
 | simplecss | 0.2.2 | Apache-2.0 OR MIT | <https://github.com/linebender/simplecss> |
@@ -290,7 +293,7 @@ Vendored dependency versions and artifact hashes are recorded in `installer/runt
 | thiserror-impl | 1.0.69 | MIT OR Apache-2.0 | <https://github.com/dtolnay/thiserror> |
 | tiny-skia | 0.11.4 | BSD-3-Clause | <https://github.com/RazrFalcon/tiny-skia> |
 | tiny-skia-path | 0.11.4 | BSD-3-Clause | <https://github.com/RazrFalcon/tiny-skia/tree/master/path> |
-| tiny_http | 0.12.0 | MIT OR Apache-2.0 | <https://github.com/tiny-http/tiny-http> |
+| tiny_http | 0.12.2 | MIT OR Apache-2.0 | <https://github.com/tiny-http/tiny-http> |
 | transpose | 0.2.3 | MIT OR Apache-2.0 | <https://github.com/ejmahler/transpose> |
 | ttf-parser | 0.25.1 | MIT OR Apache-2.0 | <https://github.com/harfbuzz/ttf-parser> |
 | turbojpeg | 1.5.1 | Unlicense OR MIT | <https://github.com/honzasp/rust-turbojpeg> |

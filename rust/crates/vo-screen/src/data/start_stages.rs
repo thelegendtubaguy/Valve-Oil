@@ -22,6 +22,8 @@ pub enum Detail {
     Slot(usize),
     /// A saved mesh by name, or "" for a fresh adaptive mesh.
     Mesh(String),
+    /// The filament it measures, which its name says.
+    Filament(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -34,7 +36,12 @@ pub struct Stage {
 impl Stage {
     /// VO UI's name for the stage (`home.job.stage.*`), or its own name for one a newer Valve Oil reports.
     pub fn label(&self, language: crate::data::i18n::Language) -> String {
-        label(&self.name, language)
+        match &self.detail {
+            Some(Detail::Filament(name)) => {
+                crate::data::i18n::text(language, "Measuring {name}").replace("{name}", name)
+            }
+            _ => label(&self.name, language),
+        }
     }
 
     /// The detail as VO UI words it: "60°" once done, "To 250°" before; the slot's label; the mesh or "Adaptive".
@@ -52,6 +59,7 @@ impl Stage {
             Detail::Slot(slot) => Some(qbox::slot_label(*slot)),
             Detail::Mesh(profile) if profile.is_empty() => Some(crate::data::i18n::text(language, "Adaptive").into()),
             Detail::Mesh(profile) => Some(profile.clone()),
+            Detail::Filament(_) => None,
         }
     }
 }
@@ -68,6 +76,7 @@ pub fn label(name: &str, language: crate::data::i18n::Language) -> String {
         "home_z" => crate::data::i18n::text(language, "Homing Z").into(),
         "mesh" => crate::data::i18n::text(language, "Bed mesh").into(),
         "measure_z" => crate::data::i18n::text(language, "Measuring the Z offset").into(),
+        "measure_filament" => crate::data::i18n::text(language, "Measuring the filament").into(),
         "prime" => crate::data::i18n::text(language, "Heating and prime line").into(),
         other => other.replace('_', " "),
     }
@@ -110,7 +119,12 @@ pub fn read(p: &Printer) -> Option<Vec<Stage>> {
                 } else {
                     StageState::Next
                 },
-                detail: details.and_then(|d| d.get(name)).and_then(|v| detail(name, v)),
+                detail: match name {
+                    "measure_filament" if i == at => {
+                        p.get(super::measured::OBJECT, "filament")["name"].as_str().map(|n| Detail::Filament(n.into()))
+                    }
+                    _ => details.and_then(|d| d.get(name)).and_then(|v| detail(name, v)),
+                },
             }
         })
         .collect();
@@ -145,6 +159,22 @@ mod tests {
         assert_eq!(label("Settings", crate::data::i18n::Language::Russian), "Settings");
         assert_eq!(stages[6].detail_text(crate::data::i18n::Language::Chinese).as_deref(), Some("至 250°"));
         assert_eq!(stages[0].detail_text(crate::data::i18n::Language::Chinese).as_deref(), Some("60°"));
+    }
+
+    #[test]
+    fn measuring_names_the_filament_while_it_runs() {
+        use crate::data::i18n::Language;
+        let stage = |current: i64| {
+            let mut p = Printer::default();
+            p.merge(&json!({"print_stats": {"state": "printing"},
+                "vo_pressure_curve": {"filament": {"id": "QFA00", "name": "QIDI PLA Basic"}},
+                "vo_start_stages": {"stages": ["load", "measure_filament"], "current": current, "details": {}}}));
+            read(&p).unwrap().remove(1)
+        };
+        assert_eq!(stage(1).label(Language::English), "Measuring QIDI PLA Basic");
+        assert_eq!(stage(1).detail_text(Language::English), None);
+        // Until the load is done, the last print's filament is the loaded one.
+        assert_eq!(stage(0).label(Language::English), "Measuring the filament");
     }
 
     #[test]

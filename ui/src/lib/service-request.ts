@@ -2,9 +2,9 @@
 import { isRecord } from './json'
 
 export type ServiceRequestOptions = {
-  method?: 'GET' | 'POST'
+  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'
   signal?: AbortSignal
-  /** A POST's JSON body, such as {"enabled": true}. */
+  /** The JSON body of a request that changes something, such as {"enabled": true}. */
   body?: Record<string, unknown>
 }
 
@@ -20,12 +20,12 @@ export const statusLine = (response: Response) => `${response.status} ${response
 
 /**
  * Calls a service and returns its JSON body, throwing the service's errors otherwise. An aborted request throws the
- * abort as it is. POSTs carry `X-Valve-Oil: <service>` and a JSON body, as the services require of them.
+ * abort as it is. All but GETs carry `X-Valve-Oil: <service>` and a JSON body, as the services require of them.
  */
 export async function serviceRequest(base: string, path: string, service: string, errors: ServiceErrors, options: ServiceRequestOptions = {}): Promise<unknown> {
   const method = options.method ?? 'GET'
   const headers: Record<string, string> = { Accept: 'application/json' }
-  if (method === 'POST') {
+  if (method !== 'GET') {
     headers['X-Valve-Oil'] = service
     headers['Content-Type'] = 'application/json'
   }
@@ -34,7 +34,7 @@ export async function serviceRequest(base: string, path: string, service: string
     response = await fetch(`${base}${path}`, {
       method,
       headers,
-      body: method === 'POST' ? JSON.stringify(options.body ?? {}) : undefined,
+      body: method !== 'GET' ? JSON.stringify(options.body ?? {}) : undefined,
       cache: 'no-store',
       credentials: 'same-origin',
       signal: options.signal,
@@ -43,6 +43,8 @@ export async function serviceRequest(base: string, path: string, service: string
     if (e instanceof DOMException && e.name === 'AbortError') throw e
     throw errors.unreachable(e instanceof Error ? e.message : String(e))
   }
+  // Done, with nothing to say.
+  if (response.status === 204) return null
   let body: unknown = null
   try {
     body = await response.json()

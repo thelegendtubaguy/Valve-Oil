@@ -1,0 +1,112 @@
+[
+  {
+    "name": "enough",
+    "left": { "0": 100 },
+    "takes_over": {},
+    "needs": [{ "copies": 1, "grams": { "0": 77 } }],
+    "results": [{ "short": [], "takeovers": [] }]
+  },
+  {
+    "name": "one print on a short spool",
+    "left": { "2": 58 },
+    "takes_over": { "2": [] },
+    "needs": [{ "copies": 1, "grams": { "2": 77 } }],
+    "results": [{ "short": [{ "slot": 2, "spools": [2], "left": 58, "ahead": 0, "need": 77, "enough": 0 }], "takeovers": [] }]
+  },
+  {
+    "name": "the running print's share comes off first",
+    "left": { "2": 300 },
+    "takes_over": {},
+    "needs": [{ "copies": 1, "grams": { "2": 200 } }, { "copies": 1, "grams": { "2": 150 } }],
+    "results": [
+      { "short": [], "takeovers": [] },
+      { "short": [{ "slot": 2, "spools": [2], "left": 300, "ahead": 200, "need": 150, "enough": 0 }], "takeovers": [] }
+    ]
+  },
+  {
+    "name": "every copy counts",
+    "left": { "0": 45 },
+    "takes_over": {},
+    "needs": [{ "copies": 4, "grams": { "0": 14 } }],
+    "results": [{ "short": [{ "slot": 0, "spools": [0], "left": 45, "ahead": 0, "need": 56, "enough": 3 }], "takeovers": [] }]
+  },
+  {
+    "name": "a backup covers the copies",
+    "left": { "0": 45, "1": 500 },
+    "takes_over": { "0": [1] },
+    "needs": [{ "copies": 4, "grams": { "0": 14 } }],
+    "results": [{ "short": [], "takeovers": [] }]
+  },
+  {
+    "name": "a backup takes over during the first copy",
+    "left": { "2": 58, "3": 1000 },
+    "takes_over": { "2": [3] },
+    "needs": [{ "copies": 1, "grams": { "2": 77 } }],
+    "results": [{ "short": [], "takeovers": [{ "slot": 2, "to": 3, "left": 58, "need": 77 }] }]
+  },
+  {
+    "name": "a backup that isn't enough either",
+    "left": { "2": 90, "3": 100 },
+    "takes_over": { "2": [3] },
+    "needs": [{ "copies": 3, "grams": { "2": 77 } }],
+    "results": [{ "short": [{ "slot": 2, "spools": [2, 3], "left": 190, "ahead": 0, "need": 231, "enough": 2 }], "takeovers": [] }]
+  },
+  {
+    "name": "a backup without a known weight says nothing about the amount",
+    "left": { "2": 58 },
+    "takes_over": { "2": [3] },
+    "needs": [{ "copies": 1, "grams": { "2": 77 } }, { "copies": 1, "grams": { "3": 500 } }],
+    "results": [
+      { "short": [], "takeovers": [{ "slot": 2, "to": 3, "left": 58, "need": 77 }] },
+      { "short": [], "takeovers": [] }
+    ]
+  },
+  {
+    "name": "a spool without a known weight says nothing",
+    "left": {},
+    "takes_over": {},
+    "needs": [{ "copies": 9, "grams": { "0": 400 } }],
+    "results": [{ "short": [], "takeovers": [] }]
+  },
+  {
+    "name": "two prints can't both count a backup",
+    "left": { "0": 10, "1": 50, "2": 10 },
+    "takes_over": { "0": [1], "2": [1] },
+    "needs": [{ "copies": 1, "grams": { "0": 50 } }, { "copies": 1, "grams": { "2": 50 } }],
+    "results": [
+      { "short": [], "takeovers": [{ "slot": 0, "to": 1, "left": 10, "need": 50 }] },
+      {
+        "short": [{ "slot": 2, "spools": [2, 1], "left": 60, "ahead": 40, "need": 50, "enough": 0 }],
+        "takeovers": [{ "slot": 2, "to": 1, "left": 10, "need": 50 }]
+      }
+    ]
+  },
+  {
+    "name": "a print ahead with an unknown weight leaves its spools unknown",
+    "left": { "0": 100, "1": 100 },
+    "takes_over": { "0": [] },
+    "needs": [{ "copies": 1, "grams": { "0": null } }, { "copies": 1, "grams": { "0": 500 } }, { "copies": 1, "grams": { "1": 101 } }],
+    "results": [
+      { "short": [], "takeovers": [] },
+      { "short": [], "takeovers": [] },
+      { "short": [{ "slot": 1, "spools": [1], "left": 100, "ahead": 0, "need": 101, "enough": 0 }], "takeovers": [] }
+    ]
+  },
+  {
+    "name": "a print ahead that is short itself counts in full",
+    "left": { "0": 300 },
+    "takes_over": {},
+    "needs": [{ "copies": 1, "grams": { "0": 400 } }, { "copies": 1, "grams": { "0": 100 } }],
+    "results": [
+      { "short": [{ "slot": 0, "spools": [0], "left": 300, "ahead": 0, "need": 400, "enough": 0 }], "takeovers": [] },
+      { "short": [{ "slot": 0, "spools": [0], "left": 300, "ahead": 400, "need": 100, "enough": 0 }], "takeovers": [] }
+    ]
+  },
+  {
+    "name": "two filaments, one short",
+    "left": { "1": 500, "2": 58 },
+    "takes_over": {},
+    "needs": [{ "copies": 1, "grams": { "1": 45, "2": 77 } }],
+    "results": [{ "short": [{ "slot": 2, "spools": [2], "left": 58, "ahead": 0, "need": 77, "enough": 0 }], "takeovers": [] }]
+  }
+]

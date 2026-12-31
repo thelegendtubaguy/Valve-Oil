@@ -3,13 +3,10 @@
 //! directory. A member is streamed through, so a large log never sits in memory.
 
 use std::fs::File;
-use std::io::{self, BufWriter, Seek, SeekFrom, Write};
+use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 
-use miniz_oxide::deflate::core::{
-    compress, create_comp_flags_from_zip_params, CompressorOxide, TDEFLFlush, TDEFLStatus,
-};
+use miniz_oxide::deflate::core::{compress, CompressorOxide, TDEFLFlush, TDEFLStatus};
 
-const LEVEL: i32 = 6;
 /// Every member is a regular file only its owner reads and writes, so it unzips readable. Without the file type and
 /// mode, unzip on Linux and macOS left the logs with no permissions at all.
 const MEMBER_MODE: u32 = (0o100_000 | 0o600) << 16;
@@ -51,13 +48,21 @@ impl ZipWriter {
 
     /// A member with `data`, dated now, as `ZipFile.writestr` adds one.
     pub fn add_bytes(&mut self, name: &str, data: &[u8]) -> io::Result<()> {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|elapsed| elapsed.as_secs() as i64)
-            .unwrap_or(0);
-        let mut entry = self.start(name, now)?;
+        let mut entry = self.start(name, now())?;
         entry.write(data)?;
         entry.finish()
+    }
+
+    /// A member with all of `file`, dated now, a piece at a time.
+    pub fn add_file(&mut self, name: &str, file: &mut File) -> io::Result<()> {
+        let mut entry = self.start(name, now())?;
+        let mut piece = vec![0u8; 64 * 1024];
+        loop {
+            match file.read(&mut piece)? {
+                0 => return entry.finish(),
+                count => entry.write(&piece[..count])?,
+            }
+        }
     }
 
     /// Start a member dated `mtime`, seconds since 1970, in the printer's local time.
@@ -79,7 +84,7 @@ impl ZipWriter {
             zip: self,
             central,
             crc: Crc::new(),
-            compressor: Box::new(CompressorOxide::new(create_comp_flags_from_zip_params(LEVEL, -15, 0))),
+            compressor: crate::deflate::compressor(),
             buffer: vec![0u8; 64 * 1024],
             compressed: 0,
             size: 0,
@@ -159,6 +164,14 @@ impl Entry<'_> {
         self.zip.entries.push(self.central);
         Ok(())
     }
+}
+
+/// Seconds since 1970.
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 fn flags(name: &str) -> u16 {
@@ -267,6 +280,12 @@ mod tests {
         }
         entry.finish().unwrap();
         zip.start("empty", 0).unwrap().finish().unwrap();
+        let whole = path.with_extension("whole");
+        std::fs::write(&whole, &big).unwrap();
+        zip.add_file("box_flows.db", &mut File::open(&whole).unwrap()).unwrap();
+        std::fs::remove_file(&whole).unwrap();
+        let copied = &zip.entries[3];
+        assert_eq!((copied.size, copied.crc), (big.len() as u32, zip.entries[1].crc));
         let mut file = zip.finish().unwrap();
         let mut bytes = Vec::new();
         file.seek(SeekFrom::Start(0)).unwrap();
@@ -295,7 +314,7 @@ mod tests {
         );
         assert_eq!(
             u16::from_le_bytes(bytes[bytes.len() - 12..bytes.len() - 10].try_into().unwrap()),
-            3
+            4
         );
         // Each member unzips as a regular file its owner can read: the central directory's external attributes.
         let modes: Vec<u32> = bytes
@@ -304,7 +323,7 @@ mod tests {
             .filter(|(_, window)| *window == 0x0201_4b50u32.to_le_bytes())
             .map(|(at, _)| u32::from_le_bytes(bytes[at + 38..at + 42].try_into().unwrap()))
             .collect();
-        assert_eq!(modes, vec![MEMBER_MODE; 3]);
+        assert_eq!(modes, vec![MEMBER_MODE; 4]);
     }
 
     #[test]

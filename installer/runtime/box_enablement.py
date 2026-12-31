@@ -171,29 +171,22 @@ def maybe_initialize_filament_retention(
     return True
 
 
-# Release defaults for vo_box_motion, saved as a set only when no Box motion setting exists. A setting saved as None
-# (the default) counts as present. Only fast pushes someone has measured are saved, as they follow the tube's length;
-# every other setting starts at vo_box_motion's default, the same on every printer.
-BOX_MOTION_DEFAULTS = {
-    "vo_box_load_fast_length": "950",
+# The printers with QIDI Box motion settings. A new one is saved nothing: each setting starts at vo_box_motion's
+# default, and the printer measures its own fast push from its loads.
+BOX_MOTION_PRINTERS = ("max4", "plus5", "smart5", "q2", "q2c")
+# The lengths earlier releases saved on each printer for all slots, which would count as the operator's and keep the
+# printer's measurements from applying.
+RELEASE_LENGTHS = {
+    "max4": {"vo_box_load_fast_length": ("950",), "vo_box_unload_extruder_length": ("50", "55")},
+    "plus5": {"vo_box_load_fast_length": ("850",)},
 }
-# QIDI's 720 mm stopped about 125 mm short of the Plus 5's toolhead sensor, leaving the rest to its 25 mm/s approach.
-PLUS5_BOX_MOTION_DEFAULTS = {
-    "vo_box_load_fast_length": "850",
-}
-# No Smart 5, Q2, or Q2C Box load has been measured yet, so they keep the default fast push.
-BOX_MOTION_DEFAULTS_BY_PRINTER = {
-    "max4": BOX_MOTION_DEFAULTS,
-    "plus5": PLUS5_BOX_MOTION_DEFAULTS,
-    "smart5": {},
-    "q2": {},
-    "q2c": {},
-}
+# Where vo_box_motion keeps what it measured. Once it's saved, a release that measures has run, and a length at one of
+# the values above is the operator's.
+BOX_MEASURED = "vo_box_measured"
 # Settings earlier releases saved as defaults, in groups, each with what it became. Update moves a group the operator
 # left at those values; a group with any setting changed is the operator's.
 PREVIOUS_BOX_MOTION_DEFAULTS = {
     "max4": (
-        ({"vo_box_unload_extruder_length": "50"}, {"vo_box_unload_extruder_length": "55"}),
         ({"vo_box_load_approach_speed": "15"}, {"vo_box_load_approach_speed": "25"}),
     ),
     "plus5": (),
@@ -254,7 +247,7 @@ def _box_motion_printer(paths: RuntimePaths) -> str:
                 printer = told
     except Exception:
         return "max4"
-    return printer.id if printer is not None and printer.id in BOX_MOTION_DEFAULTS_BY_PRINTER else "max4"
+    return printer.id if printer is not None and printer.id in BOX_MOTION_PRINTERS else "max4"
 
 
 def _own_box_line(paths: RuntimePaths, printer) -> bool:
@@ -279,29 +272,17 @@ def maybe_initialize_box_motion(
 ) -> bool:
     printer = _box_motion_printer(paths)
     names = with_earlier_names(read_live_saved_variable_names(paths, urlopen=urlopen))
-    if any(_is_box_motion_setting(name) for name in names):
-        return _update_box_motion_settings(
-            paths=paths, printer=printer, names=names, reporter=reporter, written=written, urlopen=urlopen
-        )
-    defaults = BOX_MOTION_DEFAULTS_BY_PRINTER[printer]
-    saved = save_live_variables(
-        paths,
-        defaults,
-        missing_only=frozenset(defaults),
-        reporter=reporter,
-        urlopen=urlopen,
-    )
-    if written is not None:
-        written.update(saved)
-    if not saved:
+    if not any(_is_box_motion_setting(name) for name in names):
         reporter.debug(event="box_motion_defaults.preserved")
         return False
-    reporter.line(messages.BOX_MOTION_DEFAULTS_SAVED)
-    return True
+    return _update_box_motion_settings(
+        paths=paths, printer=printer, names=names, reporter=reporter, written=written, urlopen=urlopen
+    )
 
 
 def _update_box_motion_settings(*, paths, printer, names, reporter, written, urlopen) -> bool:
-    """Move groups left at earlier defaults to what they became, and carry the retired two-stage speeds over."""
+    """Move groups left at earlier defaults to what they became, unset the lengths an earlier release saved, and carry
+    the retired two-stage speeds over."""
     variables = with_earlier_names(read_live_saved_variables(paths, urlopen=urlopen))
     updated = {
         name: value
@@ -309,6 +290,9 @@ def _update_box_motion_settings(*, paths, printer, names, reporter, written, url
         if all(variables.get(name) == value for name, value in earlier.items())
         for name, value in current.items()
     }
+    if BOX_MEASURED not in variables:
+        updated.update({name: "None" for name, saved in RELEASE_LENGTHS.get(printer, {}).items()
+                        if variables.get(name) in saved})
     carried = _carried_box_motion_settings(variables, names)
     saved = save_live_variables(paths, {**updated, **carried}, reporter=reporter, urlopen=urlopen)
     if written is not None:
@@ -850,7 +834,7 @@ def _wait_for_queued_save(paths: RuntimePaths, name: str, value: str, *, reporte
     deadline = time.monotonic() + QUEUED_SAVE_SECONDS
     while True:
         live = read_live_saved_variables(paths, urlopen=urlopen)
-        if _normalize_saved_string(live.get(name, "")) == _normalize_saved_string(value):
+        if _holds_saved_value(live, name, value):
             return
         if time.monotonic() >= deadline:
             raise SavedVariablePersistenceError(
@@ -863,11 +847,15 @@ def _verify_saved_values(paths: RuntimePaths, values: Mapping[str, str], *, urlo
     _check_saved_values(read_live_saved_variables(paths, urlopen=urlopen), values)
 
 
+def _holds_saved_value(live: Mapping[str, str], name: str, value: str) -> bool:
+    """Whether LIVE, from read_live_saved_variables, has VALUE for NAME. It leaves out variables saved as None."""
+    if value == "None":
+        return name not in live
+    return _normalize_saved_string(live.get(name, "")) == _normalize_saved_string(value)
+
+
 def _check_saved_values(live: Mapping[str, str], values: Mapping[str, str]) -> None:
-    if any(
-        _normalize_saved_string(live.get(name, "")) != _normalize_saved_string(value)
-        for name, value in values.items()
-    ):
+    if any(not _holds_saved_value(live, name, value) for name, value in values.items()):
         raise SavedVariablePersistenceError("Klipper did not retain saved-variable updates.")
     # `SAVE_VARIABLE` is Klipper's persistence operation. A subsequent live
     # query confirms the command completed; a verified replacement process
@@ -880,9 +868,11 @@ def _validate_saved_values(values: Mapping[str, str]) -> None:
             raise SavedVariablePersistenceError("Saved-variable name is invalid.")
         if not isinstance(value, str) or not value or len(value) > MAX_SAVED_VARIABLE_VALUE_LENGTH:
             raise SavedVariablePersistenceError("Saved-variable value is invalid.")
-        # 0/1 flags, quoted slot names, and whole-number Box motion settings.
+        # 0/1 flags, quoted slot names, whole-number Box motion settings, and None to unset a length an
+        # earlier release saved.
         if (
             value not in {"0", "1"}
+            and not (value == "None" and any(name in lengths for lengths in RELEASE_LENGTHS.values()))
             and not re.fullmatch(r"'(?:slot(?:[0-9]|1[0-5]))'", value)
             and not re.fullmatch(r"[1-9][0-9]{0,3}", value)
         ):

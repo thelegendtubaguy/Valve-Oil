@@ -52,6 +52,32 @@ it('sends the files of a second drop after the first drop has finished', async (
   expect(await second).toBe(1)
 })
 
+it('has the browser ask before the page goes away until every upload has ended', async () => {
+  const page = new EventTarget()
+  vi.stubGlobal('window', page)
+  const { cancelUpload, uploadFile, uploadFiles } = await import('./files')
+  const asks = () => !page.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+  expect(asks()).toBe(false)
+  void uploadFiles('gcodes', '', [new File(['a'], 'a.gcode'), new File(['b'], 'b.gcode')])
+  // Waiting for its turn, then between two files.
+  expect(asks()).toBe(true)
+  await vi.advanceTimersByTimeAsync(0)
+  FakeXhr.sent[0].finish()
+  expect(asks()).toBe(true)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(asks()).toBe(true)
+  cancelUpload(2)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(asks()).toBe(false)
+  // One that isn't in the list, such as an editor's save, which fails.
+  const save = uploadFile(new File(['c'], 'c.cfg'), 'config', '').catch(() => 'failed')
+  expect(asks()).toBe(true)
+  FakeXhr.sent[2].onerror?.()
+  expect(await save).toBe('failed')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(asks()).toBe(false)
+})
+
 it('goes on to the next drop after a failed upload', async () => {
   const { uploadFiles } = await import('./files')
   const first = uploadFiles('gcodes', '', [new File(['a'], 'a.gcode')])

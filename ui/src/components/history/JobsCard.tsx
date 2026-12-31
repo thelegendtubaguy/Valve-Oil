@@ -4,6 +4,7 @@ import { Card, Choices, Dialog, Empty, Loading, MenuButton, SortHeader, Spinner,
 import { attempt, toast } from '../toast'
 import { FLUIDD, useDbItem } from '../../state/database'
 import { deleteAllJobs, history, loadHistory, useHistoryState } from '../../state/history'
+import { printerHost } from '../../state/peers'
 import { displayName, fmtDateTime, fmtLength } from '../../lib/format'
 import { saveBlob, useWide } from '../../lib/browser'
 import { csvHeader, exportValue, filterJobs, fmtSpan, groupLabel, historyColumns, isVisible, mergeColumns, sortJobs, statusGroup, STATUS_GROUPS, toggleColumn, type Column, type ConfiguredColumn, type StatusGroup } from './logic'
@@ -63,7 +64,7 @@ export function JobsCard() {
       const cols = [{ key: 'filename', label: '', message: 'common.name' as const }, ...mergeColumns(historyColumns(all), configured).filter(isVisible)]
       const csv = toCsv([cols.map(csvHeader), ...all.map((j) => cols.map((c) => exportValue(j, c.key)))])
       // The BOM makes Excel read the file as UTF-8.
-      saveBlob(new Blob(['﻿', csv], { type: 'text/csv;charset=utf-8' }), `print-history-${location.hostname}.csv`)
+      saveBlob(new Blob(['﻿', csv], { type: 'text/csv;charset=utf-8' }), `print-history-${printerHost() ?? 'printer'}.csv`)
     } catch {
       toast(t('history.jobs.export_failed'), 'error')
     }

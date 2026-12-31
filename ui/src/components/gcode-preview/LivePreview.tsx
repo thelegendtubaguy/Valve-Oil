@@ -6,7 +6,7 @@ import { useFileMeta, useGcodesFile } from '../../state/files'
 import { usePrinter } from '../../state/printer'
 import { text } from '../../lib/json'
 import { isActive } from '../../state/job'
-import { askedToLoad, useAutoLoad, usePreviewFile } from './loader'
+import { askedToLoad, useAutoLoad, usePreviewFile, usePreviewPlate } from './loader'
 import { usePreviewSettings } from './settings'
 import { usePreviewModel, usePrintFollow } from './hooks'
 import { layerByFilePosition, moveIndexByFilePosition } from './model'
@@ -35,7 +35,7 @@ export function LivePreview({ className }: { className: string }) {
   const [askedFor, setAskedFor] = useState<string | null>(null)
   const asked = askedToLoad(askedFor, path)
   const big = (meta?.size ?? 0) > AUTO_LOAD_BYTES
-  useAutoLoad(path, meta?.size, meta?.modified, !big || asked, asked ? undefined : AUTO_LOAD_BYTES)
+  useAutoLoad(path, meta?.size, meta?.modified, !big || asked, asked ? undefined : AUTO_LOAD_BYTES, usePreviewPlate(path, meta))
   const file = usePreviewFile(path)
   const [stored] = usePreviewSettings()
   // Small, so only what's printed: no travel moves or retraction marks.

@@ -458,11 +458,11 @@ mod tests {
         assert_eq!(out, [0xff, 0xff]);
     }
 
-    /// Colors drawn on the canvas every way it draws (a fill, tiny-skia's paths, a decoded picture) land in each
+    /// Colors drawn on the canvas every way it draws (a fill, a polygon, a decoded picture) land in each
     /// panel's bytes as themselves, with red and blue where the panel keeps them.
     #[test]
     fn canvas_colors_land_in_the_framebuffer_unswapped() {
-        use crate::gfx::canvas::{rrect_path, Canvas};
+        use crate::gfx::canvas::Canvas;
         use crate::gfx::color::Color;
         use crate::gfx::geom::Rect;
         use crate::gfx::icons::Icons;
@@ -473,10 +473,9 @@ mod tests {
         let region = IRect::new(100, 40, 30, 10);
         let mut data = vec![0u32; 30 * 10];
         let mut c = Canvas::new(&mut data, region, &fonts, &icons);
-        // #123456 everywhere, #c81e0a from tiny-skia over x 110 to 119, and #0a64f0 from a picture over x 120 on.
+        // #123456 everywhere, #c81e0a from a polygon over x 110 to 119, and #0a64f0 from a picture over x 120 on.
         c.clear(Color::hex(0x123456));
-        let path = rrect_path(Rect::new(110.0, 40.0, 10.0, 10.0), [0.0; 4]).unwrap();
-        c.fill_path(&path, Color::hex(0xc81e0a), tiny_skia::FillRule::Winding);
+        c.polygon(&[(110.0, 40.0), (120.0, 40.0), (120.0, 50.0), (110.0, 50.0)], Color::hex(0xc81e0a));
         let picture = Image::new(1, 10, 10, [10, 100, 240, 255].repeat(100));
         c.image(&picture, 120, 40, Rect::new(120.0, 40.0, 10.0, 10.0), [0.0; 4], 1.0);
         let bgra: &[u8] = bytemuck::cast_slice(&data);

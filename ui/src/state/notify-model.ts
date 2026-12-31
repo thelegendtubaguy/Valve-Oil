@@ -3,9 +3,9 @@
 // the printer never sends one back whole.
 
 /** The events a destination picks, in the order the form shows them. */
-export const NOTIFY_EVENTS = ['attention', 'finished', 'failed', 'started', 'cancelled', 'resumed'] as const
+export const NOTIFY_EVENTS = ['attention', 'queue_runout', 'finished', 'failed', 'started', 'cancelled', 'resumed'] as const
 export type NotifyEvent = (typeof NOTIFY_EVENTS)[number]
-export const DEFAULT_EVENTS: NotifyEvent[] = ['attention', 'finished', 'failed']
+export const DEFAULT_EVENTS: NotifyEvent[] = ['attention', 'queue_runout', 'finished', 'failed']
 
 export type Destination = {
   id: number

@@ -37,6 +37,16 @@ class Heater:
         return self.temp, self.target
 
 
+class PlateSensor:
+    """A heating plate NTC sensor, as Klipper's temperature_sensor reads one."""
+
+    def __init__(self):
+        self.temp = 25.
+
+    def get_temp(self, eventtime):
+        return self.temp, 0.
+
+
 class Steppers:
     def get_steppers(self):
         return []
@@ -103,6 +113,9 @@ class BoxCirculationTests(unittest.TestCase):
         self.fans = [box_heater_fan.load_config_prefix(Config(self.printer)) for _ in "ab"]
         self.printer.objects["box_heater_fan heater_fan_a_box1"] = self.fans[0]
         self.printer.objects["box_heater_fan heater_fan_b_box1"] = self.fans[1]
+        self.plates = [PlateSensor() for _ in "ab"]
+        self.printer.objects["temperature_sensor heater_temp_a_box1"] = self.plates[0]
+        self.printer.objects["temperature_sensor heater_temp_b_box1"] = self.plates[1]
         box_circulation.load_config(Config(self.printer))
         self.printer.send_event("klippy:connect")
         self.printer.send_event("klippy:ready")
@@ -158,6 +171,93 @@ class BoxCirculationTests(unittest.TestCase):
     def test_heating_still_runs_the_fans(self):
         self.heater.target = 50.
         self.assertEqual(self.run_seconds(2, 25.)[-1], [1., 1.])
+
+    def heat(self, *plates, seconds=3):
+        """The fans' speeds while the Box heats with its plate's left and right sides at `plates`."""
+        self.heater.target = 65.
+        for sensor, temp in zip(self.plates, plates):
+            sensor.temp = temp
+        return [round(speed, 3) for speed in self.run_seconds(seconds)[-1]]
+
+    def test_unset_speeds_leave_the_fans_at_full_speed(self):
+        self.assertEqual(self.heat(25., 25.), [1., 1.])
+        self.assertEqual([(fan.fan_speed, fan.idle_speed) for fan in self.fans], [(1., 1.)] * 2)
+
+    def test_each_fan_follows_its_own_speed_and_side_of_the_plate(self):
+        self.variables.update(vo_box1_left_fan_speed=60, vo_box1_right_fan_speed=30)
+        self.assertEqual(self.heat(25., 80.), [.6, .3])
+        self.assertEqual(self.heat(90., 25.), [.8, .3])
+        self.assertEqual(self.heat(80., 90.), [.6, .65])
+        self.assertEqual(self.heat(100., 120.), [1., 1.])
+
+    def test_other_boxes_speeds_are_their_own(self):
+        self.variables.update(vo_box2_left_fan_speed=20, vo_box2_right_fan_speed=20)
+        self.assertEqual(self.heat(25., 25.), [1., 1.])
+
+    def test_small_plate_changes_send_nothing(self):
+        self.variables["vo_box1_left_fan_speed"] = 60
+        self.assertEqual(self.heat(90., 25.)[0], .8)
+        self.assertEqual(self.heat(90.9, 25.)[0], .8)
+        self.assertEqual(self.heat(91., 25.)[0], .82)
+        # The ends of the ramp are reached however small the step.
+        self.assertEqual(self.heat(99.5, 25.)[0], .99)
+        self.assertEqual(self.heat(100., 25.)[0], 1.)
+        self.assertEqual(self.heat(80.5, 25.)[0], .61)
+        self.assertEqual(self.heat(80., 25.)[0], .6)
+
+    def test_the_ramp_temperatures_are_settings(self):
+        self.variables.update(vo_box1_left_fan_speed=50, vo_box_fan_ramp_start=60, vo_box_fan_ramp_full=70)
+        self.assertEqual(self.heat(60., 25.)[0], .5)
+        self.assertEqual(self.heat(65., 25.)[0], .75)
+        self.assertEqual(self.heat(70., 25.)[0], 1.)
+        # Full speed at or below the ramp's start: the fan goes straight to it.
+        self.variables["vo_box_fan_ramp_start"] = 90
+        self.assertEqual(self.heat(69., 25.)[0], .5)
+        self.assertEqual(self.heat(70., 25.)[0], 1.)
+
+    def test_a_plate_sensor_without_a_reading_runs_its_fan_at_full_speed(self):
+        self.variables.update(vo_box1_left_fan_speed=30, vo_box1_right_fan_speed=30)
+        for reading in (0., float("nan")):
+            self.assertEqual(self.heat(reading, 25.), [1., .3])
+
+    def test_a_fan_can_be_off_until_the_plate_is_hot(self):
+        self.variables["vo_box1_left_fan_speed"] = 0
+        self.assertEqual(self.heat(25., 25.), [0., 1.])
+        self.assertEqual(self.heat(100., 25.), [1., 1.])
+
+    def test_the_run_on_keeps_the_saved_speed(self):
+        self.variables["vo_box1_left_fan_speed"] = 60
+        self.heat(25., 25.)
+        self.heater.target = 0.
+        self.assertEqual(self.run_seconds(30)[-1], [.6, 1.])
+        self.assertEqual(self.run_seconds(40)[-1], [0., 0.])
+
+    def test_a_changed_speed_is_heard_for_a_while(self):
+        self.assertEqual(self.run_seconds(5)[-1], [0., 0.])
+        self.variables["vo_box1_left_fan_speed"] = 60
+        speeds = self.run_seconds(40)
+        self.assertEqual(speeds[3], [.6, 0.])
+        self.assertEqual(speeds[15], [.6, 0.])
+        self.assertEqual(speeds[-1], [0., 0.])
+        # Back at 100 % it is heard too.
+        self.variables["vo_box1_left_fan_speed"] = 100
+        self.assertEqual(self.run_seconds(4)[-1], [1., 0.])
+
+    def test_a_saved_speed_stays_silent_at_klipper_start(self):
+        self.variables["vo_box1_left_fan_speed"] = 60
+        self.assertEqual(self.run_seconds(5), [[0., 0.]] * 5)
+
+    def test_a_removed_speed_goes_back_to_full(self):
+        self.variables["vo_box1_left_fan_speed"] = 60
+        self.assertEqual(self.heat(25., 25.), [.6, 1.])
+        del self.variables["vo_box1_left_fan_speed"]
+        self.assertEqual(self.heat(25., 25.), [1., 1.])
+
+    def test_speeds_out_of_range_are_ignored(self):
+        for value in (-1, 101, True, "x", float("nan")):
+            self.variables["vo_box1_left_fan_speed"] = value
+            with self.assertLogs(level="WARNING"):
+                self.assertEqual(self.heat(25., 25.), [1., 1.])
 
 
 if __name__ == "__main__":

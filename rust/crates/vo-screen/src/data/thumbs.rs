@@ -3,11 +3,14 @@
 
 use super::state::Thumb;
 use crate::gfx::image::{image_id, Image};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Duration;
 
 /// The size every screen draws a thumbnail at so far (Home's last print and the print card).
 pub const SIZE: usize = 150;
+/// The print card's picture on a shorter screen, where it has less than [`SIZE`] (the Q2's).
+pub const SMALL: usize = 120;
 /// Larger thumbnails are refused rather than decoded.
 const MAX_SIDE: u32 = 1024;
 const MAX_FILE: u64 = 4 * 1024 * 1024;
@@ -17,7 +20,36 @@ const MAX_FILE: u64 = 4 * 1024 * 1024;
 pub struct Decoded {
     pub image: Image,
     pub faded: Image,
+    pub small: Image,
+    pub small_faded: Image,
     pub part: (f32, f32),
+}
+
+/// A thumbnail's file, and when the G-code file it belongs to was written.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Picture {
+    pub path: PathBuf,
+    pub modified: Option<f64>,
+}
+
+/// How often, and how many times, [`wait_written`] looks.
+const WRITTEN_EVERY: Duration = Duration::from_millis(250);
+const WRITTEN_LOOKS: u32 = 40;
+
+/// Waits for the pictures of a `.3mf` just sent, up to 10 seconds. The QIDI agent writes them once Moonraker says the
+/// file changed, as this screen reads its metadata, so until then the picture is missing or the replaced file's.
+pub fn wait_written(file: &Path, picture: &Path) {
+    let modified = |path: &Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    if !file.to_string_lossy().to_ascii_lowercase().ends_with(".3mf") {
+        return;
+    }
+    for _ in 0..WRITTEN_LOOKS {
+        let Some(sent) = modified(file) else { return };
+        if modified(picture).is_some_and(|written| written >= sent) {
+            return;
+        }
+        std::thread::sleep(WRITTEN_EVERY);
+    }
 }
 
 /// Reads and decodes a PNG thumbnail (or, for test fixtures, an SVG).
@@ -37,7 +69,7 @@ pub fn decode_file(path: &Path) -> Option<Decoded> {
     Some(decode(source))
 }
 
-/// The picture at [`SIZE`] and its faded copy (grayscale at 16%, as VO UI fades it), each laid over the inset color
+/// The picture at [`SIZE`] and [`SMALL`] and their faded copies (grayscale at 16%, as VO UI fades it), each laid over the inset color
 /// the screens always show them on so drawing them is a copy, and the rows the part covers.
 pub fn decode(source: Image) -> Decoded {
     let image = if source.width == SIZE && source.height == SIZE { source } else { source.resized(SIZE, SIZE) };
@@ -45,12 +77,20 @@ pub fn decode(source: Image) -> Decoded {
         image.opaque_rows().map_or((0.0, 1.0), |(top, bottom)| (top as f32 / SIZE as f32, bottom as f32 / SIZE as f32));
     let inset = crate::gfx::color::Theme::dark(None).inset;
     let faded = image.grayscale(0.16).over(inset);
-    Decoded { image: image.over(inset), faded, part }
+    let small = image.resized(SMALL, SMALL);
+    let small_faded = small.grayscale(0.16).over(inset);
+    Decoded { image: image.over(inset), faded, small: small.over(inset), small_faded, part }
 }
 
 impl From<Decoded> for Thumb {
     fn from(d: Decoded) -> Thumb {
-        Thumb { image: Rc::new(d.image), faded: Rc::new(d.faded), part: d.part }
+        Thumb {
+            image: Rc::new(d.image),
+            faded: Rc::new(d.faded),
+            small: Rc::new(d.small),
+            small_faded: Rc::new(d.small_faded),
+            part: d.part,
+        }
     }
 }
 

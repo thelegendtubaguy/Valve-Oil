@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { fake, notify, reconnect, resetFake, sent } from '../../state/test-moonraker'
-import { getSpoolman, refreshAssignments, setActiveSpool, setSpoolWeight, startSpoolman, watchCatalog } from './store'
+import { getSpoolman, refreshAssignments, setActiveSpool, setSpoolWeight, startSlotSpools, startSpoolman, watchCatalog } from './store'
 
 vi.mock('../../state/printer', async () => (await import('../../state/test-moonraker')).printerMock)
 
 const filament = { id: 1, density: 1.24, diameter: 1.75, material: 'PLA' }
 const spool = (id: number, archived = false) => ({ id, archived, filament, remaining_weight: 500 })
-const change = (type: string, payload: unknown) => notify('notify_vo_spoolman_changed', { resource: 'spool', type, payload })
+const change = (type: string, payload: unknown) => notify('notify_vo_spool_library_changed', { resource: 'spool', type, payload })
 const requests = (path: string) => sent('server.spoolman.proxy').filter((c) => c.params.path === path)
 const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms)
 const page = Object.assign(new EventTarget(), { hidden: false })
@@ -58,8 +58,41 @@ it('merges the last change per spool into a pending snapshot and ignores incompl
   expect(WebSocket).not.toHaveBeenCalled()
 })
 
+it("reads only the slots' spools until a card needs the whole list", async () => {
+  fake.printer.status.vo_spool_library = { place: 'spoolman', spools: {} }
+  replies.set('server.spoolman.status', { spoolman_connected: true, vo_spool_changes: true })
+  for (const id of [1, 7]) replies.set(`/v1/spool/${id}`, spool(id))
+  cleanup.push(startSlotSpools())
+  await tick()
+  fake.printer.status.vo_spool_library = { place: 'spoolman', spools: { slot0: 1, slot3: 7 } }
+  refreshAssignments()
+  await tick()
+  expect(getSpoolman().spools).toEqual([spool(1), spool(7)])
+  change('updated', { ...spool(1), remaining_weight: 100 })
+  expect(getSpoolman().spools[0].remaining_weight).toBe(100)
+  for (const path of ['/v1/spool', '/v1/info']) expect(requests(path)).toHaveLength(0)
+  expect(sent('server.spoolman.get_spool_id')).toHaveLength(0)
+
+  // The slots keep their spools while the card's list is read.
+  replies.delete('/v1/spool')
+  const stop = startSpoolman()
+  await tick()
+  expect(getSpoolman()).toMatchObject({ connected: false, spools: [{ id: 1 }, { id: 7 }] })
+  requests('/v1/spool')[0].resolve([spool(1), spool(2)])
+  await tick()
+  expect(getSpoolman()).toMatchObject({ connected: true, spools: [{ id: 1 }, { id: 2 }, { id: 7 }] })
+  expect(sent('server.spoolman.get_spool_id')).toHaveLength(1)
+
+  // A card that comes back finds the list as it is kept.
+  stop()
+  cleanup.push(startSpoolman())
+  await tick()
+  expect(requests('/v1/spool')).toHaveLength(1)
+  expect(getSpoolman().connected).toBe(true)
+})
+
 it('refreshes current assignments without downloading a catalog until the picker needs it', async () => {
-  fake.printer.status.vo_spoolman = { spools: { slot0: 1, slot16: 7 } }
+  fake.printer.status.vo_spool_library = { place: 'spoolman', spools: { slot0: 1, slot16: 7 } }
   replies.set('server.spoolman.get_spool_id', { spool_id: 1 })
   replies.set('/v1/spool/7', spool(7, true))
   await start()
@@ -71,7 +104,7 @@ it('refreshes current assignments without downloading a catalog until the picker
   expect(requests('/v1/spool')).toHaveLength(1)
   expect(requests('/v1/spool/1')).toHaveLength(1)
   expect(getSpoolman().spools).toEqual([renamed, spool(2)])
-  fake.printer.status.vo_spoolman = { spools: { slot0: 1 } }
+  fake.printer.status.vo_spool_library = { place: 'spoolman', spools: { slot0: 1 } }
   replies.set('/v1/spool', [renamed, spool(3)])
   cleanup.push(watchCatalog())
   await tick()
@@ -87,7 +120,7 @@ it('refreshes current assignments without downloading a catalog until the picker
 
 it('does not resurrect a deleted spool when its archived copy arrives late', async () => {
   await start()
-  fake.printer.status.vo_spoolman = { spools: { slot1: 7 } }
+  fake.printer.status.vo_spool_library = { place: 'spoolman', spools: { slot1: 7 } }
   refreshAssignments()
   await tick()
   change('deleted', { id: 7 })
@@ -170,7 +203,7 @@ it('leaves out a spool it cannot show and keeps the rest of the list', async () 
 
 it("reads nothing from Spoolman while Moonraker says it can't reach it, and reads it once Moonraker says it's back", async () => {
   replies.set('server.spoolman.status', { spoolman_connected: false })
-  fake.printer.status.vo_spoolman = { spools: { slot0: 1 } }
+  fake.printer.status.vo_spool_library = { place: 'spoolman', spools: { slot0: 1 } }
   cleanup.push(startSpoolman())
   await tick(120_000)
   await lookAway()
@@ -186,7 +219,7 @@ it("reads nothing from Spoolman while Moonraker says it can't reach it, and read
 
 it('with a Moonraker that forwards spool changes, keeps assigned spools current without polling', async () => {
   replies.set('server.spoolman.status', { spoolman_connected: true, vo_spool_changes: true })
-  fake.printer.status.vo_spoolman = { spools: { slot0: 1, slot16: 7 } }
+  fake.printer.status.vo_spool_library = { place: 'spoolman', spools: { slot0: 1, slot16: 7 } }
   replies.set('/v1/spool/7', spool(7, true))
   await start()
   expect(getSpoolman().spools).toEqual([spool(1), spool(2), spool(7, true)])
@@ -210,7 +243,7 @@ it('with a Moonraker that forwards spool changes, catches up on a refresh it mis
   page.hidden = true
   page.dispatchEvent(new Event('visibilitychange'))
   replies.set('/v1/spool/5', spool(5, true))
-  fake.printer.status.vo_spoolman = { spools: { slot0: 5 } }
+  fake.printer.status.vo_spool_library = { place: 'spoolman', spools: { slot0: 5 } }
   refreshAssignments()
   await tick()
   expect(requests('/v1/spool/5')).toHaveLength(0)

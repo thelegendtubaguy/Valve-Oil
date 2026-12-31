@@ -113,7 +113,11 @@ HOOKS = {
         "status": ("print_stats.state", "mcu mcu_box1.mcu_constants.CLOCK_FREQ"),
         "unproven": ("stepper", "extruder_stepper"),
     },
-    "box_circulation": {"unproven": ("heaters", "heater_temp")},
+    "box_circulation": {
+        "status": ("temperature_sensor heater_temp_a_box1.temperature",
+                   "temperature_sensor heater_temp_b_box1.temperature"),
+        "unproven": ("heaters", "heater_temp", "fan_speed", "idle_speed", "idle_timeout", "last_on"),
+    },
 }
 
 

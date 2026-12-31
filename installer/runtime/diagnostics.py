@@ -265,6 +265,19 @@ SIGNATURES = {
             docs="a-closed-loop-motor-driver-isnt-answering",
         ),
         Signature(
+            id="toolhead_supply_high",
+            title="The toolhead board's 3.3 V supply reads high",
+            meaning=(
+                "The toolhead board's 3.3 V supply reads about {volts} V. The board may be faulty and cause incorrect "
+                "temperature readings."
+            ),
+            action=(
+                "If you ask QIDI for a replacement, mention that your toolhead MCU is reading hotter than it actually "
+                "is."
+            ),
+            docs="the-toolhead-boards-33-v-supply-reads-high",
+        ),
+        Signature(
             id="qidi_error",
             title="QIDI error codes",
             meaning="The printer reported these errors. The lines before each show what led up to it.",
@@ -283,6 +296,7 @@ MARKERS = re.compile(
     rb"Start printer at|MCU '[\w ]+' config:|got \{|\[MCB\] STATE|Code:QDE_|vo_box_watch: |box_flow_recovery: "
     rb"|vo_box_motion: |ENABLE delay: stepper=slot|Status changed: |^variable_package_version = |Data error, discard the data value=999"
     rb"|no commands from Klipper|had to resend commands to|vo_closed_loop_watch: "
+    rb"|vo_toolhead_supply: "
 )
 VERSION = re.compile(r'^variable_package_version = "([\d.]+)"')
 START = "Start printer at"
@@ -320,6 +334,8 @@ LINK_LOSS = re.compile(
 CLOSED_LOOP_SILENT = re.compile(
     r"vo_closed_loop_watch: (\S+) closed-loop driver not answering for (\d+) s: version (\S+), state (.+)$"
 )
+# Valve Oil's toolhead supply check (installer/klipper/extras/toolhead_supply.py) writes this at each Klipper start.
+SUPPLY_HIGH = re.compile(r"vo_toolhead_supply: the toolhead board's 3\.3 V supply reads high, ([\d.]+) V")
 WATCHING = re.compile(WATCH + r"watching ")
 WATCH_CLOCK = re.compile(
     WATCH + r"step clock: slot (\S+) \(Box (\d+)\) is ([\d.]+) s (behind|ahead of) Klipper's"
@@ -349,6 +365,8 @@ class _Finding:
     last: str | None = None
     worst: float = 0.0  # the largest step clock offset seen, in seconds, for box_step_clock_offset
     unrepaired: int = 0  # occurrences the Valve Oil release running then didn't repair
+
+    volts: float = 0.0  # the last supply reading, for toolhead_supply_high
 
     def __post_init__(self) -> None:
         self.details: list[str] = []
@@ -550,6 +568,11 @@ class Checker:
             self._note("closed_loop_driver_not_answering", when, lines=[line],
                        detail=f"{axis}: version {version}, state {state}")
             return
+        match = SUPPLY_HIGH.search(line)
+        if match:
+            finding = self._note("toolhead_supply_high", when, lines=[line], detail=f"{match.group(1)} V")
+            finding.volts = float(match.group(1))
+            return
         match = WATCH_CLOCK.search(line)
         if match:
             slot, box, seconds, direction = match.groups()
@@ -684,7 +707,7 @@ class Checker:
                 "id": sig.id,
                 "title": sig.title,
                 "severity": severity,
-                "meaning": sig.meaning,
+                "meaning": sig.meaning.format(volts=f"{finding.volts:.1f}"),
                 "action": sig.action,
                 "fixed_in": sig.fixed_in,
                 "docs": f"{DOCS_URL}#{sig.docs}",

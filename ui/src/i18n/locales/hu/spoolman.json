@@ -1,14 +1,16 @@
 {
   "change_spool": "Tekercs cseréje",
   "setup": {
+    "title": "Tekercsek nyilvántartása",
+    "printer": "A nyomtatón",
+    "server": "Spoolman-kiszolgáló",
     "address": "Spoolman-kiszolgáló címe",
     "save": "Mentés és csatlakozás",
-    "not_configured": "Nincs beállítva",
     "connecting": "Mentés és újracsatlakozás…",
     "disconnected": "A cím mentve, de a Moonraker nem kapcsolódik a Spoolmanhez.",
-    "unavailable": "A Spoolman beállításai nem olvashatók.",
+    "unavailable": "A tekercsek beállításai nem olvashatók.",
     "busy": "Mentés előtt várd meg, amíg a gép és a bővítményei nyugalomba kerülnek.",
-    "stale": "A mentett cím megváltozott. Újabb próbálkozás előtt töltsd újra az oldalt.",
+    "stale": "A mentett választás megváltozott. Újabb próbálkozás előtt töltsd újra az oldalt.",
     "inventory": "Másik készlet esetén nyomtatás előtt ellenőrizd a rekeszeket a kezdőlapon. A tekercsazonosítók megmaradnak."
   },
   "active_spool": "Aktív tekercs",
@@ -62,8 +64,24 @@
   "weight": {
     "edit": "Maradék beállítása",
     "title": "Maradék a(z) #{{id}} tekercsen",
-    "range": "0–{{max}} g",
+    "range": "{{min}}–{{max}} g",
     "set": "Beállítás"
+  },
+  "library": {
+    "used_one": "{{count}} g elhasználva",
+    "used_other": "{{count}} g elhasználva",
+    "left_one": "{{count}} g maradt",
+    "left_other": "{{count}} g maradt",
+    "spool": "Tekercs",
+    "starting_weight": "Kezdőtömeg",
+    "left_label": "Maradék",
+    "choose": "Tekercs választása",
+    "delete_title": "Törlöd ezt a tekercset: {{number}}?",
+    "deleted": "Ezt a tekercset törölték.",
+    "no_answer": "A tekercstár nem válaszolt. Próbáld újra.",
+    "unavailable": "A tekercstár nem érhető el.",
+    "none": "Még nincs tekercs",
+    "no_others": "Nincs másik tekercs"
   },
   "sort": {
     "id": "Azonosító",

@@ -17,6 +17,7 @@ pub mod start;
 pub mod tune;
 
 use super::frame::Bar;
+use super::plate::{self, PlateView};
 use super::Action;
 use crate::data::commands::print::{self as cmd, tune_fans};
 use crate::data::format;
@@ -27,7 +28,6 @@ use crate::data::qbox::EXTERNAL_SLOT;
 use crate::data::start_stages::{self, Stage};
 use crate::data::state::State;
 use crate::gfx::color::Color;
-use crate::gfx::geom::Rect;
 use crate::ui::frame::Ui;
 use crate::ui::keypad::Key;
 use std::time::{Duration, Instant};
@@ -121,9 +121,13 @@ pub struct PrintView {
     pub cancel_hold: Option<Instant>,
     /// Resume was sent and Moonraker hasn't answered.
     pub resume_sent: Option<Instant>,
+    /// Skip was touched, until the filament's measurement ends.
+    pub skipping: bool,
     pub recovery: runout::Recovery,
     /// The toolhead on Objects' plate, read from Klipper once a second while it shows (None: as Klipper has it).
     pub toolhead: Option<((f64, f64), Instant)>,
+    /// The build plate question.
+    pub plate: PlateView,
 }
 
 impl Default for PrintView {
@@ -138,8 +142,10 @@ impl Default for PrintView {
             drag_from: None,
             cancel_hold: None,
             resume_sent: None,
+            skipping: false,
             recovery: runout::Recovery::default(),
             toolhead: None,
+            plate: PlateView::default(),
         }
     }
 }
@@ -167,6 +173,7 @@ impl PrintView {
         self.overlay = None;
         self.list_top = 0;
         self.drag_from = None;
+        self.plate.backup = None;
     }
 }
 
@@ -185,6 +192,10 @@ pub enum PrintAction {
     ZStep(usize),
     /// The polar cooler's switch.
     PolarCooler,
+    /// Use the print file's pressure advance in place of the filament's curve.
+    CurveOff,
+    /// Hold this print to the filament's max flow, or don't.
+    HoldToFlow(bool),
     /// Ask whether to leave an object out.
     Ask(String),
     /// Leave it out, confirmed.
@@ -304,6 +315,8 @@ pub enum Screen {
     SpoolChoice,
     Finished,
     StepLoss(finished::Slip, SlipPage),
+    /// The build plate question, in the finished print's place while prints are queued.
+    Plate(plate::Page),
 }
 
 /// The print screen Home shows instead of Printing or Home, if any.
@@ -314,7 +327,10 @@ pub fn screen(s: &State, view: &PrintView, job: &Job) -> Option<Screen> {
     }
     if let Some(slip) = finished::Slip::read(s) {
         let page = view.slip.filter(|(at, _)| *at == slip.slipped).map_or(SlipPage::Result, |(_, page)| page);
-        return (page != SlipPage::Home).then_some(Screen::StepLoss(slip, page));
+        if page != SlipPage::Home {
+            return Some(Screen::StepLoss(slip, page));
+        }
+        return plate::page(s, &view.plate, job).map(Screen::Plate);
     }
     if job.state.active() {
         match view.page {
@@ -328,9 +344,16 @@ pub fn screen(s: &State, view: &PrintView, job: &Job) -> Option<Screen> {
         if let Some(r) = runout(p) {
             return Some(Screen::Runout(r));
         }
+        // A start that paused shows Printing, which says why and has Resume, until the resume is under way.
+        if job.state == JobState::Paused && p.get("vo_pause_timeout", "resuming").as_bool() != Some(true) {
+            return None;
+        }
         return start_stages::read(p).map(Screen::Start);
     }
-    file_loaded(job).then_some(Screen::Finished)
+    if let Some(page) = plate::page(s, &view.plate, job) {
+        return Some(Screen::Plate(page));
+    }
+    (file_loaded(job) && !plate::closed(s, &view.plate)).then_some(Screen::Finished)
 }
 
 /// The print has ended with its file still loaded, which Done resets.
@@ -346,13 +369,14 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, job: &Job) -> bool
 /// [`draw`], for the print screen [`screen`] gave.
 pub fn draw_screen(ui: &mut Ui<Action>, s: &State, view: &PrintView, job: &Job, screen: Option<&Screen>) -> bool {
     match screen {
-        Some(Screen::Start(stages)) => start::draw(ui, s, job, stages),
+        Some(Screen::Start(stages)) => start::draw(ui, s, view, job, stages),
         Some(Screen::Tune) => tune::draw(ui, s, view),
         Some(Screen::Objects) => objects::draw(ui, s, view),
         Some(Screen::Runout(r)) => runout::draw(ui, s, view, r),
         Some(Screen::SpoolChoice) => spool_choice::draw(ui, s, view),
         Some(Screen::Finished) => finished::draw(ui, s, job),
         Some(Screen::StepLoss(slip, page)) => slip.draw(ui, s, *page),
+        Some(Screen::Plate(page)) => plate::draw(ui, s, &view.plate, job, page),
         None => return false,
     }
     true
@@ -360,7 +384,7 @@ pub fn draw_screen(ui: &mut Ui<Action>, s: &State, view: &PrintView, job: &Job, 
 
 /// What's over the screen.
 pub fn overlay(ui: &mut Ui<Action>, s: &State, view: &PrintView) {
-    let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
+    let screen = crate::screens::frame::screen();
     match &view.overlay {
         Some(Overlay::Temps) => chart::draw(ui, s, view, screen),
         Some(Overlay::LeaveOut(name)) => objects::ask_dialog(ui, screen, name),
@@ -438,55 +462,61 @@ pub fn bar_for(s: &State, job: &Job, screen: Option<&Screen>) -> Option<Bar> {
         }),
         Screen::StepLoss(slip, _) => Some(Bar { status: slip.status(s), warn: true, ..Bar::default() }),
         Screen::Finished => {
-            let at = s
-                .last_job
-                .as_ref()
-                .filter(|j| j.filename == job.filename)
-                .and_then(|j| j.end_time)
-                .map(|t| match s.language() {
-                    crate::data::i18n::Language::Hungarian => {
-                        format!(" · {}", format::clock(t, s.twelve_hour, s.language()))
-                    }
-                    crate::data::i18n::Language::English => {
-                        format!(" at {}", format::clock(t, s.twelve_hour, s.language()))
-                    }
-                    crate::data::i18n::Language::French => {
-                        format!(" à {}", format::clock(t, s.twelve_hour, s.language()))
-                    }
-                    crate::data::i18n::Language::Russian => {
-                        format!(" в {}", format::clock(t, s.twelve_hour, s.language()))
-                    }
-                    crate::data::i18n::Language::Chinese => {
-                        format!("，{}", format::clock(t, s.twelve_hour, s.language()))
-                    }
-                    crate::data::i18n::Language::Japanese => {
-                        format!("、{}", format::clock(t, s.twelve_hour, s.language()))
-                    }
-                })
-                .unwrap_or_default();
-            let (status, progress) = match (s.language(), job.state) {
-                (crate::data::i18n::Language::Hungarian, JobState::Complete) => (format!("Elkészült{at}"), Some(1.0)),
-                (crate::data::i18n::Language::English, JobState::Complete) => (format!("Finished{at}"), Some(1.0)),
-                (crate::data::i18n::Language::French, JobState::Complete) => (format!("Terminée{at}"), Some(1.0)),
-                (crate::data::i18n::Language::Hungarian, JobState::Cancelled) => (format!("Megszakítva{at}"), progress),
-                (crate::data::i18n::Language::English, JobState::Cancelled) => (format!("Cancelled{at}"), progress),
-                (crate::data::i18n::Language::French, JobState::Cancelled) => (format!("Annulée{at}"), progress),
-                (crate::data::i18n::Language::Hungarian, _) => ("Hiba miatt leállt".to_string(), progress),
-                (crate::data::i18n::Language::English, _) => ("Stopped with an error".to_string(), progress),
-                (crate::data::i18n::Language::French, _) => ("Arrêtée sur une erreur".to_string(), progress),
-                (crate::data::i18n::Language::Russian, JobState::Complete) => (format!("Завершено{at}"), Some(1.0)),
-                (crate::data::i18n::Language::Russian, JobState::Cancelled) => (format!("Отменено{at}"), progress),
-                (crate::data::i18n::Language::Russian, _) => ("Остановлено из-за ошибки".to_string(), progress),
-                (crate::data::i18n::Language::Chinese, JobState::Complete) => (format!("已完成{at}"), Some(1.0)),
-                (crate::data::i18n::Language::Japanese, JobState::Complete) => (format!("完了{at}"), Some(1.0)),
-                (crate::data::i18n::Language::Chinese, JobState::Cancelled) => (format!("已取消{at}"), progress),
-                (crate::data::i18n::Language::Japanese, JobState::Cancelled) => (format!("キャンセル{at}"), progress),
-                (crate::data::i18n::Language::Chinese, _) => ("因错误停止".to_string(), progress),
-                (crate::data::i18n::Language::Japanese, _) => ("エラーで停止".to_string(), progress),
-            };
-            Some(Bar { status, progress, ..Bar::default() })
+            let progress = if job.state == JobState::Complete { Some(1.0) } else { progress };
+            Some(Bar { status: ended_status(s, job), progress, ..Bar::default() })
         }
+        Screen::Plate(page) => Some(plate::bar(s, job, page)),
         Screen::Start(_) => None,
+    }
+}
+
+/// How the print ended and when, as the top bar says it: "Finished at 14:30".
+pub fn ended_status(s: &State, job: &Job) -> String {
+    let at = s
+        .last_job
+        .as_ref()
+        .filter(|j| j.filename == job.filename)
+        .and_then(|j| j.end_time)
+        .map(|t| match s.language() {
+            crate::data::i18n::Language::Hungarian => {
+                format!(" · {}", format::clock(t, s.twelve_hour, s.language()))
+            }
+            crate::data::i18n::Language::English => {
+                format!(" at {}", format::clock(t, s.twelve_hour, s.language()))
+            }
+            crate::data::i18n::Language::French => {
+                format!(" à {}", format::clock(t, s.twelve_hour, s.language()))
+            }
+            crate::data::i18n::Language::Russian => {
+                format!(" в {}", format::clock(t, s.twelve_hour, s.language()))
+            }
+            crate::data::i18n::Language::Chinese => {
+                format!("，{}", format::clock(t, s.twelve_hour, s.language()))
+            }
+            crate::data::i18n::Language::Japanese => {
+                format!("、{}", format::clock(t, s.twelve_hour, s.language()))
+            }
+        })
+        .unwrap_or_default();
+    match (s.language(), job.state) {
+        (crate::data::i18n::Language::Hungarian, JobState::Complete) => format!("Elkészült{at}"),
+        (crate::data::i18n::Language::English, JobState::Complete) => format!("Finished{at}"),
+        (crate::data::i18n::Language::French, JobState::Complete) => format!("Terminée{at}"),
+        (crate::data::i18n::Language::Hungarian, JobState::Cancelled) => format!("Megszakítva{at}"),
+        (crate::data::i18n::Language::English, JobState::Cancelled) => format!("Cancelled{at}"),
+        (crate::data::i18n::Language::French, JobState::Cancelled) => format!("Annulée{at}"),
+        (crate::data::i18n::Language::Hungarian, _) => "Hiba miatt leállt".to_string(),
+        (crate::data::i18n::Language::English, _) => "Stopped with an error".to_string(),
+        (crate::data::i18n::Language::French, _) => "Arrêtée sur une erreur".to_string(),
+        (crate::data::i18n::Language::Russian, JobState::Complete) => format!("Завершено{at}"),
+        (crate::data::i18n::Language::Russian, JobState::Cancelled) => format!("Отменено{at}"),
+        (crate::data::i18n::Language::Russian, _) => "Остановлено из-за ошибки".to_string(),
+        (crate::data::i18n::Language::Chinese, JobState::Complete) => format!("已完成{at}"),
+        (crate::data::i18n::Language::Japanese, JobState::Complete) => format!("完了{at}"),
+        (crate::data::i18n::Language::Chinese, JobState::Cancelled) => format!("已取消{at}"),
+        (crate::data::i18n::Language::Japanese, JobState::Cancelled) => format!("キャンセル{at}"),
+        (crate::data::i18n::Language::Chinese, _) => "因错误停止".to_string(),
+        (crate::data::i18n::Language::Japanese, _) => "エラーで停止".to_string(),
     }
 }
 
@@ -590,14 +620,14 @@ pub fn warm(ui: &mut Ui<Action>, s: &State) {
     let job = Job::read(&s.printer);
     let view = PrintView::default();
     let stages = vec![Stage { name: "level".into(), state: start_stages::StageState::Now, detail: None }];
-    start::draw(ui, s, &job, &stages);
+    start::draw(ui, s, &view, &job, &stages);
     tune::draw(ui, s, &view);
     objects::draw(ui, s, &view);
     let r = Runout { slot: 0, choices: vec![EXTERNAL_SLOT], ..Runout::default() };
     runout::draw(ui, s, &view, &r);
     spool_choice::draw(ui, s, &view);
     finished::draw(ui, s, &job);
-    let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
+    let screen = crate::screens::frame::screen();
     chart::draw(ui, s, &view, screen);
     chart::keypad(ui, s, screen, "extruder", "250", false);
 }
@@ -704,6 +734,14 @@ mod tests {
             panic!("the external spool ran out")
         };
         assert!(r.external() && r.suggested.is_none() && r.choices == [0]);
+        // A start shows its stages, but while it's paused Printing says why and has Resume.
+        s.printer.merge(&json!({"print_stats": {"state": "printing"}, "vo_box_runout_continue": {"runout": false},
+            "vo_start_stages": {"stages": ["mesh", "prime"], "current": 0, "details": {}}}));
+        assert!(matches!(screen(&s, &v, &Job::read(&s.printer)), Some(Screen::Start(_))));
+        s.printer.merge(&json!({"print_stats": {"state": "paused"}, "vo_pause_timeout": {"resuming": false}}));
+        assert_eq!(screen(&s, &v, &Job::read(&s.printer)), None);
+        s.printer.merge(&json!({"vo_pause_timeout": {"resuming": true}}));
+        assert!(matches!(screen(&s, &v, &Job::read(&s.printer)), Some(Screen::Start(_))));
         s.printer.merge(&json!({"print_stats": {"state": "complete"}}));
         assert_eq!(screen(&s, &v, &Job::read(&s.printer)), Some(Screen::Finished));
         s.printer.merge(&json!({"print_stats": {"state": "standby", "filename": ""}}));

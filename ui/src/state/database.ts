@@ -11,7 +11,7 @@ export const FLUIDD = 'fluidd'
 export const VALVE_OIL_UI = 'valve_oil_ui'
 
 /** What Moonraker answers over JSON-RPC for a key that isn't there. It turns its HTTP 404 into this code. */
-const KEY_NOT_FOUND = -32601
+export const KEY_NOT_FOUND = -32601
 
 export async function getItem<T>(namespace: string, key?: string): Promise<T | undefined> {
   try {
@@ -38,6 +38,24 @@ export async function deleteItem(namespace: string, key: string): Promise<void> 
   wrote(id)
   readAt.set(id, Date.now())
   cache.set(({ [id]: _gone, ...rest }) => rest)
+}
+
+/** Reads a value now, for a change that starts from it. Undefined when it isn't there, and throws without an answer. */
+export async function readItem(namespace: string, key: string): Promise<unknown> {
+  const id = `${namespace}:${key}`
+  const sent = writeCount
+  const value = await client.call<{ value: unknown }>('server.database.get_item', { namespace, key }).then(
+    (r) => r.value,
+    (e) => {
+      if (e instanceof RpcError && e.code === KEY_NOT_FOUND) return undefined
+      throw e
+    },
+  )
+  if ((lastWrite.get(id) ?? -1) <= sent) {
+    readAt.set(id, Date.now())
+    cache.set(({ [id]: _was, ...rest }) => (value === undefined ? rest : { ...rest, [id]: value }))
+  }
+  return value
 }
 
 const cache = createStore<Record<string, unknown>>({})
@@ -156,6 +174,12 @@ if (typeof document !== 'undefined')
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) refreshShown()
   })
+
+/** Reads a shown key again every REFRESH_MS, also after a read that failed, but not while the tab is hidden. Returns the stop. */
+export function keepReading(namespace: string, key: string): () => void {
+  const timer = setInterval(() => document.hidden || queue(`${namespace}:${key}`), REFRESH_MS)
+  return () => clearInterval(timer)
+}
 
 /** Follows a key for as long as something shows it: loads it, and reads it again as above. Returns the stop. */
 export function watchDbItem(namespace: string, key: string): () => void {

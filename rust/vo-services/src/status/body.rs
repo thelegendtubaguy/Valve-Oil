@@ -41,7 +41,7 @@ pub const RECOVERY_FILES: [(&str, &str); 4] = [
     ),
     (
         "/home/qidi/printer_data/.vo_thr_firmware_pending.json",
-        "a THR firmware flash didn't finish; turn the printer off and on, or run ./install.sh, and Valve Oil finishes it",
+        "a board firmware flash didn't finish; turn the printer off and on, or run ./install.sh, and Valve Oil finishes it",
     ),
     (SENTINEL, "an earlier install's recovery didn't complete; restore a backup with ./restore.sh first"),
 ];

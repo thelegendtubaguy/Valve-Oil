@@ -76,7 +76,7 @@ CHECKS = (
     Check("actors", (PY, "scripts/check_actors.py"), paths=("installer/klipper/", "klipper/klippy/extras/closed_loop.py",
                                                                "scripts/check_actors.py")),
     Check("known-versions", (PY, "scripts/check_installer_known_versions.py"),
-          paths=(*BUNDLE_SOURCES, "CHANGELOG.md", "README.md", "scripts/check_installer_known_versions.py",
+          paths=(*BUNDLE_SOURCES, "rust/", "CHANGELOG.md", "README.md", "scripts/check_installer_known_versions.py",
                  "scripts/bump_installer_version.py", "scripts/build_installer_bundle.py")),
     # Earlier releases' updaters load the new package.yaml, and read the installed state, with their own code.
     Check("release-manifests", (PY, "scripts/check_release_manifest_loads.py"),
@@ -92,7 +92,7 @@ CHECKS = (
                      "--smoke-test", "--usb-image", "--usb-stub-qidi"),
           # QIDI's target packages are stood in for; their pins are checked when a release builds the image.
           paths=(*BUNDLE_SOURCES, "installer/release/", "installer/usb/", "scripts/build_installer_bundle.py",
-                 "scripts/smoke_test_installer_bundle.py", "scripts/usb_drive_image.py",
+                 "scripts/smoke_test_installer_bundle.py", "scripts/usb_drive_image.py", "scripts/build_vo_services.py",
                  "scripts/render_touchscreen_images.py", "scripts/fonts/", "scripts/thr_bootloaders.py",
                  "scripts/klipper_debug_read.py", "scripts/build_kernel_modules.py", "scripts/build_klipper_chelper.py",
                  "scripts/lock_addon.py", "scripts/vo_cache.py"),
@@ -100,11 +100,10 @@ CHECKS = (
           needs=("node", "bundle")),
     Check("openspec", ("openspec", "validate", "--all", "--strict"), paths=("openspec/",), needs=("openspec",)),
     Check("spec-size", (PY, "scripts/check_spec_size.py"), paths=("openspec/specs/", "scripts/check_spec_size.py")),
-    # vo-services and vo_klippy.so: their source, unit and interface tests, license notices, and the committed builds.
-    # CI runs it on an arm64 runner of its own, where the build's container runs natively.
+    # vo-services and vo_klippy.so: their source, unit and interface tests, and license notices. CI runs it on an arm64
+    # runner of its own, and builds the printers' program on another (scripts/build_vo_services.py).
     Check("rust", (PY, "scripts/check_vo_services.py"), lane="rust",
-          paths=("rust/", "installer/system/vo_services/", "installer/system/klipper_tree/vo_klippy.so",
-                 "installer/tests/interface/", "scripts/build_vo_services.py",
+          paths=("rust/", "installer/tests/interface/", "scripts/build_vo_services.py",
                  "scripts/check_vo_services.py", "scripts/rust_licenses.py", "scripts/shaketune_reference.py",
                  "scripts/phase_correction_*.py", "scripts/chopper_tuning_*.py",
                  # The Klipper code the library tests cross-check vo_klippy.so against (LIBRARY_TESTS there).
@@ -117,15 +116,16 @@ CHECKS = (
                  "ui/public/valve-tag-mark.svg"),
           # Nothing builds or tests rust/'s Markdown, which the docs check covers.
           ignore=("*.md",), needs=("rust",), real_time=True),
-    # The network share against real SMB, NFS, and FTP servers. Its container is arm64 and runs the committed program, so
-    # CI runs it on the Rust check's runner.
+    # The network share against real SMB, NFS, and FTP servers. Its container is arm64 and runs the printers' program, so
+    # CI runs it where it builds that.
     Check("shares", (PY, "scripts/check_shares.py"),
           paths=("rust/crates/vo-share/", "rust/vo-services/src/shares/", "scripts/check_shares.py"),
           ignore=("*.md",), lane="rust", real_time=True),
     Check("firmware", (FIRMWARE_PY, "scripts/check_firmware.py"),
           paths=("firmware/", "scripts/build_*_firmware.py", "scripts/check_*_firmware.py",
                  "scripts/flash_*_firmware.py", "scripts/check_thr_flashing.py", "scripts/thr_bootloaders.py",
-                 "scripts/generate_box_firmware_manifest.py", "scripts/check_firmware.py", "scripts/vo_cache.py"),
+                 "scripts/generate_box_firmware_manifest.py", "scripts/generate_smart5_mcu_manifest.py",
+                 "scripts/check_firmware.py", "scripts/vo_cache.py"),
           needs=("firmware",)),
 )
 

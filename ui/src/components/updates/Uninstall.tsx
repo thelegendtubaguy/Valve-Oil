@@ -5,6 +5,7 @@ import { CardRow } from './CardRow'
 import { LogoMark } from '../Logo'
 import { JobView, RunningBox } from '../settings/job-view'
 import { rootUrl } from '../../lib/links'
+import { useAwayPrinter, usePrinterOrigin } from '../../state/peers'
 import { voSentence, VO_UPDATE_NOW_BLOCKERS, type VoStatusBlocker } from '../../qidi/vo-status'
 import { useValveOil, type ValveOilState } from '../../state/valve-oil'
 import {
@@ -116,6 +117,10 @@ export function UninstallScreen() {
   const job = u.job ?? (s.status?.job?.kind === 'uninstall' ? s.status.job : null)
   const phase = u.phase ?? 'running'
 
+  const origin = usePrinterOrigin()
+  // Shown through another printer, the uninstall takes the way there with it. It's still asked, as it may have stopped.
+  const missing = useAwayPrinter()
+  const away = phase === 'running' && missing && !missing.first ? missing.name : null
   useEffect(() => {
     if (phase !== 'running') return
     let stopped = false
@@ -137,11 +142,12 @@ export function UninstallScreen() {
         <LogoMark height={84} />
         {/* The icon is part of the text, so it stays beside a title that wraps. */}
         <div className="mt-2 text-[22px] leading-snug font-bold text-balance [&>svg]:mr-2.5 [&>svg]:inline [&>svg]:align-[-3px]">
-          {phase === 'running' ? <LoaderCircle size={22} className="spin text-accent-ink" /> : phase === 'done' ? <CircleCheck size={22} className="text-good" /> : <CircleX size={22} className="text-bad" />}
-          {phase === 'running' ? t('updates.uninstall.running_title') : phase === 'done' ? t('updates.uninstall.done_title') : t('updates.uninstall.failed_title')}
+          {away ? <TriangleAlert size={22} className="text-warn" /> : phase === 'running' ? <LoaderCircle size={22} className="spin text-accent-ink" /> : phase === 'done' ? <CircleCheck size={22} className="text-good" /> : <CircleX size={22} className="text-bad" />}
+          {away ? t('printers.away', { name: away }) : phase === 'running' ? t('updates.uninstall.running_title') : phase === 'done' ? t('updates.uninstall.done_title') : t('updates.uninstall.failed_title')}
         </div>
         <div className="w-full text-left">
-          {phase === 'running' && (
+          {away && <div className="text-center text-ink-2">{t('updates.uninstall.away_body')}</div>}
+          {phase === 'running' && !away && (
             <RunningBox title={<span className="text-warn">{t('updates.uninstall.running_body')}</span>}>
               {job?.message && <div className="text-[12.5px] text-ink-3 [overflow-wrap:anywhere]">{job.message}</div>}
             </RunningBox>
@@ -156,9 +162,14 @@ export function UninstallScreen() {
             </JobView>
           )}
         </div>
-        {phase === 'done' && (
-          <a className="btn btn-primary btn-lg" href={rootUrl()}>
+        {phase === 'done' && origin && (
+          <a className="btn btn-primary btn-lg" href={rootUrl(origin)}>
             <ExternalLink size={16} /> {t('app.nav.open_fluidd')}
+          </a>
+        )}
+        {away && origin && (
+          <a className="btn btn-primary btn-lg" href={rootUrl(origin)}>
+            <ExternalLink size={16} /> {new URL(origin).host}
           </a>
         )}
         {phase === 'failed' && (

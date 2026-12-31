@@ -3,7 +3,7 @@
 ## Purpose
 
 Calibrations that measure the printer and tune it: Shake&Tune, phase correction, the live accelerometer, resonance
-sweeps, and the Tune page.
+sweeps, a filament's pressure advance and max flow, and the Tune page.
 
 ## Requirements
 
@@ -98,14 +98,15 @@ Motion SHALL hold no connection to the live stream while a print is printing or 
 - **THEN** Motion holds no connection until the operator presses Resume, which streams again
 
 ### Requirement: Phase correction is available where it can work
-Phase correction SHALL be available only under Valve Oil's Klipper, with a configured accelerometer, on printers whose X and Y motors have one of two kinds of driver:
+Phase correction SHALL be available only under Valve Oil's Klipper, with a configured accelerometer, on printers whose X and Y motors are driven in one of three ways:
 - Trinamic drivers with a readable microstep counter.
-- The Max 4's closed-loop drivers on a firmware, work mode and step filter whose angle read is known.
+- The Max 4's closed-loop drivers, in a setup whose angle read is known.
+- The Smart 5's mainboard, on a firmware and microsteps whose angle read is known.
 
 Elsewhere, its commands SHALL refuse without motion, and its status SHALL name the reason.
 
 #### Scenario: Printer that can't use it
-- **WHEN** the printer runs QIDI's Klipper, or its X or Y motor has neither kind of driver (Smart 5), or a Max 4 closed-loop driver reports another firmware, work mode or step filter
+- **WHEN** the printer runs QIDI's Klipper, or its X or Y motor is driven in none of these ways, or a Max 4 closed-loop driver reports another firmware, work mode or step filter, or the Smart 5's mainboard another firmware or microsteps
 - **THEN** every phase correction command fails before any motion with a message naming the reason
 - **AND** the status reports phase correction as unavailable with that reason
 
@@ -125,6 +126,21 @@ Elsewhere, its commands SHALL refuse without motion, and its status SHALL name t
 - **WHEN** the operator stops a calibration, or a measurement fails partway through
 - **THEN** the toolhead stops after the current stroke, acceleration and input shaping are back to what they were, the previous profile stays in use, and no partial profile is saved
 
+### Requirement: Calibration saves only what measures better
+Before saving, a calibration SHALL measure each motor with a new table without correction, with its previous tables if its driver setup hasn't changed since, and with the new ones. It SHALL save for each harmonic and direction the one that vibrated least, and SHALL replace the previous one only where another is clearly better. If nothing is better for any motor, it SHALL leave the profile and the on/off state unchanged.
+
+#### Scenario: New calibration is no better than the last
+- **WHEN** a motor is calibrated again with the same driver setup, and none of its new tables measures clearly better than the previous ones
+- **THEN** its previous correction stays as it was, and the console and the report say so
+
+#### Scenario: New calibration is better at some harmonics
+- **WHEN** the new tables measure clearly better at some of a motor's harmonics and directions, and the previous ones at others
+- **THEN** the saved profile has the new tables where they measured better and the previous ones elsewhere
+
+#### Scenario: No correction measures best
+- **WHEN** a harmonic vibrates clearly less without correction than with the previous and new tables
+- **THEN** the saved profile has no correction for that harmonic and direction
+
 ### Requirement: Calibration moves stay inside the printer's calibration area
 Calibration and verification strokes, and the moves to and from them, SHALL stay inside the axis limits minus a margin and inside the printer's calibration area, which excludes regions where the printer's rear limits narrow X. A speed whose stroke doesn't fit SHALL be skipped and reported, not shortened past its minimum length.
 
@@ -141,7 +157,7 @@ Calibration and verification strokes, and the moves to and from them, SHALL stay
 - **AND** the correction's on/off state is what it was before
 
 ### Requirement: The correction applies only with a matching setup and a known angle
-At startup and whenever the printer stands still, a motor SHALL be corrected only when its driver setup matches the profile's and its electrical angle is read from its driver at a standstill: the microstep counter on Trinamic drivers, the encoder and position error on closed-loop drivers. A mismatch SHALL switch that motor's correction off with a message, and a later match SHALL switch it back on. A driver resting between microsteps SHALL be corrected at its measured angle.
+At startup and whenever the printer stands still, a motor SHALL be corrected only when its driver setup matches the profile's and its electrical angle was read at a standstill: the microstep counter on Trinamic drivers, the encoder and position error on closed-loop drivers, the step count on the Smart 5's mainboard. A mismatch SHALL switch that motor's correction off with a message, and a later match SHALL switch it back on.
 
 #### Scenario: Driver setup changed after calibration
 - **WHEN** a motor's run current, microsteps, chopper, work mode or step filter differ from the profile's
@@ -170,6 +186,10 @@ At startup and whenever the printer stands still, a motor SHALL be corrected onl
 - **WHEN** the counter read where an endstop stopped the motor is up to a microstep off the steps sent, and the first read after the motor moves again follows the steps
 - **THEN** the motor stays corrected, at the angle from the read after the move
 - **AND** if the printer homes and then probes before standing idle, that read is taken at a standstill before the probing move
+
+#### Scenario: Smart 5 mainboard restarts
+- **WHEN** the Smart 5's mainboard restarts, and its step count with it
+- **THEN** its motors are corrected from the first home after, with the saved profile and no new measurement
 
 #### Scenario: Closed-loop driver re-seeds its angle
 - **WHEN** a closed-loop motor is disabled and enabled, homed, its position error is reset, or Klipper starts
@@ -215,7 +235,7 @@ While calibrating or verifying, Klipper's process SHALL hold no accelerometer sa
 - **THEN** Klipper's memory doesn't grow with the samples recorded, and its main loop isn't held by the analysis
 
 ### Requirement: Phase correction in Valve Oil UI
-Tune → Motion SHALL list Phase correction as a tool when it is configured and the printer's X and Y motors have one of the two kinds of driver it can use. Selected, it SHALL show each motor's correction state and why a motor isn't corrected, switch the correction on and off, start calibration and verification after a confirmation naming the moves and duration, stop a running measurement, and restore the previous profile. Its actions SHALL be disabled while the printer prints or is busy.
+Tune → Motion SHALL list Phase correction as a tool when it is configured and the printer's X and Y motors are driven in one of the three ways it can use. Selected, it SHALL show each motor's correction state and why a motor isn't corrected, switch the correction on and off, start calibration and verification after a confirmation naming the moves and duration, stop a running measurement, and restore the previous profile. Its actions SHALL be disabled while the printer prints or is busy.
 
 #### Scenario: Operator calibrates from Motion
 - **WHEN** the operator starts a calibration from Phase correction and confirms
@@ -227,7 +247,7 @@ Tune → Motion SHALL list Phase correction as a tool when it is configured and 
 - **THEN** Phase correction shows the reason and offers no action
 
 #### Scenario: Printer without drivers it can use
-- **WHEN** the printer's X or Y motor has neither kind of driver (Smart 5)
+- **WHEN** the printer's X or Y motor is driven in none of these ways
 - **THEN** Tune → Motion doesn't list Phase correction
 
 ### Requirement: Past phase correction reports
@@ -348,6 +368,19 @@ Each tool run SHALL save one result per measured axis or test in `config/vo_shak
 #### Scenario: Best shaper at the top of the range
 - **WHEN** the recommended shaper's frequency is the highest the search tried
 - **THEN** the result warns that the resonance may be higher, and the search covered the whole tested range, above 150 Hz if tested
+
+#### Scenario: Resonance past the end of the test
+- **WHEN** an input shaper test ends before its strongest resonance has fallen again
+- **THEN** the result warns that the resonance may be higher, and reads no damping ratio from it
+
+#### Scenario: A few readings lost
+- **WHEN** a recording lost at most 5% of the accelerometer's readings, with no more than 0.2 seconds lost in a row
+- **THEN** the lost readings are filled in, and the result says how many there were
+
+#### Scenario: Unreliable recording
+- **WHEN** a recording lost more than that, or the accelerometer stopped measuring partway
+- **THEN** the result warns that it isn't reliable, and an input shaper result recommends no shaper
+- **AND** a vibrations profile leaves out only the speeds it happened at, and names them
 
 #### Scenario: Axes map can't decide
 - **WHEN** two measured directions match the same chip axis, or every move looks like noise
@@ -819,3 +852,170 @@ During a corrected print, filament changes, pauses, parking, the cutter and the 
 #### Scenario: Part at the bed's edge
 - **WHEN** the correction would take a move at the bed's edge past the printer's travel
 - **THEN** the nozzle goes to the end of the travel, and the print doesn't stop
+
+### Requirement: A filament is measured at the waste chute
+On a printer whose toolhead firmware sends every load cell reading, Valve Oil UI and the VO screen SHALL each measure the loaded filament's pressure advance, and its max flow, at a nozzle temperature the operator chooses. The other printers SHALL NOT offer it.
+
+#### Scenario: Pressure advance measured
+- **WHEN** the operator measures the loaded filament and the force follows the extruder
+- **THEN** the pressure advance for each flow is saved for that filament, and both UIs draw it
+
+### Requirement: Measuring a filament is safe and leaves the printer as it was
+A measurement SHALL extrude only at the waste chute, home only X and Y, never move Z, leave the bed and chamber heaters alone, and stop raising the flow at the force limit on the nozzle. One the operator starts SHALL be refused while a print runs or is paused, while filament dries on the bed, and when the printer doesn't know which filament is loaded.
+
+#### Scenario: Measurement stopped or failed
+- **WHEN** the operator stops a measurement, the extruder slips at low flows, or the load cell stops answering
+- **THEN** both UIs say why, an earlier result stays, and the nozzle heater is off with the speed limits, pressure advance, and G-code state as they were
+
+#### Scenario: Measurement during a print
+- **WHEN** a measurement a print makes ends, however it ends
+- **THEN** the toolhead is at the chute at the height it had, and the nozzle's target, the part fan, the speed limits, the print file's pressure advance, and the G-code state are as they were
+
+#### Scenario: The force limit ends a max flow measurement
+- **WHEN** the filament presses as hard as allowed while the hotend still keeps up
+- **THEN** the result is the highest flow that held, marked as at least that much
+
+### Requirement: What was measured belongs to a filament, a hotend, and a printer
+A result SHALL be used for every spool of its filament, only on the printer that measured it and while the hotend it was measured with is chosen. It SHALL outlast restarts and updates, follow its filament to a new ID, and never pass to another filament that takes the ID. Removing it SHALL remove both the pressure advance and the max flow for that hotend, and leave the results for other hotends.
+
+#### Scenario: The ID now belongs to another filament
+- **WHEN** a filament that was never measured has the ID a measured one had
+- **THEN** its prints use the print file's pressure advance and aren't slowed
+
+#### Scenario: Results saved without a hotend
+- **WHEN** the printer has results saved before hotends could be chosen
+- **THEN** they are bimetal 0.4 mm's
+
+#### Scenario: Another hotend chosen
+- **WHEN** a filament was measured with bimetal 0.4 mm and the operator chooses tungsten carbide 0.4 mm
+- **THEN** its prints use the print file's pressure advance and aren't slowed until it's measured with that hotend, and choosing bimetal 0.4 mm again brings its results back
+
+### Requirement: Measurements are cleared where the spool is
+Valve Oil UI SHALL show what this printer measured of a filament with the chosen hotend, with Clear, on the selected slot's panel and on a spool's page, and the VO screen SHALL offer Clear on a spool's page. Clear SHALL ask first, name the filament and the hotend, and remove its pressure advance and max flow for that hotend together. It SHALL show only once something was measured and while nothing prints, runs, or measures.
+
+#### Scenario: Clearing from a slot
+- **WHEN** the operator clears the measurements of the filament in 1C and confirms
+- **THEN** both results for the chosen hotend are gone for every spool of that filament on this printer, and prints use the print file's values
+
+#### Scenario: While a print runs
+- **WHEN** a print is printing or paused
+- **THEN** neither UI offers Clear
+
+### Requirement: Measured values can be edited
+Valve Oil UI SHALL let an operator change a filament's measured max flow, and its pressure advance at each flow that was measured for each hotend, by typing a value or dragging the curve's point, wherever it shows what was measured. The VO screen, which has no filament library to edit in, SHALL show the edited values. Only a curve that pushes the filament further ahead at each higher flow SHALL be saved. What was measured SHALL be kept, and Reset or another measurement SHALL replace the edit.
+
+#### Scenario: Edited during a print
+- **WHEN** the operator saves an edit of the loaded filament while a print is printing or paused
+- **THEN** the print goes on with the new values, unless it uses the print file's or tests them itself
+
+#### Scenario: Max flow that was a lower bound
+- **WHEN** the operator types a max flow where the result was only a lower bound
+- **THEN** prints with that filament are held to it
+
+#### Scenario: Reset
+- **WHEN** the operator resets an edited filament and confirms
+- **THEN** its curve and max flow are what was measured
+
+#### Scenario: The edit can't be saved
+- **WHEN** Klipper is stopped or refuses the values
+- **THEN** nothing is changed, and what the operator entered stays
+
+### Requirement: Prints use the loaded filament's measured pressure advance
+While a filament measured with the chosen hotend is loaded, the printer SHALL use its measured pressure advance at every flow and ignore the print file's values. It SHALL change over with the filament, before the print goes on. Both UIs SHALL say whether the measured or the print file's pressure advance is in use. The operator SHALL be able to go back to the print file's until the print is over.
+
+#### Scenario: Tool change to a filament that wasn't measured
+- **WHEN** a print changes from a measured filament to one that wasn't
+- **THEN** the print file's pressure advance is used from there on
+
+#### Scenario: Slicer's pressure advance test
+- **WHEN** a slicer's pressure advance test prints with a measured filament
+- **THEN** it prints with its own values
+
+### Requirement: Prints are held to the loaded filament's max flow
+While a filament whose measurement found its max flow is loaded, a printing move that would push more SHALL slow down to it, in any print file. Its path and acceleration SHALL NOT change, no move SHALL get faster, and moves that only extrude or retract SHALL NOT change. A result that is only a lower bound SHALL slow nothing, and neither SHALL any result during a measurement or a slicer's pressure advance or max flow test. Both UIs SHALL show the limit and when it slows the print.
+
+#### Scenario: Limit turned off for a print
+- **WHEN** the operator turns the limit off during a print
+- **THEN** the print goes at its own speed through pauses and filament changes until it ends, is cancelled, or Klipper restarts, or the operator turns the limit on again
+
+#### Scenario: Next print
+- **WHEN** a print starts after one that ran with the limit off
+- **THEN** it is held to the loaded filament's max flow
+
+### Requirement: Prints measure new filaments
+With `vo_measure_new_filaments` on, a print with Valve Oil's start G-code SHALL measure what is missing of a filament's results for the chosen hotend when it first loads it: the first filament at print start, and each other one at the print's first change to it, before the print goes on. It SHALL use the nozzle temperature the print file has for that filament, and the rest of the print SHALL use the results. The setting SHALL be off until the operator turns it on, in either UI.
+
+#### Scenario: Print with two new filaments
+- **WHEN** a print starts on a filament nobody measured and later changes to another one
+- **THEN** the first is measured before the nozzle is cleaned and the bed is probed, and the second at the chute after it loads and before the slicer's flush
+- **AND** later changes to either measure nothing
+
+#### Scenario: One measurement missing
+- **WHEN** the filament has a pressure advance but no max flow
+- **THEN** only the max flow is measured
+
+#### Scenario: File sliced before the setting existed
+- **WHEN** a file sliced earlier with Valve Oil's start G-code prints with the setting on
+- **THEN** its filaments are measured like any other's
+
+### Requirement: Filaments a print leaves unmeasured
+A print SHALL NOT measure a Generic filament, a slot whose filament isn't in the library, or the slot a runout moves to. It SHALL measure nothing with QIDI's start G-code, after a power-loss resume or a Klipper restart during the print, in a slicer's pressure advance or max flow test, or on a printer that can't measure.
+
+#### Scenario: Generic filament
+- **WHEN** a print uses a slot set to a Generic filament with the setting on
+- **THEN** it prints with the print file's values without waiting
+
+#### Scenario: Slicer's test
+- **WHEN** a slicer's pressure advance or max flow test starts with an unmeasured filament and the setting on
+- **THEN** nothing is measured
+
+### Requirement: Measuring during a print never fails it
+A measurement a print makes that fails SHALL leave the print going on with the print file's values, and the console SHALL say why. The printer SHALL NOT try that measurement of that filament again by itself with that hotend until the operator measures the filament or removes what was measured of it.
+
+#### Scenario: The filament can't be measured
+- **WHEN** the extruder slips during a print's measurement
+- **THEN** the print goes on, and the next print with that filament doesn't try again
+
+### Requirement: A print's measurement can be ended
+Both UIs SHALL show a print's measurement on the running print, with the filament and a way to skip it. A skip, a pause, a cancel, and the filament running out SHALL each end it at once and save nothing, and SHALL NOT count as a failed measurement.
+
+#### Scenario: Skipped
+- **WHEN** the operator skips the measurement
+- **THEN** the print goes on with the print file's values and measures nothing more of that filament, and the next print with it does
+
+#### Scenario: Paused at a filament change
+- **WHEN** the operator pauses the print during a measurement
+- **THEN** the measurement ends, the print pauses, and resuming carries on with the change
+
+#### Scenario: Cancelled
+- **WHEN** the operator cancels the print during a measurement
+- **THEN** the measurement ends and the cancel runs as at any other point of the print
+
+### Requirement: The operator chooses the fitted hotend
+On a printer that measures filaments, or has measured one, both UIs SHALL let the operator choose the fitted hotend, a type and a nozzle size, where filaments are measured and in the printer's settings. The choices SHALL be the hotends QIDI sells and the operator's own, the same on every printer, with bimetal 0.4 mm chosen until the operator chooses. The choice SHALL outlast restarts and updates and take effect at once, also during a print. It SHALL wait for a measurement that runs.
+
+#### Scenario: Chosen during a print
+- **WHEN** the operator chooses another hotend while a print is printing or paused
+- **THEN** the print goes on with the loaded filament's results for that hotend, or with the print file's values where there are none
+
+#### Scenario: Klipper is stopped
+- **WHEN** the operator opens the choice while Klipper is stopped or the connection is lost
+- **THEN** the chosen hotend stays as it was
+
+### Requirement: Operators add their own hotends
+Both UIs SHALL let the operator add a hotend with a name and a nozzle size, which is then the chosen one, and remove one they added. Removing SHALL ask first, and remove what was measured with it. The chosen hotend and QIDI's SHALL NOT be removable. Adding one that is already listed SHALL choose it.
+
+#### Scenario: Another size of a hotend
+- **WHEN** the operator adds a hotend with the name of one they added before and another nozzle size
+- **THEN** both sizes are listed under that name
+
+#### Scenario: Removed with results
+- **WHEN** the operator removes a hotend that filaments were measured with and confirms
+- **THEN** those results are gone, and the filaments' results for other hotends stay
+
+### Requirement: Print options name a file for another nozzle size
+Before a print, both UIs SHALL say when the file was sliced for another nozzle size than the chosen hotend's, and offer to change the hotend. The print SHALL start all the same when the operator goes on, with the chosen hotend's results. Nothing SHALL be said for a file that names no nozzle size.
+
+#### Scenario: Forgotten after a swap
+- **WHEN** the operator opens a file sliced for a 0.6 mm nozzle while bimetal 0.4 mm is chosen
+- **THEN** the print options name both and offer to change the hotend, and Start print works as before

@@ -125,8 +125,12 @@ export function moveGcode(movement: Partial<Record<'X' | 'Y' | 'Z', number>>, ra
 /** Moves the Z offset by `d`, moving the nozzle with it once Z is homed. */
 export const zAdjustGcode = (d: number, zHomed: boolean) => gcode`SET_GCODE_OFFSET Z_ADJUST=${d > 0 ? '+' : ''}${d} MOVE=${+zHomed}`
 
-/** An extrude (positive) or retract (negative) move, as Fluidd sends it. Rate is mm/s. */
-export function extrudeGcode(amount: number, rate: number, clientMacro: string | null) {
+/**
+ * An extrude (positive) or retract (negative) move, as Fluidd sends it. Rate is mm/s. With `boxRetracts`, a retract is
+ * Valve Oil's VO_RETRACT, which pulls a loaded Box slot's filament back with the extruder.
+ */
+export function extrudeGcode(amount: number, rate: number, clientMacro: string | null, boxRetracts = false) {
+  if (amount < 0 && boxRetracts) return gcode`VO_RETRACT LENGTH=${-amount} SPEED=${rate}`
   if (clientMacro) return gcode`${clientMacro.toUpperCase()} E=${amount} F=${rate * 60}`
   return gcode`SAVE_GCODE_STATE NAME=_ui_retract\nM83\nG1 E${amount} F${rate * 60}\nRESTORE_GCODE_STATE NAME=_ui_retract`
 }

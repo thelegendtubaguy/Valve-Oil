@@ -391,7 +391,7 @@ RECOVERY_STEPS = (
     (safety.MAINBOARD_RECOVERY_MARKER, "a mainboard firmware write wasn't verified; run ./mainboard-firmware.sh rescue "
                                        "first"),
     (safety.BOX_RECOVERY_MARKER, "a Box firmware write wasn't verified; run ./box-firmware.sh rescue first"),
-    (safety.THR_RECOVERY_MARKER, "a THR firmware flash didn't finish; turn the printer off and"
+    (safety.THR_RECOVERY_MARKER, "a board firmware flash didn't finish; turn the printer off and"
                                  " on, or run ./install.sh, and Valve Oil finishes it"),
 )
 SENTINEL_STEP = "an earlier install's recovery didn't complete; restore a backup with ./restore.sh first"
@@ -1170,7 +1170,8 @@ def _board_failure(ctx, message: str) -> _Failed:
     pending = [text for marker, text in rescue.items() if (root / marker).exists()]
     thr = thr_firmware.pending_step(ctx.paths)
     if thr is not None and not pending:
-        return _Failed(f"The THR firmware could not be verified ({message}). {thr} Then run ./install.sh to finish the "
+        name = thr_firmware.pending_board(ctx.paths).name
+        return _Failed(f"The {name} firmware could not be verified ({message}). {thr} Then run ./install.sh to finish the "
                        "update.", keep=True, start=("moonraker.service",), screen=True)
     if pending:
         # The board may hold a partial image: the services that use it stay stopped (the board scripts' rule);
@@ -1192,10 +1193,12 @@ def _stranded_mainboard(ctx, detail: str, *, outcome: str | None = None) -> _Fai
     earlier version than the new Klipper needs. In the second case the touchscreen comes back too, so it shows the
     printer's state while the operator runs the installer again."""
     from scripts.build_box_firmware import board_spec, predecessor_versions
-    from .board_images import load_board_manifest, managed_boards
+    from .board_images import board_manifest_path, load_board_manifest, managed_boards
 
     if "mcu" not in managed_boards(ctx.paths.bundle_root, ctx.printer):
         return None
+    if thr_firmware.takes_serial_tool(board_manifest_path(ctx.paths.bundle_root, ctx.printer, "mcu")):
+        return None  # on a serial port, and it works with QIDI's image and Valve Oil's
     if ctx.resolve_usb(mainboard_serial(ctx.paths)) is None:
         return _Failed(f"The mainboard was not found on USB, so its firmware wasn't updated ({detail}). Klipper and "
                        "Moonraker were started again; check that the printer is fully powered, then run ./install.sh "

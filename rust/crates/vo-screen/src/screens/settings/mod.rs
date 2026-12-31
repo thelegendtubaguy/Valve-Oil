@@ -45,6 +45,10 @@ pub enum Editing {
     Name,
     /// A password for a Wi-Fi network.
     Password { ssid: String },
+    /// Another printer's address, to pair with it.
+    Address,
+    /// The new name of another printer's item kept beside this printer's.
+    ItemName { kind: crate::data::peers::Kind, id: String, printer: String },
 }
 
 /// The keyboard's screen: what it edits, what's typed, whether a password shows, and the printer's answer.
@@ -63,6 +67,8 @@ pub enum Ask {
     Uninstall,
     /// Open the USB installer from the drive's package with this name in its QD_Update folder.
     UsbInstall(String),
+    /// Count the filament cutter's cuts from 0 for a new blade.
+    BladeReplaced,
 }
 
 /// About's Time zone page: the region shown, the first place shown, and that row when a drag began.
@@ -142,6 +148,8 @@ pub struct Local {
     pub motion: super::calibration::Motion,
     /// Calibration's Bed screws page and the check it started, kept while the operator moves between pages.
     pub bed_screws: super::bed_screws::BedScrewsView,
+    /// Calibration's Pressure advance page.
+    pub filament_measure: super::filament_measure::MeasureView,
     pub edit: Option<Edit>,
     pub time_zone: Option<TimeZonePage>,
     pub ask: Option<Ask>,
@@ -158,6 +166,8 @@ pub struct Local {
     pub pane_drag_from: Option<f32>,
     /// Printer's Timelapse page is open.
     pub timelapse: Option<TimelapsePage>,
+    /// Network's Paired printers page is open.
+    pub peers: Option<super::peers::Page>,
     /// A list of choices is open.
     pub choose: Option<Choose>,
     /// The keypad for a bed mesh value is open over Printer.
@@ -177,9 +187,13 @@ impl Local {
         self.scrolling_rows_visible() && self.ask.is_none() && self.choose.is_none() && self.mesh_keypad.is_none()
     }
 
-    /// The tab's own page shows, not the keyboard, the screensaver page, Time zone, or Timelapse.
+    /// The tab's own page shows, not the keyboard, the screensaver page, Time zone, Timelapse, or Paired printers.
     fn pane_visible(&self) -> bool {
-        self.edit.is_none() && self.time_zone.is_none() && self.timelapse.is_none() && !self.picker
+        self.edit.is_none()
+            && self.time_zone.is_none()
+            && self.timelapse.is_none()
+            && self.peers.is_none()
+            && !self.picker
     }
 
     /// From a state file's `view` (`vo-screen render`; see [`crate::fixture`]).
@@ -196,6 +210,12 @@ impl Local {
         let edit = e["what"].as_str().map(|what| {
             let what = match what {
                 "password" => Editing::Password { ssid: e["ssid"].as_str().unwrap_or("").to_string() },
+                "address" => Editing::Address,
+                "item_name" => Editing::ItemName {
+                    kind: crate::data::peers::Kind::Filaments,
+                    id: String::new(),
+                    printer: e["printer"].as_str().unwrap_or("").to_string(),
+                },
                 _ => Editing::Name,
             };
             Edit {
@@ -209,6 +229,7 @@ impl Local {
             Some("update_now") => Some(Ask::UpdateNow),
             Some("uninstall") => Some(Ask::Uninstall),
             Some("usb_install") => Some(Ask::UsbInstall(String::new())),
+            Some("blade_replaced") => Some(Ask::BladeReplaced),
             _ => None,
         };
         // `time_zone`: `{"region": "America", "top": 20}`.
@@ -258,6 +279,7 @@ impl Local {
             calibration: super::calibration::from_fixture(&v["calibration"]),
             motion: Default::default(),
             bed_screws: super::bed_screws::from_fixture(&v["bed_screws"]),
+            filament_measure: super::filament_measure::from_fixture(&v["filament_measure"]),
             edit,
             time_zone,
             ask,
@@ -268,6 +290,8 @@ impl Local {
             pane_scroll: v["screen"]["scroll"].as_f64().unwrap_or(0.0) as f32,
             pane_drag_from: None,
             timelapse,
+            // From the state, by [`crate::fixture`].
+            peers: None,
             choose,
             mesh_keypad,
             // `quiet_hours`: `[8, 8]`, the start and end picked equal and not saved.
@@ -308,8 +332,12 @@ pub enum Act {
     MeasureZOffset(bool),
     /// Pause print start when the Z offset can't be measured.
     MeasureZOffsetPause(bool),
+    /// Measure a filament the first time a print uses it.
+    MeasureNewFilaments(bool),
     /// Polar cooler attached.
     PolarCoolerAttached(bool),
+    /// Ask whether the cutter's blade was replaced.
+    BladeReplaced,
     /// What a Box slot runout does.
     BoxRunout(crate::data::box_model::RunoutMode),
     /// Turn one of Quiet hours' switches on or off: `vo_quiet_hours`, its lights, or its beeper.
@@ -424,15 +452,25 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, local: &Local, title: Rect) {
         timelapse::choices(ui, s, local.choose);
         return;
     }
+    if let Some(page) = &local.peers {
+        super::peers::title(ui, s, title, page);
+        super::peers::draw(ui, s, page);
+        return;
+    }
     if local.pane == Pane::Calibration && local.bed_screws.open {
         super::bed_screws::title(ui, title);
         super::bed_screws::draw(ui, s, &local.bed_screws);
         return;
     }
+    if local.pane == Pane::Calibration && local.filament_measure.open {
+        super::filament_measure::title(ui, s, title);
+        super::filament_measure::draw(ui, s, &local.filament_measure);
+        return;
+    }
     let tabs = PANES
         .iter()
         .map(|(pane, name)| Segment {
-            label: Label::new(ui.tr(name), 15.0),
+            label: Label::new(ui.tr(name), 16.0),
             on: local.pane == *pane,
             action: Action::Settings(Act::Pane(*pane)),
             enabled: true,
@@ -473,14 +511,14 @@ pub fn row(ui: &mut Ui<Action>, r: Rect, name: &'static str, sub: Option<&str>, 
     let body = Rect::new(r.x, r.y + if first { 0.0 } else { 1.0 }, r.w, r.h - if first { 0.0 } else { 1.0 });
     let inner = body.inset_xy(16.0, 6.0);
     let subs: Vec<String> =
-        sub.map(|s| widgets::wrap(ui, s, &TextStyle::new(13.0, 400), inner.w * 0.62, 2)).unwrap_or_default();
-    let h = lh(16.0) + subs.len() as f32 * lh(13.0);
+        sub.map(|s| widgets::wrap(ui, s, &TextStyle::new(14.0, 400), inner.w * 0.62, 2)).unwrap_or_default();
+    let h = lh(17.0) + subs.len() as f32 * lh(14.0);
     let mut y = body.center_y() - h / 2.0;
-    widgets::text(ui, inner.x, y, lh(16.0), ui.tr(name), TextStyle::new(16.0, SEMIBOLD), ink);
-    y += lh(16.0);
+    widgets::text(ui, inner.x, y, lh(17.0), ui.tr(name), TextStyle::new(17.0, SEMIBOLD), ink);
+    y += lh(17.0);
     for l in &subs {
-        widgets::text(ui, inner.x, y, lh(13.0), l, TextStyle::new(13.0, 400), ink_3);
-        y += lh(13.0);
+        widgets::text(ui, inner.x, y, lh(14.0), l, TextStyle::new(14.0, 400), ink_3);
+        y += lh(14.0);
     }
     inner
 }
@@ -488,8 +526,20 @@ pub fn row(ui: &mut Ui<Action>, r: Rect, name: &'static str, sub: Option<&str>, 
 /// A button that opens a page or a list (VO UI's `<select>`), its right edge at `right`: what's chosen and a chevron,
 /// on the inset color. Returns its box.
 pub fn open_button(ui: &mut Ui<Action>, right: f32, cy: f32, text: &str, action: Action, enabled: bool) -> Rect {
-    let style = TextStyle::new(16.0, widgets::CONTROL);
-    let text = ui.fit(text, &style, 220.0);
+    open_button_within(ui, (right, cy), text, 220.0, action, enabled)
+}
+
+/// [`open_button`] with its text at most `most` wide.
+pub fn open_button_within(
+    ui: &mut Ui<Action>,
+    (right, cy): (f32, f32),
+    text: &str,
+    most: f32,
+    action: Action,
+    enabled: bool,
+) -> Rect {
+    let style = TextStyle::new(17.0, widgets::CONTROL);
+    let text = ui.fit(text, &style, most);
     let w = 16.0 + ui.measure(&text, &style) + 10.0 + 18.0 + 12.0;
     let b = Rect::new(right - w, cy - 22.0, w, 44.0);
     let t = ui.theme;
@@ -497,7 +547,7 @@ pub fn open_button(ui: &mut Ui<Action>, right: f32, cy: f32, text: &str, action:
     let fade = |c: crate::gfx::color::Color| if enabled { c } else { c.with_alpha(c.a as f32 / 255.0 * 0.45) };
     let (ring, ink, ink_3) = (fade(t.line_strong), fade(t.ink), fade(t.ink_3));
     ui.push(Step::Box { r: b, radius: 10.0, fill, ring: Some(crate::ui::step::Ring::outset(ring, 1.0)) });
-    widgets::text(ui, b.x + 16.0, b.center_y() - lh(16.0) / 2.0, lh(16.0), &text, style, ink);
+    widgets::text(ui, b.x + 16.0, b.center_y() - lh(17.0) / 2.0, lh(17.0), &text, style, ink);
     ui.push(Step::Icon {
         icon: Icon::ChevronRight,
         x: b.right() - 12.0 - 18.0,
@@ -519,23 +569,23 @@ pub fn stepper(ui: &mut Ui<Action>, right: f32, cy: f32, value: &str, down: Opti
     let minus = Rect::new(field.x - gap - bw, cy - 22.0, bw, 44.0);
     let none = Action::Settings(Act::Stay);
     let (down_ok, up_ok) = (down.is_some(), up.is_some());
-    let icon = |i| Label::new("", 20.0).icon(i, 20.0);
+    let icon = |i| Label::new("", 21.0).icon(i, 20.0);
     widgets::button(ui, minus, ButtonKind::Plain, icon(Icon::Minus), down.unwrap_or(none.clone()), down_ok);
     let t = ui.theme;
     let (inset, ink) = (t.inset, t.ink);
     ui.push(Step::Box { r: field, radius: 10.0, fill: inset, ring: None });
-    let style = TextStyle::new(16.0, BOLD);
+    let style = TextStyle::new(17.0, BOLD);
     let text = ui.fit(value, &style, fw - 12.0);
     let w = ui.measure(&text, &style);
-    widgets::text(ui, field.center_x() - w / 2.0, cy - lh(16.0) / 2.0, lh(16.0), &text, style, ink);
+    widgets::text(ui, field.center_x() - w / 2.0, cy - lh(17.0) / 2.0, lh(17.0), &text, style, ink);
     widgets::button(ui, plus, ButtonKind::Plain, icon(Icon::Plus), up.unwrap_or(none), up_ok);
 }
 
 /// The height a row with `sub` needs: at least `min`, more when its sub takes two lines.
 pub fn row_height(ui: &Ui<Action>, r_w: f32, sub: Option<&str>, min: f32) -> f32 {
     let lines =
-        sub.map(|s| widgets::wrap(ui, s, &TextStyle::new(13.0, 400), (r_w - 32.0) * 0.62, 2).len()).unwrap_or(0);
-    min.max(12.0 + lh(16.0) + lines as f32 * lh(13.0))
+        sub.map(|s| widgets::wrap(ui, s, &TextStyle::new(14.0, 400), (r_w - 32.0) * 0.62, 2).len()).unwrap_or(0);
+    min.max(12.0 + lh(17.0) + lines as f32 * lh(14.0))
 }
 
 /// Text wrapped to `w` at `x`, from `y`, at most `max` lines. Returns the height drawn.
@@ -560,9 +610,9 @@ pub fn para(
 /// A question as VO UI's dialogs ask it: a title, what it does (in a warning tint when it's a strong one), for
 /// uninstall the OS optimizations choice, and Cancel beside the action.
 fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
-    let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
+    let screen = crate::screens::frame::screen();
     let u = &s.system.updates;
-    let mut act = Label::new(ui.tr(""), 16.0);
+    let mut act = Label::new(ui.tr(""), 17.0);
     let mut cancel_label = "Cancel";
     let mut w = 600.0;
     let (title, body, strong, act_label, kind): (String, String, bool, &str, ButtonKind) = match ask {
@@ -622,6 +672,13 @@ fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
             w = 620.0;
             (ui.tr("Open the USB installer?").into(), body, false, "Open installer", ButtonKind::Primary)
         }
+        Ask::BladeReplaced => (
+            ui.tr("Replaced the cutter's blade?").into(),
+            ui.tr("Cuts are counted from 0 again for the new blade. The total stays.").into(),
+            false,
+            "Blade replaced",
+            ButtonKind::Primary,
+        ),
     };
     let act = Label { text: ui.tr(act_label), ..act };
     widgets::dim(ui, screen);
@@ -629,32 +686,42 @@ fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
     let t = ui.theme;
     let (ink, ink_3, warn, warn_tint) = (t.ink, t.ink_3, t.warn, t.warn_tint);
     let inner_w = w - 40.0;
-    let body_style = TextStyle::new(15.0, 400);
     let body_w = if strong { inner_w - 24.0 - 26.0 } else { inner_w };
-    let body_lines = widgets::wrap(ui, &body, &body_style, body_w, 12);
-    let body_h = body_lines.len() as f32 * lh(15.0) + if strong { 20.0 } else { 0.0 };
     let undo = matches!(ask, Ask::Uninstall);
     let undo_sub = ui.tr("Puts back QIDI's settings for swap, the CPU, storage, package sources, and the services Valve Oil turned off. If that needs a restart, the printer restarts when the uninstall finishes.");
-    let undo_lines =
-        if undo { widgets::wrap(ui, undo_sub, &TextStyle::new(13.0, 400), inner_w - 34.0, 3) } else { Vec::new() };
-    let undo_h = if undo { 12.0 + lh(15.0) + undo_lines.len() as f32 * lh(13.0) } else { 0.0 };
-    let h = 20.0 + lh(20.0) + 12.0 + body_h + undo_h + 16.0 + 56.0 + 20.0;
-    let r = screen.center(w, h.min(470.0));
+    // The body and the undo line under it, at VO UI's sizes where the sheet is too tall for the screen at the VO
+    // screen's.
+    let lay_out = |size: f32, sub: f32| {
+        let body_lines = widgets::wrap(ui, &body, &TextStyle::new(size, 400), body_w, 12);
+        let body_h = body_lines.len() as f32 * lh(size) + if strong { 20.0 } else { 0.0 };
+        let undo_lines =
+            if undo { widgets::wrap(ui, undo_sub, &TextStyle::new(sub, 400), inner_w - 34.0, 3) } else { Vec::new() };
+        let undo_h = if undo { 12.0 + lh(size) + undo_lines.len() as f32 * lh(sub) } else { 0.0 };
+        let h = 20.0 + lh(21.0) + 12.0 + body_h + undo_h + 16.0 + 56.0 + 20.0;
+        (size, sub, body_lines, body_h, undo_lines, undo_h, h)
+    };
+    let mut sheet = lay_out(16.0, 14.0);
+    if sheet.6 > screen.h - 16.0 {
+        sheet = lay_out(widgets::vo_ui_size(16.0), widgets::vo_ui_size(14.0));
+    }
+    let (size, sub, body_lines, body_h, undo_lines, undo_h, h) = sheet;
+    let body_style = TextStyle::new(size, 400);
+    let r = screen.center(w, h.min(screen.h - 16.0));
     widgets::card(ui, r);
     ui.hit(r, Action::Settings(Act::Stay));
     let inner = r.inset(20.0);
-    widgets::text_fit(ui, inner.x, inner.y, lh(20.0), &title, TextStyle::new(20.0, BOLD), ink, inner.w);
-    let mut y = inner.y + lh(20.0) + 12.0;
+    widgets::text_fit(ui, inner.x, inner.y, lh(21.0), &title, TextStyle::new(21.0, BOLD), ink, inner.w);
+    let mut y = inner.y + lh(21.0) + 12.0;
     if strong {
         let tint = Rect::new(inner.x, y, inner.w, body_h);
         ui.push(Step::Box { r: tint, radius: 8.0, fill: warn_tint, ring: None });
         ui.push(Step::Icon { icon: Icon::TriangleAlert, x: inner.x + 12.0, y: y + 12.0, size: 16.0, color: warn });
         for (i, l) in body_lines.iter().enumerate() {
-            widgets::text(ui, inner.x + 38.0, y + 10.0 + i as f32 * lh(15.0), lh(15.0), l, body_style, ink);
+            widgets::text(ui, inner.x + 38.0, y + 10.0 + i as f32 * lh(size), lh(size), l, body_style, ink);
         }
     } else {
         for (i, l) in body_lines.iter().enumerate() {
-            widgets::text(ui, inner.x, y + i as f32 * lh(15.0), lh(15.0), l, body_style, ink);
+            widgets::text(ui, inner.x, y + i as f32 * lh(size), lh(size), l, body_style, ink);
         }
     }
     y += body_h;
@@ -668,14 +735,14 @@ fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
             ui,
             inner.x + 34.0,
             y,
-            lh(15.0),
+            lh(size),
             ui.tr("Also undo the OS optimizations"),
-            TextStyle::new(15.0, SEMIBOLD),
+            TextStyle::new(size, SEMIBOLD),
             ink,
         );
         for (i, l) in undo_lines.iter().enumerate() {
-            let ly = y + lh(15.0) + i as f32 * lh(13.0);
-            widgets::text(ui, inner.x + 34.0, ly, lh(13.0), l, TextStyle::new(13.0, 400), ink_3);
+            let ly = y + lh(size) + i as f32 * lh(sub);
+            widgets::text(ui, inner.x + 34.0, ly, lh(sub), l, TextStyle::new(sub, 400), ink_3);
         }
         ui.hit(line, Action::Settings(Act::UndoOs));
     }
@@ -685,7 +752,7 @@ fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
         ui,
         Rect::new(buttons.x, buttons.y, half, buttons.h),
         ButtonKind::Plain,
-        Label::new(ui.tr(cancel_label), 16.0),
+        Label::new(ui.tr(cancel_label), 17.0),
         Action::Settings(Act::Cancel),
         true,
     );
@@ -700,7 +767,7 @@ fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
 
 /// VO UI's hold button: `label` with a smaller "hold" after it, filled from the left as far as it's been held (0 to 1).
 fn hold_button(ui: &mut Ui<Action>, r: Rect, label: &str, action: Action, held: f32) {
-    widgets::button(ui, r, ButtonKind::Danger, Label::new("", 16.0), action, true);
+    widgets::button(ui, r, ButtonKind::Danger, Label::new("", 17.0), action, true);
     let bad = ui.theme.bad;
     if held > 0.0 {
         let radius = 10.0;
@@ -709,9 +776,9 @@ fn hold_button(ui: &mut Ui<Action>, r: Rect, label: &str, action: Action, held: 
     }
     let hint = ui.tr("hold");
     let runs =
-        [(label, TextStyle::new(16.0, CONTROL), bad, 0.0), (hint, TextStyle::new(13.0, 500), bad.with_alpha(0.8), 7.0)];
+        [(label, TextStyle::new(17.0, CONTROL), bad, 0.0), (hint, TextStyle::new(14.0, 500), bad.with_alpha(0.8), 7.0)];
     let x = r.center_x() - widgets::runs_width(ui, &runs) / 2.0;
-    let base = baseline(r.center_y() - lh(16.0) / 2.0, lh(16.0), 16.0);
+    let base = baseline(r.center_y() - lh(17.0) / 2.0, lh(17.0), 17.0);
     widgets::text_runs(ui, x, base, &runs);
 }
 

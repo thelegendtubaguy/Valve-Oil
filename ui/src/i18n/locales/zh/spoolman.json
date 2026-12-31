@@ -1,14 +1,16 @@
 {
   "change_spool": "更换料盘",
   "setup": {
+    "title": "料盘记录",
+    "printer": "在打印机上",
+    "server": "Spoolman 服务器",
     "address": "Spoolman 服务器地址",
     "save": "保存并连接",
-    "not_configured": "未配置",
     "connecting": "正在保存并重新连接…",
     "disconnected": "地址已保存，但 Moonraker 未连接到 Spoolman。",
-    "unavailable": "无法读取 Spoolman 设置。",
+    "unavailable": "无法读取料盘设置。",
     "busy": "请等打印机及其附加组件空闲后再保存。",
-    "stale": "已保存的地址已更改。请刷新此页面后再试。",
+    "stale": "已保存的选择已更改。请刷新此页面后再试。",
     "inventory": "如果这是不同的库存，请在打印前检查首页上的槽位分配。料盘 ID 会保留。"
   },
   "active_spool": "当前料盘",
@@ -62,8 +64,22 @@
   "weight": {
     "edit": "设置剩余耗材",
     "title": "料盘 #{{id}} 的剩余耗材",
-    "range": "0 到 {{max}} g",
+    "range": "{{min}} 到 {{max}} g",
     "set": "设置"
+  },
+  "library": {
+    "used_other": "已用 {{count}} g",
+    "left_other": "剩余 {{count}} g",
+    "spool": "料盘",
+    "starting_weight": "初始重量",
+    "left_label": "剩余",
+    "choose": "选择料盘",
+    "delete_title": "删除料盘 {{number}}？",
+    "deleted": "此料盘已被删除。",
+    "no_answer": "料盘库没有响应。请重试。",
+    "unavailable": "料盘库不可用。",
+    "none": "还没有料盘",
+    "no_others": "没有其他料盘"
   },
   "sort": {
     "id": "ID",

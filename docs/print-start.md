@@ -62,13 +62,69 @@ To start a print later, such as overnight, choose **Later** under **Start** in V
 
 One print can be scheduled at a time, and scheduling another replaces it. A print can't be scheduled while one runs or is paused. The scheduled print still starts at its time after a Klipper restart or a power cut.
 
-It doesn't start if:
+If another print starts first, its part is on the bed, so the scheduled print no longer starts by itself. At its time it goes first in the [queue](#queue-prints) and waits until you say the build plate is clear. Home says so until then.
 
-- another print starts first, since that print's part is then on the bed.
+Otherwise, it doesn't start if:
+
 - the printer is off or Klipper is stopped from its time until 10 minutes after it. It never starts late.
 - its start is still refused 10 minutes after its time, such as while filament dries on the bed. The printer tries again until then.
 
 Home then says why, until you touch **OK**.
+
+## Queue prints
+
+Line up several prints and start each one with a tap when the one before it is off the bed. **Nothing in the queue starts by itself.** The printer asks whether the build plate is clear, and waits as long as it takes for your answer.
+
+To add a print, open it as if to start it and choose **Queue** under **Start** in Valve Oil UI's print dialog, or **Add to queue** in the VO screen's print options. You can do this while another print runs or is paused, and it changes nothing about that print. Each queued print keeps the slots, mesh, and polar cooler you choose for it. You can add one before its spool is loaded and choose the slot later.
+
+The queue is under **History → Queue** in Valve Oil UI and **Prints → Queue** on the VO screen, where you can reorder, change, and remove prints. It's kept through restarts, power cuts, and updates. A file your slicer sends during a print is only uploaded, so add it to the queue from there.
+
+### Several copies
+
+- **Copies** in Valve Oil UI's print dialog prints a file more than once. When you start it now, one prints and the others go first in the queue. On the VO screen, change the number on the queued print's page.
+- **Print more** on Valve Oil UI's Home adds copies of the running print, whoever started it, to the front of the queue.
+
+Each copy waits for a clear build plate, like any queued print.
+
+### Files with several plates
+
+When you use **Print all** in OrcaSlicer, it sends every plate in one file and starts the selected one. The other plates go first in the queue, each with the slots of its own filaments. Starting such a file from Valve Oil UI, the VO screen, or a schedule prints its first plate and queues the others the same way, and adding it to the queue adds every plate. Remove the ones you don't want from the queue.
+
+If you slice and send the file again, its new plates replace the old ones still in the queue. **Print again** and **Print more** on Home repeat only the plate that printed.
+
+### When a print ends
+
+When a print finishes, fails, or is cancelled with others queued, Valve Oil UI and the VO screen ask **Is the build plate clear?** Take the part off, then answer on either one:
+
+- **Yes, start next print** starts the first print in the queue.
+- **Yes, print again** repeats the print that just ended, with the choices and filaments it started with. The queue stays as it is.
+- **Not now** starts nothing. The next print waits on Home.
+
+If the last print's timelapse video is still being saved, the print you confirmed starts when the video is done. **Start without the video** gives up the video and starts straight away.
+
+### When a queued print's spool is gone
+
+A queued print starts only with the filament, brand, and color you queued it with, and printing the last one again follows the same rule. If its slot no longer has them, the printer uses another slot that does. If there is none, the print doesn't start. The question then says what's missing, lets you choose slots, and offers the first queued print that can start. The one you skip keeps its place.
+
+For example, red is in 1A and blue is in 1B. The red runs out during a print, and you continue it on the blue.
+
+| The next print needs | What happens |
+|---|---|
+| Blue | It starts from 1B. |
+| Red | It doesn't start until you choose a slot or load the same red. |
+| Red, and 1C has the same red | It starts from 1C. |
+
+A queued print is marked as soon as its filament is gone, even while another print runs. Load the same filament in any free slot and the mark goes away.
+
+[When a spool runs out](qidi-box.md#when-a-spool-runs-out) applies only once a print is running, so it never starts a queued print in another color. A print also doesn't start if its file was uploaded again since you queued it, or if **Use QIDI Box** was on then and is off now, or the other way around. Choose its slots again, or switch **Use QIDI Box** back.
+
+### When a spool may be too short
+
+Where the printer knows [how much is left on a spool](qidi-box.md#the-spool-library), it warns you when a queued print may need more. It counts the running print, the prints ahead in the queue, every copy, and the slots that would take over at a runout. It's only a warning, and you can still queue and start the print.
+
+Home in Valve Oil UI and the VO screen also warn you during a print when its spool may not have enough left for the rest of it. They say nothing about a print that uses several slots, since the printer doesn't know how much of each filament is still to come.
+
+When the build plate question shows the warning, **Choose backup** picks the slot to continue from. It's saved as that slot's [backup](qidi-box.md#choosing-backups), so later prints use it too.
 
 ## Polar cooler
 
@@ -280,7 +336,7 @@ It works with Valve Oil's [start G-code](install.md#slicer-start-g-code), includ
 
 The console shows the offset the print uses.
 
-If the measurement fails, the print pauses before the prime line with the nozzle off, and the console says why. The line may not have stuck, there may be no room for it on the plate, or the result may be more than 0.1 mm from your saved Z offset, so set that by eye first. **Resume** prints with your saved Z offset, including any change you make to it during the pause. To measure again, cancel, clear the plate, and start the print again.
+If the measurement fails, the print pauses before the prime line with the nozzle off, and Valve Oil UI and the VO screen say why. The line may not have stuck, there may be no room for it on the plate, or the result may be more than 0.1 mm from your saved Z offset, so set that by eye first. **Resume** prints with your saved Z offset, including any change you make to it during the pause. To measure again, cancel, clear the plate, and start the print again.
 
 To have the print go on with your saved Z offset instead of pausing, turn off **Pause if the Z offset can't be measured** under the setting, or run:
 

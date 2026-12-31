@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('./printer', async () => (await import('./test-moonraker')).printerMock)
 import { thumbnailUrl, type FileMeta } from './files'
+import { metaOfPlate, metaOfPlates } from './plates'
 
 const meta = (relative_path: string) => ({ thumbnails: [{ width: 300, height: 300, size: 1, relative_path }] }) as FileMeta
 
@@ -18,6 +19,42 @@ describe('thumbnailUrl', () => {
       .toBe('/server/files/gcodes/.thumbs/USB/part.gcode/plate_1.png')
     expect(thumbnailUrl('part.gcode.3mf', meta('.thumbs/part.gcode/plate_1.png')))
       .toBe('/server/files/gcodes/.thumbs/part.gcode/plate_1.png')
+  })
+})
+
+describe('metaOfPlate', () => {
+  const file = {
+    ...meta('.thumbs/USB/part.gcode/plate_1.png'),
+    estimated_time: 22680,
+    filament_type: 'PETG;PLA',
+    filament_weights: [122.5],
+    vo_plates: [
+      { index: 1, estimated_time: 22680, filament_total: 41250, filament_weights: [122.5] },
+      { index: 2, estimated_time: 14040, filament_total: 27500, filament_weights: null },
+    ],
+  } as FileMeta
+
+  it("gives the printing plate's numbers and picture", () => {
+    const second = metaOfPlate(file, '2')
+    expect(second).toMatchObject({ estimated_time: 14040, filament_total: 27500, filament_type: 'PETG;PLA', filament_weights: null })
+    expect(thumbnailUrl('USB/part.gcode.3mf', second)).toBe('/server/files/gcodes/.thumbs/USB/part.gcode/plate_2.png')
+  })
+
+  it('adds the plates up for a print of the whole file', () => {
+    const plates = file.vo_plates as object[]
+    const both = { ...file, vo_plates: [{ ...plates[0], used_extruders: [0] }, { ...plates[1], used_extruders: [2], filament_weights: [0, 0, 80] }] } as FileMeta
+    expect(metaOfPlates(both)).toMatchObject({ estimated_time: 36720, filament_total: 68750, used_extruders: [0, 2], filament_weights: [122.5, 0, 80] })
+    expect(metaOfPlates(file)?.filament_weights).toBeNull()
+    const single = meta('.thumbs/part.gcode/plate_2.png')
+    expect(metaOfPlates(single)).toBe(single)
+  })
+
+  it("keeps the file's own without that plate", () => {
+    expect(metaOfPlate(file, '7')).toBe(file)
+    expect(metaOfPlate(file, undefined)).toBe(file)
+    const single = meta('.thumbs/part.gcode/plate_2.png')
+    expect(metaOfPlate(single, '2')).toBe(single)
+    expect(metaOfPlate(null, '2')).toBeNull()
   })
 })
 

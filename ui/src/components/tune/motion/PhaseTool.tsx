@@ -214,7 +214,7 @@ function Running({ status, progress, harmonics }: { status: PhaseStatus; progres
         {cur && (
           <span className="num">
             {t('tune.phase.current_run', { motor: cur.motor, speed: fmtSpeed(cur.speed), dir: cur.dir > 0 ? '+' : '−' })}
-            {cur.arm ? ` · ${cur.arm === 'on' ? t('tune.phase.on') : t('tune.phase.off')}` : ''}
+            {cur.arm ? ` · ${armLabel(cur.arm)}` : ''}
           </span>
         )}
       </RunCard>
@@ -296,6 +296,10 @@ function LiveGrid({ grid, mode }: { grid: ProgressGrid; mode: 'calibrate' | 'ver
     </div>
   )
 }
+
+/** A run's correction: off or on in a verification, and off, the previous or the new one as a calibration compares them. */
+const armLabel = (arm: string) =>
+  arm === 'on' ? t('tune.phase.on') : arm === 'new' ? t('tune.phase.arm_new') : arm === 'previous' ? t('tune.phase.arm_previous') : t('tune.phase.off')
 
 const kind = (e: ReportEntry) => (e.kind === 'calibration' ? t('tune.phase.kind_calibration') : t('tune.phase.kind_verify'))
 

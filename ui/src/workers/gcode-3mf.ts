@@ -16,7 +16,8 @@ export interface ZipGcodeStream {
 
 export const is3mfUrl = (url: string): boolean => /\.3mf$/i.test(new URL(url, 'http://localhost').pathname)
 
-export const extract3mfGcode = (archive: ArrayBuffer): ZipGcodeStream => {
+// Valve Oil UI: `plate` picks one of several, else the first.
+export const extract3mfGcode = (archive: ArrayBuffer, plate?: string | null): ZipGcodeStream => {
   const view = new DataView(archive)
   let eocd = -1
 
@@ -33,6 +34,7 @@ export const extract3mfGcode = (archive: ArrayBuffer): ZipGcodeStream => {
   const entries = view.getUint16(eocd + 10, true)
   let offset = view.getUint32(eocd + 16, true)
   const decoder = new TextDecoder()
+  let first: ZipGcodeStream | null = null
 
   for (let i = 0; i < entries; i++) {
     if (view.getUint32(offset, true) !== CENTRAL_SIGNATURE) throw new PreviewError('damaged_zip_directory', '3MF archive has a damaged zip directory') // i18n-ignore: shown by code on the main thread
@@ -52,14 +54,21 @@ export const extract3mfGcode = (archive: ArrayBuffer): ZipGcodeStream => {
       const start = localOffset + 30 + view.getUint16(localOffset + 26, true) + view.getUint16(localOffset + 28, true)
       const data = new Blob([new Uint8Array(archive, start, compressedSize)]).stream()
 
-      if (method === 0) return { body: data, size }
-      if (method === 8) return { body: data.pipeThrough(new DecompressionStream('deflate-raw')), size }
+      const wanted = !plate || name.toLowerCase().endsWith(`/plate_${plate}.gcode`)
 
-      throw new PreviewError('unsupported_compression', `3MF G-code uses unsupported zip compression ${method}`, { method }) // i18n-ignore: shown by code on the main thread
+      if (wanted || !first) {
+        if (method === 0) first = { body: data, size }
+        else if (method === 8) first = { body: data.pipeThrough(new DecompressionStream('deflate-raw')), size }
+        else throw new PreviewError('unsupported_compression', `3MF G-code uses unsupported zip compression ${method}`, { method }) // i18n-ignore: shown by code on the main thread
+      }
+
+      if (wanted && first) return first
     }
 
     offset += 46 + nameLength + extraLength + commentLength
   }
+
+  if (first) return first
 
   throw new PreviewError('no_gcode', '3MF archive holds no G-code') // i18n-ignore: shown by code on the main thread
 }

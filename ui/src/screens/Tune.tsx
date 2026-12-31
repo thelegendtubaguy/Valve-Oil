@@ -10,6 +10,7 @@ import { meshPreview, MESH_CARD_ID } from '../components/tune/mesh'
 import { SOAK_CARD_ID } from '../components/tune/bed-soak-format'
 import { supportsCalibration } from '../components/tune/full-calibration'
 import { chopperShown } from '../components/tune/chopper-tuning'
+import { measureShown } from '../components/tune/filament-measure'
 import { tuneTab, tuneTabs, type TuneTab } from '../components/tune/tabs'
 import { DashboardPage, regionPage, type GridDefinition } from '../dashboard'
 import { useMedia } from '../lib/browser'
@@ -25,6 +26,7 @@ const ProbeAccuracyCard = lazy(() => import('../components/tune/ProbeCards').the
 const LoadCellCard = lazy(() => import('../components/tune/ProbeCards').then((m) => ({ default: m.LoadCellCard })))
 const EndstopsCard = lazy(() => import('../components/tune/ProbeCards').then((m) => ({ default: m.EndstopsCard })))
 const MotionPanel = lazy(() => import('../components/tune/motion/MotionPanel').then((m) => ({ default: m.MotionPanel })))
+const FilamentCards = lazy(() => import('../components/tune/FilamentCards').then((m) => ({ default: m.FilamentCards })))
 const SkewCard = lazy(() => import('../components/tune/SkewCard').then((m) => ({ default: m.SkewCard })))
 const FullCalibration = lazy(() => import('../components/tune/FullCalibration').then((m) => ({ default: m.FullCalibration })))
 
@@ -39,13 +41,13 @@ export function layout(regions: Region[], columns: number): GridDefinition {
 
 export function TuneScreen() {
   const sub = useSubPath()[0]
-  const has = { full: usePrinter(supportsCalibration), bed: useHasBed(), motion: usePrinter((s) => !!s.settings.resonance_tester), skew: usePrinter((s) => 'vo_skew' in s.status) }
+  const has = { full: usePrinter(supportsCalibration), bed: useHasBed(), motion: usePrinter((s) => !!s.settings.resonance_tester), filament: usePrinter((s) => measureShown(s.status.vo_pressure_curve)), skew: usePrinter((s) => 'vo_skew' in s.status) }
   const tab = tuneTab(sub, has)
   const phaseSupported = useObject('vo_phase_correction').supported !== false
   const phase = useHasCommand('VO_PHASE_CORRECTION_CALIBRATE') && phaseSupported
   // Chopper tuning only where X and Y have TMC drivers with chopper registers: not on the Max 4 or the Smart 5.
   const chopper = chopperShown(useHasCommand('VO_CHOPPER_TUNING_CALIBRATE'), useObject('vo_chopper_tuning'))
-  const labels: Record<TuneTab, string> = { full: t('tune.screen.tab_full'), bed: t('common.bed'), probe: t('tune.screen.tab_probe'), motion: t('motion.title'), skew: t('tune.screen.tab_skew') }
+  const labels: Record<TuneTab, string> = { full: t('tune.screen.tab_full'), bed: t('common.bed'), probe: t('tune.screen.tab_probe'), motion: t('motion.title'), filament: t('common.filament'), skew: t('tune.screen.tab_skew') }
   const hasMesh = usePrinter((s) => 'bed_mesh' in s.status)
   const hasSoak = usePrinter((s) => 'vo_bed_soak' in s.status)
   const leveling = useLeveling().any
@@ -76,8 +78,8 @@ export function TuneScreen() {
   const soak: Region[] = hasSoak ? [{ id: 'soak', node: <div id={SOAK_CARD_ID} className="scroll-mt-4">{pending(<BedSoakCard />)}</div>, x: 0 }] : []
 
   const regions: Region[] = [
-    // Nothing on Skew moves the printer.
-    ...(tab === 'skew' ? [] : [{ id: 'homing', node: <HomingStatus />, span: 2 }]),
+    // Nothing on Skew moves the printer, and Filament homes what it needs itself.
+    ...(tab === 'skew' || tab === 'filament' ? [] : [{ id: 'homing', node: <HomingStatus />, span: 2 }]),
     ...(savePending ? [{ id: 'save', node: <SaveConfigNotice />, span: 2 }] : []),
     ...(tab === 'full' ? [
       ...(camera ? [{ id: 'camera', node: <TuneCamera card tall />, x: 1 }] : []),
@@ -95,6 +97,7 @@ export function TuneScreen() {
       ...(loadCell ? [{ id: 'load-cell', node: pending(<LoadCellCard />), x: 0 }] : []),
       { id: 'endstops', node: pending(<EndstopsCard />), x: 0 },
     ] : tab === 'motion' ? [{ id: 'motion', node: pending(<MotionPanel phase={phase} chopper={chopper} />), span: 2 }]
+      : tab === 'filament' ? [{ id: 'filament', node: pending(<FilamentCards />), span: 2 }]
       : [{ id: 'skew', node: pending(<SkewCard />), span: 2 }]),
   ]
   const definition = regionPage({

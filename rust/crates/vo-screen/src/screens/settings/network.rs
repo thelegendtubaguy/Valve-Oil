@@ -11,8 +11,8 @@ use crate::gfx::color::Color;
 use crate::gfx::geom::Rect;
 use crate::gfx::icons::Icon;
 use crate::gfx::text::TextStyle;
-use crate::screens::frame::CONTENT;
-use crate::screens::Action;
+use crate::screens::frame::content;
+use crate::screens::{peers, Action};
 use crate::ui::frame::Ui;
 use crate::ui::step::Step;
 use crate::ui::toggle;
@@ -75,7 +75,8 @@ fn notices(n: &Network, w: &Wifi, s: &State, theme: &crate::gfx::color::Theme) -
 }
 
 pub fn draw(ui: &mut Ui<Action>, s: &State, local: &Local) {
-    let c = CONTENT;
+    let (c, paired) = content().split_bottom(peers::ROW, GAP);
+    peers::settings_row(ui, s, paired);
     let n = &s.system.network;
     let t = ui.theme.clone();
     let Some(w) = n.wifi.as_ref().filter(|_| !n.absent) else {
@@ -86,10 +87,10 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, local: &Local) {
         } else {
             ui.tr("Loading…")
         };
-        let lines = widgets::wrap(ui, text, &TextStyle::new(15.0, 400), c.w - 32.0, 3).len();
-        let r = Rect::new(c.x, c.y, c.w, 32.0 + lines as f32 * lh(15.0));
+        let lines = widgets::wrap(ui, text, &TextStyle::new(16.0, 400), c.w - 32.0, 3).len();
+        let r = Rect::new(c.x, c.y, c.w, 32.0 + lines as f32 * lh(16.0));
         widgets::card(ui, r);
-        para(ui, r.x + 16.0, r.y + 16.0, r.w - 32.0, text, TextStyle::new(15.0, 400), t.ink_2, 3);
+        para(ui, r.x + 16.0, r.y + 16.0, r.w - 32.0, text, TextStyle::new(16.0, 400), t.ink_2, 3);
         return;
     };
     let busy = w.scan_state == "scanning" || n.starting;
@@ -103,11 +104,11 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, local: &Local) {
     let (title, sub) = link_text(w, n.connecting, s.language());
     let mut right = inner.right();
     if w.adapter && !off {
-        let scan_w = 16.0 + 18.0 + 7.0 + ui.measure(ui.tr("Scan"), &TextStyle::new(15.0, CONTROL)) + 16.0;
+        let scan_w = 16.0 + 18.0 + 7.0 + ui.measure(ui.tr("Scan"), &TextStyle::new(16.0, CONTROL)) + 16.0;
         let b = Rect::new(right - scan_w, inner.center_y() - 24.0, scan_w, 48.0);
         let icon = if busy { Icon::LoaderCircle } else { Icon::RefreshCw };
         let enabled = !busy && w.scan_allowed && n.power_pending.is_none();
-        let label = Label::new(ui.tr("Scan"), 15.0).icon(icon, 18.0);
+        let label = Label::new(ui.tr("Scan"), 16.0).icon(icon, 18.0);
         widgets::button(ui, b, ButtonKind::Plain, label, Action::Settings(Act::Scan), enabled);
         right -= scan_w + 12.0;
     }
@@ -117,22 +118,22 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, local: &Local) {
         let enabled =
             w.scan_allowed && n.power_pending.is_none() && !busy && !n.join_pending && w.join.state != "joining";
         let label = ui.tr("Wi-Fi");
-        let style = TextStyle::new(15.0, SEMIBOLD);
+        let style = TextStyle::new(16.0, SEMIBOLD);
         let label_w = ui.measure(label, &style);
         let x = right - toggle::WIDTH;
         let y = inner.center_y() - toggle::HEIGHT / 2.0;
         let lx = x - 10.0 - label_w;
         let color = if enabled { t.ink } else { t.ink_3 };
-        widgets::text(ui, lx, inner.center_y() - lh(15.0) / 2.0, lh(15.0), label, style, color);
+        widgets::text(ui, lx, inner.center_y() - lh(16.0) / 2.0, lh(16.0), label, style, color);
         let target = Rect::new(lx - 8.0, inner.center_y() - 24.0, right + 8.0 - (lx - 8.0), 48.0);
         toggle::toggle(ui, x, y, on, target, Action::Settings(Act::WifiPower(!on)), enabled);
         right = lx - 12.0;
     }
     let tx = inner.x + 22.0 + 12.0;
     let tw = right - tx;
-    let top = inner.center_y() - (lh(16.0) + lh(13.0)) / 2.0;
-    widgets::text_fit(ui, tx, top, lh(16.0), &title, TextStyle::new(16.0, BOLD), t.ink, tw);
-    widgets::text_fit(ui, tx, top + lh(16.0), lh(13.0), &sub, TextStyle::new(13.0, 400), t.ink_2, tw);
+    let top = inner.center_y() - (lh(17.0) + lh(14.0)) / 2.0;
+    widgets::text_fit(ui, tx, top, lh(17.0), &title, TextStyle::new(17.0, BOLD), t.ink, tw);
+    widgets::text_fit(ui, tx, top + lh(17.0), lh(14.0), &sub, TextStyle::new(14.0, 400), t.ink_2, tw);
     if !w.adapter {
         return;
     }
@@ -140,13 +141,13 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, local: &Local) {
     // The networks, with what's going on above them.
     let list_top = head.bottom() + GAP;
     let notes = notices(n, w, s, &t);
-    let note_style = TextStyle::new(13.0, 400);
+    let note_style = TextStyle::new(14.0, 400);
     let note_w = c.w - 32.0 - 44.0;
     let wrapped: Vec<(Vec<String>, Color, bool)> = notes
         .iter()
         .map(|(text, col, close)| (widgets::wrap(ui, text, &note_style, note_w, 3), *col, *close))
         .collect();
-    let notes_h: f32 = wrapped.iter().map(|(l, _, _)| l.len() as f32 * lh(13.0) + 8.0).sum::<f32>()
+    let notes_h: f32 = wrapped.iter().map(|(l, _, _)| l.len() as f32 * lh(14.0) + 8.0).sum::<f32>()
         + if wrapped.is_empty() { 0.0 } else { 16.0 };
     let avail = c.bottom() - list_top - notes_h;
     let fit = (avail / ROW).floor().max(1.0) as usize;
@@ -163,13 +164,13 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, local: &Local) {
     if !wrapped.is_empty() {
         y += 8.0;
         for (lines, color, close) in &wrapped {
-            let h = lines.len() as f32 * lh(13.0);
+            let h = lines.len() as f32 * lh(14.0);
             for (i, l) in lines.iter().enumerate() {
-                widgets::text(ui, list.x + 16.0, y + 4.0 + i as f32 * lh(13.0), lh(13.0), l, note_style, *color);
+                widgets::text(ui, list.x + 16.0, y + 4.0 + i as f32 * lh(14.0), lh(14.0), l, note_style, *color);
             }
             if *close {
                 let b = Rect::new(list.right() - 16.0 - 36.0, y + 4.0 + h / 2.0 - 16.0, 36.0, 32.0);
-                let label = Label::new(ui.tr(""), 13.0).icon(Icon::X, 16.0);
+                let label = Label::new(ui.tr(""), 14.0).icon(Icon::X, 16.0);
                 widgets::button(ui, b, ButtonKind::Plain, label, Action::Settings(Act::DismissJoin), true);
             }
             y += h + 8.0;
@@ -189,8 +190,8 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, local: &Local) {
         if !wrapped.is_empty() {
             line(ui, list.x, y, list.w);
         }
-        let style = TextStyle::new(15.0, 400);
-        widgets::text(ui, list.x + 16.0, y + (ROW - lh(15.0)) / 2.0, lh(15.0), text, style, t.ink_3);
+        let style = TextStyle::new(16.0, 400);
+        widgets::text(ui, list.x + 16.0, y + (ROW - lh(16.0)) / 2.0, lh(16.0), text, style, t.ink_3);
         return;
     }
     let can_join = w.scan_allowed && !busy && w.join.state != "joining" && n.power_pending.is_none();
@@ -214,10 +215,10 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, local: &Local) {
             crate::data::i18n::Language::Chinese => format!("第 {first}–{last} 个，共 {total} 个"),
             crate::data::i18n::Language::Japanese => format!("{first}–{last} / {total}"),
         };
-        widgets::text(ui, r.x, r.center_y() - lh(14.0) / 2.0, lh(14.0), &text, TextStyle::new(14.0, 400), t.ink_3);
+        widgets::text(ui, r.x, r.center_y() - lh(15.0) / 2.0, lh(15.0), &text, TextStyle::new(15.0, 400), t.ink_3);
         let next = Rect::new(r.right() - 96.0, r.center_y() - 22.0, 96.0, 44.0);
         let prev = Rect::new(next.x - 8.0 - 96.0, next.y, 96.0, 44.0);
-        let label = Label::new(ui.tr("Back"), 15.0);
+        let label = Label::new(ui.tr("Back"), 16.0);
         widgets::button(
             ui,
             prev,
@@ -226,7 +227,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, local: &Local) {
             Action::Settings(Act::Page(page.saturating_sub(1))),
             page > 0,
         );
-        let label = Label::new(ui.tr("More"), 15.0);
+        let label = Label::new(ui.tr("More"), 16.0);
         widgets::button(ui, next, ButtonKind::Plain, label, Action::Settings(Act::Page(page + 1)), page + 1 < pages);
     }
 }
@@ -286,10 +287,10 @@ fn network_row(ui: &mut Ui<Action>, r: Rect, net: &wifi::Network, can_join: bool
         widgets::pill(ui, right - pw, r.center_y() - ph / 2.0, current, Tone::Good);
         right -= pw + 12.0;
     } else if wifi::joinable(net) {
-        let w = 32.0 + ui.measure(ui.tr("Join"), &TextStyle::new(15.0, CONTROL));
+        let w = 32.0 + ui.measure(ui.tr("Join"), &TextStyle::new(16.0, CONTROL));
         let b = Rect::new(right - w, r.center_y() - 22.0, w, 44.0);
         let action = Action::Settings(Act::Join(net.ssid.clone()));
-        widgets::button(ui, b, ButtonKind::Plain, Label::new(ui.tr("Join"), 15.0), action, can_join);
+        widgets::button(ui, b, ButtonKind::Plain, Label::new(ui.tr("Join"), 16.0), action, can_join);
         right -= w + 12.0;
     }
     if net.security.as_deref().is_some_and(|sec| sec != "open") {
@@ -298,7 +299,7 @@ fn network_row(ui: &mut Ui<Action>, r: Rect, net: &wifi::Network, can_join: bool
     }
     let x = inner.x + 20.0 + 12.0;
     let band = wifi::band(net.frequency).unwrap_or("");
-    let top = r.center_y() - (lh(16.0) + lh(12.0)) / 2.0;
-    widgets::text_fit(ui, x, top, lh(16.0), &net.ssid, TextStyle::new(16.0, SEMIBOLD), ink, right - x);
-    widgets::text(ui, x, top + lh(16.0), lh(12.0), band, TextStyle::new(12.0, 400), ink_3);
+    let top = r.center_y() - (lh(17.0) + lh(13.5)) / 2.0;
+    widgets::text_fit(ui, x, top, lh(17.0), &net.ssid, TextStyle::new(17.0, SEMIBOLD), ink, right - x);
+    widgets::text(ui, x, top + lh(17.0), lh(13.5), band, TextStyle::new(13.5, 400), ink_3);
 }

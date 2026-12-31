@@ -68,7 +68,8 @@ describe('scheduling a print', () => {
 
   it("reads the printer's schedule and notice", () => {
     expect(printSchedule({ file: '', at: null, notice: null })).toBeNull()
-    expect(printSchedule({ file: 'cube.gcode', at: 1797822000, notice: null })).toEqual({ file: 'cube.gcode', at: 1797822000 })
+    expect(printSchedule({ file: 'cube.gcode', at: 1797822000, notice: null })).toEqual({ file: 'cube.gcode', at: 1797822000, joinsQueue: false })
+    expect(printSchedule({ file: 'cube.gcode', at: 1797822000, joins_queue: true, notice: null })?.joinsQueue).toBe(true)
     expect(printSchedule(undefined)).toBeNull()
     expect(scheduleNotice({ file: '', at: null, notice: null })).toBeNull()
     expect(scheduleNotice({ notice: { file: 'cube.gcode', at: 1797822000, reason: 'failed', message: 'No file named cube.gcode.' } })).toEqual({ file: 'cube.gcode', at: 1797822000, reason: 'failed', message: 'No file named cube.gcode.' })

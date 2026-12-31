@@ -7,8 +7,7 @@ import {
   jobColors,
   lastFrame,
   mergeColumns,
-  moveJob,
-  multiplyFilenames,
+  movedPrint,
   queueTotals,
   renderLength,
   rollup,
@@ -23,6 +22,7 @@ import {
   type Job,
   type TimelapseSettings,
 } from './logic'
+import type { QueuedPrint } from '../../state/print-queue'
 import { setLanguage } from '../../i18n'
 
 const job = (over: Partial<Job>): Job => ({
@@ -153,22 +153,21 @@ describe('statistics', () => {
   })
 })
 
-describe('job queue', () => {
-  const q = [
-    { filename: 'a.gcode', job_id: '1', time_added: 0, time_in_queue: 0 },
-    { filename: 'b.gcode', job_id: '2', time_added: 0, time_in_queue: 0 },
-    { filename: 'c.gcode', job_id: '3', time_added: 0, time_in_queue: 0 },
-  ]
+describe('the queue', () => {
+  const print = (id: string, copies = 1) => ({ id, file: `${id}.gcode`, copies }) as QueuedPrint
+  const queue = [print('a'), print('b', 3), print('c')]
 
-  it('totals filament and time from file metadata, counting unknown files', () => {
-    const meta = (f: string) => (f === 'c.gcode' ? null : { filename: f, filament_total: 100, filament_weight_total: 3, estimated_time: 60 })
-    expect(queueTotals(q, meta)).toEqual({ filamentLength: 200, filamentWeight: 6, time: 120, withoutFile: 1 })
+  it('counts every copy, and the time of the files that say it', () => {
+    expect(queueTotals(queue, { 'a.gcode': { filename: 'a.gcode', estimated_time: 100 }, 'b.gcode': { filename: 'b.gcode', estimated_time: 10 }, 'c.gcode': null })).toEqual({ prints: 5, seconds: 130 })
+    expect(queueTotals([], {})).toEqual({ prints: 0, seconds: 0 })
   })
 
-  it('moves a job and multiplies a selection', () => {
-    expect(moveJob(q, 2, 0)).toEqual(['c.gcode', 'a.gcode', 'b.gcode'])
-    expect(moveJob(q, 0, 5)).toEqual(['b.gcode', 'c.gcode', 'a.gcode'])
-    expect(multiplyFilenames(['a', 'b'], 2)).toEqual(['a', 'b', 'a', 'b'])
+  it('moves a print to a place, 0 first', () => {
+    const order = (id: string, to: number) => movedPrint(queue, id, to).map((e) => e.id).join('')
+    expect(order('c', 0)).toBe('cab')
+    expect(order('a', 1)).toBe('bac')
+    expect(order('a', 2)).toBe('bca')
+    expect(order('gone', 1)).toBe('abc')
   })
 })
 

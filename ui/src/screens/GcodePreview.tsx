@@ -8,7 +8,7 @@ import { usePrinter } from '../state/printer'
 import { text } from '../lib/json'
 import { isActive } from '../state/job'
 import { parentOf } from '../components/files/fs'
-import { askAboveBytes, loadGcode, useAutoLoad, usePreviewFile } from '../components/gcode-preview/loader'
+import { askAboveBytes, loadGcode, useAutoLoad, usePreviewFile, usePreviewPlate } from '../components/gcode-preview/loader'
 import { usePreviewSettings } from '../components/gcode-preview/settings'
 import { GcodeViewer } from '../components/gcode-preview/GcodeViewer'
 import { LoadState } from '../components/gcode-preview/LoadState'
@@ -28,7 +28,7 @@ export function GcodePreview({ path }: { path: string }) {
   const asked = askedFor === path
   const limit = askAboveBytes()
   const big = (meta?.size ?? 0) > limit
-  useAutoLoad(path, meta?.size, meta?.modified, !big || asked, asked ? undefined : limit)
+  useAutoLoad(path, meta?.size, meta?.modified, !big || asked, asked ? undefined : limit, usePreviewPlate(path, meta))
   const [settings, set] = usePreviewSettings()
   const data = file?.phase === 'ready' ? file.data : null
 

@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import errno
 import math
+import os
+import threading
 import types
 import unittest
+from unittest import mock
 
-from installer.tests.helpers import REPO_ROOT
+from installer.tests.helpers import REPO_ROOT, temp_path
 from installer.tests.klipper_fakes import NEVER, CommandError, Reactor, load_extra, load_source
 
 
@@ -78,6 +82,9 @@ class Stepper:
     def get_rotation_distance(self):
         return 39., 200
 
+    def get_step_dist(self):
+        return .00609375
+
 
 class Status:
     def __init__(self, **status):
@@ -108,7 +115,8 @@ def homing_move(endstop, name):
 class GuardPrinter:
     command_error = CommandError
 
-    def __init__(self, closed_loop=True, variables=None):
+    def __init__(self, closed_loop=True, variables=None, log_file=None):
+        self.start_args = {"log_file": str(log_file)} if log_file else {}
         self.reactor = Reactor()
         self.cl = ClInterface()
         self.console = Console()
@@ -128,6 +136,9 @@ class GuardPrinter:
 
     def get_printer(self):
         return self
+
+    def get_start_args(self):
+        return self.start_args
 
     def is_shutdown(self):
         return False
@@ -908,6 +919,27 @@ class ShiftStepper:
     def get_mcu_position(self):
         return self.steps
 
+    def mcu_to_commanded_position(self, steps):
+        a, b = self.toolhead.position[:2]
+        return a + b if self.name == "stepper_x" else a - b
+
+
+class ShiftDriver:
+    """A TMC2240 whose microstep counter follows its motor's steps, 8 a microstep."""
+
+    def __init__(self, stepper):
+        self.stepper = stepper
+        self.reads = 0
+        self.unreadable = self.unsettled = False
+        self.fields = types.SimpleNamespace(get_field=lambda name, value: value)
+        self.mcu_tmc = types.SimpleNamespace(get_register=self._register)
+
+    def _register(self, name):
+        self.reads += 1
+        if self.unreadable:
+            raise CommandError("Unable to read register MSCNT")
+        return (4 + 8 * self.stepper.steps + (self.reads if self.unsettled else 0)) % 1024
+
 
 class ShiftKinematics:
     """CoreXY, as Klipper's corexy.py: A = X + Y, B = X - Y."""
@@ -932,6 +964,8 @@ class ShiftKinematics:
 class ShiftToolhead:
     def __init__(self, kinematics):
         self.kinematics = kinematics
+        for stepper in kinematics.steppers:
+            stepper.toolhead = self
         self.position = [0., 0., 0., 0.]
         self.homed_axes = ""
         self.flushes = 0
@@ -981,15 +1015,21 @@ class HomeShiftTest(unittest.TestCase):
             self.commands["_VO_HOME_SHIFT_REPORT"](ShiftGcmd(AXIS=axis))
         return "\n".join(logs.output)
 
-    def home(self, axes, found, start=(135., 403.), made_up="XY", fail=None):
+    def home(self, axes, found, start=(135., 403.), made_up="XY", fail=None, moved_to=None):
         """Home the axes with the toolhead at start in Klipper's position and
         at found in fact: each home drives it from there to its axis's
         backed-off home position, and Klipper's position is then right. The
-        home of axis `fail` fails before its report."""
+        home of axis `fail` fails before its report. The moves before it end
+        at start, or at moved_to, from where Klipper's position is then set to
+        start without a step."""
+        at = self.toolhead.position[:2]
+        self.kin.drive(*(end - begin for end, begin in zip(moved_to or start, at)))
         self.toolhead.position[:2] = start
         self.mark("".join(sorted(axes)), made_up)
         # Homing sets made-up positions on the way; only the motors count.
-        self.toolhead.position[:2] = [150., 150.]
+        for index, axis in enumerate("XY"):
+            if axis in axes or axis in made_up:
+                self.toolhead.position[index] = 150.
         lines = {}
         homes = {"Y": (1, 373.), "X": (0, 368.)}
         for axis in axes:
@@ -1054,12 +1094,113 @@ class HomeShiftTest(unittest.TestCase):
         with self.assertRaises(CommandError):
             self.mark("XZ")
 
-    def test_axis_whose_motors_were_turned_off_is_not_compared(self):
-        self.home("YX", found=(135., 403.))
+    def test_the_next_prints_home_says_how_far_off_the_last_one_ended(self):
+        """A print's end turns the motors off, so the next print's home was compared with nothing, and a print that
+        ended a cycle off where Klipper had it left no line. On a Plus 5 whose resumed print came out shifted, that
+        took working back from step counts: the toolhead parked at X77 stood at X76.1."""
+        self.home("YX", found=(135., 403.), made_up="")
+        # The print's moves end at the park, and a motor that slipped on the way leaves the steps as they are.
         self.toolhead.homed_axes = ""
-        lines = self.home("YX", found=(135., 403.))
-        self.assertIn("no earlier Y home", lines["Y"])
+        lines = self.home("YX", found=(76.12, 338.), start=(77., 338.), made_up="")
+        self.assertIn("X home found the toolhead at X=76.120 where Klipper had X=77.000, -0.880 mm off, with the motors"
+                      " off in between", lines["X"])
+        self.assertIn("+0.000 mm off, with the motors off in between", lines["Y"])
+
+    SET_SINCE = ("X home found the toolhead at X=%.3f, %+.3f mm off from where the steps since the last X home put it%s."
+                 " Klipper's position was set since then and had X=%.3f")
+
+    def test_a_made_up_position_is_never_given_as_an_offset(self):
+        """A move without homing and QIDI's resume set a position that says nothing about where the toolhead is, and
+        SET_KINEMATIC_POSITION counts it as homed. The steps since the last home do say."""
+        off = ", with the motors off in between"
+        for motors_off, homed_axes, between in ((True, "", off), (True, "xyz", off), (False, "xyz", "")):
+            with self.subTest(motors_off=motors_off, homed_axes=homed_axes):
+                self.setUp()
+                self.home("YX", found=(135., 403.), made_up="")
+                if motors_off:
+                    self.printer.send_event("stepper_enable:motor_off")
+                self.toolhead.homed_axes = homed_axes
+                lines = self.home("YX", found=(134.61, 403.), start=(45., 403.), moved_to=(135., 403.),
+                                  made_up="")
+                self.assertIn(self.SET_SINCE % (134.61, -.39, between, 45.), lines["X"])
+                self.assertIn("Y home found the toolhead at Y=403.000 where Klipper had Y=403.000, +0.000 mm off"
+                              + between, lines["Y"])
+                # The home puts Klipper's position right and the motors are on again.
+                lines = self.home("YX", found=(135., 403.), made_up="")
+                self.assertTrue(lines["X"].splitlines()[0].endswith("had X=135.000, +0.000 mm off"), lines["X"])
+
+    def test_a_step_loss_correction_leaves_the_slip_to_the_next_home(self):
+        """VO_STEP_LOSS_CORRECT moves Klipper's position by the cycles the monitor counted. The next home says how far
+        the toolhead really slipped, and where the correction had put it, also once the print's end has turned the
+        motors off. That line was left out."""
+        for motors_off in (False, True):
+            with self.subTest(motors_off=motors_off):
+                self.setUp()
+                self.home("YX", found=(135., 403.), made_up="")
+                if motors_off:
+                    self.printer.send_event("stepper_enable:motor_off")
+                    self.toolhead.homed_axes = ""
+                # The steps say X135, and the toolhead slipped 0.78 mm short, which the correction took off.
+                lines = self.home("YX", found=(134.22, 403.), start=(134.22, 403.),
+                                  moved_to=(135., 403.), made_up="")
+                self.assertIn(self.SET_SINCE % (134.22, -.78, ", with the motors off in between" if motors_off else "",
+                                                134.22), lines["X"])
+
+    def test_an_axis_whose_report_failed_is_not_compared(self):
+        self.home("YX", found=(135., 403.), made_up="")
+        self.mark(made_up="")
+        with mock.patch.object(self.kin, "calc_position", side_effect=ValueError("no position")):
+            self.assertIn("home shift report failed", self.report("X"))
+        self.report("Y")
+        lines = self.home("YX", found=(135., 403.), made_up="")
         self.assertIn("no earlier X home", lines["X"])
+        self.assertNotIn("no earlier", lines["Y"])
+
+    def test_a_home_whose_motors_were_off_before_the_one_before_it_says_nothing_of_them(self):
+        self.home("YX", found=(135., 403.), made_up="")
+        self.printer.send_event("stepper_enable:motor_off")
+        self.home("YX", found=(135., 403.), start=(368., 373.), made_up="")
+        self.assertNotIn("motors off", "".join(self.home("YX", found=(368., 373.), start=(368., 373.),
+                                                         made_up="").values()))
+
+    def drivers(self):
+        drivers = [ShiftDriver(stepper) for stepper in self.kin.steppers[:2]]
+        for driver in drivers:
+            self.printer.objects["tmc2240 " + driver.stepper.name] = driver
+        return drivers
+
+    def test_each_home_logs_both_motors_at_one_standstill(self):
+        """The counter, the steps, and where Klipper commands the motor together place one home against another across a
+        power loss. The home's own motor alone doesn't, since the other moves too."""
+        drivers = self.drivers()
+        self.toolhead.position[:2] = (135., 403.)
+        with self.assertLogs(level="INFO") as logs:
+            self.mark(made_up="")
+        self.assertIn("before homing: stepper_x counter 4, step 0, commanded 538.0000 mm; stepper_y counter 4, step 0,"
+                      " commanded -268.0000 mm", "\n".join(logs.output))
+        self.kin.drive(0., -30.)
+        self.toolhead.position[1] = 373.
+        self.assertIn("after the Y home: stepper_x counter 580, step -3000, commanded 508.0000 mm; stepper_y counter"
+                      " 452, step 3000, commanded -238.0000 mm", self.report("Y"))
+        # Two reads each at the mark and at the report, and none otherwise.
+        self.assertEqual([driver.reads for driver in drivers], [4, 4])
+
+    def test_motors_without_a_counter_log_their_steps(self):
+        line = self.home("YX", found=(135., 403.))["X"]
+        self.assertRegex(line, r"after the X home: stepper_x step -?\d+, commanded .* stepper_y step -?\d+, commanded ")
+        self.assertNotIn("counter", line)
+
+    def test_a_driver_that_cant_be_read_doesnt_fail_a_home(self):
+        for fault in ("unreadable", "unsettled"):
+            with self.subTest(fault=fault):
+                self.setUp()
+                self.home("YX", found=(135., 403.), made_up="")
+                setattr(self.drivers()[1], fault, True)
+                lines = self.home("YX", found=(135.78, 403.), made_up="")
+                self.assertIn("+0.780 mm off", lines["X"])
+                # The other motor's line and this one's steps are still there.
+                self.assertRegex(lines["X"], r"after the X home: stepper_x counter \d+, step -?\d+, commanded \S+ mm; "
+                                             r"stepper_y counter not read \(.+\), step -?\d+, commanded \S+ mm")
 
     def test_report_without_a_mark_logs_nothing(self):
         handler = self.commands["_VO_HOME_SHIFT_REPORT"]
@@ -1083,6 +1224,241 @@ class HomeShiftTest(unittest.TestCase):
                     lines = [line.strip() for line in macro.split("\n[")[0].splitlines()
                              if line.strip()]
                     self.assertEqual(lines[-2:], ["M400", "_VO_HOME_SHIFT_REPORT AXIS=%s" % axis])
+
+
+class HomesLogTest(unittest.TestCase):
+    """vo_homes.log, the X/Y homes' own log. A print that carried on beside its part after a power loss was reported with
+    the homes at its start gone from the bundle's part of klippy.log, so these lines have a file that keeps weeks of
+    them. It is written while the printer homes, just before the power may go, on storage that can be full, slow, or
+    gone."""
+
+    def setUp(self):
+        self.logs = temp_path("vo-homes-")
+        self.path = self.logs / "vo_homes.log"
+
+    def printer(self):
+        """A printer that has started, with a toolhead that can home."""
+        printer = GuardPrinter(log_file=self.logs / "klippy.log")
+        printer.objects["toolhead"] = ShiftToolhead(ShiftKinematics())
+        return printer
+
+    def home(self, printer, axes="YX"):
+        commands = printer.console.commands
+        commands["_VO_HOME_SHIFT_MARK"](ShiftGcmd(AXES="XY"))
+        for axis in axes:
+            commands["_VO_HOME_SHIFT_REPORT"](ShiftGcmd(AXIS=axis))
+
+    @staticmethod
+    def written(printer):
+        """Wait for the lines so far, however long this machine's disk takes."""
+        writer = printer.guard.home_shift.log.writer
+        if writer is not None:
+            writer.join()
+
+    def lines(self, path=None):
+        return (path or self.path).read_text(encoding="utf-8").splitlines()
+
+    def test_klippers_start_line_tells_a_power_cut_from_a_restart(self):
+        """The same resume runs after both. The printer's own uptime is short only after a power cut."""
+        for uptime in (41.4, 90061.2):
+            with mock.patch.object(homing_guard.time, "monotonic", return_value=uptime):
+                self.written(self.printer())
+        self.assertEqual([line[20:].split(":")[0] for line in self.lines()],
+                         ["Klipper ready 41 s after the printer started",
+                          "Klipper ready 90061 s after the printer started"])
+
+    def test_the_two_files_hold_weeks_of_homes(self):
+        """The rotated copy alone holds 300 of the longest homes, a Plus 5's: X and Y twice each, with counters."""
+        printer = self.printer()
+        self.written(printer)
+        kin = printer.objects["toolhead"].kinematics
+        for stepper in kin.steppers[:2]:
+            stepper.steps = -123456
+            driver = printer.objects["tmc2240 " + stepper.name] = ShiftDriver(stepper)
+            driver.fields.get_field = lambda name, value: 1016
+        printer.objects["toolhead"].position[:2] = [-100., 325.]
+        self.home(printer, "YXYX")
+        self.written(printer)
+        before = self.path.stat().st_size
+        printer.send_event("stepper_enable:motor_off")
+        printer.objects["toolhead"].position[:2] = [-110., 335.]
+        printer.send_event("print_stats:printer_stats_changed", "standby", "printing")
+        self.home(printer, "YXYX")
+        self.written(printer)
+        home = self.path.stat().st_size - before
+        self.assertIn("with the motors off in between. Klipper's position was set", self.lines()[-2])
+        self.assertIn("counter 1016, step -123456", self.lines()[-1])
+        self.assertGreaterEqual(homing_guard.HOMES_LOG_BYTES, 300 * home)
+
+    def test_a_restarted_klippers_log_waits_for_the_last_ones_thread(self):
+        """RESTART makes a new log in the same process. Both moving a full file aside at once would lose the copy."""
+        syncing, go, syncs = threading.Event(), threading.Event(), []
+
+        def held_sync(handle):
+            syncs.append(threading.current_thread())
+            syncing.set()
+            go.wait(60.)
+        self.addCleanup(go.set)
+        with mock.patch.object(homing_guard.os, "fsync", held_sync):
+            first = self.printer().guard.home_shift.log.writer
+            self.assertTrue(syncing.wait(60.))
+            second = self.printer().guard.home_shift.log.writer
+            second.join(.3)
+            self.assertEqual(syncs, [first])
+            go.set()
+            second.join()
+            self.assertEqual(syncs, [first, second])
+        self.assertEqual(len(self.lines()), 2)
+
+    def test_klippers_end_waits_for_the_last_lines(self):
+        go = threading.Event()
+        self.addCleanup(go.set)
+        with mock.patch.object(homing_guard.os, "fsync", lambda handle: go.wait(60.)), \
+                mock.patch.object(homing_guard, "HOMES_LOG_END_WAIT", 60.):
+            printer = self.printer()
+            threading.Timer(.1, go.set).start()
+            printer.send_event("klippy:disconnect")
+            self.assertTrue(go.is_set())
+            self.assertIsNone(printer.guard.home_shift.log.writer)
+
+    def test_a_print_a_power_cut_and_its_resume_read_from_the_file_alone(self):
+        printer = self.printer()
+        sdcard = printer.objects["virtual_sdcard"] = types.SimpleNamespace(_printer_off_power_resume=None)
+        with self.assertLogs(level="INFO") as klippy_log:
+            printer.send_event("print_stats:printer_stats_changed", "standby", "printing")
+            self.home(printer)
+            # A pause and its end start nothing.
+            printer.send_event("print_stats:printer_stats_changed", "printing", "paused")
+            printer.send_event("print_stats:printer_stats_changed", "paused", "printing")
+            self.written(printer)
+        printer = self.printer()
+        # QIDI's virtual_sdcard holds its restore while it tells of the print's start, and runs it next.
+        sdcard = printer.objects["virtual_sdcard"] = types.SimpleNamespace(_printer_off_power_resume=lambda: None)
+        printer.send_event("print_stats:printer_stats_changed", "standby", "printing")
+        sdcard._printer_off_power_resume = None
+        self.home(printer)
+        self.written(printer)
+
+        homes = [r"before homing: stepper_x step -?\d+, commanded \S+ mm; stepper_y step -?\d+, commanded \S+ mm",
+                 r"Y home, no earlier Y home to compare with", r"after the Y home: stepper_x step .*",
+                 r"X home, no earlier X home to compare with", r"after the X home: stepper_x step .*"]
+        ready = r"Klipper ready \d+ s after the printer started: " \
+                r"stepper_x 0\.00609375 mm a step, stepper_y 0\.00609375 mm a step"
+        wanted = [ready, "print starts", *homes, ready, "print resumes from its saved state", *homes]
+        lines = self.lines()
+        self.assertEqual(len(lines), len(wanted), lines)
+        for line, pattern in zip(lines, wanted):
+            self.assertRegex(line, r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d %s$" % pattern)
+        # klippy.log has them too.
+        self.assertEqual([line.split("vo_homing_guard: ")[1] for line in klippy_log.output],
+                         [line[20:] for line in lines[1:7]])
+
+    def test_a_full_log_moves_to_one_copy_and_the_two_stay_small(self):
+        self.path.write_text("older\n" * (homing_guard.HOMES_LOG_BYTES // 6 + 1), encoding="utf-8")
+        printer = self.printer()
+        self.written(printer)
+        self.assertEqual(sorted(os.listdir(self.logs)), ["vo_homes.log", "vo_homes.log.1"])
+        self.assertEqual(set(self.lines(self.logs / "vo_homes.log.1")), {"older"})
+        self.assertEqual(len(self.lines()), 1)
+        with mock.patch.object(homing_guard, "HOMES_LOG_BYTES", 4000):
+            for _ in range(40):
+                self.home(printer)
+                self.written(printer)
+        self.assertEqual(sorted(os.listdir(self.logs)), ["vo_homes.log", "vo_homes.log.1"])
+        for name in ("vo_homes.log", "vo_homes.log.1"):
+            self.assertLess((self.logs / name).stat().st_size, 4000 + 1300)
+        # The newest home is there whole, across the two.
+        both = self.lines(self.logs / "vo_homes.log.1") + self.lines()
+        self.assertIn("after the X home", both[-1])
+        self.assertIn("before homing", both[-5])
+
+    def test_each_line_is_synced_to_the_disk_off_klippers_main_thread(self):
+        """The storage can take seconds, and a home waits for nothing. Lines written meanwhile are kept in order."""
+        synced, first, go = [], threading.Event(), threading.Event()
+        sync = os.fsync
+
+        def slow_sync(handle):
+            synced.append(threading.current_thread())
+            first.set()
+            self.assertTrue(go.wait(10.))
+            sync(handle)
+        with mock.patch.object(homing_guard.os, "fsync", slow_sync):
+            printer = self.printer()
+            self.addCleanup(go.set)
+            self.assertTrue(first.wait(10.))
+            for _ in range(3):
+                self.home(printer)
+            self.assertEqual(len(synced), 1)
+            go.set()
+            self.written(printer)
+        self.assertNotIn(threading.current_thread(), synced)
+        self.assertEqual(len(synced), 2)
+        lines = self.lines()
+        self.assertEqual(len(lines), 1 + 3 * 5)
+        self.assertEqual([i for i, line in enumerate(lines) if "before homing" in line], [1, 6, 11])
+
+    def test_a_disk_that_never_answers_holds_up_neither_homes_nor_klippers_end(self):
+        go = threading.Event()
+        self.addCleanup(go.set)
+        with mock.patch.object(homing_guard.os, "fsync", lambda handle: go.wait(30.)), \
+                mock.patch.object(homing_guard, "HOMES_LOG_END_WAIT", .05):
+            printer = self.printer()
+            for _ in range(100):
+                self.home(printer)
+            self.assertLessEqual(len(printer.guard.home_shift.log.waiting), homing_guard.HOMES_LOG_WAITING)
+            printer.send_event("klippy:disconnect")
+            self.assertFalse(go.is_set())
+            go.set()
+            printer.guard.home_shift.log.writer.join(10.)
+
+    def test_a_log_that_cant_be_written_costs_only_its_lines(self):
+        def full(*args, **kwargs):
+            raise OSError(errno.ENOSPC, "No space left on device")
+        faults = {
+            "no logs folder": lambda: mock.patch.object(homing_guard, "HOMES_LOG", "gone/vo_homes.log"),
+            "a folder in its place": lambda: mock.patch.object(homing_guard, "HOMES_LOG", "folder"),
+            "a full disk": lambda: mock.patch.object(homing_guard.os, "fsync", full),
+            "no thread": lambda: mock.patch.object(homing_guard.threading.Thread, "start", side_effect=RuntimeError),
+        }
+        (self.logs / "folder").mkdir()
+        for name, fault in faults.items():
+            with self.subTest(fault=name), self.assertLogs(level="INFO") as klippy_log:
+                with fault():
+                    printer = self.printer()
+                    self.written(printer)
+                    for _ in range(3):
+                        self.home(printer)
+                        self.written(printer)
+                output = "\n".join(klippy_log.output)
+                self.assertEqual(output.count("after the X home"), 3)
+                self.assertEqual(output.count("not written"), 1)
+        # A log that can't be moved aside stops growing.
+        self.path.write_text("older\n" * (homing_guard.HOMES_LOG_BYTES // 6 + 1), encoding="utf-8")
+        size = self.path.stat().st_size
+        with mock.patch.object(homing_guard.os, "replace", full), self.assertLogs(level="WARNING"):
+            self.written(self.printer())
+        self.assertEqual(self.path.stat().st_size, size)
+
+    def test_lines_are_written_again_once_the_disk_has_room(self):
+        (self.logs / "vo_homes.log").mkdir()
+        printer = self.printer()
+        self.written(printer)
+        (self.logs / "vo_homes.log").rmdir()
+        self.home(printer)
+        self.written(printer)
+        self.assertEqual(len(self.lines()), 5)
+
+    def test_a_line_a_power_cut_tore_ends_before_the_next(self):
+        self.path.write_bytes(b"2026-12-28 21:34:07 after the X ho\0\0")
+        self.written(self.printer())
+        lines = self.lines()
+        self.assertEqual(len(lines), 2)
+        self.assertRegex(lines[1], r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d Klipper ready ")
+
+    def test_klipper_starts_where_the_motors_cant_be_read(self):
+        with mock.patch.object(Stepper, "get_step_dist", side_effect=AttributeError("no such call")):
+            self.written(self.printer())
+        self.assertIn("step sizes not read", self.lines()[0])
 
 
 class UnhomeTest(unittest.TestCase):

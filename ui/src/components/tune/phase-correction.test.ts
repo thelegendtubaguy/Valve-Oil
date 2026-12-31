@@ -118,6 +118,15 @@ describe('progress', () => {
     expect(grids[0].current).toBeNull()
   })
 
+  it('keeps the runs that compare corrections out of the calibration grid', () => {
+    const raw = fixture('simulated-progress-calibrate.json') as Record<string, unknown>
+    const p = parseProgress({ ...raw, current: { motor: 'stepper_x', speed: 56.2, dir: 1, kind: 'compare', arm: 'previous' } } as never)!
+    expect(p.current).toMatchObject({ kind: 'compare', arm: 'previous' })
+    const x = progressGrids(p, [1, 2, 4])[0]
+    expect(x.speeds).not.toContain(56.2)
+    expect(x.current).toBeNull()
+  })
+
   it('reads a verification snapshot into off and on per direction', () => {
     const p = parseProgress(fixture('simulated-progress-verify.json'))!
     expect(p.mode).toBe('verify')

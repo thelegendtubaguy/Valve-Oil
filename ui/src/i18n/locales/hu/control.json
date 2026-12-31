@@ -60,6 +60,10 @@
     "detail_length": "{{length}} mm szál {{factor}}%-os adagolással kb. <b>{{extruded}} mm</b> extrudálást jelent.",
     "detail_speed": "{{layer}} mm rétegmagasságnál a legnagyobb sebesség kb. <b>{{speed}} mm/s</b>.",
     "pressure_advance": "Pressure advance",
+    "curve_for": "{{name}} görbéje",
+    "curve": "Görbe",
+    "curve_ignores_file": "A nyomtatási fájl pressure advance értékei nem érvényesülnek.",
+    "use_file": "A fájl értékeinek használata",
     "smooth_time": "Simítási idő",
     "smooth_time_label": "Pressure advance simítási ideje"
   },

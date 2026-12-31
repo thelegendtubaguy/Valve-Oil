@@ -36,6 +36,8 @@ pub struct Motor {
     pub u: [f64; 3],
     pub mcu: Option<String>,
     pub fingerprint: Value,
+    /// the profile has tables for this motor, measured with the driver setup it has now
+    pub previous: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -163,6 +165,7 @@ impl Setup {
                 u: [u[0], u[1], u[2]],
                 mcu: m.get("mcu").and_then(Value::as_str).map(str::to_string),
                 fingerprint: m.get("fingerprint").cloned().unwrap_or(Value::Null),
+                previous: m.get("previous").and_then(Value::as_bool) == Some(true),
             });
         }
         if motors.is_empty() {

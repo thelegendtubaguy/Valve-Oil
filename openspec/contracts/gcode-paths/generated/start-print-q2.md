@@ -139,7 +139,7 @@ Forbidden patterns:
 
 Condition: `staggered_start_heating && BEDTEMP or CHAMBER is provided`
 
-Source: `installer/klipper/macros/start_end.cfg:99-100`
+Source: `installer/klipper/macros/start_end.cfg:101-102`
 
 Direct visible macro calls in branch slice:
 
@@ -157,7 +157,7 @@ Forbidden patterns:
 
 Condition: `staggered_start_heating && prior no-argument slicer invocation`
 
-Source: `installer/klipper/macros/start_end.cfg:102-102`
+Source: `installer/klipper/macros/start_end.cfg:104-104`
 
 Direct visible macro calls in branch slice:
 
@@ -175,7 +175,7 @@ Forbidden patterns:
 
 Condition: `staggered_start_heating is disabled`
 
-Source: `installer/klipper/macros/start_end.cfg:105-119`
+Source: `installer/klipper/macros/start_end.cfg:107-121`
 
 Direct visible macro calls in branch slice:
 
@@ -283,7 +283,7 @@ Forbidden patterns:
 
 Condition: `all Valve Oil starts`
 
-Source: `installer/klipper/macros/filament.cfg:261-397`
+Source: `installer/klipper/macros/filament.cfg:261-400`
 
 Direct visible macro calls in branch slice:
 
@@ -308,7 +308,7 @@ Forbidden patterns:
 
 Condition: `Box enabled and either no Box attached (prints from the external spool and leaves the Box off), the USB Box stack loaded with the start tool's slot on no connected USB Box, or filament at the toolhead with the Box hub clear (the external spool's; a print with no tool changes prints from it, others pause to ask before any Box motion, and RESUME prints every filament from it); a later start on a Box slot or normal end turns the Box back on. A file that uses several tools with one on no connected USB Box pauses before anything loads to ask for its slot, and goes on through _VO_START_LOAD_RETRY`
 
-Source: `installer/klipper/macros/filament.cfg:292-392`
+Source: `installer/klipper/macros/filament.cfg:292-395`
 
 Direct visible macro calls in branch slice:
 
@@ -362,7 +362,7 @@ Forbidden patterns:
 
 Condition: `vo_keep_loaded_between_prints == 1 and retained physical state is proven`
 
-Source: `installer/klipper/macros/filament.cfg:398-447`
+Source: `installer/klipper/macros/filament.cfg:401-450`
 
 Direct visible macro calls in branch slice:
 
@@ -415,7 +415,7 @@ Forbidden patterns:
 
 Condition: `box_enabled and retention is disabled or retained physical state is not proven`
 
-Source: `installer/klipper/macros/filament.cfg:448-458`
+Source: `installer/klipper/macros/filament.cfg:451-461`
 
 Direct visible macro calls in branch slice:
 
@@ -440,7 +440,7 @@ Forbidden patterns:
 
 Condition: `the Box load failed: BOX_PRINT_START sent PAUSE, or the toolhead sensor detects no filament; print start stops there`
 
-Source: `installer/klipper/macros/filament.cfg:534-550`
+Source: `installer/klipper/macros/filament.cfg:538-554`
 
 Direct visible macro calls in branch slice:
 
@@ -465,7 +465,7 @@ Forbidden patterns:
 
 Condition: `the Box load worked: BOX_PRINT_START sent no PAUSE and the toolhead sensor detects filament`
 
-Source: `installer/klipper/macros/filament.cfg:551-609`
+Source: `installer/klipper/macros/filament.cfg:555-614`
 
 Direct visible macro calls in branch slice:
 
@@ -486,6 +486,7 @@ Direct visible macro calls in branch slice:
 
 Ordered invariants:
 
+- `_VO_MEASURE_NEW_FILAMENT T={tool} TEMP={first_layer_temp}`
 - `VO_EXTRUSION_AND_FLUSH PURGETEMP={purge_temp} CHAMBER={chamber_target} PRE_SCRAPE=1`
 - `{% if purge_temp > scrape_target %}`
 - `TEMPERATURE_WAIT SENSOR=extruder MAXIMUM={purge_temp}`
@@ -519,7 +520,7 @@ Forbidden patterns:
 
 Condition: `RESUME after a failed Box load or once each tool with no Box slot has one: prep runs again from the load, and the print resumes only if it got through`
 
-Source: `installer/klipper/macros/filament.cfg:615-618`
+Source: `installer/klipper/macros/filament.cfg:620-623`
 
 Direct visible macro calls in branch slice:
 
@@ -540,7 +541,7 @@ Forbidden patterns:
 
 Condition: `no failed load, external spool question, or unmeasured Z offset is pending`
 
-Source: `installer/klipper/macros/filament.cfg:622-635`
+Source: `installer/klipper/macros/filament.cfg:627-640`
 
 Direct visible macro calls in branch slice:
 
@@ -560,7 +561,7 @@ Forbidden patterns:
 
 Condition: `the Z offset measurement failed with vo_measure_z_offset_pause on; the prep is done, and the print file stops after its line`
 
-Source: `installer/klipper/macros/filament.cfg:639-646`
+Source: `installer/klipper/macros/filament.cfg:644-651`
 
 Direct visible macro calls in branch slice:
 
@@ -581,7 +582,7 @@ Forbidden patterns:
 
 Condition: `RESUME after a failed Z offset measurement: the print goes on to the prime line with the saved offset`
 
-Source: `installer/klipper/macros/filament.cfg:657-670`
+Source: `installer/klipper/macros/filament.cfg:662-675`
 
 Direct visible macro calls in branch slice:
 
@@ -607,7 +608,7 @@ Forbidden patterns:
 
 Condition: `!box_available || !enable_box || start tool on no connected USB Box`
 
-Source: `installer/klipper/macros/filament.cfg:459-519`
+Source: `installer/klipper/macros/filament.cfg:462-523`
 
 Direct visible macro calls in branch slice:
 
@@ -629,6 +630,7 @@ Direct visible macro calls in branch slice:
 Ordered invariants:
 
 - `M118 Starting without QIDI Box filament prep`
+- `_VO_MEASURE_NEW_FILAMENT T={tool} TEMP={first_layer_temp}`
 - `VO_WIPE_AND_SCRAPE_NOZZLE TARGET={scrape_target}`
 - `VO_WAIT_BED S={bed_target} STATUS=wait_bed_temp`
 - `VO_WAIT_CHAMBER S={chamber_target} STATUS=wait_chamber_temp MINIMUM={params.CHAMBER_MIN_TEMP|default(0)|float}`
@@ -950,7 +952,7 @@ Forbidden patterns:
 
 Condition: `PRE_SCRAPE=1 selects mixed-speed start wiping; omitted or zero retains fast non-start cleanup`
 
-Source: `installer/klipper/macros/filament.cfg:866-912`
+Source: `installer/klipper/macros/filament.cfg:871-917`
 
 Direct visible macro calls in branch slice:
 

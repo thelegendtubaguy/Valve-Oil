@@ -8,8 +8,12 @@ publish.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bytes.workspace = true
+foca.workspace = true
 libc.workspace = true
 miniz_oxide.workspace = true
+rand.workspace = true
+ring.workspace = true
 roxmltree.workspace = true
 rusqlite.workspace = true
 rustfft.workspace = true

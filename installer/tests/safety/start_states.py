@@ -700,6 +700,23 @@ def _change_password(root: Path, fix: Fixture) -> None:
         _sudo_accounts(root, fix.printer, password=CHANGED_PASSWORD)
 
 
+def build_paired(root: Path, fix: Fixture) -> None:
+    """This release installed on a printer paired with another, which has kept an earlier release's archive for it. An
+    update takes the new release from the other printer (scenarios._release_urlopen) and keeps that instead."""
+    build_installed(root, fix)
+    _pair(root)
+    kept = root / HOME / ".cache/valve-oil/release" / f"{'0' * 64}.tar.gz"
+    kept.parent.mkdir(parents=True)
+    kept.write_bytes(b"an earlier release")
+
+
+def _pair(root: Path) -> None:
+    """The group vo-peers keeps, with its keys, which uninstall leaves for a later install."""
+    group = root / PRINTER_DATA / "valve_oil/printers.json"
+    group.parent.mkdir(exist_ok=True)
+    group.write_text("{}\n", encoding="utf-8")
+
+
 def _without_valve_oil(*changes: Callable[[Path, Fixture], None]) -> Callable[[Path, Fixture], None]:
     """A reference builder: the stock printer with the start state's changes that aren't Valve Oil's."""
 
@@ -731,6 +748,8 @@ START_STATES: dict[str, StartState] = {
                                 reference=_without_valve_oil(lambda root, fix: _link_operator_macros(root))),
     "changed_password": StartState("changed_password", build_changed_password, "The qidi password changed, or on the "
                                    "Q2 the mks password", reference=_without_valve_oil(_change_password)),
+    "paired": StartState("paired", build_paired, "Paired with another printer, with a release's archive kept for it",
+                         reference=_without_valve_oil(lambda root, fix: _pair(root))),
 }
 
 

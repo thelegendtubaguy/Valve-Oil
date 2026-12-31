@@ -400,6 +400,7 @@ class MoveTest(unittest.TestCase):
         part.max_e_dist, part.max_extrude_ratio = 1000., 200.
         part.max_e_velocity, part.max_e_accel = 5000., 5000.
         part.nozzle_diameter, part.filament_area = .4, 2.4
+        part.set_max_flow(12.)
         for axis in range(3):
             for value in NOT_FINITE:
                 end = [10., 10., 10., value]

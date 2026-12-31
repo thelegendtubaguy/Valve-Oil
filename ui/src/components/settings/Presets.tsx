@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { ArrowDown, ArrowUp, Pencil, Plus, Thermometer, Trash2 } from 'lucide-react'
-import { confirm, Dialog, DialogActions, Empty, Field } from '../ui'
+import { confirm, Dialog, DialogActions, Empty, ErrorNotice, Field } from '../ui'
 import { attempt } from '../toast'
-import { uuid } from '../../lib/browser'
+import { errorText, useBusy, uuid } from '../../lib/browser'
 import { prettyName } from '../../lib/format'
 import { strings } from '../../lib/json'
 import { usePrinter } from '../../state/printer'
-import { AUX_FAN, usePresets, type PresetValue, type TemperaturePreset } from '../../state/presets'
+import { AUX_FAN, changePresets, mergePreset, presetIndex, PresetRemoved, usePresets, type PresetValue, type TemperaturePreset } from '../../state/presets'
 import { presetHeaterMax } from '../../state/preset-gcode'
 import { SettingsCard } from './common'
 import { t } from '../../i18n'
@@ -14,7 +14,7 @@ import { t } from '../../i18n'
 type Target = { key: string; type: PresetValue['type'] }
 
 /** A heater's or fan's name as people know it: Nozzle, Bed, Chamber, Box 1 heater, Auxiliary fan. */
-function targetLabel(key: string) {
+export function targetLabel(key: string) {
   if (key === 'extruder') return t('common.nozzle')
   if (key === 'heater_bed') return t('common.bed')
   if (key === AUX_FAN) return t('settings.presets.aux_fan')
@@ -23,7 +23,7 @@ function targetLabel(key: string) {
 }
 
 /** A preset value's unit: a fan speed is in percent, every other target in °C. */
-const unit = (type: PresetValue['type']) => (type === 'fan_speed' ? '%' : '°C')
+export const targetUnit = (type: PresetValue['type']) => (type === 'fan_speed' ? '%' : '°C')
 
 /** Whether a ticked target's value can be sent: a fan speed from 0 to 100%, a heater's above 0 and up to `max`, any other target above 0. */
 const validValue = (v: PresetValue, max: number) => (v.type === 'fan_speed' ? v.value >= 0 && v.value <= 100 : v.value > 0 && (v.type !== 'heater' || v.value <= max))
@@ -47,10 +47,10 @@ function useTargets(): Target[] {
 }
 
 export function PresetSettings() {
-  const [presets, save] = usePresets()
+  const [presets] = usePresets()
   const targets = useTargets()
   const [editing, setEditing] = useState<TemperaturePreset | null>(null)
-  const store = (next: TemperaturePreset[]) => attempt(() => save(next))
+  const change = (next: (held: TemperaturePreset[]) => TemperaturePreset[]) => attempt(() => changePresets(next))
 
   const add = () => {
     const values: TemperaturePreset['values'] = {}
@@ -58,14 +58,15 @@ export function PresetSettings() {
     for (const t of targets) values[t.key] = { value: 0, type: t.type, active: t.type !== 'fan_speed' }
     setEditing({ id: -1, name: '', values })
   }
-  const move = (i: number, by: number) => {
-    const next = [...presets]
-    const [p] = next.splice(i, 1)
-    next.splice(i + by, 0, p)
-    store(next)
-  }
+  const move = (p: TemperaturePreset, by: number) =>
+    change((held) => {
+      const i = presetIndex(held, p)
+      const next = held.toSpliced(i, 1)
+      next.splice(Math.max(0, i + by), 0, held[i])
+      return next
+    })
   const remove = async (p: TemperaturePreset) => {
-    if (await confirm({ title: t('common.remove_named', { name: p.name }), body: t('settings.presets.remove_confirm', { name: p.name }), confirm: t('common.remove'), danger: true })) store(presets.filter((x) => x.id !== p.id))
+    if (await confirm({ title: t('common.remove_named', { name: p.name }), body: t('settings.presets.remove_confirm', { name: p.name }), confirm: t('common.remove'), danger: true })) await change((held) => held.toSpliced(presetIndex(held, p), 1))
   }
 
   return (
@@ -98,10 +99,10 @@ export function PresetSettings() {
                 </div>
               </div>
               <div className="ml-auto flex gap-0.5">
-                <button className="iconbtn" disabled={i === 0} onClick={() => move(i, -1)} aria-label={t('settings.presets.move_up_named', { name: p.name })} title={t('settings.presets.move_up')}>
+                <button className="iconbtn" disabled={i === 0} onClick={() => void move(p, -1)} aria-label={t('settings.presets.move_up_named', { name: p.name })} title={t('settings.presets.move_up')}>
                   <ArrowUp size={16} />
                 </button>
-                <button className="iconbtn" disabled={i === presets.length - 1} onClick={() => move(i, 1)} aria-label={t('settings.presets.move_down_named', { name: p.name })} title={t('settings.presets.move_down')}>
+                <button className="iconbtn" disabled={i === presets.length - 1} onClick={() => void move(p, 1)} aria-label={t('settings.presets.move_down_named', { name: p.name })} title={t('settings.presets.move_down')}>
                   <ArrowDown size={16} />
                 </button>
                 <button className="iconbtn" onClick={() => setEditing(p)} aria-label={t('common.edit_named', { name: p.name })} title={t('settings.presets.edit')}>
@@ -120,41 +121,55 @@ export function PresetSettings() {
           preset={editing}
           targets={targets}
           onClose={() => setEditing(null)}
-          onSave={(p) =>
-            attempt(async () => {
-              await save(p.id === -1 ? [...presets, { ...p, id: uuid() }] : presets.map((x) => (x.id === p.id ? p : x)))
-              setEditing(null)
-            })
-          }
         />
       )}
     </SettingsCard>
   )
 }
 
-function PresetDialog({ preset, targets, onClose, onSave }: { preset: TemperaturePreset; targets: Target[]; onClose: () => void; onSave: (p: TemperaturePreset) => void }) {
+function PresetDialog({ preset, targets, onClose }: { preset: TemperaturePreset; targets: Target[]; onClose: () => void }) {
   // Heaters added since the preset was made start off, so editing it doesn't change what it sets.
   const [p, setP] = useState<TemperaturePreset>(() => {
     const values = { ...preset.values }
     for (const t of targets) values[t.key] ??= { value: 0, type: t.type, active: false }
     return { ...preset, values }
   })
+  // One that was removed meanwhile can be added again as it was typed.
+  const [adding, setAdding] = useState(preset.id === -1)
+  const [error, setError] = useState('')
+  const [busy, whileBusy] = useBusy()
   const settings = usePrinter((s) => s.settings)
   const setValue = (key: string, v: Partial<PresetValue>) => setP((x) => ({ ...x, values: { ...x.values, [key]: { ...x.values[key], ...v } } }))
   const shown = [...targets.map((t) => t.key), ...Object.keys(p.values).filter((k) => !targets.some((t) => t.key === k))]
   const max = (key: string) => presetHeaterMax(settings, key)
   const invalid = !p.name.trim() || shown.some((k) => p.values[k].active && !validValue(p.values[k], max(k)))
+  const save = () =>
+    whileBusy(async () => {
+      const edited = { ...p, name: p.name === preset.name ? p.name : p.name.trim(), gcode: p.gcode?.trim() ? p.gcode : undefined }
+      try {
+        await changePresets((held) => {
+          if (adding) return [...held, { ...edited, id: uuid() }]
+          const i = presetIndex(held, preset)
+          return held.with(i, mergePreset(held[i], preset, edited))
+        })
+        onClose()
+      } catch (e) {
+        setError(errorText(e))
+        if (e instanceof PresetRemoved) setAdding(true)
+      }
+    })
 
   return (
     <Dialog
       open
       onClose={onClose}
-      title={preset.id === -1 ? t('settings.presets.add') : t('settings.presets.edit')}
+      title={adding ? t('settings.presets.add') : t('settings.presets.edit')}
       footer={
-        <DialogActions onCancel={onClose} onConfirm={() => onSave({ ...p, name: p.name.trim(), gcode: p.gcode?.trim() ? p.gcode : undefined })} disabled={invalid} label={preset.id === -1 ? t('common.add') : t('common.save')} />
+        <DialogActions onCancel={onClose} onConfirm={() => void save()} disabled={invalid || busy} label={adding ? t('common.add') : t('common.save')} />
       }
     >
       <div className="grid grid-cols-1 gap-4">
+        <ErrorNotice error={error} onClose={() => setError('')} />
         <Field label={t('settings.presets.name')} className="grid-cols-1 gap-1.5">
           {/* i18n-ignore: the placeholder is a material's name */}
           <input className="field" value={p.name} autoFocus={preset.id === -1} placeholder="PLA" onChange={(e) => setP((x) => ({ ...x, name: e.target.value }))} />
@@ -182,7 +197,7 @@ function PresetDialog({ preset, targets, onClose, onSave }: { preset: Temperatur
                       placeholder="0"
                       onChange={(e) => setValue(key, { value: Number(e.target.value) || 0 })}
                     />
-                    <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-[12px] font-semibold text-ink-3">{unit(v.type)}</span>
+                    <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-[12px] font-semibold text-ink-3">{targetUnit(v.type)}</span>
                   </div>
                   {tooHot && <span className="basis-full text-right text-[12px] text-bad">{t('settings.presets.at_most', { max: max(key) })}</span>}
                 </div>

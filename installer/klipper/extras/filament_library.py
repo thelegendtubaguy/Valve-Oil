@@ -24,6 +24,12 @@
 # database object isn't shaped as expected, or doesn't follow the swap, QIDI's
 # own data is put back and the console says so once. The library still serves
 # Valve Oil's own modules through entries() and by_id().
+#
+# A tag Valve Oil writes holds the ID its filament had on the printer that
+# wrote it, and its name then. The tag_names view has every such pair the
+# library's filaments have had on any printer they are shared with, and
+# tag_filament() gives the ID a filament has here now. The pairs are read with
+# the library, so a tag read looks only in memory.
 
 import json
 import logging
@@ -34,6 +40,7 @@ from urllib.parse import quote
 DATABASE = "/home/qidi/printer_data/valve_oil/filaments.db"
 CHECK_TIME = 2.
 SELECT = "SELECT id, name, entry FROM merged"
+SELECT_TAG_NAMES = "SELECT tag_id, tag_name, id, own FROM tag_names"
 CHECK_ID = "vo_filament_library check"
 
 
@@ -70,6 +77,22 @@ def qidi_shape(rows):
     return entries, names
 
 
+def tag_filaments(rows, names):
+    """{(tag ID, tag name): ID} from tag_names' (tag_id, tag_name, id, own)
+    rows for the filaments in NAMES. A pair that several had is that of the one
+    that had it on this printer, and is left out when that doesn't settle it."""
+    found = {}
+    for tag_id, tag_name, filament_id, own in rows:
+        if filament_id in names:
+            found.setdefault((tag_id, tag_name), ({}, {}))[0 if own else 1][filament_id] = True
+    pairs = {}
+    for pair, (own, others) in found.items():
+        had = own or others
+        if len(had) == 1:
+            pairs[pair] = next(iter(had))
+    return pairs
+
+
 def qidi_database_shaped(database):
     """Whether QIDI's MaterialDatabaseJosn holds its list as Valve Oil knows it."""
     data = getattr(database, "material_data", None)
@@ -97,6 +120,7 @@ class FilamentLibrary:
         self.version = None
         self.library = None  # {name: entry}, QIDI's shape
         self.names = {}  # {id: name}
+        self.tag_names = {}  # {(a tag's ID, its name): the filament's ID here}
         self.database = None  # QIDI's MaterialDatabaseJosn
         self.qidi = None  # its own (material_data, _id_to_name_map)
         self.given = None  # the material_data it was given
@@ -120,6 +144,11 @@ class FilamentLibrary:
         if name is None:
             return None
         return {"id": filament_id, "name": name, "entry": self.library[name]}
+
+    def tag_filament(self, tag_id, tag_name):
+        """The ID here of the filament that a tag with this ID and name was
+        written for, or None when no filament or more than one had both."""
+        return self.tag_names.get((tag_id, tag_name)) if self.library is not None else None
 
     def get_status(self, eventtime):
         return {"available": self.library is not None}
@@ -169,6 +198,7 @@ class FilamentLibrary:
             if version == self.version:
                 return False
             rows = self.connection.execute(SELECT).fetchall()
+            pairs = self._read_tag_names()
         except sqlite3.Error as error:
             if "locked" in str(error) or "busy" in str(error):
                 return False
@@ -180,8 +210,18 @@ class FilamentLibrary:
             raise LibraryError("it holds no filaments")
         self.version = version
         self.library, self.names = entries, names
+        self.tag_names = tag_filaments(pairs, names)
         logging.info("vo_filament_library: %d filaments read", len(entries))
         return True
+
+    def _read_tag_names(self):
+        """The view's rows, or none from a database made by a release before it."""
+        try:
+            return self.connection.execute(SELECT_TAG_NAMES).fetchall()
+        except sqlite3.OperationalError as error:
+            if "locked" in str(error) or "busy" in str(error):
+                raise
+            return []
 
     # QIDI's Box code.
     def _qidi_database(self):

@@ -9,10 +9,10 @@ async function load() {
   const set = (print: string, homed: string, klippy = 'ready') =>
     printer.set((s) => ({ ...s, conn: 'open', klippy, status: { print_stats: { state: print }, idle_timeout: { state: 'Idle' }, toolhead: { homed_axes: homed } } }) as typeof s)
   /** What's sent for `command` when the printer goes from `before` to `after` while the confirm is open. */
-  const sent = (command: string, before: Parameters<typeof set>, after: Parameters<typeof set>, ok = true) => {
+  const sent = (command: string, before: Parameters<typeof set>, after: Parameters<typeof set>, ok = true, home = true) => {
     set(...before)
     let answer!: (ok: boolean) => void
-    const script = confirmedMove(new Promise<boolean>((resolve) => (answer = resolve)), command)
+    const script = confirmedMove(new Promise<boolean>((resolve) => (answer = resolve)), command, home)
     set(...after)
     answer(ok)
     return script
@@ -42,4 +42,10 @@ it('homes first only when the printer is unhomed as the operator confirms', asyn
 it('sends nothing when the operator cancels', async () => {
   const sent = await load()
   expect(await sent('VO_PHASE_CORRECTION_VERIFY', ['standby', 'xyz'], ['standby', 'xyz'], false)).toBeNull()
+})
+
+it('leaves homing to a command that homes what it needs itself', async () => {
+  const sent = await load()
+  expect(await sent('VO_PRESSURE_CURVE_CALIBRATE TEMP=220', ['standby', ''], ['standby', ''], true, false)).toBe('VO_PRESSURE_CURVE_CALIBRATE TEMP=220')
+  expect(await sent('VO_PRESSURE_CURVE_CALIBRATE TEMP=220', ['standby', ''], ['printing', ''], true, false)).toBeNull()
 })

@@ -176,6 +176,9 @@ export default defineConfig({
         configure: (proxy) => proxy.on('proxyReqWs', (req) => req.getHeader('origin') && req.setHeader('origin', new URL(statusTarget).origin)),
       },
       '/vo-addons': service,
+      // Paired printers (vo-services peers), and their own pages, which the printer passes on.
+      '/vo-peers': { ...service, ws: true },
+      '/printer': { ...service, ws: true },
       // Notifications (vo-services notify).
       '/vo-notify': service,
       // The network share (vo-services shares).
@@ -190,6 +193,8 @@ export default defineConfig({
     sourcemap: false,
     chunkSizeWarningLimit: 800,
     rolldownOptions: {
+      // away.html is the page for a paired printer that isn't answering.
+      input: ['index.html', 'away.html'].map((page) => fileURLToPath(new URL(page, import.meta.url))),
       output: {
         codeSplitting: {
           groups: [

@@ -104,7 +104,6 @@
     "moved_items_other": "Перемещено {{count}} элемента",
     "preparing_zip": "Подготовка zip-архива…",
     "created": "Создано: {{name}}",
-    "queued_named": "Добавлено в очередь заданий: {{name}}",
     "refreshed_named": "Метаданные {{name}} обновлены",
     "refreshed_files_one": "Обновлены метаданные {{count}} файла",
     "refreshed_files_few": "Обновлены метаданные {{count}} файлов",

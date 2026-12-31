@@ -3,6 +3,7 @@ same in every test. Printers, toolheads, and G-code commands differ by what each
 their tests."""
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import sys
 import types
@@ -135,6 +136,9 @@ class Reactor:
         self.timers = []
         self.callbacks = []
         self.on_pause = None
+
+    def mutex(self):
+        return contextlib.nullcontext()
 
     def monotonic(self):
         return self.now

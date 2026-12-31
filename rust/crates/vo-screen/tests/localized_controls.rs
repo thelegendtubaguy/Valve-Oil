@@ -391,7 +391,7 @@ fn chopper_tuning_shows_its_motor_stage_and_progress_in_every_language() {
             .iter()
             .find(|item| matches!(&item.step, Step::Text { text, .. } if *text == line))
             .unwrap_or_else(|| panic!("{line:?} missing"));
-        check_content(std::slice::from_ref(item), screens::frame::CONTENT, &renderer, 0.0);
+        check_content(std::slice::from_ref(item), screens::frame::content(), &renderer, 0.0);
         let title = format!("2. {} · {}", i18n::text(language, "Chopper tuning"), i18n::text(language, "Optional"));
         assert!(
             frame.items.iter().any(|item| matches!(&item.step, Step::Text { text, .. } if *text == title)),
@@ -473,7 +473,7 @@ fn the_z_tilt_card_fits_in_every_language() {
                 let below = match action {
                     Some(action) if !printing => button(&frame, i18n::text(language, action), &renderer).y,
                     // The reason's three lines at most, at the side's foot.
-                    _ => screens::frame::CONTENT.bottom() - 48.0,
+                    _ => screens::frame::content().bottom() - 48.0,
                 };
                 assert!(card.bottom() + 8.0 <= below, "{name} {language:?}: the card ends at {}", card.bottom());
             }

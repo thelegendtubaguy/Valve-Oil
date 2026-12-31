@@ -5,8 +5,9 @@ import { ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpToLine, ChevronRight, Chevr
 import { Card, MenuButton, Stepper, confirm } from '../ui'
 import { NumberInput, Slider, homing, jog as jogAxis, send, sendHome, useHomedAxes, usePercent, useZOffset } from '../control/common'
 import { useBedDryHome, useJobActive, usePrinting } from '../../state/job'
-import { extrudeGcode, gcode, moveGcode } from '../control/gcode'
-import { Z_SPEED, Z_STEPS, axisSpeed, useClientMacro, useSteppersOn, useToolItems, useZEnds, useZOffsetControls, useZUp, type ZEnd } from '../control/Move'
+import { gcode, moveGcode } from '../control/gcode'
+import { FlowLimit, PressureAdvanceNow, PressureCurve, usePressureCurve } from '../control/PressureCurve'
+import { Z_SPEED, Z_STEPS, axisSpeed, useClientMacro, useExtrudeGcode, useSteppersOn, useToolItems, useZEnds, useZOffsetControls, useZUp, type ZEnd } from '../control/Move'
 import { BoxTools } from '../box/BoxTools'
 import { printer, useHasCommand, useKlippyReady, usePrinter } from '../../state/printer'
 import { useUiSetting } from '../settings/fluidd'
@@ -284,7 +285,7 @@ function ExtrudeSummary() {
 
 function ExtrudeBody() {
   const printing = usePrinting()
-  const clientMacro = useClientMacro()
+  const extrude = useExtrudeGcode()
   const { ready, min } = useExtruder()
   const [savedLen, saveLen] = useStored<string>('vo-th-elen', '10')
   const len = Number(savedLen) || 10
@@ -295,7 +296,7 @@ function ExtrudeBody() {
     <div className="th-extrude-fold grid min-w-0 grid-cols-1 gap-2.5">
       <BoxTools />
       <div className="th-extrude">
-        <button className="btn" disabled={off} onClick={() => send(extrudeGcode(-len, speed, clientMacro))} title={t('home.toolhead.retract_title', { length: len })}>
+        <button className="btn" disabled={off} onClick={() => send(extrude(-len, speed))} title={t('home.toolhead.retract_title', { length: len })}>
           <ArrowUp size={14} /> {t('control.extruder.retract')}
         </button>
         <div className="seg" role="group" aria-label={t('control.extruder.length')}>
@@ -305,7 +306,7 @@ function ExtrudeBody() {
             </button>
           ))}
         </div>
-        <button className="btn" disabled={off} onClick={() => send(extrudeGcode(len, speed, clientMacro))} title={t('home.toolhead.extrude_title', { length: len })}>
+        <button className="btn" disabled={off} onClick={() => send(extrude(len, speed))} title={t('home.toolhead.extrude_title', { length: len })}>
           {t('control.extruder.extrude')} <ArrowDown size={14} />
         </button>
       </div>
@@ -331,7 +332,7 @@ function ExtrudeBody() {
 // ---- Tune: the values you change during a print ----
 function useTune() {
   const ext = usePrinter((s) => ({ pa: s.status.extruder?.pressure_advance as number | undefined, smooth: (s.status.extruder?.smooth_time as number | undefined) ?? 0 }))
-  return { z: useZOffset(), speed: usePercent('speed_factor'), flow: usePercent('extrude_factor'), ...ext }
+  return { z: useZOffset(), speed: usePercent('speed_factor'), flow: usePercent('extrude_factor'), curve: usePressureCurve(), ...ext }
 }
 
 function TuneSummary() {
@@ -341,7 +342,7 @@ function TuneSummary() {
     <>
       {hi(v.z !== 0, `Z ${sign(v.z, 3)}`)} · {hi(v.speed !== 100, t('home.job.speed', { pct: v.speed }))} · {hi(v.flow !== 100, t('home.job.flow', { pct: v.flow }))}
       {/* i18n-ignore: PA is pressure advance, which stays in English */}
-      {typeof v.pa === 'number' && <> · <span className="whitespace-nowrap">PA {v.pa.toFixed(3)}</span></>}
+      {typeof v.pa === 'number' && <> · {v.curve != null ? <b className="num whitespace-nowrap text-accent-ink"><PressureAdvanceNow name={v.curve} /></b> : <span className="whitespace-nowrap">PA {v.pa.toFixed(3)}</span>}</>}
     </>
   )
 }
@@ -404,11 +405,16 @@ function TuneBody() {
 
       <span className="k">{t('home.tune.flow')} {reset(v.flow !== 100, 'M221 S100')}</span>
       <Slider label={t('home.tune.flow')} value={v.flow} min={50} max={150} step={1} disabled={!ready} onCommit={(v) => send(gcode`M221 S${Math.round(v)}`)} format={(v) => `${v}%`} />
+      <FlowLimit />
 
       {typeof v.pa === 'number' && (
         <>
           <span className="k">{t('control.extruder.pressure_advance')}</span>
-          <Stepper label={t('control.extruder.pressure_advance')} value={v.pa} step={0.001} min={0} max={2} digits={3} disabled={!ready} onChange={(v) => send(gcode`SET_PRESSURE_ADVANCE ADVANCE=${v}`)} />
+          {v.curve != null ? (
+            <PressureCurve name={v.curve} disabled={!ready} />
+          ) : (
+            <Stepper label={t('control.extruder.pressure_advance')} value={v.pa} step={0.001} min={0} max={2} digits={3} disabled={!ready} onChange={(v) => send(gcode`SET_PRESSURE_ADVANCE ADVANCE=${v}`)} />
+          )}
           <span className="k">{t('control.extruder.smooth_time')}</span>
           <Stepper label={t('control.extruder.smooth_time')} value={v.smooth} step={0.005} min={0} max={0.2} digits={3} unit="s" disabled={!ready} onChange={(v) => send(gcode`SET_PRESSURE_ADVANCE SMOOTH_TIME=${v}`)} />
         </>

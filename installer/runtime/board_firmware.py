@@ -5,7 +5,8 @@ timer stop for the reads; nothing is reset or programmed) and compares the bootl
 release admits. A new installation reads every board and is refused before any change when one is not admitted. An
 existing installation reads only boards that are not already on their pinned image, and one with a THR or mainboard
 this release doesn't admit is updated without THR or mainboard firmware. A USB Box this release doesn't admit is left
-alone and does not stop firmware for the rest of the printer.
+alone and does not stop firmware for the rest of the printer, and neither does an optional board, the Smart 5's mainboard,
+which keeps QIDI's firmware where this release doesn't admit it, on a new installation too.
 Each board this release doesn't admit gets a printer warning with a prefilled printer-support issue link.
 
 The result is kept in printer_data (outside the config folder QIDI's packages clean) so the update check and the
@@ -26,7 +27,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from .board_guard import critical_window, detached, service_states
-from .board_images import (board_manifest_path, deliverable_on, load_board_manifest, managed_boards, not_managed,
+from .board_images import (BOARD_MANIFESTS, board_manifest_path, deliverable_on, load_board_manifest, managed_boards, not_managed,
                            pinned_board_image)
 from .box_firmware import (
     BACKUP_DIRECTORY as BOX_BACKUP_DIRECTORY,
@@ -52,6 +53,7 @@ from .thr_firmware import (
     BACKUP_DIRECTORY as THR_BACKUP_DIRECTORY,
     ThrFirmwareError,
     flash_thr_firmware,
+    takes_serial_tool,
     wait_for_thr_printer_ready,
 )
 
@@ -125,6 +127,7 @@ class BoardStatus:
     report: str | None = None  # the shareable report of the read that found it unadmitted
     issue_url: str | None = None
     detail: str | None = None
+    optional: bool = False  # its firmware manifest says the printer works without this project's build
     # NEEDS_IMAGE, and the last delivery left it for the QIDI firmware update to come first (waiting_detail).
     waiting_for_firmware_update: bool = False
 
@@ -155,16 +158,17 @@ class BoardAdmission:
 
     @property
     def admitted(self) -> bool:
-        """Every board is admitted, as a new installation requires."""
-        return all(status.admitted for status in self.boards)
+        """Every board is admitted, or optional, as a new installation requires."""
+        return all(status.admitted or status.optional for status in self.boards)
 
     @property
     def delivery_admitted(self) -> bool:
         """The THR and the mainboard are admitted, so their firmware is delivered.
 
-        A USB Box this release doesn't admit is left alone and does not stop firmware for the rest of the printer.
+        A USB Box or optional board this release doesn't admit is left alone and does not stop firmware for the rest of
+        the printer.
         """
-        return all(status.admitted for status in self.boards if status.kind != "box")
+        return all(status.admitted for status in self.boards if status.kind != "box" and not status.optional)
 
     @property
     def unadmitted(self) -> tuple[BoardStatus, ...]:
@@ -275,7 +279,7 @@ def board_names(paths, printer, boxes) -> dict[str, str]:
 def _admitted_bootloaders(kind: str, board_manifest: dict) -> frozenset[str]:
     if kind == "thr":
         from scripts import thr_bootloaders
-        return frozenset(thr_bootloaders.ADMITTED_BOOTLOADERS)
+        return frozenset(thr_bootloaders.ADMITTED_BOOTLOADERS) - set(thr_bootloaders.MAINBOARD_PROFILES)
     return frozenset(entry["sha256"] for entry in board_manifest["bootloaders"])
 
 
@@ -387,7 +391,7 @@ def read_boards(
             reports = read_session(paths, reporter, [(name, kinds[name], next(
                 (box for box in boxes if f"box{box.number}" == name), None)) for name in to_read],
                 environ=env, input_stream=input_stream, run=run, urlopen=urlopen, sleep=sleep, clock=clock,
-                resolve_usb=resolve_usb, thr_manifest=Path(board_manifest_path(paths.bundle_root, printer, "thr")).name)
+                resolve_usb=resolve_usb, printer=printer)
         except ThrFirmwareError as exc:
             unread_reason = exc.message
         else:
@@ -415,7 +419,8 @@ def read_boards(
 
     admission = BoardAdmission(package_version=release, printer=printer.id, firmware=firmware,
                                target_firmware=printer.target_firmware.version, new_install=new_install,
-                               boards=tuple(statuses[name] for name in names))
+                               boards=tuple(replace(statuses[name], optional=manifests[kinds[name]].get("optional", False))
+                                            for name in names))
     return with_issue_links(paths, admission, printer=printer, box_count=len(boxes))
 
 
@@ -429,16 +434,27 @@ def still_holds(prior, version, pinned):
             and not (prior.state == CURRENT and prior.version != pinned.version))
 
 
+def serial_manifests(bundle_root, printer) -> dict[str, str]:
+    """The boards of `printer` the serial tool reads (thr_firmware) -> its manifest's name for each. Without a
+    printer, as in the printer survey of an unsupported one, only the THR."""
+    if printer is None:
+        return {"thr": Path(BOARD_MANIFESTS["thr"][0]).name}
+    manifests = {board: board_manifest_path(bundle_root, printer, board) for board in ("thr", "mcu")}
+    return {board: Path(path).name for board, path in manifests.items() if takes_serial_tool(path)}
+
+
 def read_session(paths, reporter, boards, *, environ, input_stream, run, urlopen, sleep, clock, resolve_usb,
-                 thr_manifest="thr-02.02.01.08.json"):
+                 printer=None):
     """Read each board's snapshot with its tool, with Klipper, the touchscreen, and the update timer stopped.
 
     Returns board name -> (report path, report, problem); report is None when the board could not be read. Raises
     ThrFirmwareError before stopping anything when the printer isn't idle and ready.
     """
     python = paths.printer_data_root.parent / "klippy-env/bin/python"
+    serial = serial_manifests(paths.bundle_root, printer)
     tools = {kind: paths.bundle_root / "scripts" / name for kind, name in
-             (("thr", "flash_thr_firmware.py"), ("mcu", "flash_mcu_firmware.py"), ("box", "flash_box_firmware.py"))}
+             (("thr", "flash_thr_firmware.py"), ("box", "flash_box_firmware.py"),
+              ("mcu", "flash_thr_firmware.py" if "mcu" in serial else "flash_mcu_firmware.py"))}
     if not python.is_file() or any(not tool.is_file() or tool.is_symlink() for tool in tools.values()):
         raise ThrFirmwareError("Reading the boards needs the packaged board tools and the existing klippy-env Python.")
     roots = {"thr": paths.printer_data_root / THR_BACKUP_DIRECTORY,
@@ -471,7 +487,7 @@ def read_session(paths, reporter, boards, *, environ, input_stream, run, urlopen
         try:
             _read_each(paths, reporter, boards, states=states, service_action=service_action, run=session_run,
                        roots=roots, tools=tools, python=python, resolve_usb=resolve_usb, reports=reports,
-                       thr_manifest=thr_manifest)
+                       serial=serial)
         finally:
             # Every service is started even when one fails, or the read itself failed.
             failed = [service for service in SERVICES if states.get(service) == "active"
@@ -489,11 +505,11 @@ def read_session(paths, reporter, boards, *, environ, input_stream, run, urlopen
 
 
 def _read_each(paths, reporter, boards, *, states, service_action, run, roots, tools, python, resolve_usb, reports,
-               thr_manifest="thr-02.02.01.08.json"):
+               serial):
     """Stop the services and read each board into `reports`; the caller starts the services again.
 
-    The boards are read at the same time: each tool reads one board through its own port (the THR's UART, or the
-    mainboard's or a Box's USB serial device), which it opens exclusively, and only reads, so the reads take as long
+    The boards are read at the same time: each tool reads one board through its own port (the UART of the THR or the
+    Smart 5's mainboard, or a mainboard's or a Box's USB serial device), which it opens exclusively, and only reads, so the reads take as long
     as the slowest one instead of their sum."""
     box_session = None
     for service in reversed(SERVICES):
@@ -505,10 +521,10 @@ def _read_each(paths, reporter, boards, *, states, service_action, run, roots, t
         root = roots[kind]
         root.mkdir(mode=0o700, exist_ok=True)
         arguments = []
-        if kind == "thr":
-            session = Path(tempfile.mkdtemp(prefix="thr-", dir=root))
-            # The THR tool reads the application size of the printer's THR image from its manifest.
-            arguments = ["--manifest", thr_manifest]
+        if kind in serial:
+            session = Path(tempfile.mkdtemp(prefix="thr-" if kind == "thr" else "mainboard-", dir=root))
+            # The tool reads which board it is, and the size of its image, from the manifest.
+            arguments = ["--manifest", serial[kind]]
         elif kind == "mcu":
             session = Path(tempfile.mkdtemp(prefix="mainboard-", dir=root))
             usb = resolve_usb(mainboard_serial(paths))
@@ -1081,6 +1097,9 @@ def deliver_board_firmware(
         if status.state == CURRENT:
             results.append(BoardResult(board, "current"))
             continue
+        if status.optional and status.state in UNADMITTED_STATES and admission.delivery_admitted:
+            reporter.line(f"{describe(status)} It keeps its firmware, and the rest of Valve Oil works without it. To get "
+                          "it supported, open: " + (status.issue_url or ISSUE_FORM))
         if status.state != NEEDS_IMAGE:
             results.append(BoardResult(board, "not_admitted" if status.state in UNADMITTED_STATES else "skipped",
                                        describe(status)))
@@ -1105,7 +1124,7 @@ def deliver_board_firmware(
                                        outcomes=outcomes, resolve_usb=resolve_usb, usb_state=usb_state, **seams)
                 outcome = outcomes.get("mcu", ("skipped", ""))[0]
         except InstallerError as exc:
-            if blocked(marker):
+            if blocked(marker) or blocked(THR_RECOVERY_MARKER):  # the serial boards share the THR's record
                 raise
             reporter.line(f"{status.label} firmware not updated: {exc.message}")
             results.append(BoardResult(board, "skipped", exc.message))

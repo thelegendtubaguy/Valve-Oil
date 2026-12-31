@@ -25,6 +25,7 @@ use super::dsp::{
     calc_freq_response, calc_freq_response_stretches, convolve, corrcoef, interp, linspace, max, mean, min, std, trapz,
     trapz_unit, usual_window, var, CalibrationData, Mode, Welch,
 };
+use super::recording::repair;
 use super::{param_f64, Output};
 
 const PEAKS_DETECTION_THRESHOLD: f64 = 0.05;
@@ -122,15 +123,14 @@ fn dir_speed_spectrogram(
 ) -> (Vec<f64>, Vec<f64>, Vec<Vec<f64>>) {
     let angles = grid_angles();
     let speeds = linspace(min(measured_speeds), max(measured_speeds), measured_speeds.len() * 6);
-    let curve = |angle: f64| -> Vec<f64> {
-        let by_speed = get(sums, angle).map(Vec::as_slice).unwrap_or(&[]);
-        measured_speeds
-            .iter()
-            .map(|&s| get(by_speed, s).copied().unwrap_or(0.))
-            .collect()
+    // Each motor's own speeds, so one missing for a motor is interpolated
+    let curve = |angle: f64| -> (Vec<f64>, Vec<f64>) {
+        let mut by_speed = get(sums, angle).cloned().unwrap_or_default();
+        by_speed.sort_by(|a, b| a.0.total_cmp(&b.0));
+        by_speed.into_iter().unzip()
     };
-    let curve1 = curve(main_angles[0]);
-    let curve2 = curve(main_angles[1]);
+    let (speeds1, curve1) = curve(main_angles[0]);
+    let (speeds2, curve2) = curve(main_angles[1]);
     let cartesian = !matches!(kinematics, "corexy" | "limited_corexy");
     let sqrt_2_inv = 1. / 2f64.sqrt();
     let mut out = Vec::with_capacity(angles.len());
@@ -144,8 +144,8 @@ fn dir_speed_spectrogram(
         };
         let s1: Vec<f64> = speeds.iter().map(|s| (k1 * s).abs()).collect();
         let s2: Vec<f64> = speeds.iter().map(|s| (k2 * s).abs()).collect();
-        let v1 = interp_extrapolated(&s1, measured_speeds, &curve1);
-        let v2 = interp_extrapolated(&s2, measured_speeds, &curve2);
+        let v1 = interp_extrapolated(&s1, &speeds1, &curve1);
+        let v2 = interp_extrapolated(&s2, &speeds2, &curve2);
         out.push(v1.iter().zip(&v2).map(|(a, b)| (a + b).max(0.)).collect());
     }
     (angles, speeds, out)
@@ -552,11 +552,19 @@ pub fn analyze(capture: &mut Capture) -> Result<Output, String> {
     let mut cruise_windows = false;
     let mut short_speeds: Vec<f64> = Vec::new();
     let mut skipped_speeds: Vec<f64> = Vec::new();
+    let mut unreliable_speeds: Vec<f64> = Vec::new();
     let mut welch = None;
     for name in capture.names() {
         let (angle, speed) =
             angle_and_speed(&name).ok_or_else(|| format!("Measurement {name} does not match the expected format."))?;
-        let samples = capture.load(&name)?;
+        let (samples, faults) = repair(capture.load(&name)?);
+        if faults.unreliable() {
+            if !unreliable_speeds.contains(&speed) {
+                unreliable_speeds.push(speed);
+            }
+            continue;
+        }
+        out.faults.push(faults);
         let (kind, response) = step_response(&mut welch, &samples, &capture.cruise(&name))?;
         let listed = |speeds: &mut Vec<f64>| {
             if !speeds.contains(&speed) {
@@ -588,6 +596,15 @@ pub fn analyze(capture: &mut Capture) -> Result<Output, String> {
     }
     short_speeds.sort_by(f64::total_cmp);
     skipped_speeds.sort_by(f64::total_cmp);
+    unreliable_speeds.sort_by(f64::total_cmp);
+    let speeds_at = |angle: f64| get(&sums, angle).map_or(0, Vec::len);
+    if !unreliable_speeds.is_empty() && main_angles.iter().any(|&a| speeds_at(a) < 2) {
+        return Err(
+            "The accelerometer stopped measuring or lost too many readings. Run the test again, and check the \
+             toolhead's cable if it happens again."
+                .into(),
+        );
+    }
     let target_freqs = target_freqs.ok_or("No valid data found in the provided measurements!")?;
     let mut measured_speeds: Vec<f64> = sums.iter().flat_map(|(_, s)| s.iter().map(|(k, _)| *k)).collect();
     measured_speeds.sort_by(f64::total_cmp);
@@ -606,6 +623,12 @@ pub fn analyze(capture: &mut Capture) -> Result<Output, String> {
         out.warn(&format!(
             "Left out {} mm/s, whose constant-speed stretch is too short to analyze.",
             listing(&skipped_speeds)
+        ));
+    }
+    if !unreliable_speeds.is_empty() {
+        out.warn(&format!(
+            "Left out {} mm/s, where the accelerometer stopped measuring or lost too many readings.",
+            listing(&unreliable_speeds)
         ));
     }
     if !short_speeds.is_empty() {
@@ -769,6 +792,7 @@ fn listing(speeds: &[f64]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::recording::tests::without;
     use super::*;
 
     #[test]
@@ -1023,5 +1047,47 @@ mod tests {
             skipped.warnings
         );
         assert_eq!(skipped.data["all_speeds"].as_array().unwrap().len(), 12);
+    }
+
+    #[test]
+    fn a_step_that_lost_too_many_readings_is_left_out() {
+        let capture_of = |lossy: &[&str]| {
+            let mut measurements: Vec<(String, Samples)> = Vec::new();
+            for angle in [45., 135.] {
+                for speed in [20., 40., 60.] {
+                    let (name, samples) = step(angle, speed, &[(100., 103.)]);
+                    let samples = if lossy.contains(&name.as_str()) {
+                        without(&samples, |block| block % 5 == 2)
+                    } else {
+                        samples
+                    };
+                    measurements.push((name, samples));
+                }
+            }
+            let params = json!({"kinematics": "corexy", "accel": 3000.0, "max_freq": 1000.0});
+            let bytes = super::super::capture::write("vibrations", &params, &measurements, true);
+            Capture::open(Box::new(std::io::Cursor::new(bytes))).unwrap()
+        };
+        let whole = analyze(&mut capture_of(&[])).unwrap();
+        let out = analyze(&mut capture_of(&["vib_an45_00sp40_00"])).unwrap();
+        assert!(
+            out.warnings.iter().any(|w| w.starts_with("Left out 40 mm/s")),
+            "{:?}",
+            out.warnings
+        );
+        // The motor's energy at 40 mm/s comes from its speeds either side, not 0
+        let at_40 = |out: &Output| -> f64 {
+            let speeds = out.data["all_speeds"].as_array().unwrap();
+            let i = speeds.iter().position(|s| s.as_f64().unwrap() >= 40.).unwrap();
+            out.data["spectrogram_data"][90][i].as_f64().unwrap()
+        };
+        assert!(
+            (at_40(&out) / at_40(&whole) - 1.).abs() < 0.1,
+            "{} {}",
+            at_40(&out),
+            at_40(&whole)
+        );
+        let error = analyze(&mut capture_of(&["vib_an45_00sp40_00", "vib_an45_00sp60_00"])).unwrap_err();
+        assert!(error.contains("lost too many readings"), "{error}");
     }
 }

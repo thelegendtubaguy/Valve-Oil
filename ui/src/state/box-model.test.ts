@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { PrinterState } from './printer'
 import { QIDI_BOX_EXTERNAL_SLOT } from '../qidi/qidi-box'
 import { misreadGcodeNumber } from '../components/control/gcode'
-import { blankTagKey, blankTagQuestion, blankTagQuestions, boxCommands, boxHeaterMax, boxMotion, boxMotionCommand, boxMotionFieldResetCommand, boxMotionResetCommand, motionBlank, motionOwn, boxSwitch, boxWaiting, deriveBox, externalIdle, heatLeft, runoutText, shownButtons, slotActions, slotByIndex, slotOverline, slotStatus, slotTagFormat, slotTagLabel, slotTagName, slotTags, tagFormat, tagSets, type BoxState, type Lists, type SlotActions } from './box-model'
+import { blankTagKey, blankTagQuestion, blankTagQuestions, boxCommands, boxHeaterMax, boxMotion, boxMotionCommand, boxMotionFieldResetCommand, boxMotionResetCommand, motionBlank, motionMeasured, motionOwn, boxSwitch, boxWaiting, deriveBox, externalIdle, heatLeft, runoutText, shownButtons, slotActions, slotByIndex, slotOverline, slotStatus, slotTagFormat, slotTagLabel, slotTagName, slotTags, tagFormat, tagSets, type BoxState, type Lists, type SlotActions } from './box-model'
 
 type Status = PrinterState['status']
 
@@ -972,10 +972,26 @@ describe('Box motion', () => {
 
   it('resets every saved value, and offers no reset with nothing saved', () => {
     const m = motion(930, { fast_length: 950 }, { slot0: {}, slot5: { fast_speed: 70 }, slot3: { fast_length: 900, fast_speed: 60 } })
-    expect(boxMotionResetCommand(m, 'all')).toBe('VO_BOX_MOTION FAST_LENGTH=default\nVO_BOX_MOTION SLOT=3 FAST_LENGTH=global FAST_SPEED=global\nVO_BOX_MOTION SLOT=5 FAST_SPEED=global')
-    expect(boxMotionResetCommand(m, 5)).toBe('VO_BOX_MOTION SLOT=5 FAST_SPEED=global')
+    expect(boxMotionResetCommand(m, 'all')).toBe('VO_BOX_MOTION RESET=1')
+    expect(boxMotionResetCommand(m, 5)).toBe('VO_BOX_MOTION SLOT=5 RESET=1')
+    expect(boxMotionResetCommand(motion(930, {}, { slot5: { fast_speed: 70 } }), 'all')).toBe('VO_BOX_MOTION RESET=1')
     expect(boxMotionResetCommand(m, 0)).toBeNull()
     expect(boxMotionResetCommand(motion(930), 'all')).toBeNull()
+  })
+
+  it('uses a length the printer measured where nothing is saved, and resets it', () => {
+    const measured = (settings = {}, own = {}) => {
+      const raw = status(930, settings, { slot0: own, slot1: {} })
+      Object.assign(raw.slots.slot0, { measured: { fast_length: { value: 976, flows: 10, shortest: 1001, longest: 1016 }, fast_speed: { value: null, flows: 1 } } })
+      return boxMotion(raw)!
+    }
+    const m = measured()
+    expect([motionMeasured(m, 0, 'fast_length'), motionMeasured(m, 0, 'fast_speed'), motionMeasured(m, 1, 'fast_length'), motionMeasured(m, 'all', 'fast_length')]).toEqual([976, undefined, undefined, undefined])
+    expect([motionBlank(m, 0, 'fast_length'), motionBlank(m, 1, 'fast_length')]).toEqual([976, 930])
+    // A value for all slots is used instead, unless the flows can't use it.
+    expect(motionBlank(measured({ fast_length: 950 }), 0, 'fast_length')).toBe(930)
+    expect(motionBlank(measured({ fast_length: 5000 }), 0, 'fast_length')).toBe(976)
+    expect([boxMotionResetCommand(m, 0), boxMotionResetCommand(m, 1), boxMotionResetCommand(m, 'all')]).toEqual(['VO_BOX_MOTION SLOT=0 RESET=1', null, 'VO_BOX_MOTION RESET=1'])
   })
 })
 

@@ -13,6 +13,7 @@ Units of measure stay as symbols in every language: `mm`, `mm/s`, `mm³/s`, `m`,
 | print (noun) | impresión | печать | nyomtatás | 打印 | 印刷 | impression |
 | print (verb) | imprimir | печатать | nyomtat | 打印 | 印刷する | imprimer |
 | printer | impresora | принтер | nyomtató | 打印机 | プリンター | imprimante |
+| pair, unpair (printers) | emparejar, desemparejar | связать, отвязать | párosít, leválaszt | 配对，取消配对 | ペアリング、ペアリング解除 | associer, dissocier |
 | toolhead | cabezal | печатающая головка; голова as a short label on its own | nyomtatófej; fej as a short label on its own | 工具头 | ツールヘッド | tête d’impression |
 | extruder | extrusor | экструдер | extruder | 挤出机 | エクストルーダー | extrudeur |
 | nozzle | boquilla | сопло | fúvóka | 喷嘴 | ノズル | buse |

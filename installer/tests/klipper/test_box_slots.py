@@ -84,7 +84,7 @@ def load_module(name, ffi):
                  # Klipper before 0.14, without motion_queuing, even after a flow test imported Klipper's.
                  "extras.motion_queuing": None, "greenlet": types.SimpleNamespace(getcurrent=lambda: None)}
     # vo_box_motion's parts, which it imports from beside it as Klipper installs them.
-    for part in sorted(EXTRAS_ROOT.glob("box_motion_*.py")):
+    for part in sorted((*EXTRAS_ROOT.glob("box_motion_*.py"), EXTRAS_ROOT / "box_flow_record.py")):
         stand_ins["extras.vo_" + part.stem] = load_extra(part.stem, "extras.vo_" + part.stem)
     if name != "box_motion":
         stand_ins["extras.vo_box_motion"] = load_extra("box_motion", "extras.vo_box_motion", stand_ins=stand_ins)

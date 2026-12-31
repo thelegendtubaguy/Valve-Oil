@@ -135,6 +135,11 @@ describe('extrudeGcode', () => {
     expect(extrudeGcode(-25, 5, '_CLIENT_LINEAR_MOVE')).toBe('_CLIENT_LINEAR_MOVE E=-25 F=300')
   })
 
+  it('retracts with VO_RETRACT where the printer has it, so a loaded Box slot goes back too', () => {
+    expect(extrudeGcode(-25, 5, '_CLIENT_LINEAR_MOVE', true)).toBe('VO_RETRACT LENGTH=25 SPEED=5')
+    expect(extrudeGcode(25, 5, '_CLIENT_LINEAR_MOVE', true)).toBe('_CLIENT_LINEAR_MOVE E=25 F=300')
+  })
+
   it('never writes an amount as 1e-7, which Klipper reads as a retract of 7 mm', () => {
     expect(extrudeGcode(0.0000001, 5, null)).toContain('G1 E0 F300')
   })

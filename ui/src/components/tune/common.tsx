@@ -1,8 +1,6 @@
-import { useState } from 'react'
 import { printer, usePrinter } from '../../state/printer'
 import { useJobActive } from '../../state/job'
 import { useHomedAxes } from '../control/common'
-import { useResize } from '../../lib/resize'
 import { calibrationBlock } from './full-calibration'
 
 /** What the Tune tools need to know before they move the printer, as Fluidd decides it. */
@@ -21,23 +19,20 @@ export function usePrinterFlags() {
 /**
  * A tool's command once the operator confirms it, homing first where the printer isn't homed. Both are read from the
  * printer as it is when the confirm resolves, not when it opened, since a print can start while the dialog waits. Null
- * when the operator cancels, a print runs or is paused, commands still run, or Klipper isn't ready.
+ * when the operator cancels, a print runs or is paused, commands still run, or Klipper isn't ready. A command that homes
+ * what it needs itself passes `home` false.
  */
-export async function confirmedMove(confirmed: Promise<boolean>, command: string): Promise<string | null> {
+export async function confirmedMove(confirmed: Promise<boolean>, command: string, home = true): Promise<string | null> {
   if (!(await confirmed)) return null
   const state = printer.get()
   const block = calibrationBlock(state, false)
   if (block && block !== 'pending') return null
+  if (!home) return command
   const axes = (state.status.toolhead?.homed_axes as string | undefined) ?? ''
   return `${['x', 'y', 'z'].every((a) => axes.includes(a)) ? '' : 'G28\n'}${command}`
 }
 
-/** An element's width, following resizes; 600 until measured. `now` measures it at once rather than at the first resize report. */
-export function useWidth<T extends HTMLElement>(now = true) {
-  const [width, setWidth] = useState(600)
-  const ref = useResize<T>((el) => setWidth(el.clientWidth || 600), [now], now)
-  return [ref, width] as const
-}
+export { useWidth } from '../../lib/resize'
 
 /** A measured value in a tile, such as a mesh's range. A number is smaller in a narrow tile, and stays on one line with its unit unless that's a phrase, such as a belt's range. */
 export function Stat({ label, value, unit, hot }: { label: string; value: string; unit?: string; hot?: boolean }) {

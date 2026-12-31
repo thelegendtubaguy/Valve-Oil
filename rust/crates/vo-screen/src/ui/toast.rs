@@ -19,7 +19,7 @@ const PAD_X: f32 = 14.0;
 const PAD_Y: f32 = 10.0;
 const ICON: f32 = 17.0;
 const GAP: f32 = 10.0;
-const SIZE: f32 = 15.0;
+const SIZE: f32 = 16.0;
 const CLOSE: f32 = 15.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

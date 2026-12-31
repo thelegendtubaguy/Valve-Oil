@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Bell, Camera, ChevronLeft, ChevronRight, Film, Folder, FolderSync, Info, KeyRound, Layers, Move, Printer, Puzzle, RefreshCw, SlidersHorizontal, Tablet, Thermometer, Wifi } from 'lucide-react'
+import { Bell, Camera, ChevronLeft, ChevronRight, Film, Folder, FolderSync, Info, KeyRound, Layers, Link2, Move, Printer, Puzzle, RefreshCw, SlidersHorizontal, Tablet, Thermometer, Wifi } from 'lucide-react'
 import { Spinner } from '../components/ui'
 import { DashboardPage, regionPage, type Placement } from '../dashboard'
 import { useMedia } from '../lib/browser'
@@ -20,6 +20,7 @@ import { NetworkShareSettings } from '../components/settings/NetworkShare'
 import { AddonsSettings } from '../components/settings/Addons'
 import { TouchscreenSettings } from '../components/settings/Touchscreen'
 import { NetworkSettings } from '../components/settings/Network'
+import { PairedPrinterSettings } from '../components/settings/PairedPrinters'
 import { PasswordSettings } from '../components/settings/Password'
 import { PrinterSettings } from '../components/settings/PrinterSettings'
 import { AboutSettings } from '../components/settings/About'
@@ -45,6 +46,7 @@ const SECTIONS: Section[] = [
   { id: 'notifications', key: 'notifications', icon: <Bell size={I} />, body: () => <NotificationSettings /> },
   { id: 'addons', key: 'addons', icon: <Puzzle size={I} />, body: () => <AddonsSettings /> },
   { id: 'network', key: 'network', icon: <Wifi size={I} />, body: () => <NetworkSettings /> },
+  { id: 'printers', key: 'printers', icon: <Link2 size={I} />, body: () => <PairedPrinterSettings /> },
   { id: 'touchscreen', key: 'touchscreen', icon: <Tablet size={I} />, body: () => <TouchscreenSettings /> },
   { id: 'password', key: 'password', icon: <KeyRound size={I} />, body: () => <PasswordSettings /> },
   { id: 'about', key: 'about', icon: <Info size={I} />, body: () => <AboutSettings /> },

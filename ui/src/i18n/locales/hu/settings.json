@@ -93,6 +93,10 @@
       "label": "Hálózat",
       "sub": "Wi-Fi és Ethernet"
     },
+    "printers": {
+      "label": "Párosított nyomtatók",
+      "sub": "Közös filamentek, tekercsek és frissítések"
+    },
     "touchscreen": {
       "label": "Érintőkijelző",
       "sub": "Fényerő, alvás, képernyővédő"
@@ -224,6 +228,7 @@
     "remove": "Profil eltávolítása",
     "empty": "Még nincs előbeállítás. Adj hozzá egyet minden anyaghoz, például PLA-hoz és PETG-hez.",
     "remove_confirm": "Eltávolítod ezt az előbeállítást: {{name}}?",
+    "removed": "Ezt a profilt eltávolították.",
     "sets_nothing": "Nem állít be semmit",
     "move_up": "Feljebb",
     "move_down": "Lejjebb",
@@ -322,6 +327,7 @@
     "no_answer": "A nyomtató értesítési szolgáltatása nem válaszolt.",
     "event": {
       "attention": "A nyomtatás rád vár",
+      "queue_runout": "Kifogyott egy sorban álló nyomtatás tekercse",
       "finished": "A nyomtatás elkészült",
       "failed": "A nyomtatás hibával leállt, vagy a Klipper leállt",
       "started": "A nyomtatás elindult",
@@ -659,6 +665,8 @@
     "vo_measure_z_offset": "Z-eltolás mérése minden nyomtatás előtt",
     "vo_measure_z_offset_sub": "A Valve Oil indító G-code-ja kell hozzá a szeletelőben.",
     "vo_measure_z_offset_pause": "Szünet, ha a Z-eltolás nem mérhető",
+    "vo_measure_new_filaments": "Új filamentek mérése nyomtatás közben",
+    "vo_measure_new_filaments_sub": "Körülbelül 12 perccel hosszabb a nyomtatás, amikor először használ egyet.",
     "vo_keep_loaded_between_prints": "A Box szála nyomtatás után maradjon betöltve",
     "vo_motors_off_minutes": "Motorok kikapcsolása tétlenül",
     "vo_motors_off_minutes_sub": "Kivéve, ha nyomtatás fut vagy szünetel.",
@@ -689,6 +697,15 @@
     "vo_box_fan_threshold_sub": "E léghőmérséklet felett működnek a Box keringetőventilátorai.",
     "vo_box_fan_hysteresis": "Ventilátor hiszterézise",
     "vo_box_fan_hysteresis_sub": "Ennyivel kell a határérték alá hűlnie a Boxnak, hogy megkezdődjön az egyperces utánfutás.",
+    "vo_box_left_fan_speed": "Box {{n}} bal ventilátora",
+    "vo_box_right_fan_speed": "Box {{n}} jobb ventilátora",
+    "vo_box_fan_ramp_start": "Ventilátorok gyorsításának kezdete",
+    "vo_box_fan_ramp_start_sub": "A fűtőlap e hőmérséklete felett gyorsul a 100% alá állított ventilátor.",
+    "vo_box_fan_ramp_full": "Teljes fordulatszám ennél",
+    "vo_exhaust_fan_frequency": "Elszívó PWM-frekvenciája",
+    "vo_exhaust_fan_frequency_sub": "A ventilátor 100% alatti hangját változtatja meg.",
+    "vo_box_fan_frequency": "Keringetőventilátorok PWM-frekvenciája",
+    "vo_box_fan_frequency_sub": "A ventilátorok 100% alatti hangját változtatja meg.",
     "vo_box_heater_pwm_cycle_time": "Fűtés kapcsolási periódusa",
     "vo_box_heater_pwm_cycle_time_sub": "A Box fűtőelemeinek kapcsolási ciklusa másodpercben. Rövidebb ciklussal megszűnhet a lámpák villogása.",
     "vo_load_alert_tune": "Külső tekercs betöltési hangja",
