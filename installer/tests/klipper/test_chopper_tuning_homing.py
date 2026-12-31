@@ -17,8 +17,6 @@ from __future__ import annotations
 import json
 import re
 import shutil
-import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -112,33 +110,6 @@ class Tree(steps_test.Tree):
     def configure(self, printer_id: str) -> None:
         (self.root / "printer.cfg").write_text(stock_config(printer_id) + OTHER.format(root=self.root))
 
-    def run(self, text: str) -> tuple[dict, str, str]:
-        """As test_phase_shift_steps.py's, for G-code that ends with a failed home. Batch mode exits at a G-code error,
-        so the failed home is the last command and its exit status is let through."""
-        self.runs += 1
-        name = f"run{self.runs}"
-        (self.root / f"{name}.gcode").write_text(text)
-        serial, log = self.root / f"{name}.serial", self.root / f"{name}.log"
-        for _ in range(5):
-            log.unlink(missing_ok=True)
-            result = subprocess.run([sys.executable, "klippy/klippy.py", "printer.cfg", "-i", f"{name}.gcode",
-                                     "-o", str(serial), "-d", "mcu.dict", "-l", str(log)],
-                                    cwd=self.root, capture_output=True, text=True, timeout=600)
-            log_text = log.read_text() if log.exists() else ""
-            failed_home = "No trigger on stepper_x after full movement" in log_text
-            if (result.returncode and not failed_home) or re.search(
-                    r"Invalid sequence|stepcompress o=|Internal error|Traceback", log_text):
-                raise AssertionError(
-                    f"klippy failed ({result.returncode}):\n{result.stderr[-3000:]}\n{log_text[-5000:]}")
-            dump = subprocess.run([sys.executable, "klippy/parsedump.py", "mcu.dict", str(serial)], cwd=self.root,
-                                  capture_output=True, text=True, check=True).stdout
-            # The motor-off commands sent at exit come after the last steps, and the drivers' reads after them.
-            lines = dump.splitlines()
-            last_step = max(i for i, line in enumerate(lines) if line.startswith("queue_step"))
-            if any(line.startswith("queue_digital_out") for line in lines[last_step:]):
-                return steps_test.decode_steps(dump), dump, log_text
-        raise AssertionError(f"{name}'s output was cut short five times")
-
 
 def probe_log(log: str) -> list:
     """The probe's lines and the G-code errors, in order."""
@@ -168,7 +139,7 @@ class ChopperTuningHomingTest(unittest.TestCase):
                                  ("q2", {"stepper_x": "PB4", "stepper_y": "PC14"})):
             with self.subTest(printer=printer_id):
                 self.tree.configure(printer_id)
-                steps, _, log = self.tree.run(GCODE)
+                steps, _, log = self.tree.run(GCODE, ends_with="No trigger on stepper_x after full movement")
                 events = probe_log(log)
                 # Writes once Klipper runs; the ones before are the drivers' setup from printer.cfg.
                 ready = next(i for i, e in enumerate(events) if e["kind"] == "ready")

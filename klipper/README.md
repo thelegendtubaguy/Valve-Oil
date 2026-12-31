@@ -37,6 +37,6 @@ The tree was built on a branch of upstream Klipper: upstream v0.14.0, then QIDI'
 
 ## Testing changes
 
-Klipper's batch mode runs this tree with QIDI's real configs and compiled modules: `klippy.py printer.cfg -i test.gcode -o out.serial -d mcu.dict` in an arm64 Debian bullseye container with Python 3.9, the printers' Python. Compare the step streams against QIDI's stock tree on the same G-code. Batch mode can't trigger endstops or probes, so homing, probing and Box flows that wait on sensors need a printer.
+Klipper's batch mode runs this tree with QIDI's real configs and compiled modules: `klippy.py printer.cfg -i test.gcode -o out.serial -d mcu.dict` in an arm64 Debian bullseye container with Python 3.9, the printers' Python. Compare the step streams against QIDI's stock tree on the same G-code. For a change that mustn't change the steps, `python3 -m installer.tests.step_trace <klippy before> <klippy after> --config printer.cfg --dict mcu.dict --gcode test.gcode` runs both trees and compares every message to the boards with its clocks, the exit code, and the log. It builds test copies that record the messages as Klipper queues them, since batch mode's own output differs from run to run. Batch mode can't trigger endstops or probes, so homing, probing and Box flows that wait on sensors need a printer.
 
 `chelper/` changes need a new `c_helper.so`: see [`chelper/README.md`](../chelper/README.md).
