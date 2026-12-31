@@ -53,6 +53,7 @@ STATE_VARIABLES = {
     "vo_spoolman_auto_create": "VO_SPOOL_LIBRARY AUTO_CREATE: whether new spools are created, and their starting grams (0 for the catalog)",
     "vo_spoolman_locations": "VO_SPOOL_LIBRARY LOCATIONS: whether each slot's spool has the slot as its location in Spoolman",
     "vo_spool_library_spools": "each slot's spool in the spool library, set with VO_SPOOL_LIBRARY",
+    "vo_gradient_slot%d": "each slot's colors while they blend along the filament, set in a slot's filament dialog",
     "vo_spool_library_tags": "which slots' spools in the spool library have a tag, which were given to an empty slot, and tags a new spool takes at their next read",
 }
 # VO_ macros only other macros call. They predate the _VO_ rule; new ones are named _VO_ instead.

@@ -349,9 +349,20 @@ Select a slot on the Box card in [Valve Oil UI](valve-oil-ui.md) and use the pen
 
 - **Material** lists families, such as PLA, PETG, and PA. A family with several types shows them under it. PLA-CF and PLA Aero are under PLA, every nylon (PA6, PA12, PAHT, UltraPA) is under PA, and each support filament is under the material it supports.
 - **Brand** lists every brand making that type, Generic first. If you change the type and the brand doesn't make it, the brand becomes Generic, or QIDI when Generic doesn't make it either.
-- **Same as** gives the slot another slot's filament and color in one click, from any slot holding filament or the external spool. Use it for the slot a spool should run out into, since [Same type and color](#when-a-spool-runs-out) looks for the same filament type and color.
+- **Same as** gives the slot another slot's filament and colors in one click, from any slot holding filament or the external spool. Use it for the slot a spool should run out into, since [Same type and color](#when-a-spool-runs-out) looks for the same filament type and color.
 - **In use** shows the colors already in the slots, each once with the slots holding it, before the palette.
 - A color you pick with **+**, or one a spool tag set, shows its hex code. A slot keeps its color until you pick another, even one the palette no longer has.
+
+### Filaments with several colors
+
+For a dual color, tricolor, or gradient filament, press **+** after the slot's color, or **Add color** on the VO screen, and pick the next one. A slot can have up to eight. Press one of its colors to change it, or press its **×** to take it off. Then choose how they look:
+
+- **Side by side** is for silks and other filaments with each color along one side. The spool is drawn with a ring for each.
+- **Gradient** is for filaments whose color changes along the spool, such as a rainbow PLA. The spool is drawn with its colors blending.
+
+The first color is the outside ring and the main one. A print's tool is matched to the slot with the nearest color, and a spool of only that color comes before one of several.
+
+[Tags that hold several colors](#anycubic-elegoo-bambu-lab-and-creality-filaments) set them by themselves. No tag says whether they blend, and some know only two of three colors, so set the rest yourself. The [spool library](#the-spool-library) keeps what you set, and gives it back to the slot each time the spool's tag is read.
 
 <a id="editing-qidis-filament-list"></a>
 
@@ -463,7 +474,7 @@ When a Box slot or the external spool holds a filament whose ID isn't in the pri
 
 With the Valve Oil Box firmware, you can write a filament to a spool's RFID tag, so the Box sets the slot from it like a QIDI spool. Use it for spools with no tag, blank tags you stick on yourself, or an empty QIDI spool's tag. MIFARE Classic 1K, NTAG213, NTAG215, and NTAG216 work.
 
-On the Box card in [Valve Oil UI](valve-oil-ui.md), or the QIDI Box card in Fluidd, select the slot and use **Write spool tag** beside the pencil. Pick the filament, the tag format, and up to four colors. On the [VO screen](vo-screen.md), use **Write tag** on the slot's filament page and pick the format.
+On the Box card in [Valve Oil UI](valve-oil-ui.md), or the QIDI Box card in Fluidd, select the slot and use **Write spool tag** beside the pencil. Pick the filament, the tag format, and up to four colors, the most a tag holds. On the [VO screen](vo-screen.md), use **Write tag** on the slot's filament page and pick the format.
 
 - **QIDI** works on every tag above and holds the exact filament you picked.
 - **OpenSpool** needs an NTAG215 or NTAG216. It holds the filament's brand, type, colors, and nozzle range, so printers and apps that read [OpenSpool](https://openspool.io) read it too. The Box reads it back as the same filament. A filament you added whose name doesn't start with its brand may read as another one, and the write says which.
@@ -635,7 +646,7 @@ The printer keeps the order for that slot across prints. It comes before [When a
 
 - **Pause** pauses the print for you to pick a slot.
 - **Same type** carries on from another loaded slot of the same filament type, in any color. Fill the Box with spools of one type in whatever colors you have, and the print uses them one after another.
-- **Same type and color** carries on only from a loaded slot of the same filament type and color.
+- **Same type and color** carries on only from a loaded slot of the same filament type and color. A spool of [several colors](#filaments-with-several-colors) matches one with the same colors, so a black print never goes on from a black and red spool.
 
 Same type means PLA for PLA, whatever the filament's name or brand. PLA-CF, PLA+, and support filaments aren't PLA here, though you can still pick them from the list yourself. A slot holding the same filament and color comes first, then the slots in order. Where slots match equally well, one that no [queued print](print-start.md#queue-prints) uses comes first. It never picks the external spool. Set it from the console with `SAVE_VARIABLE VARIABLE=vo_box_runout VALUE='"type"'`, or `"pause"` or `"type_color"`.
 

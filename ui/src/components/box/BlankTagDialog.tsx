@@ -6,28 +6,27 @@ import { useState } from 'react'
 import { Dialog, Spinner } from '../ui'
 import { DrawnSlotSpool } from '../spoolman/DrawnSlotSpool'
 import { blankTagKey, blankTagNotNow, boxCommands, slotByIndex, useBox, type BlankTagQuestion } from '../../state/box'
-import { usePrinter } from '../../state/printer'
 import { useNozzleFilaments } from '../../state/filament-library'
 import { FilamentPicker } from './FilamentPicker'
-import { TagColors } from './TagColors'
-import { colorLabel, inUseColors, libraryFilament, savedTagColors } from './filament-choices'
+import { FilamentColors } from './FilamentColors'
+import { gradientLines, inUseColors, libraryFilament, lookLabel, savedLook, tagLook } from './filament-choices'
 import { send } from '../control/common'
 import { t } from '../../i18n'
-import { record } from '../../lib/json'
+import type { FilamentLook } from '../../qidi/qidi-box'
 
 export function BlankTagDialog({ question }: { question: BlankTagQuestion }) {
   const box = useBox()
   // Answers offer only what this printer's nozzle can print.
   const database = useNozzleFilaments()
-  const savedColor = usePrinter((s) => record(s.status.save_variables?.variables)[`color_slot${question.slot}`])
   const slot = slotByIndex(box, question.slot)
 
   // Until one is picked, the slot's own filament and colors. The library may arrive after the question does.
   const [pickedId, setId] = useState<string | null>(null)
-  const [pickedColors, setColors] = useState<string[] | null>(null)
+  const [pickedLook, setLook] = useState<FilamentLook | null>(null)
   const id = pickedId ?? libraryFilament(database, slot?.filamentId)?.id ?? null
   const filament = database.find((f) => f.id === id)
-  const colors = pickedColors ?? savedTagColors(savedColor, slot?.color ?? null)
+  const look = pickedLook ?? tagLook(slot)
+  const answer = (filament: string) => [...gradientLines(question.slot, look, slot ?? { colors: [], gradient: false }), boxCommands.blankTag(question.slot, filament, savedLook(look).colors)].join('\n')
 
   const [running, setRunning] = useState<'set' | 'ignore' | null>(null)
   const run = async (action: 'set' | 'ignore', gcode: string) => {
@@ -53,7 +52,7 @@ export function BlankTagDialog({ question }: { question: BlankTagQuestion }) {
           <button className="btn" onClick={notNow}>
             {t('box.blank_tag.not_now')}
           </button>
-          <button className="btn btn-primary" disabled={busy || !filament} onClick={() => filament && run('set', boxCommands.blankTag(question.slot, filament.id, colors))}>
+          <button className="btn btn-primary" disabled={busy || !filament} onClick={() => filament && run('set', answer(filament.id))}>
             {running === 'set' && <Spinner size={14} />}
             {t('box.blank_tag.set')}
           </button>
@@ -63,17 +62,17 @@ export function BlankTagDialog({ question }: { question: BlankTagQuestion }) {
       <div className="grid grid-cols-1 gap-x-6 gap-y-3.5 md:grid-cols-[minmax(0,1fr)_minmax(0,358px)]">
         <div className="grid grid-cols-1 content-start gap-3.5">
           <div className="flex items-center gap-3">
-            <DrawnSlotSpool index={question.slot} slot={{ label: question.label, present: true, color: colors[0] ?? null, reading: false }} size={44} />
+            <DrawnSlotSpool index={question.slot} slot={{ label: question.label, present: true, ...look, reading: false }} size={44} />
             <div className="min-w-0">
               <div className="text-[15px] font-semibold">{filament?.name ?? t('box.filament_dialog.choose')}</div>
-              <div className="text-ink-3">{colors.map((c) => colorLabel(c)).join(' · ')}</div>
+              <div className="text-ink-3">{lookLabel(look)}</div>
             </div>
           </div>
           <div className="text-ink-2">{t('box.blank_tag.intro')}</div>
           <FilamentPicker database={database} value={id} onChange={setId} disabled={busy} />
         </div>
         <div className="md:border-l md:border-line md:pl-6">
-          <TagColors colors={colors} onChange={setColors} inUse={inUseColors(box.slots, question.slot)} disabled={busy} />
+          <FilamentColors look={look} onChange={setLook} inUse={inUseColors(box.slots, question.slot)} size={26} disabled={busy} />
         </div>
       </div>
     </Dialog>

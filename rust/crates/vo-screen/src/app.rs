@@ -2817,16 +2817,16 @@ mod tests {
     #[test]
     fn box_in_use_drags_sideways_and_the_palette_stays() {
         let mut app = box_app("box-slot-edit-color.json");
-        let color = box_edit(&app).picked.color;
+        let color = box_edit(&app).picked.look;
         box_drag(&mut app, (300.0, 112.0), (100.0, 112.0));
         assert_eq!(box_edit(&app).in_use_x, 200.0);
-        assert_eq!(box_edit(&app).picked.color, color, "a drag picks no color");
+        assert_eq!(box_edit(&app).picked.look, color, "a drag picks no color");
         // A drag over the palette moves nothing.
         let black = offered(&app, BoxAction::Color(crate::gfx::color::Color::hex(0))).unwrap();
         box_drag(&mut app, (400.0, 300.0), (100.0, 200.0));
         assert_eq!(box_edit(&app).in_use_x, 200.0);
         assert_eq!(offered(&app, BoxAction::Color(crate::gfx::color::Color::hex(0))), Some(black));
-        assert_eq!((box_edit(&app).step, box_edit(&app).picked.color), (Some(qbox::Step::Color), color));
+        assert_eq!((box_edit(&app).step, box_edit(&app).picked.look), (Some(qbox::Step::Color), color));
     }
 
     #[test]

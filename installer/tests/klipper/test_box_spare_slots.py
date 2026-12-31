@@ -107,6 +107,7 @@ def load_modules(ffi):
         stand_ins["extras.vo_" + part.stem] = load_extra(part.stem, "extras.vo_" + part.stem)
     motion = load_extra("box_motion", "extras.vo_box_motion", stand_ins=stand_ins)
     stand_ins["extras.vo_box_motion"] = motion
+    stand_ins["extras.vo_box_runout_continue"] = load_extra("box_runout_continue", "extras.vo_box_runout_continue")
     roll = load_extra("box_spool_roll", "extras.vo_box_spool_roll", stand_ins=stand_ins)
     stand_ins["extras.vo_box_spool_roll"] = roll
     return motion, load_extra("box_spare_slots", "extras.vo_box_spare_slots", stand_ins=stand_ins)

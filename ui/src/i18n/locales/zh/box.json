@@ -163,6 +163,11 @@
     "support_for": "{{type}} 支撑",
     "custom_hex": "自定义 {{hex}}"
   },
+  "look": {
+    "colors": "颜色",
+    "split": "并列",
+    "gradient": "渐变"
+  },
   "filament_dialog": {
     "read_tag_title": "改为读取料盘的 RFID 标签",
     "read_tag": "读取料盘的标签",

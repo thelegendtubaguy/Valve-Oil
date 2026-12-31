@@ -1,7 +1,7 @@
 // The prints queued on paired printers of this model, as vo-peers lists them, and this printer's slots for one. Their
 // files aren't here yet, so what the page shows of one comes with the list.
 import { num, record, records, text } from '../lib/json'
-import { matchQidiBoxSlots, normalizeQidiColor, qidiBoxFileTools, qidiBoxSlotsForTool, type QidiBoxFileTools, type QidiBoxSlot, type QidiBoxTool } from '../qidi/qidi-box'
+import { matchQidiBoxSlots, qidiBoxFileTools, qidiBoxSlotsForTool, sameColors, type QidiBoxFileTools, type QidiBoxSlot, type QidiBoxTool } from '../qidi/qidi-box'
 import { boxMetadata } from './file-tools'
 import type { FileMeta } from './files'
 import type { PairedPrinter } from './peers-model'
@@ -41,7 +41,7 @@ export function otherTools({ filaments, meta }: OtherPrint): QidiBoxFileTools {
   if (!chosen.length) return file
   const tools = chosen.map((tool) => {
     const own = file.tools.find((x) => x.tool === tool)
-    return { tool, type: filaments[tool].type || own?.type || '', color: filaments[tool].color ?? own?.color ?? '' }
+    return { tool, type: filaments[tool].type || own?.type || '', color: filaments[tool].colors[0] ?? own?.color ?? '' }
   })
   return { tools, named: true }
 }
@@ -50,7 +50,7 @@ export function otherTools({ filaments, meta }: OtherPrint): QidiBoxFileTools {
 export const otherTypes = (print: OtherPrint) => [...new Set(otherTools(print).tools.map((x) => x.type).filter(Boolean))]
 
 /** Whether a slot holds the very filament, in its color. */
-const sameFilament = (slot: QidiBoxSlot, f: QueuedFilament | undefined) => !!f && (slot.name ?? '') === f.name && (slot.vendor ?? '') === f.vendor && normalizeQidiColor(slot.color) === f.color
+const sameFilament = (slot: QidiBoxSlot, f: QueuedFilament | undefined) => !!f && (slot.name ?? '') === f.name && (slot.vendor ?? '') === f.vendor && sameColors(slot.colors, f.colors)
 
 /** The slots a tool can print from, those with the same filament and color first. */
 export function otherSlots(tool: QidiBoxTool, print: OtherPrint, slots: QidiBoxSlot[]): QidiBoxSlot[] {
@@ -76,6 +76,6 @@ export function matchOtherSlots(print: OtherPrint, slots: QidiBoxSlot[]): PrintS
     }
   }
   match((slot, tool) => sameFilament(slot, print.filaments[tool]))
-  match((slot, tool) => print.filaments[tool].color != null && normalizeQidiColor(slot.color) === print.filaments[tool].color)
+  match((slot, tool) => print.filaments[tool].colors.length > 0 && sameColors(slot.colors, print.filaments[tool].colors))
   return sources
 }

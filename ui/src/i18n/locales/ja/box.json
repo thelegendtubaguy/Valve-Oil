@@ -163,6 +163,11 @@
     "support_for": "{{type}} サポート",
     "custom_hex": "カスタム {{hex}}"
   },
+  "look": {
+    "colors": "色",
+    "split": "並列",
+    "gradient": "グラデーション"
+  },
   "filament_dialog": {
     "read_tag_title": "代わりにスプールの RFID タグを読み取る",
     "read_tag": "スプールのタグを読み取る",

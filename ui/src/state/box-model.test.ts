@@ -296,7 +296,7 @@ describe('deriveBox', () => {
 
   it("keeps a slot holding an earlier firmware's numeric ID editable, as a filament the library lacks", () => {
     const b = box({ lists: DATABASE, variables: { filament_slot0: 5, vendor_slot0: 1, color_slot0: 3 } })
-    expect(slotByIndex(b, 0)).toMatchObject({ filamentId: '5', name: null, type: null, vendor: null, color: null })
+    expect(slotByIndex(b, 0)).toMatchObject({ filamentId: '5', name: null, type: null, vendor: null, colors: [] })
     expect(b.canEditFilament).toBe(true)
     // Without the library, slots can't be edited, whatever QIDI's numbered list holds.
     expect(box({ controller: false, lists: DATABASE }).canEditFilament).toBe(false)

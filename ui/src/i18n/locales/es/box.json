@@ -164,6 +164,11 @@
     "support_for": "Soporte {{type}}",
     "custom_hex": "Personalizado {{hex}}"
   },
+  "look": {
+    "colors": "Colores",
+    "split": "Lado a lado",
+    "gradient": "Degradado"
+  },
   "filament_dialog": {
     "read_tag_title": "Leer en su lugar la etiqueta RFID de la bobina",
     "read_tag": "Leer la etiqueta de la bobina",

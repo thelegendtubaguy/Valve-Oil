@@ -791,8 +791,8 @@ While Moonraker has its Spoolman component, Valve Oil UI and the VO screen SHALL
 
 #### Scenario: A chosen spool sets the slot's filament
 - **WHEN** an operator gives a slot a spool in either UI, or Valve Oil UI's Change spool gives it to the loaded slot, while the slot's filament could be edited
-- **THEN** the slot takes the spool's color and the filament library's filament of the spool's material, whatever the case: the one the spool's vendor and name make, else the slot's own when it is that material from that vendor or the spool has no vendor, else the vendor's first of that material, else Generic's, else QIDI's, else the first of that material
-- **AND** a spool whose material the library lacks, or a slot whose filament can't be edited while a print runs or is paused, keeps the slot's filament and color
+- **THEN** the slot takes the spool's colors, which blend when Spoolman has them as longitudinal, and the filament library's filament of the spool's material, whatever the case: the one the spool's vendor and name make, else the slot's own when it is that material from that vendor or the spool has no vendor, else the vendor's first of that material, else Generic's, else QIDI's, else the first of that material
+- **AND** a spool whose material the library lacks, or a slot whose filament can't be edited while a print runs or is paused, keeps the slot's filament and colors
 
 #### Scenario: Changing the loaded slot's spool during a print
 - **WHEN** a print is running or paused and an operator chooses a spool for the loaded slot in either UI
@@ -980,6 +980,25 @@ Valve Oil SHALL leave out of every filament picker and tag decode each library e
 - **WHEN** Klipper starts with a `max_temp` that reaches an entry
 - **THEN** pickers offer it again
 
+### Requirement: Filaments of several colors
+Valve Oil UI and the VO screen SHALL each let an operator give a QIDI Box slot or the external spool up to eight colors, and for more than one say whether they run side by side or blend along the filament, whatever its tag holds. Wherever either draws the slot's or a spool's filament, it SHALL show every color, and whether they blend. Colors that something else sets, such as a tag or Fluidd, SHALL count as side by side.
+
+#### Scenario: A gradient set by hand
+- **WHEN** an operator gives a slot three colors that blend in either UI
+- **THEN** both UIs show the three blending in that slot, and its spool in the spool library and on paired printers has them too
+
+#### Scenario: A tag that knows less
+- **WHEN** a slot reads the tag of a spool the spool library has with the tag's colors and more, or with colors that blend
+- **THEN** the slot gets the spool's colors back, and they blend if the spool's do
+
+#### Scenario: A tag with another color
+- **WHEN** a slot reads the tag of a spool the spool library has, and the tag has a color the spool doesn't
+- **THEN** the slot has the tag's colors, side by side
+
+#### Scenario: A tool's nearest color
+- **WHEN** a print's tool is black, and a black spool and a black and red one of its type are loaded
+- **THEN** the print is offered the black spool for it, wherever each is
+
 ### Requirement: Spool library on the printer
 While spools are kept on the printer, Valve Oil SHALL count the filament used from the spool in each QIDI Box slot and from the external spool, with or without a Box, without asking the operator anything or writing to the console. A spool's use SHALL be the grams its extruded length makes, from a typical density for its material and a 1.75 mm diameter. The library MUST NOT delay, pause, or fail a print, or stop Klipper or Moonraker from starting.
 
@@ -1001,7 +1020,7 @@ While spools are kept on the printer, Valve Oil SHALL count the filament used fr
 - **THEN** use is counted on the same spool until the operator starts a new one, since the printer can't tell
 
 #### Scenario: A slot's filament is corrected
-- **WHEN** the operator changes the filament or color of a slot whose spool is counted
+- **WHEN** the operator changes the filament or colors of a slot whose spool is counted
 - **THEN** the spool takes them too
 
 #### Scenario: The library doesn't answer

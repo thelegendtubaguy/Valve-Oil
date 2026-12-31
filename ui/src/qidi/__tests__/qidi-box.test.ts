@@ -34,12 +34,12 @@ describe('qidiBoxSlots', () => {
   it('reads firmware 01.01.07.01 resolved slot filaments', () => {
     const slots = qidiBoxSlots(ONE_BOX)
 
-    expect(slots.map(slot => [slot.label, slot.present, slot.type, slot.color])).toStrictEqual([
+    expect(slots.map(slot => [slot.label, slot.present, slot.type, slot.colors.join()])).toStrictEqual([
       ['1A', true, 'PLA', '#228332'],
       ['1B', true, 'PLA', '#FF362D'],
       ['1C', true, 'PETG', '#FFFFFF'],
       ['1D', false, 'PLA', '#000000'],
-      ['Ext', true, null, null]
+      ['Ext', true, null, '']
     ])
   })
 
@@ -62,7 +62,7 @@ describe('qidiBoxSlots', () => {
     const fromController = qidiBoxSlots(status({ box_extras: { b_endstop_state: 1 }, multi_color_controller: { box: { b_endstop_state: 1, box0_aht20_temp: 25.8, ...flat } } }))
 
     expect(fromController).toStrictEqual(whole)
-    expect(fromController[1]).toMatchObject({ label: '1B', type: 'PLA', color: '#FF362D' })
+    expect(fromController[1]).toMatchObject({ label: '1B', type: 'PLA', colors: ['#FF362D'] })
     expect(fromController[5]).toMatchObject({ label: '2B', type: 'ASA', minTemp: 240, maxTemp: 280, boxMaxTemp: 45 })
 
     // A controller update that changes one key gives a new box object, read again.
@@ -77,9 +77,23 @@ describe('qidiBoxSlots', () => {
       'box_stepper slot0': { runout_button: 0 }
     })[0]
 
-    expect(slot(2)).toMatchObject({ present: true, filamentId: '18', name: null, type: null, vendor: null, color: null, boxMaxTemp: null })
-    expect(slot('123456').color).toBeNull()
-    expect(slot('#060606').color).toBe('#060606')
+    expect(slot(2)).toMatchObject({ present: true, filamentId: '18', name: null, type: null, vendor: null, colors: [], boxMaxTemp: null })
+    expect(slot('123456').colors).toEqual([])
+    expect(slot('#060606').colors).toEqual(['#060606'])
+  })
+
+  it('has every color of a spool, which blend only while they are the ones saved as blending', () => {
+    const slot = (colors: unknown, blended?: unknown) => qidiBoxSlots({
+      save_variables: { variables: { box_count: 1, filament_slot0: 'QFZ27', color_slot0: colors, vo_gradient_slot0: blended } },
+      'box_stepper slot0': { runout_button: 0 }
+    })[0]
+    const three = ['000000', 'A34342', 'FFFFFF']
+
+    expect(slot(three)).toMatchObject({ colors: ['#000000', '#A34342', '#FFFFFF'], gradient: false })
+    expect(slot(three, three).gradient).toBe(true)
+    // A tag read since gave the slot other colors.
+    expect(slot(['000000', 'A34342'], three).gradient).toBe(false)
+    expect(slot(['000000'], ['000000']).gradient).toBe(false)
   })
 })
 
@@ -92,6 +106,13 @@ describe('matchQidiBoxSlots', () => {
       { tool: 1, type: 'pla', color: '#FF0000' },
       { tool: 2, type: 'PETG', color: '#000000' }
     ], slots)).toStrictEqual({ 0: 1, 1: 0, 2: 2 })
+  })
+
+  it('goes by the nearest of a spool\'s colors, and takes a spool of one color before a spool of several', () => {
+    const two = { ...slots[0], index: 0, type: 'PLA', colors: ['#000000', '#A34342'] }
+    const black = { ...slots[1], index: 1, type: 'PLA', colors: ['#000000'] }
+    expect(matchQidiBoxSlots([{ tool: 0, type: 'PLA', color: '#000000' }], [two, black])).toStrictEqual({ 0: 1 })
+    expect(matchQidiBoxSlots([{ tool: 0, type: 'PLA', color: '#A34342' }], [black, two])).toStrictEqual({ 0: 0 })
   })
 
   it('leaves a tool unassigned when no unused slot of its type is loaded', () => {

@@ -82,7 +82,8 @@ def build():
                           "box_motion_print")}
     k.box_motion = load_extra("box_motion", "extras.vo_box_motion", stand_ins={
         "extras": extras, "extras.force_move": force_move, "extras.homing": homing, "chelper": chelper, **parts})
-    slots = {"extras": extras, "extras.vo_box_motion": k.box_motion}
+    slots = {"extras": extras, "extras.vo_box_motion": k.box_motion,
+             "extras.vo_box_runout_continue": load_extra("box_runout_continue", "extras.vo_box_runout_continue")}
     slots["extras.vo_box_spool_roll"] = load_extra("box_spool_roll", "extras.vo_box_spool_roll", stand_ins=slots)
     k.box_spare_slots = load_extra("box_spare_slots", "extras.vo_box_spare_slots", stand_ins=slots)
     return k

@@ -316,7 +316,7 @@ fn hero(ui: &mut Ui<Action>, s: &State, view: &MeasureView, r: Rect, filament: O
     let mut x = r.x + PAD;
     if let Some(slot) = slot {
         // The card is lit in the filament's color from its spool's side.
-        if let Some(color) = slot.color {
+        if let Some(color) = slot.look.first() {
             for i in 0..12 {
                 let w = 90.0 + 26.0 * i as f32;
                 let fill = color.with_alpha(0.022);
@@ -325,7 +325,7 @@ fn hero(ui: &mut Ui<Action>, s: &State, view: &MeasureView, r: Rect, filament: O
         }
         let left = s.loaded_spool(slot.index).and_then(|sp| sp.left()).map(|left| left as f32);
         let size = 58.0;
-        widgets::spool_left(ui, (x + size / 2.0 + 2.0, r.center_y()), size, slot.color, slot.present, true, left);
+        widgets::spool_left(ui, (x + size / 2.0 + 2.0, r.center_y()), size, slot.look, slot.present, true, left);
         x += size + 18.0;
     }
     let mut right = r.right() - PAD;

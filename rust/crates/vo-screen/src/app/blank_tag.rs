@@ -147,7 +147,7 @@ mod tests {
         assert_eq!(app.view.tab, Tab::Box);
         let Page::Edit(e) = &app.view.qbox.page else { panic!("no filament page") };
         assert_eq!((e.slot, e.blank.as_deref()), (0, Some("a1b2c3d4")));
-        assert!(e.picked.filament.is_some() && e.picked.color.is_some(), "the slot's own filament and color");
+        assert!(e.picked.filament.is_some() && !e.picked.look.is_empty(), "the slot's own filament and color");
         assert_eq!(question(&app), None, "no question over the page answering it");
 
         tap_on(&mut app, Action::Box(BoxAction::BlankTagSet));

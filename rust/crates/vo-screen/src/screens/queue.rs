@@ -26,7 +26,7 @@ use crate::data::qbox::{self, BoxState, EXTERNAL_SLOT};
 use crate::data::queue_text;
 use crate::data::schedule;
 use crate::data::state::State;
-use crate::gfx::color::Color;
+use crate::gfx::color::{Color, Look};
 use crate::gfx::geom::Rect;
 use crate::gfx::icons::Icon;
 use crate::gfx::image::Image;
@@ -476,10 +476,12 @@ fn other_row(ui: &mut Ui<Action>, s: &State, printer: &Paired, print: &OtherPrin
     let here = queue_text::text(s.language(), "other.print_here", &[]);
     let action = act(QueueAct::PrintHere(printer.printer.id.clone(), print.id.clone()));
     let button = row_button(ui, row, Icon::Play, &here, action, true);
-    let mut filaments: Vec<(String, Option<Color>)> = Vec::new();
+    let mut filaments: Vec<(String, Look)> = Vec::new();
     for tool in print.tools() {
-        if !filaments.contains(&(tool.kind.clone(), tool.color)) {
-            filaments.push((tool.kind, tool.color));
+        let held = print.filaments.get(&tool.tool).map(|f| f.look).unwrap_or_default();
+        let filament = (tool.kind, held.or(tool.color.into()));
+        if !filaments.contains(&filament) {
+            filaments.push(filament);
         }
     }
     // With more than two only their colors have room.
@@ -491,12 +493,12 @@ fn other_row(ui: &mut Ui<Action>, s: &State, printer: &Paired, print: &OtherPrin
         let style = TextStyle::new(15.0, BOLD);
         x = widgets::text_right(ui, x, cy - lh(15.0) / 2.0, lh(15.0), &format!("+{more}"), style, ink_2) - 10.0;
     }
-    for (kind, color) in filaments.into_iter().rev() {
+    for (kind, look) in filaments.into_iter().rev() {
         if named && !kind.is_empty() {
             let style = TextStyle::new(15.0, 500);
             x = widgets::text_right(ui, x, cy - lh(15.0) / 2.0, lh(15.0), &kind, style, ink_2) - 4.0;
         }
-        widgets::spool_left(ui, (x - 13.0, cy), 24.0, color, true, false, None);
+        widgets::spool_left(ui, (x - 13.0, cy), 24.0, look, true, false, None);
         x -= 26.0 + 10.0;
     }
     let right = x - 2.0;
@@ -607,14 +609,14 @@ fn warning(s: &State, e: &Queued, needs: &QueueNeeds) -> String {
 /// they start.
 fn slots(ui: &mut Ui<Action>, s: &State, e: &Queued, held: &BoxState, right: f32, cy: f32) -> f32 {
     let (ink, ink_2, warn) = (ui.theme.ink, ui.theme.ink_2, ui.theme.warn);
-    // (its slot, or None for a missing filament, and its color).
-    let mut cells: Vec<(Option<usize>, Option<Color>)> = Vec::new();
+    // (its slot, or None for a missing filament, and its look).
+    let mut cells: Vec<(Option<usize>, Look)> = Vec::new();
     for (tool, slot) in &e.slots {
-        let queued = e.filaments.get(tool).and_then(|f| f.color);
+        let queued = e.filaments.get(tool).map(|f| f.look).unwrap_or_default();
         let slot = slot.filter(|_| !e.missing.contains(tool));
-        let color = slot.map_or(queued, |slot| held.slot(slot).and_then(|h| h.color).or(queued));
+        let look = slot.and_then(|slot| held.slot(slot)).map(|h| h.look).unwrap_or_default().or(queued);
         if slot.is_none() || !cells.iter().any(|(other, _)| *other == slot) {
-            cells.push((slot, color));
+            cells.push((slot, look));
         }
     }
     let style = TextStyle::new(15.0, BOLD);
@@ -624,7 +626,7 @@ fn slots(ui: &mut Ui<Action>, s: &State, e: &Queued, held: &BoxState, right: f32
         cells.truncate(ROW_SLOTS);
         x = widgets::text_right(ui, x, cy - lh(15.0) / 2.0, lh(15.0), &format!("+{more}"), style, ink_2) - 10.0;
     }
-    for (slot, color) in cells.into_iter().rev() {
+    for (slot, look) in cells.into_iter().rev() {
         match slot {
             Some(slot) => {
                 let label = if slot == EXTERNAL_SLOT { ui.tr("External").to_string() } else { qbox::slot_label(slot) };
@@ -637,7 +639,7 @@ fn slots(ui: &mut Ui<Action>, s: &State, e: &Queued, held: &BoxState, right: f32
             }
         }
         let left = slot.and_then(|slot| s.slot_left(slot));
-        widgets::spool_left(ui, (x - 13.0, cy), 24.0, color, true, false, left);
+        widgets::spool_left(ui, (x - 13.0, cy), 24.0, look, true, false, left);
         x -= 26.0 + 10.0;
     }
     x + 10.0

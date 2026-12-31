@@ -4,7 +4,9 @@
 //! Filament (only when the brand makes several of the type), and Color, and Save and the tag buttons at the bottom.
 //! Each row opens a page of large choices, and picking one returns to the summary. Material shows the families and,
 //! under the picked one, its types when it has several. Brand and Filament scroll when they don't fit, and Color shows
-//! In use (each color the slots hold, once) as a sideways strip over the whole palette. The choices are Valve Oil's
+//! In use (each color the slots hold, once) as a sideways strip over the whole palette. Under the palette are the
+//! filament's own colors, to add one or change or take off the picked one, and for several whether they run side by side
+//! or blend. With several, picking a color stays on the page. The choices are Valve Oil's
 //! filament library, without the filaments beyond the extruder's `max_temp`.
 
 use super::parts;
@@ -14,13 +16,14 @@ use crate::data::filaments::{self, Filament, Picked};
 use crate::data::i18n::{self, Language};
 use crate::data::qbox::{Slot, EXTERNAL_SLOT};
 use crate::data::state::State;
-use crate::gfx::color::Color;
+use crate::gfx::color::{Color, Look};
 use crate::gfx::geom::Rect;
 use crate::gfx::icons::Icon;
 use crate::gfx::text::TextStyle;
 use crate::screens::frame::{content, RAIL};
 use crate::screens::{scroll, Action};
 use crate::ui::frame::Ui;
+use crate::ui::segments;
 use crate::ui::step::{Ring, Step as Draw};
 use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD, CONTROL, SEMIBOLD};
 
@@ -37,6 +40,8 @@ pub enum Scroll {
 pub struct Edit {
     pub slot: usize,
     pub picked: Picked,
+    /// Which of the picked colors the Color page changes.
+    pub color_at: usize,
     /// The type shown while no database filament is picked.
     pub material: String,
     /// The page of choices open over the summary.
@@ -107,13 +112,17 @@ pub(super) fn same_as<'a>(s: &State, b: &'a BoxModel, e: &Edit) -> Vec<&'a Slot>
 pub(super) fn in_use(b: &BoxModel) -> Vec<(Color, String)> {
     let mut out: Vec<(Color, String)> = Vec::new();
     for sl in b.base.slots.iter().filter(|sl| holding(sl)) {
-        let Some(c) = sl.color else { continue };
-        match out.iter_mut().find(|(k, _)| *k == c) {
-            Some((_, labels)) => {
-                labels.push(' ');
-                labels.push_str(&sl.label);
+        for (i, c) in sl.look.colors().iter().enumerate() {
+            if sl.look.colors()[..i].contains(c) {
+                continue;
             }
-            None => out.push((c, sl.label.clone())),
+            match out.iter_mut().find(|(k, _)| k == c) {
+                Some((_, labels)) => {
+                    labels.push(' ');
+                    labels.push_str(&sl.label);
+                }
+                None => out.push((*c, sl.label.clone())),
+            }
         }
     }
     out
@@ -137,7 +146,37 @@ pub fn color_text(language: Language, c: Option<Color>) -> String {
     }
 }
 
+/// A look's name: each of its colors', after Gradient when they blend (`lookLabel`).
+fn look_text(language: Language, look: &Look) -> String {
+    let blends = look.gradient().then(|| i18n::text(language, "Gradient").to_string());
+    let colors = look.colors().iter().map(|c| color_text(language, Some(*c)));
+    let none = look.is_empty().then(|| color_text(language, None));
+    blends.into_iter().chain(colors).chain(none).collect::<Vec<_>>().join(" · ")
+}
+
+/// The most colors a slot can be given here, and a spool tag holds, as in VO UI.
+const SLOT_COLORS: usize = 8;
+const TAG_COLORS: usize = 4;
+
+/// What of a look a spool tag holds.
+pub fn tag_look(look: &Look) -> Look {
+    Look::new(filaments::saved_look(look).colors().iter().copied().take(TAG_COLORS), false)
+}
+
 impl Edit {
+    /// The color the Color page changes.
+    fn color(&self) -> Option<Color> {
+        self.picked.look.colors().get(self.color_at).copied()
+    }
+
+    fn most_colors(&self) -> usize {
+        if self.tag_only {
+            TAG_COLORS
+        } else {
+            SLOT_COLORS
+        }
+    }
+
     /// The page as VO UI's dialog opens: the slot's saved filament, vendor, and color, on the summary.
     pub fn open(s: &State, b: &BoxModel, slot: &Slot) -> Edit {
         let (db, offer) = (database(s, b), offered(s, b).unwrap_or_default());
@@ -155,7 +194,8 @@ impl Edit {
             .unwrap_or_default();
         Edit {
             slot: slot.index,
-            picked: Picked { filament, color: slot.color },
+            picked: Picked { filament, look: slot.look },
+            color_at: 0,
             material,
             step: None,
             same_as_x: 0.0,
@@ -173,6 +213,7 @@ impl Edit {
     pub fn open_tag_write(s: &State, b: &BoxModel, slot: &Slot) -> Edit {
         let mut e = Self::open(s, b, slot);
         e.tag_only = true;
+        e.picked.look = tag_look(&e.picked.look);
         e
     }
 
@@ -208,6 +249,7 @@ impl Edit {
                 self.step = Some(step);
                 self.list_y = 0.0;
                 self.in_use_x = 0.0;
+                self.color_at = 0;
             }
             BoxAction::Family(family) => {
                 if let Some(offer) = offer {
@@ -239,15 +281,40 @@ impl Edit {
                 self.step = None;
             }
             BoxAction::Color(c) => {
-                self.picked.color = Some(c);
-                self.step = None;
+                let mut colors = self.picked.look.colors().to_vec();
+                match colors.get_mut(self.color_at) {
+                    Some(at) => *at = c,
+                    None => colors.push(c),
+                }
+                self.picked.look = Look::new(colors, self.picked.look.gradient());
+                if self.picked.look.colors().len() == 1 {
+                    self.step = None;
+                }
+            }
+            BoxAction::ColorAt(i) => self.color_at = i,
+            BoxAction::AddColor => {
+                let mut colors = self.picked.look.colors().to_vec();
+                if let Some(last) = colors.last().copied().filter(|_| colors.len() < self.most_colors()) {
+                    colors.push(last);
+                    self.color_at = colors.len() - 1;
+                    self.picked.look = Look::new(colors, self.picked.look.gradient());
+                }
+            }
+            BoxAction::RemoveColor(i) => {
+                let mut colors = self.picked.look.colors().to_vec();
+                if colors.len() > 1 && i < colors.len() {
+                    colors.remove(i);
+                    self.color_at = 0;
+                    self.picked.look = Look::new(colors, self.picked.look.gradient());
+                }
+            }
+            BoxAction::Gradient(on) => {
+                self.picked.look = Look::new(self.picked.look.colors().iter().copied(), on);
             }
             BoxAction::SameAs(i) => {
                 if let Some(sl) = same_as(s, b, self).into_iter().find(|sl| sl.index == i) {
                     self.picked.filament = sl.filament_id.clone();
-                    if sl.color.is_some() {
-                        self.picked.color = sl.color;
-                    }
+                    self.picked.look = sl.look.or(self.picked.look);
                     if let Some(f) = db.and_then(|db| self.current(db)) {
                         self.material = f.kind.clone();
                     }
@@ -358,8 +425,7 @@ fn max_scroll(ui: &Ui<Action>, s: &State, b: &BoxModel, e: &Edit, what: Scroll) 
         }
         Scroll::InUse => {
             let colors = in_use(b);
-            let widths: f32 =
-                colors.iter().map(|(c, labels)| in_use_width(ui, labels, e.picked.color == Some(*c))).sum();
+            let widths: f32 = colors.iter().map(|(c, labels)| in_use_width(ui, labels, e.color() == Some(*c))).sum();
             scroll::overflow(24.0 + widths + (colors.len() as f32 - 1.0).max(0.0) * STRIP_GAP, STRIP_W)
         }
         Scroll::List => {
@@ -427,12 +493,12 @@ enum Value {
     /// The family, and the type when it isn't the family's plain one.
     Material(String, Option<String>),
     Text(String),
-    Color(Option<Color>, String),
+    Color(Look, String),
 }
 
 fn summary_rows(ui: &Ui<Action>, s: &State, b: &BoxModel, e: &Edit) -> Vec<(Step, Value)> {
     let language = ui.locale();
-    let color = (Step::Color, Value::Color(e.picked.color, color_text(language, e.picked.color)));
+    let color = (Step::Color, Value::Color(e.picked.look, look_text(language, &e.picked.look)));
     match database(s, b).zip(offered(s, b)) {
         Some((db, offer)) => {
             let kind = e.shown_type(db);
@@ -484,11 +550,10 @@ fn summary_row(ui: &mut Ui<Action>, r: Rect, first: bool, step: Step, value: Val
         Value::Text(text) => {
             widgets::text_fit(ui, x, top, lh(19.0), &text, style, ink, room);
         }
-        Value::Color(c, name) => {
-            let sw = Rect::new(x, cy - 12.0, 24.0, 24.0);
-            let ring = Some(Ring::inset(Color::hex_alpha(0xffffff, 0.2), 1.0));
-            ui.push(Draw::Box { r: sw, radius: 6.0, fill: c.unwrap_or(Color::TRANSPARENT), ring });
-            widgets::text_fit(ui, sw.right() + 8.0, top, lh(19.0), &name, style, ink, (room - 32.0).max(0.0));
+        Value::Color(look, name) => {
+            let sw = Rect::new(x, cy - 12.0, (look.colors().len() as f32 * 16.0).max(24.0), 24.0);
+            widgets::look_box(ui, sw, 6.0, &look, Ring::inset(Color::hex_alpha(0xffffff, 0.2), 1.0));
+            widgets::text_fit(ui, sw.right() + 8.0, top, lh(19.0), &name, style, ink, (room - sw.w - 8.0).max(0.0));
         }
     }
     if enabled {
@@ -506,7 +571,7 @@ fn same_as_card(
     r: Rect,
     enabled: bool,
 ) {
-    let copied = sl.filament_id == e.picked.filament && sl.color == e.picked.color;
+    let copied = sl.filament_id == e.picked.filament && sl.look == e.picked.look;
     let kind = if copied { ButtonKind::On } else { ButtonKind::Plain };
     widgets::button(ui, r, kind, Label::new("", 15.0), BoxAction::SameAs(sl.index).into(), enabled);
     parts::slot_spool(ui, (r.x + 8.0 + 19.0, r.center_y()), 38.0, sl, false, true, left);
@@ -540,7 +605,7 @@ fn bottom_row(ui: &mut Ui<Action>, s: &State, b: &BoxModel, e: &Edit, slot: &Slo
         let style = TextStyle::new(17.0, widgets::CONTROL);
         let w = (20.0 + 18.0 + 7.0 + ui.measure(ui.tr(text), &style) + 20.0).max(160.0);
         let rect = Rect::new(bottom.right() - w, bottom.y, w, 52.0);
-        let on = enabled && can && e.picked.filament.is_some() && e.picked.color.is_some();
+        let on = enabled && can && e.picked.filament.is_some() && !e.picked.look.is_empty();
         widgets::button(
             ui,
             rect,
@@ -571,7 +636,7 @@ fn bottom_row(ui: &mut Ui<Action>, s: &State, b: &BoxModel, e: &Edit, slot: &Slo
             // turns the spool, so it waits for the Box, even where the filament can be set.
             if b.can_write_tag && !a.left_out {
                 let w = 20.0 + 18.0 + 7.0 + ui.measure(ui.tr("Write tag"), &style) + 20.0;
-                let on = !b.busy && e.picked.filament.is_some() && e.picked.color.is_some();
+                let on = !b.busy && e.picked.filament.is_some() && !e.picked.look.is_empty();
                 widgets::button(
                     ui,
                     Rect::new(left, bottom.y, w, 52.0),
@@ -601,7 +666,7 @@ fn bottom_row(ui: &mut Ui<Action>, s: &State, b: &BoxModel, e: &Edit, slot: &Slo
     let w = ui.measure(&fitted, &name_style);
     let start = if one { left } else { primary.x - 12.0 - w - 8.0 - 34.0 };
     let mid = bottom.center_y();
-    widgets::spool(ui, start + 17.0, mid, 34.0, e.picked.color, true, false);
+    widgets::spool(ui, start + 17.0, mid, 34.0, e.picked.look, true, false);
     widgets::text(ui, start + 42.0, mid - lh(16.0) / 2.0, lh(16.0), &fitted, name_style, ui.theme.ink);
 }
 
@@ -755,7 +820,8 @@ fn in_use_width(ui: &Ui<Action>, labels: &str, on: bool) -> f32 {
     (text + 16.0).max(70.0)
 }
 
-/// The Color page: In use as a sideways strip, then the whole palette at once.
+/// The Color page: In use as a sideways strip, then the whole palette at once, and the filament's own colors at the
+/// bottom.
 fn color_page(ui: &mut Ui<Action>, s: &State, b: &BoxModel, e: &Edit, enabled: bool) {
     let c = content();
     let mut y = c.y;
@@ -767,7 +833,7 @@ fn color_page(ui: &mut Ui<Action>, s: &State, b: &BoxModel, e: &Edit, enabled: b
         let max = max_scroll(ui, s, b, e, Scroll::InUse);
         let mut x = c.x - e.in_use_x.clamp(0.0, max);
         for (color, labels) in &used {
-            let on = e.picked.color == Some(*color);
+            let on = e.color() == Some(*color);
             let w = in_use_width(ui, labels, on);
             let r = Rect::new(x, y, w, SWATCH_H);
             x += w + STRIP_GAP;
@@ -788,7 +854,7 @@ fn color_page(ui: &mut Ui<Action>, s: &State, b: &BoxModel, e: &Edit, enabled: b
         ui.clip_hits(hits, strip(SWATCH_H));
         y += SWATCH_H + 4.0 + 12.0;
     }
-    let label = format!("{} · {}", ui.tr("Color"), color_text(ui.locale(), e.picked.color));
+    let label = format!("{} · {}", ui.tr("Color"), color_text(ui.locale(), e.color()));
     widgets::section_label(ui, c.x, y, &label);
     y += LABEL + LABEL_GAP;
     const COLS: usize = 9;
@@ -796,7 +862,7 @@ fn color_page(ui: &mut Ui<Action>, s: &State, b: &BoxModel, e: &Edit, enabled: b
     let w = (c.w - gap * (COLS as f32 - 1.0)) / COLS as f32;
     for (i, color) in palette().into_iter().enumerate() {
         let r = Rect::new(c.x + (i % COLS) as f32 * (w + gap), y + (i / COLS) as f32 * (SWATCH_H + gap), w, SWATCH_H);
-        let on = e.picked.color == Some(color);
+        let on = e.color() == Some(color);
         swatch(ui, r, color, on, enabled);
         if on {
             let ink = if color.luma() > 0.5 { Color::hex(0x222222) } else { Color::WHITE };
@@ -804,10 +870,70 @@ fn color_page(ui: &mut Ui<Action>, s: &State, b: &BoxModel, e: &Edit, enabled: b
             ui.push(Draw::Icon { icon: Icon::Check, x, y, size: 20.0, color: ink });
         }
     }
+    own_colors(ui, e, enabled);
+}
+
+/// The filament's own colors along the bottom: a tap picks the one to change, and another on it takes it off. After
+/// them is Add color, and on the right, for several, whether they run side by side or blend. A spool tag can't hold that.
+fn own_colors(ui: &mut Ui<Action>, e: &Edit, enabled: bool) {
+    let c = content();
+    let (y, size, gap) = (c.bottom() - 48.0, 44.0, 8.0);
+    let colors = e.picked.look.colors();
+    if colors.is_empty() {
+        return;
+    }
+    let mut x = c.x + 4.0;
+    if colors.len() > 1 {
+        for (i, color) in colors.iter().enumerate() {
+            let (r, on) = (Rect::new(x, y, size, size), i == e.color_at);
+            x += size + gap;
+            swatch_look(ui, r, *color, on, enabled);
+            if on {
+                let ink = if color.luma() > 0.5 { Color::hex(0x222222) } else { Color::WHITE };
+                let (x, y) = (r.center_x() - 10.0, r.center_y() - 10.0);
+                ui.push(Draw::Icon { icon: Icon::X, x, y, size: 20.0, color: ink });
+            }
+            if enabled {
+                ui.hit(r, if on { BoxAction::RemoveColor(i) } else { BoxAction::ColorAt(i) }.into());
+            }
+        }
+    }
+    if colors.len() < e.most_colors() {
+        // Its name has room only beside no others.
+        let text = if colors.len() > 1 { "" } else { ui.tr("Add color") };
+        let w = if text.is_empty() {
+            size
+        } else {
+            20.0 + 18.0 + 7.0 + ui.measure(text, &TextStyle::new(16.0, CONTROL)) + 20.0
+        };
+        let r = Rect::new(if text.is_empty() { x } else { c.x }, y, w, size);
+        let label = Label::new(text, 16.0).icon(Icon::Plus, 18.0);
+        widgets::button(ui, r, ButtonKind::Plain, label, BoxAction::AddColor.into(), enabled);
+        x += size + gap;
+    }
+    if colors.len() > 1 && !e.tag_only {
+        let choice = |text, on: bool| segments::Segment {
+            label: Label::new(text, 15.0),
+            on: e.picked.look.gradient() == on,
+            action: BoxAction::Gradient(on).into(),
+            enabled,
+        };
+        let choices = vec![choice(ui.tr("Side by side"), false), choice(ui.tr("Gradient"), true)];
+        let pad = segments::pad_for(ui, &choices, c.right() - x, 6.0, 16.0);
+        let w = segments::width(ui, &choices, pad);
+        segments::segments(ui, c.right() - w, y - 1.0, 40.0, pad, choices);
+    }
 }
 
 /// A color to pick, 12 px corners, with the accent ring around it when it's the picked one.
 fn swatch(ui: &mut Ui<Action>, r: Rect, color: Color, on: bool, enabled: bool) {
+    swatch_look(ui, r, color, on, enabled);
+    if enabled {
+        ui.hit(r, BoxAction::Color(color).into());
+    }
+}
+
+fn swatch_look(ui: &mut Ui<Action>, r: Rect, color: Color, on: bool, enabled: bool) {
     let t = ui.theme;
     if on {
         ui.push(Draw::Box { r: r.inset(-4.0), radius: 16.0, fill: t.accent, ring: None });
@@ -816,9 +942,6 @@ fn swatch(ui: &mut Ui<Action>, r: Rect, color: Color, on: bool, enabled: bool) {
     let ring = (!on).then(|| Ring::inset(Color::hex_alpha(0xffffff, 0.12), 1.0));
     let fill = if enabled { color } else { color.with_alpha(0.45) };
     ui.push(Draw::Box { r, radius: 12.0, fill, ring });
-    if enabled {
-        ui.hit(r, BoxAction::Color(color).into());
-    }
 }
 
 #[cfg(test)]

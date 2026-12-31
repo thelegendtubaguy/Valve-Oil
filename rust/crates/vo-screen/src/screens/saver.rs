@@ -367,7 +367,7 @@ fn shelf_spool<A: Clone + PartialEq>(ui: &mut Ui<A>, cx: f32, cy: f32, r: f32, s
         cx: cx as i32,
         cy: cy as i32,
         r,
-        color: slot.color,
+        look: slot.look,
         present: slot.present,
         loaded,
         accent: t.accent,

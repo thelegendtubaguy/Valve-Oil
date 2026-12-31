@@ -9,7 +9,7 @@
 use super::i18n::{self, Language};
 use super::qbox::Slot;
 use super::spoolman::Spool;
-use crate::gfx::color::Color;
+use crate::gfx::color::{Color, Look};
 use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
 use std::fmt;
 
@@ -422,15 +422,31 @@ pub fn hex6(c: Color) -> String {
     format!("{:02X}{:02X}{:02X}", c.r, c.g, c.b)
 }
 
-/// What the dialog has picked: a filament ID and a color.
+/// What the dialog has picked: a filament ID and its look.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Picked {
     pub filament: Option<String>,
-    pub color: Option<Color>,
+    pub look: Look,
+}
+
+/// A look as it's saved: a color added and never changed from the one beside it is left out (`savedLook`).
+pub fn saved_look(look: &Look) -> Look {
+    let mut colors: Vec<Color> = look.colors().to_vec();
+    colors.dedup();
+    Look::new(colors, look.gradient())
+}
+
+/// The line that saves whether a slot's colors blend, which names them, or None when that's saved already
+/// (`gradientLines`).
+pub fn gradient_line(slot: usize, look: &Look, saved: &Look) -> Option<String> {
+    let look = saved_look(look);
+    let blended = if look.gradient() { look.colors() } else { &[] };
+    let changed = if look.gradient() { look != *saved } else { saved.gradient() };
+    changed.then(|| colors_line(&format!("vo_gradient_slot{slot}"), blended))
 }
 
 /// The lines Save sends for `slot` (FilamentDialog's `save`), joined into one script, or None when nothing changed:
-/// the QF ID quoted twice and the color as a one-element list.
+/// the QF ID quoted twice, and the colors as a list, after whether they blend so that no other look shows between.
 pub fn save_script(slot: &Slot, picked: &Picked) -> Option<String> {
     let filament = picked.filament.as_deref()?;
     let i = slot.index;
@@ -438,16 +454,19 @@ pub fn save_script(slot: &Slot, picked: &Picked) -> Option<String> {
     if Some(filament) != slot.filament_id.as_deref() {
         lines.push(format!("SAVE_VARIABLE VARIABLE=filament_slot{i} VALUE='\"{filament}\"'"));
     }
-    if let Some(c) = picked.color.filter(|c| Some(*c) != slot.color) {
-        lines.push(save_colors(i, &[c]));
+    let look = saved_look(&picked.look);
+    if !look.is_empty() {
+        lines.extend(gradient_line(i, &look, &slot.look));
+        if look.colors() != slot.look.colors() {
+            lines.push(colors_line(&format!("color_slot{i}"), look.colors()));
+        }
     }
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
-/// The line that saves a slot's colors, more than one for a multicolor spool.
-pub fn save_colors(slot: usize, colors: &[Color]) -> String {
+fn colors_line(variable: &str, colors: &[Color]) -> String {
     let list: Vec<String> = colors.iter().map(|c| format!("'{}'", hex6(*c))).collect();
-    format!("SAVE_VARIABLE VARIABLE=color_slot{slot} VALUE=\"[{}]\"", list.join(","))
+    format!("SAVE_VARIABLE VARIABLE={variable} VALUE=\"[{}]\"", list.join(","))
 }
 
 /// The slot and the filaments its page offers, or None while its filament can't be set.
@@ -459,7 +478,7 @@ pub fn editable(s: &super::state::State, slot: usize) -> Option<(Slot, &[Filamen
 }
 
 /// What a slot given a Spoolman spool holds (`filament-choices.ts` `spoolFilament`), from the filaments `db` offers:
-/// a filament of the spool's material, and the spool's color. The filament is the one the spool's vendor and name
+/// a filament of the spool's material, and the spool's colors. The filament is the one the spool's vendor and name
 /// make, else the slot's own when it's that material from that vendor, else the vendor's first of that material,
 /// else the material's as a type choice lands on it. None when the spool has no material or none in `db` is it, so
 /// the slot keeps what it has. Names compare whatever their case.
@@ -484,7 +503,7 @@ pub fn spool_filament(db: &[Filament], slot: &Slot, spool: &Spool) -> Option<Pic
         .or_else(|| of_material.iter().find(by_vendor))
         .copied()
         .or_else(|| pick_type(db, &first.kind, None))?;
-    Some(Picked { filament: Some(filament.id.clone()), color: spool.color })
+    Some(Picked { filament: Some(filament.id.clone()), look: spool.look })
 }
 
 #[cfg(test)]
@@ -730,7 +749,7 @@ mod tests {
             name: None,
             kind: None,
             vendor: None,
-            color: Some(Color::hex(0xf2f2f2)),
+            look: Color::hex(0xf2f2f2).into(),
             filament_id: Some("QFA01".into()),
             min_temp: None,
             max_temp: None,
@@ -742,18 +761,29 @@ mod tests {
     #[test]
     fn save_writes_what_vo_ui_writes() {
         let s = slot();
-        let picked = Picked { filament: Some("QFA02".into()), color: Some(Color::hex(0xe5484d)) };
+        let picked = Picked { filament: Some("QFA02".into()), look: Color::hex(0xe5484d).into() };
         assert_eq!(
             save_script(&s, &picked).unwrap(),
             "SAVE_VARIABLE VARIABLE=filament_slot1 VALUE='\"QFA02\"'\nSAVE_VARIABLE VARIABLE=color_slot1 VALUE=\"['E5484D']\""
         );
-        let same = Picked { filament: Some("QFA01".into()), color: s.color };
+        // Every color, after whether they blend, so no other look shows between the two.
+        let (black, red) = (Color::hex(0), Color::hex(0xa34342));
+        let blended = Picked { filament: Some("QFA01".into()), look: Look::new([black, red, red], true) };
+        assert_eq!(
+            save_script(&s, &blended).unwrap(),
+            "SAVE_VARIABLE VARIABLE=vo_gradient_slot1 VALUE=\"['000000','A34342']\"\nSAVE_VARIABLE VARIABLE=color_slot1 VALUE=\"['000000','A34342']\""
+        );
+        let had = Slot { look: Look::new([black, red], true), ..slot() };
+        assert_eq!(save_script(&had, &blended), None);
+        let split = Picked { look: Look::new([black, red], false), ..blended };
+        assert_eq!(save_script(&had, &split).unwrap(), "SAVE_VARIABLE VARIABLE=vo_gradient_slot1 VALUE=\"[]\"");
+        let same = Picked { filament: Some("QFA01".into()), look: s.look };
         assert_eq!(save_script(&s, &same), None);
         assert_eq!(save_script(&s, &Picked::default()), None);
         // A slot saved with an earlier firmware's numeric ID takes the QF ID picked.
         let mut old = slot();
         old.filament_id = Some("2".into());
-        let picked = Picked { filament: Some("QFA02".into()), color: old.color };
+        let picked = Picked { filament: Some("QFA02".into()), look: old.look };
         assert_eq!(save_script(&old, &picked).unwrap(), "SAVE_VARIABLE VARIABLE=filament_slot1 VALUE='\"QFA02\"'");
     }
 
@@ -765,7 +795,7 @@ mod tests {
             material: material.map(String::from),
             vendor: vendor.map(String::from),
             filament: name.map(String::from),
-            color: Some(Color::hex(0x1e88e5)),
+            look: Color::hex(0x1e88e5).into(),
             ..Spool::default()
         };
         let id = |sp: Spool| spool_filament(&d, &s, &sp).and_then(|p| p.filament);

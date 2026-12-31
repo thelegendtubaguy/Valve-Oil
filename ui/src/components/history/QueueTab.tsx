@@ -8,7 +8,7 @@ import { Copies, FilamentSpool, PlateOf, PrinterSwatch, QueueSlots, QueueThumb, 
 import { printerState } from '../printers/PrinterMenu'
 import { queueFiles } from '../files/queue'
 import { useBusy } from '../../lib/browser'
-import { qidiBoxSlotLabel } from '../../qidi/qidi-box'
+import { qidiBoxSlotLabel, qidiColors } from '../../qidi/qidi-box'
 import { useBox, type BoxState } from '../../state/box'
 import { listAnd } from '../../state/box-model'
 import { useFileMeta, useFiles, useFilesMeta, type FileMeta } from '../../state/files'
@@ -272,7 +272,7 @@ function OtherQueueCard({ queue: { printer, prints } }: { queue: OtherQueue }) {
             slots={
               <span className="flex flex-wrap gap-x-3 gap-y-1">
                 {otherTools(print).tools.map(({ tool, type, color }) => (
-                  <FilamentSpool key={tool} color={color} name={filamentName(print.filaments[tool]) || type} />
+                  <FilamentSpool key={tool} colors={print.filaments[tool]?.colors.length ? print.filaments[tool].colors : qidiColors(color)} name={filamentName(print.filaments[tool]) || type} />
                 ))}
               </span>
             }

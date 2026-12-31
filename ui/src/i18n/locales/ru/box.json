@@ -166,6 +166,11 @@
     "support_for": "Поддержка {{type}}",
     "custom_hex": "Свой {{hex}}"
   },
+  "look": {
+    "colors": "Цвета",
+    "split": "Рядом",
+    "gradient": "Градиент"
+  },
   "filament_dialog": {
     "read_tag_title": "Вместо этого считать RFID-метку катушки",
     "read_tag": "Считать метку катушки",
