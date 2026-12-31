@@ -157,6 +157,18 @@ class NotifyCase:
         self.assertEqual(message["url"], f"ntfys://{SECRET}")
         self.assertEqual(message["title"], "Test notification")
 
+    def test_a_test_message_that_fails_says_why_on_the_page_and_in_the_log(self) -> None:
+        self.start()
+        destination = self.add()
+        (self.printer.fake_dir / "failing").write_text("1")
+        status, answer = self.post("/api/test", {"id": destination})
+        self.assertEqual((status, answer["error"]), (502, "No route to host"))
+        [shown] = self.call("GET", "/api/destinations")[1]["destinations"]
+        self.assertEqual(shown["last"]["error"], "No route to host")
+        self.service.stop()
+        self.assertIn("Test message to Phone failed: No route to host", self.service.output)
+        self.assertNotIn(SECRET, self.service.output)
+
     def test_what_cant_be_saved_is_refused(self) -> None:
         self.start()
         new = {"id": None, "name": "Phone", "url": f"ntfys://{SECRET}", "events": ["finished"], "photo": False}
@@ -630,6 +642,33 @@ class SupportBundleCase(StatusCase):
         self.assertTrue(held)
         for secret in secrets:
             self.assertEqual([name for name, text in held.items() if secret.encode() in text], [])
+
+    def test_a_support_bundle_says_why_a_message_failed_and_not_whose_service_it_is(self) -> None:
+        last = {"at": "2026-12-31T04:40:00Z", "error": "Failed to send Telegram notification to …: Unauthorized, error=401."}
+        shown = {"service": "Telegram", "events": ["finished", "failed"], "photo": False, "last": last}
+        # As vo-notify's GET /api/destinations gives it
+        answer = json.dumps({"destinations": [{**shown, "id": 1, "name": "Ana's phone", "takes_photo": True,
+                                               "address": "mailtos://ana.silva:****@example.com"}], "max": 10}).encode()
+
+        class Notify(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                self.send_response(200 if self.path == "/api/destinations" else 404)
+                self.send_header("Content-Length", str(len(answer)))
+                self.end_headers()
+                self.wfile.write(answer)
+
+            def log_message(self, *_args) -> None:
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", port(7136)), Notify)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.start()
+        status, _, data = self.call("GET", "/api/support-bundle")
+        self.assertEqual(status, 200)
+        with zipfile.ZipFile(io.BytesIO(data)) as bundle:
+            self.assertEqual(json.loads(bundle.read("notifications.json")), [shown])
 
 
 for_each_implementation("notify", globals(), NotifyCase)

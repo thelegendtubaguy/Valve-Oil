@@ -29,6 +29,7 @@ import shutil
 import sys
 import zipfile
 from pathlib import Path
+from urllib.parse import unquote
 
 PREFIX = "apprise-"
 UNPACKING = ".unpacking-"
@@ -174,7 +175,10 @@ def send(apprise, message: dict) -> dict:
     with apprise.LogCapture(level=apprise.logging.WARNING) as log:
         try:
             target = apprise.Apprise()
+            # As plain text, Apprise escapes it for a service that takes HTML or Markdown. Telegram refuses a message
+            # with a "<" of its own.
             sent = target.add(url) and target.notify(body=message["body"], title=message["title"], notify_type=kind,
+                                                     body_format=apprise.NotifyFormat.TEXT,
                                                      attach=[photo] if photo else None)
         except Exception as error:  # a service's own bug is that message's failure, not the others'
             sent = False
@@ -192,7 +196,8 @@ def reason(said: str, url: str) -> str:
         return ""
     # Apprise's lines start with the time and the level.
     text = re.sub(r"^\S+ \S+ - \w+ - ", "", lines[-1])
-    for part in sorted(set(re.split(r"[/@:?&=,]+", url)), key=len, reverse=True):
+    # The form percent-encodes what it puts in an address, and Apprise may say it either way.
+    for part in sorted(set(re.split(r"[/@:?&=,]+", f"{url}/{unquote(url)}")), key=len, reverse=True):
         if len(part) >= 6:
             text = text.replace(part, "…")
     return text[:MAX_ERROR]

@@ -207,3 +207,32 @@ it("draws a Spoolman spool with what's left and has its grams in amber below 100
   expect([...card.querySelectorAll('[fill^="url"]')].map((x) => x.tagName.toLowerCase())).toEqual(['path', 'path', 'circle'])
   expect(document.querySelector('[stroke="var(--accent)"]')).toBeNull()
 })
+
+it("doesn't call the external spool loaded, or offer to change its spool, while nothing is at the toolhead", async () => {
+  vi.useFakeTimers()
+  const p = await page({ rows: [spool(4, 419)] })
+  const { printer } = await import('../../state/printer')
+  const card = render(createElement(p.SpoolmanCard, {})).container
+  await act(() => vi.advanceTimersByTimeAsync(0))
+  // After a Box unload QIDI records slot 16, the external spool's.
+  const show = (spools: Record<string, number>, filament_detected: boolean, box: Record<string, number> = { box_count: 1, enable_box: 1 }) => {
+    act(() => printer.set((s) => ({ ...s, status: { ...s.status, save_variables: { variables: box }, 'filament_switch_sensor filament_switch_sensor': { filament_detected } } })))
+    p.slots({ loaded_slot: 'slot16', spools, needs_spool: [] })
+  }
+  const loaded = () => text(card).toLowerCase().includes(p.t('spoolman.loaded').toLowerCase())
+  const change = () => button(card, p.t('spoolman.change_spool'))
+  show({ slot0: 4 }, false)
+  expect(text(card)).toContain('1A')
+  expect([loaded(), change()]).toEqual([false, undefined])
+  show({ slot16: 4 }, true)
+  expect(loaded()).toBe(true)
+  expect(change()).toBeDefined()
+  // The external spool is the only one without a Box or with it off, and with no slot's spool set the button is the only way.
+  for (const box of [{ box_count: 0, enable_box: 0 }, { box_count: 1, enable_box: 0 }]) {
+    show({ slot16: 4 }, false, box)
+    expect(loaded()).toBe(false)
+    expect(change()).toBeDefined()
+  }
+  show({}, false)
+  expect(change()).toBeDefined()
+})

@@ -36,6 +36,9 @@ class LogCapture:
     def __enter__(self): Apprise.log = self.said; return self.said
     def __exit__(self, *_error): return False
 
+class NotifyFormat:
+    TEXT = "text"
+
 class Apprise:
     log = None
     @staticmethod
@@ -44,7 +47,9 @@ class Apprise:
     def details(self):
         return {"schemas": [%s]}
     def add(self, url): self.target = url; return True
-    def notify(self, body, title, notify_type, attach):
+    def notify(self, body, title, notify_type, body_format, attach):
+        # Telegram takes HTML, and refuses a "<" Apprise wasn't told to escape
+        if "<" in body and body_format != "text": raise ValueError("can't parse entities")
         if "raises" in self.target: raise ValueError(f"no luck with {self.target}")
         if "refused" in self.target:
             print(f"2026-12-22 10:00:00,000 - WARNING - Failed to reach {self.target}", file=self.log)
@@ -94,6 +99,11 @@ class ServicesFormTests(unittest.TestCase):
         said = "2026-12-22 10:00:00,000 - WARNING - Failed to post to https://host/abcdef123456: 401\n"
         self.assertEqual(vo_notify.reason(said, "tgram://abcdef123456/99"), "Failed to post to https://host/…: 401")
         self.assertEqual(vo_notify.reason("", "ntfy://topic"), "")
+        # The form encodes the ":" in a bot's token, and Apprise says it either way.
+        for token in ("1234567890:AAEhBOweik6", "1234567890%3AAAEhBOweik6"):
+            said = vo_notify.reason(f"No answer from https://host/bot{token}/send", "tgram://1234567890%3AAAEhBOweik6/99")
+            self.assertNotIn("AAEhBOweik6", said)
+            self.assertNotIn("1234567890", said)
 
 
 class HelperRunTests(unittest.TestCase):
@@ -140,6 +150,12 @@ class HelperRunTests(unittest.TestCase):
         self.assertEqual([result["ok"] for result in sent["results"]], [False, False, True])
         self.assertNotIn("secret", json.dumps(sent))
         self.assertTrue(sent["results"][0]["error"].startswith("Failed to reach"))
+
+    def test_a_message_goes_out_as_plain_text(self) -> None:
+        [result] = self.run_helper("send", {"messages": [{
+            "id": 0, "url": "tgram://topic", "title": "Title", "body": "part <v2>", "kind": "info", "photo": None}]}
+        )["results"]
+        self.assertEqual(result, {"id": 0, "ok": True, "error": None})
 
     def test_the_wheels_are_unpacked_again_when_they_change_or_a_file_was_cut_short(self) -> None:
         self.run_helper("services")
