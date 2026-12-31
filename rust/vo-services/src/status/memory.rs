@@ -576,10 +576,14 @@ impl Watcher {
 
     /// One sample: a snapshot or a line in the log when an event starts, deepens, or ends, and the baseline when due.
     pub fn tick(&mut self) {
+        self.tick_at(self.now());
+    }
+
+    /// The sample taken `at` seconds after the watcher started.
+    fn tick_at(&mut self, at: f64) {
         let Some(info) = self.proc_fs.meminfo() else {
             return;
         };
-        let at = self.now();
         let unix = unix_now();
         self.text.clear();
         match self.detector.step(at, unix, info) {
@@ -597,11 +601,11 @@ impl Watcher {
                 } else {
                     let _ = write!(title, "Available memory is down to {} MB.", megabytes(info.available));
                 }
-                self.snapshot(&title, info, unix);
+                self.snapshot(&title, info, at, unix);
             }
             Step::Deeper => {
                 let title = format!("Available memory fell further, to {} MB.", megabytes(info.available));
-                self.snapshot(&title, info, unix);
+                self.snapshot(&title, info, at, unix);
             }
             Step::Recovered(event) => {
                 self.heading(unix);
@@ -664,7 +668,7 @@ impl Watcher {
 
     /// A snapshot under `title` into the text: the time, memory and swap, and the processes holding and gaining the
     /// most, compared with the older baseline.
-    fn snapshot(&mut self, title: &str, info: Meminfo, unix: i64) {
+    fn snapshot(&mut self, title: &str, info: Meminfo, at: f64, unix: i64) {
         let started = Instant::now();
         self.heading(unix);
         let _ = writeln!(self.text, "{title}");
@@ -704,7 +708,7 @@ impl Watcher {
                 },
             });
         }
-        let over = baseline_at.map(|at| (self.now() - at) / scaled(1.0));
+        let over = baseline_at.map(|taken| (at - taken) / scaled(1.0));
         self.groups(over);
         match over {
             Some(seconds) => {
@@ -905,7 +909,7 @@ impl Watcher {
                         megabytes(event.lowest)
                     );
                 }
-                self.snapshot(&title, info, unix);
+                self.snapshot(&title, info, self.now(), unix);
             }
             None => {
                 self.heading(unix);
@@ -1163,7 +1167,7 @@ mod tests {
             "MemFree: 50000 kB\nMemAvailable: 200000 kB\nSwapTotal: 241660 kB\nSwapFree: 241660 kB\n",
         )
         .unwrap();
-        watcher.tick();
+        watcher.tick_at(0.0);
         assert!(!log.exists());
         // #594: a burst of SSH connections, each its own sshd of about 7 MB, pushes OctoEverywhere out to swap, so it
         // is the biggest single process but the sshd processes together hold the most and grew the most.
@@ -1181,23 +1185,23 @@ mod tests {
              SUnreclaim: 24576 kB\n",
         )
         .unwrap();
-        watcher.tick();
+        watcher.tick_at(2.0);
         let text = fs::read_to_string(&log).unwrap();
         let lines: Vec<&str> = text.lines().collect();
         assert!(lines[0].starts_with("== "), "{text}");
         assert_eq!(
             lines[1..15],
             [
-                "Available memory fell 156.2 MB in 0 s, to 39.1 MB.",
+                "Available memory fell 156.2 MB in 2 s, to 39.1 MB.",
                 "Available 39.1 MB, free 2.9 MB. Swap 121.7 MB used and 114.3 MB free of 236.0 MB. The kernel holds \
                  24.0 MB it can't free.",
-                "Programs holding the most memory, by process name, and the change over the last 0 s:",
+                "Programs holding the most memory, by process name, and the change over the last 2 s:",
                 "  PROCESSES   RSS MB  SWAP MB CHANGE MB  NAME",
                 "   25 (+24)    170.0      0.0    +168.0  sshd",
                 "          1      6.0    104.0     +64.0  python3",
                 "          1     60.0      0.0      +0.0  python",
                 "          1     30.0     20.0      +0.0  moonraker",
-                "Processes holding the most memory (resident and swapped), and the change over the last 0 s:",
+                "Processes holding the most memory (resident and swapped), and the change over the last 2 s:",
                 "    PID   RSS MB  SWAP MB CHANGE MB  NAME             COMMAND",
                 "    300      6.0    104.0     +64.0  python3          python3 -m octoeverywhere",
                 "    100     60.0      0.0      +0.0  python           /home/qidi/klippy-env/bin/python klippy.py",
